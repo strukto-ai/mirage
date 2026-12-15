@@ -241,10 +241,10 @@ describe('a conditional write on the fallback storage', () => {
         publishRead(path.virtual, data, 'v1')
         return Promise.resolve(data)
       }
-      override write(): Promise<unknown> {
+      override write(): Promise<never> {
         throw new Error('ordinary write received a protected replacement')
       }
-      override async _replace(request: ReplaceRequest): Promise<unknown> {
+      override async _replace(request: ReplaceRequest): Promise<null> {
         commits.push({ ...request, body: await materialize(request.body) })
         return null
       }
@@ -263,7 +263,7 @@ describe('a conditional write on the fallback storage', () => {
         publishRead(path.virtual, data, 'v1')
         return Promise.resolve(data)
       }
-      override write(): Promise<unknown> {
+      override write(): Promise<never> {
         throw new Error('ordinary write received a protected replacement')
       }
     }
@@ -286,16 +286,19 @@ describe('a conditional write on the fallback storage', () => {
       const [replacementStarted, startReplacement] = gate()
       const [otherFinished, finishOther] = gate()
       class ReplacingVFS extends S3Stub {
-        override async _replace(request: ReplaceRequest): Promise<unknown> {
+        received?: ReplaceRequest['condition']
+
+        override async _replace(request: ReplaceRequest): Promise<void> {
           startReplacement()
           await otherFinished
-          return request.condition
+          this.received = request.condition
         }
       }
       const vfs = new ReplacingVFS()
       const first = runWithWriteContext('/s3/', context, async () => {
         await otherStarted
-        return vfs._replace({ path, body: new Uint8Array(), condition })
+        await vfs._replace({ path, body: new Uint8Array(), condition })
+        return vfs.received
       })
       const other = runWithWriteContext('/s3/', context, async () => {
         startOther()

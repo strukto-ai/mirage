@@ -256,6 +256,7 @@ export async function grepGeneric(
   stat: StatFn,
   readdir: ReaddirFn,
   stream: ReadStreamFn,
+  refusedOperands: ReadonlySet<string> = new Set(),
 ): Promise<CommandFnResult> {
   stat = stdinStat(stat)
   const operandStream = stdinStream(stream, ctx.stdin)
@@ -411,7 +412,10 @@ export async function grepGeneric(
         }
         chain = [...chain, here]
       }
-      if (info.type === FileType.DIRECTORY && f.recursive) entries = await rd(p.virtual)
+      if (info.type === FileType.DIRECTORY && f.recursive) {
+        if (!walked && refusedOperands.has(p.virtual)) throw new WalkLimitError(p, 0)
+        entries = await rd(p.virtual)
+      }
     } catch (error) {
       if (!isWalkError(error)) throw error
       warn(`${name}: ${p.rawPath}: ${reason(error)}`)

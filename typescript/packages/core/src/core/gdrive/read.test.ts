@@ -51,7 +51,7 @@ import { driveFingerprint } from './fingerprint.ts'
 import { read, readFileVersioned, readStream } from './read.ts'
 import { statFromItem } from './readdir.ts'
 import { stat } from './stat.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import {
   FILE,
   FILES,

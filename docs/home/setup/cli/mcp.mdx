@@ -1,90 +1,92 @@
 ---
-title: "MCP to CLI: Turn a Remote MCP Server into a CLI"
+title: "Connect an MCP Server"
 sidebarTitle: "From MCP"
-description: "Turn a remote MCP server into a CLI your AI agent runs from bash. Each tool becomes a subcommand with its own --help and one flag per argument."
+description: "Use an MCP server’s tools directly, from Code Mode or with an optional shell command."
 icon: /images/mcp-icon.svg
 ---
 
-An MCP server's tools become one CLI: each tool is a subcommand that takes one
-flag per argument. To connect an agent to Mirage itself over MCP instead, see
-[Mirage as an MCP server](/home/access/mcp).
-
-Mirage connects to the server's streamable-HTTP URL and sends one fixed header
-to authenticate. An MCP server that runs as a local program (stdio), or that
-needs each user to sign in, stays in the agent's own MCP settings, where
-Mirage's profiles, network rules and command logs do not cover it.
+Give Mirage a Streamable HTTP endpoint under [`tools`](/home/configuration/workspace#tools).
+Mirage reads the server’s tool definitions when you register it. Native
+calls preserve the original arguments, annotations and results.
 
 ```yaml workspace.yaml
-mounts:
-  /:
-    vfs: ram
-clis:
-  issues:
-    cli: mcp
-    machine: in_process
-    config:
-      url: https://mcp.example.com/mcp
-      auth:
-        type: bearer
-        token:
-          from: env
-          key: ISSUES_TOKEN
+mounts: {}
+tools:
+  deepwiki:
+    source: {mcp: https://mcp.deepwiki.com/mcp}
 ```
-
-`mirage workspace create workspace.yaml` builds it on the server. In code,
-read the server's tools and register them on an existing `ws`:
-
-<Tabs>
-  <Tab title="Python" icon="/images/python-logo.svg">
-    ```python
-    import os
-
-    from mirage import mcp_cli
-
-    config = {
-        "url": "https://mcp.example.com/mcp",
-        "auth": {"type": "bearer", "token": os.environ["ISSUES_TOKEN"]},
-    }
-    ws.register_cli("issues", await mcp_cli(config), config)
-    ```
-  </Tab>
-  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
-    ```typescript
-    import { mcpCli } from '@struktoai/mirage-node'
-
-    const config = {
-      url: 'https://mcp.example.com/mcp',
-      auth: { type: 'bearer', token: process.env.ISSUES_TOKEN! },
-    }
-    ws.registerCli('issues', await mcpCli(config), config)
-    ```
-  </Tab>
-</Tabs>
-
-A tool named `search_issues` becomes the subcommand `search-issues`:
 
 ```bash
-issues --help
-issues search-issues --help
-issues search-issues --query 'login bug'
+mirage workspace create workspace.yaml -w demo
 ```
 
-The SDK guides list how each schema type becomes a flag. With `flags: false`
-in the config, each subcommand takes one JSON string instead:
-`issues search-issues '{"query": "login bug"}'` rather than
-`issues search-issues --query 'login bug'`.
+Configure your [MCP client](/home/access/mcp) to launch `mirage mcp -w demo`.
+The agent can now call `read_wiki_structure` directly. To combine calls
+in a program, add a [Code Mode runtime](/home/setup/cli/code-mode#try-it).
 
-[SKILL.md](/home/setup/cli/skill-md) lists each subcommand with its arguments
-for the agent, or the CLI's `--help` pages when one line each cannot state
-them, so a subcommand's usage is at most one `--help` away.
+## Add a shell command
 
-## SDK guides
+Add `expose` to the same registration before creating the workspace.
+Use `cli: true` for the name `deepwiki` or provide your own name.
 
-<CardGroup cols={2}>
-  <Card title="Python" icon="/images/python-logo.svg" href="/python/cli/mcp">
-    Server options and how tools become commands.
-  </Card>
-  <Card title="TypeScript" icon="/images/typescript-logo.svg" href="/typescript/cli/mcp">
-    Server options and how tools become commands.
-  </Card>
-</CardGroup>
+```yaml
+tools:
+  deepwiki:
+    source: {mcp: https://mcp.deepwiki.com/mcp}
+    expose: {cli: wiki}
+```
+
+```bash
+mirage shell -w demo -c 'wiki --help'
+mirage shell -w demo -c 'wiki read-wiki-structure --repo-name openai/openai-agents-python'
+```
+
+The shell uses `wiki` and the MCP tool keeps its original name.
+Set `flags: false` under `config` to pass each subcommand a single JSON
+object instead of separate flags.
+
+## Control access
+
+To connect to a private server, put credentials under `config.auth`.
+This example also hides the individual MCP tools while keeping the
+server available to Code Mode.
+
+```yaml
+tools:
+  tracker:
+    source: {mcp: https://mcp.example.com/mcp}
+    config:
+      auth:
+        type: bearer
+        token: {from: env, key: ISSUES_TOKEN}
+    expose: {mcp: false}
+```
+
+Set `expose.code_mode` to `false` to hide the server from programs and
+tool search. Use a [session profile](/home/configuration/session) to
+restrict the operations themselves. Without a shell alias, use `tracker`
+and the original tool name in rules. With `expose: {cli: issues}`, use
+the shell path, such as `issues search-issues`, for all three interfaces.
+
+## Register in an application
+
+Pass the same map to a running workspace, then list the tools Mirage
+discovered. The [Python](/python/access/in-app#register-tools) and
+[TypeScript](/typescript/access/in-app#register-tools) SDKs accept all
+six source types together.
+
+<CodeGroup>
+```python Python
+tools = {"deepwiki": {"source": {"mcp": "https://mcp.deepwiki.com/mcp"}}}
+await ws.register_tools(tools)
+print(list(ws.tools.mcp))
+```
+```typescript TypeScript
+const tools = { deepwiki: { source: { mcp: 'https://mcp.deepwiki.com/mcp' } } }
+await ws.registerTools(tools)
+console.log([...ws.tools.mcp.keys()])
+```
+</CodeGroup>
+
+The [Python](/python/cli/mcp) and [TypeScript](/typescript/cli/mcp)
+guides cover authentication, tool calls and aliases.

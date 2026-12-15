@@ -113,6 +113,20 @@ export async function runChecked(
 }
 
 /**
+ * A number as one word of a line a machine's shell reads. Anything else is
+ * refused: a string from an untyped caller would be read as shell text.
+ * Mirrors Python's `number_word`.
+ *
+ * @param value the number.
+ */
+export function numberWord(value: unknown): string {
+  if (typeof value !== 'number') {
+    throw new TypeError(`a machine's line takes a number here, got ${typeof value}`)
+  }
+  return String(value)
+}
+
+/**
  * A line that makes a new name, its folder made first when asked. Mirrors
  * Python's `in_folder`.
  *

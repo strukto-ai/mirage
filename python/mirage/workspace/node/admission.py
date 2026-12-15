@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from mirage.commands.cli.types import CLI
-from mirage.commands.cli.walk import leaf_options, walk
+from mirage.commands.cli.walk import leaf_options, reaches_service, walk
 from mirage.commands.spec.builtins import is_builtin_grammar, is_search_command
 from mirage.commands.spec.types import CommandSpec, ValueType
 from mirage.context.session_context import (
@@ -78,6 +78,7 @@ from mirage.utils import glob_walk
 from mirage.utils.abort import MirageAbortError
 from mirage.utils.filetype import get_extension
 from mirage.utils.hidden import path_visible
+from mirage.workspace.cli.types import CLIInstall
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.executor.builtins.condition.errors import CondRefused
 from mirage.workspace.executor.builtins.condition.operands import (
@@ -85,7 +86,6 @@ from mirage.workspace.executor.builtins.condition.operands import (
     file_operands,
 )
 from mirage.workspace.executor.builtins.links.links import follow_paths
-from mirage.workspace.executor.command.cli import reaches_service
 from mirage.workspace.executor.command.reading import (
     context_words,
     line_paths,
@@ -324,12 +324,11 @@ def unlisted_service(
         registry (MountRegistry): the registry holding the CLIs.
         session (SessionState): the session running the line.
     """
-    install = registry.clis.get(ctx.command)
-    if (
-        not ctx.tool
-        or install is None
-        or not reaches_service(install.cli)
-        or session.visibility.paths is None
+    if not ctx.tool or session.visibility.paths is None:
+        return False
+    install = registry.clis.registration(ctx.command)
+    if install is None or (
+        isinstance(install, CLIInstall) and not reaches_service(install.cli)
     ):
         return False
     rules = session.commands
@@ -372,9 +371,7 @@ def _tree_writes(
         reading.grammar is not None and reading.grammar.spec is tree.spec
     ):
         handler = tree.handlers.get(" ".join(reading.program[1:]))
-        return handler is not None and handler.writes(
-            [flag.name for flag in reading.read.flags]
-        )
+        return handler is not None and handler.writes(reading.read.flags)
     env = env_snapshot(session)
     result = walk(name, tree.spec, args, session.cwd, env)
     return result.leaf is not None and tree.handlers[

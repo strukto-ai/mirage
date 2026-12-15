@@ -70,11 +70,15 @@ export interface RedisStoreLike {
   truncateFile(path: string, length: number, modified: string, noCreate?: boolean): Promise<boolean>
   delFile(path: string): Promise<void>
   hasFile(path: string): Promise<boolean>
+  /** File names in scan order, without reading directories. */
+  scanFiles(prefix: string): AsyncIterable<string>
   /** Paged file and directory keys matched by literal path prefix. */
   scanPaths?(prefix: string): AsyncIterable<[string, boolean]>
   /** Every file path on the mount sorted by code point, narrowed by `prefix` when given. */
   listFiles(prefix?: string): Promise<string[]>
   fileLen(path: string): Promise<number>
+  /** Sum one batch of STRLENs in a pipeline. */
+  sumLengths(paths: readonly string[]): Promise<number>
   hasDir(path: string): Promise<boolean>
   addDir(path: string): Promise<void>
   removeDir(path: string): Promise<void>

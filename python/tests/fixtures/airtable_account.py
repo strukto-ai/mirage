@@ -21,14 +21,12 @@ import pytest_asyncio
 
 from mirage.accessor.airtable import AirtableAccessor
 from mirage.core.airtable.config import AirtableConfig
-from tests.fixtures.kit_fake import KitRun
+from tests.fixtures.simworld_server import FIXTURES, Run
 
 TOKEN = "patTest0000000001.secret"
 ROADMAP = "appRoadmapBase001"
 OPS = "appOpsFinance0001"
 FEATURES = "tblFeatures000001"
-BUDGET = "tblBudget00000001"
-GRID = "viwGrid0000000001"
 DONE = "viwDone0000000001"
 DONE_FORMULA = "{Status}='Done'"
 # Airtable's answer for a base, table or record the token cannot reach.
@@ -39,11 +37,10 @@ MODEL_NOT_FOUND = (
     "ids are correct."
 )
 RECORDS = "/v0/:base/:table"
-RECORD = "/v0/:base/:table/:record"
 COMMENTS = "/v0/:base/:table/:record/comments"
 BASES = "/v0/meta/bases"
 TABLES = "/v0/meta/bases/:base/tables"
-# The world integ/fixtures/airtable/unit.json seeds: two bases, Features
+# The world integ/fixtures/airtable/unit/ seeds: two bases, Features
 # with seven records (the odd ones Done) and Q3 / Budget with one.
 FIXTURE = "unit"
 WRITES = {
@@ -63,9 +60,8 @@ class AirtableAccount:
     """
 
     def __init__(self, origin: str) -> None:
-        self.run = KitRun(origin, {"Authorization": f"Bearer {TOKEN}"})
+        self.run = Run(origin, {"Authorization": f"Bearer {TOKEN}"})
         # What was recorded before the run was last reloaded.
-        self.earlier: list[dict[str, Any]] = []
 
     async def reset(
         self, page_cap: int | None = None, fixture: str = FIXTURE
@@ -78,10 +74,10 @@ class AirtableAccount:
                 a page holds, the fixture's own if None.
             fixture (str): the fixture under integ/fixtures/airtable/.
         """
-        body: dict[str, Any] = {"fixture": fixture}
-        if page_cap is not None:
-            body["extras"] = {"pageCap": page_cap}
-        await self.run.call("POST", "/reset", json=body)
+        await self.run.reset(
+            world=FIXTURES / "airtable" / fixture,
+            extras=None if page_cap is None else {"pageCap": page_cap},
+        )
 
     def fields(self, **overrides: Any) -> dict[str, Any]:
         """A mount config's fields on the account, pacing off so a test
@@ -202,20 +198,6 @@ class AirtableAccount:
 
     async def record_requests(self) -> None:
         """Start listing the account's requests afresh."""
-        self.earlier = []
-        await self.run.record_requests()
-
-    async def store(self, sql: str, *params: Any) -> None:
-        """Store a state no Airtable request makes, one SQL statement on
-        the run. That reloads the run, which stops a recording, so the
-        requests listed so far are kept and the recording starts again.
-
-        Args:
-            sql (str): the statement.
-            *params (Any): its parameters.
-        """
-        self.earlier += await self._recorded()
-        await self.run.execute(sql, *params)
         await self.run.record_requests()
 
     async def webhook(self, base: str) -> str:
@@ -253,20 +235,26 @@ class AirtableAccount:
             hook (str): the webhook's id.
             payload (dict[str, Any]): the payload as Airtable sends it.
         """
-        await self.store(
-            "INSERT INTO AirtableWebhookPayload "
-            '(tenant, webhookId, cursor, "transaction", body) '
-            "SELECT tenant, id, lastCursor + 1, "
-            '(SELECT COALESCE(MAX("transaction"), 0) + 1 '
-            "FROM AirtableWebhookPayload WHERE tenant = 'default'), ? "
-            "FROM AirtableWebhook WHERE tenant = 'default' AND id = ?",
-            json.dumps(payload),
-            hook,
+        [webhook] = await self.run.rows("airtableWebhooks", {"id": hook})
+        payloads = await self.run.rows("airtableWebhookPayloads")
+        cursor = webhook["lastCursor"] + 1
+        await self.run.add_rows(
+            {
+                "airtableWebhookPayloads": [
+                    {
+                        "webhookId": hook,
+                        "cursor": cursor,
+                        "transaction": max(
+                            (p["transaction"] for p in payloads), default=0
+                        )
+                        + 1,
+                        "body": json.dumps(payload),
+                    }
+                ]
+            }
         )
-        await self.store(
-            "UPDATE AirtableWebhook SET lastCursor = lastCursor + 1 "
-            "WHERE tenant = 'default' AND id = ?",
-            hook,
+        await self.run.change_rows(
+            "airtableWebhooks", {"id": hook}, {"lastCursor": cursor}
         )
 
     async def expire(self, hook: str, oldest: int) -> None:
@@ -277,20 +265,23 @@ class AirtableAccount:
             hook (str): the webhook's id.
             oldest (int): the first payload kept.
         """
-        await self.store(
-            "DELETE FROM AirtableWebhookPayload WHERE tenant = 'default' "
-            "AND webhookId = ? AND cursor < ?",
-            hook,
-            oldest,
+        payloads = await self.run.rows(
+            "airtableWebhookPayloads", {"webhookId": hook}
+        )
+        await self.run.remove_rows(
+            "airtableWebhookPayloads",
+            {
+                "webhookId": hook,
+                "cursor": [
+                    p["cursor"] for p in payloads if p["cursor"] < oldest
+                ],
+            },
         )
 
-    async def _recorded(self) -> list[dict[str, Any]]:
-        listed = await self.run.call("GET", "/_kit/requests")
+    async def _listed(self) -> list[dict[str, Any]]:
+        listed = await self.run.call("GET", "/_world/requests")
         requests: list[dict[str, Any]] = listed["requests"]
         return requests
-
-    async def _listed(self) -> list[dict[str, Any]]:
-        return self.earlier + await self._recorded()
 
     async def record_queries(self) -> list[dict[str, str]]:
         """The query of each records listing since recording started, with

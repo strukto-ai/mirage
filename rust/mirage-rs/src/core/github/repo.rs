@@ -1,7 +1,9 @@
 // Repository arguments are read as go-gh v2.13.0 reads them (MIT; see
 // licenses/third_party/go-gh.txt).
 
-use super::client::{Account, Failure, GRAPHQL_PATH, Result, decode_base64, github_request, value};
+use super::client::{
+    Account, Failure, GRAPHQL_PATH, Result, decode_base64, github_request, quote, value,
+};
 use super::json::{Json, Obj};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -273,7 +275,12 @@ pub(crate) async fn graphql_data(account: &Account, query: &str, variables: Obj)
             .collect();
         return value(format!("GraphQL: {}", messages.join(", ")));
     }
-    Ok(response.get("data").as_obj().cloned().unwrap_or_default())
+    if let Json::Obj(mut root) = response
+        && let Some(Json::Obj(data)) = root.remove("data")
+    {
+        return Ok(data);
+    }
+    Ok(Obj::new())
 }
 
 pub(crate) async fn repository_fields(
@@ -298,14 +305,66 @@ pub(crate) async fn repository_fields(
     }
 }
 
-/// An owner's repositories, most recently pushed first, no owner being
-/// the viewer, with the login the owner resolved to.
+pub(crate) struct RepoFilter<'a> {
+    pub(crate) fork: Option<bool>,
+    pub(crate) archived: Option<bool>,
+    pub(crate) visibility: Option<&'a str>,
+    pub(crate) language: Option<&'a str>,
+    pub(crate) topics: Vec<String>,
+}
+
+impl RepoFilter<'_> {
+    fn matches(&self, node: &Json) -> bool {
+        self.archived
+            .is_none_or(|v| node.get("isArchived").truthy() == v)
+            && self
+                .visibility
+                .is_none_or(|v| node.get("visibility").text().eq_ignore_ascii_case(v))
+            && self.language.is_none_or(|v| {
+                node.get("primaryLanguage")
+                    .get("name")
+                    .text()
+                    .eq_ignore_ascii_case(v)
+            })
+            && self.topics.iter().all(|v| {
+                node.get("repositoryTopics")
+                    .get("nodes")
+                    .items()
+                    .iter()
+                    .any(|item| item.get("topic").get("name").text().eq_ignore_ascii_case(v))
+            })
+    }
+}
+
+/// Fetch most recently pushed first. Apply the filters GraphQL cannot
+/// express before counting results against the requested limit.
 pub(crate) async fn list_repository_fields(
     account: &Account,
     owner: Option<&str>,
     limit: i64,
-    selection: &str,
-) -> Result<(Vec<Json>, String)> {
+    mut selection: String,
+    filter: RepoFilter<'_>,
+) -> Result<Vec<Json>> {
+    let mut per_page = limit.min(100);
+    if filter.archived.is_some()
+        || filter.visibility == Some("internal")
+        || filter.language.is_some()
+        || !filter.topics.is_empty()
+    {
+        per_page = 100;
+    }
+    if filter.archived.is_some() {
+        selection.push_str(",isArchived");
+    }
+    if filter.visibility.is_some() {
+        selection.push_str(",visibility");
+    }
+    if filter.language.is_some() {
+        selection.push_str(",primaryLanguage{name}");
+    }
+    if !filter.topics.is_empty() {
+        selection.push_str(",repositoryTopics(first:100){nodes{topic{name}}}");
+    }
     let head = if owner.is_none() {
         "query RepositoryList($perPage:Int!,$endCursor:String,$privacy:RepositoryPrivacy,$fork:Boolean) {\n    repositoryOwner: viewer {"
     } else {
@@ -315,11 +374,17 @@ pub(crate) async fn list_repository_fields(
         "{head}\n      login\n      repositories(first: $perPage, after: $endCursor, privacy: $privacy, isFork: $fork, ownerAffiliations: OWNER, orderBy: {{ field: PUSHED_AT, direction: DESC }}) {{\n        nodes{{{selection}}}\n        totalCount\n        pageInfo{{hasNextPage,endCursor}}\n      }}\n    }}\n  }}"
     );
     let mut rows = Vec::new();
-    let mut resolved = String::new();
     let mut cursor: Option<String> = None;
-    while (rows.len() as i64) < limit {
+    let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+    while rows.len() < limit {
         let mut variables = Obj::new();
-        variables.set("perPage", limit.min(100));
+        variables.set("perPage", per_page);
+        if let Some(fork) = filter.fork {
+            variables.set("fork", fork);
+        }
+        if let Some(privacy @ ("public" | "private")) = filter.visibility {
+            variables.set("privacy", privacy.to_ascii_uppercase());
+        }
         if let Some(owner) = owner {
             variables.set("owner", owner);
         }
@@ -328,9 +393,23 @@ pub(crate) async fn list_repository_fields(
         }
         let data = graphql_data(account, &query, variables).await?;
         let found = data.get("repositoryOwner");
-        resolved = found.get("login").text().to_owned();
+        if let Some(owner) = owner
+            && found.get("login").text().is_empty()
+        {
+            return value(format!(
+                "the owner handle {} was not recognized as either a GitHub user or an organization",
+                super::json::quoted(owner)
+            ));
+        }
         let page = found.get("repositories");
-        rows.extend(page.get("nodes").items().iter().cloned());
+        rows.extend(
+            page.get("nodes")
+                .items()
+                .iter()
+                .filter(|node| filter.matches(node))
+                .take(limit - rows.len())
+                .cloned(),
+        );
         let info = page.get("pageInfo");
         let following = info.get("endCursor").as_str().map(str::to_owned);
         if !info.get("hasNextPage").truthy() || following.is_none() || following == cursor {
@@ -338,19 +417,20 @@ pub(crate) async fn list_repository_fields(
         }
         cursor = following;
     }
-    rows.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
-    if owner.is_some() && resolved.is_empty() {
-        return value(format!(
-            "the owner handle {} was not recognized as either a GitHub user or an organization",
-            super::json::quoted(owner.unwrap_or_default())
-        ));
-    }
-    Ok((rows, resolved))
+    Ok(rows)
 }
 
 /// The README as text, None when the repository has none.
-pub(crate) async fn read_readme(account: &Account, target: &RepoRef) -> Result<Option<String>> {
-    let path = format!("/repos/{}/{}/readme", target.owner, target.repo);
+pub(crate) async fn read_readme(
+    account: &Account,
+    target: &RepoRef,
+    branch: Option<&str>,
+) -> Result<Option<String>> {
+    let mut path = format!("/repos/{}/{}/readme", target.owner, target.repo);
+    if let Some(branch) = branch {
+        path.push_str("?ref=");
+        path.push_str(&quote(branch));
+    }
     let data = match github_request(account, "GET", &path, None).await {
         Ok(data) => data,
         Err(Failure::Api(error)) if error.status == 404 => return Ok(None),

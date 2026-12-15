@@ -11,9 +11,10 @@ Every workspace on the Mirage server is an [MCP](https://modelcontextprotocol.io
 http://127.0.0.1:8765/v1/workspaces/{id}/mcp
 ```
 
-An agent connected to it gets a shell and six file tools over the workspace's
-files. To run another MCP server's tools as commands inside the workspace, see
-[MCP to CLI](/home/setup/cli/mcp).
+An agent gets a shell and six file tools. Register [another MCP server](#individual-tools)
+to offer its tools through the same connection. If the session can run Python
+on Monty or JavaScript on QuickJS, the agent also gets [`code_execute`](#code_execute)
+to combine calls in a program.
 
 ## Connect
 
@@ -116,7 +117,7 @@ header itself; the endpoint does not start an OAuth sign-in.
 
 ## Tools
 
-Every tool answers text, with `isError` set when it fails.
+Mirage's built-in tools return text and set `isError` on failure.
 
 | Tool | Does | Read-only |
 | --- | --- | --- |
@@ -127,11 +128,55 @@ Every tool answers text, with `isError` set when it fails.
 | [`ls`](#ls) | List a directory. | yes |
 | [`grep`](#grep) | Search file contents. | yes |
 | [`glob`](#glob) | Find paths by pattern. | yes |
+| [`code_execute`](#code_execute) | Run a Python or JavaScript program that calls the workspace's commands as functions. | |
 
 A session sees only the tools its [session profile](/home/policy/explain#which-tools-the-agent-gets)
 allows: `shell` needs a command its `commands` lets run, `ls` and `grep` need
-those commands, and `write` and `edit` need a mount the session may write. A
-tool it does not see answers `not found`.
+those commands, and `write` and `edit` need a mount the session may write.
+`code_execute` requires execute permission and an available
+[sandbox](/home/setup/cli/code-mode#the-code_execute-tool). The session must
+be able to run `python3` on Monty or `node` on QuickJS. A tool outside the
+list answers `not found`.
+
+### Individual tools
+
+Register an upstream [MCP server](/home/setup/cli/mcp) in `workspace.yaml`.
+Its tools are available individually and in Code Mode. The optional
+`expose.cli` adds a shell command.
+
+```yaml
+tools:
+  travel:
+    source: {mcp: https://travel.example.com/mcp}
+    expose: {cli: trip}
+```
+
+If the server provides `search_flights`, an agent can call it directly
+over MCP, run `trip search-flights` in the shell or call it in
+[Code Mode](/home/setup/cli/code-mode). Mirage preserves the tool’s
+schemas, annotations and structured results. A name collision can add a
+server prefix.
+
+Set `expose.mcp` to `false` to hide individual tools from MCP clients or
+`expose.code_mode` to `false` to exclude them from programs and search.
+Direct calls need no code sandbox.
+
+### Individual CLI tools
+
+To expose each operation of a CLI, OpenAPI spec, script or
+[functions file](/home/setup/cli/new#function-files) as a separate tool,
+enable `mcp` under `expose`.
+
+```yaml
+tools:
+  orders:
+    source: {functions: ./orders.py}
+    expose: {mcp: true}
+```
+
+With the [example functions file](/home/setup/cli/new#function-files)
+and a Python runtime, `orders quote --weight 2` becomes the tool
+`mcp__orders__quote` with input `{"weight": 2}`.
 
 ### shell
 
@@ -235,6 +280,55 @@ names the limit.
 /data/a.py
 ```
 
+### code_execute
+
+Run Python or JavaScript in the session. Programs can [find tools](/home/setup/cli/code-mode#find-tools-inside-a-program)
+with `tool_search`, call MCP tools and CLI operations, and keep intermediate
+results [in the Mirage session’s memory](/home/setup/cli/code-mode#keep-a-value-for-a-later-program)
+with `store` and `load`. Clients using the same session share its keys.
+
+<ParamField body="code" type="string" required>The program. If the session offers one language, this is the only field.</ParamField>
+<ParamField body="runtime" type="string">Required when both languages are available. Choose `monty` for Python or `quickjs` for JavaScript.</ParamField>
+
+These programs call the [`orders` CLI](#individual-cli-tools) in parallel
+and print the IDs of orders that cost more than 30 to ship. QuickJS
+runs the TypeScript example as plain JavaScript.
+
+<CodeGroup>
+```python Python · Monty
+import asyncio
+import json
+
+weights = {"A1": 2.5, "B7": 0.4, "C3": 12}
+quotes = await asyncio.gather(*[
+    mcp__orders__quote(weight=w, service="express") for w in weights.values()
+])
+for order, quote in zip(weights, quotes):
+    body = quote["content"][0]["text"]
+    if quote["isError"]:
+        raise RuntimeError(body)
+    if json.loads(body)["price"] > 30:
+        print(order)
+```
+```typescript TypeScript · QuickJS
+const weights = { A1: 2.5, B7: 0.4, C3: 12 }
+const quotes = await Promise.all(Object.values(weights).map(weight =>
+  tools.mcp__orders__quote({ weight, service: "express" })
+))
+const orders = Object.keys(weights)
+for (const [i, quote] of quotes.entries()) {
+  const body = quote.content[0].text
+  if (quote.isError) throw new Error(body)
+  if (JSON.parse(body).price > 30) text(orders[i])
+}
+```
+</CodeGroup>
+
+```text
+A1
+C3
+```
+
 ## Output progress
 
 A `shell` call can send output previews while it runs. Pass a progress token in
@@ -273,6 +367,6 @@ take `explain: true`, which reports what the call would do without running it; s
 
 Calls run in the workspace's default session. To use another, add
 `?session_id=<id>` to the URL, or `-s <id>` to `mirage mcp`. The session's
-[session profile](/home/configuration/session) applies as it does to a shell line: a path
-hidden from `cat` is hidden from `read`. Command rules apply only to `shell`,
-`ls` and `grep`.
+[session profile](/home/configuration/session) applies to discovery and calls.
+A path hidden from `cat` is hidden from `read`. A denied operation is also
+unavailable through MCP and code mode.

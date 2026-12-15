@@ -60,7 +60,8 @@ from mirage.policy import Decisions, MountRootPolicy, Policies
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
 from mirage.rs.diff_types import DiffComputer
 from mirage.runtime.base import Runtime
-from mirage.runtime.types import DispatchFn
+from mirage.runtime.stored import StoredValues
+from mirage.runtime.types import CODE_MODE, CodeMode, DispatchFn
 from mirage.types import (
     DEFAULT_READ_SPEC,
     Ceilings,
@@ -197,6 +198,7 @@ class MountRegistry:
         self.observer: Observer | None = None
         self.diff: DiffComputer | None = None
         self._mounts: list[MountEntry] = []
+        self._ram_stores: list[RAMVFS] | None = None
         # Moves with every change to the mount table, so a copy of it
         # knows when to take it again; and whether any mount's callback
         # decides who is told of it.
@@ -264,6 +266,12 @@ class MountRegistry:
         self.clis = CLIRegistry(
             lambda: [m.vfs.accessor for m in self._mounts], self.clock
         )
+        # Whose code mode a program's functions answer as; the workspace
+        # sets it.
+        self.code_mode: CodeMode = CODE_MODE
+        # What each session's programs keep for a later one (`store` and
+        # `load`), by session id; a session's go when it closes.
+        self.stored: dict[str, StoredValues] = {}
         # The workspace-level default a mount overrides, kept so the
         # runtime entry point (`Workspace.add_mount`) has something to resolve
         # an unset policy against.
@@ -725,7 +733,6 @@ class MountRegistry:
         for i, m in enumerate(self._mounts):
             if m.prefix == norm_prefix:
                 del self._mounts[i]
-                self._rows = None
                 self._table_changed()
                 self.changes.note(norm_prefix)
                 if m is self._root:
@@ -883,13 +890,16 @@ class MountRegistry:
             [m for m in self.visible_mounts() if m is not entry], path
         )
 
-    def is_exec_allowed(self) -> bool:
+    def is_exec_allowed(self, access: SessionAccess | None = None) -> bool:
         for m in self._mounts:
             if m.prefix == DEV_PREFIX:
                 continue
             # strongest_mode_under, not effective_mode: a session whose
             # only x grant is a show entry still counts as having one.
-            if strongest_mode_under(m.prefix, m.mode) == MountMode.EXEC:
+            if (
+                strongest_mode_under(m.prefix, m.mode, access)
+                == MountMode.EXEC
+            ):
                 return True
         return False
 
@@ -1294,10 +1304,17 @@ class MountRegistry:
     def held_in_memory(self) -> int:
         """The bytes the workspace's RAM mounts hold, each store counted
         once, as a remount's retiring entry shares its store."""
-        stores = {
-            id(m.vfs): m.vfs for m in self._mounts if isinstance(m.vfs, RAMVFS)
-        }
-        return sum(store.held for store in stores.values())
+        if self._ram_stores is None:
+            stores = {
+                id(m.vfs): m.vfs
+                for m in self._mounts
+                if isinstance(m.vfs, RAMVFS)
+            }
+            self._ram_stores = list(stores.values())
+        held = 0
+        for store in self._ram_stores:
+            held += store.held
+        return held
 
     def visible_mounts(
         self, session_id: str | None = None
@@ -1316,6 +1333,8 @@ class MountRegistry:
 
     def _table_changed(self) -> None:
         self._version += 1
+        self._rows = None
+        self._ram_stores = None
         self._viewed = any(m.visible is not None for m in self._mounts)
 
     def excluded_prefixes(self, m: MountEntry) -> tuple[str, ...]:
@@ -1358,7 +1377,6 @@ class MountRegistry:
     def rows_changed(self) -> None:
         """Say a mount's row changed in place (its mode, who is told of
         it), so ``mount_rows`` builds afresh."""
-        self._rows = None
         self._table_changed()
 
     def mount_rows(self) -> list[MountRow]:
@@ -1382,6 +1400,7 @@ class MountRegistry:
                 visible=m.visible,
                 searchable=m.vfs.searchable,
                 walk_limit=m.vfs.walk_limit,
+                search_limit=m.vfs.search_limit,
                 command_limits=m.command_limits,
                 workspace_limits=self.command_limits,
                 calls=m.calls,

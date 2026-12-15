@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { KitRun, type JsonValue } from './kit_fake.ts'
+import { Run, type JsonValue } from './simworld_server.ts'
 
 export const TOKEN = 'gws-integ-token'
 export const FILE_MIME = 'application/octet-stream'
@@ -112,11 +112,11 @@ export interface CalendarItem {
  * build, use it as it is.
  */
 export class GoogleAccount {
-  readonly run: KitRun
+  readonly run: Run
 
   /** @param origin the Workspace fake's origin. */
   constructor(origin: string) {
-    this.run = new KitRun(origin, { Authorization: `Bearer ${TOKEN}` })
+    this.run = new Run(origin, { Authorization: `Bearer ${TOKEN}` })
   }
 
   /** A mount config's fields signed in to this account, plus `fields`. */
@@ -363,7 +363,7 @@ export class GoogleAccount {
    * and route, with its path.
    */
   async calendarLog(): Promise<(string | null)[][]> {
-    const listed = await this.run.call<{ requests: Asked[] }>('GET', '/_kit/requests')
+    const listed = await this.run.call<{ requests: Asked[] }>('GET', '/_world/requests')
     return listed.requests.map((r) => {
       const parts = r.path.split('/').map((part) => decodeURIComponent(part))
       const query = new URLSearchParams(r.query)
@@ -493,7 +493,7 @@ export class GoogleAccount {
 
   /** Each request to `route` since recording started, as the fake lists it. */
   async asked(method: string, route: string): Promise<Asked[]> {
-    const listed = await this.run.call<{ requests: Asked[] }>('GET', '/_kit/requests')
+    const listed = await this.run.call<{ requests: Asked[] }>('GET', '/_world/requests')
     return listed.requests.filter((r) => r.method === method && r.route === route)
   }
 
@@ -521,7 +521,7 @@ export class GoogleAccount {
    * other request is named by its method and route, with its path.
    */
   async log(): Promise<[string, string][]> {
-    const listed = await this.run.call<{ requests: Asked[] }>('GET', '/_kit/requests')
+    const listed = await this.run.call<{ requests: Asked[] }>('GET', '/_world/requests')
     return listed.requests.map((r): [string, string] => {
       const query = new URLSearchParams(r.query)
       const last = r.path.slice(r.path.lastIndexOf('/') + 1)

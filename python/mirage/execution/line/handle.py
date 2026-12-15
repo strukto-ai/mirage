@@ -16,6 +16,7 @@ import asyncio
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
+from threading import RLock
 
 from mirage.execution.line.types import Line, LineState
 from mirage.execution.types import LineId
@@ -54,6 +55,9 @@ class LineHandle:
         self._budget = YieldBudget()
         self._on_start = on_start
         self._stop_signal: int | None = None
+        # The server can cancel while the workspace registers or ends the
+        # line. Publish each change before the next one starts.
+        self.lock = RLock()
         # Told the record each time it changes, as its table keeps it.
         self.noted: Callable[[Line], None] | None = None
 
@@ -69,12 +73,14 @@ class LineHandle:
     async def start(self) -> None:
         """Publish admission once, after acquiring the session and
         before effects; the line runs from then on."""
-        if self._on_start is not None:
+        with self.lock:
             on_start, self._on_start = self._on_start, None
+        if on_start is not None:
             await on_start()
-        if self._record.state == LineState.WAITING:
-            self._record = replace(self._record, state=LineState.RUNNING)
-            self._tell()
+        with self.lock:
+            if self._record.state == LineState.WAITING:
+                self._record = replace(self._record, state=LineState.RUNNING)
+                self._tell()
 
     async def checkpoint(self, cancel: asyncio.Event | None = None) -> None:
         if cancel is not None and cancel.is_set():
@@ -90,11 +96,12 @@ class LineHandle:
         Args:
             signal (int): the signal the stop stands for.
         """
-        if self._record.ended_at is not None:
-            return
-        self._stop_signal = signal
-        self._record = replace(self._record, state=LineState.STOPPING)
-        self._tell()
+        with self.lock:
+            if self._record.ended_at is not None:
+                return
+            self._stop_signal = signal
+            self._record = replace(self._record, state=LineState.STOPPING)
+            self._tell()
 
     def end(self, exit: int | None, error: str | None = None) -> None:
         """End the line, once: a later call changes nothing.
@@ -104,17 +111,18 @@ class LineHandle:
             error (str | None): why Mirage could not run it, if it
                 could not.
         """
-        if self._record.ended_at is not None:
-            return
-        self._record = replace(
-            self._record,
-            state=LineState.EXITED,
-            ended_at=self._now(),
-            exit=exit,
-            signal=self._stop_signal,
-            error=error,
-        )
-        self._tell()
+        with self.lock:
+            if self._record.ended_at is not None:
+                return
+            self._record = replace(
+                self._record,
+                state=LineState.EXITED,
+                ended_at=self._now(),
+                exit=exit,
+                signal=self._stop_signal,
+                error=error,
+            )
+            self._tell()
 
     def _tell(self) -> None:
         """Tell whoever keeps the record that it changed."""

@@ -22,6 +22,7 @@ from mirage.commands.cli import CLI, CLIHandler
 from mirage.commands.cli.mcp.types import MCPSource
 from mirage.commands.cli.types import GroupedCommand, OptionalCommandRoot
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.policy.types import FlagFact
 from mirage.runtime.types import ScriptSource
 
 
@@ -78,6 +79,26 @@ def test_a_handler_cannot_target_a_group_or_unknown_path():
 def test_handlers_require_a_callable_for_non_script_clis():
     with pytest.raises(ValueError, match="needs a handler fn"):
         CLI(CommandSpec(name="gws"), handlers={"": CLIHandler()})
+
+
+def test_program_requires_a_machine_and_exclusive_ownership() -> None:
+    spec = CommandSpec(name="reports")
+    for machine in ("in_process", "host", ""):
+        with pytest.raises(ValueError, match="needs a named machine"):
+            CLI(spec, program="reports", machine=machine)
+    with pytest.raises(ValueError, match="needs an executable"):
+        CLI(spec, program="", machine="box")
+    with pytest.raises(ValueError, match="serves the whole CLI"):
+        CLI(
+            spec, program="reports", machine="box", script=ScriptSource("pass")
+        )
+    with pytest.raises(ValueError, match="serves the whole CLI"):
+        CLI(
+            spec,
+            program="reports",
+            machine="box",
+            handlers={"": CLIHandler(_verb)},
+        )
 
 
 def test_script_root_owns_its_argv_without_a_grammar():
@@ -303,3 +324,14 @@ def test_a_flag_can_make_a_read_only_leaf_write():
     assert not handler.writes(("--page",))
     assert handler.writes(("--page", "--seen"))
     assert CLIHandler(write=True).writes(())
+
+
+def test_a_write_condition_can_depend_on_an_option_value():
+    handler = CLIHandler(
+        write_when=("--force",),
+        write_if=lambda flags: FlagFact("--mode", ("save",)) in flags,
+    )
+    assert not handler.writes(("--mode",))
+    assert not handler.writes((FlagFact("--mode", ("show",)),))
+    assert handler.writes((FlagFact("--mode", ("save",)),))
+    assert handler.writes((FlagFact("--force"),))

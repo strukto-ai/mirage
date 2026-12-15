@@ -16,7 +16,6 @@ from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import OPERAND
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.standard import help_page, version_line
-from mirage.commands.spec.types import FlagValue
 from mirage.io.types import ByteSource, IOResult
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import byte_view
@@ -40,6 +39,7 @@ LETTERS = {
     "v": "v",
     "t": "t",
     "p": "p",
+    "c": "c",
     "Z": "Z",
     "1": "args_1",
     "2": "2",
@@ -61,13 +61,11 @@ class UnzipFlags:
     letters: Mapping[str, bool]
     quiet: int = 0
     dest: PathSpec | str | None = None
-    excludes: tuple[str, ...] = ()
     text_mode: int = 0
     lower: int = 0
 
 
-def parse_flags(flags: Mapping[str, FlagValue]) -> UnzipFlags:
-    fl = FlagView(flags, spec=SPECS["unzip"])
+def parse_flags(fl: FlagView) -> UnzipFlags:
     dest = fl.raw("d")
     return UnzipFlags(
         letters=MappingProxyType(
@@ -76,7 +74,6 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> UnzipFlags:
         # Only none, -q and -qq differ; mirage-rs takes a byte.
         quiet=min(fl.as_int("q", 0), 2),
         dest=dest if isinstance(dest, (PathSpec, str)) else None,
-        excludes=tuple(fl.as_list("x")),
         text_mode=min(fl.as_int("a", 0), 2),
         lower=min(fl.as_int("L", 0), 2),
     )
@@ -92,39 +89,37 @@ def _usage_block() -> str:
     return page[page.index("Usage: ") :].rstrip("\n")
 
 
-def _patterns(
-    flags: Mapping[str, FlagValue], texts: list[str], excludes: tuple[str, ...]
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
+def _patterns(fl: FlagView, texts: list[str]) -> tuple[list[str], list[str]]:
     """The member patterns and the ``-x`` patterns, as Info-ZIP reads them.
 
-    ``-x`` takes every operand typed after it, up to a ``-d``, so the
-    operands are placed by where the flag tape recorded them; the first
-    is the archive. A line whose operands the tape does not account for
-    keeps one pattern per ``-x``.
+    After the archive, ``-x`` starts an exclusion list. A destination
+    ends a list already underway, but can precede all the patterns.
+    An empty filter still requests a filtered summary, as a literal
+    wildcard would. A direct call supplies a list of exclusions.
 
     Args:
-        flags (Mapping[str, FlagValue]): the parsed flag bag.
+        fl (FlagView): options and operands in command-line order.
         texts (list[str]): the operands after the archive.
-        excludes (tuple[str, ...]): every ``-x`` value, in order.
     """
-    tape = FlagView(flags, spec=SPECS["unzip"]).occurrences("x", "d", OPERAND)
-    if sum(name == OPERAND for name, _ in tape) != len(texts) + 1:
-        return tuple(texts), excludes
-    members: list[str] = []
-    excluded: list[str] = []
-    listing = False
+    if not fl.as_bool("x") and (not texts or fl.raw("d") is None):
+        return texts, fl.as_list("x")
+    member_end = None
+    start = None
     index = -1
-    for name, value in tape:
+    for name, _ in fl.occurrences("x", "d", OPERAND):
         if name == OPERAND:
-            if index >= 0:
-                (excluded if listing else members).append(texts[index])
             index += 1
-        elif name == "x" and isinstance(value, str):
-            excluded.append(value)
-            listing = True
+        elif name == "x" and index >= 0:
+            start = index
         elif name == "d":
-            listing = False
-    return tuple(members), tuple(excluded)
+            if start is not None:
+                break
+            if index > 0:
+                member_end = index
+    if start is None and member_end is None:
+        return texts, fl.as_list("x")
+    members = texts[: member_end or start] if index else ["*"]
+    return members, texts[start:index] if start is not None else []
 
 
 async def unzip_generic(
@@ -146,7 +141,8 @@ async def unzip_generic(
         dispatch (DispatchFn | None): stats, makes and writes what
             extraction reaches.
     """
-    parsed = parse_flags(ctx.flags)
+    fl = FlagView(ctx.flags, spec=SPECS["unzip"])
+    parsed = parse_flags(fl)
     letters = parsed.letters
     if not paths:
         # Info-ZIP answers -v without an archive with its version banner,
@@ -157,7 +153,7 @@ async def unzip_generic(
             not any(letters.values())
             and parsed.dest is None
             and parsed.quiet == 0
-            and not parsed.excludes
+            and fl.raw("x") is None
         ):
             return (_usage_block() + "\n").encode(), IOResult()
         raise UsageError(_usage_block(), exit_code=USAGE_EXIT)
@@ -166,6 +162,8 @@ async def unzip_generic(
     if paths[0].raw_path.startswith("-"):
         raise UsageError(_usage_block(), exit_code=USAGE_EXIT)
     if not letters["Z"]:
+        if letters["c"] and (letters["f"] or letters["t"] or letters["u"]):
+            raise UsageError(_usage_block(), exit_code=USAGE_EXIT)
         for letter in ZIPINFO_LETTERS:
             if letters[letter]:
                 raise UsageError(
@@ -173,7 +171,7 @@ async def unzip_generic(
                     exit_code=USAGE_EXIT,
                 )
     archive = paths[0]
-    members, excludes = _patterns(ctx.flags, texts, parsed.excludes)
+    members, excludes = _patterns(fl, texts)
     dest = parsed.dest
     config: dict[str, JsonValue] = {
         "archive": byte_view(archive.raw_path),
@@ -209,7 +207,7 @@ async def unzip_generic(
 
 def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:
     """An unzip line writes unless it lists, tests or pipes (``-l``,
-    ``-t``, ``-v``, ``-p``, ``-Z``).
+    ``-t``, ``-v``, ``-p``, ``-c``, ``-Z``).
 
     Args:
         fl (FlagView): spec-validated view over the raw flag kwargs.
@@ -217,7 +215,7 @@ def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:
     """
     return LineFacts(
         writes=not any(
-            fl.as_bool(dest) for dest in ("args_l", "t", "v", "p", "Z")
+            fl.as_bool(dest) for dest in ("args_l", "t", "v", "p", "c", "Z")
         )
     )
 

@@ -12,12 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SQLInputValue } from 'node:sqlite'
-
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { LinearAccount } from '../../../tests/core/linear/account.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { HttpLinearTransport, getIssue, listTeamIssues, type LinearTransport } from './client.ts'
 
 let origin = ''
@@ -39,23 +37,18 @@ afterEach(async () => {
 // Store `count` more Engineering issues, as other clients made them. The run
 // reloads, which restarts the recording.
 async function addIssues(count: number): Promise<void> {
-  const values = Array.from(
-    { length: count },
-    () => "('default', ?, 'TEAM1', ?, ?, 'More', '', ?, ?, ?)",
-  ).join(', ')
-  const params: SQLInputValue[] = Array.from({ length: count }, (_, n) => [
-    `MORE${String(n)}`,
-    `ENG-${String(100 + n)}`,
-    100 + n,
-    '2026-04-02T00:00:00Z',
-    '2026-04-02T00:00:00Z',
-    100 + n,
-  ]).flat()
-  await linear.run.execute(
-    'INSERT INTO Issue (tenant, id, teamId, identifier, number, title, description, ' +
-      `createdAt, updatedAt, seq) VALUES ${values}`,
-    ...params,
-  )
+  const issues = Array.from({ length: count }, (_, n) => ({
+    id: `MORE${String(n)}`,
+    teamId: 'TEAM1',
+    identifier: `ENG-${String(100 + n)}`,
+    number: 100 + n,
+    title: 'More',
+    description: '',
+    createdAt: '2026-04-02T00:00:00Z',
+    updatedAt: '2026-04-02T00:00:00Z',
+    seq: 100 + n,
+  }))
+  await linear.run.addRows({ issues })
   await linear.run.recordRequests()
 }
 

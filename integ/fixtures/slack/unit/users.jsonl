@@ -1,0 +1,5 @@
+{"id":"U1","name":"ana","realName":"Ana Lima","email":"ana@example.com"}
+{"id":"U2","name":"ben","realName":"Ben Ito","email":"ben@example.com"}
+{"id":"U3","name":"bot-helper","realName":"Bot Helper","email":"","isBot":true}
+{"id":"U4","name":"gone","realName":"Gone User","email":"gone@example.com","deleted":true}
+{"id":"USLACKBOT","name":"slackbot","realName":"Slackbot","email":""}

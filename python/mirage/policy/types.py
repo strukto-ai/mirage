@@ -30,8 +30,8 @@ from mirage.types import (
     PathSpec,
     PolicyDecision,
     Producer,
+    VfsCall,
 )
-from mirage.vfs.types import VfsCall
 from mirage.view.types import FileView, SessionView
 
 T = TypeVar("T")

@@ -18,7 +18,7 @@ import { LinearAccessor } from '../../accessor/linear.ts'
 import { PathSpec } from '../../types.ts'
 import { unsearchedText } from '../../utils/record_search.ts'
 import { LinearAccount } from '../../../tests/core/linear/account.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import type { LinearTransport } from './client.ts'
 import { normalizeIssue, SEARCHED_FIELDS } from './normalize.ts'
 import { SEARCH_LIMIT, filesContaining } from './search.ts'
@@ -150,13 +150,13 @@ describe('linear filesContaining', () => {
     const accessor = new LinearAccessor(new Answering({ numbat: ['I1'] }))
     const search = () => filesContaining(accessor, 'numbat', [scope()], true)
     await search()
-    await linear.run.execute("UPDATE Issue SET description = 'See numbat.io' WHERE id = 'I2'")
-    await linear.run.execute("UPDATE Document SET content = 'Numbat' WHERE id = 'D2'")
+    await linear.run.changeRows('issues', { id: 'I2' }, { description: 'See numbat.io' })
+    await linear.run.changeRows('documents', { id: 'D2' }, { content: 'Numbat' })
     let out = await search()
     expect(issues(out)).toEqual(['ENG-1__I1', 'ENG-2__I2'])
     expect(documents(out).filter((path) => path.includes('D2'))).toHaveLength(1)
-    await linear.run.execute("DELETE FROM Issue WHERE id IN ('I2', 'I3')")
-    await linear.run.execute("UPDATE Document SET content = 'Restart the workers' WHERE id = 'D2'")
+    await linear.run.removeRows('issues', { id: ['I2', 'I3'] })
+    await linear.run.changeRows('documents', { id: 'D2' }, { content: 'Restart the workers' })
     out = await search()
     expect(issues(out)).toEqual(['ENG-1__I1'])
   })

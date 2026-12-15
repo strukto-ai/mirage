@@ -37,6 +37,9 @@ async def head(
         return None, parsed
     files = command_files(ctx, paths)
     resolved = await resolve_or_empty(files, paths)
+    n = parsed.lines if parsed.lines is not None else 10
+    if parsed.bytes_ is None and not parsed.zero_terminated and n > 0:
+        await files.read_many(resolved, first_lines=n)
     return await head_generic(
         parsed,
         resolved,

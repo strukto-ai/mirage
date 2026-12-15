@@ -18,6 +18,7 @@ from dataclasses import dataclass, replace
 
 from dulwich.repo import BaseRepo
 
+from mirage.commands.cli.builtin.git.constants import UNMERGED
 from mirage.commands.cli.builtin.git.diff_output import Change
 from mirage.commands.cli.builtin.git.errors import GitError
 from mirage.commands.cli.builtin.git.opcodes import line_opcodes
@@ -157,7 +158,7 @@ def check_changes(
     """
     out = []
     for row in rows:
-        if row.new is None:
+        if row.new is None or row.status == UNMERGED:
             continue
         old, new = blob_data(repo, row.old), blob_data(repo, row.new)
         if b"\0" not in new[:BINARY_SNIFF]:

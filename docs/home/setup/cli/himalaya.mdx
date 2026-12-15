@@ -19,15 +19,14 @@ an existing `ws`.
 <Tabs>
   <Tab title="YAML" icon="file-code">
     ```yaml workspace.yaml
-    clis:
+    tools:
       himalaya:
-        cli: himalaya
-        machine: in_process
+        source: {cli: himalaya}
         config:
-          imap_host: ${IMAP_HOST}
-          smtp_host: ${SMTP_HOST}
-          username: ${EMAIL_USERNAME}
-          password: ${EMAIL_PASSWORD}
+          imap_host: {from: env, key: IMAP_HOST}
+          smtp_host: {from: env, key: SMTP_HOST}
+          username: {from: env, key: EMAIL_USERNAME}
+          password: {from: env, key: EMAIL_PASSWORD}
     ```
   </Tab>
   <Tab title="Python" icon="/images/python-logo.svg">
@@ -36,16 +35,17 @@ an existing `ws`.
     ```
 
     ```python
-    from mirage.commands.cli.builtin.himalaya import HIMALAYA
-    from mirage.core.email.config import EmailConfig
-
-    config = EmailConfig(
-        imap_host="imap.example.com",
-        smtp_host="smtp.example.com",
-        username="agent@example.com",
-        password="app-password",
-    )
-    ws.register_cli("himalaya", HIMALAYA, config)
+    await ws.register_tools({
+        "himalaya": {
+            "source": {"cli": "himalaya"},
+            "config": {
+                "imap_host": {"from": "env", "key": "IMAP_HOST"},
+                "smtp_host": {"from": "env", "key": "SMTP_HOST"},
+                "username": {"from": "env", "key": "EMAIL_USERNAME"},
+                "password": {"from": "env", "key": "EMAIL_PASSWORD"},
+            },
+        }
+    })
     ```
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
@@ -54,15 +54,17 @@ an existing `ws`.
     ```
 
     ```typescript
-    import { HIMALAYA } from '@struktoai/mirage-node'
-
-    const config = {
-      imapHost: 'imap.example.com',
-      smtpHost: 'smtp.example.com',
-      username: 'agent@example.com',
-      password: 'app-password',
-    }
-    ws.registerCli('himalaya', HIMALAYA, config)
+    await ws.registerTools({
+      himalaya: {
+        source: { cli: 'himalaya' },
+        config: {
+          imap_host: { from: 'env', key: 'IMAP_HOST' },
+          smtp_host: { from: 'env', key: 'SMTP_HOST' },
+          username: { from: 'env', key: 'EMAIL_USERNAME' },
+          password: { from: 'env', key: 'EMAIL_PASSWORD' },
+        },
+      },
+    })
     ```
   </Tab>
 </Tabs>

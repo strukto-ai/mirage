@@ -77,6 +77,7 @@ class GoogleDriveVFS(BaseVFS):
     index_ttl: float = 86_400
     vfs_md: str = VFS_MD
     cli_md = {"gws": GWS_VFS_MD}
+    stat_xattrs = {"user.gdrive.id": "file_id"}
     whole_word_search: bool = True
     search_needs_walk_limit: bool = True
     supports_snapshot: bool = True
@@ -165,8 +166,10 @@ class GoogleDriveVFS(BaseVFS):
     ) -> None:
         await _rmdir(self.accessor, path, entry)
 
-    async def rm_r(self, path: PathSpec, entry: FileStat | None = None) -> Any:
-        return await _rm_r(self.accessor, path, entry)
+    async def rm_r(
+        self, path: PathSpec, entry: FileStat | None = None
+    ) -> None:
+        await _rm_r(self.accessor, path, entry)
 
     async def rename(
         self,

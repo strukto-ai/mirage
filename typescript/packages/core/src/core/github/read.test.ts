@@ -18,7 +18,7 @@ import { recordingScope } from '../../observe/context.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
 import type { Handed } from '../../vfs/types.ts'
 import { entryAt } from '../../../tests/workspace/fixtures/handed.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { read, batchRead, readStream } from './read.ts'
 import { readdir } from './readdir.ts'
 import { stat } from './stat.ts'
@@ -230,7 +230,7 @@ describe('a read against the wire', () => {
 async function noCredentialSent(): Promise<void> {
   const listed = await repo.run.call<{ requests: { headers: Record<string, string> }[] }>(
     'GET',
-    '/_kit/requests',
+    '/_world/requests',
   )
   expect(listed.requests.length).toBeGreaterThan(0)
   expect(listed.requests.every((r) => Object.keys(r.headers).length === 0)).toBe(true)

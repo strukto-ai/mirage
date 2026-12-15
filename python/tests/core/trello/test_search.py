@@ -142,9 +142,7 @@ async def test_a_text_changed_since_the_listing_is_found(trello_account):
         f"{DOING}/cards/fix_bug__c1/card.json",
         f"{DOING}/cards/Write_notes__c2/card.json",
     ]
-    await trello_account.run.execute(
-        "DELETE FROM TrelloCard WHERE id IN ('c2', 'c3')"
-    )
+    await trello_account.run.remove_rows("cards", {"id": ["c2", "c3"]})
     out, _ = await _ask(trello_account, "numbat", answers=named)
     assert out is not None
     assert [p.vfs_path for p in out] == [

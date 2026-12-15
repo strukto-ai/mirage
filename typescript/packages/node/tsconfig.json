@@ -4,7 +4,7 @@
     "lib": ["ES2022"],
     "types": ["node"],
     "outDir": "dist",
-    // Tests import the kit fake client from core's tests; the build sets
+    // Tests import the simworld client from core's tests; the build sets
     // its own rootDir.
     "rootDir": ".."
   },

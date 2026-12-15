@@ -12,25 +12,35 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import json
 import logging
 import os
 import subprocess
-import tempfile
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-import anyio
 import httpx
 from constants import LOAD_SECONDS, REQUEST_SECONDS, STARTUP_SECONDS
 from services import GOOGLE_KEY, MOCK_PORT
 
 logger = logging.getLogger(__name__)
 
-# Where the image keeps the mocks: integ/ of the Mirage repo.
+# Where the image keeps the mocks: world/typescript of the Mirage repo.
 MOCKS = Path(os.environ.get("MIRAGE_MOCKS", "/mocks"))
+
+
+def reset_body(tables: dict) -> dict:
+    """A reset that loads ``tables`` as the mock's world.
+
+    Args:
+        tables (dict): each table's rows.
+    """
+    listed = {
+        t: rows if isinstance(rows, list) else [rows]
+        for t, rows in tables.items()
+    }
+    return {"world": {"tables": listed}}
 
 
 class Mock:
@@ -38,12 +48,12 @@ class Mock:
 
     Args:
         url (str): the mock's address.
-        fixtures (Path | None): the folder it loads its data from, None
-            for a mock another env runs.
+        spawned (bool): whether this env started the mock and so loads its
+            data; False for a mock another env runs.
     """
 
-    def __init__(self, url: str, fixtures: Path | None = None) -> None:
-        self.fixtures = fixtures
+    def __init__(self, url: str, spawned: bool = False) -> None:
+        self.spawned = spawned
         self.http = httpx.AsyncClient(base_url=url, timeout=REQUEST_SECONDS)
 
     @classmethod
@@ -60,8 +70,8 @@ class Mock:
         containers, so an agent's own CLI and mount reach it too.
 
         Args:
-            service (str): the service, as its folder in
-                ``integ/server``.
+            service (str): the service, as ``simworld list`` names
+                it.
             empty (dict): its data before any is loaded.
             port (int): the port it listens on.
             host (str): the address it listens on.
@@ -69,39 +79,39 @@ class Mock:
                 proxy in front of it; None for its own.
         """
         url = f"http://127.0.0.1:{port}"
-        with tempfile.TemporaryDirectory(prefix="mock-") as root:
-            fixtures = Path(root) / service
-            fixtures.mkdir()
-            (fixtures / "v1.json").write_text(json.dumps(empty))
-            process = subprocess.Popen(
-                [
-                    "node_modules/.bin/tsx",
-                    f"server/{service}/main.ts",
-                    "--port",
-                    str(port),
-                    "--fixture-root",
-                    root,
-                ],
-                cwd=MOCKS,
-                env={
-                    **os.environ,
-                    "MIRAGE_BIND_HOST": host,
-                    "MIRAGE_RUN_TOKEN_PATTERN": GOOGLE_KEY,
-                },
-            )
-            try:
-                deadline = time.monotonic() + STARTUP_SECONDS
-                while not cls.healthy(url):
-                    if (
-                        process.poll() is not None
-                        or time.monotonic() > deadline
-                    ):
-                        raise RuntimeError(f"no {service} mock at {url}")
-                    time.sleep(0.2)
-                yield cls(via or url, fixtures)
-            finally:
-                process.terminate()
-                process.wait()
+        process = subprocess.Popen(
+            [
+                "node_modules/.bin/tsx",
+                "src/cli.ts",
+                "serve",
+                service,
+                "--port",
+                str(port),
+            ],
+            cwd=MOCKS,
+            env={
+                **os.environ,
+                "SIMWORLD_BIND_HOST": host,
+                "SIMWORLD_RUN_TOKEN_PATTERN": GOOGLE_KEY,
+            },
+        )
+        try:
+            deadline = time.monotonic() + STARTUP_SECONDS
+            while not cls.healthy(url):
+                if process.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError(f"no {service} mock at {url}")
+                time.sleep(0.2)
+            if empty:
+                loaded = httpx.post(
+                    f"{url}/reset",
+                    json=reset_body(empty),
+                    timeout=LOAD_SECONDS,
+                )
+                loaded.raise_for_status()
+            yield cls(via or url, spawned=True)
+        finally:
+            process.terminate()
+            process.wait()
 
     @staticmethod
     def healthy(url: str) -> bool:
@@ -111,7 +121,7 @@ class Mock:
             url (str): the mock's address.
         """
         try:
-            return httpx.get(f"{url}/_kit/health").is_success
+            return httpx.get(f"{url}/_world/health").is_success
         except httpx.TransportError as exc:
             logger.debug("no mock answered at %s yet (%s)", url, exc)
             return False
@@ -122,12 +132,10 @@ class Mock:
         Args:
             fixture (dict): the data, in the mock's own shape.
         """
-        if self.fixtures is None:
+        if not self.spawned:
             raise ValueError("another env runs this mock and loads its data")
-        path = anyio.Path(self.fixtures / "company.json")
-        await path.write_text(json.dumps(fixture))
         response = await self.http.post(
-            "/reset", json={"fixture": "company"}, timeout=LOAD_SECONDS
+            "/reset", json=reset_body(fixture), timeout=LOAD_SECONDS
         )
         response.raise_for_status()
 
@@ -139,7 +147,7 @@ class Mock:
             rows (dict): each table's rows.
         """
         response = await self.http.put(
-            "/_kit/rows", json=rows, timeout=LOAD_SECONDS
+            "/_world/rows", json=rows, timeout=LOAD_SECONDS
         )
         response.raise_for_status()
 
@@ -149,5 +157,5 @@ class Mock:
         Args:
             now (str): the time, with its offset.
         """
-        response = await self.http.post("/_kit/clock", json={"now": now})
+        response = await self.http.post("/_world/clock", json={"now": now})
         response.raise_for_status()

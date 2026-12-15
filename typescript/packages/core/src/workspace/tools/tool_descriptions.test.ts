@@ -1,0 +1,152 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import { describe, expect, it } from 'vitest'
+import { CLIFunction } from '../cli/functions.ts'
+import {
+  CODE_EXECUTE_DESCRIPTION,
+  FUNCTION_LIST_LIMIT,
+  codeExecuteDescription,
+  signature,
+} from './tool_descriptions.ts'
+
+function functionOf(name: string, description = ''): CLIFunction {
+  const schema = {
+    type: 'object',
+    properties: { weight: {}, service: {} },
+    required: ['weight'],
+  }
+  return new CLIFunction(name, [name], description, schema, () => [])
+}
+
+describe('signature', () => {
+  it('lists a function by its name, its keys and its first line', () => {
+    const quote = functionOf('mcp__orders__quote', 'Price a shipment.\nIn dollars.')
+    expect(signature(quote)).toBe('mcp__orders__quote({weight, service?}): Price a shipment.')
+    expect(signature(functionOf('bare'))).toBe('bare({weight, service?})')
+  })
+})
+
+describe('codeExecuteDescription', () => {
+  it('says its runtimes, its mode and its functions', () => {
+    const quote = functionOf('mcp__orders__quote', 'Price a shipment.')
+    const table = new Map([[quote.name, quote]])
+    const said = codeExecuteDescription(table, ['monty'], 'claude_code').split('\n')
+    expect(said[0]).toBe(CODE_EXECUTE_DESCRIPTION)
+    expect(said[1]).toContain('Python')
+    expect(said.join('\n')).not.toContain('JavaScript')
+    expect(said[2]).toContain('raises an exception')
+    expect(said[3]).toContain('await NAME')
+    expect(said.slice(4, 6)).toEqual([
+      'Functions (? marks an optional key):',
+      '- mcp__orders__quote({weight, service?}): Price a shipment.',
+    ])
+    expect(said.at(-1)).toContain('`COMMAND --help`')
+    const codex = codeExecuteDescription(table, ['monty', 'quickjs'], 'codex')
+    expect(codex).toContain('monty runs Python')
+    expect(codex).toContain('quickjs runs JavaScript')
+    expect(codex).toContain('isError')
+  })
+
+  it('names no function where none is installed', () => {
+    const python = codeExecuteDescription(new Map(), ['monty'], 'codex')
+    expect(python).toContain('print(value)')
+    expect(python).not.toContain('Functions')
+    const js = codeExecuteDescription(new Map(), ['quickjs'], 'codex')
+    expect(js).toContain('text(value)')
+    expect(js).not.toContain('Python')
+    expect(codeExecuteDescription(new Map(), ['quickjs'], 'claude_code')).toContain('log(...)')
+  })
+
+  it('defers Codex JavaScript declarations to the live catalog', () => {
+    const quote = functionOf('quote', 'A long description. '.repeat(100))
+    const makeTool = (name: string) =>
+      new CLIFunction(
+        name,
+        ['orders', name],
+        quote.description,
+        quote.inputSchema,
+        quote.lower,
+        null,
+        {
+          name,
+          description: quote.description,
+          inputSchema: quote.inputSchema,
+          annotations: {},
+        },
+      )
+    const table = new Map([[quote.name, makeTool(quote.name)]])
+    const js = codeExecuteDescription(table, ['quickjs'], 'codex')
+    for (const part of [
+      'ALL_TOOLS',
+      'text(value)',
+      'isError',
+      'Promise.all',
+      'tools.tool_search',
+      'tool_search(args:',
+      'query: string;',
+      'undefined',
+      'store(key, value)',
+      'load(key)',
+    ])
+      expect(js).toContain(part)
+    for (const part of [
+      'A long description',
+      'quote',
+      'CLI',
+      'shell',
+      'inputSchema',
+      'Functions (',
+    ])
+      expect(js).not.toContain(part)
+    const python = codeExecuteDescription(table, ['monty'], 'codex')
+    expect(python).toContain("result['content']")
+    expect(python).not.toContain('result.content')
+    const claude = codeExecuteDescription(table, ['quickjs'], 'claude_code')
+    expect(claude).toContain('log(...)')
+    expect(claude).not.toContain('isError')
+
+    const many = new Map<string, CLIFunction>()
+    for (let i = 0; i < 100; i++) {
+      const name = 'q' + String(i)
+      many.set(name, makeTool(name))
+    }
+    const long = codeExecuteDescription(many, ['quickjs'], 'codex')
+    expect(long).toBe(js)
+    expect(codeExecuteDescription(new Map(), ['quickjs'], 'codex')).toBe(js)
+    const mixed = codeExecuteDescription(
+      new Map([['ship', functionOf('ship', 'Ship now.')], ...table]),
+      ['quickjs'],
+      'codex',
+    )
+    expect(mixed).toBe(js)
+  })
+
+  it('ends a long function list with a count of the rest', () => {
+    const many = new Map(
+      Array.from({ length: 100 }, (_, index): [string, CLIFunction] => {
+        const name = `f${String(index)}`
+        return [name, functionOf(name, 'x'.repeat(100))]
+      }),
+    )
+    const said = codeExecuteDescription(many, ['monty'], 'claude_code').split('\n')
+    const listed = said.filter((line) => line.startsWith('- f'))
+    expect(listed.length).toBeGreaterThan(0)
+    expect(listed.length).toBeLessThan(100)
+    expect(said.at(-2)).toBe(`- and ${String(100 - listed.length)} more`)
+    expect(listed.reduce((sum, line) => sum + line.length + 1, 0)).toBeLessThanOrEqual(
+      FUNCTION_LIST_LIMIT,
+    )
+  })
+})

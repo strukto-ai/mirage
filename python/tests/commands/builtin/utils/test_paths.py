@@ -23,7 +23,6 @@ from mirage.commands.builtin.utils.paths import (
     dispatch_stat,
     dot_refusal,
     followed_target,
-    hidden_walk,
     link_follow,
     link_target,
     read_hit_a_dir,
@@ -202,14 +201,10 @@ def test_a_target_names_the_file_its_links_lead_to():
 
 @pytest.mark.asyncio
 async def test_a_dot_walk_through_a_link_loop_is_eloop():
-    # A link loop met while walking a path's dots is ELOOP, for the hides'
-    # walk and the kernel's alike.
     typed = PathSpec.from_str_path("/data/lnk/../f", cwd="/")
 
     async def stat(path: PathSpec) -> FileStat:
         return FileStat(name="d", type=FileType.DIRECTORY)
 
-    hidden = hidden_walk(typed, _looping, lambda path: True)
     refused = await dot_refusal(stat, typed, _looping)
-    assert hidden is not None and hidden.errno == errno.ELOOP
     assert refused is not None and refused.errno == errno.ELOOP

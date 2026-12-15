@@ -60,17 +60,23 @@ afterAll(() => {
   rmSync(outdir, { recursive: true, force: true })
 })
 
-it('fits the upload limit', () => {
-  expect(total(files)).toBeLessThan(LIMIT)
-})
+// Monty beside every CLI's engine passes the limit as written, so the
+// quickstart sets `minify` for a Worker that carries them all.
+it('fits the upload limit with every CLI and Monty, minified', () => {
+  const into = mkdtempSync(join(tmpdir(), 'mirage-cloudflare-bundle-minified-'))
+  try {
+    expect(total(dryRun(into, './wrangler.toml', ['--minify']))).toBeLessThan(LIMIT)
+  } finally {
+    rmSync(into, { recursive: true, force: true })
+  }
+}, 180_000)
 
-// The `1password` source's core takes a Worker that also carries the
-// rest past the limit unminified, so the quickstart sets `minify`.
-it('fits the upload limit with the 1password source, minified', () => {
+// The `1password` source's core, Monty and the engines do not all fit in
+// one Worker, so this one carries the engines and no Monty.
+it('fits the upload limit with the 1password source and every engine', () => {
   const into = mkdtempSync(join(tmpdir(), 'mirage-cloudflare-bundle-1password-'))
   try {
     const sizes = dryRun(into, './bundle_onepassword.toml', [
-      '--minify',
       '--alias',
       `@1password/sdk-core:${path('../src/generated/onepassword_core.js')}`,
     ])
@@ -106,7 +112,7 @@ it('carries the file server a machine mounts, with ssh2 in it', () => {
   expect(script).toContain('ssh2/lib/protocol/SFTP.js')
 })
 
-it('ships no engine a Worker did not import through its clis/ entry', () => {
+it('ships no engine a Worker did not import through its entry', () => {
   const into = mkdtempSync(join(tmpdir(), 'mirage-cloudflare-bundle-bare-'))
   try {
     const names = [...dryRun(into, './bundle_bare.toml', []).keys()]
@@ -115,10 +121,14 @@ it('ships no engine a Worker did not import through its clis/ entry', () => {
       'mirage_gh.wasm',
       'mirage_pdf.wasm',
       'mirage_office_catalog.wasm',
+      'monty.component.core.wasm',
     ]) {
       expect(names.some((name) => name.endsWith(module))).toBe(false)
     }
     expect(names.some((name) => name.endsWith('mirage_rs.wasm'))).toBe(true)
+    const script = readFileSync(join(into, 'bundle_bare.js'), 'latin1')
+    expect(script).toContain('__name(this, "MontyRuntime")')
+    expect(script).not.toContain('serveDispatch')
   } finally {
     rmSync(into, { recursive: true, force: true })
   }
@@ -139,6 +149,7 @@ it('keeps the officecli help catalog out of mirage_rs.wasm', () => {
 
 it('ships neither QuickJS nor Pyodide, which a Worker cannot run', () => {
   expect([...files.keys()].some((name) => name.includes('qjs'))).toBe(false)
+  expect([...files.keys()].some((name) => name.endsWith('monty.component.core.wasm'))).toBe(true)
   const script = readFileSync(join(outdir, 'corpus.js'), 'latin1')
   expect(script).toContain('__name(this, "MontyRuntime")')
   for (const engine of ['QuickJsRuntime', 'PyodideRuntime']) {

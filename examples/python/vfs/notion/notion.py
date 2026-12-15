@@ -17,15 +17,15 @@ import os
 import shlex
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.commands.cli.builtin.ntn import NTN
-from mirage.types import PathSpec
 from mirage.vfs.notion import NotionConfig, NotionVFS
 
 load_dotenv(".env.development")
 
-config = NotionConfig(api_key=os.environ["NOTION_API_KEY"])
+config = NotionConfig(api_key=SecretStr(os.environ["NOTION_API_KEY"]))
 vfs = NotionVFS(config=config)
 
 
@@ -73,25 +73,6 @@ async def explore_pages(ws: Workspace) -> None:
     await run(ws, f"tail -n 5 {shlex.quote(f'{base}/page.json')}")
     await run(ws, f"wc -l {shlex.quote(f'{base}/page.json')}")
     await run(ws, f"stat {shlex.quote(f'{base}/page.json')}")
-
-    # chmod/chown/touch never hit the Notion API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print(f"=== metadata overlay on {base}/page.json ===")
-    meta_res = await ws.shell(
-        f"chmod 640 {shlex.quote(f'{base}/page.json')}"
-        f" && chown 500:nogroup {shlex.quote(f'{base}/page.json')}"
-        f" && touch -t 202601021530 {shlex.quote(f'{base}/page.json')}"
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path(f"{base}/page.json")
-    )
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
     await run(ws, f'jq ".title" {shlex.quote(f"{base}/page.json")}')
     await run(ws, f'jq ".page_id" {shlex.quote(f"{base}/page.json")}')
     await run(ws, f'jq ".parent_type" {shlex.quote(f"{base}/page.json")}')

@@ -1,14 +1,13 @@
 ---
-title: Adding a New VFS in Python
-sidebarTitle: Adding a New VFS
+title: Build a VFS in Python
+sidebarTitle: Build a custom VFS
 icon: plus
-description: "Write a Python VFS with readdir, read and stat to mount a service Mirage does not ship, then add writes, search and a name for YAML configs."
+description: Mount a service as files by extending BaseVFS.
 ---
 
-A VFS is a class that extends `BaseVFS`. Define `readdir`, `read` and `stat`,
-and `ls`, `cat`, `grep`, `find`, `head`, `wc` and the other read commands work
-on the service. [Custom VFS](/home/setup/vfs/new) lists every method, with
-examples for a writable VFS and for grep on the service's own search.
+Implement `readdir`, `stat` and `read` to run `ls`, `cat`, `find` and `grep`
+on your service. See [Build a custom VFS](/home/setup/vfs/new) for a
+complete example with writes.
 
 ## Write one
 
@@ -61,34 +60,27 @@ costs one request. Use `path.vfs_path` to address the service and
 `path.virtual` for the workspace path. Set `FileStat.size` to the length of
 the bytes `read` returns, or `None` when it is unknown.
 
-## Add functions as the service grows
+## Optional methods
 
-Every other function is optional. Define one, and the commands that need it
-start working; leave it out, and those commands answer
-`Operation not supported`.
+To save requests, use [`search_files`](/home/integration/search#search_files)
+for an index, [`read_many`](/home/integration/lines#read_many) for bulk reads
+or [`read_tree`](/home/integration/walks#read_tree) for a recursive listing.
+These methods are optional.
 
 | Functions | Enables |
 | --- | --- |
 | `write`, `append`, `create`, `truncate` | `>`, `>>`, `touch`, `truncate`, `sed -i` |
 | `mkdir`, `rmdir`, `unlink`, `rm_r`, `rename`, `copy`, `dir_copy`, `setattr` | `mkdir`, `rm`, `mv`, `cp`, `chmod`, `touch -d` |
-| `files_containing`, `lines_containing` | [Search](/home/integration/search) for `grep` and `rg` from the service's own index |
-| `first_lines`, `last_lines`, `line_count`, `checksum`, `read_tree` | Fast `head`, `tail`, `wc -l`, `md5sum`, `find` ([Lines](/home/integration/lines), [Walks](/home/integration/walks)) |
 | `delta_hook` | [Notifications](/home/notifications#poll) from the service's change feed |
 
 The mount mode still decides whether a write may run. `read` may return an
 async iterator of bytes for a large file, and `write` receives one when a
 program's output streams into the mount.
 
-## Plug in the service's search
+## Search S3 with Elasticsearch
 
-`files_containing` and `lines_containing` hand Mirage the service's own search.
-`grep` and `rg` ask them which files or lines can hold the text and read only
-those; they still match every line themselves, so the output is the same as a
-full read. `before_full_walk` can refuse a command that would walk the whole tree.
-
-For example, an S3 bucket whose objects are indexed in Elasticsearch under
-their keys, by whatever indexes the bucket (such as a function on S3 events).
-Subclass the built-in `S3VFS` and answer from the index:
+This S3 bucket has an Elasticsearch index keyed by object path.
+Implement `files_containing` to query one word at a time for `grep -rw` and `rg -w`.
 
 ```python
 from elasticsearch import AsyncElasticsearch
@@ -135,35 +127,13 @@ ws = Workspace({"/s3/": (vfs, MountMode.READ)})
 await ws.shell("grep -rlw outage /s3/")
 ```
 
-`grep -rlw outage /s3/` reads only the objects Elasticsearch names. Elasticsearch
-ignores case, so it may name more than grep prints; grep checks each line and
-drops the rest. `grep -rl outage` without `-w` gets `None` and reads every
-object, so `outages` still matches. The mount is read-only because a write
-through Mirage would leave the index behind. The answer is only as complete
-as the index: grep skips an object written elsewhere that Elasticsearch has
-not indexed yet, so return `None` while the indexer lags.
+`grep -rlw outage /s3/` checks the objects Elasticsearch returns. Without
+`-w`, `outage` must match `outages` too, so the method returns `None` and
+Mirage checks every object. `whole_word_search` tells agents to use `-w`.
 
-| Function | Asked by | Answers |
-| --- | --- | --- |
-| `files_containing(path, text, *, whole_word, ignore_case)` | `grep -r`, `rg` on a folder | The files under `path` that may hold `text`, or `None` to read every file |
-| `lines_containing(path, text, *, ignore_case)` | `grep`, `rg` on one file | The lines that may hold `text`, in file order, or `None` to read the file |
-| `before_full_walk(path, *, files)` | `tar -c`, `cp -r`, `rm -r`, `chmod -R`, `diff -r` | Nothing to let the walk run; raise `ValueError` to refuse it |
-
-- Answer more files than needed, never fewer: an extra file costs one read,
-  a missing one is a wrong answer. Return `None` whenever the answer may be
-  incomplete, such as a truncated result or an index that lags writes.
-- A search that matches only whole words, as Elasticsearch does, returns
-  `None` unless `whole_word` is set, and sets `whole_word_search = True` so
-  the mount's VFS.md tells the agent to use `grep -w`.
-- Set `searchable` to the globs the search covers, such as
-  `("*/*.json",)`; a file outside them is always read.
-- `walk_limit` caps how many files one command walks, 1000 by default.
-
-[Search](/home/integration/search) lists which patterns and flags reach these
-functions, and which built-in VFSs answer them.
-
-A service action that is not a file, such as a JQL search or adding a
-comment to an issue, belongs in a [CLI](/python/cli/new), next to the mount.
+Keep the index current. Return `None` if a write hasn't been indexed
+or the result is incomplete. See [Search](/home/integration/search)
+for other query types and limits.
 
 ## Answer the search CLI
 

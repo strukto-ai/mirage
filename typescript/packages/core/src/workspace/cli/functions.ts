@@ -1,0 +1,1029 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import { MCPAccessor } from '../../accessor/mcp.ts'
+import { bindCaller, currentCaller } from '../../context/session_context.ts'
+import { guardOutput } from '../../commands/builtin/utils/limit.ts'
+import { CommandTimeoutError } from '../../errors/types.ts'
+import { LINE_NAME, lineTimeout, resolveLimit } from '../../policy/builtin/output_cap.ts'
+import { runWithEgress } from '../../io/gateway.ts'
+import { opQuestion } from '../../policy/decisions.ts'
+import { postCommandGate, postExecuteGate } from '../../policy/policies.ts'
+import type { CommandContext } from '../../policy/types.ts'
+import { resolved } from '../node/admission.ts'
+import { ExecutionNode } from '../types.ts'
+import type { MCPTool } from '../../commands/cli/mcp/types.ts'
+import { flagLeaf, takesFlags } from '../../commands/cli/source.ts'
+import type { FlagInput, FlagKind } from '../../commands/cli/types.ts'
+import { ownsArgv } from '../../commands/cli/walk.ts'
+import { argumentDest } from '../../commands/spec/compile.ts'
+import { type Argument, CommandSpec, type CommandSpecInit } from '../../commands/spec/types.ts'
+import { compactJsonText } from '../../core/render/json.ts'
+import { type IOResult, materialize } from '../../io/types.ts'
+import { FunctionError } from '../../runtime/errors.ts'
+import type { CodeMode, FunctionCall } from '../../runtime/types.ts'
+import { shellJoin } from '../../shell/join.ts'
+import { type JsonValue, Limit, underCeiling } from '../../types.ts'
+import { atDeadline, hasAborted, makeAbortError, runCancellable } from '../../utils/abort.ts'
+import { getLogger } from '../../utils/log.ts'
+import { compareCodePoints } from '../../utils/sort.ts'
+import { entryNode, leaves } from '../documentation/entry.ts'
+import { allowed } from '../documentation/render.ts'
+import { contextWords, readLine } from '../executor/command/reading.ts'
+import type { MountRegistry } from '../mount/registry.ts'
+import type { SessionState } from '../session/session.ts'
+import { TOOL_NAMES } from '../tools/constants.ts'
+import { catalog, search } from './discovery.ts'
+import type { Activity } from '../../utils/activity.ts'
+import type { CLIInstall, CLIInvocation, CLIShell, MCPInstall } from './types.ts'
+
+const logger = getLogger('mirage.workspace.cli.functions')
+const DEC = new TextDecoder()
+
+/** The one property of a subcommand whose arguments no schema states: its words as typed. */
+export const WORDS_KEY = 'args'
+
+/** Prefix for generated names and disambiguated MCP tools. */
+export const PREFIX = 'mcp'
+
+const WORDS_SCHEMA: Readonly<Record<string, JsonValue>> = {
+  type: 'object',
+  properties: {
+    [WORDS_KEY]: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'The words after the subcommand, as typed.',
+    },
+  },
+}
+
+/** The two values an option that spells its boolean out takes: `--draft=false`. */
+const SPELLED: ReadonlySet<string> = new Set(['true', 'false'])
+
+const SCALARS: Readonly<Record<Exclude<FlagKind, 'json'>, string>> = {
+  str: 'string',
+  int: 'integer',
+  float: 'number',
+  bool: 'boolean',
+}
+
+/**
+ * One subcommand of an installed CLI as a function a program calls.
+ * Mirrors Python's `CLIFunction`.
+ */
+export class CLIFunction {
+  /**
+   * @param name what a program calls it by, `mcp__gh__pr_list`.
+   * @param words the words its line opens with: the installed name, then
+   *   its verbs.
+   * @param description what the subcommand does.
+   * @param inputSchema the JSON schema of the one object it takes.
+   * @param lower the words that object becomes after `words`; throws for
+   *   one it cannot spell.
+   * @param opening the words the line opens with in place of `words`, each
+   *   command's own options after its word, for a subcommand under commands
+   *   that take options; null when none does.
+   * @param hidden identity of a tool-only registration, without retaining
+   *   its accessor or credentials in the catalog.
+   */
+  constructor(
+    readonly name: string,
+    readonly words: readonly string[],
+    readonly description: string,
+    readonly inputSchema: Readonly<Record<string, JsonValue>>,
+    readonly lower: (given: Readonly<Record<string, JsonValue>>) => string[],
+    readonly opening: ((given: Readonly<Record<string, JsonValue>>) => string[]) | null = null,
+    readonly tool?: MCPTool,
+    readonly hidden?: Activity,
+  ) {}
+
+  get definition(): Readonly<Record<string, JsonValue>> | undefined {
+    if (!this.tool) return undefined
+    return {
+      ...(this.tool.definition ?? {
+        description: this.description,
+        inputSchema: this.inputSchema,
+        annotations: this.tool.annotations,
+      }),
+      name: this.name,
+    }
+  }
+
+  /** The shell line a call with `given` runs; throws for an argument the subcommand cannot take. */
+  line(given: Readonly<Record<string, JsonValue>>): string {
+    return shellJoin(this.argv(given))
+  }
+
+  /** The literal words of one call, before shell quoting. */
+  argv(given: Readonly<Record<string, JsonValue>>): string[] {
+    const opening = this.opening === null ? this.words : this.opening(given)
+    return [...opening, ...this.lower(given)]
+  }
+}
+
+/**
+ * The parts joined by `__` as one identifier of Python and of JavaScript:
+ * every other character reads `_`. Mirrors Python's `identifier`.
+ */
+export function identifier(...parts: string[]): string {
+  const joined = parts.map((part) => part.replace(/[^0-9A-Za-z_]/g, '_')).join('__')
+  return /^[0-9]/.test(joined) ? `_${joined}` : joined
+}
+
+function word(kind: FlagKind, option: string, value: JsonValue): string {
+  if (kind === 'json') return compactJsonText(value)
+  if (kind === 'bool') {
+    if (typeof value !== 'boolean') throw new Error(`${option}: expected true or false`)
+    return value ? 'true' : 'false'
+  }
+  if (typeof value !== 'string' && typeof value !== 'number')
+    throw new Error(`${option}: expected a ${SCALARS[kind]}`)
+  return typeof value === 'string' ? value : compactJsonText(value)
+}
+
+// A long option carries its value attached, so one opening with a dash is
+// never read as another option.
+function valued(option: string, text: string): string[] {
+  return option.startsWith('--') ? [`${option}=${text}`] : [option, text]
+}
+
+/**
+ * The words an object becomes on a subcommand that takes one option or
+ * operand per property: the inverse of `flagObject`. A null property is
+ * left out, but sent as `null` to an option that takes JSON; an empty list
+ * is sent by the option's `--no-` spelling, and left out by an option that
+ * has none. Throws for a property the subcommand does not have, or a value
+ * its option cannot carry. Mirrors Python's `flag_words`.
+ *
+ * @param inputs the subcommand's options that take a value, or are true
+ *   and false by two spellings.
+ * @param switches each property that is true by its option alone, and
+ *   that option.
+ * @param operands the properties its operands take, in the order the line
+ *   gives them.
+ * @param given the object.
+ */
+export function flagWords(
+  inputs: readonly FlagInput[],
+  switches: Readonly<Record<string, string>>,
+  operands: readonly string[],
+  given: Readonly<Record<string, JsonValue>>,
+): string[] {
+  const known = new Set([...inputs.map((flag) => flag.key), ...Object.keys(switches), ...operands])
+  const unknown = Object.keys(given).filter((key) => !known.has(key))
+  if (unknown.length > 0) throw new Error(`unknown argument: ${unknown.join(', ')}`)
+  const words: string[] = []
+  for (const [key, option] of Object.entries(switches)) {
+    const value = given[key]
+    if (value === undefined || value === null) continue
+    if (typeof value !== 'boolean') throw new Error(`${option}: expected true or false`)
+    if (value) words.push(option)
+  }
+  for (const flag of inputs) {
+    const value = given[flag.key]
+    if (value === undefined) continue
+    if (value === null) {
+      if (Object.hasOwn(given, flag.key) && flag.kind === 'json')
+        words.push(...valued(flag.option, 'null'))
+      continue
+    }
+    if (flag.negation !== null && !flag.many) {
+      if (typeof value !== 'boolean') throw new Error(`${flag.option}: expected true or false`)
+      words.push(value ? flag.option : flag.negation)
+      continue
+    }
+    if (flag.many && Array.isArray(value) && value.length === 0) {
+      if (flag.negation !== null) words.push(flag.negation)
+      continue
+    }
+    const values = flag.many && Array.isArray(value) ? value : [value]
+    if (flag.bareWhenOne && flag.negation !== null && Array.isArray(value) && value.length === 1) {
+      words.push(flag.negation)
+    }
+    for (const item of values)
+      words.push(...valued(flag.option, word(flag.kind, flag.option, item)))
+  }
+  const tail: string[] = []
+  for (const key of operands) {
+    const value = given[key]
+    if (value === undefined || value === null) continue
+    for (const item of Array.isArray(value) ? value : [value]) tail.push(word('str', key, item))
+  }
+  return tail.length > 0 ? [...words, '--', ...tail] : words
+}
+
+/** The one word an object is on a subcommand that takes it as JSON. Mirrors Python's `json_words`. */
+export function jsonWords(given: Readonly<Record<string, JsonValue>>): string[] {
+  return [compactJsonText({ ...given })]
+}
+
+/**
+ * The words of a subcommand that takes them as typed, under `WORDS_KEY`;
+ * throws for anything but a list of strings there. Mirrors Python's
+ * `typed_words`.
+ */
+export function typedWords(given: Readonly<Record<string, JsonValue>>): string[] {
+  const words = given[WORDS_KEY] ?? []
+  if (
+    Object.keys(given).some((key) => key !== WORDS_KEY) ||
+    !Array.isArray(words) ||
+    !words.every((one) => typeof one === 'string')
+  )
+    throw new Error(`takes ${WORDS_KEY}, a list of strings`)
+  return words
+}
+
+function kind(argument: Argument): FlagKind {
+  if (argument.metavar === 'JSON') return 'json'
+  if (argument.type === 'int') return 'int'
+  return argument.type === 'float' ? 'float' : 'str'
+}
+
+function property(argument: Argument, of: FlagKind, many: boolean): JsonValue {
+  const one: Record<string, JsonValue> = of === 'json' ? {} : { type: SCALARS[of] }
+  if (argument.choices.length > 0 && of === 'str') one.enum = [...argument.choices]
+  const shown: Record<string, JsonValue> = many ? { type: 'array', items: one } : one
+  if (argument.help) shown.description = argument.help
+  return shown
+}
+
+function spelledBoolean(argument: Argument): boolean {
+  return (
+    argument.action === 'store' &&
+    argument.nargs === '?' &&
+    argument.attachedOnly &&
+    argument.choices.length === SPELLED.size &&
+    argument.choices.every((choice) => SPELLED.has(choice)) &&
+    argumentDest(argument).startsWith('--')
+  )
+}
+
+function keyOf(argument: Argument): string {
+  const spelled = argumentDest(argument)
+  return spelled.startsWith('-')
+    ? identifier(spelled.replace(/^-+/, ''))
+    : identifier(spelled).toLowerCase()
+}
+
+/**
+ * Whether one property per argument states a subcommand: every argument is
+ * a plain one (`entryNode`), or an option that is true alone and spells its
+ * value out attached, `--draft` and `--draft=false`, and no two arguments
+ * read as one property. Mirrors Python's `takes_properties`.
+ */
+export function takesProperties(leaf: CommandSpec): boolean {
+  const keys = leaf.arguments.map(keyOf)
+  const plain = leaf.arguments.filter((argument) => !spelledBoolean(argument))
+  const init: CommandSpecInit = leaf
+  return (
+    new Set(keys).size === keys.length && entryNode(new CommandSpec({ ...init, arguments: plain }))
+  )
+}
+
+/**
+ * A subcommand that parses its line through its spec, as a function: one
+ * property per option, named as its long spelling reads with underscores,
+ * and one per operand, named in lower case. A boolean option is true or
+ * false, its `--no-` twin false; one that repeats and an operand that takes
+ * several are lists. An option of a command above it is a property too,
+ * unless the subcommand or a nearer command has one of the same name, and
+ * goes after that command's own word, as each command reads its options
+ * before the word that names the next. Mirrors Python's `spec_function`.
+ *
+ * @param name what a program calls it by.
+ * @param words the words its line opens with.
+ * @param spec the subcommand, one `takesProperties` holds for.
+ * @param parents the commands above it, the root first, one for each of
+ *   `words` before its last.
+ */
+export function specFunction(
+  name: string,
+  words: readonly string[],
+  spec: CommandSpec,
+  parents: readonly CommandSpec[] = [],
+): CLIFunction {
+  const options = new Set(
+    spec.arguments.map(argumentDest).filter((spelled) => spelled.startsWith('-')),
+  )
+  const properties: Record<string, JsonValue> = {}
+  const required: string[] = []
+  const inputs: FlagInput[] = []
+  const switches: Record<string, string> = {}
+  const operands: string[] = []
+  for (const argument of spec.arguments) {
+    const spelled = argumentDest(argument)
+    if (spelled === '--help' || spelled === '-h') continue
+    const key = keyOf(argument)
+    if (!spelled.startsWith('-')) {
+      const many = argument.nargs === '*' || argument.nargs === '+'
+      properties[key] = property(argument, kind(argument), many)
+      if (argument.nargs === null || argument.nargs === '+') required.push(key)
+      operands.push(key)
+      continue
+    }
+    if (spelledBoolean(argument)) {
+      properties[key] = {
+        type: 'boolean',
+        ...(argument.help ? { description: argument.help } : {}),
+      }
+      inputs.push({
+        option: spelled,
+        key,
+        kind: 'bool',
+        many: false,
+        bareWhenOne: false,
+        negation: null,
+        required: false,
+      })
+      continue
+    }
+    if (argument.action === 'store_true') {
+      if (spelled.startsWith('--no-') && options.has(`--${spelled.slice(5)}`)) continue
+      const negation = `--no-${spelled.slice(2)}`
+      properties[key] = {
+        type: 'boolean',
+        ...(argument.help ? { description: argument.help } : {}),
+      }
+      if (options.has(negation))
+        inputs.push({
+          option: spelled,
+          key,
+          kind: 'bool',
+          many: false,
+          bareWhenOne: false,
+          negation,
+          required: false,
+        })
+      else switches[key] = spelled
+      continue
+    }
+    const many = argument.action === 'append' || argument.action === 'extend'
+    const of = kind(argument)
+    properties[key] = property(argument, of, many)
+    if (argument.required) required.push(key)
+    inputs.push({
+      option: spelled,
+      key,
+      kind: of,
+      many,
+      bareWhenOne: false,
+      negation: null,
+      required: false,
+    })
+  }
+  const lower = (given: Readonly<Record<string, JsonValue>>): string[] =>
+    flagWords(inputs, switches, operands, given)
+  const levels = parents.map(optionsOf)
+  const owned = new Map<string, number>()
+  for (let index = levels.length - 1; index >= 0; index -= 1) {
+    const level = levels[index]
+    if (level === undefined || level === null) continue
+    const shown = level.inputSchema.properties
+    const wanted = level.inputSchema.required
+    const own = typeof shown === 'object' && shown !== null && !Array.isArray(shown) ? shown : {}
+    for (const [key, schema] of Object.entries(own)) {
+      if (Object.hasOwn(properties, key)) continue
+      properties[key] = schema
+      owned.set(key, index)
+      if (Array.isArray(wanted) && wanted.includes(key)) required.push(key)
+    }
+  }
+  return new CLIFunction(
+    name,
+    words,
+    spec.description ?? '',
+    { type: 'object', properties, ...(required.length > 0 ? { required } : {}) },
+    owned.size > 0 ? (given) => lower(unowned(owned, given)) : lower,
+    owned.size > 0 ? (given) => opened(words, levels, owned, given) : null,
+  )
+}
+
+function optionsOf(parent: CommandSpec): CLIFunction | null {
+  const init: CommandSpecInit = parent
+  const own = new CommandSpec({
+    ...init,
+    subcommands: [],
+    arguments: parent.arguments.filter((argument) => argumentDest(argument).startsWith('-')),
+  })
+  if (own.arguments.length === 0 || !takesProperties(own)) return null
+  return specFunction('', [], own)
+}
+
+function unowned(
+  owned: ReadonlyMap<string, number>,
+  given: Readonly<Record<string, JsonValue>>,
+): Record<string, JsonValue> {
+  return Object.fromEntries(Object.entries(given).filter(([key]) => !owned.has(key)))
+}
+
+function opened(
+  words: readonly string[],
+  levels: readonly (CLIFunction | null)[],
+  owned: ReadonlyMap<string, number>,
+  given: Readonly<Record<string, JsonValue>>,
+): string[] {
+  const out: string[] = []
+  words.forEach((word, index) => {
+    out.push(word)
+    const level = levels[index] ?? null
+    if (level !== null)
+      out.push(
+        ...level.lower(
+          Object.fromEntries(Object.entries(given).filter(([key]) => owned.get(key) === index)),
+        ),
+      )
+  })
+  return out
+}
+
+/**
+ * A subcommand built from a schema (an MCP tool, an OpenAPI operation, a
+ * script's function), which takes that schema's object: as one option per
+ * property under `flags`, as its build made them, else as one JSON word.
+ */
+function sourced(
+  name: string,
+  words: readonly string[],
+  description: string,
+  schema: Readonly<Record<string, JsonValue>>,
+  flags: boolean,
+): CLIFunction {
+  if (!flags) return new CLIFunction(name, words, description, schema, jsonWords)
+  const inputs = flagLeaf('', '', schema)[1]
+  return new CLIFunction(name, words, description, schema, (given) =>
+    flagWords(inputs, {}, [], given),
+  )
+}
+
+/** The native tools or generated functions of one registration. */
+export function functionsOf(install: CLIInstall | MCPInstall): CLIFunction[] {
+  const head = install.name
+  if ('source' in install)
+    return install.source.tools.map(
+      (tool) =>
+        new CLIFunction(
+          tool.name,
+          [head, tool.name],
+          tool.description,
+          tool.inputSchema,
+          jsonWords,
+          null,
+          tool,
+        ),
+    )
+  const cli = install.cli
+  const mcp = cli.mcp
+  if (mcp !== null)
+    return mcp.tools.map((tool) => {
+      const fn = sourced(
+        tool.name,
+        [head, tool.name.replaceAll('_', '-')],
+        tool.description,
+        tool.inputSchema,
+        mcp.flags !== false && takesFlags(tool.inputSchema),
+      )
+      return new CLIFunction(
+        fn.name,
+        fn.words,
+        fn.description,
+        fn.inputSchema,
+        fn.lower,
+        null,
+        tool,
+      )
+    })
+  const openapi = cli.openapi
+  if (openapi !== null)
+    return openapi.operations.map((operation) =>
+      sourced(
+        identifier(PREFIX, head, operation.name),
+        [head, operation.name],
+        operation.description,
+        operation.inputSchema,
+        openapi.flags !== false,
+      ),
+    )
+  const functions = cli.functions
+  if (functions !== null)
+    return functions.functions.map((one) =>
+      sourced(
+        identifier(PREFIX, head, one.name),
+        [head, one.name.replaceAll('_', '-')],
+        one.description,
+        one.inputSchema,
+        true,
+      ),
+    )
+  const found: CLIFunction[] = []
+  for (const [path, leaf] of leaves(cli.spec)) {
+    const name = identifier(PREFIX, head, path.length > 0 ? path.join('_') : head)
+    const words = [head, ...path]
+    found.push(
+      ownsArgv(cli) || !takesProperties(leaf)
+        ? new CLIFunction(name, words, leaf.description ?? '', WORDS_SCHEMA, typedWords)
+        : specFunction(name, words, leaf, parentsOf(cli.spec, path)),
+    )
+  }
+  return found
+}
+
+function parentsOf(root: CommandSpec, path: readonly string[]): CommandSpec[] {
+  const chain: CommandSpec[] = []
+  let node = root
+  for (const verb of path) {
+    chain.push(node)
+    const next = node.subcommands.find((child) => child.name === verb)
+    if (next === undefined) break
+    node = next
+  }
+  return chain
+}
+
+/**
+ * Resolve naming collisions before filtering. A name must never call
+ * different operations in a program and over MCP.
+ */
+export function installedFunctions(
+  installs: ReadonlyMap<string, CLIInstall | MCPInstall>,
+  target: 'code' | 'mcp' | 'codex' = 'code',
+): Map<string, CLIFunction> {
+  const table = new Map<string, CLIFunction>()
+  const taken = new Set<string>([
+    ...TOOL_NAMES,
+    'tool_search',
+    'store',
+    'load',
+    'text',
+    'exit',
+    'log',
+    'tools',
+  ])
+  const operations = [...installs.keys()].sort(compareCodePoints).flatMap((name) => {
+    const install = installs.get(name)
+    return install === undefined ? [] : functionsOf(install).map((fn) => ({ install, fn }))
+  })
+  const seen = new Set<string>()
+  for (const { fn } of operations) {
+    if (target === 'codex' && fn.tool) continue
+    if (seen.has(fn.name)) taken.add(fn.name)
+    seen.add(fn.name)
+  }
+  const claimed = new Set<string>()
+  for (const { install, fn } of operations) {
+    const source = 'source' in install ? install.source : install.cli.mcp
+    const one =
+      fn.tool && (target === 'codex' || taken.has(fn.name))
+        ? qualified(fn, seen, target === 'codex' ? source?.server : undefined)
+        : fn
+    seen.add(one.name)
+    if (claimed.has(one.name)) {
+      logger.debug?.(`function ${one.name} of ${install.name} is already registered`)
+      continue
+    }
+    claimed.add(one.name)
+    if (target === 'mcp' ? install.mcp === true : install.codeMode !== false)
+      table.set(
+        one.name,
+        'cli' in install && install.shellEnabled === false
+          ? new CLIFunction(
+              one.name,
+              one.words,
+              one.description,
+              one.inputSchema,
+              one.lower,
+              one.opening,
+              one.tool,
+              install.activity,
+            )
+          : one,
+      )
+  }
+  return table
+}
+
+const PYTHON_RESERVED = new Set(
+  `False None True and as assert async await break class continue def del elif else except
+finally for from global if import in is lambda nonlocal not or pass raise return try while
+with yield abs all any ascii bin bool breakpoint bytearray bytes callable chr classmethod
+compile complex delattr dict dir divmod enumerate eval exec filter float format frozenset
+getattr globals hasattr hash help hex id input int isinstance issubclass iter len list
+locals map max memoryview min next object oct open ord pow print property range repr
+reversed round set setattr slice sorted staticmethod str sum super tuple type vars zip
+__import__`.split(/\s+/),
+)
+
+function qualified(fn: CLIFunction, taken: ReadonlySet<string>, server?: string): CLIFunction {
+  const base = identifier(PREFIX, server ?? fn.words[0] ?? '', fn.name)
+  let name = base
+  let index = 1
+  while (taken.has(name)) name = `${base}__${String(++index)}`
+  return new CLIFunction(
+    name,
+    fn.words,
+    fn.description,
+    fn.inputSchema,
+    fn.lower,
+    fn.opening,
+    fn.tool,
+    fn.hidden,
+  )
+}
+
+/** Give tools that shadow builtins or lack a Python identifier a callable name. */
+export function pythonFunctions(
+  functions: ReadonlyMap<string, CLIFunction>,
+): Map<string, CLIFunction> {
+  const taken = new Set(functions.keys())
+  const result = new Map<string, CLIFunction>()
+  for (const fn of functions.values()) {
+    const one =
+      fn.tool && (PYTHON_RESERVED.has(fn.name) || identifier(fn.name) !== fn.name)
+        ? qualified(fn, taken)
+        : fn
+    taken.add(one.name)
+    result.set(one.name, one)
+  }
+  return result
+}
+
+function parsed(text: string): JsonValue {
+  if (!text.startsWith('{') && !text.startsWith('[')) return text
+  try {
+    return JSON.parse(text) as JsonValue
+  } catch (error) {
+    logger.debug?.('a function answered text that opens like JSON and is not', error)
+    return text
+  }
+}
+
+/**
+ * Run one function call as its subcommand's own line in the calling session,
+ * so the session's profile, the policies and the limits judge it as they
+ * judge the typed line, and answer the way `mode`'s harness does.
+ *
+ * `claude_code` answers what the line printed, less its last newline, read
+ * as JSON when it is an object or a list, and a line that fails throws its
+ * error text (`FunctionError`). `codex` answers an MCP result,
+ * `{content: [{type: 'text', text}], isError}`, for a line that fails too.
+ * Mirrors Python's `call_function`.
+ */
+export async function callFunction(
+  one: CLIFunction,
+  given: Readonly<Record<string, JsonValue>>,
+  shell: CLIShell,
+  mode: CodeMode,
+  signal?: AbortSignal,
+): Promise<JsonValue> {
+  const [text, failed] = await invokeFunction(one, given, (line, call) => shell(line, call, signal))
+  if (mode === 'codex') return { content: [{ type: 'text', text }], isError: failed }
+  if (failed) throw new FunctionError(one.name, text)
+  return parsed(text)
+}
+
+/** Run one operation and return its text and failure flag. */
+export async function invokeFunction(
+  one: CLIFunction,
+  given: Readonly<Record<string, JsonValue>>,
+  shell: (
+    line: string,
+    cliCall?: CLIInvocation,
+  ) => Promise<Pick<IOResult, 'stdout' | 'stderr' | 'exitCode'>>,
+): Promise<[string, boolean]> {
+  let argv: string[]
+  try {
+    argv = one.argv(given)
+  } catch (error) {
+    return [`${one.words.join(' ')}: ${(error as Error).message}`, true]
+  }
+  const io = await shell(shellJoin(argv), one.hidden ? { activity: one.hidden, argv } : undefined)
+  const out = DEC.decode(await materialize(io.stdout))
+  const err = DEC.decode(await materialize(io.stderr))
+  const failed = io.exitCode !== 0
+  const said = failed ? err || out : out
+  return [said.endsWith('\n') ? said.slice(0, -1) : said, failed]
+}
+
+/** Render a text preview for clients that only consume text. */
+export function mcpText(result: Readonly<Record<string, JsonValue>>): string {
+  const parts: string[] = []
+  if (Array.isArray(result.content)) {
+    for (const item of result.content) {
+      if (
+        item &&
+        typeof item === 'object' &&
+        !Array.isArray(item) &&
+        item.type === 'text' &&
+        typeof item.text === 'string'
+      )
+        parts.push(item.text)
+    }
+  }
+  if (!parts.length && result.structuredContent !== undefined)
+    return compactJsonText(result.structuredContent)
+  return parts.join('\n').replace(/\n$/, '')
+}
+
+function failure(message: string): Record<string, JsonValue> {
+  return { content: [{ type: 'text', text: message }], isError: true }
+}
+
+/** Read declared arguments as the CLI would, keeping native-only
+ * properties together as a JSON operand. */
+function mcpWords(fn: CLIFunction, args: Readonly<Record<string, JsonValue>>): string[] {
+  if (fn.lower === jsonWords) return jsonWords(args)
+  const properties = fn.inputSchema.properties
+  const keys =
+    properties && typeof properties === 'object' && !Array.isArray(properties) ? properties : {}
+  const entries = Object.entries(args)
+  const options = Object.fromEntries(entries.filter(([key]) => Object.hasOwn(keys, key)))
+  const extra = entries.filter(([key]) => !Object.hasOwn(keys, key))
+  const words = fn.lower(options)
+  if (extra.length) words.push(compactJsonText(Object.fromEntries(extra)))
+  return words
+}
+
+/** Apply the line deadline to a direct call. A program already has one. */
+export async function directMcp(
+  registry: MountRegistry,
+  session: SessionState,
+  fn: CLIFunction,
+  args: Readonly<Record<string, JsonValue>>,
+  cancel: AbortSignal,
+): Promise<Record<string, JsonValue>> {
+  if (cancel.aborted) throw makeAbortError(cancel)
+  const seconds = underCeiling(
+    lineTimeout(registry.commandLimits, session.commandLimits),
+    registry.ceilings.maxLineSeconds,
+  )
+  const expiry = new AbortController()
+  const signal = AbortSignal.any([cancel, expiry.signal])
+  const disarm =
+    seconds === null
+      ? undefined
+      : atDeadline(seconds, () => {
+          expiry.abort()
+        })
+  try {
+    const result = await runCancellable(callMcp(registry, session, fn, args, signal), signal)
+    if (signal.aborted) throw makeAbortError(signal)
+    return result
+  } catch (error) {
+    if (hasAborted(cancel)) throw makeAbortError(cancel)
+    if (expiry.signal.aborted && seconds !== null)
+      return failure(new CommandTimeoutError(LINE_NAME, seconds).message)
+    throw error
+  } finally {
+    disarm?.()
+  }
+}
+
+/** Check the CLI's policy facts and send the original MCP arguments. */
+async function callMcp(
+  registry: MountRegistry,
+  session: SessionState,
+  fn: CLIFunction,
+  args: Readonly<Record<string, JsonValue>>,
+  signal?: AbortSignal,
+): Promise<Record<string, JsonValue>> {
+  const [name = ''] = fn.words
+  const tool = fn.tool
+  const install = registry.clis.registration(name)
+  if (!install || !tool) return failure(`${fn.name}: tool unavailable`)
+  const source = 'source' in install ? install.source : install.cli.mcp
+  const accessor = install.accessor
+  if (!source?.tools.includes(tool) || !(accessor instanceof MCPAccessor))
+    return failure(`${fn.name}: tool unavailable`)
+  const denied = failure(`${fn.name}: Permission denied`)
+  if (!allowed(session, registry, session.cwd, fn.words, false, true)) return denied
+  const release = install.activity.acquire()
+  try {
+    const { policies } = registry
+    const { sessionId } = session
+    const views = policies.views?.(sessionId, session)
+    let payload: Record<string, JsonValue>
+    let tokens: string[]
+    try {
+      payload = structuredClone(args)
+      tokens = [...fn.words, ...mcpWords(fn, payload)]
+    } catch (error) {
+      logger.debug?.('Invalid MCP arguments', error instanceof Error ? error.name : 'Error')
+      return failure(`${fn.name}: invalid MCP arguments`)
+    }
+    const argv = tokens.slice(1)
+    let grammar = registry
+    if ('cli' in install && install.shellEnabled === false) {
+      if (fn.hidden !== install.activity) return denied
+      grammar = Object.create(registry, {
+        clis: { value: registry.clis.forCall(install) },
+      }) as MountRegistry
+    }
+    const reading = 'cli' in install ? readLine(grammar, name, argv, argv, session.cwd) : null
+    if (
+      reading &&
+      (!reading.read ||
+        reading.program.length !== fn.words.length ||
+        reading.program.some((word, i) => word !== fn.words[i]))
+    )
+      return denied
+    const line = shellJoin(tokens)
+    const ctx: CommandContext = {
+      command: name,
+      paths: [],
+      argv,
+      cwd: session.cwd,
+      line,
+      sessionId,
+      tokens,
+      program: fn.words,
+      words: reading ? contextWords(name, reading, []) : [],
+      read: reading?.read ?? { path: fn.words, flags: [], operands: tokens.slice(-1) },
+      write: tool.annotations.readOnlyHint !== true,
+      ...views,
+    }
+    if (await resolved(ctx, await policies.preCommand(ctx), registry, signal, null)) return denied
+    const route = { line, commands: [ctx], sessionId, ...views }
+    const [action] = await policies.preExecute(route, true)
+    if (action?.kind === 'ask') {
+      if (await registry.decisions.resolve(...opQuestion(route, action), signal)) return denied
+    } else if (action) return denied
+    let result: Record<string, JsonValue>
+    try {
+      result = (await bindCaller({ ...currentCaller(), command: name, invocation: ctx }, () =>
+        runWithEgress(
+          registry.networkOf(session.network),
+          policies,
+          () => accessor.callTool(tool.name, payload, signal),
+          sessionId,
+        ),
+      )) as Record<string, JsonValue>
+    } catch (error) {
+      if (signal?.aborted) throw error
+      logger.debug?.('MCP call failed', error instanceof Error ? error.name : 'Error')
+      return failure(`${fn.name}: MCP call failed`)
+    } finally {
+      if (ctx.write) await registry.dropCaches(accessor)
+    }
+    const exitCode = result.isError === true ? 1 : 0
+    const stderr = exitCode ? mcpText(result) : ''
+    if (await postCommandGate(policies, { ...ctx, exitCode, stderr, records: [] }, null, signal))
+      return denied
+    const output = new TextEncoder().encode(compactJsonText(result))
+    const [refused, policyLimit] = await postExecuteGate(
+      policies,
+      {
+        ...route,
+        producer: { command: name, prefixes: [], declared: null },
+        exitCode,
+        output,
+        results: new ExecutionNode({
+          command: line,
+          stderr: new TextEncoder().encode(stderr),
+          exitCode,
+        }).toDict(),
+      },
+      null,
+      signal,
+    )
+    if (refused) return denied
+    const configured = resolveLimit(
+      name,
+      [],
+      null,
+      null,
+      registry.commandLimits,
+      session.commandLimits,
+    )
+    const limit = Limit.aggr([configured, policyLimit])
+    if (limit) {
+      // JSON escapes newlines. Bound the wire bytes and the displayed lines
+      // separately, refusing a partial MCP envelope.
+      if (limit.maxBytes !== null && output.length > limit.maxBytes)
+        return failure(`${fn.name}: MCP result exceeds output limit`)
+      if (limit.maxLines !== null) {
+        const text = new TextEncoder().encode(mcpText(result))
+        const [capped] = await guardOutput(text, null, exitCode, limit)
+        if (!(capped instanceof Uint8Array) || capped.length !== text.length)
+          return failure(`${fn.name}: MCP result exceeds output limit`)
+      }
+    }
+    return result
+  } finally {
+    release()
+  }
+}
+
+/** The same command paths as SKILL.md, filtered for this session. */
+export function visibleFunctions(
+  registry: MountRegistry,
+  session: SessionState,
+  functions: ReadonlyMap<string, CLIFunction>,
+): Map<string, CLIFunction> {
+  return new Map(
+    [...functions].filter(([, fn]) =>
+      allowed(session, registry, session.cwd, fn.words, false, true),
+    ),
+  )
+}
+
+function score(fn: CLIFunction, query: string, terms: string[]): number {
+  const name = fn.name.toLowerCase()
+  if (name === query) return 1 + 4 * terms.length
+  const description = fn.description.toLowerCase()
+  const properties = fn.inputSchema.properties
+  const keys =
+    properties && typeof properties === 'object' && !Array.isArray(properties)
+      ? Object.keys(properties).join(' ').toLowerCase()
+      : ''
+  return terms.reduce(
+    (n, term) =>
+      n +
+      (name.includes(term) || fn.words[0]?.toLowerCase().includes(term)
+        ? 4
+        : description.includes(term)
+          ? 2
+          : Number(keys.includes(term))),
+    0,
+  )
+}
+
+function toolSearch(
+  functions: ReadonlyMap<string, CLIFunction>,
+  args: Readonly<Record<string, JsonValue>>,
+): JsonValue {
+  const { query, limit = 8 } = args
+  if (Object.keys(args).some((key) => key !== 'query' && key !== 'limit'))
+    throw new FunctionError('tool_search', 'tool_search: unexpected argument')
+  if (typeof query !== 'string' || Array.from(query).length > 256)
+    throw new FunctionError(
+      'tool_search',
+      'tool_search: query must be a string of at most 256 characters',
+    )
+  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 20)
+    throw new FunctionError('tool_search', 'tool_search: limit must be an integer from 1 to 20')
+  const normalized = query.trim().toLowerCase()
+  const terms = [...new Set(normalized.replace(/^mcp__/, '').match(/[\p{L}\p{N}]+/gu) ?? [])]
+  const ranked = [...functions.values()]
+    .map((fn) => ({ fn, rank: score(fn, normalized, terms) }))
+    .filter(({ rank }) => rank || !normalized)
+    .sort((a, b) => b.rank - a.rank || compareCodePoints(a.fn.name, b.fn.name))
+  return {
+    tools: ranked.slice(0, limit).map(
+      ({ fn }) =>
+        fn.definition ?? {
+          name: fn.name,
+          description: fn.description,
+          inputSchema: fn.inputSchema,
+        },
+    ),
+  }
+}
+
+/** Bind calls to the shell and discovery to the session's visible catalog. */
+export function boundFunctions(
+  registry: MountRegistry,
+  session: SessionState,
+  shell: CLIShell,
+  python: boolean,
+): { functions: Record<string, FunctionCall>; catalog?: () => JsonValue } {
+  const calls = Object.create(null) as Record<string, FunctionCall>
+  const codex = !python && registry.codeMode === 'codex'
+  const entries = visibleFunctions(
+    registry,
+    session,
+    installedFunctions(registry.clis.registrations(), codex ? 'codex' : 'code'),
+  )
+  const functions = python ? pythonFunctions(entries) : entries
+  for (const [name, one] of functions) calls[name] = bound(one, shell, registry, session)
+  const visible = () => visibleFunctions(registry, session, functions)
+  calls.tool_search = (given) =>
+    Promise.resolve(codex ? search(visible(), given) : toolSearch(visible(), given))
+  return { functions: calls, ...(codex ? { catalog: () => catalog(visible()) } : {}) }
+}
+
+function bound(
+  one: CLIFunction,
+  shell: CLIShell,
+  registry: MountRegistry,
+  session: SessionState,
+): FunctionCall {
+  return async (given, signal) => {
+    if (!one.tool) return callFunction(one, given, shell, registry.codeMode, signal)
+    const result = await callMcp(registry, session, one, given, signal)
+    if (registry.codeMode === 'codex') return { isError: false, ...result }
+    if (result.isError === true) throw new FunctionError(one.name, mcpText(result))
+    return result.structuredContent !== undefined
+      ? result.structuredContent
+      : parsed(mcpText(result))
+  }
+}

@@ -1,9 +1,7 @@
 ## Integration
 
-The machine answers these on its own side, so the bytes do not travel:
+[Directory walks](/home/integration/walks#which-commands-use-the-tree) run `find` on each machine that holds the directory and merge the results.
 
-- `head -n`, `tail -n`: `head` and `tail` there.
-- `wc -l`: `wc -l` there.
-- `md5sum`, `sha256sum` and the other hash commands: the matching sum tool.
-- `grep -r` and `rg`: `grep -l` there finds which files hold the text.
-- `find`, `du`, `ls -R`, `tree`: one `find` there.
+- `head -n`, `tail -n` and `wc -l` run on the machine holding the file.
+- `md5sum` and the SHA checksum commands use the matching tool on that machine.
+- For `grep -r` and `rg`, remote `grep -l` selects files for Mirage to check.

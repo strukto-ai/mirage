@@ -16,6 +16,7 @@ import { closeQuietly, primeStream, yieldBytes } from '../../../io/stream.ts'
 
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
+import { helpPage, versionLine } from '../../spec/standard.ts'
 import { type FlagValue } from '../../spec/types.ts'
 import { CHUNK_SIZE, chunks } from '../../../io/cooperative.ts'
 import { ByteSpool } from '../../../io/spool.ts'
@@ -387,10 +388,17 @@ export interface XxdFlags {
 
 /**
  * xxd's counts read by mirage-rs before any operand is resolved: the flags, or
- * xxd's refusal of a -c. Mirrors Python's `parse_flags`.
+ * an answer before opening a file. Mirrors Python's `parse_flags`.
  */
 export function parseFlags(bag: Record<string, FlagValue>): XxdFlags | IOResult {
   const fl = new FlagView(bag, specOf('xxd'))
+  // xxd writes both short-form answers to stderr.
+  for (const key of fl.typedOrder('h', 'v')) {
+    if (fl.asBool(key)) {
+      if (key === 'v') return new IOResult({ stderr: ENC.encode(versionLine('xxd')) })
+      return new IOResult({ stderr: ENC.encode(helpPage('xxd', specOf('xxd'))), exitCode: 1 })
+    }
+  }
   let values
   try {
     values = scan(
@@ -400,6 +408,12 @@ export function parseFlags(bag: Record<string, FlagValue>): XxdFlags | IOResult 
   } catch (err) {
     if (!(err instanceof StreamRefusal)) throw err
     return refused(err)
+  }
+  if (fl.asBool('r') && (fl.asBool('i') || fl.asBool('e'))) {
+    return new IOResult({
+      stderr: ENC.encode('xxd: Sorry, cannot revert this type of hexdump\n'),
+      exitCode: 255,
+    })
   }
   const { render, seek, limit } = values as unknown as Pick<XxdFlags, 'render' | 'seek' | 'limit'>
   return {

@@ -116,6 +116,22 @@ const MONTHS: [&[u8; 3]; 12] = [
 ];
 
 impl Compare {
+    pub(super) fn whole_order(&self) -> Option<bool> {
+        match self.keys.as_slice() {
+            [] if !self.stable && !self.unique => Some(self.reverse),
+            [key]
+                if key.whole()
+                    && (Mods {
+                        reverse: false,
+                        ..key.mods
+                    }) == Mods::default() =>
+            {
+                Some(key.mods.reverse)
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn records(&self, a: &[u8], b: &[u8]) -> Ordering {
         for key in &self.keys {
             let order = self.keyed(self.extract(a, key), self.extract(b, key), key);
@@ -705,20 +721,7 @@ impl Comparison {
         }
         let available = (budget - *work) * COST_BYTES;
         let mut bytes = available;
-        let whole = match compare.keys.as_slice() {
-            [] if !compare.stable && !compare.unique => Some(compare.reverse),
-            [key]
-                if key.whole()
-                    && (Mods {
-                        reverse: false,
-                        ..key.mods
-                    }) == Mods::default() =>
-            {
-                Some(key.mods.reverse)
-            }
-            _ => None,
-        };
-        let result = if let Some(reverse) = whole {
+        let result = if let Some(reverse) = compare.whole_order() {
             self.lexical(a, b, &mut bytes)
                 .map(|order| if reverse { order.reverse() } else { order })
         } else {

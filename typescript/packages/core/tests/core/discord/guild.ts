@@ -16,7 +16,7 @@ import { DiscordAccessor } from '../../../src/accessor/discord.ts'
 import { NodeDiscordTransport } from '../../../src/core/discord/client.ts'
 import type { DiscordConfig } from '../../../src/vfs/discord/config.ts'
 import {
-  DiscordGuild as KitGuild,
+  DiscordGuild as BaseGuild,
   type DiscordFields,
   type DiscordOptions,
 } from '../../fixtures/discord_guild.ts'
@@ -24,7 +24,7 @@ import {
 export * from '../../fixtures/discord_guild.ts'
 
 /** A Discord server on the Discord fake, and a Mirage accessor onto it. */
-export class DiscordGuild extends KitGuild {
+export class DiscordGuild extends BaseGuild {
   /** A mount config on the guild, as the bot. */
   override config(options: DiscordOptions = {}): DiscordConfig & DiscordFields {
     return super.config(options) as DiscordConfig & DiscordFields

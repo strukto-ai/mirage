@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import {
   CONTENT,
   CONVENTIONS,
@@ -103,17 +103,21 @@ describe('onenote pages', () => {
   it('walks a section past one answer by skip', async () => {
     // 130 pages, each made before the last and edited after it, so the
     // oldest-first walk answers them in the reverse of Graph's default.
-    await notebooks.run.execute(
-      'WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n' +
-        ' WHERE i < 130) INSERT INTO OneNotePage (tenant, id, sectionId,' +
-        ' title, createdDateTime, lastModifiedDateTime, seq)' +
-        " SELECT s.tenant, printf('0-bulk!1-%03d', i), s.id," +
-        " printf('Bulk %03d', i)," +
-        " printf('2025-01-01T00:%02d:%02dZ', (200 - i) / 60, (200 - i) % 60)," +
-        " printf('2026-01-01T00:%02d:%02dZ', i / 60, i % 60), 1000 + i" +
-        ' FROM n, OneNoteSection s WHERE s.id = ?',
-      SCRATCH,
-    )
+    const two = (n: number): string => String(n).padStart(2, '0')
+    const bulk = Array.from({ length: 130 }, (_, at) => {
+      const i = at + 1
+      const made = 200 - i
+      const three = String(i).padStart(3, '0')
+      return {
+        id: `0-bulk!1-${three}`,
+        sectionId: SCRATCH,
+        title: `Bulk ${three}`,
+        createdDateTime: `2025-01-01T00:${two(Math.floor(made / 60))}:${two(made % 60)}Z`,
+        lastModifiedDateTime: `2026-01-01T00:${two(Math.floor(i / 60))}:${two(i % 60)}Z`,
+        seq: 1000 + i,
+      }
+    })
+    await notebooks.run.addRows({ pages: bulk })
     await notebooks.run.recordRequests()
     const pages = await listPages(notebooks.accessor(), SCRATCH)
     expect(pages.map((p) => p.title)).toEqual(

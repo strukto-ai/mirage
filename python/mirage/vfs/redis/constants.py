@@ -7,6 +7,9 @@ LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1"})
 # listing is, took one round trip per ten keys.
 SCAN_COUNT = 1000
 
+# Maximum keys in one pipeline of file lengths.
+KEY_BATCH = 500
+
 TRUNCATE_SCRIPT = """
 if ARGV[3] == '1' and redis.call('EXISTS', KEYS[1]) == 0 then
     return 0

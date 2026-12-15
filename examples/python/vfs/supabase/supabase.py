@@ -17,10 +17,10 @@ import json
 import os
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.cache.file.config import CacheConfig
-from mirage.types import PathSpec
 from mirage.vfs.supabase import SupabaseConfig, SupabaseVFS
 
 load_dotenv(".env.development")
@@ -30,9 +30,11 @@ config = SupabaseConfig(
     project_ref=os.environ.get("SUPABASE_PROJECT_REF"),
     endpoint_url=os.environ.get("SUPABASE_ENDPOINT_URL"),
     region=os.environ["SUPABASE_REGION"],
-    access_key_id=os.environ["SUPABASE_ACCESS_KEY_ID"],
-    secret_access_key=os.environ["SUPABASE_SECRET_ACCESS_KEY"],
-    session_token=os.environ.get("SUPABASE_SESSION_TOKEN"),
+    access_key_id=SecretStr(os.environ["SUPABASE_ACCESS_KEY_ID"]),
+    secret_access_key=SecretStr(os.environ["SUPABASE_SECRET_ACCESS_KEY"]),
+    session_token=SecretStr(os.environ["SUPABASE_SESSION_TOKEN"])
+    if "SUPABASE_SESSION_TOKEN" in os.environ
+    else None,
 )
 
 backend = SupabaseVFS(config)
@@ -47,7 +49,7 @@ def ops_summary() -> str:
     return f"{len(records)} ops, {total} bytes transferred"
 
 
-async def main():
+async def explore() -> None:
     # Free-tier Supabase pauses idle projects; every S3 call then
     # returns HTTP 540. Probe once and report instead of failing
     # cryptically on each section.
@@ -242,25 +244,12 @@ async def main():
     print(f"  departments: {len(parsed)}")
     print(f"  first team: {parsed[0]['teams'][0]['name']}")
 
-    # chmod/chown/touch never hit the Storage API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print("=== metadata overlay on /supabase/example.json ===")
-    meta_res = await ws.shell(
-        'chmod 640 "/supabase/example.json"'
-        ' && chown 500:nogroup "/supabase/example.json"'
-        ' && touch -t 202601021530 "/supabase/example.json"'
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path("/supabase/example.json")
-    )
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
-    await ws.close()
+
+async def main() -> None:
+    try:
+        await explore()
+    finally:
+        await ws.close()
 
 
 if __name__ == "__main__":

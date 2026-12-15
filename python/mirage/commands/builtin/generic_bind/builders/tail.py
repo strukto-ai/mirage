@@ -40,6 +40,17 @@ async def tail(
         return None, parsed
     files = command_files(ctx, paths)
     resolved = await resolve_or_empty(files, paths)
+    counts = parsed.counts
+    n = counts.lines if counts.lines is not None else 10
+    if (
+        not parsed.follow
+        and counts.byte_count is None
+        and counts.from_line is None
+        and counts.from_byte is None
+        and counts.terminator == 10
+        and n > 0
+    ):
+        await files.read_many(resolved, last_lines=n)
     backend_stat = dir_aware_stat(files, ctx)
     read_size = file_size(files, ctx, opened=True)
 

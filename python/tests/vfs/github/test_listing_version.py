@@ -472,7 +472,7 @@ async def test_an_unreachable_backend_keeps_the_listing(repo, caplog):
         await _out(ws, "ls /gh")
         await repo.run.call(
             "POST",
-            "/_kit/faults",
+            "/_world/faults",
             json={
                 "plans": [
                     {

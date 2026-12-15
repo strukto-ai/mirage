@@ -82,9 +82,9 @@ function flagValue(kind: FlagKind, text: string): JsonValue {
  * option and false by its `--no-` option, the last one typed winning, or reads
  * `true` or `false` where it has no `--no-` option; a repeated option is a
  * list, but typed once it sends its value alone where its schema also takes
- * one value. Throws an Error whose message is the reason
- * alone: an operand, a required boolean given neither way, or a value its
- * kind cannot read.
+ * one value, and its `--no-` option alone sends it empty. Throws an Error
+ * whose message is the reason alone: an operand, a required boolean or list
+ * given neither way, or a value its kind cannot read.
  */
 export function flagObject(
   inputs: readonly FlagInput[],
@@ -96,7 +96,7 @@ export function flagObject(
   const args = Object.create(null) as Record<string, JsonValue>
   for (const flag of inputs) {
     const dest = flagKwargName(flag.option)
-    if (flag.negation !== null) {
+    if (flag.negation !== null && !flag.many) {
       const typed = flags.occurrences(dest, flagKwargName(flag.negation))
       const last = typed[typed.length - 1]
       if (last !== undefined) {
@@ -107,14 +107,22 @@ export function flagObject(
       continue
     }
     const words = flags.asList(dest)
-    if (words.length === 0) continue
+    if (words.length === 0) {
+      if (flag.negation === null) continue
+      if (flags.asBool(flagKwargName(flag.negation))) args[flag.key] = []
+      else if (flag.required) {
+        throw new Error(`option '${flag.option}' or '${flag.negation}' is required`)
+      }
+      continue
+    }
     let values: JsonValue[]
     try {
       values = words.map((word) => flagValue(flag.kind, word))
     } catch (error) {
       throw new Error(`${flag.option}: ${(error as Error).message}`)
     }
-    const listed = flag.many && !(flag.bareWhenOne && values.length === 1)
+    const emptied = flag.negation !== null && flags.asBool(flagKwargName(flag.negation))
+    const listed = flag.many && !(flag.bareWhenOne && values.length === 1 && !emptied)
     args[flag.key] = listed ? values : (values[values.length - 1] ?? null)
   }
   return args

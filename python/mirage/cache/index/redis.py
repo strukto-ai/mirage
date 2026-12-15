@@ -1395,11 +1395,10 @@ class RedisIndexCacheStore(IndexCacheStore):
             cursor, keys = await self._client.scan(
                 cursor, match=f"{glob_escape(self._entry_prefix)}*", count=500
             )
-            for key in keys:
-                key_text = _text(key)
-                raw = await self._client.get(key)
+            rows = await self._client.mget(keys) if keys else []
+            for key, raw in zip(keys, rows, strict=True):
                 if raw is not None:
-                    vfs_path = key_text.removeprefix(self._entry_prefix)
+                    vfs_path = _text(key).removeprefix(self._entry_prefix)
                     entries[vfs_path] = parse_row(raw)
             if cursor == 0:
                 return entries

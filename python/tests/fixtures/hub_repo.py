@@ -22,7 +22,7 @@ from urllib.parse import unquote
 
 import pytest_asyncio
 
-from tests.fixtures.kit_fake import KitRun, run_token
+from tests.fixtures.simworld_server import FIXTURES, Run, run_token
 
 TENANT = "hub"
 REPO_ID = "acme/widget"
@@ -91,30 +91,6 @@ def pointer_size(data: bytes) -> int:
     return len(text)
 
 
-def file_row(path: str, data: bytes, xet: bool = True) -> dict[str, Any]:
-    """A tree or paths-info row for a file, as the Hub lists one.
-
-    Args:
-        path (str): the file's path in the repo.
-        data (bytes): what the row describes.
-        xet (bool): whether the file is stored on Xet.
-    """
-    row: dict[str, Any] = {
-        "type": "file",
-        "oid": blob_oid(data),
-        "size": len(data),
-        "path": path,
-    }
-    if xet:
-        row["lfs"] = {
-            "oid": lfs_oid(data),
-            "size": len(data),
-            "pointerSize": pointer_size(data),
-        }
-        row["xetHash"] = xet_hash(data)
-    return row
-
-
 class HubRepo:
     """One repository on the integ Hugging Face Hub fake, and the commits a
     test arranges it by.
@@ -137,9 +113,7 @@ class HubRepo:
         self.kind = kind
         self.repo_id = repo_id
         self.token = run_token(name, TENANT)
-        self.run = KitRun(
-            origin, {"Authorization": f"Bearer {self.token}"}, name
-        )
+        self.run = Run(origin, {"Authorization": f"Bearer {self.token}"}, name)
 
     def config(self, **fields: Any) -> dict[str, Any]:
         """A mount config for the repository.
@@ -209,17 +183,18 @@ class HubRepo:
         written = {p: d for p, d in files.items() if d is not None}
         if xet and written:
             for path, data in written.items():
-                await self.run.execute(
-                    "UPDATE HfBlob SET lfsOid = ?, pointerSize = ?, "
-                    "xetHash = ? WHERE tenant = ? AND repo = ? AND sha = ? "
-                    "AND path = ?",
-                    lfs_oid(data),
-                    pointer_size(data),
-                    xet_hash(data),
-                    TENANT,
-                    f"{self.kind}/{self.repo_id}",
-                    sha,
-                    path,
+                await self.run.change_rows(
+                    "blobs",
+                    {
+                        "repo": f"{self.kind}/{self.repo_id}",
+                        "sha": sha,
+                        "path": path,
+                    },
+                    {
+                        "lfsOid": lfs_oid(data),
+                        "pointerSize": pointer_size(data),
+                        "xetHash": xet_hash(data),
+                    },
                 )
             await self.run.record_requests()
         return sha
@@ -233,13 +208,17 @@ class HubRepo:
             name (str): the branch.
             sha (str): the commit it points at.
         """
-        await self.run.execute(
-            "INSERT INTO HfRef (tenant, repo, refType, name, sha) "
-            "VALUES (?, ?, 'branch', ?, ?)",
-            TENANT,
-            f"{self.kind}/{self.repo_id}",
-            name,
-            sha,
+        await self.run.add_rows(
+            {
+                "refs": [
+                    {
+                        "repo": f"{self.kind}/{self.repo_id}",
+                        "refType": "branch",
+                        "name": name,
+                        "sha": sha,
+                    }
+                ]
+            }
         )
         await self.run.record_requests()
 
@@ -293,7 +272,7 @@ class HubRepo:
         path, revision, query)``: ``tree``, ``paths_info``, ``revision``,
         ``resolve`` and ``bridge``; a paths-info request's path is its
         body."""
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         out: list[tuple[str, str, str, str]] = []
         for r in listed["requests"]:
             name = NAMES.get(r["route"])
@@ -332,7 +311,7 @@ async def made_repo(origin: str, kind: str = KIND) -> HubRepo:
         kind (str): ``models``, ``datasets`` or ``spaces``.
     """
     made = HubRepo(origin, kind)
-    await made.run.call("POST", "/reset", json={"tenants": [TENANT]})
+    await made.run.reset(world=FIXTURES / "hf-hub" / "v1", tenants=[TENANT])
     await made.create()
     return made
 

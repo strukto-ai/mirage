@@ -14,7 +14,7 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { FileChangeKind, PathSpec, type JsonValue } from '../../types.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { DiscordGuild } from '../../../tests/core/discord/guild.ts'
 import { snowflakeAt } from './history.ts'
 import { DiscordEventHook } from './events.ts'
@@ -56,15 +56,21 @@ afterEach(async () => {
 async function hook(): Promise<DiscordEventHook> {
   // Channels the unit world does not hold, stored as another client would
   // have made them, in one statement.
-  await guild.run.execute(
-    'INSERT INTO DiscordChannel (tenant, id, guildId, seq, name, type, position, parentId) VALUES ' +
-      "('default', ?, '111', 97, 'a thread', 11, 9, '211'), " +
-      "('default', ?, '111', 98, 'voice', 2, 9, NULL), " +
-      "('default', ?, '901', 99, 'elsewhere', 0, 9, NULL)",
-    THREAD_ID,
-    VOICE,
-    STRAY,
-  )
+  await guild.run.addRows({
+    channels: [
+      {
+        id: THREAD_ID,
+        guildId: '111',
+        seq: 97,
+        name: 'a thread',
+        type: 11,
+        position: 9,
+        parentId: '211',
+      },
+      { id: VOICE, guildId: '111', seq: 98, name: 'voice', type: 2, position: 9 },
+      { id: STRAY, guildId: '901', seq: 99, name: 'elsewhere', type: 0, position: 9 },
+    ],
+  })
   await guild.run.recordRequests()
   return new DiscordEventHook(guild.accessor())
 }
@@ -187,7 +193,7 @@ describe('DiscordEventHook', () => {
     // general is renamed while the gateway is away; storing it reloads the
     // run, so the lookups so far are kept before it.
     const before = await lookups()
-    await guild.run.execute("UPDATE DiscordChannel SET name = 'lobby' WHERE id = '211'")
+    await guild.run.changeRows('channels', { id: '211' }, { name: 'lobby' })
     await guild.run.recordRequests()
     await map(on, 'GUILD_CREATE', { id: '111', name: 'My Server' })
     expect(await map(on, 'MESSAGE_CREATE', { id: LATE, channel_id: '211' })).toEqual([

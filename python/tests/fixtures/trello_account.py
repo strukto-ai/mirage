@@ -19,7 +19,7 @@ import pytest_asyncio
 
 from mirage.accessor.trello import TrelloAccessor
 from mirage.core.trello.config import TrelloConfig
-from tests.fixtures.kit_fake import KitRun
+from tests.fixtures.simworld_server import FIXTURES, Run
 
 KEY = "unit-key"
 TOKEN = "unit-token"
@@ -31,7 +31,6 @@ LISTS = "/boards/:board/lists"
 LIST = "/lists/:list"
 CARDS = "/lists/:list/cards"
 CARD = "/cards/:card"
-ACTIONS = "/cards/:card/actions"
 SEARCH = "/search"
 # The unit world's directories, under a mount's root.
 ACME = "workspaces/Acme__w1"
@@ -51,7 +50,7 @@ class TrelloAccount:
     """One Trello account on the integ Trello fake, in the world a fixture
     seeds, and the reads a test checks it by.
 
-    The unit world (integ/fixtures/trello/unit.json): workspace Acme (w1)
+    The unit world (integ/fixtures/trello/unit/): workspace Acme (w1)
     with board Roadmap (b1: members alice m1 and bob m2, label bug lb1)
     and Secret (b2: list Todo l9, card Payroll c9); Roadmap's list Doing
     (l1) holds fix bug (c1, alice's, labelled bug, with two comments, the
@@ -67,7 +66,7 @@ class TrelloAccount:
     """
 
     def __init__(self, origin: str) -> None:
-        self.run = KitRun(origin, {})
+        self.run = Run(origin, {})
         self._accessors: list[TrelloAccessor] = []
 
     async def reset(self, fixture: str = FIXTURE) -> None:
@@ -77,7 +76,7 @@ class TrelloAccount:
         Args:
             fixture (str): the fixture under integ/fixtures/trello/.
         """
-        await self.run.call("POST", "/reset", json={"fixture": fixture})
+        await self.run.reset(world=FIXTURES / "trello" / fixture)
         await self.run.record_requests()
 
     def fields(self, **overrides: Any) -> dict[str, Any]:
@@ -153,7 +152,7 @@ class TrelloAccount:
     async def lookups(self) -> list[str]:
         """Each workspace, board, card and list lookup since recording
         started: ``workspaces``, or ``board <id>`` and the like."""
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         named = []
         for r in listed["requests"]:
             name = LOOKUPS.get(r["route"]) if r["method"] == "GET" else None
@@ -170,7 +169,7 @@ class TrelloAccount:
             route (str): the route as the fake declares it.
             method (str): the HTTP method.
         """
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         return [
             r["path"]
             for r in listed["requests"]

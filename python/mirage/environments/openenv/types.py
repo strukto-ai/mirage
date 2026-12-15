@@ -33,7 +33,7 @@ from mirage.types import PolicyDecisionKind
 from mirage.workspace.workspace import Session, Workspace
 
 ToolName: TypeAlias = Literal[
-    "shell", "read", "write", "edit", "ls", "grep", "glob"
+    "shell", "read", "write", "edit", "ls", "grep", "glob", "code_execute"
 ]
 
 
@@ -46,7 +46,7 @@ class MirageAction(Action):
 
     Args:
         tool (ToolName): ``shell``, ``read``, ``write``, ``edit``,
-            ``ls``, ``grep`` or ``glob``.
+            ``ls``, ``grep``, ``glob`` or ``code_execute``.
         arguments (dict[str, JsonValue]): The tool's input, as its MCP
             schema reads it: ``{"command": "ls /data"}`` for ``shell``.
     """

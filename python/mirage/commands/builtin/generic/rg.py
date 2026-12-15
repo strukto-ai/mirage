@@ -100,16 +100,23 @@ from mirage.types import (
     PathSpec,
     PolymorphicReadFn,
 )
-from mirage.utils.compress import GzipDataError, gunzip_stream
+from mirage.utils.compress import GzipDataError, decode_stream
 from mirage.view.types import MountView
 from mirage.workspace.files import Files
 
 logger = logging.getLogger(__name__)
 
-# The names -z searches decompressed, and the rule ripgrep frames gzip's
-# refusal in (14.1.1).
-GZIP_NAMES = (".gz", ".tgz")
-GZIP_RULE = "-" * 79
+# -z selects a decoder by suffix. xz -d detects its input format.
+SEARCH_CODECS = {
+    "gz": "gzip",
+    "tgz": "gzip",
+    "bz2": "bzip2",
+    "tbz2": "bzip2",
+    "xz": "auto",
+    "txz": "auto",
+    "lzma": "lzma",
+}
+ERROR_RULE = "-" * 79
 # ripgrep's own words for a line with no pattern, exit 2 (14.1.1).
 RG_NO_PATTERN = "rg: ripgrep requires at least one pattern to execute a search"
 # What ripgrep says when a line that named no path searched nothing,
@@ -335,6 +342,11 @@ def parse_flags(fl: FlagView) -> RgFlags:
     )
     separator = values["context_separator"]
     path_separator = values["path_separator"]
+    globs = []
+    for option, glob in fl.texts("glob", "glob_not"):
+        if option == "glob_not":
+            glob = glob[1:] if glob.startswith("!") else "!" + glob
+        globs.append(glob)
     selections = [
         (value, name == "type_not")
         for name, value in fl.occurrences("type", "type_not")
@@ -420,7 +432,7 @@ def parse_flags(fl: FlagView) -> RgFlags:
         else text_view(separator),
         field_match_separator=text_view(values["field_match_separator"]),
         field_context_separator=text_view(values["field_context_separator"]),
-        globs=tuple(fl.as_list("glob")),
+        globs=tuple(globs),
         iglobs=tuple(fl.as_list("iglob")),
         glob_case_insensitive=_last(
             fl, "glob_case_insensitive", "no_glob_case_insensitive"
@@ -667,6 +679,7 @@ async def rg_generic(
         Callable[..., Awaitable[FileStat]],
     ]
     | None = None,
+    refused_operands: frozenset[str] = frozenset(),
 ) -> tuple[ByteSource | None, IOResult]:
     """Run ripgrep-style fallback search over backend paths or stdin.
 
@@ -694,6 +707,8 @@ async def rg_generic(
         unbounded (tuple[Callable, Callable] | None): the walk to take
             when no ``--max-depth`` bounds it (one the mount answers
             whole), else ``readdir`` and ``stat``.
+        refused_operands (frozenset[str]): operands to refuse only if they
+            resolve to directories requiring a scan.
 
     Returns:
         tuple[ByteSource | None, IOResult]: Output stream and exit metadata.
@@ -794,6 +809,7 @@ async def rg_generic(
         ignore_reader(ctx.vfs, ctx.scope_root),
         notes,
         operand_readdir=operand_readdir,
+        refused_operands=refused_operands,
     )
     if f.sort not in (None, "none") and not (
         f.sort == "path" and not f.sort_reverse
@@ -861,8 +877,7 @@ def _stderr_lines(
 async def _up_to_damage(
     source: AsyncIterator[bytes], faults: list[GzipDataError]
 ) -> AsyncIterator[bytes]:
-    """gzip's output up to where its input is damaged, the damage kept in
-    ``faults``: ripgrep searches what gzip wrote before it failed.
+    """Search the decoded bytes before reporting any decompression error.
 
     Args:
         source (AsyncIterator[bytes]): the decoded stream.
@@ -1166,6 +1181,7 @@ async def haystacks(
     operand_readdir: Callable[[str], Awaitable[list[str]]] | None = None,
     visit: Callable[[int, str], bool] | None = None,
     operand_origin: Callable[[PathSpec], PathSpec | None] | None = None,
+    refused_operands: frozenset[str] = frozenset(),
 ) -> AsyncIterator[Haystack]:
     """Every input the line searches, in order: a stdin operand, a named
     file as itself whatever the filters say, and a directory walked.
@@ -1193,6 +1209,8 @@ async def haystacks(
             the walk applies mount boundaries. None uses ``rd``.
         visit (Callable | None): whether this operand's walk may enter a path.
         operand_origin (Callable | None): the operand before link resolution.
+        refused_operands (frozenset[str]): operands to refuse only if they
+            resolve to directories requiring a scan.
     """
     # ripgrep holds one path that is not a directory to one thread, as it
     # does -j1 and a sort; every other line runs its parallel walker.
@@ -1225,6 +1243,11 @@ async def haystacks(
             continue
         if not is_dir:
             yield Haystack(p.virtual, p.raw_path, known, p)
+            continue
+        if p.virtual in refused_operands:
+            if p.virtual not in stopped:
+                stopped.add(p.virtual)
+                warnings.append(f"rg: {WalkLimitError(p, 0)}")
             continue
         crosses = (
             None
@@ -1359,7 +1382,9 @@ async def preprocessed(
     if io.exit_code != 0:
         err = decode_text(await materialize(io.stderr)) if io.stderr else ""
         body = (
-            f"\n{GZIP_RULE}\n{err}{GZIP_RULE}" if err else "<stderr is empty>"
+            f"\n{ERROR_RULE}\n{err}{ERROR_RULE}"
+            if err
+            else "<stderr is empty>"
         )
         return b"", f"{head} failed: '{shown}': {body}"
     return (await materialize(io.stdout) if io.stdout else b""), None
@@ -1409,7 +1434,9 @@ async def _search_all(
     multi = len(paths) > 1
     lone = not multi
     pre_globs = Overrides(f.pre_globs, (), False)
-    progressive = not (f.stats or f.json or f.search_zip)
+    # Only end-of-file results must be withheld if decompression fails.
+    defer_summary = f.count_only or f.count_matches or f.files_without_match
+    progressive = not (f.stats or f.json or (f.search_zip and defer_summary))
     printed = selected = skipped = before = False
     searched = 0
     records = json_summary(f)
@@ -1458,13 +1485,13 @@ async def _search_all(
                         continue
                     source = yield_bytes(text)
                     size = len(text)
-                elif (
-                    f.search_zip
-                    and h.virtual.endswith(GZIP_NAMES)
-                    and not stdin
-                ):
-                    source = _up_to_damage(gunzip_stream(source), faults)
-                    size = None
+                elif f.search_zip and not stdin:
+                    codec = SEARCH_CODECS.get(h.virtual.rsplit(".", 1)[-1])
+                    if codec:
+                        source = _up_to_damage(
+                            decode_stream(source, codec), faults
+                        )
+                        size = None
                 matches = stream_haystack(
                     source, pat, f, name, label, tally, not walked, stdin, size
                 )
@@ -1496,17 +1523,12 @@ async def _search_all(
                 warnings.append(open_error_line(h.shown, exc))
                 continue
             except GzipDataError as exc:
-                # -z runs gzip, whose refusal ripgrep frames in rules.
+                reason = exc.render(name).lstrip().replace(f"({name})", name)
                 warnings.append(
-                    f"rg: {name}: \n{GZIP_RULE}\n"
-                    f"{exc.render(name).lstrip()}{GZIP_RULE}"
+                    f"rg: {name}: \n{ERROR_RULE}\n{reason}{ERROR_RULE}"
                 )
-                # gzip's output streams into the search, so the lines it
-                # decoded before the damage still print, but not what
-                # ripgrep writes once the file is done (a count,
-                # --files-without-match), and the file adds to no total.
                 damaged = True
-                if f.count_only or f.count_matches or f.files_without_match:
+                if defer_summary:
                     chunks.clear()
             if tally.error is not None:
                 warnings.append(f"rg: {name}: {tally.error}")

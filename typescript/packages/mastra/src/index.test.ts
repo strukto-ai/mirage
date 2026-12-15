@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import { describe, expect, it } from 'vitest'
+import { standardSchemaToJSONSchema } from '@mastra/core/schema'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { MountMode } from '@struktoai/mirage-core/types'
 import { Workspace } from '@struktoai/mirage-node'
@@ -41,6 +42,33 @@ describe('mastra mirageTools', () => {
     )
     expect(tools.shell?.id).toBe('mirage-shell')
   })
+
+  it('offers the configured runtimes and reports program errors', async () => {
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      {
+        mode: MountMode.EXEC,
+        machines: {
+          py: { provider: 'in_process', runtime: 'monty' },
+          js: { provider: 'in_process', runtime: 'quickjs' },
+        },
+      },
+    )
+    try {
+      const code = mirageTools(ws).code_execute
+      if (code?.inputSchema === undefined) throw new Error('missing code_execute input')
+      expect(code.id).toBe('mirage-code_execute')
+      expect(code.description).toBe(ws.tools.codeTool()?.description)
+      expect(standardSchemaToJSONSchema(code.inputSchema)).toMatchObject({
+        properties: { runtime: { enum: ['monty', 'quickjs'] } },
+      })
+      const result = await runTool(code, { runtime: 'monty', code: '1 / 0' })
+      expect(result.isError).toBe(true)
+      expect(result.text).toContain('ZeroDivisionError')
+    } finally {
+      await ws.close()
+    }
+  }, 30_000)
 
   it('answers as the MCP tools do', async () => {
     const tools = mirageTools(mkWs())

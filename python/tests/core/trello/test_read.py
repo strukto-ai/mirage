@@ -134,8 +134,8 @@ async def test_a_dot_led_board_title_is_listed_and_addressable(
     rendered ``.plan__b1``: the kit drops a dot-led name from the listing
     and classifies it as hidden, so the board was neither listed nor
     readable, with no error anywhere."""
-    await trello_account.run.execute(
-        "UPDATE TrelloBoard SET name = '.plan' WHERE id = 'b1'"
+    await trello_account.run.change_rows(
+        "boards", {"id": "b1"}, {"name": ".plan"}
     )
     ws = _mounted(trello_account.accessor())
     listed, _ = await ws.dispatch("readdir", _at(f"{ACME}/boards"))

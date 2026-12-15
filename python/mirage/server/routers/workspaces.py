@@ -33,6 +33,7 @@ from mirage.config import (
     WorkspaceConfig,
     _load_profile_policy,
     build_source_clis,
+    check_tools,
     config_state_store,
     resolve_secrets,
 )
@@ -42,6 +43,7 @@ from mirage.policy.errors import PolicyDenied, PolicyError
 from mirage.policy.profile import SessionProfile
 from mirage.resources.errors import ResourceError
 from mirage.resources.refs import secret_refs
+from mirage.secrets.config import SecretSource
 from mirage.secrets.errors import SecretsError
 from mirage.server.clone import (
     build_override_mounts,
@@ -81,7 +83,7 @@ from mirage.server.registry import (
     WorkspaceRegistry,
 )
 from mirage.server.resources.policies import with_policies
-from mirage.server.resources.strukto import with_entries
+from mirage.server.resources.strukto import open_entries, with_entries
 from mirage.server.routers.templates import (
     NO_WORKSPACE_ID,
     require_one_account,
@@ -94,6 +96,7 @@ from mirage.server.schemas import (
     CreateWorkspaceRequest,
     KillJobsResponse,
     LoadWorkspaceRequest,
+    RegisterToolsRequest,
     SnapshotWorkspaceRequest,
     SnapshotWorkspaceResponse,
     StopWorkspaceResponse,
@@ -993,6 +996,56 @@ async def kill_workspace_jobs(
     entry = require_entry(request, workspace_id)
     killed = await entry.runner.call(entry.runner.ws.kill())
     return KillJobsResponse(killed=killed)
+
+
+@router.post("/{workspace_id}/tools", status_code=204, response_model=None)
+async def register_tools(
+    workspace_id: str, req: RegisterToolsRequest, request: Request
+) -> Response:
+    """Register a batch on the live workspace and leave its saved config alone.
+
+    Args:
+        workspace_id (str): the workspace to update.
+        req (RegisterToolsRequest): the tools to install.
+        request (Request): the HTTP request, for the caller and raw config.
+    """
+    entry = require_entry(request, workspace_id)
+    ws = entry.runner.ws
+    tools = req.tools
+    try:
+        check_tools(
+            tools, {handle.name for handle in ws.machine_table.handles()}
+        )
+    except ValueError as exc:
+        raise loader_error(exc) from exc
+    written = await request.json()
+    await _admit(request, written)
+    secrets: dict[str, SecretSource] = {}
+    refs = secret_refs(written)
+    if refs:
+        require_one_account(request)
+        try:
+            inlined, secrets = await open_entries(
+                request.app.state.resources, written, refs
+            )
+            tools = RegisterToolsRequest.model_validate(inlined).tools
+        except ValidationError as exc:
+            raise loader_error(exc) from exc
+        except ResourceError as exc:
+            raise store_refusal(exc) from exc
+    if not entry.accepting_jobs:
+        raise HttpError(ErrorCode.NOT_FOUND, "workspace not found")
+
+    async def register() -> None:
+        await run_with_network(
+            ws.registry.network, ws.register_tools(tools, secrets=secrets)
+        )
+
+    try:
+        await entry.runner.call(register())
+    except Exception as exc:
+        raise refused_build(exc, "tools could not be registered") from exc
+    return Response(status_code=204)
 
 
 @router.put("/{workspace_id}/profiles/{name}")

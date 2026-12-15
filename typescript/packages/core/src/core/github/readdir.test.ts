@@ -15,7 +15,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { GitHubAccessor } from '../../accessor/github.ts'
 import { type DirListing, FileType, PathSpec } from '../../types.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { readdir } from './readdir.ts'
 import { GitHubApiError } from './client.ts'
 import { GitHubRepo, TREES, blobSha } from '../../../tests/core/github/repo.ts'

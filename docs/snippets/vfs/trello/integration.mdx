@@ -3,7 +3,7 @@
 Trello answers this command through its own API, so fewer files are read. See
 [Integration](/home/integration/overview).
 
-- `grep -rw` and `rg -w`: Trello search runs for each word, and only the cards
+- `grep -r` and `rg` with `-w` or `-x`: Trello search runs for each word, and only the cards
   that hold every word are read, where the search names it or the listing
   keeps it. The listing keeps each card's other fields (ids, due date, flags,
   link) and each name or description word the search can miss, such as one

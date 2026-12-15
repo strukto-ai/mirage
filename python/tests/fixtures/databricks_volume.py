@@ -21,7 +21,7 @@ import pytest_asyncio
 
 from mirage.accessor.databricks_volume import DatabricksVolumeAccessor
 from mirage.vfs.databricks_volume import DatabricksVolumeConfig
-from tests.fixtures.kit_fake import KitRun, run_token
+from tests.fixtures.simworld_server import FIXTURES, Run, run_token
 
 ROOT = "/Volumes/main/default/agent_files/root"
 FILES = "/api/2.0/fs/files/*tail"
@@ -47,9 +47,7 @@ class DatabricksVolume:
         name = uuid.uuid4().hex
         self.token = run_token(name, TENANT)
         self.origin = origin
-        self.run = KitRun(
-            origin, {"Authorization": f"Bearer {self.token}"}, name
-        )
+        self.run = Run(origin, {"Authorization": f"Bearer {self.token}"}, name)
 
     def config(self, **fields: Any) -> DatabricksVolumeConfig:
         """A mount config for the volume, rooted at ``root`` unless
@@ -118,12 +116,8 @@ class DatabricksVolume:
             path (str): its volume path.
             ms (int): when it was last written.
         """
-        await self.run.execute(
-            "UPDATE DatabricksNode SET lastModified = ? "
-            "WHERE tenant = ? AND path = ?",
-            ms,
-            TENANT,
-            path,
+        await self.run.change_rows(
+            "nodes", {"path": path}, {"lastModified": ms}
         )
 
     async def content(self, path: str) -> bytes:
@@ -180,7 +174,7 @@ class DatabricksVolume:
             route (str): ``FILES`` or ``DIRS``.
         """
         prefix = FILES_PREFIX if route == FILES else DIRS_PREFIX
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         return [
             unquote(r["path"]).removeprefix(prefix)
             for r in listed["requests"]
@@ -197,8 +191,8 @@ async def volume(databricks_origin: str) -> AsyncIterator[DatabricksVolume]:
     """
     made = DatabricksVolume(databricks_origin)
     # A fixed epoch, so a test's times are the same on every run.
-    await made.run.call(
-        "POST", "/reset", json={"epoch": EPOCH, "tenants": [TENANT]}
+    await made.run.reset(
+        world=FIXTURES / "databricks" / "v1", epoch=EPOCH, tenants=[TENANT]
     )
     yield made
     await made.run.close()

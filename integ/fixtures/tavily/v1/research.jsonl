@@ -1,0 +1,2 @@
+{"id":"res-0001-history","keywords":"history","status":"completed","content":"Mirage began as a virtual filesystem and grew a shell [1]. Its commands follow POSIX [2].","steps":"call|Planning|\ncall|WebSearch|mirage history\nresponse|WebSearch|2","createdAt":"2026-11-01T09:00:00.000Z"}
+{"id":"res-0002-broken","keywords":"broken","status":"failed","error":"The research task could not gather enough sources.","createdAt":"2026-11-01T09:05:00.000Z"}

@@ -12,10 +12,16 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { createReadStream, existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { createReadStream, createWriteStream } from 'node:fs'
+import { access, link, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import type { JsonValue } from '@struktoai/mirage-core/types'
 import { newWorkspaceId } from '@struktoai/mirage-core/utils/ids'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+import { isRecord } from '@struktoai/mirage-core/utils/records'
 import type { Command } from 'commander'
 import { boundedMap } from '@struktoai/mirage-core/concurrency/limiter'
 import { type DaemonClient, makeClient } from './client.ts'
@@ -32,38 +38,39 @@ import {
 } from './output.ts'
 import { WORKSPACE_FLAGS, WORKSPACE_HELP } from './vfs.ts'
 
-// A config handed to `load` or `clone`: env-interpolated, and with its
-// relative script paths and code refs rebased onto the file's directory
-// exactly as `create` rebases them, so `vfs: ./wiki.mjs:WikiVFS`
-// in an override means "next to this file", never "wherever the daemon
-// runs". Not validated, because an override may name only a subset of
-// mounts. Mirrors `_load_config_argument` in the Python CLI, which is sync:
-// this half is async only because it defers `mirage-node/config` and
-// `yaml` so a `mirage` spawn that never loads a config pays neither. The
-// behaviour is the same; the divergence is the `await`, and it is the
-// reason `override` is a JsonValue rather than `unknown` -- dropping that
-// `await` would otherwise typecheck and put `{}` on the wire.
-async function loadConfigArgument(path: string): Promise<JsonValue> {
-  if (!existsSync(path)) fail(`config file not found: ${path}`, 2)
-  const { absolutizeScripts, interpolateEnv, readProcessEnv } =
-    await import('@struktoai/mirage-node/config')
-  const { parse: yamlParse } = await import('yaml')
-  const text = readFileSync(path, 'utf-8')
+const logger = getLogger('mirage.cli.workspace')
+
+// Read the file while loading the parsers. Other verbs pay for neither import.
+async function readDocument(path: string, kind?: 'profile' | 'config') {
+  const [text, config, { parse }] = await Promise.all([
+    readFile(path, 'utf8').catch((err: unknown) => {
+      if (kind !== undefined && (err as NodeJS.ErrnoException).code === 'ENOENT') {
+        fail(`${kind === 'profile' ? 'profile ' : ''}file not found: ${path}`, 2)
+      }
+      if (kind === 'profile') fail(`invalid profile YAML/JSON at ${path}: ${String(err)}`, 2)
+      throw err
+    }),
+    import('@struktoai/mirage-node/config'),
+    import('yaml'),
+  ])
+  return { config, parse: () => parse(text) as JsonValue }
+}
+
+// Rebase a partial config as `create` does. Overrides and tool registrations
+// need no mounts. Mirrors Python's `_load_config_argument`.
+async function loadConfigArgument(path: string): Promise<Record<string, JsonValue>> {
+  const { config: host, parse } = await readDocument(path, 'config')
   let config: JsonValue
   try {
-    // `yamlParse` is typed `any`; naming the shape here is what lets
-    // `override` be a JsonValue, which is what makes a dropped `await`
-    // on this function a type error rather than an empty body on the wire.
-    config = interpolateEnv(yamlParse(text) as JsonValue, readProcessEnv())
+    config = host.interpolateEnv(parse(), host.readProcessEnv())
   } catch (err: unknown) {
     fail(`invalid config YAML/JSON at ${path}: ${String(err)}`, 2)
   }
-  if (config === null || typeof config !== 'object' || Array.isArray(config)) {
+  if (!isRecord(config)) {
     fail('config source must be a mapping', 2)
   }
-  const raw = config as Record<string, unknown>
-  keepPolicyNames(raw, () => {
-    absolutizeScripts(raw, dirname(resolve(path)))
+  keepPolicyNames(config, () => {
+    host.absolutizeScripts(config, dirname(resolve(path)))
   })
   return config
 }
@@ -77,15 +84,14 @@ async function loadConfigArgument(path: string): Promise<JsonValue> {
  * Python CLI; throws for a config that fails its check.
  */
 export async function resolveConfig(path: string): Promise<Record<string, unknown>> {
-  const { absolutizeScripts, checkWorkspaceConfig } = await import('@struktoai/mirage-node/config')
-  const { parse: yamlParse } = await import('yaml')
-  const parsed: unknown = yamlParse(readFileSync(path, 'utf-8'))
+  const { config: host, parse } = await readDocument(path)
+  const parsed = parse()
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('config source must be a mapping')
   }
-  const config = checkWorkspaceConfig(parsed as Record<string, unknown>)
+  const config = host.checkWorkspaceConfig(parsed)
   keepPolicyNames(config, () => {
-    absolutizeScripts(config, dirname(resolve(path)))
+    host.absolutizeScripts(config, dirname(resolve(path)))
   })
   return config
 }
@@ -93,24 +99,20 @@ export async function resolveConfig(path: string): Promise<Record<string, unknow
 // A profile document handed to `set-profile` or `session update
 // --profile-file`, read the way a config file's `profiles` entry is read:
 // env-interpolated, and with a relative policy `script` rebased onto the
-// file's directory. Mirrors `load_profile_argument` in the Python CLI;
-// async for the reason `loadConfigArgument` is.
+// file's directory. Mirrors `load_profile_argument` in the Python CLI.
 export async function loadProfileArgument(path: string): Promise<JsonValue> {
-  if (!existsSync(path)) fail(`profile file not found: ${path}`, 2)
-  const { absolutizeScripts, interpolateEnv, readProcessEnv } =
-    await import('@struktoai/mirage-node/config')
-  const { parse: yamlParse } = await import('yaml')
+  const { config: host, parse } = await readDocument(path, 'profile')
   let wrapped: { profiles: Record<string, JsonValue> }
   try {
-    const doc = yamlParse(readFileSync(path, 'utf-8')) as JsonValue
+    const doc = parse()
     if (typeof doc !== 'object' || doc === null || Array.isArray(doc)) {
       fail(`profile file must hold a mapping: ${path}`, 2)
     }
-    wrapped = interpolateEnv({ profiles: { '': doc } }, readProcessEnv())
+    wrapped = host.interpolateEnv({ profiles: { '': doc } }, host.readProcessEnv())
   } catch (err: unknown) {
     fail(`invalid profile YAML/JSON at ${path}: ${String(err)}`, 2)
   }
-  absolutizeScripts(wrapped, dirname(resolve(path)))
+  host.absolutizeScripts(wrapped, dirname(resolve(path)))
   return wrapped.profiles[''] ?? {}
 }
 
@@ -402,6 +404,12 @@ export function app(program: Command): Command {
     .option('--explain', "Say what the server's policies make of it; create nothing")
     .action(createCmd)
 
+  ws.command('register-tools')
+    .description('Add tools to a running workspace.')
+    .argument('<path>', 'YAML/JSON file with a tools mapping.')
+    .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
+    .action(registerToolsCmd)
+
   ws.command('list').description('List active workspaces.').action(listCmd)
 
   ws.command('get')
@@ -580,6 +588,23 @@ async function createCmd(
   const created = (await handleResponse(r)) as WorkspaceDetail
   header(`created ${created.id}`)
   emit(created, formatWorkspaceDetail)
+}
+
+async function registerToolsCmd(path: string, opts: { workspace?: string }): Promise<void> {
+  const id = resolveWorkspace(opts.workspace)
+  const body = await loadConfigArgument(path)
+  if (
+    Object.keys(body).length !== 1 ||
+    !isRecord(body.tools) ||
+    Object.keys(body.tools).length === 0
+  )
+    fail('expected a file with only a nonempty tools mapping', 2)
+  const c = makeClient()
+  await c.ensureRunning({ allowSpawn: false })
+  const response = await c.request('POST', `/v1/workspaces/${encodeURIComponent(id)}/tools`, {
+    body: JSON.stringify(body),
+  })
+  await handleResponse(response)
 }
 
 async function listCmd(): Promise<void> {
@@ -849,6 +874,37 @@ async function denyCmd(id: string, askId: string, opts: { note: string }): Promi
   emit((await handleResponse(r)) as AskRecord, (d) => `Denied ${d.id}.`)
 }
 
+/** Finish the download before touching the output, even on disconnect. */
+async function writeSnapshot(response: Response, target: string): Promise<number> {
+  const prefix = '.mirage-snapshot-'
+  let folder: string | undefined
+  try {
+    try {
+      folder = await mkdtemp(join(dirname(target), prefix))
+    } catch (err) {
+      // An existing output can be writable even if its directory isn't.
+      const code = (err as NodeJS.ErrnoException).code
+      if (code !== 'EACCES' && code !== 'EPERM' && code !== 'EROFS') throw err
+      logger.debug?.('staging snapshot in system temp', err)
+      folder = await mkdtemp(join(tmpdir(), prefix))
+    }
+    const staged = join(folder, 'snapshot')
+    const file = createWriteStream(staged)
+    await pipeline(response.body === null ? [] : Readable.fromWeb(response.body), file)
+    try {
+      await link(staged, target)
+    } catch (err) {
+      // Existing paths keep their mode and links. A different volume also needs a copy.
+      logger.debug?.('copying snapshot after link failed', err)
+      await pipeline(createReadStream(staged), createWriteStream(target))
+    }
+    return file.bytesWritten
+  } finally {
+    if (folder === undefined) await response.body?.cancel()
+    else await rm(folder, { recursive: true, force: true })
+  }
+}
+
 async function snapshotCmd(
   id: string,
   output: string | undefined,
@@ -877,9 +933,8 @@ async function snapshotCmd(
   const target = output
   const r = await c.request('GET', path, { timeoutMs: null })
   if (!r.ok) await handleResponse(r)
-  const tar = new Uint8Array(await r.arrayBuffer())
-  writeFileSync(target, tar)
-  emit({ id, path: target, size: tar.byteLength }, (d) => human(d, target))
+  const size = await writeSnapshot(r, target)
+  emit({ id, path: target, size }, (d) => human(d, target))
 }
 
 async function loadCmd(
@@ -894,9 +949,8 @@ async function loadCmd(
   }
   const tarPath = opts.key === undefined ? given.shift() : undefined
   const configPath = given[0]
-  for (const p of [tarPath, configPath]) {
-    if (p !== undefined && !existsSync(p)) fail(`file not found: ${p}`, 2)
-  }
+  if (tarPath !== undefined)
+    await access(tarPath).catch(() => fail(`file not found: ${tarPath}`, 2))
   const body: Record<string, JsonValue> = {}
   if (opts.id !== undefined) body.id = opts.id
   if (configPath !== undefined) body.override = await loadConfigArgument(configPath)

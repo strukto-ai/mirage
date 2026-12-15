@@ -38,7 +38,7 @@ import {
   SOURCE_DIR,
   TOP,
 } from '../../../tests/core/notion/workspace.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { jsonlBytes } from '../render/json.ts'
 import { NotionAPIError, type NotionTransport } from './client.ts'
 import { normalizeRow } from './normalize.ts'

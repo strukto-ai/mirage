@@ -16,7 +16,10 @@ import type { Context } from '../../../commands/config.ts'
 import { MachineName } from '../../../execution/types.ts'
 import { REMOTE } from '../../constants.ts'
 import { PythonRuntime } from '../base.ts'
-import type { OutputFn, Program, RunResult } from '../../types.ts'
+import { FunctionError } from '../../errors.ts'
+import type { FunctionCall, OutputFn, Program, RunResult } from '../../types.ts'
+import type { JsonValue } from '../../../types.ts'
+import { makeAbortError, runCancellable } from '../../../utils/abort.ts'
 import {
   memoryLimit,
   type ConfigField,
@@ -24,9 +27,77 @@ import {
   type RuntimeOptions,
 } from '../../config.ts'
 import { RuntimeFiles } from '../../files.ts'
+import { CODE_MODE_RUNTIME, type CodeModeMixin } from '../../mixin.ts'
+import { StoredValues } from '../../stored.ts'
 import { unhonoredNotice } from '../flags.ts'
 import { remoteUrl, type MontyConfig } from './config.ts'
 import { MontyExecution } from './execution.ts'
+
+// A value as Monty hands it, read as the JSON value it is: a dict comes as a
+// `Map`, a list or a tuple as an array, and a call's keywords as one plain
+// object. A value JSON cannot hold as it is, such as a set, bytes, a date, a
+// function, an instance, a key that is not a string, a number that is not
+// finite, an int past 2**53 or a value inside itself, throws a TypeError, as
+// the python host refuses it.
+function plain(value: unknown, inside: readonly unknown[] = []): JsonValue {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value !== 'object' || inside.includes(value))
+    throw new TypeError('the value is not JSON serializable')
+  const within = [...inside, value]
+  if (Array.isArray(value)) return value.map((item: unknown) => plain(item, within))
+  if (value instanceof Map) {
+    return Object.fromEntries(
+      [...value].map(([key, item]: [unknown, unknown]) => {
+        if (typeof key !== 'string') throw new TypeError('the value is not JSON serializable')
+        return [key, plain(item, within)]
+      }),
+    )
+  }
+  if (
+    [Object.prototype, null].includes(Object.getPrototypeOf(value) as object | null) &&
+    !Object.hasOwn(value, '__monty_type__')
+  ) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, plain(item, within)]),
+    )
+  }
+  throw new TypeError('the value is not JSON serializable')
+}
+
+/**
+ * One function call a program makes, as Python spells it: its arguments as
+ * one dict, as keywords, or both, a keyword winning. Monty hands a dict as
+ * a `Map` and the keywords as one last plain object. An argument JSON
+ * cannot hold throws a TypeError, and a call that fails throws
+ * `RuntimeError`, the builtin Monty hands on with its message. Mirrors
+ * Python's `called`.
+ *
+ * @param call the function.
+ * @param signal stops the call with the Monty run.
+ * @param raw at most one dict of arguments, then the keywords.
+ */
+export async function called(
+  call: FunctionCall,
+  signal: AbortSignal,
+  ...raw: unknown[]
+): Promise<JsonValue> {
+  if (signal.aborted) throw makeAbortError(signal)
+  const given: Record<string, JsonValue> = {}
+  for (const one of raw) {
+    const read = plain(one)
+    if (typeof read !== 'object' || read === null || Array.isArray(read))
+      throw new TypeError('takes one dict of arguments, or keywords')
+    // Defined, not assigned: an argument named `__proto__` stays a key.
+    Object.defineProperties(given, Object.getOwnPropertyDescriptors(read))
+  }
+  try {
+    return await runCancellable(call(given, signal), signal)
+  } catch (error) {
+    if (!(error instanceof FunctionError)) throw error
+    throw Object.assign(new Error(error.message), { name: 'RuntimeError' })
+  }
+}
 
 /**
  * Run Python code on the Monty sandboxed interpreter (`@pydantic/monty`).
@@ -61,7 +132,8 @@ import { MontyExecution } from './execution.ts'
  * on that remote Monty server instead, on a pool of the install's own, and its
  * file and environment calls still come back through the workspace dispatch.
  */
-export class MontyRuntime extends PythonRuntime<MontyExecution> {
+export class MontyRuntime extends PythonRuntime<MontyExecution> implements CodeModeMixin {
+  readonly [CODE_MODE_RUNTIME] = 'monty' as const
   static override readonly configFields: ConfigFields = {
     maxMemory: { type: 'string' },
     url: { type: 'string' },
@@ -141,9 +213,42 @@ export class MontyRuntime extends PythonRuntime<MontyExecution> {
     // Every file call is the guest's own: none is left to land at the end.
     const files = RuntimeFiles.of(ctx, this.binding)
     const live = ctx.signal === undefined ? files : (files?.withSignal(ctx.signal) ?? null)
+    const stored = ctx.runtime?.stored ?? new StoredValues()
+    const pending = new Set<Promise<JsonValue>>()
+    const invoke = (call: FunctionCall, signal: AbortSignal, ...raw: unknown[]) => {
+      const task = called(call, signal, ...raw)
+      pending.add(task)
+      return task.finally(() => {
+        pending.delete(task)
+      })
+    }
     return await execution
-      .run(program, ctx, live, output, errors, this.externalLookup)
+      .run(program, ctx, live, output, errors, (signal) => ({
+        ...Object.fromEntries(
+          Object.entries(ctx.runtime?.functions ?? {}).map(([name, call]) => [
+            name,
+            (...raw: unknown[]) => invoke(call, signal, ...raw),
+          ]),
+        ),
+        store: (key: unknown, value: unknown) => {
+          let read: JsonValue | undefined
+          try {
+            read = plain(value)
+          } catch (error) {
+            if (!(error instanceof TypeError)) throw error
+          }
+          try {
+            stored.store(key, read)
+          } catch (error) {
+            if (!(error instanceof RangeError)) throw error
+            throw Object.assign(new Error(error.message), { name: 'ValueError' })
+          }
+        },
+        load: (key: unknown) => stored.load(key),
+        ...this.externalLookup,
+      }))
       .finally(async () => {
+        await Promise.allSettled(pending)
         if (execution !== engine) await execution.close()
       })
   }

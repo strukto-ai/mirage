@@ -16,7 +16,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { DirListing, FileStat, FileType, PathSpec } from '../../types.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
 import type { Workspace } from '../../workspace/workspace/workspace.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import {
   ALICE,
   CHANNELS,
@@ -121,9 +121,7 @@ describe('dateRange', () => {
 describe('readdir root', () => {
   it('lists guilds as rows carrying their ids', async () => {
     // The bot is in a second server too.
-    await guild.run.execute(
-      "INSERT INTO DiscordGuild (tenant, id, seq, idNum, name) VALUES ('default', '222', 2, 222, 'Other')",
-    )
+    await guild.run.addRows({ guilds: [{ id: '222', seq: 2, idNum: 222, name: 'Other' }] })
     await guild.run.recordRequests()
     const ws = mounted()
     expect(await listed(ws, '/mnt/discord')).toEqual([GUILD_PATH, '/mnt/discord/Other__222'])
@@ -272,10 +270,9 @@ describe('readdir /<guild>/channels/<ch>', () => {
 
   it('falls back to today UTC when last_message_id is empty', async () => {
     // A channel no one has posted in.
-    await guild.run.execute(
-      'INSERT INTO DiscordChannel (tenant, id, guildId, seq, name, type, position) ' +
-        "VALUES ('default', '213', '111', 3, 'empty', 0, 2)",
-    )
+    await guild.run.addRows({
+      channels: [{ id: '213', guildId: '111', seq: 3, name: 'empty', type: 0, position: 2 }],
+    })
     const out = await listed(mounted(), `${GUILD_PATH}/channels/empty__213`)
     expect(out).toHaveLength(30)
     const now = new Date()

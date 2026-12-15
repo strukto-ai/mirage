@@ -26,29 +26,38 @@ consult GitHub's [fine-grained token permission table](https://docs.github.com/e
 <Tabs>
   <Tab title="YAML" icon="file-code">
     ```yaml workspace.yaml
-    clis:
+    tools:
       gh:
-        cli: gh
-        machine: in_process
+        source: {cli: gh}
         config:
-          token: ${GITHUB_TOKEN}
+          token: {from: env, key: GITHUB_TOKEN}
           repo: acme/tools
     ```
   </Tab>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    from mirage.commands.cli.builtin.gh import GH
-    from mirage.core.github.config import GhConfig
-
-    config = GhConfig(token="github_pat_...", repo="acme/tools")
-    ws.register_cli("gh", GH, config)
+    await ws.register_tools({
+        "gh": {
+            "source": {"cli": "gh"},
+            "config": {
+                "token": {"from": "env", "key": "GITHUB_TOKEN"},
+                "repo": "acme/tools",
+            },
+        }
+    })
     ```
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
-    import { GH } from '@struktoai/mirage-node'
-
-    ws.registerCli('gh', GH, { token: 'github_pat_...', repo: 'acme/tools' })
+    await ws.registerTools({
+      gh: {
+        source: { cli: 'gh' },
+        config: {
+          token: { from: 'env', key: 'GITHUB_TOKEN' },
+          repo: 'acme/tools',
+        },
+      },
+    })
     ```
   </Tab>
 </Tabs>

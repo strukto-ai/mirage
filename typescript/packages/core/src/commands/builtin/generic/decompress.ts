@@ -10,7 +10,7 @@ import {
 } from '../../../errors/fs.ts'
 import { fsErrorLine } from '../../../errors/render.ts'
 import { ByteSpool, spooled } from '../../../io/spool.ts'
-import { closeQuietly } from '../../../io/stream.ts'
+import { closeQuietly, ensureStream, primeStream } from '../../../io/stream.ts'
 import { IOResult, type ByteSource } from '../../../io/types.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
 import { encodeText } from '../../../shell/bytes.ts'
@@ -127,29 +127,6 @@ function retries(path: PathSpec, missing: unknown, suffix: string): PathSpec[] {
   return suffixes.map((s) => respelled(PathSpec.fromStrPath(here + s), typed + s))
 }
 
-async function* resumed(
-  first: IteratorResult<Uint8Array>,
-  rest: AsyncIterator<Uint8Array>,
-): AsyncIterable<Uint8Array> {
-  try {
-    if (first.done === true) return
-    yield first.value
-    for (;;) {
-      const next = await rest.next()
-      if (next.done === true) return
-      yield next.value
-    }
-  } finally {
-    await closeQuietly(rest)
-  }
-}
-
-/** `source` read up to its first chunk, so a failed open throws here. */
-async function opened(source: AsyncIterable<Uint8Array>): Promise<AsyncIterable<Uint8Array>> {
-  const iterator = source[Symbol.asyncIterator]()
-  return resumed(await iterator.next(), iterator)
-}
-
 /**
  * One input gzip opened, and the name it opened it by: the operand or a
  * suffixed retry of it, as typed, and its bytes, read up to the first chunk.
@@ -203,7 +180,7 @@ export async function openGzipInput(
       // is followed through the dispatcher.
       const reads =
         resolver !== null && link !== null && name !== path ? resolver.read(link) : source(name)
-      return { name, stream: await opened(reads), link }
+      return { name, stream: ensureStream(await primeStream(reads)), link }
     } catch (err) {
       if (isEisdir(err)) {
         report(`gzip: ${name.rawPath} is a directory -- ignored\n`, 2, true)

@@ -2075,13 +2075,16 @@ async def test_a_fresh_stat_asks_past_a_stale_listing():
 
 
 @pytest.mark.asyncio
-async def test_a_natively_ranged_read_keeps_nothing():
-    # A store that serves a range itself moved only that range.
+@pytest.mark.parametrize(
+    "path, raw", [("/data/f.txt", False), ("/data/f.count", True)]
+)
+async def test_a_natively_ranged_read_keeps_nothing(path: str, raw: bool):
     ws, _ = _counted_workspace(filetype=".count")
-    await ws.vfs.write("/data/f.txt", b"0123456789")
-    await ws.cache.remove("/data/f.txt")
-    assert await ws.vfs.read("/data/f.txt", 2, 3) == b"234"
-    assert not await ws.cache.exists("/data/f.txt")
+    await ws.vfs.write(path, b"0123456789")
+    await ws.cache.remove(path)
+    assert await ws.vfs.read(path, 2, 3, raw=raw) == b"234"
+    assert ws.vfs.records[-1].bytes == 3
+    assert not await ws.cache.exists(path)
 
 
 @pytest.mark.asyncio

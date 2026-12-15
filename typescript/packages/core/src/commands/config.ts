@@ -29,12 +29,13 @@ import { OWN_OPTION_LOOP } from './spec/constants.ts'
 import { helpPage, versionLine } from './spec/standard.ts'
 import type { CommandSpec, FlagValue } from './spec/types.ts'
 
-export type WalkCharge = (scope: PathSpec, limit: number, read: number) => void
+export type WalkCharge = (scope: PathSpec, limit: number, read: number, separate: boolean) => void
 export type WalkScopeCharge = (
   scope: PathSpec,
   limit: number,
   read: number,
   stopsOwner: boolean,
+  separate: boolean,
 ) => void
 
 /**
@@ -208,6 +209,8 @@ export interface CommandOptions<A extends Accessor = Accessor> {
   limit?: Limit | null
 }
 
+type RegisteredHandler = Pick<Command, 'spec' | 'fn'>
+
 const ENC = new TextEncoder()
 
 /**
@@ -217,11 +220,7 @@ const ENC = new TextEncoder()
  * command that declares its own `--version`, or a program that runs its own
  * option loop (OWN_OPTION_LOOP), answers that option itself.
  */
-function answerStandardOptions(
-  name: string,
-  spec: CommandSpec,
-  fn: CommandFn,
-): { spec: CommandSpec; fn: CommandFn } {
+function answerStandardOptions(name: string, spec: CommandSpec, fn: CommandFn): RegisteredHandler {
   const ownVersion = compileSpec(spec).options.some((o) => o.names.includes('--version'))
   const ownHelp = isBuiltinGrammar(name, spec) && OWN_OPTION_LOOP.has(name)
   const helpText = helpPage(name, spec)

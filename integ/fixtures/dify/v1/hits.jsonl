@@ -1,0 +1,5 @@
+{"ruleId":"rate-limit","documentId":"doc-auth","content":"Requests are rate limited to 100 calls per minute per token.","score":0.92,"seq":0}
+{"ruleId":"rate-limit","documentId":"doc-auth","content":"If you exceed the limit you receive HTTP 429 and must back off.","score":0.88,"seq":1}
+{"ruleId":"refunds","documentId":"doc-refunds","content":"Refunds are available within 30 days of purchase.","score":0.91,"seq":0}
+{"ruleId":"refunds","documentId":"doc-refunds","content":"Approved refunds are processed within five business days.","score":0.84,"seq":1}
+{"ruleId":"privacy","documentId":"doc-privacy","content":"Customer data is stored encrypted at rest and in transit.","score":0.89,"seq":0}

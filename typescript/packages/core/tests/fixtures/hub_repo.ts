@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { createHash, randomUUID } from 'node:crypto'
-import { KitRun, runToken } from './kit_fake.ts'
+import { Run, runToken } from './simworld_server.ts'
 
 export const TENANT = 'hub'
 export const REPO_ID = 'acme/widget'
@@ -97,7 +97,7 @@ interface Listed {
  */
 export class HubRepo {
   readonly token: string
-  readonly run: KitRun
+  readonly run: Run
 
   /**
    * @param origin the fake's origin.
@@ -111,7 +111,7 @@ export class HubRepo {
   ) {
     const name = randomUUID().replaceAll('-', '')
     this.token = runToken(name, TENANT)
-    this.run = new KitRun(origin, { Authorization: `Bearer ${this.token}` }, name)
+    this.run = new Run(origin, { Authorization: `Bearer ${this.token}` }, name)
   }
 
   /** A mount config for the repository, as `buildVfs` takes it. */
@@ -166,16 +166,10 @@ export class HubRepo {
     )
     if (xet && written.length > 0) {
       for (const [path, data] of written) {
-        await this.run.execute(
-          'UPDATE HfBlob SET lfsOid = ?, pointerSize = ?, xetHash = ? ' +
-            'WHERE tenant = ? AND repo = ? AND sha = ? AND path = ?',
-          lfsOid(data),
-          pointerSize(data),
-          xetHash(data),
-          TENANT,
-          `${this.kind}/${this.repoId}`,
-          sha,
-          path,
+        await this.run.changeRows(
+          'blobs',
+          { repo: `${this.kind}/${this.repoId}`, sha, path },
+          { lfsOid: lfsOid(data), pointerSize: pointerSize(data), xetHash: xetHash(data) },
         )
       }
       await this.run.recordRequests()
@@ -189,13 +183,9 @@ export class HubRepo {
    * the recording starts again here.
    */
   async branch(name: string, sha: string): Promise<void> {
-    await this.run.execute(
-      "INSERT INTO HfRef (tenant, repo, refType, name, sha) VALUES (?, ?, 'branch', ?, ?)",
-      TENANT,
-      `${this.kind}/${this.repoId}`,
-      name,
-      sha,
-    )
+    await this.run.addRows({
+      refs: [{ repo: `${this.kind}/${this.repoId}`, refType: 'branch', name, sha }],
+    })
     await this.run.recordRequests()
   }
 
@@ -239,7 +229,7 @@ export class HubRepo {
    * `bridge`; a paths-info request's path is its body.
    */
   async log(): Promise<Logged[]> {
-    const listed = await this.run.call<{ requests: Listed[] }>('GET', '/_kit/requests')
+    const listed = await this.run.call<{ requests: Listed[] }>('GET', '/_world/requests')
     return listed.requests.map((r): Logged => {
       const name = NAMES[r.route]
       if (name === undefined) return [`${r.method} ${r.route}`, r.path, '', '']

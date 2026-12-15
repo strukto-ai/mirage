@@ -28,7 +28,7 @@ import { Workspace as NodeWorkspace } from '../workspace.ts'
 import { madeRepo } from '../../../core/tests/fixtures/hub_repo.ts'
 import * as diskUtils from '../core/disk/utils.ts'
 import { DiskVFS } from './disk/disk.ts'
-import { serve } from '../../../core/tests/fixtures/kit_fake.ts'
+import { serve } from '../../../core/tests/fixtures/simworld_server.ts'
 import { GitHubRepo, TOKEN } from '../../../core/tests/fixtures/github_repo.ts'
 import { buildVfs, knownVfsNames } from './registry.ts'
 
@@ -88,7 +88,7 @@ async function githubHarness(): Promise<Harness> {
 
 function hfHarness(name: string, segment: string): () => Promise<Harness> {
   return async () => {
-    const repo = await madeRepo(await serve('hf_hub'), segment)
+    const repo = await madeRepo(await serve('hf-hub'), segment)
     await repo.commit({ 'docs/sub/a.txt': 'a\n', 'top.txt': 't\n' })
     await repo.run.recordRequests()
     const vfs = await buildVfs(name, repo.config())

@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { tool } from '@openai/agents'
+import type { CodeRuntime } from '@struktoai/mirage-core/runtime/types'
 import {
   EDIT_DESCRIPTION,
   EDIT_INPUT,
@@ -31,15 +31,38 @@ import {
   WRITE_INPUT,
 } from '@struktoai/mirage-core/workspace/tools/tool_descriptions'
 import {
+  codeMode as bindCodeMode,
   MirageToolOperations,
   type MirageToolOperationsOptions,
 } from '@struktoai/mirage-core/workspace/tools/tool_operations'
-import { Session } from '@struktoai/mirage-core/workspace/workspace/workspace'
+import { Session, type Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 
 /**
- * Returns Mirage's tools (`shell`, `read`, `write`, `edit`, `ls`, `grep`,
- * `glob`) as OpenAI Agents function tools, limited to what the session's
- * profile allows.
+ * Pass `tools: [codeMode(session)]` to an OpenAI agent to offer only
+ * `code_execute`. A workspace uses its default session.
+ * Programs share the session's files, permissions and
+ * stored values. Pin a runtime or let the agent choose when both are available.
+ *
+ * @throws If the session cannot run code on the requested runtime.
+ */
+export function codeMode(session: Session | Workspace, runtime?: CodeRuntime) {
+  const code = bindCodeMode(session, runtime)
+  return tool({
+    name: code.name,
+    description: code.rawJs
+      ? `${code.description}\nPass JavaScript source in the code field.`
+      : code.description,
+    parameters: code.inputSchema,
+    execute: async (args, _context, details) => {
+      const result = await code.execute(args as Record<string, unknown>, details?.signal)
+      return result.content[0]?.text ?? ''
+    },
+  })
+}
+
+/**
+ * Returns Mirage's shell and file tools as OpenAI Agents function tools,
+ * plus `code_execute` when the session can run a program on Monty or QuickJS.
  *
  * The set is `MirageToolOperations.names`. Each tool has the shared input
  * schema and answers with the text the MCP tool of the same name answers. `read` also hands an
@@ -65,7 +88,7 @@ export function mirageTools(ws: Workspace, options: MirageToolOperationsOptions 
       strict: false,
       execute: (args) => call(name, args),
     })
-  return [
+  const tools = [
     mirageTool('shell', SHELL_DESCRIPTION, SHELL_INPUT),
     tool({
       name: 'read',
@@ -92,4 +115,6 @@ export function mirageTools(ws: Workspace, options: MirageToolOperationsOptions 
     mirageTool('grep', GREP_DESCRIPTION, GREP_INPUT),
     mirageTool('glob', GLOB_DESCRIPTION, GLOB_INPUT),
   ].filter((entry) => names.includes(entry.name))
+  if (names.includes('code_execute')) tools.push(codeMode(session))
+  return tools
 }

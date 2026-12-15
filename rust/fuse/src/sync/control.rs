@@ -24,7 +24,7 @@ pub const MAX_INT: u64 = msync::MAX_INT;
 /// Each operation's required and optional fields.
 const OPERATIONS: &[(&str, &[&str], &[&str])] = &[
     ("probe", &[], &[]),
-    ("state", &[], &["root"]),
+    ("state", &[], &["root", "run"]),
     ("close_admission", &["generation"], &[]),
     ("open_admission", &["generation"], &[]),
     ("freeze", &[], &["timeout_ms"]),
@@ -54,6 +54,7 @@ const OPERATIONS: &[(&str, &[&str], &[&str])] = &[
         &["root", "incarnation", "attempt", "sha256"],
         &[],
     ),
+    ("drop_root", &["root", "incarnation"], &[]),
     ("drop_transfer", &["id"], &[]),
 ];
 
@@ -228,7 +229,10 @@ fn dispatch(guest: &Guest, request: &Map<String, Value>) -> Result<Value> {
     }
     match op {
         "probe" => guest.probe(),
-        "state" => guest.state_op(fields.value("root").and_then(Value::as_str)),
+        "state" => guest.state_op(
+            fields.value("root").and_then(Value::as_str),
+            fields.value("run").and_then(Value::as_str),
+        ),
         "close_admission" => guest.close_admission(fields.u64("generation")),
         "open_admission" => guest.open_admission(fields.u64("generation")),
         "freeze" => guest.freeze(fields.opt_u64("timeout_ms").unwrap_or(5_000)),
@@ -268,6 +272,7 @@ fn dispatch(guest: &Guest, request: &Map<String, Value>) -> Result<Value> {
             fields.str("attempt")?,
             fields.str("sha256")?,
         ),
+        "drop_root" => guest.drop_root(fields.str("root")?, fields.str("incarnation")?),
         _ => guest.drop_transfer(fields.str("id")?),
     }
 }

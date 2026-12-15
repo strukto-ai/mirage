@@ -17,17 +17,17 @@ import os
 import time
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
-from mirage.types import PathSpec
 from mirage.vfs.github import GitHubConfig, GitHubVFS
 
 load_dotenv(".env.development")
 
-config = GitHubConfig(token=os.environ["GITHUB_TOKEN"])
+config = GitHubConfig(token=SecretStr(os.environ["GITHUB_TOKEN"]))
 
 
-async def _timed(ws, cmd):
+async def _timed(ws: Workspace, cmd: str) -> tuple[float, str]:
     start = time.perf_counter()
     out = await (await ws.shell(cmd)).stdout_str()
     return (time.perf_counter() - start) * 1000, out
@@ -80,25 +80,6 @@ async def main() -> None:
 
     r = await ws.shell("stat /github/python/mirage/types.py")
     print(await r.stdout_str())
-
-    # chmod/chown/touch never hit the GitHub API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print("=== metadata overlay on /github/python/mirage/types.py ===")
-    meta_res = await ws.shell(
-        'chmod 640 "/github/python/mirage/types.py"'
-        ' && chown 500:nogroup "/github/python/mirage/types.py"'
-        ' && touch -t 202601021530 "/github/python/mirage/types.py"'
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path("/github/python/mirage/types.py")
-    )
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
 
     r = await ws.shell("du /github/python/mirage/core")
     print(await r.stdout_str())

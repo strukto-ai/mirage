@@ -40,6 +40,7 @@ from mirage.errors.types import (
     NoMountError,
     WalkLimitError,
 )
+from mirage.execution.constants import PROCESS_DEPTH_LIMIT
 from mirage.io import IOResult
 from mirage.io.errors import PipeClosed
 from mirage.io.types import ByteSource
@@ -47,6 +48,8 @@ from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.policy.builtin.output_cap import configured_walk_bound, walk_bound
 from mirage.rs.find import FindExpr
 from mirage.runtime.base import Runtime
+from mirage.runtime.mixin import CodeModeMixin
+from mirage.runtime.stored import StoredValues
 from mirage.runtime.types import (
     CommandRuntime,
     DispatchFn,
@@ -61,6 +64,8 @@ from mirage.shell.voice import shell_voice
 from mirage.types import Limit, PathSpec
 from mirage.utils.abort import MirageAbortError
 from mirage.view.types import FollowOperands
+from mirage.workspace.cli.functions import bound_functions
+from mirage.workspace.cli.types import CLIInvocation, CLIShell
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.command.flags import parse_flags
 from mirage.workspace.expand.types import ExecuteFn
@@ -72,7 +77,11 @@ from mirage.workspace.mount import (
 )
 from mirage.workspace.mount.errors import MountCommandAmbiguous
 from mirage.workspace.mount.namespace import Namespace
-from mirage.workspace.session import env_snapshot, session_view
+from mirage.workspace.session import (
+    SessionState,
+    env_snapshot,
+    session_view,
+)
 from mirage.workspace.types import ExecutionNode
 
 logger = logging.getLogger(__name__)
@@ -214,6 +223,35 @@ def nested_shell(execute_fn: ExecuteFn, session_id: str) -> ShellFn:
 
     async def shell(line: str, stdin: ByteSource | None = None) -> IOResult:
         return await execute_fn(line, session_id=session_id, stdin=stdin)
+
+    return shell
+
+
+def call_shell(execute_fn: ExecuteFn, session: SessionState) -> CLIShell:
+    """The entry point a program's function calls run their lines
+    through: the program's session one process deeper, so a call that
+    starts a program of its own (a functions file's ``python3``) runs as
+    the caller's child and never waits for the worker the caller holds.
+    A call past ``PROCESS_DEPTH_LIMIT`` fails, as a spawn there does, so
+    a function that calls itself cannot start programs without end.
+
+    Args:
+        execute_fn (ExecuteFn): runs a line in a session.
+        session (SessionState): the session the calling program runs in.
+    """
+
+    async def shell(
+        line: str, cli_call: CLIInvocation | None = None
+    ) -> IOResult:
+        if session.process_depth >= PROCESS_DEPTH_LIMIT:
+            said = f"process nesting limit ({PROCESS_DEPTH_LIMIT}) reached\n"
+            return IOResult(exit_code=1, stderr=said.encode())
+        return await execute_fn(
+            line,
+            session_id=session.session_id,
+            session=session.fork(process_depth=session.process_depth + 1),
+            cli_call=cli_call,
+        )
 
     return shell
 
@@ -392,9 +430,13 @@ async def run_on_mount(
                     owner_limit if owner_limit >= 0 else limits(declared),
                 )
 
-        def charge_read(scope: PathSpec, limit: int, read: int) -> None:
+        def charge_read(
+            scope: PathSpec, limit: int, read: int, separate: bool
+        ) -> None:
             if charge_walk_read is not None:
-                charge_walk_read(scope, limit, read, owner_limit >= 0)
+                charge_walk_read(
+                    scope, limit, read, owner_limit >= 0, separate
+                )
 
         run = (
             functools.partial(
@@ -405,6 +447,17 @@ async def run_on_mount(
             )
             if builtin_search
             else mount.run_command
+        )
+        functions, catalog = (
+            bound_functions(
+                registry,
+                session,
+                call_shell(execute_fn, session),
+                python=isinstance(line_runtime, CodeModeMixin)
+                and type(line_runtime).name == "monty",
+            )
+            if line_runtime is not None and execute_fn is not None
+            else ({}, None)
         )
         return await run(
             cmd_name,
@@ -433,6 +486,12 @@ async def run_on_mount(
                         functools.partial(registry.settle, line_runtime)
                         if line_runtime is not None
                         else None
+                    ),
+                    functions=functions,
+                    catalog=catalog,
+                    code_mode=registry.code_mode,
+                    stored=registry.stored.setdefault(
+                        session.session_id, StoredValues(registry.max_env)
                     ),
                 ),
                 shell=shell,

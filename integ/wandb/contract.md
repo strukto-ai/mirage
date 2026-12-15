@@ -8,9 +8,9 @@ Run `pnpm run wandb:integ` from `integ/` after installing the Python and TypeScr
 workspace dependencies. It starts the mock on a loopback ephemeral port, executes
 `cases.json` in both languages, checks the API contract and streaming behavior,
 and closes the server. Set `MIRAGE_PYTHON` to choose a Python interpreter.
-`pnpm run wandb:server` starts the standalone API on port 5093; `--port` chooses
-another port (0 selects an ephemeral port). `--fixture` selects a fixture name and
-`--fixture-root` selects a root containing `wandb/<name>.json`. The shared launcher
+`pnpm run world serve wandb` in `world/typescript` starts the standalone API on port
+5093; `--port` chooses another port (0 selects an ephemeral port). `--fixture` selects
+a fixture name and `--fixture-root` selects a root containing `wandb/<name>/`. The shared launcher
 accepts the same settings as `{"wandb":{"port":0,"fixture":"v1"}}`, including
 `fixtureRoot` and an optional announcement `token`; the default is `WANDB_BASE_URL`.
 Each instance loads its own fixture at startup. The synthetic fixture key is `0123456789abcdef0123456789abcdef01234567`
@@ -130,7 +130,7 @@ is a defined subset of W&B's API, not full W&B or MCP conformance.
 
 ## Fixture and benchmark boundary
 
-`fixtures/wandb/v1.json` is authored synthetic test data. It has no grader-derived
+`fixtures/wandb/v1/` is authored synthetic test data. It has no grader-derived
 values and no public experiment captures. The long-history and repeated-file entries
 are deterministic synthetic generators described by `historyCount` and `repeat`.
 No DVC upstream-data stage is warranted for these generated unit/integration inputs.

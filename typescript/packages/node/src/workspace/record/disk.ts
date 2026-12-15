@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, readdir, rename, stat, unlink } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
 import path from 'node:path'
@@ -31,8 +32,7 @@ const LOCK_STALE_SECONDS = 10
 const LOCK_RETRY_SLEEP_SECONDS = 0.005
 const LOCK_RETRY_LIMIT = 2000
 const RECORD_IO_WORKERS = 16
-
-let tmpCounter = 0
+const TEMP_RETRIES = 8
 
 // Match Python's urllib quote(safe=""): percent-encode everything
 // outside the unreserved set, so both runtimes produce byte-identical
@@ -169,28 +169,23 @@ export class DiskRecordClient {
   // The token slot mirrors the S3 client's ETag but stays empty: disk
   // CAS anchors on the lockfile, not on a version token.
   async get(name: string): Promise<[Record<string, unknown> | null, string]> {
-    let body: Buffer
+    let body: string
     try {
-      body = await readFile(this.path(name))
+      body = await readFile(this.path(name), 'utf8')
     } catch (e) {
       if (isMissing(e)) return [null, '']
       throw e
     }
-    return [JSON.parse(body.toString()) as Record<string, unknown>, '']
+    return [JSON.parse(body) as Record<string, unknown>, '']
   }
 
   async getAll(): Promise<Map<string, RecordEntry>> {
-    const records = await boundedMap(
-      await this.listNames(),
-      async (name) => ({ name, entry: await this.get(name) }),
-      RECORD_IO_WORKERS,
-    )
+    const names = await this.listNames()
+    const records = await boundedMap(names, (name) => this.get(name), RECORD_IO_WORKERS)
     const entries = new Map<string, RecordEntry>()
-    for (const {
-      name,
-      entry: [fields, token],
-    } of records) {
-      if (fields !== null) entries.set(name, [fields, token])
+    for (const [i, [fields, token]] of records.entries()) {
+      const name = names[i]
+      if (name !== undefined && fields !== null) entries.set(name, [fields, token])
     }
     return entries
   }
@@ -303,19 +298,31 @@ export class DiskRecordClient {
     fields: Record<string, unknown>,
     lock?: FileHandle,
   ): Promise<boolean> {
-    const tmp = `${target}.${String(process.pid)}.${String(tmpCounter++)}.tmp`
-    const fh = await open(tmp, 'w')
+    let tmp: string
+    let fh: FileHandle
+    for (let attempt = 0; ; attempt++) {
+      tmp = path.join(this.dir, `.${randomUUID()}.tmp`)
+      try {
+        fh = await open(tmp, 'wx')
+        break
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'EEXIST' || attempt >= TEMP_RETRIES) throw err
+      }
+    }
+    let staged = true
     try {
-      await fh.writeFile(JSON.stringify(fields))
-      await fh.sync()
+      try {
+        await fh.writeFile(JSON.stringify(fields))
+        await fh.sync()
+      } finally {
+        await fh.close()
+      }
+      if (lock !== undefined && !(await owns(lock, `${target}.lock`))) return false
+      await rename(tmp, target)
+      staged = false
+      return true
     } finally {
-      await fh.close()
+      if (staged) await unlink(tmp)
     }
-    if (lock !== undefined && !(await owns(lock, `${target}.lock`))) {
-      await unlink(tmp)
-      return false
-    }
-    await rename(tmp, target)
-    return true
   }
 }

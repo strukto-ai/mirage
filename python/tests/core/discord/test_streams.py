@@ -27,10 +27,13 @@ from tests.fixtures.discord_guild import ALICE, DAY, GENERAL, GUILD, MEMBERS
 @pytest.mark.asyncio
 async def test_list_guilds_stream_walks_pages(discord_guild):
     # The bot is in two more servers than the unit world's own.
-    await discord_guild.run.execute(
-        "INSERT INTO DiscordGuild (tenant, id, seq, idNum, name) VALUES "
-        "('default', '222', 2, 222, 'Second'), "
-        "('default', '333', 3, 333, 'Third')"
+    await discord_guild.run.add_rows(
+        {
+            "guilds": [
+                {"id": "222", "seq": 2, "idNum": 222, "name": "Second"},
+                {"id": "333", "seq": 3, "idNum": 333, "name": "Third"},
+            ]
+        }
     )
     collected = [
         [g["id"] for g in page]

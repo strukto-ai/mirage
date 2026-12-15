@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { type JsonValue, KitRun } from './kit_fake.ts'
+import { type JsonValue, Run } from './simworld_server.ts'
 
 export const TEAM = 'unit'
 // The bot, in every conversation the fixture holds.
@@ -30,8 +30,6 @@ export const LISTING = '/api/conversations.list'
 export const INFO = '/api/conversations.info'
 export const EMOJI = '/api/emoji.list'
 export const POST = '/api/chat.postMessage'
-export const UPDATE = '/api/chat.update'
-export const DELETE = '/api/chat.delete'
 export const PINS_ADD = '/api/pins.add'
 export const PINS_REMOVE = '/api/pins.remove'
 export const PINS = '/api/pins.list'
@@ -71,20 +69,20 @@ export interface SlackFields extends SlackOptions {
 /**
  * One Slack workspace on the integ Slack fake, in the world the unit fixture
  * seeds, and the reads a test checks it by. Twin of
- * python/tests/fixtures/slack_workspace.py. Kit-only, so node's tests use it
+ * python/tests/fixtures/slack_workspace.py. It reaches only the fake, so node's tests use it
  * too; core's tests/core/slack/workspace.ts adds a Mirage accessor.
  *
- * The world (integ/fixtures/slack/unit.json): ana (U1) and ben (U2), a bot, a
+ * The world (integ/fixtures/slack/unit/): ana (U1) and ben (U2), a bot, a
  * deactivated user and Slackbot; general (C1) holds both people, random (C2)
  * is private to ana, D1 is ana's DM; plan.txt is uploaded in general on
  * 2025-11-05 and shared again in random on 2025-11-07, and general holds three
  * more attachments on 2025-11-08.
  */
 export class SlackWorkspace {
-  readonly run: KitRun
+  readonly run: Run
 
   constructor(origin: string) {
-    this.run = new KitRun(origin, { Authorization: `Bearer ${TOKEN}` })
+    this.run = new Run(origin, { Authorization: `Bearer ${TOKEN}` })
   }
 
   /** Seed the run afresh with a fixture's world and record its requests. */
@@ -104,7 +102,7 @@ export class SlackWorkspace {
   }
 
   private async listed(): Promise<Listed['requests']> {
-    return (await this.run.call<Listed>('GET', '/_kit/requests')).requests
+    return (await this.run.call<Listed>('GET', '/_world/requests')).requests
   }
 
   /** The query of each search since recording started, in order. */

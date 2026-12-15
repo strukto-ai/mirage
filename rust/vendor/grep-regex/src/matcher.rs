@@ -11,7 +11,11 @@ use {
     },
 };
 
-use crate::{config::Config, error::Error, literal::InnerLiterals};
+use crate::{
+    config::Config,
+    error::Error,
+    literal::{lookup_prefixes, InnerLiterals},
+};
 
 /// Normalized compilation shared by resumable execution and literal rejection.
 pub struct CompiledNfa {
@@ -22,8 +26,9 @@ pub struct CompiledNfa {
     pub reverse: Option<regex_automata::nfa::thompson::NFA>,
     /// Bytes that cannot occur inside a match.
     pub non_matching_bytes: ByteSet,
-    /// Conservative UTF-8 prefixes for backend lookup.
-    pub lookup_terms: Option<(Vec<String>, bool)>,
+    /// Conservative UTF-8 prefixes for backend lookup, with whole-word and
+    /// ASCII-fold flags.
+    pub lookup_terms: Option<(Vec<String>, bool, bool)>,
     /// Optional acceleration derived from the exact matcher's normalized HIR.
     pub literal_filters: LiteralFilters,
 }
@@ -227,26 +232,7 @@ impl RegexMatcherBuilder {
         } else if chir.config().word {
             chir = chir.into_word();
         }
-        let prefixes = regex_syntax::hir::literal::Extractor::new().extract(chir.hir());
-        let whole_word = whole_word
-            && prefixes
-                .literals()
-                .is_some_and(|literals| literals.iter().all(|literal| literal.is_exact()));
-        let terms = prefixes.literals().and_then(|literals| {
-            if literals.is_empty() {
-                return None;
-            }
-            literals
-                .iter()
-                .map(|literal| {
-                    let bytes = literal.as_bytes();
-                    if bytes.is_empty() || (!whole_word && bytes.len() < 3) {
-                        return None;
-                    }
-                    std::str::from_utf8(bytes).ok().map(str::to_owned)
-                })
-                .collect()
-        });
+        let lookup_terms = lookup_prefixes(chir.hir(), whole_word);
         let mut look_matcher = regex_automata::util::look::LookMatcher::new();
         look_matcher.set_line_terminator(b'\n');
         let config = regex_automata::nfa::thompson::Config::new()
@@ -293,7 +279,7 @@ impl RegexMatcherBuilder {
             nfa,
             reverse,
             non_matching_bytes: chir.non_matching_bytes(),
-            lookup_terms: terms.map(|texts| (texts, whole_word)),
+            lookup_terms,
             literal_filters,
         })
     }

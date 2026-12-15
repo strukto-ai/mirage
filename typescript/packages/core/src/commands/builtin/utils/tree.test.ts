@@ -108,6 +108,25 @@ describe('treeWalk', () => {
     expect(mount.asked).toEqual([])
   })
 
+  it('releases the previous subtree when the next listing is supplied', async () => {
+    const rows = new Map([['file', new FileStat({ name: 'file', type: FILE })]])
+    const mount = new Mount(null, undefined, rows)
+    const [readdir, stat] = treeWalk(
+      mount.readTree,
+      mount.readdir,
+      mount.stat,
+      false,
+      undefined,
+      2,
+      (path) => (path.virtual === '/m/indexed' ? [] : null),
+    )
+    expect(await readdir(at('/m/scan'))).toEqual(['/m/scan/file'])
+    expect(await readdir(at('/m/indexed'))).toEqual([])
+    await stat(at('/m/scan/file'))
+    expect(mount.levels).toEqual(['/m/scan'])
+    expect(mount.calls).toEqual(['stat /m/scan/file'])
+  })
+
   it('lists and stats the whole walk from one answer', async () => {
     const mount = new Mount(found())
     const [readdir, stat] = mount.walk()
@@ -348,6 +367,29 @@ describe('WalkBudget', () => {
     expect([0, 1, 2].map(() => budget.spend('/m/d'))).toEqual([true, true, false])
     expect([0, 1, 2].map(() => budget.spend('/n')).every(Boolean)).toBe(true)
     expect(budget.stopped).toEqual([`/m: ${stop(2)}`])
+  })
+
+  it('shares indexed charges only within the same mount', () => {
+    const root = at('/db')
+    const one = at('/db/one')
+    const two = at('/db/two')
+    const nested = at('/db/nested')
+    const budget = new WalkBudget(root, limits({ '/db/': 1, '/db/nested/': 1 }))
+    budget.chargeRead(one.virtual, one, 2, 0, false, true)
+    budget.chargeRead(two.virtual, two, 2, 0, false, true)
+    const message = '/db: stopped after 2 files (search_limit); narrow the path'
+    for (let i = 0; i < 2; i++) {
+      expect(() => {
+        budget.chargeRead(two.virtual, two, 2, 1, false, true)
+      }).toThrow(message)
+    }
+    expect(budget.stopped).toEqual([message])
+    expect(budget.stoppedAt(root.virtual)).toBe(false)
+    expect(budget.fileCharge('/db/file').chargeHandler(1)).toBe(true)
+    budget.chargeRead(nested.virtual, nested, 1, 0, false, true)
+    expect(() => {
+      budget.chargeRead(nested.virtual, nested, 1, 1, false, true)
+    }).toThrow('/db/nested: stopped after 1 files (search_limit); narrow the path')
   })
 
   it('preserves a stricter native scope limit', () => {

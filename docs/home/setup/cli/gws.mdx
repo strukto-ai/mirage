@@ -30,33 +30,41 @@ Contacts are CLI-only too. Enable the People API and grant
 <Tabs>
   <Tab title="YAML" icon="file-code">
     ```yaml workspace.yaml
-    clis:
+    tools:
       gws:
-        cli: gws
-        machine: in_process
+        source: {cli: gws}
         config:
-          client_id: ${GOOGLE_CLIENT_ID}
-          client_secret: ${GOOGLE_CLIENT_SECRET}
-          refresh_token: ${GOOGLE_REFRESH_TOKEN}
+          client_id: {from: env, key: GOOGLE_CLIENT_ID}
+          client_secret: {from: env, key: GOOGLE_CLIENT_SECRET}
+          refresh_token: {from: env, key: GOOGLE_REFRESH_TOKEN}
     ```
   </Tab>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    from mirage.commands.cli.builtin.gws import GWS
-    from mirage.core.google.config import GoogleConfig
-
-    config = GoogleConfig(
-        client_id="...", client_secret="...", refresh_token="..."
-    )
-    ws.register_cli("gws", GWS, config)
+    await ws.register_tools({
+        "gws": {
+            "source": {"cli": "gws"},
+            "config": {
+                "client_id": {"from": "env", "key": "GOOGLE_CLIENT_ID"},
+                "client_secret": {"from": "env", "key": "GOOGLE_CLIENT_SECRET"},
+                "refresh_token": {"from": "env", "key": "GOOGLE_REFRESH_TOKEN"},
+            },
+        }
+    })
     ```
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
-    import { GWS } from '@struktoai/mirage-node'
-
-    const config = { clientId: '...', clientSecret: '...', refreshToken: '...' }
-    ws.registerCli('gws', GWS, config)
+    await ws.registerTools({
+      gws: {
+        source: { cli: 'gws' },
+        config: {
+          client_id: { from: 'env', key: 'GOOGLE_CLIENT_ID' },
+          client_secret: { from: 'env', key: 'GOOGLE_CLIENT_SECRET' },
+          refresh_token: { from: 'env', key: 'GOOGLE_REFRESH_TOKEN' },
+        },
+      },
+    })
     ```
   </Tab>
 </Tabs>

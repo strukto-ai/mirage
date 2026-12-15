@@ -12,7 +12,17 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  linkSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -71,7 +81,7 @@ describe('mirage workspace create', () => {
     writeFileSync(
       config,
       'mounts:\n  /:\n    vfs: ram\n' +
-        'clis:\n  tally:\n    script: ./tally.py\n    machine: in_process\n' +
+        'tools:\n  tally:\n    source: {script: ./tally.py}\n    machine: in_process\n' +
         'profiles:\n  reviewer:\n    policy:\n      pre_command:\n' +
         '        - script: guard.py\n        - script: ./local.py\n',
     )
@@ -81,7 +91,7 @@ describe('mirage workspace create', () => {
       const body = JSON.parse(seen[0]?.body ?? '') as { config: unknown }
       expect(body.config).toEqual({
         mounts: { '/': { vfs: 'ram' } },
-        clis: { tally: { script: join(dir, 'tally.py'), machine: 'in_process' } },
+        tools: { tally: { source: { script: join(dir, 'tally.py') }, machine: 'in_process' } },
         profiles: {
           reviewer: {
             policy: { pre_command: [{ script: 'guard.py' }, { script: join(dir, 'local.py') }] },
@@ -197,6 +207,14 @@ async function fakeServer(): Promise<{ url: string; seen: Seen[]; server: Server
         type: req.headers['content-type'] ?? '',
         body: Buffer.concat(chunks).toString('latin1'),
       })
+      if (url.endsWith('/tools')) {
+        if (url === '/v1/workspaces/existing/tools')
+          res
+            .writeHead(400, { 'content-type': 'application/json' })
+            .end('{"error":{"code":"invalid_request","message":"already installed"}}')
+        else res.writeHead(204).end()
+        return
+      }
       if (url.includes('/logs')) {
         if (url.includes('format=jsonl')) {
           res
@@ -242,8 +260,14 @@ async function fakeServer(): Promise<{ url: string; seen: Seen[]; server: Server
           .end(JSON.stringify({ items: ROWS }))
         return
       }
+      if (url.endsWith('/dropped/snapshot')) {
+        res.writeHead(200, { 'content-length': 100, connection: 'close' }).end('partial')
+        return
+      }
       if (req.method === 'GET') {
-        res.writeHead(200, { 'content-type': 'application/x-tar' }).end('TAR')
+        res.writeHead(200, { 'content-type': 'application/x-tar' })
+        res.write('T')
+        res.end('A\0R')
         return
       }
       const answer = url.endsWith('/snapshot')
@@ -299,6 +323,95 @@ describe('mirage workspace create from a template', () => {
   })
 })
 
+describe('mirage workspace register-tools', () => {
+  it('rebases paths and interpolates env, sending only the tools map', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-tools-'))
+    tempDirs.push(dir)
+    const file = join(dir, 'tools.yaml')
+    writeFileSync(
+      file,
+      'tools:\n' +
+        '  orders:\n' +
+        '    source: {functions: ./orders.py}\n' +
+        '    expose: {cli: shop, mcp: true, code_mode: false}\n' +
+        '  catalog:\n' +
+        '    source: {openapi: ./spec.yaml}\n' +
+        "    config: {base_url: '${MIRAGE_CATALOG_URL}'}\n",
+    )
+    const { url, seen, server } = await fakeServer()
+    try {
+      const result = await runCli(['workspace', 'register-tools', file, '-w', 'a/b'], {
+        MIRAGE_HOME: dir,
+        MIRAGE_DAEMON_URL: url,
+        MIRAGE_CATALOG_URL: 'https://example.com',
+      })
+      expect(result).toMatchObject({ code: 0, stdout: '' })
+      expect(seen).toHaveLength(1)
+      expect(seen[0]).toMatchObject({ method: 'POST', url: '/v1/workspaces/a%2Fb/tools' })
+      expect(JSON.parse(seen[0]?.body ?? '')).toEqual({
+        tools: {
+          orders: {
+            source: { functions: join(dir, 'orders.py') },
+            expose: { cli: 'shop', mcp: true, code_mode: false },
+          },
+          catalog: {
+            source: { openapi: join(dir, 'spec.yaml') },
+            config: { base_url: 'https://example.com' },
+          },
+        },
+      })
+    } finally {
+      server.close()
+    }
+  })
+
+  it.each([
+    ['mounts: {}', 'tools mapping'],
+    ['tools: []', 'tools mapping'],
+    ['tools: {}', 'tools mapping'],
+    ['tools: {git: {source: {cli: git}}}\nmounts: {}', 'tools mapping'],
+    ["tools: {api: {source: {mcp: '${MIRAGE_UNSET_URL}'}}}", 'MIRAGE_UNSET_URL'],
+  ])('refuses %j before posting', async (text, message) => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-tools-'))
+    tempDirs.push(dir)
+    const file = join(dir, 'tools.yaml')
+    writeFileSync(file, text)
+    const { url, seen, server } = await fakeServer()
+    try {
+      const result = await runCli(['workspace', 'register-tools', file, '-w', 'demo'], {
+        MIRAGE_HOME: dir,
+        MIRAGE_DAEMON_URL: url,
+        MIRAGE_UNSET_URL: undefined,
+      })
+      expect(result.code).toBe(2)
+      expect(result.stderr).toContain(message)
+      expect(seen).toEqual([])
+    } finally {
+      server.close()
+    }
+  })
+
+  it('reports the current workspace’s refusal', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-tools-'))
+    tempDirs.push(dir)
+    const file = join(dir, 'tools.json')
+    writeFileSync(file, '{"tools":{"git":{"source":{"cli":"git"}}}}')
+    const { url, seen, server } = await fakeServer()
+    try {
+      const result = await runCli(['workspace', 'register-tools', file], {
+        MIRAGE_HOME: dir,
+        MIRAGE_DAEMON_URL: url,
+        MIRAGE_WORKSPACE: 'existing',
+      })
+      expect(result.code).toBe(2)
+      expect(result.stderr).toContain('already installed')
+      expect(seen[0]).toMatchObject({ method: 'POST', url: '/v1/workspaces/existing/tools' })
+    } finally {
+      server.close()
+    }
+  })
+})
+
 describe('mirage workspace snapshot and load', () => {
   it('write the tar here, put a key in the store, and upload a file', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'mirage-snapshot-'))
@@ -306,8 +419,17 @@ describe('mirage workspace snapshot and load', () => {
     const { url, seen, server } = await fakeServer()
     try {
       const out = join(dir, 'w.tar')
-      expect(await mirage(url, dir, 'snapshot', 'w', out)).toBe(0)
-      expect(readFileSync(out, 'utf8')).toBe('TAR')
+      const missing = join(dir, 'missing')
+      const result = await runCli(['workspace', 'snapshot', 'w', out], {
+        MIRAGE_HOME: dir,
+        MIRAGE_DAEMON_URL: url,
+        TMPDIR: missing,
+        TEMP: missing,
+        TMP: missing,
+      })
+      expect(result.code).toBe(0)
+      expect(JSON.parse(result.stdout)).toEqual({ id: 'w', path: out, size: 4 })
+      expect(readFileSync(out, 'utf8')).toBe('TA\0R')
       expect(seen[0]).toMatchObject({ method: 'GET', url: '/v1/workspaces/w/snapshot' })
 
       expect(await mirage(url, dir, 'snapshot', 'w', '--key', 'a.tar')).toBe(0)
@@ -318,7 +440,7 @@ describe('mirage workspace snapshot and load', () => {
       expect(seen[2]?.type).toContain('multipart/form-data')
       expect(seen[2]?.body).toContain('{"id":"w2"}')
       expect(seen[2]?.body).toContain('name="snapshot"')
-      expect(seen[2]?.body).toContain('TAR')
+      expect(seen[2]?.body).toContain('TA\0R')
 
       const config = join(dir, 'c.yaml')
       writeFileSync(config, 'mounts:\n  /ram:\n    vfs: ram\n')
@@ -327,6 +449,44 @@ describe('mirage workspace snapshot and load', () => {
       expect(body.key).toBe('a.tar')
       expect(body.override).toMatchObject({ mounts: { '/ram': { vfs: 'ram' } } })
     } finally {
+      server.close()
+    }
+  })
+
+  it('replaces an existing snapshot only after receiving the full response', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-snapshot-'))
+    tempDirs.push(dir)
+    const { url, server } = await fakeServer()
+    try {
+      const out = join(dir, 'w.tar')
+      const alias = join(dir, 'alias')
+      writeFileSync(out, 'original', { mode: 0o600 })
+      linkSync(out, alias)
+      expect(await mirage(url, dir, 'snapshot', 'dropped', out)).toBe(1)
+      expect(readFileSync(out, 'utf8')).toBe('original')
+      expect(await mirage(url, dir, 'snapshot', 'w', out)).toBe(0)
+      expect(readFileSync(alias, 'utf8')).toBe('TA\0R')
+      expect(statSync(out).mode & 0o777).toBe(0o600)
+    } finally {
+      server.close()
+    }
+  })
+
+  it('follows an output link in a read-only directory', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-snapshot-'))
+    tempDirs.push(dir)
+    const { url, server } = await fakeServer()
+    try {
+      const out = join(dir, 'w.tar')
+      const alias = join(dir, 'alias')
+      writeFileSync(out, 'old')
+      symlinkSync(out, alias)
+      chmodSync(dir, 0o500)
+      expect(await mirage(url, dir, 'snapshot', 'w', alias)).toBe(0)
+      expect(lstatSync(alias).isSymbolicLink()).toBe(true)
+      expect(readFileSync(out, 'utf8')).toBe('TA\0R')
+    } finally {
+      chmodSync(dir, 0o700)
       server.close()
     }
   })
@@ -984,6 +1144,7 @@ describe('mirage workspace load and snapshot refusals', () => {
       const refusals: [string[], string][] = [
         [['load'], 'load takes a FILE (or --key) and an optional CONFIG'],
         [['load', join(dir, 'missing.tar')], 'file not found'],
+        [['load', '--key', 'a.tar', join(dir, 'missing.yaml')], 'file not found'],
         [['load', '--key', 'a.tar', bad], 'invalid config YAML/JSON at'],
         [['load', '--key', 'a.tar', list], 'config source must be a mapping'],
       ]

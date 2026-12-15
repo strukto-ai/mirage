@@ -22,6 +22,7 @@ from mirage.core.sql.inode import (
     resized_from,
 )
 from mirage.core.sql.path import (
+    check_archive_path,
     check_dest_parents,
     check_write_target,
     leaf,
@@ -41,6 +42,7 @@ async def create(accessor: SqlAccessor, path: PathSpec) -> None:
     timer = start_op()
     w = await walk(accessor, path)
     check_dest_parents(w, path)
+    check_archive_path(accessor, w, path)
     check_write_target(w, path)
     node = target(w)
     if node is None:

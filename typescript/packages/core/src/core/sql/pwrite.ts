@@ -19,6 +19,7 @@ import { FILE } from './constants.ts'
 import { placeBytes } from './data.ts'
 import { byEntry, byIno, makeNode, nowStamp, resizedFrom, type Inode } from './inode.ts'
 import {
+  checkArchivePath,
   checkDestParents,
   checkWriteTarget,
   leaf,
@@ -80,6 +81,7 @@ export async function pwrite(
   const timer = startOp()
   const w = walked ?? (await walk(accessor, path))
   checkDestParents(w, path)
+  checkArchivePath(accessor, w, path)
   checkWriteTarget(w, path)
   const end = offset + data.byteLength
   let node = target(w)

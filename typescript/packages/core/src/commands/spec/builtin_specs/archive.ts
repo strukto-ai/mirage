@@ -127,6 +127,13 @@ const BZIP2_ARGUMENTS = [
   PATHS_OPERAND,
 ]
 
+const ZIP_LEVELS: Argument[] = []
+for (let n = 1; n <= 9; n++) {
+  ZIP_LEVELS.push(
+    new Argument([`-${String(n)}`, `--compress-${String(n)}`], { action: 'store_true' }),
+  )
+}
+
 export const SPECS: Record<string, CommandSpec> = {
   gunzip: new CommandSpec({ arguments: GZIP_ARGUMENTS }),
   gzip: new CommandSpec({ arguments: GZIP_ARGUMENTS }),
@@ -196,9 +203,13 @@ export const SPECS: Record<string, CommandSpec> = {
       new Argument('-d', { type: 'path' }),
       new Argument('-q', { action: 'count' }),
       new Argument('-p', { action: 'store_true' }),
+      new Argument('-c', { action: 'store_true' }),
       new Argument('-t', { action: 'store_true' }),
       new Argument('-v', { action: 'store_true' }),
-      new Argument('-x', { action: 'append' }),
+      new Argument('-x', {
+        action: 'store_true',
+        help: 'Exclude the following member patterns up to -d.',
+      }),
       new Argument('-Z', { action: 'store_true' }),
       new Argument('-1', { action: 'store_true' }),
       new Argument('-2', { action: 'store_true' }),
@@ -221,28 +232,28 @@ export const SPECS: Record<string, CommandSpec> = {
   zcat: new CommandSpec({ arguments: GZIP_ARGUMENTS }),
   zip: new CommandSpec({
     arguments: [
-      new Argument('-r', { action: 'store_true' }),
-      new Argument('-j', { action: 'store_true' }),
-      new Argument('-q', { action: 'store_true' }),
-      new Argument(['-X', '--no-extra'], { action: 'store_true' }),
-      new Argument('-y', { action: 'store_true' }),
-      new Argument('-x', { action: 'append' }),
-      new Argument('-i', { action: 'append' }),
-      new Argument('-u', { action: 'store_true' }),
-      new Argument('-f', { action: 'store_true' }),
-      new Argument('-d', { action: 'store_true' }),
-      new Argument('-m', { action: 'store_true' }),
-      new Argument('-T', { action: 'store_true' }),
-      new Argument('-v', { action: 'store_true' }),
-      new Argument('-l', { action: 'count' }),
-      new Argument('-D', { action: 'store_true' }),
-      new Argument('-b', { type: 'path' }),
-      new Argument('-c', { action: 'store_true' }),
-      new Argument('-z', { action: 'store_true' }),
-      new Argument('-@', { action: 'store_true' }),
-      ...[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(
-        (level) => new Argument(`-${String(level)}`, { action: 'store_true' }),
-      ),
+      new Argument(['-r', '--recurse-paths'], { action: 'store_true' }),
+      new Argument(['-j', '--junk-paths'], { action: 'store_true' }),
+      new Argument(['-q', '--quiet'], { action: 'store_true' }),
+      new Argument(['-X', '--no-extra', '--strip-extra'], { action: 'store_true' }),
+      new Argument(['-y', '--symlinks'], { action: 'store_true' }),
+      new Argument(['-x', '--exclude'], { action: 'append' }),
+      new Argument(['-i', '--include'], { action: 'append' }),
+      new Argument(['-u', '--update'], { action: 'store_true' }),
+      new Argument(['-f', '--freshen'], { action: 'store_true' }),
+      new Argument(['-d', '--delete'], { action: 'store_true' }),
+      new Argument(['-m', '--move'], { action: 'store_true' }),
+      new Argument(['-T', '--test'], { action: 'store_true' }),
+      new Argument(['-v', '--verbose'], { action: 'store_true' }),
+      new Argument(['-l', '--to-crlf'], { action: 'count' }),
+      new Argument('--from-crlf', { action: 'store_true' }),
+      new Argument(['-D', '--no-dir-entries'], { action: 'store_true' }),
+      new Argument(['-b', '--temp-path'], { type: 'path' }),
+      new Argument(['-c', '--entry-comments'], { action: 'store_true' }),
+      new Argument(['-z', '--archive-comment'], { action: 'store_true' }),
+      new Argument(['-@', '--names-stdin'], { action: 'store_true' }),
+      new Argument(['-0', '--store'], { action: 'store_true' }),
+      ...ZIP_LEVELS,
       PATHS_OPERAND,
     ],
   }),

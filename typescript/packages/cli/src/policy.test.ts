@@ -49,7 +49,7 @@ vi.mock('./client.ts', () => ({
   }),
 }))
 
-const { itemsOf, readSource, registerPolicyCommands } = await import('./policy.ts')
+const { itemsOf, registerPolicyCommands } = await import('./policy.ts')
 
 let out = ''
 const dirs: string[] = []
@@ -103,6 +103,7 @@ describe('mirage policy', () => {
 
   it('lists, updates and deletes through the routes', async () => {
     await run('create', 'a.py', '--source', 'x = 1')
+    expect(saved.get('a.py')).toBe('x = 1')
     out = ''
     await run('list')
     expect(JSON.parse(out)).toEqual([{ name: 'a.py' }])
@@ -142,8 +143,7 @@ describe('mirage policy', () => {
     expect(saved.size).toBe(0)
   })
 
-  it('reads a source as text unless it starts with @, and a list either way', () => {
-    expect(readSource('x = 1')).toBe('x = 1')
+  it('reads a list from either response shape', () => {
     expect(itemsOf([{ name: 'a.py' }])).toEqual([{ name: 'a.py' }])
     expect(itemsOf({ items: [{ name: 'b.py' }] })).toEqual([{ name: 'b.py' }])
   })

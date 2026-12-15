@@ -14,17 +14,18 @@
 
 import type { CacheConfig } from '../../cache/file/config.ts'
 import { IndexType, type IndexConfig, type RedisIndexConfig } from '../../cache/index/config.ts'
-import type { CLI } from '../../commands/cli/types.ts'
+import type { CLIEntry } from '../cli/types.ts'
 import type { IOConfig } from '../../io/config.ts'
 import type { NetworkSetting } from '../../io/network.ts'
 import type { SessionProfile } from '../../policy/profile.ts'
 import type { ProcessPermissions } from '../../execution/process/config.ts'
+import type { CodeMode } from '../../runtime/types.ts'
 import type { Limit, WritePolicy } from '../../types.ts'
 import { hasRedactedSecret, REDACTED_SECRET } from '../../vfs/secrets.ts'
 import type { Mount } from '../mount/spec.ts'
 
 export interface MountArgs {
-  clis?: Record<string, [string | CLI, Record<string, unknown> | null]>
+  clis?: Record<string, CLIEntry>
   mountArgs: Record<string, Mount>
   defaultSessionId: string | undefined
   writeDefault: WritePolicy
@@ -46,6 +47,8 @@ export interface MountArgs {
   network: NetworkSetting
   // The workspace's system_time, as written; null for the host's time.
   systemTime: string | null
+  // Whose code mode a program's functions answer as.
+  codeMode: CodeMode
   // The file cache to rebuild in memory; null for none.
   cache: CacheConfig | null
 }

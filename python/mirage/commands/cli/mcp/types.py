@@ -29,12 +29,15 @@ class MCPTool:
             arguments object.
         annotations (Mapping[str, JsonValue]): its MCP annotations, as
             MCP spells them (``readOnlyHint``).
+        definition (Mapping[str, JsonValue] | None): the complete tool
+            definition from ``tools/list``, when supplied by a server.
     """
 
     name: str
     description: str
     input_schema: Mapping[str, JsonValue]
     annotations: Mapping[str, JsonValue]
+    definition: Mapping[str, JsonValue] | None = None
 
 
 @dataclass(frozen=True)
@@ -46,8 +49,10 @@ class MCPSource:
         tools (tuple[MCPTool, ...]): every tool, in the server's order.
         flags (bool): each subcommand takes one option per argument;
             false takes one JSON object instead.
+        server (str | None): MCP server name when a CLI alias is installed.
     """
 
     title: str
     tools: tuple[MCPTool, ...]
     flags: bool = True
+    server: str | None = None

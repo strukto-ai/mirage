@@ -306,6 +306,7 @@ shell() {
 
 logs() {
   local key rows
+  pin_context
   while true; do
     rows=$(($(tput lines 2>/dev/null || echo 24) - 6))
     [ "$rows" -lt 1 ] && rows=1

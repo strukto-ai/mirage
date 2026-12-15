@@ -1,6 +1,7 @@
 mod common;
 
 use common::{ALLOCATED, ALLOCATION_CALLS, LARGEST_REALLOC, LIVE, PEAK};
+use mirage_rs::workspace::executor::builtin::{read_counted, read_fields, read_text};
 use std::sync::atomic::Ordering;
 
 fn short_record_allocations(config: &[u8], data: &[u8], expected: &[u8]) -> usize {
@@ -30,14 +31,16 @@ fn short_record_allocations(config: &[u8], data: &[u8], expected: &[u8]) -> usiz
     calls
 }
 
-fn filter_memory(kind: &str, config: &[u8], begin: &[u8], chunk: &[u8], bytes: usize) {
+fn filter_memory(kind: &str, config: &[u8], begin: &[u8], chunk: &[u8], bytes: usize) -> usize {
     let mut stream = mirage_rs::open(kind, config).unwrap();
-    if kind != "cat" {
+    if !begin.is_empty() {
         stream.begin(begin).unwrap();
     }
     let mut out = Vec::new();
     let baseline = LIVE.load(Ordering::Relaxed);
     PEAK.store(baseline, Ordering::Relaxed);
+    ALLOCATED.store(0, Ordering::Relaxed);
+    ALLOCATION_CALLS.store(0, Ordering::Relaxed);
     for _ in 0..bytes / chunk.len() {
         out.clear();
         stream.feed(chunk, &mut out).unwrap();
@@ -58,20 +61,37 @@ fn filter_memory(kind: &str, config: &[u8], begin: &[u8], chunk: &[u8], bytes: u
         "{kind} retained {peak} live bytes while processing {bytes} input bytes",
     );
     assert_eq!(stream.status(), 0);
+    ALLOCATED.load(Ordering::Relaxed)
 }
 
 #[test]
 fn short_records_bound_allocation_volume_and_live_input() {
+    {
+        let line = vec![b'x'; 1 << 20];
+        ALLOCATED.store(0, Ordering::Relaxed);
+        assert_eq!(read_counted(&line, false), (line.len(), false));
+        assert_eq!(read_text(&line, false), line);
+        assert_eq!(read_fields(&line, b" \t\n", 2, false)[0], line);
+        assert!(ALLOCATED.load(Ordering::Relaxed) <= 2 * line.len() + 1024);
+    }
     diff_releases_finished_inputs();
     comparison_rows_stay_bounded();
     checksum_lists_stay_bounded();
     giant_record_capacity_is_released();
     grep_context_capacity_is_released();
+    suppressed_records_stay_bounded();
+    selection_and_sort_windows();
+    let records =
+        b"alpha,theta,words\nalpha,theta,words\nbeta,theta,words\nbeta,theta,words\n".repeat(128);
     for (kind, config) in [
         ("wc", br#"{"lines":false,"words":true,"bytes":false,"chars":false,"max_line_length":false}"#.as_slice()),
         ("cut", br#"{"options":[["fields","2"],["delimiter",","]]}"#),
         ("uniq", br#"{"count":true,"repeated":false,"unique":false,"typed":[],"ignore_case":true,"all_repeated":null,"group":null,"zero_terminated":false}"#),
-    ] { hot_loop_allocations(kind, config, b"alpha,theta,words\n"); }
+    ] {
+        filter_memory(kind, config, b"", &records, records.len() * 8);
+        let calls = ALLOCATION_CALLS.load(Ordering::Relaxed);
+        assert!(calls < 100, "{kind}: {calls} allocations for 4096 records");
+    }
     for bytes in [4 * 1024 * 1024, 64 * 1024 * 1024] {
         // Long records answered word for word, as a seeded source does, and
         // short ones answered with the platform source's surplus words.
@@ -83,20 +103,36 @@ fn short_records_bound_allocation_volume_and_live_input() {
     let rows = row.repeat(16);
     let unended = vec![255; 16 * 1024];
     for bytes in [4 * 1024 * 1024, 64 * 1024 * 1024] {
-        filter_memory("cat", br#"{"number_lines":true}"#, b"{}", &rows, bytes);
         filter_memory(
-            "cat",
-            br#"{"show_nonprinting":true}"#,
-            b"{}",
+            "grep",
+            br#"{"patterns":["absent"],"syntax":"fixed","count":true,"invert":true}"#,
+            br#"{"label":"f"}"#,
             &unended,
             bytes,
         );
-        filter_memory(
+        let allocated = filter_memory(
+            "rg",
+            br#"{"pattern":"theta","fixed_string":true,"count_only":true}"#,
+            br#"{"binary_mode":"text"}"#,
+            &rows,
+            bytes,
+        );
+        assert!(
+            allocated < 1024 * 1024,
+            "rg allocated {allocated} bytes on {bytes} bytes"
+        );
+        filter_memory("cat", br#"{"number_lines":true}"#, b"", &rows, bytes);
+        filter_memory("cat", br#"{"show_nonprinting":true}"#, b"", &unended, bytes);
+        let allocated = filter_memory(
             "grep",
             br#"{"patterns":["theta"],"syntax":"basic","count":true}"#,
             br#"{"label":"f"}"#,
             &rows,
             bytes,
+        );
+        assert!(
+            allocated < rows.len(),
+            "grep allocated {allocated} bytes for complete records"
         );
         for mode in ["convert", "quit"] {
             let begin = format!(r#"{{"binary_mode":"{mode}","encoding":"windows-1252"}}"#);
@@ -271,31 +307,63 @@ fn short_records_bound_allocation_volume_and_live_input() {
     );
 }
 
-fn hot_loop_allocations(kind: &str, config: &[u8], row: &[u8]) {
-    let input = row.repeat(4096);
-    let mut stream = mirage_rs::open(kind, config).unwrap();
-    let mut out = Vec::new();
-    stream
-        .feed(&input[..16384.min(input.len())], &mut out)
-        .unwrap();
-    while stream.busy() {
-        out.clear();
-        stream.drain(&mut out).unwrap();
+fn selection_and_sort_windows() {
+    let chunk = b"abcdefg\n".repeat(2048);
+    for mode in ["last", "except_last", "first", "skip"] {
+        let config =
+            format!(r#"{{"mode":"{mode}","unit":"records","terminator":10,"count":"10"}}"#);
+        let allocated = filter_memory("select", config.as_bytes(), b"", &chunk, 8 << 20);
+        assert!(allocated < 128 * 1024, "{mode} allocated {allocated} bytes");
     }
-    ALLOCATION_CALLS.store(0, Ordering::Relaxed);
-    for chunk in input.chunks(16384) {
-        out.clear();
-        stream.feed(chunk, &mut out).unwrap();
-        while stream.busy() {
-            out.clear();
-            stream.drain(&mut out).unwrap();
+
+    // Merging 32768 records needs a copy of the left half at most.
+    let rows = b"b\na\n".repeat(4096);
+    let cfg = br#"{"mode":"sort","compare":{"keys":[],"field_sep":null,"reverse":false,"unique":false,"stable":false},"zero_terminated":false,"run_bytes":8388608}"#;
+    filter_memory("sort", cfg, b"", &rows, 4 * rows.len());
+    let peak = PEAK
+        .load(Ordering::Relaxed)
+        .saturating_sub(LIVE.load(Ordering::Relaxed));
+    assert!(peak < 1024 * 1024, "sort used {peak} live bytes");
+}
+
+fn suppressed_records_stay_bounded() {
+    let chunk = b"k x\n".repeat(4096);
+    let mut out = Vec::new();
+    let mut join = mirage_rs::open(
+        "join",
+        br#"{"options":[["v","1"]],"operands":["a","b"],"argv":["a","b"]}"#,
+    )
+    .unwrap();
+    let baseline = LIVE.load(Ordering::Relaxed);
+    PEAK.store(baseline, Ordering::Relaxed);
+    let mut remaining = [8; 2];
+    while let Some(side) = join.wants() {
+        if remaining[side] == 0 {
+            join.end_input(side, &mut out).unwrap();
+        } else {
+            remaining[side] -= 1;
+            join.feed_input(side, &chunk, &mut out).unwrap();
         }
     }
-    let allocations = ALLOCATION_CALLS.load(Ordering::Relaxed);
-    assert!(
-        allocations < 100,
-        "{kind}: {allocations} allocations for 4096 records"
-    );
+    assert!(out.is_empty());
+    assert_eq!(remaining, [0, 0]);
+    assert!(PEAK.load(Ordering::Relaxed) < baseline + 512 * 1024);
+
+    let gap = [b"x\n".repeat(40_000), b"hit\n".to_vec()].concat();
+    for flag in [
+        "quiet",
+        "files_with_matches",
+        "files_without_match",
+        "count",
+        "only_matching",
+    ] {
+        let config = serde_json::json!({
+            "patterns": ["hit"], "syntax": "fixed", "before": 1000000, "max_count": 1, flag: true
+        });
+        let config = serde_json::to_vec(&config).unwrap();
+        let bytes = filter_memory("grep", &config, br#"{"label":"in"}"#, &gap, gap.len());
+        assert!(bytes < 512 * 1024, "grep {flag} allocated {bytes} bytes");
+    }
 }
 
 fn scatter_memory(bytes: usize, record: usize, surplus: bool) {

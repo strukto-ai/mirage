@@ -58,6 +58,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/integ-battery-setup
         with:
+          services: simworld
           typescript-build-artifact: ${{ inputs.typescript-build-artifact }}
       - name: Create output directories
         run: mkdir -p emit/python emit/typescript

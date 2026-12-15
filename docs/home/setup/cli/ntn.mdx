@@ -20,29 +20,31 @@ existing `ws`.
 <Tabs>
   <Tab title="YAML" icon="file-code">
     ```yaml workspace.yaml
-    clis:
+    tools:
       ntn:
-        cli: ntn
-        machine: in_process
+        source: {cli: ntn}
         config:
-          api_key: ${NOTION_API_KEY}
+          api_key: {from: env, key: NOTION_API_KEY}
     ```
   </Tab>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    from mirage.commands.cli.builtin.ntn import NTN
-    from mirage.core.notion.config import NotionConfig
-
-    config = NotionConfig(api_key="secret_...")
-    ws.register_cli("ntn", NTN, config)
+    await ws.register_tools({
+        "ntn": {
+            "source": {"cli": "ntn"},
+            "config": {"api_key": {"from": "env", "key": "NOTION_API_KEY"}},
+        }
+    })
     ```
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
-    import { NTN } from '@struktoai/mirage-node'
-
-    const config = { apiKey: 'secret_...' }
-    ws.registerCli('ntn', NTN, config)
+    await ws.registerTools({
+      ntn: {
+        source: { cli: 'ntn' },
+        config: { api_key: { from: 'env', key: 'NOTION_API_KEY' } },
+      },
+    })
     ```
   </Tab>
 </Tabs>

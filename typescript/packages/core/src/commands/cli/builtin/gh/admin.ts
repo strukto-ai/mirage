@@ -274,6 +274,7 @@ export function adminSpecs(): readonly CommandSpec[] {
     }),
     new CommandSpec({
       name: 'ruleset',
+      aliases: ['rs'],
       description: 'View info about repo rulesets',
       subcommands: [
         new CommandSpec({

@@ -129,7 +129,7 @@ _PYTHON_SCRIPT = Argument(
 
 # node's `[script.js | -e "script" | -] [arguments]`, the same shape.
 _JS_SCRIPT = Argument(
-    "path", type="path", nargs="?", metavar="", provided_by=("-e",)
+    "path", type="path", nargs="?", metavar="", provided_by=("-e", "-p")
 )
 
 PYTHON = CommandSpec(
@@ -158,6 +158,12 @@ JS = CommandSpec(
         Argument(
             "-e",
             help="Evaluate the next argument as a script.",
+        ),
+        Argument(
+            "-p",
+            "--print",
+            help="Evaluate the next argument as a script and print its "
+            "result; the script may use await.",
         ),
         Argument(
             "-m",

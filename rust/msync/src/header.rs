@@ -234,88 +234,63 @@ impl Canonical for End {
 /// spelled canonically. Paths are checked later, against the archive's order.
 pub(crate) fn parse(raw: &[u8]) -> Result<Header, Reason> {
     let mut fields = json::parse_object(raw)?;
-    let kind = match fields.get("type") {
-        Some(Json::String(kind)) => kind.clone(),
-        _ => return Err(Reason::Field),
-    };
-    let keys: &[&str] = match kind.as_str() {
-        "control" => &[
-            "attempt",
-            "base",
-            "epoch",
-            "incarnation",
-            "purpose",
-            "root",
-            "target",
-            "type",
-        ],
-        "directory" => &["mode", "mtimeNs", "path", "type"],
-        "file" => &["mode", "mtimeNs", "path", "sha256", "size", "type"],
-        "symlink" => &["path", "target", "type"],
-        "remove" => &["path", "type"],
-        "end" => &["bytes", "count", "sha256", "type"],
+    let header = match take_string(&mut fields, "type")?.as_str() {
+        "control" => Header::Control(Control {
+            purpose: match take_string(&mut fields, "purpose")?.as_str() {
+                "hydrate" => Purpose::Hydrate,
+                "apply" => Purpose::Apply,
+                "capture" => Purpose::Capture,
+                "image" => Purpose::Image,
+                _ => return Err(Reason::Field),
+            },
+            root: take_string(&mut fields, "root")?,
+            incarnation: take_string(&mut fields, "incarnation")?,
+            epoch: take_optional(&mut fields, "epoch", take_integer)?,
+            attempt: take_optional(&mut fields, "attempt", take_string)?,
+            base: take_optional(&mut fields, "base", take_integer)?,
+            target: take_optional(&mut fields, "target", take_integer)?,
+        }),
+        "end" => Header::End(End {
+            bytes: take_integer(&mut fields, "bytes")?,
+            count: take_integer(&mut fields, "count")?,
+            sha256: take_digest(&mut fields)?,
+        }),
+        "directory" => Header::Entry(Entry::Directory(Directory {
+            mode: take_mode(&mut fields)?,
+            mtime_ns: take_mtime(&mut fields)?,
+            path: take_string(&mut fields, "path")?,
+        })),
+        "file" => Header::Entry(Entry::File(File {
+            mode: take_mode(&mut fields)?,
+            mtime_ns: take_mtime(&mut fields)?,
+            size: take_integer(&mut fields, "size")?,
+            sha256: take_digest(&mut fields)?,
+            path: take_string(&mut fields, "path")?,
+        })),
+        "symlink" => Header::Entry(Entry::Symlink(Symlink {
+            target: take_string(&mut fields, "target")?,
+            path: take_string(&mut fields, "path")?,
+        })),
+        "remove" => Header::Entry(Entry::Remove(Remove {
+            path: take_string(&mut fields, "path")?,
+        })),
         _ => return Err(Reason::Kind),
     };
-    if !fields.keys().map(String::as_str).eq(keys.iter().copied()) {
+    if !fields.is_empty() {
         return Err(Reason::Field);
     }
     let mut out = Vec::with_capacity(raw.len());
-    let header = match kind.as_str() {
-        "control" => {
-            let control = Control {
-                purpose: match take_string(&mut fields, "purpose")?.as_str() {
-                    "hydrate" => Purpose::Hydrate,
-                    "apply" => Purpose::Apply,
-                    "capture" => Purpose::Capture,
-                    "image" => Purpose::Image,
-                    _ => return Err(Reason::Field),
-                },
-                root: take_string(&mut fields, "root")?,
-                incarnation: take_string(&mut fields, "incarnation")?,
-                epoch: take_optional(&mut fields, "epoch", take_integer)?,
-                attempt: take_optional(&mut fields, "attempt", take_string)?,
-                base: take_optional(&mut fields, "base", take_integer)?,
-                target: take_optional(&mut fields, "target", take_integer)?,
-            };
+    match &header {
+        Header::Control(control) => {
             control.check()?;
             control.write_json(&mut out);
-            Header::Control(control)
         }
-        "end" => {
-            let end = End {
-                bytes: take_integer(&mut fields, "bytes")?,
-                count: take_integer(&mut fields, "count")?,
-                sha256: take_digest(&mut fields)?,
-            };
-            end.write_json(&mut out);
-            Header::End(end)
-        }
-        _ => {
-            let path = take_string(&mut fields, "path")?;
-            let entry = match kind.as_str() {
-                "directory" => Entry::Directory(Directory {
-                    mode: take_mode(&mut fields)?,
-                    mtime_ns: take_mtime(&mut fields)?,
-                    path,
-                }),
-                "file" => Entry::File(File {
-                    mode: take_mode(&mut fields)?,
-                    mtime_ns: take_mtime(&mut fields)?,
-                    size: take_integer(&mut fields, "size")?,
-                    sha256: take_digest(&mut fields)?,
-                    path,
-                }),
-                "symlink" => Entry::Symlink(Symlink {
-                    target: take_string(&mut fields, "target")?,
-                    path,
-                }),
-                _ => Entry::Remove(Remove { path }),
-            };
+        Header::Entry(entry) => {
             entry.check()?;
             entry.write_json(&mut out);
-            Header::Entry(entry)
         }
-    };
+        Header::End(end) => end.write_json(&mut out),
+    }
     if out != raw {
         return Err(Reason::Canonical);
     }
@@ -324,20 +299,16 @@ pub(crate) fn parse(raw: &[u8]) -> Result<Header, Reason> {
 
 type Fields = BTreeMap<String, Json>;
 
-fn take(fields: &mut Fields, key: &str) -> Json {
-    fields.remove(key).unwrap_or(Json::Null)
-}
-
 fn take_string(fields: &mut Fields, key: &str) -> Result<String, Reason> {
-    match take(fields, key) {
-        Json::String(value) => Ok(value),
+    match fields.remove(key) {
+        Some(Json::String(value)) => Ok(value),
         _ => Err(Reason::Field),
     }
 }
 
 fn take_integer(fields: &mut Fields, key: &str) -> Result<u64, Reason> {
-    match take(fields, key) {
-        Json::Unsigned(value) if value <= MAX_INT => Ok(value),
+    match fields.remove(key) {
+        Some(Json::Unsigned(value)) if value <= MAX_INT => Ok(value),
         _ => Err(Reason::Field),
     }
 }
@@ -348,14 +319,17 @@ fn take_optional<T>(
     read: fn(&mut Fields, &str) -> Result<T, Reason>,
 ) -> Result<Option<T>, Reason> {
     match fields.get(key) {
-        Some(Json::Null) => Ok(None),
+        Some(Json::Null) => {
+            fields.remove(key);
+            Ok(None)
+        }
         _ => read(fields, key).map(Some),
     }
 }
 
 fn take_mode(fields: &mut Fields) -> Result<u16, Reason> {
-    match take(fields, "mode") {
-        Json::Unsigned(value) if value <= MODE_BITS => Ok(value as u16),
+    match fields.remove("mode") {
+        Some(Json::Unsigned(value)) if value <= MODE_BITS => Ok(value as u16),
         _ => Err(Reason::Field),
     }
 }
@@ -464,6 +438,15 @@ mod tests {
         };
         assert_eq!(header.target, Some(7));
         assert_eq!(canonical(&header), raw.as_bytes());
+    }
+
+    #[test]
+    fn requires_nullable_fields_to_be_present() {
+        let without_attempt = format!(
+            r#"{}"target":7,"type":"control"}}"#,
+            control("hydrate", r#""base":null,"epoch":null"#)
+        );
+        assert_eq!(reason(&without_attempt), Reason::Field);
     }
 
     #[test]

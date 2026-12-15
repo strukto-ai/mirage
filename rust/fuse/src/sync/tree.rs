@@ -4,6 +4,7 @@
 
 use std::ffi::OsStr;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags};
@@ -263,6 +264,64 @@ impl Tree {
             end += 1;
         }
         Ok(Some(fd))
+    }
+
+    /// Removes the root folder and everything below it. Each folder is
+    /// opened by descriptor without following links, and one on another
+    /// filesystem is refused as `device_crossing`, so the removal never
+    /// leaves the replica. A folder its owner cannot read or write is
+    /// widened first.
+    /// A root that is no longer this folder is left in place.
+    pub fn remove(self) -> Result<()> {
+        self.remove_below(self.fd.as_fd())?;
+        self.verify()?;
+        match rustix::fs::unlinkat(CWD, self.path.as_path(), AtFlags::REMOVEDIR) {
+            Ok(()) => Ok(()),
+            Err(errno) if no_entry(errno) => Ok(()),
+            Err(errno) => Err(errno.into()),
+        }
+    }
+
+    fn remove_below(&self, dir: BorrowedFd<'_>) -> Result<()> {
+        let perm = stat_fd(dir)?.perm();
+        if perm & 0o700 != 0o700 {
+            rustix::fs::fchmod(dir, Mode::from_raw_mode((perm | 0o700) as _))?;
+        }
+        for name in names(dir)? {
+            let name = OsStr::from_bytes(&name);
+            let info = match stat_at(dir, name) {
+                Ok(info) => self.check_device(info)?,
+                Err(errno) if no_entry(errno) => continue,
+                Err(errno) => return Err(errno.into()),
+            };
+            let flags = if info.kind() == Kind::Directory {
+                let open = || rustix::fs::openat(dir, name, dir_flags(), Mode::empty());
+                let child = match open() {
+                    Err(Errno::ACCESS) => {
+                        let widened = Mode::from_raw_mode((info.perm() | 0o700) as _);
+                        rustix::fs::chmodat(dir, name, widened, AtFlags::empty())?;
+                        open()
+                    }
+                    opened => opened,
+                };
+                let child = match child {
+                    Ok(child) => child,
+                    Err(errno) if no_entry(errno) => continue,
+                    Err(errno) => return Err(errno.into()),
+                };
+                self.check_device(stat_fd(child.as_fd())?)?;
+                self.remove_below(child.as_fd())?;
+                AtFlags::REMOVEDIR
+            } else {
+                AtFlags::empty()
+            };
+            match rustix::fs::unlinkat(dir, name, flags) {
+                Ok(()) => {}
+                Err(errno) if errno == Errno::NOENT => {}
+                Err(errno) => return Err(errno.into()),
+            }
+        }
+        Ok(())
     }
 
     /// The entry at root-relative `path`, `None` when it is not there.

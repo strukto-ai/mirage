@@ -1,6 +1,11 @@
-# The Worker with this package and none of its `clis/` entries, which
-# bundle.test.ts sizes with a dry run to show the engines stay out.
+# The Worker with this package and neither its `monty` entry nor any of its
+# `clis/` entries: bundle.test.ts sizes it with a dry run to show the engines
+# stay out, and monty.test.ts runs it.
 name = "mirage-cloudflare-bundle-bare"
 main = "bundle_bare.ts"
 compatibility_date = "2026-10-01"
 compatibility_flags = ["nodejs_compat", "no_handle_cross_request_promise_resolution"]
+
+# As in wrangler.toml: `wrangler dev` resolves it from the package.
+[alias]
+"cpu-features" = "./src/cpu_features.ts"

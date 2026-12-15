@@ -20,7 +20,6 @@ import {
   GWS,
   MountMode,
   Workspace,
-  type FileStat,
   type GDocsConfig,
 } from '@struktoai/mirage-node'
 
@@ -104,20 +103,6 @@ async function main(): Promise<void> {
     console.log('=== stat ===')
     r = await ws.shell(`stat ${shellQuote(path)}`)
     console.log(r.stdoutText)
-
-    // chmod/chown/touch never hit the Docs API: attrs land in the
-    // workspace namespace (durable, snapshot-captured) and merge into
-    // dispatch-level stat.
-    console.log(`=== metadata overlay on ${path} ===`)
-    r = await ws.shell(
-      `chmod 640 ${shellQuote(path)} && chown 500:nogroup ${shellQuote(path)} && touch -t 202601021530 ${shellQuote(path)}`,
-    )
-    console.log(`  chmod/chown/touch exit=${String(r.exitCode)}`)
-    const st = (await ws.dispatch('stat', path)) as FileStat
-    const mode = st.mode !== null ? st.mode.toString(8) : '-'
-    console.log(
-      `  dispatch stat: mode=${mode} uid=${String(st.uid)} gid=${String(st.gid)} mtime=${String(st.modified)}`,
-    )
 
     console.log('=== jq .title ===')
     r = await ws.shell(`jq ".title" ${shellQuote(path)}`)

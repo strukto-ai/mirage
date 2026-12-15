@@ -28,7 +28,7 @@ import {
   blobOid,
   madeRepo,
 } from '../../../../core/tests/fixtures/hub_repo.ts'
-import { serve } from '../../../../core/tests/fixtures/kit_fake.ts'
+import { serve } from '../../../../core/tests/fixtures/simworld_server.ts'
 import { rowAt } from '../../../tests/core/hf_hub/_test_util.ts'
 import { read } from '@struktoai/mirage-core/core/hf_hub/read'
 import { Workspace } from '../../workspace.ts'
@@ -43,7 +43,7 @@ let origin = ''
 let repos: HubRepo[] = []
 
 beforeAll(async () => {
-  origin = await serve('hf_hub')
+  origin = await serve('hf-hub')
 })
 
 afterEach(async () => {

@@ -18,7 +18,7 @@ import { PathSpec, type DirListing, type FileStat } from '../../types.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
 import { MIME } from '../gsheets/constants.ts'
 import { detectScope } from '../gsheets/scope.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { FILES, GoogleAccount, type DriveListing } from '../../../tests/core/google/account.ts'
 import { makeAppReaddir } from './readdir.ts'
 

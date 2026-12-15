@@ -17,12 +17,14 @@ import { enotsup } from '../../errors/fs.ts'
 import { record, startOp } from '../../observe/context.ts'
 import { VFSName, type PathSpec } from '../../types.ts'
 import { singleQuote } from '../../utils/quote.ts'
-import { runChecked, machinePath } from './utils.ts'
+import { runChecked, machinePath, numberWord } from './utils.ts'
 
 /**
  * Write bytes at an offset, as pwrite(2): the rest of the file stays, a gap
- * reads back as zeros, a missing file is made. A machine whose exec takes
- * no input (Daytona) refuses it.
+ * reads back as zeros, a missing file is made. `head -c` hands `dd` the
+ * bytes and ends its input, so the write ends without the machine seeing
+ * its own input end (`write`). A machine whose exec takes no input
+ * (Daytona) refuses it.
  *
  * @param accessor the mount's machines.
  * @param machine the machine's name.
@@ -39,8 +41,9 @@ export async function pwrite(
 ): Promise<void> {
   if (!accessor.handle(machine).takesInput) throw enotsup('machine', 'pwrite', path)
   const timer = startOp()
-  const seek = `seek=${String(offset)} oflag=seek_bytes conv=notrunc status=none`
+  const seek = `seek=${numberWord(offset)} oflag=seek_bytes conv=notrunc status=none`
   const target = singleQuote(machinePath(accessor, path))
-  await runChecked(accessor, machine, `dd of=${target} ${seek}`, path, data)
+  const line = `head -c ${numberWord(data.byteLength)} | dd of=${target} ${seek}`
+  await runChecked(accessor, machine, line, path, data)
   record('pwrite', path.virtual, VFSName.MACHINE, data.byteLength, timer)
 }

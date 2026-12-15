@@ -1072,7 +1072,7 @@ it.each([
 // the long one it spells, so `-Ul` is a write as `-U` is.
 it('reads every option of a clustered word into what a leaf carries', () => {
   const result = walk('ast-grep', AST_GREP.spec, ['run', '-p', 'x', '-r', 'y', '-Ul', 'ts', 'src'])
-  expect(new Set(leafOptions(AST_GREP, result, '/'))).toEqual(
+  expect(new Set(leafOptions(AST_GREP, result, '/').map((option) => option.name))).toEqual(
     new Set(['--pattern', '--rewrite', '--update-all', '--lang']),
   )
 })

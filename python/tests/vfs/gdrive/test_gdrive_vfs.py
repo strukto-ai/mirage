@@ -90,3 +90,48 @@ async def test_readdir(google_account):
     result = await ops.readdir("/gdrive/docs")
     assert "/gdrive/docs/report.gdoc.json" in result
     assert await google_account.log() == []
+
+
+@pytest.mark.asyncio
+async def test_drive_id_from_listing_without_content(google_account):
+    doc = await google_account.create("Plan", DOC)
+    sheet = await google_account.create(
+        "Budget", "application/vnd.google-apps.spreadsheet"
+    )
+    folder = await google_account.folder("team")
+    vfs = GoogleDriveVFS(google_account.config(GoogleDriveConfig))
+    ws = Workspace({"/gd": vfs}, mode=MountMode.WRITE)
+    path = "/gd/Plan.gdoc.json"
+    attr = "user.gdrive.id"
+    try:
+        await google_account.run.record_requests()
+        result = await ws.shell(
+            f"getfattr --absolute-names --only-values -n {attr} {path}"
+        )
+        assert result.exit_code == 0, await result.stderr_str()
+        assert await result.stderr_str() == ""
+        assert await result.stdout_str() == doc
+        calls = await google_account.run.requests()
+        assert sorted(calls) == ["GET /drive/v3/drives", "GET /drive/v3/files"]
+        await google_account.run.record_requests()
+        assert (
+            await ws.vfs.getxattr("/gd/Budget.gsheet.json", attr)
+            == sheet.encode()
+        )
+        assert await ws.vfs.getxattr("/gd/team", attr) == folder.encode()
+        listing = await ws.shell("ls /gd")
+        assert (
+            await listing.stdout_str()
+            == "Budget.gsheet.json\nPlan.gdoc.json\nteam\n"
+        )
+        assert await google_account.run.requests() == []
+        with pytest.raises(PermissionError):
+            await ws.vfs.setxattr(path, attr, b"another-id")
+        with pytest.raises(PermissionError):
+            await ws.vfs.removexattr(path, attr)
+        await ws.vfs.setxattr(path, "user.label", b"kept")
+        assert await ws.vfs.listxattr(path) == ["user.label"]
+        assert await ws.vfs.getxattr(path, attr) == doc.encode()
+        assert (await ws.shell(f"getfattr -n {attr} /gd")).exit_code == 1
+    finally:
+        await ws.close()

@@ -714,7 +714,7 @@
         "gdrive",
         "gdrive-folder"
       ],
-      "command": "(cd /data; : > DL; echo a >&2 2>> DL && cat DL)",
+      "command": "(cd /data; : > redir_dup_fd; echo a >&2 2>> redir_dup_fd && cat redir_dup_fd)",
       "expect": {
         "exit": 0,
         "stdout": "",

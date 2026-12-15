@@ -20,7 +20,7 @@ import { backendCommands } from '@struktoai/mirage-core/workspace/mount/backends
 import { describe, expect, it, vi } from 'vitest'
 import { buildVfs } from '../registry.ts'
 import { SlackVFS } from '@struktoai/mirage-core/vfs/direct/slack'
-import { serve } from '../../../../core/tests/fixtures/kit_fake.ts'
+import { serve } from '../../../../core/tests/fixtures/simworld_server.ts'
 import { LISTING, SlackWorkspace } from '../../../../core/tests/fixtures/slack_workspace.ts'
 
 function jsonResponse(body: unknown): Response {

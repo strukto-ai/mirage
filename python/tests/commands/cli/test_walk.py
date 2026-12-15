@@ -1120,7 +1120,7 @@ def test_every_option_of_a_clustered_word_counts_toward_what_a_leaf_carries():
         AST_GREP.spec,
         ["run", "-p", "x", "-r", "y", "-Ul", "ts", "src"],
     )
-    assert set(leaf_options(AST_GREP, result, "/")) == {
+    assert {option.name for option in leaf_options(AST_GREP, result, "/")} == {
         "--pattern",
         "--rewrite",
         "--update-all",

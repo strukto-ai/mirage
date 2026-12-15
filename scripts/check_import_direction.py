@@ -577,20 +577,14 @@ def _module_names(text: str, match: re.Match[str]) -> tuple[str, ...]:
 
 
 def _imports(text: str) -> list[Import]:
-    """Each specifier `text` imports, whether only types come of it, and
-    the names it binds."""
+    """Read import specifiers, whether they disappear at runtime, and
+    the names they bind. With verbatimModuleSyntax, TypeScript emits
+    ``import {} from ...`` even for ``import { type A } from ...``."""
     found: list[Import] = []
     for match in TS_SPEC.finditer(text):
         spec = match["spec"] or match["bare"] or match["dynamic"]
         clause = (match["clause"] or "").strip()
-        typed = bool(match["type"] or match["query"] or match["member"]) or (
-            clause.startswith("{")
-            and all(
-                name.strip().startswith("type ")
-                for name in clause.strip("{}").split(",")
-                if name.strip()
-            )
-        )
+        typed = bool(match["type"] or match["query"] or match["member"])
         names = _bound(clause) or _module_names(text, match)
         found.append(Import(spec, typed, names))
     return found
@@ -605,7 +599,8 @@ def _ts_path(path: Path) -> str:
 
 def typescript_file_edges(path: Path, text: str) -> dict[str, str]:
     """Each rule break of one TypeScript file, as ``file -> module`` (or
-    ``file -> module:name``) to the rule's title.
+    ``file -> module:name``) to the rule's title. An exception for
+    ``file -> type module`` can never excuse a runtime dependency.
 
     Args:
         path (Path): the file under ``typescript/packages/<pkg>/src``.
@@ -614,11 +609,12 @@ def typescript_file_edges(path: Path, text: str) -> dict[str, str]:
     source = _ts_path(path)
     shown = path.relative_to(ROOT).as_posix()
     found: dict[str, str] = {}
-    for spec, _, names in _imports(text):
+    for spec, types_only, names in _imports(text):
         target = _resolve(path, spec)
         if target is None:
             continue
-        edge = f"{shown} -> {target.relative_to(ROOT).as_posix()}"
+        kind = "type " if types_only else ""
+        edge = f"{shown} -> {kind}{target.relative_to(ROOT).as_posix()}"
         found |= _judge(source, _ts_path(target), names, edge)
     return found
 
@@ -1054,7 +1050,7 @@ SELFTEST_TS = [
     ("import type { A } from './a.ts'", [("./a.ts", True, ("A",))]),
     (
         "import { type A, type B } from './a.ts'",
-        [("./a.ts", True, ("A", "B"))],
+        [("./a.ts", False, ("A", "B"))],
     ),
     ("import { a as b, c } from './a.ts'", [("./a.ts", False, ("a", "c"))]),
     ("import d, { e } from './a.ts'", [("./a.ts", False, ("e",))]),
@@ -1177,7 +1173,7 @@ SELFTEST_TS_RULES = [
     (
         "core/src/commands/builtin/generic/planted.ts",
         "import type { BaseVFS } from '../../../vfs/base.ts'",
-        ["typescript/packages/core/src/vfs/base.ts"],
+        ["type typescript/packages/core/src/vfs/base.ts"],
     ),
     (
         "node/src/commands/planted.ts",
@@ -1196,8 +1192,12 @@ SELFTEST_TS_RULES = [
     ),
     (
         "core/src/vfs/planted.ts",
-        "import { Command } from '../commands/config.ts'",
-        ["typescript/packages/core/src/commands/config.ts"],
+        "import type { Command } from '../commands/config.ts'\n"
+        "import { type Context } from '../commands/config.ts'",
+        [
+            "type typescript/packages/core/src/commands/config.ts",
+            "typescript/packages/core/src/commands/config.ts",
+        ],
     ),
 ]
 

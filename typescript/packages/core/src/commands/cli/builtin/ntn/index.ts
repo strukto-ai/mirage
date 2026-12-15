@@ -70,8 +70,8 @@ const OUTPUT_GROUP = ['--json', '--plain', '--notion-version']
 // `ntn api` exactly as upstream reaches it. There is no `ntn blocks`/`ntn
 // comments`/`ntn search`; those are `ntn api v1/blocks/...`, `ntn api
 // v1/comments` and `ntn api v1/search`. Upstream's interactive and deploy
-// verbs (`login`, `logout`, `update`, `workers`, `notion-as-code`, `doctor`,
-// `files`) are out of scope for a virtualized CLI. Install with a NotionConfig.
+// verbs (`login`, `logout`, `update`, `workers`, `notion-as-code`, `doctor`)
+// are out of scope for a virtualized CLI. Install with a NotionConfig.
 export const NTN = new CLI({
   spec: new CommandSpec({
     name: 'ntn',
@@ -80,6 +80,8 @@ export const NTN = new CLI({
     subcommands: [
       new GroupedCommand({
         name: 'api',
+        usageStyle: UsageStyle.CLAP,
+        allowAbbrev: false,
         description: 'Call the public Notion API (beta)',
         groups: [
           [
@@ -101,6 +103,7 @@ export const NTN = new CLI({
           }),
           new Argument(['-X', '--method'], { help: 'Override the inferred HTTP method' }),
           notionVersion(),
+          new Argument(['-h', '--help'], { action: 'store_true', help: 'Print API help' }),
           API_PATH,
           API_INPUT,
         ],
@@ -167,7 +170,7 @@ export const NTN = new CLI({
             name: 'resolve',
             description: 'Resolve a Notion database ID to its data source IDs',
             groups: [['ID', '--notion-version', '--json', '--plain']],
-            arguments: [jsonOut(), notionVersion(), DATABASE_ID],
+            arguments: [jsonOut(), plain(), notionVersion(), DATABASE_ID],
           }),
         ],
       }),
@@ -239,6 +242,7 @@ export const NTN = new CLI({
               content(),
               new Argument('--parent', { help: 'page:<id>, database:<id>, or data-source:<id>' }),
               jsonOut(),
+              plain(),
               notionVersion(),
             ],
           }),
@@ -255,7 +259,17 @@ export const NTN = new CLI({
                 '--plain',
               ],
             ],
-            arguments: [content(), jsonOut(), notionVersion(), PAGE_ID],
+            arguments: [
+              content(),
+              new Argument('--allow-deleting-content', {
+                action: 'store_true',
+                help: 'Allow replacement to delete protected page content',
+              }),
+              jsonOut(),
+              plain(),
+              notionVersion(),
+              PAGE_ID,
+            ],
           }),
           new GroupedCommand({
             name: 'trash',

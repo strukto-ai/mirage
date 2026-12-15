@@ -20,7 +20,7 @@ import pytest_asyncio
 
 from mirage.accessor.slack import SlackAccessor
 from mirage.vfs.slack.config import SlackConfig
-from tests.fixtures.kit_fake import KitRun
+from tests.fixtures.simworld_server import FIXTURES, Run
 
 TEAM = "unit"
 # The bot, in every conversation the fixture holds.
@@ -36,15 +36,12 @@ HISTORY = "/api/conversations.history"
 LISTING = "/api/conversations.list"
 EMOJI = "/api/emoji.list"
 POST = "/api/chat.postMessage"
-UPDATE = "/api/chat.update"
-DELETE = "/api/chat.delete"
 PINS_ADD = "/api/pins.add"
 PINS_REMOVE = "/api/pins.remove"
 PINS = "/api/pins.list"
 REACT = "/api/reactions.add"
 REACTIONS = "/api/reactions.get"
 UPLOAD_URL = "/api/files.getUploadURLExternal"
-UPLOAD = "/upload/:id"
 COMPLETE = "/api/files.completeUploadExternal"
 USERS = "/api/users.list"
 REPLIES = "/api/conversations.replies"
@@ -58,7 +55,7 @@ class SlackWorkspace:
     """One Slack workspace on the integ Slack fake, in the world the unit
     fixture seeds, and the reads a test checks it by.
 
-    The world (integ/fixtures/slack/unit.json): ana (U1) and ben (U2);
+    The world (integ/fixtures/slack/unit/): ana (U1) and ben (U2);
     general (C1) holds both, random (C2) is private to ana, D1 is ana's
     DM; plan.txt is uploaded in general on 2025-11-05 and shared again
     in random on 2025-11-07.
@@ -68,7 +65,7 @@ class SlackWorkspace:
     """
 
     def __init__(self, origin: str) -> None:
-        self.run = KitRun(origin, {"Authorization": f"Bearer {TOKEN}"})
+        self.run = Run(origin, {"Authorization": f"Bearer {TOKEN}"})
 
     async def reset(self, fixture: str = FIXTURE) -> None:
         """Seed the run afresh with a fixture's world and record its
@@ -77,8 +74,8 @@ class SlackWorkspace:
         Args:
             fixture (str): the fixture under integ/fixtures/slack/.
         """
-        await self.run.call(
-            "POST", "/reset", json={"fixture": fixture, "tenants": [TEAM]}
+        await self.run.reset(
+            world=FIXTURES / "slack" / fixture, tenants=[TEAM]
         )
         await self.record()
 
@@ -114,7 +111,7 @@ class SlackWorkspace:
 
     async def searches(self) -> list[str]:
         """The query of each search since recording started, in order."""
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         return [
             dict(parse_qsl(r["query"], keep_blank_values=True))["query"]
             for r in listed["requests"]
@@ -129,7 +126,7 @@ class SlackWorkspace:
             token (str | None): only those sent with this token; any if
                 None.
         """
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         return sum(
             1
             for r in listed["requests"]

@@ -478,6 +478,57 @@ paths:
         - Workspaces
       x-hosts:
         - daemon
+  /v1/workspaces/{workspace_id}/tools:
+    post:
+      summary: Register tools
+      operationId: register_tools_v1_workspaces__workspace_id__tools_post
+      description: |
+        Add tools to a running workspace. Use the same named entries as
+        `config.tools` at creation. Existing and future sessions see the tools
+        their profiles allow. A duplicate or invalid entry rejects the whole
+        batch. The saved workspace configuration stays unchanged.
+      parameters:
+        - $ref: '#/components/parameters/workspaceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [tools]
+              properties:
+                tools:
+                  type: object
+                  minProperties: 1
+                  additionalProperties:
+                    $ref: '#/components/schemas/ToolBlock'
+            example:
+              tools:
+                deepwiki:
+                  source: {mcp: 'https://mcp.deepwiki.com/mcp'}
+                  expose: {cli: wiki}
+      responses:
+        '204':
+          description: Registered all tools.
+        '400':
+          $ref: '#/components/responses/400'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/409'
+        '429':
+          $ref: '#/components/responses/429'
+        '501':
+          $ref: '#/components/responses/501'
+      tags:
+        - Workspaces
+      x-hosts:
+        - daemon
   /v1/workspaces/{workspace_id}/profiles/{name}:
     put:
       summary: Set profile
@@ -2045,7 +2096,7 @@ paths:
                     check: mirage-fuse
                     state: missing
                     detail: none speaking fsproto 1, and no tar with curl or wget to install one
-                    fix: uv tool install mirage-fuse==0.1.1
+                    fix: uv tool install mirage-fuse==0.1.2
                   - machine: docker:box
                     check: cgroup
                     state: missing
@@ -2720,6 +2771,57 @@ paths:
             example:
               pattern: '**/*.txt'
               path: /
+      x-excluded: true
+  /v1/workspaces/{workspace_id}/tools/code_execute:
+    post:
+      summary: Code execute tool
+      operationId: endpoint_v1_workspaces__workspace_id__tools_code_execute_post
+      parameters:
+        - $ref: '#/components/parameters/workspaceId'
+        - $ref: '#/components/parameters/sessionId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ToolResponse'
+        '400':
+          $ref: '#/components/responses/400'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '429':
+          $ref: '#/components/responses/429'
+      tags:
+        - Tools
+      x-hidden: true
+      x-hosts:
+        - daemon
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                runtime:
+                  type: string
+                  enum:
+                    - monty
+                    - quickjs
+                  description: Choose monty for Python or quickjs for JavaScript when both are available.
+                code:
+                  type: string
+                  description: The program.
+              required:
+                - code
+            example:
+              runtime: monty
+              code: print(1 + 1)
       x-excluded: true
   /v1/workspaces/{workspace_id}/vfs/read:
     post:
@@ -6677,42 +6779,83 @@ components:
         - children
       title: ProcessTreeResponse
       type: object
-    CLIBlock:
+    ToolBlock:
+      type: object
+      title: ToolBlock
+      additionalProperties: false
+      required: [source]
+      description: Register a provider once and choose how agents can call its operations.
+      properties:
+        source:
+          $ref: '#/components/schemas/ToolSource'
+        expose:
+          $ref: '#/components/schemas/ToolExposure'
+        machine:
+          type: string
+          default: in_process
+          description: A program requires the name of a sandbox machine. A script may also run on host.
+        runtime:
+          type: [string, 'null']
+          description: Interpreter for an in-process script.
+        config:
+          type: object
+          additionalProperties: true
+          description: Provider settings and credentials. Supply the MCP endpoint or OpenAPI spec in source.
+    ToolSource:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      maxProperties: 1
+      description: Choose exactly one source.
+      properties:
+        cli:
+          type: string
+          description: A registered CLI name or a module reference.
+        script:
+          type: string
+          description: A program file for a single command.
+        functions:
+          type: string
+          description: A Python file with one operation per function.
+        openapi:
+          anyOf:
+            - type: string
+            - type: object
+              required: [from, ref, key]
+              properties:
+                from: {const: strukto}
+                ref: {type: string, minLength: 1}
+                key: {type: string}
+          description: OpenAPI document path or URL, or a public field of a saved connection. Put credentials in config.auth.
+        mcp:
+          anyOf:
+            - type: string
+            - type: object
+              required: [from, ref, key]
+              properties:
+                from: {const: strukto}
+                ref: {type: string, minLength: 1}
+                key: {type: string}
+          description: Streamable HTTP endpoint, or a public field of a saved connection. Put credentials in config.auth.
+        program:
+          type: string
+          description: Executable on the named sandbox machine. Arguments are passed as individual words.
+    ToolExposure:
+      type: object
+      additionalProperties: false
+      description: Override only the interfaces you want to change.
       properties:
         cli:
           anyOf:
+            - type: boolean
             - type: string
-            - type: 'null'
-          title: Cli
-        script:
-          anyOf:
-            - type: string
-            - type: 'null'
-          title: Script
-        machine:
-          type: string
-          title: Machine
-        runtime:
-          anyOf:
-            - type: string
-            - type: 'null'
-          title: Runtime
-        config:
-          additionalProperties: true
-          type: object
-          title: Config
-          description: Settings and credentials for the `cli` type. `GET /v1/clis/types`
-            lists each type's fields.
-      additionalProperties: false
-      type: object
-      required:
-        - machine
-      title: CLIBlock
-      description: Install named commands in the workspace. Set `cli` to a registered CLI type or `script`
-        to a program file. Use `config` for settings and credentials. `machine` is the machine type it
-        runs on, `in_process` for `cli`; a script can also run on `host`. `runtime` selects the runtime
-        that runs a script on `in_process`; when omitted, Mirage uses the first one for the script
-        language.
+          description: Enable or disable the shell command, or set its name. Off by default for MCP sources.
+        mcp:
+          type: boolean
+          description: Offer individual MCP tools. On by default for MCP sources.
+        code_mode:
+          type: boolean
+          description: Allow discovery and use in Code Mode. On by default except for sandbox executables.
     CancelLinesResponse:
       properties:
         canceled:
@@ -6736,7 +6879,7 @@ components:
             - type: 'null'
           title: Override
           description: Configuration overrides for the clone, including the mounts to swap, the
-            `clis` entries whose `config` to use and the `system_time` its clock starts at.
+            full `tools` registrations with fresh credentials and the initial `system_time`.
       additionalProperties: false
       type: object
       title: CloneWorkspaceRequest
@@ -8129,13 +8272,14 @@ components:
             - type: string
             - type: 'null'
           title: System Time
-        clis:
+        tools:
           anyOf:
             - additionalProperties:
-                $ref: '#/components/schemas/CLIBlock'
+                $ref: '#/components/schemas/ToolBlock'
               type: object
             - type: 'null'
-          title: Clis
+          title: Tools
+          description: Named sources for the virtual shell, individual MCP tools and Code Mode.
         machines:
           anyOf:
             - additionalProperties:
@@ -8150,6 +8294,17 @@ components:
           anyOf:
             - $ref: '#/components/schemas/ProfilePolicy'
             - type: 'null'
+        code_mode:
+          anyOf:
+            - enum:
+                - codex
+                - claude_code
+              type: string
+            - type: 'null'
+          title: Code Mode
+          description: What a command called as a function returns inside `python3` and `node`.
+            `codex`, the default, returns an MCP tool result; `claude_code` returns what the command
+            prints and raises when it fails.
         profiles:
           anyOf:
             - additionalProperties:
@@ -8521,7 +8676,7 @@ components:
         override:
           type: object
           description: Configuration overrides for the restored workspace, including credentials
-            redacted from the snapshot (`secrets`, and `clis` entries whose `config` to use) and the
+            redacted from the snapshot (`secrets` and full `tools` registrations) and the
             `system_time` its clock starts at.
     Explanation:
       type: object

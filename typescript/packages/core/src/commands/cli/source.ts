@@ -248,7 +248,8 @@ function flagHelp(schema: unknown): string | null {
  * option, each its own name.
  * A boolean also takes `--no-<name>`, or `true` or `false` where another
  * property holds that name; a list of scalars repeats, as does a scalar
- * that may also come as a list of it, and an object or any other union
+ * that may also come as a list of it, and its `--no-<name>`, where no other
+ * property holds that name, sends it empty; an object or any other union
  * takes JSON text, whose schemas the epilog shows. Long options are
  * never abbreviated. Throws when a property has no usable
  * option name.
@@ -299,25 +300,36 @@ export function flagLeaf(
       return
     }
     if (kind === 'json') shown[option] = prop
+    const emptied = many && !taken.has(flagKwargName(negation))
+    if (emptied) taken.add(flagKwargName(negation))
+    const text =
+      emptied && required.has(key)
+        ? `${help ?? ''} (required: ${option} or ${negation})`.trim()
+        : help
     const type: ValueType = kind === 'int' || kind === 'float' ? kind : 'str'
     args.push(
       new Argument(option, {
         type,
         action: many ? 'append' : 'store',
         choices: kind === 'bool' ? ['true', 'false'] : choices,
-        required: required.has(key),
+        required: required.has(key) && !emptied,
         metavar: kind === 'json' ? 'JSON' : null,
-        help,
+        help: text,
       }),
     )
+    if (emptied) {
+      args.push(
+        new Argument(negation, { action: 'store_true', help: `set ${option} to an empty list` }),
+      )
+    }
     inputs.push({
       option,
       key,
       kind,
       many,
       bareWhenOne: either !== null,
-      negation: null,
-      required: false,
+      negation: emptied ? negation : null,
+      required: required.has(key) && emptied,
     })
   })
   const any = Object.keys(shown).length > 0

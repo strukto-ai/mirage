@@ -30,7 +30,7 @@ from mirage.core.api.client import SessionPool
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
-from tests.fixtures.kit_fake import serve
+from tests.fixtures.simworld_server import serve
 
 _soft, _hard = resource.getrlimit(resource.RLIMIT_NOFILE)
 if _soft < 8192:
@@ -252,7 +252,7 @@ def outlook_origin() -> Iterator[str]:
 def hub_origin() -> Iterator[str]:
     """The integ Hugging Face Hub (model, dataset and space repos) fake's
     origin, one fake for every test that asks."""
-    with serve("hf_hub") as origin:
+    with serve("hf-hub") as origin:
         yield origin
 
 

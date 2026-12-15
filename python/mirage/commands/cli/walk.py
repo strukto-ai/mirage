@@ -76,6 +76,8 @@ from mirage.commands.spec.types import (
     UsageStyle,
     WordKind,
 )
+from mirage.policy.match.grammar import flag_facts
+from mirage.policy.types import FlagFact
 from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 
@@ -87,6 +89,10 @@ from mirage.types import PathSpec
 # of operands, which is why basename has one and still refuses an option
 # it does not know.
 PASSTHROUGH_REST = Argument("args", nargs="*", metavar="")
+
+# Cobra accepts a leaf's repository selector before the verb, too.
+# Keep its original position in the policy's word and flag records.
+GH_GROUP = CommandSpec(name="gh", arguments=(Argument("-R", "--repo"),))
 
 
 def _verb_display(child: CommandSpec) -> str:
@@ -332,7 +338,7 @@ def parse_spec_for(
     style: UsageStyle = UsageStyle.ARGPARSE,
     passthrough: bool = False,
 ) -> tuple[CommandSpec, bool]:
-    """Add help or the script's pass-through grammar before parsing.
+    """Add help or the CLI's pass-through grammar before parsing.
 
     The grammar rides on the leaf, as its compiled tables do, so each
     parse of the leaf reuses one spec object and hits the parse cache.
@@ -340,7 +346,7 @@ def parse_spec_for(
     Args:
         leaf (CommandSpec): selected grammar.
         style (UsageStyle): root help dialect.
-        passthrough (bool): whether a script owns raw argv.
+        passthrough (bool): whether the CLI owns raw argv.
     """
     stored = leaf.__dict__.get("_parse_specs")
     kept: dict[tuple[UsageStyle, bool], tuple[CommandSpec, bool]] = (
@@ -389,14 +395,15 @@ def leaf_parse(
             speaks.
         leaf (CommandSpec): the leaf its walk resolved.
         path (Sequence[str]): the canonical verb path to the leaf.
-        passthrough (bool): whether a script owns the leaf's raw argv
+        passthrough (bool): whether the CLI owns the leaf's raw argv
             (``owns_argv``).
     """
     spec, mirage_help = parse_spec_for(leaf, root.usage_style, passthrough)
     return LeafParse(
         spec,
         mirage_help,
-        root.usage_style not in (UsageStyle.COBRA, UsageStyle.COMMANDER),
+        root.usage_style not in (UsageStyle.COBRA, UsageStyle.COMMANDER)
+        and leaf.usage_style is not UsageStyle.CLAP,
         (
             GIT_LONG_OPTIONS.get(" ".join(path), ())
             if root.name == "git"
@@ -440,7 +447,7 @@ def leaf_options(
     result: WalkResult,
     cwd: str,
     env: Mapping[str, str] | None = None,
-) -> tuple[str, ...]:
+) -> tuple[FlagFact, ...]:
     """The options a walked line carries at every level, by canonical
     spelling: typed, or filled from the environment, never a declared
     default. What a leaf's ``write_when`` is read against, so an
@@ -454,16 +461,41 @@ def leaf_options(
     """
     prog = " ".join((cli.spec.name, *result.path))
     parsed = parse_leaf(cli, result, cwd, prog, env)
-    return (*result.present, *parsed.typed_dests, *parsed.env_dests)
+    return (
+        *flag_facts(result.group_flags, result.present),
+        *flag_facts(parsed.flags, (*parsed.typed_dests, *parsed.env_dests)),
+    )
+
+
+def reaches_service(spec: CLI) -> bool:
+    """Whether this CLI reaches a service past the dispatcher.
+
+    Its write verbs then go past the dispatcher's per-path invalidation,
+    so the mounts its client may reach drop their caches after one
+    (``MountRegistry.drop_caches``). A configured CLI can declare that
+    it writes exclusively through the session VFS, where the dispatcher
+    enforces path policy and invalidates the affected mount itself.
+    Accounts, scripts and machine programs can also write to services.
+
+    Args:
+        spec (CLI): the installed root.
+    """
+    return (
+        spec.script is not None
+        or spec.program is not None
+        or (spec.config_model is not None and not spec.vfs_only)
+    )
 
 
 def owns_argv(cli: CLI) -> bool:
-    """Whether a script installation owns its complete argument list.
+    """Whether a program or script owns its complete argument list.
 
     Args:
         cli (CLI): registered execution and grammar.
     """
-    return cli.script is not None and not cli.spec.arguments
+    return (
+        cli.script is not None or cli.program is not None
+    ) and not cli.spec.arguments
 
 
 def node_help(
@@ -549,6 +581,7 @@ def listed_node(
         if style
         in (
             UsageStyle.ARGPARSE,
+            UsageStyle.CLAP,
             UsageStyle.COBRA,
             UsageStyle.POPPLER,
             UsageStyle.COMMANDER,
@@ -1244,6 +1277,7 @@ def walk(
     # Read once off the root and never off a node: a program answers in
     # one voice at every level, so a subcommand cannot pick its own.
     style = spec.usage_style
+    gh = style is UsageStyle.COBRA and spec.name == "gh"
     path: tuple[str, ...] = ()
     positions: tuple[int, ...] = ()
     flags: WalkFlagBag = WalkFlagBag()
@@ -1279,6 +1313,18 @@ def walk(
         # its remaining argv rides the ordinary spec machinery for
         # validation, then passes to the program verbatim.
         if not node.subcommands:
+            if (
+                gh
+                and "--repo" in flags
+                and "--repo" not in compile_spec(node).dest
+            ):
+                return _usage_error(
+                    " ".join((head, *path)),
+                    node,
+                    "unknown option: --repo",
+                    style,
+                    token="--repo",
+                )
             flags.occurrences = [(t.dest, t.value) for t in taken]
             return WalkResult(
                 leaf=node,
@@ -1290,7 +1336,7 @@ def walk(
                 argv=tuple(argv[i:]),
             )
         name = " ".join((head,) + path)
-        cs = compile_spec(node)
+        cs = compile_spec(GH_GROUP if gh and not node.arguments else node)
         start = i
         descended = False
         options_ended = False
@@ -1600,6 +1646,21 @@ def walk(
             # `gws co` render as `gws checkout`).
             child = None if token.startswith("-") else find_child(node, token)
             if child is None:
+                if (
+                    style is UsageStyle.CLAP
+                    and token == "help"
+                    and not options_ended
+                ):
+                    topic = find_node(node, argv[i + 1 :])
+                    if topic is not None:
+                        target, verbs = topic
+                        return WalkResult(
+                            output=encode_text(
+                                node_help(
+                                    " ".join((name, *verbs)), target, style
+                                )
+                            )
+                        )
                 if style is UsageStyle.COBRA:
                     text = cobra_refusal(
                         unknown_command(token, name, node), name, node

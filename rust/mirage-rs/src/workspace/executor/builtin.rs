@@ -2,6 +2,7 @@ use super::declare::{Declared, denied, text};
 use super::shell::Shell;
 use super::write::{Element, Fault, Writer, element_reference};
 use super::{Diagnostic, Signal, arith_line, voiced};
+use crate::utils::utf8::unit_len;
 use crate::workspace::expand::arith;
 use crate::workspace::expand::{Host, subscript_of};
 use crate::workspace::session::BASH_LINENO;
@@ -225,153 +226,118 @@ pub fn run_let(
     })
 }
 
-/// `text` as the hosts count it: one piece per character, each byte that
-/// is no character one apiece.
-fn characters(text: &[u8]) -> Vec<&[u8]> {
-    let mut out = Vec::with_capacity(text.len());
-    for chunk in text.utf8_chunks() {
-        let valid = chunk.valid();
-        out.extend(
-            valid
-                .char_indices()
-                .map(|(at, c)| &valid.as_bytes()[at..at + c.len_utf8()]),
-        );
-        out.extend(chunk.invalid().chunks(1));
-    }
-    out
-}
-
-/// A line as `read` splits it: its bytes once backslashes are processed,
-/// where each character starts, and whether a backslash quoted it, a few
-/// bytes a byte rather than a slice a character. Without `raw` a backslash
-/// quotes the next character, a backslash-newline is a line continuation
-/// and a backslash at the end goes.
-struct ReadLine {
-    text: Vec<u8>,
-    starts: Vec<usize>,
-    quoted: Vec<bool>,
-}
-
-/// The length of the character at `at` as `characters` cuts it: a UTF-8
-/// one, or a byte that starts none.
-fn char_len(text: &[u8], at: usize) -> usize {
-    let len = match text[at] {
-        0xC2..=0xDF => 2,
-        0xE0..=0xEF => 3,
-        0xF0..=0xF4 => 4,
-        _ => return 1,
+/// Consume one UTF-8 character or one invalid byte.
+fn character<'a>(text: &mut &'a [u8]) -> &'a [u8] {
+    let len = if text[0].is_ascii() {
+        1
+    } else {
+        unit_len(text)
     };
-    match text.get(at..at + len) {
-        Some(ch) if std::str::from_utf8(ch).is_ok() => len,
-        _ => 1,
-    }
-}
-
-impl ReadLine {
-    fn new(line: &[u8], raw: bool) -> Self {
-        let mut read = ReadLine {
-            text: Vec::with_capacity(line.len()),
-            starts: Vec::new(),
-            quoted: Vec::new(),
-        };
-        let mut at = 0;
-        while at < line.len() {
-            let quoted = !raw && line[at] == b'\\';
-            if quoted {
-                at += 1;
-                if at == line.len() || line[at] == b'\n' {
-                    at += 1;
-                    continue;
-                }
-            }
-            let len = char_len(line, at);
-            read.starts.push(read.text.len());
-            read.quoted.push(quoted);
-            read.text.extend_from_slice(&line[at..at + len]);
-            at += len;
-        }
-        read.starts.push(read.text.len());
-        read
-    }
-
-    fn char(&self, k: usize) -> &[u8] {
-        &self.text[self.starts[k]..self.starts[k + 1]]
-    }
+    let (ch, rest) = text.split_at(len);
+    *text = rest;
+    ch
 }
 
 /// A line as `read` takes it, backslashes processed unless `raw`.
-pub fn read_text(text: &[u8], raw: bool) -> Vec<u8> {
-    ReadLine::new(text, raw).text
+pub fn read_text(mut text: &[u8], raw: bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    if !raw {
+        while let Some(at) = memchr::memchr(b'\\', text) {
+            out.extend_from_slice(&text[..at]);
+            let Some((&next, rest)) = text[at + 1..].split_first() else {
+                return out;
+            };
+            if next != b'\n' {
+                out.push(next);
+            }
+            text = rest;
+        }
+    }
+    out.extend_from_slice(text);
+    out
 }
 
-/// Split one `read` line into at most `slots` fields on `ifs`, as bash
-/// does. Leading IFS whitespace goes; a delimiter is one other IFS
-/// character with the IFS whitespace around it, or a run of IFS whitespace,
-/// and a quoted character never splits. The last field takes the rest of
-/// the line, its trailing IFS whitespace dropped, and the delimiter ending
-/// it too when it holds one field only (`x:y:` reads `y` into the second
-/// of two). No slots (`read -a`) means every field, a delimiter at the end
-/// opening none.
+#[derive(PartialEq, Eq)]
+enum Part {
+    Text,
+    Space,
+    Separator,
+}
+
+/// Classify a character without splitting a multibyte IFS character.
+fn part(ch: &[u8], mut ifs: &[u8]) -> Part {
+    if ch[0].is_ascii() {
+        if !ifs.contains(&ch[0]) {
+            return Part::Text;
+        }
+        return if matches!(ch, b" " | b"\t" | b"\n") {
+            Part::Space
+        } else {
+            Part::Separator
+        };
+    }
+    while !ifs.is_empty() {
+        if character(&mut ifs) == ch {
+            return Part::Separator;
+        }
+    }
+    Part::Text
+}
+
+/// Split on IFS whitespace or one other separator surrounded by whitespace.
+/// Keep offsets into the original line, unquoting only the returned fields.
+/// No slots (`read -a`) means every field.
 pub fn read_fields(text: &[u8], ifs: &[u8], slots: usize, raw: bool) -> Vec<Vec<u8>> {
-    let read = ReadLine::new(text, raw);
-    let ifs = characters(ifs);
-    let n = read.quoted.len();
-    let splits = |k: usize| !read.quoted[k] && ifs.contains(&read.char(k));
-    let white = |k: usize| splits(k) && matches!(read.char(k), b" " | b"\t" | b"\n");
-    let joined = |from: usize, to: usize| read.text[read.starts[from]..read.starts[to]].to_vec();
-    let skip_white = |mut k: usize| {
-        while k < n && white(k) {
-            k += 1;
+    let mut rest = text;
+    let mut chars = std::iter::from_fn(|| {
+        while !rest.is_empty() {
+            let start = text.len() - rest.len();
+            let ch = character(&mut rest);
+            let kind = if !raw && ch == b"\\" {
+                if rest.is_empty() || character(&mut rest) == b"\n" {
+                    continue;
+                }
+                Part::Text
+            } else {
+                part(ch, ifs)
+            };
+            return Some((start, text.len() - rest.len(), kind));
         }
-        k
-    };
-    let past_delimiter = |k: usize| {
-        let other = !white(k);
-        let mut k = skip_white(k + 1);
-        if !other && k < n && splits(k) {
-            k = skip_white(k + 1);
-        }
-        k
-    };
-    let mut k = skip_white(0);
+        None
+    })
+    .peekable();
     let mut fields = Vec::new();
-    while k < n && (slots == 0 || fields.len() < slots - 1) {
-        let start = k;
-        while k < n && !splits(k) {
-            k += 1;
+    let space = |item: &(usize, usize, Part)| item.2 == Part::Space;
+    while chars.next_if(space).is_some() {}
+    while let Some(&(start, _, _)) = chars.peek() {
+        let mut end = start;
+        while let Some((_, next, _)) = chars.next_if(|item| item.2 == Part::Text) {
+            end = next;
         }
-        fields.push(joined(start, k));
-        if k < n {
-            k = past_delimiter(k);
+        while chars.next_if(space).is_some() {}
+        if chars.next_if(|item| item.2 == Part::Separator).is_some() {
+            while chars.next_if(space).is_some() {}
         }
-    }
-    if slots == 0 || k >= n {
-        return fields;
-    }
-    let mut end = n;
-    while end > k && white(end - 1) {
-        end -= 1;
-    }
-    if splits(end - 1) {
-        let mut cut = end - 1;
-        while cut > k && white(cut - 1) {
-            cut -= 1;
+        // A lone last field drops its delimiter. With more fields left,
+        // keep the rest of the line except trailing IFS whitespace.
+        if fields.len() + 1 == slots {
+            for (_, next, kind) in chars.by_ref() {
+                if kind != Part::Space {
+                    end = next;
+                }
+            }
         }
-        if !(k..cut).any(splits) {
-            end = cut;
-        }
+        fields.push(read_text(&text[start..end], raw));
     }
-    fields.push(joined(k, end));
     fields
 }
 
-/// How many characters `piece` leaves once backslashes are processed, and
-/// whether a backslash ends it, quoting what follows; `escaped` is whether
-/// one before it quotes its first character.
-pub fn read_counted(piece: &[u8], escaped: bool) -> (usize, bool) {
+/// Count characters after backslash processing, carrying a trailing escape
+/// into the next piece.
+pub fn read_counted(mut piece: &[u8], mut escaped: bool) -> (usize, bool) {
     let mut count = 0;
-    let mut escaped = escaped;
-    for ch in characters(piece) {
+    while !piece.is_empty() {
+        let ch = character(&mut piece);
         if escaped {
             count += usize::from(ch != b"\n");
             escaped = false;
@@ -608,12 +574,20 @@ mod tests {
         assert_eq!(fields("a:b:", ":", 0, false), ["a", "b"]);
         assert_eq!(fields(r"a\ b c", " ", 2, false), ["a b", "c"]);
         assert_eq!(fields(r"a\ b c", " ", 2, true), [r"a\", "b c"]);
+        assert_eq!(fields("a : b  :  ", " :", 2, false), ["a", "b"]);
+        assert_eq!(fields("a::b :  ", " :", 2, false), ["a", ":b :"]);
+        assert_eq!(fields("a\\éé\\\nb", "é", 0, false), ["aé", "b"]);
+        assert_eq!(
+            read_fields(b"\xc3\xa9\xa9x", b"\xa9", 0, false),
+            ["é".as_bytes(), b"x"]
+        );
     }
 
     #[test]
     fn read_counts_and_takes_text_by_character() {
         assert_eq!(read_counted("é\\".as_bytes(), false), (1, true));
         assert_eq!(read_counted(b"\nb", true), (1, false));
+        assert_eq!(read_counted(b"\xe2\x82\\\n\xff", false), (3, false));
         assert_eq!(read_text(b"a\\\nb\\c\\", false), b"abc");
         assert_eq!(read_text(b"a\\b", true), b"a\\b");
         assert_eq!(read_text(b"\xff\\\xfe", false), b"\xff\xfe");

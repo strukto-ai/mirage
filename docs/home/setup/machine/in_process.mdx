@@ -39,20 +39,17 @@ boundary: a [`host`](/home/setup/machine/host) with a `sandbox`, or a
 
 ## CLIs
 
-Every [`clis` entry](/home/configuration/workspace#cli-entries) names its
-`machine`. A registered CLI, such as `slack`, or one made from an MCP server
-runs only here. A script runs here on the first entry that runs its
-language, or on the `runtime` it names:
+[Tools](/home/configuration/workspace#tools) run in process by default.
+For a script, Mirage uses the first runtime for its language. Set
+`runtime` to select a specific interpreter.
 
 ```yaml
-clis:
+tools:
   slack:
-    cli: slack
-    machine: in_process
+    source: {cli: slack}
     config:
       token: {from: env, key: SLACK_TOKEN}
   report:
-    script: report.py
-    machine: in_process
+    source: {script: report.py}
     runtime: monty
 ```

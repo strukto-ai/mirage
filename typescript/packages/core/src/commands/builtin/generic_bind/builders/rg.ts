@@ -12,9 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { searchReads } from '../search.ts'
-import { treeWalk } from '../../utils/tree.ts'
-import type { FileStat, PathSpec } from '../../../../types.ts'
+import { searchInputs } from '../search.ts'
 
 import { facts, rgGeneric } from '../../generic/rg.ts'
 import type { CommandFn } from '../../../config.ts'
@@ -24,29 +22,17 @@ import { commandFiles, resolveOrEmpty } from '../files.ts'
 const rg: CommandFn = async (_accessor, paths, texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
-  const readdir = (p: PathSpec): Promise<string[]> => files.readdir(p)
-  const stat = (p: PathSpec): Promise<FileStat> => files.stat(p)
-  const [levelReaddir, levelStat] = treeWalk<string[], FileStat>(
-    files.readTree,
-    readdir,
-    stat,
-    false,
-    files.signal,
-  )
+  const search = await searchInputs(files, 'rg', resolved, texts, ctx)
+  const [readdir, stat] = search.walk(false)
   return rgGeneric(
     resolved,
     texts,
     ctx,
-    levelStat,
-    levelReaddir,
-    await searchReads(files, 'rg', resolved, texts, ctx),
-    treeWalk<string[], FileStat>(
-      files.readTree,
-      readdir,
-      stat,
-      files.answers('read_tree'),
-      files.signal,
-    ),
+    stat,
+    readdir,
+    search.read,
+    search.walk(files.answers('read_tree')),
+    search.refusedOperands,
   )
 }
 

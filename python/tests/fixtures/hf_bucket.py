@@ -22,7 +22,7 @@ import pytest_asyncio
 
 from mirage.accessor.hf_buckets import HfBucketsAccessor
 from mirage.vfs.hf_buckets.config import HfBucketsConfig
-from tests.fixtures.kit_fake import KitRun
+from tests.fixtures.simworld_server import FIXTURES, Run
 
 BUCKET = "o/b"
 # The run the fake's Xet storage lives in. Content addressed by hash is
@@ -57,7 +57,7 @@ class HfBucket:
     def __init__(self, origin: str, account: str | None = None) -> None:
         self.origin = origin
         self.token = account or f"unit-{uuid.uuid4().hex}"
-        self.run = KitRun(
+        self.run = Run(
             origin, {"Authorization": f"Bearer {self.token}"}, SHARED_RUN
         )
 
@@ -115,7 +115,9 @@ class HfBucket:
 
     async def reset(self) -> None:
         """Empty the bucket's account; the Xet storage stays."""
-        await self.run.call("POST", "/reset", json={"tenants": [self.token]})
+        await self.run.reset(
+            world=FIXTURES / "hf" / "v1", tenants=[self.token]
+        )
 
     async def put(self, **files: bytes) -> None:
         """Write files, bucket-absolute keys, as another client would.
@@ -218,7 +220,7 @@ class HfBucket:
         ``resolve``, ``cdn`` and ``opendal_read`` (Xet's read token and
         reconstructions, how opendal reads); ``path`` is the key a resolve
         names. Any other request is named by its method and route."""
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         out: list[tuple[str, str, str]] = []
         for r in listed["requests"]:
             route, method = r["route"], r["method"]

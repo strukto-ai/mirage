@@ -27,6 +27,55 @@ export type JsonValue = null | boolean | number | string | JsonValue[] | { [k: s
 export type PageFetch = (cursor: string | null) => Promise<Record<string, unknown>>
 
 /**
+ * What a dispatchable VFS function does to the mount. READ returns content
+ * and METADATA an entry's metadata; neither changes the mount. WRITE changes
+ * a file's bytes, CREATE makes a name that must not exist yet, REMOVE drops a
+ * name, RENAME moves one with everything under it, COPY makes its `dst` hold
+ * what its path holds, and ATTR changes an entry's metadata. Every effect but
+ * READ and METADATA is a write: a read-only mount refuses the call and
+ * admission judges it as one. A COPY reads its path and writes only its
+ * `dst`. Mirrors Python's `Effect`.
+ */
+export const Effect = Object.freeze({
+  READ: 'read',
+  METADATA: 'metadata',
+  WRITE: 'write',
+  CREATE: 'create',
+  REMOVE: 'remove',
+  RENAME: 'rename',
+  COPY: 'copy',
+  ATTR: 'attr',
+} as const)
+
+export type Effect = (typeof Effect)[keyof typeof Effect]
+
+/** What kind of entry a dispatchable function's path names. Mirrors Python's `Target`. */
+export const Target = Object.freeze({
+  FILE: 'file',
+  DIR: 'dir',
+  LINK: 'link',
+  ANY: 'any',
+} as const)
+
+export type Target = (typeof Target)[keyof typeof Target]
+
+/**
+ * What `vfsCall` declares for one function, and what a `preVfs` / `postVfs`
+ * method sees of the call: its name, its effect, the kind of entry its path
+ * names, and whether a WRITE makes a missing file, as open(2) with O_CREAT.
+ * Mirrors Python's `VfsCall`.
+ */
+export interface VfsCall {
+  /** The function's name (`read`, `search`, ...). */
+  readonly name: string
+  readonly effect: Effect
+  readonly target: Target
+  readonly creates: boolean
+  /** The call reaches everything below its paths, as a rename, a tree removal or a tree copy does. */
+  readonly subtree: boolean
+}
+
+/**
  * What a mount lets commands do, a cumulative ladder. READ lists and
  * reads. WRITE also creates, changes and deletes. EXEC also lets the
  * interpreter commands (python3, js) run code: a script file named as
@@ -1301,4 +1350,22 @@ export type JsonObject = Record<string, unknown>
 export interface ReadRange {
   offset?: number
   size?: number
+}
+
+/** One regular file answered by a batch read. Mirrors Python's FileRead. */
+export interface FileRead {
+  readonly path: PathSpec
+  /** The requested lines, or the complete file by default. */
+  readonly data: Uint8Array
+  /** Metadata for the complete file. */
+  readonly stat?: FileStat
+}
+
+/** A candidate file, or a parent directory with stat only. Mirrors Python's FileEntry. */
+export interface FileEntry {
+  readonly path: PathSpec
+  /** Metadata as the file's stat would return it. */
+  readonly stat?: FileStat
+  /** Complete stored bytes, including empty files. */
+  readonly content?: Uint8Array
 }

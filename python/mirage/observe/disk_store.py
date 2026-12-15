@@ -14,10 +14,12 @@
 
 import os
 import stat
+from pathlib import Path
 
 import aiofiles
 import aiofiles.os
 
+from mirage.concurrency.limiter import run_blocking
 from mirage.observe.store import ObserverStoreBase
 
 
@@ -30,7 +32,8 @@ class DiskObserverStore(ObserverStoreBase):
     """
 
     def __init__(self, root: str) -> None:
-        self._root = root
+        # A trailing slash makes lstat follow a directory symlink.
+        self._root = str(Path(root)) if root else root
 
     def _abs(self, path: str) -> str:
         return os.path.join(self._root, path.lstrip("/"))
@@ -68,60 +71,55 @@ class DiskObserverStore(ObserverStoreBase):
         Returns:
             dict[str, bytes]: Mapping of matching key to content.
         """
-        out: dict[str, bytes] = {}
-        files, _dirs = await self._walk()
-        for abs_path in files:
-            rel = "/" + os.path.relpath(abs_path, self._root).replace(
-                os.sep, "/"
-            )
-            if not rel.endswith(suffix):
-                continue
-            async with aiofiles.open(abs_path, "rb") as f:
-                out[rel] = await f.read()
-        return out
+        return await run_blocking(self._read_matching, suffix)
+
+    def _read_matching(self, suffix: str) -> dict[str, bytes]:
+        # One worker owns the lazy directory iterators and the reads,
+        # without a trip to the executor for each open, read and close.
+        files, _ = self._walk(suffix)
+        return {key: Path(self._abs(key)).read_bytes() for key in files}
 
     async def clear(self) -> None:
         """Delete every stored file (snapshot-restore rewind)."""
-        files, dirs = await self._walk()
-        for abs_path in files:
-            await aiofiles.os.remove(abs_path)
-        for d in reversed(dirs):
-            await aiofiles.os.rmdir(d)
+        await run_blocking(self._clear)
 
-    async def _root_is_dir(self) -> bool:
-        """Whether the recorder's directory exists.
+    def _clear(self) -> None:
+        files, dirs = self._walk()
+        for key in files:
+            os.unlink(self._abs(key))
+        for directory in reversed(dirs):
+            os.rmdir(directory)
 
-        ``os.path.isdir`` would answer False for an unreadable root as
-        well as a missing one, and an unreadable root must not read as
-        an empty recording; only "nothing written yet" does.
+    def _walk(self, suffix: str | None = None) -> tuple[list[str], list[str]]:
+        """Collect matching keys, or all entries for clearing.
 
-        Returns:
-            bool: True when root exists and is a directory.
+        Args:
+            suffix (str | None): file suffix, or None to include links
+                and collect parent directories before their children.
         """
         try:
-            st = await aiofiles.os.stat(self._root)
+            root = os.lstat(self._root)
         except FileNotFoundError:
-            return False
-        return stat.S_ISDIR(st.st_mode)
+            return [], []
+        if not stat.S_ISDIR(root.st_mode):
+            return [], []
 
-    async def _walk(self) -> tuple[list[str], list[str]]:
-        """List all file paths and directories under root.
-
-        Returns:
-            tuple[list[str], list[str]]: File paths, and directories
-            ordered parent before child (including root).
-        """
         files: list[str] = []
         dirs: list[str] = []
-        if not await self._root_is_dir():
-            return files, dirs
-        stack = [self._root]
+        stack = [""]
         while stack:
-            d = stack.pop()
-            dirs.append(d)
-            for entry in await aiofiles.os.scandir(d):
-                if entry.is_dir():
-                    stack.append(entry.path)
-                else:
-                    files.append(entry.path)
+            prefix = stack.pop()
+            directory = self._abs(prefix) if prefix else self._root
+            if suffix is None:
+                dirs.append(directory)
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    key = f"{prefix}/{entry.name}"
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(key)
+                    elif suffix is None or (
+                        key.endswith(suffix)
+                        and entry.is_file(follow_symlinks=False)
+                    ):
+                        files.append(key)
         return files, dirs

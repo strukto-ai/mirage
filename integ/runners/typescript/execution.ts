@@ -15,7 +15,7 @@
 import { Outcome, Scope } from '@struktoai/mirage-core/policy/index'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
-import type { FaultReport } from '../../server/kit/typescript/fault.ts'
+import type { FaultReport } from '../../../world/typescript/src/engine/fault.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder('utf-8', { ignoreBOM: true })
@@ -83,8 +83,8 @@ export interface Case {
   // reason, for a session the case declares with `session_profiles`.
   explain?: boolean
   scenario?: ScenarioStep[]
-  // Fault plans armed on the target's kit fake for the length of the
-  // command, in the shape its /_kit/faults reads; every plan must be spent.
+  // Fault plans armed on the target's fake for the length of the
+  // command, in the shape its /_world/faults reads; every plan must be spent.
   faults?: Record<string, unknown>[]
   // Per-mount caps, on a workspace opened for this case alone, and the door
   // they come through: `open` caps the mounts as it is built, `load` loads a
@@ -431,17 +431,17 @@ export function undecodable(streams: Record<string, Uint8Array>): string[] {
 }
 
 /**
- * The kit's fault plans under `base` (`/_run/<id>` included, or a `_tenant`
+ * The engine's fault plans under `base` (`/_run/<id>` included, or a `_tenant`
  * query naming the account), the tenant it names kept. Mirrors Python's
  * `faults_url`.
  */
 function faultsUrl(base: string): string {
   const url = new URL(base)
-  url.pathname = `${url.pathname.replace(/\/+$/, '')}/_kit/faults`
+  url.pathname = `${url.pathname.replace(/\/+$/, '')}/_world/faults`
   return url.toString()
 }
 
-/** Arm a case's fault plans on its target's kit fake, scoped to this run. */
+/** Arm a case's fault plans on its target's fake, scoped to this run. */
 async function armFaults(base: string, plans: Record<string, unknown>[]): Promise<void> {
   const r = await fetch(faultsUrl(base), {
     method: 'POST',
@@ -515,7 +515,7 @@ export async function runCase(
   }
   const recordStart = c.check?.read_paths === true ? ws.vfs.records.length : 0
   if (c.faults !== undefined) {
-    if (faults === undefined) throw new Error(`case ${c.id}: faults need a target on a kit fake`)
+    if (faults === undefined) throw new Error(`case ${c.id}: faults need a target on a fake`)
     await armFaults(faults, c.faults)
   }
   let unspent: string[] = []

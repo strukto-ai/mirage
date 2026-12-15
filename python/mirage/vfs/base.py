@@ -12,7 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import AsyncIterator, Awaitable, Mapping
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Mapping,
+    Sequence,
+)
 from types import MappingProxyType
 from typing import Any
 
@@ -23,11 +29,13 @@ from mirage.cache.types import ConditionSupport, ReplaceRequest
 from mirage.errors.fs import enotsup
 from mirage.events.base import DeltaHook
 from mirage.io.stream import close_quietly
-from mirage.io.types import ByteSource
+from mirage.io.types import ByteSource, CommandOutput
 from mirage.types import (
     CapacityResult,
     CapacityState,
     DirListing,
+    FileEntry,
+    FileRead,
     FileStat,
     ListingVersion,
     PathSpec,
@@ -38,26 +46,28 @@ from mirage.vfs.capacity import StorageUsage
 from mirage.vfs.constants import WALK_LIMIT
 from mirage.vfs.secrets import redacted_config_dump
 from mirage.vfs.types import (
+    BatchStream,
     Effect,
+    MountCommand,
     Target,
+    WriteResult,
 )
 
 
 class BaseVFS:
     """A backend: an accessor, the facts about it, and its functions.
 
-    A VFS answers ``readdir``, ``read`` and ``stat``; every other function
-    (``write``, ``unlink``, a native ``find`` or ``search``, ...) is
-    optional, and a VFS answers exactly the ones it
-    defines. Every generic shell command (``ls``, ``cat``, ``grep``,
-    ``find``, ``head``, ``wc``, ...) runs on the three required ones, and
-    a line that needs a function the VFS does not define answers
-    ``Operation not supported`` at that call, so ``gzip -c`` and
-    ``tar -t`` still run as readers on a read-only backend. A function
-    marked ``@vfs_call`` is also reachable by name through the
-    dispatcher (``ws.dispatch("search_abc", path)``), with every check the
-    dispatcher runs; the built-in ones are marked here, and an override keeps
-    the mark.
+    Implement ``readdir``, ``read`` and ``stat`` first. Built-in commands
+    handle flags, output and traversal across mounts. Optional methods
+    can answer more than one file per request.
+
+    - ``read_tree`` lists every entry and its metadata below a directory.
+    - ``search_files`` finds possible content matches below a directory.
+    - ``read_many`` fetches bytes for paths the command already knows.
+
+    A method marked ``@vfs_call`` is also reachable by name through the
+    dispatcher. Overrides inherit the mark. An operation with no available
+    implementation or fallback reports ``Operation not supported``.
 
     Everything a tree needs to run one (the placement, the index store,
     the registered commands, the reference it was built from) lives on
@@ -84,6 +94,10 @@ class BaseVFS:
 
     # Companion-CLI notes keyed by program; ``{cli}`` is the installed head.
     cli_md: Mapping[str, str] = MappingProxyType({})
+
+    # Read-only names looked up in FileStat.extra on explicit request.
+    # These identify the source, so dumps and copies omit them.
+    stat_xattrs: Mapping[str, str] = MappingProxyType({})
 
     # How long the mount's index keeps a listing or a stat, in seconds,
     # when no index config says otherwise.
@@ -190,17 +204,19 @@ class BaseVFS:
     # config caps it; None when uncapped.
     usage: StorageUsage | None = None
 
-    # The files ``files_containing`` answers for, as mount-relative
+    # The files ``search_files`` and ``files_containing`` cover, as mount-relative
     # globs matched segment by segment (a glob naming a directory covers
     # what is below it); None for every file. grep and rg read any other
     # file whatever the answer, as a full scan would.
     searchable: tuple[str, ...] | None = None
     # Search covers every ordinary file, including files in nested directories.
-    # Omitted entries have no per-file access failures.
+    # Omitted entries have no per-file access failures. With search_files
+    # this also promises that skipping other entries preserves traversal
+    # order and diagnostics, with no ignore files or repository markers
+    # that could change which files rg searches.
     search_covers_tree: bool = False
 
-    # ``files_containing`` answers only a whole-word search (grep -w,
-    # rg -w); any other pattern reads every file.
+    # Word indexes can narrow literal grep and rg searches with -w or -x.
     whole_word_search: bool = False
 
     # ``files_containing`` asks the service only under a walk limit; with
@@ -218,6 +234,10 @@ class BaseVFS:
     # replaces it when the VFS is mounted.
     walk_limit: int = WALK_LIMIT
 
+    # Default for candidates from search_files. None shares walk_limit.
+    # Explicit command limits take precedence over either backend default.
+    search_limit: int | None = None
+
     # Extensions whose ``read`` is a rendering rather than the stored
     # bytes, each to the name of the method that renders it, which takes
     # ``read``'s arguments, window included. A rendered read is never
@@ -233,7 +253,10 @@ class BaseVFS:
         name: str | None = None,
         accessor: Accessor | None = None,
         vfs_md: str | None = None,
-        commands: list[Any] | None = None,
+        commands: Sequence[
+            MountCommand | Callable[..., Awaitable[CommandOutput | None]]
+        ]
+        | None = None,
         caches_reads: bool | None = None,
         sizes_always_known: bool | None = None,
         supports_snapshot: bool | None = None,
@@ -254,11 +277,10 @@ class BaseVFS:
                 Markdown: its layout and file formats, ``{prefix}``
                 standing for the mount path. None keeps the class
                 attribute.
-            commands (list[Any] | None): extra ``@command`` functions,
-                ``Command`` values or ``CLI`` trees: bespoke verbs, a
-                program's verbs as one command tree under its root's
-                name, or replacements that win over the generic command
-                of the same name.
+            commands (Sequence[MountCommand | Callable] | None): extra
+                ``@command`` functions, ``Command`` values or ``CLI`` trees.
+                A CLI serves its verbs under its root name. A custom
+                command takes precedence over a generic one of the same name.
             caches_reads (bool | None): serve repeat reads from the file
                 cache; enable only for stable, read-mostly content.
             sizes_always_known (bool | None): whether ``stat`` sizes every
@@ -300,20 +322,22 @@ class BaseVFS:
         A function the base declares is supported once a subclass or the
         instance itself replaces it; one only a subclass declares (a
         custom ``@vfs_call``) is supported because it exists, and
-        ``files_containing`` is not under ``search_needs_walk_limit`` with
-        no walk limit.
+        candidate searches that require a walk limit are unavailable
+        on an unlimited mount.
 
         Args:
             name (str): the function name.
         """
         unlimited = self.search_needs_walk_limit and self.walk_limit < 0
-        if name == "files_containing" and unlimited:
+        if unlimited and name in {"files_containing", "search_files"}:
             return False
         own = getattr(self, name, None)
         fn = getattr(own, "__func__", own)
         return callable(own) and fn is not getattr(BaseVFS, name, None)
 
-    def commands(self) -> list[Any]:
+    def commands(
+        self,
+    ) -> list[MountCommand | Callable[..., Awaitable[CommandOutput | None]]]:
         """The ``@command`` functions, ``Command`` values and ``CLI``
         trees this VFS was handed."""
         return list(self._commands)
@@ -483,36 +507,79 @@ class BaseVFS:
         self,
         path: PathSpec,
     ) -> dict[str, FileStat] | None:
-        """Every entry under a directory, in one answer.
+        """List a subtree in one request, without reading file contents.
 
-        ``find``, ``du``, ``ls -R``, ``tree``, ``grep -r`` and ``rg`` ask
-        this before they walk a directory, so a backend that can list a
-        subtree on its own (a recursive listing, one query over many
-        folders) does not take a ``readdir`` per directory. The answer
-        stands in for the walk: every file and directory below ``path``,
-        keyed by its path below ``path`` (``a``, ``a/b.txt``), each with
-        the stat ``stat`` gives for it.
-        The walk lists each directory from it in name order. Return None
-        to have the command walk ``readdir`` the usual way; raise what
-        ``readdir`` of ``path`` raises otherwise. A read_tree that also
-        takes ``limit: int | None`` is handed the most entries the walk
-        can still use, and may return None once the tree holds more.
-        A walk that reads one directory at a time asks with
-        ``level=True``, which the mount answers from its own listing
-        (the directory's children, each with its stat) and never asks
-        this function.
+        Return every file and directory below ``path`` keyed by its relative
+        name (``a``, ``a/b.txt``), with the metadata ``stat`` would return.
+        Return None to use ``readdir``, or raise the directory's listing
+        error. An override accepting ``limit: int | None`` can decline
+        when more entries exist than the walk can use.
+
+        ``find``, ``du``, ``ls -R``, ``tree``, ``zip -r`` and ``tar -c``
+        use this for recursive walks. A depth-limited walk can ask for
+        individual listings. Recursive grep and rg can skip this call
+        when ``search_files`` covers the tree.
 
         Args:
-            path (PathSpec): the directory.
+            path (PathSpec): root directory, excluded from the answer.
         """
         raise enotsup(self.name, "read_tree", path)
 
-    async def _replace(self, request: ReplaceRequest) -> FileStat | None:
+    @vfs_call(effect=Effect.READ, target=Target.DIR, subtree=True)
+    def search_files(
+        self,
+        scope: PathSpec,
+        *,
+        texts: tuple[str, ...],
+        whole_word: bool,
+        ignore_case: bool,
+        inline_bytes: int,
+    ) -> BatchStream[FileEntry]:
+        """Stream all possible hits for grep or rg in any order.
+
+        Return None before streaming to decline. An empty stream means
+        no candidates. Include every possible match even when the byte
+        allowance runs out. Extra candidates are checked by the command.
+        Raise on failure instead of silently truncating the stream.
+
+        Args:
+            scope (PathSpec): directory on this mount. Name each file
+                with ``mounted_path(scope, "/" + key)``.
+            texts (tuple[str, ...]): alternative literals. Match any of them.
+            whole_word (bool): the match must be a whole word.
+            ignore_case (bool): include all Unicode simple case variants
+                (including ſ for s and K for k) or decline.
+            inline_bytes (int): maximum combined bytes of complete file
+                contents. Omit content to save space.
+        """
+        return None
+
+    def read_many(
+        self,
+        paths: Sequence[PathSpec],
+        *,
+        first_lines: int | None = None,
+        last_lines: int | None = None,
+    ) -> BatchStream[FileRead]:
+        """Read regular files together, in any order.
+
+        Return None to decline. Omit individual paths to let ordinary reads
+        report their errors. Only return a line window when requested.
+        Preserve line endings and count a final unterminated line.
+
+        Args:
+            paths (Sequence[PathSpec]): requested files on this mount.
+            first_lines (int | None): return only the first N lines.
+            last_lines (int | None): return only the last N lines.
+        """
+        return None
+
+    async def _replace(self, request: ReplaceRequest) -> WriteResult:
         await close_quietly(request.body)
         raise enotsup(self.name, "conditional replacement", request.path)
 
     @vfs_call(effect=Effect.WRITE, target=Target.FILE, creates=True)
-    async def write(self, path: PathSpec, data: ByteSource) -> FileStat | None:
+    async def write(self, path: PathSpec, data: ByteSource) -> WriteResult:
         """Replace a file's bytes, creating it when missing.
 
         ``data`` is the whole content, or an async iterator that hands it
@@ -530,9 +597,7 @@ class BaseVFS:
         raise enotsup(self.name, "write", path)
 
     @vfs_call(effect=Effect.WRITE, target=Target.FILE, creates=True)
-    async def append(
-        self, path: PathSpec, data: ByteSource
-    ) -> FileStat | None:
+    async def append(self, path: PathSpec, data: ByteSource) -> WriteResult:
         """Add bytes to the end of a file, creating it when missing.
 
         ``data`` is bytes or a stream, as ``write`` takes it. A VFS that
@@ -548,7 +613,7 @@ class BaseVFS:
     @vfs_call(effect=Effect.WRITE, target=Target.FILE, creates=True)
     async def pwrite(
         self, path: PathSpec, data: bytes, offset: int
-    ) -> FileStat | None:
+    ) -> WriteResult:
         """Write bytes at an offset, keeping every byte outside them.
 
         As pwrite(2): a gap past the end reads back as zeros and a missing
@@ -563,7 +628,7 @@ class BaseVFS:
         raise enotsup(self.name, "pwrite", path)
 
     @vfs_call(effect=Effect.WRITE, target=Target.FILE, creates=True)
-    async def create(self, path: PathSpec) -> FileStat | None:
+    async def create(self, path: PathSpec) -> WriteResult:
         """Create an empty file, leaving an existing one as it is.
 
         Args:
@@ -574,7 +639,7 @@ class BaseVFS:
     @vfs_call(effect=Effect.CREATE, target=Target.DIR)
     async def mkdir(
         self, path: PathSpec, parents: bool = False
-    ) -> FileStat | None:
+    ) -> WriteResult:
         """Make a directory.
 
         Args:
@@ -606,7 +671,7 @@ class BaseVFS:
         raise enotsup(self.name, "rmdir", path)
 
     @vfs_call(effect=Effect.REMOVE, target=Target.DIR, subtree=True)
-    async def rm_r(self, path: PathSpec) -> Any:
+    async def rm_r(self, path: PathSpec) -> list[str] | None:
         """Remove a subtree in one call instead of entry by entry.
 
         A store that lists, then deletes, looks again after: a child
@@ -620,7 +685,7 @@ class BaseVFS:
         raise enotsup(self.name, "rm_r", path)
 
     @vfs_call(effect=Effect.RENAME, subtree=True)
-    async def rename(self, src: PathSpec, dst: PathSpec) -> FileStat | None:
+    async def rename(self, src: PathSpec, dst: PathSpec) -> WriteResult:
         """Move a name within this VFS.
 
         A store that moves a directory by listing it moves only what it
@@ -634,7 +699,7 @@ class BaseVFS:
         raise enotsup(self.name, "rename", src)
 
     @vfs_call(effect=Effect.COPY, target=Target.FILE)
-    async def copy(self, src: PathSpec, dst: PathSpec) -> FileStat | None:
+    async def copy(self, src: PathSpec, dst: PathSpec) -> WriteResult:
         """Copy a file within this VFS without moving its bytes through
         mirage.
 
@@ -666,7 +731,7 @@ class BaseVFS:
         raise enotsup(self.name, "copy_from", dst)
 
     @vfs_call(effect=Effect.COPY, target=Target.DIR, subtree=True)
-    async def dir_copy(self, src: PathSpec, dst: PathSpec) -> FileStat | None:
+    async def dir_copy(self, src: PathSpec, dst: PathSpec) -> WriteResult:
         """Copy a directory tree within this VFS in one call.
 
         Args:
@@ -678,7 +743,7 @@ class BaseVFS:
     @vfs_call(effect=Effect.WRITE, target=Target.FILE, creates=True)
     async def truncate(
         self, path: PathSpec, length: int, no_create: bool = False
-    ) -> FileStat | None:
+    ) -> WriteResult:
         """Resize a file, padding with zeros or cutting the end.
 
         Args:
@@ -818,14 +883,18 @@ class BaseVFS:
                 asked once per directory.
             text (str): plain text every match holds, never a pattern:
                 the pattern or each -e of grep and rg, or for a regex a
-                fixed piece of at least three characters every match
-                contains. Asked once per text; a file any answer holds
-                is read.
+                fixed piece every match contains: at least three
+                characters, or two where rg cuts a caseless text at a
+                letter whose case fold leaves ASCII. Asked once per text;
+                a file any answer holds is read. Answer None for a text
+                too short to answer completely.
             whole_word (bool): True under -w or -x with a plain-text
                 pattern, where ``text`` is a whole word of every match;
                 False otherwise, where it may sit inside a word.
             ignore_case (bool): True under -i, and under rg -S with a
-                lowercase pattern; folding case when False is fine.
+                lowercase pattern, where ASCII letters compare without
+                case whatever the store's locale; folding case when False
+                is fine.
         """
         return None
 

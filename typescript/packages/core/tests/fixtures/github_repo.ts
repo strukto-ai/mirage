@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { createHash } from 'node:crypto'
-import { KitRun, type JsonValue } from './kit_fake.ts'
+import { Run, type JsonValue } from './simworld_server.ts'
 
 export const TOKEN = 'unit'
 export const OWNER = 'integ-user'
@@ -81,7 +81,7 @@ interface Listed {
  * code, so node's suites, which test core's build, use it as it is.
  */
 export class GitHubRepo {
-  readonly run: KitRun
+  readonly run: Run
   readonly owner = OWNER
   readonly api: string
   // The repository's default branch: `main` as created, then whatever
@@ -93,7 +93,7 @@ export class GitHubRepo {
     origin: string,
     readonly name = 'repo',
   ) {
-    this.run = new KitRun(origin, { Authorization: `Bearer ${TOKEN}` })
+    this.run = new Run(origin, { Authorization: `Bearer ${TOKEN}` })
     this.api = `/repos/${OWNER}/${name}`
   }
 
@@ -232,9 +232,10 @@ export class GitHubRepo {
    * request list starts afresh.
    */
   async truncate(): Promise<void> {
-    await this.run.execute(
-      'UPDATE GithubRepo SET truncated = 1 WHERE fullName = ?',
-      `${this.owner}/${this.name}`,
+    await this.run.changeRows(
+      'repos',
+      { fullName: `${this.owner}/${this.name}` },
+      { truncated: true },
     )
     await this.run.recordRequests()
   }
@@ -306,7 +307,7 @@ export class GitHubRepo {
    * named by its method and route.
    */
   async log(): Promise<[string, string][]> {
-    const listed = await this.run.call<{ requests: Listed[] }>('GET', '/_kit/requests')
+    const listed = await this.run.call<{ requests: Listed[] }>('GET', '/_world/requests')
     const named: [string, string][] = []
     for (const r of listed.requests) {
       const params = new URLSearchParams(r.query)

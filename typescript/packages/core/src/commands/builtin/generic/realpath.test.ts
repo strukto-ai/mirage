@@ -21,6 +21,19 @@ import { FaultRAM } from '../../../test-utils.ts'
 // Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a
 // fresh directory. Mirrors test_realpath.py.
 it.each([
+  [
+    'realpath /data/bar/../baz; echo rc=$?; mkdir -p /data/bar; realpath /data/bar/../baz',
+    'rc=1\n/data/baz\n',
+    'realpath: /data/bar/../baz: No such file or directory\n',
+    0,
+  ],
+  [
+    "bash -c 'mkdir -p /data/sub && echo hi > /data/f.txt'; realpath -e /data/sub/../f.txt",
+    '/data/f.txt\n',
+    '',
+    0,
+  ],
+  ['realpath -e /data/nope.txt', '', 'realpath: /data/nope.txt: No such file or directory\n', 1],
   ['printf a > f; realpath f', '/data/f\n', '', 0],
   ['mkdir -p d/e; realpath d/e/../e', '/data/d/e\n', '', 0],
   ['realpath -m nope/x', '/data/nope/x\n', '', 0],

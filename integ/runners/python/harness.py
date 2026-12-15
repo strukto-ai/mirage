@@ -772,25 +772,25 @@ def undecodable(streams: dict[str, bytes]) -> list[str]:
 
 
 def faults_url(base: str) -> str:
-    """The kit's fault plans under ``base``, the tenant it names kept.
+    """The engine's fault plans under ``base``, the tenant it names kept.
 
     Args:
         base (str): the fake's base URL for this run: ``/_run/<id>``
             included, or a ``_tenant`` query naming the account.
     """
     parts = urlsplit(base)
-    path = parts.path.rstrip("/") + "/_kit/faults"
+    path = parts.path.rstrip("/") + "/_world/faults"
     return urlunsplit(parts._replace(path=path))
 
 
 async def arm_faults(base: str, plans: list[dict]) -> None:
-    """Arm a case's fault plans on its target's kit fake.
+    """Arm a case's fault plans on its target's fake.
 
     Args:
         base (str): the fake's base URL for this run, ``/_run/<id>``
             included or a ``_tenant`` query, so the plans land on this
             run's world or account only.
-        plans (list[dict]): the case's ``faults``, as the kit reads them.
+        plans (list[dict]): the case's ``faults``, as the engine reads them.
 
     Raises:
         ValueError: the fake refused the plans; it names why.
@@ -851,7 +851,7 @@ async def run_case(
             out, never silently. A case that sets ``explain`` runs the
             cross-check on a target without reasons, for a session it
             declares itself.
-        faults (str | None): the target's kit fake for this run, where
+        faults (str | None): the target's fake for this run, where
             a case's ``faults`` are armed for the length of its command;
             None for a target with none.
 
@@ -897,7 +897,7 @@ async def run_case(
     if plans is not None:
         if faults is None:
             raise ValueError(
-                f"case {case['id']}: faults need a target on a kit fake"
+                f"case {case['id']}: faults need a target on a fake"
             )
         await arm_faults(faults, plans)
     unspent: list[str] = []

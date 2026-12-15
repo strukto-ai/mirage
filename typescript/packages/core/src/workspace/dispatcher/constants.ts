@@ -100,6 +100,7 @@ export const HELD_DECLINED_OPS: ReadonlySet<string> = new Set([
   'read_tree',
   'search',
   'files_containing',
+  'search_files',
 ])
 
 // Backend mutations that run the dispatcher's post-write bookkeeping:
@@ -191,6 +192,7 @@ export const HIDE_FILTERED_OPS: ReadonlySet<string> = new Set([
   'read_tree',
   'search',
   'files_containing',
+  'search_files',
 ])
 
 // Ops that open the regular file they name with O_CREAT, which answers a

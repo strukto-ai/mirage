@@ -87,8 +87,8 @@ class HfBucketsVFS(BaseVFS):
     async def mkdir(self, path: PathSpec, parents: bool = False) -> None:
         await _mkdir(self.accessor, path, parents=parents)
 
-    async def rm_r(self, path: PathSpec) -> Any:
-        return await _rm_r(self.accessor, path)
+    async def rm_r(self, path: PathSpec) -> None:
+        await _rm_r(self.accessor, path)
 
     def storage_location(self) -> str:
         # The endpoint, the bucket and the key prefix pin the objects two

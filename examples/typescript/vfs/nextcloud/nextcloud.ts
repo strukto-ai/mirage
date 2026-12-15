@@ -20,7 +20,6 @@ import {
   MountMode,
   NextcloudVFS,
   Workspace,
-  type FileStat,
   type NextcloudConfig,
 } from '@struktoai/mirage-node'
 
@@ -80,20 +79,6 @@ async function main(): Promise<void> {
 
     console.log(`=== sha256sum ${testFile} ===`)
     console.log((await ws.shell(`sha256sum ${testFile}`)).stdoutText.trim())
-
-    // chmod/chown/touch never hit the WebDAV server: attrs land in the
-    // workspace namespace (durable, snapshot-captured) and merge into
-    // dispatch-level stat.
-    console.log(`=== metadata overlay on ${testFile} ===`)
-    const metaRes = await ws.shell(
-      `chmod 640 "${testFile}" && chown 500:nogroup "${testFile}" && touch -t 202601021530 "${testFile}"`,
-    )
-    console.log(`  chmod/chown/touch exit=${String(metaRes.exitCode)}`)
-    const metaSt = (await ws.dispatch('stat', testFile)) as FileStat
-    const metaMode = metaSt.mode !== null ? metaSt.mode.toString(8) : '-'
-    console.log(
-      `  dispatch stat: mode=${metaMode} uid=${String(metaSt.uid)} gid=${String(metaSt.gid)} mtime=${String(metaSt.modified)}`,
-    )
 
     console.log(`\n=== rm ${testFile} ===`)
     const rm = await ws.shell(`rm ${testFile}`)

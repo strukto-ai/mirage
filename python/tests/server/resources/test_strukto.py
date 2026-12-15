@@ -14,10 +14,12 @@
 
 import pytest
 
+from mirage.resources.errors import ResourceError
 from mirage.resources.memory import memory_resource_store
 from mirage.resources.types import EntryInput
 from mirage.secrets.config import SecretRef
-from mirage.server.resources.strukto import with_entries
+from mirage.server.resources.files import files_resource_store
+from mirage.server.resources.strukto import open_entries, with_entries
 
 
 @pytest.mark.asyncio
@@ -49,3 +51,26 @@ async def test_a_plain_field_keeps_its_type_and_a_sealed_one_is_read():
     assert config.secrets is not None
     opened = {"schemas": '["public","analytics"]', "password": "pw"}
     assert config.secrets["strukto"].config == {"entries": {"db": opened}}
+
+
+@pytest.mark.asyncio
+async def test_live_tools_only_resolve_exact_saved_names(tmp_path):
+    store = files_resource_store(tmp_path)
+    await store.create_entry(
+        "cli",
+        EntryInput(
+            name="wiki",
+            type="mcp",
+            fields={"url": "https://example.org/mcp"},
+            sealed={},
+        ),
+    )
+    ref = {"from": "strukto", "key": "url", "ref": "wiki"}
+    written = {"tools": {"docs": {"source": {"mcp": ref}}}}
+    inlined, _ = await open_entries(store, written, ["wiki"])
+    assert (
+        inlined["tools"]["docs"]["source"]["mcp"] == "https://example.org/mcp"
+    )
+    ref["ref"] = "./wiki"
+    with pytest.raises(ResourceError, match="is not saved"):
+        await open_entries(store, written, [ref["ref"]])

@@ -43,6 +43,7 @@ from mirage.types import PathSpec
 from mirage.utils.clock import ManualClock
 from mirage.workspace.record.types import RecordFields, generation_of
 from mirage.workspace.types import ExecutionNode
+from tests.fixtures.job_runners import run_forever as _run_forever
 
 
 class _GatedStore:
@@ -78,16 +79,6 @@ class _GatedStore:
 
     async def close(self) -> None:
         await self._inner.close()
-
-
-async def _run_forever(job: JobHandle) -> tuple[IOResult, ExecutionNode]:
-    """A runner that never finishes on its own.
-
-    Args:
-        job (JobHandle): the job being run.
-    """
-    await asyncio.Event().wait()
-    return IOResult(), ExecutionNode()
 
 
 class _BrokenConsoles(RAMExecutionStore):

@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import TypeAdapter
 
+from mirage.commands.builtin.grep_pushdown import is_literal_pattern
 from mirage.commands.builtin.rg_search import (
     RgFlags,
     Tally,
@@ -302,3 +303,28 @@ def format_totals(
 
 def compiled_terms(program: RgProgram) -> Compiled:
     return COMPILED.validate_json(program.stream.metadata())
+
+
+def grouped_literals(pattern: str, f: RgFlags) -> SearchHints | None:
+    """Keep literal alternatives intact before case expansion shortens them.
+
+    Only the grouped hook promises complete Unicode case folding. For a
+    regex with any nonliteral branch, use the engine's conservative hints.
+
+    Args:
+        pattern (str): the newline-joined rg patterns.
+        f (RgFlags): parsed rg flags.
+    """
+    joined = pattern if f.fixed_string else pattern.replace("|", "\n")
+    texts = list(dict.fromkeys(joined.split("\n")))
+    whole_word = f.whole_word or f.line_regexp
+    if any(
+        not text
+        or (not whole_word and len(encode_text(text)) < 3)
+        or not is_literal_pattern(text, f.fixed_string)
+        for text in texts
+    ):
+        return None
+    return SearchHints(
+        texts, whole_word, folds_case(pattern, f.fixed_string, f)
+    )

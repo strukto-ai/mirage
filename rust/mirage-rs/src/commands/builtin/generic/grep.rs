@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use memchr::{memchr, memchr_iter, memrchr};
+use memchr::{memchr, memchr_iter, memmem, memrchr};
 use serde::Deserialize;
 use serde_json::Value as Json;
 
@@ -8,7 +8,7 @@ use crate::commands::builtin::utils::number;
 use crate::commands::spec::scan_grammar::{self, Typed, Values};
 use crate::constants::MAX_HELD;
 use crate::utils::regex::{Options, Regex, STEPS, Step, Syntax};
-use crate::{Stream, StreamError, parse_config, quoted};
+use crate::{PIECE, Stream, StreamError, parse_config, quoted};
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
@@ -71,6 +71,20 @@ struct Config {
     /// no group is separated.
     #[serde(default, deserialize_with = "crate::latin1_opt")]
     separator: Option<Vec<u8>>,
+}
+
+impl Config {
+    fn summary(&self) -> bool {
+        self.count || self.quiet || self.files_with_matches || self.files_without_match
+    }
+
+    fn context(&self) -> usize {
+        if self.only_matching || self.summary() {
+            0
+        } else {
+            self.before
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -141,6 +155,17 @@ struct Scan {
     matches: Option<Matches>,
 }
 
+impl Scan {
+    fn new(to: usize) -> Self {
+        Self {
+            pos: 0,
+            to,
+            test: 0,
+            matches: None,
+        }
+    }
+}
+
 struct Input {
     label: Vec<u8>,
     list_label: Vec<u8>,
@@ -149,6 +174,8 @@ struct Input {
     after_output: bool,
     /// Bytes after the last terminator fed.
     pending: Vec<u8>,
+    /// Bytes already charged to the offset for a partial counted line.
+    skipped: usize,
     /// A NUL was seen: the input is binary.
     nul: bool,
     // Counts and positions over the whole input are 64-bit, which a wasm
@@ -396,14 +423,12 @@ fn wide(len: usize) -> u64 {
 }
 
 impl Grep {
-    fn input(&mut self) -> Result<&mut Input, StreamError> {
-        self.input
+    fn input(&mut self) -> Result<(&Config, &mut Input), StreamError> {
+        let input = self
+            .input
             .as_mut()
-            .ok_or_else(|| StreamError::new("grep stream fed before begin"))
-    }
-
-    fn name_end(&self) -> u8 {
-        if self.config.null { 0 } else { b'\n' }
+            .ok_or_else(|| StreamError::new("grep stream fed before begin"))?;
+        Ok((&self.config, input))
     }
 
     /// Spend `cost` of this call's steps.
@@ -523,24 +548,20 @@ impl Grep {
         }
         let mut written = 0;
         if hit {
-            let first = input.before.front().map_or(number, |held| held.number);
             if let Some(separator) = &config.separator {
+                // -o uses the same group boundaries without buffering the context.
+                let first = number.saturating_sub(wide(config.before));
                 let gap = input.last_printed != 0 && first > input.last_printed + 1;
                 if gap || (input.last_printed == 0 && input.after_output) {
                     Self::emit(config, input, stderr, out, separator, None);
                     written += 1;
                 }
             }
-            let mut before = std::mem::take(&mut input.before);
-            if !config.only_matching {
-                for held in &before {
-                    let line = Some((held.number, false, held.offset));
-                    Self::emit(config, input, stderr, out, &held.text, line);
-                    written += 1;
-                }
+            while let Some(held) = input.before.pop_front() {
+                let line = Some((held.number, false, held.offset));
+                Self::emit(config, input, stderr, out, &held.text, line);
+                written += 1;
             }
-            before.clear();
-            input.before = before;
             input.last_printed = number;
             input.after_until = number.saturating_add(config.after);
             if !config.only_matching {
@@ -611,13 +632,7 @@ impl Grep {
             input.stop = Stop::Return;
             return;
         }
-        Self::hold(
-            config,
-            input,
-            opened.number,
-            opened.offset,
-            &hay[start..end],
-        );
+        Self::hold(config, input, opened.offset, &hay[start..end]);
         if config.max_count.is_some_and(|max| input.count >= max)
             && opened.number >= input.after_until
         {
@@ -628,16 +643,15 @@ impl Grep {
     /// Hold a line for a later hit's leading context; a printed line is
     /// never context again, so the held lines are always the unprinted
     /// ones and a hit prints them all.
-    fn hold(config: &Config, input: &mut Input, number: u64, offset: u64, text: &[u8]) {
-        if config.before == 0 || number <= input.last_printed {
+    fn hold(config: &Config, input: &mut Input, offset: u64, text: &[u8]) {
+        let before = config.context();
+        if before == 0 || input.number <= input.last_printed {
             return;
         }
-        let mut held = if input.before.len() >= config.before {
-            input
-                .before
-                .pop_front()
-                .map(|held| held.text)
-                .unwrap_or_default()
+        let mut held = if input.before.len() == before
+            && let Some(line) = input.before.pop_front()
+        {
+            line.text
         } else {
             Vec::new()
         };
@@ -645,7 +659,7 @@ impl Grep {
         held.extend_from_slice(text);
         crate::release_capacity(&mut held);
         input.before.push_back(Held {
-            number,
+            number: input.number,
             offset,
             text: held,
         });
@@ -681,23 +695,26 @@ impl Grep {
         let Some(input) = self.input.as_mut() else {
             return;
         };
-        let lines = memchr_iter(term, &hay[from..until]).count();
-        // The last few stay for a later line's leading context.
-        let mut kept = Vec::new();
-        let mut end = until - 1;
-        while kept.len() < config.before.min(lines) {
-            let start = memrchr(term, &hay[from..end]).map_or(from, |at| from + at + 1);
-            kept.push((start, end));
-            end = start.saturating_sub(1);
+        let gap = &hay[from..until];
+        // Find the leading context backwards, then keep it in input order.
+        let before = config.context();
+        let skip = if before == 0 {
+            gap.len()
+        } else if let Some(at) = memchr_iter(term, gap).nth_back(before) {
+            at + 1
+        } else {
+            0
+        };
+        input.number += wide(memchr_iter(term, &gap[..skip]).count());
+        let mut start = skip;
+        for at in memchr_iter(term, &gap[skip..]) {
+            input.number += 1;
+            let end = skip + at;
+            let offset = input.offset + wide(start);
+            Self::hold(config, input, offset, &gap[start..end]);
+            start = end + 1;
         }
-        // `kept` runs from the gap's last line back.
-        for (back, &(start, end)) in kept.iter().enumerate().rev() {
-            let number = input.number + wide(lines - back);
-            let offset = input.offset + wide(start - from);
-            Self::hold(config, input, number, offset, &hay[start..end]);
-        }
-        input.number += wide(lines);
-        input.offset += wide(until - from);
+        input.offset += wide(gap.len());
     }
 
     /// End the input where a -P search gave up, in GNU grep's words.
@@ -729,13 +746,7 @@ impl Grep {
             .input
             .as_ref()
             .is_some_and(|input| config.max_count.is_some_and(|max| input.count >= max));
-        config.only_matching
-            && !config.invert
-            && !config.count
-            && !config.quiet
-            && !config.files_with_matches
-            && !config.files_without_match
-            && !capped
+        config.only_matching && !config.invert && !config.summary() && !capped
     }
 
     /// Print the -o matches of the line `matches` holds, from where they
@@ -775,6 +786,15 @@ impl Grep {
     /// before they were all settled.
     fn scan(&mut self, hay: &[u8], scan: &mut Scan, out: &mut Vec<u8>) -> bool {
         let term = self.terminator;
+        // A plain count needs neither the text between hits nor the byte
+        // position that a capped search reports to its caller.
+        let config = &self.config;
+        let count_only = config.count
+            && !config.invert
+            && config.max_count.is_none()
+            && !config.quiet
+            && !config.files_with_matches
+            && !config.files_without_match;
         loop {
             if !self.reading() {
                 return true;
@@ -800,8 +820,12 @@ impl Grep {
                     Step::Paused => return false,
                     Step::Done(found) => {
                         let hit = found.map(|at| {
-                            let start = memrchr(term, &hay[scan.pos..at])
-                                .map_or(scan.pos, |line| scan.pos + line + 1);
+                            let start = if count_only {
+                                scan.pos
+                            } else {
+                                memrchr(term, &hay[scan.pos..at])
+                                    .map_or(scan.pos, |line| scan.pos + line + 1)
+                            };
                             (start, at + memchr(term, &hay[at..=scan.to]).unwrap_or(0))
                         });
                         self.spend(hit.map_or(scan.to + 1, |(_, end)| end + 1) - scan.pos);
@@ -833,6 +857,13 @@ impl Grep {
                     }
                 }
             };
+            if count_only && let Some(input) = &mut self.input {
+                let Some((_, end)) = hit else { return true };
+                input.count += 1;
+                scan.pos = end + 1;
+                scan.test = scan.pos;
+                continue;
+            }
             let gap_end = hit.map_or(scan.to + 1, |(start, _)| start);
             self.unmatched(hay, scan.pos, gap_end, out);
             let Some((start, end)) = hit else {
@@ -891,35 +922,26 @@ impl Grep {
     /// What an input prints once its lines are settled: -L's name or -c's
     /// count.
     fn summary(&mut self, out: &mut Vec<u8>) {
-        let name_end = self.name_end();
         let config = &self.config;
         let Some(input) = self.input.as_mut() else {
             return;
         };
-        let listed = config.files_without_match && !config.quiet;
-        if config.max_count == Some(0) {
-            if listed {
-                out.extend_from_slice(&input.list_label);
-                out.push(name_end);
-            }
-            input.count = 0;
-            return;
-        }
         if input.nul && config.binary == BinaryFiles::WithoutMatch {
             input.count = 0;
         }
-        if input.stop != Stop::Return {
-            if listed {
+        let report = !config.quiet && input.stop != Stop::Return;
+        if config.files_without_match {
+            if report || (!config.quiet && config.max_count == Some(0)) {
                 out.extend_from_slice(&input.list_label);
-                out.push(name_end);
-            } else if config.count && !(config.quiet || config.files_with_matches) {
-                if input.show {
-                    out.extend_from_slice(&input.label);
-                    out.push(if config.null { 0 } else { b':' });
-                }
-                out.extend_from_slice(input.count.to_string().as_bytes());
-                out.push(b'\n');
+                out.push(if config.null { 0 } else { b'\n' });
             }
+        } else if report && config.count && !config.files_with_matches {
+            if input.show {
+                out.extend_from_slice(&input.label);
+                out.push(if config.null { 0 } else { b':' });
+            }
+            pad(out, input.count, 0);
+            out.push(b'\n');
         }
         input.stop = Stop::Return;
     }
@@ -932,9 +954,8 @@ impl Stream for Grep {
             0
         } else {
             begin.size.map_or(UNKNOWN_SIZE_WIDTH, |size| {
-                size.saturating_add(u64::from(self.config.line_numbers))
-                    .to_string()
-                    .len()
+                let max = size.saturating_add(u64::from(self.config.line_numbers));
+                max.max(1).ilog10() as usize + 1
             })
         };
         // GNU selects nothing under -m0 and reads nothing.
@@ -950,6 +971,7 @@ impl Stream for Grep {
             width,
             after_output: begin.after_output,
             pending: Vec::new(),
+            skipped: 0,
             nul: false,
             count: 0,
             number: 0,
@@ -968,19 +990,18 @@ impl Stream for Grep {
     }
 
     fn feed(&mut self, block: &[u8], out: &mut Vec<u8>) -> Result<(), StreamError> {
-        let probe = self.config.binary != BinaryFiles::Text && !self.config.null_data;
-        let without_match = self.config.binary == BinaryFiles::WithoutMatch;
         let term = self.terminator;
-        let input = self.input()?;
+        let (config, input) = self.input()?;
         if input.scan.is_some() {
             return Err(StreamError::new("grep stream fed while busy"));
         }
         if input.stop != Stop::Reading {
             return Ok(());
         }
+        let probe = config.binary != BinaryFiles::Text && !config.null_data;
         if probe && !input.nul && memchr(0, block).is_some() {
             input.nul = true;
-            if without_match {
+            if config.binary == BinaryFiles::WithoutMatch {
                 input.pending.clear();
                 crate::release_capacity(&mut input.pending);
                 input.stop = Stop::Break;
@@ -988,6 +1009,18 @@ impl Stream for Grep {
             }
         }
         let start = input.pending.len();
+        // A block of whole records can be searched in place. Only a scan
+        // that needs another turn must own the block after feed returns.
+        if start == 0 && !input.nul && block.last() == Some(&term) {
+            let mut scan = Scan::new(block.len() - 1);
+            self.budget = STEPS;
+            if !self.scan(block, &mut scan, out) {
+                let (_, input) = self.input()?;
+                input.pending.extend_from_slice(block);
+                input.scan = Some(scan);
+            }
+            return Ok(());
+        }
         input.pending.extend_from_slice(block);
         if input.nul {
             for byte in &mut input.pending[start..] {
@@ -997,36 +1030,50 @@ impl Stream for Grep {
             }
         }
         let Some(last) = memrchr(term, &input.pending[start..]) else {
-            if input.pending.len() > MAX_HELD {
+            let len = input.pending.len();
+            if input.skipped + len > MAX_HELD {
                 return Err(StreamError::refusal(b"grep: memory exhausted", 2));
+            }
+            // For a plain -Fc count keep one complete hit, or the suffix
+            // that can still start one. Leave the line open for the next
+            // block's binary probe, and keep -m's original byte position.
+            if len >= PIECE
+                && config.count
+                && config.syntax == Syntax::Fixed
+                && !config.ignore_case
+                && !config.line
+                && !config.word
+                && let [needle] = config.patterns.as_slice()
+                && !needle.is_empty()
+                && needle.len() <= len / 2
+                && needle.is_ascii()
+            {
+                let skipped = len - needle.len();
+                let start = memmem::find(&input.pending, needle).unwrap_or(skipped);
+                input.pending.copy_within(start..start + needle.len(), 0);
+                input.pending.truncate(needle.len());
+                input.skipped += skipped;
+                input.offset += wide(skipped);
             }
             return Ok(());
         };
-        input.scan = Some(Scan {
-            pos: 0,
-            to: start + last,
-            test: 0,
-            matches: None,
-        });
+        input.skipped = 0;
+        input.scan = Some(Scan::new(start + last));
         self.settle(out);
         Ok(())
     }
 
     fn finish(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
         let term = self.terminator;
-        let input = self.input()?;
+        let (_, input) = self.input()?;
         if input.scan.is_some() {
             return Err(StreamError::new("grep stream finished while busy"));
         }
         input.finishing = true;
         if input.stop == Stop::Reading && !input.pending.is_empty() {
+            input.pending.reserve_exact(1);
             input.pending.push(term);
-            input.scan = Some(Scan {
-                pos: 0,
-                to: input.pending.len() - 1,
-                test: 0,
-                matches: None,
-            });
+            input.scan = Some(Scan::new(input.pending.len() - 1));
             self.settle(out);
         } else {
             self.summary(out);
@@ -1065,12 +1112,13 @@ impl Stream for Grep {
     /// `{"positioned": N}`: the byte past -m's last selected line, null
     /// until -m is reached.
     fn metadata(&self, out: &mut Vec<u8>) {
-        let positioned = self.input.as_ref().and_then(|input| input.positioned);
-        out.extend_from_slice(
-            serde_json::json!({ "positioned": positioned })
-                .to_string()
-                .as_bytes(),
-        );
+        out.extend_from_slice(br#"{"positioned":"#);
+        if let Some(offset) = self.input.as_ref().and_then(|input| input.positioned) {
+            pad(out, offset, 0);
+        } else {
+            out.extend_from_slice(b"null");
+        }
+        out.push(b'}');
     }
 }
 
@@ -1223,6 +1271,42 @@ mod tests {
         let config = r#"{"patterns":["bc"],"syntax":"basic","byte_offsets":true}"#;
         let (out, _, _) = grep(config, &[b"x\na", b"bc\nzz\nb", b"c"]);
         assert_eq!(out, "2:abc\n9:bc\n");
+    }
+
+    #[test]
+    fn fixed_counts_keep_split_hits_binary_probes_and_original_positions() {
+        let config = r#"{"patterns":["ERROR"],"syntax":"fixed","count":true}"#;
+        let mut block = vec![b'x'; crate::PIECE];
+        for split in 0..=5 {
+            block.truncate(crate::PIECE);
+            block.extend_from_slice(&b"ERROR"[..split]);
+            let chunks: &[&[u8]] = &[&block, &b"ERROR"[split..], &block, b"\nmiss\nERROR"];
+            assert_eq!(grep(config, chunks), ("2\n".into(), String::new(), 0));
+        }
+        let binary =
+            r#"{"patterns":["ERROR"],"syntax":"fixed","count":true,"binary":"without-match"}"#;
+        assert_eq!(
+            grep(binary, &[&block, b"\0"]),
+            ("0\n".into(), String::new(), 1)
+        );
+
+        let mut stream = open(
+            "grep",
+            br#"{"patterns":["ERROR"],"syntax":"fixed","count":true,"invert":true,"max_count":1}"#,
+        )
+        .unwrap();
+        stream.begin(br#"{"label":"in"}"#).unwrap();
+        let mut out = Vec::new();
+        stream.feed(&block, &mut out).unwrap();
+        stream.feed(b"\nmiss\nmore\n", &mut out).unwrap();
+        stream.finish(&mut out).unwrap();
+        assert_eq!(out, b"1\n");
+        let mut metadata = Vec::new();
+        stream.metadata(&mut metadata);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&metadata).unwrap()["positioned"],
+            block.len() + 6
+        );
     }
 
     #[test]

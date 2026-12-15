@@ -45,6 +45,7 @@ import {
   BoxVFS,
   CephVFS,
   ChromaVFS,
+  CLI,
   Mount as CoreMount,
   DatabricksVolumeVFS,
   DifyVFS,
@@ -146,7 +147,7 @@ import {
   installFakeNavigator,
   makeMockRoot,
 } from '../../../../typescript/packages/browser/tests/test-utils.ts'
-import { start as startKitFake } from '../../../server/kit/typescript/index.ts'
+import { start as startFake } from '../../../../world/typescript/src/engine/index.ts'
 import type { ExecWorkspace } from '../execution.ts'
 import type { Mount, Target } from '../harness.ts'
 import { integRoot, walkFiles } from '../harness.ts'
@@ -157,7 +158,7 @@ import { buildSecretsEnv } from './secrets.ts'
 export interface Open {
   ws: ExecWorkspace
   cleanup: () => Promise<void>
-  // The target's kit fake for this run, where a case arms fault plans: gws's
+  // The target's fake for this run, where a case arms fault plans: gws's
   // run world, or the account a bearer-tenanted fake (box, dropbox, onedrive,
   // sharepoint) reads off the first mount's token, as a `_tenant` query. A
   // case naming faults on any other target is refused rather than run
@@ -296,7 +297,7 @@ const NEXTCLOUD_PASSWORD = process.env.NEXTCLOUD_PASSWORD ?? 'admin123'
  * one id. Every backend builds its world out of this -- a `/_run/<id>`
  * path on gws, an s3 key prefix, a gridfs database, a dropbox account --
  * so a shared id is two targets seeding and resetting each other. Same
- * shape as python's `uuid4().hex[:8]` and as the kit's own `runId`.
+ * shape as python's `uuid4().hex[:8]` and as the engine's own `runId`.
  */
 export function runId(): string {
   return randomUUID().replace(/-/g, '').slice(0, 8)
@@ -324,6 +325,14 @@ function installLocalClis(
   if (target.clis?.includes('scope-probe') === true) ws.registerCli('scope-probe', COMMAND_CLI)
 }
 
+async function installConfiguredClis(ws: Workspace, tools: Record<string, unknown>): Promise<void> {
+  const { options } = await configToWorkspaceArgs(loadWorkspaceConfig({ mounts: {}, tools }))
+  for (const [name, [cli, config]] of Object.entries(options.clis ?? {})) {
+    if (!(cli instanceof CLI)) throw new Error(`${name}: expected a generated CLI`)
+    ws.registerCli(name, cli, config)
+  }
+}
+
 /**
  * Install an `openapi` target's CLIs from the shared fake API, whose spec is
  * read once, when the target opens.
@@ -335,17 +344,13 @@ async function installOpenapiClis(ws: Workspace, target: Target): Promise<void> 
   const flags = target.cli_flags === undefined ? {} : { flags: target.cli_flags }
   if (target.cli_door === 'yaml') {
     const auth = { type: 'header', name: 'X-Api-Key', token: 'integ-token' }
-    const clis = Object.fromEntries(
+    const tools = Object.fromEntries(
       (target.clis ?? []).map((name) => [
         name,
-        { cli: 'openapi', machine: 'in_process', config: { spec, base_url: url, auth, ...flags } },
+        { source: { openapi: spec }, config: { base_url: url, auth, ...flags } },
       ]),
     )
-    const { options } = await configToWorkspaceArgs(loadWorkspaceConfig({ mounts: {}, clis }))
-    for (const [name, [cli, config]] of Object.entries(options.clis ?? {})) {
-      ws.registerCli(name, cli, config)
-    }
-    return
+    return installConfiguredClis(ws, tools)
   }
   const config = { spec, base_url: url, auth: { type: 'bearer', token: 'integ-token' }, ...flags }
   const cli = await openapiCli(config)
@@ -362,17 +367,13 @@ async function installMcpClis(ws: Workspace, target: Target): Promise<void> {
   const flags = target.cli_flags === undefined ? {} : { flags: target.cli_flags }
   if (target.cli_door === 'yaml') {
     const auth = { type: 'header', name: 'X-Api-Key', token: 'integ-token' }
-    const clis = Object.fromEntries(
+    const tools = Object.fromEntries(
       (target.clis ?? []).map((name) => [
         name,
-        { cli: 'mcp', machine: 'in_process', config: { url, auth, ...flags } },
+        { source: { mcp: url }, expose: { cli: true, mcp: false }, config: { auth, ...flags } },
       ]),
     )
-    const { options } = await configToWorkspaceArgs(loadWorkspaceConfig({ mounts: {}, clis }))
-    for (const [name, [cli, config]] of Object.entries(options.clis ?? {})) {
-      ws.registerCli(name, cli, config)
-    }
-    return
+    return installConfiguredClis(ws, tools)
   }
   const config = { url, auth: { type: 'bearer', token: 'integ-token' }, ...flags }
   const cli = await mcpCli(config)
@@ -380,25 +381,24 @@ async function installMcpClis(ws: Workspace, target: Target): Promise<void> {
 }
 
 /**
- * Install `tvly` against the Tavily kit fake, which this starts and the
+ * Install `tvly` against the Tavily fake, which this starts and the
  * opener's cleanup stops, so a cli-tvly run needs no CI setup.
  */
 async function installTavily(ws: Workspace): Promise<{ close: () => Promise<void> }> {
   // Imported here rather than at the top of the file, because this module is
-  // loaded for every target and a kit fake's module reaches its generated
-  // Prisma client at import time. See the eslint rule in integ/eslint.config.js.
-  const { tavilyFake } = await import('../../../server/tavily/fake.ts')
-  const { API_KEY } = await import('../../../server/tavily/config.ts')
-  const server = await startKitFake(tavilyFake)
+  // loaded for every target. See the eslint rule in integ/eslint.config.js.
+  const { tavilySim } = await import('../../../../world/typescript/src/sims/tavily/sim.ts')
+  const { API_KEY } = await import('../../../../world/typescript/src/sims/tavily/config.ts')
+  const server = await startFake(tavilySim, { fixtureRoot: join(integRoot(), 'fixtures') })
   ws.registerCli('tvly', TVLY, { api_key: API_KEY, base_url: server.endpoint })
   return server
 }
 
-/** Install `hubspot` against the HubSpot kit fake, as `tvly` above. */
+/** Install `hubspot` against the HubSpot fake, as `tvly` above. */
 async function installHubSpot(ws: Workspace): Promise<{ close: () => Promise<void> }> {
-  const { hubspotFake } = await import('../../../server/hubspot/fake.ts')
-  const { TOKEN } = await import('../../../server/hubspot/config.ts')
-  const server = await startKitFake(hubspotFake)
+  const { hubspotSim } = await import('../../../../world/typescript/src/sims/hubspot/sim.ts')
+  const { TOKEN } = await import('../../../../world/typescript/src/sims/hubspot/config.ts')
+  const server = await startFake(hubspotSim, { fixtureRoot: join(integRoot(), 'fixtures') })
   ws.registerCli('hubspot', HUBSPOT, { token: TOKEN, base_url: server.endpoint })
   return server
 }
@@ -702,15 +702,14 @@ async function openGridfs(target: Target, options?: OpenOptions): Promise<Open> 
   return { ws: opened.ws, shadow: opened.shadow, cleanup }
 }
 
-// No subprocess and no CI setup: the fake is a kit fake now and this host is
+// No subprocess and no CI setup: the fake is a fake now and this host is
 // already a node process, so it starts in-process on an ephemeral port. The
 // token is per-run because the fake reads it as its tenant.
 async function openDatabricksVolume(target: Target): Promise<Open> {
   // Imported here rather than at the top of the file, because this module is
-  // loaded for every target and a kit fake's module reaches its generated
-  // Prisma client at import time. See the eslint rule in integ/eslint.config.js.
-  const { databricksFake } = await import('../../../server/databricks/fake.ts')
-  const server = await startKitFake(databricksFake)
+  // loaded for every target. See the eslint rule in integ/eslint.config.js.
+  const { databricksSim } = await import('../../../../world/typescript/src/sims/databricks/sim.ts')
+  const server = await startFake(databricksSim, { fixtureRoot: join(integRoot(), 'fixtures') })
   const endpoint = server.endpoint
   const id = runId()
   const token = `integ-${id}`
@@ -1293,8 +1292,7 @@ async function openDropbox(target: Target, options?: OpenOptions): Promise<Open>
 // The Graph service root, shared by the onedrive and the sharepoint targets:
 // OneDrive for Business is SharePoint underneath and one fake serves both.
 // This used to be a PYTHON SUBPROCESS started from the TypeScript runner, one
-// per target; it is now the same external Prisma-backed server the python host
-// talks to.
+// per target; it is now the same external server the python host talks to.
 function graphBase(): string {
   let base = process.env.ONEDRIVE_URL ?? ''
   while (base.endsWith('/')) base = base.slice(0, -1)
@@ -1304,7 +1302,7 @@ function graphBase(): string {
 
 // Which drives a SharePoint site has is deployment state, and real Graph has
 // no endpoint that creates one, so the fake takes a declaration on a route of
-// its own. It replaces the `MIRAGE_GRAPH_DRIVES` env the subprocess read at
+// its own. It replaces the `SIMWORLD_GRAPH_DRIVES` env the subprocess read at
 // launch, which a shared server cannot have: the drives belong to this run's
 // account, not to the process.
 async function declareDrive(base: string, token: string, drive: string): Promise<void> {
@@ -1370,9 +1368,9 @@ async function openOneDrive(target: Target, options?: OpenOptions): Promise<Open
   }
 }
 
-// The Graph OneNote fake (integ/server/onenote/). Each target takes its own
+// The Graph OneNote fake (world/typescript/src/sims/onenote/). Each target takes its own
 // account, read off the bearer token the client sends on every call, and a
-// /reset naming that token seeds it with integ/fixtures/onenote/v1.json.
+// /reset naming that token seeds it with integ/fixtures/onenote/v1/.
 async function openOneNote(target: Target): Promise<Open> {
   let base = process.env.ONENOTE_URL ?? ''
   while (base.endsWith('/')) base = base.slice(0, -1)
@@ -1404,7 +1402,7 @@ const OUTLOOK_SMTP_PORT = Number(process.env.OUTLOOK_SMTP_PORT ?? '3027')
 const OUTLOOK_EPOCH = '2026-01-09T09:00:00Z'
 const OUTLOOK_USERNAME = 'integ@contoso.com'
 
-// The Graph mail fake (integ/server/outlook/). Each target takes its own
+// The Graph mail fake (world/typescript/src/sims/outlook/). Each target takes its own
 // MAILBOX, read off the bearer token the client sends on every call, and a
 // /reset naming that token seeds it with the fixture the target's `mail`
 // names.
@@ -1485,7 +1483,7 @@ async function openSharePoint(target: Target, options?: OpenOptions): Promise<Op
   }
 }
 
-// The fixture's full-access token (integ/fixtures/airtable/v1.json). Airtable
+// The fixture's full-access token (integ/fixtures/airtable/v1/). Airtable
 // tokens are data in that world rather than tenants, so it is the same value on
 // both hosts; the run in the base URL is what keeps them apart.
 const AIRTABLE_TOKEN = 'patIntegFullAccess.fake'
@@ -1989,7 +1987,7 @@ async function seedPostgres(dsn: string): Promise<void> {
     await client.query('CREATE VIEW recent_books AS SELECT * FROM books WHERE year >= 2022')
     await client.query('ANALYZE books')
     await client.query('ANALYZE authors')
-    // A quoted dot-prefixed schema is legal; the kit must keep it out of
+    // A quoted dot-prefixed schema is legal; the engine must keep it out of
     // listings, not advertise a path stat reports absent.
     await client.query('DROP SCHEMA IF EXISTS ".hidden" CASCADE')
     await client.query('CREATE SCHEMA ".hidden"')
@@ -2056,17 +2054,15 @@ async function openPostgres(target: Target): Promise<Open> {
   return { ws: ws as unknown as ExecWorkspace, cleanup }
 }
 
-// No subprocess: the fake is a kit fake now and this host is already a node
+// No subprocess: the fake is a fake now and this host is already a node
 // process, so it starts in-process on an ephemeral port. That is one fewer
 // interpreter hop than spawning it, and `close` disposes the SQLite pool too.
 async function openMem0(target: Target): Promise<Open> {
   // Imported here rather than at the top of the file, because this module is
-  // loaded for every target and a kit fake's module reaches its generated
-  // Prisma client at import time. A static import would make `--target
-  // nextcloud` fail on a job that has no reason to generate the mem0 client.
-  // Any future in-process fake belongs behind the same lazy import.
-  const { mem0Fake } = await import('../../../server/mem0/fake.ts')
-  const server = await startKitFake(mem0Fake)
+  // loaded for every target. Any future in-process fake belongs behind the
+  // same lazy import.
+  const { mem0Sim } = await import('../../../../world/typescript/src/sims/mem0/sim.ts')
+  const server = await startFake(mem0Sim, { fixtureRoot: join(integRoot(), 'fixtures') })
   const mounts: Record<string, Mem0VFS | [Mem0VFS, MountMode]> = {}
   for (const mount of target.mounts) {
     const vfs = new Mem0VFS({
@@ -2442,14 +2438,13 @@ async function openGitHub(target: Target, options?: OpenOptions): Promise<Open> 
   return { ws: opened.ws, shadow: opened.shadow, mutate, remove, cleanup: opened.closeAll }
 }
 
-// In-process for the reason openMem0 is: the fake is a kit fake and this host
+// In-process for the reason openMem0 is: the fake is a fake and this host
 // is already a node process, so the target needs no CI setup at all.
 async function openDify(target: Target): Promise<Open> {
   // Imported here rather than at the top of the file, because this module is
-  // loaded for every target and a kit fake's module reaches its generated
-  // Prisma client at import time. See the eslint rule in integ/eslint.config.js.
-  const { difyFake } = await import('../../../server/dify/fake.ts')
-  const server = await startKitFake(difyFake)
+  // loaded for every target. See the eslint rule in integ/eslint.config.js.
+  const { difySim } = await import('../../../../world/typescript/src/sims/dify/sim.ts')
+  const server = await startFake(difySim, { fixtureRoot: join(integRoot(), 'fixtures') })
   const mounts: Record<string, DifyVFS> = {}
   for (const m of target.mounts) {
     mounts[m.path] = new DifyVFS({
@@ -2662,10 +2657,9 @@ const ARG_ERROR_VFS: Record<string, () => BaseVFS | Promise<BaseVFS>> = {
 // means --facet http needs no CI setup and no python interpreter.
 async function openHttp(target: Target): Promise<Open> {
   // Imported here rather than at the top of the file, because this module is
-  // loaded for every target and a kit fake's module reaches its generated
-  // Prisma client at import time. See the eslint rule in integ/eslint.config.js.
-  const { httpFake } = await import('../../../server/http/fake.ts')
-  const server = await startKitFake(httpFake)
+  // loaded for every target. See the eslint rule in integ/eslint.config.js.
+  const { httpSim } = await import('../../../../world/typescript/src/sims/http/sim.ts')
+  const server = await startFake(httpSim, { fixtureRoot: join(integRoot(), 'fixtures') })
   process.env.HTTP_ENDPOINT = server.endpoint
   const mounts: Record<string, RAMVFS | [RAMVFS, MountMode]> = {}
   for (const m of target.mounts) {

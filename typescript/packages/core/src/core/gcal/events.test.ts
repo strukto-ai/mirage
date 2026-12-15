@@ -15,7 +15,7 @@
 import { afterEach, beforeAll, beforeEach, expect, it } from 'vitest'
 import { FileChangeKind } from '../../types.ts'
 import type { JsonValue } from '../../types.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { EVENTS, GoogleAccount } from '../../../tests/fixtures/google_account.ts'
 import { HK, makeAccessor, seed, spec } from '../../../tests/fixtures/gcal_seed.ts'
 

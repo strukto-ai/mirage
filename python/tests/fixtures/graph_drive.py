@@ -20,7 +20,7 @@ from urllib.parse import quote, unquote
 
 import pytest_asyncio
 
-from tests.fixtures.kit_fake import KitRun
+from tests.fixtures.simworld_server import FIXTURES, Run
 
 # The drive /me/drive names on the fake, and the one SharePoint mounts
 # declare and name.
@@ -60,7 +60,7 @@ class GraphDrive:
     def __init__(self, origin: str, drive: str = ONEDRIVE) -> None:
         self.token = uuid.uuid4().hex
         self.drive = drive
-        self.run = KitRun(origin, {"Authorization": f"Bearer {self.token}"})
+        self.run = Run(origin, {"Authorization": f"Bearer {self.token}"})
         self.prefix = (
             "/me/drive"
             if drive == ONEDRIVE
@@ -69,7 +69,9 @@ class GraphDrive:
 
     async def reset(self) -> None:
         """Start the account afresh, its drive declared."""
-        await self.run.call("POST", "/reset", json={"tenants": [self.token]})
+        await self.run.reset(
+            world=FIXTURES / "onedrive" / "v1", tenants=[self.token]
+        )
         if self.drive != ONEDRIVE:
             await self.run.call("PUT", f"/drives/{quote(self.drive, safe='')}")
 
@@ -125,13 +127,15 @@ class GraphDrive:
         Args:
             path (str): its path in the drive.
         """
-        await self.run.execute(
-            "UPDATE GraphFile SET etag = etag || '-edited', "
-            "modified = '2027-01-01T00:00:00Z' "
-            "WHERE tenant = ? AND drive = ? AND path = ?",
-            self.token,
-            self.drive,
-            path,
+        where = {"drive": self.drive, "path": path}
+        [stored] = await self.run.rows("graphFiles", where)
+        await self.run.change_rows(
+            "graphFiles",
+            where,
+            {
+                "etag": f"{stored['etag']}-edited",
+                "modified": "2027-01-01T00:00:00Z",
+            },
         )
         await self.run.record_requests()
 
@@ -179,7 +183,7 @@ class GraphDrive:
         return str((await self.item(path))["cTag"])
 
     async def _listed(self) -> list[dict[str, Any]]:
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         requests: list[dict[str, Any]] = listed["requests"]
         return requests
 
@@ -190,7 +194,7 @@ class GraphDrive:
         path the one it names in the drive."""
         out: list[tuple[str, str, str]] = []
         for r in await self._listed():
-            # A minted URL names its tenant for the kit; Graph's own query is
+            # A minted URL names its tenant for simworld; Graph's own query is
             # the rest.
             query = unquote(re.sub(r"(^|&)_tenant=[^&]*", "", r["query"]))
             query = query.lstrip("&")

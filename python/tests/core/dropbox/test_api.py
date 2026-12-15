@@ -210,14 +210,14 @@ async def test_move_path_reads_only_an_object_as_the_moved_entry(
 ):
     # Anything but an object names no kind, so the rename keeps its subtree
     # drop; the transport reads an empty body as None. Replies posted whole:
-    # answer_next's None is the kit's own body.
+    # answer_next's None is simworld's own body.
     plan = {
         "method": "POST",
         "route": MOVE_ROUTE,
         "status": 200,
         "body": reply,
     }
-    await account.run.call("POST", "/_kit/faults", json={"plans": [plan]})
+    await account.run.call("POST", "/_world/faults", json={"plans": [plan]})
     assert await move_path(_tm(account), "/a", "/b") == entry
 
 

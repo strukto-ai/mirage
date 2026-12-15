@@ -15,7 +15,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { CARD, TrelloAccount } from '../../../../../tests/core/trello/account.ts'
-import { serve } from '../../../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../../../tests/fixtures/simworld_server.ts'
 import { requireBoard, requireCard, requireList } from './scope.ts'
 
 let origin = ''

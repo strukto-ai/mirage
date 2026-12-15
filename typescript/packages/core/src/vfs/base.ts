@@ -15,8 +15,6 @@
 import type { z } from 'zod'
 import { type Accessor, NOOPAccessor } from '../accessor/base.ts'
 import type { ConditionSupport, ReplaceRequest } from '../cache/types.ts'
-import type { CLI } from '../commands/cli/types.ts'
-import type { Command } from '../commands/config.ts'
 import { enotsup } from '../errors/fs.ts'
 import type { DeltaHook } from '../events/base.ts'
 import { closeQuietly } from '../io/stream.ts'
@@ -24,6 +22,8 @@ import type { ByteSource } from '../io/types.ts'
 import type {
   CapacityResult,
   DirListing,
+  FileEntry,
+  FileRead,
   FileStat,
   PathSpec,
   SearchQuery,
@@ -35,7 +35,7 @@ import type { StorageUsage } from './capacity.ts'
 import { WALK_LIMIT } from './constants.ts'
 import type { RedactedSchema } from './secrets.ts'
 import { redactedConfigDump } from './secrets.ts'
-import type { VFSStateBase } from './types.ts'
+import type { BatchStream, MountCommand, VFSStateBase, WriteResult } from './types.ts'
 import { type ConfigState, Effect, type Handed, Target } from './types.ts'
 
 // The accessor a driver that brings none runs over: the default Python's
@@ -75,7 +75,7 @@ export interface VFSOptions<A extends Accessor = Accessor> {
    * program's verbs as one command tree under its root's name, or
    * replacements that win over the generic command of the same name.
    */
-  commands?: readonly (Command | CLI)[]
+  commands?: readonly MountCommand[]
   /** Serve repeat reads from the file cache. Read-mostly content only. */
   cachesReads?: boolean
   /**
@@ -100,15 +100,17 @@ export interface VFSOptions<A extends Accessor = Accessor> {
 /**
  * A backend: an accessor, the facts about it, and its functions.
  *
- * A VFS answers `readdir`, `read` and `stat`; every other function
- * (`write`, `unlink`, a native `find` or `search`, ...) is optional, and a VFS answers exactly the ones it defines. Every generic
- * shell command (`ls`, `cat`, `grep`, `find`, `head`, `wc`, ...) runs on
- * the three required ones, and a line that needs a function the VFS does
- * not define answers `Operation not supported` at that call, so `gzip -c`
- * and `tar -t` still run as readers on a read-only backend. A method
- * marked `@vfsCall` is also reachable by name through the dispatcher
- * (`ws.dispatch('search_abc', path)`), with every check the dispatcher runs; the
- * built-in ones are marked here, and an override keeps the mark.
+ * Implement `readdir`, `read` and `stat` first. Built-in commands handle
+ * flags, output and traversal across mounts. Optional methods can answer
+ * more than one file per request.
+ *
+ * - `readTree` lists every entry and its metadata below a directory.
+ * - `searchFiles` finds possible content matches below a directory.
+ * - `readMany` fetches bytes for paths the command already knows.
+ *
+ * A method marked `@vfsCall` is also reachable by name through the
+ * dispatcher. Overrides inherit the mark. An operation with no available
+ * implementation or fallback reports `Operation not supported`.
  *
  * Everything a tree needs to run one (the placement, the index store, the
  * registered commands, the reference it was built from) lives on the
@@ -133,6 +135,11 @@ export class BaseVFS<A extends Accessor = Accessor> {
   vfsMd = ''
   /** Companion-CLI notes keyed by program; `{cli}` is the installed head. */
   cliMd: Readonly<Record<string, string>> = {}
+  /**
+   * Read-only names looked up in FileStat.extra on explicit request.
+   * These identify the source, so dumps and copies omit them.
+   */
+  readonly statXattrs: ReadonlyMap<string, string> = new Map()
   readonly indexTtl: number = 600
   /**
    * Whether reads of this VFS may be served from / written to the
@@ -260,19 +267,21 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * caps it; null when uncapped. */
   readonly usage: StorageUsage | null = null
   /**
-   * The files `filesContaining` answers for, as mount-relative globs matched
+   * The files `searchFiles` and `filesContaining` cover, as mount-relative globs matched
    * segment by segment (a glob naming a directory covers what is below it);
    * null for every file. grep and rg read any other file whatever the
    * answer, as a full scan would.
    */
   readonly searchable: readonly string[] | null = null
 
-  /** The search covers every ordinary file and omitted entries have no per-file access failures. */
-  readonly searchCoversTree: boolean = false
   /**
-   * `filesContaining` answers only a whole-word search (grep -w, rg -w);
-   * any other pattern reads every file.
+   * Search covers every file and omitted entries have no access failures.
+   * With searchFiles, skipping other entries must also preserve traversal
+   * order and diagnostics. No ignore files or repository markers may alter
+   * which files rg searches.
    */
+  readonly searchCoversTree: boolean = false
+  /** Word indexes can narrow literal grep and rg searches with -w or -x. */
   readonly wholeWordSearch: boolean = false
   /** `filesContaining` asks the service only under a walk limit; with none
    * (-1) a search reads every file. */
@@ -288,6 +297,8 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * the workspace's, replaces it when the VFS is mounted.
    */
   walkLimit: number = WALK_LIMIT
+  /** Backend default for searchFiles candidates. Null shares walkLimit. */
+  searchLimit: number | null = null
   /**
    * Extensions whose `read` is a rendering rather than the stored bytes,
    * each to the name of the method that renders it, which takes `read`'s
@@ -301,7 +312,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
    */
   readonly accessor: A = NO_ACCESSOR as unknown as A
 
-  readonly #commands: readonly (Command | CLI)[]
+  readonly #commands: readonly MountCommand[]
   #closed = false
 
   /**
@@ -329,12 +340,12 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * Whether this VFS defines the function `name`. A function the base
    * declares is supported once a subclass or the instance itself replaces
    * it; one only a subclass declares (a custom `@vfsCall`) is supported
-   * because it exists, and `files_containing` is not under
-   * `searchNeedsWalkLimit` with no walk limit.
+   * because it exists. Candidate searches that require a walk limit are
+   * unavailable on an unlimited mount.
    */
   supports(name: string): boolean {
     const unlimited = this.searchNeedsWalkLimit && this.walkLimit < 0
-    if (name === 'files_containing' && unlimited) return false
+    if (unlimited && (name === 'files_containing' || name === 'search_files')) return false
     const method = methodName(name)
     const own: unknown = (this as unknown as Record<string, unknown>)[method]
     return (
@@ -344,7 +355,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
   }
 
   /** The bespoke commands and command trees this VFS was handed. */
-  commands(): readonly (Command | CLI)[] {
+  commands(): readonly MountCommand[] {
     return this.#commands
   }
 
@@ -483,25 +494,59 @@ export class BaseVFS<A extends Accessor = Accessor> {
   }
 
   /**
-   * Every entry under a directory, in one answer.
+   * List a subtree in one request, without reading file contents.
+   * Return each descendant's stat keyed by its relative name (`a`,
+   * `a/b.txt`). Omit the root. Return null to use `readdir` or throw
+   * the directory's listing error. An override can decline when more
+   * entries exist than the walk can use (`handed.limit`).
    *
-   * `find`, `du`, `ls -R`, `tree`, `grep -r` and `rg` ask this before they
-   * walk a directory, so a backend that can list a subtree on its own (a
-   * recursive listing, one query over many folders) does not take a
-   * `readdir` per directory. The answer stands in for the walk: every file and
-   * directory below `path`, keyed by its path below `path` (`a`, `a/b.txt`),
-   * each with the stat `stat` gives for it. The walk lists each directory from it in name order.
-   * Resolve null to have the command walk `readdir` the usual way; reject with
-   * what `readdir` of `path` rejects with otherwise. `handed.limit` is the
-   * most entries the walk can still use; resolve null once the tree holds
-   * more. A walk that reads one directory at a time asks with `level: true`,
-   * which the mount answers from its own listing (the directory's children,
-   * each with its stat) and never asks this function. Mirrors Python's
-   * `read_tree`.
+   * `find`, `du`, `ls -R`, `tree`, `zip -r` and `tar -c` use this for
+   * recursive walks. Depth-limited walks can ask for individual listings.
+   * Recursive grep and rg can skip this call when `searchFiles` covers
+   * the tree. Mirrors Python's `read_tree`.
    */
   @vfsCall({ effect: Effect.READ, target: Target.DIR, subtree: true })
   readTree(path: PathSpec, _handed?: Handed): Promise<Map<string, FileStat> | null> {
     return Promise.reject(enotsup(this.name, 'readTree', path))
+  }
+
+  /**
+   * Stream all possible hits for grep or rg in any order. Return null to
+   * decline before streaming. An empty stream means no candidates. Include
+   * every possible match, even when the byte allowance runs out. Extra
+   * candidates are checked by the command. Throw on failure.
+   *
+   * @param scope directory on this mount. Use mountedPath(scope, '/' + key).
+   * @param options `texts` (readonly string[]) gives alternative literals.
+   *   With `ignoreCase`, include all Unicode simple case variants (including
+   *   ſ for s and K for k) or decline. `wholeWord` requests word matches. `inlineBytes`
+   *   (number) bounds the sum of all complete file bodies returned.
+   */
+  @vfsCall({ effect: Effect.READ, target: Target.DIR, subtree: true })
+  searchFiles(
+    _scope: PathSpec,
+    _options: {
+      texts: readonly string[]
+      wholeWord: boolean
+      ignoreCase: boolean
+      inlineBytes: number
+    },
+    _handed?: Handed,
+  ): BatchStream<FileEntry> {
+    return null
+  }
+
+  /**
+   * Read regular files together, in any order. Return null to decline.
+   * Omit individual paths for ordinary reads to report their errors.
+   * firstLines or lastLines requests just that many lines, preserving
+   * line endings and counting a final unterminated line.
+   */
+  readMany(
+    _paths: readonly PathSpec[],
+    _options: { firstLines?: number; lastLines?: number },
+  ): BatchStream<FileRead> {
+    return null
   }
 
   /**
@@ -519,7 +564,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
     _signal?: AbortSignal,
     _handed?: Handed,
     _atomic = false,
-  ): Promise<unknown> {
+  ): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'write', path))
   }
 
@@ -527,7 +572,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
     request: ReplaceRequest,
     _signal?: AbortSignal,
     _handed?: Handed,
-  ): Promise<unknown> {
+  ): Promise<WriteResult> {
     await closeQuietly(request.body)
     throw enotsup(this.name, 'conditional replacement', request.path)
   }
@@ -543,7 +588,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
     _data: ByteSource,
     _handed?: Handed,
     _signal?: AbortSignal,
-  ): Promise<unknown> {
+  ): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'append', path))
   }
 
@@ -560,19 +605,19 @@ export class BaseVFS<A extends Accessor = Accessor> {
     _offset: number,
     _handed?: Handed,
     _signal?: AbortSignal,
-  ): Promise<unknown> {
+  ): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'pwrite', path))
   }
 
   /** Create an empty file, leaving an existing one as it is. */
   @vfsCall({ effect: Effect.WRITE, target: Target.FILE, creates: true })
-  create(path: PathSpec, _handed?: Handed): Promise<unknown> {
+  create(path: PathSpec, _handed?: Handed): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'create', path))
   }
 
   /** Make a directory; `parents` makes missing parents too, as `mkdir -p`. */
   @vfsCall({ effect: Effect.CREATE, target: Target.DIR })
-  mkdir(path: PathSpec, _parents = false, _handed?: Handed): Promise<unknown> {
+  mkdir(path: PathSpec, _parents = false, _handed?: Handed): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'mkdir', path))
   }
 
@@ -612,13 +657,18 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * `src`.
    */
   @vfsCall({ effect: Effect.RENAME, subtree: true })
-  rename(src: PathSpec, _dst: PathSpec, _handed?: Handed): Promise<unknown> {
+  rename(src: PathSpec, _dst: PathSpec, _handed?: Handed): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'rename', src))
   }
 
   /** Copy a file within this VFS without moving its bytes through mirage. */
   @vfsCall({ effect: Effect.COPY, target: Target.FILE })
-  copy(_src: PathSpec, dst: PathSpec, _signal?: AbortSignal, _handed?: Handed): Promise<unknown> {
+  copy(
+    _src: PathSpec,
+    dst: PathSpec,
+    _signal?: AbortSignal,
+    _handed?: Handed,
+  ): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'copy', dst))
   }
 
@@ -640,7 +690,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
   }
 
   @vfsCall({ effect: Effect.COPY, target: Target.DIR, subtree: true })
-  dirCopy(_src: PathSpec, dst: PathSpec, _handed?: Handed): Promise<unknown> {
+  dirCopy(_src: PathSpec, dst: PathSpec, _handed?: Handed): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'dirCopy', dst))
   }
 
@@ -650,7 +700,12 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * that atomically rejects with ENOTSUP before writing.
    */
   @vfsCall({ effect: Effect.WRITE, target: Target.FILE, creates: true })
-  truncate(path: PathSpec, _length: number, _noCreate = false, _handed?: Handed): Promise<unknown> {
+  truncate(
+    path: PathSpec,
+    _length: number,
+    _noCreate = false,
+    _handed?: Handed,
+  ): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'truncate', path))
   }
 
@@ -743,14 +798,17 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * @param path a directory walked: one of grep's directory operands under -r
    *   or -R, or of rg's operands or the cwd; asked once per directory.
    * @param text plain text every match holds, never a pattern: the pattern
-   *   or each -e of grep and rg, or for a regex a fixed piece of at least
-   *   three characters every match contains. Asked once per text; a file any
-   *   answer holds is read.
+   *   or each -e of grep and rg, or for a regex a fixed piece every match
+   *   contains: at least three characters, or two where rg cuts a caseless
+   *   text at a letter whose case fold leaves ASCII. Asked once per text; a
+   *   file any answer holds is read. Resolve null for a text too short to
+   *   answer completely.
    * @param opts `wholeWord` is true under -w or -x with a plain-text
    *   pattern, where `text` is a whole word of every match, and false
    *   otherwise, where it may sit inside a word. `ignoreCase` is true under
-   *   -i, and under rg -S with a lowercase pattern; folding case when false
-   *   is fine.
+   *   -i, and under rg -S with a lowercase pattern, where ASCII letters
+   *   compare without case whatever the store's locale; folding case when
+   *   false is fine.
    */
   @vfsCall({ effect: Effect.READ, target: Target.DIR, subtree: true })
   filesContaining(

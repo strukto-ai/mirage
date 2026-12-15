@@ -18,23 +18,23 @@ import shlex
 import time
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
-from mirage import MountMode, Workspace
-from mirage.types import PathSpec
+from mirage import IOResult, MountMode, Workspace
 from mirage.vfs.langfuse import LangfuseConfig, LangfuseVFS
 
 load_dotenv(".env.development")
 
 config = LangfuseConfig(
     public_key=os.environ["LANGFUSE_PUBLIC_KEY"],
-    secret_key=os.environ["LANGFUSE_SECRET_KEY"],
+    secret_key=SecretStr(os.environ["LANGFUSE_SECRET_KEY"]),
     host=os.environ["LANGFUSE_HOST"],
     default_trace_limit=20,
 )
 vfs = LangfuseVFS(config=config)
 
 
-async def _run(ws, cmd):
+async def _run(ws: Workspace, cmd: str) -> IOResult:
     print(f"\n>>> {cmd}")
     r = await ws.shell(cmd)
     out = (await r.stdout_str()).strip()
@@ -52,13 +52,13 @@ async def _run(ws, cmd):
     return r
 
 
-async def _timed(ws, cmd):
+async def _timed(ws: Workspace, cmd: str) -> tuple[float, str]:
     start = time.perf_counter()
     out = await (await ws.shell(cmd)).stdout_str()
     return (time.perf_counter() - start) * 1000, out
 
 
-async def main():
+async def main() -> None:
     ws = Workspace({"/langfuse": vfs}, mode=MountMode.READ)
 
     print("=== not-found errors show the full virtual path ===")
@@ -171,25 +171,6 @@ async def main():
 
     await _run(ws, 'stat "/langfuse/prompts/summarize"')
     await _run(ws, 'stat "/langfuse/datasets/qa-eval"')
-
-    # chmod/chown/touch never hit the Langfuse API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print("=== metadata overlay on /langfuse/prompts/summarize ===")
-    meta_res = await ws.shell(
-        'chmod 640 "/langfuse/prompts/summarize"'
-        ' && chown 500:nogroup "/langfuse/prompts/summarize"'
-        ' && touch -t 202601021530 "/langfuse/prompts/summarize"'
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path("/langfuse/prompts/summarize")
-    )
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
 
     print("\n" + "=" * 60)
     print("TREE, FIND, NAVIGATION")

@@ -90,6 +90,7 @@ import type { DirListing } from '../../types.ts'
 import {
   DEFAULT_READ_SPEC,
   FileChangeKind,
+  type FileEntry,
   FileStat,
   FileType,
   Limit,
@@ -120,7 +121,13 @@ import { WRITE_EFFECTS } from '../../vfs/constants.ts'
 import { DevVFS } from '../../vfs/dev/dev.ts'
 import { HistoryViewVFS } from '../../vfs/history/history.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
-import { Effect, type Handed } from '../../vfs/types.ts'
+import {
+  Effect,
+  type Handed,
+  type MountCommand,
+  type MountCommandSpec,
+  type WriteResult,
+} from '../../vfs/types.ts'
 import type { OpKwargs, SessionAccess } from '../../view/types.ts'
 import {
   answered,
@@ -131,6 +138,7 @@ import {
   runHandler,
 } from '../executor/command/handler.ts'
 import { INTERPRETER_NAMES } from '../lookup/constants.ts'
+import { BatchCollector } from '../dispatcher/search_batch.ts'
 import { HANDED, STAGED_COPIES, STORED_OPS } from './constants.ts'
 import {
   beyondWindow,
@@ -221,6 +229,7 @@ function taken(name: string, kwargs: OpKwargs): void {
     write: ['atomic'],
     mkdir: ['parents'],
     truncate: ['no_create'],
+    search_files: ['texts', 'whole_word', 'ignore_case', 'inline_bytes', 'search_budget'],
     files_containing: ['whole_word', 'ignore_case'],
     lines_containing: ['ignore_case'],
     before_full_walk: ['files'],
@@ -420,6 +429,7 @@ function treeCommand(cli: CLI): Command {
     ['configModel', cli.configModel !== null],
     ['accessor', cli.accessor !== noopAccessor],
     ['script', cli.script !== null],
+    ['program', cli.program !== null],
   ] as const) {
     if (own) {
       throw new Error(
@@ -434,7 +444,7 @@ function treeCommand(cli: CLI): Command {
     filetype: null,
     fn: treeRoot,
     write: Object.values(cli.handlers).some(
-      (handler) => handler.write || handler.writeWhen.length > 0,
+      (handler) => handler.write || handler.writeWhen.length > 0 || handler.writeIf !== null,
     ),
   })
 }
@@ -516,7 +526,7 @@ export class MountEntry {
   private readonly generalCmds = new Map<string, Command>()
   // name -> the root command registered and the tree it walks
   private trees = new Map<string, [Command, CLI]>()
-  private cmdSpecs = new Map<string, CommandSpec>()
+  private cmdSpecs = new Map<string, MountCommandSpec>()
   readonly commandLimits = new Map<string, Limit>()
   treesChanged: (() => void) | null = null
 
@@ -537,6 +547,7 @@ export class MountEntry {
       ),
     )
     if (vfs.readsRanges) calls.add('read_range')
+    if (vfs.supports('readMany')) calls.add('read_many')
     return calls
   }
 
@@ -689,11 +700,15 @@ export class MountEntry {
   // ── command registration ──────────────────────────
 
   register(cmd: Command): void {
+    this.userKeys.add(this.put(cmd))
+  }
+
+  private put(cmd: Command): CmdKey {
     const key = cmdKey(cmd.name, cmd.filetype)
     this.cmds.set(key, cmd)
-    this.userKeys.add(key)
     this.cmdSpecs.set(cmd.name, cmd.spec)
     this.prefixIndex = null
+    return key
   }
 
   registerGeneral(cmd: Command): void {
@@ -739,7 +754,7 @@ export class MountEntry {
    * Mirrors Python's MountEntry.may_write.
    */
   mayWrite(cmdName: string, extension: string | null = null, builtins = true): boolean {
-    return this.resolveCascade(cmdName, extension, this.cmds, this.generalCmds).some(
+    return this.resolveCascade(cmdName, extension).some(
       (cmd) => cmd.write && (builtins || this.isUserCommand(cmd)),
     )
   }
@@ -807,7 +822,7 @@ export class MountEntry {
   requiresFileScopes(cmdName: string): boolean {
     for (const cmd of this.cmds.values()) {
       if (cmd.name === cmdName && cmd.filetype !== null && cmd.filetype !== '') {
-        const directory = this.resolveCascade(cmdName, null, this.cmds, this.generalCmds)
+        const directory = this.resolveCascade(cmdName, null)
         return (
           directory.length > 0 &&
           directory.every((handler) => isBuiltinGrammar(cmdName, handler.spec))
@@ -901,17 +916,21 @@ export class MountEntry {
    * grammar as it arrives (`treesChanged`); one a rule no longer fits
    * throws `PolicyError` and is not served.
    */
-  registerCommands(items: readonly (Command | CLI)[]): void {
+  registerCommands(items: readonly MountCommand[]): void {
+    if (items.length === 0) return
     const [commands, trees] = this.ownCommands(items)
-    const held = {
-      cmds: new Map(this.cmds),
-      cmdSpecs: new Map(this.cmdSpecs),
-      userKeys: new Set(this.userKeys),
-      trees: new Map(this.trees),
-    }
+    const held =
+      trees.length > 0 && this.treesChanged !== null
+        ? {
+            cmds: new Map(this.cmds),
+            cmdSpecs: new Map(this.cmdSpecs),
+            userKeys: new Set(this.userKeys),
+            trees: new Map(this.trees),
+          }
+        : null
     for (const cmd of commands) this.register(cmd)
     for (const [root, cli] of trees) this.trees.set(root.name, [root, cli])
-    if (trees.length === 0 || this.treesChanged === null) return
+    if (held === null || this.treesChanged === null) return
     try {
       this.treesChanged()
     } catch (err) {
@@ -931,11 +950,7 @@ export class MountEntry {
    */
   registerBuiltinCommands(items: readonly Command[]): void {
     for (const cmd of this.ownCommands(items)[0]) {
-      const key = cmdKey(cmd.name, cmd.filetype)
-      this.cmds.set(key, cmd)
-      this.userKeys.delete(key)
-      this.cmdSpecs.set(cmd.name, cmd.spec)
-      this.prefixIndex = null
+      this.userKeys.delete(this.put(cmd))
     }
   }
 
@@ -944,7 +959,7 @@ export class MountEntry {
    * the same name across mounts) are filtered to this mount's VFS kind; if a
    * name has entries but none match this mount, throw.
    */
-  private ownCommands(items: readonly (Command | CLI)[]): [Command[], [Command, CLI][]] {
+  private ownCommands(items: readonly MountCommand[]): [Command[], [Command, CLI][]] {
     const kind = this.vfs.name
     interface Group {
       toRegister: Command[]
@@ -1120,6 +1135,20 @@ export class MountEntry {
         return [(scope, _args, kw) => vfs.readTree(scope, handedOf(kw))]
       case 'search':
         return [(scope, args, kw) => vfs.search(scope, args[0] as SearchQuery, handedOf(kw))]
+      case 'search_files':
+        return [
+          (scope, _args, kw) =>
+            vfs.searchFiles(
+              scope,
+              {
+                texts: kw.texts as readonly string[],
+                wholeWord: kw.whole_word === true,
+                ignoreCase: kw.ignore_case === true,
+                inlineBytes: Number(kw.inline_bytes),
+              },
+              handedOf(kw),
+            ),
+        ]
       case 'files_containing':
         return [
           (scope, args, kw) =>
@@ -1171,7 +1200,7 @@ export class MountEntry {
     data: ByteSource,
     append: boolean,
     kw: OpKwargs,
-  ): Promise<unknown> {
+  ): Promise<WriteResult> {
     try {
       if (!append) {
         return await vfs.write(path, data, callerSignal(), handedOf(kw), kw.atomic === true)
@@ -1187,7 +1216,7 @@ export class MountEntry {
     path: PathSpec,
     data: ByteSource,
     index: IndexCacheStore = this.index,
-  ): Promise<unknown> {
+  ): Promise<WriteResult> {
     return appendBySpooledRewrite(
       (p, spool) => this.readInto(index, p, spool),
       (request) => this.replaceAt(index, request),
@@ -1208,10 +1237,10 @@ export class MountEntry {
     data: ByteSource,
     offset: number,
     handed: Handed | undefined,
-  ): Promise<unknown> {
+  ): Promise<WriteResult> {
     if (data instanceof Uint8Array) return vfs.pwrite(path, data, offset, handed, callerSignal())
     let at = offset
-    let result: unknown
+    let result: WriteResult = undefined
     for await (const window of rechunk(data, MEMORY_LIMIT)) {
       result = await vfs.pwrite(path, window, at, handed, callerSignal())
       at += window.byteLength
@@ -1253,7 +1282,7 @@ export class MountEntry {
     )
   }
 
-  private async replaceAt(index: IndexCacheStore, request: ReplaceRequest): Promise<unknown> {
+  private async replaceAt(index: IndexCacheStore, request: ReplaceRequest): Promise<WriteResult> {
     try {
       requireSupported(
         this.vfs.conditionSupport,
@@ -1323,7 +1352,7 @@ export class MountEntry {
     index: IndexCacheStore,
     path: PathSpec,
     data: ByteSource,
-  ): Promise<unknown> {
+  ): Promise<WriteResult> {
     return this.vfs.write(
       path,
       data,
@@ -1337,7 +1366,7 @@ export class MountEntry {
     parents: boolean,
     index: IndexCacheStore = this.index,
     handed?: Handed,
-  ): Promise<unknown> {
+  ): Promise<WriteResult> {
     if (!this.vfs.refusesTaken) await refuseTaken((p) => this.statAt(index, p), path, parents)
     currentCaller().fileSignal?.throwIfAborted()
     if (parents && this.wants('mkdir').includes('parent')) return this.mkdirLevels(path, index)
@@ -1356,10 +1385,10 @@ export class MountEntry {
    * is there already is passed, a directory or not: a file there is ENOTDIR
    * for the level below, as mkdir(2) finds. Mirrors Python's `_mkdir_levels`.
    */
-  private async mkdirLevels(path: PathSpec, index: IndexCacheStore): Promise<unknown> {
+  private async mkdirLevels(path: PathSpec, index: IndexCacheStore): Promise<WriteResult> {
     const names = path.vfsPath.split('/').filter((name) => name !== '')
     const root = rstripSlash(this.prefix)
-    let made: unknown = undefined
+    let made: WriteResult = undefined
     for (let depth = 1; depth <= names.length; depth++) {
       const level = this.scope(`${root}/${names.slice(0, depth).join('/')}`)
       const key = indexKey(this.prefix, level)
@@ -1487,6 +1516,11 @@ export class MountEntry {
    */
   private async unproven(index: IndexCacheStore, key: string): Promise<boolean> {
     return (this.asksByPath || this.vfs.supports('write')) && unprovenMiss(index, key)
+  }
+
+  /** Expire listings contradicted by an admitted search answer. */
+  async observeBatchHit(path: PathSpec): Promise<void> {
+    await this.observe(this.index, [this.scope(path.virtual)])
   }
 
   /** Invalidate cached absences disproved by current backend answers. Mirrors Python's _observe. */
@@ -1812,6 +1846,8 @@ export class MountEntry {
       throw enotsup(this.vfs.name, name, copies && dst instanceof PathSpec ? dst : scope)
     }
     taken(name, kwargs)
+    const searchBudget = name === 'search_files' ? kwargs.search_budget : undefined
+    if (searchBudget instanceof BatchCollector) delete kwargs.search_budget
     this.requireWritable(name, scope, [...args, ...Object.values(kwargs)], access)
     const index = kwargs.index ?? this.index
     const answer = async (): Promise<unknown> => {
@@ -1832,9 +1868,20 @@ export class MountEntry {
             ? await index.refillToken()
             : null
         const generation = this.cacheManager?.generation
+        if (name === 'search_files') {
+          const requested = Number(kwargs.inline_bytes ?? 0)
+          kwargs.inline_bytes = Number.isSafeInteger(requested)
+            ? Math.max(0, Math.min(requested, memoryRoom() ?? requested))
+            : 0
+        }
         const result = await this.run(name, call, scope, args, kwargs, index, found)
         found = null
         if (result === null || result === undefined) continue
+        if (name === 'search_files') {
+          const memory =
+            searchBudget instanceof BatchCollector ? searchBudget : new BatchCollector()
+          return memory.candidates(result as AsyncIterable<FileEntry>, Number(kwargs.inline_bytes))
+        }
         const kept = this.lists ? await this.kept(name, scope, index, result, refill) : result
         if (name === 'stat') {
           if (kept instanceof FileStat && this.wants('stat').length === 0) {
@@ -1929,20 +1976,15 @@ export class MountEntry {
     ) as AsyncIterable<Uint8Array>
   }
 
-  private resolveCascade<T>(
-    name: string,
-    extension: string | null,
-    table: Map<string, T>,
-    general: Map<string, T>,
-  ): T[] {
-    const levels: T[] = []
+  private resolveCascade(name: string, extension: string | null): Command[] {
+    const levels: Command[] = []
     if (extension !== null && extension !== '') {
-      const specific = table.get(cmdKey(name, extension))
+      const specific = this.cmds.get(cmdKey(name, extension))
       if (specific !== undefined) levels.push(specific)
     }
-    const byVfs = table.get(cmdKey(name, null))
+    const byVfs = this.cmds.get(cmdKey(name, null))
     if (byVfs !== undefined) levels.push(byVfs)
-    const generalEntry = general.get(name)
+    const generalEntry = this.generalCmds.get(name)
     if (generalEntry !== undefined) levels.push(generalEntry)
     return levels
   }
@@ -2164,7 +2206,7 @@ export class MountEntry {
         : null
     if (admit !== undefined && !admit(entry)) return null
     if (entry?.type === FileType.DIRECTORY) extension = null
-    return this.resolveCascade(cmdName, extension, this.cmds, this.generalCmds)
+    return this.resolveCascade(cmdName, extension)
   }
 
   /** `p` with this mount's backend key stamped on. */
@@ -2627,6 +2669,23 @@ export class MountEntry {
         this.vfs.batchWrite(files.map(([virtual, data]) => [this.scope(virtual), data] as const)),
       )
     })
+  }
+
+  /** Collect only requested answers while the mount is held. */
+  async readMany(
+    paths: readonly string[],
+    limit: number,
+    options: { firstLines?: number; lastLines?: number },
+  ): Promise<FileEntry[] | null> {
+    const scopes = new Map(paths.map((p) => [p, this.scope(p)]))
+    const whole = options.firstLines === undefined && options.lastLines === undefined
+    return this.use(() =>
+      this.framed(async () => {
+        const stream = await this.vfs.readMany([...scopes.values()], options)
+        if (stream === null) return null
+        return new BatchCollector().reads(stream, scopes, limit, whole)
+      }),
+    )
   }
 
   /**

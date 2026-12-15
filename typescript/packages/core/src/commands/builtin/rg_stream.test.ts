@@ -23,7 +23,13 @@ import { FlagView } from '../spec/flag_view.ts'
 import type { FlagValue } from '../spec/types.ts'
 import { parseFlags } from './generic/rg.ts'
 import type { RgFlags, Tally } from './rg_search.ts'
-import { compiledTerms, openRg, streamHaystack, type SearchHints } from './rg_stream.ts'
+import {
+  compiledTerms,
+  groupedLiterals,
+  openRg,
+  streamHaystack,
+  type SearchHints,
+} from './rg_stream.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -59,6 +65,25 @@ it.each<{
     }
   },
 )
+
+it.each(['query|', 'query|ab', 'query|a.*b', 'query\\|other', '(?i)query'])(
+  'leaves incomplete alternatives in %s to the matcher',
+  (pattern) => {
+    expect(groupedLiterals(pattern, flagsOf({ ignore_case: true }))).toBeNull()
+  },
+)
+
+it.each([
+  ['needles', true],
+  ['Needles', false],
+] as const)('uses smart case for the grouped literal %s', (pattern, folds) => {
+  const flags = flagsOf({ smart_case: true, word_regexp: true })
+  expect(groupedLiterals(pattern, flags)).toEqual({
+    texts: [pattern],
+    whole_word: true,
+    ignore_case: folds,
+  })
+})
 
 it('reports an invalid native pattern as a usage error', async () => {
   await expect(openRg('(', false, flagsOf({}))).rejects.toBeInstanceOf(UsageError)

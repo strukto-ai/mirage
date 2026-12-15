@@ -87,8 +87,13 @@ def test_a_service_on_a_mock_is_a_cli_and_a_mount():
         "api_key": "pat@example.com",
         "base_url": "http://linear:8090/graphql",
     }
-    assert config["clis"]["linear"]["config"] == linear
-    assert config["clis"]["hubspot"]["config"]["base_url"] == (
+    gateway = config["tools"]["gateway"]
+    assert gateway["source"] == {"mcp": "http://gateway:18765/mcp"}
+    assert gateway["config"]["auth"]["token"] == "pat@example.com"
+    assert gateway["expose"] == {"cli": True, "mcp": False}
+    assert config["tools"]["linear"]["source"] == {"cli": "linear"}
+    assert config["tools"]["linear"]["config"] == linear
+    assert config["tools"]["hubspot"]["config"]["base_url"] == (
         "http://hubspot:8090"
     )
     assert config["mounts"]["/linear"] == {
@@ -188,7 +193,7 @@ class ClockMock:
 
     async def run_clock(self, now: str) -> None:
         if self.refusing:
-            request = httpx.Request("POST", "http://mock/_kit/clock")
+            request = httpx.Request("POST", "http://mock/_world/clock")
             httpx.Response(503, request=request).raise_for_status()
         self.started.append(now)
 
@@ -266,7 +271,7 @@ async def appending_to_q3(
 
 
 def no_standard_settings() -> str:
-    return '{"settings": []}'
+    return ""
 
 
 async def busy_file(file_id: str) -> dict:
@@ -565,7 +570,7 @@ def test_the_agents_gws_is_kept_to_what_the_mock_holds():
         "http://gateway:18765/mcp", None, GatewayClock(), ("gdrive",)
     )
     config = workspace.config("pat@example.com", None)
-    assert {"gws", "pdftotext"} < set(config["clis"])
+    assert {"gws", "pdftotext"} < set(config["tools"])
     assert config["mounts"]["/gdrive"]["config"]["refresh_token"] == (
         "default:pat@example.com"
     )

@@ -55,15 +55,22 @@ async def test_a_spreadsheet_is_read_with_its_values_and_no_formats():
 
 
 @pytest.mark.asyncio
-async def test_a_range_is_read_through_the_values_api():
+@pytest.mark.parametrize(
+    ("a1", "segment"),
+    [
+        ("A1:B2", "A1:B2"),
+        ("'Sam''s #1'!A1:B2", "'Sam''s%20%231'!A1:B2"),
+    ],
+)
+async def test_a_range_is_read_through_the_values_api(a1, segment):
     with patch(
         "mirage.core.gsheets.api.google_get",
         new_callable=AsyncMock,
         return_value={"values": [["a"]]},
     ) as get:
-        result = await SheetsClient(MANAGER).read_values("s1", "A1:B2")
+        result = await SheetsClient(MANAGER).read_values("s1", a1)
     assert json.loads(result) == {"values": [["a"]]}
     get.assert_awaited_once_with(
         MANAGER,
-        "https://sheets.googleapis.com/v4/spreadsheets/s1/values/A1:B2",
+        f"https://sheets.googleapis.com/v4/spreadsheets/s1/values/{segment}",
     )

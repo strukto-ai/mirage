@@ -14,6 +14,7 @@
 
 from dataclasses import dataclass
 from typing import Protocol
+from urllib.parse import quote
 
 from mirage.core.google.client import TokenManager, google_get, sheets_base
 from mirage.core.render.json import compact_json_bytes
@@ -52,11 +53,9 @@ class SheetsClient:
     async def read_spreadsheet(self, spreadsheet_id: str) -> bytes:
         """Fetch spreadsheet JSON, cell values included and formats left out.
 
-        `spreadsheets.get` returns no grid data unless asked, so without
-        `includeGridData` the rendered `.gsheet.json` is tab metadata and
-        nothing an agent can read a cell from. The `fields` mask then keeps
-        the structure the VFS prompt documents; formatting stays reachable
-        through `gws sheets spreadsheets get`.
+        The `fields` mask selects cell data and takes precedence over
+        `includeGridData`. The native JSON keeps the structure the VFS
+        prompt documents. Use `gws sheets spreadsheets get` for formatting.
 
         Args:
             spreadsheet_id (str): Google Sheets spreadsheet ID.
@@ -73,7 +72,7 @@ class SheetsClient:
         return compact_json_bytes(data)
 
     async def read_values(self, spreadsheet_id: str, range_: str) -> bytes:
-        """Read cell values via Values API. Returns JSON array.
+        """Read a ValueRange as JSON using the Sheets values API.
 
         Args:
             spreadsheet_id (str): Google Sheets spreadsheet ID.
@@ -83,6 +82,7 @@ class SheetsClient:
             bytes: JSON response as bytes.
         """
         base = sheets_base(self.token_manager)
-        url = f"{base}/spreadsheets/{spreadsheet_id}/values/{range_}"
+        segment = quote(range_, safe="!:'")
+        url = f"{base}/spreadsheets/{spreadsheet_id}/values/{segment}"
         data = await google_get(self.token_manager, url)
         return compact_json_bytes(data)

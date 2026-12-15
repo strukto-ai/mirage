@@ -12,22 +12,16 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import re
 from pathlib import Path
 
 RL_DIR = Path(__file__).resolve().parent
-REPO_ROOT = RL_DIR.parents[1]
-INTEG_DIR = REPO_ROOT / "integ"
 DEFAULT_DATA_DIR = RL_DIR / "data"
 DEFAULT_FIXTURE = "v1"
 
 DEFAULT_PROFILE = "default"
 VERIFIER_PROFILE = "_verifier"
 VERIFIER_SESSION_ID = "_verifier"
-ANNOUNCE_RE = re.compile(r"^([A-Z0-9_]+_URL)=(.+)$")
-HEALTH_PATH = "/_kit/health"
-RESET_PATH = "/reset"
-RUN_PATH_PREFIX = "_run"
+HEALTH_PATH = "/_world/health"
 VERIFIER_SCRIPT_PATH = "/tests/test.sh"
 VERIFIER_REWARD_PATH = "/logs/verifier/reward.txt"
 

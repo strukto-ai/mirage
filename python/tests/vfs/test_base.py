@@ -480,10 +480,10 @@ async def test_custom_driver_serves_cli_namespace_and_runtime():
             )
         runtime = RuntimeFiles(ws.dispatch, asyncio.get_running_loop())
         assert (
-            await asyncio.to_thread(runtime.read, "/page")
+            await asyncio.to_thread(runtime.wait, runtime.read("/page"))
             == b"agents speak bash\n"
         )
-        row = await asyncio.to_thread(runtime.stat, "/page")
+        row = await asyncio.to_thread(runtime.wait, runtime.stat("/page"))
         assert row.size == 18
         assert not row.is_dir
     finally:

@@ -137,10 +137,9 @@ You need the `mirage` CLI, a Slack bot, a mailbox and two keys,
         vfs: ram
         mode: write
 
-    clis:
+    tools:
       himalaya:
-        cli: himalaya
-        machine: in_process
+        source: {cli: himalaya}
         config:
           imap_host: localhost
           imap_port: 3143

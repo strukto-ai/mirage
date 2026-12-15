@@ -17,7 +17,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { FileStat, FileType, PathSpec, type DirListing } from '../../types.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
 import { LinearAccount } from '../../../tests/core/linear/account.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { rowsOf } from '../hierarchy/probe.ts'
 import { readdir } from './readdir.ts'
 
@@ -70,10 +70,11 @@ describe('linear readdir unrecognized paths', () => {
 // Twin of test_readdir_projects_asks_only_for_their_issues.
 describe('linear readdir projects', () => {
   it('asks only for the issues of the projects it lists, in one request', async () => {
-    await linear.run.execute(
-      'INSERT INTO Project (tenant, id, teamId, name, updatedAt, seq) ' +
-        "VALUES ('default', 'PROJ2', 'TEAM1', 'Docs', '2026-04-05T00:00:00Z', 1)",
-    )
+    await linear.run.addRows({
+      projects: [
+        { id: 'PROJ2', teamId: 'TEAM1', name: 'Docs', updatedAt: '2026-04-05T00:00:00Z', seq: 1 },
+      ],
+    })
     await linear.run.recordRequests()
     const out = await readdir(
       linear.accessor(),

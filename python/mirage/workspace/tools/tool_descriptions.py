@@ -12,7 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Mapping, Sequence
+
+from mirage.runtime.types import CodeMode, CodeRuntime
 from mirage.types import JsonValue
+from mirage.workspace.cli.discovery import SEARCH_DESCRIPTION
+from mirage.workspace.cli.functions import CLIFunction, python_functions
 
 SHELL_DESCRIPTION = (
     "Run a shell command line on the Mirage virtual filesystem, in the "
@@ -64,6 +69,12 @@ GLOB_DESCRIPTION = (
     "Find files on the Mirage virtual filesystem whose path matches a "
     "pattern such as **/*.py, where ** matches any number of directories. "
     "Returns one path per line, sorted."
+)
+
+CODE_EXECUTE_DESCRIPTION = (
+    "Run code in this session's working directory. Use it to combine "
+    "calls or filter large results before returning them. Files persist. "
+    "Use store(key, value) and load(key) to share JSON across calls."
 )
 
 SHELL_INPUT: dict[str, JsonValue] = {
@@ -195,6 +206,44 @@ EDIT_INPUT: dict[str, JsonValue] = {
     "required": [],
 }
 
+_CODE: dict[str, JsonValue] = {"type": "string", "description": "The program."}
+_RUNTIME = {
+    "type": "string",
+    "description": (
+        "Choose monty for Python or quickjs for JavaScript "
+        "when both are available."
+    ),
+}
+
+CODE_EXECUTE_INPUT: dict[str, JsonValue] = {
+    "type": "object",
+    "properties": {
+        "runtime": {**_RUNTIME, "enum": ["monty", "quickjs"]},
+        "code": _CODE,
+    },
+    "required": ["code"],
+}
+
+
+def code_execute_input(
+    runtimes: Sequence[CodeRuntime],
+) -> dict[str, JsonValue]:
+    """Present a runtime choice only when the session offers both languages.
+
+    Args:
+        runtimes (Sequence[CodeRuntime]): the available sandboxes.
+    """
+    properties: dict[str, JsonValue] = {"code": dict(_CODE)}
+    if len(runtimes) > 1:
+        properties["runtime"] = {**_RUNTIME, "enum": list(runtimes)}
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties),
+        "additionalProperties": False,
+    }
+
+
 LS_INPUT: dict[str, JsonValue] = {
     "type": "object",
     "properties": {
@@ -283,6 +332,177 @@ GLOB_INPUT: dict[str, JsonValue] = {
     "required": ["pattern"],
 }
 
+# The characters of a workspace's function list a description shows; past
+# it the list is cut and says how many it left out.
+FUNCTION_LIST_LIMIT = 1500
+
+_CODEX_JS = (
+    """Run JavaScript code to orchestrate/compose tool calls
+- Each call evaluates an async module in a fresh QuickJS context.
+- Call nested tools with `await tools.mcp__server__tool(args)`.
+- Use `Promise.all` for independent calls.
+- MCP results include `content`, optional `structuredContent`, and `isError`.
+
+Global helpers
+- `text(value)` appends output. `exit()` ends the script.
+- `store(key, value)` saves a serializable value for later calls in this session.
+- `load(key)` returns the saved value or `undefined` for a missing key.
+- `ALL_TOOLS` lists the enabled tools as `{ name, description }` entries.
+
+Filter `ALL_TOOLS` by name or description to find deferred tools.
+
+### `tool_search`
+"""
+    + SEARCH_DESCRIPTION
+)
+
+
+_RUNS: dict[CodeRuntime, str] = {
+    "monty": "Python (Monty subset). Use print(value) for output.",
+    "quickjs": "JavaScript (QuickJS).",
+}
+
+_ANSWERS: dict[CodeMode, str] = {
+    "claude_code": (
+        "Calls return text or parsed JSON objects and arrays. "
+        "A failed call raises an exception."
+    ),
+    "codex": (
+        "Calls return {content: [{type: 'text', text}], isError}. "
+        "Check isError before parsing the text."
+    ),
+}
+
+
+def signature(function: CLIFunction, *, describe: bool = True) -> str:
+    """A function as one line of a list: its name, the keys of the object
+    it takes, each optional one marked ``?``, and its description's first
+    line.
+
+    Args:
+        function (CLIFunction): the function.
+        describe (bool): include the first line of its description.
+    """
+    properties = function.input_schema.get("properties")
+    wanted = function.input_schema.get("required")
+    required = wanted if isinstance(wanted, list) else []
+    keys = [
+        key if key in required else f"{key}?"
+        for key in (properties if isinstance(properties, dict) else {})
+    ]
+    said = f"{function.name}({{{', '.join(keys)}}})"
+    if not describe:
+        return said
+    first = function.description.strip().partition("\n")[0]
+    return f"{said}: {first}" if first else said
+
+
+def code_execute_description(
+    functions: Mapping[str, CLIFunction],
+    runtimes: Sequence[CodeRuntime],
+    mode: CodeMode,
+) -> str:
+    """The ``code_execute`` tool's description for one workspace: what the
+    tool does, the sandboxes it runs a program on and the language of
+    each, how a program calls an installed command as a function and what
+    the call answers under the workspace's code mode, then each function
+    on a line, cut past ``FUNCTION_LIST_LIMIT`` characters.
+
+    Args:
+        functions (Mapping[str, CLIFunction]): the workspace's functions,
+            by name.
+        runtimes (Sequence[CodeRuntime]): the sandboxes a program may
+            run on.
+        mode (CodeMode): whose code mode the functions answer as.
+    """
+    if mode == "codex" and "quickjs" in runtimes:
+        if "monty" not in runtimes:
+            return _CODEX_JS
+        python = code_execute_description(functions, ("monty",), mode)
+        return f"monty runs Python\n{python}\n\nquickjs runs JavaScript\n{_CODEX_JS}"
+    mcp_only = bool(functions) and all(
+        fn.tool is not None for fn in functions.values()
+    )
+    lines = [
+        "Run code with MCP tools. Use store(key, value) and load(key) "
+        "to share JSON across calls."
+        if mcp_only
+        else CODE_EXECUTE_DESCRIPTION
+    ]
+    for runtime in runtimes:
+        prefix = f"{runtime} runs " if len(runtimes) > 1 else ""
+        lines.append(prefix + _RUNS[runtime])
+        if runtime == "quickjs":
+            lines.append(
+                "Return the last expression. Use log(...) for more output."
+            )
+    if not functions:
+        return "\n".join(lines)
+    lines.append(_ANSWERS[mode])
+    if any(fn.tool is not None for fn in functions.values()):
+        if mode == "codex":
+            lines.append(
+                "MCP results can include structuredContent and multiple content blocks."
+            )
+        if "quickjs" in runtimes:
+            lines.append("For names with punctuation use tools[name](args).")
+        if "monty" in runtimes:
+            aliases = python_functions(functions)
+            if "quickjs" not in runtimes:
+                functions = aliases
+            elif aliases.keys() != functions.keys():
+                lines.append(
+                    "For Python aliases of reserved names or names with "
+                    "punctuation, use tool_search."
+                )
+    if "monty" in runtimes:
+        lines.append(
+            "Python: await NAME(key=value). "
+            "Use asyncio.gather for independent calls after import asyncio. "
+            'Find tools with await tool_search(query="...", limit=8).'
+            + (
+                " Read JSON with json.loads(result['content'][0]['text']) "
+                "after import json."
+                if mode == "codex"
+                else ""
+            )
+        )
+    if "quickjs" in runtimes:
+        javascript = (
+            "JavaScript: await tools.NAME({key: value}). "
+            "Use Promise.all for independent calls. "
+            'Find tools with await tools.tool_search({query: "...", limit: 8}).'
+        )
+        javascript += " You can also call NAME directly."
+        lines.append(javascript)
+    lines.append("Functions (? marks an optional key):")
+    shown = 0
+    for count, function in enumerate(functions.values()):
+        line = f"- {signature(function, describe=not mcp_only)}"
+        shown += len(line) + 1
+        if shown > FUNCTION_LIST_LIMIT:
+            sources = sorted({fn.words[0] for fn in functions.values()})
+            names = ", ".join(sources[:20])
+            subject = "server" if mcp_only else "CLI"
+            lines.insert(
+                -count - 1,
+                f"Search by keyword or {subject} name, including {names}.",
+            )
+            lines.append(f"- and {len(functions) - count} more")
+            break
+        lines.append(line)
+    search = (
+        "Search returns {tools: [{name, description, inputSchema}]}. "
+        "Use an empty query to browse."
+    )
+    if not mcp_only:
+        search += (
+            " If shell is available, use `COMMAND --help` for full arguments."
+        )
+    lines.append(search)
+    return "\n".join(lines)
+
+
 __all__ = [
     "SHELL_DESCRIPTION",
     "READ_DESCRIPTION",
@@ -291,6 +511,7 @@ __all__ = [
     "LS_DESCRIPTION",
     "GREP_DESCRIPTION",
     "GLOB_DESCRIPTION",
+    "CODE_EXECUTE_DESCRIPTION",
     "SHELL_INPUT",
     "READ_INPUT",
     "WRITE_INPUT",
@@ -298,4 +519,5 @@ __all__ = [
     "LS_INPUT",
     "GREP_INPUT",
     "GLOB_INPUT",
+    "CODE_EXECUTE_INPUT",
 ]

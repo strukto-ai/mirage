@@ -1,0 +1,7 @@
+{"id":"AAMkFolder-Inbox==","displayName":"Inbox"}
+{"id":"AAMkFolder-Projects==","parentId":"AAMkFolder-Inbox==","displayName":"Projects"}
+{"id":"AAMkFolder-Q3Close==","parentId":"AAMkFolder-Projects==","displayName":"Q3 Close"}
+{"id":"AAMkFolder-Dated==","parentId":"AAMkFolder-Inbox==","displayName":"2026-01-05"}
+{"id":"AAMkFolder-Sent==","displayName":"Sent Items"}
+{"id":"AAMkFolder-Drafts==","displayName":"Drafts"}
+{"id":"AAMkFolder-Archive==","displayName":"Archive"}

@@ -14,6 +14,7 @@
 
 import posixpath
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 
 from mirage.context.session_context import current_caller
 from mirage.policy.builtin.output_cap import walk_bound
@@ -268,8 +269,7 @@ class NamespaceReader:
         }
 
     def has_xattrs(self, path: str) -> bool:
-        """Whether a caller set an extended attribute on a path the
-        session sees.
+        """Whether a visible path may have extended attributes.
 
         Args:
             path (str): absolute virtual path, already followed.
@@ -417,6 +417,18 @@ class NamespaceReader:
                 row, command, declared, row.workspace_limits, profile
             )
 
+        def search_limit(virtual: str) -> int | None:
+            row = owner(virtual)
+            if row is None or row.search_limit is None:
+                return None
+            return walk_bound(
+                replace(row, walk_limit=row.search_limit),
+                command,
+                declared,
+                row.workspace_limits,
+                profile,
+            )
+
         def keeps_listings(virtual: str) -> bool:
             row = owner(virtual)
             return row is not None and row.keeps_listings
@@ -433,6 +445,7 @@ class NamespaceReader:
             answers=answers,
             searchable=searchable,
             walk_limit=walk_limit,
+            search_limit=search_limit,
             keeps_listings=keeps_listings,
             keeps_bodies=keeps_bodies,
         )

@@ -21,7 +21,11 @@ import { IOResult } from '../../../io/types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { ops } from '../../../test-utils.ts'
 import { MountMode, PathSpec } from '../../../types.ts'
+import { PROCESS_DEPTH_LIMIT } from '../../../execution/constants.ts'
+import type { ExecuteFn } from '../../expand/types.ts'
+import { SessionState } from '../../session/session.ts'
 import { Workspace } from '../../workspace/workspace.ts'
+import { callShell } from './run.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -232,5 +236,25 @@ describe('a CLI write and the mount caches', () => {
     } finally {
       await ws.close()
     }
+  })
+})
+
+describe('callShell', () => {
+  it('fails a call past the nesting limit and runs nothing', async () => {
+    const ran: string[] = []
+    const execute: ExecuteFn = (command) => {
+      ran.push(command)
+      return Promise.resolve(new IOResult())
+    }
+    const deep = new SessionState({ sessionId: 's', processDepth: PROCESS_DEPTH_LIMIT })
+    const said = await callShell(execute, deep, undefined)('echo hi')
+    expect([said.exitCode, await said.stderrStr(), ran]).toEqual([
+      1,
+      'process nesting limit (16) reached\n',
+      [],
+    ])
+    const near = new SessionState({ sessionId: 's', processDepth: PROCESS_DEPTH_LIMIT - 1 })
+    expect((await callShell(execute, near, undefined)('echo hi')).exitCode).toBe(0)
+    expect(ran).toEqual(['echo hi'])
   })
 })

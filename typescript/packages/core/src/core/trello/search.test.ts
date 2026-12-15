@@ -17,7 +17,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { PathSpec } from '../../types.ts'
 import { unsearchedText } from '../../utils/record_search.ts'
 import { DOING, TrelloAccount } from '../../../tests/core/trello/account.ts'
-import { serve, type JsonValue } from '../../../tests/fixtures/kit_fake.ts'
+import { serve, type JsonValue } from '../../../tests/fixtures/simworld_server.ts'
 import { normalizeCard, SEARCHED_FIELDS } from './normalize.ts'
 import { SEARCH_LIMIT, filesContaining } from './search.ts'
 
@@ -110,7 +110,7 @@ describe('trello filesContaining', () => {
       `${DOING}/cards/fix_bug__c1/card.json`,
       `${DOING}/cards/Write_notes__c2/card.json`,
     ])
-    await trello.run.execute("DELETE FROM TrelloCard WHERE id IN ('c2', 'c3')")
+    await trello.run.removeRows('cards', { id: ['c2', 'c3'] })
     out = await search()
     expect(out?.map((p) => p.vfsPath)).toEqual([`${DOING}/cards/fix_bug__c1/card.json`])
   })

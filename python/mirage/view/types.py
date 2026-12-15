@@ -229,6 +229,8 @@ class MountView:
     # serving a path (its VFS's ``walk_limit``), -1 for no cap, so a
     # walk that crosses mounts charges each entry to its own backend.
     walk_limit: Callable[[str], int] | None = None
+    # Only mounts with an explicit default for grouped candidates set it.
+    search_limit: Callable[[str], int | None] | None = None
     # Whether the mount serving a path keeps listings past the command
     # that fetched them, so a stat it answers may be as old as one.
     keeps_listings: Callable[[str], bool] | None = None
@@ -328,7 +330,7 @@ class NamespaceLinks(Protocol):
         ...
 
     def has_xattrs(self, path: str) -> bool:
-        """Whether a caller set an extended attribute on ``path``'s node,
+        """Whether ``path`` may have extended attributes,
         which a client that answers "none" for the rest needs.
 
         Args:

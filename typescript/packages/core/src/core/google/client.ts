@@ -40,6 +40,7 @@ import { apiRequest, apiStream } from '../api/client.ts'
 import { TokenManager as OAuthTokenManager } from '../api/oauth.ts'
 import { type ByteWindow } from '../../utils/ranges.ts'
 import type { Clock } from '../../utils/clock.ts'
+import { isRecord } from '../../utils/records.ts'
 import { ApiError } from '../api/errors.ts'
 
 /** Extract Google's API or OAuth error message, with a plain-response fallback. */
@@ -71,6 +72,7 @@ function errorOf(response: Response, text: string): GoogleApiError {
   return new GoogleApiError(
     googleErrorMessage(text, response.status, response.statusText),
     response.status,
+    errorReasons(text)[0],
   )
 }
 
@@ -130,27 +132,20 @@ export function peopleBase(tokenManager: TokenManager): string {
  * status is transient as it is.
  */
 export function transient(status: number, text: string): boolean {
-  if (status !== 403) return true
+  return status !== 403 || errorReasons(text).some((reason) => RATE_LIMIT_REASONS.has(reason))
+}
+
+function errorReasons(text: string): string[] {
   let parsed: unknown
   try {
-    parsed = JSON.parse(text) as unknown
+    parsed = JSON.parse(text)
   } catch {
-    return false
+    return []
   }
-  const error =
-    typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as { error?: unknown }).error
-      : undefined
-  const errors =
-    typeof error === 'object' && error !== null && !Array.isArray(error)
-      ? (error as { errors?: unknown }).errors
-      : undefined
-  if (!Array.isArray(errors)) return false
-  return errors.some((item: unknown) => {
-    if (typeof item !== 'object' || item === null || Array.isArray(item)) return false
-    const reason = (item as { reason?: unknown }).reason
-    return typeof reason === 'string' && RATE_LIMIT_REASONS.has(reason)
-  })
+  if (!isRecord(parsed) || !isRecord(parsed.error) || !Array.isArray(parsed.error.errors)) return []
+  return parsed.error.errors.flatMap((item: unknown) =>
+    isRecord(item) && typeof item.reason === 'string' ? [item.reason] : [],
+  )
 }
 
 // A read, the token exchange and the start of a resumable upload retry every
@@ -177,8 +172,10 @@ export const WRITE_RETRY: RetryPolicy = {
 
 export class GoogleApiError extends ApiError {
   declare readonly status: number
-  constructor(message: string, status: number) {
+  readonly reason: string
+  constructor(message: string, status: number, reason = 'unknown') {
     super(message, status)
+    this.reason = reason
     this.name = 'GoogleApiError'
   }
 }
@@ -336,8 +333,10 @@ export async function googleGetBytes(
 export async function* googleGetStream(
   tm: TokenManager,
   url: string,
+  onResponse?: (headers: Record<string, string>) => void,
 ): AsyncGenerator<Uint8Array, void> {
   yield* apiStream(url, {
+    ...(onResponse !== undefined ? { onResponse } : {}),
     timeout: tm.timeout,
     errorOf,
     headers: await googleHeaders(tm),

@@ -171,7 +171,7 @@ export async function runExternal(
  * @param opts a process or a line, and where a streamed process writes its
  *   stdout and its stderr.
  */
-async function executeProgram(
+export async function executeProgram(
   runtime: Runtime,
   name: string,
   texts: readonly string[],

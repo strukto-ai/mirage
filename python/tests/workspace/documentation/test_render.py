@@ -317,7 +317,7 @@ async def test_vfs_md_says_what_each_path_supports():
     assert row(markdown, supported, "/") == "Almost all Unix commands."
     assert row(markdown, supported, "/docs") == (
         "Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and "
-        "the rest), and `mv`, `rm` and `unlink`. `grep -r` and `rg` with `-w` "
+        "the rest), and `mv`, `rm` and `unlink`. `grep -r` and `rg` with `-w` or `-x` "
         "ask `gdocs` which files may match."
     )
     assert row(markdown, limits, "/data").startswith(
@@ -326,7 +326,7 @@ async def test_vfs_md_says_what_each_path_supports():
     assert row(markdown, limits, "/docs").startswith(
         "Not supported: `>`, `>>`, `tee`, `tee -a`, `touch` of a new file, "
         "`cp`, `cp -r`, `mkdir`, `rm -r`, `rmdir`, `truncate`, `sed -i`. "
-        "Without `-w`, `grep -r` and `rg` read every file."
+        "For substring searches, `grep -r` and `rg` read every file."
     )
     assert "`slack` answers only for `channels/*/*/chat.jsonl`" in row(
         markdown, limits, "/slack"
@@ -379,9 +379,10 @@ async def test_vfs_md_names_each_search_command_the_profile_allows():
     markdown = await ws.vfs_md()
     assert "`rg`" not in markdown
     assert (
-        "`grep -r` with `-w` asks `gdocs` which files may match." in markdown
+        "`grep -r` with `-w` or `-x` asks `gdocs` which files may match."
+        in markdown
     )
-    assert "Without `-w`, `grep -r` reads every file." in markdown
+    assert "For substring searches, `grep -r` reads every file." in markdown
 
 
 @pytest.mark.asyncio
@@ -461,7 +462,7 @@ async def test_vfs_md_names_no_option_the_tree_denies():
 
 
 @pytest.mark.asyncio
-async def test_vfs_md_names_no_search_whose_whole_word_form_is_denied():
+async def test_vfs_md_lists_only_permitted_word_and_line_flags():
     cfg = GDocsConfig(client_id="x", client_secret="y", refresh_token="z")
     ws = Workspace(
         {"/docs": (GDocsVFS(config=cfg), MountMode.WRITE)},
@@ -470,14 +471,39 @@ async def test_vfs_md_names_no_search_whose_whole_word_form_is_denied():
             "default": {
                 "commands": {
                     "grep": {"-r": {"-w": "deny"}},
-                    "rg": {"-w": "deny"},
+                    "rg": {"-x": "deny"},
                 }
             }
         },
     )
     markdown = await ws.vfs_md()
-    assert "`gdocs` search" not in markdown
-    assert "Without `-w`" not in markdown
+    supported = row(markdown, "## Supported Unix Commands for VFS", "/docs")
+    assert "`grep -r` with `-x` asks `gdocs`" in supported
+    assert "`rg` with `-w` asks `gdocs`" in supported
+    assert "`-w` or `-x`" not in supported
+
+
+@pytest.mark.asyncio
+async def test_vfs_md_omits_indexed_search_when_both_flags_are_denied():
+    cfg = GDocsConfig(client_id="x", client_secret="y", refresh_token="z")
+    ws = Workspace(
+        {"/docs": (GDocsVFS(config=cfg), MountMode.WRITE)},
+        mode=MountMode.WRITE,
+        profiles={
+            "default": {
+                "commands": {
+                    "grep": {"-r": {"-w": "deny", "-x": "deny"}},
+                    "rg": {"-w": "deny", "-x": "deny"},
+                }
+            }
+        },
+    )
+    markdown = await ws.vfs_md()
+    supported = row(markdown, "## Supported Unix Commands for VFS", "/docs")
+    limits = row(markdown, "## Limitations of Unix Commands for VFS", "/docs")
+    assert "`grep`" in supported
+    assert "which files may match" not in supported
+    assert "For substring searches" not in limits
 
 
 @pytest.mark.asyncio

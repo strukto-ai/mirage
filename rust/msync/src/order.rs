@@ -11,9 +11,8 @@ use crate::reason::Reason;
 /// What one archive's entries so far require of the next.
 pub(crate) struct Order {
     purpose: Purpose,
-    previous: Option<String>,
-    /// The entries the last one lies below, outermost first, and whether
-    /// each is a directory.
+    /// After admission, the stack holds the admitted entry and its recorded
+    /// ancestors, outermost first. Each flag marks a directory.
     parents: Vec<(String, bool)>,
     entries: u64,
     bytes: u64,
@@ -23,7 +22,6 @@ impl Order {
     pub(crate) fn new(purpose: Purpose) -> Self {
         Self {
             purpose,
-            previous: None,
             parents: Vec::new(),
             entries: 0,
             bytes: 0,
@@ -45,9 +43,9 @@ impl Order {
         let path = entry.path();
         path::check(path)?;
         if self
-            .previous
-            .as_deref()
-            .is_some_and(|previous| compare_paths(path, previous) != Ordering::Greater)
+            .parents
+            .last()
+            .is_some_and(|(previous, _)| compare_paths(path, previous) != Ordering::Greater)
         {
             return Err(Reason::Order);
         }
@@ -80,7 +78,6 @@ impl Order {
         if bytes > MAX_INT {
             return Err(Reason::Limit);
         }
-        self.previous = Some(path.to_owned());
         self.parents
             .push((path.to_owned(), matches!(entry, Entry::Directory(_))));
         self.entries += 1;

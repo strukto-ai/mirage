@@ -40,6 +40,7 @@ export const SYMLINK_MODE = '120000'
 export const GITLINK_MODE = '160000'
 // The same mode as `GITLINK_MODE`, as the index records it.
 export const GITLINK = 0o160000
+export const UNMERGED = 'U'
 // The modes of a regular file and an executable one, as a tree entry spells
 // them.
 export const REGULAR_MODE = '100644'

@@ -15,7 +15,8 @@
 import type { Context } from '../../../commands/config.ts'
 import { currentCaller } from '../../../context/session_context.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
-import { memoryRoom } from '../../../io/memory.ts'
+import { MemoryExhausted } from '../../../io/errors.ts'
+import { memoryBudget, memoryRoom } from '../../../io/memory.ts'
 import type { StreamName } from '../../../io/types.ts'
 import { materialize } from '../../../io/types.ts'
 import { boundDeadline } from '../../../utils/abort.ts'
@@ -50,8 +51,8 @@ const ENC = new TextEncoder()
 interface RunInterruption {
   promise: Promise<typeof INTERRUPTED>
   timedOut: { value: boolean }
-  // Aborted when the run is stopped, deadline or kill alike.
-  signal: AbortSignal
+  // Guest calls end with the feed, whether it returns or is interrupted.
+  stop: AbortController
   dispose: () => void
 }
 
@@ -234,7 +235,7 @@ export class MontyExecution {
    * @param files the run's file adapter; null outside a workspace.
    * @param output receives stdout as it is printed.
    * @param errors the same for stderr, a traceback or crash note last.
-   * @param externalLookup the host functions the program may call by name.
+   * @param externalLookup binds host functions to this run's stop signal.
    */
   async run(
     program: Program,
@@ -242,7 +243,9 @@ export class MontyExecution {
     files: RuntimeFiles | null,
     output: OutputFn,
     errors: OutputFn,
-    externalLookup: Readonly<Record<string, (...args: never[]) => unknown>> = {},
+    externalLookup?: (
+      signal: AbortSignal,
+    ) => Readonly<Record<string, (...args: never[]) => unknown>>,
   ): Promise<RunResult> {
     // Monty executes on its own worker process, so the event loop stays
     // live to observe the limit deadline and the kill signal; a trip
@@ -295,19 +298,28 @@ export class MontyExecution {
         // still stops a run whose reader holds its last writes back. The
         // kill ends the worker, not a host callback still at work (a scan
         // lists directory after directory), so the file calls stop too.
-        const guestFiles = files?.withSignal(interruption.signal) ?? null
+        const { stop } = interruption
+        const guestFiles = files?.withSignal(stop.signal) ?? null
         const run = this.feedOne(
           session,
           program,
           ctx,
           guestFiles,
           prints,
-          externalLookup,
+          externalLookup?.(stop.signal) ?? {},
           binds,
-        ).then(async (outcome) => {
-          await prints.end()
-          return outcome
-        })
+        )
+          .finally(() => {
+            stop.abort()
+          })
+          .then(async (outcome): Promise<[number, string] | null> => {
+            // The run ends as a program out of memory does, whatever stopping
+            // its worker made of the feed, and the write its sink still holds
+            // is not waited for.
+            if (prints.exhausted !== null) return [1, `MemoryError: ${prints.exhausted.message}\n`]
+            await prints.end()
+            return outcome
+          })
         const winner = await Promise.race([run, interruption.promise])
         if (winner === null) {
           due?.fire()
@@ -398,7 +410,7 @@ export class MontyExecution {
     return {
       promise,
       timedOut,
-      signal: stop.signal,
+      stop,
       dispose: () => {
         if (timer !== null) clearTimeout(timer)
         if (removeAbort !== null) removeAbort()
@@ -495,6 +507,9 @@ export class MontyExecution {
     // Monty has no `sys.stdin`, so piped bytes ride in as a global the
     // same way argv does: raw bytes, null when nothing was piped.
     const stdin = program.stdin === null ? null : await materialize(program.stdin)
+    // Read before the turn starts: a session reports no pid while one is in
+    // flight.
+    const workerPid = session.workerPid
     const options: Record<string, unknown> = {
       // argv[0] is the program's own name when the caller has one (a
       // CLI install's head word), else the interpreter's placeholder.
@@ -502,7 +517,17 @@ export class MontyExecution {
       // with no operand, so an empty prog is an answer.
       inputs: { argv: [program.prog ?? DEFAULT_PROG, ...program.args], stdin },
       cwd: ctx.cwd.virtual,
-      printCallback: prints.write,
+      // Monty goes on printing whatever its callback throws, so the write
+      // that passes the memory room stops the worker here.
+      printCallback: (stream: StreamName, text: string): void => {
+        try {
+          prints.write(stream, text)
+        } catch (caught) {
+          if (!(caught instanceof MemoryExhausted)) throw caught
+          logger.debug?.(`monty: worker ${String(workerPid)} printed past the memory room`)
+          killWorker(workerPid)
+        }
+      },
       os: new MontyFs(module, ctx.env ?? {}, files).handle,
       ...(Object.keys(externalLookup).length > 0 ? { externalLookup: { ...externalLookup } } : {}),
     }
@@ -542,13 +567,20 @@ export class MontyExecution {
  *
  * Monty calls back without waiting, so a write for a sink is chained
  * behind the one before it; the first that fails stops the rest, and
- * `end` reports it.
+ * `end` reports it. A reader that falls behind holds nothing back, so what
+ * is chained counts against the memory room of the workspace the run began
+ * in, as any object a command builds does: the write that passes it throws
+ * and stops the rest.
  */
 class Prints {
   private readonly sinks: Record<StreamName, OutputFn>
+  private readonly budget = memoryBudget()
   private writing: Promise<void> = Promise.resolve()
   private failure: { error: unknown } | null = null
   private stopped = false
+  private held = 0
+  /** What the write that passed the memory room threw, null while the chain has fitted. */
+  exhausted: MemoryExhausted | null = null
 
   /**
    * @param output where stdout goes.
@@ -559,9 +591,21 @@ class Prints {
   }
 
   readonly write = (stream: StreamName, text: string): void => {
+    if (this.failure !== null || this.stopped) return
     const sink = this.sinks[stream]
+    const data = ENC.encode(text)
+    this.held += data.length
+    if (this.budget !== null && this.held > this.budget.room()) {
+      this.exhausted = new MemoryExhausted()
+      this.stopped = true
+      throw this.exhausted
+    }
     this.writing = this.writing
-      .then(() => (this.failure === null && !this.stopped ? sink(ENC.encode(text)) : undefined))
+      .then(async () => {
+        if (this.failure !== null || this.stopped) return
+        await sink(data)
+        this.held -= data.length
+      })
       .catch((error: unknown) => {
         this.failure ??= { error }
       })

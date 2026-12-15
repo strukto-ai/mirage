@@ -36,6 +36,9 @@ class WasmView:
     the workspace mounts. A mount prefix always wins, anything else
     falls to the build, and a path neither side holds is ENOENT.
 
+    A host function cannot await, so each call here blocks its thread
+    until the workspace's op is done (``RuntimeFiles.wait``).
+
     Its second job is shape. `RuntimeFiles` answers in virtual paths
     and one `VFSStat` per path; preview1 asks in `(name, filetype)`
     pairs and errno, and its filestat record has no mode field at all,
@@ -147,7 +150,8 @@ class WasmView:
         return self._files
 
     def _core_call(self, op: str, path: str, **kwargs: Any) -> Any:
-        return self._files_for(path).call(op, path, **kwargs)
+        files = self._files_for(path)
+        return files.wait(files.call(op, path, **kwargs))
 
     def stat(self, path: str) -> VFSStat:
         """Stat a guest path.
@@ -196,9 +200,10 @@ class WasmView:
         """
         if self._files is None:
             raise enoent(path)
-        if self._files.serves(path):
-            return self._files.stat(path, nofollow=nofollow)
-        row = self._files.view_stat(path)
+        files = self._files
+        if files.serves(path):
+            return files.wait(files.stat(path, nofollow=nofollow))
+        row = files.wait(files.view_stat(path))
         if row is None:
             raise enoent(path)
         return row
@@ -239,7 +244,7 @@ class WasmView:
         files = self._require_files()
         if not files.serves(path):
             return None
-        return files.listing_or_none(path)
+        return files.wait(files.listing_or_none(path))
 
     def read(
         self,
@@ -261,9 +266,8 @@ class WasmView:
         build = self._serving_build(path)
         if build is not None:
             return build.read(path, offset=offset, size=size)
-        return self._files_for(path).read(
-            path, offset=offset, size=size, raw=raw
-        )
+        files = self._files_for(path)
+        return files.wait(files.read(path, offset=offset, size=size, raw=raw))
 
     def open(self, path: str, mode: OpenMode) -> Descriptor | None:
         """Open a workspace file on the run's core, the open's effect
@@ -284,7 +288,7 @@ class WasmView:
         files = self._files_for(path)
         return Descriptor(
             files,
-            files.open(path, mode),
+            files.wait(files.open(path, mode)),
             mode,
             path,
             inode=files.walked(path),
@@ -292,7 +296,8 @@ class WasmView:
 
     def unlink(self, path: str) -> None:
         self._deny_build(path)
-        self._files_for(path).unlink(path)
+        files = self._files_for(path)
+        files.wait(files.unlink(path))
 
     def mkdir(self, path: str) -> None:
         self._deny_build(path)
@@ -320,7 +325,8 @@ class WasmView:
                 raise exdev(src)
             raise PermissionError(errno.EACCES, READONLY_HINT, src)
         self._files_for(dst)
-        self._files_for(src).rename(src, dst)
+        files = self._files_for(src)
+        files.wait(files.rename(src, dst))
 
     def symlink(self, path: str, target: str) -> None:
         """Create a symlink at `path` pointing at `target`.
@@ -361,7 +367,7 @@ class WasmView:
             raise einval(path)
         if self._files is None:
             raise enoent(path)
-        return str(self._files.call("readlink", path))
+        return self._files.wait(self._files.readlink(path))
 
     def setattr(
         self,
@@ -385,8 +391,9 @@ class WasmView:
             nofollow (bool): stamp the link itself, not its target.
         """
         self._deny_build(path)
-        self._files_for(path).setattr(
-            path, atime=atime, mtime=mtime, nofollow=nofollow
+        files = self._files_for(path)
+        files.wait(
+            files.setattr(path, atime=atime, mtime=mtime, nofollow=nofollow)
         )
 
     def readdir(self, path: str) -> list[tuple[str, int]]:
@@ -412,7 +419,7 @@ class WasmView:
         if build is None:
             return self._readdir_files(path)
         if self._files is not None and "/" in self._files.prefixes():
-            row = self._files.stat_or_none(path)
+            row = self._files.wait(self._files.stat_or_none(path))
             if row is not None and row.is_dir:
                 entries = dict(self._readdir_files(path))
                 entries.update(build.readdir(path))
@@ -421,7 +428,8 @@ class WasmView:
 
     def _readdir_files(self, path: str) -> list[tuple[str, int]]:
         entries: dict[str, int] = {}
-        for entry in self._require_files().readdir(path):
+        files = self._require_files()
+        for entry in files.wait(files.readdir(path)):
             base = entry_name(entry.path)
             if base:
                 entries[base] = filetype_of(entry)

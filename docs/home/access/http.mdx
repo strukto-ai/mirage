@@ -105,6 +105,31 @@ For workspace creation and command execution, see
 [Run shell command](/api/operations/shell/run-shell-command).
 Replace the example API host with your server's base URL.
 
+## Register tools
+
+Include [`tools`](/home/configuration/workspace#tools) in `config` when
+you [create a workspace](/api/operations/workspaces/create-workspace).
+To add tools later, call [Register tools](/api/operations/workspaces/register-tools)
+with `POST /v1/workspaces/{workspace_id}/tools` and the same map.
+This request adds DeepWiki to a running workspace named `demo`.
+
+```bash
+curl --fail --show-error http://127.0.0.1:8765/v1/workspaces/demo/tools \
+  -H "Authorization: Bearer $MIRAGE_AUTH_TOKEN" \
+  -H "Content-Type: application/json" \
+  --data '{"tools":{"deepwiki":{"source":{"mcp":"https://mcp.deepwiki.com/mcp"}}}}'
+```
+
+A `204 No Content` response means Mirage added every entry. The response
+has no body. Existing and new sessions can use the tools their profiles
+allow. If any entry fails, Mirage adds none of them. To see the available
+[MCP tools](/home/access/mcp#individual-tools), call `tools/list` from
+the session that will use them.
+
+The daemon reads any files the entries name. Use paths it can access.
+Live registration leaves the saved configuration unchanged. To keep the
+tools after a stop and start, include them in the workspace config.
+
 ## Connect an E2B client
 
 Mirage exposes E2B-compatible endpoints for sandboxes, commands, and files.

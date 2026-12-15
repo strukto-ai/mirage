@@ -137,6 +137,10 @@ KEPT_ON_PROCESS_RANDOMNESS = {
         "the default NFS mountpoint is a host directory, not a name "
         "inside the workspace"
     ),
+    ("workspace/record/disk.py", "uuid.uuid4"): (
+        "record writers stage files in a shared host directory where a "
+        "seeded name could repeat after a crash or in another process"
+    ),
     ("workspace/snapshot/state.py", "tempfile.mkdtemp"): (
         "a restored disk mount with no override gets a fresh host root, "
         "which must not collide with another restore's"

@@ -1004,13 +1004,6 @@ def test_cut_field():
     assert b"alice" in out
 
 
-def test_tr_upper():
-    ws = _ws()
-    io = _exec(ws, "cat /s3/data.txt | tr 'a-z' 'A-Z'")
-    out = _stdout(io)
-    assert b"HELLO FROM S3" in out
-
-
 def test_sort_numeric():
     ws = _ws()
     io = _exec(ws, "sort -n /ram/nums.txt")
@@ -1399,7 +1392,7 @@ def test_pipeline_tr():
     ws = _ws()
     io = _exec(ws, "cat /s3/data.txt | tr 'a-z' 'A-Z'")
     assert io.exit_code == 0
-    assert b"HELLO" in _stdout(io)
+    assert _stdout(io) == b"HELLO FROM S3\n"
 
 
 def test_pipeline_grep():

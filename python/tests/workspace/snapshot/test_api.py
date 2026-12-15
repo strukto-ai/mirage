@@ -18,6 +18,7 @@ import gzip
 import io
 import lzma
 import os
+import sys
 from collections.abc import Iterator
 
 import boto3
@@ -38,6 +39,17 @@ CREDS = dict(
 
 
 @pytest.mark.asyncio
+async def test_only_s3_snapshots_require_the_s3_extra(monkeypatch):
+    monkeypatch.setitem(sys.modules, "mirage.core.s3.read", None)
+    local = io.BytesIO()
+    write_tar(local, {}, {})
+    local.seek(0)
+    assert await snapshot_api.read_snapshot(local) == {}
+    with pytest.raises(ImportError, match=r"pip install mirage-ai\[s3\]"):
+        await snapshot_api.read_snapshot("w.tar", s3=S3Config(bucket="snaps"))
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("compress", [None, "gz", "bz2", "xz"])
 async def test_stored_snapshot_uses_the_expanded_budget(monkeypatch, compress):
     buffer = io.BytesIO()
@@ -54,7 +66,7 @@ async def test_stored_snapshot_uses_the_expanded_budget(monkeypatch, compress):
         requests.append(size)
         return buffer.getvalue()[:size]
 
-    monkeypatch.setattr(snapshot_api, "read", read)
+    monkeypatch.setattr("mirage.core.s3.read.read", read)
     with pytest.raises(
         ValueError, match="snapshot exceeds expanded size limit"
     ):
@@ -100,7 +112,7 @@ async def test_stored_compressed_snapshot_at_the_expanded_boundary(
     async def read(accessor, path, offset=0, size=None):
         return data[:size]
 
-    monkeypatch.setattr(snapshot_api, "read", read)
+    monkeypatch.setattr("mirage.core.s3.read.read", read)
     for encoded_limit in (None, len(data)):
         assert (
             await snapshot_api.read_snapshot(

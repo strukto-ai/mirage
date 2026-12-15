@@ -154,7 +154,7 @@ function localClis(target: Target): Config {
   return names.length === 0
     ? {}
     : {
-        clis: Object.fromEntries(names.map((name) => [name, { cli: name, machine: 'in_process' }])),
+        tools: Object.fromEntries(names.map((name) => [name, { source: { cli: name } }])),
       }
 }
 
@@ -193,7 +193,7 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
         ...(m.prefix !== undefined ? { key_prefix: m.prefix } : {}),
       })),
       ...(target.clis?.includes('hf') === true
-        ? { clis: { hf: { cli: 'hf', machine: 'in_process', config: { token, endpoint } } } }
+        ? { tools: { hf: { source: { cli: 'hf' }, config: { token, endpoint } } } }
         : {}),
     }
   },
@@ -225,11 +225,11 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
     }
     return {
       mounts: mounts(target, () => ({ ...account('integ@example.com'), max_messages: 200 })),
-      clis: Object.fromEntries(
+      tools: Object.fromEntries(
         (target.clis ?? []).map((name) => {
           const user = installs[name]
           if (user === undefined) throw new Error(`email target: unknown cli ${name}`)
-          return [name, { cli: 'himalaya', machine: 'in_process', config: account(user) }]
+          return [name, { source: { cli: 'himalaya' }, config: account(user) }]
         }),
       ),
     }
@@ -246,7 +246,7 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
     return {
       mounts: mounts(target, (m) => ({ ...(m.config ?? {}), ...auth })),
       ...(target.clis?.includes('slack') === true
-        ? { clis: { slack: { cli: 'slack', config: auth, machine: 'in_process' } } }
+        ? { tools: { slack: { source: { cli: 'slack' }, config: auth } } }
         : {}),
     }
   },
@@ -268,10 +268,9 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
       }),
       ...(target.clis?.includes('gh') === true
         ? {
-            clis: {
+            tools: {
               gh: {
-                cli: 'gh',
-                machine: 'in_process',
+                source: { cli: 'gh' },
                 config: {
                   ...ghCredential(target),
                   base_url: base,
@@ -293,7 +292,7 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
     return {
       mounts: mounts(target, (m) => ({ ...(m.config ?? {}), ...auth })),
       ...(target.clis?.includes('discord') === true
-        ? { clis: { discord: { cli: 'discord', config: auth, machine: 'in_process' } } }
+        ? { tools: { discord: { source: { cli: 'discord' }, config: auth } } }
         : {}),
     }
   },
@@ -307,8 +306,8 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
       mounts: mounts(target, (m) => ({ ...auth, ...(m.config ?? {}) })),
       ...(target.clis?.includes('trello') === true
         ? {
-            clis: {
-              trello: { cli: 'trello', machine: 'in_process', config: { ...auth, ...scope } },
+            tools: {
+              trello: { source: { cli: 'trello' }, config: { ...auth, ...scope } },
             },
           }
         : {}),
@@ -328,10 +327,9 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
       })),
       ...(target.clis?.includes('airtable') === true
         ? {
-            clis: {
+            tools: {
               airtable: {
-                cli: 'airtable',
-                machine: 'in_process',
+                source: { cli: 'airtable' },
                 config: {
                   token,
                   base_url: base,
@@ -352,7 +350,7 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
     return {
       mounts: mounts(target, () => auth),
       ...(target.clis?.includes('ntn') === true
-        ? { clis: { ntn: { cli: 'ntn', config: auth, machine: 'in_process' } } }
+        ? { tools: { ntn: { source: { cli: 'ntn' }, config: auth } } }
         : {}),
     }
   },
@@ -365,10 +363,10 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
         : { type: 'bearer', token: 'integ-token' }
     return Promise.resolve({
       mounts: mounts(target, () => ({})),
-      clis: Object.fromEntries(
+      tools: Object.fromEntries(
         (target.clis ?? []).map((name) => [
           name,
-          { cli: 'mcp', machine: 'in_process', config: { url, auth, ...flags } },
+          { source: { mcp: url }, expose: { cli: true, mcp: false }, config: { auth, ...flags } },
         ]),
       ),
     })
@@ -392,7 +390,7 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
     return {
       mounts: mounts(target, () => ({})),
       ...(target.clis?.includes('tvly') === true
-        ? { clis: { tvly: { cli: 'tvly', machine: 'in_process', config } } }
+        ? { tools: { tvly: { source: { cli: 'tvly' }, config } } }
         : {}),
     }
   },
@@ -401,7 +399,7 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
     return {
       mounts: mounts(target, () => ({})),
       ...(target.clis?.includes('hubspot') === true
-        ? { clis: { hubspot: { cli: 'hubspot', machine: 'in_process', config } } }
+        ? { tools: { hubspot: { source: { cli: 'hubspot' }, config } } }
         : {}),
     }
   },
@@ -438,10 +436,9 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
       ),
       ...(target.clis?.includes('gws') === true
         ? {
-            clis: {
+            tools: {
               gws: {
-                cli: 'gws',
-                machine: 'in_process',
+                source: { cli: 'gws' },
                 config: {
                   ...auth,
                   ...(scope !== undefined ? { folder_id: folderIds[scope] } : {}),
@@ -459,7 +456,7 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
     return {
       mounts: mounts(target, () => auth),
       ...(target.clis?.includes('linear') === true
-        ? { clis: { linear: { cli: 'linear', config: auth, machine: 'in_process' } } }
+        ? { tools: { linear: { source: { cli: 'linear' }, config: auth } } }
         : {}),
     }
   },
@@ -632,7 +629,16 @@ async function startFakes(dir: string): Promise<ChildProcess> {
   writeFileSync(config, JSON.stringify(FAKES))
   const child = spawn(
     process.execPath,
-    ['--import', 'tsx', join(root, 'server/launcher/main.ts'), '--config', config],
+    [
+      '--import',
+      'tsx',
+      join(root, '../world/typescript/src/cli.ts'),
+      'launch',
+      '--config',
+      config,
+      '--fixture-root',
+      join(root, 'fixtures'),
+    ],
     {
       cwd: root,
       stdio: ['ignore', 'pipe', 'inherit'],

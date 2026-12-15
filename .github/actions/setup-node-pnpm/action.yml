@@ -11,6 +11,11 @@ inputs:
   pnpm-version:
     description: pnpm version to install.
     default: "10.32.1"
+  build-wasm:
+    description: >-
+      Set to false for jobs that install with --ignore-scripts and use
+      prebuilt packages or only the simworld sources.
+    default: "true"
   wasm-cache:
     description: >-
       Take the wasm modules core embeds and the SDK modules the Cloudflare
@@ -18,6 +23,11 @@ inputs:
       release passes false, so the tarballs it packs carry the modules it
       compiled itself.
     default: "true"
+  save-sdk-cache:
+    description: >-
+      Save the optimized SDK modules after a full Cloudflare build.
+      Jobs that build only core or one SDK can still restore them.
+    default: "false"
 runs:
   using: composite
   steps:
@@ -49,11 +59,13 @@ runs:
     # recompiled it, which sends node-gyp to nodejs.org for the headers.
     # The restore was an exact key hit, so nothing ever re-saved and the Node
     # 24 build was never kept: every Node 24 job re-fetched, every run.
-    # Only main saves one. A pull request that moves the lockfile restores
+    # Only a normal install on main saves one. An install that skips build
+    # scripts can otherwise save a store missing the native addon build.
+    # A pull request that moves the lockfile restores
     # main's newest store and fetches what it adds; the store it saved of
     # its own, about 1 GB, pushed main's entries out of the 10 GB.
     - name: Cache the pnpm store
-      if: github.ref == 'refs/heads/main'
+      if: github.ref == 'refs/heads/main' && inputs.build-wasm == 'true'
       uses: actions/cache@v6
       with:
         path: ${{ steps.store.outputs.dir }}
@@ -62,7 +74,7 @@ runs:
           pnpm-store-${{ runner.os }}-${{ runner.arch }}-node${{ inputs.node-version }}-
 
     - name: Restore the pnpm store
-      if: github.ref != 'refs/heads/main'
+      if: github.ref != 'refs/heads/main' || inputs.build-wasm != 'true'
       uses: actions/cache/restore@v6
       with:
         path: ${{ steps.store.outputs.dir }}
@@ -83,53 +95,29 @@ runs:
         path: ~/.cache/node-gyp
         key: node-gyp-${{ runner.os }}-${{ runner.arch }}-${{ steps.node.outputs.node-version }}
 
-    # Prisma ships its two engines outside its packages and fetches them on
-    # first use, and pnpm runs no install script that would, so every job
-    # that generated the integ clients downloaded both. That fetch has no
-    # deadline: on 2026-12-03 one stalled for sixteen minutes and ended a
-    # unit-test leg on ECONNRESET, as others did on 2026-11-16 and
-    # 2026-12-02. Prisma takes an engine from its own cache, checked by its
-    # hash, before it asks the network. The entry is named by the Prisma
-    # version the lockfile resolves and starts from nothing, so a job that
-    # runs no prisma has no directory and saves nothing. Named by the
-    # lockfile's hash and started from the newest entry, such a job (the
-    # build bootstrap ends first) could save the old engines under the new
-    # name after a Prisma upgrade, and every later run would hit that entry
-    # and download again.
-    - name: Name Prisma's engine cache
-      id: prisma
-      shell: bash
-      run: |
-        versions=$(sed -n "s/^  '@prisma\/engines@\(.*\)':$/\1/p" typescript/pnpm-lock.yaml | sort -u | paste -sd+ -)
-        [ -n "$versions" ] || { echo "typescript/pnpm-lock.yaml names no @prisma/engines" >&2; exit 1; }
-        echo "key=prisma-engines-${{ runner.os }}-${{ runner.arch }}-$versions" >> "$GITHUB_OUTPUT"
-
-    - name: Cache Prisma's engines
-      uses: actions/cache@v6
-      with:
-        path: ~/.cache/prisma
-        key: ${{ steps.prisma.outputs.key }}
-
-    # Compiling the three wasm modules was four and a half of the five minutes
+    # Compiling the wasm modules was four and a half of the five minutes
     # a full `pnpm install` took, in each of some twenty jobs a run. Rust
     # sources, core build scripts and the pinned Binaryen version determine
     # their bytes. embed-rs reads a module found in the
     # directory and writes one it compiled there; a job that never builds them
     # leaves it absent, and the cache saves nothing for that job.
     - name: Name the wasm modules' cache
-      if: inputs.wasm-cache == 'true'
+      if: inputs.build-wasm == 'true' && inputs.wasm-cache == 'true'
       id: wasm
       shell: bash
+      env:
+        SDK_HASH: ${{ hashFiles('typescript/pnpm-lock.yaml', 'typescript/packages/core/scripts/optimize-wasm.mjs', 'typescript/packages/core/scripts/strip-custom-sections.mjs', 'typescript/packages/cloudflare/scripts/bundle-*.mjs') }}
       run: |
         rust=$(git rev-parse HEAD:rust)
         scripts=$(git rev-parse HEAD:typescript/packages/core/scripts)
         binaryen=$(node -p "require('./typescript/packages/core/package.json').devDependencies.binaryen")
         echo "key=embed-rs-${{ runner.os }}-$rust-$scripts-$binaryen" >> "$GITHUB_OUTPUT"
+        echo "sdk-key=wasm-opt-${{ runner.os }}-$SDK_HASH" >> "$GITHUB_OUTPUT"
         echo "MIRAGE_WASM_CACHE=$RUNNER_TEMP/embed-rs" >> "$GITHUB_ENV"
         echo "MIRAGE_WASM_OPT_CACHE=$RUNNER_TEMP/wasm-opt" >> "$GITHUB_ENV"
 
     - name: Cache the wasm modules
-      if: inputs.wasm-cache == 'true'
+      if: steps.wasm.outputs.key != ''
       id: kept
       uses: actions/cache@v6
       with:
@@ -146,7 +134,7 @@ runs:
     # embed-rs builds each module in a target directory of its own, and an
     # entry is saved once per lockfile, so the name moved with that layout.
     - uses: ./.github/actions/setup-rust
-      if: inputs.wasm-cache != 'true' || steps.kept.outputs.cache-hit != 'true'
+      if: inputs.build-wasm == 'true' && steps.kept.outputs.cache-hit != 'true'
       with:
         shared-key: mirage-rs-wasm
         save: "false"
@@ -157,24 +145,27 @@ runs:
     # compiles them leaves their dependencies in rust/target, so the next
     # change under rust/ compiles only the workspace's own crates.
     - name: Save the Rust entry from a job that compiles the modules
-      if: github.ref == 'refs/heads/main' && steps.kept.outputs.cache-hit != 'true'
+      if: github.ref == 'refs/heads/main' && inputs.build-wasm == 'true' && steps.kept.outputs.cache-hit != 'true'
       shell: bash
       run: echo "MIRAGE_RUST_SAVE=true" >> "$GITHUB_ENV"
 
-    # wasm-opt shrinking the Monty and 1Password SDK modules was ten and a
-    # half of the twelve minutes the build took in pre-commit. Kept beside
-    # core's modules, it was saved only when the first job to save a rust/
-    # tree had built Cloudflare, so nearly every run shrank them again. Their
-    # bytes come from the lockfile and the scripts that strip and shrink them,
-    # never from rust/, so they keep an entry of their own under those three.
-    # optimize-wasm names each file by the bytes it shrank, so a lockfile
-    # change that leaves both SDKs alone starts from the newest entry and
-    # finds them there: adding pako alone shrank them again for nine minutes.
+    # Core also writes to wasm-opt. After the Monty upgrade ts-install saved
+    # the new key before any job had built Cloudflare, so every build spent
+    # nine minutes shrinking Monty again. Only a full build can save the key.
+    # optimize-wasm checks each file's input bytes, flags and Binaryen version,
+    # so an older entry can still supply an unchanged SDK.
     - name: Cache the shrunk SDK modules
-      if: inputs.wasm-cache == 'true'
+      if: steps.wasm.outputs.sdk-key != '' && inputs.save-sdk-cache == 'true'
       uses: actions/cache@v6
       with:
         path: ${{ runner.temp }}/wasm-opt
-        key: wasm-opt-${{ runner.os }}-${{ hashFiles('typescript/pnpm-lock.yaml', 'typescript/packages/core/scripts/optimize-wasm.mjs', 'typescript/packages/core/scripts/strip-custom-sections.mjs') }}
-        restore-keys: |
-          wasm-opt-${{ runner.os }}-
+        key: ${{ steps.wasm.outputs.sdk-key }}
+        restore-keys: wasm-opt-${{ runner.os }}-
+
+    - name: Restore the shrunk SDK modules
+      if: steps.wasm.outputs.sdk-key != '' && inputs.save-sdk-cache != 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ runner.temp }}/wasm-opt
+        key: ${{ steps.wasm.outputs.sdk-key }}
+        restore-keys: wasm-opt-${{ runner.os }}-

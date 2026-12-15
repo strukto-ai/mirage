@@ -171,6 +171,28 @@ async def test_read_chars_spanning_a_chunk_boundary():
 
 
 @pytest.mark.asyncio
+async def test_read_chars_keeps_partial_characters_and_delimiters():
+    prefix = b"x" * 127
+    it = AsyncLineIterator(
+        _chunks([prefix + b"\0\xc3", b"\xa9\r", b"\nnext\0end"])
+    )
+    assert await it.read_chars(129, b"\r\n") == (prefix + b"\xc3\xa9", True)
+    assert it.position == 132
+    assert await it.read_chars(4, b"\0") == (b"next", True)
+    assert await it.read_chars(1, b"\0") == (b"", True)
+    assert await it.read_chunk() == b"end"
+
+
+@pytest.mark.asyncio
+async def test_read_chars_checks_the_byte_limit_across_batches():
+    it = AsyncLineIterator(b"x" * 128 + "é".encode())
+    with pytest.raises(MemoryExhausted):
+        await run_with_memory(
+            MemoryBudget(129, lambda: 0), it.read_chars(129, None)
+        )
+
+
+@pytest.mark.asyncio
 async def test_reads_of_every_kind_share_one_offset_into_a_chunk():
     it = AsyncLineIterator(_chunks([b"ab\ncd\xc3\xa9\nrest", b"!\n"]))
     assert await it.readline() == b"ab"

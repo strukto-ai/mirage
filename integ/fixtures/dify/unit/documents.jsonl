@@ -1,0 +1,7 @@
+{"id":"doc-1","name":"Quickstart","slug":"guides/quickstart","size":333,"createdAt":1716282000}
+{"id":"doc-2","name":"API","slug":"api","size":444,"createdAt":1716282000,"archived":true}
+{"id":"doc-3","name":"Draft","slug":"draft","size":123,"createdAt":1716282000,"indexingStatus":"indexing"}
+{"id":"doc-4","name":"Disabled","slug":"disabled","size":123,"createdAt":1716282000,"enabled":false}
+{"id":"doc-5","name":"Archived","slug":"archived","size":123,"createdAt":1716282000,"archived":true}
+{"id":"doc-6","name":"README.md","size":null,"createdAt":1716282000}
+{"id":"doc-7","name":"Auth","slug":"guides/auth","size":12,"createdAt":1716282000}

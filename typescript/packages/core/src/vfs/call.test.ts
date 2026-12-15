@@ -105,6 +105,7 @@ const BUILT_INS = {
   rm_r: [Effect.REMOVE, Target.DIR, false, true],
   rmdir: [Effect.REMOVE, Target.DIR, false, false],
   search: [Effect.READ, Target.ANY, false, true],
+  search_files: [Effect.READ, Target.DIR, false, true],
   setattr: [Effect.ATTR, Target.ANY, false, false],
   stat: [Effect.METADATA, Target.ANY, false, false],
   truncate: [Effect.WRITE, Target.FILE, true, false],

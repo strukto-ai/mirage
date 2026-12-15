@@ -118,6 +118,8 @@ from mirage.observe.context import (
     mark_lost,
     record,
     recording_active,
+    revision_for,
+    set_mount_context,
     start_op,
 )
 from mirage.observe.record import (
@@ -153,6 +155,7 @@ from mirage.types import (
     CapacityResult,
     CapacityState,
     FileChangeKind,
+    FileEntry,
     FileStat,
     FileType,
     MountMode,
@@ -220,6 +223,7 @@ from mirage.workspace.dispatcher.read_batch import (
     ReadBatch,
 )
 from mirage.workspace.dispatcher.reader import sees
+from mirage.workspace.dispatcher.search_batch import FileBatch
 from mirage.workspace.dispatcher.stream import (
     _LentPayload,
     _memory_answered,
@@ -1867,6 +1871,13 @@ class Dispatcher:
                 "retained is only valid for read bytes or a stat row"
             )
         prune = name == "files_containing" and kwargs.pop("prune", False)
+        grouped = name == "search_files"
+        search_prune = grouped and bool(kwargs.pop("prune", False))
+        # A policy installed during admission or mount setup must also
+        # invalidate permission to skip omitted files.
+        search_policy_generation = (
+            self._namespace.registry.policies.generation if grouped else None
+        )
         seat: WriteSeat | None = kwargs.pop("batch", None)
         stream = name == "read" and bool(kwargs.pop("stream", False))
         direct = name == "read" and bool(kwargs.pop("direct", False))
@@ -1885,6 +1896,14 @@ class Dispatcher:
             or warm
             else caller.rule_gate
         )
+        if name == "read_many":
+            offered = await self._read_many(
+                [path, *kwargs.pop("paths", ())],
+                caller,
+                kwargs.get("first_lines"),
+                kwargs.get("last_lines"),
+            )
+            return offered, IOResult()
         if name == "batch_read":
             batch = await self._batch_read(
                 [path, *kwargs.pop("paths", ())],
@@ -1967,6 +1986,23 @@ class Dispatcher:
             and mount.prefix == norm_dir(call.path.virtual)
         ):
             raise ebusy(call.path)
+        # A cross-mount search has no per-file revision map to check
+        # before trusting a miss from the current-content index.
+        if (
+            name == "files_containing"
+            and caller.mount is None
+            and mount is not None
+            and mount.revisions
+        ):
+            return None, IOResult()
+        if grouped and (
+            mount is None
+            or mount.retiring
+            or not mount.vfs.supports(name)
+            or keeps_versions(mount.write)
+            or caller.explaining is not None
+        ):
+            return None, IOResult()
         if prune and (
             mount is None
             or not mount.vfs.search_covers_tree
@@ -1993,10 +2029,19 @@ class Dispatcher:
         # one, judged as the read it stands in for. A content shortcut
         # also gives way when a post_vfs policy would judge its answer:
         # a count or a checksum carries none of the bytes it would judge.
+        # Line queries see current content. Version-aware checksums and
+        # follow streams receive the revision through their mount.
         if (
             name in READ_SHORTCUT_OPS
-            and await self._namespace.registry.policies.wants_for(
-                "post_vfs", _session_id(caller)
+            and (
+                (
+                    name not in {"checksum", "follow"}
+                    and mount is not None
+                    and call.path.virtual in mount.revisions
+                )
+                or await self._namespace.registry.policies.wants_for(
+                    "post_vfs", _session_id(caller)
+                )
             )
         ) or (name in READ_STAND_IN_OPS and await self._held(call, mount)):
             _memory_answered(report)
@@ -2020,7 +2065,7 @@ class Dispatcher:
         if await self._declines(call):
             if across is not None:
                 raise exdev(call.path)
-            if call.name in ("search", "files_containing"):
+            if call.name in ("search", "files_containing", "search_files"):
                 return None, IOResult()
             raise walk_declined(str(mount.vfs.name), call.name, call.path)
         mark = declared(type(mount.vfs), name) or CALLS.get(name)
@@ -2083,12 +2128,344 @@ class Dispatcher:
             return _seen_held(
                 stage, call, _unfollowed(call, served)
             ), IOResult()
+        if search_policy_generation is not None:
+            return (
+                await self._file_batch(
+                    call,
+                    mount,
+                    search_prune,
+                    search_policy_generation,
+                    lambda: self._perform(
+                        name, kwargs, caller, call, mount, boundary, mark
+                    ),
+                ),
+                IOResult(),
+            )
         result = await self._perform(
             name, kwargs, caller, call, mount, boundary, mark
         )
         if prune and result is None:
             raise walk_declined(str(mount.vfs.name), name, call.path)
         return _seen_held(stage, call, _unfollowed(call, result)), IOResult()
+
+    async def _read_many(
+        self,
+        paths: list[PathSpec],
+        caller: Caller,
+        first_lines: int | None,
+        last_lines: int | None,
+    ) -> FileBatch | None:
+        """Admit explicit reads before any grouped request to the mount."""
+        policies = self._namespace.registry.policies
+        generation = policies.generation
+        if (
+            caller.explaining is not None
+            or await policies.wants_for("pre_vfs", _session_id(caller))
+            or await policies.wants_for("post_vfs", _session_id(caller))
+        ):
+            return None
+        await self._prepare(caller)
+        mount = self._namespace.try_mount_for(paths[0].virtual)
+        if (
+            mount is None
+            or mount.retiring
+            or not mount.vfs.supports("read_many")
+            or not mount.vfs.supports("read")
+            or mount.caches_reads
+            or keeps_versions(mount.write)
+            or mount.read.policy is ReadPolicy.FRESH
+        ):
+            return None
+        await mount.ensure_ready()
+        mark = declared(type(mount.vfs), "read") or CALLS["read"]
+        gate = caller.rule_gate
+        admitted: dict[str, _Call] = {}
+        for path in paths:
+            virtual = path.virtual
+            if (
+                virtual in admitted
+                or virtual.endswith("/")
+                or path.raw_path.endswith("/")
+                or path.walk_error is not None
+                or path.dotted is not None
+                or not path.resolved
+                or self._namespace.try_mount_for(virtual) is not mount
+                or self._table_answers("read", virtual, {})
+                or (gate is not None and gate.scopes(virtual))
+                or not self._batch_readable(virtual, mount, caller)
+            ):
+                continue
+            try:
+                call = await self._walk(
+                    "read", path, {"filetype": None}, gate, None, caller
+                )
+                self._follow(call)
+                if call.path.virtual != virtual or call.renders_read(mount):
+                    continue
+                await self._refuse_cross_mount(call, mount)
+                await self._admit(call, mount, mark)
+            except FS_ERRORS as exc:
+                logger.debug("read-ahead passes over %s: %s", path, exc)
+                continue
+            admitted[virtual] = call
+        if (
+            not admitted
+            or policies.generation != generation
+            or mount.retiring
+            or any(
+                self._namespace.try_mount_for(name) is not mount
+                or not self._batch_readable(name, mount, caller)
+                for name in admitted
+            )
+        ):
+            return None
+        try:
+            return await self._file_batch(
+                next(iter(admitted.values())),
+                mount,
+                False,
+                generation,
+                lambda: mount.read_many(
+                    list(admitted), READ_AHEAD_BYTES, first_lines, last_lines
+                ),
+                explicit=True,
+            )
+        except FS_ERRORS as exc:
+            logger.debug("read-ahead on %s dropped: %s", mount.prefix, exc)
+            return None
+
+    def _batch_readable(
+        self, virtual: str, mount: MountEntry, caller: Caller
+    ) -> bool:
+        """Whether the mount's stored bytes can answer this path now."""
+        key = mount_key(virtual, mount.prefix.rstrip("/"))
+        stage = caller.stage
+        return (
+            sees(caller.visibility, self._namespace, virtual)
+            and self._stored_batch_path(virtual)
+            and virtual not in mount.revisions
+            and revision_for(virtual) is None
+            and not mount.holds_live_pipe(virtual)
+            and not self._writers.held(f"{id(mount.vfs)}:{key}")
+            and not self._batch_redirected(virtual, caller)
+            and (stage is None or not stage.open or not stage.under(virtual))
+        )
+
+    async def _file_batch(
+        self,
+        call: _Call,
+        mount: MountEntry,
+        prune: bool,
+        policy_generation: int,
+        collect: Callable[[], Awaitable[list[FileEntry] | None]],
+        *,
+        explicit: bool = False,
+    ) -> FileBatch | None:
+        """Capture freshness before running a grouped search or read."""
+        prefix = mount.prefix.rstrip("/")
+        scope = (prefix or "/") if explicit else call.path.virtual
+        changes = self._namespace.registry.changes
+        count = changes.count
+        links = self._namespace.symlink_targets()
+        policies = self._namespace.registry.policies
+        result = await collect()
+        if result is None or self._namespace.try_mount_for(scope) is not mount:
+            return None
+
+        held: dict[str, FileEntry | None] = {}
+        complete = True
+        for entry in result:
+            key = entry.path.vfs_path
+            if "\0" in key or any(
+                part in {"", ".", ".."} for part in key.split("/")
+            ):
+                complete = False
+                continue
+            virtual = prefix + "/" + key
+            if (
+                not under_path(virtual, scope)
+                or self._namespace.try_mount_for(virtual) is not mount
+                or not sees(call.vis, self._namespace, virtual)
+                or not self._stored_batch_path(virtual)
+            ):
+                continue
+            # A duplicate or inconsistently named hit is only a candidate.
+            if virtual in held or entry.path.virtual not in {
+                virtual,
+                "/" + key,
+            }:
+                held[virtual] = None
+            else:
+                held[virtual] = entry
+
+        def candidates_current(path: PathSpec | None = None) -> bool:
+            virtual = scope if path is None else path.virtual
+            # Hits go through live admission. Omissions skip it, so their
+            # original permission to skip a read must still hold.
+            if (path is None or virtual not in held) and (
+                not mount.vfs.search_covers_tree
+                or policies.generation != policy_generation
+            ):
+                return False
+            caller = current_caller()
+            stage = caller.stage
+            return (
+                complete
+                and (not explicit or policies.generation == policy_generation)
+                and caller.session is call.caller.session
+                and caller.visibility is call.vis
+                and under_path(virtual, scope)
+                and self._namespace.try_mount_for(virtual) is mount
+                and not mount.retiring
+                and self._namespace.symlink_targets() is links
+                and not changes.reached_since(count, (virtual,))
+                and (
+                    self._batch_readable(virtual, mount, caller)
+                    if path is not None
+                    else stage is None
+                    or not stage.open
+                    or not stage.under(virtual)
+                )
+            )
+
+        def can_prune() -> bool:
+            return (
+                prune
+                and mount.vfs.search_covers_tree
+                and mount.vfs.searchable is None
+                and not mount.caches_reads
+                and not mount.revisions
+                and not current_caller().revisions
+                and not mount.holds_live_pipe(scope)
+                and call.typed.virtual == scope
+                and not self._namespace.registry.descendant_mounts(scope)
+                and not self._namespace.link_stats_below(scope)
+                and not hidden_under(call.vis, scope)
+                and not self._batch_redirected(scope, current_caller())
+                and candidates_current()
+            )
+
+        async def read(path: PathSpec) -> bytes | None:
+            entry = held.get(path.virtual)
+            if entry is None or entry.content is None:
+                return None
+            answer = await self._batch_hit(
+                "read", path, entry, mount, candidates_current
+            )
+            return answer if isinstance(answer, bytes) else None
+
+        async def stat(path: PathSpec) -> FileStat | None:
+            entry = held.get(path.virtual)
+            if entry is None or entry.stat is None:
+                return None
+            answer = await self._batch_hit(
+                "stat", path, entry, mount, candidates_current
+            )
+            return answer if isinstance(answer, FileStat) else None
+
+        return FileBatch(
+            frozenset(held), candidates_current, read, stat, can_prune
+        )
+
+    def _stored_batch_path(self, virtual: str) -> bool:
+        """Whether a search hit names the backend path its read reaches."""
+        try:
+            return self._namespace.follow(virtual) == virtual
+        except CycleError as exc:
+            logger.debug(
+                "search candidate %s reaches a link loop: %s", virtual, exc
+            )
+            return False
+
+    def _batch_redirected(self, virtual: str, caller: Caller) -> bool:
+        """Whether an output descriptor can replace a search answer."""
+        outputs = [
+            self._followed(file.where.virtual) for file, _ in caller.streamed
+        ]
+        if caller.output_file is not None:
+            outputs.append(self._followed(caller.output_file))
+        return any(under_path(output, virtual) for output in outputs)
+
+    async def _batch_hit(
+        self,
+        name: Literal["read", "stat"],
+        path: PathSpec,
+        entry: FileEntry,
+        mount: MountEntry,
+        current: Callable[[PathSpec | None], bool],
+    ) -> bytes | FileStat | None:
+        """Use a retained value through the ordinary per-file boundary."""
+        if not current(path):
+            return None
+        caller = current_caller()
+        await while_paused(caller)
+        await self._prepare(caller)
+        call = await self._walk(
+            name,
+            path,
+            {"filetype": None} if name == "read" else {},
+            caller.rule_gate if name == "read" else None,
+            None,
+            caller,
+        )
+        if (
+            call.path.virtual != path.virtual
+            or not current(path)
+            or (name == "read" and not mount.vfs.supports("read"))
+            or (
+                name == "stat"
+                and (
+                    (mount.read.policy is ReadPolicy.FRESH and _names(call))
+                    or _probed(call, mount) is not None
+                )
+            )
+        ):
+            return None
+
+        answer = entry.stat if name == "stat" else entry.content
+        if answer is None:
+            return None
+
+        async def as_served(held: bytes | FileStat) -> bytes | FileStat | None:
+            if isinstance(held, bytes):
+                return None if await self._held(call, mount) else held
+            row = await self._stat_row(
+                call, mount, await _sized(mount, call.path, held)
+            )
+            return row if isinstance(row, FileStat) else None
+
+        def still_current(followed: PathSpec) -> bool:
+            return followed.virtual == path.virtual and current(path)
+
+        token = bind_caller(caller.changed({"rule_gate": None}))
+        try:
+            result = await self._judge_held(
+                call, answer, current=still_current, prepare=as_served
+            )
+            if result is None or not current(path):
+                return None
+            await mount.observe_batch_hit(path)
+            if not current(path):
+                return None
+            if isinstance(answer, bytes):
+                recording = set_mount_context(mount.mount_id)
+                try:
+                    record(
+                        name,
+                        call.path.virtual,
+                        str(mount.vfs.name),
+                        len(answer),
+                        start_op(),
+                        fingerprint=entry.stat.fingerprint
+                        if entry.stat
+                        else None,
+                        revision=entry.stat.revision if entry.stat else None,
+                    )
+                finally:
+                    reset_caller(recording)
+            return result
+        finally:
+            reset_caller(token)
 
     async def _perform(
         self,
@@ -2800,7 +3177,9 @@ class Dispatcher:
         writes its destination as a write does, through a link at the
         final name; a rename moves the name itself. A copy whose two ends
         then name one file is refused: a backend that replaces its
-        destination would delete the source first.
+        destination would delete the source first. A write can pin an
+        ``expected_target`` across an await. Compare it to the final
+        destination of this same walk, after checking the typed path.
 
         Args:
             call (_Call): the walked op; its ``path`` becomes the target.
@@ -2831,6 +3210,10 @@ class Dispatcher:
             # The walk checked the link's own name; the link reaches a
             # path a machine may have changed.
             self._refuse_machine_changed(call.path.virtual)
+        if call.name == "write":
+            expected = call.kwargs.pop("expected_target", None)
+            if expected is not None and call.path.virtual != expected:
+                raise eacces(call.typed.virtual)
         if call.dst is not None:
             call.dst = call.kwargs["dst"] = call.slots[WHICH_DST][2]
             self._refuse_machine_changed(call.dst.virtual)
@@ -3074,7 +3457,7 @@ class Dispatcher:
             _session_id(call.caller),
             coded_only=call.rule_gate is not None,
         ) or (
-            call.name in {"dir_copy", "files_containing"}
+            call.name in {"dir_copy", "files_containing", "search_files"}
             and await policies.wants_for("post_vfs", _session_id(call.caller))
         )
 
@@ -3154,8 +3537,16 @@ class Dispatcher:
         return manager is not None and await manager.is_cached(call.path)
 
     async def _judge_held(
-        self, call: _Call, held: bytes | FileStat
-    ) -> bytes | FileStat:
+        self,
+        call: _Call,
+        held: bytes | FileStat,
+        *,
+        current: Callable[[PathSpec], bool] | None = None,
+        prepare: Callable[
+            [bytes | FileStat], Awaitable[bytes | FileStat | None]
+        ]
+        | None = None,
+    ) -> bytes | FileStat | None:
         """Judge bytes or a row its caller already holds, as a cache hit.
 
         A runtime descriptor and a kernel mount's handle keep what they
@@ -3167,8 +3558,14 @@ class Dispatcher:
         Args:
             call (_Call): the walked read or stat.
             held (bytes | FileStat): what the caller would answer with.
+            current (Callable[[PathSpec], bool] | None): recheck a search
+                hit's freshness across awaits.
+            prepare (Callable | None): apply cache precedence or overlay
+                metadata to an internally held answer after admission.
         """
         self._follow(call)
+        if current is not None and not current(call.path):
+            return None
         mount = self._namespace.try_mount_for(call.path.virtual)
         mark = (
             declared(type(mount.vfs), call.name) if mount is not None else None
@@ -3178,10 +3575,13 @@ class Dispatcher:
             await boundary.admit(mark, call.path, False)
         else:
             boundary = await self._admit(call, mount, mark)
+        answer = held if prepare is None else await prepare(held)
+        if answer is None or (current is not None and not current(call.path)):
+            return None
         _memory_answered(
-            call.report, len(held) if isinstance(held, bytes) else 0
+            call.report, len(answer) if isinstance(answer, bytes) else 0
         )
-        return await boundary.complete(mark, call.path, call.write, held)
+        return await boundary.complete(mark, call.path, call.write, answer)
 
     async def _serve_cached(
         self,
@@ -3269,9 +3669,10 @@ class Dispatcher:
         read are not kept. A ranged read comes from the store only where
         the store can serve one; elsewhere the read op would fetch the
         whole file and slice it for every range, so the whole file is
-        read once, kept, and each range sliced from it. The op is
-        resolved only once the mount is ready, so a renderer can land
-        after this check; the fill asks again before it keeps anything.
+        read once, kept, and each range sliced from it. A raw read uses
+        the store's range support even when the file has a renderer.
+        A renderer can register while the mount opens, so the fill
+        checks again before keeping any bytes.
 
         Args:
             call (_Call): the admitted op.
@@ -3283,10 +3684,7 @@ class Dispatcher:
             and not call.direct
             and call.name in DISPATCH_READ_OPS
             and size != 0
-            and (
-                (offset, size) == (0, None)
-                or not mount.reads_ranges(call.path.virtual)
-            )
+            and ((offset, size) == (0, None) or not mount.vfs.reads_ranges)
             and not call.renders_read(mount)
         ):
             return mount.cache_manager
@@ -4814,6 +5212,7 @@ class Dispatcher:
         # whole table, a filter it ignores), so every hit is checked.
         if (
             call.name in HIDE_FILTERED_OPS
+            and call.name != "search_files"
             and result is not None
             and (
                 call.name != "read_tree"
@@ -5822,9 +6221,17 @@ class Dispatcher:
         boundary = self._boundary(mount, caller)
         write = name in POLICY_WRITE_OPS
         await boundary.admit(CALLS[name], path, write)
-        await self._xattr_target(mount, path, caller.visibility)
+        stat = await self._xattr_target(mount, path, caller.visibility)
         stored = self._namespace.xattrs(path.virtual)
         attr = str(kwargs.get("name", ""))
+        if mount is not None and attr in mount.vfs.stat_xattrs:
+            if write:
+                raise eacces(path.virtual)
+            field = mount.vfs.stat_xattrs[attr]
+            value = stat.extra.get(field) if stat is not None else None
+            if not isinstance(value, str) or not value:
+                raise no_xattr(path)
+            stored[attr] = value.encode()
         result: bytes | list[str] | None = None
         if name == "listxattr":
             result = sorted(stored)
@@ -5888,8 +6295,8 @@ class Dispatcher:
 
     async def _xattr_target(
         self, mount: MountEntry | None, path: PathSpec, vis: Visibility | None
-    ) -> None:
-        """Settle that an attribute op's path exists, which it answers first.
+    ) -> FileStat | None:
+        """Check that an attribute target exists and return its backend stat.
 
         A link node's own attributes and a directory that exists only in
         the namespace have no backend behind them; anything else the
@@ -5901,7 +6308,7 @@ class Dispatcher:
             vis (Visibility | None): the session's view.
         """
         if self._namespace.is_link(path.virtual):
-            return
+            return None
         stat: FileStat | None = None
         missing: OSError | None = None
         if mount is not None:
@@ -5914,7 +6321,7 @@ class Dispatcher:
         if stat is not None or isinstance(
             self._namespace_result("stat", path.virtual, vis), FileStat
         ):
-            return
+            return stat
         if mount is None:
             raise no_mount(path.virtual)
         if isinstance(missing, NotADirectoryError):

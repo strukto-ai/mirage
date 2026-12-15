@@ -44,8 +44,10 @@ from mirage.io import IOResult
 from mirage.io.stream import materialize
 from mirage.io.types import ByteSource, CommandOutput
 from mirage.policy import resolve_limit
+from mirage.policy.match.grammar import flag_facts
+from mirage.policy.types import FlagFact
 from mirage.runtime.base import Runtime
-from mirage.runtime.language import LanguageRuntime
+from mirage.runtime.machine.runtime import RemoteRuntime
 from mirage.runtime.routing import runtime_for_script
 from mirage.runtime.types import OutputFn, RunResult, ScriptSource, ShellFn
 from mirage.runtime.workspace import WorkspaceRuntime
@@ -55,6 +57,7 @@ from mirage.types import FileType, Limit, PathSpec, Producer, word_text
 from mirage.utils.ids import IdSource, SystemIdSource
 from mirage.view.types import FollowOperands, SessionView
 from mirage.workspace.cli.types import CLIInstall
+from mirage.workspace.executor.command.external import execute_program
 from mirage.workspace.executor.command.flags import option_error, parse_flags
 from mirage.workspace.executor.command.handler import (
     answered,
@@ -74,19 +77,31 @@ def _select_runtime(
     prog: str,
     leaf: CLI,
     entries: list[Runtime[Any]],
-) -> tuple[LanguageRuntime[Any] | None, IOResult | None]:
-    """Pick the workspace entry that runs a script leaf.
+) -> tuple[Runtime[Any] | None, IOResult | None]:
+    """Pick the workspace entry that runs a program or script leaf.
 
-    The leaf names the machine it runs on and, optionally, the runtime
+    A machine program needs that exact machine, regardless of captures.
+    A script names the machine it runs on and, optionally, the runtime
     there; the first entry on that machine speaking the script's
     language serves (runtime_for_script). A miss names the world so the
     fix (add an entry, or place the script elsewhere) is visible (127).
 
     Args:
         prog (str): display path for message attribution.
-        leaf (CLI): the script-bearing node.
+        leaf (CLI): the script or machine program to run.
         entries (list[Runtime]): the workspace's ordered world.
     """
+    if leaf.program is not None:
+        for entry in entries:
+            if (
+                isinstance(entry, RemoteRuntime)
+                and entry.name == leaf.machine
+                and entry.default_machine == leaf.machine
+            ):
+                return entry, None
+        return None, _missing(
+            f"{prog}: no machine {leaf.machine!r} runs programs"
+        )
     script = leaf.script
     if script is None:
         raise RuntimeError(
@@ -125,11 +140,36 @@ def _missing(message: str) -> IOResult:
     )
 
 
+async def _program_output(
+    ctx: Context,
+    program: str,
+    runtime: Runtime[Any],
+    prog: str,
+    settle: Callable[[Runtime[Any]], Awaitable[None]] | None,
+) -> CommandOutput:
+    async def run(output: OutputFn, errors: OutputFn) -> RunResult:
+        try:
+            return await execute_program(
+                runtime,
+                prog,
+                [program, *ctx.argv],
+                ctx,
+                "process",
+                output,
+                errors,
+            )
+        finally:
+            if settle is not None:
+                await settle(runtime)
+
+    return run_output(run, stdin=ctx.stdin)
+
+
 async def _script_output(
     config: Any,
     ctx: Context,
     script: ScriptSource,
-    runtime: LanguageRuntime[Any],
+    runtime: Runtime[Any],
     prog: str,
     settle: Callable[[Runtime[Any]], Awaitable[None]] | None,
 ) -> CommandOutput:
@@ -221,24 +261,6 @@ class CLIContext:
     ids: IdSource = field(default_factory=SystemIdSource)
 
 
-def reaches_service(spec: CLI) -> bool:
-    """Whether this CLI reaches a service past the dispatcher.
-
-    Its write verbs then go past the dispatcher's per-path invalidation,
-    so the mounts its client may reach drop their caches after one
-    (``MountRegistry.drop_caches``). A configured CLI can declare that
-    it writes exclusively through the session VFS, where the dispatcher
-    enforces path policy and invalidates the affected mount itself.
-    Account and script CLIs may also write to a service directly.
-
-    Args:
-        spec (CLI): the installed root.
-    """
-    return spec.script is not None or (
-        spec.config_model is not None and not spec.vfs_only
-    )
-
-
 async def handle_cli(
     install: CLIInstall,
     parts: list[str | PathSpec],
@@ -313,9 +335,9 @@ class LeafCall:
         texts (list[str]): the text operands.
         warnings (list[str]): what the parse warned about, said ahead of
             the leaf's own stderr.
-        options (tuple[str, ...]): the options the line carries at every
-            level, by canonical spelling, typed or filled from the
-            environment, which the handler's ``write_when`` reads.
+        options (tuple[str | FlagFact, ...]): the options the line carries
+            at every level, by canonical spelling, typed or filled from the
+            environment. Include values only for a ``write_if`` predicate.
     """
 
     head: str
@@ -329,7 +351,7 @@ class LeafCall:
     paths: list[PathSpec]
     texts: list[str]
     warnings: list[str]
-    options: tuple[str, ...] = ()
+    options: tuple[str | FlagFact, ...] = ()
 
 
 async def walk_leaf(
@@ -507,6 +529,8 @@ async def walk_leaf(
         # Only the injected flag is dropped; a leaf that declared
         # --help itself is handed the value it asked for.
         kw.pop("help", None)
+    handler = cli.handlers[" ".join(result.path)]
+    options = (*result.present, *parsed.typed_dests, *parsed.env_dests)
     return LeafCall(
         head=name,
         cmd_str=cmd_str,
@@ -514,12 +538,21 @@ async def walk_leaf(
         prog=prog,
         path=result.path,
         leaf=leaf,
-        handler=cli.handlers[" ".join(result.path)],
+        handler=handler,
         flags=kw,
         paths=list(parsed.paths),
         texts=list(parsed.texts),
         warnings=list(parsed.warnings),
-        options=(*result.present, *parsed.typed_dests, *parsed.env_dests),
+        options=options
+        if handler.write_if is None
+        else flag_facts(
+            {
+                key: kw[flag_kwarg_name(key)]
+                for key in options
+                if flag_kwarg_name(key) in kw
+            },
+            options,
+        ),
     )
 
 
@@ -632,8 +665,8 @@ async def _run_cli(
         return walked
     prog = walked.prog
     binding = walked.handler
-    runtime: LanguageRuntime[Any] | None = None
-    if install.cli.script is not None:
+    runtime: Runtime[Any] | None = None
+    if install.cli.script is not None or install.cli.program is not None:
         runtime, refused = _select_runtime(
             prog, install.cli, context.entries or []
         )
@@ -651,7 +684,7 @@ async def _run_cli(
                 ),
             )
     elif binding.fn is None:
-        # _validate_cli guarantees fn XOR subcommands XOR script and
+        # _validate_cli enforces a single source for each node and
         # walk only returns handler-bearing nodes as leaf; reaching
         # this is a bug.
         raise RuntimeError(
@@ -669,7 +702,12 @@ async def _run_cli(
 
     async def run(ctx: Context) -> CommandFnResult:
         body: Awaitable[CommandOutput]
-        if install.cli.script is not None:
+        if install.cli.program is not None:
+            assert runtime is not None
+            body = _program_output(
+                ctx, install.cli.program, runtime, prog, context.settle
+            )
+        elif install.cli.script is not None:
             assert runtime is not None
             body = _script_output(
                 install.config,
@@ -699,7 +737,14 @@ async def _run_cli(
         return await run_handler(
             body,
             prog,
-            Producer(command=prog, declared=binding.limit),
+            Producer(
+                command=prog,
+                declared=binding.limit,
+                native=install.cli.program is not None,
+                machine=runtime.machine
+                if isinstance(runtime, RemoteRuntime)
+                else None,
+            ),
             cli_voice(prog),
             drop=drop_caches if binding.writes(walked.options) else None,
             vfs=ctx.vfs,

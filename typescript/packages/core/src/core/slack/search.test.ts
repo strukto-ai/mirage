@@ -19,8 +19,8 @@ import { Limit, MountMode } from '../../types.ts'
 import { SlackVFS } from '../../vfs/slack/slack.ts'
 import { Mount } from '../../workspace/mount/spec.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
-import type { JsonValue } from '../../../tests/fixtures/kit_fake.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import type { JsonValue } from '../../../tests/fixtures/simworld_server.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import {
   LISTING,
   SEARCH_FILES,

@@ -1,0 +1,17 @@
+{"id":"U7","name":"priya","realName":"Priya Nair","email":"priya@kestrel.example.com"}
+{"id":"U8","name":"marcus","realName":"Marcus Webb","email":"marcus@kestrel.example.com"}
+{"id":"U1","name":"alice","realName":"Alice Anderson","email":"alice@kestrel.example.com"}
+{"id":"U2","name":"bob","realName":"Bob Brown","email":"bob@kestrel.example.com"}
+{"id":"U3","name":"carol","realName":"Carol Clark","email":"carol@kestrel.example.com"}
+{"id":"U4","name":"dave","realName":"Dave Davis","email":"dave@kestrel.example.com"}
+{"id":"U11","name":"henry","realName":"Henry Ho","email":"henry@kestrel.example.com"}
+{"id":"U13","name":"jack","realName":"Jack Jones","email":"jack@kestrel.example.com"}
+{"id":"U14","name":"kara","realName":"Kara King","email":"kara@kestrel.example.com"}
+{"id":"U16","name":"mia","realName":"Mia Moore","email":"mia@kestrel.example.com"}
+{"id":"U17","name":"noah","realName":"Noah Nguyen","email":"noah@kestrel.example.com"}
+{"id":"U6","name":"erin","realName":"Erin Evans","email":"erin@kestrel.example.com","deleted":true}
+{"id":"U9","name":"frank","realName":"Frank Foster","email":"frank@kestrel.example.com","deleted":true}
+{"id":"U10","name":"grace","realName":"Grace Green","email":"grace@kestrel.example.com","deleted":true}
+{"id":"U12","name":"iris","realName":"Iris Ito","email":"iris@kestrel.example.com","deleted":true}
+{"id":"U15","name":"liam","realName":"Liam Lee","email":"liam@kestrel.example.com","deleted":true}
+{"id":"U5","name":"buildbot","realName":"Build Bot","email":"buildbot@kestrel.example.com","isBot":true}

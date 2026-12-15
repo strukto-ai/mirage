@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { YieldBudget } from '../../io/yield_budget.ts'
 import type { PathSpec } from '../../types.ts'
 import { type Clock, SystemClock } from '../../utils/clock.ts'
 import { underPath } from '../../utils/key_prefix.ts'
@@ -20,7 +21,7 @@ import { rstripSlash } from '../../utils/slash.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { KeyLock } from '../lock.ts'
 import { CacheEntry, Holds } from './entry.ts'
-import { Invalidation, withFillGuard } from './invalidation.ts'
+import { Invalidation, type Stamp } from './invalidation.ts'
 import { type FileCacheMixin, validateMaxDrainBytes } from './mixin.ts'
 import { tokenOrNull } from './utils.ts'
 
@@ -74,7 +75,9 @@ export class RAMFileCacheStore extends RAMVFS implements FileCacheMixin {
   }
 
   snapshotEntries(): { key: string; entry: CacheEntry }[] {
-    return [...this.entries.entries()].map(([key, entry]) => ({ key, entry }))
+    const snapshot: { key: string; entry: CacheEntry }[] = []
+    for (const [key, entry] of this.entries) snapshot.push({ key, entry })
+    return snapshot
   }
 
   /**
@@ -83,15 +86,16 @@ export class RAMFileCacheStore extends RAMVFS implements FileCacheMixin {
    * does not fit keeps no older copy of its key.
    */
   loadEntry(key: string, data: Uint8Array, entry: CacheEntry): void {
+    if (entry.size !== data.byteLength) return
     this.dropEntry(key)
     if (this.limit === 0 || entry.size > this.limit) return
     this.store.files.set(key, data)
     this.entries.set(key, entry)
     this.size += entry.size
-    while (this.size > this.limit) {
-      const oldest = this.entries.keys().next().value
-      if (oldest === undefined) break
+    if (this.size <= this.limit) return
+    for (const oldest of this.entries.keys()) {
       this.dropEntry(oldest)
+      if (this.size <= this.limit) break
     }
   }
 
@@ -100,33 +104,36 @@ export class RAMFileCacheStore extends RAMVFS implements FileCacheMixin {
   }
 
   async getVersioned(key: string): Promise<[Uint8Array, string | null] | null> {
-    // The data, and whether an expiry left a version to evict around.
-    const [data, kept] = await this.lock.withLock(
-      key,
-      (): Promise<[[Uint8Array, string | null] | null, boolean]> => {
-        const entry = this.entries.get(key)
-        if (!entry?.hasBytes) return Promise.resolve([null, false])
-        if (entry.isExpired(this.seconds())) {
-          this.dropEntry(key)
-          // A kept version outlives its bytes, as redis's meta key does.
-          if (
-            entry.holds === Holds.BYTES_AND_VERSION &&
-            entry.fingerprint !== null &&
-            entry.fingerprint !== ''
-          ) {
-            this.putVersion(key, entry.fingerprint)
-            return Promise.resolve([null, true])
-          }
-          return Promise.resolve([null, false])
-        }
-        this.entries.delete(key)
-        this.entries.set(key, entry)
-        const bytes = this.store.files.get(key)
-        return Promise.resolve([bytes === undefined ? null : [bytes, entry.fingerprint], false])
-      },
+    // The lookup and LRU update never suspend. Join an existing queue
+    // so a read cannot pass an earlier writer.
+    const result = this.lock.held(key)
+      ? await this.lock.withLock(key, this.readEntry.bind(this, key))
+      : this.readEntry(key)
+    if (result instanceof CacheEntry) {
+      if (this.size > this.limit) await this.evict()
+      return null
+    }
+    return result
+  }
+
+  private readEntry(key: string): [Uint8Array, string | null] | CacheEntry | null {
+    const entry = this.entries.get(key)
+    if (!entry?.hasBytes) return null
+    if (entry.ttl === null || !entry.isExpired(this.seconds())) {
+      this.entries.delete(key)
+      this.entries.set(key, entry)
+      const bytes = this.store.files.get(key)
+      return bytes === undefined ? null : [bytes, entry.fingerprint]
+    }
+    this.dropEntry(key)
+    // Only a version installed by this read can need eviction.
+    if (
+      entry.holds === Holds.BYTES_AND_VERSION &&
+      entry.fingerprint !== null &&
+      entry.fingerprint !== ''
     )
-    if (kept) await this.evict()
-    return data
+      return this.putVersion(key, entry.fingerprint)
+    return null
   }
 
   // The cache's own key test, part of `FileCacheMixin` and not a driver verb:
@@ -138,102 +145,124 @@ export class RAMFileCacheStore extends RAMVFS implements FileCacheMixin {
       entry !== undefined && entry.hasBytes && !entry.isExpired(this.seconds()),
     )
   }
-  async set(
+
+  set(
     key: string,
     data: Uint8Array,
     options: { fingerprint?: string | null; ttl?: number | null } = {},
   ): Promise<void> {
-    // Stamped before waiting on the lock: bytes read before an
-    // invalidation are stale even when the lock was granted after it.
-    await withFillGuard(this.invalidation, [key], async (isLive) => {
-      await this.lock.withLock(key, async () => {
-        if (!isLive(key)) return
-        this.dropEntry(key)
-        const entry = new CacheEntry({
-          size: data.byteLength,
-          cachedAt: this.seconds(),
-          fingerprint: tokenOrNull(options.fingerprint),
-          ttl: options.ttl ?? null,
-        })
-        this.entries.set(key, entry)
-        this.store.files.set(key, data)
-        this.size += entry.size
-        return Promise.resolve()
-      })
+    return this.fill(key, data, options.fingerprint, options.ttl)
+  }
+
+  async keepFingerprints(fingerprints: Readonly<Record<string, string>>): Promise<void> {
+    for (const [key, fingerprint] of Object.entries(fingerprints)) {
+      await this.fill(key, fingerprint)
+    }
+  }
+
+  private async fill(
+    key: string,
+    value: Uint8Array | string,
+    fingerprint: string | null = null,
+    ttl: number | null = null,
+  ): Promise<void> {
+    // Stamp before waiting so an intervening invalidation discards
+    // the bytes a queued writer read earlier.
+    const stamp = this.invalidation.enter(key)
+    let added: CacheEntry | null
+    try {
+      const install = this.install.bind(this, key, stamp, value, fingerprint, ttl)
+      added = await this.lock.withLock(key, install)
+    } finally {
+      this.invalidation.leave(key)
+    }
+    if (added !== null && this.size > this.limit) await this.evict()
+  }
+
+  private install(
+    key: string,
+    stamp: Stamp,
+    value: Uint8Array | string,
+    fingerprint: string | null,
+    ttl: number | null,
+  ): CacheEntry | null {
+    if (this.invalidation.stale(key, stamp)) return null
+    if (typeof value === 'string') return this.setVersion(key, value)
+    this.dropEntry(key)
+    const entry = new CacheEntry({
+      size: value.byteLength,
+      cachedAt: this.seconds(),
+      fingerprint: tokenOrNull(fingerprint),
+      ttl,
     })
-    await this.evict()
+    this.entries.set(key, entry)
+    this.store.files.set(key, value)
+    this.size += entry.size
+    return entry
+  }
+
+  private setVersion(key: string, fingerprint: string): CacheEntry | null {
+    const entry = this.entries.get(key)
+    if (entry?.hasBytes && !entry.isExpired(this.seconds())) {
+      if (entry.fingerprint === fingerprint) {
+        const { size, cachedAt, ttl } = entry
+        this.entries.set(
+          key,
+          new CacheEntry({ size, cachedAt, fingerprint, ttl, holds: Holds.BYTES_AND_VERSION }),
+        )
+      }
+      return null
+    }
+    this.dropEntry(key)
+    return this.putVersion(key, fingerprint)
+  }
+
+  private removeEntry(key: string): void {
+    // Invalidate under the lock so a writer queued behind this removal
+    // can see that its bytes predate the removal.
+    this.invalidation.invalidate(key)
+    this.dropEntry(key)
   }
 
   async remove(
     key: string,
     options: { subtree?: boolean; excluded?: readonly string[] } = {},
   ): Promise<void> {
-    await this.lock.withLock(key, () => {
-      // Advanced here, when the removal takes effect, not when it was
-      // called: a writer queued behind it took its stamp before this ran,
-      // and only a later invalidation tells it its bytes predate the
-      // removal. Per key: a fill of another key still hashing is not this
-      // removal's business.
-      this.invalidation.invalidate(key)
-      this.dropEntry(key)
-      this.lock.discard(key)
-      return Promise.resolve()
-    })
+    await this.lock.withLock(key, this.removeEntry.bind(this, key))
     if (options.subtree !== true) return
     const prefix = rstripSlash(key) + '/'
     const excluded = options.excluded ?? []
     // Before the removals below: a fill in flight under the prefix has no
     // entry yet, so only its registration can name it.
     this.invalidation.invalidatePrefix(prefix, excluded)
-    const keys = [...this.entries.keys()].filter(
-      (k) => k.startsWith(prefix) && !excluded.some((boundary) => underPath(k, boundary)),
-    )
+    const keys: string[] = []
+    for (const k of this.entries.keys()) {
+      if (k.startsWith(prefix) && !this.excluded(k, excluded)) keys.push(k)
+    }
     for (const below of keys) await this.remove(below)
   }
-  sizes(keys: readonly string[]): Promise<(number | null)[]> {
-    const now = this.seconds()
-    return Promise.resolve(
-      keys.map((key) => {
-        const entry = this.entries.get(key)
-        return entry !== undefined && entry.hasBytes && !entry.isExpired(now) ? entry.size : null
-      }),
-    )
-  }
-  fingerprints(keys: readonly string[]): Promise<(string | null)[]> {
-    return Promise.resolve(keys.map((key) => this.entries.get(key)?.fingerprint ?? null))
-  }
-  async keepFingerprints(fingerprints: Readonly<Record<string, string>>): Promise<void> {
-    for (const [key, fingerprint] of Object.entries(fingerprints)) {
-      await this.setVersion(key, fingerprint)
+
+  private excluded(key: string, boundaries: readonly string[]): boolean {
+    for (const boundary of boundaries) {
+      if (underPath(key, boundary)) return true
     }
+    return false
   }
 
-  private async setVersion(key: string, fingerprint: string): Promise<void> {
-    await withFillGuard(this.invalidation, [key], async (isLive) => {
-      await this.lock.withLock(key, () => {
-        if (!isLive(key)) return Promise.resolve()
-        const entry = this.entries.get(key)
-        if (entry !== undefined && entry.hasBytes && !entry.isExpired(this.seconds())) {
-          if (entry.fingerprint === fingerprint) {
-            this.entries.set(
-              key,
-              new CacheEntry({
-                size: entry.size,
-                cachedAt: entry.cachedAt,
-                fingerprint: entry.fingerprint,
-                ttl: entry.ttl,
-                holds: Holds.BYTES_AND_VERSION,
-              }),
-            )
-          }
-          return Promise.resolve()
-        }
-        this.dropEntry(key)
-        this.putVersion(key, fingerprint)
-        return Promise.resolve()
-      })
-    })
-    await this.evict()
+  sizes(keys: readonly string[]): Promise<(number | null)[]> {
+    const now = this.seconds()
+    const sizes: (number | null)[] = []
+    for (const key of keys) {
+      const entry = this.entries.get(key)
+      sizes.push(entry?.hasBytes && !entry.isExpired(now) ? entry.size : null)
+    }
+    return Promise.resolve(sizes)
+  }
+
+  fingerprints(keys: readonly string[]): Promise<(string | null)[]> {
+    const tokens: (string | null)[] = []
+    for (const key of keys) tokens.push(this.entries.get(key)?.fingerprint ?? null)
+    return Promise.resolve(tokens)
   }
 
   private dropEntry(key: string): void {
@@ -245,7 +274,7 @@ export class RAMFileCacheStore extends RAMVFS implements FileCacheMixin {
     this.store.files.delete(key)
   }
 
-  private putVersion(key: string, fingerprint: string): void {
+  private putVersion(key: string, fingerprint: string): CacheEntry {
     const version = new CacheEntry({
       size: key.length + fingerprint.length,
       cachedAt: this.seconds(),
@@ -254,6 +283,7 @@ export class RAMFileCacheStore extends RAMVFS implements FileCacheMixin {
     })
     this.entries.set(key, version)
     this.size += version.size
+    return version
   }
 
   isFresh(key: string, remoteFingerprint: string): Promise<boolean> {
@@ -278,21 +308,33 @@ export class RAMFileCacheStore extends RAMVFS implements FileCacheMixin {
     this.entries.clear()
     this.store.files.clear()
     this.size = 0
-    this.lock.clear()
     return Promise.resolve()
   }
 
+  private evictOldest(key: string): void {
+    // A prior read may have promoted the key while we waited.
+    if (this.size > this.limit && this.entries.keys().next().value === key) this.dropEntry(key)
+  }
+
   private async evict(): Promise<void> {
-    while (this.size > this.limit && this.entries.size > 0) {
-      const firstKey = this.entries.keys().next().value
-      if (firstKey === undefined) break
-      await this.lock.withLock(firstKey, () => {
-        const entry = this.entries.get(firstKey)
-        if (entry === undefined) return Promise.resolve()
-        this.dropEntry(firstKey)
-        return Promise.resolve()
-      })
-      this.lock.discard(firstKey)
+    let budget: YieldBudget | undefined
+    let batch = 0
+    // Reuse the iterator for uninterrupted drops, restart after a lock wait.
+    let keys = this.entries.keys()
+    while (this.size > this.limit) {
+      const key = keys.next().value
+      if (key === undefined) return
+      if (!this.lock.held(key)) this.dropEntry(key)
+      else {
+        await this.lock.withLock(key, this.evictOldest.bind(this, key))
+        keys = this.entries.keys()
+      }
+      if (++batch === 512 && this.size > this.limit) {
+        budget ??= new YieldBudget()
+        const pending = budget.run()
+        if (pending !== undefined) await pending
+        batch = 0
+      }
     }
   }
 }

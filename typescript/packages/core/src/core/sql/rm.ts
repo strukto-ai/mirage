@@ -65,7 +65,7 @@ export async function rmR(accessor: SqlAccessor, path: PathSpec): Promise<void> 
     inos.push(node.ino)
     statements.push(touched(byIno(parent.ino), nowStamp(accessor)))
   }
-  await accessor.batch([...statements, ...dropInodes(inos)])
+  await accessor.batch([...statements, ...dropInodes(accessor, inos)])
   if (parent !== null && (await accessor.query(SQL.hasEntry, [parent.ino, leaf(w)])).length > 0) {
     throw enotempty(path)
   }

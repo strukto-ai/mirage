@@ -84,7 +84,7 @@ from tests.fixtures.graph_drive import DRIVE_NAME, ONEDRIVE, GraphDrive
 from tests.fixtures.handed import ListFn, entry_at
 from tests.fixtures.hf_bucket import HfBucket
 from tests.fixtures.hub_repo import blob_oid, made_repo, xet_hash
-from tests.fixtures.kit_fake import KitRun, LoopThread
+from tests.fixtures.simworld_server import LoopThread, Run
 from tests.fixtures.vfs_io import vfs_over
 
 S3_FAMILY = (
@@ -276,7 +276,7 @@ class Fake:
     fetches: Callable[[], int]
     rewrite: Callable[[bytes], None]
     # What the reads reached that they should not, asked when called: the
-    # in-process fakes keep a list, the kit fakes ask their request list.
+    # in-process fakes keep a list, the simworld fakes ask their request list.
     reach: Callable[[], list[str]]
     read_mod: ModuleType
     # None when the backend answers a whole read with its bytes, which then
@@ -898,7 +898,7 @@ async def _account(kind: type[A], origin: str) -> A:
     return kind(origin)
 
 
-async def _requests_to(run: KitRun, route: tuple[str, str]) -> int:
+async def _requests_to(run: Run, route: tuple[str, str]) -> int:
     return len(await run.params(*route))
 
 
@@ -911,9 +911,7 @@ async def _dropbox_rewrite(
     # request list, which starts again.
     stamp = (await dropbox.metadata(path))["server_modified"]
     await dropbox.put(path, data)
-    await dropbox.run.execute(
-        "UPDATE DropboxItem SET modified = ? WHERE path = ?", stamp, path
-    )
+    await dropbox.run.change_rows("items", {"path": path}, {"modified": stamp})
     await dropbox.run.record_requests()
 
 
@@ -923,9 +921,7 @@ async def _box_rewrite(box: BoxAccount, path: str, data: bytes) -> None:
     file_id = await box.id_of(path)
     stamp = (await box.file_info(file_id))["modified_at"]
     await box.write(path, data)
-    await box.run.execute(
-        "UPDATE BoxItem SET modified = ? WHERE id = ?", stamp, file_id
-    )
+    await box.run.change_rows("items", {"id": file_id}, {"modified": stamp})
     await box.run.record_requests()
 
 
@@ -2346,9 +2342,7 @@ async def _a_same_size_box_rewrite_in_the_same_second_is_refetched_case(
     stamp = (await box.file_info(fid))["modified_at"]
     await box.write(DEEP, CHANGED)
     # The fake's clock moves on every write, so the stamp is set back.
-    await box.run.execute(
-        "UPDATE BoxItem SET modified = ? WHERE id = ?", stamp, fid
-    )
+    await box.run.change_rows("items", {"id": fid}, {"modified": stamp})
     await box.run.record_requests()
     out = await _line(ws, f"cat /m/{DEEP}")
     return out, await box.run.requests(), await _walk(box), fid

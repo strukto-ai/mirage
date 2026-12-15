@@ -78,12 +78,19 @@ async function daemon(
   return { url: `http://127.0.0.1:${String(port)}`, calls }
 }
 
-/** A URL nothing listens on. */
+/**
+ * A URL no daemon answers: its port stays held for the test, each
+ * connection dropped unanswered, since a released port can go to the next
+ * server another test file starts, which would then answer in its place.
+ */
 async function nobody(): Promise<string> {
   const server = createServer()
+  server.on('connection', (socket) => {
+    socket.destroy()
+  })
+  servers.push(server)
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const { port } = server.address() as AddressInfo
-  await stop(server)
   return `http://127.0.0.1:${String(port)}`
 }
 

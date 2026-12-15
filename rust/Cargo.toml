@@ -4,7 +4,7 @@ members = ["fuse", "gh-wasm", "mirage-rs", "msync", "pdf-wasm", "python", "shell
 exclude = ["vendor/grep-regex", "vendor/imara-diff"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/strukto-ai/mirage"
@@ -48,6 +48,14 @@ opt-level = 3
 lto = true
 codegen-units = 1
 strip = true
+
+# Keep pattern parsing and MIME decoding small in the native module too.
+# The matching engine and the command streams retain the release profile.
+[profile.release.package.regex-syntax]
+opt-level = "s"
+
+[profile.release.package.mail-parser]
+opt-level = "s"
 
 # A module that waits on a service, so its whole tree is built for size.
 [profile.wasm-size]

@@ -63,6 +63,7 @@ ALLOWED = frozenset(
         "MIT-0",
         "PSF-2.0",
         "Python-2.0",
+        "Python-2.0.1",
         "Unicode-3.0",
         "Unlicense",
         "Zlib",

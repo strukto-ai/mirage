@@ -1,6 +1,6 @@
 [project]
 name = "mirage-ai"
-version = "0.1.1"
+version = "0.1.2"
 description = "A virtual terminal for AI agents, with a unified virtual filesystem, virtual CLIs and virtual machines behind one shell. S3, Google Drive, Slack, Gmail, GitHub, Notion, Postgres and more appear as files that agents work with the Unix-like commands they already know."
 readme = "README.md"
 license = "Apache-2.0"
@@ -93,7 +93,7 @@ exclude = ["**/__pycache__/**"]
 # Pinned exactly: monty's API is still moving fast (0.0.19 replaced the whole
 # execution model, 0.0.20 split the distribution into client + runtime
 # packages), and upstream pins its own worker binary the same way.
-monty    = ["pydantic-monty==1.6.0"]
+monty    = ["pydantic-monty==1.7.0"]
 ast-grep = ["wasmtime>=46"]
 wasi     = ["wasmtime>=46"]
 quickjs  = ["wasmtime>=46"]
@@ -259,11 +259,16 @@ cache-keys = [
   { file = "../rust/mirage-rs/Cargo.toml" },
   { file = "../rust/mirage-rs/src/**/*.rs" },
   { file = "../rust/mirage-rs/src/utils/generated/*.dfa" },
+  { file = "../rust/msync/Cargo.toml" },
+  { file = "../rust/msync/src/**/*.rs" },
   { file = "../rust/vendor/grep-regex/Cargo.toml" },
   { file = "../rust/vendor/grep-regex/src/**/*.rs" },
   { file = "../rust/vendor/imara-diff/Cargo.toml" },
   { file = "../rust/vendor/imara-diff/src/**/*.rs" },
 ]
+
+[tool.uv.sources]
+simworld = { path = "../world/python", editable = true }
 
 [dependency-groups]
 dev = [
@@ -283,6 +288,7 @@ dev = [
     "typesafe-sdk>=0.7.5",
     "opentelemetry-sdk>=1.45.2",
     "vulture>=2.16",
+    "simworld",
 ]
 
 [tool.pytest.ini_options]
@@ -318,7 +324,7 @@ python_version = "3.12"
 # 27 errors in 5 files, among them six capability slots read off a bare
 # `type` in `gen_specs.py`: the same shape `vfs_facts.ts` was fixed
 # for on the typescript side.
-files = ["mirage", "../scripts"]
+files = ["mirage", "../scripts", "../world/python/simworld"]
 ignore_missing_imports = true
 warn_unused_ignores = true
 warn_redundant_casts = true

@@ -22,7 +22,7 @@ import {
   ROOT,
   spec,
 } from '../../../tests/fixtures/databricks_volume.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { DatabricksVolumeConfig } from '../../vfs/databricks_volume/config.ts'
 import { parseConfigWithSchema } from '../../vfs/secrets.ts'
 import { create } from './create.ts'

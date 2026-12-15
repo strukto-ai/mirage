@@ -18,11 +18,6 @@ the workspace's shell, command log, asks and lifecycle a key away. herdr
 still runs the agent and tracks its state; Mirage holds the files and runs
 the commands.
 
-<div className="my-6">
-  <img noZoom src="/images/agent-herdr-light.svg" alt="In herdr, enter opens Claude Code with mirage-bash, c opens Codex over codex-exec, s opens a shell over SSH, l shows the command log, and a, x, p and d answer asks and manage the workspace, all on one workspace on the Mirage server." className="block dark:hidden w-full" />
-  <img noZoom src="/images/agent-herdr-dark.svg" alt="In herdr, enter opens Claude Code with mirage-bash, c opens Codex over codex-exec, s opens a shell over SSH, l shows the command log, and a, x, p and d answer asks and manage the workspace, all on one workspace on the Mirage server." className="hidden dark:block w-full" />
-</div>
-
 ## Install
 
 Install the Mirage CLI with its SSH extra and herdr 0.9 or later, then the
@@ -65,7 +60,27 @@ The plugin calls `mirage`, `mirage-bash`, `ssh`, `jq`, `claude` and `codex`
 from herdr's `PATH`.
 Set `MIRAGE_BIN` before starting herdr to use another `mirage`.
 
-## Workspaces
+## Local folder
+
+Mirage makes the workspace a folder on the machine that hosts herdr. The
+agent's own shell and tools work in it.
+
+It needs no plugin. Mount the workspace as a folder
+([Claude Code](/home/agents/claude-code#local-folder),
+[Codex](/home/agents/codex#local-folder)) and start the agent in it from any
+herdr pane.
+
+## Workspace
+
+The workspace is separate from the machine that hosts herdr. The agent in a
+pane sends it commands, and they run there.
+
+<div className="my-6">
+  <img noZoom src="/images/agent-herdr-light.svg" alt="In herdr, enter opens Claude Code with mirage-bash, c opens Codex over codex-exec, and s, l and a open the workspace's shell, command log and asks through the mirage CLI, all on one workspace." className="block dark:hidden w-full" />
+  <img noZoom src="/images/agent-herdr-dark.svg" alt="In herdr, enter opens Claude Code with mirage-bash, c opens Codex over codex-exec, and s, l and a open the workspace's shell, command log and asks through the mirage CLI, all on one workspace." className="hidden dark:block w-full" />
+</div>
+
+### Workspaces
 
 `prefix+m` lists the server's workspaces. Pick one by number:
 
@@ -104,7 +119,7 @@ Codex reads its environment from `CODEX_HOME`, so each workspace gets its
 own under herdr's plugin state folder. It links your `auth.json`,
 `config.toml` and `AGENTS.md` from `~/.codex` and keeps its own history.
 
-## Asks
+### Asks
 
 A [command rule](/home/configuration/session#command-rules) with `ask`
 refuses a line and names an ask id. `prefix+a` lists the pending asks of
@@ -112,16 +127,58 @@ every running workspace; pick one and press `a` to allow it once, `s` to
 allow it for the session, or `d` to deny it. The agent's retry then runs, or
 is refused.
 
-## MCP and FUSE
+### MCP
 
-The plugin sends an agent's commands to the workspace. The other two ways
-in need no plugin:
+MCP needs no plugin. Add `mirage mcp -w <workspace>` to the agent
+([Claude Code](/home/agents/claude-code#mcp) with `claude mcp add -s user`,
+[Codex](/home/agents/codex#mcp)), and every pane that runs it gets that
+workspace's tools. Mirage's agent plugins serve their own workspace from
+`.mirage/workspace.yaml` instead.
 
-- **MCP.** Add `mirage mcp -w <workspace>` to the agent
-  ([Claude Code](/home/agents/claude-code#mcp) with `claude mcp add -s user`,
-  [Codex](/home/agents/codex#mcp)), and every pane that runs it gets that
-  workspace's tools. Mirage's agent
-  plugins serve their own workspace from `.mirage/workspace.yaml` instead.
-- **FUSE.** Mount the workspace as a folder
-  ([Claude Code](/home/agents/claude-code#fuse), [Codex](/home/agents/codex#fuse))
-  and start the agent in it from any herdr pane.
+### On another machine
+
+Above, Mirage runs on the machine that hosts herdr. It can run on a
+[server](/home/access/http#launch-a-server) on another machine instead, and
+only the address changes.
+
+<Steps>
+  <Step title="Log in">
+    ```bash
+    mirage login https://mirage.example.com \
+      --token "$MIRAGE_TOKEN" --name remote
+    ```
+
+    The plugin follows the CLI's current context, so `prefix+m` then lists
+    that server's workspaces, and each pane stays on the server it was
+    opened on. A server with browser sign-in needs no `--token`.
+    `mirage context use local` switches back to this computer.
+  </Step>
+  <Step title="Create the workspace">
+    ```yaml workspace.yaml
+    mounts:
+      '/Users/me/project': { vfs: ram, mode: write }
+      /tmp: { vfs: ram, mode: write }
+    ```
+
+    ```bash
+    mirage workspace create workspace.yaml --id demo
+    ```
+
+    The first path is the folder the herdr pane is in. A `disk` mount would
+    be a folder of the server, so this one is `ram`.
+  </Step>
+  <Step title="Open an agent">
+    Press `prefix+m`, pick `demo` by its number, then press `enter` for
+    Claude Code or `c` for Codex.
+  </Step>
+  <Step title="Check it">
+    Ask the agent to run:
+
+    ```bash
+    echo hello-remote > hi.txt && cat hi.txt
+    ```
+
+    It prints `hello-remote`. The file is in the workspace, and no `hi.txt`
+    appears in the folder on this computer.
+  </Step>
+</Steps>

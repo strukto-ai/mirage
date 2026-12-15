@@ -21,7 +21,7 @@ import { backendCommands } from '@struktoai/mirage-core/workspace/mount/backends
 import { describe, expect, it, vi } from 'vitest'
 import { buildVfs } from '../registry.ts'
 import { DiscordVFS } from '@struktoai/mirage-core/vfs/direct/discord'
-import { serve } from '../../../../core/tests/fixtures/kit_fake.ts'
+import { serve } from '../../../../core/tests/fixtures/simworld_server.ts'
 import { CHANNELS, DiscordGuild, GUILDS } from '../../../../core/tests/fixtures/discord_guild.ts'
 
 function jsonResponse(body: unknown): Response {

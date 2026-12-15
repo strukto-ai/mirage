@@ -39,16 +39,21 @@ import tempfile  # noqa: E402
 import traceback  # noqa: E402
 import uuid  # noqa: E402
 import weakref  # noqa: E402
+from collections import Counter  # noqa: E402
+from collections.abc import AsyncIterator, Sequence  # noqa: E402
 from typing import Any, TextIO  # noqa: E402
 from urllib.parse import quote  # noqa: E402
 
 from mirage import (  # noqa: E402
     EXTERNAL_COMMANDS,
+    FileEntry,
+    FileRead,
     MountMode,
     ProcessExecutorMixin,
     Workspace,
 )
 from mirage.cache.file.config import CacheConfig  # noqa: E402
+from mirage.commands.cli.functions import functions_cli  # noqa: E402
 from mirage.commands.cli.specs import cli_spec_for  # noqa: E402
 from mirage.commands.cli.types import CLI  # noqa: E402
 from mirage.commands.config import Context  # noqa: E402
@@ -57,6 +62,7 @@ from mirage.errors import classify  # noqa: E402
 from mirage.execution.process.types import ProcessState  # noqa: E402
 from mirage.fuse.fs import MirageFS  # noqa: E402
 from mirage.mount.core import MountCore  # noqa: E402
+from mirage.observe.context import revision_for  # noqa: E402
 from mirage.observe.record import OpRecord  # noqa: E402
 from mirage.policy import Policy  # noqa: E402
 from mirage.policy.constants import METADATA_OPS  # noqa: E402
@@ -109,7 +115,16 @@ HELPER = os.environ.get("INTEG_RUNTIME_HELPER") == "1"
 # database and a machine's files are every case's. Mirrors run.ts
 # OWN_STORES.
 OWN_STORES = frozenset(
-    {"ram", "shortcuts", "sizeless", "disk", "ssh", "redis", "gdrive"}
+    {
+        "ram",
+        "shortcuts",
+        "indexed",
+        "sizeless",
+        "disk",
+        "ssh",
+        "redis",
+        "gdrive",
+    }
 )
 # What a case's `backends` entry needs on this host before it can run.
 BACKEND_REQUIRES: dict[str, list[str]] = {
@@ -761,11 +776,21 @@ async def _ensure_mongo() -> None:
 class ShortcutRAMVFS(RAMVFS):
     """RAM content exposed through real optional VFS shortcut operations."""
 
-    caches_reads = True
-
-    def __init__(self) -> None:
+    def __init__(self, search_covers_tree: bool) -> None:
         super().__init__()
+        self.search_covers_tree = search_covers_tree
+        self.caches_reads = not search_covers_tree
         self.asked: list[str] = []
+
+    async def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> bytes:
+        # For this fixture the revision token is the saved file content.
+        # All shortcut operations see only the current version.
+        saved = revision_for(path.virtual)
+        if saved is None:
+            return await super().read(path, offset, size)
+        return saved.encode()[offset : None if size is None else offset + size]
 
     def _body(self, name: str, path: PathSpec) -> bytes:
         self.asked.append(name)
@@ -784,8 +809,11 @@ class ShortcutRAMVFS(RAMVFS):
     async def line_count(self, path: PathSpec) -> int:
         return self._body("line_count", path).count(b"\n")
 
-    async def checksum(self, path: PathSpec, algorithm: str) -> str:
-        return hashlib.new(algorithm, self._body("checksum", path)).hexdigest()
+    async def checksum(self, path: PathSpec, algorithm: str) -> str | None:
+        data = self._body("checksum", path)
+        if algorithm.startswith("blake2b-"):
+            return None
+        return hashlib.new(algorithm, data).hexdigest()
 
     async def files_containing(
         self, path: PathSpec, text: str, *, whole_word: bool, ignore_case: bool
@@ -818,12 +846,118 @@ class ShortcutRAMVFS(RAMVFS):
         return stream()
 
 
-def _native_calls(ws: Workspace) -> list[str]:
+class IndexedRAMVFS(RAMVFS):
+    """A complete index with no legacy file or line search shortcuts."""
+
+    search_covers_tree = True
+
+    def __init__(self, spec: dict[str, Any]) -> None:
+        super().__init__()
+        self.walk_limit = spec.get("walk_limit", self.walk_limit)
+        self.search_limit = spec.get("search_limit")
+        self.decline_search: str | None = spec.get("decline_search")
+        self.inline_cap: int | None = spec.get("inline_cap")
+        self.asked: list[str] = []
+        self.results: Counter[str] = Counter()
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        self.asked.append(f"stat {path.virtual}")
+        return await super().stat(path)
+
+    async def readdir(self, path: PathSpec) -> list[FileStat]:
+        self.asked.append(f"readdir {path.virtual}")
+        return await super().readdir(path)
+
+    async def read_tree(
+        self, path: PathSpec, limit: int | None = None
+    ) -> dict[str, FileStat] | None:
+        self.asked.append(f"read_tree {path.virtual}")
+        tree = await super().read_tree(path, limit)
+        if tree is not None:
+            self.results["tree_entries"] += len(tree)
+        return tree
+
+    async def copy(self, src: PathSpec, dst: PathSpec) -> None:
+        self.asked.append(f"copy {src.virtual} {dst.virtual}")
+        await super().copy(src, dst)
+
+    async def read_many(
+        self,
+        paths: Sequence[PathSpec],
+        *,
+        first_lines: int | None = None,
+        last_lines: int | None = None,
+    ) -> AsyncIterator[FileRead]:
+        window = ""
+        if first_lines is not None:
+            window = f" first_lines={first_lines}"
+        if last_lines is not None:
+            window = f" last_lines={last_lines}"
+        names = " ".join(path.virtual for path in paths)
+        self.asked.append(f"read_many{window} {names}")
+        for path in reversed(paths):
+            data = self._store.files.get(path.mount_path)
+            if data is None:
+                continue
+            if first_lines is not None:
+                data = b"".join(data.splitlines(keepends=True)[:first_lines])
+            if last_lines is not None:
+                data = b"".join(data.splitlines(keepends=True)[-last_lines:])
+            stat = await super().stat(path)
+            self.results["batch_files"] += 1
+            yield FileRead(path, data, stat)
+
+    def search_files(
+        self,
+        scope: PathSpec,
+        *,
+        texts: tuple[str, ...],
+        ignore_case: bool,
+        whole_word: bool,
+        inline_bytes: int,
+    ) -> AsyncIterator[FileEntry] | None:
+        flags = ("i" if ignore_case else "") + ("w" if whole_word else "")
+        mode = f" -{flags}" if flags else ""
+        self.asked.append(
+            f"search_files {scope.virtual}{mode} {'|'.join(texts)}"
+        )
+        if scope.virtual == self.decline_search or any(
+            len(text) < 3 for text in texts
+        ):
+            return None
+        terms = tuple(t.casefold() if ignore_case else t for t in texts)
+        if self.inline_cap is not None:
+            inline_bytes = min(inline_bytes, self.inline_cap)
+        return self._candidates(scope, terms, ignore_case, inline_bytes)
+
+    async def _candidates(
+        self,
+        scope: PathSpec,
+        terms: tuple[str, ...],
+        ignore_case: bool,
+        remaining: int,
+    ) -> AsyncIterator[FileEntry]:
+        prefix = scope.mount_path.rstrip("/") + "/"
+        for key, data in self._store.files.items():
+            if not key.startswith(prefix):
+                continue
+            body = data.decode()
+            if ignore_case:
+                body = body.casefold()
+            if any(term in body for term in terms):
+                path = mounted_path(scope, key)
+                content = data if len(data) <= remaining else None
+                remaining -= len(content or b"")
+                stat = await super().stat(path)
+                self.results["search_hits"] += 1
+                yield FileEntry(path, stat, content)
+
+
+def _native_logs(ws: Workspace) -> list[list[str]]:
     return [
-        name
+        entry.vfs.asked
         for entry in ws.mounts()
-        if isinstance(entry.vfs, ShortcutRAMVFS)
-        for name in entry.vfs.asked
+        if isinstance(entry.vfs, (ShortcutRAMVFS, IndexedRAMVFS))
     ]
 
 
@@ -896,7 +1030,9 @@ class FailingRAMVFS(RAMVFS):
 async def _build_vfs(spec: dict[str, Any], run_id: str) -> Any:
     kind = spec["vfs"]
     if kind == "shortcuts":
-        return ShortcutRAMVFS()
+        return ShortcutRAMVFS(spec.get("search_covers_tree", False))
+    if kind == "indexed":
+        return IndexedRAMVFS(spec)
     if kind == "sizeless":
         return SizelessRAMVFS()
     if kind == "ram":
@@ -973,18 +1109,26 @@ async def _build_vfs(spec: dict[str, Any], run_id: str) -> Any:
 
 
 def _install_clis(ws: Workspace, clis: dict[str, Any]) -> None:
-    """Install the world's script CLIs, the yaml ``clis:`` shape inline.
+    """Install the world's script CLIs, with inline source.
 
     Each entry embeds its program instead of naming a file, the same
     way the route policy embeds its program here; cli.sh writes them
-    back out to files to drive the yaml path.
+    back out to files to drive the yaml path. An entry with
+    ``functions`` embeds a functions file the same way.
 
     Args:
         ws (Workspace): the workspace being built.
         clis (dict[str, Any]): head word -> {script, language, machine,
-            runtime, config}.
+            runtime, config}, or {functions, machine}.
     """
     for name, entry in clis.items():
+        if "functions" in entry:
+            ws.register_cli(
+                name,
+                functions_cli(entry["functions"]),
+                code_mode=entry.get("code_mode", True),
+            )
+            continue
         spec = CLI(
             spec=CommandSpec(name=name),
             script=ScriptSource(
@@ -993,7 +1137,12 @@ def _install_clis(ws: Workspace, clis: dict[str, Any]) -> None:
             machine=entry.get("machine", IN_PROCESS),
             runtime=entry.get("runtime"),
         )
-        ws.register_cli(name, spec, entry.get("config"))
+        ws.register_cli(
+            name,
+            spec,
+            entry.get("config"),
+            code_mode=entry.get("code_mode", True),
+        )
 
 
 def _track_reads(vfs: BaseVFS) -> None:
@@ -1017,6 +1166,21 @@ def _backend_reads(ws: Workspace) -> list[str]:
     ]
 
 
+def _backend_counts(ws: Workspace) -> Counter[str]:
+    counts: Counter[str] = Counter()
+    for entry in ws.mounts():
+        vfs = entry.vfs
+        if vfs in BACKEND_READS:
+            counts["read"] += len(BACKEND_READS[vfs])
+        if isinstance(vfs, (ShortcutRAMVFS, IndexedRAMVFS)):
+            counts.update(call.partition(" ")[0] for call in vfs.asked)
+        if isinstance(vfs, IndexedRAMVFS):
+            counts.update(vfs.results)
+    if "read" not in counts:
+        raise ValueError("backend_counts requires world.track_reads")
+    return counts
+
+
 async def _build_workspace(world: dict[str, Any], run_id: str) -> Workspace:
     _register_runtimes(world.get("register_runtimes", {}))
     mounts: dict[str, Any] = {}
@@ -1037,7 +1201,14 @@ async def _build_workspace(world: dict[str, Any], run_id: str) -> Workspace:
             (vfs, mode, guards) if guards or "mode" in spec else vfs
         )
         for name, content in spec.get("files", {}).items():
-            seeds.append((prefix, name, content.encode()))
+            if isinstance(vfs, IndexedRAMVFS):
+                # Seed the parent store before a nested mount shadows its keys.
+                path = PathSpec.from_str_path(f"/{name}")
+                if "/" in name:
+                    await vfs.mkdir(path.parent, parents=True)
+                await vfs.write(path, content.encode())
+            else:
+                seeds.append((prefix, name, content.encode()))
     # A `<backend>+cache` variant serves repeat reads from the file
     # cache, which a workspace keeps only when its config asks for one.
     kwargs: dict[str, Any] = {"cache": CacheConfig()}
@@ -1064,6 +1235,8 @@ async def _build_workspace(world: dict[str, Any], run_id: str) -> Workspace:
         kwargs["profile"] = world["profile"]
     if "max_memory" in world:
         kwargs["max_memory"] = world["max_memory"]
+    if "code_mode" in world:
+        kwargs["code_mode"] = world["code_mode"]
     if "network" in world:
         kwargs["network"] = world["network"]
     ws = Workspace(mounts, mode=MountMode.EXEC, **kwargs)
@@ -1093,6 +1266,9 @@ async def _build_workspace(world: dict[str, Any], run_id: str) -> Workspace:
         )
     # A seed is a file the backend already holds, not one the case wrote.
     await ws.cache.clear()
+    for prefix, spec in mount_specs.items():
+        for name, content in spec.get("pinned_files", {}).items():
+            ws.mount(prefix).revisions[norm(f"{prefix}/{name}")] = content
     return ws
 
 
@@ -1446,15 +1622,28 @@ async def _run_step(
                 ),
             }
         before = _backend_reads(ws)
-        native_before = len(_native_calls(ws))
+        native_before = [(log, len(log)) for log in _native_logs(ws)]
+        counts = step.get("expect", {}).get("backend_counts")
+        if counts:
+            start = _backend_counts(ws)
         problems = await _perform_step(
             ws, case_id, label, step, session_id, handles
         )
     finally:
         stuck.cancel()
+    if counts:
+        end = _backend_counts(ws)
+        for name, want in counts.items():
+            got = end[name] - start[name]
+            if got != want:
+                problems.append(
+                    f"{case_id} {label}: backend {name}: expected {want}, got {got}"
+                )
     native_expected = step.get("expect", {}).get("native_calls")
     if native_expected is not None:
-        actual = _native_calls(ws)[native_before:]
+        actual = [
+            call for log, offset in native_before for call in log[offset:]
+        ]
         if actual != native_expected:
             problems.append(
                 f"{case_id} {label}: native calls {actual!r}, "
@@ -1917,9 +2106,8 @@ def _claim(suite: str, place: int, case: dict[str, Any]) -> bool:
     Alone, it runs every case. Beside others, the first to make the
     case's directory in the folder they share does, and a helper asks
     only for a case that stands alone, which leaves the rest to the
-    driver it helps, one at a time as before. The directory carries the
-    case's place in its suite, since a suite may list one id twice
-    (policy/cached_reads does) and each still runs.
+    driver it helps, one at a time as before. The directory includes
+    the case's position so distinct entries with the same id still run.
 
     Args:
         suite (str): the suite's name.
@@ -2163,12 +2351,12 @@ async def main() -> int:
     passed = failed = skipped = 0
     failures: list[str] = []
     for path in sorted(SUITE_DIR.rglob("*.json")):
-        suite = json.loads(path.read_text())
         name = path.relative_to(SUITE_DIR).with_suffix("").as_posix()
         if only and not any(
             name == o or name.startswith(f"{o}/") for o in only
         ):
             continue
+        suite = json.loads(path.read_text())
         requires = suite.get("requires", {})
         if isinstance(requires, list):
             host_requires = requires

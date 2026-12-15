@@ -17,7 +17,7 @@ MOCK_PORT = 8090
 HUBSPOT_TOKEN = "pat-integ"
 # The envs that share one mock of Google Workspace, which ``gdrive`` runs.
 GOOGLE = ("gdrive", "gdocs", "gsheets")
-# A person's key there, as its ``MIRAGE_RUN_TOKEN_PATTERN``.
+# A person's key there, as its ``SIMWORLD_RUN_TOKEN_PATTERN``.
 GOOGLE_KEY = r"^(?<run>default):\S+@\S+$"
 # The CLI of a service that has another name than its env.
 CLIS = {"gdrive": "gws"}

@@ -18,7 +18,11 @@ import { CacheEntry } from '../../cache/file/entry.ts'
 import type { FileCacheMixin } from '../../cache/file/mixin.ts'
 import { RAMFileCacheStore } from '../../cache/file/ram.ts'
 import { tokenOrNull } from '../../cache/file/utils.ts'
+import { functionsCli } from '../../commands/cli/functions/build.ts'
 import { buildCli as buildMcpCli } from '../../commands/cli/mcp/build.ts'
+import { NAME as MCP_NAME } from '../../commands/cli/mcp/constants.ts'
+import type { MCPSource } from '../../commands/cli/mcp/types.ts'
+import { MCPConfig } from '../../core/mcp/config.ts'
 import { buildCli as buildOpenapiCli } from '../../commands/cli/openapi/build.ts'
 import type { Location } from '../../core/openapi/types.ts'
 import { cliSpecFor } from '../../commands/cli/specs.ts'
@@ -38,9 +42,11 @@ import { commandLimitsToJSON, parseCommandLimits } from '../../policy/builtin/ou
 import { profileFromDict, profileToDict, type SessionProfile } from '../../policy/profile.ts'
 import { statedProcesses, type ProcessPermissions } from '../../execution/process/config.ts'
 import { IN_PROCESS } from '../../runtime/constants.ts'
-import { ScriptSource } from '../../runtime/types.ts'
+import { CODE_MODE } from '../../runtime/constants.ts'
+import { type CodeMode, ScriptSource } from '../../runtime/types.ts'
 import {
   configHoldsPointer,
+  isConfigPointer,
   resolveConfigSecrets,
   resolveSourcesFor,
 } from '../../secrets/sources.ts'
@@ -85,7 +91,7 @@ import {
   vfsStateRequiresOverride,
 } from '../../vfs/secrets.ts'
 import type { VFSStateBase } from '../../vfs/types.ts'
-import type { CLIInstall } from '../cli/types.ts'
+import type { CLIEntry, CLIInstall, MCPInstall } from '../cli/types.ts'
 import type { Documents } from '../documentation/documents.ts'
 import { WritePolicyError } from '../mount/errors.ts'
 import type { MountEntry } from '../mount/mount.ts'
@@ -154,6 +160,7 @@ export interface WorkspaceLike {
   readonly workspaceProcesses: Partial<ProcessPermissions> | null
   readonly network: NetworkSetting
   readonly systemTime: string | null
+  readonly codeMode: CodeMode
   adoptDefaultSession(sessionId: string): Promise<void>
   forgetReads(): void
   quiesced<T>(capture: () => Promise<T>): Promise<T>
@@ -243,7 +250,7 @@ export async function toStateDict(ws: WorkspaceLike): Promise<WorkspaceStateDict
   const processRecords = (await ws.processes())
     .filter((process) => process.state === 'exited')
     .map((process) => processToFields(process))
-  const clisState: CLISnapshot[] = [...ws.registry.clis.items()].map(([name, install]) =>
+  const clisState: CLISnapshot[] = [...ws.registry.clis.registrations()].map(([name, install]) =>
     cliSnapshot(name, install),
   )
   const historyEvents = (await ws.observer.events()).filter(
@@ -296,31 +303,36 @@ export async function toStateDict(ws: WorkspaceLike): Promise<WorkspaceStateDict
     max_body_bytes: ws.registry.bodyLimit,
     network: ws.network,
     system_time: ws.systemTime,
+    code_mode: ws.codeMode,
   }
 }
 
 /**
- * The spec a snapshot entry restores: a registry key or a program.
+ * Restore a registry key, a CLI or a server's tool definitions.
  *
  * Throws when the captured script names a language no runtime can
  * speak. The value comes from a file, so it is checked here rather than
  * carried to the selector, which would report the workspace's machines
  * for a language that never existed.
  */
-function cliSpecFromEntry(entry: CLISnapshot): string | CLI {
+function cliSpecFromEntry(entry: CLISnapshot): string | CLI | MCPSource {
   const source = entry.mcp
   if (source !== undefined) {
-    return buildMcpCli({
+    const server: MCPSource = {
       title: source[MCPKey.TITLE],
+      ...(source[MCPKey.SERVER] === undefined ? {} : { server: source[MCPKey.SERVER] }),
       tools: source[MCPKey.TOOLS].map((tool) => ({
         name: tool[MCPKey.NAME],
         description: tool[MCPKey.DESCRIPTION],
         inputSchema: tool[MCPKey.INPUT_SCHEMA],
         annotations: tool[MCPKey.ANNOTATIONS],
+        ...(tool[MCPKey.DEFINITION] === undefined ? {} : { definition: tool[MCPKey.DEFINITION] }),
       })),
       flags: source[MCPKey.FLAGS] !== false,
-    })
+    }
+    return entry.mcp_only === true ? server : buildMcpCli(server)
   }
+  if (entry.functions !== undefined) return functionsCli(entry.functions)
   const described = entry.openapi
   if (described !== undefined) {
     return buildOpenapiCli({
@@ -344,6 +356,13 @@ function cliSpecFromEntry(entry: CLISnapshot): string | CLI {
       flags: described[OpenAPIKey.FLAGS] !== false,
     })
   }
+  if (entry.program !== undefined) {
+    return new CLI({
+      spec: new CommandSpec({ name: entry.spec }),
+      program: entry.program,
+      machine: entry.machine ?? IN_PROCESS,
+    })
+  }
   if (entry.script === undefined) return entry.spec
   const language = entry.script.language
   if (language !== 'python' && language !== 'js') {
@@ -357,8 +376,8 @@ function cliSpecFromEntry(entry: CLISnapshot): string | CLI {
   })
 }
 
-function cliConfigDump(install: CLIInstall): Record<string, unknown> | null {
-  const model = install.cli.configModel
+function cliConfigDump(install: CLIInstall | MCPInstall): Record<string, unknown> | null {
+  const model = 'source' in install ? MCPConfig : install.cli.configModel
   if (model instanceof z.ZodObject) {
     return redactedConfigDump(model, install.config)
   }
@@ -372,16 +391,45 @@ function cliConfigDump(install: CLIInstall): Record<string, unknown> | null {
   return null
 }
 
-/** One installed CLI as snapshot state. */
-function cliSnapshot(name: string, install: CLIInstall): CLISnapshot {
+/** One installed CLI or MCP server as snapshot state. */
+function cliSnapshot(name: string, install: CLIInstall | MCPInstall): CLISnapshot {
   const entry: CLISnapshot = {
     [CLIKey.NAME]: name,
-    [CLIKey.SPEC]: install.cli.spec.name,
+    [CLIKey.SPEC]: 'source' in install ? MCP_NAME : install.cli.spec.name,
     [CLIKey.CONFIG]: cliConfigDump(install),
   }
+  if ('cli' in install && install.shellEnabled === false) entry[CLIKey.SHELL_ENABLED] = false
+  if (install.codeMode === false || ('cli' in install && install.cli.program !== null)) {
+    entry[CLIKey.CODE_MODE] = install.codeMode === true
+  }
+  if ('source' in install) {
+    entry[CLIKey.MCP_ONLY] = true
+    entry[CLIKey.MCP_ENABLED] = install.mcp
+  } else if (install.mcp === true) entry[CLIKey.MCP_ENABLED] = true
+  // An MCP install's tool list rides along, so load rebuilds it with no request.
+  const source = 'source' in install ? install.source : install.cli.mcp
+  if (source !== null) {
+    entry[CLIKey.MCP] = {
+      [MCPKey.TITLE]: source.title,
+      ...(source.server === undefined ? {} : { [MCPKey.SERVER]: source.server }),
+      [MCPKey.TOOLS]: source.tools.map((tool) => ({
+        [MCPKey.NAME]: tool.name,
+        [MCPKey.DESCRIPTION]: tool.description,
+        [MCPKey.INPUT_SCHEMA]: { ...tool.inputSchema },
+        [MCPKey.ANNOTATIONS]: { ...tool.annotations },
+        ...(tool.definition === undefined ? {} : { [MCPKey.DEFINITION]: { ...tool.definition } }),
+      })),
+      [MCPKey.FLAGS]: source.flags !== false,
+    }
+  }
+  if ('source' in install) return entry
   // A script install has no name to resolve (the spec is synthesized
   // from a yaml `script:`), so its embedded program rides along and
   // load rebuilds the spec from it.
+  if (install.cli.program !== null) {
+    entry[CLIKey.PROGRAM] = install.cli.program
+    entry[CLIKey.MACHINE] = install.cli.machine
+  }
   const script = install.cli.script
   if (script !== null) {
     entry[CLIKey.SCRIPT] = {
@@ -391,20 +439,6 @@ function cliSnapshot(name: string, install: CLIInstall): CLISnapshot {
     }
     entry[CLIKey.MACHINE] = install.cli.machine
     entry[CLIKey.RUNTIME] = install.cli.runtime
-  }
-  // An MCP install's tool list rides along, so load rebuilds it with no request.
-  const source = install.cli.mcp
-  if (source !== null) {
-    entry[CLIKey.MCP] = {
-      [MCPKey.TITLE]: source.title,
-      [MCPKey.TOOLS]: source.tools.map((tool) => ({
-        [MCPKey.NAME]: tool.name,
-        [MCPKey.DESCRIPTION]: tool.description,
-        [MCPKey.INPUT_SCHEMA]: { ...tool.inputSchema },
-        [MCPKey.ANNOTATIONS]: { ...tool.annotations },
-      })),
-      [MCPKey.FLAGS]: source.flags !== false,
-    }
   }
   const described = install.cli.openapi
   if (described !== null) {
@@ -431,6 +465,7 @@ function cliSnapshot(name: string, install: CLIInstall): CLISnapshot {
       [OpenAPIKey.FLAGS]: described.flags !== false,
     }
   }
+  if (install.cli.functions !== null) entry[CLIKey.FUNCTIONS] = install.cli.functions.source
   return entry
 }
 
@@ -505,9 +540,15 @@ export async function resolveCliOverrides(
     const [spec, config] = Array.isArray(override) ? override : [null, override]
     if (config === null || !configHoldsPointer(config)) continue
     const entry = entries.get(name)
+    if (
+      (entry?.mcp !== undefined && isConfigPointer(config.url)) ||
+      (entry?.openapi !== undefined &&
+        (isConfigPointer(config.spec) || isConfigPointer(config.base_url)))
+    )
+      throw new Error('tool source must be public. Put credentials in config.auth')
     const restored = spec ?? (entry === undefined ? name : cliSpecFromEntry(entry))
     const cli = typeof restored === 'string' ? cliSpecFor(restored) : restored
-    if (!(cli.configModel instanceof z.ZodObject)) {
+    if (cli instanceof CLI && !(cli.configModel instanceof z.ZodObject)) {
       const opaque = cli.script !== null ? "a script's config" : 'a config no model declares'
       throw new Error(
         `clis entry '${name}': ${opaque} is opaque and a pointer in it would be ` +
@@ -676,7 +717,7 @@ export function buildMountArgs(
   }
   const cliEntries = state.clis ?? []
   const missingClis = cliEntries
-    .filter((e) => hasRedactedSecret(e.config) && !(e.name in cliOverrides))
+    .filter((e) => hasRedactedSecret(e.config) && !Object.hasOwn(cliOverrides, e.name))
     .map((e) => e.name)
   if (missingClis.length > 0) {
     throw new Error(
@@ -684,16 +725,23 @@ export function buildMountArgs(
         `These CLIs were saved with redacted config secrets.`,
     )
   }
-  const cliArgs: Record<string, [string | CLI, Record<string, unknown> | null]> = {}
+  const cliArgs = Object.create(null) as Record<string, CLIEntry>
   for (const e of cliEntries) {
-    const override = cliOverrides[e.name]
-    if (Array.isArray(override)) {
-      // copy() shares the live spec alongside the revealed config, so a
-      // directly installed (never registry-named) spec survives the
-      // round trip like a shared live VFS.
-      cliArgs[e.name] = override
+    const override = Object.hasOwn(cliOverrides, e.name) ? cliOverrides[e.name] : undefined
+    // copy() shares the live spec alongside the revealed config, so a
+    // directly installed (never registry-named) spec survives the
+    // round trip like a shared live VFS.
+    const [spec, config] = Array.isArray(override)
+      ? override
+      : [cliSpecFromEntry(e), override ?? e.config]
+    if (e.shell_enabled !== undefined && (typeof spec === 'string' || !('tools' in spec))) {
+      cliArgs[e.name] = [spec, config, e.code_mode ?? true, e.mcp_enabled ?? false, e.shell_enabled]
+    } else if ((typeof spec !== 'string' && 'tools' in spec) || e.mcp_enabled !== undefined) {
+      cliArgs[e.name] = [spec, config, e.code_mode ?? true, e.mcp_enabled ?? true]
+    } else if (e.code_mode !== undefined) {
+      cliArgs[e.name] = [spec, config, e.code_mode]
     } else {
-      cliArgs[e.name] = [cliSpecFromEntry(e), override ?? e.config]
+      cliArgs[e.name] = [spec, config]
     }
   }
 
@@ -725,6 +773,7 @@ export function buildMountArgs(
     maxBodyBytes: state.max_body_bytes ?? MAX_BODY_BYTES,
     network: state.network ?? true,
     systemTime: state.system_time ?? null,
+    codeMode: state.code_mode ?? CODE_MODE,
     cache:
       state.cache.limit > 0
         ? { limit: state.cache.limit, maxDrainBytes: state.cache.max_drain_bytes }
@@ -993,6 +1042,7 @@ async function restoreSessions(
   // pointer (older commit metas) keeps the live default, mirroring the
   // Python None-guard.
   ws.forgetReads()
+  ws.registry.stored.clear()
   if (state.default_session_id != null) {
     await ws.adoptDefaultSession(state.default_session_id)
   }
@@ -1203,9 +1253,12 @@ export function reusableMounts(
  * without a registry lookup.
  */
 export function reusableClis(ws: WorkspaceLike): CLIOverrides {
-  const overrides: CLIOverrides = {}
-  for (const [name, install] of ws.registry.clis.items()) {
-    overrides[name] = [install.cli, install.config as Record<string, unknown> | null]
+  const overrides = Object.create(null) as CLIOverrides
+  for (const [name, install] of ws.registry.clis.registrations()) {
+    overrides[name] =
+      'source' in install
+        ? install.config
+        : [install.cli, install.config as Record<string, unknown> | null]
   }
   return overrides
 }

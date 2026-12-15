@@ -59,9 +59,6 @@ class ListingVFS(RuntimeFiles):
         self.stat_calls = []
         self.unfollowed = []
 
-    def _wait(self, pending):
-        return asyncio.run(pending)
-
     async def _call(self, name, path, **kwargs):
         if name == "readdir":
             return list(self._listing)
@@ -90,7 +87,7 @@ class RecordingVFS(RuntimeFiles):
         self.calls = []
         self._declines = set(no_append)
 
-    def call(self, op, path, **kwargs):
+    async def call(self, op, path, **kwargs):
         self.calls.append((op, path, kwargs))
         if op == "append" and self.mount_of(path) in self._declines:
             raise OperationNotSupportedError("append")
@@ -107,9 +104,6 @@ class WorldVFS(RuntimeFiles):
             resolver=PrefixResolver(lambda: ["/data/"]),
         )
         self.refuse = refuse
-
-    def _wait(self, pending):
-        return asyncio.run(pending)
 
     async def _call(self, name, path, **kwargs):
         if self.refuse is not None:
@@ -160,7 +154,7 @@ def test_a_longer_mount_still_wins_over_the_root_one():
 def test_rename_across_mounts_is_refused_before_any_dispatch():
     vfs = RecordingVFS(prefixes=["/data/", "/other/"])
     with pytest.raises(OSError) as exc:
-        vfs.rename("/data/a.txt", "/other/a.txt")
+        vfs.wait(vfs.rename("/data/a.txt", "/other/a.txt"))
     assert exc.value.errno == errno.EXDEV
     assert exc.value.filename == "/data/a.txt"
     assert vfs.calls == []
@@ -168,7 +162,7 @@ def test_rename_across_mounts_is_refused_before_any_dispatch():
 
 def test_rename_within_one_mount_dispatches():
     vfs = RecordingVFS(prefixes=["/data/"])
-    vfs.rename("/data/a.txt", "/data/b.txt")
+    vfs.wait(vfs.rename("/data/a.txt", "/data/b.txt"))
     op, path, kwargs = vfs.calls[0]
     assert (op, path) == ("rename", "/data/a.txt")
     assert kwargs["dst"].virtual == "/data/b.txt"
@@ -210,9 +204,6 @@ class ViewVFS(RuntimeFiles):
             resolver=PrefixResolver(lambda: ["/data/"]),
         )
 
-    def _wait(self, pending):
-        return asyncio.run(pending)
-
     async def _call(self, name, path, **kwargs):
         if name == "stat":
             if path in ("/data/a.txt", "/.bash_history"):
@@ -225,12 +216,12 @@ class ViewVFS(RuntimeFiles):
 
 def test_view_stat_opens_structure_and_withholds_content():
     vfs = ViewVFS()
-    assert vfs.view_stat("/data/a.txt").is_dir is False
-    implied = vfs.view_stat("/parent")
+    assert vfs.wait(vfs.view_stat("/data/a.txt")).is_dir is False
+    implied = vfs.wait(vfs.view_stat("/parent"))
     assert (implied.is_dir, implied.mode) == (True, DIR_MODE)
     # A withheld file stays unseen though its mount lists it as empty,
     # the way the history mount does so a traversal never descends.
-    assert vfs.view_stat("/.bash_history") is None
+    assert vfs.wait(vfs.view_stat("/.bash_history")) is None
 
 
 def test_a_refusal_is_not_read_as_an_absence():
@@ -239,11 +230,12 @@ def test_a_refusal_is_not_read_as_an_absence():
     # tell from the truth.
     vfs = WorldVFS(refuse=PermissionError(errno.EACCES, "denied", F))
     with pytest.raises(PermissionError):
-        vfs.stat_or_none(F)
+        vfs.wait(vfs.stat_or_none(F))
     with pytest.raises(PermissionError):
-        vfs.listing_or_none(F)
-    assert WorldVFS().stat_or_none(F) is None
-    assert WorldVFS().listing_or_none(F) is None
+        vfs.wait(vfs.listing_or_none(F))
+    vfs = WorldVFS()
+    assert vfs.wait(vfs.stat_or_none(F)) is None
+    assert vfs.wait(vfs.listing_or_none(F)) is None
 
 
 def test_readdir_lifts_names_into_entries():
@@ -262,7 +254,7 @@ def test_readdir_lifts_names_into_entries():
             ),
         },
     )
-    assert vfs.readdir("/data/") == [
+    assert vfs.wait(vfs.readdir("/data/")) == [
         VFSEntry(path="/data/sub/", size=0, is_dir=True),
         VFSEntry(
             path="/data/a.txt",
@@ -292,7 +284,7 @@ def test_readdir_keeps_the_listing_when_one_stat_fails(caplog):
         },
     )
     with caplog.at_level(logging.WARNING, logger="mirage.runtime.files"):
-        assert vfs.readdir("/data/") == [
+        assert vfs.wait(vfs.readdir("/data/")) == [
             VFSEntry(
                 path="/data/a.txt",
                 size=4,
@@ -322,7 +314,7 @@ def test_readdir_names_only_stats_nothing():
             "/data/a.txt": FileStat(name="a.txt", size=4, type=FileType.FILE),
         },
     )
-    assert vfs.readdir("/data/", classify=False) == [
+    assert vfs.wait(vfs.readdir("/data/", classify=False)) == [
         VFSEntry(path="/data/sub/", size=0, is_dir=True),
         VFSEntry(path="/data/a.txt", size=0, is_dir=False),
     ]
@@ -338,7 +330,7 @@ def test_readdir_stats_unmarked_directories():
             "/data/sub": FileStat(name="sub", type=FileType.DIRECTORY),
         },
     )
-    assert vfs.readdir("/data/") == [
+    assert vfs.wait(vfs.readdir("/data/")) == [
         VFSEntry(
             path="/data/sub",
             size=DIR_SIZE,
@@ -365,7 +357,7 @@ def test_readdir_marks_the_names_the_resolver_calls_links():
         },
         links=["lnk"],
     )
-    assert vfs.readdir("/data/") == [
+    assert vfs.wait(vfs.readdir("/data/")) == [
         VFSEntry(
             path="/data/lnk",
             size=8,
@@ -403,7 +395,7 @@ def test_stat_projects_one_struct_for_every_surface():
             ),
         },
     )
-    st = vfs.stat("/data/a.txt")
+    st = vfs.wait(vfs.stat("/data/a.txt"))
     assert st == VFSStat(
         size=4,
         is_dir=False,
@@ -421,7 +413,7 @@ def test_stat_reports_an_unknown_stamp_as_none():
             "/data/a.txt": FileStat(name="a.txt", size=1, type=FileType.FILE)
         },
     )
-    assert vfs.stat("/data/a.txt").mtime_ns is None
+    assert vfs.wait(vfs.stat("/data/a.txt")).mtime_ns is None
 
 
 def test_stat_projects_character_type_bits_and_logical_device_numbers():
@@ -435,7 +427,7 @@ def test_stat_projects_character_type_bits_and_logical_device_numbers():
             ),
         },
     )
-    assert vfs.stat("/dev/zero") == VFSStat(
+    assert vfs.wait(vfs.stat("/dev/zero")) == VFSStat(
         size=0, is_dir=False, mode=CHAR_MODE, rdev=0x105, blocks=0
     )
 
@@ -450,7 +442,7 @@ def test_stat_nofollow_asks_the_dispatcher_for_the_link_row():
             "/data/lnk": FileStat(name="lnk", size=8, type=FileType.SYMLINK),
         },
     )
-    st = vfs.stat("/data/lnk", nofollow=True)
+    st = vfs.wait(vfs.stat("/data/lnk", nofollow=True))
     assert (st.is_link, st.mode, st.size) == (True, LINK_MODE, 8)
 
 
@@ -472,7 +464,7 @@ def test_readdir_carries_the_metadata_only_where_it_stated():
             ),
         },
     )
-    marked, stated = vfs.readdir("/data/")
+    marked, stated = vfs.wait(vfs.readdir("/data/"))
     assert (marked.mode, marked.mtime_ns) == (None, None)
     assert stated.mode == (FILE_MODE & ~0o7777) | 0o600
     assert stated.mtime_ns is not None and stated.mtime_ns > 0
@@ -495,7 +487,7 @@ def test_readdir_carries_the_owner_and_access_time_a_stat_gave():
             ),
         },
     )
-    (row,) = vfs.readdir("/data/")
+    (row,) = vfs.wait(vfs.readdir("/data/"))
     assert (row.uid, row.gid) == (501, 20)
     assert row.atime_ns == 981173106 * 1_000_000_000
 
@@ -508,7 +500,7 @@ def test_readdir_marks_a_link_whatever_shape_the_entry_arrived_in():
         stats={},
         links=["lnk", "dirlink"],
     )
-    assert vfs.readdir("/data/") == [
+    assert vfs.wait(vfs.readdir("/data/")) == [
         VFSEntry(path="lnk", size=0, is_dir=False, is_link=True),
         VFSEntry(path="/data/dirlink/", size=0, is_dir=True, is_link=True),
     ]
@@ -516,7 +508,7 @@ def test_readdir_marks_a_link_whatever_shape_the_entry_arrived_in():
 
 def test_readdir_marks_nothing_without_a_link_source():
     vfs = ListingVFS(listing=["/data/lnk"], stats={})
-    assert vfs.readdir("/data/") == [
+    assert vfs.wait(vfs.readdir("/data/")) == [
         VFSEntry(path="/data/lnk", size=0, is_dir=False),
     ]
 
@@ -535,10 +527,7 @@ class NoAppendVFS(RuntimeFiles):
         self.reads = []
         self.streamed = []
 
-    def _wait(self, pending):
-        return asyncio.run(pending)
-
-    def call(self, op, path, **kwargs):
+    async def call(self, op, path, **kwargs):
         if op == "append":
             raise OperationNotSupportedError("append")
         raise NotImplementedError(op)
@@ -569,13 +558,13 @@ class NoAppendVFS(RuntimeFiles):
 )
 def test_append_without_a_whole_file_reads_its_own_base(files, written):
     vfs = NoAppendVFS(files)
-    vfs.append("/s3/a", b"tail")
+    vfs.wait(vfs.append("/s3/a", b"tail"))
     assert vfs.writes == [("/s3/a", written)]
 
 
 def test_the_append_fallback_reads_past_the_file_cache():
     vfs = NoAppendVFS({"/s3/a": b"base-"})
-    vfs.append("/s3/a", b"tail")
+    vfs.wait(vfs.append("/s3/a", b"tail"))
     assert vfs.reads == [{"filetype": None, "direct": True, "stream": True}]
 
 
@@ -585,7 +574,7 @@ def test_the_append_fallback_streams_a_staged_base_into_the_write():
     # the file before it pulls, so a read handed straight to it would
     # read back nothing.
     vfs = NoAppendVFS({"/s3/a": b"0123456789"})
-    vfs.append("/s3/a", b"tail")
+    vfs.wait(vfs.append("/s3/a", b"tail"))
     assert vfs.streamed == [True]
     assert vfs.files["/s3/a"] == b"0123456789tail"
 
@@ -595,30 +584,35 @@ def test_an_append_keeps_a_write_made_since_the_last_one():
     # after whatever the file holds now, as O_APPEND does, so a copy
     # kept from the last append would overwrite another action's write.
     vfs = NoAppendVFS({"/s3/a": b"head"})
-    vfs.append("/s3/a", b"-1")
+    vfs.wait(vfs.append("/s3/a", b"-1"))
     vfs.files["/s3/a"] = b"other"
-    vfs.append("/s3/a", b"-2")
+    vfs.wait(vfs.append("/s3/a", b"-2"))
     assert vfs.writes == [("/s3/a", b"head-1"), ("/s3/a", b"other-2")]
 
 
 def test_symlink_sends_the_target_verbatim():
     vfs = RecordingVFS(prefixes=["/data/"])
-    vfs.symlink("/data/l", "../up/t.txt")
+    vfs.wait(vfs.symlink("/data/l", "../up/t.txt"))
     assert vfs.calls == [("symlink", "/data/l", {"target": "../up/t.txt"})]
 
 
 def test_readlink_returns_the_stored_target():
     class LinkVFS(RecordingVFS):
-        def call(self, op, path, **kwargs):
-            super().call(op, path, **kwargs)
+        async def call(self, op, path, **kwargs):
+            await super().call(op, path, **kwargs)
             return "../up/t.txt"
 
-    assert LinkVFS(prefixes=["/data/"]).readlink("/data/l") == "../up/t.txt"
+    vfs = LinkVFS(prefixes=["/data/"])
+    assert vfs.wait(vfs.readlink("/data/l")) == "../up/t.txt"
 
 
 def test_setattr_passes_every_field_so_the_dispatcher_reads_the_whole_set():
     vfs = RecordingVFS(prefixes=["/data/"])
-    vfs.setattr("/data/f.txt", mode=0o600, mtime="1970-01-01T00:03:20+00:00")
+    vfs.wait(
+        vfs.setattr(
+            "/data/f.txt", mode=0o600, mtime="1970-01-01T00:03:20+00:00"
+        )
+    )
     assert vfs.calls == [
         (
             "setattr",
@@ -637,7 +631,7 @@ def test_setattr_passes_every_field_so_the_dispatcher_reads_the_whole_set():
 
 def test_setattr_forwards_nofollow_for_the_dash_h_family():
     vfs = RecordingVFS(prefixes=["/data/"])
-    vfs.setattr("/data/l", uid=4242, nofollow=True)
+    vfs.wait(vfs.setattr("/data/l", uid=4242, nofollow=True))
     assert vfs.calls[0][2]["nofollow"] is True
 
 
@@ -645,7 +639,7 @@ def test_setattr_forwards_nofollow_for_the_dash_h_family():
 async def test_call_hops_from_a_worker_thread_to_the_workspace_loop():
     dispatch = RecordingDispatch()
     vfs = RuntimeFiles(dispatch, asyncio.get_running_loop())
-    data = await asyncio.to_thread(vfs.read, "/data/f.txt")
+    data = await asyncio.to_thread(vfs.wait, vfs.read("/data/f.txt"))
     assert data == b"payload"
     assert dispatch.seen == [("read", "/data/f.txt")]
 
@@ -655,7 +649,7 @@ async def test_an_unregistered_op_surfaces_numbered_enotsup():
     dispatch = RecordingDispatch(raises=OperationNotSupportedError("mkdir"))
     vfs = RuntimeFiles(dispatch, asyncio.get_running_loop())
     with pytest.raises(OperationNotSupportedError) as caught:
-        await asyncio.to_thread(vfs.mkdir, "/data/sub")
+        await asyncio.to_thread(vfs.wait, vfs.mkdir("/data/sub"))
     assert caught.value.errno == errno.ENOTSUP
 
 
@@ -679,7 +673,7 @@ async def test_readdir_is_one_hop_that_stats_at_most_the_cap_at_once():
         return FileStat(name=path.virtual, size=1, type=FileType.FILE), None
 
     vfs = RuntimeFiles(dispatch, asyncio.get_running_loop())
-    entries = await asyncio.to_thread(vfs.readdir, "/ram/")
+    entries = await asyncio.to_thread(vfs.wait, vfs.readdir("/ram/"))
     assert [entry.path for entry in entries] == names
     assert peak == LISTING_ENTRY_CONCURRENCY
     assert tasks <= 2 * LISTING_ENTRY_CONCURRENCY + 4
@@ -695,25 +689,34 @@ async def test_an_fstat_sees_a_change_by_path_at_once():
         files = RuntimeFiles.of(ws.runtime_context().ctx, ws._runtime_binding)
         assert files is not None
         fh = await asyncio.to_thread(
-            files.open, "/data/a.txt", parse_mode("r")
+            files.wait, files.open("/data/a.txt", parse_mode("r"))
         )
         try:
-            await asyncio.to_thread(files.fstat, fh)
+            await asyncio.to_thread(files.wait, files.fstat(fh))
             stamp = ns_to_iso(981173106 * 10**9)
             await asyncio.to_thread(
-                files.setattr, "/data/a.txt", mode=0o600, mtime=stamp
+                files.wait,
+                files.setattr("/data/a.txt", mode=0o600, mtime=stamp),
             )
-            row = await asyncio.to_thread(files.fstat, fh)
+            row = await asyncio.to_thread(files.wait, files.fstat(fh))
             assert (row.mode & 0o777, row.mtime_ns) == (
                 0o600,
                 981173106 * 10**9,
             )
-            await asyncio.to_thread(files.write, "/data/a.txt", b"abcdef")
-            assert (await asyncio.to_thread(files.fstat, fh)).size == 6
-            await asyncio.to_thread(files.append, "/data/a.txt", b"gh")
-            assert (await asyncio.to_thread(files.fstat, fh)).size == 8
+            await asyncio.to_thread(
+                files.wait, files.write("/data/a.txt", b"abcdef")
+            )
+            assert (
+                await asyncio.to_thread(files.wait, files.fstat(fh))
+            ).size == 6
+            await asyncio.to_thread(
+                files.wait, files.append("/data/a.txt", b"gh")
+            )
+            assert (
+                await asyncio.to_thread(files.wait, files.fstat(fh))
+            ).size == 8
         finally:
-            await asyncio.to_thread(files.close, fh)
+            await asyncio.to_thread(files.wait, files.close(fh))
 
 
 class _HeldStatRAM(RAMVFS):
@@ -755,15 +758,17 @@ async def test_a_landing_goes_through_beside_a_cancelled_guest_call():
         owner = asyncio.create_task(run())
         files = await built
         fh = await asyncio.to_thread(
-            files.open, "/data/out.txt", parse_mode("w")
+            files.wait, files.open("/data/out.txt", parse_mode("w"))
         )
-        await asyncio.to_thread(files.pwrite, fh, 0, b"kept")
+        await asyncio.to_thread(files.wait, files.pwrite(fh, 0, b"kept"))
         gate: asyncio.Future[None] = loop.create_future()
         store.armed = gate
-        slow = asyncio.create_task(asyncio.to_thread(files.stat, "/data/slow"))
+        slow = asyncio.create_task(
+            asyncio.to_thread(files.wait, files.stat("/data/slow"))
+        )
         await store.entered.wait()
         owner.cancel()
-        await asyncio.to_thread(files.close, fh)
+        await asyncio.to_thread(files.wait, files.close(fh))
         gate.set_result(None)
         await asyncio.wait([slow, owner])
         assert slow.cancelled() or slow.exception() is not None

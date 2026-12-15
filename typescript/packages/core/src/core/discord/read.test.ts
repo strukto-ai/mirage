@@ -18,7 +18,7 @@ import { LISTING_TRUST_WINDOW } from '../../cache/index/constants.ts'
 import { commandScope } from '../../cache/index/scope.ts'
 import { FileStat, FileType, PathSpec, ReadPolicy } from '../../types.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import {
   ALICE,
   DAY as DATE,

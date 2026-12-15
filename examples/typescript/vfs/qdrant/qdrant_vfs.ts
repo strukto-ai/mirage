@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { QdrantClient } from '@qdrant/js-client-rest'
-import { MountMode, QdrantVFS, SEARCH, Workspace, type FileStat } from '@struktoai/mirage-node'
+import { MountMode, QdrantVFS, SEARCH, Workspace } from '@struktoai/mirage-node'
 import { buildCollection, buildLineageCollection, embed } from './build_collection.ts'
 
 function client(): QdrantClient {
@@ -88,22 +88,6 @@ async function main(): Promise<void> {
   console.log('\n=== stat /fashion/Men/Shoes/White/3.jpg (raw image bytes) ===')
   const s = await ws.shell("stat -c '%s' /fashion/Men/Shoes/White/3.jpg")
   console.log(`  image size: ${DEC.decode(s.stdout).trim()} bytes`)
-
-  // chmod/chown/touch never hit the Qdrant API: attrs land in the
-  // workspace namespace (durable, snapshot-captured) and merge into
-  // dispatch-level stat.
-  console.log('=== metadata overlay on /fashion/Men/Shoes/White/3.json ===')
-  const metaRes = await ws.shell(
-    'chmod 640 "/fashion/Men/Shoes/White/3.json"' +
-      ' && chown 500:nogroup "/fashion/Men/Shoes/White/3.json"' +
-      ' && touch -t 202601021530 "/fashion/Men/Shoes/White/3.json"',
-  )
-  console.log(`  chmod/chown/touch exit=${String(metaRes.exitCode)}`)
-  const metaSt = (await ws.dispatch('stat', '/fashion/Men/Shoes/White/3.json')) as FileStat
-  const metaMode = metaSt.mode !== null ? metaSt.mode.toString(8) : '-'
-  console.log(
-    `  dispatch stat: mode=${metaMode} uid=${String(metaSt.uid)} gid=${String(metaSt.gid)} mtime=${String(metaSt.modified)}`,
-  )
 
   await show(ws, 'search "white running sneakers" /fashion')
 

@@ -19,7 +19,7 @@ import { mountKey } from '../../utils/key_prefix.ts'
 import { DifyVFS } from '../../vfs/dify/dify.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { DifyDataset, SEGMENTS } from '../../../tests/core/dify/dataset.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { read, readStream } from './read.ts'
 
 const GUIDE = '/knowledge/guides/quickstart'

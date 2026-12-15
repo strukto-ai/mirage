@@ -365,18 +365,17 @@ machines:
   monty:
     provider: in_process
     runtime: monty
-clis:
+tools:
   pager:
-    script: ./cli/pager.py
-    machine: in_process
+    source: {script: ./cli/pager.py}
     config:
       width: 80
 ```
 
-It runs on the [machine](/home/setup/machine/overview) its entry names, as
-[Script CLIs](/home/setup/runtime/overview#script-clis) describes; without a
-`machines` entry for its language it exits 127. Mirage embeds the file when
-the workspace loads.
+Mirage embeds the file when the workspace loads. It runs on the first
+in-process runtime for its language unless you select a [machine or
+runtime](/home/setup/runtime/overview#script-clis). Without a matching
+interpreter it exits 127.
 
 - Words after the command name arrive as argv. On Pyodide, Monty and
   QuickJS, `argv[0]` is the installed name, so two installs can tell
@@ -401,6 +400,27 @@ Pyodide, Monty and QuickJS read and write workspace files but have no network
 and no Node builtins. Use the Node-only `machine: host` to run the host's own
 interpreter when the script needs more.
 
+## Function files
+
+`functionsCli(source)` builds a CLI from a Python file's text. Each function
+at the file's top level is a subcommand that takes one option per parameter;
+[Function files](/home/setup/cli/new#function-files) lists what the file may
+hold. The file is Python in both SDKs.
+
+```typescript
+import { readFileSync } from 'node:fs'
+import { functionsCli } from '@struktoai/mirage-node'
+
+ws.registerCli('orders', functionsCli(readFileSync('orders.py', 'utf-8')))
+```
+
+- The functions run on the workspace's `python3`, so the workspace needs a
+  machine that runs Python.
+- A file the [rules](/home/setup/cli/new#function-files) refuse, such as
+  one with no function, a function defined twice or one with no docstring,
+  throws `FunctionsError`.
+- In YAML set `source: {functions: ./orders.py}` under `tools.orders`.
+
 ## Install it
 
 `ws.registerCli(name, cli, config)` installs a typed or script CLI under
@@ -416,18 +436,16 @@ registerCliSpec(PAGER)
 ```
 
 ```yaml
-clis:
+tools:
   pager-eng:
-    cli: pager
-    machine: in_process
+    source: {cli: pager}
     config:
       account: engineering
 ```
 
-A script CLI needs no registration: its entry names the file with `script:`,
-as in [Script CLIs](#script-clis).
+For a [script CLI](#script-clis), use `source.script` with the file path.
 
-`cli:` can also point at `./file.mjs:ATTR` or a package reference such as
+`source.cli` can also point at `./file.mjs:ATTR` or a package reference such as
 `my-clis/specs:PAGER`; a relative file resolves next to the YAML file.
 
 - A `.js` file follows its nearest `package.json` `type`; `.mjs` is always a
@@ -445,8 +463,7 @@ Registration follows these rules:
   command, so an agent can't remove one. A shell function can still shadow
   a CLI, as in bash; refuse that with a `preCommand` policy.
 
-See [CLI entries](/home/configuration/workspace#cli-entries) for every
-`clis` key.
+See [Tools](/home/configuration/workspace#tools) for the configuration options.
 
 ## Snapshots and credentials
 

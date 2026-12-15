@@ -15,7 +15,7 @@
 import functools
 from collections.abc import Awaitable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Callable, Protocol, overload
+from typing import Callable, Protocol, TypeVar, cast, overload
 
 from mirage.accessor.base import Accessor
 from mirage.commands.constants import ROOT_CWD
@@ -36,8 +36,8 @@ from mirage.utils.ids import IdSource, SystemIdSource
 from mirage.view.types import SessionView
 from mirage.workspace.files import Files
 
-WalkCharge = Callable[[PathSpec, int, int], None]
-WalkScopeCharge = Callable[[PathSpec, int, int, bool], None]
+WalkCharge = Callable[[PathSpec, int, int, bool], None]
+WalkScopeCharge = Callable[[PathSpec, int, int, bool, bool], None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,6 +158,19 @@ class Command:
     limit: Limit | None = None
 
 
+_Handler = TypeVar("_Handler", bound=Callable[..., Awaitable[CommandFnResult]])
+_Handler_co = TypeVar("_Handler_co", covariant=True)
+
+
+class _RegisteredHandler(CommandFn, Protocol[_Handler_co]):
+    """A wrapped handler with one registration for each backend."""
+
+    _registered_commands: list[Command]
+
+    @property
+    def __wrapped__(self) -> _Handler_co: ...
+
+
 def _answer_standard_options(
     name: str, spec: CommandSpec, fn: Callable[..., Awaitable[CommandFnResult]]
 ) -> tuple[CommandSpec, CommandFn]:
@@ -209,7 +222,7 @@ def command(
     aggregate: AggregateFn | None = None,
     write: bool = False,
     limit: Limit | None = None,
-) -> Callable[..., Any]:
+) -> Callable[[_Handler], _RegisteredHandler[_Handler]]:
     """Register the decorated handler as a command of one or more VFSes.
 
     The decorator returns the handler wrapped to answer ``--help`` and
@@ -227,9 +240,7 @@ def command(
         limit (Limit | None): Its output limit.
     """
 
-    def decorator(
-        fn: Callable[..., Awaitable[CommandFnResult]],
-    ) -> CommandFn:
+    def decorator(fn: _Handler) -> _RegisteredHandler[_Handler]:
         full_spec, wrapped = _answer_standard_options(name, spec, fn)
         # functools.wraps shares the wrapped function's attribute list,
         # so copy it: wrapping a builtin must not add to its registrations.
@@ -248,18 +259,18 @@ def command(
                 )
             )
         setattr(wrapped, "_registered_commands", registrations)
-        return wrapped
+        return cast(_RegisteredHandler[_Handler], wrapped)
 
     return decorator
 
 
 def registered_commands(
-    items: Iterable[Command | Callable[..., Any]],
+    items: Iterable[Command | CommandFn],
 ) -> list[Command]:
     """The registrations of *items*, in order.
 
     Args:
-        items (Iterable[Command | Callable[..., Any]]): ``Command``
+        items (Iterable[Command | CommandFn]): ``Command``
             values and ``@command``-decorated functions.
 
     Raises:
@@ -286,14 +297,14 @@ class CommandCatalog(Sequence[Command]):
     """A fixed list of commands, looked up by name and file extension.
 
     Args:
-        items (Iterable[Command | Callable[..., Any]]): ``Command``
+        items (Iterable[Command | CommandFn]): ``Command``
             values and ``@command``-decorated functions; a later one
             wins a lookup.
     """
 
     __slots__ = ("_items", "_by_key")
 
-    def __init__(self, items: Iterable[Command | Callable[..., Any]]) -> None:
+    def __init__(self, items: Iterable[Command | CommandFn]) -> None:
         self._items = tuple(registered_commands(items))
         self._by_key = {(c.name, c.filetype): c for c in self._items}
 

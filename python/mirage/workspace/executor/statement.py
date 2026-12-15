@@ -584,13 +584,9 @@ def recording(recorder: Recorder) -> Iterator[None]:
 def record_jobs(
     session: SessionState, recorder: Recorder
 ) -> Callable[..., None]:
-    """Send what the jobs this shell started write into ``recorder``, among
-    what its statement writes, until the returned call ends it.
+    """Record job output alongside the statement until ``land_late`` ends it.
 
-    The recording lasts past the statement, until ``land_late`` has landed
-    what was recorded, so a job writing in between cannot reach the
-    shell's own output ahead of the statement. Ended with a future, what
-    jobs write next waits for it.
+    The returned callback can hold subsequent writes behind a future.
 
     Args:
         session (SessionState): the shell running the statement.
@@ -615,12 +611,7 @@ async def land_late(
     all_stdout: list[ByteSource | None],
     merged_io: IOResult,
 ) -> IOResult:
-    """Land what jobs wrote into ``recorder`` once the statement's output
-    was taken, and end the recording (``record_jobs``).
-
-    What jobs write from the end on waits until what was recorded has
-    landed, so nothing written later overtakes it, and nothing is left in
-    ``recorder`` unread.
+    """Drain late job output in order. Only pending writes need a barrier.
 
     Args:
         recorder (Recorder): the statement's recorder.
@@ -630,6 +621,10 @@ async def land_late(
         all_stdout (list[ByteSource | None]): stdout the shell returns.
         merged_io (IOResult): the shell's result so far.
     """
+    if not recorder.busy:
+        leave()
+        return merged_io
+
     landed: asyncio.Future[None] = asyncio.get_running_loop().create_future()
     leave(landed)
     try:

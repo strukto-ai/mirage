@@ -154,7 +154,9 @@ Commands for structured data, encodings, checksums and archives, beside the
 </ResponseField>
 <ResponseField name="xxd">
   Create or reverse a hex dump.
-  <Expandable title="16 flags">
+  <Expandable title="18 flags">
+    <ResponseField name="-h" />
+    <ResponseField name="-v" />
     <ResponseField name="-r, -revert" />
     <ResponseField name="-p, -ps, -postscript, -plain" />
     <ResponseField name="-l, -len <text>" />
@@ -364,50 +366,54 @@ Commands for structured data, encodings, checksums and archives, beside the
 </ResponseField>
 <ResponseField name="zip">
   Create ZIP archives.
-  <Expandable title="29 flags">
-    <ResponseField name="-r" />
-    <ResponseField name="-j" />
-    <ResponseField name="-q" />
-    <ResponseField name="-X, --no-extra" />
-    <ResponseField name="-y" />
-    <ResponseField name="-x <text>" />
-    <ResponseField name="-i <text>" />
-    <ResponseField name="-u" />
-    <ResponseField name="-f" />
-    <ResponseField name="-d" />
-    <ResponseField name="-m" />
-    <ResponseField name="-T" />
-    <ResponseField name="-v" />
-    <ResponseField name="-l" />
-    <ResponseField name="-D" />
-    <ResponseField name="-b <path>" />
-    <ResponseField name="-c" />
-    <ResponseField name="-z" />
-    <ResponseField name="-@" />
-    <ResponseField name="-0" />
-    <ResponseField name="-1" />
-    <ResponseField name="-2" />
-    <ResponseField name="-3" />
-    <ResponseField name="-4" />
-    <ResponseField name="-5" />
-    <ResponseField name="-6" />
-    <ResponseField name="-7" />
-    <ResponseField name="-8" />
-    <ResponseField name="-9" />
+  <Expandable title="30 flags">
+    <ResponseField name="-r, --recurse-paths" />
+    <ResponseField name="-j, --junk-paths" />
+    <ResponseField name="-q, --quiet" />
+    <ResponseField name="-X, --no-extra, --strip-extra" />
+    <ResponseField name="-y, --symlinks" />
+    <ResponseField name="-x, --exclude <text>" />
+    <ResponseField name="-i, --include <text>" />
+    <ResponseField name="-u, --update" />
+    <ResponseField name="-f, --freshen" />
+    <ResponseField name="-d, --delete" />
+    <ResponseField name="-m, --move" />
+    <ResponseField name="-T, --test" />
+    <ResponseField name="-v, --verbose" />
+    <ResponseField name="-l, --to-crlf" />
+    <ResponseField name="--from-crlf" />
+    <ResponseField name="-D, --no-dir-entries" />
+    <ResponseField name="-b, --temp-path <path>" />
+    <ResponseField name="-c, --entry-comments" />
+    <ResponseField name="-z, --archive-comment" />
+    <ResponseField name="-@, --names-stdin" />
+    <ResponseField name="-0, --store" />
+    <ResponseField name="-1, --compress-1" />
+    <ResponseField name="-2, --compress-2" />
+    <ResponseField name="-3, --compress-3" />
+    <ResponseField name="-4, --compress-4" />
+    <ResponseField name="-5, --compress-5" />
+    <ResponseField name="-6, --compress-6" />
+    <ResponseField name="-7, --compress-7" />
+    <ResponseField name="-8, --compress-8" />
+    <ResponseField name="-9, --compress-9" />
   </Expandable>
 </ResponseField>
 <ResponseField name="unzip">
   Extract, inspect, or test ZIP archives.
-  <Expandable title="24 flags">
+  <Expandable title="25 flags">
     <ResponseField name="-o" />
     <ResponseField name="-n" />
     <ResponseField name="-l" />
     <ResponseField name="-d <path>" />
     <ResponseField name="-q" />
     <ResponseField name="-p" />
+    <ResponseField name="-c" />
     <ResponseField name="-t" />
     <ResponseField name="-v" />
-    <ResponseField name="-x <text>" />
+    <ResponseField name="-x">
+      Exclude the following member patterns up to -d.
+    </ResponseField>
     <ResponseField name="-Z" />
     <ResponseField name="-1" />
     <ResponseField name="-2" />

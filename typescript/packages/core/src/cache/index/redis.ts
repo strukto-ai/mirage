@@ -999,10 +999,14 @@ export class RedisIndexCacheStore extends IndexCacheStore {
     await this.flushSeed()
     const c = await this.client()
     const entries = new Map<string, FileStat>()
-    for await (const batch of c.scanIterator({ MATCH: `${globEscape(this.entryPrefix)}*` })) {
-      for (const key of Array.isArray(batch) ? batch : [batch]) {
-        const raw = await c.get(key)
-        if (raw !== null) entries.set(key.slice(this.entryPrefix.length), parseRow(raw))
+    const match = `${globEscape(this.entryPrefix)}*`
+    for await (const batch of c.scanIterator({ MATCH: match, COUNT: 500 })) {
+      const keys = Array.isArray(batch) ? batch : [batch]
+      if (keys.length === 0) continue
+      const rows = await c.mGet(keys)
+      for (const [i, key] of keys.entries()) {
+        const raw = rows[i]
+        if (raw != null) entries.set(key.slice(this.entryPrefix.length), parseRow(raw))
       }
     }
     return entries

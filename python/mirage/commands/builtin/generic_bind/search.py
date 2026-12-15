@@ -14,11 +14,15 @@
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from dataclasses import dataclass
+from itertools import batched, product
 
+from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
 from mirage.commands.builtin.generic.grep import (
     parse_flags as parse_grep_flags,
 )
+from mirage.commands.builtin.generic.rg import is_implicit_cwd
 from mirage.commands.builtin.generic.rg import parse_flags as parse_rg_flags
 from mirage.commands.builtin.generic_bind.files import (
     CommandFiles,
@@ -33,7 +37,12 @@ from mirage.commands.builtin.grep_pushdown import (
     search_terms,
 )
 from mirage.commands.builtin.rg_search import RgFlags, folds_case
-from mirage.commands.builtin.rg_stream import compiled_terms, open_rg
+from mirage.commands.builtin.rg_stream import (
+    SearchHints,
+    compiled_terms,
+    grouped_literals,
+    open_rg,
+)
 from mirage.commands.builtin.types import SearchTerms
 from mirage.commands.builtin.utils.links import (
     crosses_mounts,
@@ -41,24 +50,38 @@ from mirage.commands.builtin.utils.links import (
     mount_root,
     mount_view,
     mounts_of,
+    own_output,
 )
+from mirage.commands.builtin.utils.tree import tree_walk
 from mirage.commands.config import Context, WalkCharge
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.context.session_context import current_caller
 from mirage.errors.types import WalkLimitError
+from mirage.io.memory import memory_room
 from mirage.io.stream import close_quietly, ensure_stream
 from mirage.io.types import ByteSource
+from mirage.io.yield_budget import YieldBudget
 from mirage.observe.context import revision_for
 from mirage.policy.errors import PolicyDenied
 from mirage.shell.bytes import byte_view, utf8_locale
-from mirage.types import FileType, PathSpec, ReadStreamFn
+from mirage.types import (
+    FileStat,
+    FileType,
+    PathSpec,
+    ReaddirFn,
+    ReadStreamFn,
+    StatFn,
+)
 from mirage.utils.encoding import bom_of
 from mirage.utils.filetype import BINARY_EXTENSIONS, get_extension
 from mirage.utils.key_prefix import mount_key
-from mirage.utils.path import CycleError, glob_prefix_match
+from mirage.utils.path import CycleError, glob_prefix_match, parent
 from mirage.view.types import LinkView, MountView
+from mirage.workspace.dispatcher.read_batch import READ_AHEAD_BYTES
+from mirage.workspace.dispatcher.search_batch import FileBatch
+from mirage.workspace.files import reader_of
 
 logger = logging.getLogger(__name__)
 
@@ -66,10 +89,10 @@ logger = logging.getLogger(__name__)
 def grep_terms(
     f: GrepFlags, fl: FlagView, texts: list[str], utf8: bool
 ) -> SearchTerms | None:
-    """What a grep line asks the mount's search; None when it must read
-    every file: -v, -f, or no plain text of three characters every match
-    holds (under -i, a word with a non-ASCII letter, or with i, k or s
-    when case folds by Unicode, counts as none).
+    """Return grep's candidate terms when they cover every possible match.
+
+    Pending -f paths prevent pruning. Once loaded, the patterns join -e
+    and an empty path list preserves the zero-pattern case.
 
     Args:
         f (GrepFlags): the line's grep flags, parsed.
@@ -83,7 +106,7 @@ def grep_terms(
     pattern = pattern_arg(texts, fl)
     if f.invert:
         return None
-    if pattern is None or fl.raw("file"):
+    if pattern is None or fl.as_paths("file"):
         return None
     matcher = compile_pattern(
         byte_view(pattern, utf8),
@@ -120,45 +143,66 @@ def grep_terms(
     )
 
 
-def rg_terms(f: RgFlags, fl: FlagView, texts: list[str]) -> SearchTerms | None:
-    """What an rg line asks the mount's search; None when it must read
+def rg_terms(
+    f: RgFlags, fl: FlagView, texts: list[str], grouped: bool
+) -> tuple[SearchTerms | None, SearchTerms | None]:
+    """The grouped and legacy queries for rg. Both are None when it must read
     every file: -v or --passthru, a listing of files that do not match
     (--files-without-match, -c or --count-matches with --include-zero,
     without -q; --stats, --json), -L, -z, --pre, -E naming an encoding,
-    -f, or no plain text every match holds.
+    unresolved -f, or no plain text every match holds.
 
     Args:
         f (RgFlags): the line's rg flags, parsed.
         fl (FlagView): the line's rg flags.
         texts (list[str]): pattern arguments.
+        grouped (bool): whether the mount can answer grouped queries.
 
     Raises:
         UsageError: a pattern rg refuses.
     """
     pattern = pattern_arg(texts, fl)
     if f.invert or f.passthru:
-        return None
+        return None, None
     if not f.quiet and (
         f.files_without_match
         or (f.include_zero and (f.count_only or f.count_matches))
     ):
-        return None
+        return None, None
     if f.stats or f.json:
-        return None
+        return None, None
     if f.follow:
-        return None
+        return None, None
     if f.search_zip or f.pre is not None or f.encoding not in ("auto", "none"):
-        return None
-    if pattern is None or fl.raw("file"):
-        return None
+        return None, None
+    if pattern is None or fl.as_paths("file"):
+        return None, None
     compiled = compiled_terms(open_rg(pattern, False, f))
-    if not compiled.pcre:
-        terms = compiled.terms
+    hints = compiled.terms
+    if compiled.pcre:
+        ignore_case = folds_case(pattern, f.fixed_string, f)
+        found = search_terms(
+            pattern,
+            None if hints is None else tuple(t.encode() for t in hints.texts),
+            ignore_case and f.unicode,
+            f.fixed_string,
+            f.whole_word,
+            f.line_regexp,
+            ignore_case,
+        )
+        hints = (
+            None
+            if found is None
+            else SearchHints(list(found[0]), found[1], ignore_case)
+        )
+
+    def query(terms: SearchHints | None) -> SearchTerms | None:
         if terms is None or any("\n" in term for term in terms.texts):
             return None
         return SearchTerms(
             texts=tuple(terms.texts),
-            whole_word=terms.whole_word,
+            # --no-unicode -w can match inside a Unicode word (NEEDLEſ).
+            whole_word=terms.whole_word and (f.unicode or f.line_regexp),
             ignore_case=terms.ignore_case,
             line_output=not (
                 f.line_numbers
@@ -173,40 +217,10 @@ def rg_terms(f: RgFlags, fl: FlagView, texts: list[str]) -> SearchTerms | None:
             ),
             reads_binary=f.text or f.null_data or f.binary,
         )
-    ignore_case = folds_case(pattern, f.fixed_string, f)
-    pcre = compiled.terms
-    found = search_terms(
-        pattern,
-        None if pcre is None else tuple(t.encode() for t in pcre.texts),
-        ignore_case and f.unicode,
-        f.fixed_string,
-        f.whole_word,
-        f.line_regexp,
-        ignore_case,
-    )
-    # -U matches across lines, so a text with a line break in it is no
-    # line's to find.
-    if found is None or (
-        f.multiline and any("\n" in text for text in found[0])
-    ):
-        return None
-    return SearchTerms(
-        texts=found[0],
-        whole_word=found[1],
-        ignore_case=ignore_case,
-        line_output=not (
-            f.line_numbers
-            or f.byte_offsets
-            or f.column
-            or f.vimgrep
-            or f.context_after
-            or f.context_before
-            or f.stop_on_nonmatch
-            or f.null_data
-            or f.multiline
-        ),
-        reads_binary=f.binary,
-    )
+
+    legacy = query(hints)
+    full = query(grouped_literals(pattern, f)) if grouped else None
+    return full or legacy, legacy
 
 
 def _linked(links: LinkView | None, virtual: str) -> bool:
@@ -265,7 +279,7 @@ def capped_reads(
     mounts: MountView | None,
     links: LinkView | None = None,
     charge_walk_read: WalkCharge | None = None,
-) -> tuple[ReadStreamFn, Callable[[PathSpec], None]]:
+) -> tuple[ReadStreamFn, Callable[[PathSpec, bool], None]]:
     """A read that stops each walk at its mount's ``walk_limit``.
 
     A file counts once against the deepest walked operand above it, so a
@@ -285,6 +299,7 @@ def capped_reads(
             scope and its originating operand.
     """
     limits: dict[str, int] = {}
+    indexed_limits: dict[str, int] = {}
     if mounts is not None and mounts.walk_limit is not None:
         for d in operands:
             try:
@@ -293,31 +308,41 @@ def capped_reads(
                 logger.debug("search limit for %s: %s", d.virtual, exc)
                 continue
             limits[d.virtual] = mounts.walk_limit(virtual)
+            if mounts.search_limit is not None:
+                bound = mounts.search_limit(virtual)
+                if bound is not None and bound != limits[d.virtual]:
+                    indexed_limits[d.virtual] = bound
     capped = sorted(
         (
             d
             for d in operands
-            if charge_walk_read is not None or limits.get(d.virtual, -1) >= 0
+            if charge_walk_read is not None
+            or limits.get(d.virtual, -1) >= 0
+            or indexed_limits.get(d.virtual, -1) >= 0
         ),
         key=lambda d: len(d.virtual.rstrip("/")),
         reverse=True,
     )
     named = {d.virtual for d in operands}
-    taken: dict[str, int] = {}
+    taken: dict[tuple[str, bool], int] = {}
     charged: set[str] = set()
 
-    def charge(path: PathSpec) -> None:
+    def charge(path: PathSpec, indexed: bool) -> None:
         if path.virtual in named or path.virtual in charged:
             return
         for d in capped:
             if path.virtual.startswith(d.virtual.rstrip("/") + "/"):
-                count = taken.get(d.virtual, 0)
-                limit = limits.get(d.virtual, -1)
+                separate = indexed and d.virtual in indexed_limits
+                key = (d.virtual, separate)
+                count = taken.get(key, 0)
+                limit = (indexed_limits if separate else limits).get(
+                    d.virtual, -1
+                )
                 if charge_walk_read is not None:
-                    charge_walk_read(d, limit, count)
-                elif count >= limit:
-                    raise WalkLimitError(d, limit)
-                taken[d.virtual] = count + 1
+                    charge_walk_read(d, limit, count, separate)
+                elif 0 <= limit <= count:
+                    raise WalkLimitError(d, limit, indexed=separate)
+                taken[key] = count + 1
                 charged.add(path.virtual)
                 return
 
@@ -325,7 +350,7 @@ def capped_reads(
         return stream, charge
 
     async def read(path: PathSpec) -> AsyncIterator[bytes]:
-        charge(path)
+        charge(path, False)
         chunks = stream(path)
         try:
             async for chunk in chunks:
@@ -334,6 +359,27 @@ def capped_reads(
             await close_quietly(chunks)
 
     return read, charge
+
+
+async def _candidate_lines(
+    files: CommandFiles, path: PathSpec, terms: SearchTerms, drops_mark: bool
+) -> ByteSource | None:
+    """Use matching lines directly only when the command needs no offsets or context."""
+    lines = files.lines_containing
+    if terms.line_output and len(terms.texts) == 1:
+        found: ByteSource | None = await lines(
+            path, terms.texts[0], ignore_case=terms.ignore_case
+        )
+        if found is not None and drops_mark:
+            found = await _unmarked(found)
+        return found
+    for text in terms.texts:
+        found = await lines(path, text, ignore_case=terms.ignore_case)
+        if found is None:
+            return None
+        if await _holds_line(found):
+            return None
+    return b""
 
 
 async def _unmarked(found: ByteSource) -> ByteSource | None:
@@ -410,78 +456,173 @@ async def _directories(
     return found
 
 
-async def matching_tree(
-    files: CommandFiles, paths: list[PathSpec], texts: list[str], ctx: Context
-) -> dict[str, list[str]] | None:
-    """The directories leading to possible matches for recursive grep. Rust
-    still judges each candidate, in the usual walk order. The dispatcher
-    declines if any omitted file needs an individual access or cache check.
+def _search_scope(scope: PathSpec, links: LinkView | None) -> bool:
+    return (
+        scope.pattern is None
+        and (scope.dotted is None or scope.dotted == scope.virtual + "/")
+        and scope.walk_error is None
+        and not _linked(links, scope.virtual)
+    )
+
+
+def _index_only_operands(
+    paths: list[PathSpec], mounts: MountView | None
+) -> set[str]:
+    """Find operands with walking disabled and a configured search limit.
+
+    Args:
+        paths (list[PathSpec]): resolved operands.
+        mounts (MountView | None): the limits of each operand's mount.
     """
-    if len(paths) != 1 or not files.answers("files_containing"):
-        return None
-    root = paths[0]
     if (
-        root.pattern is not None
-        or root.dotted is not None
-        or root.walk_error is not None
+        mounts is None
+        or mounts.walk_limit is None
+        or mounts.search_limit is None
     ):
-        return None
-    fl = FlagView(ctx.flags, spec=SPECS["grep"])
-    if fl.raw("file") is not None or current_caller().output_file is not None:
-        return None
-    try:
-        flags = parse_grep_flags(fl, False)
-        if (
-            not flags.recursive
-            or flags.dereference
-            or flags.count_only
-            or flags.invert
-            or flags.files_without_match
+        return set()
+    return {
+        path.virtual
+        for path in paths
+        if mounts.walk_limit(path.virtual) == 0
+        and mounts.search_limit(path.virtual) is not None
+    }
+
+
+def _independent_scopes(
+    dirs: list[PathSpec], links: LinkView | None, *, rg: bool
+) -> set[str]:
+    """Choose explicit, unambiguous roots that do not overlap other operands.
+
+    Args:
+        dirs (list[PathSpec]): known or possible directory operands.
+        links (LinkView | None): the namespace's symlink facts.
+        rg (bool): whether to exclude rg's implicit cwd.
+    """
+    scopes = {d.virtual for d in dirs}
+    eligible = scopes.copy()
+    for directory in dirs:
+        if not _search_scope(directory, links) or (
+            rg and is_implicit_cwd(directory)
         ):
-            return None
-        text = pattern_arg(texts, fl)
-        if not flags.fixed_string:
-            terms = grep_terms(flags, fl, texts, utf8_locale(ctx.env))
-            text = (
-                terms.texts[0]
-                if terms is not None and len(terms.texts) == 1
-                else None
-            )
-    except UsageError as exc:
-        logger.debug("grep search left to the scan: %s", exc)
-        return None
-    links = links_of(ctx)
-    if (
-        not text
-        or "\n" in text
-        or _linked(links, root.virtual)
-        or not await _directories(files, paths)
-    ):
+            eligible.discard(directory.virtual)
+
+        # A listing has no originating operand. Keep overlapping roots on
+        # the ordinary walk so one answer cannot hide another scope.
+        ancestor = directory.virtual
+        while ancestor != "/":
+            ancestor = parent(ancestor)
+            if ancestor in scopes:
+                eligible.discard(ancestor)
+                eligible.discard(directory.virtual)
+                break
+    return eligible
+
+
+def _prune_grep(flags: GrepFlags) -> bool:
+    return (
+        flags.recursive
+        and not flags.dereference
+        and not flags.count_only
+        and not flags.invert
+        and not flags.files_without_match
+    )
+
+
+async def _legacy_tree(
+    files: CommandFiles,
+    root: PathSpec,
+    flags: GrepFlags,
+    fl: FlagView,
+    texts: list[str],
+    terms: SearchTerms | None,
+    links: LinkView | None,
+) -> dict[str, list[str]] | None:
+    """The existing single-literal grep shortcut for a complete legacy index."""
+    text = (
+        pattern_arg(texts, fl)
+        if flags.fixed_string and not flags.ignore_case
+        else terms.texts[0]
+        if terms is not None and len(terms.texts) == 1
+        else None
+    )
+    if not text or "\n" in text:
         return None
     hits = await files.files_containing(
-        root,
-        text,
-        whole_word=False,
-        ignore_case=flags.ignore_case,
-        prune=True,
+        root, text, whole_word=False, ignore_case=flags.ignore_case, prune=True
     )
     if hits is None:
         return None
-    base = root.virtual.rstrip("/") or "/"
+    return _candidate_tree(root.virtual, (hit.virtual for hit in hits), links)
+
+
+def _candidate_tree(
+    root: str, hits: Iterable[str], links: LinkView | None
+) -> dict[str, list[str]] | None:
+    """Name the candidate files and the directories that lead to them."""
+    base = root.rstrip("/") or "/"
     prefix = base.rstrip("/") + "/"
     tree: dict[str, set[str]] = {}
-    for hit in hits:
-        child = hit.virtual
+    for child in hits:
         if not child.startswith(prefix) or _linked(links, child):
             return None
         while child != base:
-            parent = child.rpartition("/")[0] or "/"
-            siblings = tree.setdefault(parent, set())
+            folder = parent(child)
+            siblings = tree.setdefault(folder, set())
             if child in siblings:
                 break
             siblings.add(child)
-            child = parent
+            child = folder
     return {folder: sorted(children) for folder, children in tree.items()}
+
+
+def _index_covers(
+    path: PathSpec,
+    key: str,
+    named: set[str],
+    globs: tuple[str, ...] | None,
+    terms: SearchTerms,
+) -> bool:
+    """Whether a directory index can rule out this file on a miss."""
+    return (
+        path.virtual not in named
+        and revision_for(path.virtual) is None
+        and not (
+            terms.reads_binary
+            and get_extension(path.virtual) in BINARY_EXTENSIONS
+        )
+        and (globs is None or any(glob_prefix_match(key, g) for g in globs))
+    )
+
+
+async def _search_batches(
+    files: CommandFiles,
+    dirs: list[PathSpec],
+    links: LinkView | None,
+    terms: SearchTerms,
+    *,
+    prune_scopes: set[str],
+    redirected: bool,
+) -> dict[str, FileBatch]:
+    """Ask once per distinct scope, sharing one allowance across operands."""
+    scopes = {d.virtual: d for d in dirs if _search_scope(d, links)}
+    if not scopes:
+        return {}
+    room = memory_room()
+    budget = READ_AHEAD_BYTES if room is None else min(READ_AHEAD_BYTES, room)
+    allowance = 0 if redirected else budget // len(scopes)
+    batches = {}
+    for scope in scopes.values():
+        batch = await files.search_files(
+            scope,
+            texts=terms.texts,
+            whole_word=terms.whole_word,
+            ignore_case=terms.ignore_case,
+            inline_bytes=allowance,
+            prune=scope.virtual in prune_scopes and not terms.reads_binary,
+        )
+        if batch is not None:
+            batches[scope.virtual] = batch
+    return batches
 
 
 async def ruled_out(
@@ -530,30 +671,32 @@ async def ruled_out(
             return None
     elif not files.answers("files_containing"):
         return None
+    found: set[str] = set()
+    scopes = {d.virtual: d for d in dirs}
+    queries = product(scopes.values(), dict.fromkeys(terms.texts))
     try:
-        answers = await asyncio.gather(
-            *(
-                files.files_containing(
-                    scope,
-                    text,
-                    whole_word=terms.whole_word,
-                    ignore_case=terms.ignore_case,
+        for batch in batched(queries, OPERAND_CONCURRENCY):
+            answers = await asyncio.gather(
+                *(
+                    files.files_containing(
+                        scope,
+                        text,
+                        whole_word=terms.whole_word,
+                        ignore_case=terms.ignore_case,
+                    )
+                    for scope, text in batch
                 )
-                for scope in dirs
-                for text in terms.texts
             )
-        )
+            for answer in answers:
+                if answer is None:
+                    return None
+                found.update(hit.vfs_path.lower() for hit in answer)
     except PolicyDenied as exc:
         logger.debug("search refused, reading each file: %s", exc)
         return None
-    found: set[str] = set()
-    for answer in answers:
-        if answer is None:
-            return None
-        found.update(hit.vfs_path.lower() for hit in answer)
     links = links_of(ctx)
     asked = (
-        {view.root_of(d.virtual) for d in dirs} if view is not None else set()
+        {view.root_of(path) for path in scopes} if crossing and view else set()
     )
     served = mount_root(ctx)
     mounts = mounts_of(ctx)
@@ -563,6 +706,7 @@ async def ruled_out(
         else None
     )
     dispatch = vfs.dispatch
+    reader = reader_of(vfs) if crossing else None
 
     async def misses(path: PathSpec) -> bool:
         if _linked(links, path.virtual):
@@ -582,22 +726,20 @@ async def ruled_out(
                 else None
             )
         key = mount_key(path.virtual, home)
-        if (
-            path.virtual in named
-            or revision_for(path.virtual) is not None
-            or (
-                terms.reads_binary
-                and get_extension(path.virtual) in BINARY_EXTENSIONS
-            )
-            or key.lower() in found
-            or not (
-                searchable is None
-                or any(glob_prefix_match(key, g) for g in searchable)
-            )
+        if key.lower() in found or not _index_covers(
+            path, key, named, searchable, terms
         ):
             return False
-        if not crossing:
+        if reader is None:
             return not await files.is_warm(path)
+        # Git reads the rendering, which a stored-byte index cannot rule out.
+        owner = reader.owner(path.virtual)
+        if (
+            owner
+            and owner.renders
+            and owner.renders(get_extension(path.virtual))
+        ):
+            return False
         held = await dispatched_call(
             dispatch, "read", path, filetype=None, warm=True
         )
@@ -606,38 +748,54 @@ async def ruled_out(
     return misses
 
 
-async def search_reads(
+@dataclass(frozen=True)
+class SearchInputs:
+    """The ordinary file inputs with any answers the mount's search can supply."""
+
+    files: CommandFiles
+    read: ReadStreamFn
+    retained_stat: Callable[[PathSpec], Awaitable[FileStat | None]] | None = (
+        None
+    )
+    listing: Callable[[PathSpec], list[str] | None] | None = None
+    refused_operands: frozenset[str] = frozenset()
+
+    def walk(
+        self, whole: bool, *, subtree_limit: int | None = None
+    ) -> tuple[ReaddirFn, StatFn]:
+        readdir, stat = tree_walk(
+            self.files.read_tree,
+            self.files.readdir,
+            self.files.stat,
+            whole,
+            subtree_limit=subtree_limit,
+            listing_for=self.listing,
+        )
+
+        async def stated(path: PathSpec) -> FileStat:
+            row = (
+                None
+                if self.retained_stat is None
+                else await self.retained_stat(path)
+            )
+            return await stat(path) if row is None else row
+
+        return readdir, stat if self.retained_stat is None else stated
+
+
+async def search_inputs(
     files: CommandFiles,
     name: str,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
-) -> ReadStreamFn:
-    """grep's or rg's read, narrowed by the mount's search where it can.
+) -> SearchInputs:
+    """Bind grep's or rg's walker and matcher to one search of each scope.
 
-    ``files_containing`` rules out walked files no match can be in, of
-    those the mount's ``searchable`` names, and
-    ``lines_containing`` hands a file's matching lines in its place when
-    the output shows nothing else, or tells whether it is worth reading.
-    An operand named on the line is never ruled out by a search asked
-    about directories, nor is a path pinned to a revision, since a
-    search sees the current content, nor a file the read cache holds
-    (``is_warm``), which a read serves as it was cached, nor a path a
-    link leads elsewhere, which the mount's search never sees. Both are
-    asked through the dispatcher, which drops what the session hides
-    from a ``files_containing`` answer, judges ``lines_containing`` as a
-    read of its file, judges each file a search rules out as the read it
-    stands in for (the ``is_warm`` call), so a file a path rule refuses
-    reports ``Permission denied``, and answers None where a coded pre_vfs
-    policy reaches below a directory, so every file is read and judged.
-    Each walk stops at its mount's ``walk_limit`` (``capped_reads``).
-
-    Args:
-        files (CommandFiles): the command's files.
-        name (str): grep or rg.
-        paths (list[PathSpec]): resolved operands.
-        texts (list[str]): pattern arguments.
-        ctx (Context): parsed invocation context.
+    A grouped answer can supply contents and stat rows through the dispatcher.
+    A complete tree answer can also replace listings within its scope.
+    Otherwise the normal walk still visits directories and applies its filters.
+    A declined grouped query leaves the scope to the existing search hooks.
     """
     fl = FlagView(
         ctx.flags, spec=SPECS["rg"] if name == "rg" else SPECS["grep"]
@@ -645,14 +803,14 @@ async def search_reads(
     if not paths or (
         name == "rg" and (fl.as_bool("files") or fl.as_bool("type_list"))
     ):
-        return files.read
+        return SearchInputs(files, files.read)
     grep: GrepFlags | None = None
     if name == "grep":
         try:
             grep = parse_grep_flags(fl, False)
         except UsageError as exc:
             logger.debug("grep search left to the scan: %s", exc)
-            return files.read
+            return SearchInputs(files, files.read)
     walked = grep is None or grep.recursive
     mounts = mounts_of(ctx)
     links = links_of(ctx)
@@ -663,54 +821,219 @@ async def search_reads(
         links if grep is not None and grep.dereference else None,
         ctx.charge_walk_read,
     )
-    narrows = files.answers("files_containing") or crosses_mounts(ctx)
-    lines = (
-        files.lines_containing if files.answers("lines_containing") else None
-    )
-    if not narrows and lines is None:
-        return read
+    grouped = files.answers("search_files")
+    legacy = files.answers("files_containing")
+    narrows = legacy or crosses_mounts(ctx)
+    lines = files.answers("lines_containing")
+    if not (grouped or narrows or lines):
+        return SearchInputs(files, read)
     try:
         f = grep if grep is not None else parse_rg_flags(fl)
-        terms = (
-            rg_terms(f, fl, texts)
-            if isinstance(f, RgFlags)
-            else grep_terms(f, fl, texts, utf8_locale(ctx.env))
-        )
+        if isinstance(f, RgFlags):
+            terms, fallback = rg_terms(f, fl, texts, grouped)
+        else:
+            terms = fallback = grep_terms(f, fl, texts, utf8_locale(ctx.env))
     except UsageError as exc:
         logger.debug("%s search left to the scan: %s", name, exc)
-        return read
-    dirs = await _directories(files, paths) if walked else []
-    if terms is None:
-        return read
-    drops_mark = isinstance(f, RgFlags) and f.encoding != "none"
-    named = {p.virtual for p in paths} - {p.virtual for p in dirs}
-    misses = (
-        await ruled_out(files, ctx, dirs, named, terms) if narrows else None
+        return SearchInputs(files, read)
+    grep_tree = (
+        grep is not None and _prune_grep(grep) and not fl.as_paths("file")
     )
-    if misses is None and lines is None:
-        return read
+    fixed_tree = (
+        legacy
+        and grep_tree
+        and grep is not None
+        and grep.fixed_string
+        and not grep.ignore_case
+    )
+    index_only = (
+        _index_only_operands(paths, mounts) if grouped and walked else set()
+    )
+    if terms is None and not fixed_tree and not index_only:
+        return SearchInputs(files, read)
+    # Without a query the operand walk can classify directories itself.
+    probe_dirs = terms is not None or fixed_tree or len(paths) == 1
+    dirs = (
+        await _directories(files, paths)
+        if probe_dirs and walked and (grouped or narrows)
+        else []
+    )
+    root = dirs[0] if len(paths) == 1 and dirs else None
+    redirected = current_caller().output_file is not None
+    prune_scopes = (
+        _independent_scopes(dirs, links, rg=grep is None)
+        if not redirected and (grep is None or grep_tree)
+        else set()
+    )
+    batches = (
+        await _search_batches(
+            files,
+            dirs,
+            links,
+            terms,
+            prune_scopes=prune_scopes,
+            redirected=redirected,
+        )
+        if grouped and terms is not None
+        else {}
+    )
+
+    legacy_tree = None
+    tree_batch = None if root is None else batches.get(root.virtual)
+    if (
+        root is not None
+        and tree_batch is None
+        and root.virtual in prune_scopes
+        and legacy
+        and grep is not None
+        and grep_tree
+    ):
+        legacy_tree = await _legacy_tree(
+            files, root, grep, fl, texts, terms, links
+        )
+
+    if (
+        root is not None
+        and root.virtual in index_only
+        and tree_batch is None
+        and legacy_tree is None
+    ):
+        raise UsageError(f"{name}: {WalkLimitError(root, 0)}")
+
+    named = {p.virtual for p in paths} - {p.virtual for p in dirs}
+    missed_scopes = [d for d in dirs if d.virtual not in batches]
+    misses = (
+        await ruled_out(files, ctx, missed_scopes, named, fallback)
+        if legacy_tree is None and narrows and fallback is not None
+        else None
+    )
+
+    refused_operands: frozenset[str] = frozenset()
+    if (
+        index_only
+        and legacy_tree is None
+        and misses is None
+        and f.max_count != 0
+        and (not isinstance(f, RgFlags) or f.max_depth != 0)
+    ):
+        # A named file can also be visited under a directory operand.
+        independent = _independent_scopes(paths, links, rg=grep is None)
+        refused_operands = frozenset(index_only & independent).difference(
+            batches
+        )
+
+    budget = YieldBudget()
+    tree_batches = {
+        scope: batch
+        for scope, batch in batches.items()
+        if scope in prune_scopes and batch.covers_tree
+    }
+    cached_scope = None
+    cached_tree = None
+
+    def listing(path: PathSpec) -> list[str] | None:
+        nonlocal cached_scope, cached_tree
+        if legacy_tree is not None:
+            return legacy_tree.get(path.virtual, [])
+        scope = path.virtual
+        while scope != "/" and scope not in tree_batches:
+            scope = parent(scope)
+        batch = tree_batches.get(scope)
+        if batch is None or path.virtual in named or not batch.covers_tree:
+            cached_scope = None
+            cached_tree = None
+            return None
+        if cached_scope != scope:
+            # Release the previous listings before building the next tree.
+            cached_tree = None
+            cached_scope = scope
+            cached_tree = _candidate_tree(scope, batch.paths, links)
+        if cached_tree is None:
+            return None
+        return cached_tree.get(path.virtual, [])
+
+    pruned = listing if legacy_tree is not None or tree_batches else None
+    if terms is None or legacy_tree is not None:
+        return SearchInputs(
+            files,
+            read,
+            listing=pruned,
+            refused_operands=refused_operands,
+        )
+
+    drops_mark = isinstance(f, RgFlags) and f.encoding != "none"
+    needs_size = isinstance(f, RgFlags) and f.max_filesize is not None
+    if not batches and misses is None and not lines:
+        return SearchInputs(files, read, refused_operands=refused_operands)
+
+    covered = (
+        mounts.searchable(dirs[0].virtual)
+        if batches and mounts is not None and mounts.searchable is not None
+        else None
+    )
+    home = mount_root(ctx)
+    writes = own_output(ctx)
+    scopes_by_depth = [
+        (scope.rstrip("/") + "/", batches[scope])
+        for scope in sorted(batches, key=len, reverse=True)
+    ]
+
+    def batch_for(path: PathSpec) -> FileBatch | None:
+        return next(
+            (
+                batch
+                for prefix, batch in scopes_by_depth
+                if path.virtual.startswith(prefix)
+            ),
+            None,
+        )
+
+    async def retained_stat(path: PathSpec) -> FileStat | None:
+        batch = batch_for(path)
+        if batch is None or path.virtual not in batch.paths:
+            return None
+        await budget.run()
+        row = await batch.stat(path)
+        if (
+            needs_size
+            and row is not None
+            and row.type is FileType.FILE
+            and row.size is None
+        ):
+            return None
+        return row
 
     async def narrowed(path: PathSpec) -> ByteSource | None:
         if _linked(links, path.virtual):
             return None
+        batch = batch_for(path)
+        if batch is not None:
+            if writes(path):
+                return None
+            if path.virtual in batch.paths:
+                # The ordinary fallback uses the same idempotent read charge.
+                charge(path, batch.candidates_current(path))
+                return await batch.read(path)
+            key = mount_key(path.virtual, home)
+            if (
+                _index_covers(path, key, named, covered, terms)
+                and batch.candidates_current(path)
+                and not await files.is_warm(path)
+                and batch.candidates_current(path)
+            ):
+                return b""
+            return None
         if misses is not None and await misses(path):
             return b""
-        if lines is None or await files.is_warm(path):
+        if not lines or fallback is None or await files.is_warm(path):
             return None
-        charge(path)
-        if terms.line_output and len(terms.texts) == 1:
-            found: ByteSource | None = await lines(
-                path, terms.texts[0], ignore_case=terms.ignore_case
-            )
-            if found is not None and drops_mark:
-                found = await _unmarked(found)
-            return found
-        for text in terms.texts:
-            found = await lines(path, text, ignore_case=terms.ignore_case)
-            if found is None:
-                return None
-            if await _holds_line(found):
-                return None
-        return b""
+        charge(path, False)
+        return await _candidate_lines(files, path, fallback, drops_mark)
 
-    return candidate_reads(read, narrowed)
+    return SearchInputs(
+        files,
+        candidate_reads(read, narrowed),
+        retained_stat if batches else None,
+        pruned,
+        refused_operands,
+    )

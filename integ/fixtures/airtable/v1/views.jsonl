@@ -1,0 +1,7 @@
+{"tableId":"tblFeatures000001","id":"viwFeatGrid000001","name":"Grid view","type":"grid","seq":0}
+{"tableId":"tblFeatures000001","id":"viwFeatDone000002","name":"Done","type":"grid","filter":"{Status} = 'Done'","sort":[{"field":"Priority","direction":"desc"}],"visibleFieldIds":["fldFeatName000001","fldFeatStatus0003","fldFeatPriority05","fldFeatShipped006","fldFeatOwner00009"],"seq":1}
+{"tableId":"tblFeatures000001","id":"viwFeatByOwner003","name":"By owner / priority","type":"kanban","sort":[{"field":"Owner","direction":"asc"},{"field":"Priority","direction":"desc"}],"seq":2}
+{"tableId":"tblReleases000002","id":"viwRelGrid0000001","name":"Grid view","type":"grid","seq":0}
+{"tableId":"tblBacklog0000003","id":"viwBackGrid000001","name":"Grid view","type":"grid","seq":0}
+{"tableId":"tblQ3Budget000004","id":"viwBudgetGrid0001","name":"Grid view","type":"grid","seq":0}
+{"tableId":"tblOldProjects005","id":"viwOldGrid0000001","name":"Grid view","type":"grid","seq":0}

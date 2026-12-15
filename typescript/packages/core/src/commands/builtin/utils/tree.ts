@@ -93,6 +93,7 @@ export interface WalkFileCharge {
 export class WalkBudget {
   readonly spent = new Map<string, number>()
   readonly stopped: string[] = []
+  private readonly indexedSpent = new Map<string, number>()
   private readonly stoppedOwners = new Set<string>()
   private readonly reportedLimits = new Map<string, Set<number>>()
   private last: [string, number, string] | null = null
@@ -123,15 +124,20 @@ export class WalkBudget {
     return owner !== '/' && owner.startsWith(below) ? PathSpec.fromStrPath(owner) : this.operand
   }
 
-  private stop(owner: string, limit: number, stopsOwner = true): WalkLimitError | null {
-    if (stopsOwner) this.stoppedOwners.add(owner)
+  private stop(
+    owner: string,
+    limit: number,
+    stopsOwner = true,
+    indexed = false,
+  ): WalkLimitError | null {
+    if (stopsOwner && !indexed) this.stoppedOwners.add(owner)
     const scope = this.limitScope(owner)
-    const key = scope.rawPath || '.'
+    const key = `${indexed ? 'search' : 'walk'}:${scope.rawPath || '.'}`
     const reported = this.reportedLimits.get(key) ?? new Set<number>()
     if (reported.has(limit)) return null
     reported.add(limit)
     this.reportedLimits.set(key, reported)
-    const error = new WalkLimitError(scope, limit)
+    const error = new WalkLimitError(scope, limit, indexed)
     this.stopped.push(error.message)
     return error
   }
@@ -165,17 +171,19 @@ export class WalkBudget {
     localLimit: number,
     read: number,
     stopsOwner = false,
+    separate = false,
   ): void {
     const [, owner] = this.counted(directory, true)
-    const used = this.spent.get(owner) ?? 0
+    const counts = separate ? this.indexedSpent : this.spent
+    const used = counts.get(owner) ?? 0
     if (localLimit >= 0 && localLimit <= used) {
-      if (!stopsOwner && used === read) throw new WalkLimitError(scope, localLimit)
+      if (!stopsOwner && used === read) throw new WalkLimitError(scope, localLimit, separate)
       throw (
-        this.stop(owner, localLimit, stopsOwner) ??
-        new WalkLimitError(this.limitScope(owner), localLimit)
+        this.stop(owner, localLimit, stopsOwner, separate) ??
+        new WalkLimitError(this.limitScope(owner), localLimit, separate)
       )
     }
-    this.spent.set(owner, used + 1)
+    counts.set(owner, used + 1)
   }
 
   /** Charge a walked file before its handler runs. Fallbacks reuse its position. */
@@ -332,8 +340,9 @@ async function level(
  * stats no child on its own either. A listing a limit cuts is read again
  * under the next one, as `readdir` would be. `whole` false reads levels only,
  * for a walk a depth bounds or a single listing. A serial depth-first walk
- * with a subtree limit keeps only complete, bounded batches and their ancestors. Mirrors Python's
- * `tree_walk`.
+ * with a subtree limit keeps only complete, bounded batches and their ancestors.
+ * `listingFor` can supply a listing after completed subtrees are released.
+ * A null result requests the ordinary walk. Mirrors Python's `tree_walk`.
  *
  * An answer from the tree resolves in a microtask, so the walk spends a
  * yield budget under `signal` (the line's abort and deadline) and stops once
@@ -346,8 +355,9 @@ export function treeWalk<D, S>(
   whole = true,
   signal?: AbortSignal,
   subtreeLimit?: number,
+  listingFor?: (path: PathSpec) => D | null,
 ): [WalkCall<D>, WalkCall<S>] {
-  if (readTree === undefined) return [readdir, stat]
+  if (readTree === undefined && listingFor === undefined) return [readdir, stat]
   const budget = new YieldBudget(signal)
   const roots = new Map<string, [Map<string, FileStat>, Map<string, string[]>]>()
   const levels = new Map<string, [Map<string, FileStat>, string[]] | null>()
@@ -379,8 +389,18 @@ export function treeWalk<D, S>(
       }
       if (last !== virtual) ancestors.push(virtual)
     }
+    if (listingFor !== undefined) {
+      const names = listingFor(path)
+      if (names !== null) return names
+    }
     let hit = answerable(path) ? covering(virtual) : null
-    if (hit === null && whole && !asked.has(virtual) && path.pattern === null) {
+    if (
+      readTree !== undefined &&
+      hit === null &&
+      whole &&
+      !asked.has(virtual) &&
+      path.pattern === null
+    ) {
       asked.add(virtual)
       let found: Map<string, FileStat> | null
       try {
@@ -405,7 +425,7 @@ export function treeWalk<D, S>(
         const base = rstripSlash(root) + '/'
         return listing.map((name) => base + name) as D
       }
-    } else if (answerable(path) && path.pattern === null) {
+    } else if (readTree !== undefined && answerable(path) && path.pattern === null) {
       if (limit !== undefined || !levels.has(virtual)) {
         levels.set(virtual, await level(readTree, path, limit))
       }

@@ -15,7 +15,7 @@
 import { randomUUID } from 'node:crypto'
 import { Operator } from 'opendal'
 import { HfBucketsAccessor } from '../../src/accessor/hf_buckets.ts'
-import { KitRun } from '../../../core/tests/fixtures/kit_fake.ts'
+import { Run } from '../../../core/tests/fixtures/simworld_server.ts'
 
 export const BUCKET = 'o/b'
 // The run the fake's Xet storage lives in. Content addressed by hash is
@@ -60,7 +60,7 @@ export interface BucketRow {
  */
 export class HfBucket {
   readonly token: string
-  readonly run: KitRun
+  readonly run: Run
 
   /**
    * @param origin the fake's origin.
@@ -72,7 +72,7 @@ export class HfBucket {
     account?: string,
   ) {
     this.token = account ?? `unit-${randomUUID().replaceAll('-', '')}`
-    this.run = new KitRun(origin, { Authorization: `Bearer ${this.token}` }, SHARED_RUN)
+    this.run = new Run(origin, { Authorization: `Bearer ${this.token}` }, SHARED_RUN)
   }
 
   /** A mount config's fields for the bucket, as `buildVfs` takes them. */
@@ -188,7 +188,7 @@ export class HfBucket {
    * method and route.
    */
   async log(): Promise<Logged[]> {
-    const listed = await this.run.call<{ requests: Listed[] }>('GET', '/_kit/requests')
+    const listed = await this.run.call<{ requests: Listed[] }>('GET', '/_world/requests')
     return listed.requests.map((r): Logged => {
       const path = decodeURIComponent(r.path)
       if (r.route === RESOLVE) {

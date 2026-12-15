@@ -16,9 +16,9 @@ import asyncio
 import os
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
-from mirage import MountMode, Workspace
-from mirage.types import PathSpec
+from mirage import IOResult, MountMode, Workspace
 from mirage.vfs.mongodb import MongoDBConfig, MongoDBVFS
 
 load_dotenv(".env.development")
@@ -30,14 +30,14 @@ COLL_TXT = "text_indexed"
 VIEW = "high_rated_films"
 
 config = MongoDBConfig(
-    uri=os.environ["MONGODB_URI"],
+    uri=SecretStr(os.environ["MONGODB_URI"]),
     databases=[DB],
     elide_fields={f"{DB}.{COLL_EMB}": ["vector"]},
 )
 vfs = MongoDBVFS(config=config)
 
 
-async def _run(ws, cmd):
+async def _run(ws: Workspace, cmd: str) -> IOResult:
     print(f"\n>>> {cmd}")
     r = await ws.shell(cmd)
     out = (await r.stdout_str()).strip()
@@ -55,7 +55,7 @@ async def _run(ws, cmd):
     return r
 
 
-async def main():
+async def main() -> None:
     ws = Workspace({"/mongodb": vfs}, mode=MountMode.READ)
 
     coll_doc = f"/mongodb/{DB}/collections/{COLL_HET}/documents.jsonl"
@@ -92,23 +92,6 @@ async def main():
     await _run(ws, f'tail -n 3 "{coll_doc}"')
     await _run(ws, f'wc -l "{coll_doc}"')
     await _run(ws, f'stat "{coll_doc}"')
-
-    # chmod/chown/touch never hit MongoDB: attrs land in the workspace
-    # namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print(f"=== metadata overlay on {coll_doc} ===")
-    meta_res = await ws.shell(
-        f'chmod 640 "{coll_doc}"'
-        f' && chown 500:nogroup "{coll_doc}"'
-        f' && touch -t 202601021530 "{coll_doc}"'
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch("stat", PathSpec.from_str_path(coll_doc))
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
     await _run(ws, f'head -n 2 "{view_doc}"')
 
     print("\n" + "=" * 60)

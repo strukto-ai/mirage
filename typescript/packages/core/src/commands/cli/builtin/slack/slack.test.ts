@@ -44,7 +44,7 @@ import { sendMessage } from './send_message.ts'
 import { unpinMessage } from './unpin_message.ts'
 import { uploadFile } from './upload_file.ts'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
-import { serve } from '../../../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../../../tests/fixtures/simworld_server.ts'
 import {
   COMPLETE,
   HISTORY,

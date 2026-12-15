@@ -1,0 +1,13 @@
+{"documentId":"doc-quickstart","content":"Welcome to Acme. This quickstart gets you running fast.","seq":0}
+{"documentId":"doc-quickstart","content":"Install the CLI with npm i -g acme then run acme login.","seq":1}
+{"documentId":"doc-quickstart","content":"Set your token in the ACME_TOKEN environment variable.","seq":2}
+{"documentId":"doc-auth","content":"Authentication uses bearer tokens via the Authorization header.","seq":0}
+{"documentId":"doc-auth","content":"Requests are rate limited to 100 calls per minute per token.","seq":1}
+{"documentId":"doc-auth","content":"If you exceed the limit you receive HTTP 429 and must back off.","seq":2}
+{"documentId":"doc-refunds","content":"Refunds are available within 30 days of purchase.","seq":0}
+{"documentId":"doc-refunds","content":"Email support to start a refund with your order id.","seq":1}
+{"documentId":"doc-refunds","content":"Approved refunds are processed within five business days.","seq":2}
+{"documentId":"doc-privacy","content":"Customer data is stored encrypted at rest and in transit.","seq":0}
+{"documentId":"doc-privacy","content":"You may request deletion of your data at any time.","seq":1}
+{"documentId":"doc-changelog","content":"v2.0 added rate limit headers and refund automation.","seq":0}
+{"documentId":"doc-changelog","content":"v1.5 introduced encrypted data exports.","seq":1}

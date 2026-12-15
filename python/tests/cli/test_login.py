@@ -15,7 +15,6 @@
 import base64
 import hashlib
 import json
-import socket
 import threading
 import time
 from collections.abc import Iterator
@@ -259,11 +258,8 @@ def test_a_server_that_publishes_no_login_needs_none(browser):
     assert browser == []
 
 
-def test_a_local_server_that_is_down_needs_no_login(browser):
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    assert browser_login(f"http://127.0.0.1:{port}") is None
+def test_a_local_server_that_is_down_needs_no_login(browser, closed_url):
+    assert browser_login(closed_url) is None
 
 
 def test_a_turned_down_login_fails(browser):
@@ -277,16 +273,6 @@ def test_metadata_naming_another_issuer_is_refused(browser):
         with pytest.raises(LoginError, match="another issuer"):
             browser_login(fake.url)
     assert browser == []
-
-
-@pytest.fixture
-def closed_url() -> Iterator[str]:
-    """A URL nothing answers, its port held bound but not listening for the
-    whole test: a released port can go to the next server a test starts,
-    which would then answer in its place."""
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        yield f"http://127.0.0.1:{s.getsockname()[1]}"
 
 
 def test_each_failure_on_the_way_to_a_login_is_named(browser, closed_url):

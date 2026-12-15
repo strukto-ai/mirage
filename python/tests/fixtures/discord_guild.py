@@ -24,16 +24,14 @@ from mirage.accessor.discord import DiscordAccessor
 from mirage.core.discord.history import DISCORD_EPOCH, snowflake_at
 from mirage.core.time_range import TimeRange
 from mirage.vfs.discord.config import DiscordConfig
-from tests.fixtures.kit_fake import KitRun
+from tests.fixtures.simworld_server import FIXTURES, Run
 
 TOKEN = "unit-bot-token"
 FIXTURE = "unit"
 GUILD = "111"
 GUILD_DIR = "My Server__111"
 GENERAL = "211"
-RANDOM = "212"
 ALICE = "311"
-BOB = "312"
 # general's day of two messages: hello, then files with kept.txt and a
 # tombstoned attachment.
 DAY = "2024-01-15"
@@ -45,7 +43,6 @@ SEARCH = "/api/v10/guilds/:guild_id/messages/search"
 MESSAGES = "/api/v10/channels/:channel_id/messages"
 MESSAGE = "/api/v10/channels/:channel_id/messages/:message_id"
 PINS = "/api/v10/channels/:channel_id/messages/pins"
-PIN = "/api/v10/channels/:channel_id/messages/pins/:message_id"
 THREADS = "/api/v10/channels/:channel_id/threads"
 ATTACHMENT = "/attachments/:attachment_id/:filename"
 UNTIL_CLEARED = 1_000_000
@@ -81,7 +78,7 @@ class DiscordGuild:
     fixture seeds, as the bot reaches it, and the reads a test checks it
     by.
 
-    The world (integ/fixtures/discord/unit.json): My Server (111) with
+    The world (integ/fixtures/discord/unit/): My Server (111) with
     general (211) and random (212); members alice (311, nick al), bob (312)
     and the bot (911); general holds hello and files on 2024-01-15, the
     second carrying kept.txt and a tombstoned attachment, and morning on
@@ -92,7 +89,7 @@ class DiscordGuild:
     """
 
     def __init__(self, origin: str) -> None:
-        self.run = KitRun(origin, {"Authorization": f"Bot {TOKEN}"})
+        self.run = Run(origin, {"Authorization": f"Bot {TOKEN}"})
 
     async def reset(self, fixture: str = FIXTURE) -> None:
         """Seed the run afresh with a fixture's world and record its
@@ -101,7 +98,7 @@ class DiscordGuild:
         Args:
             fixture (str): the fixture under integ/fixtures/discord/.
         """
-        await self.run.call("POST", "/reset", json={"fixture": fixture})
+        await self.run.reset(world=FIXTURES / "discord" / fixture)
         await self.run.record_requests()
 
     def fields(self, **overrides: Any) -> dict[str, Any]:
@@ -183,27 +180,23 @@ class DiscordGuild:
                 text.
         """
         user = json.dumps((await self.member(author))["user"])
-        rows = []
-        params: list[Any] = []
+        messages = []
         for seq, (at, content) in enumerate(posts, start=900):
-            snowflake = snowflake_at(at.timestamp())
-            rows.append("('default', ?, ?, ?, ?, ?, ?, ?, ?, '[]')")
-            params += [
-                str(snowflake),
-                seq,
-                snowflake,
-                channel,
-                GUILD,
-                content,
-                at.strftime("%Y-%m-%dT%H:%M:%S.000000+00:00"),
-                user,
-            ]
-        await self.run.execute(
-            "INSERT INTO DiscordMessage (tenant, id, seq, idNum, channelId, "
-            "guildId, content, timestamp, authorJson, attachmentsJson) "
-            f"VALUES {', '.join(rows)}",
-            *params,
-        )
+            snowflake = str(snowflake_at(at.timestamp()))
+            messages.append(
+                {
+                    "id": snowflake,
+                    "seq": seq,
+                    "idNum": snowflake,
+                    "channelId": channel,
+                    "guildId": GUILD,
+                    "content": content,
+                    "timestamp": at.strftime("%Y-%m-%dT%H:%M:%S.000000+00:00"),
+                    "authorJson": user,
+                    "attachmentsJson": "[]",
+                }
+            )
+        await self.run.add_rows({"discordMessages": messages})
         await self.run.record_requests()
 
     async def add_message(
@@ -264,7 +257,7 @@ class DiscordGuild:
         """Each channel day fetched since recording started, as
         ``(channel, YYYY-MM-DD)``: a messages request whose ``after`` is
         the eve of a day, the first page of that day's walk."""
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         fetched = []
         for r in listed["requests"]:
             if r["method"] != "GET" or r["route"] != MESSAGES:
@@ -286,7 +279,7 @@ class DiscordGuild:
             route (str): the route as the fake declares it.
             method (str): the HTTP method.
         """
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         return sum(
             1
             for r in listed["requests"]

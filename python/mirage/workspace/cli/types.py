@@ -13,13 +13,25 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from dataclasses import dataclass, field
+from typing import Any, Protocol
 
 from pydantic import BaseModel
 
 from mirage.accessor.base import Accessor, NOOPAccessor
+from mirage.commands.cli import mcp
+from mirage.commands.cli.mcp.types import MCPSource
 from mirage.commands.cli.types import CLI
+from mirage.core.mcp.config import MCPConfig
+from mirage.io.types import IOResult
 from mirage.types import JsonValue
 from mirage.utils.activity import Activity
+
+CLIEntry = (
+    tuple[str | CLI, dict[str, Any] | None]
+    | tuple[str | CLI, dict[str, Any] | None, bool]
+    | tuple[str | CLI | MCPSource, dict[str, Any] | None, bool, bool]
+    | tuple[str | CLI, dict[str, Any] | None, bool, bool, bool]
+)
 
 
 @dataclass(frozen=True)
@@ -32,7 +44,7 @@ class CLIInstall:
     attribute to their installed head.
 
     Args:
-        name (str): installed head word (the YAML ``clis:`` key or the
+        name (str): installed head word (the YAML ``tools:`` key or the
             first argument of ``register_cli``).
         cli (CLI): the program tree the head dispatches into.
         config (BaseModel | dict[str, JsonValue] | None): the
@@ -45,6 +57,9 @@ class CLIInstall:
         activity (Activity): the lines running on this install and
             the output streams they handed back; removal waits for it
             before closing ``accessor``.
+        code_mode (bool): expose this install as functions in code mode.
+        mcp (bool): expose this install's operations as individual MCP tools.
+        shell_enabled (bool): expose its head word in the virtual shell.
     """
 
     name: str
@@ -54,3 +69,47 @@ class CLIInstall:
     activity: Activity = field(
         default_factory=Activity, compare=False, repr=False
     )
+    code_mode: bool = True
+    mcp: bool = False
+    shell_enabled: bool = True
+
+
+@dataclass(frozen=True)
+class CLIInvocation:
+    """One tool call to an install that has no public shell command."""
+
+    activity: Activity
+    argv: tuple[str, ...]
+
+
+class CLIShell(Protocol):
+    """Run a generated CLI line, optionally bound to a hidden installation."""
+
+    async def __call__(
+        self, line: str, cli_call: CLIInvocation | None = None, /
+    ) -> IOResult: ...
+
+
+@dataclass(frozen=True)
+class MCPInstall:
+    """A server whose tools are available independently of the shell.
+
+    Args:
+        name (str): the server's registration name.
+        source (MCPSource): the original list of tools.
+        config (MCPConfig): the validated connection settings.
+        accessor (mcp.MCPAccessor): the client shared by the server's tools.
+        activity (Activity): active calls that hold the client open.
+        code_mode (bool): expose tools as functions in code mode.
+        mcp (bool): expose tools individually over MCP.
+    """
+
+    name: str
+    source: MCPSource
+    config: MCPConfig
+    accessor: "mcp.MCPAccessor"
+    activity: Activity = field(
+        default_factory=Activity, compare=False, repr=False
+    )
+    code_mode: bool = True
+    mcp: bool = True

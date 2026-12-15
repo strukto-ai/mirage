@@ -17,16 +17,18 @@ import os
 import time
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
-from mirage.types import PathSpec
 from mirage.vfs.hf_models import HfModelsConfig, HfModelsVFS
 
 load_dotenv(".env.development")
 
 config = HfModelsConfig(
     repo_id=os.environ.get("HF_MODEL_REPO", "sapientinc/HRM-Text-1B"),
-    token=os.environ.get("HF_TOKEN"),
+    token=SecretStr(os.environ["HF_TOKEN"])
+    if "HF_TOKEN" in os.environ
+    else None,
 )
 vfs = HfModelsVFS(config)
 ws = Workspace({"/m/": vfs}, mode=MountMode.READ)
@@ -52,7 +54,7 @@ async def measure(label: str, cmd: str) -> None:
     )
 
 
-async def main():
+async def main() -> None:
     print(f"=== mounted {vfs.accessor.bucket_uri} at /m/ ===")
 
     print("\n=== not-found errors show the full virtual path ===")
@@ -84,25 +86,6 @@ async def main():
     print("\n=== stat /m/config.json ===")
     r = await ws.shell("stat /m/config.json")
     print(f"  {(await r.stdout_str()).strip()}")
-
-    # chmod/chown/touch never hit the Hub API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print("=== metadata overlay on /m/config.json ===")
-    meta_res = await ws.shell(
-        'chmod 640 "/m/config.json"'
-        ' && chown 500:nogroup "/m/config.json"'
-        ' && touch -t 202601021530 "/m/config.json"'
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path("/m/config.json")
-    )
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
 
     print("=== stat /m/model.safetensors (no download) ===")
     r = await ws.shell("stat /m/model.safetensors")

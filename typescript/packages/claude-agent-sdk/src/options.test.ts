@@ -15,7 +15,10 @@
 import { describe, expect, it } from 'vitest'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { MountMode } from '@struktoai/mirage-core/types'
-import { Workspace } from '@struktoai/mirage-node'
+import { RAMNamespaceStore } from '@struktoai/mirage-core/workspace/mount/namespace/ram'
+import { SessionProfile, Workspace } from '@struktoai/mirage-node'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { buildOptions } from './options.ts'
 
 function mkWs(): Workspace {
@@ -28,6 +31,39 @@ describe('buildOptions', () => {
     const options = await buildOptions(mkWs())
     expect(options.mcpServers).toBeDefined()
     expect(options.mcpServers?.mirage).toBeDefined()
+  })
+
+  it('loads a stored profile before advertising code execution with a custom prompt', async () => {
+    const sessionStore = new RAMNamespaceStore()
+    const build = () =>
+      new Workspace(
+        { '/': new RAMVFS() },
+        {
+          mode: MountMode.EXEC,
+          machines: { py: { provider: 'in_process', runtime: 'monty' } },
+          sessionStore,
+        },
+      )
+    const first = build()
+    await first.session('plain', { profile: SessionProfile({ commands: { python3: 'deny' } }) })
+    await first.flushSessions()
+    await first.close()
+    const restored = build()
+    const client = new Client({ name: 'mirage-test', version: '1.0.0' })
+    try {
+      const options = await buildOptions(restored, { sessionId: 'plain', systemPrompt: 'custom' })
+      const server = options.mcpServers?.mirage
+      if (server?.type !== 'sdk') throw new Error('missing SDK server')
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+      await server.instance.connect(serverTransport)
+      await client.connect(clientTransport)
+      expect((await client.listTools()).tools.map((tool) => tool.name)).not.toContain(
+        'code_execute',
+      )
+    } finally {
+      await client.close()
+      await restored.close()
+    }
   })
 
   it('allows only mirage tools', async () => {

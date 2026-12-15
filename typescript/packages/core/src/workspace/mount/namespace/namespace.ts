@@ -467,9 +467,9 @@ export class Namespace {
     return new Map(this.nodeTable.xattrs(path))
   }
 
-  // Whether a caller set an extended attribute on a path.
+  // Whether a path may have stored or backend-provided attributes.
   hasXattrs(path: string): boolean {
-    return this.nodeTable.hasXattrs(path)
+    return !!this.tryMountFor(path)?.vfs.statXattrs.size || this.nodeTable.hasXattrs(path)
   }
 
   // Store one extended attribute on a path's node.

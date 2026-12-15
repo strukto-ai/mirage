@@ -14,24 +14,21 @@
 
 import type { ZodObject, ZodRawShape } from 'zod'
 import { type Accessor, NOOPAccessor } from '../../accessor/base.ts'
+import type { FlagFact } from '../../policy/types.ts'
 import { HOST, IN_PROCESS, SCRIPT_MACHINES } from '../../runtime/constants.ts'
 import { type ScriptSource } from '../../runtime/types.ts'
 import type { Limit, PathSpec } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
-import type { CommandFnResult, Context } from '../config.ts'
+import type { CommandFn } from '../config.ts'
 import { argumentDest, compileSpec } from '../spec/compile.ts'
 import type { OpenAPISource } from '../../core/openapi/types.ts'
+import type { FunctionsSource } from './functions/types.ts'
 import type { MCPSource } from './mcp/types.ts'
 import type { Argument } from '../spec/types.ts'
 import { CommandSpec, type CommandSpecInit, type FlagValue, type WordKind } from '../spec/types.ts'
 
-/** A leaf callback: the install's accessor, the operands and the `Context` a command gets. */
-export type CLIVerbFn<A extends Accessor = Accessor> = (
-  accessor: A,
-  paths: PathSpec[],
-  texts: string[],
-  ctx: Context,
-) => Promise<CommandFnResult> | CommandFnResult
+/** A CLI leaf takes the same arguments as a command, with the install's accessor. */
+export type CLIVerbFn<A extends Accessor = Accessor> = CommandFn<A>
 
 /** The accessor a CLI that reaches no service keeps, one `NOOPAccessor` per install. */
 export const noopAccessor = (config: unknown): Accessor => new NOOPAccessor(config)
@@ -112,11 +109,12 @@ export type FlagKind = 'str' | 'int' | 'float' | 'bool' | 'json'
 /**
  * One option of a flag-mode leaf and the property of the argument object it
  * sets: `bareWhenOne` makes one occurrence of a repeating option send its
- * value alone rather than a list of one, for a schema that takes either;
- * `negation` is a boolean's `--no-` spelling, which sets it false, and
- * `required` marks a boolean that must be given one way or the other (the
- * parser checks every other required option itself). Mirrors Python's
- * `FlagInput`.
+ * value alone rather than a list of one, for a schema that takes either, and
+ * one given after its `--no-` spelling, which starts the list empty, stays a
+ * list of one; `negation` is the `--no-` spelling, which sets a boolean false and a list
+ * empty, and `required` marks an option with a `--no-` spelling that must be
+ * given one way or the other (the parser checks every other required option
+ * itself). Mirrors Python's `FlagInput`.
  */
 export interface FlagInput {
   readonly option: string
@@ -135,6 +133,8 @@ export class CLIHandler {
   readonly limit: Limit | null
   /** Options, by canonical spelling, that make a read-only leaf a writer on the line that carries them. */
   readonly writeWhen: readonly string[]
+  /** Additional write condition when an option's value determines the effect. */
+  readonly writeIf: ((flags: readonly FlagFact[]) => boolean) | null
 
   constructor(
     init: {
@@ -143,12 +143,14 @@ export class CLIHandler {
       write?: boolean
       limit?: Limit | null
       writeWhen?: readonly string[]
+      writeIf?: (flags: readonly FlagFact[]) => boolean
     } = {},
   ) {
     this.fn = (init.fn ?? null) as CLIVerbFn | null
     this.write = init.write ?? false
     this.limit = init.limit ?? null
     this.writeWhen = init.writeWhen ?? []
+    this.writeIf = init.writeIf ?? null
     Object.freeze(this)
   }
 
@@ -156,8 +158,17 @@ export class CLIHandler {
    * Whether this invocation may mutate state, given the options the line
    * carries by canonical spelling (`leafOptions`).
    */
-  writes(options: readonly string[]): boolean {
-    return this.write || this.writeWhen.some((option) => options.includes(option))
+  writes(options: readonly (string | FlagFact)[]): boolean {
+    if (this.write) return true
+    if (
+      this.writeWhen.length &&
+      options.some((o) => this.writeWhen.includes(typeof o === 'string' ? o : o.name))
+    )
+      return true
+    return (
+      this.writeIf?.(options.map((o) => (typeof o === 'string' ? { name: o, values: [] } : o))) ??
+      false
+    )
   }
 }
 
@@ -175,7 +186,9 @@ export class CLI {
   /** Builds an install's accessor from its validated config. */
   readonly accessor: (config: unknown) => Accessor
   readonly script: ScriptSource | null
-  /** The machine it runs on: `in_process`, or for a script also `host`. */
+  /** An executable on a named machine, given the arguments after the installed name. */
+  readonly program: string | null
+  /** The machine for a program or provider for a script. */
   readonly machine: string
   /** The runtime that runs the script on that machine; null for the first that speaks its language. */
   readonly runtime: string | null
@@ -183,6 +196,8 @@ export class CLI {
   readonly mcp: MCPSource | null
   /** The operations the tree was built from, so a snapshot rebuilds it without the spec. */
   readonly openapi: OpenAPISource | null
+  /** The script file the tree was built from, so a snapshot rebuilds it without the file. */
+  readonly functions: FunctionsSource | null
 
   constructor(init: {
     spec: CommandSpec
@@ -192,23 +207,27 @@ export class CLI {
     /** Builds the install's accessor once per install; a `NOOPAccessor` by default. */
     accessor?: CLI['accessor']
     script?: ScriptSource | null
+    program?: string | null
     machine?: string
     runtime?: string | null
     mcp?: MCPSource | null
     openapi?: OpenAPISource | null
+    functions?: FunctionsSource | null
   }) {
     this.spec = init.spec
     this.script = init.script ?? null
+    this.program = init.program ?? null
     this.machine = init.machine ?? IN_PROCESS
     this.runtime = init.runtime ?? null
     this.mcp = init.mcp ?? null
     this.openapi = init.openapi ?? null
+    this.functions = init.functions ?? null
     this.vfsOnly = init.vfsOnly ?? false
     this.configModel = init.configModel ?? null
     this.accessor = init.accessor ?? noopAccessor
     const handlers = { ...init.handlers }
-    if (this.script !== null) {
-      handlers[''] ??= new CLIHandler()
+    if (this.script !== null || this.program !== null) {
+      handlers[''] ??= new CLIHandler({ write: this.program !== null })
       if (this.spec.arguments.length === 0) {
         const spec: CommandSpecInit = this.spec
         this.spec = new CommandSpec({ ...spec, addHelp: false })
@@ -244,11 +263,32 @@ export function placementError(
 
 function validateCli(cli: CLI): void {
   const name = cli.spec.name
+  if (cli.program !== null) {
+    if (!cli.program.trim() || cli.program.includes('\0'))
+      throw new Error(`cli '${name}': program needs an executable`)
+    if (!cli.machine.trim() || SCRIPT_MACHINES.includes(cli.machine))
+      throw new Error(`cli '${name}': program needs a named machine`)
+    if (
+      cli.script !== null ||
+      cli.mcp !== null ||
+      cli.openapi !== null ||
+      cli.functions !== null ||
+      cli.runtime !== null ||
+      cli.configModel !== null ||
+      cli.accessor !== noopAccessor ||
+      cli.spec.subcommands.length > 0 ||
+      Object.values(cli.handlers).some((handler) => handler.fn !== null)
+    )
+      throw new Error(`cli '${name}': program serves the whole CLI`)
+  }
   if (cli.script !== null && cli.mcp !== null) {
     throw new Error(`cli '${name}': an MCP tree takes no script`)
   }
   if (cli.script !== null && cli.openapi !== null) {
     throw new Error(`cli '${name}': an OpenAPI tree takes no script`)
+  }
+  if (cli.script !== null && cli.functions !== null) {
+    throw new Error(`cli '${name}': a functions tree takes no script`)
   }
   if (cli.script !== null) {
     if (cli.spec.subcommands.length > 0) {
@@ -266,8 +306,10 @@ function validateCli(cli: CLI): void {
       throw new Error(`cli '${name}': a node takes fn or script, not both`)
     }
   }
-  const refused = placementError(cli.machine, cli.runtime, cli.script !== null)
-  if (refused !== null) throw new Error(`cli '${name}': ${refused}`)
+  if (cli.program === null) {
+    const refused = placementError(cli.machine, cli.runtime, cli.script !== null)
+    if (refused !== null) throw new Error(`cli '${name}': ${refused}`)
+  }
   const leaves = validateTree(cli.spec, [], new Map())
   const missing = [...leaves].filter((path) => !Object.hasOwn(cli.handlers, path))
   const extra = Object.keys(cli.handlers).filter((path) => !leaves.has(path))
@@ -279,7 +321,11 @@ function validateCli(cli: CLI): void {
     throw new Error(
       `cli '${name}': handlers do not name leaves: ${JSON.stringify(extra.sort(compareCodePoints))}`,
     )
-  if (cli.script === null && Object.values(cli.handlers).some((handler) => handler.fn === null)) {
+  if (
+    cli.script === null &&
+    cli.program === null &&
+    Object.values(cli.handlers).some((handler) => handler.fn === null)
+  ) {
     throw new Error(`cli '${name}': each leaf needs a handler fn`)
   }
 }

@@ -18,13 +18,14 @@
  },
  "matrix": {
   "Create, list, delete workspaces": "workspace",
+  "Register tools": "workspace",
   "Create, list, delete sessions": "session_admin",
   "Run a line": "shell",
   "Send stdin to a line": "stdin",
   "Cancel a running line": "cancel",
   "Cancel or kill all of a session's or workspace's work": "session_admin",
   "VFS.md, SKILL.md and session profiles": "session_admin",
-  "The seven agent tools": "tool",
+  "The agent tools": "tool",
   "File operations on bytes": "bytes",
   "Explain a line or a VFS call": "explain",
   "Snapshots": "snapshot",
@@ -164,6 +165,24 @@
    ]
   },
   {
+   "id": "code_execute",
+   "op": "tool",
+   "workspace": {"mounts": {"/": {"vfs": "ram", "mode": "exec"}}, "machines": {"py": {"provider": "in_process", "runtime": "monty"}}},
+   "setup": ["printf '3\\n4\\n' > /numbers.txt"],
+   "cases": [
+    {"id": "runs_a_program", "input": {"tool": "code_execute", "arguments": {"runtime": "monty", "code": "print(1 + 1)"}}, "expect": {"text": "2\n", "is_error": false}},
+    {"id": "searches_from_the_sandbox", "input": {"tool": "code_execute", "arguments": {"code": "print((await tool_search(query='orders'))['tools'])"}}, "expect": {"text": "[]\n", "is_error": false}},
+    {"id": "uses_the_only_available_runtime", "input": {"tool": "code_execute", "arguments": {"code": "print(6 * 7)"}}, "expect": {"text": "42\n", "is_error": false}},
+    {"id": "reads_a_file", "input": {"tool": "code_execute", "arguments": {"runtime": "monty", "code": "total = 0\nfor line in open('/numbers.txt'):\n    total += int(line)\nprint(total)"}}, "expect": {"text": "7\n", "is_error": false}},
+    {"id": "keeps_a_file_it_writes", "input": {"tool": "code_execute", "arguments": {"runtime": "monty", "code": "open('/kept.txt', 'w').write('kept')"}}, "expect": {"text": "", "is_error": false}},
+    {"id": "shell_sees_that_file", "input": {"tool": "shell", "arguments": {"command": "cat /kept.txt"}}, "expect": {"text": "kept", "is_error": false}},
+    {"id": "reports_a_failure", "input": {"tool": "code_execute", "arguments": {"runtime": "monty", "code": "raise ValueError('no')"}}, "expect": {"text": "Traceback (most recent call last):\n  File \"<python-input-0>\", line 1, in <module>\n    raise ValueError('no')\nValueError: no\n", "is_error": true}},
+    {"id": "stores_a_value_for_a_later_call", "input": {"tool": "code_execute", "arguments": {"runtime": "monty", "code": "store('total', 7)"}}, "expect": {"text": "", "is_error": false}},
+    {"id": "loads_it_in_that_later_call", "input": {"tool": "code_execute", "arguments": {"runtime": "monty", "code": "print(load('total') + 1)"}}, "expect": {"text": "8\n", "is_error": false}},
+    {"id": "refuses_a_runtime_the_workspace_lacks", "input": {"tool": "code_execute", "arguments": {"runtime": "quickjs", "code": "1 + 1"}}, "expect": {"text": "code_execute: runtime 'quickjs' is not one of this workspace's: monty\n", "is_error": true}}
+   ]
+  },
+  {
    "id": "bytes",
    "op": "bytes",
    "setup": [],
@@ -260,6 +279,9 @@
     {"id": "gets_its_internals", "accesses": ["http", "cli"], "input": {"step": "internals", "id": "w1"}, "expect": {"text": "cache_bytes cache_entries"}},
     {"id": "clones", "input": {"step": "clone", "id": "w1", "to": "w2"}, "expect": {"text": "w2"}},
     {"id": "the_clone_has_the_file", "input": {"step": "shell", "id": "w2", "command": "cat /f"}, "expect": {"text": "one\n", "is_error": false}},
+    {"id": "before_registration", "input": {"step": "shell", "id": "w1", "command": "command -v repo >/dev/null || echo absent"}, "expect": {"text": "absent\n", "is_error": false}},
+    {"id": "registers_tools", "input": {"step": "register_tools", "id": "w1", "tools": {"versioning": {"source": {"cli": "git"}, "expose": {"cli": "repo"}}}}, "expect": {"text": "registered"}},
+    {"id": "uses_the_new_alias", "input": {"step": "shell", "id": "w1", "command": "repo --help >/dev/null && echo ready"}, "expect": {"text": "ready\n", "is_error": false}},
     {"id": "starts_a_background_job", "input": {"step": "shell", "id": "w2", "command": "sleep 30 &"}, "expect": {"text": "", "is_error": false}},
     {"id": "cancels_its_lines", "input": {"step": "cancel_lines", "id": "w2"}, "expect": {"text": "0"}},
     {"id": "kills_its_jobs", "input": {"step": "kill_jobs", "id": "w2"}, "expect": {"text": "1"}},
@@ -545,13 +567,6 @@
   "initialize": true,
   "write": {},
   "read": "codex\n"
- },
- "acp": {
-  "files": {"readTextFile": true, "writeTextFile": true},
-  "mcp": ["mirage"],
-  "write": {},
-  "read": {"content": "acp\n"},
-  "status": 0
  },
  "server": {
   "health_without_token": 200,

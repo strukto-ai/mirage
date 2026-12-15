@@ -34,16 +34,53 @@ def test_the_table_lists_lines_by_session():
     assert table.get(LineId("missing")) is None
 
 
-def test_only_the_newest_ended_lines_are_kept(monkeypatch):
+def test_admitting_a_waiting_line_keeps_its_original_observer():
+    notes = []
+    table = LineTable(ManualClock(), notes.append)
+    line = _line(table, "a")
+    observer = line.noted
+    table.start(line)
+    assert line.noted is observer
+    assert notes == [line.record]
+
+
+def test_late_stop_and_duplicate_exit_cannot_change_a_completed_line():
+    clock = ManualClock()
+    notes = []
+    table = LineTable(clock, notes.append)
+    line = _line(table, "a")
+    line.stop(15)
+    stopping = line.record
+    notify = line.noted
+    assert notify is not None
+    line.end(143)
+    notify(stopping)
+    assert table.get(line.id) is line.record
+    notify(line.record)
+    assert notes[1:] == [stopping, line.record]
+    clock.advance(3601)
+    assert table.lines() == []
+
+
+def test_tied_end_times_keep_the_newest_line_by_read_order(monkeypatch):
     monkeypatch.setattr("mirage.execution.line.table.HISTORY_MAX_RECORDS", 1)
     clock = ManualClock()
     table = LineTable(clock)
     old, running = _line(table, "old"), _line(table, "running")
-    old.end(0)
-    clock.advance(1)
     new = _line(table, "new")
     new.end(0)
+    old.end(0)
     assert [line.id for line in table.lines()] == [running.id, new.id]
+
+
+def test_a_line_whose_clock_is_behind_the_previous_completion_expires():
+    table = LineTable(ManualClock(3601))
+    recent = _line(table, "recent")
+    recent.end(0)
+    past = LineHandle(LineId("past"), "s", "past", now=lambda: 0)
+    table.start(past)
+    past.end(0)
+    assert table.lines() == [recent.record]
 
 
 def test_ended_lines_go_after_an_hour():

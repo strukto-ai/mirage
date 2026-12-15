@@ -177,8 +177,8 @@ async def test_a_read_with_no_rows_handed_proves_nothing(airtable_account):
 @pytest.mark.asyncio
 async def test_a_view_gone_since_its_listing_is_enoent(airtable_account):
     # the schema still lists the view; Airtable answers its id missing
-    await airtable_account.run.execute(
-        "DELETE FROM AirtableView WHERE id = ?", "viwDone0000000001"
+    await airtable_account.run.remove_rows(
+        "views", {"id": "viwDone0000000001"}
     )
     with pytest.raises(FileNotFoundError):
         await read(airtable_account.accessor(), _spec(DONE), ROW, DIR)

@@ -32,6 +32,7 @@ if TYPE_CHECKING:
         CLIHandler,
         register_cli_spec,
     )
+    from mirage.commands.cli.functions import FunctionsError, functions_cli
     from mirage.commands.cli.mcp import MCPToolsError, mcp_cli
     from mirage.commands.cli.openapi import openapi_cli
     from mirage.commands.config import Context, command
@@ -89,6 +90,8 @@ if TYPE_CHECKING:
     from mirage.types import (
         ContentType,
         DriftPolicy,
+        FileEntry,
+        FileRead,
         FileStat,
         FileType,
         Limit,
@@ -125,6 +128,7 @@ if TYPE_CHECKING:
     from mirage.workspace.fuse import FuseManager
     from mirage.workspace.mount.spec import Mount
     from mirage.workspace.shell_execution import ShellExecution
+    from mirage.workspace.tools.tool_operations import code_mode
 
 _EXPORTS: dict[str, tuple[str, ...]] = {
     "mirage.io.config": ("IOConfig",),
@@ -137,6 +141,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "CLIHandler",
         "register_cli_spec",
     ),
+    "mirage.commands.cli.functions": ("FunctionsError", "functions_cli"),
     "mirage.commands.cli.mcp": ("MCPToolsError", "mcp_cli"),
     "mirage.commands.cli.openapi": ("openapi_cli",),
     "mirage.core.openapi.errors": ("OpenAPISpecError",),
@@ -147,6 +152,8 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "FlagView",
     ),
     "mirage.types": (
+        "FileEntry",
+        "FileRead",
         "FileStat",
         "MountBackend",
         "MountMode",
@@ -189,6 +196,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     ),
     "mirage.workspace.fuse": ("FuseManager",),
     "mirage.workspace.mount.spec": ("Mount",),
+    "mirage.workspace.tools.tool_operations": ("code_mode",),
     "mirage.utils.ids": ("new_session_id", "new_workspace_id", "uuid7"),
     "mirage.accessor.base": ("Accessor",),
     "mirage.accessor.responses": ("ResponseCache",),
@@ -248,6 +256,8 @@ __all__ = [
     "CommandContext",
     "Deny",
     "ExecutionNode",
+    "FileEntry",
+    "FileRead",
     "FileStat",
     "FuseManager",
     "Policy",
@@ -261,10 +271,13 @@ __all__ = [
     "CLIHandler",
     "Argument",
     "register_cli_spec",
+    "FunctionsError",
     "MCPToolsError",
     "OpenAPISpecError",
+    "functions_cli",
     "mcp_cli",
     "openapi_cli",
+    "code_mode",
     "command",
     "new_session_id",
     "new_workspace_id",

@@ -84,10 +84,25 @@
         "icon": "/images/mirage-icon-light.svg",
         "groups": [
           {
-            "group": "Getting Started",
+            "group": "Get Started",
             "pages": [
               "home/introduction",
-              "home/install"
+              "home/install",
+              {
+                "group": "Connect an Agent",
+                "icon": "robot",
+                "root": "home/agents",
+                "pages": [
+                  "home/agents/claude-code",
+                  "home/agents/codex",
+                  "home/agents/grok-build",
+                  "home/agents/antigravity",
+                  "home/agents/hermes",
+                  "home/agents/openclaw",
+                  "home/agents/lobehub",
+                  "home/agents/herdr"
+                ]
+              }
             ]
           },
           {
@@ -108,76 +123,8 @@
               "home/examples/secured-terminal",
               "home/examples/infra-agnostic-terminal",
               "home/examples/claude-code",
-              "home/examples/codex"
-            ]
-          },
-          {
-            "group": "Agents",
-            "pages": [
-              "home/agents",
-              {
-                "group": "Coding Agents",
-                "icon": "laptop-code",
-                "pages": [
-                  "home/agents/claude-code",
-                  "home/agents/codex",
-                  "home/agents/t3code",
-                  "home/agents/herdr",
-                  "home/agents/antigravity",
-                  "home/agents/remote-ssh",
-                  {
-                    "group": "ACP",
-                    "icon": "arrows-left-right",
-                    "pages": [
-                      "home/agents/acp",
-                      "home/agents/grok-build"
-                    ]
-                  }
-                ]
-              },
-              {
-                "group": "Personal Agents",
-                "icon": "user",
-                "pages": [
-                  "home/agents/hermes",
-                  "home/agents/lobehub",
-                  "home/agents/openclaw"
-                ]
-              },
-              {
-                "group": "Access",
-                "icon": "plug",
-                "pages": [
-                  "home/access/overview",
-                  "home/access/http",
-                  "home/access/mcp",
-                  "home/access/rpc",
-                  "home/access/ssh",
-                  "home/access/cli",
-                  "home/access/errors",
-                  {
-                    "group": "FUSE",
-                    "icon": "folder-open",
-                    "pages": [
-                      "home/setup/fuse",
-                      "home/setup/macos",
-                      "home/setup/linux",
-                      "home/setup/windows"
-                    ]
-                  }
-                ]
-              },
-              {
-                "group": "Configuration",
-                "icon": "sliders",
-                "pages": [
-                  "home/configuration",
-                  "home/configuration/server",
-                  "home/configuration/workspace",
-                  "home/configuration/session",
-                  "home/limits"
-                ]
-              }
+              "home/examples/codex",
+              "home/examples/code-mode"
             ]
           },
           {
@@ -185,106 +132,112 @@
             "pages": [
               "home/setup/vfs",
               {
-                "group": "Local",
-                "icon": "hard-drive",
+                "group": "Services",
+                "icon": "grid-2",
                 "pages": [
-                  "home/setup/ram",
-                  "home/setup/disk",
-                  "home/setup/opfs"
-                ]
-              },
-              {
-                "group": "Buckets",
-                "icon": "bucket",
-                "pages": [
-                  "home/setup/s3",
-                  "home/setup/r2",
-                  "home/setup/gcs",
-                  "home/setup/oci",
-                  "home/setup/supabase",
-                  "home/setup/minio",
-                  "home/setup/ceph",
-                  "home/setup/seaweedfs",
-                  "home/setup/wasabi",
-                  "home/setup/backblaze",
-                  "home/setup/digitalocean",
-                  "home/setup/tencent",
-                  "home/setup/aliyun",
-                  "home/setup/scaleway",
-                  "home/setup/qingstor",
-                  "home/setup/hf_buckets"
-                ]
-              },
-              {
-                "group": "Files",
-                "icon": "folder-open",
-                "pages": [
-                  "home/setup/google",
-                  "home/setup/onedrive",
-                  "home/setup/sharepoint",
-                  "home/setup/dropbox",
-                  "home/setup/box",
-                  "home/setup/nextcloud",
-                  "home/setup/databricks",
-                  "home/setup/tidb",
-                  "home/setup/ssh"
-                ]
-              },
-              {
-                "group": "Databases",
-                "icon": "database",
-                "pages": [
-                  "home/setup/postgres",
-                  "home/setup/mongodb",
-                  "home/setup/gridfs",
-                  "home/setup/redis",
-                  "home/setup/sql",
-                  "home/setup/airtable"
-                ]
-              },
-              {
-                "group": "AI",
-                "icon": "sparkles",
-                "pages": [
-                  "home/setup/chroma",
-                  "home/setup/lancedb",
-                  "home/setup/qdrant",
-                  "home/setup/dify",
-                  "home/setup/mem0",
-                  "home/setup/hf_datasets",
-                  "home/setup/hf_models"
-                ]
-              },
-              {
-                "group": "Developer",
-                "icon": "code",
-                "pages": [
-                  "home/setup/github",
-                  "home/setup/hf_spaces",
-                  "home/setup/linear",
-                  "home/setup/wandb",
-                  "home/setup/langfuse",
-                  "home/setup/jaeger"
-                ]
-              },
-              {
-                "group": "Chat",
-                "icon": "comments",
-                "pages": [
-                  "home/setup/slack",
-                  "home/setup/discord",
-                  "home/setup/email",
-                  "home/setup/outlook"
-                ]
-              },
-              {
-                "group": "Productivity",
-                "icon": "list-check",
-                "pages": [
-                  "home/setup/gcal",
-                  "home/setup/notion",
-                  "home/setup/onenote",
-                  "home/setup/trello"
+                  {
+                    "group": "Local",
+                    "icon": "hard-drive",
+                    "pages": [
+                      "home/setup/ram",
+                      "home/setup/disk",
+                      "home/setup/opfs"
+                    ]
+                  },
+                  {
+                    "group": "Buckets",
+                    "icon": "bucket",
+                    "pages": [
+                      "home/setup/s3",
+                      "home/setup/r2",
+                      "home/setup/gcs",
+                      "home/setup/oci",
+                      "home/setup/supabase",
+                      "home/setup/minio",
+                      "home/setup/ceph",
+                      "home/setup/seaweedfs",
+                      "home/setup/wasabi",
+                      "home/setup/backblaze",
+                      "home/setup/digitalocean",
+                      "home/setup/tencent",
+                      "home/setup/aliyun",
+                      "home/setup/scaleway",
+                      "home/setup/qingstor",
+                      "home/setup/hf_buckets"
+                    ]
+                  },
+                  {
+                    "group": "Files",
+                    "icon": "folder-open",
+                    "pages": [
+                      "home/setup/google",
+                      "home/setup/onedrive",
+                      "home/setup/sharepoint",
+                      "home/setup/dropbox",
+                      "home/setup/box",
+                      "home/setup/nextcloud",
+                      "home/setup/databricks",
+                      "home/setup/tidb",
+                      "home/setup/ssh"
+                    ]
+                  },
+                  {
+                    "group": "Databases",
+                    "icon": "database",
+                    "pages": [
+                      "home/setup/postgres",
+                      "home/setup/mongodb",
+                      "home/setup/gridfs",
+                      "home/setup/redis",
+                      "home/setup/sql",
+                      "home/setup/airtable"
+                    ]
+                  },
+                  {
+                    "group": "AI",
+                    "icon": "sparkles",
+                    "pages": [
+                      "home/setup/chroma",
+                      "home/setup/lancedb",
+                      "home/setup/qdrant",
+                      "home/setup/dify",
+                      "home/setup/mem0",
+                      "home/setup/hf_datasets",
+                      "home/setup/hf_models"
+                    ]
+                  },
+                  {
+                    "group": "Developer",
+                    "icon": "code",
+                    "pages": [
+                      "home/setup/github",
+                      "home/setup/hf_spaces",
+                      "home/setup/linear",
+                      "home/setup/wandb",
+                      "home/setup/langfuse",
+                      "home/setup/jaeger"
+                    ]
+                  },
+                  {
+                    "group": "Chat",
+                    "icon": "comments",
+                    "pages": [
+                      "home/setup/slack",
+                      "home/setup/discord",
+                      "home/setup/email",
+                      "home/setup/outlook"
+                    ]
+                  },
+                  {
+                    "group": "Productivity",
+                    "icon": "list-check",
+                    "pages": [
+                      "home/setup/gcal",
+                      "home/setup/notion",
+                      "home/setup/onenote",
+                      "home/setup/trello"
+                    ]
+                  }
                 ]
               },
               {
@@ -303,82 +256,114 @@
             ]
           },
           {
-            "group": "CLIs",
+            "group": "Terminal",
             "pages": [
-              "home/setup/clis",
+              "home/core/shell",
               {
-                "group": "Files",
-                "icon": "folder-open",
+                "group": "Commands",
+                "icon": "/images/mirage-icon-light.svg",
                 "pages": [
-                  "home/setup/cli/officecli",
-                  "home/setup/cli/pdftotext",
-                  "home/setup/cli/pdfinfo"
+                  "home/core/tools",
+                  "home/core/data",
+                  "home/core/network"
                 ]
               },
               {
-                "group": "Developer",
-                "icon": "code",
+                "group": "CLIs",
+                "icon": "wrench",
                 "pages": [
-                  "home/setup/cli/ast-grep",
-                  "home/setup/cli/gh",
-                  "home/setup/cli/git",
-                  "home/setup/cli/hf"
+                  "home/setup/clis",
+                  {
+                    "group": "Files",
+                    "icon": "folder-open",
+                    "pages": [
+                      "home/setup/cli/officecli",
+                      "home/setup/cli/pdftotext",
+                      "home/setup/cli/pdfinfo"
+                    ]
+                  },
+                  {
+                    "group": "Developer",
+                    "icon": "code",
+                    "pages": [
+                      "home/setup/cli/ast-grep",
+                      "home/setup/cli/gh",
+                      "home/setup/cli/git",
+                      "home/setup/cli/hf"
+                    ]
+                  },
+                  {
+                    "group": "Chat",
+                    "icon": "comments",
+                    "pages": [
+                      "home/setup/cli/slack",
+                      "home/setup/cli/discord",
+                      "home/setup/cli/himalaya"
+                    ]
+                  },
+                  {
+                    "group": "Productivity",
+                    "icon": "list-check",
+                    "pages": [
+                      "home/setup/cli/gws",
+                      "home/setup/cli/ntn",
+                      "home/setup/cli/linear",
+                      "home/setup/cli/trello",
+                      "home/setup/cli/airtable",
+                      "home/setup/cli/hubspot"
+                    ]
+                  },
+                  {
+                    "group": "Web",
+                    "icon": "globe",
+                    "pages": [
+                      "home/setup/cli/tvly"
+                    ]
+                  },
+                  "home/setup/cli/new",
+                  "home/setup/cli/mcp",
+                  "home/setup/cli/openapi",
+                  "home/setup/cli/code-mode",
+                  "home/setup/cli/skill-md"
                 ]
-              },
-              {
-                "group": "Chat",
-                "icon": "comments",
-                "pages": [
-                  "home/setup/cli/slack",
-                  "home/setup/cli/discord",
-                  "home/setup/cli/himalaya"
-                ]
-              },
-              {
-                "group": "Productivity",
-                "icon": "list-check",
-                "pages": [
-                  "home/setup/cli/gws",
-                  "home/setup/cli/ntn",
-                  "home/setup/cli/linear",
-                  "home/setup/cli/trello",
-                  "home/setup/cli/airtable",
-                  "home/setup/cli/hubspot"
-                ]
-              },
-              {
-                "group": "Web",
-                "icon": "globe",
-                "pages": [
-                  "home/setup/cli/tvly"
-                ]
-              },
-              "home/setup/cli/new",
-              "home/setup/cli/mcp",
-              "home/setup/cli/openapi",
-              "home/setup/cli/skill-md"
+              }
             ]
           },
           {
-            "group": "Policy",
+            "group": "Security",
             "pages": [
-              "home/policy/overview",
               {
-                "group": "Policies",
-                "icon": "gavel",
+                "group": "Policy",
+                "icon": "shield",
                 "pages": [
-                  "home/policy/policies",
-                  "home/policy/line",
-                  "home/policy/command",
-                  "home/policy/vfs",
-                  "home/policy/network",
-                  "home/policy/workspace"
+                  "home/policy/overview",
+                  {
+                    "group": "Policies",
+                    "icon": "gavel",
+                    "pages": [
+                      "home/policy/policies",
+                      "home/policy/line",
+                      "home/policy/command",
+                      "home/policy/vfs",
+                      "home/policy/network",
+                      "home/policy/workspace"
+                    ]
+                  },
+                  "home/policy/scripts",
+                  "home/policy/explain",
+                  "home/policy/route-machine",
+                  "home/policy/route-network"
                 ]
               },
-              "home/policy/scripts",
-              "home/policy/explain",
-              "home/policy/route-machine",
-              "home/policy/route-network"
+              {
+                "group": "Service Credentials",
+                "icon": "key",
+                "pages": [
+                  "home/service-credentials",
+                  "home/service-credentials/aws-secrets-manager",
+                  "home/service-credentials/1password"
+                ]
+              }
             ]
           },
           {
@@ -436,42 +421,47 @@
             ]
           },
           {
-            "group": "Service Credentials",
+            "group": "Server",
             "pages": [
-              "home/service-credentials",
               {
-                "group": "Service Credentials",
-                "icon": "lock",
+                "group": "Access",
+                "icon": "plug",
                 "pages": [
-                  "home/service-credentials/aws-secrets-manager",
-                  "home/service-credentials/1password"
+                  "home/access/overview",
+                  "home/access/http",
+                  "home/access/mcp",
+                  "home/access/rpc",
+                  "home/access/ssh",
+                  "home/access/cli",
+                  "home/access/errors",
+                  {
+                    "group": "FUSE",
+                    "icon": "folder-open",
+                    "pages": [
+                      "home/setup/fuse",
+                      "home/setup/macos",
+                      "home/setup/linux",
+                      "home/setup/windows"
+                    ]
+                  }
                 ]
-              }
-            ]
-          },
-          {
-            "group": "Mirage Shell",
-            "pages": [
-              "home/core/shell",
+              },
               {
-                "group": "Commands",
-                "icon": "/images/mirage-icon-light.svg",
+                "group": "Configuration",
+                "icon": "sliders",
                 "pages": [
-                  "home/core/tools",
-                  "home/core/data",
-                  "home/core/network"
+                  "home/configuration",
+                  "home/configuration/server",
+                  "home/configuration/workspace",
+                  "home/configuration/session",
+                  "home/limits"
                 ]
-              }
-            ]
-          },
-          {
-            "group": "Infrastructure",
-            "pages": [
-              "home/infrastructure/overview",
+              },
               {
                 "group": "Infrastructure",
                 "icon": "layer-group",
                 "pages": [
+                  "home/infrastructure/overview",
                   "home/infrastructure/namespace",
                   "home/infrastructure/sessions",
                   "home/infrastructure/command-logs",
@@ -480,12 +470,7 @@
                   "home/infrastructure/file-cache",
                   "home/infrastructure/file-index"
                 ]
-              }
-            ]
-          },
-          {
-            "group": "Notifications",
-            "pages": [
+              },
               "home/notifications"
             ]
           },
@@ -1093,7 +1078,8 @@
                   "POST /v1/workspaces/{workspace_id}/stop",
                   "POST /v1/workspaces/{workspace_id}/start",
                   "POST /v1/workspaces/{workspace_id}/cancel",
-                  "POST /v1/workspaces/{workspace_id}/kill"
+                  "POST /v1/workspaces/{workspace_id}/kill",
+                  "POST /v1/workspaces/{workspace_id}/tools"
                 ]
               },
               {
@@ -1265,6 +1251,14 @@
     ]
   },
   "redirects": [
+    {
+      "source": "/home/agents/acp",
+      "destination": "/home/agents"
+    },
+    {
+      "source": "/home/agents/t3code",
+      "destination": "/home/agents"
+    },
     {
       "source": "/home/agents/service-access",
       "destination": "/home/examples/claude-code"

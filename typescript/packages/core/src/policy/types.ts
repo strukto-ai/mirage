@@ -14,7 +14,6 @@
 
 import * as z from 'zod'
 import type { FileView, SessionAccess } from '../view/types.ts'
-import type { VfsCall } from '../vfs/types.ts'
 import type { ScriptSource } from '../runtime/types.ts'
 import type { SecretRef } from '../secrets/config.ts'
 import type {
@@ -25,6 +24,7 @@ import type {
   PathSpec,
   Producer,
   PolicyDecision,
+  VfsCall,
 } from '../types.ts'
 import type { CommandSpec, WordKind } from '../commands/spec/types.ts'
 import type { SessionView } from '../view/types.ts'

@@ -17,16 +17,18 @@ import os
 import time
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
-from mirage.types import PathSpec
 from mirage.vfs.hf_spaces import HfSpacesConfig, HfSpacesVFS
 
 load_dotenv(".env.development")
 
 config = HfSpacesConfig(
     repo_id=os.environ.get("HF_SPACE_REPO", "HuggingFaceBio/carbon-demo"),
-    token=os.environ.get("HF_TOKEN"),
+    token=SecretStr(os.environ["HF_TOKEN"])
+    if "HF_TOKEN" in os.environ
+    else None,
 )
 vfs = HfSpacesVFS(config)
 ws = Workspace({"/s/": vfs}, mode=MountMode.READ)
@@ -48,7 +50,7 @@ async def measure(label: str, cmd: str) -> None:
     print(f"  {label:38s} bytes={net:>6,}  t={dt:4.2f}s  lines={len(out):>3}")
 
 
-async def main():
+async def main() -> None:
     print(f"=== mounted {vfs.accessor.bucket_uri} at /s/ ===")
 
     print("\n=== not-found errors show the full virtual path ===")
@@ -80,25 +82,6 @@ async def main():
     print("\n=== stat /s/README.md ===")
     r = await ws.shell("stat /s/README.md")
     print(f"  {(await r.stdout_str()).strip()}")
-
-    # chmod/chown/touch never hit the Hub API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print("=== metadata overlay on /s/README.md ===")
-    meta_res = await ws.shell(
-        'chmod 640 "/s/README.md"'
-        ' && chown 500:nogroup "/s/README.md"'
-        ' && touch -t 202601021530 "/s/README.md"'
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path("/s/README.md")
-    )
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
 
     # ── find variants ───────────────────────────────────
     print("\n=== find /s/ -type d ===")

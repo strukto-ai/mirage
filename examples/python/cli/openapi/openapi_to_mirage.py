@@ -25,17 +25,16 @@ from mirage.types import JsonValue
 
 # Writes a Mirage CLI module from an OpenAPI spec: the operations it selects,
 # frozen as an OpenAPISource, so the module builds its CLI without the spec.
-# What it skips and refuses is the built-in `cli: openapi`'s.
+# It follows the same operation selection rules as `source.openapi`.
 #
 #   python openapi_to_mirage.py --name github --out github_cli.py --tag licenses \
 #       --spec https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json
 #
 # then, from workspace YAML (spec only names where the operations came from):
 #
-#   clis:
+#   tools:
 #     github:
-#       cli: ./github_cli.py:GITHUB
-#       machine: in_process
+#       source: {cli: ./github_cli.py:GITHUB}
 #       config: {spec: github, base_url: "https://api.github.com"}
 
 TEMPLATE = """from mirage.commands.cli.openapi import build_cli

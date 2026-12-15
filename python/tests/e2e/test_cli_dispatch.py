@@ -223,9 +223,9 @@ async def test_yaml_clis_section_installs_through_load_config():
         cfg = load_config(
             {
                 "mounts": {"/data": {"vfs": "ram"}},
-                "clis": {
+                "tools": {
                     "sl": {
-                        "cli": "slackish",
+                        "source": {"cli": "slackish"},
                         "machine": "in_process",
                         "config": {"token": "yaml"},
                     }
@@ -263,9 +263,9 @@ async def test_yaml_cli_reference_form_installs(tmp_path):
     cfg = load_config(
         {
             "mounts": {"/data": {"vfs": "ram"}},
-            "clis": {
+            "tools": {
                 "sl": {
-                    "cli": f"{script}:TREE",
+                    "source": {"cli": f"{script}:TREE"},
                     "machine": "in_process",
                     "config": {"token": "ref"},
                 }
@@ -283,7 +283,9 @@ async def test_yaml_unknown_cli_key_fails_loud():
     cfg = load_config(
         {
             "mounts": {"/data": {"vfs": "ram"}},
-            "clis": {"x": {"cli": "nope", "machine": "in_process"}},
+            "tools": {
+                "x": {"source": {"cli": "nope"}, "machine": "in_process"}
+            },
         }
     )
     with pytest.raises(ValueError, match="unknown cli 'nope'"):
@@ -666,9 +668,9 @@ async def test_yaml_script_entry_executes_end_to_end(tmp_path):
     cfg = load_config(
         {
             "mounts": {"/data": {"vfs": "ram"}},
-            "clis": {
+            "tools": {
                 "pager": {
-                    "script": str(script),
+                    "source": {"script": str(script)},
                     "machine": "in_process",
                     "config": {"width": 80},
                 }

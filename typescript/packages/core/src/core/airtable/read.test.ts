@@ -18,7 +18,7 @@ import { mountKey } from '../../utils/key_prefix.ts'
 import { AirtableVFS } from '../../vfs/airtable/airtable.ts'
 import type { AirtableConfig } from './config.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { AirtableAccount } from '../../../tests/fixtures/airtable_account.ts'
 import { read, readStream } from './read.ts'
 
@@ -171,7 +171,7 @@ describe('airtable read', () => {
 
   it('answers ENOENT for a view gone since its listing', async () => {
     // the schema still lists the view; Airtable answers its id missing
-    await account.run.execute('DELETE FROM AirtableView WHERE id = ?', 'viwDone0000000001')
+    await account.run.removeRows('views', { id: 'viwDone0000000001' })
     await expect(read(account.accessor(), spec(DONE), ROW, DIR)).rejects.toMatchObject({
       code: 'ENOENT',
     })

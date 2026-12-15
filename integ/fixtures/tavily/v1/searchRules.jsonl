@@ -1,0 +1,4 @@
+{"id":"shell","keywords":"shell terminal","answer":"Mirage is a virtual terminal that gives AI agents one bash-compatible shell over every data source."}
+{"id":"vfs","keywords":"filesystem mount"}
+{"id":"quota","keywords":"quota","status":432,"error":"This request exceeds your plan's set usage limit. Please upgrade your plan or contact support@tavily.com"}
+{"id":"fault","keywords":"fault","status":500,"error":"Internal Server Error"}

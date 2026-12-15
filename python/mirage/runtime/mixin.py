@@ -65,6 +65,19 @@ class LineExecutorMixin(ABC, Generic[E]):
         """
 
 
+class CodeModeMixin:
+    """The code mode capability: a program this runtime runs gets the
+    workspace's installed commands as functions
+    (``CommandRuntime.functions``), answered as the workspace's code
+    mode says.
+
+    A true mixin: no state, no constructor, no method. Monty and QuickJS
+    carry it; an interpreter that cannot hand a program the functions,
+    such as the host's own python3, never does, so ``code_execute`` is
+    not offered for a language only such a runtime runs.
+    """
+
+
 class ProcessExecutorMixin(ABC, Generic[E]):
     """Execute an argv request without shell interpretation, its input
     read as the program consumes it and its output handed over as it

@@ -414,7 +414,6 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
     const out: Uint8Array[] = []
     let size = 0
     const room = memoryRoom()
-    const joined = (): Uint8Array<ArrayBuffer> => new Uint8Array(concat(out))
     try {
       let taken = 0
       while (taken < count) {
@@ -434,32 +433,45 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
         }
         if (this.buf.byteLength === 0) {
           this.trim()
-          return [joined(), false]
+          return [concat(out), false]
         }
         const buf = this.buf
         let at = 0
-        while (at < buf.byteLength && taken < count && !(delim !== null && buf[at] === delim)) {
-          if (!this.exhausted && at + leadWidth(buf[at] ?? 0) > buf.byteLength) break
-          const width = charWidth(buf, at)
-          if (room !== null && size + at + width > room) throw new MemoryExhausted()
-          at += width
-          if (buf[at - width] !== 0) taken++
+        let zeros = 0
+        while (at < buf.byteLength && taken < count) {
+          const byte = buf[at] ?? 0
+          if (byte === delim) break
+          if (byte < 0x80) at++
+          else {
+            if (!this.exhausted && at + leadWidth(byte) > buf.byteLength) break
+            at += charWidth(buf, at)
+          }
+          if (room !== null && size + at > room) throw new MemoryExhausted()
+          if (byte === 0) zeros++
+          else taken++
         }
         if (at > 0) {
-          const piece = buf.subarray(0, at)
-          const data = piece.includes(0) ? piece.filter((byte) => byte !== 0) : piece
-          out.push(data)
-          size += data.length
+          if (zeros === 0) out.push(buf.subarray(0, at))
+          else if (zeros < at) {
+            const data = new Uint8Array(at - zeros)
+            let pos = 0
+            for (let i = 0; i < at; i++) {
+              const byte = buf[i] ?? 0
+              if (byte !== 0) data[pos++] = byte
+            }
+            out.push(data)
+          }
+          size += at - zeros
           this.buf = buf.subarray(at)
         }
         if (taken < count && delim !== null && this.buf[0] === delim) {
           this.buf = this.buf.subarray(1)
           this.trim()
-          return [joined(), true]
+          return [concat(out), true]
         }
       }
       this.trim()
-      return [joined(), true]
+      return [concat(out), true]
     } catch (error) {
       await this.failed(error, out)
       throw error

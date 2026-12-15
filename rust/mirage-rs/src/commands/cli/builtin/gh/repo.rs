@@ -10,7 +10,7 @@ use super::shape::{Shape, exported, list_of, pointer, strukt};
 use crate::core::github::client::{Account, Failure, Result, usage, value};
 use crate::core::github::json::{Json, Obj};
 use crate::core::github::repo::{
-    NewRepo, RepoRef, create_repo, current_login, delete_repo, edit_repo, fork_repo,
+    NewRepo, RepoFilter, RepoRef, create_repo, current_login, delete_repo, edit_repo, fork_repo,
     list_repository_fields, parse_repo, read_readme, rename_repo, repo_topics, repository_fields,
     set_repo_topics,
 };
@@ -348,7 +348,7 @@ pub(crate) async fn view(account: &Account, flags: &Flags, texts: &[String]) -> 
         return typed_out(account, &row, flags, String::new(), &allowed).await;
     }
     let node = repository_fields(account, &target, "name,owner{id,login},description").await?;
-    let readme = read_readme(account, &target).await?;
+    let readme = read_readme(account, &target, flags.as_nonempty("branch")).await?;
     let mut text = format!(
         "name:\t{}/{}\ndescription:\t{}\n",
         target.owner,
@@ -386,18 +386,37 @@ fn repo_info(node: &Json) -> String {
 pub(crate) async fn list_cmd(account: &Account, flags: &Flags, texts: &[String]) -> Result<Out> {
     let owner_name = texts.first().map(String::as_str);
     let limit = limit_or_refuse(flags, 30)?;
+    let fork = match (flags.gh_bool("fork"), flags.gh_bool("source")) {
+        (true, true) => return usage("cannot specify both --fork and --source"),
+        (false, false) => None,
+        (v, _) => Some(v),
+    };
+    let archived = match (flags.gh_bool("archived"), flags.gh_bool("no_archived")) {
+        (true, true) => return usage("cannot specify both --archived and --no-archived"),
+        (false, false) => None,
+        (v, _) => Some(v),
+    };
+    let filter = RepoFilter {
+        fork,
+        archived,
+        visibility: flags.as_nonempty("visibility"),
+        language: flags.as_nonempty("language"),
+        topics: csv_values(&flags.as_list("topic")),
+    };
     let table = repo_field_table();
     let allowed = names(&table);
-    if let Some(fields) = json_fields(flags, &allowed)? {
-        let (nodes, _) =
-            list_repository_fields(account, owner_name, limit, &selection(&table, &fields)).await?;
-        let rows: Vec<Json> = nodes
-            .iter()
-            .map(|node| exported_repo(&table, node, &fields))
-            .collect();
-        return typed_out(account, &Json::Arr(rows), flags, String::new(), &allowed).await;
+    let fields = json_fields(flags, &allowed)?;
+    let selected = match &fields {
+        Some(names) => selection(&table, names),
+        None => REPO_LIST_FIELDS.to_owned(),
+    };
+    let mut nodes = list_repository_fields(account, owner_name, limit, selected, filter).await?;
+    if let Some(fields) = fields {
+        for node in &mut nodes {
+            *node = exported_repo(&table, node, &fields);
+        }
+        return typed_out(account, &Json::Arr(nodes), flags, String::new(), &allowed).await;
     }
-    let (nodes, _) = list_repository_fields(account, owner_name, limit, REPO_LIST_FIELDS).await?;
     Ok(Out::text(
         nodes
             .iter()

@@ -97,7 +97,7 @@
       "targets": [
         "ram-system-time"
       ],
-      "command": "touch /data/lt && TZ=Asia/Shanghai ls -l /data/lt | awk '{print $6, $7, substr($8, 1, 2)}'",
+      "command": "touch /data/lt && TZ=Asia/Shanghai ls -l --time-style='+%b %e %H' /data/lt | awk '{print $6, $7, $8}'",
       "expect": {
         "exit": 0,
         "stdout": "Mar 2 17\n",
@@ -110,7 +110,7 @@
       "targets": [
         "ram-system-time"
       ],
-      "command": "touch /data/ld && TZ=Pacific/Honolulu ls -l /data/ld | awk '{print $6, $7, substr($8, 1, 2)}'",
+      "command": "touch /data/ld && TZ=Pacific/Honolulu ls -l --time-style='+%b %e %H' /data/ld | awk '{print $6, $7, $8}'",
       "expect": {
         "exit": 0,
         "stdout": "Mar 1 23\n",
@@ -123,7 +123,7 @@
       "targets": [
         "ram-system-time"
       ],
-      "command": "touch /data/lu && ls -l /data/lu | awk '{print $6, $7, substr($8, 1, 2)}'",
+      "command": "touch /data/lu && ls -l --time-style='+%b %e %H' /data/lu | awk '{print $6, $7, $8}'",
       "expect": {
         "exit": 0,
         "stdout": "Mar 2 09\n",

@@ -17,10 +17,10 @@ import json
 import os
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.cache.file.config import CacheConfig
-from mirage.types import PathSpec
 from mirage.vfs.r2 import R2VFS, R2Config
 
 load_dotenv(".env.development")
@@ -29,8 +29,8 @@ config = R2Config(
     bucket=os.environ["R2_BUCKET"],
     account_id=os.environ.get("R2_ACCOUNT_ID"),
     endpoint_url=os.environ.get("R2_ENDPOINT_URL"),
-    access_key_id=os.environ["R2_ACCESS_KEY_ID"],
-    secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
+    access_key_id=SecretStr(os.environ["R2_ACCESS_KEY_ID"]),
+    secret_access_key=SecretStr(os.environ["R2_SECRET_ACCESS_KEY"]),
     region=os.environ.get("R2_REGION", "auto"),
 )
 
@@ -44,7 +44,7 @@ def ops_summary() -> str:
     return f"{len(records)} ops, {total} bytes transferred"
 
 
-async def main():
+async def main() -> None:
     print("--- caching: cat /r2/data/example.jsonl | wc -l ---")
     result = await ws.shell("cat /r2/data/example.jsonl | wc -l")
     print(f"  lines: {(await result.stdout_str()).strip()}")
@@ -225,25 +225,6 @@ async def main():
     parsed = json.loads(await result.stdout_str())
     print(f"  departments: {len(parsed)}")
     print(f"  first team: {parsed[0]['teams'][0]['name']}")
-
-    # chmod/chown/touch never hit the R2 API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print("=== metadata overlay on /r2/data/example.jsonl ===")
-    meta_res = await ws.shell(
-        'chmod 640 "/r2/data/example.jsonl"'
-        ' && chown 500:nogroup "/r2/data/example.jsonl"'
-        ' && touch -t 202601021530 "/r2/data/example.jsonl"'
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path("/r2/data/example.jsonl")
-    )
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
     await ws.close()
 
 

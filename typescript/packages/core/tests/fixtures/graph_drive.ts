@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { randomUUID } from 'node:crypto'
-import { KitRun } from './kit_fake.ts'
+import { Run } from './simworld_server.ts'
 
 // The drive /me/drive names on the fake, and the one SharePoint mounts
 // declare and name.
@@ -76,7 +76,7 @@ function driveRequest(method: string, path: string, query: string): Logged {
  */
 export class GraphDrive {
   readonly token = randomUUID().replaceAll('-', '')
-  readonly run: KitRun
+  readonly run: Run
   private readonly prefix: string
 
   /**
@@ -87,7 +87,7 @@ export class GraphDrive {
     origin: string,
     readonly drive: string = ONEDRIVE,
   ) {
-    this.run = new KitRun(origin, { Authorization: `Bearer ${this.token}` })
+    this.run = new Run(origin, { Authorization: `Bearer ${this.token}` })
     this.prefix = drive === ONEDRIVE ? '/me/drive' : `/drives/${encodeURIComponent(drive)}`
   }
 
@@ -138,13 +138,12 @@ export class GraphDrive {
    * starts again here: `log` lists the requests made since the edit.
    */
   async touch(path: string): Promise<void> {
-    await this.run.execute(
-      "UPDATE GraphFile SET etag = etag || '-edited', modified = '2027-01-01T00:00:00Z' " +
-        'WHERE tenant = ? AND drive = ? AND path = ?',
-      this.token,
-      this.drive,
-      path,
-    )
+    const where = { drive: this.drive, path }
+    const [stored] = await this.run.rows<{ etag: string }>('graphFiles', where)
+    await this.run.changeRows('graphFiles', where, {
+      etag: `${stored?.etag ?? ''}-edited`,
+      modified: '2027-01-01T00:00:00Z',
+    })
     await this.run.recordRequests()
   }
 
@@ -183,9 +182,9 @@ export class GraphDrive {
    * `sites` and `drives`, the path the one it names in the drive.
    */
   async log(): Promise<Logged[]> {
-    const listed = await this.run.call<{ requests: Listed[] }>('GET', '/_kit/requests')
+    const listed = await this.run.call<{ requests: Listed[] }>('GET', '/_world/requests')
     return listed.requests.map((r) => {
-      // A minted URL names its tenant for the kit; Graph's own query is the rest.
+      // A minted URL names its tenant for simworld; Graph's own query is the rest.
       const query = decodeURIComponent(r.query.replace(/(^|&)_tenant=[^&]*/, '')).replace(/^&/, '')
       if (r.route === DOWNLOAD) {
         return ['download', decodeURIComponent(r.path).split('/').slice(4).join('/'), query]

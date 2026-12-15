@@ -35,7 +35,7 @@ import {
 } from '../io_serde.ts'
 import { fsError } from '../errors.ts'
 import { InFlight } from '../inflight.ts'
-import { TOOLS } from '../mcp/server.ts'
+import { TOOLS, listedTools } from '../mcp/server.ts'
 import {
   RPC_INTERNAL_ERROR,
   RPC_INVALID_PARAMS,
@@ -173,9 +173,8 @@ export class MirageRpcServer {
         VFS_CALLS.map((call) => [`vfs/${call.name}`, (params: Params) => this.vfs(call, params)]),
       ),
       'tools/list': async () => {
-        const names = await this.operations.offered()
         return {
-          tools: TOOLS.filter((tool) => names.includes(tool.name)).map((tool) => ({
+          tools: (await listedTools(this.operations)).map((tool) => ({
             name: tool.name,
             description: tool.description,
             inputSchema: tool.inputSchema as JsonValue,

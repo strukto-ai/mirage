@@ -17,7 +17,7 @@ import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { type HubRepo, madeRepo } from '../../../../core/tests/fixtures/hub_repo.ts'
-import { serve } from '../../../../core/tests/fixtures/kit_fake.ts'
+import { serve } from '../../../../core/tests/fixtures/simworld_server.ts'
 import { ExpiredOnArrival } from '../../../tests/core/hf_hub/_test_util.ts'
 import * as tree from '@struktoai/mirage-core/core/hf_hub/tree'
 import { Workspace } from '../../workspace.ts'
@@ -31,7 +31,7 @@ let origin = ''
 let repos: HubRepo[] = []
 
 beforeAll(async () => {
-  origin = await serve('hf_hub')
+  origin = await serve('hf-hub')
 })
 
 afterEach(async () => {

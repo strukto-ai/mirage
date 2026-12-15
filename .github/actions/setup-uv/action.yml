@@ -49,6 +49,7 @@ runs:
     # Python job takes only the cargo registry from the entry the
     # TypeScript jobs share and save.
     - uses: ./.github/actions/setup-rust
+      if: inputs.only-find-build != 'true'
       with:
         shared-key: mirage-rs-wasm
         save: "false"
@@ -65,11 +66,21 @@ runs:
       shell: bash
       env:
         PROFILE: ${{ inputs.cargo-profile }}
+        LOOKUP: ${{ inputs.only-find-build }}
       run: |
         dir="${RUNNER_TEMP//\\//}/mirage-rs"
-        prefix="mirage-rs-${{ runner.os }}-${{ runner.arch }}-$PROFILE-$(rustc -V | cut -d' ' -f2)-$(git rev-parse HEAD:rust/Cargo.lock)-"
-        echo "MATURIN_PEP517_ARGS=--profile $PROFILE --target-dir $dir" >> "$GITHUB_ENV"
+        if [ "$LOOKUP" = true ]; then
+          # Read the pin without installing Rust or restoring rust/target.
+          version=$(awk -F'"' '/^channel = / {print $2}' rust/rust-toolchain.toml)
+          test -n "$version"
+        else
+          version=$(rustc -V | cut -d' ' -f2)
+          echo "MATURIN_PEP517_ARGS=--profile $PROFILE --target-dir $dir" >> "$GITHUB_ENV"
+        fi
+        toolchain="mirage-rs-${{ runner.os }}-${{ runner.arch }}-$PROFILE-$version-"
+        prefix="$toolchain$(git rev-parse HEAD:rust/Cargo.lock)-"
         echo "dir=$dir" >> "$GITHUB_OUTPUT"
+        echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
         echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
         echo "key=$prefix$(git rev-parse HEAD:rust)" >> "$GITHUB_OUTPUT"
 
@@ -91,7 +102,11 @@ runs:
       with:
         path: ${{ steps.build.outputs.dir }}
         key: ${{ steps.build.outputs.key }}
-        restore-keys: ${{ steps.build.outputs.prefix }}
+        # Prefer the same lockfile. When it changes, Cargo can still reuse
+        # unchanged dependencies built for this compiler and profile.
+        restore-keys: |
+          ${{ steps.build.outputs.prefix }}
+          ${{ steps.build.outputs.toolchain }}
 
     # The dependencies, some 60% of a cold build, cargo judges by their
     # version, so another tree's are fresh. The workspace's crates it judges

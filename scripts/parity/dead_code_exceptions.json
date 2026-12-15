@@ -80,6 +80,12 @@
       "_asyncio_future_blocking"
     ]
   },
+  "python/mirage/core/tavily/constants.py": {
+    "reason": "SEARCH_MAX_TIMEOUT remains importable on both hosts. Tavily search uses SEARCH_TIMEOUT.",
+    "names": [
+      "SEARCH_MAX_TIMEOUT"
+    ]
+  },
   "python/mirage/fuse/fs.py": {
     "reason": "fusepy reads use_ns off its Operations to pass times in nanoseconds.",
     "names": [
@@ -143,6 +149,7 @@
       "path_rmdir",
       "path_scan",
       "path_unlink",
+      "path_write_bytes_at",
       "path_write_text"
     ]
   },
@@ -170,7 +177,6 @@
       "fd_fdstat_set_flags",
       "fd_filestat_get",
       "fd_filestat_set_size",
-      "fd_pread",
       "fd_prestat_dir_name",
       "fd_prestat_get",
       "fd_pwrite",
@@ -192,12 +198,6 @@
     ]
   },
   "python/mirage/server/mcp/relay.py": {
-    "reason": "httpx.Auth's hook, which the client calls per request.",
-    "names": [
-      "async_auth_flow"
-    ]
-  },
-  "python/mirage/server/acp/relay.py": {
     "reason": "httpx.Auth's hook, which the client calls per request.",
     "names": [
       "async_auth_flow"

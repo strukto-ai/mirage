@@ -23,6 +23,8 @@ import {
   usageLine,
 } from '../spec/help.ts'
 import { CommandSpec, type CommandSpecInit, UsageStyle, Argument, WordKind } from '../spec/types.ts'
+import { flagFacts } from '../../policy/match/grammar.ts'
+import type { FlagFact } from '../../policy/types.ts'
 import { PathSpec } from '../../types.ts'
 
 import { COBRA_EXIT, cobraRefusal, groupMessage, unknownCommand } from './cobra.ts'
@@ -56,6 +58,9 @@ import { encodeText } from '../../shell/bytes.ts'
 // rest kind this way: a GNU command's textual rest is a list of operands,
 // which is why basename has one and still refuses an option it does not know.
 const PASSTHROUGH_REST = new Argument('args', { metavar: '', nargs: '*' })
+
+// Keep a repository selector before the verb in the policy's word and flag records.
+const GH_GROUP = new CommandSpec({ name: 'gh', arguments: [new Argument(['-R', '--repo'])] })
 
 // Each leaf's parse grammar, kept so every parse of the leaf reuses one
 // spec object and hits the parse cache, as compileSpec keeps its tables.
@@ -279,10 +284,25 @@ export function findNode(
 }
 
 /**
+ * Whether this CLI reaches a service past the dispatcher.
+ *
+ * Its write verbs then go past the dispatcher's per-path invalidation, so the
+ * mounts its client may reach drop their caches after one
+ * (`MountRegistry.dropCaches`). Configured VFS-only handlers write through
+ * the dispatcher, which enforces path policy and invalidates the affected
+ * mount itself. Accounts, scripts and machine programs can also write to services.
+ */
+export function reachesService(spec: CLI): boolean {
+  return (
+    spec.script !== null || spec.program !== null || (spec.configModel !== null && !spec.vfsOnly)
+  )
+}
+
+/**
  * True when the node parses its own command line instead of mirage.
  *
- * A script root that declares no grammar is the only such node: the
- * embedded program is the parser, so its flags are not mirage's to
+ * A program or script that declares no grammar parses its own arguments,
+ * so its flags are not Mirage's to
  * recognize, and a generated help page would document nothing. Mirage
  * forwards the whole line to it (a pass-through rest operand) and leaves
  * `--help` to the program. A script root that does declare options or
@@ -290,7 +310,7 @@ export function findNode(
  * truthful help and refuses undeclared flags.
  */
 export function ownsArgv(cli: CLI): boolean {
-  return cli.script !== null && cli.spec.arguments.length === 0
+  return (cli.script !== null || cli.program !== null) && cli.spec.arguments.length === 0
 }
 
 /**
@@ -299,11 +319,9 @@ export function ownsArgv(cli: CLI): boolean {
  * Usually mirage: a leaf declares its grammar, the parser enforces it,
  * and `--help` is injected the way argparse's add_help does. Two nodes
  * answer for themselves instead. A leaf that declares `--help` asked for
- * the flag, so it is delivered rather than intercepted. And a script root
- * that declares no grammar (ownsArgv) has the whole line forwarded:
- * refusing `--width` on behalf of a program that accepts it would make
- * the tier unusable, since a YAML `clis:` entry cannot declare options at
- * all. Returns the spec to parse with and whether the injected `--help`
+ * the flag, so it is delivered rather than intercepted. A script or
+ * program with no grammar (ownsArgv) receives the full argument list.
+ * Returns the spec to parse with and whether the injected `--help`
  * is mirage's to answer. CLI init accepts instance fields, so each
  * spread is a plain init bag (the withHelpSupport pattern). The grammar is
  * kept per leaf, so each parse of the leaf reuses one spec object.
@@ -347,7 +365,7 @@ function parseSpecFor(
  * error and no long option abbreviates. git resolves an abbreviated long
  * option against the verb's own full table (parse-options), and its
  * revision walkers take whole words only. `root` is the tree's root, whose
- * dialect every level speaks; `passthrough` says a script owns the leaf's
+ * dialect every level speaks; `passthrough` says the CLI owns the leaf's
  * raw argv (ownsArgv).
  */
 export function leafParse(
@@ -361,7 +379,9 @@ export function leafParse(
     spec,
     mirageHelp,
     unknownIsOperand:
-      root.usageStyle !== UsageStyle.COBRA && root.usageStyle !== UsageStyle.COMMANDER,
+      root.usageStyle !== UsageStyle.COBRA &&
+      root.usageStyle !== UsageStyle.COMMANDER &&
+      leaf.usageStyle !== UsageStyle.CLAP,
     abbreviations: root.name === 'git' ? (GIT_LONG_OPTIONS.get(path.join(' ')) ?? []) : undefined,
   }
 }
@@ -401,10 +421,13 @@ export function leafOptions(
   result: WalkResult,
   cwd: string,
   env: Readonly<Record<string, string>> | null = null,
-): string[] {
+): FlagFact[] {
   const prog = [cli.spec.name, ...result.path].join(' ')
   const parsed = parseLeaf(cli, result, cwd, prog, env)
-  return [...result.present, ...parsed.typedDests, ...parsed.envDests]
+  return [
+    ...flagFacts(result.groupFlags, result.present),
+    ...flagFacts(parsed.flags, [...parsed.typedDests, ...parsed.envDests]),
+  ]
 }
 
 /**
@@ -452,6 +475,7 @@ export function listedNode(
     return node
   const names =
     (style === UsageStyle.ARGPARSE ||
+      style === UsageStyle.CLAP ||
       style === UsageStyle.COBRA ||
       style === UsageStyle.POPPLER ||
       style === UsageStyle.COMMANDER) &&
@@ -1035,6 +1059,7 @@ export function walk(
   // Read once off the root and never off a node: a program answers in one
   // voice at every level, so a subcommand cannot pick its own.
   const style = spec.usageStyle
+  const gh = style === UsageStyle.COBRA && spec.name === 'gh'
   let path: string[] = []
   let positions: number[] = []
   const flags: WalkFlagBag = {}
@@ -1064,6 +1089,15 @@ export function walk(
     // remaining argv rides the ordinary spec machinery for validation,
     // then passes to the program verbatim.
     if (node.subcommands.length === 0) {
+      if (gh && '--repo' in flags && !compileSpec(node).dest.has('--repo')) {
+        return usageError(
+          [head, ...path].join(' '),
+          node,
+          'unknown option: --repo',
+          style,
+          '--repo',
+        )
+      }
       const tape = flagOccurrences(flags)
       tape.length = 0
       for (const t of taken) tape.push([t.dest, t.value])
@@ -1078,7 +1112,7 @@ export function walk(
       })
     }
     const name = [head, ...path].join(' ')
-    const cs = compileSpec(node)
+    const cs = compileSpec(gh && node.arguments.length === 0 ? GH_GROUP : node)
     const start = i
     let descended = false
     let optionsEnded = false
@@ -1332,6 +1366,14 @@ export function walk(
       // render as `gws checkout`).
       const child = token.startsWith('-') ? null : findChild(node, token)
       if (child === null) {
+        if (style === UsageStyle.CLAP && token === 'help' && !optionsEnded) {
+          const topic = findNode(node, argv.slice(i + 1))
+          if (topic !== null) {
+            return new WalkResult({
+              output: encodeText(nodeHelp([name, ...topic.path].join(' '), topic.node, style)),
+            })
+          }
+        }
         if (style === UsageStyle.COBRA) {
           return new WalkResult({
             output: encodeText(cobraRefusal(unknownCommand(token, name, node), name, node)),

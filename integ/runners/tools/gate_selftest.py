@@ -916,6 +916,42 @@ def run_main_out(args: list[str], env: dict) -> tuple[int, str]:
     return proc.returncode, proc.stdout
 
 
+def selftest_batch_failure(host: str, command: list[str]) -> None:
+    """A broken opener must fail the batch without losing later targets.
+
+    Args:
+        host (str): the host named in the verdict.
+        command (list[str]): runner invocation from the integ directory.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        emit = Path(tmp) / "batch.json"
+        proc = subprocess.run(
+            [
+                *command,
+                "--strict",
+                "--target",
+                "mongodb",
+                "--target",
+                "ram-root",
+                "--emit",
+                str(emit),
+            ],
+            cwd=ROOT,
+            env={**os.environ, "MONGODB_URI": "invalid://localhost"},
+            capture_output=True,
+            text=True,
+        )
+        check(
+            f"batch ({host}): keep later results and reject partial parity",
+            proc.returncode == 1
+            and "ERROR [mongodb]" in proc.stderr
+            and "1 target(s) failed to run" in proc.stderr
+            and "ok   [ram-root]" in proc.stdout
+            and not emit.exists(),
+            f"exit {proc.returncode}: {proc.stderr[-400:]}",
+        )
+
+
 def selftest_strict_exit() -> None:
     """The deliverable: a strict run that loses a target must not be green.
 
@@ -1017,7 +1053,8 @@ def selftest_fake_ports() -> None:
     another fake: a fake started without --port next to one that holds
     its default fails to bind, or answers as the wrong service."""
     defaults: dict[str, int] = {}
-    for config in sorted((ROOT / "server").glob("*/config.ts")):
+    services = ROOT.parent / "world" / "typescript" / "src" / "sims"
+    for config in sorted(services.glob("*/config.ts")):
         found = re.search(r"defaultPort:\s*(\d+)", config.read_text())
         if found is not None:
             defaults[config.parent.name] = int(found.group(1))
@@ -1035,14 +1072,15 @@ def selftest_fake_ports() -> None:
         not shared,
         f"{shared}",
     )
-    pinned = json.loads((ROOT / "ci" / "fakes.json").read_text())
     clashes = [
         f"{name} defaults to {port}, which CI pins for {other}"
-        for name, port in defaults.items()
-        for other, arm in pinned.items()
+        for config in ("fakes.json", "events-fakes.json")
+        for other, arm in json.loads(
+            (ROOT / "ci" / config).read_text()
+        ).items()
         if isinstance(arm, dict)
-        and arm.get("port") == port
-        and other.replace("-", "_") != name
+        for name, port in defaults.items()
+        if arm.get("port") == port and other.replace("-", "_") != name
     ]
     workflow = (
         ROOT.parent / ".github" / "workflows" / "test_integ.yml"
@@ -1050,10 +1088,11 @@ def selftest_fake_ports() -> None:
     clashes += [
         f"{name} defaults to {port}, which CI starts {other} on"
         for other, port_text in re.findall(
-            r"server/(\w+)/main\.ts --port (\d+)", workflow
+            r"cli\.ts serve ([\w-]+)(?: --fixture-root \S+)? --port (\d+)",
+            workflow,
         )
         for name, port in defaults.items()
-        if port == int(port_text) and other != name
+        if port == int(port_text) and other.replace("-", "_") != name
     ]
     check(
         "fake ports: no default is a port CI gives another fake",
@@ -1895,6 +1934,9 @@ def selftest_typescript_gates(require: bool) -> None:
         code == 2,
         f"exit {code}: {err}",
     )
+    selftest_batch_failure(
+        "typescript", [str(TSX), "runners/typescript/main.ts"]
+    )
     serial = ts_stdout(["--facet", "argerr", "--strict"])
     pooled = ts_stdout(["--facet", "argerr", "--strict", "--target-jobs", "4"])
     check(
@@ -1904,10 +1946,71 @@ def selftest_typescript_gates(require: bool) -> None:
     )
 
 
+def selftest_short_batches() -> None:
+    """Only adjacent, measured, independent targets can share a process."""
+    manifest = {
+        "services": {"one-world": {"shared": True}},
+        "targets": [
+            {"id": "long"},
+            *({"id": name} for name in "abcdef"),
+            {"id": "alone", "exclusive": True},
+            {"id": "permissions", "non_root": True},
+            {"id": "flags", "node_flags": ["--expose-gc"]},
+            {"id": "shared", "service": "one-world"},
+            {"id": "new"},
+        ],
+    }
+    measured = {t["id"]: 10 for t in manifest["targets"] if t["id"] != "new"}
+    measured.update(long=21, a=20)
+    items = [([name], measured[name]) for name in "abcdef"]
+    batches = shard.batch_short_targets(manifest, items, measured)
+    check(
+        "shard: bound short batches and sum their weights",
+        batches == [(list("abcd"), 50), (list("ef"), 20)],
+        repr(batches),
+    )
+    for names in (
+        ["long"],
+        ["alone"],
+        ["permissions"],
+        ["flags"],
+        ["shared"],
+        ["new"],
+        ["c", "d"],
+    ):
+        items = [(["a"], 20), (names, measured.get(names[0], 1)), (["b"], 10)]
+        check(
+            f"shard: leave {' '.join(names)} in its own process",
+            shard.batch_short_targets(manifest, items, measured) == items,
+        )
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        probe = [
+            sys.executable,
+            "-c",
+            "import json, sys; from pathlib import Path; "
+            "Path(sys.argv[-1]).write_text(json.dumps(sys.argv[1:-1])); "
+            "sys.exit(1)",
+            "--strict",
+        ]
+        ids, code, _, _ = shard.run_item(["a", "b"], probe, root, root)
+        emit = root / "a.json"
+        check(
+            "shard: a batch forwards every target, one emit and a failing exit",
+            ids == ["a", "b"]
+            and code == 1
+            and emit.is_file()
+            and json.loads(emit.read_text())
+            == ["--strict", "--target", "a", "--target", "b", "--emit"],
+            repr((ids, code)),
+        )
+
+
 def selftest_shard() -> None:
     """The shard jobs run every target of their facets once, and nothing
     else: a facet that puts no target into the split, a target the host
     cannot run, or a service another job provisions must not ride it."""
+    selftest_short_batches()
     items = [
         ([str(i)], weight)
         for i, weight in enumerate([9, 6, 4, 6, 6, 4, 1, 10, 8, 7, 6, 3])
@@ -2003,7 +2106,7 @@ def selftest_shard() -> None:
         check(
             f"shard ({host}): a renamed instance answers for the fake it builds",
             "github"
-            in shard.launched(manifest, {"gh-cli": {"fake": "github"}}, host),
+            in shard.launched(manifest, {"gh-cli": {"sim": "github"}}, host),
             "github missing",
         )
         check(
@@ -2085,6 +2188,18 @@ def selftest_shard() -> None:
             == sorted(set(ran) - harness.SHARED_TARGETS),
             f"{sorted({i for ids, _ in left for i in ids} ^ set(ran))}",
         )
+        for scope, selected in (("focused", items), ("full", left)):
+            parts = shard.split(
+                selected, 3 if host == "python" else 2, 4, shared
+            )
+            for index, part in enumerate(parts):
+                batches = shard.batch_short_targets(manifest, part, seconds)
+                check(
+                    f"shard ({host}, {scope}, {index}): batches preserve target order",
+                    [i for ids, _ in batches for i in ids]
+                    == [i for ids, _ in part for i in ids],
+                    repr(batches),
+                )
     check(
         "shard: a browser-only target is not split onto the python host",
         "opfs"
@@ -2476,6 +2591,7 @@ def main() -> None:
     selftest_nextcloud_suite()
     selftest_shared_suite()
     selftest_strict_exit()
+    selftest_batch_failure("python", [sys.executable, str(MAIN)])
     selftest_fake_ports()
     selftest_target_pool()
     selftest_pool_runtime()

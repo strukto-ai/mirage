@@ -960,7 +960,7 @@ dependencies = [
 
 [[package]]
 name = "mirage-fuse"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "fuser",
  "libc",
@@ -973,14 +973,14 @@ dependencies = [
 
 [[package]]
 name = "mirage-gh-wasm"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "mirage-rs",
 ]
 
 [[package]]
 name = "mirage-msync"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -989,14 +989,14 @@ dependencies = [
 
 [[package]]
 name = "mirage-pdf-wasm"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "mirage-rs",
 ]
 
 [[package]]
 name = "mirage-rs"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "blake2",
  "brotli",
@@ -1015,6 +1015,7 @@ dependencies = [
  "mail-parser",
  "md-5",
  "memchr",
+ "mirage-msync",
  "num-bigint",
  "num-derive",
  "num-traits",
@@ -1030,7 +1031,7 @@ dependencies = [
 
 [[package]]
 name = "mirage-rs-python"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "mirage-rs",
  "pyo3",
@@ -1038,14 +1039,14 @@ dependencies = [
 
 [[package]]
 name = "mirage-rs-wasm"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "mirage-rs",
 ]
 
 [[package]]
 name = "mirage-shell-wasm"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "mirage-rs",
 ]

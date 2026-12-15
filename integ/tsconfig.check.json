@@ -21,6 +21,7 @@
     "events/airtable/**/*.ts",
     "events/cache/**/*.ts",
     "wandb/**/*.ts",
+    "gws_conformance.ts",
     "linear_conformance.ts",
     "slack_atlas.ts",
     "airtable_atlas.ts",

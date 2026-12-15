@@ -127,7 +127,9 @@ async def run_with_egress(
     outer = _egress.get()
     hooked = (
         outer.hooked
-        if outer is not None and outer.policies is policies
+        if outer is not None
+        and outer.policies is policies
+        and outer.session == session
         else await _listens(policies)
     )
     token = _egress.set(

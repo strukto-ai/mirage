@@ -13,12 +13,14 @@ permissions:
       - typescript/**
       - python/mirage/commands/cli/git_*.json
       - python/mirage/runtime/js/quickjs/shim.js
+      - python/mirage/runtime/js/quickjs/functions.js
       # mirage-rs is built into every Python and TypeScript test run.
       - rust/**
       - examples/data/**
       - examples/typescript/**
       - examples/browser/**
       - integ/**
+      - world/**
       # Pre-commit skips knip and integ-typecheck, so a hook definition
       # changing there has to reach this workflow to be checked at all.
       - .pre-commit-config.yaml
@@ -70,11 +72,13 @@ jobs:
               - 'typescript/**'
               - 'python/mirage/commands/cli/git_*.json'
               - 'python/mirage/runtime/js/quickjs/shim.js'
+              - 'python/mirage/runtime/js/quickjs/functions.js'
               - 'rust/**'
               - 'examples/data/**'
               - 'examples/typescript/**'
               - 'examples/browser/**'
               - 'integ/**'
+              - 'world/**'
               - '.pre-commit-config.yaml'
               - '.gitignore'
               - '.github/workflows/test_typescript.yml'
@@ -128,7 +132,8 @@ jobs:
         include:
           - leg: cli
             typecheck: true
-            # This leg's tests take ~7s; rest already spends ~330s testing.
+            # The server and Worker tests run with CLI. This leg already
+            # builds Cloudflare for typecheck and has room alongside examples.
             examples: true
     services:
       redis:
@@ -146,7 +151,9 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       postgres:
-        image: postgres:16
+        # Only the node package's SQL tests use Postgres. Keep POSTGRES_URL
+        # on every leg so moving a test without its service fails loudly.
+        image: ${{ matrix.leg == 'rest' && 'postgres:16' || '' }}
         env:
           POSTGRES_USER: mirage
           POSTGRES_PASSWORD: mirage
@@ -172,7 +179,7 @@ jobs:
       REDIS_URL: redis://localhost:6379/0
       # The sql mount's and the SQL state store's Postgres suites.
       POSTGRES_URL: postgres://mirage:mirage@localhost:5432/mirage_test
-      QUICKJS_BUILD: v0.16.2
+      QUICKJS_BUILD: v0.18.0
       MIRAGE_QUICKJS_HOME: /tmp/quickjs
 
     steps:
@@ -195,25 +202,18 @@ jobs:
         working-directory: typescript
         run: pnpm --filter @struktoai/mirage-core build
 
+      # The other packages never import Cloudflare. Building it here as
+      # well optimized the same SDKs twice on a cold cache.
+      - name: Build the remaining packages for their unit tests
+        if: matrix.leg == 'rest'
+        working-directory: typescript
+        run: pnpm -r --fail-if-no-match --filter './packages/*' --filter '!@struktoai/mirage-cloudflare' build
+
       - name: Build TypeScript packages
         id: build
-        if: ${{ !startsWith(matrix.leg, 'core-') }}
+        if: matrix.typecheck
         working-directory: typescript
         run: pnpm -r build
-
-      # integ is a workspace member, so `pnpm -r typecheck` reaches it, and its
-      # fakes import Prisma clients generated into the gitignored
-      # integ/generated/. Without this every one of those imports is TS2307 and
-      # the types they carry degrade to implicit any, which reads as dozens of
-      # unrelated errors in files nobody touched. The core legs and rest (node's
-      # tests) need the clients too: a service's unit tests start its integ
-      # fake (core's tests/fixtures/kit_fake.ts), which imports one. No example
-      # consumes them, since all 25 truth files spell their command
-      # `pnpm -C examples/typescript exec tsx ...`.
-      - name: Generate integ Prisma clients
-        if: matrix.typecheck || startsWith(matrix.leg, 'core-') || matrix.leg == 'rest'
-        working-directory: integ
-        run: pnpm run prisma:clients
 
       # --no-bail: this is now the only place integ's own
       # `tsc -p tsconfig.check.json` runs, and a bailing recursive run
@@ -251,9 +251,18 @@ jobs:
           gh release download "$QUICKJS_BUILD" -R quickjs-ng/quickjs \
             -p qjs-wasi.wasm -O /tmp/quickjs/qjs-wasi.wasm
 
+      # The machine sync tests in core drive a real mirage-fuse guest and skip
+      # without one. Run from rust/ so the pinned toolchain builds it.
+      - name: Build mirage-fuse for the machine sync tests
+        if: startsWith(matrix.leg, 'core-')
+        working-directory: rust
+        run: cargo build --locked -p mirage-fuse
+
       # include names the files no test loads, which otherwise go unreported.
       - name: Run TypeScript tests
         working-directory: typescript
+        env:
+          MIRAGE_FUSE_BIN: ${{ github.workspace }}/rust/target/debug/mirage-fuse
         run: pnpm run test:leg:${{ matrix.leg }} --coverage.enabled --coverage.reporter=json --coverage.include='src/**/*.ts'
 
       - name: Upload this leg's coverage

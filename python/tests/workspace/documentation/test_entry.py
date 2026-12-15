@@ -64,10 +64,11 @@ def test_a_flag_leaf_is_one_complete_line_with_its_notes_and_keys():
     assert entry_of(("notion", "query"), spec) == (
         "notion query --database-id str "
         "[--filter-properties str (repeat: --filter-properties a "
-        "--filter-properties b)] [--sorts json] [--filter json] "
-        "[--page-size int=100] [--[no-]archived]\n"
+        "--filter-properties b)] [--no-filter-properties] [--sorts json] "
+        "[--filter json] [--page-size int=100] [--[no-]archived]\n"
         "  Query a database. --filter-properties: A list of page property "
-        "value IDs associated with the database. --filter: When supplied, "
+        "value IDs associated with the database. --no-filter-properties: "
+        "set --filter-properties to an empty list. --filter: When supplied, "
         "limits which pages are returned.\n"
         "  --sorts [{property, direction: ascending|descending}] · "
         "--filter any JSON object"
@@ -98,8 +99,27 @@ def test_an_entry_gives_each_value_its_type_and_only_a_real_default():
     spec, _ = flag_leaf("run", "", schema)
     assert entry_of(("tool", "run"), spec) == (
         "tool run [--order asc|desc] [--ratio num] [--q str] "
-        "[--tags str (repeat: --tags a --tags b)] [--n int=5] [--body json]\n"
+        "[--tags str (repeat: --tags a --tags b)] [--no-tags] [--n int=5] "
+        "[--body json]\n"
+        "  --no-tags: set --tags to an empty list.\n"
         "  --body {a}"
+    )
+
+
+def test_a_required_list_or_boolean_shows_its_two_spellings_as_one_choice():
+    schema = {
+        "type": "object",
+        "properties": {
+            "labels": {"type": "array", "items": {"type": "string"}},
+            "urgent": {"type": "boolean"},
+        },
+        "required": ["labels", "urgent"],
+    }
+    spec, _ = flag_leaf("tag", "", schema)
+    assert entry_of(("tool", "tag"), spec) == (
+        "tool tag (--labels str (repeat: --labels a --labels b) | "
+        "--no-labels) --[no-]urgent\n"
+        "  --no-labels: set --labels to an empty list."
     )
 
 
@@ -137,6 +157,35 @@ def test_a_schema_cut_short_gives_no_keys():
     spec, _ = flag_leaf("query", "", QUERY, limit=10)
     assert "--sorts json" in entry_of(("notion", "query"), spec)
     assert "\n  --sorts" not in entry_of(("notion", "query"), spec)
+
+
+def test_json_option_usage_survives_incomplete_or_non_mapping_schemas():
+    for body in ("{", "[]"):
+        spec = CommandSpec(
+            name="query",
+            arguments=(Argument("--filter", metavar="JSON"),),
+            epilog="JSON options (schema):\n" + body,
+        )
+        assert (
+            entry_of(("tool", "query"), spec) == "tool query [--filter json]"
+        )
+
+
+def test_a_path_option_and_default_keep_the_authored_flag_note():
+    spec = CommandSpec(
+        name="save",
+        arguments=(
+            Argument("--output", type="path", required=True),
+            Argument(
+                "--sync",
+                action="store_true",
+                help="Flush to disk (default: true)",
+            ),
+        ),
+    )
+    assert entry_of(("tool", "save"), spec) == (
+        "tool save --output path [--sync]\n  --sync: Flush to disk (default: true)."
+    )
 
 
 def test_a_note_keeps_link_text_and_cuts_at_a_word():
@@ -234,6 +283,13 @@ def test_an_argument_default_shows_as_the_help_page_shows_it():
 
 def test_a_note_that_only_restates_its_flag_is_dropped():
     assert note_of("The database ID.", frozenset({"database"})) is None
+
+
+def test_a_list_of_alternative_shapes_has_no_single_set_of_keys():
+    items = {
+        "oneOf": [{"properties": {"id": {}}}, {"properties": {"name": {}}}]
+    }
+    assert keys_of({"type": "array", "items": items}) is None
 
 
 def test_keys_of_reads_objects_arrays_and_enums():

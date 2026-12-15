@@ -18,17 +18,17 @@ import os
 import time
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
-from mirage.types import PathSpec
 from mirage.vfs.gcs import GCSVFS, GCSConfig
 
 load_dotenv(".env.development")
 
 config = GCSConfig(
     bucket=os.environ["GCS_BUCKET"],
-    access_key_id=os.environ["GCS_ACCESS_KEY_ID"],
-    secret_access_key=os.environ["GCS_SECRET_ACCESS_KEY"],
+    access_key_id=SecretStr(os.environ["GCS_ACCESS_KEY_ID"]),
+    secret_access_key=SecretStr(os.environ["GCS_SECRET_ACCESS_KEY"]),
 )
 
 vfs = GCSVFS(config)
@@ -55,7 +55,7 @@ async def measure(label: str, cmd: str) -> None:
     )
 
 
-async def main():
+async def main() -> None:
     # ── discover structure ────────────────────────────
     print("=== ls /gcs/ ===")
     r = await ws.shell("ls /gcs/")
@@ -209,9 +209,9 @@ async def main():
     # Crucially, final stderr should be empty (no double-emit).
     print("\n=== cat nonexistent 2>&1 | cat (no double-emit) ===")
     r = await ws.shell("cat /gcs/data/nonexistent_file 2>&1 | cat")
-    out = (await r.stdout_str()).strip()
+    stdout = (await r.stdout_str()).strip()
     err = (await r.stderr_str()).strip()
-    print(f"  stdout: '{out[:80]}'")
+    print(f"  stdout: '{stdout[:80]}'")
     print(f"  stderr: '{err}' (expect empty: no double-emit)")
 
     # 2>&1 streams stdout chunk-by-chunk through merge.
@@ -410,25 +410,6 @@ async def main():
     await measure("non-cancellable: cat | wc -l", f"cat {target} | wc -l")
 
     print(f"\nStats: {ops_summary()}")
-
-    # chmod/chown/touch never hit the GCS API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print("=== metadata overlay on /gcs/data/example.jsonl ===")
-    meta_res = await ws.shell(
-        'chmod 640 "/gcs/data/example.jsonl"'
-        ' && chown 500:nogroup "/gcs/data/example.jsonl"'
-        ' && touch -t 202601021530 "/gcs/data/example.jsonl"'
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path("/gcs/data/example.jsonl")
-    )
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
     await ws.close()
 
 

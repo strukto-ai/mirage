@@ -32,7 +32,7 @@ C, U, D, X = (
     FileChangeKind.DELETE,
     FileChangeKind.UNKNOWN,
 )
-# The events world's ids (integ/fixtures/notion/events.json).
+# The events world's ids (integ/fixtures/notion/events/).
 P1 = "e1000000-0000-4000-8000-000000000001"
 P2 = "e2000000-0000-4000-8000-000000000002"
 P3 = "e3000000-0000-4000-8000-000000000003"
@@ -70,7 +70,7 @@ def _hook(notion: NotionWorkspace) -> NotionEventHook:
 
 async def _lookups(notion: NotionWorkspace) -> list[str]:
     """The id of each page, database and data source the hook looked up."""
-    listed = await notion.run.call("GET", "/_kit/requests")
+    listed = await notion.run.call("GET", "/_world/requests")
     return [
         r["path"].rsplit("/", 1)[-1]
         for r in listed["requests"]
@@ -154,10 +154,8 @@ async def test_a_move_is_unknown_where_it_was_and_where_it_is(notion):
     await _map(hook, _event("page.content_updated", P2))
     # A user moved it to the top of the workspace, which an integration
     # cannot ask Notion to do.
-    await notion.run.execute(
-        "UPDATE NotionPage SET parentType = 'workspace', parentId = NULL "
-        "WHERE id = ?",
-        P2,
+    await notion.run.change_rows(
+        "pages", {"id": P2}, {"parentType": "workspace", "parentId": None}
     )
     assert await _map(hook, _event("page.moved", P2)) == [
         (X, Q4),

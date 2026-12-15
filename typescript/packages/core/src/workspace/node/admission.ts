@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { leafOptions, walk } from '../../commands/cli/walk.ts'
+import { leafOptions, reachesService, walk } from '../../commands/cli/walk.ts'
 import type { CLI } from '../../commands/cli/types.ts'
 import type { CommandSpec, ValueType } from '../../commands/spec/types.ts'
 import { isBuiltinGrammar, isSearchCommand } from '../../commands/spec/builtins.ts'
@@ -69,7 +69,6 @@ import { MountCommandAmbiguous } from '../mount/errors.ts'
 import { fileOperands, TEST_NAMES } from '../executor/builtins/condition/operands.ts'
 import { followPaths } from '../executor/builtins/links/links.ts'
 import { contextWords, linePaths, readLine } from '../executor/command/reading.ts'
-import { reachesService } from '../executor/command/cli.ts'
 import type { LineReading } from '../executor/command/types.ts'
 import { ignoredSignals } from '../executor/traps.ts'
 import {
@@ -360,15 +359,9 @@ export function unlistedService(
   registry: MountRegistry,
   session: SessionState,
 ): boolean {
-  const install = registry.clis.get(ctx.command)
-  if (
-    ctx.tool === false ||
-    install === null ||
-    !reachesService(install.cli) ||
-    session.visibility.paths === null
-  ) {
-    return false
-  }
+  if (ctx.tool === false || session.visibility.paths === null) return false
+  const install = registry.clis.registration(ctx.command)
+  if (!install || ('cli' in install && !reachesService(install.cli))) return false
   const rules = session.commands
   return !rules?.trees.some((scoped) => {
     const node =
@@ -399,8 +392,7 @@ function treeWrites(
   session: SessionState,
 ): boolean {
   if (reading.read !== null && reading.grammar?.spec === cli.spec) {
-    const options = reading.read.flags.map((flag) => flag.name)
-    return cli.handlers[reading.program.slice(1).join(' ')]?.writes(options) === true
+    return cli.handlers[reading.program.slice(1).join(' ')]?.writes(reading.read.flags) === true
   }
   const env = envSnapshot(session)
   const result = walk(name, cli.spec, [...args], session.cwd, env)

@@ -475,10 +475,10 @@ impl<R> RAMIndex<R> {
         }
     }
 
-    fn drop_row(&mut self, key: &[u8]) -> Option<bool> {
-        let old = self.entries.remove(key)?;
-        self.released.push(old.row);
-        Some(old.dir)
+    fn drop_row(&mut self, key: &[u8]) {
+        if let Some(old) = self.entries.remove(key) {
+            self.released.push(old.row);
+        }
     }
 
     fn is_folder(&self, key: &[u8]) -> bool {
@@ -754,16 +754,15 @@ impl<R> RAMIndex<R> {
                 }
             }
         }
+        let mut gone = Vec::new();
         if partial {
             self.bury_listed(path);
-            let folders: Vec<&[u8]> = kids
-                .names()
-                .filter(|name| {
-                    key.truncate(prefix.len());
-                    key.extend_from_slice(name);
-                    self.listings.contains_key(&key[..]) || self.is_folder(&key)
-                })
-                .collect();
+            let folders = kids.names().filter(|name| {
+                key.truncate(prefix.len());
+                key.extend_from_slice(name);
+                self.listings.contains_key(&key[..])
+                    || self.entries.get(&key).is_some_and(|row| row.dir)
+            });
             bury(
                 &self.listings,
                 &self.entries,
@@ -771,48 +770,11 @@ impl<R> RAMIndex<R> {
                 path,
                 folders,
             );
-        }
-        let buried = if partial {
-            Names::default()
         } else {
-            self.tombstones.remove(path).unwrap_or_default()
-        };
-        self.compact(path);
-        let mut candidates = Names::indexed();
-        if let Some(listing) = self.listings.get(path) {
-            for name in listing.children.names() {
-                if candidates.find(name).is_none() {
-                    candidates.push(name, false);
-                }
-            }
-        }
-        for name in buried.names().chain(kids.names()) {
-            if candidates.find(name).is_none() {
-                candidates.push(name, false);
-            }
-        }
-        let mut gone = Vec::new();
-        if evict {
-            for at in 0..candidates.len() {
-                let name = candidates.name(at);
-                key.truncate(prefix.len());
-                key.extend_from_slice(name);
-                let listed = self
-                    .listings
-                    .get(path)
-                    .and_then(|listing| listing.flag(name))
-                    .unwrap_or(false);
-                let was = buried.find(name).is_some_and(|at| buried.folders[at]) || listed;
-                let leaves = match kids.find(name) {
-                    None => true,
-                    Some(at) => {
-                        !kids.folders[at]
-                            && (was || self.listings.contains_key(&key[..]) || self.is_folder(&key))
-                    }
-                };
-                if leaves && !excluded_from(&key, excluded) {
-                    gone.push(self.evict(key.clone(), was, excluded));
-                }
+            let buried = self.tombstones.remove(path).unwrap_or_default();
+            if evict {
+                self.compact(path);
+                gone = self.evict(path, &prefix, &kids, &buried, excluded);
             }
         }
         for (at, row) in rows.into_iter().enumerate() {
@@ -843,15 +805,78 @@ impl<R> RAMIndex<R> {
         Some(gone)
     }
 
-    /// Drop a child a complete listing no longer names; a folder takes
-    /// every row and listing below it, save the nested mounts `excluded`.
-    fn evict(&mut self, key: Text, buried_folder: bool, excluded: &[&[u8]]) -> Evicted {
-        let dir = self.drop_row(&key);
-        let folder = buried_folder || self.listings.contains_key(&key[..]) || dir == Some(true);
-        if folder {
-            self.drop_prefix(&key, false, excluded);
+    /// Report lost children in listing order and prune their subtrees in
+    /// a single pass over the store, regardless of how many siblings left.
+    fn evict(
+        &mut self,
+        path: &[u8],
+        prefix: &[u8],
+        kids: &Names,
+        buried: &Names,
+        excluded: &[&[u8]],
+    ) -> Vec<Evicted> {
+        let listing = self.listings.get(path);
+        let overlap = listing.is_some() || buried.len() != 0;
+        let listed = listing.into_iter().flat_map(|listing| {
+            listing
+                .children
+                .names()
+                .zip(listing.children.folders.iter().copied())
+        });
+        let other = buried.names().chain(kids.names()).map(|name| (name, false));
+        let mut seen = Set::default();
+        let mut key = prefix.to_vec();
+        let mut gone = Vec::new();
+        for (name, listed_folder) in listed.chain(other) {
+            if overlap && !seen.insert(name) {
+                continue;
+            }
+            let row = kids.find(name);
+            if row.is_some_and(|at| kids.folders[at]) {
+                continue;
+            }
+            key.truncate(prefix.len());
+            key.extend_from_slice(name);
+            let folder = listed_folder
+                || buried.find(name).is_some_and(|at| buried.folders[at])
+                || self.listings.contains_key(&key[..])
+                || self.is_folder(&key);
+            if (row.is_none() || folder) && !excluded_from(&key, excluded) {
+                gone.push(Evicted {
+                    path: key.clone(),
+                    folder,
+                });
+            }
         }
-        Evicted { path: key, folder }
+        drop(seen);
+        let mut roots = Set::default();
+        for child in &gone {
+            if child.folder {
+                roots.insert(rstrip_slash(&child.path));
+            } else {
+                self.drop_row(&child.path);
+            }
+        }
+        if !roots.is_empty() {
+            // Look at most one byte past the longest root, so a sibling
+            // such as /d10 cannot be truncated to /d1.
+            let limit = roots.iter().map(|root| root.len() + 1).max().unwrap_or(0);
+            self.prune(false, |key| {
+                if !key.starts_with(prefix) {
+                    return false;
+                }
+                let mut path = &key[..key.len().min(limit)];
+                while !roots.contains(path) {
+                    let Some(at) = path.iter().rposition(|c| *c == SLASH) else {
+                        return false;
+                    };
+                    path = &path[..at];
+                }
+                !excluded_from(key, excluded)
+            });
+        }
+        drop(roots);
+        gone
     }
 
     /// Queue a child that may have turned folder for the next invalidation
@@ -1006,7 +1031,9 @@ impl<R> RAMIndex<R> {
                 self.bury_listed(&folder);
             }
         }
-        self.drop_prefix(path, true, excluded);
+        self.prune(true, |key| {
+            under_path(key, path) && !excluded_from(key, excluded)
+        });
     }
 
     /// Whether a listing is held at `path` or anywhere below it, live or
@@ -1015,19 +1042,12 @@ impl<R> RAMIndex<R> {
         self.listings.keys().any(|key| under_path(key, path))
     }
 
-    fn drop_prefix(&mut self, path: &[u8], keep_tombstones: bool, excluded: &[&[u8]]) {
-        let doomed = |key: &[u8]| under_path(key, path) && !excluded_from(key, excluded);
+    fn prune(&mut self, keep_tombstones: bool, doomed: impl Fn(&[u8]) -> bool) {
         if !keep_tombstones {
             self.tombstones.retain(|key, _| !doomed(key));
         }
-        let rows: Vec<Held> = self
-            .entries
-            .iter()
-            .filter(|row| doomed(&row.key))
-            .map(|row| row.key.clone())
-            .collect();
-        for key in rows {
-            self.drop_row(&key);
+        for row in self.entries.table.extract_if(|row| doomed(&row.key)) {
+            self.released.push(row.row);
         }
         self.listings.retain(|key, _| !doomed(key));
     }
@@ -1163,6 +1183,83 @@ mod tests {
         assert_eq!(store.list_dir(b"/d/a", None, 1.0), Listed::Missing);
         assert!(store.get(b"/d/a/x").is_none());
         assert_eq!(store.released.len(), 3);
+    }
+
+    #[test]
+    fn lost_siblings_are_pruned_together_in_order_except_nested_mounts() {
+        let mut store = RAMIndex::new(10.0);
+        set(
+            &mut store,
+            "/d",
+            &[("d2", true), ("f", false), ("d1", true)],
+            0.0,
+        );
+        set(&mut store, "/d/d1", &[("x", false)], 0.0);
+        set(&mut store, "/d/d2", &[("y", false)], 0.0);
+        set(&mut store, "/d/d2/pin", &[("z", false)], 0.0);
+        set(&mut store, "/d/d10", &[("other", false)], 0.0);
+        store.put(b"/d/d1/deep/drop", 9, false);
+        let gone = store
+            .set_dir(
+                b"/d",
+                vec![(b"d2", 42, false)],
+                None,
+                false,
+                true,
+                &[b"/d/d2/pin"],
+                None,
+                None,
+                1.0,
+            )
+            .unwrap();
+        assert_eq!(
+            gone.iter()
+                .map(|child| (&child.path[..], child.folder))
+                .collect::<Vec<_>>(),
+            [(&b"/d/d2"[..], true), (b"/d/f", false), (b"/d/d1", true)]
+        );
+        assert_eq!(store.released.len(), 6);
+        assert_eq!(store.get(b"/d/d2").unwrap().row, 42);
+        assert_eq!(store.list_dir(b"/d/d2", None, 1.0), Listed::Missing);
+        assert!(!store.holds_subtree(b"/d/d1"));
+        assert!(store.get(b"/d/d1/deep/drop").is_none());
+        assert_eq!(
+            entries(&store.list_dir(b"/d/d2/pin", None, 1.0)),
+            ["/d/d2/pin/z"]
+        );
+        assert!(store.get(b"/d/d2/pin/z").is_some());
+        assert!(store.get(b"/d/d10/other").is_some());
+    }
+
+    #[test]
+    fn partial_results_never_evict_missing_siblings() {
+        let mut store = RAMIndex::new(10.0);
+        set(&mut store, "/d", &[("a", true), ("f", false)], 0.0);
+        set(&mut store, "/d/a", &[("x", false)], 0.0);
+        let gone = store
+            .set_dir(
+                b"/d",
+                vec![(b"f", 2, false)],
+                None,
+                true,
+                true,
+                &[],
+                None,
+                None,
+                1.0,
+            )
+            .unwrap();
+        assert!(gone.is_empty());
+        assert!(store.get(b"/d/a/x").is_some());
+        assert_eq!(entries(&store.list_dir(b"/d/a", None, 1.0)), ["/d/a/x"]);
+        assert_eq!(
+            set(&mut store, "/d", &[("f", false)], 2.0),
+            [Evicted {
+                path: b"/d/a".to_vec(),
+                folder: true
+            }]
+        );
+        assert!(store.get(b"/d/a/x").is_none());
     }
 
     #[test]

@@ -1,4 +1,5 @@
 import { FileStat, FileType } from '../../types.ts'
+import { ManualClock } from '../../utils/clock.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LookupStatus } from './config.ts'
 import { RAMIndexCacheStore } from './ram.ts'
@@ -31,16 +32,14 @@ for (const backend of ['ram', 'redis']) {
     () => {
       let store: IndexCacheStore
       let keyPrefix: string
-      // Every test lists under an hour's ttl, so a stalled runner cannot
-      // expire a listing between two of its awaits; the one that waits on
-      // the clock builds its own one-second store.
-      function build(ttl = 3600): IndexCacheStore {
+      function build(options: { ttl?: number; clock?: ManualClock } = {}): IndexCacheStore {
+        const settings = { ttl: 3600, ...options }
         return backend === 'ram'
-          ? new RAMIndexCacheStore({ ttl })
+          ? new RAMIndexCacheStore(settings)
           : new RedisIndexCacheStore({
               ...(REDIS_URL === undefined ? {} : { url: REDIS_URL }),
               keyPrefix,
-              ttl,
+              ...settings,
             })
       }
       beforeEach(() => {
@@ -402,9 +401,14 @@ for (const backend of ['ram', 'redis']) {
         },
       )
 
-      it.each([false, true])(
-        'authoritative add demotes replaced folder listing (window=%s)',
-        async (window) => {
+      it.each([
+        [FileType.FILE, false],
+        [FileType.FILE, true],
+        [FileType.SYMLINK, false],
+      ] as const)(
+        'authoritative add demotes a folder replaced by a %s (window=%s)',
+        async (type, window) => {
+          const replacement = new FileStat({ name: 'sub', type, fingerprint: 'sub' })
           await store.setDir(
             '/dir',
             [
@@ -415,7 +419,7 @@ for (const backend of ['ram', 'redis']) {
             { version: 'v1', window },
           )
           await store.put('/dir/sub/stray', entry('stray'))
-          await store.addEntry('/dir/sub', entry('sub'))
+          await store.addEntry('/dir/sub', replacement)
           const listing = await store.listDir('/dir')
           expect(listing.entries ?? null).toBeNull()
           expect(listing.partialEntries).toEqual(['/dir/sub', '/dir/sibling'])
@@ -424,7 +428,7 @@ for (const backend of ['ram', 'redis']) {
           expect((await store.get('/dir/sibling')).entry).toEqual(entry('sibling'))
           expect(
             await store.setDir('/dir', [
-              ['sub', entry('sub')],
+              ['sub', replacement],
               ['sibling', entry('sibling')],
             ]),
           ).toEqual([{ path: '/dir/sub', folder: true }])
@@ -755,13 +759,14 @@ for (const backend of ['ram', 'redis']) {
       })
 
       it('expires a listing after the ttl', async () => {
-        const short = build(1)
+        const clock = new ManualClock(1000)
+        const short = build({ ttl: 1, clock })
         try {
           expect(short.ttl).toBe(1)
           await short.setDir('/dir', [['a', entry()]])
           expect((await short.listDir('/dir')).entries).toEqual(['/dir/a'])
           const got = (await short.get('/dir/a')).entry
-          await new Promise((resolve) => setTimeout(resolve, 1100))
+          clock.advance(1)
           expect((await short.listDir('/dir')).status).toBe(LookupStatus.EXPIRED)
           expect((await short.get('/dir/a')).entry).toEqual(got)
           await short.invalidateDir('/dir')
@@ -959,10 +964,11 @@ for (const backend of ['ram', 'redis']) {
         expect((await store.get('/dir/a')).status).toBe(LookupStatus.NOT_FOUND)
       })
 
-      it('drops the subtree of a folder a re-list no longer names', async () => {
+      it('drops the subtrees of folders a re-list no longer names', async () => {
         await store.setDir('/dir', [
           ['sub', folder('sub')],
           ['f', entry('f')],
+          ['b', folder('b')],
         ])
         await store.setDir('/dir/sub', [
           ['x', entry('x')],
@@ -970,17 +976,28 @@ for (const backend of ['ram', 'redis']) {
         ])
         await store.setDir('/dir/sub/deep', [['y', entry('y')]])
         await store.setDir('/dir/sub2', [['z', entry('z')]])
-        expect(await store.setDir('/dir', [['f', entry('f')]])).toEqual([
+        await store.setDir('/dir/b', [['old', entry('old')]])
+        await store.setDir('/dir/b/nested', [['keep', entry('keep')]])
+        expect(
+          await store.setDir('/dir', [['f', entry('f')]], undefined, {
+            excluded: ['/dir/b/nested'],
+          }),
+        ).toEqual([
           { path: '/dir/sub', folder: true },
+          { path: '/dir/b', folder: true },
         ])
-        for (const path of ['/dir/sub', '/dir/sub/x', '/dir/sub/deep/y']) {
+        for (const path of ['/dir/sub', '/dir/sub/x', '/dir/sub/deep/y', '/dir/b/old']) {
           expect((await store.get(path)).status).toBe(LookupStatus.NOT_FOUND)
         }
-        for (const path of ['/dir/sub', '/dir/sub/deep']) {
+        for (const path of ['/dir/sub', '/dir/sub/deep', '/dir/b']) {
           expect((await store.listDir(path)).status).toBe(LookupStatus.NOT_FOUND)
         }
-        expect((await store.listDir('/dir/sub2')).entries).toEqual(['/dir/sub2/z'])
-        expect((await store.get('/dir/sub2/z')).entry).toBeDefined()
+        for (const path of ['/dir/sub2/z', '/dir/b/nested/keep']) {
+          expect((await store.listDir(path.slice(0, path.lastIndexOf('/')))).entries).toEqual([
+            path,
+          ])
+          expect((await store.get(path)).entry).toBeDefined()
+        }
       })
 
       it('evicts nothing on a partial listing', async () => {

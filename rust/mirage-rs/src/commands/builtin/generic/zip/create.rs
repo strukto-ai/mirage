@@ -124,6 +124,8 @@ pub(super) struct Config {
     include: Vec<Vec<u8>>,
     junk: bool,
     quiet: bool,
+    /// -X: omit optional fields on new or replaced entries.
+    no_extra: bool,
     /// -u: only what is new or newer. -f: only what the archive holds and
     /// is newer.
     update: bool,
@@ -737,7 +739,7 @@ async fn add(
             size: packer.size,
             mode,
             stamp: dos_stamp(found.mtime),
-            utc: found.utc,
+            utc: if config.no_extra { None } else { found.utc },
             comment,
             level,
             text: packer.text,

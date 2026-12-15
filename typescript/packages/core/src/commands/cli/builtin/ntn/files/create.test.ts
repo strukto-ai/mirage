@@ -17,7 +17,7 @@ import { materialize, type ByteSource, type IOResult } from '../../../../../io/t
 import type { CommandFnResult } from '../../../../config.ts'
 import type { FlagValue } from '../../../../spec/types.ts'
 import { NotionWorkspace } from '../../../../../../tests/core/notion/workspace.ts'
-import { serve } from '../../../../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../../../../tests/fixtures/simworld_server.ts'
 import { context } from '../../../../../../tests/workspace/fixtures/context.ts'
 import { NTN } from '../index.ts'
 import { filesCreate } from './create.ts'

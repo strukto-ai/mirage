@@ -24,6 +24,9 @@ const head: CommandFn = async (_accessor, paths, texts, ctx) => {
   if (parsed instanceof IOResult) return [null, parsed]
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
+  if (parsed.bytesMode === null && !parsed.zeroTerminated && parsed.lines > 0) {
+    await files.readMany(resolved, { firstLines: parsed.lines })
+  }
   return headGeneric(
     parsed,
     resolved,

@@ -88,16 +88,14 @@ the repository and comment on its pull requests.
         vfs: ram
         mode: write
 
-    clis:
+    tools:
       gh:
-        cli: gh
-        machine: in_process
+        source: {cli: gh}
         config:
           token: {from: env, key: GITHUB_TOKEN}
           repo: sindresorhus/ky
       git:
-        cli: git
-        machine: in_process
+        source: {cli: git}
 
     profiles:
       reviewer:

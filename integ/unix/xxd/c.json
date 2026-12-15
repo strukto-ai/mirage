@@ -145,6 +145,41 @@
         "stdout": "",
         "stderr": "xxd: invalid number of columns (max. 256).\n"
       }
+    },
+    {
+      "id": "xxd_missing_value_keeps_whole_spelling",
+      "seq": 19127320,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "for opt in -cols -len -seek -groupsize -name -offset -c -l -s -g -n -o; do printf abc | xxd \"$opt\" 2>/dev/null; echo \"$opt=$?\"; done; xxd -cols 2>&1 | sed -n '1p'",
+      "expect": {
+        "exit": 0,
+        "stdout": "-cols=1\n-len=1\n-seek=1\n-groupsize=1\n-name=1\n-offset=1\n-c=1\n-l=1\n-s=1\n-g=1\n-n=1\n-o=1\nUsage: xxd [flags] <path> <path>\n",
+        "stderr": ""
+      }
     }
   ]
 }

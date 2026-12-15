@@ -21,7 +21,7 @@ import { loadDocument } from '@struktoai/mirage-core/core/openapi/spec'
 
 // Writes a Mirage CLI module from an OpenAPI spec: the operations it selects,
 // frozen as an OpenAPISource, so the module builds its CLI without the spec.
-// What it skips and refuses is the built-in `cli: openapi`'s.
+// It follows the same operation selection rules as `source.openapi`.
 // Mirrors openapi_to_mirage.py. Run from examples/typescript:
 //
 //   npx tsx cli/openapi/openapi_to_mirage.ts --name github --out github_cli.ts --tag licenses \
@@ -29,10 +29,9 @@ import { loadDocument } from '@struktoai/mirage-core/core/openapi/spec'
 //
 // then, from workspace YAML (spec only names where the operations came from):
 //
-//   clis:
+//   tools:
 //     github:
-//       cli: ./github_cli.ts:GITHUB
-//       machine: in_process
+//       source: {cli: ./github_cli.ts:GITHUB}
 //       config: {spec: github, base_url: "https://api.github.com"}
 
 /** The module text for the operations `spec` (an http(s) URL or a path) selects; `document` is the spec already read, if it was. */

@@ -1,0 +1,28 @@
+[project]
+name = "simworld"
+version = "0.0.0"
+description = "Start simworld's sims, local servers that stand in for GitHub, Slack and other services, and drive their control routes, for tests and agent environments."
+license = "Apache-2.0"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES"]
+requires-python = ">=3.12"
+authors = [
+    { name = "Zecheng Zhang", email = "zecheng@strukto.ai" },
+]
+dependencies = [
+    "aiohttp>=3.14.4",
+    "nodejs-wheel-binaries>=24.12",
+]
+
+[project.urls]
+Repository = "https://github.com/strukto-ai/mirage"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["simworld"]
+artifacts = ["simworld/server"]
+
+[tool.hatch.build.targets.sdist]
+artifacts = ["simworld/server"]

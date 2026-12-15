@@ -12,6 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+// The descriptor a guest asks its host on: a line written to it is one
+// request, and the line read back its answer. Far past any number the
+// guest's own opens reach.
+export const HOST_FD = 1 << 30
+
 // filetypes
 export const FT_UNKNOWN = 0
 export const FT_CHR = 2

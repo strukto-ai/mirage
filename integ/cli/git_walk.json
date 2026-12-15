@@ -395,8 +395,68 @@
       }
     },
     {
-      "id": "git_walk_cleanup",
+      "id": "git_walk_log_graph_nul_rename",
       "seq": 17600139,
+      "command": "git -C /repo/walk log --graph --oneline --name-status -z -1 main~1; git -C /repo/walk log --graph --format=%s --numstat -z -1 main~1; git -C /repo/walk log --cc --oneline -z -1 main~3; git -C /repo/walk log --pretty=short -m --name-only -z -1 main~3",
+      "expect": {
+        "exit": 0,
+        "stdout": "* 34f082c R\u0000| R100\u0000r\u0000r2\u0000* R\u0000| \n| 0\t0\t\u0000r\u0000r2\u000029c60de M\u0000\u0000commit 29c60de525842711689bfe6027dc2cace0152366 (from 07ddcb302ffbc80806ec698a3b7def871bdf1aee)\nMerge: 07ddcb3 2594311\nAuthor: A <a@example.com>\n\n    M\n\ng\u0000\u0000commit 29c60de525842711689bfe6027dc2cace0152366 (from 2594311a57b331a05141e0fedf31b23ce1565856)\nMerge: 07ddcb3 2594311\nAuthor: A <a@example.com>\n\n    M\n\nf\u0000",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_walk_diff_tree_reverse",
+      "seq": 17600140,
+      "command": "(cd /repo/walk && git diff-tree -r -R --name-status main~1 main && git diff-tree -R --name-status main~1 main && git diff-tree -r -R -M --name-status main~2 main~1 && git diff-tree -r -R --quiet --diff-filter=A main~1 main && git diff-tree -r -R --quiet main~1 main -- f && git diff-tree -R --quiet main~1 main -- f)",
+      "expect": {
+        "exit": 0,
+        "stdout": "D\td/h\nD\td\nR100\tr2\tr\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_walk_diff_tree_ignore_whitespace",
+      "seq": 17600141,
+      "command": "(cd /repo/walk && export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@example.com && printf 'n eedle  \\n' > d/h && git add d/h && git commit -qm spaces && git diff-tree -r -w --quiet HEAD~1 HEAD && git diff-tree -r -w -p --exit-code HEAD~1 HEAD && git diff-tree -r -w --name-only --exit-code HEAD~1 HEAD)",
+      "expect": {
+        "exit": 1,
+        "stdout": "d/h\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_walk_diff_tree_single_ignore_whitespace",
+      "seq": 17600142,
+      "command": "(cd /repo/walk && head=$(git rev-parse HEAD) && id=$(git diff-tree -r -w --quiet HEAD) && test \"$id\" = \"$head\" && id=$(git diff-tree -r -w -p --exit-code HEAD) && test \"$id\" = \"$head\" && git diff-tree -r -w --no-commit-id --name-only --exit-code HEAD)",
+      "expect": {
+        "exit": 1,
+        "stdout": "d/h\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_walk_diff_tree_gitlink_whitespace",
+      "seq": 17600143,
+      "command": "(cd /repo/walk && a=$(printf '160000 sub\\0aaaaaaaaaaaaaaaaaaaa' | git hash-object -w -t tree --stdin) && b=$(printf '160000 sub\\0bbbbbbbbbbbbbbbbbbbb' | git hash-object -w -t tree --stdin) && git diff-tree -r -w --quiet \"$a\" \"$b\"; echo $?; git diff-tree -r -w --quiet --diff-filter=D \"$a\" \"$b\" && git diff-tree -r -w --numstat --exit-code \"$a\" \"$b\")",
+      "expect": {
+        "exit": 1,
+        "stdout": "1\n1\t1\tsub\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_walk_dirty_gitlink",
+      "seq": 17600144,
+      "command": "(cd /repo/walk && git init -q -b main sub && echo base > sub/file && git -C sub add file && git -C sub -c user.name=A -c user.email=a@example.com commit -qm base && git add sub 2>/dev/null && echo change >> sub/file && git status -s -- sub && git diff --numstat --stat -- sub && git diff -w --quiet -- sub; echo $?; git diff -w --numstat --stat --exit-code -- sub)",
+      "expect": {
+        "exit": 1,
+        "stdout": "Am sub\n0\t0\tsub\n sub | 0\n 1 file changed, 0 insertions(+), 0 deletions(-)\n1\n0\t0\tsub\n sub | 0\n 1 file changed, 0 insertions(+), 0 deletions(-)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_walk_cleanup",
+      "seq": 17600145,
       "command": "rm -rf /repo/walk",
       "expect": {
         "exit": 0,

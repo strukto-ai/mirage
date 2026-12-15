@@ -29,14 +29,9 @@ async def rmdir(
     if not await store.has_dir(p):
         raise await lookup_error(store, path_spec, p)
     prefix = p.rstrip("/") + "/"
-    all_files = await store.list_files()
-    all_dirs = await store.list_dirs()
-    children = [
-        k
-        for k in all_files + list(all_dirs)
-        if k.startswith(prefix) and k != p
-    ]
-    if children:
+    if any(k != p for k in await store.list_files(prefix)) or any(
+        k != p and k.startswith(prefix) for k in await store.list_dirs()
+    ):
         raise enotempty(path_spec)
     await store.remove_dir(p)
     # A child written after the listing keeps the directory: ENOTEMPTY,

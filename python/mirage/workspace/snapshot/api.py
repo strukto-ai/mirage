@@ -13,31 +13,40 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import io
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, BinaryIO, cast
+from typing import Any, BinaryIO, Literal, cast
 
+from mirage.accessor.s3 import S3Accessor
 from mirage.concurrency.limiter import run_blocking
 from mirage.types import PathSpec
+from mirage.utils.loader import load_attr
 from mirage.vfs.s3.config import S3Config
 from mirage.workspace.snapshot.manifest import split_manifest_and_blobs
 from mirage.workspace.snapshot.state import WorkspaceLike, to_state_dict
 from mirage.workspace.snapshot.tar_io import Writable, read_tar, write_tar
 
-try:
-    from mirage.accessor.s3 import S3Accessor
-    from mirage.core.s3.read import read
-    from mirage.core.s3.write import write
-except ImportError:
-    S3Accessor = None  # type: ignore[assignment,misc]
 
-
-def _s3_accessor(config: S3Config) -> "S3Accessor":
-    if S3Accessor is None:
+@asynccontextmanager
+async def _s3_accessor(
+    config: S3Config, operation: Literal["read", "write"]
+) -> AsyncIterator[tuple[S3Accessor, Callable[..., Awaitable[Any]]]]:
+    """Load the optional S3 driver off the event loop on first use."""
+    try:
+        op = await run_blocking(
+            load_attr, f"mirage.core.s3.{operation}:{operation}"
+        )
+    except ImportError as exc:
         raise ImportError(
             "An s3 snapshot requires the 's3' extra. "
             "Install with: pip install mirage-ai[s3]"
-        )
-    return S3Accessor(config)
+        ) from exc
+    accessor = S3Accessor(config)
+    try:
+        yield accessor, op
+    finally:
+        await accessor.close()
 
 
 def _key_path(key: str) -> PathSpec:
@@ -45,11 +54,7 @@ def _key_path(key: str) -> PathSpec:
 
 
 class _Counted:
-    """A writable file-like target that counts what is written to it.
-
-    Its ``tell`` is the count, so the tar can be written to a target that
-    cannot tell, such as a pipe.
-    """
+    """Provide ``tell`` for a tar target such as a pipe."""
 
     def __init__(self, target: Writable) -> None:
         """Wrap a target.
@@ -61,37 +66,26 @@ class _Counted:
         self.size = 0
 
     def write(self, data: bytes | memoryview) -> int:
-        """Write all of the bytes to the target and count them.
-
-        A target that takes fewer bytes than offered is written again
-        with the rest; one that answers None took them all, as file-like
-        objects without a count do.
+        """Retry short writes. A return value of None accepts all bytes.
 
         Args:
             data (bytes | memoryview): the bytes.
 
-        Returns:
-            int: how many were written.
-
         Raises:
-            OSError: the target took none of a write.
+            OSError: the target made no progress.
         """
         view = memoryview(data).cast("B")
+        written = len(view)
         while view:
             taken = self._target.write(view)
             if taken == 0:
                 raise OSError("the snapshot target took none of a write")
             view = view[len(view) if taken is None else taken :]
-        written = memoryview(data).nbytes
         self.size += written
         return written
 
     def tell(self) -> int:
-        """Bytes written so far.
-
-        Returns:
-            int: the count.
-        """
+        """Bytes written so far."""
         return self.size
 
 
@@ -142,11 +136,8 @@ async def snapshot(
         await run_blocking(
             write_tar, buffer, manifest, blobs, compress=compress
         )
-    accessor = _s3_accessor(s3)
-    try:
+    async with _s3_accessor(s3, "write") as (accessor, write):
         await write(accessor, _key_path(cast(str, target)), buffer.getvalue())
-    finally:
-        await accessor.close()
     return buffer.tell()
 
 
@@ -175,8 +166,7 @@ async def read_snapshot(
         dict[str, Any]: the resolved state dict.
     """
     if s3 is not None:
-        accessor = _s3_accessor(s3)
-        try:
+        async with _s3_accessor(s3, "read") as (accessor, read):
             data = await read(
                 accessor,
                 _key_path(cast(str, source)),
@@ -188,6 +178,4 @@ async def read_snapshot(
                 raise ValueError("snapshot exceeds encoded size limit")
             source = io.BytesIO(data)
 
-        finally:
-            await accessor.close()
     return await run_blocking(read_tar, source, staging, max_bytes=max_bytes)

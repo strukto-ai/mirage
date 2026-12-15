@@ -1,303 +1,139 @@
 ---
-title: "Serve head, tail and wc -l Without Full Reads"
-sidebarTitle: "Lines"
-description: "Let head, tail, wc -l and tail -f answer from a service's own queries instead of reading the whole file."
+title: Read files and lines
+sidebarTitle: Files and lines
+description: Fetch files together or read just the lines you need.
+mode: wide
 icon: list-ol
 ---
 
-Lines lets a VFS answer `head`, `tail`, `wc -l` and `tail -f` without reading
-the whole file. [Built-in VFSs](/home/integration/overview#lines) lists which
-VFSs support it.
+## `read_many`
 
-## VFS and Lines Integration
+Return files in any order. Mirage handles ordering and headers.
 
-A VFS overrides the methods its service can answer. Each method returns
-exactly what a read would hold, or `None` (TypeScript: `null`) when it cannot
-answer, and Mirage reads the file instead. TypeScript names methods in
-camelCase (`first_lines` is `firstLines`) and returns `Uint8Array` for
-`bytes`. A command reading standard input never asks. The examples extend
-`NotesVFS` from [Adding a New VFS](/home/setup/vfs/new#write-one), mounted at
-`/notes`.
-
-### `first_lines`
-
-The first lines of one file.
-
-**Commands:** `head`, `head -n N` and `head -N`. `head -c N`, `head -n -N` and
-`head -z` read the file without asking.
-
-<ParamField body="path" type="PathSpec" required>
-The file, on this mount.
-</ParamField>
-
-<ParamField body="n" type="int" required>
-How many lines to return, 1 or more.
-</ParamField>
-
-**Examples:**
-
-| Command | `path` | `n` |
-| --- | --- | --- |
-| `head /notes/todo.txt` | `/notes/todo.txt` | `10` |
-| `head -n 3 /notes/todo.txt` | `/notes/todo.txt` | `3` |
-
-<ResponseField name="returns" type="bytes | None">
-
-| Return | What happens |
+| Command | Bytes to return for each path |
 | --- | --- |
-| The first `n` lines, or the whole file if it is shorter | `head` prints them, and the file is not read. |
-| `None` | The file is read. |
+| `cat a b`, `wc -w a b` | The whole file |
+| `head -n 3 a b` | First three lines (`first_lines=3`) |
+| `tail -n 5 a b` | Last five lines (`last_lines=5`) |
 
-</ResponseField>
+Yield `FileRead(path, data)` for each regular file. Optional `stat`
+describes the whole file, even for previews.
 
-<Tabs>
-  <Tab title="Python" icon="/images/python-logo.svg">
-    ```python
-    import io
+<Accordion title="Run the example">
+  This RAM mount serves two UTF-8 notes in one batch.
 
-    from mirage import PathSpec
+  <Tabs>
+    <Tab title="Python" icon="/images/python-logo.svg">
+      ```python lines.py
+      import asyncio
+      from io import BytesIO
 
-    from notes import NotesVFS
-
-
-    class LinesNotesVFS(NotesVFS):
-        async def first_lines(self, path: PathSpec, n: int) -> bytes | None:
-            lines = io.StringIO(self.page(path), newline="\n").readlines()
-            return "".join(lines[:n]).encode()
-    ```
-  </Tab>
-  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
-    ```typescript
-    import type { PathSpec } from '@struktoai/mirage-node'
-    import { NotesVFS } from './notes.ts'
-
-    export class LinesNotesVFS extends NotesVFS {
-      override async firstLines(path: PathSpec, n: number): Promise<Uint8Array | null> {
-        const lines = this.page(path).split(/(?<=\n)/)
-        return new TextEncoder().encode(lines.slice(0, n).join(''))
-      }
-    }
-    ```
-  </Tab>
-</Tabs>
-
-With this example, `head -n 1` on a page reads nothing, and `head -c 3` still
-reads it.
-
-### `last_lines`
-
-The last lines of one file.
-
-**Commands:** `tail`, `tail -n N` and `tail -N`. `tail -c N` and `tail -n +N`
-read the file without asking.
-
-<ParamField body="path" type="PathSpec" required>
-The file, on this mount.
-</ParamField>
-
-<ParamField body="n" type="int" required>
-How many lines to return, 1 or more.
-</ParamField>
-
-**Examples:**
-
-| Command | `path` | `n` |
-| --- | --- | --- |
-| `tail /notes/todo.txt` | `/notes/todo.txt` | `10` |
-| `tail -n 5 /notes/todo.txt` | `/notes/todo.txt` | `5` |
-
-<ResponseField name="returns" type="bytes | None">
-
-| Return | What happens |
-| --- | --- |
-| The last `n` lines, or the whole file if it is shorter | `tail` prints them, and the file is not read. |
-| `None` | The file is read. |
-
-</ResponseField>
-
-<Tabs>
-  <Tab title="Python" icon="/images/python-logo.svg">
-    ```python
-    import io
-
-    from mirage import PathSpec
-
-    from notes import NotesVFS
+      from mirage import FileRead, PathSpec, RAMVFS, Workspace
 
 
-    class LinesNotesVFS(NotesVFS):
-        async def last_lines(self, path: PathSpec, n: int) -> bytes | None:
-            lines = io.StringIO(self.page(path), newline="\n").readlines()
-            return "".join(lines[max(len(lines) - n, 0) :]).encode()
-    ```
-  </Tab>
-  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
-    ```typescript
-    import type { PathSpec } from '@struktoai/mirage-node'
-    import { NotesVFS } from './notes.ts'
-
-    export class LinesNotesVFS extends NotesVFS {
-      override async lastLines(path: PathSpec, n: number): Promise<Uint8Array | null> {
-        const lines = this.page(path).split(/(?<=\n)/)
-        return new TextEncoder().encode(lines.slice(Math.max(lines.length - n, 0)).join(''))
-      }
-    }
-    ```
-  </Tab>
-</Tabs>
-
-### `line_count`
-
-The number of lines in one file.
-
-**Commands:** `wc -l`. `wc` with another count (`-c`, `-w`, `-m` or `-L`)
-reads the file without asking.
-
-<ParamField body="path" type="PathSpec" required>
-The file, on this mount.
-</ParamField>
-
-**Examples:**
-
-| Command | `path` |
-| --- | --- |
-| `wc -l /notes/todo.txt` | `/notes/todo.txt` |
-
-<ResponseField name="returns" type="int | None">
-
-| Return | What happens |
-| --- | --- |
-| The number of newline characters in the file | `wc -l` prints it, and the file is not read. |
-| `None` | The file is read. |
-
-</ResponseField>
-
-<Tabs>
-  <Tab title="Python" icon="/images/python-logo.svg">
-    ```python
-    from mirage import PathSpec
-
-    from notes import NotesVFS
+      class Notes(RAMVFS):
+          async def read_many(self, paths, *, first_lines=None, last_lines=None):
+              print("Batch of", len(paths))
+              for path in paths:
+                  data = self.accessor.store.files.get(path.mount_path)
+                  if data is None:
+                      continue
+                  if first_lines is not None:
+                      data = b"".join(BytesIO(data).readlines()[:first_lines])
+                  elif last_lines is not None:
+                      data = b"".join(BytesIO(data).readlines()[-last_lines:])
+                  yield FileRead(path, data)
 
 
-    class LinesNotesVFS(NotesVFS):
-        async def line_count(self, path: PathSpec) -> int | None:
-            return self.page(path).count("\n")
-    ```
-  </Tab>
-  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
-    ```typescript
-    import type { PathSpec } from '@struktoai/mirage-node'
-    import { NotesVFS } from './notes.ts'
-
-    export class LinesNotesVFS extends NotesVFS {
-      override async lineCount(path: PathSpec): Promise<number | null> {
-        return this.page(path).split('\n').length - 1
-      }
-    }
-    ```
-  </Tab>
-</Tabs>
-
-### `follow`
-
-The last lines of one file, then each new line as it arrives.
-
-**Commands:** `tail -f` and `tail -f -n N` on one file. `tail -F`,
-`tail --follow=name`, `tail -f -c N`, `tail -f -n +N` and `tail -f` on more
-than one file read the file every `interval` seconds without asking.
-
-<ParamField body="path" type="PathSpec" required>
-The file, on this mount.
-</ParamField>
-
-<ParamField body="n" type="int" required>
-How many of the file's last lines to send first, 0 for none.
-</ParamField>
-
-<ParamField body="interval" type="float" required>
-The seconds between two checks for new lines. A service that pushes new lines can ignore it.
-</ParamField>
-
-**Examples:**
-
-| Command | `path` | `n` | `interval` |
-| --- | --- | --- | --- |
-| `tail -f /notes/log.txt` | `/notes/log.txt` | `10` | `1.0` |
-| `tail -f -n 0 -s 5 /notes/log.txt` | `/notes/log.txt` | `0` | `5.0` |
-
-<ResponseField name="returns" type="AsyncIterator[bytes] | None">
-
-| Return | What happens |
-| --- | --- |
-| A stream that yields the last `n` lines, then each new whole line in order, and never ends on its own | `tail -f` prints it until it is stopped. If the stream ends, `tail -f` exits 1 with `tail: no files remaining`. |
-| `None` | The file is read every `interval` seconds. |
-
-</ResponseField>
-
-<Tabs>
-  <Tab title="Python" icon="/images/python-logo.svg">
-    ```python
-    import asyncio
-    import io
-    from collections.abc import AsyncIterator
-
-    from mirage import PathSpec
-
-    from notes import NotesVFS
+      async def main():
+          notes = Notes()
+          await notes.write(PathSpec.from_str_path("/a"), b"One\nTwo\n")
+          await notes.write(PathSpec.from_str_path("/b"), b"Three\nFour\n")
+          ws = Workspace({"/notes": notes})
+          try:
+              result = await ws.shell("head -q -n 1 /notes/a /notes/b")
+              print(await result.stdout_str(), end="")
+          finally:
+              await ws.close()
 
 
-    class FollowNotesVFS(NotesVFS):
-        async def follow(
-            self, path: PathSpec, n: int, interval: float
-        ) -> AsyncIterator[bytes] | None:
-            async def lines() -> AsyncIterator[bytes]:
-                seen = self.page(path)
-                old = io.StringIO(seen, newline="\n").readlines()
-                yield "".join(old[max(len(old) - n, 0) :]).encode()
-                while True:
-                    await asyncio.sleep(interval)
-                    page = self.page(path)
-                    if len(page) < len(seen):
-                        seen = ""
-                    yield page[len(seen) :].encode()
-                    seen = page
+      asyncio.run(main())
+      ```
+    </Tab>
+    <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+      ```typescript lines.ts
+      import {
+        type FileRead, PathSpec, RAMVFS, Workspace,
+      } from '@struktoai/mirage-node'
 
-            return lines()
-    ```
-  </Tab>
-  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
-    ```typescript
-    import type { PathSpec } from '@struktoai/mirage-node'
-    import { NotesVFS } from './notes.ts'
-
-    export class FollowNotesVFS extends NotesVFS {
-      override async follow(
-        path: PathSpec,
-        n: number,
-        interval: number,
-      ): Promise<AsyncIterable<Uint8Array> | null> {
-        const page = (): string => this.page(path)
-        async function* lines(): AsyncGenerator<Uint8Array> {
-          let seen = page()
-          const old = seen.split(/(?<=\n)/)
-          yield new TextEncoder().encode(old.slice(Math.max(old.length - n, 0)).join(''))
-          for (;;) {
-            await new Promise((resolve) => setTimeout(resolve, interval * 1000))
-            const now = page()
-            if (now.length < seen.length) seen = ''
-            yield new TextEncoder().encode(now.slice(seen.length))
-            seen = now
+      class Notes extends RAMVFS {
+        override async *readMany(
+          paths: readonly PathSpec[],
+          { firstLines, lastLines }: { firstLines?: number; lastLines?: number },
+        ): AsyncIterable<FileRead> {
+          console.log('Batch of', paths.length)
+          for (const path of paths) {
+            const data = this.store.files.get(path.mountPath)
+            if (!data) continue
+            if (firstLines === undefined && lastLines === undefined) {
+              yield { path, data }
+              continue
+            }
+            const lines = new TextDecoder('utf-8', { ignoreBOM: true })
+              .decode(data).split(/(?<=\n)/)
+            const part = lastLines === undefined
+              ? lines.slice(0, firstLines)
+              : lines.slice(-lastLines)
+            yield { path, data: new TextEncoder().encode(part.join('')) }
           }
         }
-        return lines()
       }
-    }
-    ```
-  </Tab>
-</Tabs>
 
-A real service would push new lines over a stream. This example checks the
-dictionary every `interval` seconds instead. It yields on every check, an
-empty chunk when nothing is new, so a stopped `tail -f` closes it within one
-interval. It starts over when the page shrinks.
+      const notes = new Notes()
+      const encode = new TextEncoder()
+      await notes.write(PathSpec.fromStrPath('/a'), encode.encode('One\nTwo\n'))
+      await notes.write(PathSpec.fromStrPath('/b'), encode.encode('Three\nFour\n'))
+      const ws = new Workspace({ '/notes': notes })
+      try {
+        const result = await ws.shell("head -q -n 1 /notes/a /notes/b")
+        process.stdout.write(result.stdoutText)
+      } finally {
+        await ws.close()
+      }
+      ```
+    </Tab>
+  </Tabs>
+
+  ```text Output
+  Batch of 2
+  One
+  Three
+  ```
+</Accordion>
+
+Omit a path for normal reads and errors. Use empty bytes for an empty
+file. Return `None` (`null`) before streaming to decline the batch.
+
+## One file
+
+| Command | Python | TypeScript |
+| --- | --- | --- |
+| `head` | `first_lines(path, n)` | `firstLines(path, n)` |
+| `tail` | `last_lines(path, n)` | `lastLines(path, n)` |
+| `wc -l` | `line_count(path)` | `lineCount(path)` |
+| `tail -f` | `follow` | `follow` |
+
+Preserve line endings. `head` and `tail` count a final unterminated line.
+`wc -l` counts only newlines, so `a\nb` counts as one.
+
+<Accordion title="Which flags change the read?">
+  - `head` and `tail` default to 10 lines. Byte counts (`-c`), NUL delimiters
+    (`-z`), `head -n -N` and `tail -n +N` skip line previews.
+  - `wc -c` asks for sizes. `wc -l` prefers `line_count`. Standard input
+    and `wc --files0-from` skip `read_many`.
+  - `follow(path, n, interval)` streams the last `n` lines, then new lines.
+    `-n 0` skips old lines. Poll every `interval` seconds (default 1).
+    If the stream ends, `tail -f` exits 1.
+  - `tail -F`, `--follow=name`, `-f -c`, `-f -n +N` and following multiple
+    files use polling.
+</Accordion>

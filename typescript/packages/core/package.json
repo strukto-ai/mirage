@@ -1,6 +1,6 @@
 {
   "name": "@struktoai/mirage-core",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "A virtual terminal for AI agents, with a unified virtual filesystem, virtual CLIs and virtual machines behind one shell",
   "keywords": [
     "virtual-terminal",
@@ -33,7 +33,7 @@
   },
   "type": "module",
   "engines": {
-    "node": ">=20.19.0 <21 || >=22"
+    "node": "^22.20 || ^24.12 || >=25"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -117,6 +117,10 @@
       "types": "./src/generated/wasm_worker.d.ts",
       "workerd": "./dist/generated/no_worker.js",
       "default": "./dist/generated/wasm_worker.js"
+    },
+    "#monty": {
+      "workerd": "./dist/generated/no_monty.js",
+      "default": "@pydantic/monty"
     }
   },
   "files": [
@@ -132,7 +136,7 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/server": "^2.3.0",
-    "@pydantic/monty": "1.6.0",
+    "@pydantic/monty": "1.7.0",
     "@qdrant/js-client-rest": "^1.18.0",
     "@types/node": "^22.0.0",
     "@types/nodemailer": "^8.0.0",
@@ -168,7 +172,7 @@
     "zod": "^4.6.6"
   },
   "peerDependencies": {
-    "@pydantic/monty": "^1.6.0",
+    "@pydantic/monty": "^1.7.0",
     "@qdrant/js-client-rest": "^1.18.0",
     "chromadb": "^3.4.3",
     "e2b": "^2.62.0",

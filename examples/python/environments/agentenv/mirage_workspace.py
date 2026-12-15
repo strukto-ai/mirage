@@ -67,29 +67,30 @@ class MirageWorkspace:
         self.stale: set[str] = set()
         self.lock = asyncio.Lock()
 
-    def clis(self, user: str) -> dict:
-        """The ``clis`` entries: the gateway's MCP CLI, each tool a
-        subcommand taking one option per argument, and the services' own
-        CLIs, all calling as ``user``.
+    def tools(self, user: str) -> dict:
+        """Register the gateway and service tools for one user.
 
         Args:
             user (str): the agent-env role they call as.
         """
-        auth = {"type": "header", "name": ROLE_HEADER, "token": user}
-        config = {"url": self.gateway_url, "auth": auth}
-        entry = {"cli": "mcp", "machine": "in_process"}
-        own = {
-            CLIS.get(name, name): {
-                "cli": CLIS.get(name, name),
-                "machine": "in_process",
+        gateway = {
+            "source": {"mcp": self.gateway_url},
+            "config": {
+                "auth": {"type": "header", "name": ROLE_HEADER, "token": user},
+            },
+            "expose": {"cli": True, "mcp": False},
+        }
+        tools = {GATEWAY: gateway}
+        for name in self.services:
+            cli = CLIS.get(name, name)
+            tools[cli] = {
+                "source": {"cli": cli},
                 "config": account(name, user),
             }
-            for name in self.services
-        }
         if "gdrive" in self.services:
             # Most of the company's Drive is PDFs.
-            own["pdftotext"] = {"cli": "pdftotext", "machine": "in_process"}
-        return {GATEWAY: {**entry, "config": config}, **own}
+            tools["pdftotext"] = {"source": {"cli": "pdftotext"}}
+        return tools
 
     def mounts(self, user: str) -> dict:
         """The mounts of the services that have one, read as ``user``.
@@ -120,12 +121,13 @@ class MirageWorkspace:
             user (str): the agent-env role its CLI calls as.
             now (str | None): the gateway's time, None for the host's.
         """
+        mounts = self.mounts(user)
         config: dict = {
             "mounts": {
                 "/": {"vfs": "ram", "mode": "write"},
-                **self.mounts(user),
+                **mounts,
             },
-            "clis": self.clis(user),
+            "tools": self.tools(user),
             "network": {
                 "allowed_domains": [
                     urlparse(self.gateway_url).hostname,
@@ -133,6 +135,8 @@ class MirageWorkspace:
                 ]
             },
         }
+        if mounts:
+            config["cache"] = {"type": "ram"}
         gateway = {
             command_word(name): "deny"
             for service in self.services
@@ -214,7 +218,7 @@ class MirageWorkspace:
         async with self.lock:
             now = await self.clock.now()
             override: dict = {
-                "clis": self.clis(user),
+                "tools": self.tools(user),
                 "mounts": self.mounts(user),
             }
             if now is not None:

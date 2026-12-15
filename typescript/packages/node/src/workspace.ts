@@ -13,8 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import './clis/index.ts'
+import { CacheType } from '@struktoai/mirage-core/cache/file/config'
+import type { ConfigHost } from '@struktoai/mirage-core/config'
+import { HOST as NODE_TOOL_HOST } from './config.ts'
 import { KERNEL_BACKENDS, MountBackend } from '@struktoai/mirage-core/types'
 import type { ShellExecution } from '@struktoai/mirage-core/workspace/shell_execution'
+import { registerFileCacheStore } from '@struktoai/mirage-core/workspace/workspace/cache'
 import { Workspace as CoreWorkspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import type {
   ExecuteOptions,
@@ -22,6 +26,7 @@ import type {
   MountSpec,
   WorkspaceOptions,
 } from '@struktoai/mirage-core/workspace/workspace/workspace'
+import { RedisFileCacheStore } from './cache/file/redis.ts'
 import { KernelMounts } from './workspace/workspace/kernel_mounts.ts'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
 import { savedVfsBuild } from '@struktoai/mirage-core/workspace/snapshot/state'
@@ -57,12 +62,22 @@ import '@struktoai/mirage-core/runtime/engines'
 import { PipeServer } from '@struktoai/mirage-core/mount/sftp'
 import { OWNER } from './mount/constants.ts'
 
+registerFileCacheStore(
+  CacheType.REDIS,
+  ({ limit, ...options }) =>
+    new RedisFileCacheStore(limit === undefined ? options : { ...options, cacheLimit: limit }),
+)
+
 // A machine's files show as the mounting user's, as a kernel mount here shows them.
 registerPipeServer('ssh', (files, session, run) => new PipeServer(files, session, run, OWNER))
 
 export type NodeWorkspaceOptions = WorkspaceOptions
 
 export class Workspace extends CoreWorkspace {
+  protected override toolHost(): ConfigHost {
+    return NODE_TOOL_HOST
+  }
+
   /** A saved mount rebuilds through this package's VFS registry. */
   protected static override async buildSavedVfs(entry: MountSnapshot): Promise<BaseVFS | null> {
     const build = savedVfsBuild(entry, (name) => knownVfsNames().includes(name))

@@ -76,3 +76,18 @@ for (const [name, entry] of Object.entries(workers)) {
 // import sits behind a check for Worker, so nothing there reads it, and the
 // Worker's bundle carries no worker it cannot start.
 writeFileSync(new URL('no_worker.js', built), "export default ''\n")
+
+// What workerd imports in `@pydantic/monty`'s place: a Worker runs the monty
+// its host package hands in, so its bundle carries the engine only when the
+// Worker imports that entry, and no second copy of monty's JavaScript.
+writeFileSync(
+  new URL('no_monty.js', built),
+  [
+    "import { MontyUnavailableError } from '../runtime/python/monty/errors.js'",
+    '',
+    'throw new MontyUnavailableError(',
+    '  "monty runtime is not in this Worker: import \'@struktoai/mirage-cloudflare/monty\' in its entry module",',
+    ')',
+    '',
+  ].join('\n'),
+)

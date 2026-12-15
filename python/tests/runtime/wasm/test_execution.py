@@ -63,7 +63,7 @@ async def test_cancel_joins_worker_and_host_operation(monkeypatch):
 
     def worker(*args):
         try:
-            bridge.call("write", "/probe", data=b"x")
+            bridge.wait(bridge.call("write", "/probe", data=b"x"))
             return 0, b""
         finally:
             worker_finished.set()

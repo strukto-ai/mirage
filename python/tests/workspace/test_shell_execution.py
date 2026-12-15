@@ -1,4 +1,6 @@
 import asyncio
+import gc
+import weakref
 from io import BytesIO
 
 import pytest
@@ -15,6 +17,22 @@ from mirage.types import PathSpec
 from mirage.utils.abort import MirageAbortError
 
 COUNTED = PathRecord(PathSpec.from_str_path("/a"), values=(1,))
+
+
+@pytest.mark.asyncio
+async def test_eager_shell_tasks_are_released_without_another_loop_turn():
+    tasks = []
+
+    async def run(output, cancel, scope):
+        tasks.append(weakref.ref(asyncio.current_task()))
+        return IOResult()
+
+    for _ in range(16):
+        execution = ShellExecution(run, LineHandle(LineId("line"), "s", "c"))
+        await execution.collect()
+    del execution
+    gc.collect()
+    assert all(task() is None for task in tasks)
 
 
 @pytest.mark.asyncio

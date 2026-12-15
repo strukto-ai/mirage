@@ -16,9 +16,9 @@
 A runner is one process whose `--target-jobs` lanes share a single core,
 and the battery is CPU-bound there, so a 4-core runner sat mostly idle.
 This driver splits the targets the host runs across the shard jobs by their
-measured seconds (`ci/shard_seconds.json`), then runs each target as its
-own runner process, `--procs` at a time, largest first, and prints each log
-whole as it finishes with the target's time.
+measured seconds (`ci/shard_seconds.json`), then runs up to `--procs` runner
+processes at a time, largest targets first. Short targets share a process
+and its log and timing.
 
 Usage: shard.py --shard I --shards N --procs P --host python|typescript
        [--facet F]... [--allow-skip SERVICES] [--skip-targets TARGETS]
@@ -34,12 +34,15 @@ import tempfile
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from itertools import batched, groupby
 from pathlib import Path
 
 INTEG = Path(__file__).resolve().parents[2]
 SECONDS = INTEG / "ci" / "shard_seconds.json"
 FAKES = INTEG / "ci" / "fakes.json"
 SKIP_DIRS = {"node_modules", "generated", "truth", "fixtures"}
+SHORT_SECONDS = 20
+BATCH_SIZE = 4
 
 
 def case_counts(root: Path) -> Counter:
@@ -96,7 +99,7 @@ def work_items(
     seconds: dict[str, int],
     skip_targets: frozenset[str] = frozenset(),
 ) -> list[tuple[list[str], int]]:
-    """The facets' targets as (ids, seconds), one runner process each.
+    """The facets' targets as (ids, seconds), one scheduling unit each.
 
     A target the host does not run, one on a service this job leaves to
     another, or one another job runs in full, is left out: it would cost a
@@ -167,7 +170,7 @@ def launched(manifest: dict, fakes: dict, host: str) -> set[str]:
     """The targets whose service the job's one fake launcher answers.
 
     An instance announces its `token`, or else the URL variable of the
-    fake it builds, which `fake` names when it differs from the key.
+    fake it builds, which `sim` names when it differs from the key.
 
     Args:
         manifest (dict): targets.json.
@@ -177,7 +180,7 @@ def launched(manifest: dict, fakes: dict, host: str) -> set[str]:
     tokens = {
         spec.get(
             "token",
-            f"{spec.get('fake', name).upper().replace('-', '_')}_URL",
+            f"{spec.get('sim', name).upper().replace('-', '_')}_URL",
         )
         for name, spec in fakes.items()
         if not name.startswith("_")
@@ -258,6 +261,49 @@ def split(
     )
 
 
+def batch_short_targets(
+    manifest: dict,
+    items: list[tuple[list[str], int]],
+    seconds: dict[str, int],
+) -> list[tuple[list[str], int]]:
+    """Share imports and corpus validation across adjacent short targets.
+
+    Group only after placement so shard membership and target order stay
+    fixed. Each runner opens a fresh workspace per target and emits all
+    their rows together. Parity reads the target from each row.
+
+    Args:
+        manifest (dict): targets.json.
+        items (list[tuple[list[str], int]]): one shard in launch order.
+        seconds (dict[str, int]): measured times for this host.
+    """
+    services = manifest.get("services", {})
+    short = {
+        target["id"]
+        for target in manifest["targets"]
+        if target["id"] in seconds
+        and seconds[target["id"]] <= SHORT_SECONDS
+        and not target.get("exclusive")
+        and not target.get("non_root")
+        and not target.get("node_flags")
+        and not services.get(target.get("service"), {}).get("shared")
+    }
+
+    def eligible(item: tuple[list[str], int]) -> bool:
+        ids, _ = item
+        return len(ids) == 1 and ids[0] in short
+
+    out: list[tuple[list[str], int]] = []
+    for combine, group in groupby(items, eligible):
+        if not combine:
+            out.extend(group)
+            continue
+        for batch in batched(group, BATCH_SIZE):
+            ids = [names[0] for names, _ in batch]
+            out.append((ids, sum(weight for _, weight in batch)))
+    return out
+
+
 def run_item(
     ids: list[str], command: list[str], emit_dir: Path | None, logs: Path
 ) -> tuple[list[str], int, float, Path]:
@@ -315,13 +361,14 @@ def main() -> None:
             f"--skip-targets names no target: {', '.join(sorted(unknown))}"
         )
     facets = args.facets or ["core"]
+    measured = target_seconds(SECONDS, args.host)
     items = work_items(
         manifest,
         facets,
         args.host,
         skip,
         case_counts(INTEG),
-        target_seconds(SECONDS, args.host),
+        measured,
         skip_targets,
     )
     idle = idle_facets(manifest, facets, items)
@@ -332,6 +379,7 @@ def main() -> None:
         )
     shared = launched(manifest, json.loads(FAKES.read_text()), args.host)
     mine = split(items, args.shards, args.procs, shared)[args.shard]
+    mine = batch_short_targets(manifest, mine, measured)
     if not mine:
         print(
             f"shard {args.shard} of {args.shards} got no targets",

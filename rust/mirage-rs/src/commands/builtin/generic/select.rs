@@ -32,10 +32,7 @@ struct Config {
 
 enum Phase {
     Reading,
-    End,
-    TrimHead,
-    TrimTail,
-    Emit,
+    Finish,
     Retire,
     Done,
 }
@@ -101,49 +98,52 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     }))
 }
 
-fn prefix(data: &[u8], unit: Unit, terminator: u8, wanted: u64) -> (usize, u64) {
-    if wanted == 0 {
-        return (0, 0);
-    }
-    if unit == Unit::Bytes {
-        let length = data
-            .len()
-            .min(usize::try_from(wanted).unwrap_or(usize::MAX));
-        return (length, length as u64);
-    }
-    let mut found = 0;
-    for at in memchr::memchr_iter(terminator, data) {
-        found += 1;
-        if found == wanted {
-            return (at + 1, found);
-        }
-    }
-    (data.len(), found)
-}
-
 impl Select {
-    fn reverse(&mut self) {
-        if self.input.is_empty() {
-            return;
+    /// Skip whole windows with a vectorized count. For small limits,
+    /// stop at the requested delimiter without scanning the rest.
+    fn boundary(&mut self, data: &[u8]) -> usize {
+        if self.remaining == 0 {
+            return 0;
         }
+        if self.unit == Unit::Bytes {
+            let length = self.remaining.min(data.len() as u64);
+            self.remaining -= length;
+            return length as usize;
+        }
+        if self.remaining > 64 {
+            let count = memchr::memchr_iter(self.terminator, data).count() as u64;
+            if count < self.remaining {
+                self.remaining -= count;
+                return data.len();
+            }
+        }
+        let mut ends = memchr::memchr_iter(self.terminator, data);
+        while let Some(at) = if self.mode == Mode::Reverse {
+            ends.next_back()
+        } else {
+            ends.next()
+        } {
+            self.remaining -= 1;
+            if self.remaining == 0 {
+                return at + 1;
+            }
+        }
+        data.len()
+    }
+
+    fn reverse(&mut self, input: &[u8]) {
         if self.first_window {
-            if self.input.last() == Some(&self.terminator) {
+            if input.last() == Some(&self.terminator) {
                 self.remaining = self.remaining.saturating_add(1);
             }
             self.first_window = false;
         }
         let start = self.position.saturating_sub(WORK);
-        for at in memchr::memrchr_iter(self.terminator, &self.input[start..self.position]) {
-            self.remaining -= 1;
-            if self.remaining == 0 {
-                self.consumed = start + at + 1;
-                return;
-            }
+        let length = self.boundary(&input[start..self.position]);
+        if self.remaining == 0 {
+            self.consumed = start + length;
         }
         self.position = start;
-        if start == 0 {
-            self.input.clear();
-        }
     }
 
     fn held(&self) -> u64 {
@@ -153,43 +153,71 @@ impl Select {
         }
     }
 
-    fn trim(&mut self, out: &mut Vec<u8>) {
+    /// Retire up to one block. Count from the nearer end when a record
+    /// boundary falls inside it, preserving any unfinished final record.
+    fn discard(
+        &mut self,
+        data: &[u8],
+        records: &mut u64,
+        out: &mut Vec<u8>,
+        budget: usize,
+    ) -> usize {
         let over = self.held().saturating_sub(self.limit);
         if over == 0 {
-            return;
+            return 0;
         }
-        let Some(block) = self.blocks.front_mut() else {
-            return;
-        };
-        let data = &block.data[block.start..];
-        let (length, records) = if self.unit == Unit::Bytes {
-            (
-                data.len().min(usize::try_from(over).unwrap_or(usize::MAX)),
-                0,
-            )
-        } else if block.records < over {
-            (data.len(), block.records)
+        let length = if self.unit == Unit::Bytes {
+            over.min(data.len() as u64) as usize
+        } else if over > *records {
+            data.len()
         } else {
-            prefix(data, self.unit, self.terminator, over)
+            let mut ends = memchr::memchr_iter(self.terminator, data);
+            let keep = *records - over;
+            if keep < over {
+                ends.nth_back(keep as usize)
+            } else {
+                ends.nth(over as usize - 1)
+            }
+            .map_or(data.len(), |at| at + 1)
         };
         if self.mode == Mode::ExceptLast {
+            if length > budget {
+                return 0;
+            }
             out.extend_from_slice(&data[..length]);
         }
         self.bytes -= length as u64;
-        self.records -= records;
-        block.records -= records;
-        block.start += length;
-        if block.start == block.data.len() {
-            self.blocks.pop_front();
-        }
+        let removed = over.min(*records);
+        self.records -= removed;
+        *records -= removed;
+        length
     }
 
-    fn consume(&mut self, out: &mut Vec<u8>) {
-        let end = self.input.len().min(self.position.saturating_add(WORK));
-        let data = &self.input[self.position..end];
+    fn trim(&mut self, out: &mut Vec<u8>) -> Vec<u8> {
+        if self.held() > self.limit
+            && let Some(mut block) = self.blocks.pop_front()
+        {
+            block.start += self.discard(&block.data[block.start..], &mut block.records, out, WORK);
+            if block.start == block.data.len() {
+                block.data.clear();
+                return block.data;
+            }
+            self.blocks.push_front(block);
+        }
+        Vec::new()
+    }
+
+    fn consume(&mut self, input: &[u8], out: &mut Vec<u8>) {
+        if input.is_empty() {
+            return;
+        }
+        if self.mode == Mode::Reverse {
+            return self.reverse(input);
+        }
+        let end = input.len().min(self.position.saturating_add(WORK));
+        let data = &input[self.position..end];
         if matches!(self.mode, Mode::First | Mode::Skip) {
-            let (length, units) = prefix(data, self.unit, self.terminator, self.remaining);
-            self.remaining -= units;
+            let length = self.boundary(data);
             if self.mode == Mode::First {
                 out.extend_from_slice(&data[..length]);
                 self.position += length;
@@ -200,7 +228,7 @@ impl Select {
                 self.position = end;
             }
         } else {
-            let records = if self.unit == Unit::Records {
+            let mut records = if self.unit == Unit::Records {
                 memchr::memchr_iter(self.terminator, data).count() as u64
             } else {
                 0
@@ -210,17 +238,23 @@ impl Select {
             if let Some(&last) = data.last() {
                 self.terminated = last == self.terminator;
             }
+            let before = out.len();
+            let mut buffer = self.trim(out);
+            let skip = if self.blocks.is_empty() {
+                self.discard(data, &mut records, out, WORK - (out.len() - before))
+            } else {
+                0
+            };
+            buffer.extend_from_slice(&data[skip..]);
             self.blocks.push_back(Block {
-                data: data.to_vec(),
+                data: buffer,
                 start: 0,
                 records,
             });
             self.position = end;
-            self.trim(out);
         }
         self.consumed = self.position;
-        if self.position == self.input.len() {
-            self.input.clear();
+        if self.position == input.len() {
             self.position = 0;
         }
     }
@@ -241,46 +275,22 @@ impl Select {
                     }
                 }
             }
+            Phase::Reading | Phase::Finish if self.held() > self.limit => {
+                self.trim(out);
+            }
             Phase::Reading => {
-                if self.mode == Mode::Reverse {
-                    self.reverse();
-                } else if self.held() > self.limit {
-                    self.trim(out);
-                } else if self.position < self.input.len() && !self.done() {
-                    self.consume(out);
+                if self.position > 0 && !self.done() {
+                    let input = std::mem::take(&mut self.input);
+                    self.consume(&input, out);
+                    self.input = input;
+                    if self.position == 0 || self.done() {
+                        self.input.clear();
+                        crate::release_capacity(&mut self.input);
+                    }
                 }
             }
-            Phase::End => {
-                let extra = self.unit == Unit::Records
-                    && !self.terminated
-                    && self.records == self.limit
-                    && self.limit > 0;
-                self.phase = match self.mode {
-                    Mode::First | Mode::Skip | Mode::Reverse => Phase::Done,
-                    Mode::ExceptLast if extra => {
-                        self.limit -= 1;
-                        Phase::TrimHead
-                    }
-                    Mode::ExceptLast => Phase::Done,
-                    Mode::Last if extra => {
-                        self.limit -= 1;
-                        Phase::TrimTail
-                    }
-                    Mode::Last => Phase::Emit,
-                };
-            }
-            Phase::TrimHead | Phase::TrimTail => {
-                if self.held() > self.limit {
-                    self.trim(out);
-                } else {
-                    self.phase = if matches!(self.phase, Phase::TrimHead) {
-                        Phase::Done
-                    } else {
-                        Phase::Emit
-                    };
-                }
-            }
-            Phase::Emit => match self.blocks.pop_front() {
+            Phase::Finish if self.mode != Mode::Last => self.phase = Phase::Done,
+            Phase::Finish => match self.blocks.pop_front() {
                 Some(block) => {
                     out.extend_from_slice(&block.data[block.start..]);
                     self.bytes -= (block.data.len() - block.start) as u64;
@@ -301,24 +311,36 @@ impl Stream for Select {
         if self.busy() || !matches!(self.phase, Phase::Reading) {
             return Err(StreamError::new("selection is not ready for input"));
         }
-        self.input.clear();
-        self.input.extend_from_slice(input);
         self.position = if self.mode == Mode::Reverse {
             input.len()
         } else {
             0
         };
         self.consumed = 0;
-        self.step(out);
+        self.consume(input, out);
+        // Only a window that needs another turn outlives the borrowed input.
+        if self.position > 0 && !self.done() {
+            self.input.extend_from_slice(input);
+        }
         Ok(())
     }
 
-    fn finish(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
+    fn finish(&mut self, _: &mut Vec<u8>) -> Result<(), StreamError> {
         if self.busy() {
             return Err(StreamError::new("selection still has pending input"));
         }
-        self.phase = Phase::End;
-        self.step(out);
+        if self.unit == Unit::Records
+            && !self.terminated
+            && self.records == self.limit
+            && self.limit > 0
+        {
+            self.limit -= 1;
+            self.phase = Phase::Finish;
+        } else if self.mode == Mode::Last {
+            self.phase = Phase::Finish;
+        } else {
+            self.phase = Phase::Done;
+        }
         Ok(())
     }
 
@@ -329,10 +351,7 @@ impl Stream for Select {
 
     fn busy(&self) -> bool {
         match self.phase {
-            Phase::Reading if self.mode == Mode::Reverse => !self.done() && self.position > 0,
-            Phase::Reading => {
-                !self.done() && (self.position < self.input.len() || self.held() > self.limit)
-            }
+            Phase::Reading => !self.done() && (self.position > 0 || self.held() > self.limit),
             Phase::Done => false,
             _ => true,
         }
@@ -433,9 +452,14 @@ mod tests {
 
     #[test]
     fn reverse_windows_keep_the_count_across_pulls() {
+        let mut long = b"a\nb\n".to_vec();
+        long.resize(super::WORK + 5, b'x');
+        long.push(b'\n');
         for (windows, cut) in [
             ([b"\nlast".as_slice(), b"a\nbb\nccc".as_slice()], 5),
             ([b"ccc\n".as_slice(), b"a\nbb\n".as_slice()], 2),
+            ([b"", &long[..long.len() - 1]], 2),
+            ([b"", &long[..]], 2),
         ] {
             let mut stream = open(
                 "select",

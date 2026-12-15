@@ -19,6 +19,9 @@ from pathlib import Path
 
 import pytest
 
+from mirage.workspace import Workspace
+from tests.commands.cli.builtin.git.conftest import commit_file, commit_gitlink
+
 
 @pytest.mark.asyncio
 async def test_two_revisions_diff_against_each_other(git_ws):
@@ -161,6 +164,8 @@ async def assert_matches_git(ws, repo_path, command):
     "command",
     [
         "diff-files",
+        "diff-files -R",
+        "diff -R --raw",
         "diff-files --name-status",
         "diff-files --stat",
         "diff-files --numstat",
@@ -172,6 +177,45 @@ async def test_diff_files_on_a_conflict_matches_git(
 ):
     await conflicted(repo_path)
     await assert_matches_git(git_ws, repo_path, command)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("deleted_here", [False, True])
+@pytest.mark.parametrize("edited", [False, True])
+async def test_modify_delete_conflict_matches_git(
+    git_ws: Workspace, repo_path: Path, deleted_here: bool, edited: bool
+) -> None:
+    await native(repo_path, "checkout -q -b drop HEAD~1")
+    await native(repo_path, "rm -q a.txt")
+    await native(repo_path, "commit -q -m drop")
+    if not deleted_here:
+        await native(repo_path, "checkout -q main")
+    result = await native(
+        repo_path, "merge -q main" if deleted_here else "merge -q drop"
+    )
+    assert result.returncode == 1
+    if edited:
+        (repo_path / "a.txt").write_text(
+            "one changed\nadded \n", encoding="utf-8"
+        )
+    for command in (
+        "diff",
+        "diff-files -p",
+        "diff --check",
+        "diff --check --exit-code",
+    ):
+        await assert_matches_git(git_ws, repo_path, command)
+
+
+@pytest.mark.asyncio
+async def test_combined_whitespace_matches_git(git_ws, repo_path):
+    await conflicted(repo_path)
+    (repo_path / "a.txt").write_text("one  changed \n", encoding="utf-8")
+    await assert_matches_git(git_ws, repo_path, "diff-files -p -w")
+    await native(repo_path, "add a.txt")
+    await native(repo_path, "commit -q -m merge")
+    await assert_matches_git(git_ws, repo_path, "show --format= --cc -w HEAD")
+    await assert_matches_git(git_ws, repo_path, "show --format= -c -b HEAD")
 
 
 @pytest.mark.asyncio
@@ -200,7 +244,49 @@ async def test_a_resolved_merge_matches_git(git_ws, repo_path, command):
 @pytest.mark.parametrize(
     "command",
     [
+        "diff -b --exit-code HEAD~1 HEAD",
+        "diff -w --quiet --name-only HEAD~1 HEAD",
+        "diff -w --stat --exit-code HEAD~1 HEAD",
+        "diff --ignore-space-at-eol --numstat HEAD~1 HEAD",
+        "diff-tree -r -w --quiet HEAD~1 HEAD",
+        "diff-tree -r -w --quiet HEAD",
+        "diff-tree -r -w -p --exit-code HEAD",
+        "diff-tree -r -w --no-commit-id --numstat --exit-code HEAD",
+        "log -1 --ignore-cr-at-eol --format= --numstat",
+    ],
+)
+async def test_whitespace_only_commit_matches_git(
+    git_ws: Workspace, repo_path: Path, command: str
+) -> None:
+    await asyncio.to_thread(
+        commit_file, repo_path, "a.txt", "one  changed \r\n", "spacing"
+    )
+    await assert_matches_git(git_ws, repo_path, command)
+
+
+@pytest.mark.asyncio
+async def test_gitlink_change_is_not_whitespace(
+    git_ws: Workspace, repo_path: Path
+) -> None:
+    await asyncio.to_thread(commit_gitlink, repo_path, "sub")
+    await asyncio.to_thread(commit_gitlink, repo_path, "sub")
+    await assert_matches_git(
+        git_ws, repo_path, "diff-tree -r -w --quiet HEAD~1 HEAD"
+    )
+    await assert_matches_git(
+        git_ws, repo_path, "diff-tree -r -w --numstat HEAD"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "command",
+    [
         "diff --name-status HEAD~1 HEAD",
+        "diff -R -z --name-status HEAD~1 HEAD",
+        "diff --patch-with-stat --stat-width=36 -R HEAD~1 HEAD",
+        "diff --patch-with-raw -U0 HEAD~1 HEAD",
+        "diff -U --src-prefix=old/ --dst-prefix=new/ HEAD~1 HEAD",
         "diff --raw HEAD~1 HEAD",
         "diff --stat HEAD~2 HEAD",
         "diff -p HEAD HEAD~1",
@@ -208,6 +294,8 @@ async def test_a_resolved_merge_matches_git(git_ws, repo_path, command):
         "show --format= --name-status HEAD",
         "show --format= --stat HEAD~1",
         "diff-tree -r --name-status HEAD",
+        "diff-tree -r -R --name-status HEAD~1 HEAD",
+        "diff-tree -R --quiet --diff-filter=A HEAD~1 HEAD -- a.txt",
         "diff-tree -r --root --name-only HEAD~2",
         "log --format=%s --name-status",
     ],

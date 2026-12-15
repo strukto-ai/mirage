@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
+import gc
 import threading
 import time
 
@@ -23,7 +24,9 @@ from mirage.vfs.sql.postgres import PostgresSqlDriver
 
 # A database that cannot be reached raises from the statement, and leaves
 # no thread of the driver running behind it.
-def test_an_unreachable_database_leaves_no_thread():
+def test_an_unreachable_database_leaves_no_thread_or_coroutine(
+    recwarn: pytest.WarningsRecorder,
+) -> None:
     driver = PostgresSqlDriver("postgres://mirage:mirage@127.0.0.1:1/none")
     for _ in range(2):
         with pytest.raises(OSError):
@@ -36,3 +39,5 @@ def test_an_unreachable_database_leaves_no_thread():
     assert not any(t.name == "mirage-postgres" for t in threading.enumerate())
     assert driver.location == "postgres://127.0.0.1:1/none"
     driver.close()
+    gc.collect()
+    assert not [w for w in recwarn if "was never awaited" in str(w.message)]

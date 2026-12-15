@@ -166,9 +166,6 @@ async def _answer() -> int:
 
 
 @pytest.mark.asyncio
-@pytest.mark.skipif(
-    sys.version_info < (3, 12), reason="eager tasks start in Python 3.12"
-)
 async def test_owned_work_that_never_waits_is_done_when_started() -> None:
     # Settling it then takes no turn of the loop, which a close on every
     # line would otherwise cost whatever else runs there.

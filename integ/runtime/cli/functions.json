@@ -1,0 +1,812 @@
+{
+  "cases": [
+    {
+      "id": "search_and_call_registered_commands_from_code",
+      "note": "One install supplies shell and code mode. A shell-only install stays callable from the shell. Both runtimes respect session permissions. JavaScript discovers typed declarations and shares saved results with Python.",
+      "world": {
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          },
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "clis": {
+          "orders": {
+            "functions": "def quote(weight: float, service: str = \"standard\") -> dict:\n    \"\"\"Price a shipment.\"\"\"\n    rate = {\"standard\": 5, \"express\": 15}[service]\n    return {\"service\": service, \"price\": round(weight * rate, 2)}\n\ndef cancel():\n    \"\"\"Cancel a shipment.\"\"\"\n    return \"cancelled\"\n",
+            "machine": "in_process",
+            "code_mode": true
+          },
+          "receipt": {
+            "script": "print('receipt')\n",
+            "machine": "in_process",
+            "code_mode": false
+          }
+        },
+        "profiles": {
+          "guest": {
+            "commands": {
+              "orders": {
+                "cancel": "deny"
+              }
+            }
+          }
+        },
+        "profile": "guest"
+      },
+      "steps": [
+        {
+          "command": "receipt",
+          "expect": {
+            "exit": 0,
+            "stdout": "receipt\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'found = await tool_search(query=\"shipment\")\nprint([t[\"name\"] for t in found[\"tools\"]])\nprint(found[\"tools\"][0][\"inputSchema\"][\"required\"])\nprint((await tool_search(query=\"receipt\"))[\"tools\"])'",
+          "expect": {
+            "exit": 0,
+            "stdout": "['mcp__orders__quote']\n['weight']\n[]\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -m -e 'text(ALL_TOOLS.map(t => t.name)); const [quote] = ALL_TOOLS.filter(t => t.name.endsWith(\"__quote\")); text(quote.description.includes(\"weight: number\")); text(quote.description === (await tools.tool_search({query: quote.name})).tools[0].description)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "[\"mcp__orders__quote\",\"tool_search\"]\ntrue\ntrue\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -m -e 'const { tools: hits } = await tools.tool_search({query: \"quote\", limit: 1}); const r = await tools[hits[0].name]({weight: 5}); store(\"price\", JSON.parse(r.content[0].text).price); text(typeof tools.mcp__receipt__receipt)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "undefined\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'print(load(\"price\"))'",
+          "expect": {
+            "exit": 0,
+            "stdout": "25\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "an_installed_cli_is_a_function_in_python",
+      "note": "Under code_mode: claude_code. A CLI with no subcommands is the function mcp__<name>__<name>, and a script CLI takes its words as typed, under args. The call runs the CLI's own line, so it answers what the line prints and a line that fails raises its error text.",
+      "world": {
+        "code_mode": "claude_code",
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          }
+        },
+        "clis": {
+          "greet": {
+            "script": "if not argv[1:]:\n    raise SystemExit('greet: who?')\nprint('hello', *argv[1:])\n",
+            "machine": "in_process"
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "python3 -c 'print(await mcp__greet__greet({\"args\": [\"sam\", \"a b\"]}))'",
+          "expect": {
+            "exit": 0,
+            "stdout": "hello sam a b\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'print(await mcp__greet__greet(args=[\"kim\"]))'",
+          "expect": {
+            "exit": 0,
+            "stdout": "hello kim\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'try:\n    await mcp__greet__greet()\nexcept RuntimeError as failed:\n    print(\"failed:\", failed)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "failed: greet: who?\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'try:\n    await mcp__greet__greet({\"name\": \"sam\"})\nexcept RuntimeError as failed:\n    print(\"failed:\", failed)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "failed: greet: takes args, a list of strings\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "an_installed_cli_is_a_function_in_javascript",
+      "note": "Under code_mode: claude_code, on tools and also as a global of its own name. A failed call throws an McpToolError naming the function in toolName, and calls made together all answer.",
+      "world": {
+        "code_mode": "claude_code",
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          },
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "clis": {
+          "greet": {
+            "script": "if not argv[1:]:\n    raise SystemExit('greet: who?')\nprint('hello', *argv[1:])\n",
+            "machine": "in_process"
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "node -m -e 'console.log(await tools.mcp__greet__greet({args: [\"sam\", \"a b\"]}))'",
+          "expect": {
+            "exit": 0,
+            "stdout": "hello sam a b\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -m -e 'console.log(await mcp__greet__greet({args: [\"kim\"]}), typeof text, Object.keys(tools))'",
+          "expect": {
+            "exit": 0,
+            "stdout": "hello kim undefined [ 'mcp__greet__greet', 'tool_search' ]\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -m -e 'try { await tools.mcp__greet__greet() } catch (failed) { console.log(failed.name, failed.message, failed.toolName) }'",
+          "expect": {
+            "exit": 0,
+            "stdout": "McpToolError greet: who? mcp__greet__greet\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -m -e 'console.log((await Promise.all([\"a\", \"b\", \"c\"].map((name) => tools.mcp__greet__greet({args: [name]})))).join(\"|\"))'",
+          "expect": {
+            "exit": 0,
+            "stdout": "hello a|hello b|hello c\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -m -e 'const jobs = Array.from({length: 40}, (_, i) => tools.mcp__greet__greet(i === 2 ? {} : {args: [String(i)]})); const all = await Promise.allSettled(jobs); console.log(all.filter(x => x.status === \"fulfilled\").length, all[2].reason.name, all[39].value)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "39 McpToolError hello 39\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e 'tools.mcp__greet__greet({args: [\"late\"]}).then((said) => console.log(said))'",
+          "expect": {
+            "exit": 0,
+            "stdout": "hello late\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_call_answers_an_mcp_result_and_never_raises_by_default",
+      "note": "The default code mode, codex, answers what Codex's code mode does: a result object, for a line that fails too, on tools alone, printed with text().",
+      "world": {
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          },
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "clis": {
+          "greet": {
+            "script": "if not argv[1:]:\n    raise SystemExit('greet: who?')\nprint('hello', *argv[1:])\n",
+            "machine": "in_process"
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "node -m -e 'text(await tools.mcp__greet__greet({args: [\"sam\"]})); text(await tools.mcp__greet__greet()); text(typeof mcp__greet__greet + \" \" + typeof log)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "{\"content\":[{\"type\":\"text\",\"text\":\"hello sam\"}],\"isError\":false}\n{\"content\":[{\"type\":\"text\",\"text\":\"greet: who?\"}],\"isError\":true}\nundefined undefined\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'said = await mcp__greet__greet()\nprint(said[\"isError\"], said[\"content\"][0][\"text\"])'",
+          "expect": {
+            "exit": 0,
+            "stdout": "True greet: who?\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_function_obeys_the_profile_its_line_does",
+      "note": "A denied command is absent from the program's bindings and its search results.",
+      "world": {
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          }
+        },
+        "clis": {
+          "greet": {
+            "script": "print('hello', *argv[1:])\n",
+            "machine": "in_process"
+          }
+        },
+        "profiles": {
+          "guest": {
+            "commands": {
+              "greet": "deny"
+            }
+          }
+        },
+        "profile": "guest"
+      },
+      "steps": [
+        {
+          "command": "greet sam",
+          "expect": {
+            "exit": 126,
+            "stdout": "",
+            "stderr": "greet: Permission denied\n"
+          }
+        },
+        {
+          "command": "python3 -c 'try:\n    await mcp__greet__greet(args=[\"sam\"])\nexcept NameError:\n    print(\"unavailable\")\nprint((await tool_search(query=\"greet\"))[\"tools\"])'",
+          "expect": {
+            "exit": 0,
+            "stdout": "unavailable\n[]\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_files_functions_are_subcommands_and_functions",
+      "note": "A functions file is a Python file: each public function at its top level is a subcommand that takes one option per argument, typed by its annotation and described by its docstring, and a function a program calls. A call runs the file on python3, so the file reads the workspace and calls its commands too.",
+      "world": {
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          },
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "clis": {
+          "orders": {
+            "functions": "import json\n\nRATES = {\"standard\": 5, \"express\": 15}\n\n\ndef quote(weight: float, service: str = \"standard\") -> dict:\n    \"\"\"Price a shipment.\n\n    Args:\n        weight: Kilograms.\n        service: standard or express.\n    \"\"\"\n    return {\"service\": service, \"price\": round(weight * RATES[service], 2)}\n\n\nasync def cheapest(weights: list[float]) -> str:\n    \"\"\"Name the cheapest of several shipments, priced as standard.\"\"\"\n    priced = [await mcp__orders__quote(weight=weight) for weight in weights]\n    prices = [json.loads(one[\"content\"][0][\"text\"])[\"price\"] for one in priced]\n    return f\"cheapest is {min(prices)}\"\n\n\ndef note(text: str, loud: bool = False, tags: list[str] | None = None):\n    \"\"\"Write a note to /ram/notes.txt.\"\"\"\n    with open(\"/ram/notes.txt\", \"a\") as out:\n        out.write((text.upper() if loud else text) + \" \" + \",\".join(tags or []) + \"\\n\")\n",
+            "machine": "in_process"
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "orders --help",
+          "expect": {
+            "exit": 0,
+            "stdout": "usage: orders [-h] {quote,cheapest,note} ...\n\ncommands:\n  quote     Price a shipment.\n  cheapest  Name the cheapest of several shipments, priced as standard.\n  note      Write a note to /ram/notes.txt.\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as flags; its --help lists them.\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "orders quote --help",
+          "expect": {
+            "exit": 0,
+            "stdout": "usage: orders quote --weight WEIGHT [--service SERVICE] [-h]\n\nPrice a shipment.\n\noptions:\n  --weight WEIGHT    Kilograms. (required)\n  --service SERVICE  standard or express. (default: \"standard\")\n  -h, --help         Show this help and exit\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "orders quote --weight 2.5; orders quote --weight 2 --service express",
+          "expect": {
+            "exit": 0,
+            "stdout": "{\"service\": \"standard\", \"price\": 12.5}\n{\"service\": \"express\", \"price\": 30}\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "orders quote; echo \"exit $?\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "exit 2\n",
+            "stderr": "orders quote: option '--weight' is required\nTry 'orders quote --help' for more information.\n"
+          }
+        },
+        {
+          "command": "orders note --text hi --loud --tags a --tags b && cat /ram/notes.txt",
+          "expect": {
+            "exit": 0,
+            "stdout": "HI a,b\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "orders cheapest --weights 3 --weights 1.5 --weights 2",
+          "expect": {
+            "exit": 0,
+            "stdout": "cheapest is 7.5\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'import json\nsaid = await mcp__orders__quote(weight=4)\nprint(json.loads(said[\"content\"][0][\"text\"])[\"price\"])'",
+          "expect": {
+            "exit": 0,
+            "stdout": "20\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -m -e 'const said = await tools.mcp__orders__quote({weight: 4, service: \"express\"}); text(JSON.parse(said.content[0].text).price)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "60\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "orders quote --weight 1 --service nope 2>&1 | tail -1; echo \"exit ${PIPESTATUS[0]}\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "KeyError: nope\nexit 1\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_session_keeps_values_between_programs",
+      "note": "store(key, value) keeps a JSON value for a later program of the same session, in either language, and load(key) hands back a copy, or None (undefined in js) for a key nothing is stored under. A tuple comes back a list and a dict's int key a string, as JSON carries them. A value JSON cannot hold (a set, bytes, a function, NaN) is refused, and so is one past the session's room, max_env: as ValueError in python and RangeError in js.",
+      "world": {
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          },
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "python3 -c 'store(\"seen\", {\"ids\": [1, 2]})'",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'print(load(\"seen\"), load(\"missing\"))'",
+          "expect": {
+            "exit": 0,
+            "stdout": "{'ids': [1, 2]} None\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e 'text(load(\"seen\").ids.length + \" \" + typeof load(\"missing\"))'",
+          "expect": {
+            "exit": 0,
+            "stdout": "2 undefined\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e 'const seen = load(\"seen\"); seen.ids.push(3); text(load(\"seen\").ids.length)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "2\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e 'try { store(\"gone\", undefined) } catch (e) { text(e.name + \": \" + e.message) }'",
+          "expect": {
+            "exit": 0,
+            "stdout": "TypeError: Unable to store \"gone\". Only plain serializable objects can be stored.\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'try:\n    store(\"bad\", float(\"nan\"))\nexcept TypeError as e:\n    print(e)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "Unable to store \"bad\". Only plain serializable objects can be stored.\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'store(\"t\", (1, 2.0))\nprint(load(\"t\"))'",
+          "expect": {
+            "exit": 0,
+            "stdout": "[1, 2]\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'for value in ({1, 2}, b\"ab\", print, {1: \"a\"}, {\"a\": [float(\"inf\")]}):\n    try:\n        store(\"v\", value)\n    except TypeError as e:\n        print(e)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "Unable to store \"v\". Only plain serializable objects can be stored.\nUnable to store \"v\". Only plain serializable objects can be stored.\nUnable to store \"v\". Only plain serializable objects can be stored.\nUnable to store \"v\". Only plain serializable objects can be stored.\nUnable to store \"v\". Only plain serializable objects can be stored.\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e 'for (const v of [NaN, () => 1, new Map(), {a: [Infinity]}, [undefined]]) { try { store(\"v\", v) } catch (e) { text(e instanceof TypeError) } }'",
+          "expect": {
+            "exit": 0,
+            "stdout": "true\ntrue\ntrue\ntrue\ntrue\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'try:\n    store(\"big\", \"x\" * 2097152)\nexcept ValueError as e:\n    print(type(e).__name__, e)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "ValueError store: the stored values would pass 2097152 bytes\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e 'try { store(\"big\", \"x\".repeat(2097152)) } catch (e) { text((e instanceof RangeError) + \" \" + e.name + \" \" + e.message) }'",
+          "expect": {
+            "exit": 0,
+            "stdout": "true RangeError store: the stored values would pass 2097152 bytes\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_functions_file_restores_sets_and_tuples",
+      "note": "The shell and both Code Mode runtimes pass a set and a hashable tuple to the Python function.",
+      "world": {
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          },
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "clis": {
+          "parcels": {
+            "functions": "def count(tags: set[str], key: tuple[str, int]) -> int:\n    \"\"\"Count distinct tags on a parcel.\"\"\"\n    parcels = {key: tags.difference({\"skip\"})}\n    return len(parcels[(\"box\", 2)])\n",
+            "machine": "in_process"
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "parcels count --key '[\"box\",2]' --tags skip --tags a --tags a",
+          "expect": {
+            "exit": 0,
+            "stdout": "1\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'reply = await mcp__parcels__count(key=[\"box\", 2], tags=[\"a\", \"a\", \"skip\"])\nprint(reply[\"content\"][0][\"text\"])'",
+          "expect": {
+            "exit": 0,
+            "stdout": "1\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -m -e 'const reply = await tools.mcp__parcels__count({key: [\"box\", 2], tags: [\"skip\", \"a\", \"a\"]}); text(reply.content[0].text)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "1\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_function_preserves_lists_accepted_by_any",
+      "note": "An Any alternative accepts a nested list unchanged in the shell and Code Mode.",
+      "world": {
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          }
+        },
+        "clis": {
+          "parcels": {
+            "functions": "from typing import Any\n\ndef echo(value: set[int] | Any):\n    \"\"\"Return the supplied data.\"\"\"\n    return value\n",
+            "machine": "in_process"
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "parcels echo --value '[[1]]'",
+          "expect": {
+            "exit": 0,
+            "stdout": "[[1]]\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'reply = await mcp__parcels__echo(value=[[1]])\nprint(reply[\"content\"][0][\"text\"])'",
+          "expect": {
+            "exit": 0,
+            "stdout": "[[1]]\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_call_keeps_an_empty_list_and_a_null",
+      "note": "A list option has a --no- spelling that sends an empty list, and a JSON option takes null, so a call's [] and None reach the function as they were given rather than as an option left out. A one-item list for a parameter that takes a value or a list stays a list, while one --query on a line sends the value alone. An argument JSON cannot hold is refused before the call runs.",
+      "world": {
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          },
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "clis": {
+          "orders": {
+            "functions": "def tags(labels: list[str]) -> int:\n    \"\"\"Count labels.\"\"\"\n    return len(labels)\n\n\ndef echo(meta: dict | None = None) -> dict:\n    \"\"\"Hand meta back.\"\"\"\n    return {\"meta\": meta}\n\n\ndef echo_query(query: str | list[str]) -> str | list[str]:\n    \"\"\"Hand a query, or several, back as given.\"\"\"\n    return query\n",
+            "machine": "in_process"
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "orders tags --help",
+          "expect": {
+            "exit": 0,
+            "stdout": "usage: orders tags [--labels LABELS] [--no-labels] [-h]\n\nCount labels.\n\noptions:\n  --labels LABELS  (required: --labels or --no-labels) (repeatable)\n  --no-labels      set --labels to an empty list\n  -h, --help       Show this help and exit\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "orders tags --no-labels",
+          "expect": {
+            "exit": 0,
+            "stdout": "0\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "orders tags; echo \"exit $?\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "exit 2\n",
+            "stderr": "tags: option '--labels' or '--no-labels' is required\n"
+          }
+        },
+        {
+          "command": "python3 -c 'said = await mcp__orders__tags(labels=[])\nprint(said[\"content\"][0][\"text\"])'",
+          "expect": {
+            "exit": 0,
+            "stdout": "0\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -m -e 'const said = await tools.mcp__orders__tags({labels: []}); text(said.content[0].text)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "0\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'said = await mcp__orders__echo(meta=None)\nprint(said[\"content\"][0][\"text\"])'",
+          "expect": {
+            "exit": 0,
+            "stdout": "{\"meta\": null}\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -m -e 'const said = await tools.mcp__orders__echo({meta: null}); text(said.content[0].text)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "{\"meta\": null}\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "orders echo --meta=null",
+          "expect": {
+            "exit": 0,
+            "stdout": "{\"meta\": null}\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'for value in ({1, 2}, {1: \"a\"}, float(\"nan\")):\n    try:\n        await mcp__orders__echo(meta=value)\n    except TypeError as e:\n        print(e)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "the value is not JSON serializable\nthe value is not JSON serializable\nthe value is not JSON serializable\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'said = await mcp__orders__tags(labels=(\"a\", \"b\"))\nprint(said[\"content\"][0][\"text\"])'",
+          "expect": {
+            "exit": 0,
+            "stdout": "2\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'said = await mcp__orders__echo_query(query=[\"login\"])\nprint(said[\"content\"][0][\"text\"])'",
+          "expect": {
+            "exit": 0,
+            "stdout": "[\"login\"]\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -m -e 'const said = await tools.mcp__orders__echo_query({query: [\"login\"]}); text(said.content[0].text)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "[\"login\"]\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "orders echo-query --query=login",
+          "expect": {
+            "exit": 0,
+            "stdout": "login\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_functions_file_keeps_its_own_helpers",
+      "note": "The call a functions file's program ends with binds names of its own, and none replaces a private helper of the file's, such as _json or _asyncio.",
+      "world": {
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          }
+        },
+        "clis": {
+          "orders": {
+            "functions": "def _json(value):\n    return f\"<{value}>\"\n\n\ndef _asyncio():\n    return \"helper\"\n\n\ndef wrap(text: str) -> str:\n    \"\"\"Wrap a text.\"\"\"\n    return _json(text) + \" \" + _asyncio()\n\n\nasync def later(text: str) -> str:\n    \"\"\"Wrap a text later.\"\"\"\n    return _json(text)\n",
+            "machine": "in_process"
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "orders wrap --text a",
+          "expect": {
+            "exit": 0,
+            "stdout": "<a> helper\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "orders later --text b",
+          "expect": {
+            "exit": 0,
+            "stdout": "<b>\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'said = await mcp__orders__wrap(text=\"c\")\nprint(said[\"content\"][0][\"text\"])'",
+          "expect": {
+            "exit": 0,
+            "stdout": "<c> helper\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_functions_file_is_read_as_python_reads_it",
+      "note": "A functions file is read with Python's own grammar: a Literal is a choice, typing.Optional takes null, a string annotation is the type it names, a literal default shows in --help, a lambda default with commas and a header split by a backslash read as Python reads them, and a docstring's escapes, joined strings and Arguments: section are read as Python and Google style read them.",
+      "world": {
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          }
+        },
+        "clis": {
+          "parcels": {
+            "functions": "import typing\nfrom typing import Literal\n\n\ndef ship(\n    weight: float,\n    service: Literal[\"standard\", \"express\"] = \"standard\",\n    insured: typing.Optional[int] = None,\n    note: \"str\" = \"none\",\n) -> str:\n    \"\"\"Ship a parcel.\n\n    Arguments:\n        weight: Kilograms.\n        service: How fast it goes.\n        insured: Insured value, if any.\n        note: A note for the courier.\n    \"\"\"\n    return f\"{service} {weight} {insured} {note}\"\n\n\ndef \\\n        pick(key=lambda a, b: a, count: int = 2) -> int:\n    \"Pick one,\\ttabbed, \" \"and joined.\"\n    return count\n",
+            "machine": "in_process"
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "parcels ship --help",
+          "expect": {
+            "exit": 0,
+            "stdout": "usage: parcels ship --weight WEIGHT [--service {standard,express}] [--insured INSURED] [--note NOTE] [-h]\n\nShip a parcel.\n\noptions:\n  --weight WEIGHT               Kilograms. (required)\n  --service {standard,express}  How fast it goes. (default: \"standard\")\n  --insured INSURED             Insured value, if any. (default: null)\n  --note NOTE                   A note for the courier. (default: \"none\")\n  -h, --help                    Show this help and exit\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "parcels ship --weight 2 --service express --insured 30",
+          "expect": {
+            "exit": 0,
+            "stdout": "express 2 30 none\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "parcels ship --weight 2 --service slow; echo \"exit $?\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "exit 2\n",
+            "stderr": "parcels ship: invalid argument 'slow' for '--service'\nValid arguments are:\n  - 'standard'\n  - 'express'\nTry 'parcels ship --help' for more information.\n"
+          }
+        },
+        {
+          "command": "parcels pick --help",
+          "expect": {
+            "exit": 0,
+            "stdout": "usage: parcels pick [--key JSON] [--count COUNT] [-h]\n\nPick one,       tabbed, and joined.\n\noptions:\n  --key JSON\n  --count COUNT  (default: 2)\n  -h, --help     Show this help and exit\n\nJSON options (schema):\n{\"--key\":{}}\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'said = await mcp__parcels__pick(count=5)\nprint(said[\"content\"][0][\"text\"])'",
+          "expect": {
+            "exit": 0,
+            "stdout": "5\n",
+            "stderr": ""
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -194,6 +194,17 @@
     ]
   },
   {
+    "name": "length_exceeds_both_limits",
+    "reason": "header_length",
+    "sha256": "15fcceac68465008681331bcf775ecd5f5ee5474175780b035912113ef5f25a5",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "hex": "ffffffff"
+      }
+    ]
+  },
+  {
     "name": "invalid_utf8",
     "reason": "json",
     "sha256": "6def5da01ed9ee0355c77e684be50a4d6829bdb77be270c9e3bd1dde8869a365",

@@ -101,6 +101,82 @@ describe('interpreters at the line deadline', () => {
     }
   }, 120_000)
 
+  // A guest can catch the interrupt and go on, which only ending its worker stops.
+  it('a pyodide program that catches its interrupt is ended, and the next one runs', async () => {
+    const ws = new Workspace(
+      { '/data': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [buildRuntime('pyodide')] },
+    )
+    const program = 'while True:\n  try:\n    while True: pass\n  except BaseException: pass\n'
+    const stopped = await ws.shell(`cd /data && timeout 1 python3 - <<'PY'\n${program}PY`)
+    expect(stopped.exitCode).toBe(124)
+    expect(DEC.decode(stopped.stderr)).toBe('')
+    const next = await ws.shell('python3 -c "print(1)"')
+    expect(next.stdoutText).toBe('1\n')
+    await ws.close()
+  }, 60_000)
+
+  it('a pyodide program that catches an abort does not hold the workspace open', async () => {
+    const ws = new Workspace(
+      { '/data': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [buildRuntime('pyodide')] },
+    )
+    ws.createSession('watch')
+    const program =
+      "open('/data/started', 'w').close()\n" +
+      'while True:\n  try:\n    while True: pass\n  except BaseException: pass\n'
+    const stop = new AbortController()
+    const running = ws.shell(`python3 - <<'PY'\n${program}PY`, { signal: stop.signal })
+    const stopped = expect(running).rejects.toThrow()
+    await vi.waitFor(
+      async () => {
+        const seen = await ws.shell('test -e /data/started', { sessionId: 'watch' })
+        expect(seen.exitCode).toBe(0)
+      },
+      { timeout: 30_000 },
+    )
+    stop.abort()
+    await stopped
+    await ws.close()
+  }, 60_000)
+
+  it('what a killed pyodide program left open lands on a mount slower than its grace', async () => {
+    let slow = false
+    const ws = new Workspace(
+      { '/data': new RAMVFS() },
+      {
+        mode: MountMode.EXEC,
+        machines: [buildRuntime('pyodide')],
+        policies: [
+          {
+            preVfs: async (ctx) => {
+              if (slow && ctx.write) await new Promise((resolve) => setTimeout(resolve, 1_500))
+              return null
+            },
+          },
+        ],
+      },
+    )
+    const program =
+      'import time\n' +
+      "a = open('/data/a', 'w'); a.write('A'); a.flush()\n" +
+      "b = open('/data/b', 'w'); b.write('B'); b.flush()\n" +
+      "open('/data/started', 'w').close()\n" +
+      'while True: time.sleep(0.1)\n'
+    await ws.shell(`python3 - <<'PY' &\n${program}PY`)
+    await vi.waitFor(
+      async () => {
+        expect((await ws.shell('test -e /data/started')).exitCode).toBe(0)
+      },
+      { timeout: 30_000 },
+    )
+    slow = true
+    expect((await ws.shell('kill $!; wait $!')).exitCode).toBe(143)
+    slow = false
+    expect((await ws.shell('cat /data/a /data/b')).stdoutText).toBe('AB')
+    await ws.close()
+  }, 60_000)
+
   it('a busy monty loop trips the deadline and the worker is reclaimed', async () => {
     const ws = lineWs([buildRuntime('monty')], 0.25)
     try {

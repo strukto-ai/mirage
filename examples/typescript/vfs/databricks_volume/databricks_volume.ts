@@ -15,7 +15,7 @@
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import dotenv from 'dotenv'
-import { buildVfs, MountMode, Workspace, type FileStat } from '@struktoai/mirage-node'
+import { buildVfs, MountMode, Workspace } from '@struktoai/mirage-node'
 
 const __HERE = fileURLToPath(new URL('.', import.meta.url))
 dotenv.config({ path: resolve(__HERE, '../../../../.env.development'), override: true })
@@ -80,20 +80,6 @@ async function main(): Promise<void> {
       await run(ws, `stat ${shellQuote(target)}`)
       await run(ws, `head -n 20 ${shellQuote(target)}`)
       await run(ws, `grep -n TODO ${shellQuote(target)}`)
-
-      // chmod/chown/touch never hit the Databricks API: attrs land in the
-      // workspace namespace (durable, snapshot-captured) and merge into
-      // dispatch-level stat.
-      console.log(`=== metadata overlay on ${target} ===`)
-      const metaRes = await ws.shell(
-        `chmod 640 ${shellQuote(target)} && chown 500:nogroup ${shellQuote(target)} && touch -t 202601021530 ${shellQuote(target)}`,
-      )
-      console.log(`  chmod/chown/touch exit=${String(metaRes.exitCode)}`)
-      const metaSt = (await ws.dispatch('stat', `${target}`)) as FileStat
-      const metaMode = metaSt.mode !== null ? metaSt.mode.toString(8) : '-'
-      console.log(
-        `  dispatch stat: mode=${metaMode} uid=${String(metaSt.uid)} gid=${String(metaSt.gid)} mtime=${String(metaSt.modified)}`,
-      )
     } else {
       console.log('\nSet DATABRICKS_VOLUME_SAMPLE_FILE to run file reads.')
     }

@@ -50,8 +50,8 @@ async def _move_subtree(store: RedisStore, s: str, d: str) -> list[str]:
     """
     prefix = s.rstrip("/") + "/"
     new_prefix = d.rstrip("/") + "/"
-    dirs = [k for k in sorted(await store.list_dirs()) if k.startswith(prefix)]
-    files = [k for k in await store.list_files() if k.startswith(prefix)]
+    dirs = sorted(k for k in await store.list_dirs() if k.startswith(prefix))
+    files = [k for k in await store.list_files(prefix) if k.startswith(prefix)]
     for key in dirs:
         new_key = new_prefix + key[len(prefix) :]
         mod = await store.get_modified(key)

@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { FsCondition } from '../errors/index.ts'
+import type { CodeMode } from './types.ts'
 
 /** Capture unresolved program names without taking over the workspace shell. */
 export const EXTERNAL_COMMANDS = '@external'
@@ -119,3 +120,6 @@ export const SECRET_CONFIG_FIELDS: ReadonlySet<string> = new Set([
   'private_key',
   'token',
 ])
+
+/** The code mode a program's functions answer as when the workspace names none: Codex's. Mirrors Python's CODE_MODE. */
+export const CODE_MODE: CodeMode = 'codex'

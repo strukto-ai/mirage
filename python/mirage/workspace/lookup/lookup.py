@@ -506,7 +506,12 @@ def _layers(
     bound = bindings.get(name)
     native = _is_native(bound, name)
     refused = runtime_refused(name, session, registry, routing)
-    body = session.functions.get(name)
+    install = registry.clis.get(name)
+    body = (
+        session.functions.get(name)
+        if install is None or install.shell_enabled
+        else None
+    )
     # A program invocation considers a function only after all program layers.
     as_program = body is not None and is_program_invocation(session)
     if body is not None and not as_program and name not in SHELL_ONLY_BUILTINS:
@@ -527,7 +532,7 @@ def _layers(
     if body is not None and not as_program and name in SHELL_ONLY_BUILTINS:
         found = True
         yield FunctionTarget(body, session.function_site(name, body))
-    if (install := registry.clis.get(name)) is not None:
+    if install is not None:
         found = True
         yield CliTarget(install)
     if (native or refused) and name not in SHELL_NAMES:

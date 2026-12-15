@@ -384,7 +384,7 @@ async def test_a_clone_keeps_a_cli_whose_secret_was_redacted():
     try:
         kept = await clone_workspace_with_override(src, None)
         swapped = await clone_workspace_with_override(
-            src, {"clis": {"tok": {"config": {"token": "new"}}}}
+            src, {"tools": {"tok": {"config": {"token": "new"}}}}
         )
         try:
             assert (await kept.shell("tok say")).stdout == b"sek\n"
@@ -399,9 +399,28 @@ async def test_a_clone_keeps_a_cli_whose_secret_was_redacted():
 @pytest.mark.parametrize(
     "value", [["tok"], {"tok": "new"}, {"tok": {"token": "new"}}]
 )
-def test_override_clis_entries_need_a_config(value):
+def test_override_tools_require_a_config_or_source(value):
     with pytest.raises(ValueError):
-        override_clis({"clis": value})
+        override_clis({"tools": value})
+
+
+def test_override_tools_restore_the_source_under_the_installed_name():
+    tools = {
+        "deepwiki": {
+            "source": {"mcp": "https://example.test"},
+            "expose": {"cli": "wiki"},
+        },
+        "api": {
+            "source": {"openapi": "./spec.yaml"},
+            "config": {"base_url": "https://example.test"},
+        },
+    }
+    assert override_clis({"tools": tools}) == {
+        "wiki": {"url": "https://example.test"},
+        "api": {"spec": "./spec.yaml", "base_url": "https://example.test"},
+    }
+    with pytest.raises(ValueError, match="duplicate"):
+        override_clis({"tools": {**tools, "wiki": {"config": {}}}})
 
 
 class LiveRAM(RAMVFS):

@@ -396,7 +396,7 @@
       "command": "sed -n '/^## items$/,$p' /SKILL.md",
       "expect": {
         "exit": 0,
-        "stdout": "## items\nitems list-items\n  List the items.\nitems add-item --name str\n  Add an item.\nitems fail-always\n  Always fails.\nitems echo-args [JSON]\n  Echo the arguments back. JSON: the tool's arguments as one object.\n  JSON any JSON object\nitems repeat-x [--count int]\n  Answer with x repeated count times.\nitems echo-query --query str (repeat: --query a --query b)\n  Echo one query or several back. --query: One query, or up to 5.\n",
+        "stdout": "## items\nitems list-items\n  List the items.\nitems add-item --name str\n  Add an item.\nitems fail-always\n  Always fails.\nitems echo-args [JSON]\n  Echo the arguments back. JSON: the tool's arguments as one object.\n  JSON any JSON object\nitems repeat-x [--count int]\n  Answer with x repeated count times.\nitems echo-query (--query str (repeat: --query a --query b) | --no-query)\n  Echo one query or several back. --query: One query, or up to 5. --no-query: set --query to an empty list.\n",
         "stderr": ""
       }
     },
@@ -409,7 +409,7 @@
       "command": "items echo-query --help",
       "expect": {
         "exit": 0,
-        "stdout": "usage: items echo-query --query QUERY [-h]\n\nEcho one query or several back.\n\noptions:\n  --query QUERY  One query, or up to 5. (required) (repeatable)\n  -h, --help     Show this help and exit\n",
+        "stdout": "usage: items echo-query [--query QUERY] [--no-query] [-h]\n\nEcho one query or several back.\n\noptions:\n  --query QUERY  One query, or up to 5. (required: --query or --no-query) (repeatable)\n  --no-query     set --query to an empty list\n  -h, --help     Show this help and exit\n",
         "stderr": ""
       }
     },

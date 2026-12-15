@@ -16,7 +16,7 @@ from collections.abc import AsyncGenerator
 from contextlib import aclosing
 
 from mirage.accessor.machine import MachineAccessor
-from mirage.core.machine.utils import machine_path, run_checked
+from mirage.core.machine.utils import machine_path, number_word, run_checked
 from mirage.core.posix.errors import refusal
 from mirage.core.posix.read import line_count as posix_line_count
 from mirage.observe.context import record, start_op
@@ -35,11 +35,14 @@ def read_command(target: str, offset: int, size: int | None) -> str:
     """
     q = single_quote(target)
     if offset and size is not None:
-        return f"tail -c +{offset + 1} -- {q} | head -c {size}"
+        return (
+            f"tail -c +{number_word(offset + 1)} -- {q}"
+            f" | head -c {number_word(size)}"
+        )
     if offset:
-        return f"tail -c +{offset + 1} -- {q}"
+        return f"tail -c +{number_word(offset + 1)} -- {q}"
     if size is not None:
-        return f"head -c {size} -- {q}"
+        return f"head -c {number_word(size)} -- {q}"
     return f"cat -- {q}"
 
 
@@ -94,7 +97,11 @@ async def first_lines(
 ) -> bytes:
     target = single_quote(machine_path(accessor, path))
     return await run_checked(
-        accessor, machine, f"head -n {n} -- {target}", path, bounded=True
+        accessor,
+        machine,
+        f"head -n {number_word(n)} -- {target}",
+        path,
+        bounded=True,
     )
 
 
@@ -103,7 +110,11 @@ async def last_lines(
 ) -> bytes:
     target = single_quote(machine_path(accessor, path))
     return await run_checked(
-        accessor, machine, f"tail -n {n} -- {target}", path, bounded=True
+        accessor,
+        machine,
+        f"tail -n {number_word(n)} -- {target}",
+        path,
+        bounded=True,
     )
 
 

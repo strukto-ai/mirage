@@ -1,7 +1,7 @@
 use sha2::{Digest as _, Sha256};
 
 use crate::header::{self, Control, Digest, End, Entry, Header};
-use crate::limits::{FRAME_BYTES, HEADER_BYTES, MAGIC};
+use crate::limits::{MAGIC, count_header};
 use crate::order::Order;
 use crate::reason::Reason;
 
@@ -27,7 +27,7 @@ enum State {
     Header(usize),
     Body(u64),
     BodyEnd,
-    Done,
+    Done(Digest),
     /// An error ended the archive; every later call returns it.
     Failed(Reason),
 }
@@ -45,7 +45,7 @@ pub struct Decoder {
     digest: Sha256,
     body: Sha256,
     expected: Digest,
-    metadata: u64,
+    header_bytes: u64,
     order: Option<Order>,
 }
 
@@ -63,7 +63,7 @@ impl Decoder {
             digest: Sha256::new(),
             body: Sha256::new(),
             expected: Digest([0; 32]),
-            metadata: 0,
+            header_bytes: 0,
             order: None,
         }
     }
@@ -71,9 +71,6 @@ impl Decoder {
     /// The next event in `input`, advancing it past what was consumed, or
     /// `None` once all of `input` is consumed without completing one.
     pub fn next<'a>(&mut self, input: &mut &'a [u8]) -> Result<Option<Event<'a>>, Reason> {
-        if let State::Failed(reason) = self.state {
-            return Err(reason);
-        }
         let event = self.step(input);
         if let Err(reason) = event {
             self.state = State::Failed(reason);
@@ -85,7 +82,7 @@ impl Decoder {
         loop {
             match self.state {
                 State::Failed(reason) => return Err(reason),
-                State::Done => {
+                State::Done(_) => {
                     return if input.is_empty() {
                         Ok(None)
                     } else {
@@ -136,15 +133,14 @@ impl Decoder {
                     if !self.gather(input, 4) {
                         return Ok(None);
                     }
-                    let length = u32::from_be_bytes(self.pending[..4].try_into().unwrap_or([0; 4]));
-                    if !(1..=FRAME_BYTES).contains(&length) {
-                        return Err(Reason::HeaderLength);
-                    }
-                    self.metadata += u64::from(length);
-                    if self.metadata > HEADER_BYTES {
-                        return Err(Reason::Limit);
-                    }
-                    self.state = State::Header(length as usize);
+                    let prefix = self
+                        .pending
+                        .as_slice()
+                        .try_into()
+                        .expect("gathered four bytes");
+                    let length = u32::from_be_bytes(prefix) as usize;
+                    count_header(&mut self.header_bytes, length)?;
+                    self.state = State::Header(length);
                 }
                 State::Header(length) => {
                     if !self.gather(input, 4 + length) {
@@ -158,8 +154,15 @@ impl Decoder {
 
     /// Whether the input ended exactly at the end of a whole archive.
     pub fn finish(&self) -> Result<(), Reason> {
+        self.transfer_digest().map(|_| ())
+    }
+
+    /// The SHA-256 of the whole archive, its magic through its end record,
+    /// once the input ended exactly at that end; otherwise the error
+    /// [`Decoder::finish`] returns.
+    pub fn transfer_digest(&self) -> Result<Digest, Reason> {
         match self.state {
-            State::Done => Ok(()),
+            State::Done(digest) => Ok(digest),
             State::Failed(reason) => Err(reason),
             _ => Err(Reason::Truncated),
         }
@@ -191,11 +194,12 @@ impl Decoder {
                 if end.count != order.entries() || end.bytes != order.bytes() {
                     return Err(Reason::Size);
                 }
-                let digest = std::mem::replace(&mut self.digest, Sha256::new());
-                if Digest(digest.finalize().into()) != end.sha256 {
+                if Digest(self.digest.clone().finalize().into()) != end.sha256 {
                     return Err(Reason::Digest);
                 }
-                self.state = State::Done;
+                self.digest.update(&record);
+                let digest = std::mem::take(&mut self.digest);
+                self.state = State::Done(Digest(digest.finalize().into()));
                 return Ok(Event::End(end));
             }
             _ => return Err(Reason::Order),

@@ -34,6 +34,7 @@ async def cat(
 ) -> tuple[ByteSource | None, IOResult]:
     files = command_files(ctx, paths)
     resolved = await resolve_or_empty(files, paths)
+    await files.read_many(resolved)
     return await cat_generic(
         resolved,
         list(texts),

@@ -41,7 +41,7 @@ async def unlink(accessor: SqlAccessor, path: PathSpec) -> None:
                 SQL["remove_entry"],
                 (parent.ino if parent is not None else None, leaf(w)),
             ),
-            *drop_inodes([node.ino]),
+            *drop_inodes(accessor, [node.ino]),
             *(
                 [touched(by_ino(parent.ino), now_stamp(accessor))]
                 if parent is not None

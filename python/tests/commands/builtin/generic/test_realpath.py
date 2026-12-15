@@ -32,6 +32,26 @@ def test_realpath_m(env):
 
 GNU_REALPATH = [
     (
+        "realpath /data/bar/../baz; echo rc=$?; "
+        "mkdir -p /data/bar; realpath /data/bar/../baz",
+        "rc=1\n/data/baz\n",
+        "realpath: /data/bar/../baz: No such file or directory\n",
+        0,
+    ),
+    (
+        "bash -c 'mkdir -p /data/sub && echo hi > /data/f.txt'; "
+        "realpath -e /data/sub/../f.txt",
+        "/data/f.txt\n",
+        "",
+        0,
+    ),
+    (
+        "realpath -e /data/nope.txt",
+        "",
+        "realpath: /data/nope.txt: No such file or directory\n",
+        1,
+    ),
+    (
         "printf a > f; realpath f",
         "/data/f\n",
         "",

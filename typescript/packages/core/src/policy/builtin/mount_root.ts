@@ -18,7 +18,8 @@ import { operandPaths } from '../match/rule.ts'
 import { COMMAND_SCOPED, type CommandScopedMixin } from '../mixin.ts'
 import type { Action, CommandContext, Deny, MountRootQuery } from '../types.ts'
 import { isCreateMode } from '../../commands/builtin/generic/tar/mode.ts'
-import { expandTableLong } from '../../commands/spec/compile.ts'
+import { specOf } from '../../commands/spec/builtins.ts'
+import { compileSpec, expandLong, expandTableLong } from '../../commands/spec/compile.ts'
 import { GNU_LONG_OPTIONS } from '../../commands/spec/long_options.ts'
 import type { PathSpec } from '../../types.ts'
 import { ebusy, eexist, einval, eisdir } from '../../errors/fs.ts'
@@ -34,23 +35,27 @@ import { rstripSlash } from '../../utils/slash.ts'
 const LN_VALUED_SHORTS = 'tS'
 const LN_VALUED_LONGS: ReadonlySet<string> = new Set(['--target-directory', '--suffix'])
 
-// Whether a zip line deletes members, by raw token scan: the policy fires
-// before flag parsing. A `d` inside the value of -b, -x or -i is that value,
-// and a word after one of them is not read.
+// The policy runs before parsing, so use zip's option table to skip values
+// and resolve abbreviations.
 export function zipDeletes(argv: readonly string[]): boolean {
+  const spec = compileSpec(specOf('zip'))
   let skip = false
   for (const tok of argv) {
     if (skip) {
       skip = false
     } else if (tok === '--') {
       return false
-    } else if (tok === '--delete') {
-      return true
-    } else if (tok.startsWith('-') && !tok.startsWith('--')) {
+    } else if (tok.startsWith('--')) {
+      if (tok.includes('=')) continue
+      const options = expandLong(spec, tok)
+      const option = options.length === 1 ? options[0] : undefined
+      if (option === '--delete') return true
+      skip = option !== undefined && spec.longValueSpellings.has(option)
+    } else if (tok.startsWith('-')) {
       for (let pos = 1; pos < tok.length; pos += 1) {
         const letter = tok.charAt(pos)
         if (letter === 'd') return true
-        if ('bxi'.includes(letter)) {
+        if (spec.valueSpellings.includes(`-${letter}`)) {
           skip = pos === tok.length - 1
           break
         }

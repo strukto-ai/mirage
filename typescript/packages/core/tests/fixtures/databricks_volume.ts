@@ -18,7 +18,7 @@ import { PathSpec } from '../../src/types.ts'
 import { mountKey } from '../../src/utils/key_prefix.ts'
 import { DatabricksVolumeConfig } from '../../src/vfs/databricks_volume/config.ts'
 import { parseConfigWithSchema } from '../../src/vfs/secrets.ts'
-import { KitRun, runToken } from './kit_fake.ts'
+import { Run, runToken } from './simworld_server.ts'
 
 export const ROOT = '/Volumes/main/default/agent_files/root'
 export const FILES = '/api/2.0/fs/files/*tail'
@@ -47,13 +47,13 @@ function escaped(path: string): string {
  * access token names the run instead (`runToken`).
  */
 export class DatabricksVolume {
-  readonly run: KitRun
+  readonly run: Run
   readonly token: string
 
   constructor(readonly origin: string) {
     const name = randomUUID().replaceAll('-', '')
     this.token = runToken(name, TENANT)
-    this.run = new KitRun(origin, { Authorization: `Bearer ${this.token}` }, name)
+    this.run = new Run(origin, { Authorization: `Bearer ${this.token}` }, name)
   }
 
   /** Start the run afresh, its clock at a fixed epoch. */
@@ -106,12 +106,7 @@ export class DatabricksVolume {
    * back afterwards, so a recording of its requests starts after this.
    */
   async setModified(path: string, ms: number): Promise<void> {
-    await this.run.execute(
-      'UPDATE DatabricksNode SET lastModified = ? WHERE tenant = ? AND path = ?',
-      ms,
-      TENANT,
-      path,
-    )
+    await this.run.changeRows('nodes', { path }, { lastModified: ms })
   }
 
   /** What a file holds now, as text. */
@@ -145,7 +140,7 @@ export class DatabricksVolume {
     const prefix = route === FILES ? FILES_PREFIX : DIRS_PREFIX
     const listed = await this.run.call<{
       requests: { method: string; route: string; path: string }[]
-    }>('GET', '/_kit/requests')
+    }>('GET', '/_world/requests')
     return listed.requests
       .filter((r) => r.method === method && r.route === route)
       .map((r) => decodeURIComponent(r.path).slice(prefix.length))

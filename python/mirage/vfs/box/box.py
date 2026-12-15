@@ -177,8 +177,10 @@ class BoxVFS(BaseVFS):
     ) -> None:
         await _rmdir(self.accessor, path, entry)
 
-    async def rm_r(self, path: PathSpec, entry: FileStat | None = None) -> Any:
-        return await _rm_r(self.accessor, path, entry)
+    async def rm_r(
+        self, path: PathSpec, entry: FileStat | None = None
+    ) -> None:
+        await _rm_r(self.accessor, path, entry)
 
     async def rename(
         self,

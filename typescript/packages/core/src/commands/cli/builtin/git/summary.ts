@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Errors } from 'isomorphic-git'
+import { GITLINK_MODE } from './constants.ts'
 import { plural } from './dates.ts'
 import { short } from './format.ts'
 import { lineOpcodes } from './opcodes.ts'
@@ -25,7 +26,7 @@ import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 const ROOT_COMMIT = '(root-commit) '
 // A diffstat is 80 columns wide when the output is not a terminal, and a file
 // reads as binary when its first 8000 bytes hold a NUL.
-const STAT_WIDTH = 80
+export const STAT_WIDTH = 80
 export const BINARY_SNIFF = 8000
 // The narrowest name column and graph a diffstat shrinks to, how a cut name
 // starts, and what a binary row puts in the count column.
@@ -56,17 +57,16 @@ export interface FileStat {
   readonly newSize: number
 }
 
-/**
- * A blob's bytes, empty when there is nothing to read.
- *
- * A gitlink names a commit in another repository, so its id is legitimately
- * absent from this store, or names one of its commits rather than a blob; it
- * reads as empty rather than failing the whole table.
- */
-async function blobData(repo: Repo, oid: string | null): Promise<Uint8Array> {
-  if (oid === null) return new Uint8Array(0)
+export function gitlinkLine(oid: string): Uint8Array {
+  return encodeText(`Subproject commit ${oid}\n`)
+}
+
+/** Count a gitlink's commit line without the worktree dirtiness marker. */
+async function blobData(repo: Repo, entry: TreeEntry | null): Promise<Uint8Array> {
+  if (entry === null) return new Uint8Array(0)
+  if (entry.mode === GITLINK_MODE) return gitlinkLine(entry.oid.replace(/-dirty$/, ''))
   try {
-    return await readBlobBytes(repo, oid)
+    return await readBlobBytes(repo, entry.oid)
   } catch (err) {
     if (err instanceof Errors.NotFoundError || err instanceof Errors.ObjectTypeError)
       return new Uint8Array(0)
@@ -75,10 +75,14 @@ async function blobData(repo: Repo, oid: string | null): Promise<Uint8Array> {
 }
 
 /** Line insertions and deletions between two text blobs. */
-function countLines(oldData: Uint8Array, newData: Uint8Array): [number, number] {
+function countLines(oldData: Uint8Array, newData: Uint8Array, ignore: string): [number, number] {
   let insertions = 0
   let deletions = 0
-  for (const [tag, i1, i2, j1, j2] of lineOpcodes([decodeText(oldData)], [decodeText(newData)])) {
+  for (const [tag, i1, i2, j1, j2] of lineOpcodes(
+    [decodeText(oldData)],
+    [decodeText(newData)],
+    ignore,
+  )) {
     if (tag === 'equal') continue
     deletions += i2 - i1
     insertions += j2 - j1
@@ -97,20 +101,21 @@ export async function diffstat(
   repo: Repo,
   before: ReadonlyMap<string, TreeEntry>,
   after: ReadonlyMap<string, TreeEntry>,
+  ignore = '',
 ): Promise<FileStat[]> {
   const stats: FileStat[] = []
   for (const path of [...new Set([...before.keys(), ...after.keys()])].sort(compareCodePoints)) {
     const old = before.get(path) ?? null
     const now = after.get(path) ?? null
     if (old?.oid === now?.oid && old?.mode === now?.mode) continue
-    const oldData = await blobData(repo, old?.oid ?? null)
-    const newData = await blobData(repo, now?.oid ?? null)
+    const oldData = await blobData(repo, old)
+    const newData = await blobData(repo, now)
     const binary =
       oldData.subarray(0, BINARY_SNIFF).includes(0) || newData.subarray(0, BINARY_SNIFF).includes(0)
     let insertions = 0
     let deletions = 0
     if (!binary && old?.oid !== now?.oid) {
-      ;[insertions, deletions] = countLines(oldData, newData)
+      ;[insertions, deletions] = countLines(oldData, newData, ignore)
     }
     stats.push({
       path,

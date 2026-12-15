@@ -29,7 +29,7 @@ from mirage.core.google.config import GoogleConfig
 from mirage.core.google.drive import FOLDER_MIME
 from mirage.utils.clock import Clock
 from mirage.vfs.gmail.config import GmailConfig
-from tests.fixtures.kit_fake import KitRun
+from tests.fixtures.simworld_server import FIXTURES, Run
 
 TOKEN = "gws-integ-token"
 FILE_MIME = "application/octet-stream"
@@ -84,7 +84,7 @@ class GoogleAccount:
     """
 
     def __init__(self, origin: str) -> None:
-        self.run = KitRun(origin, {"Authorization": f"Bearer {TOKEN}"})
+        self.run = Run(origin, {"Authorization": f"Bearer {TOKEN}"})
 
     def config(
         self, model: type[Config] = GoogleConfig, **fields: Any
@@ -366,10 +366,9 @@ class GoogleAccount:
             **extras (Any): further states no request makes, as
                 ``calendars``.
         """
-        body: dict[str, Any] = {"extras": extras}
-        if epoch is not None:
-            body["epoch"] = epoch
-        await self.run.call("POST", "/reset", json=body)
+        await self.run.reset(
+            world=FIXTURES / "gws" / "v1", epoch=epoch, extras=extras
+        )
 
     async def calendars(self, *entries: dict[str, Any]) -> None:
         """Give the account the calendars ``entries`` name, each with its
@@ -498,7 +497,7 @@ class GoogleAccount:
         deletion ``("delete", calendar, event)``; any other request is
         named by its method and route, with its path."""
         named: list[tuple[str, ...]] = []
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         for r in listed["requests"]:
             parts = [unquote(p) for p in r["path"].split("/")]
             query = parse_qs(r["query"])
@@ -694,7 +693,7 @@ class GoogleAccount:
             method (str): the HTTP method.
             route (str): the route as the fake declares it.
         """
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         return [
             r
             for r in listed["requests"]
@@ -729,7 +728,7 @@ class GoogleAccount:
         a revision's bytes ``revision`` with its revision id, and the
         shared drives ``drives``; any other request is named by its method
         and route, with its path."""
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         named: list[tuple[str, str]] = []
         for r in listed["requests"]:
             route, path = r["route"], r["path"]

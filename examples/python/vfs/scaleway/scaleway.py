@@ -16,9 +16,9 @@ import asyncio
 import os
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
-from mirage.types import PathSpec
 from mirage.vfs.scaleway import ScalewayConfig, ScalewayVFS
 
 load_dotenv(".env.development")
@@ -26,48 +26,24 @@ load_dotenv(".env.development")
 config = ScalewayConfig(
     bucket=os.environ["SCW_BUCKET"],
     region=os.environ["SCW_REGION"],  # e.g. fr-par
-    access_key_id=os.environ["SCW_ACCESS_KEY"],
-    secret_access_key=os.environ["SCW_SECRET_KEY"],
+    access_key_id=SecretStr(os.environ["SCW_ACCESS_KEY"]),
+    secret_access_key=SecretStr(os.environ["SCW_SECRET_KEY"]),
 )
-vfs = ScalewayVFS(config)
-ws = Workspace({"/scw/": vfs}, mode=MountMode.READ)
 
 
-def ops_summary() -> str:
-    records = ws.vfs.records
-    return f"{len(records)} ops, {sum(r.bytes for r in records)} bytes"
+async def main() -> None:
+    vfs = ScalewayVFS(config)
+    ws = Workspace({"/scw/": vfs}, mode=MountMode.READ)
+    try:
+        print(f"=== Scaleway at {config.resolved_endpoint_url()} ===")
 
+        r = await ws.shell("ls /scw/")
+        print("ls /scw/:\n" + await r.stdout_str())
 
-async def main():
-    print(f"=== Scaleway at {config.resolved_endpoint_url()} ===")
-
-    r = await ws.shell("ls /scw/")
-    print("ls /scw/:\n" + await r.stdout_str())
-
-    r = await ws.shell("find /scw/ -name '*.json' | head -n 5")
-    print("find *.json:\n" + await r.stdout_str())
-
-    print(f"\nStats: {ops_summary()}")
-
-    # chmod/chown/touch never hit the Scaleway API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print("=== metadata overlay on /scw/data/example.jsonl ===")
-    meta_res = await ws.shell(
-        'chmod 640 "/scw/data/example.jsonl"'
-        ' && chown 500:nogroup "/scw/data/example.jsonl"'
-        ' && touch -t 202601021530 "/scw/data/example.jsonl"'
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path("/scw/data/example.jsonl")
-    )
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
-    await ws.close()
+        r = await ws.shell("find /scw/ -name '*.json' | head -n 5")
+        print("find *.json:\n" + await r.stdout_str())
+    finally:
+        await ws.close()
 
 
 if __name__ == "__main__":

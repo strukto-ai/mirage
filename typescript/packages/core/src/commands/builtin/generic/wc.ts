@@ -402,12 +402,17 @@ export async function wcGeneric(
   lineCount?: (p: PathSpec) => Promise<number | null>,
   sizeOf?: (p: PathSpec) => Promise<number | null>,
   statSize?: (p: PathSpec) => Promise<number | null>,
+  readMany?: (paths: readonly PathSpec[]) => Promise<void>,
 ): Promise<CommandFnResult> {
-  stream = stdinStream(stream, ctx.stdin)
   const parsed = parseFlags(ctx.flags)
   if (typeof parsed === 'string') {
     return [null, new IOResult({ exitCode: 1, stderr: encodeText(parsed) })]
   }
+  const shortcut =
+    shownCounts(parsed) === 1 &&
+    ((parsed.lines && lineCount !== undefined) || (parsed.bytes && sizeOf !== undefined))
+  if (paths.length > 0 && parsed.files0From === null && !shortcut) await readMany?.(paths)
+  stream = stdinStream(stream, ctx.stdin)
   let listedFrom: string | null = null
   if (parsed.files0From !== null) {
     const extra = paths[0]

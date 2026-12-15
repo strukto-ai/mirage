@@ -252,7 +252,8 @@ export class OpenStream {
   private active:
     | { readonly exports: Exports; readonly module: StreamModule; readonly handle: number }
     | undefined
-  private readonly capacity: number
+  /** The most bytes one call into the stream takes: its input window. */
+  readonly capacity: number
 
   constructor(
     exports: Exports,
@@ -289,6 +290,19 @@ export class OpenStream {
     return this.guard(() =>
       this.push(chunk, (len) => this.exports.mirage_rs_feed(this.handle, len)),
     )
+  }
+
+  /**
+   * Push a chunk that fits the input window in one call, so its output
+   * describes that chunk alone; a larger chunk is refused before any of it
+   * reaches the stream.
+   */
+  feedWindow(chunk: Uint8Array): Uint8Array {
+    if (chunk.byteLength > this.capacity)
+      throw new RangeError(
+        `${String(chunk.byteLength)} bytes exceed the ${String(this.capacity)}-byte input window`,
+      )
+    return this.feed(chunk)
   }
 
   /** End the input and return what the stream held back. */

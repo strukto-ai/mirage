@@ -16,7 +16,7 @@ import uuid
 from typing import Any
 
 from mirage.accessor.onenote import OneNoteAccessor, OneNoteConfig
-from tests.fixtures.kit_fake import KitRun
+from tests.fixtures.simworld_server import FIXTURES, Run
 
 # The routes a notebook read reaches, as the fake declares them.
 NOTEBOOKS = "/me/onenote/notebooks"
@@ -26,7 +26,7 @@ PAGES = "/me/onenote/sections/:section/pages"
 CONTENT = "/me/onenote/pages/:page/content"
 USER_NOTEBOOKS = "/users/:user/onenote/notebooks"
 
-# The ids integ/fixtures/onenote/v1.json gives what the tests list.
+# The ids integ/fixtures/onenote/v1/ gives what the tests list.
 RESEARCH = "1-notebook-research"
 ARCHIVE = "1-group-archive"
 STANDARDS = "1-section-standards"
@@ -47,7 +47,7 @@ class OneNoteNotebooks:
 
     def __init__(self, origin: str) -> None:
         self.token = uuid.uuid4().hex
-        self.run = KitRun(origin, {"Authorization": f"Bearer {self.token}"})
+        self.run = Run(origin, {"Authorization": f"Bearer {self.token}"})
 
     async def reset(self, fixture: str = "v1") -> None:
         """Start the account afresh from ``fixture``.
@@ -55,10 +55,8 @@ class OneNoteNotebooks:
         Args:
             fixture (str): the fixture's name under integ/fixtures/onenote/.
         """
-        await self.run.call(
-            "POST",
-            "/reset",
-            json={"tenants": [self.token], "fixture": fixture},
+        await self.run.reset(
+            world=FIXTURES / "onenote" / fixture, tenants=[self.token]
         )
 
     def config(self, **fields: Any) -> OneNoteConfig:
@@ -84,5 +82,5 @@ class OneNoteNotebooks:
     async def routes(self) -> list[str]:
         """The route of each request made since recording started, as
         ``METHOD route``."""
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         return [f"{r['method']} {r['route']}" for r in listed["requests"]]

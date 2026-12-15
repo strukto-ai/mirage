@@ -28,7 +28,7 @@ C, U, D, X = (
     FileChangeKind.DELETE,
     FileChangeKind.UNKNOWN,
 )
-# The world integ/fixtures/airtable/events.json seeds: one base holding one
+# The world integ/fixtures/airtable/events/ seeds: one base holding one
 # table, and a page of two payloads.
 ROADMAP = "appRoadmap0000001"
 FEATURES_ID = "tblFeatures000001"
@@ -235,13 +235,18 @@ async def test_a_new_webhook_whose_first_payloads_expired_is_lost(world):
 async def test_bases_come_and_go(world):
     hook = _hook(world)
     base = await hook.pull(_root(), None)
-    await world.account.store(
-        "DELETE FROM AirtableBase WHERE tenant = 'default' AND id = ?", ROADMAP
-    )
-    await world.account.store(
-        "INSERT INTO AirtableBase (tenant, id, name, permissionLevel, seq) "
-        "VALUES ('default', ?, 'Ops', 'create', 2)",
-        OPS,
+    await world.account.run.remove_rows("bases", {"id": ROADMAP})
+    await world.account.run.add_rows(
+        {
+            "bases": [
+                {
+                    "id": OPS,
+                    "name": "Ops",
+                    "permissionLevel": "create",
+                    "seq": 2,
+                }
+            ]
+        }
     )
     delta = await hook.pull(_root(), base.checkpoint)
     assert _pairs(delta) == [(X, f"/at/bases/Ops__{OPS}"), (D, BASE)]
@@ -254,18 +259,27 @@ async def test_a_base_root_lists_no_bases(world):
     base = await hook.pull(root, None)
     await world.push(_records())
     await world.push(_records(OTHER))
-    await world.account.store(
-        "INSERT INTO AirtableTable "
-        "(tenant, id, baseId, name, primaryFieldId, seq) "
-        "VALUES ('default', ?, ?, 'Other', 'fldOther000000001', 2)",
-        OTHER,
-        ROADMAP,
-    )
-    await world.account.store(
-        "INSERT INTO AirtableField (tenant, id, tableId, name, type, seq) "
-        "VALUES ('default', 'fldOther000000001', ?, 'Name', "
-        "'singleLineText', 2)",
-        OTHER,
+    await world.account.run.add_rows(
+        {
+            "tables": [
+                {
+                    "id": OTHER,
+                    "baseId": ROADMAP,
+                    "name": "Other",
+                    "primaryFieldId": "fldOther000000001",
+                    "seq": 2,
+                }
+            ],
+            "fields": [
+                {
+                    "id": "fldOther000000001",
+                    "tableId": OTHER,
+                    "name": "Name",
+                    "type": "singleLineText",
+                    "seq": 2,
+                }
+            ],
+        }
     )
     delta = await hook.pull(root, base.checkpoint)
     assert _pairs(delta) == [
@@ -299,10 +313,8 @@ async def test_a_base_that_lost_payloads_names_its_tables_again(world):
         }
     )
     await world.account.expire(world.hook, 2)
-    await world.account.store(
-        "UPDATE AirtableTable SET name = 'Ideas' "
-        "WHERE tenant = 'default' AND id = ?",
-        FEATURES_ID,
+    await world.account.run.change_rows(
+        "tables", {"id": FEATURES_ID}, {"name": "Ideas"}
     )
     delta = await hook.pull(_root(), base.checkpoint)
     assert _pairs(delta) == [(X, "/at")]

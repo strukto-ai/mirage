@@ -16,7 +16,7 @@ import { type FileStat, PathSpec } from '@struktoai/mirage-core/types'
 import { mountKey } from '@struktoai/mirage-core/utils/key_prefix'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import type { HfBucketsAccessor } from '../../accessor/hf_buckets.ts'
-import { serve } from '../../../../core/tests/fixtures/kit_fake.ts'
+import { serve } from '../../../../core/tests/fixtures/simworld_server.ts'
 import { HfBucket, TREE } from '../../../tests/fixtures/hf_bucket.ts'
 import { readdir as listStats } from './readdir.ts'
 

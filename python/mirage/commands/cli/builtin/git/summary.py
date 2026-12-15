@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from dulwich.object_store import BaseObjectStore
 from dulwich.objects import Blob, Commit, ObjectID
 
+from mirage.commands.cli.builtin.git.constants import GITLINK
 from mirage.commands.cli.builtin.git.dates import plural
 from mirage.commands.cli.builtin.git.format import short
 from mirage.commands.cli.builtin.git.opcodes import line_opcodes
@@ -63,20 +64,24 @@ class FileStat:
     unmerged: bool = False
 
 
-def _blob_data(store: BaseObjectStore, sha: bytes | None) -> bytes:
-    """A blob's bytes, empty when there is nothing to read.
+def gitlink_line(sha: bytes) -> bytes:
+    return b"Subproject commit " + sha + b"\n"
 
-    A gitlink names a commit in another repository, so its id is
-    legitimately absent from this store; it reads as empty rather than
-    failing the whole table.
+
+def _blob_data(
+    store: BaseObjectStore, entry: tuple[int, bytes] | None
+) -> bytes:
+    """Count a gitlink's commit line without the worktree dirtiness marker.
 
     Args:
         store (BaseObjectStore): the object database.
-        sha (bytes | None): the blob id, None when the file is being
-            created or removed.
+        entry (tuple[int, bytes] | None): the mode and id, or a missing side.
     """
-    if sha is None:
+    if entry is None:
         return b""
+    mode, sha = entry
+    if mode == GITLINK:
+        return gitlink_line(sha.removesuffix(b"-dirty"))
     try:
         obj = store[ObjectID(sha)]
     except KeyError:
@@ -84,16 +89,19 @@ def _blob_data(store: BaseObjectStore, sha: bytes | None) -> bytes:
     return obj.data if isinstance(obj, Blob) else b""
 
 
-def _count_lines(old_data: bytes, new_data: bytes) -> tuple[int, int]:
+def _count_lines(
+    old_data: bytes, new_data: bytes, ignore: str = ""
+) -> tuple[int, int]:
     """Line insertions and deletions between two text blobs.
 
     Args:
         old_data (bytes): the old side's bytes.
         new_data (bytes): the new side's bytes.
+        ignore (str): whitespace comparison mode.
     """
     insertions = 0
     deletions = 0
-    for tag, i1, i2, j1, j2 in line_opcodes([old_data], [new_data]):
+    for tag, i1, i2, j1, j2 in line_opcodes([old_data], [new_data], ignore):
         if tag == "equal":
             continue
         deletions += i2 - i1
@@ -105,6 +113,7 @@ def diffstat(
     store: BaseObjectStore,
     before: dict[bytes, tuple[int, bytes]],
     after: dict[bytes, tuple[int, bytes]],
+    ignore: str = "",
 ) -> list[FileStat]:
     """Per-path change counts between two trees, in path order.
 
@@ -116,6 +125,7 @@ def diffstat(
         store (BaseObjectStore): the object database.
         before (dict): the parent tree, path to (mode, blob id).
         after (dict): the new tree, path to (mode, blob id).
+        ignore (str): whitespace comparison mode.
     """
     stats: list[FileStat] = []
     for path in sorted(set(before) | set(after)):
@@ -123,18 +133,16 @@ def diffstat(
         new = after.get(path)
         if old == new:
             continue
-        old_sha = None if old is None else old[1]
-        new_sha = None if new is None else new[1]
-        old_data = _blob_data(store, old_sha)
-        new_data = _blob_data(store, new_sha)
+        old_data = _blob_data(store, old)
+        new_data = _blob_data(store, new)
         binary = (
             b"\0" in old_data[:BINARY_SNIFF]
             or b"\0" in new_data[:BINARY_SNIFF]
         )
-        if binary or old_sha == new_sha:
+        if binary or (old and new and old[1] == new[1]):
             insertions, deletions = 0, 0
         else:
-            insertions, deletions = _count_lines(old_data, new_data)
+            insertions, deletions = _count_lines(old_data, new_data, ignore)
         stats.append(
             FileStat(
                 path=path.decode("utf-8", errors="replace"),

@@ -15,7 +15,9 @@
 import type { OpRecord } from '../observe/record.ts'
 import { closeQuietly } from '../io/stream.ts'
 import { abortable, makeAbortError } from '../utils/abort.ts'
-import { concat } from '../utils/bytes.ts'
+import { CHUNK_SIZE } from '../io/cooperative.ts'
+import { checkMemory } from '../io/memory.ts'
+import { ByteSpool, MEMORY_LIMIT } from '../io/spool.ts'
 import { getLogger } from '../utils/log.ts'
 
 const logger = getLogger('mirage.cache.flight')
@@ -52,6 +54,11 @@ export class Fill {
   }
 }
 
+interface Reader {
+  flight: StreamFlight | null
+  at: number
+}
+
 /**
  * A cold streamed read in progress, which readers of its file share.
  *
@@ -61,25 +68,28 @@ export class Fill {
  * buffered chunks, then follows. The source runs while any reader is
  * attached; the last to leave before the end closes it and aborts its
  * signal, keeping nothing. At the end the bytes are kept, then the readers
- * see the end. Past the budget the flight takes no new reader and keeps
- * nothing. Mirrors Python's `StreamFlight`.
+ * see the end. Past the budget the flight takes no new reader. Only the
+ * unread bytes of existing readers are spooled, in two rotating segments.
+ * Mirrors Python's `StreamFlight`.
  */
 export class StreamFlight {
-  private static readonly dropped = new FinalizationRegistry<() => void>((detach) => {
-    detach()
-  })
-  private chunks: Uint8Array[] = []
-  private base = 0
-  private freed = 0
+  private static readonly drop = (reader: Reader): void => {
+    void reader.flight?.detach(reader).catch((error: unknown) => {
+      logger.debug?.('shared stream cleanup failed', error)
+    })
+  }
+  private static readonly dropped = new FinalizationRegistry<Reader>(StreamFlight.drop)
+  private prefix: Uint8Array[] | Uint8Array = []
+  private last: Uint8Array = new Uint8Array()
+  private readonly replay: { base: number; spool: ByteSpool }[] = []
   private size = 0
   private over = false
   private done = false
   private closed = false
   private failed = false
   private error: unknown = null
-  private readonly at = new Map<number, number>()
-  private readers = 0
-  private pulling: Promise<void> | null = null
+  private readonly readers = new Set<Reader>()
+  private pulling: Promise<Uint8Array | undefined> | null = null
 
   /**
    * @param source the cold stream, opened under `stop`'s signal.
@@ -115,114 +125,193 @@ export class StreamFlight {
    * @param signal the reader's own signal, which ends only its read.
    */
   reader(signal?: AbortSignal): AsyncIterableIterator<Uint8Array> {
-    const me = this.readers
-    this.readers += 1
-    this.at.set(me, this.base)
+    const me: Reader = { flight: this, at: 0 }
+    this.readers.add(me)
     const iterator: AsyncIterableIterator<Uint8Array> = {
-      next: () => this.next(me, signal),
-      return: async () => {
-        await this.detach(me)
+      next() {
+        return me.flight?.next(me, signal) ?? Promise.resolve({ done: true, value: undefined })
+      },
+      async return() {
+        await me.flight?.detach(me)
         return { done: true, value: undefined }
       },
-      [Symbol.asyncIterator]: () => iterator,
+      [Symbol.asyncIterator]() {
+        return this
+      },
     }
-    StreamFlight.dropped.register(iterator, () => {
-      void this.detach(me)
-    })
+    StreamFlight.dropped.register(iterator, me, me)
     return iterator
   }
 
-  private async next(me: number, signal?: AbortSignal): Promise<IteratorResult<Uint8Array>> {
-    for (;;) {
-      if (signal?.aborted === true) {
-        await this.detach(me)
-        throw makeAbortError(signal)
-      }
-      const at = this.at.get(me)
-      if (at === undefined) return { done: true, value: undefined }
-      const chunk = this.chunks[at - this.base]
-      if (chunk !== undefined) {
-        this.at.set(me, at + 1)
-        this.trim()
-        return { done: false, value: chunk }
-      }
-      if (this.failed || this.done) {
-        await this.detach(me)
+  private async next(me: Reader, signal?: AbortSignal): Promise<IteratorResult<Uint8Array>> {
+    try {
+      while (me.flight !== null) {
+        if (signal?.aborted === true) throw makeAbortError(signal)
+        const at = me.at
+        if (at < this.size) {
+          const start = this.size - this.last.length
+          let chunk: Uint8Array
+          if (at === start) chunk = this.last
+          else {
+            let segment = this.replay.at(-1)
+            if (segment !== undefined && at < segment.base) segment = this.replay[0]
+            const count = Math.min(start - at, CHUNK_SIZE)
+            chunk =
+              segment === undefined
+                ? this.buffer().slice(at, at + count)
+                : await abortable(segment.spool.read(at - segment.base, count), signal)
+            if (!this.readers.has(me)) break
+            if (me.at !== at) continue
+            if (chunk.length === 0) throw new Error('short read from shared stream spool')
+          }
+          me.at += chunk.length
+          return { done: false, value: chunk }
+        }
         if (this.failed) throw this.error
-        return { done: true, value: undefined }
+        if (this.done) break
+        // Pass empty pulls on to the caller's cooperative yield budget.
+        const empty = await abortable(this.pull(), signal)
+        if (empty !== undefined && this.readers.has(me)) {
+          return { done: false, value: empty }
+        }
       }
-      try {
-        await abortable(this.pull(), signal)
-      } catch (err) {
-        await this.detach(me)
-        throw err
-      }
+    } catch (error) {
+      if (signal?.aborted === true) StreamFlight.drop(me)
+      else await this.detach(me)
+      throw error
     }
+    await this.detach(me)
+    return { done: true, value: undefined }
   }
 
-  private pull(): Promise<void> {
-    this.pulling ??= this.source
-      .next()
-      .then(async (next) => {
-        if (next.done !== true) {
-          this.add(next.value)
-          return
-        }
-        if (!this.over && !this.closed) await this.keep(concat(this.chunks))
-        this.done = true
-        this.leave()
-      })
-      .catch((err: unknown) => {
-        if (this.closed)
-          logger.debug?.(`shared stream failed after its readers left: ${String(err)}`)
-        this.failed = true
-        this.error = err
-        this.leave()
-      })
-      .finally(() => {
-        this.pulling = null
-      })
+  private pull(): Promise<Uint8Array | undefined> {
+    this.pulling ??= this.pullOne().finally(() => {
+      this.pulling = null
+    })
     return this.pulling
   }
 
-  private add(chunk: Uint8Array): void {
-    this.chunks.push(chunk)
-    this.size += chunk.byteLength
-    if (!this.over && this.size > this.budget) {
-      // shortcut: past the budget the chunks between the slowest and the
-      // fastest reader stay buffered; detach laggards to their own fetch if
-      // a stalled reader of a large file shows up.
-      this.over = true
+  private async pullOne(): Promise<Uint8Array | undefined> {
+    try {
+      const next = await this.source.next()
+      if (this.closed) return
+      if (next.done !== true) {
+        if (next.value.length === 0) return next.value
+        await this.add(next.value)
+        return
+      }
+      if (!this.over) {
+        const bytes = this.buffer()
+        await this.keep(bytes.length === this.size ? bytes : bytes.slice(0, this.size))
+      }
+      this.done = true
       this.leave()
-    }
-    this.trim()
-  }
-
-  private trim(): void {
-    if (!this.over || this.at.size === 0) return
-    const low = Math.min(...this.at.values()) - this.base
-    for (let at = this.freed; at < low; at += 1) this.chunks[at] = new Uint8Array(0)
-    this.freed = Math.max(this.freed, low)
-    if (this.freed * 2 > this.chunks.length) {
-      this.chunks.splice(0, this.freed)
-      this.base += this.freed
-      this.freed = 0
+    } catch (err) {
+      if (this.closed) logger.debug?.(`shared stream failed after its readers left: ${String(err)}`)
+      this.failed = true
+      this.error = err
+      this.leave()
+      await closeQuietly(this.source)
     }
   }
 
-  /**
-   * Take a reader off; the last to leave before the end closes the flight.
-   * A pull still running ends at the abort, and the close waits behind it.
-   */
-  private async detach(me: number): Promise<void> {
-    if (!this.at.delete(me)) return
-    this.trim()
-    if (this.at.size > 0 || this.done || this.failed) return
+  /** Pack the prefix once a reader or the cache needs it, or tiny chunks arrive. */
+  private buffer(end = this.size): Uint8Array {
+    const prefix = this.prefix
+    if (!Array.isArray(prefix) && prefix.length >= end) return prefix
+    const capacity = end === this.size ? end : Math.min(this.budget, Math.max(end, this.size * 2))
+    const bytes = new Uint8Array(capacity)
+    if (Array.isArray(prefix)) {
+      let at = 0
+      for (const block of prefix) {
+        bytes.set(block, at)
+        at += block.length
+      }
+    } else bytes.set(prefix)
+    this.prefix = bytes
+    return bytes
+  }
+
+  private async add(chunk: Uint8Array): Promise<void> {
+    // Live readers take the source chunk directly. Only a reader behind
+    // it needs replay, or the cache while the whole file still fits.
+    const end = this.size + chunk.length
+    if (end <= this.budget) {
+      // Retain whole blocks directly. A small view could pin a much larger allocation.
+      if (
+        Array.isArray(this.prefix) &&
+        chunk.length >= CHUNK_SIZE &&
+        chunk.buffer.byteLength === chunk.length
+      ) {
+        this.prefix.push(chunk)
+      } else this.buffer(end).set(chunk, this.size)
+    } else {
+      if (!this.over) {
+        this.over = true
+        this.leave()
+      }
+      let low = this.size
+      for (const reader of this.readers) low = Math.min(low, reader.at)
+      if (this.replay.length > 0 || low < this.size) await this.save(low)
+      if (this.prefix.length > 0) this.prefix = new Uint8Array()
+    }
+    if (!this.closed) {
+      this.last = chunk
+      this.size = end
+    }
+  }
+
+  private async release(): Promise<void> {
+    const segment = this.replay.shift()
+    try {
+      await segment?.spool.close()
+    } catch (error) {
+      logger.debug?.(`shared stream spool close failed: ${String(error)}`)
+    }
+  }
+
+  private async save(low: number): Promise<void> {
+    // Keep at most two segments. Once all readers have passed the older
+    // one we can retire it, even if they never quite catch the leader.
+    while (this.replay[0] !== undefined) {
+      const { base, spool } = this.replay[0]
+      if (base + spool.size > low || (low < this.size && spool.size < MEMORY_LIMIT)) break
+      await this.release()
+    }
+    if (low === this.size || this.closed) return
+    let tail = this.replay.at(-1)
+    if (tail === undefined) {
+      const spool = new ByteSpool()
+      this.replay.push({ base: low, spool })
+      const prior = this.prefix.length === 0 ? this.last : this.buffer().subarray(0, this.size)
+      await spool.append(prior.subarray(low - this.size))
+    } else {
+      if (this.replay.length === 1 && tail.spool.size >= MEMORY_LIMIT) {
+        tail = { base: this.size - this.last.length, spool: new ByteSpool() }
+        this.replay.push(tail)
+      }
+      const first = this.replay[0]
+      if (first !== undefined && first !== tail && tail.spool.memoryOnly) {
+        checkMemory(this.size - first.base)
+      }
+      await tail.spool.append(this.last)
+    }
+  }
+
+  private async detach(me: Reader): Promise<void> {
+    if (!this.readers.delete(me)) return
+    StreamFlight.dropped.unregister(me)
+    me.flight = null
+    if (this.readers.size > 0) return
     this.closed = true
-    this.leave()
-    this.stop.abort()
-    const closing = closeQuietly(this.source)
-    if (this.pulling === null) await closing
-    else void closing
+    this.last = this.prefix = new Uint8Array()
+    if (!this.done && !this.failed) {
+      this.leave()
+      this.stop.abort()
+      const closing = closeQuietly(this.source)
+      if (this.pulling === null) await closing
+      else void closing
+    }
+    while (this.replay.length > 0) await this.release()
   }
 }

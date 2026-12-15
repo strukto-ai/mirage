@@ -1,5 +1,5 @@
 {
-  "note": "Workspace configs both loaders must refuse. Python forbids extra keys on every config block (config.py's ConfigDict(extra='forbid')); the TypeScript loader mirrors those tables in server/src/config.ts. A config that loads in one language and not the other is the bug this fixture exists to catch, so the spellings here are Python's canonical snake_case ones \u2014 a camelCase alias TypeScript would otherwise accept for free is just as unportable as a typo. A case may name an `error`: a phrase both loaders' refusals must contain.",
+  "note": "Workspace configs both loaders must refuse. Python forbids extra keys on every config block (config.py's ConfigDict(extra='forbid')); the TypeScript loader mirrors those tables in server/src/config.ts. A config that loads in one language and not the other is the bug this fixture exists to catch, so the spellings here are Python's canonical snake_case ones — a camelCase alias TypeScript would otherwise accept for free is just as unportable as a typo. A case may name an `error`: a phrase both loaders' refusals must contain.",
   "cases": [
     {
       "name": "mount block: mount_point for mountpoint",
@@ -261,79 +261,89 @@
       }
     },
     {
-      "name": "clis entry: a cli names its machine",
+      "name": "tools entry: the source rejects an unknown kind",
       "config": {
         "mounts": {
           "/d": {
             "vfs": "ram"
           }
         },
-        "clis": {
+        "tools": {
           "sl": {
-            "cli": "slack"
+            "source": {
+              "command": "slack"
+            }
           }
         }
       }
     },
     {
-      "name": "clis entry: a script names its machine",
+      "name": "tools entry: a registration chooses one source",
       "config": {
         "mounts": {
           "/d": {
             "vfs": "ram"
           }
         },
-        "clis": {
+        "tools": {
           "sl": {
-            "script": "tool.py"
+            "source": {
+              "script": "tool.py",
+              "cli": "slack"
+            }
           }
         }
       }
     },
     {
-      "name": "clis entry: a cli takes no mode",
+      "name": "tools entry: a cli takes no mode",
       "config": {
         "mounts": {
           "/d": {
             "vfs": "ram"
           }
         },
-        "clis": {
+        "tools": {
           "sl": {
-            "cli": "slack",
-            "machine": "in_process",
+            "source": {
+              "cli": "slack"
+            },
             "mode": "write"
           }
         }
       }
     },
     {
-      "name": "clis entry: a cli runs on in_process only",
+      "name": "tools entry: a cli runs on in_process only",
       "config": {
         "mounts": {
           "/d": {
             "vfs": "ram"
           }
         },
-        "clis": {
+        "tools": {
           "sl": {
-            "cli": "slack",
+            "source": {
+              "cli": "slack"
+            },
             "machine": "host"
           }
         }
       }
     },
     {
-      "name": "clis entry: a cli takes no runtime",
+      "name": "tools entry: a cli takes no runtime",
       "config": {
         "mounts": {
           "/d": {
             "vfs": "ram"
           }
         },
-        "clis": {
+        "tools": {
           "sl": {
-            "cli": "slack",
+            "source": {
+              "cli": "slack"
+            },
             "machine": "in_process",
             "runtime": "monty"
           }
@@ -341,32 +351,36 @@
       }
     },
     {
-      "name": "clis entry: a script runs on in_process, worker or host",
+      "name": "tools entry: a script only runs on in_process or host",
       "config": {
         "mounts": {
           "/d": {
             "vfs": "ram"
           }
         },
-        "clis": {
+        "tools": {
           "tool": {
-            "script": "tool.py",
+            "source": {
+              "script": "tool.py"
+            },
             "machine": "docker"
           }
         }
       }
     },
     {
-      "name": "clis entry: a script on a host takes no runtime",
+      "name": "tools entry: a script on a host takes no runtime",
       "config": {
         "mounts": {
           "/d": {
             "vfs": "ram"
           }
         },
-        "clis": {
+        "tools": {
           "tool": {
-            "script": "tool.py",
+            "source": {
+              "script": "tool.py"
+            },
             "machine": "host",
             "runtime": "monty"
           }
@@ -1439,6 +1453,56 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    {
+      "name": "tools entry: an unknown exposure setting is refused",
+      "config": {
+        "mounts": {},
+        "tools": {
+          "repo": {
+            "source": {
+              "cli": "git"
+            },
+            "expose": {
+              "codeMode": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "tools entry: a program requires a named machine",
+      "config": {
+        "mounts": {},
+        "tools": {
+          "repo": {
+            "source": {
+              "program": "/opt/repo"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "tools entry: a remote interpreter cannot run a sandbox executable",
+      "config": {
+        "mounts": {},
+        "machines": {
+          "box": {
+            "provider": "remote",
+            "runtime": "monty",
+            "url": "https://example.com"
+          }
+        },
+        "tools": {
+          "repo": {
+            "source": {
+              "program": "/opt/repo"
+            },
+            "machine": "box"
           }
         }
       }

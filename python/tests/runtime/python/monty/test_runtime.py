@@ -24,7 +24,7 @@ from mirage.runtime.binding import answer_of
 from mirage.runtime.python import MontyRuntime
 from mirage.runtime.python.monty.config import MontyConfig, remote_url
 from mirage.runtime.python.monty.constants import REMOTE_REQUEST_TIMEOUT
-from mirage.runtime.types import Program, RunAnswer
+from mirage.runtime.types import CommandRuntime, Program, RunAnswer
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
@@ -266,6 +266,65 @@ async def test_monty_runs_off_loop_and_cancellation_halts():
     assert result.stdout == b"42\n"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("end", ["cancel", "exit", "error"])
+async def test_monty_stops_in_flight_functions_when_the_run_ends(end):
+    rt = MontyRuntime()
+    entered, cancelled, release = (
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+    )
+
+    async def pending(_given):
+        entered.set()
+        try:
+            await release.wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    async def finish(_given):
+        await entered.wait()
+        if end == "error":
+            raise RuntimeError("failed")
+
+    async def sink(_data):
+        await asyncio.wait_for(cancelled.wait(), 5)
+
+    code = {
+        "cancel": "await pending()",
+        "exit": "pending()\nawait finish()\nprint('done')\nraise SystemExit",
+        "error": "import asyncio\nawait asyncio.gather(pending(), finish())",
+    }[end]
+    runtime = CommandRuntime(functions={"pending": pending, "finish": finish})
+    run = asyncio.create_task(
+        rt.interpret(
+            await rt.engine(),
+            Program(code=code),
+            Context(runtime=runtime),
+            sink,
+            sink,
+        )
+    )
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        if end == "cancel":
+            run.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await run
+        else:
+            result = await asyncio.wait_for(run, 5)
+            assert result.exit_code == (1 if end == "error" else 0)
+        assert cancelled.is_set()
+    finally:
+        release.set()
+        if not run.done():
+            run.cancel()
+            await asyncio.gather(run, return_exceptions=True)
+        await rt.close()
+
+
 def test_monty_missing_extra_raises(monkeypatch):
     import mirage.runtime.python.monty.loader as monty_module
 
@@ -300,6 +359,82 @@ async def test_a_bound_run_takes_the_callers_cwd_not_the_sessions():
         cwd = PathSpec.from_str_path("/data/sub")
         explicit = await _execute(runtime, code, cwd=cwd)
         assert explicit.stdout == b"/data/sub\n"
+    finally:
+        await ws.close()
+
+
+# Monty hands a binary write its position: the bytes land there.
+@pytest.mark.asyncio
+async def test_a_binary_write_lands_where_the_program_seeks():
+    ws = Workspace(
+        {"/data": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[MontyRuntime()],
+    )
+    code = (
+        'f = open("/data/f", "wb")\n'
+        'f.write(b"hello")\n'
+        "f.seek(1)\n"
+        'print(f.write(b"E"))\n'
+        "f.close()\n"
+        'print(open("/data/f", "rb").read())'
+    )
+    try:
+        io = await ws.shell(f"python3 -c '{code}'")
+        assert (io.exit_code, await io.stdout_str()) == (0, "1\nb'hEllo'\n")
+    finally:
+        await ws.close()
+
+
+# An empty write lands nowhere, so it is not refused for starting past
+# the end.
+@pytest.mark.asyncio
+async def test_an_empty_write_past_the_end_writes_nothing():
+    ws = Workspace(
+        {"/data": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[MontyRuntime()],
+    )
+    code = (
+        'f = open("/data/f", "wb")\n'
+        'f.write(b"ab")\n'
+        "f.seek(5)\n"
+        'print(f.write(b""))\n'
+        "f.close()\n"
+        'print(open("/data/f", "rb").read())'
+    )
+    try:
+        io = await ws.shell(f"python3 -c '{code}'")
+        assert (io.exit_code, await io.stdout_str()) == (0, "0\nb'ab'\n")
+    finally:
+        await ws.close()
+
+
+# Monty opens `w+b`, the one update mode it has: a read sees what the
+# handle wrote, and a write after a seek lands in place.
+@pytest.mark.asyncio
+async def test_a_binary_update_handle_reads_what_it_wrote():
+    ws = Workspace(
+        {"/data": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[MontyRuntime()],
+    )
+    code = (
+        'f = open("/data/f", "w+b")\n'
+        'f.write(b"abc")\n'
+        "f.seek(0)\n"
+        "print(f.read())\n"
+        "f.seek(1)\n"
+        'print(f.write(b"Z"))\n'
+        "f.close()\n"
+        'print(open("/data/f", "rb").read())'
+    )
+    try:
+        io = await ws.shell(f"python3 -c '{code}'")
+        assert (io.exit_code, await io.stdout_str()) == (
+            0,
+            "b'abc'\n1\nb'aZc'\n",
+        )
     finally:
         await ws.close()
 

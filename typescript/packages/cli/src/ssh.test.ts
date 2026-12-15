@@ -225,14 +225,15 @@ describe('mirage ssh-proxy, where the server carries no SSH', () => {
   }, 20_000)
 
   it('says a server it cannot reach is unreachable, with or without a login', async () => {
+    // The port stays held for the test, each connection dropped unanswered:
+    // a released port can go to the next server another test file starts.
     const gone = createServer()
+    gone.on('connection', (socket) => {
+      socket.destroy()
+    })
+    fronts.push(gone)
     await new Promise<void>((resolve) => gone.listen(0, '127.0.0.1', resolve))
     const port = (gone.address() as AddressInfo).port
-    await new Promise<void>((resolve) => {
-      gone.close(() => {
-        resolve()
-      })
-    })
     const signedIn = new DaemonClient({
       context: 'default',
       url: `http://127.0.0.1:${String(port)}`,

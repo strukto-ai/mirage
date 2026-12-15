@@ -100,3 +100,103 @@ html.dark pre[language="diff"] .line:has(> span:first-child[style*="#B5CEA8" i])
 html.dark pre[language="diff"] .line:has(> span:first-child[style*="#CE9178" i]) {
   background: rgb(248 113 113 / 0.12);
 }
+
+.vfs-index {
+  display: flex;
+  flex-direction: column;
+  margin-block: 1rem;
+  --rule: rgb(128 128 128 / 0.2);
+}
+
+.vfs-filter { display: contents; }
+.vfs-filter > button { order: 1; }
+.vfs-index [hidden],
+.vfs-index:has(button[aria-expanded="false"]) > .vfs-service:nth-of-type(n+6) { display: none; }
+
+.vfs-service {
+  position: relative;
+  border-bottom: 1px solid var(--rule);
+}
+
+.vfs-service > details {
+  background: none;
+  border: none;
+  border-radius: 0;
+  margin: 0;
+}
+
+.vfs-service summary {
+  min-height: 3.5rem;
+  padding: .75rem 5rem .75rem 0;
+}
+
+.vfs-service [data-component-part="accordion-title"] {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.vfs-service [data-component-part="accordion-content"] {
+  margin: 0 0 .75rem;
+  font-size: .875rem;
+  line-height: 1.25rem;
+}
+
+.vfs-service > a {
+  position: absolute;
+  top: .75rem;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: .375rem;
+  border: 0;
+  box-shadow: none;
+}
+
+.vfs-service > a:not(:last-child) { right: 2.5rem; }
+.vfs-service > a:hover { background: var(--rule); }
+.vfs-service img {
+  object-fit: contain;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+}
+
+.vfs-service ul {
+  padding: 0;
+  margin: 0;
+}
+
+.vfs-service li {
+  display: grid;
+  grid-template-columns: minmax(7.5rem, max-content) minmax(0, 1fr);
+  align-items: center;
+  gap: 1rem;
+  margin: 0;
+  padding: .625rem 0;
+}
+
+.vfs-service li::before { content: none; }
+.vfs-service li + li { border-top: 1px solid var(--rule); }
+
+.vfs-service li > span:first-child {
+  display: grid;
+  gap: .375rem;
+  padding: 0 .75rem 0 1.75rem;
+  border-right: 1px solid var(--rule);
+}
+
+.vfs-service li code {
+  padding: 0;
+  font-size: .8125rem;
+  font-weight: 400;
+  line-height: 1.25rem;
+  background: none;
+  white-space: pre;
+}
+
+@media (max-width: 640px) {
+  .vfs-service li { grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr); gap: .75rem; }
+  .vfs-service li > span:first-child { padding-left: .75rem; }
+}

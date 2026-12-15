@@ -136,13 +136,25 @@ describe('cloneWorkspaceWithOverride', () => {
   })
 
   it.each([['fx'], { fx: 'new' }, { fx: { token: 'new' } }])(
-    'refuses override clis of %j',
+    'refuses override tools of %j',
     (value) => {
       expect(() =>
-        overrideClis({ clis: value as unknown as NonNullable<OverrideShape['clis']> }),
+        overrideClis({ tools: value as unknown as NonNullable<OverrideShape['tools']> }),
       ).toThrow()
     },
   )
+
+  it('restores tool sources under their installed names', () => {
+    const tools = {
+      deepwiki: { source: { mcp: 'https://example.test' }, expose: { cli: 'wiki' } },
+      api: { source: { openapi: './spec.yaml' }, config: { base_url: 'https://example.test' } },
+    }
+    expect(overrideClis({ tools })).toEqual({
+      wiki: { url: 'https://example.test' },
+      api: { spec: './spec.yaml', base_url: 'https://example.test' },
+    })
+    expect(() => overrideClis({ tools: { ...tools, wiki: { config: {} } } })).toThrow(/duplicate/)
+  })
 
   it('keeps the recorded system_time without one', () => {
     expect(overrideSystemTime(null)).toBeUndefined()

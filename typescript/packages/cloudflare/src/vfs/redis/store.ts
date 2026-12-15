@@ -14,7 +14,12 @@
 
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import type { RedisRestore, RedisStoreLike } from '@struktoai/mirage-core/vfs/redis/store'
-import { READ_FILES_SCRIPT, TRUNCATE_SCRIPT } from '@struktoai/mirage-core/vfs/redis/constants'
+import {
+  KEY_BATCH,
+  READ_FILES_SCRIPT,
+  SCAN_COUNT,
+  TRUNCATE_SCRIPT,
+} from '@struktoai/mirage-core/vfs/redis/constants'
 import { escapeGlob } from '@struktoai/mirage-core/vfs/redis/store'
 import { RespClient, RespError, type Connect, type RespArg, type RespReply } from './resp.ts'
 
@@ -25,9 +30,6 @@ export interface RedisStoreOptions {
   connect: Connect
 }
 
-const SCAN_COUNT = 1000
-// A DEL names at most this many keys, so one command stays small.
-const KEY_BATCH = 500
 const DECODER = new TextDecoder()
 
 function text(reply: RespReply): string | null {
@@ -136,11 +138,15 @@ export class RedisStore implements RedisStoreLike {
     return keys
   }
 
-  async *scanPaths(prefix: string): AsyncIterable<[string, boolean]> {
+  async *scanFiles(prefix: string): AsyncIterable<string> {
     const head = this.fk('')
     for await (const key of this.scanKeys(escapeGlob(head + prefix) + '*')) {
-      yield [key.slice(head.length), false]
+      yield key.slice(head.length)
     }
+  }
+
+  async *scanPaths(prefix: string): AsyncIterable<[string, boolean]> {
+    for await (const path of this.scanFiles(prefix)) yield [path, false]
     for await (const key of this.scanKeys(escapeGlob(prefix) + '*', this.dk())) yield [key, true]
   }
 
@@ -231,13 +237,18 @@ export class RedisStore implements RedisStoreLike {
   }
 
   async listFiles(prefix = ''): Promise<string[]> {
-    const head = `${this.keyPrefix}file:`
-    const keys = await this.scan(`${escapeGlob(`${head}${prefix}`)}*`)
-    return keys.map((key) => key.slice(head.length)).sort(compareCodePoints)
+    const result: string[] = []
+    for await (const path of this.scanFiles(prefix)) result.push(path)
+    return result.sort(compareCodePoints)
   }
 
   async fileLen(path: string): Promise<number> {
     return Number(await this.call('STRLEN', this.fk(path)))
+  }
+
+  async sumLengths(paths: readonly string[]): Promise<number> {
+    const replies = await this.pipeline(paths.map((path) => ['STRLEN', this.fk(path)]))
+    return replies.reduce<number>((sum, reply) => sum + Number(reply), 0)
   }
 
   async hasDir(path: string): Promise<boolean> {

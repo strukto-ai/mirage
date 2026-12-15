@@ -13,13 +13,15 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { currentCaller } from '../../../context/session_context.ts'
+import { memoryRoom } from '../../../io/memory.ts'
 import { closeQuietly, ensureStream } from '../../../io/stream.ts'
 import type { ByteSource } from '../../../io/types.ts'
+import { YieldBudget } from '../../../io/yield_budget.ts'
 import { byteView, utf8Locale } from '../../../shell/bytes.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { bomOf } from '../../../utils/encoding.ts'
 import { BINARY_EXTENSIONS, getExtension } from '../../../utils/filetype.ts'
-import { CycleError, globPrefixMatch } from '../../../utils/path.ts'
+import { CycleError, globPrefixMatch, parent } from '../../../utils/path.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
@@ -27,34 +29,50 @@ import { isFsError } from '../../../errors/fs.ts'
 import { revisionFor } from '../../../observe/context.ts'
 import { PolicyDenied } from '../../../policy/errors.ts'
 import { FileType, type FileStat, type PathSpec, type ReadStreamFn } from '../../../types.ts'
+import { READ_AHEAD_BYTES } from '../../../workspace/dispatcher/read_batch.ts'
+import type { FileBatch } from '../../../workspace/dispatcher/search_batch.ts'
 import type { Context, WalkCharge } from '../../config.ts'
 import { WalkLimitError } from '../../../errors/types.ts'
 import type { LinkView, MountView } from '../../../view/types.ts'
+import { readerOf } from '../../../workspace/files.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 
+import { OPERAND_CONCURRENCY } from '../constants.ts'
 import { parseFlags as parseGrepFlags } from '../generic/grep.ts'
 import type { GrepFlags } from '../grep_binary.ts'
 import { UsageError } from '../../errors.ts'
-import { parseFlags as parseRgFlags, type RgFlags } from '../generic/rg.ts'
+import { isImplicitCwd, parseFlags as parseRgFlags, type RgFlags } from '../generic/rg.ts'
 import { searchTerms } from '../grep_pushdown.ts'
 import { foldsCase } from '../rg_search.ts'
-import { compiledTerms, openRg, type Compiled } from '../rg_stream.ts'
+import {
+  compiledTerms,
+  groupedLiterals,
+  openRg,
+  type Compiled,
+  type SearchHints,
+} from '../rg_stream.ts'
 import { compilePattern, patternArg } from '../grep_pattern.ts'
 import type { SearchTerms } from '../types.ts'
-import { crossesMounts, linksOf, mountRoot, mountsOf, mountView } from '../utils/links.ts'
+import {
+  crossesMounts,
+  linksOf,
+  mountRoot,
+  mountsOf,
+  mountView,
+  ownOutput,
+} from '../utils/links.ts'
+import { treeWalk, type WalkCall } from '../utils/tree.ts'
 import { dispatchedCall, type CommandFiles } from './files.ts'
 import { getLogger } from '../../../utils/log.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic_bind.search')
 
 /**
- * What a grep line asks the mount's search; null when it must read every
- * file: -v, -f, or no plain text of three characters every match holds (under
- * -i, a word with a non-ASCII letter, or with i, k or s when case folds by
- * Unicode, counts as none). `f` is the line's flags, parsed. Throws the
- * refusal grep itself would print for a bad pattern. Mirrors Python's
- * `grep_terms`.
+ * Return grep's candidate terms when they cover every possible match.
+ * Pending -f paths prevent pruning. Once loaded, the patterns join -e
+ * and an empty path list preserves the zero-pattern case.
+ * Throws the refusal grep itself would print for a bad pattern.
  */
 export function grepTerms(
   f: GrepFlags,
@@ -64,7 +82,7 @@ export function grepTerms(
 ): SearchTerms | null {
   const pattern = patternArg(texts, fl)
   if (f.invert) return null
-  if (pattern === null || fl.raw('file') !== undefined) return null
+  if (pattern === null || fl.asPaths('file').length > 0) return null
   const matcher = compilePattern(
     byteView(pattern, utf8),
     f.ignoreCase,
@@ -100,10 +118,10 @@ export function grepTerms(
 }
 
 /**
- * What an rg line asks the mount's search; null when it must read every file:
+ * The grouped and legacy queries for rg. Both are null when it must read every file:
  * -v or --passthru, a listing of files that do not match
  * (--files-without-match, -c or --count-matches with --include-zero, without
- * -q; --stats, --json), -L, -z, --pre, -E naming an encoding, -f, or no plain
+ * -q; --stats, --json), -L, -z, --pre, -E naming an encoding, unresolved -f, or no plain
  * text every match holds. `f` is the line's flags, parsed. Throws the refusal
  * rg itself would print for a bad pattern. Mirrors Python's `rg_terms`.
  */
@@ -111,22 +129,23 @@ export async function rgTerms(
   f: RgFlags,
   fl: FlagView,
   texts: string[],
-): Promise<SearchTerms | null> {
+  grouped: boolean,
+): Promise<[SearchTerms | null, SearchTerms | null]> {
   const pattern = patternArg(texts, fl)
-  if (f.invert || f.passthru) return null
+  if (f.invert || f.passthru) return [null, null]
   if (!f.quiet && (f.filesWithoutMatch || (f.includeZero && (f.countOnly || f.countMatches)))) {
-    return null
+    return [null, null]
   }
-  if (f.stats === true || f.json === true) return null
-  if (f.follow) return null
+  if (f.stats === true || f.json === true) return [null, null]
+  if (f.follow) return [null, null]
   if (
     f.searchZip === true ||
     (f.pre ?? null) !== null ||
     !['auto', 'none'].includes(f.encoding ?? 'auto')
   ) {
-    return null
+    return [null, null]
   }
-  if (pattern === null || fl.raw('file') !== undefined) return null
+  if (pattern === null || fl.asPaths('file').length > 0) return [null, null]
   const program = await openRg(pattern, false, f)
   let compiled: Compiled
   try {
@@ -134,12 +153,28 @@ export async function rgTerms(
   } finally {
     program.stream.close()
   }
-  if (!compiled.pcre) {
-    const terms = compiled.terms
+  let hints = compiled.terms
+  if (compiled.pcre) {
+    const ignoreCase = foldsCase(pattern, f.fixedString, f)
+    const found = searchTerms(
+      pattern,
+      hints === null ? null : hints.texts,
+      ignoreCase && f.unicode,
+      f.fixedString,
+      f.wholeWord,
+      f.lineRegexp,
+      ignoreCase,
+    )
+    hints =
+      found === null ? null : { texts: found[0], whole_word: found[1], ignore_case: ignoreCase }
+  }
+
+  const query = (terms: SearchHints | null): SearchTerms | null => {
     if (terms === null || terms.texts.some((term) => term.includes('\n'))) return null
     return {
       texts: terms.texts,
-      wholeWord: terms.whole_word,
+      // --no-unicode -w can match inside a Unicode word (NEEDLEſ).
+      wholeWord: terms.whole_word && (f.unicode || f.lineRegexp),
       ignoreCase: terms.ignore_case,
       lineOutput: !(
         f.lineNumbers ||
@@ -155,38 +190,9 @@ export async function rgTerms(
       readsBinary: f.text || f.nullData || f.binary,
     }
   }
-  const ignoreCase = foldsCase(pattern, f.fixedString, f)
-  const terms = compiled.terms
-  const found = searchTerms(
-    pattern,
-    terms === null ? null : terms.texts,
-    ignoreCase && f.unicode,
-    f.fixedString,
-    f.wholeWord,
-    f.lineRegexp,
-    ignoreCase,
-  )
-  // -U matches across lines, so a text with a line break in it is no line's
-  // to find.
-  if (found === null || (f.multiline === true && found[0].some((text) => text.includes('\n'))))
-    return null
-  return {
-    texts: found[0],
-    wholeWord: found[1],
-    ignoreCase,
-    lineOutput: !(
-      f.lineNumbers ||
-      f.byteOffsets ||
-      f.column ||
-      f.vimgrep ||
-      f.contextAfter > 0 ||
-      f.contextBefore > 0 ||
-      f.stopOnNonmatch ||
-      f.nullData ||
-      f.multiline === true
-    ),
-    readsBinary: f.binary,
-  }
+  const legacy = query(hints)
+  const full = grouped ? query(groupedLiterals(pattern, f)) : null
+  return [full ?? legacy, legacy]
 }
 
 /**
@@ -206,6 +212,28 @@ export function candidateReads(
       if (chunk.length > 0) yield chunk
     }
   }
+}
+
+/** Use matching lines directly only when the command needs no offsets or context. */
+async function candidateLines(
+  files: CommandFiles,
+  path: PathSpec,
+  terms: SearchTerms,
+  dropsMark: boolean,
+): Promise<ByteSource | null> {
+  const lines = files.linesContaining
+  const ignoreCase = { ignoreCase: terms.ignoreCase }
+  const [only] = terms.texts
+  if (terms.lineOutput && terms.texts.length === 1 && only !== undefined) {
+    const found = await lines(path, only, ignoreCase)
+    return found !== null && dropsMark ? await unmarked(found) : found
+  }
+  for (const text of terms.texts) {
+    const answer = await lines(path, text, ignoreCase)
+    if (answer === null) return null
+    if (await holdsLine(answer)) return null
+  }
+  return new Uint8Array(0)
 }
 
 /**
@@ -302,12 +330,17 @@ export function cappedReads(
   mounts: MountView | undefined,
   links?: LinkView,
   chargeWalkRead?: WalkCharge,
-): [ReadStreamFn, (p: PathSpec) => void] {
+): [ReadStreamFn, (p: PathSpec, indexed: boolean) => void] {
   const limits = new Map<string, number>()
+  const indexedLimits = new Map<string, number>()
   if (mounts?.walkLimit !== undefined) {
     for (const d of operands) {
       try {
-        limits.set(d.virtual, mounts.walkLimit(links?.resolve(d.virtual) ?? d.virtual))
+        const virtual = links?.resolve(d.virtual) ?? d.virtual
+        const limit = mounts.walkLimit(virtual)
+        limits.set(d.virtual, limit)
+        const bound = mounts.searchLimit?.(virtual)
+        if (bound != null && bound !== limit) indexedLimits.set(d.virtual, bound)
       } catch (error) {
         if (!(error instanceof CycleError)) throw error
         logger.debug?.(`Search limit for ${d.virtual}: ${String(error)}`)
@@ -315,20 +348,28 @@ export function cappedReads(
     }
   }
   const capped = operands
-    .filter((d) => chargeWalkRead !== undefined || (limits.get(d.virtual) ?? -1) >= 0)
+    .filter(
+      (d) =>
+        chargeWalkRead !== undefined ||
+        (limits.get(d.virtual) ?? -1) >= 0 ||
+        (indexedLimits.get(d.virtual) ?? -1) >= 0,
+    )
     .sort((a, b) => rstripSlash(b.virtual).length - rstripSlash(a.virtual).length)
   const named = new Set(operands.map((d) => d.virtual))
   const taken = new Map<string, number>()
+  const indexedTaken = new Map<string, number>()
   const charged = new Set<string>()
-  const charge = (p: PathSpec): void => {
+  const charge = (p: PathSpec, indexed: boolean): void => {
     if (named.has(p.virtual) || charged.has(p.virtual)) return
     for (const d of capped) {
       if (!p.virtual.startsWith(`${rstripSlash(d.virtual)}/`)) continue
-      const limit = limits.get(d.virtual) ?? -1
-      const count = taken.get(d.virtual) ?? 0
-      if (chargeWalkRead !== undefined) chargeWalkRead(d, limit, count)
-      else if (count >= limit) throw new WalkLimitError(d, limit)
-      taken.set(d.virtual, count + 1)
+      const separate = indexed && indexedLimits.has(d.virtual)
+      const limit = (separate ? indexedLimits : limits).get(d.virtual) ?? -1
+      const counts = separate ? indexedTaken : taken
+      const count = counts.get(d.virtual) ?? 0
+      if (chargeWalkRead !== undefined) chargeWalkRead(d, limit, count, separate)
+      else if (limit >= 0 && count >= limit) throw new WalkLimitError(d, limit, separate)
+      counts.set(d.virtual, count + 1)
       charged.add(p.virtual)
       return
     }
@@ -336,89 +377,163 @@ export function cappedReads(
   if (capped.length === 0) return [stream, charge]
   return [
     async function* (p: PathSpec): AsyncIterable<Uint8Array> {
-      charge(p)
+      charge(p, false)
       yield* stream(p)
     },
     charge,
   ]
 }
 
-/**
- * Directory listings for a positive recursive search with one required literal on a
- * mount that can rule out whole branches. Rust still matches each candidate.
- * The dispatcher declines when any omitted file would need an individual
- * access or cache check. Only -r may skip namespace links.
- */
-export async function matchingTree(
-  files: CommandFiles,
-  paths: PathSpec[],
-  texts: string[],
-  ctx: Context,
-): Promise<Map<string, string[]> | null> {
-  const [root] = paths
-  if (
-    paths.length !== 1 ||
-    root?.pattern !== null ||
-    root.dotted !== null ||
-    root.walkError !== null ||
-    !files.answers('files_containing')
+function searchScope(scope: PathSpec, links: LinkView | undefined): boolean {
+  return (
+    scope.pattern === null &&
+    (scope.dotted === null || scope.dotted === `${scope.virtual}/`) &&
+    scope.walkError === null &&
+    !linked(links, scope.virtual)
   )
-    return null
-  const fl = new FlagView(ctx.flags, specOf('grep'))
-  // Counts and -L can print a row for a nonmatch. An output file in the
-  // tree may itself need a diagnostic even when it cannot match.
-  if (fl.raw('file') !== undefined || currentCaller().outputFile !== null) return null
-  let flags: GrepFlags
-  let text = patternArg(texts, fl)
-  try {
-    flags = parseGrepFlags(fl)
-    if (
-      !flags.recursive ||
-      flags.dereference ||
-      flags.countOnly ||
-      flags.invert ||
-      flags.filesWithoutMatch
-    )
-      return null
-    if (!flags.fixedString) {
-      const terms = grepTerms(flags, fl, texts, utf8Locale(ctx.env))
-      text = terms?.texts.length === 1 ? (terms.texts[0] ?? null) : null
-    }
-  } catch (err) {
-    if (!(err instanceof UsageError)) throw err
-    logger.debug?.(`grep search left to the scan: ${err.message}`)
-    return null
+}
+
+/** Find operands with walking disabled and a configured search limit. */
+function indexOnlyOperands(paths: readonly PathSpec[], mounts: MountView | undefined): Set<string> {
+  const roots = new Set<string>()
+  if (mounts?.walkLimit === undefined || mounts.searchLimit === undefined) return roots
+  for (const path of paths) {
+    if (mounts.walkLimit(path.virtual) === 0 && mounts.searchLimit(path.virtual) != null)
+      roots.add(path.virtual)
   }
-  const links = linksOf(ctx)
-  if (
-    !text ||
-    text.includes('\n') ||
-    linked(links, root.virtual) ||
-    (await directories(files, paths)).length === 0
+  return roots
+}
+
+/** Choose explicit, unambiguous roots that do not overlap other operands. */
+function independentScopes(
+  dirs: readonly PathSpec[],
+  links: LinkView | undefined,
+  rg: boolean,
+): Set<string> {
+  const scopes = new Set(dirs.map((dir) => dir.virtual))
+  const eligible = new Set(scopes)
+  for (const dir of dirs) {
+    if (!searchScope(dir, links) || (rg && isImplicitCwd(dir))) eligible.delete(dir.virtual)
+
+    // A listing has no originating operand. Keep overlapping roots on
+    // the ordinary walk so one answer cannot hide another scope.
+    let ancestor = dir.virtual
+    while (ancestor !== '/') {
+      ancestor = parent(ancestor)
+      if (scopes.has(ancestor)) {
+        eligible.delete(ancestor)
+        eligible.delete(dir.virtual)
+        break
+      }
+    }
+  }
+  return eligible
+}
+
+function pruneGrep(flags: GrepFlags): boolean {
+  return (
+    flags.recursive &&
+    !flags.dereference &&
+    !flags.countOnly &&
+    !flags.invert &&
+    !flags.filesWithoutMatch
   )
-    return null
+}
+
+/** The existing single-literal grep shortcut for a complete legacy index. */
+async function legacyTree(
+  files: CommandFiles,
+  root: PathSpec,
+  flags: GrepFlags,
+  fl: FlagView,
+  texts: string[],
+  terms: SearchTerms | null,
+  links: LinkView | undefined,
+): Promise<Map<string, string[]> | null> {
+  const text =
+    flags.fixedString && !flags.ignoreCase
+      ? patternArg(texts, fl)
+      : terms?.texts.length === 1
+        ? terms.texts[0]
+        : null
+  if (!text || text.includes('\n')) return null
   const hits = await files.filesContaining(root, text, {
     wholeWord: false,
     ignoreCase: flags.ignoreCase,
     prune: true,
   })
-  if (hits === null) return null
-  const base = rstripSlash(root.virtual) || '/'
+  return hits === null
+    ? null
+    : candidateTree(
+        root.virtual,
+        hits.map((hit) => hit.virtual),
+        links,
+      )
+}
+
+/** Name the candidate files and the directories that lead to them. */
+function candidateTree(
+  root: string,
+  hits: Iterable<string>,
+  links: LinkView | undefined,
+): Map<string, string[]> | null {
+  const base = rstripSlash(root) || '/'
   const prefix = rstripSlash(base) + '/'
   const tree = new Map<string, Set<string>>()
-  for (const hit of hits) {
-    let child = hit.virtual
+  for (let child of hits) {
     if (!child.startsWith(prefix) || linked(links, child)) return null
     while (child !== base) {
-      const parent = child.slice(0, child.lastIndexOf('/')) || '/'
-      const siblings = tree.get(parent) ?? new Set<string>()
+      const folder = parent(child)
+      const siblings = tree.get(folder) ?? new Set<string>()
       if (siblings.has(child)) break
       siblings.add(child)
-      tree.set(parent, siblings)
-      child = parent
+      tree.set(folder, siblings)
+      child = folder
     }
   }
   return new Map([...tree].map(([dir, children]) => [dir, [...children].sort(compareCodePoints)]))
+}
+
+/** Whether a directory index can rule out this file on a miss. */
+function indexCovers(
+  path: PathSpec,
+  key: string,
+  named: ReadonlySet<string>,
+  globs: readonly string[] | null,
+  terms: SearchTerms,
+): boolean {
+  return (
+    !named.has(path.virtual) &&
+    revisionFor(path.virtual) === null &&
+    !(terms.readsBinary && BINARY_EXTENSIONS.has(getExtension(path.virtual) ?? '')) &&
+    (globs === null || globs.some((glob) => globPrefixMatch(key, glob)))
+  )
+}
+
+/** Ask once per distinct scope, sharing one allowance across operands. */
+async function searchBatches(
+  files: CommandFiles,
+  dirs: readonly PathSpec[],
+  links: LinkView | undefined,
+  terms: SearchTerms,
+  options: { pruneScopes: ReadonlySet<string>; redirected: boolean },
+): Promise<Map<string, FileBatch>> {
+  const scopes = new Map(dirs.filter((d) => searchScope(d, links)).map((d) => [d.virtual, d]))
+  const batches = new Map<string, FileBatch>()
+  if (scopes.size === 0) return batches
+  const budget = Math.min(READ_AHEAD_BYTES, memoryRoom() ?? READ_AHEAD_BYTES)
+  const allowance = options.redirected ? 0 : Math.floor(budget / scopes.size)
+  for (const scope of scopes.values()) {
+    const batch = await files.searchFiles(scope, {
+      texts: terms.texts,
+      whole_word: terms.wholeWord,
+      ignore_case: terms.ignoreCase,
+      inline_bytes: allowance,
+      prune: options.pruneScopes.has(scope.virtual) && !terms.readsBinary,
+    })
+    if (batch !== null) batches.set(scope.virtual, batch)
+  }
+  return batches
 }
 
 /**
@@ -457,30 +572,33 @@ export async function ruledOut(
       : !files.answers('files_containing')
   )
     return null
-  let answers: (PathSpec[] | null)[]
+  const found = new Set<string>()
+  const scopes = new Map(dirs.map((dir) => [dir.virtual, dir]))
+  const texts = new Set(terms.texts)
+  const opts = { wholeWord: terms.wholeWord, ignoreCase: terms.ignoreCase }
+  const batch: Promise<PathSpec[] | null>[] = []
+  let remaining = scopes.size * texts.size
   try {
-    answers = await Promise.all(
-      dirs.flatMap((scope) =>
-        terms.texts.map((text) =>
-          files.filesContaining(scope, text, {
-            wholeWord: terms.wholeWord,
-            ignoreCase: terms.ignoreCase,
-          }),
-        ),
-      ),
-    )
+    for (const scope of scopes.values()) {
+      for (const text of texts) {
+        batch.push(files.filesContaining(scope, text, opts))
+        remaining -= 1
+        if (batch.length < OPERAND_CONCURRENCY && remaining > 0) continue
+        for (const answer of await Promise.all(batch)) {
+          if (answer === null) return null
+          for (const hit of answer) found.add(hit.vfsPath.toLowerCase())
+        }
+        batch.length = 0
+      }
+    }
   } catch (err) {
     if (!(err instanceof PolicyDenied)) throw err
     logger.debug?.(`search refused, reading each file: ${String(err)}`)
     return null
   }
-  const found = new Set<string>()
-  for (const answer of answers) {
-    if (answer === null) return null
-    for (const hit of answer) found.add(hit.vfsPath.toLowerCase())
-  }
   const links = linksOf(ctx)
-  const asked = new Set(dirs.map((dir) => view?.rootOf(dir.virtual)))
+  const reader = crossing ? readerOf(vfs) : null
+  const asked = new Set(crossing ? [...scopes.keys()].map((path) => view?.rootOf(path)) : [])
   const served = mountRoot(ctx)
   const covered = mountsOf(ctx)?.searchable(first.virtual) ?? null
   return async (path) => {
@@ -491,15 +609,11 @@ export async function ruledOut(
     if (crossing && !asked.has(root)) return false
     const key = mountKey(path.virtual, root === undefined ? served : rstripSlash(root))
     const searchable = crossing ? (view?.searchable(path.virtual) ?? null) : covered
-    if (
-      named.has(path.virtual) ||
-      revisionFor(path.virtual) !== null ||
-      (terms.readsBinary && BINARY_EXTENSIONS.has(getExtension(path.virtual) ?? '')) ||
-      found.has(key.toLowerCase()) ||
-      !(searchable === null || searchable.some((glob) => globPrefixMatch(key, glob)))
-    )
+    if (found.has(key.toLowerCase()) || !indexCovers(path, key, named, searchable, terms))
       return false
-    if (!crossing) return !(await files.isWarm(path))
+    if (reader === null) return !(await files.isWarm(path))
+    // Git reads the rendering, which a stored-byte index cannot rule out.
+    if (reader.owner(path.virtual)?.renders?.(getExtension(path.virtual))) return false
     return (
       (await dispatchedCall(vfs.dispatch, 'read', path, [], { filetype: null, warm: true })) !==
       true
@@ -507,37 +621,52 @@ export async function ruledOut(
   }
 }
 
+/** The ordinary file inputs with any answers the mount's search can supply. */
+class SearchInputs {
+  constructor(
+    private readonly files: CommandFiles,
+    readonly read: ReadStreamFn,
+    private readonly retainedStat?: (path: PathSpec) => Promise<FileStat | null>,
+    private readonly listing?: (path: PathSpec) => string[] | null,
+    readonly refusedOperands: ReadonlySet<string> = new Set(),
+  ) {}
+
+  walk(whole: boolean, subtreeLimit?: number): [WalkCall<string[]>, WalkCall<FileStat>] {
+    const [readdir, stat] = treeWalk<string[], FileStat>(
+      this.files.readTree,
+      this.files.readdir,
+      this.files.stat,
+      whole,
+      this.files.signal,
+      subtreeLimit,
+      this.listing,
+    )
+    const { retainedStat } = this
+    return [
+      readdir,
+      retainedStat === undefined ? stat : async (path) => (await retainedStat(path)) ?? stat(path),
+    ]
+  }
+}
+
 /**
- * grep's or rg's reads, narrowed by the mount's search where it can.
- * `filesContaining` rules out walked files no match can be in, of those the
- * mount's `searchable` names, and `linesContaining` hands a file's matching
- * lines in its place when the output shows nothing else, or tells whether it
- * is worth reading. An operand
- * named on the line is never ruled out by a search asked about directories,
- * nor is a path pinned to a revision, since a search sees the current content,
- * nor a file the read cache holds (`isWarm`), which a read serves as it was
- * cached, nor a path a link leads elsewhere, which the mount's search never
- * sees.
- * Both are asked through the dispatcher, which drops what the session hides
- * from a `filesContaining` answer, judges `linesContaining` as a read of its
- * file, judges each file a search rules out as the read it stands in for (the
- * `isWarm` call), so a file a path rule refuses reports `Permission denied`,
- * and answers null where a coded preVfs policy reaches below a directory, so
- * every file is read and judged.
- * Each walk stops at its mount's `walkLimit` (`cappedReads`).
- * Mirrors Python's `search_reads`.
+ * Bind grep's or rg's walker and matcher to one search of each scope.
+ * A grouped answer can supply contents and stat rows through the dispatcher.
+ * A complete tree answer can also replace listings within its scope.
+ * Otherwise the normal walk still visits directories and applies its filters.
+ * A declined grouped query leaves the scope to the existing search hooks.
  */
-export async function searchReads(
+export async function searchInputs(
   files: CommandFiles,
   name: 'grep' | 'rg',
   paths: PathSpec[],
   texts: string[],
   ctx: Context,
-): Promise<ReadStreamFn> {
+): Promise<SearchInputs> {
   const fl = new FlagView(ctx.flags, name === 'rg' ? specOf('rg') : specOf('grep'))
   const [first] = paths
   if (first === undefined || (name === 'rg' && (fl.asBool('files') || fl.asBool('type_list')))) {
-    return files.read
+    return new SearchInputs(files, files.read)
   }
   let grep: GrepFlags | null = null
   if (name === 'grep') {
@@ -546,7 +675,7 @@ export async function searchReads(
     } catch (err) {
       if (!(err instanceof UsageError)) throw err
       logger.debug?.(`grep search left to the scan: ${err.message}`)
-      return files.read
+      return new SearchInputs(files, files.read)
     }
   }
   const walked = grep === null || grep.recursive
@@ -559,47 +688,171 @@ export async function searchReads(
     grep?.dereference === true ? links : undefined,
     ctx.chargeWalkRead,
   )
-  const narrows = files.answers('files_containing') || crossesMounts(ctx)
-  const lines = files.answers('lines_containing') ? files.linesContaining : undefined
-  if (!narrows && lines === undefined) return stream
+  const grouped = files.answers('search_files')
+  const legacy = files.answers('files_containing')
+  const narrows = legacy || crossesMounts(ctx)
+  const lines = files.answers('lines_containing')
+  if (!grouped && !narrows && !lines) return new SearchInputs(files, stream)
   let terms: SearchTerms | null
+  let fallback: SearchTerms | null
   let rg: RgFlags | null = null
   try {
-    if (grep !== null) terms = grepTerms(grep, fl, texts, utf8Locale(ctx.env))
-    else {
+    if (grep !== null) {
+      terms = grepTerms(grep, fl, texts, utf8Locale(ctx.env))
+      fallback = terms
+    } else {
       rg = parseRgFlags(fl)
-      terms = await rgTerms(rg, fl, texts)
+      ;[terms, fallback] = await rgTerms(rg, fl, texts, grouped)
     }
   } catch (err) {
     if (!(err instanceof Error)) throw err
     logger.debug?.(`${name} search left to the scan: ${err.message}`)
-    return stream
+    return new SearchInputs(files, stream)
   }
-  const dirs = walked ? await directories(files, paths) : []
-  if (terms === null) return stream
+  const grepTree = grep !== null && pruneGrep(grep) && fl.asPaths('file').length === 0
+  const fixedTree = legacy && grepTree && grep !== null && grep.fixedString && !grep.ignoreCase
+  const indexOnly = grouped && walked ? indexOnlyOperands(paths, mounts) : new Set<string>()
+  if (terms === null && !fixedTree && indexOnly.size === 0) return new SearchInputs(files, stream)
+  // Without a query the operand walk can classify directories itself.
+  const probeDirs = terms !== null || fixedTree || paths.length === 1
+  const dirs = probeDirs && walked && (grouped || narrows) ? await directories(files, paths) : []
+  const root = paths.length === 1 ? dirs[0] : undefined
+  const redirected = currentCaller().outputFile !== null
+  const pruneScopes =
+    !redirected && (grep === null || grepTree)
+      ? independentScopes(dirs, links, grep === null)
+      : new Set<string>()
+  const batches =
+    grouped && terms !== null
+      ? await searchBatches(files, dirs, links, terms, { pruneScopes, redirected })
+      : new Map<string, FileBatch>()
+
+  const treeBatch = root === undefined ? undefined : batches.get(root.virtual)
+  const legacyListing =
+    root !== undefined &&
+    treeBatch === undefined &&
+    pruneScopes.has(root.virtual) &&
+    legacy &&
+    grep !== null &&
+    grepTree
+      ? await legacyTree(files, root, grep, fl, texts, terms, links)
+      : null
+
+  if (
+    root !== undefined &&
+    indexOnly.has(root.virtual) &&
+    treeBatch === undefined &&
+    legacyListing === null
+  )
+    throw new UsageError(`${name}: ${new WalkLimitError(root, 0).message}`)
+
+  const dirNames = new Set(dirs.map((dir) => dir.virtual))
+  const named = new Set(paths.map((p) => p.virtual).filter((v) => !dirNames.has(v)))
+  const missedScopes = dirs.filter((d) => !batches.has(d.virtual))
+  const misses =
+    legacyListing === null && narrows && fallback !== null
+      ? await ruledOut(files, ctx, missedScopes, named, fallback)
+      : null
+
+  const refusedOperands = new Set<string>()
+  if (
+    indexOnly.size > 0 &&
+    legacyListing === null &&
+    misses === null &&
+    grep?.maxCount !== 0 &&
+    rg?.maxCount !== 0 &&
+    rg?.maxDepth !== 0
+  ) {
+    // A named file can also be visited under a directory operand.
+    const independent = independentScopes(paths, links, grep === null)
+    for (const scope of indexOnly) {
+      if (independent.has(scope) && !batches.has(scope)) refusedOperands.add(scope)
+    }
+  }
+
+  const budget = new YieldBudget(files.signal)
+  const treeBatches = new Map(
+    [...batches].filter(([scope, batch]) => pruneScopes.has(scope) && batch.coversTree),
+  )
+  let cachedScope: string | undefined
+  let cachedTree: Map<string, string[]> | null = null
+  const listing = (path: PathSpec): string[] | null => {
+    if (legacyListing !== null) return legacyListing.get(path.virtual) ?? []
+    let scope = path.virtual
+    while (scope !== '/' && !treeBatches.has(scope)) scope = parent(scope)
+    const batch = treeBatches.get(scope)
+    if (batch === undefined || named.has(path.virtual) || !batch.coversTree) {
+      cachedScope = undefined
+      cachedTree = null
+      return null
+    }
+    if (cachedScope !== scope) {
+      // Release the previous listings before building the next tree.
+      cachedTree = null
+      cachedScope = scope
+      cachedTree = candidateTree(scope, batch.paths, links)
+    }
+    return cachedTree === null ? null : (cachedTree.get(path.virtual) ?? [])
+  }
+  const pruned = legacyListing !== null || treeBatches.size > 0 ? listing : undefined
+  if (terms === null || legacyListing !== null)
+    return new SearchInputs(files, stream, undefined, pruned, refusedOperands)
+
   const asked = terms
   const dropsMark = rg !== null && rg.encoding !== 'none'
-  const dirNames = new Set(dirs.map((p) => p.virtual))
-  const named = new Set(paths.map((p) => p.virtual).filter((v) => !dirNames.has(v)))
-  const misses = narrows ? await ruledOut(files, ctx, dirs, named, asked) : null
-  if (misses === null && lines === undefined) return stream
+  if (batches.size === 0 && misses === null && !lines)
+    return new SearchInputs(files, stream, undefined, undefined, refusedOperands)
+
+  const covered = mounts?.searchable(dirs[0]?.virtual ?? first.virtual) ?? null
+  const home = mountRoot(ctx)
+  const writes = ownOutput(ctx)
+  const scopesByDepth = [...batches]
+    .sort(([left], [right]) => right.length - left.length)
+    .map(([scope, batch]) => [rstripSlash(scope) + '/', batch] as const)
+
+  const batchFor = (path: PathSpec): FileBatch | undefined =>
+    scopesByDepth.find(([prefix]) => path.virtual.startsWith(prefix))?.[1]
+
+  const needsSize = rg !== null && rg.maxFilesize !== null
+  const retainedStat = async (path: PathSpec): Promise<FileStat | null> => {
+    const batch = batchFor(path)
+    if (!batch?.paths.has(path.virtual)) return null
+    const suspension = budget.run()
+    if (suspension !== undefined) await suspension
+    const row = await batch.stat(path)
+    return needsSize && row?.type === FileType.FILE && row.size === null ? null : row
+  }
+
   const narrowed = async (path: PathSpec): Promise<ByteSource | null> => {
     if (linked(links, path.virtual)) return null
+    const batch = batchFor(path)
+    if (batch !== undefined) {
+      if (writes(path)) return null
+      if (batch.paths.has(path.virtual)) {
+        // The ordinary fallback uses the same idempotent read charge.
+        charge(path, batch.candidatesCurrent(path))
+        return await batch.read(path)
+      }
+      const key = mountKey(path.virtual, home)
+      if (
+        indexCovers(path, key, named, covered, asked) &&
+        batch.candidatesCurrent(path) &&
+        !(await files.isWarm(path)) &&
+        batch.candidatesCurrent(path)
+      )
+        return new Uint8Array(0)
+      return null
+    }
     if (misses !== null && (await misses(path))) return new Uint8Array(0)
-    if (lines === undefined || (await files.isWarm(path))) return null
-    charge(path)
-    const ignoreCase = { ignoreCase: asked.ignoreCase }
-    const [only] = asked.texts
-    if (asked.lineOutput && asked.texts.length === 1 && only !== undefined) {
-      const found = await lines(path, only, ignoreCase)
-      return found !== null && dropsMark ? await unmarked(found) : found
-    }
-    for (const text of asked.texts) {
-      const answer = await lines(path, text, ignoreCase)
-      if (answer === null) return null
-      if (await holdsLine(answer)) return null
-    }
-    return new Uint8Array(0)
+    if (!lines || fallback === null || (await files.isWarm(path))) return null
+    charge(path, false)
+    return candidateLines(files, path, fallback, dropsMark)
   }
-  return candidateReads(stream, narrowed)
+  return new SearchInputs(
+    files,
+    candidateReads(stream, narrowed),
+    batches.size === 0 ? undefined : retainedStat,
+    pruned,
+    refusedOperands,
+  )
 }

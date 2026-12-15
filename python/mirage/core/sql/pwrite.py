@@ -27,6 +27,7 @@ from mirage.core.sql.inode import (
 )
 from mirage.core.sql.path import (
     Walk,
+    check_archive_path,
     check_dest_parents,
     check_write_target,
     leaf,
@@ -118,6 +119,7 @@ async def pwrite(
     timer = start_op()
     w = await walk(accessor, path) if walked is None else walked
     check_dest_parents(w, path)
+    check_archive_path(accessor, w, path)
     check_write_target(w, path)
     end = offset + len(data)
     node = target(w)

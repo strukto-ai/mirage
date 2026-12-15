@@ -23,10 +23,10 @@ export default defineConfig({
     onUnhandledError,
     // A pyodide worker thread's wasm wrappers abort no fork (v8_flags.ts).
     execArgv: V8_FLAGS,
-    // Where a test file finds the run's kit fakes; it starts none itself.
-    globalSetup: ['tests/fixtures/kit_fake_setup.ts'],
-    // A file's beforeAll waits for its kit fake, which `serve`
-    // (tests/fixtures/kit_fake.ts) gives 20 s to start: a cold tsx start under
+    // Where a test file finds the run's fakes; it starts none itself.
+    globalSetup: ['tests/fixtures/simworld_server_setup.ts'],
+    // A file's beforeAll waits for its fake, which `serve`
+    // (tests/fixtures/simworld_server.ts) gives 20 s to start: a cold tsx start under
     // coverage on a loaded 4-core runner can pass vitest's 10 s default, which
     // ended the hook before `serve` could start the fake or say why it failed.
     hookTimeout: 30_000,

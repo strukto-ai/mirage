@@ -18,7 +18,7 @@ import { TrelloConfig } from '../../core/trello/config.ts'
 import { ops } from '../../test-utils.ts'
 import { PathSpec, VFSName } from '../../types.ts'
 import { TrelloAccount, WORKSPACES } from '../../../tests/core/trello/account.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { redactedConfigDump } from '../secrets.ts'
 import { TRELLO_VFS_MD, TrelloVFS } from './trello.ts'
 

@@ -68,7 +68,7 @@ async def test_a_new_file_on_a_capped_mount_does_not_scan(redis_prefix):
     store = data.accessor.store
     try:
         await data.capacity()
-        with patch.object(store, "list_files", wraps=store.list_files) as scan:
+        with patch.object(store, "scan_files", wraps=store.scan_files) as scan:
             result = await ws.shell("printf hi > /r/new")
             assert result.exit_code == 0
             scan.assert_not_called()

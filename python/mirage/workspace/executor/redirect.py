@@ -1882,6 +1882,19 @@ async def _handle_redirect(
         if token is not None:
             reset_caller(token)
         for fd in claimed:
+            # An exec can replace a temporary descriptor with a new reader.
+            rebound = session.descriptors.get(fd)
+            source = rebound.source if rebound is not None else None
+            given = inputs[FD_STDIN]
+            if (
+                source is not None
+                and source is not inputs.get(fd)
+                and not (
+                    isinstance(given, SharedInput)
+                    and source.lines is given.lines
+                )
+            ):
+                owned.append(source)
             if fd in saved:
                 session.descriptors[fd] = saved[fd]
             else:

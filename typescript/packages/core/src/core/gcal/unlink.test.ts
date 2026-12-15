@@ -16,7 +16,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { GCalAccessor } from '../../accessor/gcal.ts'
 import type { Workspace } from '../../workspace/workspace/workspace.ts'
 import { MountMode, type PathSpec } from '../../types.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { PRIMARY, type GoogleAccount } from '../../../tests/fixtures/google_account.ts'
 import { calendarAccount, makeAccessor, spec } from '../../../tests/fixtures/gcal_seed.ts'
 

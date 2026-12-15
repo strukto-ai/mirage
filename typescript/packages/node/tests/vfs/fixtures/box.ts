@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { KitRun } from '../../../../core/tests/fixtures/kit_fake.ts'
+import { Run } from '../../../../core/tests/fixtures/simworld_server.ts'
 
 export const TOKEN = 'unit'
 
@@ -39,15 +39,15 @@ function placement(path: string): [string, string] {
 }
 
 /**
- * One Box account on the kit's Box fake, and the writes a test arranges it
+ * One Box account on simworld's Box fake, and the writes a test arranges it
  * by, each item named by its path: slash-separated names from All Files.
  */
 export class BoxAccount {
-  readonly run: KitRun
+  readonly run: Run
 
   /** @param origin the Box fake's origin. */
   constructor(origin: string) {
-    this.run = new KitRun(origin, { Authorization: `Bearer ${TOKEN}` })
+    this.run = new Run(origin, { Authorization: `Bearer ${TOKEN}` })
   }
 
   /** Every row the folder `id`'s listing gives, page by page. */
@@ -166,7 +166,7 @@ export class BoxAccount {
    * stops.
    */
   async unhash(id: string): Promise<void> {
-    await this.run.execute('UPDATE BoxItem SET sha1 = NULL WHERE id = ?', id)
+    await this.run.changeRows('items', { id }, { sha1: null })
   }
 
   /** What Box answers for the file `id`. */

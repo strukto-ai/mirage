@@ -93,14 +93,54 @@ function rendered(
   decor: Decorations | null,
   boundary: ReadonlySet<string> = new Set(),
   parents: ReadonlyMap<string, readonly string[]> = new Map(),
+  terminator = '\n',
 ): string {
   const terminated = TERMINATED_KINDS.includes(flags.pretty.kind)
   return commits
     .map((commit) => {
-      const entry = commitHeader(commit, flags, width, decor, parents.get(commit.oid) ?? null)
+      const entry = commitHeader(
+        commit,
+        flags,
+        width,
+        decor,
+        parents.get(commit.oid) ?? null,
+        terminator,
+      )
       return boundary.has(commit.oid) ? marked(entry, flags.pretty.kind) : entry
     })
-    .join(terminated ? '' : '\n')
+    .join(terminated ? '' : terminator)
+}
+
+/** Keep each NUL-delimited record together, even on renames. */
+function* graphRows(body: string, diff: DiffFlags): Generator<string> {
+  let start = 0
+  let listing = diff.terminator === '\0'
+  while (start < body.length) {
+    if (listing && !diff.nameOnly && body.startsWith('diff ', start)) listing = false
+    let end: number
+    if (
+      listing &&
+      (diff.nameOnly ||
+        diff.nameStatus ||
+        (diff.raw && body[start] === ':') ||
+        (diff.numstat && /[\d-]/.test(body.charAt(start))))
+    ) {
+      end = body.indexOf('\0', start)
+      let paths = 0
+      if (!diff.nameOnly) {
+        const field = body.slice(start, end)
+        if (diff.nameStatus || body[start] === ':') paths = /(?:^| )[RC]\d+$/.test(field) ? 2 : 1
+        else if (/^[^\t]+\t[^\t]+\t$/.test(field)) paths = 2
+      }
+      for (let n = 0; n < paths && end >= 0; n++) end = body.indexOf('\0', end + 1)
+    } else end = body[start] === '\0' ? start : body.indexOf('\n', start)
+    if (end < 0) {
+      yield body.slice(start)
+      break
+    }
+    yield body.slice(start, end + 1)
+    start = end + 1
+  }
 }
 
 /**
@@ -130,7 +170,7 @@ function rendered(
  * @param walk the walked commits and the ones an edge may lead to
  * @param flags the parsed invocation
  * @param decor ref labels per commit, when the format prints any
- * @param diff the diff flags, null when no diff was asked for
+ * @param diff output options, including the log terminator
  * @param sides each shown commit's comparisons, as the session sees them,
  *   when a diff was asked for
  */
@@ -139,10 +179,10 @@ async function graphed(
   walk: Walk,
   flags: LogFlags,
   decor: Decorations | null,
-  diff: DiffFlags | null,
-  sides: ReadonlyMap<string, readonly Side[]>,
+  diff: DiffFlags,
+  sides: ReadonlyMap<string, readonly Side[]> | null,
 ): Promise<string> {
-  const width = repo.abbrev
+  const width = diff.rawWidth ?? repo.abbrev
   const steps = [...walk.steps, ...walk.boundary.map((commit) => ({ commit, shown: true }))]
   const graph = new CommitGraph(
     (oid) => walk.interesting.has(oid),
@@ -164,7 +204,7 @@ async function graphed(
     graph.walk(commit)
     if (!shown) continue
     const bodies =
-      diff === null ? [] : await commitOutput(repo, commit, diff, sides.get(commit.oid) ?? [])
+      sides === null ? [] : await commitOutput(repo, commit, diff, sides.get(commit.oid) ?? [])
     const blocks: [string | null, string][] = []
     bodies.forEach((body, index) => {
       if (body !== null)
@@ -174,8 +214,8 @@ async function graphed(
     if (!differs) blocks.push([null, ''])
     for (const [parent, body] of blocks) {
       if (shownOne && !terminated) {
-        if (!missingNewline) out += graph.filler()
-        out += '\n'
+        if (!missingNewline && diff.terminator === '\n') out += graph.filler()
+        out += diff.terminator
       }
       shownOne = true
       out += graph.leadIn()
@@ -215,17 +255,17 @@ async function graphed(
       out += graph.around(text)
       if (terminated && !empty) {
         if (!missingNewline) out += graph.filler()
-        out += '\n'
+        out += diff.terminator
       }
-      const combined = diff !== null && isCombined(commit, diff)
-      if (diff === null || !differs) continue
+      if (!differs) continue
+      const combined = isCombined(commit, diff)
       if (body === '' && !(combined || (diff.summary && fmt.kind !== 'oneline'))) continue
-      const separator = empty ? null : separatorLine(commit, fmt.kind, diff)
-      if (separator !== null) out += `${graph.filler()}${separator}\n`
+      const separator = empty ? '' : separatorLine(commit, fmt.kind, diff)
+      if (separator) out += graph.filler() + separator
       const names = combined && (diff.nameOnly || diff.nameStatus)
-      for (const line of body.split('\n').slice(0, -1)) {
+      for (const line of graphRows(body, diff)) {
         const bare = names || (combined && line.startsWith(COMBINED_MODE))
-        out += `${bare ? '' : graph.filler()}${line}\n`
+        out += bare ? line : graph.filler() + line
       }
     }
   }
@@ -274,6 +314,9 @@ export async function log(
       await renamesEnabled(repo),
       await configBool(repo, 'core.quotepath', true),
     )
+  } else if (/^[a-z*]*[a-z][a-z*]*$/.test(fl.asStr('diff_filter', ''))) {
+    // Git 2.50 only expands an exclusion-only filter when producing diffs.
+    diffFlags = { ...diffFlags, diffFilter: [new Set<string>(), false] }
   }
   diffFlags = { ...diffFlags, pickaxe: parsed.pickaxe, pathspecs }
   const walk = await walked(repo, starts, parsed, hidden, diffFlags)
@@ -281,8 +324,16 @@ export async function log(
   const boundary = new Set(walk.boundary.map((commit) => commit.oid))
   if (!diffing) {
     const out = parsed.graph
-      ? await graphed(repo, walk, parsed, decor, null, new Map())
-      : rendered(commits, parsed, repo.abbrev, decor, boundary, walk.parents)
+      ? await graphed(repo, walk, parsed, decor, diffFlags, null)
+      : rendered(
+          commits,
+          parsed,
+          diffFlags.rawWidth ?? repo.abbrev,
+          decor,
+          boundary,
+          walk.parents,
+          diffFlags.terminator,
+        )
     return [out === '' ? null : encodeText(out), new IOResult()]
   }
   const shownCommits = parsed.graph
@@ -311,7 +362,7 @@ export async function log(
         )
         blocks.push(boundary.has(commit.oid) ? marked(entry, parsed.pretty.kind) : entry)
       }
-      out = blocks.join(TERMINATED_KINDS.includes(parsed.pretty.kind) ? '' : '\n')
+      out = blocks.join(TERMINATED_KINDS.includes(parsed.pretty.kind) ? '' : diffFlags.terminator)
     }
     return out === '' ? null : encodeText(out)
   }

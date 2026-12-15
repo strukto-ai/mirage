@@ -44,8 +44,20 @@ function depth(p: string): number {
   return p.split('/').length
 }
 
-/** Every file and directory of the mount's folder, read in one walk of the tree. */
+/**
+ * Refuse a synced database, whose links, permission bits and replica
+ * baseline a snapshot does not carry: a round trip would lose the first two
+ * and leave the baseline naming inodes the restore replaced.
+ */
+function refuseSynced(accessor: SqlAccessor): void {
+  if (accessor.synced()) {
+    throw new Error('a synced SQL database is not snapshot or restored')
+  }
+}
+
+/** Every file and directory of the mount's folder, read in one walk of the tree. A synced database is refused. */
 export async function snapshot(accessor: SqlAccessor): Promise<SqlSnapshot> {
+  refuseSynced(accessor)
   const out: SqlSnapshot = { files: {}, dirs: ['/'], modified: {} }
   for (const row of await accessor.query(SQL.subtree, [await accessor.rootIno()])) {
     const node = inodeOf(row)
@@ -66,9 +78,11 @@ export async function snapshot(accessor: SqlAccessor): Promise<SqlSnapshot> {
  * inodes take fresh numbers counted from one the database gives first, so
  * an entry names its parent by number however deep the tree, and an op that
  * read an inode before the restore reaches none it made. Outside the folder,
- * the database keeps what it holds.
+ * the database keeps what it holds. A synced database is refused before
+ * anything changes.
  */
 export async function restore(accessor: SqlAccessor, state: SqlSnapshot): Promise<void> {
+  refuseSynced(accessor)
   const now = nowStamp(accessor)
   const root = await accessor.rootIno()
   const statements: SqlStatement[] = [

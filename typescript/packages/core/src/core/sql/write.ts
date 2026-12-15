@@ -32,6 +32,7 @@ import {
   type Stamp,
 } from './inode.ts'
 import {
+  checkArchivePath,
   checkDestParents,
   checkWriteTarget,
   found,
@@ -138,6 +139,7 @@ export async function write(
   const timer = startOp()
   const w = walked ?? (await walk(accessor, path))
   checkDestParents(w, path)
+  checkArchivePath(accessor, w, path)
   checkWriteTarget(w, path)
   const op = append ? 'append' : 'write'
   const existing = target(w)
@@ -223,6 +225,7 @@ export async function batchWrite(
   for (const [spec, data] of files) {
     const w = await walk(accessor, spec)
     checkDestParents(w, spec)
+    checkArchivePath(accessor, w, spec)
     checkWriteTarget(w, spec)
     walked.push([data, w, target(w)])
   }

@@ -302,9 +302,7 @@ export async function runSearch(
         }
         const chargeWalkRead =
           grep !== null && scope.walked && scope.stat?.type === FileType.DIRECTORY
-            ? (path: PathSpec, limit: number, read: number, stopsOwner: boolean) => {
-                budget.chargeRead(target.virtual, path, limit, read, stopsOwner)
-              }
+            ? budget.chargeRead.bind(budget, target.virtual)
             : undefined
         yield {
           ...scope,

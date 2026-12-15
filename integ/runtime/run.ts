@@ -24,6 +24,7 @@ import { constants as osConstants } from 'node:os'
 import { MountCore } from '@struktoai/mirage-core/mount/core'
 import { MirageFS } from '@struktoai/mirage-node/fuse/fs'
 import { classify } from '@struktoai/mirage-core/errors/index'
+import { functionsCli } from '@struktoai/mirage-core/commands/cli/functions/build'
 import { cliSpecFor } from '@struktoai/mirage-core/commands/cli/specs'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -58,6 +59,8 @@ import {
   type Action,
   type CommandContext,
   type ExecuteResultContext,
+  type FileEntry,
+  type FileRead,
   type MountSpec,
   type VfsContext,
   type VfsResultContext,
@@ -67,6 +70,7 @@ import {
   type FilesystemOperation,
   type Context,
 } from '@struktoai/mirage-node'
+import { revisionFor } from '@struktoai/mirage-core/observe/context'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { singleQuote } from '@struktoai/mirage-core/utils/quote'
 import { mountedPath } from '@struktoai/mirage-core/utils/key_prefix'
@@ -97,7 +101,16 @@ const HELPER = process.env.INTEG_RUNTIME_HELPER === '1'
 // S3 mount is one only under a prefix of its own (`scoped`); MongoDB's
 // database and a machine's files are every case's. Mirrors run.py
 // OWN_STORES.
-const OWN_STORES = new Set(['ram', 'shortcuts', 'sizeless', 'disk', 'ssh', 'redis', 'gdrive'])
+const OWN_STORES = new Set([
+  'ram',
+  'shortcuts',
+  'indexed',
+  'sizeless',
+  'disk',
+  'ssh',
+  'redis',
+  'gdrive',
+])
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -116,6 +129,7 @@ interface Expect {
   ops_absent?: string[]
   ops_count?: Record<string, number>
   backend_reads?: Record<string, number>
+  backend_counts?: Record<string, number>
   native_calls?: string[]
   value?: unknown
   // An expect keyed by language, as `program` is: each language's own
@@ -178,6 +192,12 @@ interface MountSpecJson {
   // prefix of its own, so variants never see each other's.
   scoped?: boolean
   files?: Record<string, string>
+  pinned_files?: Record<string, string>
+  search_covers_tree?: boolean
+  walk_limit?: number
+  search_limit?: number
+  decline_search?: string
+  inline_cap?: number
   generated_files?: number
   cache_reads?: boolean
   // Names, spelled as `files` spells them, whose stat and read fail the
@@ -189,7 +209,10 @@ interface MountSpecJson {
 }
 
 interface CliSpecJson {
-  script: string
+  code_mode?: boolean
+  script?: string
+  /** A functions file's text, in place of `script`. */
+  functions?: string
   language?: Language
   machine?: string
   runtime?: string
@@ -206,6 +229,7 @@ interface World {
   session_id?: string
   command_limits?: unknown
   max_memory?: string | number | null
+  code_mode?: 'codex' | 'claude_code'
   network?: NetworkSetting
   register_runtimes?: Record<string, string>
   machines?: Record<string, Record<string, unknown>>
@@ -717,8 +741,30 @@ async function ensureMongo(): Promise<void> {
 }
 
 class ShortcutRAMVFS extends RAMVFS {
-  override readonly cachesReads = true
+  override readonly cachesReads: boolean
+  override readonly searchCoversTree: boolean
   readonly asked: string[] = []
+
+  constructor(searchCoversTree: boolean) {
+    super()
+    this.searchCoversTree = searchCoversTree
+    this.cachesReads = !searchCoversTree
+  }
+
+  override read(
+    path: PathSpec,
+    handed?: Handed,
+    offset = 0,
+    size: number | null = null,
+    signal?: AbortSignal,
+  ): ReturnType<RAMVFS['read']> {
+    // The revision token holds the saved content. Shortcuts see only the current version.
+    const saved = revisionFor(path.virtual)
+    if (saved === null) return super.read(path, handed, offset, size, signal)
+    return Promise.resolve(
+      ENC.encode(saved).subarray(offset, size === null ? undefined : offset + size),
+    )
+  }
 
   private body(name: string, path: PathSpec): Uint8Array {
     this.asked.push(name)
@@ -754,8 +800,11 @@ class ShortcutRAMVFS extends RAMVFS {
     return Promise.resolve([...this.body('line_count', path)].filter((b) => b === 10).length)
   }
 
-  override checksum(path: PathSpec, algorithm: string): Promise<string> {
-    return Promise.resolve(createHash(algorithm).update(this.body('checksum', path)).digest('hex'))
+  override checksum(path: PathSpec, algorithm: string): Promise<string | null> {
+    const data = this.body('checksum', path)
+    if (algorithm.startsWith('blake2b-')) return Promise.resolve(null)
+    const name = algorithm === 'blake2b' ? 'blake2b512' : algorithm
+    return Promise.resolve(createHash(name).update(data).digest('hex'))
   }
 
   override filesContaining(
@@ -799,10 +848,111 @@ class ShortcutRAMVFS extends RAMVFS {
   }
 }
 
-function nativeCalls(ws: Workspace): string[] {
+/** A complete index with no legacy file or line search shortcuts. */
+class IndexedRAMVFS extends RAMVFS {
+  override readonly searchCoversTree = true
+  override readonly searchLimit: number | null
+  private readonly declineSearch: string | undefined
+  private readonly inlineCap: number
+  readonly asked: string[] = []
+  readonly results = { search_hits: 0, batch_files: 0, tree_entries: 0 }
+
+  constructor(spec: MountSpecJson) {
+    super()
+    this.walkLimit = spec.walk_limit ?? this.walkLimit
+    this.searchLimit = spec.search_limit ?? null
+    this.declineSearch = spec.decline_search
+    this.inlineCap = spec.inline_cap ?? Infinity
+  }
+
+  override stat(path: PathSpec): Promise<FileStat> {
+    this.asked.push(`stat ${path.virtual}`)
+    return super.stat(path)
+  }
+
+  override readdir(path: PathSpec): Promise<FileStat[]> {
+    this.asked.push(`readdir ${path.virtual}`)
+    return super.readdir(path)
+  }
+
+  override async readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
+    this.asked.push(`read_tree ${path.virtual}`)
+    const tree = await super.readTree(path, handed)
+    this.results.tree_entries += tree?.size ?? 0
+    return tree
+  }
+
+  override copy(src: PathSpec, dst: PathSpec, signal?: AbortSignal): Promise<void> {
+    this.asked.push(`copy ${src.virtual} ${dst.virtual}`)
+    return super.copy(src, dst, signal)
+  }
+
+  override async *readMany(
+    paths: readonly PathSpec[],
+    { firstLines, lastLines }: Parameters<BaseVFS['readMany']>[1],
+  ): AsyncIterable<FileRead> {
+    let window = ''
+    if (firstLines !== undefined) window = ` first_lines=${firstLines}`
+    if (lastLines !== undefined) window = ` last_lines=${lastLines}`
+    const names = paths.map((path) => path.virtual).join(' ')
+    this.asked.push(`read_many${window} ${names}`)
+    for (const path of [...paths].reverse()) {
+      let data = this.store.files.get(path.mountPath)
+      if (data === undefined) continue
+      if (firstLines !== undefined || lastLines !== undefined) {
+        const lines = DEC.decode(data).split(/(?<=\n)/)
+        data = ENC.encode(
+          (lastLines === undefined ? lines.slice(0, firstLines) : lines.slice(-lastLines)).join(''),
+        )
+      }
+      const stat = await super.stat(path)
+      this.results.batch_files += 1
+      yield { path, data, stat }
+    }
+  }
+
+  override searchFiles(
+    scope: PathSpec,
+    options: Parameters<BaseVFS['searchFiles']>[1],
+  ): AsyncIterable<FileEntry> | null {
+    const { texts, ignoreCase, wholeWord, inlineBytes } = options
+    const flags = (ignoreCase ? 'i' : '') + (wholeWord ? 'w' : '')
+    const mode = flags ? ` -${flags}` : ''
+    this.asked.push(`search_files ${scope.virtual}${mode} ${texts.join('|')}`)
+    if (scope.virtual === this.declineSearch || texts.some((text) => [...text].length < 3))
+      return null
+    const terms = texts.map(
+      (text) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), ignoreCase ? 'iu' : 'u'),
+    )
+    return this.candidates(scope, terms, Math.min(inlineBytes, this.inlineCap))
+  }
+
+  private async *candidates(
+    scope: PathSpec,
+    terms: readonly RegExp[],
+    remaining: number,
+  ): AsyncIterable<FileEntry> {
+    const prefix = rstripSlash(scope.mountPath) + '/'
+    for (const [key, data] of this.store.files) {
+      if (!key.startsWith(prefix)) continue
+      const body = DEC.decode(data)
+      if (!terms.some((term) => term.test(body))) continue
+      const path = mountedPath(scope, key)
+      const stat = await super.stat(path)
+      const inline = data.byteLength <= remaining
+      if (inline) remaining -= data.byteLength
+      this.results.search_hits += 1
+      yield inline ? { path, stat, content: data } : { path, stat }
+    }
+  }
+}
+
+function nativeLogs(ws: Workspace): string[][] {
   return ws
     .mounts()
-    .flatMap((entry) => (entry.vfs instanceof ShortcutRAMVFS ? entry.vfs.asked : []))
+    .flatMap(({ vfs }) =>
+      vfs instanceof ShortcutRAMVFS || vfs instanceof IndexedRAMVFS ? [vfs.asked] : [],
+    )
 }
 
 /**
@@ -878,7 +1028,8 @@ class FailingRAMVFS extends RAMVFS {
 }
 
 async function buildVfs(spec: MountSpecJson, runId: string): Promise<BaseVFS> {
-  if (spec.vfs === 'shortcuts') return new ShortcutRAMVFS()
+  if (spec.vfs === 'shortcuts') return new ShortcutRAMVFS(spec.search_covers_tree ?? false)
+  if (spec.vfs === 'indexed') return new IndexedRAMVFS(spec)
   if (spec.vfs === 'sizeless') return new SizelessRAMVFS()
   if (spec.vfs === 'ram') {
     const vfs =
@@ -982,6 +1133,25 @@ function backendReads(ws: Workspace): string[] {
   return ws.mounts().flatMap((entry) => BACKEND_READS.get(entry.vfs) ?? [])
 }
 
+function backendCounts(ws: Workspace): Map<string, number> {
+  const counts = new Map<string, number>()
+  function add(name: string, n: number) {
+    counts.set(name, (counts.get(name) ?? 0) + n)
+  }
+  for (const { vfs } of ws.mounts()) {
+    const reads = BACKEND_READS.get(vfs)
+    if (reads) add('read', reads.length)
+    if (vfs instanceof ShortcutRAMVFS || vfs instanceof IndexedRAMVFS) {
+      for (const call of vfs.asked) add(call.split(' ', 1)[0] ?? call, 1)
+    }
+    if (vfs instanceof IndexedRAMVFS) {
+      for (const [name, n] of Object.entries(vfs.results)) add(name, n)
+    }
+  }
+  if (!counts.has('read')) throw new Error('backend_counts requires world.track_reads')
+  return counts
+}
+
 async function buildWorkspace(world: World, runId: string): Promise<Workspace> {
   registerRuntimes(world.register_runtimes ?? {})
   const mounts: Record<string, MountSpec> = {}
@@ -1001,7 +1171,12 @@ async function buildWorkspace(world: World, runId: string): Promise<Workspace> {
     mounts[prefix] =
       Object.keys(guards).length > 0 || spec.mode !== undefined ? [vfs, mode, guards] : vfs
     for (const [name, content] of Object.entries(spec.files ?? {})) {
-      seeds.push([prefix, name, content])
+      if (vfs instanceof IndexedRAMVFS) {
+        // Seed the parent store before a nested mount shadows its keys.
+        const path = PathSpec.fromStrPath(`/${name}`)
+        if (name.includes('/')) await vfs.mkdir(path.parent, true)
+        await vfs.write(path, ENC.encode(content))
+      } else seeds.push([prefix, name, content])
     }
   }
   // A `<backend>+cache` variant serves repeat reads from the file cache,
@@ -1013,6 +1188,7 @@ async function buildWorkspace(world: World, runId: string): Promise<Workspace> {
   }
   if (world.session_id !== undefined) options.sessionId = world.session_id
   if (world.max_memory !== undefined) options.maxMemory = world.max_memory
+  if (world.code_mode !== undefined) options.codeMode = world.code_mode
   if (world.network !== undefined) options.network = world.network
   if (world.machines !== undefined) {
     options.machines = Object.fromEntries(
@@ -1042,18 +1218,23 @@ async function buildWorkspace(world: World, runId: string): Promise<Workspace> {
   }
   for (const name of world.builtin_clis ?? []) ws.registerCli(name, cliSpecFor(name))
   if (world.vfs_md !== undefined) await ws.vfsMd(world.vfs_md)
-  // The world's script CLIs, the yaml `clis:` shape inline: each entry
+  // The world's script CLIs, with inline source: each entry
   // embeds its program instead of naming a file, the same way a runtime
   // entry embeds a policy script here; cli.sh writes them back out to
   // files to drive the yaml path.
   for (const [name, entry] of Object.entries(world.clis ?? {})) {
+    const options = { codeMode: entry.code_mode ?? true }
+    if (entry.functions !== undefined) {
+      ws.registerCli(name, functionsCli(entry.functions), null, options)
+      continue
+    }
     const spec = new CLI({
       spec: new CommandSpec({ name }),
-      script: new ScriptSource(entry.script, entry.language ?? 'python'),
+      script: new ScriptSource(entry.script ?? '', entry.language ?? 'python'),
       ...(entry.machine !== undefined ? { machine: entry.machine } : {}),
       ...(entry.runtime !== undefined ? { runtime: entry.runtime } : {}),
     })
-    ws.registerCli(name, spec, entry.config ?? null)
+    ws.registerCli(name, spec, entry.config ?? null, options)
   }
   const madeDirs = new Set<string>()
   for (const [prefix, name, content] of seeds) {
@@ -1072,6 +1253,11 @@ async function buildWorkspace(world: World, runId: string): Promise<Workspace> {
   }
   // A seed is a file the backend already holds, not one the case wrote.
   await ws.cache.clear()
+  for (const [prefix, spec] of Object.entries(mountSpecs)) {
+    for (const [name, content] of Object.entries(spec.pinned_files ?? {})) {
+      ws.mount(prefix).revisions.set(norm(`${prefix}/${name}`), content)
+    }
+  }
   return ws
 }
 
@@ -1374,7 +1560,8 @@ async function runStep(
   stuck.unref()
   let step: Step
   let before: string[]
-  let nativeBefore: number
+  let nativeBefore: { log: string[]; offset: number }[]
+  let start: Map<string, number> | undefined
   let problems: string[]
   try {
     step =
@@ -1382,14 +1569,23 @@ async function runStep(
         ? { ...given, expect: await bashAnswer(given.command, given.stdin) }
         : given
     before = backendReads(ws)
-    nativeBefore = nativeCalls(ws).length
+    nativeBefore = nativeLogs(ws).map((log) => ({ log, offset: log.length }))
+    if (step.expect?.backend_counts) start = backendCounts(ws)
     problems = await performStep(ws, caseId, label, step, sessionId, handles)
   } finally {
     clearTimeout(stuck)
     ended.abort()
   }
+  if (start && step.expect?.backend_counts) {
+    const end = backendCounts(ws)
+    for (const [name, want] of Object.entries(step.expect.backend_counts)) {
+      const got = (end.get(name) ?? 0) - (start.get(name) ?? 0)
+      if (got !== want)
+        problems.push(`${caseId} ${label}: backend ${name}: expected ${want}, got ${got}`)
+    }
+  }
   if (step.expect?.native_calls !== undefined) {
-    const actual = nativeCalls(ws).slice(nativeBefore)
+    const actual = nativeBefore.flatMap(({ log, offset }) => log.slice(offset))
     if (JSON.stringify(actual) !== JSON.stringify(step.expect.native_calls))
       problems.push(
         `${caseId} ${label}: native calls ${JSON.stringify(actual)}, expected ${JSON.stringify(step.expect.native_calls)}`,
@@ -1945,9 +2141,8 @@ function standsAlone(testCase: Case): boolean {
  * others, the first to make the case's directory in the folder they share
  * does, and a helper asks only for a case that stands alone, which leaves
  * the rest to the driver it helps, one at a time as before. The directory
- * carries the case's place in its suite, since a suite may list one id
- * twice (policy/cached_reads does) and each still runs. Mirrors run.py
- * `_claim`.
+ * includes the case's position so distinct entries with the same id still
+ * run. Mirrors run.py `_claim`.
  */
 function claim(suite: string, place: number, testCase: Case): boolean {
   if (CLAIMS === '') return true
@@ -2080,9 +2275,9 @@ async function main(): Promise<number> {
     .map((f) => f.split(sep).join('/'))
     .sort()
   for (const file of files) {
-    const suite = JSON.parse(readFileSync(join(SUITE_DIR, file), 'utf8')) as Suite
     const name = file.slice(0, -'.json'.length)
     if (only.size > 0 && ![...only].some((o) => name === o || name.startsWith(`${o}/`))) continue
+    const suite = JSON.parse(readFileSync(join(SUITE_DIR, file), 'utf8')) as Suite
     const requires = suite.requires ?? {}
     const hostRequires = Array.isArray(requires) ? requires : (requires[HOST] ?? [])
     const unmet = hostRequires.filter((r) => !requirementMet(r))

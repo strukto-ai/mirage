@@ -917,9 +917,14 @@ def test_held_in_memory_sums_the_ram_mounts():
     one._store.files["/a"] = b"1234"
     two._store.files["/b"] = b"12"
     reg.mount("/one/", one, MountMode.WRITE)
+    assert reg.held_in_memory() == 4
     reg.mount("/two/", two, MountMode.WRITE)
     reg.mount("/disk/", DiskVFS(root="/tmp"), MountMode.READ)
     assert reg.held_in_memory() == 6
+    two._store.files["/b"] = b"123"
+    assert reg.held_in_memory() == 7
+    reg.unmount("/one/")
+    assert reg.held_in_memory() == 3
 
 
 def test_the_mount_beneath_is_the_one_a_path_reaches_past_the_top_mount():

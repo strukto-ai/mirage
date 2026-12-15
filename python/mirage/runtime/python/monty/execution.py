@@ -20,13 +20,15 @@ import os
 import re
 import signal
 import threading
+from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from mirage.concurrency.limiter import owned_task
 from mirage.context.session_context import current_caller
-from mirage.io.memory import memory_room
+from mirage.io.errors import MemoryExhausted
+from mirage.io.memory import memory_budget, memory_room
 from mirage.io.types import materialize
 from mirage.runtime.python.execution import main_filename
 from mirage.runtime.python.monty.constants import (
@@ -258,6 +260,8 @@ class MontyExecution:
         output: OutputFn,
         errors: OutputFn,
         external_lookup: Mapping[str, Callable[..., Any]] | None = None,
+        *,
+        stop_functions: Callable[[], None] | None = None,
     ) -> RunResult:
         """Run one program on a pooled worker.
 
@@ -270,21 +274,39 @@ class MontyExecution:
                 crash note last.
             external_lookup (Mapping[str, Callable[..., Any]] | None):
                 the host functions the program may call by name.
+            stop_functions (Callable[[], None] | None): stop host calls when
+                the guest ends, before waiting for its output to drain.
         """
         module = load_monty_module()
         prints = _Prints(output, errors)
         try:
-            code, note = await self._feed(
-                program, cwd, fs, prints, external_lookup
-            )
-        except (
-            module.MontyRefusedError,
-            module.MontyConnectError,
-            module.MontyDisconnectError,
-            module.MontyShutdown,
-        ) as exc:
-            code = 1
-            note = f"{self.name}: remote server: {self._error_message(exc)}\n".encode()
+            try:
+                code, note = await self._feed(
+                    program, cwd, fs, prints, external_lookup
+                )
+            except (
+                module.MontyRefusedError,
+                module.MontyConnectError,
+                module.MontyDisconnectError,
+                module.MontyShutdown,
+            ) as exc:
+                code = 1
+                said = self._error_message(exc)
+                note = f"{self.name}: remote server: {said}\n".encode()
+            finally:
+                if stop_functions is not None:
+                    stop_functions()
+            if prints.exhausted is None:
+                await prints.end()
+            else:
+                # The run ends as a program out of memory does, whatever
+                # stopping its worker made of the feed.
+                await prints.stop()
+                code = 1
+                note = f"MemoryError: {prints.exhausted}\n".encode()
+        except BaseException:
+            await prints.stop()
+            raise
         if note:
             await errors(note)
         return RunResult(exit_code=code)
@@ -369,11 +391,25 @@ class MontyExecution:
                 # and pool teardown would block on it uninterruptibly.
                 worker_pid = session.worker_pid
                 let_go = hold_worker(worker_pid)
+
+                def printed(stream: str, text: str) -> None:
+                    # Monty goes on printing whatever its callback
+                    # raises, so the write that passes the memory room
+                    # stops the worker here.
+                    try:
+                        prints(stream, text)
+                    except MemoryExhausted:
+                        logger.debug(
+                            "monty worker %s printed past the memory room",
+                            worker_pid,
+                        )
+                        _kill_worker(worker_pid)
+
                 try:
                     await session.feed_run(
                         program.code,
                         inputs=inputs,
-                        print_callback=prints,
+                        print_callback=printed,
                         cwd=start,
                         os=fs,
                         external_lookup=(
@@ -382,9 +418,6 @@ class MontyExecution:
                     )
                 except asyncio.CancelledError:
                     _kill_worker(worker_pid)
-                    # The checkout's exit waits for the turn, which may be
-                    # waiting on a print its sink holds: release it first.
-                    await prints.stop()
                     raise
                 finally:
                     let_go()
@@ -475,23 +508,31 @@ class _Prints:
     """What a program prints, in the order it printed it: each write
     handed to its stream's sink as it comes.
 
-    Monty calls back from a thread of its own and goes on only once the
-    callback returns, so a write waits there until the loop has handed
-    it on: a reader that falls behind holds the program back, as a full
-    pipe would. One write waits at a time, and ``stop`` cancels it when
-    the run is cancelled, so neither it nor the callback outlives the
-    run.
+    Monty calls back on the loop without waiting, so a write is queued
+    and one task hands the queue on in order; the first write that fails
+    drops the rest, and ``end`` reports it. A reader that falls behind
+    holds nothing back, so what is queued counts against the memory room
+    of the workspace the run began in, as any object a command builds
+    does: the write that passes it raises and drops the rest. ``stop``
+    cancels that task when the run is cancelled, so no write outlives
+    the run, however many are queued.
 
     Args:
         output (OutputFn): where stdout goes.
         errors (OutputFn): where stderr goes.
+
+    Attributes:
+        exhausted (MemoryExhausted | None): what the write that passed
+            the memory room raised, None while the queue has fitted.
     """
 
     def __init__(self, output: OutputFn, errors: OutputFn) -> None:
         self._sinks = {"stdout": output, "stderr": errors}
-        self._loop = asyncio.get_running_loop()
-        self._writing: concurrent.futures.Future[None] | None = None
-        self._handing: asyncio.Task[Any] | None = None
+        self._queued: deque[tuple[OutputFn, bytes]] = deque()
+        self._held = 0
+        self._budget = memory_budget()
+        self.exhausted: MemoryExhausted | None = None
+        self._writing: asyncio.Task[None] | None = None
         self._stopped = False
 
     def __call__(self, stream: str, text: str) -> None:
@@ -499,21 +540,43 @@ class _Prints:
         if sink is None:
             logger.debug("monty print to unknown stream %r dropped", stream)
             return
-        self._writing = asyncio.run_coroutine_threadsafe(
-            self._hand(sink, text.encode()), self._loop
-        )
         if self._stopped:
-            self._writing.cancel()
-        self._writing.result()
+            return
+        data = text.encode()
+        self._held += len(data)
+        if self._budget is not None and self._held > self._budget.room():
+            self.exhausted = MemoryExhausted()
+            self._drop()
+            raise self.exhausted
+        self._queued.append((sink, data))
+        if self._writing is None or self._writing.done():
+            self._writing = asyncio.ensure_future(self._hand_on())
 
-    async def _hand(self, sink: OutputFn, data: bytes) -> None:
-        self._handing = asyncio.current_task()
-        await sink(data)
+    async def _hand_on(self) -> None:
+        try:
+            while self._queued:
+                sink, data = self._queued.popleft()
+                await sink(data)
+                self._held -= len(data)
+        except BaseException:
+            self._drop()
+            raise
+
+    def _drop(self) -> None:
+        self._stopped = True
+        self._queued.clear()
+
+    async def end(self) -> None:
+        """Wait until every write has been handed on."""
+        if self._writing is not None:
+            await self._writing
 
     async def stop(self) -> None:
-        """Cancel the write still waiting on its sink, then wait for it."""
-        self._stopped = True
-        if self._writing is not None:
+        """Drop the writes still queued and cancel the one its sink
+        holds, unless a cancel already reached it, then wait for it."""
+        self._drop()
+        if self._writing is None:
+            return
+        if not self._writing.cancelling():
             self._writing.cancel()
-        if self._handing is not None:
-            await asyncio.gather(self._handing, return_exceptions=True)
+        await asyncio.gather(self._writing, return_exceptions=True)

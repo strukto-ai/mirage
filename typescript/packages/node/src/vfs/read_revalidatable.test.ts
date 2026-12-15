@@ -76,9 +76,9 @@ import type { IndexCacheStore } from '@struktoai/mirage-core/cache/index/store'
 import { checkReadCapability } from '@struktoai/mirage-core/workspace/mount/read_policy'
 import { DEFAULT_READ_TTL, ReadPolicy } from '@struktoai/mirage-core/types'
 import { compactJsonBytes } from '@struktoai/mirage-core/core/render/json'
-import { serve } from '../../../core/tests/fixtures/kit_fake.ts'
+import { serve } from '../../../core/tests/fixtures/simworld_server.ts'
 import { FILES, GoogleAccount } from '../../../core/tests/fixtures/google_account.ts'
-import type { KitRun } from '../../../core/tests/fixtures/kit_fake.ts'
+import type { Run } from '../../../core/tests/fixtures/simworld_server.ts'
 import { BoxAccount, TOKEN as BOX_TOKEN } from '../../tests/vfs/fixtures/box.ts'
 import { DropboxAccount, TOKEN as DROPBOX_TOKEN } from '../../tests/vfs/fixtures/dropbox.ts'
 import {
@@ -548,7 +548,7 @@ interface Fake {
   // How many Drive listings the mount has asked, for a Google app, whose
   // listing is a Drive search.
   searched?: () => Promise<number>
-  // What the reads reached that they should not, where a kit fake's request
+  // What the reads reached that they should not, where a fake's request
   // list shows it; the in-process fakes push into H.reach as it happens.
   reached?: () => Promise<string[]>
   // What Graph answers for the key's item now, for a Graph row: a test reads
@@ -682,9 +682,9 @@ function md5Hex(data: Uint8Array): string {
 
 let s3: S3Mock
 let buckets: HfBucket[] = []
-let runs: KitRun[] = []
+let runs: Run[] = []
 
-async function requestsTo(run: KitRun, [method, route]: [string, string]): Promise<number> {
+async function requestsTo(run: Run, [method, route]: [string, string]): Promise<number> {
   return (await run.params(method, route)).length
 }
 
@@ -699,7 +699,7 @@ async function dropboxRewrite(
 ): Promise<void> {
   const stamp = (await dropbox.metadata(path)).server_modified
   await dropbox.put(path, data)
-  await dropbox.run.execute('UPDATE DropboxItem SET modified = ? WHERE path = ?', stamp, path)
+  await dropbox.run.changeRows('items', { path }, { modified: stamp })
   await dropbox.run.recordRequests()
 }
 
@@ -709,7 +709,7 @@ async function boxRewrite(box: BoxAccount, path: string, data: Uint8Array): Prom
   const id = await box.idOf(path)
   const stamp = (await box.fileInfo(id)).modified_at
   await box.write(path, data)
-  await box.run.execute('UPDATE BoxItem SET modified = ? WHERE id = ?', stamp, id)
+  await box.run.changeRows('items', { id }, { modified: stamp })
   await box.run.recordRequests()
 }
 
@@ -1009,7 +1009,7 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
     // the oid stat stamps: a read that trusted only the oid would stamp
     // nothing. The repo is made under the family's own kind, so a request
     // built for another repo type gets no answer.
-    const repo = await madeRepo(await serve('hf_hub'), HF_FAMILY[name])
+    const repo = await madeRepo(await serve('hf-hub'), HF_FAMILY[name])
     runs.push(repo.run)
     await repo.commit({ [stored]: data, ...(prefix === null ? {} : { [key]: DECOY }) })
     await repo.run.recordRequests()
@@ -1878,7 +1878,7 @@ describe('the read-token contract', () => {
         const stamp = (await box.fileInfo(fid)).modified_at
         await box.write(DEEP, CHANGED)
         // The fake's clock moves on every write, so the stamp is set back.
-        await box.run.execute('UPDATE BoxItem SET modified = ? WHERE id = ?', stamp, fid)
+        await box.run.changeRows('items', { id: fid }, { modified: stamp })
         await box.run.recordRequests()
         const out = await line(ws, `cat /m/${DEEP}`)
         expect(SEED.byteLength).toBe(CHANGED.byteLength)

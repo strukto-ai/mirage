@@ -17,7 +17,7 @@ import type { GCalAccessor } from '../../accessor/gcal.ts'
 import type { Workspace } from '../../workspace/workspace/workspace.ts'
 import { ContentType, FileType, MountMode, type PathSpec, type FileStat } from '../../types.ts'
 import { compactJsonBytes } from '../render/json.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import type { GoogleAccount } from '../../../tests/fixtures/google_account.ts'
 import { calendarAccount, makeAccessor, spec } from '../../../tests/fixtures/gcal_seed.ts'
 

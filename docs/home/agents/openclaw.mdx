@@ -16,8 +16,8 @@ icon: /images/openclaw-logo.svg
 
 | Way | OpenClaw gets | Workspace |
 | --- | --- | --- |
-| [MCP](#mcp) | Mirage's seven tools | the one you name, local or on a Mirage server |
-| [Plugin](#plugin) | the seven tools, plus the `mirage-filesystem` and `mirage-vfs-authoring` skills | `~/.mirage/workspace.yaml` |
+| [MCP](#mcp) | Mirage's [session tools](/home/access/mcp#tools) | the one you name, local or on a Mirage server |
+| [Plugin](#plugin) | the session tools, plus the `mirage-filesystem` and `mirage-vfs-authoring` skills | `~/.mirage/workspace.yaml` |
 
 OpenClaw keeps its own exec and file tools. Mirage sees only the calls to its tools.
 
@@ -36,6 +36,11 @@ Install [OpenClaw](https://docs.openclaw.ai) separately.
 
 ## Workspace
 
+The workspace is separate from the machine that hosts OpenClaw. OpenClaw sends
+it commands and file calls, and they run there.
+
+### Create it
+
 ```yaml workspace.yaml
 mounts:
   /data: { vfs: ram, mode: write }
@@ -45,7 +50,7 @@ mounts:
 mirage workspace create workspace.yaml --id demo
 ```
 
-## MCP
+### MCP
 
 OpenClaw changes and probes MCP servers only while its Gateway is stopped:
 
@@ -55,27 +60,20 @@ openclaw gateway stop
 
 Stop a foreground `openclaw gateway run` with Ctrl-C instead. Then add Mirage:
 
-<CodeGroup>
-```bash mirage mcp
+```bash
 openclaw mcp set mirage '{"command":"mirage","args":["mcp","-w","demo"]}'
 ```
-```bash Mirage server
-openclaw mcp set mirage '{"url":"https://mirage.example.com/v1/workspaces/demo/mcp","transport":"streamable-http","headers":{"Authorization":"Bearer ${MIRAGE_TOKEN}"}}'
-```
-</CodeGroup>
 
 ```bash
 openclaw mcp probe mirage
 openclaw gateway start
 ```
 
-The probe prints `mirage: 7 tools`. Restart a foreground Gateway with `openclaw gateway run` instead of `start`. Sessions on the `coding` and `messaging` tool profiles then get the tools; the `minimal` profile and a `tools.deny` of `bundle-mcp` hide them.
+For this workspace the probe prints `mirage: 7 tools`. A session with a supported sandbox and execute permission also gets [`code_execute`](/home/setup/cli/code-mode). Restart a foreground Gateway with `openclaw gateway run` instead of `start`. Sessions on the `coding` and `messaging` tool profiles then get the tools; the `minimal` profile and a `tools.deny` of `bundle-mcp` hide them.
 
 `mirage mcp` sends your saved [login](/home/access/cli#log-in) or the local token file. OpenClaw starts it with only `HOME`, `PATH`, `USER` and `LOGNAME`, so a `MIRAGE_TOKEN` in the Gateway's environment does not reach it. If the Gateway runs as a service, set `command` to the path `command -v mirage` prints.
 
-For a Mirage server, add its host name to the server's [`MIRAGE_ALLOWED_HOSTS`](/home/access/http#launch-a-server). OpenClaw fills `${MIRAGE_TOKEN}` in the header from the environment of the process that connects: export it in your shell for the probe, and in the Gateway's environment for sessions.
-
-## Plugin
+### Plugin
 
 ```bash
 openclaw plugins install mirage --marketplace strukto-ai/mirage
@@ -90,3 +88,65 @@ The plugin starts `npx -y @struktoai/mirage-cli mcp` from its folder under `~/.o
 mounts:
   /data: { vfs: ram, mode: write }
 ```
+
+### On another machine
+
+Above, Mirage runs on the machine that hosts OpenClaw. It can run on a
+[server](/home/access/http#launch-a-server) on another machine instead, and
+only the address changes. A `disk` mount is then a folder of that server.
+
+<Steps>
+  <Step title="Log in">
+    ```bash
+    mirage login https://mirage.example.com \
+      --token "$MIRAGE_TOKEN" --name remote
+    ```
+
+    `mirage` commands then go to that server, saved under the name `remote`.
+    A server with browser sign-in needs no `--token`.
+    `mirage context use local` switches back to this computer.
+  </Step>
+  <Step title="Create the workspace">
+    ```yaml workspace.yaml
+    mounts:
+      /data: { vfs: ram, mode: write }
+    ```
+
+    ```bash
+    mirage workspace create workspace.yaml --id demo
+    ```
+  </Step>
+  <Step title="Connect OpenClaw">
+    <CodeGroup>
+    ```bash mirage mcp
+    openclaw gateway stop
+    openclaw mcp set mirage '{"command":"mirage","args":["--context","remote","mcp","-w","demo"]}'
+    openclaw mcp probe mirage
+    openclaw gateway start
+    ```
+    ```bash MCP by URL
+    openclaw gateway stop
+    openclaw mcp set mirage '{"url":"https://mirage.example.com/v1/workspaces/demo/mcp","transport":"streamable-http","headers":{"Authorization":"Bearer ${MIRAGE_TOKEN}"}}'
+    openclaw mcp probe mirage
+    openclaw gateway start
+    ```
+    </CodeGroup>
+
+    The Gateway is stopped for `mcp set` and the probe, as in [MCP](#mcp). The probe prints `mirage: 7 tools`.
+
+    By URL, the server must list its host name in
+    [`MIRAGE_ALLOWED_HOSTS`](/home/access/http#launch-a-server). OpenClaw fills
+    `${MIRAGE_TOKEN}` in the header from the environment of the process that
+    connects: export it in the shell for the probe, and in the Gateway's
+    environment for sessions.
+  </Step>
+  <Step title="Check it">
+    Ask OpenClaw to run this with the `shell` tool of `mirage`:
+
+    ```bash
+    echo hello-remote > /data/hi.txt && cat /data/hi.txt
+    ```
+
+    It prints `hello-remote`.
+  </Step>
+</Steps>

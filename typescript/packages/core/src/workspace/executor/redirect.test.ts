@@ -1499,15 +1499,32 @@ describe('stdin from a character device end-to-end', () => {
 })
 
 class FailingVFS extends RAMVFS {
+  closed = false
+
   constructor() {
     super()
     this.store.files.set('/bad', new TextEncoder().encode('firstrest'))
   }
   override async *read(path: PathSpec): AsyncGenerator<Uint8Array> {
-    yield await Promise.resolve(new TextEncoder().encode('first'))
-    throw Object.assign(new Error(path.virtual), { code: 'EACCES', virtualPath: path.virtual })
+    try {
+      yield await Promise.resolve(new TextEncoder().encode('first'))
+      throw Object.assign(new Error(path.virtual), { code: 'EACCES', virtualPath: path.virtual })
+    } finally {
+      this.closed = true
+    }
   }
 }
+
+it('closes an input rebound by exec when restoring a redirect', async () => {
+  const files = new FailingVFS()
+  const ws = new Workspace({ '/data': files }, { mode: MountMode.WRITE })
+  try {
+    expect((await ws.shell('{ exec 1</data/bad; } >/data/out')).exitCode).toBe(0)
+    expect(files.closed).toBe(true)
+  } finally {
+    await ws.close()
+  }
+})
 
 it('fails only the redirect when a file read fails midway', async () => {
   const ws = new Workspace({ '/data': new FailingVFS() }, { mode: MountMode.WRITE })

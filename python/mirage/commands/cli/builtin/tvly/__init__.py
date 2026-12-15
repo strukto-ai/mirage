@@ -154,13 +154,17 @@ TVLY = CLI(
             ),
             CommandSpec(
                 name="search",
-                description="Search the web using Tavily.",
+                description="Search the web using Tavily. A result's "
+                "content is excerpts Tavily selects from the page (one "
+                "summary at ultra-fast), not the page's text; tvly extract "
+                "returns the full text.",
                 arguments=(
                     Argument(
                         "queries",
                         nargs="*",
-                        help="One or more search queries (up to 5), run in "
-                        "parallel with the same options. Use - to read a "
+                        help="One or more search queries (up to 5), each "
+                        "billed as one search, run in parallel with the same "
+                        "options. Use - to read a "
                         "single query from stdin.",
                     ),
                     *(_search_argument(flag) for flag in SEARCH_FLAGS),
@@ -179,7 +183,9 @@ TVLY = CLI(
             ),
             CommandSpec(
                 name="extract",
-                description="Extract content from one or more URLs.",
+                description="Extract the full text of one or more URLs. "
+                "Costs 1 credit per 5 successful URLs, 2 per 5 with "
+                "--extract-depth advanced; failed URLs are free.",
                 arguments=(
                     Argument(
                         "urls", nargs="*", help="URLs to extract (max 20)."
@@ -209,7 +215,9 @@ TVLY = CLI(
             ),
             CommandSpec(
                 name="crawl",
-                description="Crawl a website starting from URL.",
+                description="Crawl a website starting from URL. Costs what "
+                "map charges for the pages found plus what extract charges "
+                "for their content.",
                 arguments=(
                     Argument(
                         "url",
@@ -247,7 +255,8 @@ TVLY = CLI(
             CommandSpec(
                 name="map",
                 description="Discover all URLs on a website (no content "
-                "extraction).",
+                "extraction). Costs 1 credit per 10 URLs found, 2 with "
+                "--instructions.",
                 arguments=(
                     Argument(
                         "url",
@@ -279,7 +288,8 @@ TVLY = CLI(
                     Argument(
                         "--model",
                         metavar="model",
-                        help="Research model: mini, pro or auto (default).",
+                        help="Research model: mini, pro or auto (default). "
+                        "A task costs 4-110 credits on mini, 15-250 on pro.",
                     ),
                     Argument(
                         "--no-wait",

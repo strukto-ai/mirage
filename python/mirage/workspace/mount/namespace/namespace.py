@@ -652,12 +652,15 @@ class Namespace:
         return dict(self._nodes.xattrs(path))
 
     def has_xattrs(self, path: str) -> bool:
-        """Whether a caller set an extended attribute on a path.
+        """Whether a path may have stored or backend-provided attributes.
 
         Args:
             path (str): absolute virtual path.
         """
-        return self._nodes.has_xattrs(path)
+        mount = self.try_mount_for(path)
+        return bool(mount and mount.vfs.stat_xattrs) or self._nodes.has_xattrs(
+            path
+        )
 
     async def set_xattr(self, path: str, name: str, value: bytes) -> None:
         """Store one extended attribute on a path's node.

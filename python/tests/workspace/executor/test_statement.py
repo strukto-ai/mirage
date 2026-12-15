@@ -160,6 +160,19 @@ def test_ignoring_errexit_scopes_the_context():
 
 
 @pytest.mark.asyncio
+async def test_statements_without_late_output_leave_no_job_writes_queued():
+    session = SessionState(session_id="t")
+    jobs = session.tty.jobs
+    merged = IOResult()
+    for _ in range(32):
+        recorder = Recorder()
+        leave = record_jobs(session, recorder)
+        await land_late(recorder, leave, None, None, [], merged)
+    assert jobs.recorder is None
+    assert jobs._turns == 0
+
+
+@pytest.mark.asyncio
 async def test_a_job_writing_before_its_statement_lands_follows_it():
     # A job that writes after the statement's output was taken but before
     # it landed lands after it; one that writes once the recording ended

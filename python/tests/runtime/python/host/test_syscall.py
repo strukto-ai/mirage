@@ -51,7 +51,8 @@ def test_a_listing_marks_its_links_from_the_namespace():
     ops, _ = make_ops_with_dir()
     run(ops.write("/data/dir/a.txt", b"hello"))
     HostFs(ops, None).symlink("a.txt", "/data/dir/link")
-    rows = host_files(ops, None).readdir("/data/dir", classify=False)
+    files = host_files(ops, None)
+    rows = files.wait(files.readdir("/data/dir", classify=False))
     assert [(row.path, row.is_link) for row in rows] == [
         ("/data/dir/a.txt", False),
         ("/data/dir/link", True),

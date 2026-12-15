@@ -1,6 +1,6 @@
 {
   "name": "@struktoai/mirage-browser",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "A virtual terminal for AI agents, with a unified virtual filesystem, virtual CLIs and virtual machines behind one shell",
   "keywords": [
     "virtual-terminal",
@@ -33,7 +33,7 @@
   },
   "type": "module",
   "engines": {
-    "node": ">=20.19.0 <21 || >=22"
+    "node": "^22.20 || ^24.12 || >=25"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

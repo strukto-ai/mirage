@@ -829,7 +829,6 @@ async def _follow(
     poll_read: Callable[..., Any],
     read_range: ReadStreamFn | None,
     stat: StatFn,
-    counts: TailCounts,
     show_headers: bool,
     flags: TailFlags,
     io: IOResult,
@@ -928,7 +927,6 @@ async def _follow(
         poll_read (Callable[..., Any]): the polls' whole-file reader.
         read_range (ReadStreamFn | None): the polls' byte-window reader.
         stat (StatFn): the polls' stat.
-        counts (TailCounts): what the first print shows.
         show_headers (bool): the ``==> name <==`` rule.
         flags (TailFlags): the parsed flags.
         io (IOResult): the result the notices are appended to.
@@ -1410,7 +1408,6 @@ async def tail_generic(
                 poll_read=poll_read,
                 read_range=poll_range,
                 stat=poll_stat,
-                counts=counts,
                 show_headers=show_headers,
                 flags=parsed,
                 io=io,

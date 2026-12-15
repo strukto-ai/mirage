@@ -1,0 +1,7 @@
+{"recordId":"recFeat0000000001","id":"comFeat01Note0001","authorId":"usrAdaPark0000001","text":"Prototype indexes the table cache.","createdTime":"2026-06-10T10:00:00.000Z","seq":0}
+{"recordId":"recFeat0000000001","id":"comFeat01Note0002","authorId":"usrBenOrtiz000002","text":"Please add grep push-down too.","createdTime":"2026-06-11T10:00:00.000Z","seq":1}
+{"recordId":"recFeat0000000001","id":"comFeat01Note0003","authorId":"usrChenWei0000003","text":"Benchmarks look good on 10k rows.","createdTime":"2026-06-12T10:00:00.000Z","seq":2}
+{"recordId":"recFeat0000000001","id":"comFeat01Note0004","authorId":"usrAdaPark0000001","text":"Shipped behind a flag, @[usrBenOrtiz000002] can you verify?","createdTime":"2026-06-13T10:00:00.000Z","seq":3}
+{"recordId":"recFeat0000000001","id":"comFeat01Note0005","authorId":"usrBenOrtiz000002","text":"Verified ✓","createdTime":"2026-06-14T10:00:00.000Z","lastUpdatedTime":"2026-06-14T11:30:00.000Z","seq":4}
+{"recordId":"recFeat0000000003","id":"comFeat03Note0001","authorId":"usrChenWei0000003","text":"Contrast needs another pass.","createdTime":"2026-05-15T09:00:00.000Z","seq":0}
+{"recordId":"recFeat0000000003","id":"comFeat03Note0002","authorId":"usrAdaPark0000001","text":"Fixed in the last build.","createdTime":"2026-05-18T09:00:00.000Z","parentCommentId":"comFeat03Note0001","seq":1}

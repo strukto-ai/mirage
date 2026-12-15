@@ -45,13 +45,14 @@ describe('buildFileCache', () => {
     expect(cache.cacheLimit).toBe(2048)
   })
 
-  it('names the package to import rather than degrading to RAM', () => {
-    // Silently handing back a RAM cache would look like it worked while
-    // nothing was shared between processes.
-    expect(() => buildFileCache({ type: 'memcached' as CacheType })).toThrow(
-      /no 'memcached' file cache is registered/,
-    )
-  })
+  it.each(['memcached', 'constructor', '__proto__'])(
+    'rejects unregistered cache type %s',
+    (type) => {
+      expect(() => buildFileCache({ type: type as CacheType })).toThrow(
+        `no '${type}' file cache is registered`,
+      )
+    },
+  )
 
   it('builds a registered type through its factory', () => {
     const store = new RAMFileCacheStore({ limit: 7 })

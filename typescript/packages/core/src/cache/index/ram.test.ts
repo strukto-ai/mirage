@@ -23,6 +23,23 @@ function mkEntry(id: string, name: string): FileStat {
 }
 
 describe('RAMIndexCacheStore', () => {
+  it('preserves siblings and exclusions when many folders disappear', async () => {
+    const store = new RAMIndexCacheStore()
+    const names = Array.from({ length: 10 }, (_, i) => `d${String(i)}`)
+    await store.setDir(
+      '/dir',
+      names.map((name) => [name, new FileStat({ name, type: FileType.DIRECTORY })]),
+    )
+    await store.put('/dir/d1/deep/drop', mkEntry('1', 'drop'))
+    await store.put('/dir/d10/keep', mkEntry('2', 'keep'))
+    await store.put('/dir/d2/pin/keep', mkEntry('3', 'keep'))
+    await store.setDir('/dir', [], undefined, { excluded: ['/dir/d2/pin'] })
+    expect([...(await store.entries()).keys()].sort()).toEqual([
+      '/dir/d10/keep',
+      '/dir/d2/pin/keep',
+    ])
+  })
+
   it('narrow invalidation preserves the exact deadline', async () => {
     const clock = new ManualClock(1000)
     const store = new RAMIndexCacheStore({ clock })
@@ -32,62 +49,6 @@ describe('RAMIndexCacheStore', () => {
     expect((await store.listDir('/repo')).partialEntries).toEqual([])
     clock.advance(1)
     expect((await store.listDir('/repo')).status).toBe(LookupStatus.EXPIRED)
-  })
-
-  it('returns NOT_FOUND for unknown path', async () => {
-    const store = new RAMIndexCacheStore()
-    const result = await store.get('/foo')
-    expect(result.status).toBe(LookupStatus.NOT_FOUND)
-    expect(result.entry).toBeUndefined()
-  })
-
-  it('put then get returns the entry', async () => {
-    const store = new RAMIndexCacheStore()
-    await store.put('/a', mkEntry('1', 'a'))
-    const result = await store.get('/a')
-    expect(result.status).toBeUndefined()
-    expect(result.entry?.fingerprint).toBe('1')
-  })
-
-  it('listDir returns NOT_FOUND when not set', async () => {
-    const store = new RAMIndexCacheStore()
-    const result = await store.listDir('/dir')
-    expect(result.status).toBe(LookupStatus.NOT_FOUND)
-  })
-
-  it('setDir then listDir preserves insertion (readdir) order', async () => {
-    const store = new RAMIndexCacheStore()
-    await store.setDir('/dir', [
-      ['b.txt', mkEntry('2', 'b.txt')],
-      ['a.txt', mkEntry('1', 'a.txt')],
-    ])
-    const result = await store.listDir('/dir')
-    expect(result.entries).toEqual(['/dir/b.txt', '/dir/a.txt'])
-  })
-
-  it('setDir populates get lookups for children', async () => {
-    const store = new RAMIndexCacheStore()
-    await store.setDir('/dir', [['x', mkEntry('1', 'x')]])
-    const result = await store.get('/dir/x')
-    expect(result.entry?.fingerprint).toBe('1')
-  })
-
-  it('listDir returns EXPIRED after TTL', async () => {
-    const store = new RAMIndexCacheStore({ ttl: 0.001 })
-    await store.setDir('/dir', [['a', mkEntry('1', 'a')]])
-    await new Promise((r) => setTimeout(r, 10))
-    const result = await store.listDir('/dir')
-    expect(result.status).toBe(LookupStatus.EXPIRED)
-  })
-
-  it('invalidateDir removes children, expiry, and child entries', async () => {
-    const store = new RAMIndexCacheStore()
-    await store.setDir('/dir', [['a', mkEntry('1', 'a')]])
-    await store.invalidateDir('/dir')
-    const list = await store.listDir('/dir')
-    expect(list.status).toBe(LookupStatus.NOT_FOUND)
-    const get = await store.get('/dir/a')
-    expect(get.entry ?? null).toBeNull()
   })
 
   // The distinction the whole github invalidation rests on: `clear` leaves

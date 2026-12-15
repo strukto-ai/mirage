@@ -682,8 +682,8 @@ class FsprotoServer:
         return head
 
     def _wired(self, path: str, a: MountAttrs) -> Head:
-        """A path's attributes as fsproto carries them, with ``x`` when a
-        caller set an extended attribute on it, as ``getxattr`` finds it:
+        """A path's attributes as fsproto carries them, with ``x`` if
+        ``getxattr`` could find a stored or backend-provided attribute:
         a client keeping the attributes answers "none" for the rest
         itself.
 

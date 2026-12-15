@@ -16,7 +16,7 @@ import { afterEach, beforeAll, beforeEach, expect, it } from 'vitest'
 import type { JsonValue } from '../../types.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { MAX_RETRIES } from '../google/constants.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import {
   EVENTS,
   GoogleAccount,
@@ -80,7 +80,7 @@ async function searchQuery(word: string): Promise<string> {
 
 /** How many requests each answer armed on the fake has served. */
 async function served(): Promise<number[]> {
-  const listed = await account.run.call<{ plans: { served: number }[] }>('GET', '/_kit/faults')
+  const listed = await account.run.call<{ plans: { served: number }[] }>('GET', '/_world/faults')
   return listed.plans.map((plan) => plan.served)
 }
 

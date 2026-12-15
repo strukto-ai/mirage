@@ -14,11 +14,11 @@
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { MailEntry } from '../../../server/mail/rfc822.ts'
-import { buildRfc822 } from '../../../server/mail/rfc822.ts'
+import type { MailEntry } from '../../../../world/typescript/src/sims/mail/rfc822.ts'
+import { buildRfc822 } from '../../../../world/typescript/src/sims/mail/rfc822.ts'
 import type { Target } from '../harness.ts'
 import { integRoot } from '../harness.ts'
-import { runId } from '../../../server/kit/typescript/tenant.ts'
+import { runId } from '../../../../world/typescript/src/engine/tenant.ts'
 
 // The gws fake's world for a target, shared by the node adapter and the
 // Cloudflare battery: both open their mounts over the same seeded run.
@@ -186,9 +186,9 @@ export async function seedGwsWorld(
   // filenames, so those targets pin the server clock. Secondary calendars
   // and seeded form responses ride the same call rather than being
   // inserted: a calendar's accessRole and a form response are both states
-  // no API call can produce. They go under `extras`, the kit's channel for
+  // no API call can produce. They go under `extras`, the engine's channel for
   // a seed a fixture row cannot state; the base world (system labels, the
-  // primary calendar) is fixture rows now that gws seeds through the kit.
+  // primary calendar) is fixture rows now that gws seeds through the engine.
   const calendar = gwsManifest<CalendarFixture>(target.calendar)
   const forms = gwsManifest<SeedForm[]>(target.forms)
   const reset: Record<string, unknown> = {}

@@ -14,10 +14,11 @@
 
 import { describe, expect, it } from 'vitest'
 import { enoent } from '../../errors/fs.ts'
+import { wasiErrno } from '../../errors/wasi.ts'
 import type { OpenMode } from '../handles/mode.ts'
 import type { VFSStat } from '../types.ts'
 import { DIR_MODE, FILE_MODE } from '../../utils/stat_view.ts'
-import { FST_ATIM, FST_ATIM_NOW, FST_MTIM, FT_DIR, FT_REG } from './constants.ts'
+import { FST_ATIM, FST_ATIM_NOW, FST_MTIM, FT_DIR, FT_REG, HOST_FD } from './constants.ts'
 import { EBADF, EIO, ENOENT, ENOTDIR, EPIPE, ESPIPE, OK } from './errors.ts'
 import { GuestExit, type GuestFile, type GuestView, WasiFs, wasiImports } from './fs.ts'
 
@@ -157,6 +158,64 @@ function opened(handle: GuestFile): [WasiFs & { memory: WebAssembly.Memory }, nu
   expect(wasi.path_open(3, 1, PATH, length, 0, 1n << 6n, 0n, 0, OUT)).toBe(OK)
   return [wasi, u32(wasi, OUT)]
 }
+
+describe('the host descriptor', () => {
+  it('keeps no more than its room', () => {
+    const asked: string[] = []
+    const wasi = new WasiFs(
+      view(),
+      null,
+      () => true,
+      () => false,
+      ['qjs'],
+      [],
+      0,
+      (line) => {
+        asked.push(new TextDecoder().decode(line))
+        return ENC.encode('ok')
+      },
+      10,
+    ) as WasiFs & { memory: WebAssembly.Memory }
+    wasi.memory = new WebAssembly.Memory({ initial: 1 })
+    const write = (text: string): number => {
+      const length = put(wasi, PATH, text)
+      const iov = new DataView(wasi.memory.buffer)
+      iov.setUint32(OUT + 64, PATH, true)
+      iov.setUint32(OUT + 68, length, true)
+      return wasi.fd_write(HOST_FD, OUT + 64, 1, OUT)
+    }
+    expect(write('abc\n')).toBe(OK)
+    expect(write('x'.repeat(8))).toBe(wasiErrno('EFBIG'))
+    expect(write('d\n')).toBe(OK)
+    expect(asked).toEqual(['abc', 'd'])
+  })
+
+  it('refuses an answer past its room, and the lines after it', () => {
+    const asked: string[] = []
+    const wasi = new WasiFs(
+      view(),
+      null,
+      () => true,
+      () => false,
+      ['qjs'],
+      [],
+      0,
+      (line) => {
+        const text = new TextDecoder().decode(line)
+        asked.push(text)
+        return ENC.encode(text === 'big' ? 'x'.repeat(9) : 'ok')
+      },
+      10,
+    ) as WasiFs & { memory: WebAssembly.Memory }
+    wasi.memory = new WebAssembly.Memory({ initial: 1 })
+    const length = put(wasi, PATH, 'a\nbig\nc\n')
+    const iov = new DataView(wasi.memory.buffer)
+    iov.setUint32(OUT + 64, PATH, true)
+    iov.setUint32(OUT + 68, length, true)
+    expect(wasi.fd_write(HOST_FD, OUT + 64, 1, OUT)).toBe(wasiErrno('EFBIG'))
+    expect(asked).toEqual(['a', 'big'])
+  })
+})
 
 describe('wasiImports', () => {
   it('answers an fs error as its errno', () => {

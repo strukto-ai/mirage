@@ -18,14 +18,14 @@ import re
 import shlex
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
-from mirage.types import PathSpec
 from mirage.vfs.discord import DiscordConfig, DiscordVFS
 
 load_dotenv(".env.development")
 
-config = DiscordConfig(token=os.environ["DISCORD_BOT_TOKEN"])
+config = DiscordConfig(token=SecretStr(os.environ["DISCORD_BOT_TOKEN"]))
 vfs = DiscordVFS(config=config)
 
 
@@ -34,9 +34,15 @@ def _assert_nonempty(text: str, msg: str) -> None:
         raise AssertionError(f"regression: {msg}")
 
 
-async def main():
+async def main() -> None:
     ws = Workspace({"/discord": vfs}, mode=MountMode.READ)
+    try:
+        await explore(ws)
+    finally:
+        await ws.close()
 
+
+async def explore(ws: Workspace) -> None:
     print("=== not-found errors show the full virtual path ===")
     for cmd in (
         "cat /discord/__nf_missing__.txt",
@@ -107,25 +113,6 @@ async def main():
     print(f"\n=== ls {base}/{target_date}/ ===")
     r = await ws.shell(f"ls {shlex.quote(f'{base}/{target_date}/')}")
     print(await r.stdout_str())
-
-    # chmod/chown/touch never hit the Discord API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print(f"=== metadata overlay on {file_path} ===")
-    meta_res = await ws.shell(
-        f"chmod 640 {shlex.quote(file_path)}"
-        f" && chown 500:nogroup {shlex.quote(file_path)}"
-        f" && touch -t 202601021530 {shlex.quote(file_path)}"
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path(f"{file_path}")
-    )
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
 
     # ── list attachments for that date (may be empty) ─
     print(f"\n=== ls {base}/{target_date}/files/ (attachments) ===")
@@ -347,7 +334,6 @@ async def main():
     err = (await r.stderr_str()).strip()
     print(f"  exit={r.exit_code}  {err[:120]}")
     assert r.exit_code == 1 and "zz-none-*" in err
-    await ws.close()
 
 
 if __name__ == "__main__":

@@ -34,8 +34,8 @@ async function moveSubtree(store: RedisAccessor['store'], s: string, d: string):
   const prefix = rstripSlash(s) + '/'
   const dPrefix = rstripSlash(d) + '/'
   const dirs = [...(await store.listDirs())]
-    .sort(compareCodePoints)
     .filter((k) => k.startsWith(prefix))
+    .sort(compareCodePoints)
   const moved: string[] = []
   for (const key of dirs) {
     const newKey = dPrefix + key.slice(prefix.length)
@@ -45,7 +45,7 @@ async function moveSubtree(store: RedisAccessor['store'], s: string, d: string):
     if (mod !== null) await store.setModified(newKey, mod)
     if (Object.keys(attrs).length > 0) await store.setAttrs(newKey, attrs)
   }
-  for (const key of await store.listFiles()) {
+  for (const key of await store.listFiles(prefix)) {
     if (!key.startsWith(prefix)) continue
     const newKey = dPrefix + key.slice(prefix.length)
     const data = await store.getFile(key)

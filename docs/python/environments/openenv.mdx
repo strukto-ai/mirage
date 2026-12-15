@@ -80,7 +80,7 @@ The next `reset_async()` starts from a new copy of `base`, so `answer.txt` is go
 
 ## Actions and observations
 
-`MirageAction(tool=..., arguments=...)` names one of Mirage's seven tools, `shell`, `read`, `write`, `edit`, `ls`, `grep` or `glob`, with that tool's MCP input. The arguments are checked against the tool's schema when the action is built, so an OpenEnv server answers a malformed action with a validation error.
+`MirageAction(tool=..., arguments=...)` names one of Mirage's tools, `shell`, `read`, `write`, `edit`, `ls`, `grep`, `glob` or [`code_execute`](/home/setup/cli/code-mode), with that tool's MCP input. The arguments are checked against the tool's schema when the action is built, so an OpenEnv server answers a malformed action with a validation error.
 
 `MirageObservation` reports:
 
@@ -106,7 +106,7 @@ A hook that raises fails the step: the exception reaches the caller.
 
 ## MCP
 
-`step()` also takes OpenEnv's `ListToolsAction` and `CallToolAction`. They reach the episode's session through Mirage's MCP server in process, which serves the seven tools and every VFS call as a `vfs_<call>` tool, such as `vfs_stat` and `vfs_readdir`. A tool call counts as a step and gets a reward. Listing the tools does not.
+`step()` also takes OpenEnv's `ListToolsAction` and `CallToolAction`. They reach the episode's session through Mirage's MCP server in process, which serves those tools and every VFS call as a `vfs_<call>` tool, such as `vfs_stat` and `vfs_readdir`. A tool call counts as a step and gets a reward. Listing the tools does not.
 
 An MCP client that the OpenEnv server holds open, such as `env.mcp_session()`, follows the episode across resets.
 

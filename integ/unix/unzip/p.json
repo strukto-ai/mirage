@@ -281,6 +281,82 @@
         "p",
         "x"
       ]
+    },
+    {
+      "id": "unzip_c_streams_without_extracting",
+      "seq": 14490255,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "gridfs",
+        "s3-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(mkdir -p /data/unzip-c && printf 'alpha\\r\\n' > /data/unzip-c/a.txt && cd /data/unzip-c && printf 'beta\\n' > b.txt; zip -q0 store.zip a.txt b.txt; rm a.txt b.txt; unzip -c store.zip a.txt; unzip -qc store.zip -x a.txt; unzip -qcaa store.zip a.txt; unzip -paa store.zip a.txt; unzip -qc store.zip missing; echo rc=$?; test ! -f a.txt && test ! -f b.txt)",
+      "expect": {
+        "exit": 0,
+        "stdout": "Archive:  store.zip\n extracting: a.txt                   \nalpha\r\n\nbeta\nalpha\nalpha\nrc=11\n",
+        "stderr": "caution: filename not matched:  missing\n"
+      },
+      "flags": [
+        "c",
+        "q",
+        "x",
+        "a",
+        "p"
+      ]
+    },
+    {
+      "id": "unzip_ca_normalizes_text_and_labels_empty_entries",
+      "seq": 14490268,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "gridfs",
+        "s3-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(mkdir -p /data/unzip-ca/dir && printf x > /data/unzip-ca/dir/child && cd /data/unzip-ca && printf 'a\\r\\nb\\r' > a.txt && touch empty && zip -q z.zip a.txt dir empty && unzip -ca z.zip && unzip -pa z.zip a.txt)",
+      "expect": {
+        "exit": 0,
+        "stdout": "Archive:  z.zip\n extracting: a.txt                   [text]  \na\nb\n\n extracting: dir/                    [empty] \n\n extracting: empty                   [empty] \n\na\nb\n",
+        "stderr": ""
+      },
+      "flags": [
+        "c",
+        "a",
+        "p"
+      ]
     }
   ]
 }

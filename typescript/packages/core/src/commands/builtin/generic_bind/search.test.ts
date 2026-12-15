@@ -20,6 +20,8 @@ import { mountedPath } from '../../../utils/key_prefix.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
+import { GIT } from '../../cli/builtin/git/index.ts'
+import { OPERAND_CONCURRENCY } from '../constants.ts'
 
 const TREE: Record<string, string> = {
   '/d/a.txt': 'ada here\nnothing\n',
@@ -190,6 +192,56 @@ it.each(LINES.flatMap((line) => Object.keys(MOUNTS).map((mount) => [line, mount]
     expect(await run(new SearchRAM(MOUNTS[mount]), line)).toEqual(await run(new RAMVFS(), line))
   },
 )
+
+class IndexedRAM extends SearchRAM {
+  override readonly renderers: Readonly<Record<string, string>> = { '.tally': 'readTally' }
+  active = 0
+  peak = 0
+
+  readTally(): Promise<Uint8Array> {
+    return Promise.resolve(ENC.encode('rendered\n'))
+  }
+
+  override async filesContaining(
+    path: PathSpec,
+    text: string,
+    opts: { wholeWord: boolean; ignoreCase: boolean },
+  ): Promise<PathSpec[]> {
+    this.active += 1
+    this.peak = Math.max(this.peak, this.active)
+    try {
+      return await super.filesContaining(path, text, opts)
+    } finally {
+      this.active -= 1
+    }
+  }
+}
+
+it('shares bounded searches across repeated operands but prints each result', async () => {
+  const vfs = new IndexedRAM({ lines: null })
+  const line = 'grep -rwF -e cat -e dog -e fox -e owl -e ada /d /d'
+  expect(await run(vfs, line)).toEqual(await run(new RAMVFS(), line))
+  expect(vfs.asked).toHaveLength(5)
+  expect(vfs.peak).toBeLessThanOrEqual(OPERAND_CONCURRENCY)
+})
+
+it('git grep searches rendered files omitted by the index', async () => {
+  const vfs = new IndexedRAM({ lines: null })
+  const ws = new Workspace({ '/repo': vfs }, { mode: MountMode.WRITE })
+  ws.registerCli('git', GIT)
+  try {
+    const setup = await ws.shell(
+      'cd /repo && git init -q && echo stored > books.tally && git add books.tally',
+    )
+    expect(setup.exitCode).toBe(0)
+    const result = await ws.shell('git -C /repo grep rendered')
+    expect(vfs.asked).toEqual([['rendered', false]])
+    expect(result.exitCode).toBe(0)
+    expect(result.stdoutText).toBe('books.tally:rendered\n')
+  } finally {
+    await ws.close()
+  }
+})
 
 // rg drops a byte-order mark only where a file starts, which a line answer
 // cannot say it does, so an answer that starts with one is not used, and the
@@ -460,6 +512,38 @@ it.each<[string, string[], string[]]>([
   const expected = output.map((text) => `/d/caseless.txt:${text}\n`).join('')
   expect(await run(vfs, line)).toEqual([expected, '', 0])
   expect(queries).toEqual(terms.map((term) => [term, true, true]))
+})
+
+it.each<[string, string[], string]>([
+  ['rg -il needle /m', ['needle'], '/m/needle.txt\n/m/variants.txt\n'],
+  ['rg -il needles /m', ['needle'], '/m/variants.txt\n'],
+  ['rg -il needled /m', ['needled'], '/m/variants.txt\n'],
+  [
+    "rg -i 'transcript|reconciliation' /m",
+    ['cript', 'reconciliation'],
+    '/m/variants.txt:TRANſCRIPT\n/m/variants.txt:ReCoNcIlIaTiOn\n',
+  ],
+  ['rg -il kilo /m', ['ilo'], '/m/variants.txt\n'],
+  ["rg -i '^needles$' /m", ['needle'], '/m/variants.txt:NEEDLEſ\n'],
+])('cuts caseless hints at s and k in %s', async (line, terms, output) => {
+  const vfs = new SearchRAM({ lines: null })
+  vfs.store.files.set('/needle.txt', ENC.encode('NEEDLE\ntransaction\nrecord\n'))
+  vfs.store.files.set(
+    '/variants.txt',
+    ENC.encode('NEEDLEſ\nNEEDLED\npreNEEDLEſsuffix\nTRANſCRIPT\nReCoNcIlIaTiOn\nKILO\n'),
+  )
+  const ws = new Workspace({ '/m': vfs })
+  try {
+    const result = await ws.shell(line)
+    expect([DEC.decode(result.stdout), DEC.decode(result.stderr), result.exitCode]).toEqual([
+      output,
+      '',
+      0,
+    ])
+    expect(vfs.asked).toEqual(terms.map((term) => [term, false]))
+  } finally {
+    await ws.close()
+  }
 })
 
 it('does not request a whole word for a truncated literal prefix', async () => {

@@ -62,7 +62,30 @@ const agent = new Agent({
 await run(agent, "Create /hello.txt with 'hi from mirage' and cat it.")
 ```
 
-For an OpenAI-compatible provider without the Responses API, give the agent `mirageTools(ws)`, Mirage's seven function tools, instead of the hosted shell and editor tools.
+## Function tools
+
+For Chat Completions or Responses, import `mirageTools` from `@struktoai/mirage-openai-agents` and pass `tools: mirageTools(ws)` to `Agent`. When the session can run Python on Monty or JavaScript on QuickJS, this array includes [`code_execute`](/home/setup/cli/code-mode) as a strict function tool.
+
+## Code mode
+
+For a single tool, configure [Monty or QuickJS](/home/setup/cli/code-mode#try-it)
+and register your CLIs, MCP servers or OpenAPI specs on `ws`. Give each
+conversation its own Mirage session and reuse it across turns.
+
+```typescript
+import { Agent } from '@openai/agents'
+import { codeMode } from '@struktoai/mirage-openai-agents'
+
+const session = await ws.session('orders')
+const agent = new Agent({ name: 'Orders', tools: [codeMode(session)] })
+```
+
+The TypeScript SDK receives one `code_execute` function with a JSON `code` field.
+In the default JavaScript mode, `ALL_TOOLS` lists the session’s typed declarations. A program can
+[search for functions](/home/setup/cli/code-mode#find-tools-inside-a-program),
+then use `store` and `load` to share JSON across calls. Pass
+`codeMode(session, 'quickjs')` to select JavaScript or
+`codeMode(session, 'monty')` for Python. An unavailable runtime throws.
 
 ## Sandbox Agent
 
@@ -97,7 +120,8 @@ How the session behaves:
 | --- | --- |
 | <code style={{ whiteSpace: 'nowrap' }}>MirageCapability</code> | Tell a SandboxAgent's model which Mirage mounts it is working in. |
 | <code style={{ whiteSpace: 'nowrap' }}>MirageEditor</code> | An `Editor` that applies patches through the workspace's file operations; pass it to `applyPatchTool({ editor })`. |
-| <code style={{ whiteSpace: 'nowrap' }}>mirageTools</code> | Returns Mirage's tools (`shell`, `read`, `write`, `edit`, `ls`, `grep`, `glob`) as OpenAI Agents function tools, limited to what the session's profile allows. |
+| <code style={{ whiteSpace: 'nowrap' }}>codeMode</code> | Pass `tools: [codeMode(session)]` to an OpenAI agent to offer only `code_execute`. A workspace uses its default session. Programs share the session's files, permissions and stored values. Pin a runtime or let the agent choose when both are available. |
+| <code style={{ whiteSpace: 'nowrap' }}>mirageTools</code> | Returns Mirage's shell and file tools as OpenAI Agents function tools, plus `code_execute` when the session can run a program on Monty or QuickJS. |
 | <code style={{ whiteSpace: 'nowrap' }}>mirageReadFileTool</code> | Returns a `read_file` function tool: text comes back as text, images as image input and PDFs as file input the model can see. |
 | <code style={{ whiteSpace: 'nowrap' }}>MirageReadFileOutput</code> | What the `read_file` tool returns: text, an image, or a file such as a PDF, as the model receives it. |
 | <code style={{ whiteSpace: 'nowrap' }}>MirageSandboxClient</code> | The OpenAI Agents SDK sandbox client over an in-process Mirage workspace. |

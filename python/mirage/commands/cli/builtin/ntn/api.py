@@ -23,6 +23,9 @@ from mirage.commands.cli.builtin.ntn.util import (
     notion_transport,
     rust_debug,
 )
+from mirage.commands.cli.constants import CLAP_EXIT
+from mirage.commands.cli.refusal import clap_option, clap_usage
+from mirage.commands.cli.walk import node_help
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
@@ -309,6 +312,30 @@ def refusal(stderr: str, code: int) -> tuple[None, IOResult]:
     return None, IOResult(stderr=stderr.encode(), exit_code=code)
 
 
+def api_usage(ctx: Context, fl: FlagView, has_path: bool) -> str | None:
+    spec = ctx.spec
+    if spec is None:
+        return None
+    prog = f"{ctx.cli_name or 'ntn'} api"
+    used: list[str] = []
+    for name, _ in fl.occurrences("method", "data", "help", "notion_version"):
+        dest = "--" + name.replace("_", "-")
+        if dest in used:
+            arg = next(opt for opt in spec.arguments if dest in opt.names)
+            error = f"the argument '{clap_option(arg)}' cannot be used multiple times"
+            usage = clap_usage(prog, spec)
+            break
+        used.append(dest)
+    else:
+        if has_path or used == ["--help"]:
+            return None
+        if not used:
+            return node_help(prog, spec, spec.usage_style)
+        error = "the following required arguments were not provided:\n  <PATH>"
+        usage = clap_usage(prog, spec, used, operands=1)
+    return f"error: {error}\n\n{usage}\n\nFor more information, try 'help'.\n"
+
+
 async def api(
     accessor: NotionAccessor,
     paths: list[PathSpec],
@@ -316,6 +343,38 @@ async def api(
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
+    invalid = api_usage(ctx, fl, bool(texts))
+    if invalid is not None:
+        return refusal(invalid, CLAP_EXIT)
+    # clap reserves these words anywhere before the operand separator.
+    literal = (
+        len(ctx.argv) - ctx.argv.index("--") - 1 if "--" in ctx.argv else 0
+    )
+    for i in range(len(texts) - literal):
+        if texts[i] == "ls" or (
+            texts[i] == "help" and texts[i + 1 : i + 2] == ["ls"]
+        ):
+            return refusal(
+                "error: ntn api ls requires the live OpenAPI index, "
+                "unavailable in Mirage\n",
+                CLAP_EXIT,
+            )
+        if texts[i] == "help" and ctx.spec is not None:
+            help_text = node_help(
+                f"{ctx.cli_name or 'ntn'} api", ctx.spec, ctx.spec.usage_style
+            )
+            return help_text.encode(), IOResult()
+    if fl.as_bool("help") and ctx.spec is not None:
+        if texts:
+            return refusal(
+                "error: endpoint help requires the live OpenAPI index, "
+                "unavailable in Mirage\n",
+                CLAP_EXIT,
+            )
+        # ntn 0.21.9 omits the installed name only for the help flag.
+        return node_help(
+            "api", ctx.spec, ctx.spec.usage_style
+        ).encode(), IOResult()
     path = first_text(texts, "api path")
 
     # Upstream validates the three body sources in this order and only

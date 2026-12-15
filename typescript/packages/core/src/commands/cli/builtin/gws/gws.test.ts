@@ -27,13 +27,18 @@ vi.mock('../../../../core/google/client.ts', async () => {
 })
 
 import * as client from '../../../../core/google/client.ts'
-import { readPrefix } from '../../../../io/cooperative.ts'
+import type { Action } from '../../../../policy/index.ts'
+import type { CommandContext } from '../../../../policy/types.ts'
+import { MountMode } from '../../../../types.ts'
+import { RAMVFS } from '../../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { MemoryExhausted } from '../../../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../../../io/memory.ts'
 import { materialize } from '../../../../io/types.ts'
 import type { GoogleConfig } from '../../../../core/google/config.ts'
 import { CLIRegistry } from '../../../../workspace/cli/registry.ts'
 import { cliSpecFor } from '../../specs.ts'
+import { render } from './format.ts'
 import { fillPath, runGwsMethod } from './api.ts'
 import { GWS, googleApiAccessor } from './index.ts'
 import '../../../../clis/gws.ts'
@@ -215,6 +220,63 @@ describe('gws tree', () => {
 })
 
 describe('gws api passthrough', () => {
+  it.each([
+    [{ files: [] }, 'csv', '{"files":[]}\n'],
+    [
+      { appProperties: { 'a: b': 'v', true: 's', empty: {} } },
+      'yaml',
+      '\nappProperties:\n  a: b: "v"\n  empty:{}\n  true: "s"\n',
+    ],
+    [{ files: [] }, 'yaml', '\nfiles:[]\n'],
+    [{ files: [] }, 'table', 'files  \n\n'],
+    [
+      {
+        values: [
+          ['a', 'b'],
+          [1, 2],
+        ],
+      },
+      'csv',
+      'a,b\n1,2\n\n',
+    ],
+    [
+      {
+        values: [
+          ['a', 'b'],
+          [1, 2],
+        ],
+      },
+      'table',
+      '    \n────\na, b\n1, 2\n\n',
+    ],
+    [{ items: ['one', 'two'] }, 'csv', 'one\ntwo\n\n'],
+  ] as const)('formats %j as %s', (data, fmt, expected) => {
+    expect(DEC.decode(render(data, fmt))).toBe(expected)
+  })
+
+  it('uses each CSV page’s own fields like gws', async () => {
+    vi.mocked(client.googleGet)
+      .mockReset()
+      .mockResolvedValueOnce({ files: [{ fileExtension: 'txt', id: 'a' }], nextPageToken: 'next' })
+      .mockResolvedValueOnce({ files: [{ id: 'b' }] })
+    const flags = { page_all: true, page_delay: '0', format: 'csv' }
+    const result = await runGwsMethod(
+      method('drive.files.list'),
+      ACCESSOR,
+      [],
+      [],
+      context({ flags }),
+    )
+    if (result === null) throw new Error('expected result')
+    expect(result[1].exitCode).toBe(0)
+    expect(DEC.decode(await materialize(result[0]))).toBe('fileExtension,id\ntxt,a\n\nb\n\n')
+  })
+
+  it('preserves document and header boundaries for paged formats', () => {
+    expect(DEC.decode(render([{ id: 'b' }], 'table', true, false))).toBe('b \n\n')
+    expect(DEC.decode(render({ files: [] }, 'yaml', true, false))).toBe('---\n\nfiles:[]\n')
+  })
+
   it('fillPath percent-encodes a reserved character', () => {
     // A Google holiday calendar id carries '#', which opens a URL fragment:
     // unencoded, the request reached /calendars/en.usa and 404'd.
@@ -258,7 +320,7 @@ describe('gws api passthrough', () => {
     const [path, query] = fillPath('/files/{fileId}/permissions', { fileId: 'f1', pageSize: 5 })
     expect(path).toBe('/files/f1/permissions')
     expect(query).toEqual({ pageSize: 5 })
-    expect(() => fillPath('/files/{fileId}', {})).toThrow('must contain fileId')
+    expect(() => fillPath('/files/{fileId}', {})).toThrow('path parameter fileId is missing')
   })
 
   it('documents get hits the docs api', async () => {
@@ -278,13 +340,19 @@ describe('gws api passthrough', () => {
     expect(url).toMatch(/\/v1\/documents\/d1$/)
   })
 
-  it('files list follows nextPageToken by default', async () => {
+  it('files list follows nextPageToken with --page-all', async () => {
     vi.mocked(client.googleGet)
       .mockReset()
       .mockResolvedValueOnce({ files: [{ id: 'a' }], nextPageToken: 't1' })
       .mockResolvedValueOnce({ files: [{ id: 'b' }], nextPageToken: 't2' })
       .mockResolvedValueOnce({ files: [{ id: 'c' }] })
-    const result = await runGwsMethod(method('drive.files.list'), ACCESSOR, [], [], context())
+    const result = await runGwsMethod(
+      method('drive.files.list'),
+      ACCESSOR,
+      [],
+      [],
+      context({ flags: { page_all: true, page_delay: '0' } }),
+    )
     if (result === null) throw new Error('expected result')
     expect(result[1].exitCode).toBe(0)
     const calls = vi.mocked(client.googleGet).mock.calls
@@ -310,7 +378,13 @@ describe('gws api passthrough', () => {
       .mockResolvedValueOnce({ files: [{ id: 'a' }], nextPageToken: 't1' })
       .mockResolvedValueOnce({ files: [{ id: 'b' }], nextPageToken: 't1' })
       .mockResolvedValueOnce({ files: [{ id: 'c' }] })
-    const result = await runGwsMethod(method('drive.files.list'), ACCESSOR, [], [], context())
+    const result = await runGwsMethod(
+      method('drive.files.list'),
+      ACCESSOR,
+      [],
+      [],
+      context({ flags: { page_all: true, page_delay: '0' } }),
+    )
     if (result === null) throw new Error('expected result')
     expect(vi.mocked(client.googleGet).mock.calls.length).toBe(2)
     const [out, io] = result
@@ -337,7 +411,13 @@ describe('gws api passthrough', () => {
       })
     await expect(
       runWithMemory(new MemoryBudget(2000, () => 0), () =>
-        runGwsMethod(method('drive.files.list'), ACCESSOR, [], [], context()),
+        runGwsMethod(
+          method('drive.files.list'),
+          ACCESSOR,
+          [],
+          [],
+          context({ flags: { page_all: true, page_delay: '0' } }),
+        ),
       ),
     ).rejects.toThrow(MemoryExhausted)
     expect(n).toBeLessThan(10)
@@ -350,7 +430,7 @@ describe('gws api passthrough', () => {
       ACCESSOR,
       [],
       [],
-      context({ flags: { params: '{"pageToken": "t1"}' } }),
+      context({ flags: { page_all: true, page_delay: '0', params: '{"pageToken": "t1"}' } }),
     )
     if (result === null) throw new Error('expected result')
     expect(vi.mocked(client.googleGet).mock.calls.length).toBe(1)
@@ -362,11 +442,11 @@ describe('gws api passthrough', () => {
 
   it('keeps a single page that fits the room exactly', async () => {
     vi.mocked(client.googleGet).mockReset().mockResolvedValue({})
-    const result = await runWithMemory(new MemoryBudget(2, () => 0), () =>
+    const result = await runWithMemory(new MemoryBudget(3, () => 0), () =>
       runGwsMethod(method('drive.files.list'), ACCESSOR, [], [], context()),
     )
     if (result === null) throw new Error('expected result')
-    expect([result[1].exitCode, DEC.decode(result[0] as Uint8Array)]).toEqual([0, '{}'])
+    expect([result[1].exitCode, DEC.decode(result[0] as Uint8Array)]).toEqual([0, '{}\n'])
   })
 
   it('multi-page output is newline-terminated NDJSON', async () => {
@@ -374,18 +454,24 @@ describe('gws api passthrough', () => {
       .mockReset()
       .mockResolvedValueOnce({ files: [], nextPageToken: 't1' })
       .mockResolvedValueOnce({ files: [] })
-    const result = await runGwsMethod(method('drive.files.list'), ACCESSOR, [], [], context())
+    const result = await runGwsMethod(
+      method('drive.files.list'),
+      ACCESSOR,
+      [],
+      [],
+      context({ flags: { page_all: true, page_delay: '0' } }),
+    )
     if (result === null) throw new Error('expected result')
     expect(DEC.decode(result[0] as Uint8Array)).toBe(
       '{"files":[],"nextPageToken":"t1"}\n{"files":[]}\n',
     )
   })
 
-  it('single-page output has no trailing newline', async () => {
+  it('single-page output is pretty JSON', async () => {
     vi.mocked(client.googleGet).mockReset().mockResolvedValue({ files: [] })
     const result = await runGwsMethod(method('drive.files.list'), ACCESSOR, [], [], context())
     if (result === null) throw new Error('expected result')
-    expect(DEC.decode(result[0] as Uint8Array)).toBe('{"files":[]}')
+    expect(DEC.decode(result[0] as Uint8Array)).toBe('{\n  "files": []\n}\n')
   })
 
   it('--page-limit stops early', async () => {
@@ -399,7 +485,7 @@ describe('gws api passthrough', () => {
       ACCESSOR,
       [],
       [],
-      context({ flags: { page_limit: '2' } }),
+      context({ flags: { page_all: true, page_delay: '0', page_limit: '2' } }),
     )
     if (result === null) throw new Error('expected result')
     expect(vi.mocked(client.googleGet).mock.calls.length).toBe(2)
@@ -421,7 +507,100 @@ describe('gws api passthrough', () => {
       context({ flags: { page_limit: raw } }),
     )
     if (result === null) throw new Error('expected result')
-    expect(result[1].exitCode).toBe(2)
+    expect(result[1].exitCode).toBe(3)
+    expect(JSON.parse(DEC.decode(result[0] as Uint8Array))).toMatchObject({
+      error: { reason: 'validationError' },
+    })
+  })
+
+  it.each(['18446744073709551616', '100000000000000000000'])(
+    'returns a validation error for --page-delay overflow %s',
+    async (raw) => {
+      const result = await runGwsMethod(
+        method('drive.files.list'),
+        ACCESSOR,
+        [],
+        [],
+        context({ flags: { page_delay: raw } }),
+      )
+      if (result === null) throw new Error('expected result')
+      expect(result[1].exitCode).toBe(3)
+      expect(DEC.decode(result[0] as Uint8Array)).toContain('--page-delay <MS>')
+      expect(DEC.decode(result[0] as Uint8Array)).toContain('number too large')
+    },
+  )
+
+  it('caps --page-all at ten pages by default', async () => {
+    let i = 0
+    const get = vi
+      .mocked(client.googleGet)
+      .mockReset()
+      .mockImplementation(() => Promise.resolve({ files: [], nextPageToken: String(++i) }))
+    const result = await runGwsMethod(
+      method('drive.files.list'),
+      ACCESSOR,
+      [],
+      [],
+      context({ flags: { page_all: true, page_delay: '0' } }),
+    )
+    if (result === null) throw new Error('expected result')
+    expect(result[1].exitCode).toBe(0)
+    expect(get).toHaveBeenCalledTimes(10)
+    expect(
+      DEC.decode(result[0] as Uint8Array)
+        .trimEnd()
+        .split('\n'),
+    ).toHaveLength(10)
+  })
+
+  it('previews a write without creating a file', async () => {
+    const post = vi.mocked(client.googleRequest).mockReset()
+    const result = await runGwsMethod(
+      method('drive.files.create'),
+      ACCESSOR,
+      [],
+      [],
+      context({ flags: { dry_run: true, json: '{}' } }),
+    )
+    if (result === null) throw new Error('expected result')
+    expect(result[1].exitCode).toBe(0)
+    expect(JSON.parse(DEC.decode(result[0] as Uint8Array))).toMatchObject({
+      body: {},
+      method: 'POST',
+      dry_run: true,
+    })
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['csv', 'id,name,owner,ts\n123,"Alpha, new","{""name"":""x""}",\n456,Beta,,true\n\n'],
+    [
+      'yaml',
+      '\nfiles:\n  - \n    id: "123"\n    name: "Alpha, new"\n    owner:\n      name: "x"\n  - \n    id: "456"\n    name: "Beta"\n    ts: true\nnextPageToken: "z"\n',
+    ],
+    [
+      'table',
+      'id   name        owner.name  ts  \n───  ──────────  ──────────  ────\n123  Alpha, new  x               \n456  Beta                    true\n\n',
+    ],
+  ])('matches gws list output for %s', async (format, expected) => {
+    const data = {
+      files: [
+        { name: 'Alpha, new', id: '123', owner: { name: 'x' } },
+        { name: 'Beta', id: '456', ts: true },
+      ],
+      nextPageToken: 'z',
+    }
+    vi.mocked(client.googleGet).mockReset().mockResolvedValue(data)
+    const result = await runGwsMethod(
+      method('drive.files.list'),
+      ACCESSOR,
+      [],
+      [],
+      context({ flags: { format } }),
+    )
+    if (result === null) throw new Error('expected result')
+    expect(result[1].exitCode).toBe(0)
+    expect(DEC.decode(result[0] as Uint8Array)).toEqual(expected)
   })
 
   it('files delete outputs nothing', async () => {
@@ -471,14 +650,30 @@ describe('gws api passthrough', () => {
     expect(DEC.decode(result[1].stderr as Uint8Array)).toBe('--json must be valid JSON\n')
   })
 
-  // Twin of test_a_json_flag_that_is_no_object_or_a_missing_placeholder_is_a_usage_error.
-  it.each([
-    ['drive.files.create', { json: '[1]' }, '--json must be a JSON object\n'],
-    ['docs.documents.get', { params: '{}' }, '--params must contain documentId\n'],
-  ])('%s refuses %j as a usage error', async (name, flags, stderr) => {
-    const result = await runGwsMethod(method(name), ACCESSOR, [], [], context({ flags }))
+  it('requires a JSON object for a request body', async () => {
+    const result = await runGwsMethod(
+      method('drive.files.create'),
+      ACCESSOR,
+      [],
+      [],
+      context({ flags: { json: '[1]' } }),
+    )
     if (result === null) throw new Error('expected result')
-    expect([result[1].exitCode, DEC.decode(result[1].stderr as Uint8Array)]).toEqual([2, stderr])
+    expect(result[1].exitCode).toBe(2)
+    expect(DEC.decode(result[1].stderr as Uint8Array)).toBe('--json must be a JSON object\n')
+  })
+
+  it('reports missing path parameters as validation errors', async () => {
+    const result = await runGwsMethod(
+      method('docs.documents.get'),
+      ACCESSOR,
+      [],
+      [],
+      context({ flags: { params: '{}' } }),
+    )
+    if (result === null) throw new Error('expected result')
+    expect(result[1].exitCode).toBe(3)
+    expect(DEC.decode(result[0] as Uint8Array)).toContain('path parameter documentId is missing')
   })
 
   // Twin of test_paging_stops_on_an_empty_page_token.
@@ -486,7 +681,13 @@ describe('gws api passthrough', () => {
     vi.mocked(client.googleGet)
       .mockReset()
       .mockResolvedValueOnce({ files: [{ id: 'a' }], nextPageToken: '' })
-    const result = await runGwsMethod(method('drive.files.list'), ACCESSOR, [], [], context())
+    const result = await runGwsMethod(
+      method('drive.files.list'),
+      ACCESSOR,
+      [],
+      [],
+      context({ flags: { page_all: true, page_delay: '0' } }),
+    )
     if (result === null) throw new Error('expected result')
     expect(result[1].exitCode).toBe(0)
     expect(vi.mocked(client.googleGet).mock.calls.length).toBe(1)
@@ -504,36 +705,59 @@ describe('gws api passthrough', () => {
       }),
     )
     if (result === null) throw new Error('expected result')
-    expect(DEC.decode(result[0] as Uint8Array)).toBe('{"id":"p1"}')
+    expect(JSON.parse(DEC.decode(result[0] as Uint8Array))).toEqual({ id: 'p1' })
     const call = vi.mocked(client.googleRequest).mock.calls.at(-1)
     expect(call?.[2]).toMatch(/\/files\/f1\/permissions$/)
     expect(call?.[3]?.json).toEqual({ role: 'reader', type: 'anyone' })
   })
 
-  // Twin of test_an_export_with_no_query_asks_the_bare_path.
-  it('asks the bare path for an export with no query', async () => {
-    vi.mocked(client.googleGetStream).mockReset()
-    await runGwsMethod(
+  it('previews an encoded export with sorted query parameters without a workspace', async () => {
+    const flags = {
+      dry_run: true,
+      output: 'test.pdf',
+      params: '{"fileId":"a-b","mimeType":"application/pdf","fields":"id"}',
+    }
+    const exportMethod = method('drive.files.export')
+    const result = await runGwsMethod(exportMethod, ACCESSOR, [], [], context({ flags }))
+    if (result === null) throw new Error('expected result')
+    expect(result[1].exitCode).toBe(0)
+    const preview = JSON.parse(DEC.decode(result[0] as Uint8Array)) as {
+      url: string
+      query_params: string[][]
+    }
+    expect(preview.url).toMatch(/\/files\/a%2Db\/export$/)
+    expect(preview.query_params).toEqual([
+      ['fields', 'id'],
+      ['mimeType', 'application/pdf'],
+    ])
+    flags.dry_run = false
+    await expect(runGwsMethod(exportMethod, ACCESSOR, [], [], context({ flags }))).rejects.toThrow(
+      'gws download needs a workspace',
+    )
+  })
+
+  it('requires a MIME type to export', async () => {
+    const result = await runGwsMethod(
       method('drive.files.export'),
       ACCESSOR,
       [],
       [],
-      context({ flags: { params: '{"fileId": "f1"}' } }),
+      context({ flags: { params: '{"fileId":"f1"}' } }),
     )
-    expect(vi.mocked(client.googleGetStream).mock.calls[0]?.[1]).toMatch(/\/files\/f1\/export$/)
+    if (result === null) throw new Error('expected result')
+    expect(result[1].exitCode).toBe(3)
+    expect(JSON.parse(DEC.decode(result[0] as Uint8Array))).toMatchObject({
+      error: { reason: 'validationError' },
+    })
   })
 
-  it('streams the file of a media download', async () => {
-    vi.mocked(client.googleGetStream).mockReset()
-    await runGwsMethod(
-      method('drive.files.get'),
-      ACCESSOR,
-      [],
-      [],
-      context({ flags: { params: '{"fileId": "f1", "alt": "media"}' } }),
-    )
-    const url = vi.mocked(client.googleGetStream).mock.calls[0]?.[1]
-    expect(url).toMatch(/\/files\/f1\?alt=media$/)
+  it('keeps the first page and token by default', async () => {
+    const page = { files: [], nextPageToken: 'second' }
+    vi.mocked(client.googleGet).mockReset().mockResolvedValue(page)
+    const result = await runGwsMethod(method('drive.files.list'), ACCESSOR, [], [], context())
+    if (result === null) throw new Error('expected result')
+    expect(JSON.parse(DEC.decode(result[0] as Uint8Array))).toEqual(page)
+    expect(vi.mocked(client.googleGet)).toHaveBeenCalledTimes(1)
   })
 
   // Twin of test_a_write_asking_for_media_is_still_sent.
@@ -547,38 +771,224 @@ describe('gws api passthrough', () => {
     expect([call?.[1], call?.[3]?.json]).toEqual(['PATCH', { name: 'renamed.pdf' }])
   })
 
-  it.each([null, 4])('files export streams and closes after %s bytes', async (count) => {
-    const events: string[] = []
-    async function* exported(): AsyncGenerator<Uint8Array, void> {
+  it.each([true, false])(
+    'streams the response to a file and closes it (media=%s)',
+    async (media) => {
+      const events: string[] = []
+      vi.mocked(client.googleGetStream)
+        .mockReset()
+        .mockImplementation(async function* (_tm, url, onResponse) {
+          events.push(url)
+          onResponse?.({ 'content-type': 'application/pdf' })
+          try {
+            yield await Promise.resolve(new TextEncoder().encode('%PDF'))
+            yield new TextEncoder().encode('-1.4')
+          } finally {
+            events.push('closed')
+          }
+        })
+      const flags: Record<string, string> = media
+        ? { params: '{"fileId":"f1","alt":"media"}' }
+        : { params: '{"fileId":"f1","mimeType":"application/pdf"}', output: 'custom.pdf' }
+      const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
       try {
-        for (const part of ['%PDF', '-1.4']) {
-          events.push('pull')
-          yield await Promise.resolve(new TextEncoder().encode(part))
-        }
+        const result = await runGwsMethod(
+          method(media ? 'drive.files.get' : 'drive.files.export'),
+          ACCESSOR,
+          [],
+          [],
+          context({ vfs: ws.vfs, flags }),
+        )
+        if (result === null) throw new Error('expected result')
+        expect(result[1].exitCode).toBe(0)
+        expect(
+          events[0]?.endsWith(
+            media ? '/files/f1?alt=media' : '/files/f1/export?mimeType=application%2Fpdf',
+          ),
+        ).toBe(true)
+        expect(events.slice(1)).toEqual(['closed'])
+        const name = media ? 'download.pdf' : '/custom.pdf'
+        expect(JSON.parse(DEC.decode(result[0] as Uint8Array))).toEqual({
+          bytes: 8,
+          mimeType: 'application/pdf',
+          saved_file: name,
+          status: 'success',
+        })
+        expect(DEC.decode(await ws.vfs.read(media ? '/download.pdf' : name))).toBe('%PDF-1.4')
       } finally {
-        events.push('close')
+        await ws.close()
       }
+    },
+  )
+  it.each([
+    [null, '{"z":1}', '{\n  "z": 1\n}\n'],
+    ['application/json', '{"z":1}', '{\n  "z": 1\n}\n'],
+    ['application/json', 'oops', 'oops\n'],
+    ['application/json', '', ''],
+  ] as const)('keeps a JSON response on stdout (%j, %j)', async (mime, data, expected) => {
+    vi.mocked(client.googleGetStream)
+      .mockReset()
+      .mockImplementation(async function* (_tm, _url, onResponse) {
+        onResponse?.(mime === null ? {} : { 'content-type': mime })
+        if (data) yield await Promise.resolve(new TextEncoder().encode(data))
+      })
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const flags = { params: '{"fileId":"f","alt":"media"}', output: 'unused.json' }
+      const result = await runGwsMethod(
+        method('drive.files.get'),
+        ACCESSOR,
+        [],
+        [],
+        context({ vfs: ws.vfs, flags }),
+      )
+      if (result === null) throw new Error('expected result')
+      expect(result[1].exitCode).toBe(0)
+      expect(DEC.decode((result[0] as Uint8Array | null) ?? undefined)).toEqual(expected)
+      expect((await ws.shell('test ! -e /unused.json')).exitCode).toBe(0)
+    } finally {
+      await ws.close()
     }
-    vi.mocked(client.googleGetStream).mockReturnValue(exported())
-    const result = await runGwsMethod(
-      method('drive.files.export'),
-      ACCESSOR,
-      [],
-      [],
-      context({ flags: { params: '{"fileId": "f1", "mimeType": "application/pdf"}' } }),
+  })
+
+  it.each([
+    ['missing/out.pdf', 5, 'internalError'],
+    ['bad\nfile', 3, 'validationError'],
+    ['same.pdf', 1, 'notFound'],
+  ] as const)('returns a structured error for %j', async (output, code, reason) => {
+    vi.mocked(client.googleGetStream)
+      .mockReset()
+      .mockImplementation(async function* (_tm, _url, onResponse) {
+        if (code === 1) throw new client.GoogleApiError('File not found', 404, 'notFound')
+        onResponse?.({ 'content-type': 'application/pdf' })
+        yield await Promise.resolve(new TextEncoder().encode('%PDF'))
+      })
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      await ws.shell('echo keep > /same.pdf')
+      const flags = { params: '{"fileId":"f","mimeType":"application/pdf"}', output }
+      const result = await runGwsMethod(
+        method('drive.files.export'),
+        ACCESSOR,
+        [],
+        [],
+        context({ vfs: ws.vfs, flags }),
+      )
+      if (result === null) throw new Error('expected result')
+      expect(result[1].exitCode).toBe(code)
+      expect(JSON.parse(DEC.decode(result[0] as Uint8Array))).toMatchObject({ error: { reason } })
+      expect(DEC.decode(await ws.vfs.read('/same.pdf'))).toBe('keep\n')
+    } finally {
+      await ws.close()
+    }
+  })
+})
+
+describe('gws downloads through the shell', () => {
+  const exportCmd = `gws drive files export --params '{"fileId":"f","mimeType":"application/pdf"}'`
+
+  it('blocks implicit and explicit downloads under a read-only command policy', async () => {
+    const stream = vi.mocked(client.googleGetStream).mockReset()
+    const get = vi.mocked(client.googleGet).mockReset().mockResolvedValue({})
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      {
+        mode: MountMode.WRITE,
+        policies: [
+          {
+            preCommand: (ctx: CommandContext): Action | null =>
+              ctx.write === true ? { kind: 'deny', reason: 'read only' } : null,
+          },
+        ],
+      },
     )
-    if (result?.[0] == null) throw new Error('expected output')
-    expect(result[1].exitCode).toBe(0)
-    expect(events).toEqual([])
-    if (count === null) {
-      expect(DEC.decode(await materialize(result[0]))).toBe('%PDF-1.4')
-      expect(events).toEqual(['pull', 'pull', 'close'])
-    } else {
-      expect(DEC.decode(await readPrefix(result[0], count))).toBe('%PDF')
-      expect(events).toEqual(['pull', 'close'])
+    ws.registerCli('gws', GWS, { accessToken: 'fixture' })
+    const media = `gws drive files get --params='{"alt":"media","fileId":"f"}'`
+    try {
+      for (const line of [exportCmd, exportCmd + ' -o saved', media, media + ' --output saved']) {
+        const result = await ws.shell(line)
+        expect(result.exitCode).toBe(126)
+        expect(result.stderrText).toContain('Permission denied')
+      }
+      expect(stream).not.toHaveBeenCalled()
+      expect(get).not.toHaveBeenCalled()
+      expect((await ws.shell(exportCmd + ' --dry-run')).exitCode).toBe(0)
+      const meta = `gws drive files get --params '{"fileId":"f"}' -o unused`
+      expect((await ws.shell(meta)).exitCode).toBe(0)
+      expect(get).toHaveBeenCalledTimes(1)
+      expect((await ws.shell('gws drive files list')).exitCode).toBe(0)
+      expect((await ws.shell('gws drive files list --params bad')).exitCode).not.toBe(0)
+      expect(get).toHaveBeenCalledTimes(2)
+      expect(stream).not.toHaveBeenCalled()
+    } finally {
+      await ws.close()
     }
-    const url = vi.mocked(client.googleGetStream).mock.calls.at(-1)?.[1]
-    expect(url).toContain('/files/f1/export?mimeType=application%2Fpdf')
+  })
+
+  it.each([
+    [' -o link', '/work/link', '/other/keep.pdf'],
+    [' -o link', '/work/link', '/work/keep.pdf'],
+    [' -o link/../keep.pdf', '/work/link', '/other/sub'],
+    ['', '/work/download.pdf', '/other/keep.pdf'],
+  ] as const)(
+    'refuses a redirected download %s via %s to %s',
+    async (output, link, replacement) => {
+      const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+      ws.registerCli('gws', GWS, { accessToken: 'fixture' })
+      vi.mocked(client.googleGetStream)
+        .mockReset()
+        .mockImplementation(async function* (_tm, _url, onResponse) {
+          await ws.vfs.unlink(link)
+          await ws.vfs.symlink(link, replacement)
+          onResponse?.({ 'content-type': 'application/pdf' })
+          yield new TextEncoder().encode('new')
+        })
+      try {
+        const setup = await ws.shell(
+          'mkdir -p /work/inner/sub /other/sub && cd /work && echo original > inside.pdf && echo keep > keep.pdf && echo outside > /other/keep.pdf',
+        )
+        expect(setup.exitCode).toBe(0)
+        await ws.vfs.symlink(link, output.includes('..') ? '/work/inner/sub' : '/work/inside.pdf')
+        const result = await ws.shell(exportCmd + output)
+        expect(result.exitCode).toBe(5)
+        expect(result.stdoutText).toContain('Permission denied')
+        expect(DEC.decode(await ws.vfs.read('/work/inside.pdf'))).toBe('original\n')
+        expect(DEC.decode(await ws.vfs.read('/work/keep.pdf'))).toBe('keep\n')
+        expect(DEC.decode(await ws.vfs.read('/other/keep.pdf'))).toBe('outside\n')
+      } finally {
+        await ws.close()
+      }
+    },
+  )
+
+  it('preserves output path checks and follows links before dotdot', async () => {
+    vi.mocked(client.googleGetStream)
+      .mockReset()
+      .mockImplementation(async function* (_tm, _url, onResponse) {
+        onResponse?.({ 'content-type': 'application/pdf' })
+        yield await Promise.resolve(new TextEncoder().encode('new'))
+      })
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+    ws.registerCli('gws', GWS, { accessToken: 'fixture' })
+    try {
+      const setup = await ws.shell(
+        'mkdir -p /work/sub/dir /else/dir && cd /work && ln -s /work/sub/dir link && ln -s /else/dir out && echo keep > saved',
+      )
+      expect(setup.exitCode).toBe(0)
+      for (const path of ['missing/../saved', 'saved/', "''"]) {
+        expect((await ws.shell(`${exportCmd} -o ${path}`)).exitCode).toBe(5)
+      }
+      expect((await ws.shell(`${exportCmd} -o out/../saved`)).exitCode).toBe(3)
+      expect(DEC.decode(await ws.vfs.read('/work/saved'))).toBe('keep\n')
+      expect((await ws.shell('test ! -e /else/saved')).exitCode).toBe(0)
+      const result = await ws.shell(`${exportCmd} -o link/../saved`)
+      expect(result.exitCode).toBe(0)
+      expect(JSON.parse(result.stdoutText)).toMatchObject({ saved_file: '/work/sub/saved' })
+      expect(DEC.decode(await ws.vfs.read('/work/sub/saved'))).toBe('new')
+      expect(DEC.decode(await ws.vfs.read('/work/saved'))).toBe('keep\n')
+    } finally {
+      await ws.close()
+    }
   })
 })
 

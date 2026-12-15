@@ -124,10 +124,13 @@ class WalkBudget:
     mounts: MountView | None
     spent: dict[str, int] = field(default_factory=dict)
     stopped: list[str] = field(default_factory=list)
+    _indexed_spent: dict[str, int] = field(
+        default_factory=dict, init=False, repr=False
+    )
     _stopped_owners: set[str] = field(
         default_factory=set, init=False, repr=False
     )
-    _reported_limits: set[tuple[str, int]] = field(
+    _reported_limits: set[tuple[str, int, bool]] = field(
         default_factory=set, init=False, repr=False
     )
     _last: tuple[str, int, str] | None = field(default=None, repr=False)
@@ -172,16 +175,21 @@ class WalkBudget:
         )
 
     def _stop(
-        self, owner: str, limit: int, stops_owner: bool = True
+        self,
+        owner: str,
+        limit: int,
+        stops_owner: bool = True,
+        *,
+        indexed: bool = False,
     ) -> WalkLimitError | None:
-        if stops_owner:
+        if stops_owner and not indexed:
             self._stopped_owners.add(owner)
         scope = self._limit_scope(owner)
-        key = (scope.raw_path or ".", limit)
+        key = (scope.raw_path or ".", limit, indexed)
         if key in self._reported_limits:
             return None
         self._reported_limits.add(key)
-        error = WalkLimitError(scope, limit)
+        error = WalkLimitError(scope, limit, indexed=indexed)
         self.stopped.append(str(error))
         return error
 
@@ -225,6 +233,7 @@ class WalkBudget:
         local_limit: int,
         read: int,
         stops_owner: bool = False,
+        separate: bool = False,
     ) -> None:
         """Charge a native directory read against this walk and its own cap.
 
@@ -234,19 +243,23 @@ class WalkBudget:
             local_limit (int): the native handler's resolved limit.
             read (int): files charged within this native run so far.
             stops_owner (bool): the configured bound applies to every handler.
+            separate (bool): this candidate has a distinct search limit.
         """
         _, owner = self._counted(directory, count_unlimited=True)
-        used = self.spent.get(owner, 0)
+        counts = self._indexed_spent if separate else self.spent
+        used = counts.get(owner, 0)
         if 0 <= local_limit <= used:
             if not stops_owner and used == read:
-                raise WalkLimitError(scope, local_limit)
-            error = self._stop(owner, local_limit, stops_owner)
-            raise (
-                error
-                if error is not None
-                else WalkLimitError(self._limit_scope(owner), local_limit)
+                raise WalkLimitError(scope, local_limit, indexed=separate)
+            error = self._stop(
+                owner, local_limit, stops_owner, indexed=separate
             )
-        self.spent[owner] = used + 1
+            if error is not None:
+                raise error
+            raise WalkLimitError(
+                self._limit_scope(owner), local_limit, indexed=separate
+            )
+        counts[owner] = used + 1
 
     def file_charge(self, virtual: str) -> WalkFileCharge:
         """Charge a walked file before its handler runs. A fallback uses the
@@ -415,6 +428,7 @@ def tree_walk(
     whole: bool = True,
     *,
     subtree_limit: int | None = None,
+    listing_for: Callable[[PathSpec], list[str] | None] | None = None,
 ) -> tuple[WalkCall, WalkCall]:
     """A walk's ``readdir`` and ``stat``, answered from the mount's
     ``read_tree``.
@@ -450,8 +464,10 @@ def tree_walk(
             time, for a walk a depth bounds or a single listing.
         subtree_limit (int | None): batch size for a serial depth-first walk
             that releases completed subtrees.
+        listing_for (Callable | None): supply a listing after completed
+            subtrees are released. None requests the ordinary walk.
     """
-    if read_tree is None:
+    if read_tree is None and listing_for is None:
         return readdir, stat
     roots: dict[str, tuple[dict[str, FileStat], dict[str, list[str]]]] = {}
     levels: dict[str, tuple[dict[str, FileStat], list[str]] | None] = {}
@@ -485,8 +501,18 @@ def tree_walk(
                 asked.discard(done)
             if not ancestors or ancestors[-1] != virtual:
                 ancestors.append(virtual)
+        if listing_for is not None:
+            names = listing_for(path)
+            if names is not None:
+                return names
         hit = covering(virtual) if _answerable(path) else None
-        if hit is None and whole and virtual not in asked and not path.pattern:
+        if (
+            read_tree is not None
+            and hit is None
+            and whole
+            and virtual not in asked
+            and not path.pattern
+        ):
             asked.add(virtual)
             bound = (
                 limit
@@ -516,7 +542,7 @@ def tree_walk(
             if listing is not None:
                 base = root.rstrip("/") + "/"
                 return [base + name for name in listing]
-        elif _answerable(path) and not path.pattern:
+        elif read_tree is not None and _answerable(path) and not path.pattern:
             if limit is not None or virtual not in levels:
                 levels[virtual] = await _level(read_tree, path, limit)
             level = levels[virtual]

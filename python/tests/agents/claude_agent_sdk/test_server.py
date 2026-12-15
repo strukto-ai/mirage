@@ -5,8 +5,9 @@ pytest.importorskip("claude_agent_sdk")
 from mcp import Client
 from mcp.types import CallToolResult
 
-from mirage import RAMVFS, MountMode, Workspace
+from mirage import RAMVFS, MountMode, Workspace, functions_cli
 from mirage.agents.claude_agent_sdk.server import MirageServer
+from mirage.runtime.python.monty import MontyRuntime
 
 
 async def call(server, name: str, args: dict) -> CallToolResult:
@@ -29,6 +30,42 @@ async def test_shell_echo(tools):
     result = await call(tools, "shell", {"command": "echo hello"})
     assert "hello" in result.content[0].text
     assert not result.is_error
+
+
+@pytest.mark.asyncio
+async def test_code_execute_lists_and_calls_the_sessions_functions():
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[MontyRuntime()],
+        code_mode="claude_code",
+    )
+    ws.register_cli(
+        "orders",
+        functions_cli(
+            "def quote(weight: int) -> dict:\n"
+            '    """Price a shipment."""\n'
+            '    return {"price": weight * 5}\n'
+        ),
+    )
+    ws.create_session("plain", profile={"commands": {"python3": "deny"}})
+    try:
+        async with Client(MirageServer(ws)["instance"]) as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            tool = tools["code_execute"]
+            assert "mcp__orders__quote" in tool.description
+            assert set(tool.input_schema["properties"]) == {"code"}
+            program = "print((await mcp__orders__quote(weight=2))['price'])"
+            result = await client.call_tool(tool.name, {"code": program})
+            assert not result.is_error
+            assert result.content[0].text == "10\n"
+        plain = MirageServer(ws, session_id="plain")
+        async with Client(plain["instance"]) as client:
+            assert "code_execute" not in {
+                t.name for t in (await client.list_tools()).tools
+            }
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio

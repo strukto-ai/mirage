@@ -48,7 +48,9 @@ import { type Decisions, MountRootPolicy, Policies } from '../../policy/index.ts
 import type { SessionProcesses } from '../../execution/process/session.ts'
 import type { DiffComputer } from '../../rs/diff_types.ts'
 import type { Runtime } from '../../runtime/base.ts'
-import type { DispatchFn } from '../../runtime/types.ts'
+import type { StoredValues } from '../../runtime/stored.ts'
+import { CODE_MODE } from '../../runtime/constants.ts'
+import type { CodeMode, DispatchFn } from '../../runtime/types.ts'
 import {
   type Ceilings,
   DEFAULT_READ_SPEC,
@@ -148,6 +150,7 @@ export class MountRegistry {
   fillEnv?: (session: SessionState, names: ReadonlySet<string>) => Promise<void>
   observer: Observer | null = null
   private readonly mountList: MountEntry[]
+  private ramStores: RAMVFS[] | null = null
   // Moves with every mount and unmount, so a copy of the mount list knows
   // when to take it again.
   private listVersion = 0
@@ -220,6 +223,13 @@ export class MountRegistry {
   // storage was mounted). The registry object is just the vehicle that
   // already reaches every dispatch site, same as the runtime fields.
   readonly clis: CLIRegistry
+  /** Whose code mode a program's functions answer as; the workspace sets it. */
+  codeMode: CodeMode = CODE_MODE
+  /**
+   * What each session's programs keep for a later one (`store` and `load`),
+   * by session id; a session's go when it closes.
+   */
+  readonly stored = new Map<string, StoredValues>()
   /** The file changes a machine's kernel may still hold, which a program waits out before it starts there. */
   readonly changes: RecentChanges
   // Whether mounts take the workspace clock as they are placed: false while
@@ -671,8 +681,7 @@ export class MountRegistry {
       this.attachManager(m)
       this.mountList.push(m)
       this.mountList.sort((a, b) => b.prefix.length - a.prefix.length)
-      this.listVersion += 1
-      this.changes.note(norm)
+      this.tableChanged(norm)
       if (norm === '/') this.rootRef = m
       return m
     } catch (err) {
@@ -734,9 +743,7 @@ export class MountRegistry {
       throw new Error(`no mount at prefix: ${norm}`)
     }
     const [removed] = this.mountList.splice(idx, 1)
-    this.rowCache = null
-    this.listVersion += 1
-    this.changes.note(norm)
+    this.tableChanged(norm)
     if (removed === undefined) {
       throw new Error(`no mount at prefix: ${norm}`)
     }
@@ -925,6 +932,7 @@ export class MountRegistry {
         calls: mount.calls,
         searchable: vfs.searchable,
         walkLimit: vfs.walkLimit,
+        searchLimit: vfs.searchLimit,
         soleWriter: vfs.soleWriter,
         renders: (filetype: string | null) => mount.renders(filetype),
         sizesAlwaysKnown: vfs.sizesAlwaysKnown,
@@ -940,6 +948,13 @@ export class MountRegistry {
   /** A count that moves whenever a mount or an unmount changes the mount list. Mirrors Python's `version`. */
   get version(): number {
     return this.listVersion
+  }
+
+  private tableChanged(prefix: string): void {
+    this.listVersion += 1
+    this.rowCache = null
+    this.ramStores = null
+    this.changes.note(prefix)
   }
 
   /**
@@ -972,10 +987,13 @@ export class MountRegistry {
    * `held_in_memory`.
    */
   heldInMemory(): number {
-    const stores = new Set<RAMVFS>()
-    for (const m of this.mountList) if (m.vfs instanceof RAMVFS) stores.add(m.vfs)
+    if (this.ramStores === null) {
+      const stores = new Set<RAMVFS>()
+      for (const m of this.mountList) if (m.vfs instanceof RAMVFS) stores.add(m.vfs)
+      this.ramStores = [...stores]
+    }
     let held = 0
-    for (const store of stores) held += store.held
+    for (const store of this.ramStores) held += store.held
     return held
   }
 

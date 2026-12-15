@@ -21,11 +21,11 @@ import {
   NotionWorkspace,
   PAGE,
 } from '../../../tests/core/notion/workspace.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { NotionEventHook } from './events.ts'
 
 const { CREATE: C, UPDATE: U, DELETE: D, UNKNOWN: X } = FileChangeKind
-// The events world's ids (integ/fixtures/notion/events.json).
+// The events world's ids (integ/fixtures/notion/events/).
 const P1 = 'e1000000-0000-4000-8000-000000000001'
 const P2 = 'e2000000-0000-4000-8000-000000000002'
 const P3 = 'e3000000-0000-4000-8000-000000000003'
@@ -67,7 +67,7 @@ async function lookups(): Promise<string[]> {
   const routes = [PAGE, DATABASE, DATA_SOURCE]
   const listed = await notion.run.call<{
     requests: { method: string; path: string; route: string }[]
-  }>('GET', '/_kit/requests')
+  }>('GET', '/_world/requests')
   return listed.requests
     .filter((r) => r.method === 'GET' && routes.includes(r.route))
     .map((r) => r.path.split('/').at(-1) ?? '')
@@ -148,10 +148,7 @@ describe('NotionEventHook', () => {
     await map(hook, event('page.content_updated', P2))
     // A user moved it to the top of the workspace, which an integration
     // cannot ask Notion to do.
-    await notion.run.execute(
-      "UPDATE NotionPage SET parentType = 'workspace', parentId = NULL WHERE id = ?",
-      P2,
-    )
+    await notion.run.changeRows('pages', { id: P2 }, { parentType: 'workspace', parentId: null })
     expect(await map(hook, event('page.moved', P2))).toEqual([
       [X, Q4],
       [X, `/n/pages/Q4__${P2}`],

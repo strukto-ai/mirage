@@ -12,16 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { type JsonValue, KitRun } from './kit_fake.ts'
+import { type JsonValue, Run } from './simworld_server.ts'
 
 export const TOKEN = 'unit-bot-token'
 const FIXTURE = 'unit'
 export const GUILD = '111'
 export const GUILD_DIR = 'My Server__111'
 export const GENERAL = '211'
-export const RANDOM = '212'
 export const ALICE = '311'
-export const BOB = '312'
 // general's day of two messages: hello, then files with kept.txt and a
 // tombstoned attachment.
 export const DAY = '2024-01-15'
@@ -90,20 +88,20 @@ export interface DiscordFields extends DiscordOptions {
 /**
  * One Discord server on the integ Discord fake, in the world the unit fixture
  * seeds, as the bot reaches it, and the reads a test checks it by. Twin of
- * python/tests/fixtures/discord_guild.py. Kit-only, so node's tests use it
+ * python/tests/fixtures/discord_guild.py. It reaches only the fake, so node's tests use it
  * too; core's tests/core/discord/guild.ts adds a Mirage accessor.
  *
- * The world (integ/fixtures/discord/unit.json): My Server (111) with general
+ * The world (integ/fixtures/discord/unit/): My Server (111) with general
  * (211) and random (212); members alice (311, nick al), bob (312) and the bot
  * (911); general holds hello and files on 2024-01-15, the second carrying
  * kept.txt and a tombstoned attachment, and morning on 01-16; random holds one
  * message on 01-14.
  */
 export class DiscordGuild {
-  readonly run: KitRun
+  readonly run: Run
 
   constructor(origin: string) {
-    this.run = new KitRun(origin, { Authorization: `Bot ${TOKEN}` })
+    this.run = new Run(origin, { Authorization: `Bot ${TOKEN}` })
   }
 
   /** Seed the run afresh with a fixture's world and record its requests. */
@@ -118,7 +116,7 @@ export class DiscordGuild {
   }
 
   private async listed(): Promise<Listed['requests']> {
-    return (await this.run.call<Listed>('GET', '/_kit/requests')).requests
+    return (await this.run.call<Listed>('GET', '/_world/requests')).requests
   }
 
   /** A channel's messages of one UTC day, oldest first, as Discord answers. */
@@ -174,27 +172,21 @@ export class DiscordGuild {
    */
   async addMessages(channel: string, author: string, posts: [Date, string][]): Promise<void> {
     const user = JSON.stringify((await this.member(author)).user)
-    const rows: string[] = []
-    const params: (string | number | bigint)[] = []
-    for (const [i, [at, content]] of posts.entries()) {
-      const snowflake = snowflakeAt(at.getTime())
-      rows.push("('default', ?, ?, ?, ?, ?, ?, ?, ?, '[]')")
-      params.push(
-        String(snowflake),
-        900 + i,
-        snowflake,
-        channel,
-        GUILD,
+    const discordMessages = posts.map(([at, content], i) => {
+      const snowflake = String(snowflakeAt(at.getTime()))
+      return {
+        id: snowflake,
+        seq: 900 + i,
+        idNum: snowflake,
+        channelId: channel,
+        guildId: GUILD,
         content,
-        at.toISOString().replace(/\.\d{3}Z$/, '.000000+00:00'),
-        user,
-      )
-    }
-    await this.run.execute(
-      'INSERT INTO DiscordMessage (tenant, id, seq, idNum, channelId, guildId, content, ' +
-        `timestamp, authorJson, attachmentsJson) VALUES ${rows.join(', ')}`,
-      ...params,
-    )
+        timestamp: at.toISOString().replace(/\.\d{3}Z$/, '.000000+00:00'),
+        authorJson: user,
+        attachmentsJson: '[]',
+      }
+    })
+    await this.run.addRows({ discordMessages })
     await this.run.recordRequests()
   }
 

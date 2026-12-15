@@ -156,17 +156,17 @@ async def test_a_document_is_read_when_its_text_holds_it(linear, ask_linear):
 @pytest.mark.asyncio
 async def test_a_text_changed_since_the_listing_is_found(linear):
     await _ask(linear, "numbat", {"numbat": ["I1"]})
-    await linear.run.execute(
-        "UPDATE Issue SET description = 'See numbat.io' WHERE id = 'I2'"
+    await linear.run.change_rows(
+        "issues", {"id": "I2"}, {"description": "See numbat.io"}
     )
-    await linear.run.execute(
-        "UPDATE Document SET content = 'Numbat' WHERE id = 'D2'"
+    await linear.run.change_rows(
+        "documents", {"id": "D2"}, {"content": "Numbat"}
     )
     out, _ = await _ask(linear, "numbat", {"numbat": ["I1"]})
     assert out is not None
     assert _issues(out) == ["ENG-1__I1", "ENG-2__I2"]
     assert [name for name in _documents(out) if "D2" in name]
-    await linear.run.execute("DELETE FROM Issue WHERE id IN ('I2', 'I3')")
+    await linear.run.remove_rows("issues", {"id": ["I2", "I3"]})
     out, _ = await _ask(linear, "numbat", {"numbat": ["I1"]})
     assert out is not None
     assert _issues(out) == ["ENG-1__I1"]

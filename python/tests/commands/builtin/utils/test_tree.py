@@ -111,6 +111,29 @@ async def test_a_depth_first_walk_releases_only_completed_directories():
 
 
 @pytest.mark.asyncio
+async def test_supplied_listing_releases_the_previous_subtree():
+    mount = _Mount(level={"file": FileStat(name="file", type=FILE)})
+    supplied: dict[str, list[str]] = {"/m/indexed": []}
+
+    def listing_for(path: PathSpec) -> list[str] | None:
+        return supplied.get(path.virtual)
+
+    readdir, stat = tree_walk(
+        mount.read_tree,
+        mount.readdir,
+        mount.stat,
+        False,
+        subtree_limit=2,
+        listing_for=listing_for,
+    )
+    assert await readdir(PathSpec.from_str_path("/m/scan")) == ["/m/scan/file"]
+    assert await readdir(PathSpec.from_str_path("/m/indexed")) == []
+    await stat(PathSpec.from_str_path("/m/scan/file"))
+    assert mount.levels == ["/m/scan"]
+    assert mount.calls == ["stat /m/scan/file"]
+
+
+@pytest.mark.asyncio
 async def test_one_answer_lists_and_stats_the_whole_walk():
     mount = _Mount(_found())
     readdir, stat = _walk(mount)
@@ -375,6 +398,30 @@ def test_a_walk_budget_charges_each_mount_under_its_own_root():
     assert [budget.spend("/m/d") for _ in range(3)] == [True, True, False]
     assert all(budget.spend("/n") for _ in range(3))
     assert budget.stopped == [f"/m: {STOP.format(2)}"]
+
+
+def test_indexed_scopes_share_only_their_owners_candidate_limit():
+    root = PathSpec.from_str_path("/db")
+    one = PathSpec.from_str_path("/db/one")
+    two = PathSpec.from_str_path("/db/two")
+    nested = PathSpec.from_str_path("/db/nested")
+    budget = WalkBudget(root, _limits({"/db/": 1, "/db/nested/": 1}))
+    budget.charge_read(one.virtual, one, 2, 0, separate=True)
+    budget.charge_read(two.virtual, two, 2, 0, separate=True)
+    message = "/db: stopped after 2 files (search_limit); narrow the path"
+    for _ in range(2):
+        with pytest.raises(WalkLimitError) as shared:
+            budget.charge_read(two.virtual, two, 2, 1, separate=True)
+        assert str(shared.value) == message
+    assert budget.stopped == [message]
+    assert not budget.stopped_at(root.virtual)
+    assert budget.file_charge("/db/file").charge_handler(1)
+    budget.charge_read(nested.virtual, nested, 1, 0, separate=True)
+    with pytest.raises(WalkLimitError) as local:
+        budget.charge_read(nested.virtual, nested, 1, 1, separate=True)
+    assert str(local.value) == (
+        "/db/nested: stopped after 1 files (search_limit); narrow the path"
+    )
 
 
 def test_a_native_walk_keeps_a_stricter_scope_limit():

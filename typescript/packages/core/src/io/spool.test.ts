@@ -1,5 +1,5 @@
-import { afterEach, expect, it } from 'vitest'
-import { ByteSlice, ByteSpool, setSpoolFactory } from './spool.ts'
+import { afterEach, expect, it, vi } from 'vitest'
+import { ByteSlice, ByteSpool, IO_BUFFER_SIZE, setSpoolFactory } from './spool.ts'
 import { materialize } from './types.ts'
 import { MemoryExhausted } from './errors.ts'
 import { MemoryBudget, runWithMemory } from './memory.ts'
@@ -15,7 +15,7 @@ it('batches spilled writes at the requested buffer size', async () => {
   setSpoolFactory(() =>
     Promise.resolve({
       write: (at, part) => {
-        writes.push([at, part.slice()])
+        writes.push([at, part])
         stored = placed(stored, at, part)
         return Promise.resolve()
       },
@@ -32,6 +32,10 @@ it('batches spilled writes at the requested buffer size', async () => {
     await spool.append(new TextEncoder().encode('ij'))
     expect(await spool.read(0, 10)).toEqual(new TextEncoder().encode('abcdefghij'))
     expect(writes.at(-1)).toEqual([8, new TextEncoder().encode('ij')])
+    const batch = new TextEncoder().encode('klmnopqr')
+    await spool.append(batch)
+    expect(writes.at(-1)?.[1]).toBe(batch)
+    expect(new TextDecoder().decode(await spool.read(8, 10))).toBe('ijklmnopqr')
   } finally {
     await spool.close()
   }
@@ -152,27 +156,29 @@ it('closes its source when spilling fails', async () => {
   expect(closed).toBe(true)
 })
 
-it('fails every call after an append it lost', async () => {
-  let fail = false
-  setSpoolFactory(() =>
-    Promise.resolve({
-      write: () => (fail ? Promise.reject(new Error('scratch full')) : Promise.resolve()),
-      read: (_offset, size) => Promise.resolve(new Uint8Array(size)),
-      close: () => Promise.resolve(),
-    }),
-  )
-  const spool = new ByteSpool(0)
-  try {
-    await spool.append(new Uint8Array(300000))
-    fail = true
-    await expect(spool.append(new Uint8Array(300000))).rejects.toThrow('scratch full')
-    fail = false
-    await expect(spool.append(new Uint8Array(1))).rejects.toMatchObject({ code: 'EIO' })
-    await expect(spool.read(0, 4)).rejects.toMatchObject({ code: 'EIO' })
-  } finally {
-    await spool.close()
-  }
-})
+it.each([new Error('scratch full'), undefined])(
+  'fails every call after losing a write to %s',
+  async (failure) => {
+    const write = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+    setSpoolFactory(() =>
+      Promise.resolve({
+        write,
+        read: (_offset, size) => Promise.resolve(new Uint8Array(size)),
+        close: () => Promise.resolve(),
+      }),
+    )
+    const spool = new ByteSpool(0)
+    try {
+      await spool.append(new Uint8Array(300000))
+      write.mockRejectedValueOnce(failure)
+      await expect(spool.append(new Uint8Array(300000))).rejects.toBe(failure)
+      await expect(spool.append(new Uint8Array(1))).rejects.toMatchObject({ code: 'EIO' })
+      await expect(spool.read(0, 4)).rejects.toMatchObject({ code: 'EIO' })
+    } finally {
+      await spool.close()
+    }
+  },
+)
 
 it('writes the bytes of a flush that failed again in place', async () => {
   let stored: Uint8Array = new Uint8Array()
@@ -198,6 +204,36 @@ it('writes the bytes of a flush that failed again in place', async () => {
     await expect(spool.read(0, 3)).rejects.toThrow('scratch full')
     expect(new TextDecoder().decode(await spool.read(0, 3))).toBe('abc')
     expect(stored.byteLength).toBe(3)
+  } finally {
+    await spool.close()
+  }
+})
+
+it('keeps cached bytes at their offset when a refill fails', async () => {
+  let stored: Uint8Array = new Uint8Array()
+  let fail = false
+  setSpoolFactory(() =>
+    Promise.resolve({
+      write: (at, part) => {
+        stored = placed(stored, at, part)
+        return Promise.resolve()
+      },
+      read: (at, size) =>
+        fail
+          ? Promise.reject(new Error('read failed'))
+          : Promise.resolve(stored.slice(at, at + size)),
+      close: () => Promise.resolve(),
+    }),
+  )
+  const spool = new ByteSpool(0)
+  try {
+    await spool.append(new Uint8Array(IO_BUFFER_SIZE + 1).fill(1, IO_BUFFER_SIZE))
+    expect(await spool.read(0, 1)).toEqual(Uint8Array.of(0))
+    fail = true
+    await expect(spool.read(IO_BUFFER_SIZE, 1)).rejects.toThrow('read failed')
+    expect(await spool.read(0, 1)).toEqual(Uint8Array.of(0))
+    fail = false
+    expect(await spool.read(IO_BUFFER_SIZE, 1)).toEqual(Uint8Array.of(1))
   } finally {
     await spool.close()
   }

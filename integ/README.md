@@ -19,7 +19,7 @@ the `integ-facets` job for these files; that job builds the pinned reference and
 runs conformance before the regular CLI and project batteries.
 
 The virtual `tvly` is checked by `tvly_conformance.ts` against the real Tavily
-CLI (npm `@tavily/cli` 1.0.2). It starts the Tavily fake (`server/tavily/`) in
+CLI (npm `@tavily/cli` 1.0.2). It starts the Tavily fake (`world/typescript/src/sims/tavily/`) in
 process, points the real binary at it with `TAVILY_API_BASE_URL` and a fresh
 `HOME`, and runs every case in `integ/cli/tvly.json` that names no mount path,
 so each golden there is what upstream prints. Set `TVLY_BIN` to the installed
@@ -39,14 +39,18 @@ and runs conformance after.
   through `od -An -tx1`.
 - `targets.json`: the targets, their mounts, and the env vars each service
   needs.
-- `server/`: the fake services. The kit fakes (github, slack, box, dropbox,
-  onedrive, gws, mail, gcs, ...) store per run in SQLite through `server/kit/`;
-  `server/launcher/main.ts` hosts all of them in one process, one pinned port
-  each from `ci/fakes.json`, and announces one `NAME_URL=...` line per arm.
-  Some fakes carry a selftest (`pnpm run <name>:selftest`; the list is the
-  `*:selftest` scripts in `package.json`). Linear relations also run
+- `../world/`: the fake services (github, slack, box, dropbox, onedrive, gws,
+  mail, gcs, ...), a package of its own that imports nothing from here
+  (`world/README.md`). Each stores per run in SQLite through the engine they share
+  (`world/typescript/src/engine/`); its launcher hosts all of them in one
+  process, one pinned port each from `ci/fakes.json`, and announces one
+  `NAME_URL=...` line per arm. They read their worlds from `fixtures/` here,
+  which every start names (`--fixture-root`). Some fakes carry a selftest
+  (`pnpm run selftest <name> --fixture-root ../../integ/fixtures` in
+  `world/typescript`). Linear relations also run
   `linear:conformance` against the pinned real CLI; the shared battery
-  exercises the remaining Linear and Trello commands. `server/mcp/main.ts` is a stateless
+  exercises the remaining Linear and Trello commands.
+- `server/`: the servers that are not vendor fakes. `server/mcp/main.ts` is a stateless
   streamable-HTTP MCP server for the `cli-mcp` target (built in code) and
   `cli-mcp-yaml` (built through the YAML loader), shared by both hosts. `server/openapi/main.ts`
   serves a spec and answers each call with what it received, for `cli-openapi` and
@@ -96,8 +100,13 @@ and runs conformance after.
   each of the six hooks, script policies at each of their three, and
   placement. `lifecycle/run.py` and `lifecycle/run.ts` run
   it, given its path.
-- `prisma/`: one schema per kit fake.
-- `fixtures/`: the seed data cases assume.
+- `fixtures/`: the seed data cases assume. A fake's world is a folder of JSONL
+  tables, `fixtures/<service>/<world>/<table>.jsonl`, in the columns the
+  service's `README.md` under `world/typescript/src/sims/` lists. A file a row
+  names (a repository's tree, a Slack file's bytes, a mail manifest) sits in
+  the world's folder by the path the row states; a tree several worlds or
+  targets share (`github/repo-v1`, `files/v1`, `columnar/v1`, `email/`) is
+  linked in, so the corpus keeps one copy.
 
 The Rust `cat`, `rg_input` and `shuf` streams, the grep, zgrep and rg option
 grammars (`grep.rs`, `rg_options.rs`) and find's expression grammar (`find.rs`,
@@ -254,22 +263,22 @@ collide.
 - The mail fake speaks IMAP and SMTP, where no path exists: the username's
   local part is the tenant and the password is the run, so two runs log in at
   one address and see different mail.
-- Kit storage is one SQLite file per run under a per-process temp root;
+- Engine storage is one SQLite file per run under a per-process temp root;
   `POST /reset` seeds or recreates one run.
 
 For unmodified vendor clients that only accept a base URL and credential, opt
-into credential routing on the fake process:
+into credential routing on the fake process, from `world/typescript`:
 
 ```sh
-MIRAGE_RUN_TOKEN_PATTERN='^draw:(?<run>[^:]+):(?<tenant>[^:]+)$' \
-  pnpm run notion:server
+SIMWORLD_RUN_TOKEN_PATTERN='^draw:(?<run>[^:]+):(?<tenant>[^:]+)$' \
+  pnpm run world serve notion --fixture-root ../../integ/fixtures
 ```
 
 Seed with `POST /reset {"run":"a","tenants":["ws"],"fixture":"v1"}`,
 then use `Authorization: Bearer draw:a:ws` with the ordinary vendor base URL.
 The pattern's named `run` capture is required; `tenant` is optional and keeps
 an account/namespace independent of its run. `Authorization: token ...` is
-also accepted for run selection. Embedders can set `KitConfig.runTokenPattern`
+also accepted for run selection. Embedders can set `SimConfig.runTokenPattern`
 instead of the environment variable. Without a matching pattern, existing
 routing is unchanged. Precedence is path, run header, run query, credential;
 explicit tenant headers/queries take precedence over the credential tenant.
@@ -283,19 +292,23 @@ token also works as a bearer as it is. An API request with no credential is
 refused with 403, and one whose bearer was never exchanged with 401. HF Hub
 REST and MCP share run routing and request scheduling.
 
-`DELETE /_kit/runs/<run>` waits for that run's requests, disconnects its client,
+`DELETE /_world/runs/<run>` waits for that run's requests, disconnects its client,
 deletes its SQLite files and forgets its clocks, counters and remembered
 fixture. It is idempotent; a later reset can reuse the name. Other runs are
-unaffected. A bare reset remembers the last successful fixture **for that
-run**; a new or deleted run starts from the process's `--fixture` choice.
-`GET /_kit/health` reports `runs` as a count, never run identifiers.
+unaffected. A reset names a fixture on the fake's disk or carries the world
+itself, `{"world": {"tables": {...}, "files": {"<path>": "<base64>"}}}`, never
+both; a carried world's rows the fake refuses answer 400. A bare reset
+reseeds the last successful one **for that run**; a new or deleted run starts
+from the process's `--fixture` choice.
+`GET /_world/health` reports `runs` as a count, never run identifiers.
 
-`GET /_kit/runs/<run>/snapshot` answers the run's world as one JSON document:
+`GET /_world/runs/<run>/snapshot` answers the run's world as one JSON document:
 its SQLite file whole (`db`, base64, taken with `VACUUM INTO` so the latest
 commits are in), each tenant's clock, id counters, armed fault plans and
-whether a reset seeded it, the fixture a bare reset of the run reseeds from,
-and the `service` and `schema` (the digest of the fake's Prisma schema) that
-can load it. `POST /_kit/runs/<run>/load` with that document makes the run
+whether a reset seeded it, the fixture a bare reset of the run reseeds from
+(or, for a run a carried world seeded, that world as `world`), and the
+`service` and `schema` (the digest of the fake's `schema.sql`) that
+can load it. `POST /_world/runs/<run>/load` with that document makes the run
 that world, replacing it or making it: the next id and timestamp it hands out
 are the ones the snapshotted run would have. A document of another fake or
 schema, one that names a fixture the fake has not, one whose clock stamps past
@@ -303,13 +316,13 @@ the `Date` range, one whose database fails SQLite's `integrity_check`, or one
 that does not parse, is refused with 400 and the run left as it was. A load's
 body is bounded by the longest string Node holds, the largest document a
 snapshot can answer, not by `maxBodyBytes`, since a run's database may hold
-many requests' bodies. `POST /_kit/runs/<run>/clone {"run": "<new>"}` loads the
+many requests' bodies. `POST /_world/runs/<run>/clone {"run": "<new>"}` loads the
 run's snapshot into a new run (201), which then diverges on a file of its own;
 an existing `<new>` is refused with 409, and an unknown `<run>` with 404. Each
 waits for that run's requests, as a reset does, and a load fires the fake's
 `afterReset`.
 
-`/_kit/faults` arms fault plans on the tenant a request resolves to, under the
+`/_world/faults` arms fault plans on the tenant a request resolves to, under the
 same run prefix and tenant selectors as an API call. `POST {"plans": [...]}`
 appends plans; each names a `method` and a declared `route` (`/drive/v3/files`,
 `/v1/documents/:id`) and answers the next `times` (default 1) matching requests
@@ -329,18 +342,28 @@ on the run it leaves. A reset of the tenant disarms them too. A case's
 when one is left unspent; only gws targets wire it today
 (`vfs/google/retry.json`).
 
-`POST /_kit/clock {"now": "<ISO time>"}` sets a tenant's clock running from that
+`POST /_world/clock {"now": "<ISO time>"}` sets a tenant's clock running from that
 time at real speed, for a fake that stands in a simulated world with a time of
 its own. Until then, and after a reset, it moves a second a write.
 
-`PUT /_kit/rows {"<table>": [<row>, ...]}` replaces a tenant's rows of the tables
+`PUT /_world/rows {"<table>": [<row>, ...]}` replaces a tenant's rows of the tables
 it names, spelled as a fixture spells them, and leaves the others, so callers
 that each hold a part of one world load it in any order. Children nested in a
 row replace their own table's rows as well. The body is checked whole before
 anything changes, a row naming another tenant is refused, and the tenant is
-served as seeded afterwards.
+served as seeded afterwards. `POST` with the same body adds the rows to what
+those tables hold: a row that states no `seq` goes after its table's last, and
+a row whose key is taken is refused with none added.
 
-`/_kit/requests` lists the requests a tenant made, under the same run prefix
+`/_world/rows/<table>` reaches one table's rows in place, for a stored state no
+vendor request makes. `GET` answers `{"rows": [...]}` in the table's order,
+each row as a fixture states it; `PATCH {"<column>": <value>}` sets those
+columns and answers `{"changed": n}`; `DELETE` answers `{"removed": n}`. A
+query of `<column>=<value>` keeps each to the rows that match, a column asked
+for twice matching either value. The tenant is the request's: `tenant` is
+never a column a call names.
+
+`/_world/requests` lists the requests a tenant made, under the same run prefix
 and tenant selectors. `POST` starts the list, emptying what an earlier start
 kept, and a body of `{"headers": [name, ...]}` names the request headers to
 keep; `GET` lists the requests the tenant made since, in the order they
@@ -348,24 +371,24 @@ arrived, each as its `method`, the declared `route` a fault plan would name,
 the `path` the client sent (no run prefix), its `query` string, the named
 `headers` it carried, by lower-case name, and its `body` when that is JSON
 (null otherwise); `DELETE` stops the list and returns it. Nothing is kept before a start, a faulted request is
-listed, a request to `/_kit/` is not, and a reset of the tenant stops the
+listed, a request to `/_world/` is not, and a reset of the tenant stops the
 list. A snapshot does not carry it.
 
-`/_kit/holds` makes another client's write land between the lookup a client
+`/_world/holds` makes another client's write land between the lookup a client
 made and the request it acts on, under the same run prefix and tenant
 selectors. `POST {"routes": [[method, route], ...]}` arms a hold and answers
 `{"hold": n}`; the next request to one of those routes waits, ahead of the
 fault plans, the run's queue and the handler. A `query` in the body, as a
 fault plan's, catches only a request asked with exactly that query string.
-`GET /_kit/holds/<n>` waits until
+`GET /_world/holds/<n>` waits until
 the hold catches a request and answers its `method`, `route` and `path`, or 404
-once the hold is gone. `DELETE /_kit/holds/<n>` releases it: with no body the
+once the hold is gone. `DELETE /_world/holds/<n>` releases it: with no body the
 request is served, so it meets whatever the test changed meanwhile, and with
 `{"status", "body"}` it is answered with them instead; it answers
 `{"caught": bool}`. A reset, a drop or a load of the run leaves held requests
 unanswered.
 
-A request that carries `X-Kit-Setup` is a test's own: it is never listed, held
+A request that carries `X-Simworld-Setup` is a test's own: it is never listed, held
 or faulted, so a test arranges and reads the world through the same routes as
 the client under test without touching what that client is measured by.
 
@@ -474,37 +497,43 @@ does a run started by hand.
 
 A pull request runs only the jobs whose path filter matches a changed file;
 the filters live in that workflow's `changes` job, and `typescript-build`
-runs whenever a job that downloads the built packages does. `integ-ts` and
-`integ-shared-ts`, which finish last, build the packages in the job instead
-of waiting for it.
+runs whenever a job that downloads the built packages does. The shared
+TypeScript shards use that build. `integ-ts` builds its own packages so it
+can start its long Nextcloud run early.
 
 The bootstrap artifact carries both `dist` and `core/src/generated`, so
-consumers install dependencies without rerunning core's Rust/WASM prepare
-hook, then run the allowed native dependency's `buildgyp` script directly.
-`pnpm rebuild` skips `@zkochan/fuse-native` because its build is implicit in
-`binding.gyp` rather than an install script; `buildgyp` loads an existing
-native build or compiles it when missing.
-Python-only battery jobs use the same install path because their fake servers
-do not import mirage packages. Jobs that build TypeScript still run prepare.
+consumers install dependencies without restoring the WebAssembly caches or
+rerunning core's prepare hook. Node consumers run `buildgyp` directly because
+`pnpm rebuild` misses the implicit `binding.gyp` build of `@zkochan/fuse-native`.
+Python-only shards need just the fake servers and skip that native build.
+Jobs that build TypeScript still run prepare.
 After a change under `rust/` the bootstrap also builds `mirage._rs` once,
 behind the wasm modules it compiles on the same change, so the jobs that wait
 on it restore that build instead of compiling it in each.
 
-The shared shards (three Python, two TypeScript, whose targets run faster)
-still run every eligible target once with four processes each; only the six
-shared-contract targets select fewer cases,
-and a pull request that runs `Shared backends full` leaves them out
+The shared shards (three Python, two TypeScript) run every eligible target
+once with four processes per shard. A pull request that runs
+`Shared backends full` leaves its six targets out of the shared shards
 (`shard.py --skip-targets`).
-`ci/shard_seconds.json` uses successful target timings from run 41797128971:
-focused coverage for those six backends, full coverage for every other target.
-The scheduler balances the shared fake launcher's load and the worker pool's
-predicted finish time. Targets keep their complete ordered case sequence;
-only their shard placement and launch order change. Timing replay is a
-scheduling estimate, not a measured end-to-end improvement.
+Otherwise those six run the focused contract. Every other target runs its
+full set of cases.
 
-The Cloudflare corpus runs in four isolated jobs: RAM, Google Drive, Google
-Drive folder, and every other supported target. Each job owns its worker and
-fake services, so targets keep their serial fixture lifecycle. The partition
+The scheduler uses `ci/shard_seconds.json` to balance the fake server load
+and the worker pool's predicted finish time. After placing targets, it groups
+up to four adjacent independent targets measured at 20 seconds or less into
+one process. They share imports and corpus validation. Each keeps its own
+workspace and ordered cases. A batch reports one combined time, and parity
+reads the target name from each result row.
+
+The TiDB job runs both hosts in the background while the event tests use
+their own services. One Simworld process serves the six endpoints in
+`ci/events-fakes.json`. The event runner checks independent backends in
+parallel and keeps each backend's mutations and delivery checks in order.
+
+Two Cloudflare jobs each run two isolated workers. Google Drive runs alongside
+RAM and Google Drive folder alongside the remaining targets. Both jobs reuse
+the optimized Monty bundle from the bootstrap artifact. The workers in each
+job share its fake services. Each target runs its cases in order. The partition
 gate checks that the groups are disjoint and cover the original target/case
 inventory. These jobs keep the full Cloudflare corpus; the local default
 still runs every supported target.
@@ -516,8 +545,10 @@ and `sandbox/mounts`, which mounts fixed paths in their shared Docker container.
 The `integ/runtime/**` filter covers the driver; the gate selftest checks its
 overlap, exact suite coverage, database and mount serialization, duplicate
 launch detection and failure propagation.
-The runtime suites run as nine jobs, split at whole-suite boundaries by
-each suite's measured time; the last takes every suite no other names.
+The runtime suites run in seven jobs, split at whole-suite boundaries by
+each suite's measured time. The last takes every suite no other job names.
+The CLI runner seeds each workspace with one `workspace tools write --files`
+call before running the case's shell commands.
 Both SDK hosts and both CLI daemons keep every existing runtime/backend
 combination, including fresh-interpreter cases and the oldest supported
 Pyodide check. The suite partition gate rejects missing, duplicate and unknown
@@ -559,7 +590,7 @@ flowchart LR
     QJS["Shared Git option and usage tables and QuickJS guest script in the Python package"] --> ts & battery & hosting & cloudflare & database & runtime
     SRVTS["server package"] --> ts & hosting & cloudflare
     CFP["cloudflare package"] --> cloudflare
-    IN["integ/**<br/>minus each job's own directory"] --> ts & battery & hosting & cloudflare
+    IN["integ/** and world/**<br/>minus each job's own directory"] --> ts & battery & hosting & cloudflare
     RS["rust/** minus rust/python<br/>mirage-rs and the wasm module"] --> ts & battery & hosting & cloudflare & database & runtime
     RSP["rust/python<br/>Python's mirage._rs"] --> battery & hosting & database & runtime
     DB["mongodb · postgres · chroma · qdrant<br/>python layers, the search CLI,<br/>integ/vfs/&lt;name&gt;, integ/runners, targets.json"] --> database
@@ -630,13 +661,18 @@ TypeScript core use the same filters. `integ/policy/documents.json` and
 record normalization on both hosts.
 Formatting and stream unit tests consolidated under `commands/builtin/utils/`
 remain covered by the same whole-host filters on both hosts.
+The TypeScript battery's `integ/**` filter includes `integ/gws_conformance.ts`.
+It runs the Drive listing and download cases from `integ/cli/gws.json` with
+Google Workspace CLI 0.22.5 against the same local Google service.
+For a local run, set `GWS_BIN` to the absolute path of the pinned binary.
+From `typescript/`, run `pnpm --filter @struktoai/mirage-integ exec tsx gws_conformance.ts`.
 The Cloudflare filter includes the Wasm build scripts in both the core and Cloudflare packages.
 
 | Changed                                                                                                                                                                     | Also sets                                           |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
 | python or typescript source, except the runtime drop list below                                                                                                             | runtime                                             |
 | `integ/runtime/`, `integ/fixtures/runtime/`, `integ/server/monty_remote/`, `integ/tsconfig.json`                                                                            | runtime                                             |
-| Google Workspace fake, shared server kit, `integ/prisma/gws.prisma` and `integ/fixtures/gws/`                                                                               | runtime                                             |
+| Google Workspace fake and the shared server engine (`world/typescript/src/{engine,launcher,sims/gws}/`, `world/python/`), `integ/fixtures/gws/`                             | runtime                                             |
 | `integ/package.json`                                                                                                                                                        | runtime, fuse                                       |
 | the python mongodb, postgres, chroma and qdrant layers and the `search` CLI; their `integ/vfs/` cases                                                                       | database                                            |
 | the langfuse and jaeger layers in either language; `integ/vfs/observability/`; the langfuse and jaeger seeds                                                                | observability                                       |
@@ -679,6 +715,7 @@ Their shared lifecycle cases cover ordered byte events, final status, session
 mutations, output before completion, cancellation and early consumer closure.
 Changes to the mirrored `workspace/executor/command/resolved` modules select
 the whole-host and runtime jobs through their existing source globs.
+The shared SQL and Redis writers in `execution/buffered` use the same filters.
 The mirrored `server/mcp/progress` modules also belong to those filters; the
 access corpus checks progress over HTTP SSE and the CLI's stdio relay.
 
@@ -753,7 +790,7 @@ name. A `clear_cache` case runs warm, so the write it makes still lands; the
 few that check a size a warm cache already knows are named in `cloudflare/run.ts`
 and counted apart, and any other `clear_cache` failure fails the run.
 Run it locally with `cd integ && pnpm exec tsx cloudflare/run.ts`, optionally naming
-target ids, after building TypeScript and generating the fakes' Prisma clients.
+target ids, after building TypeScript.
 CI names two groups a job (`--group gdrive --group ram`): each runs on a worker
 of its own, side by side, against the one set of fakes.
 
@@ -781,8 +818,7 @@ storage, and completed shutdown. Redis is a real service container, S3 is
 MinIO, and Slack uses the existing Web API fixture; no real Slack credentials
 are needed. Redis here is a VFS mount, not execution tracking.
 
-For this expanded run, install Python's `monty`, `s3` and `redis` extras,
-generate the Slack Prisma client (`pnpm exec prisma generate --schema prisma/slack.prisma` from `integ`, with `INTEG_DB_URL=file:/tmp/hosting.db`),
+For this expanded run, install Python's `monty`, `s3` and `redis` extras
 and provide disposable services through `S3_ENDPOINT`, `REDIS_URL`,
 `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Run `pnpm exec tsx hosting/run.ts --mounts`. Missing services or Monty fail the run; the suite
 does not silently skip them. Each run uses a unique S3 bucket and Redis key
@@ -929,7 +965,7 @@ this image reports `Unknown error -1`; the `mv_exchange_missing_side` golden
 retains `No such file or directory`.
 
 ```bash
-cd integ && npx tsx server/launcher/main.ts --config ci/fakes.json
+(cd world/typescript && pnpm run world launch --config ../../integ/ci/fakes.json --fixture-root ../../integ/fixtures)
 # export the NAME_URL lines it prints, then:
 ./python/.venv/bin/python integ/runners/python/main.py --facet core --strict \
   --allow-skip chroma,lancedb,nextcloud,notion,postgres,qdrant

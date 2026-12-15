@@ -110,6 +110,12 @@ function parseArgs(): {
   return { targets, excluded, emit, facet, suite, strict, allowSkip, targetJobs }
 }
 
+function reportTargetError(id: string, err: unknown): void {
+  process.stderr.write(
+    `ERROR [${id}] ${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`,
+  )
+}
+
 /**
  * Run every eligible target with at most `width` in flight.
  *
@@ -191,11 +197,7 @@ export async function runPool(
     if (report !== null && slot.report !== null) report.absorb(slot.report)
     if (emit !== null && slot.emit !== null) emit.push(...slot.emit)
   }
-  for (const [id, err] of errors) {
-    process.stderr.write(
-      `ERROR [${id}] ${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`,
-    )
-  }
+  for (const [id, err] of errors) reportTargetError(id, err)
   return errors.length
 }
 
@@ -509,12 +511,18 @@ async function main(): Promise<void> {
     ran += 1
   }
 
-  // One worker means the old loop, unchanged. The pool cannot stand in for
-  // it: a target waiting on a busy lane lets a later one take the worker
-  // first, so the default run would quietly reorder itself.
+  // Keep a serial batch in selection order and try every target even
+  // when an earlier target fails to open or clean up its workspace.
   let threw = 0
   if (targetJobs === 1) {
-    for (const target of eligible) await runTarget(target, cases, root, report, emit)
+    for (const target of eligible) {
+      try {
+        await runTarget(target, cases, root, report, emit)
+      } catch (err: unknown) {
+        reportTargetError(target.id, err)
+        threw += 1
+      }
+    }
   } else {
     threw = await runPool(eligible, cases, root, report, emit, services, targetJobs)
   }

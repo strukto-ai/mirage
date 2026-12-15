@@ -25,24 +25,19 @@ Register it on `ws`.
 <Tabs>
   <Tab title="YAML" icon="file-code">
     ```yaml workspace.yaml
-    clis:
+    tools:
       pdftotext:
-        cli: pdftotext
-        machine: in_process
+        source: {cli: pdftotext}
     ```
   </Tab>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    from mirage.commands.cli.builtin.pdf import PDFTOTEXT
-
-    ws.register_cli("pdftotext", PDFTOTEXT)
+    await ws.register_tools({"pdftotext": {"source": {"cli": "pdftotext"}}})
     ```
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
-    import { PDFTOTEXT } from '@struktoai/mirage-node'
-
-    ws.registerCli('pdftotext', PDFTOTEXT)
+    await ws.registerTools({ pdftotext: { source: { cli: 'pdftotext' } } })
     ```
   </Tab>
 </Tabs>

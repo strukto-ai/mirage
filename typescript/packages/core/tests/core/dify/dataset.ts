@@ -12,11 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SQLInputValue } from 'node:sqlite'
-
 import { DifyAccessor } from '../../../src/accessor/dify.ts'
 import { DifyConfig } from '../../../src/vfs/dify/config.ts'
-import { KitRun, type JsonValue } from '../../fixtures/kit_fake.ts'
+import { Run, type JsonValue } from '../../fixtures/simworld_server.ts'
 
 export const KEY = 'unit-key'
 export const DATASET = 'dataset-1'
@@ -26,10 +24,6 @@ export const SEGMENTS = '/datasets/:datasetId/documents/:docId/segments'
 export const RETRIEVE = '/datasets/:datasetId/retrieve'
 // The listing time every unit document carries, as Mirage spells it.
 export const CREATED = '2024-05-21T09:00:00Z'
-const COLUMNS =
-  'tenant, id, name, slug, metadataName, size, createdAt, enabled, archived, ' +
-  'indexingStatus, seq'
-
 export type DifyOptions = Partial<Parameters<typeof DifyConfig.parse>[0]>
 
 /** One live document's row, for `DifyDataset.documents`. */
@@ -48,7 +42,7 @@ export interface DocumentRow {
  * One Dify knowledge base on the integ Dify fake, in the world the unit
  * fixture seeds, and the reads a test checks it by.
  *
- * The world (integ/fixtures/dify/unit.json): Quickstart (doc-1, slug
+ * The world (integ/fixtures/dify/unit/): Quickstart (doc-1, slug
  * guides/quickstart, 333 bytes, segments first and second), Auth (doc-7,
  * guides/auth), README.md (doc-6, no slug, no upload size), and four documents
  * Dify lists but Mirage hides: an archived API (doc-2), Draft still indexing
@@ -58,10 +52,10 @@ export interface DocumentRow {
  * nothing.
  */
 export class DifyDataset {
-  readonly run: KitRun
+  readonly run: Run
 
   constructor(origin: string) {
-    this.run = new KitRun(origin, { Authorization: `Bearer ${KEY}` })
+    this.run = new Run(origin, { Authorization: `Bearer ${KEY}` })
   }
 
   /** Seed the run afresh with a fixture's world and record its requests. */
@@ -85,21 +79,19 @@ export class DifyDataset {
    * restarts the recording.
    */
   async documents(...rows: DocumentRow[]): Promise<void> {
-    await this.run.execute('DELETE FROM DifyDocument')
-    if (rows.length > 0) {
-      const values = rows
-        .map(() => "('default', ?, ?, ?, ?, ?, 1716282000, 1, 0, 'completed', ?)")
-        .join(', ')
-      const params: SQLInputValue[] = rows.flatMap((row, seq) => [
-        row.id,
-        row.name,
-        row.slug ?? null,
-        row.metadataName ?? 'slug',
-        row.size === undefined ? 123 : row.size,
-        seq,
-      ])
-      await this.run.execute(`INSERT INTO DifyDocument (${COLUMNS}) VALUES ${values}`, ...params)
-    }
+    await this.run.replaceRows({
+      documents: rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        slug: row.slug ?? null,
+        metadataName: row.metadataName ?? 'slug',
+        size: row.size === undefined ? 123 : row.size,
+        createdAt: 1716282000,
+        enabled: true,
+        archived: false,
+        indexingStatus: 'completed',
+      })),
+    })
     await this.run.recordRequests()
   }
 
@@ -108,15 +100,10 @@ export class DifyDataset {
    * which restarts the recording.
    */
   async segments(documentId: string, contents: string[]): Promise<void> {
-    await this.run.execute('DELETE FROM DifySegment WHERE documentId = ?', documentId)
-    if (contents.length > 0) {
-      const values = contents.map(() => "('default', ?, ?, ?)").join(', ')
-      const params: SQLInputValue[] = contents.flatMap((content, seq) => [documentId, content, seq])
-      await this.run.execute(
-        `INSERT INTO DifySegment (tenant, documentId, content, seq) VALUES ${values}`,
-        ...params,
-      )
-    }
+    await this.run.removeRows('segments', { documentId })
+    await this.run.addRows({
+      segments: contents.map((content, seq) => ({ documentId, content, seq })),
+    })
     await this.run.recordRequests()
   }
 

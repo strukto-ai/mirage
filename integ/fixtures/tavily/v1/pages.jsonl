@@ -1,0 +1,3 @@
+{"url":"https://docs.example.com/","site":"docs.example.com","rawContent":"# Mirage\n\nMirage is a bash-compatible shell over one virtual filesystem."}
+{"url":"https://docs.example.com/start","site":"docs.example.com","rawContent":"# Getting started\n\nInstall the package, then create a workspace."}
+{"url":"https://docs.example.com/guide/mounts","site":"docs.example.com","rawContent":"# Mounts\n\nA mount binds one backend to a prefix."}

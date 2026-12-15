@@ -41,8 +41,8 @@ export { MIRAGE_SYSTEM_PROMPT, buildSystemPrompt } from '@struktoai/mirage-core/
 export type { BuildSystemPromptOptions } from '@struktoai/mirage-core/agents/prompt'
 
 /**
- * Returns Mirage's tools (`shell`, `read`, `write`, `edit`, `ls`, `grep`,
- * `glob`) as Mastra tools, limited to what the session's profile allows.
+ * Returns Mirage's shell and file tools as Mastra tools, plus `code_execute`
+ * when the session can run a program on Monty or QuickJS.
  *
  * Each is a `createTool()` with the id `mirage-<tool>`, as far as
  * `MirageToolOperations.names` lists it; `options` takes `sessionId` and
@@ -57,16 +57,22 @@ export function mirageTools(ws: Workspace, options: MirageToolOperationsOptions 
     options.staleWriteProtection === false
       ? new MirageToolOperations(session, false)
       : session.tools
-  const mirageTool = (name: string, description: string, input: object) =>
+  const mirageTool = (
+    name: string,
+    description: string,
+    input: object,
+    execute = (args: Record<string, unknown>) => operations.call(name, args),
+  ) =>
     createTool({
       id: `mirage-${name}`,
       description,
       inputSchema: toStandardSchema<Record<string, unknown>>(input as never),
       execute: async (args) => {
-        const result = await operations.call(name, args)
+        const result = await execute(args)
         return { text: result.content[0]?.text ?? '', isError: result.isError === true }
       },
     })
+  const code = operations.codeTool()
   const all = {
     shell: mirageTool('shell', SHELL_DESCRIPTION, SHELL_INPUT),
     read: mirageTool('read', READ_DESCRIPTION, READ_INPUT),
@@ -75,6 +81,9 @@ export function mirageTools(ws: Workspace, options: MirageToolOperationsOptions 
     ls: mirageTool('ls', LS_DESCRIPTION, LS_INPUT),
     grep: mirageTool('grep', GREP_DESCRIPTION, GREP_INPUT),
     glob: mirageTool('glob', GLOB_DESCRIPTION, GLOB_INPUT),
+    ...(code === undefined
+      ? {}
+      : { [code.name]: mirageTool(code.name, code.description, code.inputSchema, code.execute) }),
   }
   const names = operations.names()
   return Object.fromEntries(

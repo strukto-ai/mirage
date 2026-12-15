@@ -339,6 +339,16 @@ fn a_full_run_makes_the_stream_busy() {
 }
 
 #[test]
+fn merge_buffer_covers_uneven_coalesced_runs() {
+    assert_eq!(super::merge_capacity(&[0, 512, 1024, 9216, 9728]), 8192);
+    assert_eq!(
+        super::merge_capacity(&[0, 5, 7, 10, 11, 18, 23, 65]),
+        23 - 11
+    );
+    assert_eq!(super::merge_capacity(&[0, 100]), 0);
+}
+
+#[test]
 fn sorts_and_writes_a_run_in_bounded_steps() {
     let cfg = config("sort", WHOLE, r#","run_bytes":1073741824"#);
     let input: Vec<u8> = (0..30000)

@@ -20,6 +20,8 @@ import pytest
 
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.index import NULL_INDEX
+from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
+from mirage.commands.cli.builtin.git import GIT
 from mirage.types import MountMode
 from mirage.utils.key_prefix import mounted_path
 from mirage.vfs.ram import RAMVFS
@@ -111,9 +113,10 @@ class SearchRAM(RAMVFS):
 
 
 def _holds(data: bytes, text: str, ignore_case: bool) -> bool:
+    needle = text.encode()
     if ignore_case:
-        return text.lower().encode() in data.lower()
-    return text.encode() in data
+        return needle.lower() in data.lower()
+    return needle in data
 
 
 def _run(
@@ -204,6 +207,55 @@ MOUNTS = {
 @pytest.mark.parametrize("line", LINES)
 def test_a_search_never_changes_what_grep_and_rg_print(line, mount):
     assert _run(SearchRAM(**MOUNTS[mount]), line) == _run(RAMVFS(), line)
+
+
+class _IndexedRAM(SearchRAM):
+    renderers = {".tally": "read_tally"}
+    active = 0
+    peak = 0
+
+    async def read_tally(self, path, **kwargs):
+        return b"rendered\n"
+
+    async def files_containing(
+        self, path, text, *, whole_word, ignore_case, index=NULL_INDEX
+    ):
+        self.active += 1
+        self.peak = max(self.peak, self.active)
+        try:
+            await asyncio.sleep(0)
+            return await super().files_containing(
+                path, text, whole_word=whole_word, ignore_case=ignore_case
+            )
+        finally:
+            self.active -= 1
+
+
+def test_repeated_operands_share_bounded_searches_but_print_each_result():
+    vfs = _IndexedRAM(lines=None)
+    line = "grep -rwF -e cat -e dog -e fox -e owl -e ada /d /d"
+    assert _run(vfs, line) == _run(RAMVFS(), line)
+    assert len(vfs.asked) == 5
+    assert vfs.peak <= OPERAND_CONCURRENCY
+
+
+@pytest.mark.asyncio
+async def test_git_grep_searches_rendered_files_omitted_by_the_index():
+    vfs = _IndexedRAM(lines=None)
+    ws = Workspace({"/repo": vfs}, mode=MountMode.WRITE)
+    ws.register_cli("git", GIT)
+    try:
+        setup = await ws.shell(
+            "cd /repo && git init -q && echo stored > books.tally"
+            " && git add books.tally"
+        )
+        assert setup.exit_code == 0
+        result = await ws.shell("git -C /repo grep rendered")
+        assert vfs.asked == [("rendered", False)]
+        assert result.exit_code == 0
+        assert result.stdout == b"books.tally:rendered\n"
+    finally:
+        await ws.close()
 
 
 # rg drops a byte-order mark only where a file starts, which a line answer
@@ -577,6 +629,49 @@ def test_rg_caseless_literal_words_ask_the_search(line, terms, output):
     expected = "".join(f"/d/caseless.txt:{text}\n" for text in output).encode()
     assert _run(vfs, line) == (expected, b"", 0)
     assert queries == [(term, True, True) for term in terms]
+
+
+@pytest.mark.parametrize(
+    "line, terms, output",
+    [
+        ("rg -il needle /m", ["needle"], "/m/needle.txt\n/m/variants.txt\n"),
+        ("rg -il needles /m", ["needle"], "/m/variants.txt\n"),
+        ("rg -il needled /m", ["needled"], "/m/variants.txt\n"),
+        (
+            "rg -i 'transcript|reconciliation' /m",
+            ["cript", "reconciliation"],
+            "/m/variants.txt:TRANſCRIPT\n/m/variants.txt:ReCoNcIlIaTiOn\n",
+        ),
+        ("rg -il kilo /m", ["ilo"], "/m/variants.txt\n"),
+        (
+            "rg -i '^needles$' /m",
+            ["needle"],
+            "/m/variants.txt:NEEDLEſ\n",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_rg_caseless_hints_cut_at_s_and_k(line, terms, output):
+    vfs = SearchRAM(lines=None)
+    vfs._store.files.update(
+        {
+            "/needle.txt": b"NEEDLE\ntransaction\nrecord\n",
+            "/variants.txt": (
+                "NEEDLEſ\nNEEDLED\npreNEEDLEſsuffix\nTRANſCRIPT\nReCoNcIlIaTiOn\nKILO\n"
+            ).encode(),
+        }
+    )
+    ws = Workspace({"/m": vfs}, cache=CacheConfig())
+    try:
+        result = await ws.shell(line)
+        assert (result.stdout, result.stderr or b"", result.exit_code) == (
+            output.encode(),
+            b"",
+            0,
+        )
+        assert vfs.asked == [(term, False) for term in terms]
+    finally:
+        await ws.close()
 
 
 def test_rg_truncated_literal_prefix_never_requests_a_whole_word():

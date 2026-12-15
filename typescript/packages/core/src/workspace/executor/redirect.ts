@@ -1475,6 +1475,15 @@ async function runRedirects(
     for (const file of files) file.emit = null
     session.terminalOutput = terminalOutput
     for (const fd of claimed) {
+      // An exec can replace a temporary descriptor with a new reader.
+      const source = session.descriptors.get(fd)?.source
+      const given = inputs.get(FD_STDIN)
+      if (
+        source != null &&
+        source !== inputs.get(fd) &&
+        !(given instanceof SharedInput && source.lines === given.lines)
+      )
+        owned.push(source)
       const original = saved.get(fd)
       if (original !== undefined) session.descriptors.set(fd, original)
       else session.descriptors.delete(fd)

@@ -48,19 +48,17 @@ the `python3` or `node` installed on it.
 
 ## Script CLIs
 
-A [script CLI](/home/configuration/workspace#cli-entries) names its
-`machine`, `in_process` or `host`, and may name a runtime there. It runs on
-the first entry of that machine that runs its language, or on the runtime it
-names, whichever machine a line's `python3` goes to.
+A [script CLI](/home/configuration/workspace#tools) runs on the first
+in-process runtime for its language. Set `runtime` to pick one, or
+`machine: host` to run the host’s interpreter. This choice is independent
+of how you route a shell command such as `python3`.
 
 ```yaml
-clis:
+tools:
   pager:
-    script: pager.py
-    machine: in_process
+    source: {script: pager.py}
   report:
-    script: report.js
-    machine: in_process
+    source: {script: report.js}
     runtime: quickjs
 ```
 

@@ -1,5 +1,3 @@
 node_modules/
-prisma/generated/
-generated/
 *.db
 *.db-journal

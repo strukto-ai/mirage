@@ -123,13 +123,17 @@ class WalkLimitError(Exception):
     Args:
         directory (PathSpec): the operand, or the mount root below it,
             where the walk stopped.
-        limit (int): the mount's ``walk_limit``.
+        limit (int): maximum files allowed for this walk.
+        indexed (bool): the mount's separate candidate limit was reached.
     """
 
-    def __init__(self, directory: PathSpec, limit: int) -> None:
+    def __init__(
+        self, directory: PathSpec, limit: int, *, indexed: bool = False
+    ) -> None:
+        bound = "search_limit" if indexed else "walk_limit"
         super().__init__(
             f"{directory.raw_path or '.'}: stopped after {limit} files "
-            "(walk_limit); narrow the path"
+            f"({bound}); narrow the path"
         )
         self.directory = directory
 

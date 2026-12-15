@@ -16,7 +16,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { SlackAccessor } from '../../accessor/slack.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { HISTORY, SlackWorkspace, USER as INFO } from '../../../tests/core/slack/workspace.ts'
 import { follow, read, batchRead, readStream } from './read.ts'
 
@@ -202,10 +202,11 @@ describe('follow', () => {
     expect(await next()).toEqual(['coffee is ready'])
     // Another client posts on the day; executing it reloads the run, so the
     // recording restarts after.
-    await workspace.run.execute(
-      'INSERT INTO Message (tenant, channelId, ts, userId, text, seq) ' +
-        "VALUES ('unit', 'C1', '1762135200.000001', 'U2', 'tea too', 99)",
-    )
+    await workspace.run.addRows({
+      messages: [
+        { channelId: 'C1', ts: '1762135200.000001', userId: 'U2', text: 'tea too', seq: 99 },
+      ],
+    })
     await workspace.record()
     expect(await next()).toEqual(['tea too'])
     const idle = it.next()

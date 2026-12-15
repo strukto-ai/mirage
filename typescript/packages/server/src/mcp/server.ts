@@ -25,8 +25,11 @@ import {
   ProtocolErrorCode,
   type JsonSchemaType,
   type ToolAnnotations,
+  type Tool,
 } from '@modelcontextprotocol/server'
 import {
+  CODE_EXECUTE_DESCRIPTION,
+  CODE_EXECUTE_INPUT,
   EDIT_DESCRIPTION,
   EDIT_INPUT,
   GLOB_DESCRIPTION,
@@ -112,6 +115,11 @@ export const TOOLS: readonly {
     annotations: READ_ONLY,
     inputSchema: GLOB_INPUT as JsonSchemaType,
   },
+  {
+    name: 'code_execute',
+    description: CODE_EXECUTE_DESCRIPTION,
+    inputSchema: CODE_EXECUTE_INPUT as JsonSchemaType,
+  },
 ]
 
 const EXPLAIN = {
@@ -165,6 +173,23 @@ function json(value: JsonValue, isError = false): ToolResult {
   }
 }
 
+/** Agent-facing discovery uses the session schema. Calls also accept an explicit runtime. */
+export async function listedTools(
+  operations: MirageToolOperations,
+  describe = true,
+): Promise<(typeof TOOLS)[number][]> {
+  const names = await operations.offered()
+  const tools = TOOLS.filter((tool) => names.includes(tool.name))
+  if (!describe || !names.includes('code_execute')) return tools
+  const code = operations.codeTool()
+  if (code === undefined) return tools
+  return tools.map((tool) =>
+    tool.name === code.name
+      ? { name: code.name, description: code.description, inputSchema: code.inputSchema }
+      : tool,
+  )
+}
+
 export interface MirageMcpServerOptions extends MirageToolOperationsOptions {
   name?: string
   version?: string
@@ -202,43 +227,71 @@ export function createMirageMcpServer(
   // what a call refuses and miss what a widened profile allows. A tool
   // the session is not offered is "not found", as Python's server says.
   server.server.registerCapabilities({ tools: { listChanged: true } })
-  const listed = async (): Promise<(typeof TOOLS)[number][]> => {
-    const names = await operations.offered()
-    const tools = TOOLS.filter((tool) => names.includes(tool.name))
-    if (options.allCalls !== true) return tools
-    return [
-      ...tools.map((tool) => (tool.name === 'shell' ? EXPLAINED_SHELL : tool)),
-      ...[...VFS_TOOLS.values()].map(({ tool }) => tool),
-      DOCTOR_TOOL,
-    ]
+  const listed = async (describe = true): Promise<(typeof TOOLS)[number][]> => {
+    let tools = await listedTools(operations, describe)
+    if (options.allCalls) {
+      tools = tools.map((tool) => (tool.name === 'shell' ? EXPLAINED_SHELL : tool))
+      tools.push(...[...VFS_TOOLS.values()].map(({ tool }) => tool), DOCTOR_TOOL)
+    }
+    return tools
   }
-  server.server.setRequestHandler('tools/list', async () => ({
-    tools: (await listed()).map((tool) => ({
-      name: tool.name,
-      description: tool.description,
+  server.server.setRequestHandler('tools/list', async () => {
+    const tools: Tool[] = (await listed()).map((tool) => ({
+      ...tool,
       inputSchema: tool.inputSchema as { type: 'object' },
-      ...(tool.annotations === undefined ? {} : { annotations: tool.annotations }),
-    })),
-  }))
+    }))
+    const reserved = new Set(tools.map((tool) => tool.name))
+    for (const tool of operations.mcp.values()) {
+      if (!reserved.has(tool.name)) {
+        tools.push({
+          ...(tool.definition ?? { description: tool.description }),
+          name: tool.name,
+          inputSchema: tool.inputSchema as { type: 'object' },
+        })
+      }
+    }
+    return { tools }
+  })
   server.server.setRequestHandler('tools/call', (request, ctx) =>
     context.with(
       propagation.extract(context.active(), ctx.mcpReq._meta ?? {}),
       async (): Promise<CallToolResult> => {
         const name = request.params.name
-        const tool = (await listed()).find((candidate) => candidate.name === name)
+        const tool =
+          (await listed(false)).find((candidate) => candidate.name === name) ??
+          operations.mcp.get(name)
         if (tool === undefined) {
           throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Tool ${name} not found`)
         }
         const args = request.params.arguments ?? {}
-        const valid = await fromJsonSchema(tool.inputSchema)['~standard'].validate(args)
+        let valid
+        try {
+          valid = await fromJsonSchema(tool.inputSchema as JsonSchemaType)['~standard'].validate(
+            args,
+          )
+        } catch (error) {
+          logger.debug(
+            'invalid input schema for %s: %s',
+            name,
+            error instanceof Error ? error.name : 'Error',
+          )
+          return {
+            content: [{ type: 'text', text: `Invalid input schema for tool ${name}` }],
+            isError: true,
+          }
+        }
         if (valid.issues !== undefined) {
           const why = valid.issues.map((issue) => issue.message).join('; ')
           const text = `Input validation error: Invalid arguments for tool ${name}: ${why}`
           return { content: [{ type: 'text', text }], isError: true }
         }
         const { explain, ...given } = args
-        const vfs = VFS_TOOLS.get(name)
+        const vfs = options.allCalls ? VFS_TOOLS.get(name) : undefined
         try {
+          if ('execute' in tool) {
+            const result = await tool.execute(args, ctx.mcpReq.signal)
+            return (result.mcp ?? result) as CallToolResult
+          }
           if (vfs !== undefined) {
             return json(
               bodyOf(

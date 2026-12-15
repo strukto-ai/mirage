@@ -34,6 +34,7 @@ libm = "0.2.16"
 md5.workspace = true
 mail-parser = { version = "=0.11.9", features = ["full_encoding", "serde"] }
 memchr.workspace = true
+msync = { package = "mirage-msync", path = "../msync" }
 pdf_oxide = { version = "=0.3.78", default-features = false, features = ["legacy-crypto"], optional = true }
 num-derive = "0.4"
 num-bigint.workspace = true
