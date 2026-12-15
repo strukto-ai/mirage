@@ -87,18 +87,18 @@ export async function openEntries(
   written: Record<string, JsonValue>,
   refs: readonly string[],
 ): Promise<{ inlined: Record<string, JsonValue>; sources: Record<string, SecretSource> }> {
-  const kinds = new Map<string, EntryKind>()
+  const saved = new Map<string, { kind: EntryKind; name: string }>()
   for (const kind of ENTRY_KINDS) {
-    for (const entry of await store.listEntries(kind)) kinds.set(entry.name, kind)
+    for (const { name } of await store.listEntries(kind)) saved.set(name, { kind, name })
   }
   const plain = new Map<string, Fields>()
   const opened: Record<string, Record<string, string>> = {}
   for (const ref of refs) {
-    const kind = kinds.get(ref)
-    if (kind === undefined) {
+    const target = saved.get(ref)
+    if (target === undefined) {
       throw new ResourceError('invalid', `${ref} is not saved as a VFS, CLI or machine`)
     }
-    const entry = await store.revealEntry(kind, ref)
+    const entry = await store.revealEntry(target.kind, target.name)
     plain.set(ref, entry.fields)
     const every = { ...entry.fields, ...entry.sealed }
     opened[ref] = Object.fromEntries(Object.entries(every).map(([k, v]) => [k, flat(v)]))

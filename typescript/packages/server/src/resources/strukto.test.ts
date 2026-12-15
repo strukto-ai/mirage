@@ -12,9 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { memoryResourceStore } from '@struktoai/mirage-core/resources/memory'
 import { describe, expect, it } from 'vitest'
-import { withEntries } from './strukto.ts'
+import { filesResourceStore } from './files.ts'
+import { openEntries, withEntries } from './strukto.ts'
 
 describe('withEntries', () => {
   it('keeps a plain field its type and reads a sealed one from the source', async () => {
@@ -43,4 +47,21 @@ describe('withEntries', () => {
       config: { entries: { db: { schemas: '["public","analytics"]', password: 'pw' } } },
     })
   })
+})
+
+it('live tools only resolve exact saved names', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mirage-saved-tools-'))
+  try {
+    const store = filesResourceStore(root)
+    const url = 'https://example.org/mcp'
+    await store.createEntry('cli', { name: 'wiki', type: 'mcp', fields: { url }, sealed: {} })
+    const ref = { from: 'strukto', key: 'url', ref: 'wiki' }
+    const written = { tools: { docs: { source: { mcp: ref } } } }
+    const { inlined } = await openEntries(store, written, ['wiki'])
+    expect(inlined).toEqual({ tools: { docs: { source: { mcp: url } } } })
+    ref.ref = './wiki'
+    await expect(openEntries(store, written, [ref.ref])).rejects.toThrow('is not saved')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

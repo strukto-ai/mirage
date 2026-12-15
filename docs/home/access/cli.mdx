@@ -103,8 +103,12 @@ mirage shell -w work -c 'ls /repo && echo draft > /scratch/notes.txt'
 
 ## Register tools
 
-Add tools to a running workspace from a YAML or JSON file containing
-only the [`tools` map](/home/configuration/workspace#tools).
+For normal setup, put [`tools`](/home/configuration/workspace#tools)
+in `workspace.yaml`. The `mirage workspace create workspace.yaml -w demo`
+command registers every entry in that file.
+
+Use `register-tools` only to add tools while sessions are running.
+Give it a YAML or JSON file containing just the new entries under `tools`.
 
 ```yaml tools.yaml
 tools:
@@ -121,7 +125,7 @@ mirage shell -w demo -c 'wiki --help'
 Run `register-tools` on the host. The CLI expands `${NAME}` and resolves
 relative file paths from the folder containing `tools.yaml`. The server
 needs access to those files. Existing sessions can use the tools immediately.
-Add them to `workspace.yaml` too if you need them after a stop and start.
+Live additions last until the workspace stops.
 
 ## Exit codes
 

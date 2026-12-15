@@ -132,21 +132,22 @@ async def open_entries(
         written (dict[str, Any]): a config or a live registration.
         refs (list[str]): the entries its pointers name.
     """
-    kinds = {
-        entry.name: kind
+    saved = {
+        entry.name: (kind, entry.name)
         for kind in ENTRY_KINDS
         for entry in await store.list_entries(kind)
     }
     plain: dict[str, Fields] = {}
     opened: dict[str, dict[str, str]] = {}
     for ref in refs:
-        kind = kinds.get(ref)
-        if kind is None:
+        target = saved.get(ref)
+        if target is None:
             raise ResourceError(
                 "invalid",
                 f"{ref} is not saved as a VFS, CLI or machine",
             )
-        entry = await store.reveal_entry(kind, ref)
+        kind, name = target
+        entry = await store.reveal_entry(kind, name)
         plain[ref] = entry.fields
         every = {**entry.fields, **entry.sealed}
         opened[ref] = {k: _flat(v) for k, v in every.items()}

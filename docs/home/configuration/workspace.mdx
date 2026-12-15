@@ -131,8 +131,10 @@ A clone or a load starts at the `system_time` its source recorded. Its
 
 ## Tools
 
-Each key under `tools` names one registration. Choose one `source`, put
-connection settings in `config` and use `expose` to change the defaults.
+Keep your tools in `workspace.yaml` alongside mounts and machines.
+Mirage registers them when it creates the workspace. Choose one `source`
+per entry, put connection settings in `config` and use `expose` to change
+the defaults.
 
 ```yaml workspace.yaml
 mounts: {}
@@ -152,8 +154,10 @@ Here `wiki` is the shell command for DeepWiki. The [orders file](/home/setup/cli
 creates an `orders` command and one MCP tool per function. A program can
 call both registrations through [Code Mode](/home/setup/cli/code-mode).
 
-You can also add tools to a running workspace. Every interface uses the
-same keys, including `expose.code_mode`.
+**Add tools to a running workspace**
+
+Skip this step for tools already in `workspace.yaml`. To add new tools
+without restarting sessions, use the same keys, including `expose.code_mode`.
 
 | Interface | Add tools |
 | --- | --- |
