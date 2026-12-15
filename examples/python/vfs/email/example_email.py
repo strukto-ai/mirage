@@ -20,7 +20,6 @@ from dotenv import load_dotenv
 
 from mirage import MountMode, Workspace
 from mirage.commands.cli.builtin.himalaya import HIMALAYA
-from mirage.types import PathSpec
 from mirage.vfs.email import EmailConfig, EmailVFS
 
 load_dotenv(".env.development")
@@ -44,6 +43,13 @@ def pick_folder(folders: list[str]) -> str:
 
 async def main() -> None:
     ws = Workspace({"/email": vfs}, mode=MountMode.READ)
+    try:
+        await explore(ws)
+    finally:
+        await ws.close()
+
+
+async def explore(ws: Workspace) -> None:
     # The mail verbs are a CLI install, separate from the mount: the
     # mount serves files, himalaya acts on the account.
     ws.register_cli("himalaya", HIMALAYA, config.model_dump())
@@ -135,25 +141,6 @@ async def main() -> None:
     print(f"  exit={result.exit_code}")
     print(await result.stdout_str())
 
-    # chmod/chown/touch never hit the IMAP API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print(f"=== metadata overlay on {first_msg} ===")
-    meta_res = await ws.shell(
-        f"chmod 640 {shlex.quote(first_msg)}"
-        f" && chown 500:nogroup {shlex.quote(first_msg)}"
-        f" && touch -t 202601021530 {shlex.quote(first_msg)}"
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path(f"{first_msg}")
-    )
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
-
     print("=== himalaya envelope list -m <folder> --page-size 5 ===")
     result = await ws.shell(
         f"himalaya envelope list -m {shlex.quote(folder)} --page-size 5"
@@ -215,7 +202,6 @@ async def main() -> None:
     err = (await r.stderr_str()).strip()
     print(f"  exit={r.exit_code}  {err[:120]}")
     assert r.exit_code == 1 and "zz-none-*" in err
-    await ws.close()
 
 
 if __name__ == "__main__":

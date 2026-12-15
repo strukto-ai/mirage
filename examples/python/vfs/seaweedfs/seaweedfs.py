@@ -18,7 +18,6 @@ import os
 from dotenv import load_dotenv
 
 from mirage import MountMode, Workspace
-from mirage.types import PathSpec
 from mirage.vfs.seaweedfs import SeaweedFSConfig, SeaweedFSVFS
 
 load_dotenv(".env.development")
@@ -56,25 +55,6 @@ async def main():
         b'{"name":"mirage","version":1,"tags":["s3","seaweedfs"]}',
     )
     await ws.vfs.write("/seaweedfs/notes.txt", b"hello from seaweedfs\n")
-
-    # chmod/chown/touch never hit the SeaweedFS API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print("=== metadata overlay on /seaweedfs/notes.txt ===")
-    meta_res = await ws.shell(
-        'chmod 640 "/seaweedfs/notes.txt"'
-        ' && chown 500:nogroup "/seaweedfs/notes.txt"'
-        ' && touch -t 202601021530 "/seaweedfs/notes.txt"'
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path("/seaweedfs/notes.txt")
-    )
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
 
     print("\n--- ls /seaweedfs/ ---")
     r = await ws.shell("ls /seaweedfs/")

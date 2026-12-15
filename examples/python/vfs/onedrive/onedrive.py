@@ -21,7 +21,6 @@ from dotenv import load_dotenv
 from mirage import MountMode, Workspace
 from mirage.core.msgraph.client import graph_list
 from mirage.core.onedrive.client import drive_loc
-from mirage.types import PathSpec
 from mirage.vfs.onedrive import OneDriveConfig, OneDriveVFS
 
 load_dotenv(".env.development")
@@ -64,25 +63,6 @@ async def exercise() -> None:
 
     print("=== stat (fingerprint = cTag) ===")
     print(await (await ws.shell(f"stat {TEST_FILE}")).stdout_str())
-
-    # chmod/chown/touch never hit the Graph API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print(f"=== metadata overlay on {TEST_FILE} ===")
-    meta_res = await ws.shell(
-        f'chmod 640 "{TEST_FILE}"'
-        f' && chown 500:nogroup "{TEST_FILE}"'
-        f' && touch -t 202601021530 "{TEST_FILE}"'
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path(f"{TEST_FILE}")
-    )
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
 
     print("=== overwrite (creates a new version) ===")
     await ws.shell(f"echo 'second version' > {TEST_FILE}")

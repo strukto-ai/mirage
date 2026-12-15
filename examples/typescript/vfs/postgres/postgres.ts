@@ -15,7 +15,7 @@
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import dotenv from 'dotenv'
-import { MountMode, PostgresVFS, Workspace, type FileStat } from '@struktoai/mirage-node'
+import { MountMode, PostgresVFS, Workspace } from '@struktoai/mirage-node'
 
 const __HERE = fileURLToPath(new URL('.', import.meta.url))
 dotenv.config({ path: resolve(__HERE, '../../../../.env.development') })
@@ -69,25 +69,6 @@ try {
     await run(`ls ${dir}`, `ls ${shellQuote(dir)}`)
     await run('stat schema.json', `stat ${shellQuote(`${dir}/schema.json`)}`)
     await run('stat rows.jsonl', `stat ${shellQuote(`${dir}/rows.jsonl`)}`)
-
-    // chmod/chown/touch never hit Postgres: attrs land in the
-    // workspace namespace (durable, snapshot-captured) and merge into
-    // dispatch-level stat.
-    console.log(`=== metadata overlay on ${dir}/rows.jsonl ===`)
-    const metaRes = await ws.shell(
-      `chmod 640 ${shellQuote(`${dir}/rows.jsonl`)} && chown 500:nogroup ${shellQuote(`${dir}/rows.jsonl`)} && touch -t 202601021530 ${shellQuote(`${dir}/rows.jsonl`)}`,
-    )
-    console.log(`  chmod/chown/touch exit=${String(metaRes.exitCode)}`)
-    try {
-      const metaSt = (await ws.dispatch('stat', `${dir}/rows.jsonl`)) as FileStat
-      const metaMode = metaSt.mode !== null ? metaSt.mode.toString(8) : '-'
-      console.log(
-        `  dispatch stat: mode=${metaMode} uid=${String(metaSt.uid)} gid=${String(metaSt.gid)} mtime=${String(metaSt.modified)}`,
-      )
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
-      console.log('  dispatch stat: target missing in this environment')
-    }
     await run('cat schema.json', `cat ${shellQuote(`${dir}/schema.json`)}`)
     await run('head -n 3 rows.jsonl', `head -n 3 ${shellQuote(`${dir}/rows.jsonl`)}`)
     await run('tail -n 2 rows.jsonl', `tail -n 2 ${shellQuote(`${dir}/rows.jsonl`)}`)

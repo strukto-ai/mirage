@@ -18,7 +18,6 @@ import os
 from dotenv import load_dotenv
 
 from mirage import MountMode, Workspace
-from mirage.types import PathSpec
 from mirage.vfs.postgres import PostgresConfig, PostgresVFS
 
 load_dotenv(".env.development")
@@ -78,25 +77,6 @@ async def main():
 
     fp = f"/pg/public/tables/{table}/rows.jsonl"
     await _run(ws, f'stat "{fp}"')
-
-    # chmod/chown/touch never hit Postgres: attrs land in the workspace
-    # namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print(f"=== metadata overlay on {fp} ===")
-    meta_res = await ws.shell(
-        f'chmod 640 "{fp}" && chown 500:nogroup "{fp}"'
-        f' && touch -t 202601021530 "{fp}"'
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    try:
-        meta_st, _ = await ws.dispatch("stat", PathSpec.from_str_path(fp))
-        meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-        print(
-            f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-            f"gid={meta_st.gid} mtime={meta_st.modified}"
-        )
-    except FileNotFoundError:
-        print("  dispatch stat: target missing in this environment")
 
     print("\n" + "=" * 60)
     print("HEAD / TAIL / WC (predicate pushdown to SQL)")

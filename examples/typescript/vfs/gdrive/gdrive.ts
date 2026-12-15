@@ -20,7 +20,6 @@ import {
   GWS,
   MountMode,
   Workspace,
-  type FileStat,
   type GoogleDriveConfig,
 } from '@struktoai/mirage-node'
 
@@ -83,20 +82,6 @@ async function main(): Promise<void> {
     console.log(`=== stat /gdrive/${first} ===`)
     r = await ws.shell(`stat ${shellQuote(`/gdrive/${first}`)}`)
     console.log(r.stdoutText)
-
-    // chmod/chown/touch never hit the Drive API: attrs land in the
-    // workspace namespace (durable, snapshot-captured) and merge into
-    // dispatch-level stat.
-    console.log(`=== metadata overlay on /gdrive/${first} ===`)
-    r = await ws.shell(
-      `chmod 640 ${shellQuote(`/gdrive/${first}`)} && chown 500:nogroup ${shellQuote(`/gdrive/${first}`)} && touch -t 202601021530 ${shellQuote(`/gdrive/${first}`)}`,
-    )
-    console.log(`  chmod/chown/touch exit=${String(r.exitCode)}`)
-    const st = (await ws.dispatch('stat', `/gdrive/${first}`)) as FileStat
-    const mode = st.mode !== null ? st.mode.toString(8) : '-'
-    console.log(
-      `  dispatch stat: mode=${mode} uid=${String(st.uid)} gid=${String(st.gid)} mtime=${String(st.modified)}`,
-    )
 
     if (first.endsWith('/')) {
       console.log(`=== ls /gdrive/${first} ===`)

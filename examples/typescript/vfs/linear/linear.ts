@@ -20,7 +20,6 @@ import {
   LinearVFS,
   MountMode,
   Workspace,
-  type FileStat,
   type LinearConfig,
 } from '@struktoai/mirage-node'
 
@@ -127,20 +126,6 @@ async function main(): Promise<void> {
 
     console.log(`\n=== stat ${i0}/issue.json ===`)
     await run(ws, `stat ${shellQuote(`${issuePath}/issue.json`)}`)
-
-    // chmod/chown/touch never hit the Linear API: attrs land in the
-    // workspace namespace (durable, snapshot-captured) and merge into
-    // dispatch-level stat.
-    console.log(`=== metadata overlay on ${issuePath}/issue.json ===`)
-    const metaRes = await ws.shell(
-      `chmod 640 ${shellQuote(`${issuePath}/issue.json`)} && chown 500:nogroup ${shellQuote(`${issuePath}/issue.json`)} && touch -t 202601021530 ${shellQuote(`${issuePath}/issue.json`)}`,
-    )
-    console.log(`  chmod/chown/touch exit=${String(metaRes.exitCode)}`)
-    const metaSt = (await ws.dispatch('stat', `${issuePath}/issue.json`)) as FileStat
-    const metaMode = metaSt.mode !== null ? metaSt.mode.toString(8) : '-'
-    console.log(
-      `  dispatch stat: mode=${metaMode} uid=${String(metaSt.uid)} gid=${String(metaSt.gid)} mtime=${String(metaSt.modified)}`,
-    )
 
     console.log(`\n=== wc / tail issue.json ===`)
     await run(ws, `wc ${shellQuote(`${issuePath}/issue.json`)}`)

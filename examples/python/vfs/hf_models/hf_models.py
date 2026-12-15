@@ -19,7 +19,6 @@ import time
 from dotenv import load_dotenv
 
 from mirage import MountMode, Workspace
-from mirage.types import PathSpec
 from mirage.vfs.hf_models import HfModelsConfig, HfModelsVFS
 
 load_dotenv(".env.development")
@@ -84,25 +83,6 @@ async def main():
     print("\n=== stat /m/config.json ===")
     r = await ws.shell("stat /m/config.json")
     print(f"  {(await r.stdout_str()).strip()}")
-
-    # chmod/chown/touch never hit the Hub API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print("=== metadata overlay on /m/config.json ===")
-    meta_res = await ws.shell(
-        'chmod 640 "/m/config.json"'
-        ' && chown 500:nogroup "/m/config.json"'
-        ' && touch -t 202601021530 "/m/config.json"'
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path("/m/config.json")
-    )
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
 
     print("=== stat /m/model.safetensors (no download) ===")
     r = await ws.shell("stat /m/model.safetensors")

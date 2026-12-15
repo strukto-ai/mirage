@@ -28,26 +28,21 @@ config = WasabiConfig(
     access_key_id=os.environ["WASABI_ACCESS_KEY_ID"],
     secret_access_key=os.environ["WASABI_SECRET_ACCESS_KEY"],
 )
-vfs = WasabiVFS(config)
-ws = Workspace({"/wasabi/": vfs}, mode=MountMode.READ)
 
 
-def ops_summary() -> str:
-    records = ws.vfs.records
-    return f"{len(records)} ops, {sum(r.bytes for r in records)} bytes"
+async def main() -> None:
+    vfs = WasabiVFS(config)
+    ws = Workspace({"/wasabi/": vfs}, mode=MountMode.READ)
+    try:
+        print(f"=== Wasabi at {config.resolved_endpoint_url()} ===")
 
+        r = await ws.shell("ls /wasabi/")
+        print("ls /wasabi/:\n" + await r.stdout_str())
 
-async def main():
-    print(f"=== Wasabi at {config.resolved_endpoint_url()} ===")
-
-    r = await ws.shell("ls /wasabi/")
-    print("ls /wasabi/:\n" + await r.stdout_str())
-
-    r = await ws.shell("find /wasabi/ -name '*.json' | head -n 5")
-    print("find *.json:\n" + await r.stdout_str())
-
-    print(f"\nStats: {ops_summary()}")
-    await ws.close()
+        r = await ws.shell("find /wasabi/ -name '*.json' | head -n 5")
+        print("find *.json:\n" + await r.stdout_str())
+    finally:
+        await ws.close()
 
 
 if __name__ == "__main__":

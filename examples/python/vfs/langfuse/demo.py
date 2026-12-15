@@ -20,7 +20,6 @@ import time
 from dotenv import load_dotenv
 
 from mirage import MountMode, Workspace
-from mirage.types import PathSpec
 from mirage.vfs.langfuse import LangfuseConfig, LangfuseVFS
 
 load_dotenv(".env.development")
@@ -171,25 +170,6 @@ async def main():
 
     await _run(ws, 'stat "/langfuse/prompts/summarize"')
     await _run(ws, 'stat "/langfuse/datasets/qa-eval"')
-
-    # chmod/chown/touch never hit the Langfuse API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print("=== metadata overlay on /langfuse/prompts/summarize ===")
-    meta_res = await ws.shell(
-        'chmod 640 "/langfuse/prompts/summarize"'
-        ' && chown 500:nogroup "/langfuse/prompts/summarize"'
-        ' && touch -t 202601021530 "/langfuse/prompts/summarize"'
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path("/langfuse/prompts/summarize")
-    )
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
 
     print("\n" + "=" * 60)
     print("TREE, FIND, NAVIGATION")

@@ -20,7 +20,6 @@ from dotenv import load_dotenv
 
 from mirage import MountMode, Workspace
 from mirage.commands.cli.builtin.gws import GWS
-from mirage.types import PathSpec
 from mirage.vfs.gdrive import GoogleDriveConfig, GoogleDriveVFS
 
 load_dotenv(".env.development")
@@ -35,6 +34,13 @@ vfs = GoogleDriveVFS(config=config)
 
 async def main() -> None:
     ws = Workspace({"/gdrive": vfs}, mode=MountMode.WRITE)
+    try:
+        await explore(ws)
+    finally:
+        await ws.close()
+
+
+async def explore(ws: Workspace) -> None:
     # The gws verbs are a CLI install, separate from the mounts.
     ws.register_cli("gws", GWS, config)
 
@@ -63,25 +69,6 @@ async def main() -> None:
     print(f"=== stat /gdrive/{first} ===")
     result = await ws.shell(f"stat {shlex.quote(f'/gdrive/{first}')}")
     print(await result.stdout_str())
-
-    # chmod/chown/touch never hit the Drive API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print(f"=== metadata overlay on /gdrive/{first} ===")
-    result = await ws.shell(
-        f"chmod 640 {shlex.quote(f'/gdrive/{first}')} && chown 500:nogroup"
-        f" {shlex.quote(f'/gdrive/{first}')}"
-        f" && touch -t 202601021530 {shlex.quote(f'/gdrive/{first}')}"
-    )
-    print(f"  chmod/chown/touch exit={result.exit_code}")
-    st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path(f"/gdrive/{first}")
-    )
-    st_mode = oct(st.mode)[2:] if st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={st_mode} uid={st.uid} "
-        f"gid={st.gid} mtime={st.modified}"
-    )
 
     if first.endswith("/"):
         print(f"=== ls /gdrive/{first} ===")
@@ -200,7 +187,6 @@ async def main() -> None:
         ' --json \'{"properties": {"title": "Test Sheet from gdrive"}}\''
     )
     print((await result.stdout_str())[:300])
-    await ws.close()
 
 
 if __name__ == "__main__":

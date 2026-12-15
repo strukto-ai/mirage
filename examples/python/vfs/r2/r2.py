@@ -20,7 +20,6 @@ from dotenv import load_dotenv
 
 from mirage import MountMode, Workspace
 from mirage.cache.file.config import CacheConfig
-from mirage.types import PathSpec
 from mirage.vfs.r2 import R2VFS, R2Config
 
 load_dotenv(".env.development")
@@ -225,25 +224,6 @@ async def main():
     parsed = json.loads(await result.stdout_str())
     print(f"  departments: {len(parsed)}")
     print(f"  first team: {parsed[0]['teams'][0]['name']}")
-
-    # chmod/chown/touch never hit the R2 API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print("=== metadata overlay on /r2/data/example.jsonl ===")
-    meta_res = await ws.shell(
-        'chmod 640 "/r2/data/example.jsonl"'
-        ' && chown 500:nogroup "/r2/data/example.jsonl"'
-        ' && touch -t 202601021530 "/r2/data/example.jsonl"'
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path("/r2/data/example.jsonl")
-    )
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
     await ws.close()
 
 

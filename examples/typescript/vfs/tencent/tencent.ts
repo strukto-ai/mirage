@@ -20,7 +20,6 @@ import {
   TencentVFS,
   Workspace,
   TencentConfig,
-  type FileStat,
 } from '@struktoai/mirage-node'
 
 const __HERE = fileURLToPath(new URL('.', import.meta.url))
@@ -48,24 +47,6 @@ async function main(): Promise<void> {
 
     r = await ws.shell("find /cos/ -name '*.json' | head -n 5")
     console.log('find *.json:\n' + r.stdoutText)
-
-    const bytes = ws.records.reduce((acc, rec) => acc + rec.bytes, 0)
-    console.log(`\nStats: ${String(ws.records.length)} ops, ${String(bytes)} bytes`)
-
-
-    // chmod/chown/touch never hit the COS API: attrs land in the
-    // workspace namespace (durable, snapshot-captured) and merge into
-    // dispatch-level stat.
-    console.log(`=== metadata overlay on /cos/data/example.jsonl ===`)
-    const metaRes = await ws.shell(
-      `chmod 640 "/cos/data/example.jsonl" && chown 500:nogroup "/cos/data/example.jsonl" && touch -t 202601021530 "/cos/data/example.jsonl"`,
-    )
-    console.log(`  chmod/chown/touch exit=${String(metaRes.exitCode)}`)
-    const metaSt = (await ws.dispatch('stat', `/cos/data/example.jsonl`)) as FileStat
-    const metaMode = metaSt.mode !== null ? metaSt.mode.toString(8) : '-'
-    console.log(
-      `  dispatch stat: mode=${metaMode} uid=${String(metaSt.uid)} gid=${String(metaSt.gid)} mtime=${String(metaSt.modified)}`,
-    )
   } finally {
     await ws.close()
   }

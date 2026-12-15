@@ -20,7 +20,6 @@ import uuid
 from dotenv import load_dotenv
 
 from mirage import MountMode, Workspace
-from mirage.types import PathSpec
 from mirage.vfs.hf_buckets import HfBucketsConfig, HfBucketsVFS
 
 load_dotenv(".env.development")
@@ -351,7 +350,6 @@ async def main():
     # Demonstrates parent-dir index cache invalidation: without it, `ls`
     # after a write would return stale entries.
     test_file = f"/hf/test-{uuid.uuid4().hex[:8]}.txt"
-    test_file.rsplit("/", 1)[-1]
     print(f"\n=== WRITE + REMOVE FLOW (using {test_file}) ===")
 
     print(f"\n--- write '{test_file}' (14 bytes) ---")
@@ -380,25 +378,6 @@ async def main():
     print("\n--- touch on existing file (no-op) ---")
     r = await ws.shell("touch /hf/example.json")
     print(f"  exit: {r.exit_code}")
-
-    # chmod/chown/touch never hit the Hub API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print("=== metadata overlay on /hf/example.json ===")
-    meta_res = await ws.shell(
-        'chmod 640 "/hf/example.json"'
-        ' && chown 500:nogroup "/hf/example.json"'
-        ' && touch -t 202601021530 "/hf/example.json"'
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path("/hf/example.json")
-    )
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
 
     print(f"\nStats: {ops_summary()}")
     await ws.close()

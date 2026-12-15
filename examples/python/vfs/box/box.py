@@ -20,7 +20,6 @@ from shlex import quote
 from dotenv import load_dotenv
 
 from mirage import MountMode, Workspace
-from mirage.types import PathSpec
 from mirage.vfs.box import BoxConfig, BoxVFS
 
 load_dotenv(".env.development")
@@ -104,24 +103,6 @@ async def main() -> None:
         f2 = quote(files[1] if len(files) > 1 else files[0])
 
         await show(ws, f"stat {f1}")
-
-        # chmod/chown/touch never hit the Box API: attrs land in the
-        # workspace namespace (durable, snapshot-captured) and merge into
-        # dispatch-level stat.
-        print(f"=== metadata overlay on {files[0]} ===")
-        meta_res = await ws.shell(
-            f"chmod 640 {f1} && chown 500:nogroup {f1}"
-            f" && touch -t 202601021530 {f1}"
-        )
-        print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-        meta_st, _ = await ws.dispatch(
-            "stat", PathSpec.from_str_path(files[0])
-        )
-        meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-        print(
-            f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-            f"gid={meta_st.gid} mtime={meta_st.modified}"
-        )
         await show(ws, f"file {f1}")
         await show(ws, f"head -n 5 {f1}")
         await show(ws, f"tail -n 3 {f1}")

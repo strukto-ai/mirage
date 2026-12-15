@@ -20,7 +20,6 @@ import {
   TRELLO,
   TrelloVFS,
   Workspace,
-  type FileStat,
   type TrelloConfig,
 } from '@struktoai/mirage-node'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
@@ -103,20 +102,6 @@ async function main(): Promise<void> {
     if (litR.exitCode !== 1 || !litErr.includes('zz-none-*')) {
       throw new Error('regression: zero-match glob did not keep the literal')
     }
-
-    // chmod/chown/touch never hit the Trello API: attrs land in the
-    // workspace namespace (durable, snapshot-captured) and merge into
-    // dispatch-level stat.
-    console.log(`\n=== metadata overlay on ${wsBase}/workspace.json ===`)
-    const metaRes = await ws.shell(
-      `chmod 640 ${shellQuote(`${wsBase}/workspace.json`)} && chown 500:nogroup ${shellQuote(`${wsBase}/workspace.json`)} && touch -t 202601021530 ${shellQuote(`${wsBase}/workspace.json`)}`,
-    )
-    console.log(`  chmod/chown/touch exit=${String(metaRes.exitCode)}`)
-    const metaSt = (await ws.dispatch('stat', `${wsBase}/workspace.json`)) as FileStat
-    const metaMode = metaSt.mode !== null ? metaSt.mode.toString(8) : '-'
-    console.log(
-      `  dispatch stat: mode=${metaMode} uid=${String(metaSt.uid)} gid=${String(metaSt.gid)} mtime=${String(metaSt.modified)}`,
-    )
 
     console.log(`\n=== ls ${wsBase}/boards/ ===`)
     const b0 = (await run(ws, `ls ${shellQuote(`${wsBase}/boards/`)} | head -n 1`)).trim()

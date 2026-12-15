@@ -7,7 +7,6 @@ from dotenv import load_dotenv
 from mirage import MountMode, Workspace
 from mirage.cache.file.config import CacheConfig
 from mirage.commands.cli.builtin.search import SEARCH
-from mirage.types import PathSpec
 from mirage.vfs.dify import DifyConfig, DifyVFS
 
 load_dotenv(".env.development")
@@ -57,6 +56,13 @@ async def main() -> None:
     ws = Workspace(
         {"/knowledge/": vfs}, mode=MountMode.READ, cache=CacheConfig()
     )
+    try:
+        await explore(ws)
+    finally:
+        await ws.close()
+
+
+async def explore(ws: Workspace) -> None:
     ws.register_cli("search", SEARCH)
 
     print("=== Dify Knowledge ===\n")
@@ -77,23 +83,6 @@ async def main() -> None:
     await run(ws, f"tail -n 5 {quoted_path}")
     await run(ws, f"wc {quoted_path}")
 
-    # chmod/chown/touch never hit the Dify API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print(f"=== metadata overlay on {first_path} ===")
-    meta_res = await ws.shell(
-        f"chmod 640 {quoted_path}"
-        f" && chown 500:nogroup {quoted_path}"
-        f" && touch -t 202601021530 {quoted_path}"
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch("stat", PathSpec.from_str_path(first_path))
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
-
     query = os.environ.get("DIFY_EXAMPLE_QUERY", "getting started")
     quoted_query = shlex.quote(query)
     await run(ws, f"grep -i {quoted_query} {quoted_path}")
@@ -111,7 +100,6 @@ async def main() -> None:
         f"{len(records)} ops, {network_bytes} network bytes, "
         f"{cache_bytes} cache bytes"
     )
-    await ws.close()
 
 
 if __name__ == "__main__":

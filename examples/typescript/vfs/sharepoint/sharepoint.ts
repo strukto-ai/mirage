@@ -17,7 +17,7 @@ import { writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import dotenv from 'dotenv'
-import { MountMode, SharePointVFS, Workspace, type FileStat } from '@struktoai/mirage-node'
+import { MountMode, SharePointVFS, Workspace } from '@struktoai/mirage-node'
 
 const __HERE = fileURLToPath(new URL('.', import.meta.url))
 dotenv.config({ path: resolve(__HERE, '../../../../.env.development'), override: true })
@@ -264,20 +264,6 @@ async function runSuite(
 
   console.log('\n=== Shell Features ===')
   const shellResults = await runSection(ws, shellTests)
-
-  // chmod/chown/touch never hit the Graph API: attrs land in the
-  // workspace namespace (durable, snapshot-captured) and merge into
-  // dispatch-level stat.
-  console.log(`=== metadata overlay on ${testFile} ===`)
-  const metaRes = await ws.shell(
-    `chmod 640 ${shellQuote(testFile)} && chown 500:nogroup ${shellQuote(testFile)} && touch -t 202601021530 ${shellQuote(testFile)}`,
-  )
-  console.log(`  chmod/chown/touch exit=${String(metaRes.exitCode)}`)
-  const metaSt = (await ws.dispatch('stat', testFile)) as FileStat
-  const metaMode = metaSt.mode !== null ? metaSt.mode.toString(8) : '-'
-  console.log(
-    `  dispatch stat: mode=${metaMode} uid=${String(metaSt.uid)} gid=${String(metaSt.gid)} mtime=${String(metaSt.modified)}`,
-  )
 
   return [cmdResults, pipeResults, shellResults]
 }

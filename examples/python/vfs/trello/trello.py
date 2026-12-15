@@ -21,7 +21,6 @@ from dotenv import load_dotenv
 
 from mirage import MountMode, Workspace
 from mirage.commands.cli.builtin.trello import TRELLO
-from mirage.types import PathSpec
 from mirage.vfs.trello import TrelloConfig, TrelloVFS
 
 load_dotenv(".env.development")
@@ -35,6 +34,13 @@ vfs = TrelloVFS(config=config)
 
 async def main() -> None:
     ws = Workspace({"/trello": vfs}, mode=MountMode.WRITE)
+    try:
+        await explore(ws)
+    finally:
+        await ws.close()
+
+
+async def explore(ws: Workspace) -> None:
     ws.register_cli("trello", TRELLO, config.model_dump())
 
     print("=== not-found errors show the full virtual path ===")
@@ -67,24 +73,6 @@ async def main() -> None:
         f"cat {shlex.quote(f'/trello/workspaces/{first_ws}/workspace.json')}"
     )
     print(await result.stdout_str())
-
-    # chmod/chown/touch never hit the Trello API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    ws_json = f"/trello/workspaces/{first_ws}/workspace.json"
-    print(f"=== metadata overlay on {ws_json} ===")
-    meta_res = await ws.shell(
-        f"chmod 640 {shlex.quote(ws_json)}"
-        f" && chown 500:nogroup {shlex.quote(ws_json)}"
-        f" && touch -t 202601021530 {shlex.quote(ws_json)}"
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch("stat", PathSpec.from_str_path(ws_json))
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
 
     print(f"=== ls /trello/workspaces/{first_ws}/boards/ ===")
     board_result = await ws.shell(
@@ -379,7 +367,6 @@ async def main() -> None:
         f"trello card update --card_id {shlex.quote(new_card_id)} --closed true"
     )
     print(await result.stdout_str())
-    await ws.close()
 
 
 if __name__ == "__main__":

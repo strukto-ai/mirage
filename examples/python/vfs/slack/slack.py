@@ -19,7 +19,6 @@ import shlex
 from dotenv import load_dotenv
 
 from mirage import MountMode, Workspace
-from mirage.types import PathSpec
 from mirage.vfs.slack import SlackConfig, SlackVFS
 
 load_dotenv(".env.development")
@@ -31,9 +30,15 @@ config = SlackConfig(
 vfs = SlackVFS(config=config)
 
 
-async def main():
+async def main() -> None:
     ws = Workspace({"/slack": vfs}, mode=MountMode.READ)
+    try:
+        await explore(ws)
+    finally:
+        await ws.close()
 
+
+async def explore(ws: Workspace) -> None:
     print("=== not-found errors show the full virtual path ===")
     for cmd in (
         "cat /slack/__nf_missing__.txt",
@@ -136,24 +141,6 @@ async def main():
     out = (await r.stdout_str()).strip()
     if out:
         print(f"  {out[:120]}")
-
-    # ── metadata (namespace overlay) ─────────────────
-    # chmod/chown/touch never hit the Slack API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print(f"\n=== metadata overlay on {target} ===")
-    r = await ws.shell(
-        f"chmod 640 {shlex.quote(file_path)} && chown 500:nogroup"
-        f" {shlex.quote(file_path)} && touch -t 202601021530"
-        f" {shlex.quote(file_path)}"
-    )
-    print(f"  chmod/chown/touch exit={r.exit_code}")
-    st, _ = await ws.dispatch("stat", PathSpec.from_str_path(file_path))
-    st_mode = oct(st.mode)[2:] if st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={st_mode} uid={st.uid} "
-        f"gid={st.gid} mtime={st.modified}"
-    )
 
     # ── basename / dirname / realpath (path ops) ─────
     print(f"\n=== basename {file_path} ===")
@@ -412,7 +399,6 @@ async def main():
     err = (await r.stderr_str()).strip()
     print(f"  exit={r.exit_code}  {err[:120]}")
     assert r.exit_code == 1 and "zz-none-*" in err
-    await ws.close()
 
 
 if __name__ == "__main__":

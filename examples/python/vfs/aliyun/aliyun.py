@@ -18,7 +18,6 @@ import os
 from dotenv import load_dotenv
 
 from mirage import MountMode, Workspace
-from mirage.types import PathSpec
 from mirage.vfs.aliyun import AliyunConfig, AliyunVFS
 
 load_dotenv(".env.development")
@@ -29,45 +28,21 @@ config = AliyunConfig(
     access_key_id=os.environ["OSS_ACCESS_KEY_ID"],
     secret_access_key=os.environ["OSS_ACCESS_KEY_SECRET"],
 )
-vfs = AliyunVFS(config)
-ws = Workspace({"/oss/": vfs}, mode=MountMode.READ)
 
 
-def ops_summary() -> str:
-    records = ws.vfs.records
-    return f"{len(records)} ops, {sum(r.bytes for r in records)} bytes"
+async def main() -> None:
+    vfs = AliyunVFS(config)
+    ws = Workspace({"/oss/": vfs}, mode=MountMode.READ)
+    try:
+        print(f"=== Alibaba OSS at {config.resolved_endpoint_url()} ===")
 
+        r = await ws.shell("ls /oss/")
+        print("ls /oss/:\n" + await r.stdout_str())
 
-async def main():
-    print(f"=== Alibaba OSS at {config.resolved_endpoint_url()} ===")
-
-    r = await ws.shell("ls /oss/")
-    print("ls /oss/:\n" + await r.stdout_str())
-
-    r = await ws.shell("find /oss/ -name '*.json' | head -n 5")
-    print("find *.json:\n" + await r.stdout_str())
-
-    print(f"\nStats: {ops_summary()}")
-
-    # chmod/chown/touch never hit the OSS API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print("=== metadata overlay on /oss/data/example.jsonl ===")
-    meta_res = await ws.shell(
-        'chmod 640 "/oss/data/example.jsonl"'
-        ' && chown 500:nogroup "/oss/data/example.jsonl"'
-        ' && touch -t 202601021530 "/oss/data/example.jsonl"'
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path("/oss/data/example.jsonl")
-    )
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
-    await ws.close()
+        r = await ws.shell("find /oss/ -name '*.json' | head -n 5")
+        print("find *.json:\n" + await r.stdout_str())
+    finally:
+        await ws.close()
 
 
 if __name__ == "__main__":

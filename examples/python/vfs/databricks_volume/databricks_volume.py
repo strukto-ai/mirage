@@ -19,7 +19,6 @@ import shlex
 from dotenv import load_dotenv
 
 from mirage import MountMode, Workspace
-from mirage.types import PathSpec
 from mirage.vfs.databricks_volume import (
     DatabricksVolumeConfig,
     DatabricksVolumeVFS,
@@ -77,30 +76,6 @@ async def main():
     target = os.environ.get("DATABRICKS_VOLUME_SAMPLE_FILE")
     if target:
         await _run(ws, f"stat {shlex.quote(target)}")
-
-        # chmod/chown/touch never hit the Databricks API: attrs land in
-        # the workspace namespace and merge into dispatch-level stat.
-        print(f"=== metadata overlay on {target} ===")
-        meta_res = await ws.shell(
-            f"chmod 640 {shlex.quote(target)}"
-            f" && chown 500:nogroup {shlex.quote(target)}"
-            f" && touch -t 202601021530 {shlex.quote(target)}"
-        )
-        print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-        try:
-            meta_st, _ = await ws.dispatch(
-                "stat", PathSpec.from_str_path(target)
-            )
-            meta_mode = (
-                oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-            )
-            print(
-                f"  dispatch stat: mode={meta_mode} "
-                f"uid={meta_st.uid} gid={meta_st.gid} "
-                f"mtime={meta_st.modified}"
-            )
-        except FileNotFoundError:
-            print("  dispatch stat: target missing in this environment")
         await _run(ws, f"head -n 20 {shlex.quote(target)}")
         await _run(ws, f"grep -n TODO {shlex.quote(target)}")
     else:

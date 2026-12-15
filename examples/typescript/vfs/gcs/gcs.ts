@@ -15,7 +15,7 @@
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import dotenv from 'dotenv'
-import { MountMode, GCSVFS, Workspace, type FileStat, type GCSConfig } from '@struktoai/mirage-node'
+import { MountMode, GCSVFS, Workspace, type GCSConfig } from '@struktoai/mirage-node'
 
 const __HERE = fileURLToPath(new URL('.', import.meta.url))
 dotenv.config({ path: resolve(__HERE, '../../../../.env.development') })
@@ -329,21 +329,6 @@ async function main(): Promise<void> {
 
     const total = ws.records.reduce((sum, rec) => sum + rec.bytes, 0)
     console.log(`\nStats: ${ws.records.length} ops, ${total} bytes transferred`)
-
-
-    // chmod/chown/touch never hit the GCS API: attrs land in the
-    // workspace namespace (durable, snapshot-captured) and merge into
-    // dispatch-level stat.
-    console.log(`=== metadata overlay on /gcs/data/example.jsonl ===`)
-    const metaRes = await ws.shell(
-      `chmod 640 "/gcs/data/example.jsonl" && chown 500:nogroup "/gcs/data/example.jsonl" && touch -t 202601021530 "/gcs/data/example.jsonl"`,
-    )
-    console.log(`  chmod/chown/touch exit=${String(metaRes.exitCode)}`)
-    const metaSt = (await ws.dispatch('stat', `/gcs/data/example.jsonl`)) as FileStat
-    const metaMode = metaSt.mode !== null ? metaSt.mode.toString(8) : '-'
-    console.log(
-      `  dispatch stat: mode=${metaMode} uid=${String(metaSt.uid)} gid=${String(metaSt.gid)} mtime=${String(metaSt.modified)}`,
-    )
   } finally {
     await ws.close()
   }

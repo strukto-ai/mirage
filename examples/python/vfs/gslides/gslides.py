@@ -21,7 +21,6 @@ from dotenv import load_dotenv
 
 from mirage import MountMode, Workspace
 from mirage.commands.cli.builtin.gws import GWS
-from mirage.types import PathSpec
 from mirage.vfs.gslides import GSlidesConfig, GSlidesVFS
 
 load_dotenv(".env.development")
@@ -88,25 +87,6 @@ async def main() -> None:
     print("=== stat ===")
     r = await ws.shell(f"stat {shlex.quote(f'/gslides/owned/{first}')}")
     print(await r.stdout_str())
-
-    # chmod/chown/touch never hit the Slides API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print(f"=== metadata overlay on /gslides/owned/{first} ===")
-    r = await ws.shell(
-        f"chmod 640 {shlex.quote(f'/gslides/owned/{first}')}"
-        f" && chown 500:nogroup {shlex.quote(f'/gslides/owned/{first}')}"
-        f" && touch -t 202601021530 {shlex.quote(f'/gslides/owned/{first}')}"
-    )
-    print(f"  chmod/chown/touch exit={r.exit_code}")
-    st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path(f"/gslides/owned/{first}")
-    )
-    st_mode = oct(st.mode)[2:] if st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={st_mode} uid={st.uid} "
-        f"gid={st.gid} mtime={st.modified}"
-    )
 
     print("=== jq .title ===")
     r = await ws.shell(f'jq ".title" {shlex.quote(f"/gslides/owned/{first}")}')

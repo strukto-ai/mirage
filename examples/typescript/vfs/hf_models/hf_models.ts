@@ -14,7 +14,7 @@
 
 // Read-only Hugging Face model demo against a public model repo.
 // No credentials required. Set HF_MODEL_REPO / HF_TOKEN for private repos.
-import { HfModelsVFS, Workspace, MountMode, type FileStat, type HfModelsConfig } from '@struktoai/mirage-node'
+import { HfModelsVFS, Workspace, MountMode, type HfModelsConfig } from '@struktoai/mirage-node'
 
 function configFromEnv(): HfModelsConfig {
   return {
@@ -76,20 +76,6 @@ async function main(): Promise<void> {
   // ── stat (root + small + huge file) ─────────────────
   console.log('\n=== stat /m/config.json ===')
   console.log(`  ${(await out('stat /m/config.json')).trim()}`)
-
-  // chmod/chown/touch never hit the Hub API: attrs land in the
-  // workspace namespace (durable, snapshot-captured) and merge into
-  // dispatch-level stat.
-  console.log('=== metadata overlay on /m/config.json ===')
-  const metaRes = await ws.shell(
-    'chmod 640 "/m/config.json" && chown 500:nogroup "/m/config.json" && touch -t 202601021530 "/m/config.json"',
-  )
-  console.log(`  chmod/chown/touch exit=${String(metaRes.exitCode)}`)
-  const metaSt = (await ws.dispatch('stat', '/m/config.json')) as FileStat
-  const metaMode = metaSt.mode !== null ? metaSt.mode.toString(8) : '-'
-  console.log(
-    `  dispatch stat: mode=${metaMode} uid=${String(metaSt.uid)} gid=${String(metaSt.gid)} mtime=${String(metaSt.modified)}`,
-  )
 
   console.log('=== stat /m/model.safetensors (no download) ===')
   console.log(`  ${(await out('stat /m/model.safetensors')).trim()}`)
