@@ -77,6 +77,7 @@ def test_sed_writes_when_its_script_names_a_w_file(
     [
         ("p", False, b"one\ntwo\nthree\n"),
         ("n;p", True, b"two\n"),
+        ("1,2p", False, b"one\ntwo\n"),
     ],
 )
 async def test_sed_reads_nothing_after_a_directory(

@@ -157,6 +157,42 @@ fn files_run(script: &str, operands: &[&str], files: &[(&str, &str)], extra: Jso
 }
 
 #[test]
+fn numeric_print_observes_record_and_file_boundaries() {
+    let files = [("/a", "a\nb"), ("/b", "c\nd")];
+    let inputs = ["/a", "/b"];
+    let run = files_run("2,3p", &inputs, &files, json!({"quiet": true}));
+    assert_eq!(run.out, "b\nc\n");
+    let opts = json!({"quiet": true, "separate": true});
+    let run = files_run("2p", &inputs, &files, opts);
+    assert_eq!(run.out, "b\nd");
+    let run = run_host(
+        json!({"pieces": expressions(&["2,3p"]), "quiet": true, "null_data": true}),
+        Host::with(&[], "x\0y\0z"),
+    );
+    assert_eq!(run.out, "y\0z");
+    assert_eq!(quiet("1,2!p", "a\nb\nc"), "c");
+    assert_eq!(out("2p", "a\nb"), "a\nb\nb");
+}
+
+#[test]
+fn numeric_print_yields_and_can_stop_before_the_range() {
+    let mut stream = super::open(br#"{"pieces":[{"text":"6000,7000p"}],"quiet":true}"#).unwrap();
+    let mut out = Vec::new();
+    stream.drain(&mut out).unwrap();
+    assert!(stream.request(&mut Vec::new()).is_some());
+    stream
+        .respond(b"{}", &vec![b'\n'; 16_384], &mut out)
+        .unwrap();
+    stream.drain(&mut out).unwrap();
+    assert!(stream.busy());
+    assert!(out.is_empty());
+    assert!(stream.cancel());
+    let mut host = Host::default();
+    assert_eq!(host.drive(stream.as_mut()), 0);
+    assert!(host.out.is_empty());
+}
+
+#[test]
 fn separate_inputs_restart_lines_hold_and_ranges() {
     let files = [
         ("/a", "a\nb\n"),
