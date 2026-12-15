@@ -18,7 +18,7 @@ import { VFSName, type PathSpec } from '../../types.ts'
 import { singleQuote } from '../../utils/quote.ts'
 import { refusal } from '../posix/errors.ts'
 import { lineCount as posixLineCount } from '../posix/read.ts'
-import { runChecked, machinePath } from './utils.ts'
+import { runChecked, machinePath, numberWord } from './utils.ts'
 
 /**
  * The line that prints a file's bytes from `offset`, `size` of them or all.
@@ -30,9 +30,9 @@ import { runChecked, machinePath } from './utils.ts'
 export function readCommand(target: string, offset: number, size: number | null): string {
   const q = singleQuote(target)
   if (offset !== 0 && size !== null)
-    return `tail -c +${String(offset + 1)} -- ${q} | head -c ${String(size)}`
-  if (offset !== 0) return `tail -c +${String(offset + 1)} -- ${q}`
-  if (size !== null) return `head -c ${String(size)} -- ${q}`
+    return `tail -c +${numberWord(offset + 1)} -- ${q} | head -c ${numberWord(size)}`
+  if (offset !== 0) return `tail -c +${numberWord(offset + 1)} -- ${q}`
+  if (size !== null) return `head -c ${numberWord(size)} -- ${q}`
   return `cat -- ${q}`
 }
 
@@ -110,7 +110,7 @@ export function firstLines(
   n: number,
 ): Promise<Uint8Array> {
   const target = singleQuote(machinePath(accessor, path))
-  return runChecked(accessor, machine, `head -n ${String(n)} -- ${target}`, path, null, true)
+  return runChecked(accessor, machine, `head -n ${numberWord(n)} -- ${target}`, path, null, true)
 }
 
 /**
@@ -128,7 +128,7 @@ export function lastLines(
   n: number,
 ): Promise<Uint8Array> {
   const target = singleQuote(machinePath(accessor, path))
-  return runChecked(accessor, machine, `tail -n ${String(n)} -- ${target}`, path, null, true)
+  return runChecked(accessor, machine, `tail -n ${numberWord(n)} -- ${target}`, path, null, true)
 }
 
 /**

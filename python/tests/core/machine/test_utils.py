@@ -12,10 +12,24 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.core.machine.utils import leaf
+import pytest
+
+from mirage.core.machine.utils import leaf, number_word
 from tests.fixtures.machine_files import spec
 
 
 def test_leaf_names_the_last_part_and_the_root():
     assert leaf(spec("/d/x.txt")) == "x.txt"
     assert leaf(spec("")) == "/"
+
+
+def test_number_word_writes_a_number():
+    assert number_word(0) == "0"
+    assert number_word(4096) == "4096"
+    assert number_word(-3) == "-3"
+
+
+@pytest.mark.parametrize("value", ["5", "5; touch /tmp/owned", None])
+def test_number_word_refuses_what_is_not_a_number(value):
+    with pytest.raises(TypeError):
+        number_word(value)

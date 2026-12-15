@@ -14,11 +14,24 @@
 
 import { describe, expect, it } from 'vitest'
 import { spec } from '../../../tests/fixtures/machine_files.ts'
-import { leaf } from './utils.ts'
+import { leaf, numberWord } from './utils.ts'
 
 describe('leaf', () => {
   it('names the last part and the root', () => {
     expect(leaf(spec('/d/x.txt'))).toBe('x.txt')
     expect(leaf(spec(''))).toBe('/')
+  })
+})
+
+describe('numberWord', () => {
+  it('writes a number', () => {
+    expect(numberWord(0)).toBe('0')
+    expect(numberWord(4096)).toBe('4096')
+    expect(numberWord(-3)).toBe('-3')
+  })
+
+  it('refuses what is not a number', () => {
+    for (const value of ['5', '5; touch /tmp/owned', null, undefined])
+      expect(() => numberWord(value)).toThrow(TypeError)
   })
 })

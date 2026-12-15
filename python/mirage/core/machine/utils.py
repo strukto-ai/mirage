@@ -110,6 +110,22 @@ async def run_checked(
     return out
 
 
+def number_word(value: int) -> str:
+    """A number as one word of a line a machine's shell reads. Anything
+    else is refused: a string from an untyped caller would be read as
+    shell text.
+
+    Args:
+        value (int): the number.
+    """
+    if not isinstance(value, int):
+        raise TypeError(
+            "a machine's line takes an integer here, got "
+            f"{type(value).__name__}"
+        )
+    return str(value)
+
+
 def in_folder(line: str, target: str, make_parent: bool) -> str:
     """A line that makes a new name, its folder made first when asked.
 

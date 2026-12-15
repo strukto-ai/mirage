@@ -150,4 +150,16 @@ describe('pwrite, create and truncate', () => {
       "truncate -c -s 4 -- '/tmp/x'",
     ])
   })
+
+  it('refuse an offset or length that is not a number', async () => {
+    const machine = new ScriptedMachine('box', () => ok())
+    const accessor = bound([machine])
+    const text = '1; touch /tmp/owned' as unknown as number
+    await expect(pwrite(accessor, 'box', spec('/x'), ENC.encode('ab'), text)).rejects.toThrow(
+      TypeError,
+    )
+    await expect(truncate(accessor, 'box', spec('/x'), text)).rejects.toThrow(TypeError)
+    expect(() => writeCommand('/tmp/x', false, false, text)).toThrow(TypeError)
+    expect(machine.lines).toEqual([])
+  })
 })

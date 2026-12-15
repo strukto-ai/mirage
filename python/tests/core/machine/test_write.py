@@ -164,3 +164,19 @@ async def test_pwrite_create_and_truncate_lines():
         ": >> '/tmp/x'",
         "truncate -c -s 4 -- '/tmp/x'",
     ]
+
+
+@pytest.mark.asyncio
+async def test_an_offset_or_length_that_is_not_a_number_is_refused():
+    box = ScriptedMachine("box", lambda line, data: ok())
+    accessor = bound(box)
+    text = "1; touch /tmp/owned"
+    for op in (
+        pwrite(accessor, "box", spec("/x"), b"ab", text),
+        truncate(accessor, "box", spec("/x"), text),
+    ):
+        with pytest.raises(TypeError):
+            await op
+    with pytest.raises(TypeError):
+        write_command("/tmp/x", append=False, atomic=False, count=text)
+    assert box.lines == []
