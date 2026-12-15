@@ -17,6 +17,7 @@ import json
 import os
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.cache.file.config import CacheConfig
@@ -29,9 +30,11 @@ config = SupabaseConfig(
     project_ref=os.environ.get("SUPABASE_PROJECT_REF"),
     endpoint_url=os.environ.get("SUPABASE_ENDPOINT_URL"),
     region=os.environ["SUPABASE_REGION"],
-    access_key_id=os.environ["SUPABASE_ACCESS_KEY_ID"],
-    secret_access_key=os.environ["SUPABASE_SECRET_ACCESS_KEY"],
-    session_token=os.environ.get("SUPABASE_SESSION_TOKEN"),
+    access_key_id=SecretStr(os.environ["SUPABASE_ACCESS_KEY_ID"]),
+    secret_access_key=SecretStr(os.environ["SUPABASE_SECRET_ACCESS_KEY"]),
+    session_token=SecretStr(os.environ["SUPABASE_SESSION_TOKEN"])
+    if "SUPABASE_SESSION_TOKEN" in os.environ
+    else None,
 )
 
 backend = SupabaseVFS(config)

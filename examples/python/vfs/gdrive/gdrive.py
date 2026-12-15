@@ -17,6 +17,7 @@ import os
 import shlex
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.commands.cli.builtin.gws import GWS
@@ -26,8 +27,8 @@ load_dotenv(".env.development")
 
 config = GoogleDriveConfig(
     client_id=os.environ["GOOGLE_CLIENT_ID"],
-    client_secret=os.environ["GOOGLE_CLIENT_SECRET"],
-    refresh_token=os.environ["GOOGLE_REFRESH_TOKEN"],
+    client_secret=SecretStr(os.environ["GOOGLE_CLIENT_SECRET"]),
+    refresh_token=SecretStr(os.environ["GOOGLE_REFRESH_TOKEN"]),
 )
 vfs = GoogleDriveVFS(config=config)
 

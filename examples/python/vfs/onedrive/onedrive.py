@@ -17,6 +17,7 @@ import os
 import uuid
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.core.msgraph.client import graph_list
@@ -26,7 +27,7 @@ from mirage.vfs.onedrive import OneDriveConfig, OneDriveVFS
 load_dotenv(".env.development")
 
 config = OneDriveConfig(
-    access_token=os.environ["MS_GRAPH_DRIVE_TOKEN"],
+    access_token=SecretStr(os.environ["MS_GRAPH_DRIVE_TOKEN"]),
     drive_id=os.environ.get("MS_GRAPH_DRIVE_ID") or None,
 )
 backend = OneDriveVFS(config)

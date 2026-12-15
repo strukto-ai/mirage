@@ -18,6 +18,7 @@ import shlex
 import time
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.vfs.langfuse import LangfuseConfig, LangfuseVFS
@@ -33,11 +34,12 @@ def build_config() -> LangfuseConfig:
             "LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY env vars are required"
         )
     host = os.environ.get("LANGFUSE_HOST", "")
-    return LangfuseConfig(
-        public_key=public_key,
-        secret_key=secret_key,
-        **({"host": host} if host else {}),
-    )
+    secret = SecretStr(secret_key)
+    if host:
+        return LangfuseConfig(
+            public_key=public_key, secret_key=secret, host=host
+        )
+    return LangfuseConfig(public_key=public_key, secret_key=secret)
 
 
 async def run(ws: Workspace, cmd: str) -> str:

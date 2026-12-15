@@ -16,6 +16,7 @@ import asyncio
 import os
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.vfs.aliyun import AliyunConfig, AliyunVFS
@@ -25,8 +26,8 @@ load_dotenv(".env.development")
 config = AliyunConfig(
     bucket=os.environ["OSS_BUCKET"],
     region=os.environ["OSS_REGION"],  # e.g. cn-hangzhou
-    access_key_id=os.environ["OSS_ACCESS_KEY_ID"],
-    secret_access_key=os.environ["OSS_ACCESS_KEY_SECRET"],
+    access_key_id=SecretStr(os.environ["OSS_ACCESS_KEY_ID"]),
+    secret_access_key=SecretStr(os.environ["OSS_ACCESS_KEY_SECRET"]),
 )
 
 

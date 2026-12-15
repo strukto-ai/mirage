@@ -17,6 +17,7 @@ import os
 import shlex
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.commands.cli.builtin.himalaya import HIMALAYA
@@ -28,7 +29,7 @@ config = EmailConfig(
     imap_host=os.environ["IMAP_HOST"],
     smtp_host=os.environ["SMTP_HOST"],
     username=os.environ["EMAIL_USERNAME"],
-    password=os.environ["EMAIL_PASSWORD"],
+    password=SecretStr(os.environ["EMAIL_PASSWORD"]),
     max_messages=20,
 )
 vfs = EmailVFS(config=config)

@@ -16,8 +16,9 @@ import asyncio
 import os
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
-from mirage import MountMode, Workspace
+from mirage import IOResult, MountMode, Workspace
 from mirage.vfs.mongodb import MongoDBConfig, MongoDBVFS
 
 load_dotenv(".env.development")
@@ -29,14 +30,14 @@ COLL_TXT = "text_indexed"
 VIEW = "high_rated_films"
 
 config = MongoDBConfig(
-    uri=os.environ["MONGODB_URI"],
+    uri=SecretStr(os.environ["MONGODB_URI"]),
     databases=[DB],
     elide_fields={f"{DB}.{COLL_EMB}": ["vector"]},
 )
 vfs = MongoDBVFS(config=config)
 
 
-async def _run(ws, cmd):
+async def _run(ws: Workspace, cmd: str) -> IOResult:
     print(f"\n>>> {cmd}")
     r = await ws.shell(cmd)
     out = (await r.stdout_str()).strip()
@@ -54,7 +55,7 @@ async def _run(ws, cmd):
     return r
 
 
-async def main():
+async def main() -> None:
     ws = Workspace({"/mongodb": vfs}, mode=MountMode.READ)
 
     coll_doc = f"/mongodb/{DB}/collections/{COLL_HET}/documents.jsonl"

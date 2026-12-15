@@ -14,8 +14,10 @@
 
 import asyncio
 import os
+from typing import TypedDict
 
 from build_collection import build_collection, build_lineage_collection, embed
+from pydantic import SecretStr
 from qdrant_client import QdrantClient
 
 from mirage import MountMode, Workspace
@@ -23,10 +25,18 @@ from mirage.commands.cli.builtin.search import SEARCH
 from mirage.vfs.qdrant import QdrantConfig, QdrantVFS
 
 
-def _connection() -> dict[str, str | int | None]:
+class _Connection(TypedDict):
+    url: str | None
+    api_key: SecretStr | None
+    host: str
+    port: int
+
+
+def _connection() -> _Connection:
+    api_key = os.environ.get("QDRANT_API_KEY")
     return {
         "url": os.environ.get("QDRANT_URL"),
-        "api_key": os.environ.get("QDRANT_API_KEY"),
+        "api_key": SecretStr(api_key) if api_key is not None else None,
         "host": os.environ.get("QDRANT_HOST", "localhost"),
         "port": int(os.environ.get("QDRANT_PORT", "6333")),
     }

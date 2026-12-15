@@ -16,6 +16,7 @@ import asyncio
 import os
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.vfs.scaleway import ScalewayConfig, ScalewayVFS
@@ -25,8 +26,8 @@ load_dotenv(".env.development")
 config = ScalewayConfig(
     bucket=os.environ["SCW_BUCKET"],
     region=os.environ["SCW_REGION"],  # e.g. fr-par
-    access_key_id=os.environ["SCW_ACCESS_KEY"],
-    secret_access_key=os.environ["SCW_SECRET_KEY"],
+    access_key_id=SecretStr(os.environ["SCW_ACCESS_KEY"]),
+    secret_access_key=SecretStr(os.environ["SCW_SECRET_KEY"]),
 )
 
 

@@ -25,7 +25,6 @@ import {
   RAMVFS,
   S3VFS,
   Workspace,
-  type FileStat,
   type S3Config,
 } from '@struktoai/mirage-node'
 
@@ -474,7 +473,7 @@ async function crossMountMove(): Promise<void> {
       `chmod 640 ${remote} && chown 500:nogroup ${remote} && touch -t 202601021530 ${remote}`,
     )
     console.log(`  chmod/chown/touch exit=${String(r.exitCode)}`)
-    const st = (await mvWs.dispatch('stat', remote)) as FileStat
+    const st = await mvWs.vfs.stat(remote)
     const mode = st.mode !== null ? st.mode.toString(8) : '-'
     console.log(
       `  dispatch stat: mode=${mode} uid=${String(st.uid)} gid=${String(st.gid)} mtime=${String(st.modified)}`,
@@ -555,7 +554,7 @@ async function driftAndPin(): Promise<void> {
   try {
     await driftWs.shell(`echo "original" | tee ${probe}`)
     await driftWs.shell(`cat ${probe}`)
-    const s = (await driftWs.stat(probe)) as FileStat
+    const s = await driftWs.vfs.stat(probe)
     console.log(`  wrote ${probe}`)
     console.log(`  fingerprint=${String(s.fingerprint)}`)
     console.log(
@@ -566,7 +565,7 @@ async function driftAndPin(): Promise<void> {
     console.log(`  snapshot: ${driftSnap} (${String(snapSize)} bytes)`)
 
     await driftWs.shell(`echo "mutated" | tee ${probe}`)
-    const s2 = (await driftWs.stat(probe)) as FileStat
+    const s2 = await driftWs.vfs.stat(probe)
     console.log(`  mutated on bucket: new revision=${String(s2.revision)}`)
 
     const loaded = await Workspace.load(

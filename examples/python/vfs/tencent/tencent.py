@@ -16,6 +16,7 @@ import asyncio
 import os
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.vfs.tencent import TencentConfig, TencentVFS
@@ -25,8 +26,8 @@ load_dotenv(".env.development")
 config = TencentConfig(
     bucket=os.environ["COS_BUCKET"],  # name-APPID, e.g. my-bucket-1250000000
     region=os.environ["COS_REGION"],  # e.g. ap-guangzhou
-    access_key_id=os.environ["COS_SECRET_ID"],
-    secret_access_key=os.environ["COS_SECRET_KEY"],
+    access_key_id=SecretStr(os.environ["COS_SECRET_ID"]),
+    secret_access_key=SecretStr(os.environ["COS_SECRET_KEY"]),
 )
 
 

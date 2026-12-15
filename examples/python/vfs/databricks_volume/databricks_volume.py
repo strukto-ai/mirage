@@ -17,8 +17,9 @@ import os
 import shlex
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
-from mirage import MountMode, Workspace
+from mirage import IOResult, MountMode, Workspace
 from mirage.vfs.databricks_volume import (
     DatabricksVolumeConfig,
     DatabricksVolumeVFS,
@@ -32,12 +33,12 @@ config = DatabricksVolumeConfig(
     volume=os.environ["DATABRICKS_VOLUME_NAME"],
     root_path=os.environ.get("DATABRICKS_VOLUME_ROOT_PATH", "/"),
     host=os.environ["DATABRICKS_HOST"],
-    token=os.environ["DATABRICKS_TOKEN"],
+    token=SecretStr(os.environ["DATABRICKS_TOKEN"]),
 )
 vfs = DatabricksVolumeVFS(config=config)
 
 
-async def _run(ws, cmd):
+async def _run(ws: Workspace, cmd: str) -> IOResult:
     print(f"\n>>> {cmd}")
     result = await ws.shell(cmd)
     stdout = (await result.stdout_str()).strip()
@@ -54,7 +55,7 @@ async def _run(ws, cmd):
     return result
 
 
-async def main():
+async def main() -> None:
     ws = Workspace({"/dbx/": vfs}, mode=MountMode.READ)
 
     print("=== not-found errors show the full virtual path ===")

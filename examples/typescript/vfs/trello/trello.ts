@@ -60,11 +60,12 @@ async function run(ws: Workspace, cmd: string): Promise<string> {
 }
 
 async function main(): Promise<void> {
+  const config = buildConfig()
   const ws = new Workspace(
-    { '/trello': new TrelloVFS(buildConfig()) },
+    { '/trello': new TrelloVFS(config) },
     { mode: MountMode.WRITE },
   )
-  ws.registerCli('trello', TRELLO, buildConfig() as unknown as Record<string, unknown>)
+  ws.registerCli('trello', TRELLO, { ...config })
   try {
     console.log('=== ls /trello/ ===')
     await run(ws, 'ls /trello/')

@@ -16,21 +16,22 @@ import asyncio
 import os
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
-from mirage import MountMode, Workspace
+from mirage import IOResult, MountMode, Workspace
 from mirage.vfs.postgres import PostgresConfig, PostgresVFS
 
 load_dotenv(".env.development")
 
 config = PostgresConfig(
-    dsn=os.environ["POSTGRES_DSN"],
+    dsn=SecretStr(os.environ["POSTGRES_DSN"]),
     max_read_rows=200,
     max_read_bytes=1024 * 1024,
 )
 vfs = PostgresVFS(config=config)
 
 
-async def _run(ws, cmd):
+async def _run(ws: Workspace, cmd: str) -> IOResult:
     print(f"\n>>> {cmd}")
     r = await ws.shell(cmd)
     out = (await r.stdout_str()).strip()
@@ -48,7 +49,7 @@ async def _run(ws, cmd):
     return r
 
 
-async def main():
+async def main() -> None:
     ws = Workspace({"/pg": vfs}, mode=MountMode.READ)
 
     print("=" * 60)

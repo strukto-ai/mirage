@@ -17,6 +17,7 @@ import json
 import os
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.cache.file.config import CacheConfig
@@ -28,8 +29,8 @@ config = R2Config(
     bucket=os.environ["R2_BUCKET"],
     account_id=os.environ.get("R2_ACCOUNT_ID"),
     endpoint_url=os.environ.get("R2_ENDPOINT_URL"),
-    access_key_id=os.environ["R2_ACCESS_KEY_ID"],
-    secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
+    access_key_id=SecretStr(os.environ["R2_ACCESS_KEY_ID"]),
+    secret_access_key=SecretStr(os.environ["R2_SECRET_ACCESS_KEY"]),
     region=os.environ.get("R2_REGION", "auto"),
 )
 
@@ -43,7 +44,7 @@ def ops_summary() -> str:
     return f"{len(records)} ops, {total} bytes transferred"
 
 
-async def main():
+async def main() -> None:
     print("--- caching: cat /r2/data/example.jsonl | wc -l ---")
     result = await ws.shell("cat /r2/data/example.jsonl | wc -l")
     print(f"  lines: {(await result.stdout_str()).strip()}")

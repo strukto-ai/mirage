@@ -18,22 +18,23 @@ import shlex
 import time
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
-from mirage import MountMode, Workspace
+from mirage import IOResult, MountMode, Workspace
 from mirage.vfs.langfuse import LangfuseConfig, LangfuseVFS
 
 load_dotenv(".env.development")
 
 config = LangfuseConfig(
     public_key=os.environ["LANGFUSE_PUBLIC_KEY"],
-    secret_key=os.environ["LANGFUSE_SECRET_KEY"],
+    secret_key=SecretStr(os.environ["LANGFUSE_SECRET_KEY"]),
     host=os.environ["LANGFUSE_HOST"],
     default_trace_limit=20,
 )
 vfs = LangfuseVFS(config=config)
 
 
-async def _run(ws, cmd):
+async def _run(ws: Workspace, cmd: str) -> IOResult:
     print(f"\n>>> {cmd}")
     r = await ws.shell(cmd)
     out = (await r.stdout_str()).strip()
@@ -51,13 +52,13 @@ async def _run(ws, cmd):
     return r
 
 
-async def _timed(ws, cmd):
+async def _timed(ws: Workspace, cmd: str) -> tuple[float, str]:
     start = time.perf_counter()
     out = await (await ws.shell(cmd)).stdout_str()
     return (time.perf_counter() - start) * 1000, out
 
 
-async def main():
+async def main() -> None:
     ws = Workspace({"/langfuse": vfs}, mode=MountMode.READ)
 
     print("=== not-found errors show the full virtual path ===")

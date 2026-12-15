@@ -18,6 +18,7 @@ import sys
 from shlex import quote
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.vfs.box import BoxConfig, BoxVFS
@@ -30,14 +31,14 @@ def build_config() -> BoxConfig:
         "BOX_ACCESS_TOKEN"
     )
     if dev_token:
-        return BoxConfig(access_token=dev_token)
+        return BoxConfig(access_token=SecretStr(dev_token))
     client_id = os.environ.get("BOX_CLIENT_ID")
     client_secret = os.environ.get("BOX_CLIENT_SECRET")
     enterprise_id = os.environ.get("BOX_ENTERPRISE_ID")
     if client_id and client_secret and enterprise_id:
         return BoxConfig(
             client_id=client_id,
-            client_secret=client_secret,
+            client_secret=SecretStr(client_secret),
             enterprise_id=enterprise_id,
         )
     refresh_token = os.environ.get("BOX_REFRESH_TOKEN")
@@ -49,8 +50,8 @@ def build_config() -> BoxConfig:
         )
     return BoxConfig(
         client_id=client_id,
-        client_secret=client_secret,
-        refresh_token=refresh_token,
+        client_secret=SecretStr(client_secret),
+        refresh_token=SecretStr(refresh_token),
     )
 
 

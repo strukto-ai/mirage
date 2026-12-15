@@ -17,16 +17,17 @@ import os
 import time
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.vfs.github import GitHubConfig, GitHubVFS
 
 load_dotenv(".env.development")
 
-config = GitHubConfig(token=os.environ["GITHUB_TOKEN"])
+config = GitHubConfig(token=SecretStr(os.environ["GITHUB_TOKEN"]))
 
 
-async def _timed(ws, cmd):
+async def _timed(ws: Workspace, cmd: str) -> tuple[float, str]:
     start = time.perf_counter()
     out = await (await ws.shell(cmd)).stdout_str()
     return (time.perf_counter() - start) * 1000, out

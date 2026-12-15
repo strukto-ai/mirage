@@ -17,6 +17,7 @@ import os
 import time
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.vfs.hf_models import HfModelsConfig, HfModelsVFS
@@ -25,7 +26,9 @@ load_dotenv(".env.development")
 
 config = HfModelsConfig(
     repo_id=os.environ.get("HF_MODEL_REPO", "sapientinc/HRM-Text-1B"),
-    token=os.environ.get("HF_TOKEN"),
+    token=SecretStr(os.environ["HF_TOKEN"])
+    if "HF_TOKEN" in os.environ
+    else None,
 )
 vfs = HfModelsVFS(config)
 ws = Workspace({"/m/": vfs}, mode=MountMode.READ)
@@ -51,7 +54,7 @@ async def measure(label: str, cmd: str) -> None:
     )
 
 
-async def main():
+async def main() -> None:
     print(f"=== mounted {vfs.accessor.bucket_uri} at /m/ ===")
 
     print("\n=== not-found errors show the full virtual path ===")

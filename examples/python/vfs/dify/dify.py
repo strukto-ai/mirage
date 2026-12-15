@@ -3,6 +3,7 @@ import os
 import shlex
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.cache.file.config import CacheConfig
@@ -21,7 +22,7 @@ def require_env(name: str) -> str:
 
 def build_vfs() -> DifyVFS:
     config = DifyConfig(
-        api_key=require_env("DIFY_API_KEY"),
+        api_key=SecretStr(require_env("DIFY_API_KEY")),
         base_url=os.environ.get("DIFY_BASE_URL", "https://api.dify.ai/v1"),
         dataset_id=require_env("DIFY_DATASET_ID"),
         slug_metadata_name=os.environ.get("DIFY_SLUG_METADATA_NAME", "slug"),
@@ -32,7 +33,7 @@ def build_vfs() -> DifyVFS:
 async def run(ws: Workspace, command: str, max_chars: int = 800) -> str:
     result = await ws.shell(command)
     stdout = await result.stdout_str()
-    stderr = (result.stderr or b"").decode(errors="replace")
+    stderr = await result.stderr_str()
     print(f"$ {command}")
     if stdout:
         output = stdout.strip()

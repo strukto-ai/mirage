@@ -17,6 +17,7 @@ import os
 import shlex
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.vfs.slack import SlackConfig, SlackVFS
@@ -24,8 +25,10 @@ from mirage.vfs.slack import SlackConfig, SlackVFS
 load_dotenv(".env.development")
 
 config = SlackConfig(
-    token=os.environ["SLACK_BOT_TOKEN"],
-    search_token=os.environ.get("SLACK_USER_TOKEN"),
+    token=SecretStr(os.environ["SLACK_BOT_TOKEN"]),
+    search_token=SecretStr(os.environ["SLACK_USER_TOKEN"])
+    if "SLACK_USER_TOKEN" in os.environ
+    else None,
 )
 vfs = SlackVFS(config=config)
 

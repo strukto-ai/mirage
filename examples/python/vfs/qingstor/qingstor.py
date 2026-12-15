@@ -16,6 +16,7 @@ import asyncio
 import os
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.vfs.qingstor import QingStorConfig, QingStorVFS
@@ -29,8 +30,8 @@ config = QingStorConfig(
     bucket=os.environ["QINGSTOR_BUCKET"],
     region=os.environ.get("QINGSTOR_ZONE", "pek3a"),
     endpoint_url=os.environ.get("QINGSTOR_ENDPOINT_URL"),
-    access_key_id=os.environ["QINGSTOR_ACCESS_KEY_ID"],
-    secret_access_key=os.environ["QINGSTOR_SECRET_ACCESS_KEY"],
+    access_key_id=SecretStr(os.environ["QINGSTOR_ACCESS_KEY_ID"]),
+    secret_access_key=SecretStr(os.environ["QINGSTOR_SECRET_ACCESS_KEY"]),
 )
 
 

@@ -16,6 +16,7 @@ import asyncio
 import os
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.vfs.ceph import CephConfig, CephVFS
@@ -25,8 +26,8 @@ load_dotenv(".env.development")
 config = CephConfig(
     bucket=os.environ["CEPH_BUCKET"],
     endpoint_url=os.environ["CEPH_ENDPOINT_URL"],
-    access_key_id=os.environ["CEPH_ACCESS_KEY_ID"],
-    secret_access_key=os.environ["CEPH_SECRET_ACCESS_KEY"],
+    access_key_id=SecretStr(os.environ["CEPH_ACCESS_KEY_ID"]),
+    secret_access_key=SecretStr(os.environ["CEPH_SECRET_ACCESS_KEY"]),
 )
 
 

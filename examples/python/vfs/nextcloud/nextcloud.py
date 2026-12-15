@@ -3,6 +3,7 @@ import os
 import uuid
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.vfs.nextcloud import NextcloudConfig, NextcloudVFS
@@ -12,13 +13,15 @@ load_dotenv(".env.development")
 config = NextcloudConfig(
     url=os.environ["NEXTCLOUD_URL"],
     username=os.environ.get("NEXTCLOUD_USERNAME"),
-    password=os.environ.get("NEXTCLOUD_PASSWORD"),
+    password=SecretStr(os.environ["NEXTCLOUD_PASSWORD"])
+    if "NEXTCLOUD_PASSWORD" in os.environ
+    else None,
 )
 vfs = NextcloudVFS(config)
 ws = Workspace({"/nc/": vfs}, mode=MountMode.WRITE)
 
 
-async def main():
+async def main() -> None:
     print("=== ls /nc/ ===")
     r = await ws.shell("ls /nc/")
     print(await r.stdout_str())

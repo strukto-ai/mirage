@@ -16,6 +16,7 @@ import asyncio
 import os
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.vfs.backblaze import BackblazeConfig, BackblazeVFS
@@ -25,8 +26,10 @@ load_dotenv(".env.development")
 config = BackblazeConfig(
     bucket=os.environ["B2_BUCKET"],
     region=os.environ["B2_REGION"],  # e.g. us-west-004
-    access_key_id=os.environ["B2_ACCESS_KEY_ID"],  # keyID
-    secret_access_key=os.environ["B2_SECRET_ACCESS_KEY"],  # applicationKey
+    access_key_id=SecretStr(os.environ["B2_ACCESS_KEY_ID"]),  # keyID
+    secret_access_key=SecretStr(
+        os.environ["B2_SECRET_ACCESS_KEY"]
+    ),  # applicationKey
 )
 
 

@@ -50,7 +50,7 @@ def build_vfs() -> ChromaVFS:
 async def run(ws: Workspace, command: str, max_chars: int = 1000) -> str:
     result = await ws.shell(command)
     stdout = await result.stdout_str()
-    stderr = (result.stderr or b"").decode(errors="replace")
+    stderr = await result.stderr_str()
     print(f"$ {command}")
     if stdout:
         output = stdout.strip()

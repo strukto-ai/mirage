@@ -16,6 +16,7 @@ import asyncio
 import os
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.vfs.wasabi import WasabiConfig, WasabiVFS
@@ -25,8 +26,8 @@ load_dotenv(".env.development")
 config = WasabiConfig(
     bucket=os.environ["WASABI_BUCKET"],
     region=os.environ.get("WASABI_REGION", "us-east-1"),
-    access_key_id=os.environ["WASABI_ACCESS_KEY_ID"],
-    secret_access_key=os.environ["WASABI_SECRET_ACCESS_KEY"],
+    access_key_id=SecretStr(os.environ["WASABI_ACCESS_KEY_ID"]),
+    secret_access_key=SecretStr(os.environ["WASABI_SECRET_ACCESS_KEY"]),
 )
 
 

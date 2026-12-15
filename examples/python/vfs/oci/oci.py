@@ -17,6 +17,7 @@ import json
 import os
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.cache.file.config import CacheConfig
@@ -29,8 +30,8 @@ config = OCIConfig(
     namespace=os.environ["OCI_NAMESPACE"],
     region=os.environ["OCI_REGION"],
     endpoint_url=os.environ.get("OCI_ENDPOINT_URL"),
-    access_key_id=os.environ["OCI_ACCESS_KEY_ID"],
-    secret_access_key=os.environ["OCI_SECRET_ACCESS_KEY"],
+    access_key_id=SecretStr(os.environ["OCI_ACCESS_KEY_ID"]),
+    secret_access_key=SecretStr(os.environ["OCI_SECRET_ACCESS_KEY"]),
 )
 
 backend = OCIVFS(config)
@@ -43,7 +44,7 @@ def ops_summary() -> str:
     return f"{len(records)} ops, {total} bytes transferred"
 
 
-async def main():
+async def main() -> None:
     print("--- caching: cat /oci/data/example.jsonl | wc -l ---")
     result = await ws.shell("cat /oci/data/example.jsonl | wc -l")
     print(f"  lines: {(await result.stdout_str()).strip()}")

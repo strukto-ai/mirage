@@ -16,6 +16,7 @@ import asyncio
 import os
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.vfs.digitalocean import DigitalOceanConfig, DigitalOceanVFS
@@ -25,8 +26,8 @@ load_dotenv(".env.development")
 config = DigitalOceanConfig(
     bucket=os.environ["DO_SPACE"],
     region=os.environ["DO_REGION"],  # e.g. nyc3
-    access_key_id=os.environ["DO_ACCESS_KEY_ID"],
-    secret_access_key=os.environ["DO_SECRET_ACCESS_KEY"],
+    access_key_id=SecretStr(os.environ["DO_ACCESS_KEY_ID"]),
+    secret_access_key=SecretStr(os.environ["DO_SECRET_ACCESS_KEY"]),
 )
 
 

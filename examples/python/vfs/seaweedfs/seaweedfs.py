@@ -16,6 +16,7 @@ import asyncio
 import os
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.vfs.seaweedfs import SeaweedFSConfig, SeaweedFSVFS
@@ -25,8 +26,8 @@ load_dotenv(".env.development")
 config = SeaweedFSConfig(
     bucket=os.environ.get("SEAWEEDFS_BUCKET", "mirage-demo"),
     endpoint_url=os.environ.get("SEAWEEDFS_ENDPOINT", "http://localhost:8333"),
-    access_key_id=os.environ.get("SEAWEEDFS_ACCESS_KEY", "any"),
-    secret_access_key=os.environ.get("SEAWEEDFS_SECRET_KEY", "any"),
+    access_key_id=SecretStr(os.environ.get("SEAWEEDFS_ACCESS_KEY", "any")),
+    secret_access_key=SecretStr(os.environ.get("SEAWEEDFS_SECRET_KEY", "any")),
 )
 vfs = SeaweedFSVFS(config)
 ws = Workspace({"/seaweedfs/": vfs}, mode=MountMode.WRITE)
@@ -38,7 +39,7 @@ def ops_summary() -> str:
     return f"{len(records)} ops, {total} bytes transferred"
 
 
-async def main():
+async def main() -> None:
     print(
         f"=== SeaweedFS at {config.endpoint_url} (bucket {config.bucket}) ==="
     )

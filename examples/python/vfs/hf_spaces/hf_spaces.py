@@ -17,6 +17,7 @@ import os
 import time
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.vfs.hf_spaces import HfSpacesConfig, HfSpacesVFS
@@ -25,7 +26,9 @@ load_dotenv(".env.development")
 
 config = HfSpacesConfig(
     repo_id=os.environ.get("HF_SPACE_REPO", "HuggingFaceBio/carbon-demo"),
-    token=os.environ.get("HF_TOKEN"),
+    token=SecretStr(os.environ["HF_TOKEN"])
+    if "HF_TOKEN" in os.environ
+    else None,
 )
 vfs = HfSpacesVFS(config)
 ws = Workspace({"/s/": vfs}, mode=MountMode.READ)
@@ -47,7 +50,7 @@ async def measure(label: str, cmd: str) -> None:
     print(f"  {label:38s} bytes={net:>6,}  t={dt:4.2f}s  lines={len(out):>3}")
 
 
-async def main():
+async def main() -> None:
     print(f"=== mounted {vfs.accessor.bucket_uri} at /s/ ===")
 
     print("\n=== not-found errors show the full virtual path ===")

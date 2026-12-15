@@ -164,11 +164,12 @@ async function exploreCrossCutting(ws: Workspace): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  const config = buildConfig()
   const ws = new Workspace(
-    { '/notion': new NotionVFS(buildConfig()) },
+    { '/notion': new NotionVFS(config) },
     { mode: MountMode.READ },
   )
-  ws.registerCli('ntn', NTN, buildConfig() as unknown as Record<string, unknown>)
+  ws.registerCli('ntn', NTN, { ...config })
   try {
     await explorePages(ws)
     await exploreDatabases(ws)

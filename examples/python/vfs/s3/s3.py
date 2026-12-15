@@ -23,31 +23,30 @@ from contextlib import AsyncExitStack
 from pathlib import Path
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.cache.file.config import CacheConfig
-from mirage.types import DriftPolicy, PathSpec
+from mirage.types import DriftPolicy
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.s3 import S3VFS, S3Config
 from mirage.workspace.snapshot import ContentDriftError
 
 load_dotenv(".env.development")
 
-config = S3Config(
-    bucket=os.environ["AWS_S3_BUCKET"],
-    region=os.environ.get("AWS_DEFAULT_REGION", "us-east-1"),
-    aws_access_key_id=os.environ["AWS_ACCESS_KEY_ID"],
-    aws_secret_access_key=os.environ["AWS_SECRET_ACCESS_KEY"],
-)
 
-deep_config = S3Config(
-    bucket=os.environ["AWS_S3_BUCKET"],
-    region=os.environ.get("AWS_DEFAULT_REGION", "us-east-1"),
-    aws_access_key_id=os.environ["AWS_ACCESS_KEY_ID"],
-    aws_secret_access_key=os.environ["AWS_SECRET_ACCESS_KEY"],
-    key_prefix="subdata/subsubdata/",
-)
+def build_config(key_prefix: str | None = None) -> S3Config:
+    return S3Config(
+        bucket=os.environ["AWS_S3_BUCKET"],
+        region=os.environ.get("AWS_DEFAULT_REGION", "us-east-1"),
+        aws_access_key_id=SecretStr(os.environ["AWS_ACCESS_KEY_ID"]),
+        aws_secret_access_key=SecretStr(os.environ["AWS_SECRET_ACCESS_KEY"]),
+        key_prefix=key_prefix,
+    )
 
+
+config = build_config()
+deep_config = build_config("subdata/subsubdata/")
 backend = S3VFS(config)
 deep_backend = S3VFS(deep_config)
 ws = Workspace(
@@ -612,7 +611,7 @@ async def cross_mount_move() -> None:
             f" {remote}"
         )
         print(f"  chmod/chown/touch exit={r.exit_code}")
-        st, _ = await mv_ws.dispatch("stat", PathSpec.from_str_path(remote))
+        st = await mv_ws.vfs.stat(remote)
         st_mode = oct(st.mode)[2:] if st.mode is not None else "-"
         print(
             f"  dispatch stat: mode={st_mode} uid={st.uid} "

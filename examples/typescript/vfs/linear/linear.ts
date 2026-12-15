@@ -55,11 +55,12 @@ async function run(ws: Workspace, cmd: string): Promise<string> {
 }
 
 async function main(): Promise<void> {
+  const config = buildConfig()
   const ws = new Workspace(
-    { '/linear': new LinearVFS(buildConfig()) },
+    { '/linear': new LinearVFS(config) },
     { mode: MountMode.READ },
   )
-  ws.registerCli('linear', LINEAR, buildConfig() as unknown as Record<string, unknown>)
+  ws.registerCli('linear', LINEAR, { ...config })
   try {
     console.log('=== ls /linear/ ===')
     await run(ws, 'ls /linear/')

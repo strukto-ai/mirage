@@ -18,13 +18,14 @@ import re
 import shlex
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.vfs.discord import DiscordConfig, DiscordVFS
 
 load_dotenv(".env.development")
 
-config = DiscordConfig(token=os.environ["DISCORD_BOT_TOKEN"])
+config = DiscordConfig(token=SecretStr(os.environ["DISCORD_BOT_TOKEN"]))
 vfs = DiscordVFS(config=config)
 
 

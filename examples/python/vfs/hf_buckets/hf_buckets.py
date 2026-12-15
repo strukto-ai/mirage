@@ -18,6 +18,7 @@ import time
 import uuid
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.vfs.hf_buckets import HfBucketsConfig, HfBucketsVFS
@@ -26,7 +27,7 @@ load_dotenv(".env.development")
 
 config = HfBucketsConfig(
     bucket=os.environ["HF_BUCKET_NAME"],
-    token=os.environ["HF_TOKEN"],
+    token=SecretStr(os.environ["HF_TOKEN"]),
 )
 
 vfs = HfBucketsVFS(config)
@@ -53,7 +54,7 @@ async def measure(label: str, cmd: str) -> None:
     )
 
 
-async def main():
+async def main() -> None:
     print("=== not-found errors show the full virtual path ===")
     for cmd in (
         "cat /hf/__nf_missing__.txt",
@@ -204,9 +205,9 @@ async def main():
 
     print("\n=== cat nonexistent 2>&1 | cat (no double-emit) ===")
     r = await ws.shell("cat /hf/nonexistent_file 2>&1 | cat")
-    out = (await r.stdout_str()).strip()
+    stdout = (await r.stdout_str()).strip()
     err = (await r.stderr_str()).strip()
-    print(f"  stdout: '{out[:80]}'")
+    print(f"  stdout: '{stdout[:80]}'")
     print(f"  stderr: '{err}' (expect empty: no double-emit)")
 
     print("\n=== cat large 2>&1 | wc -l (streams real payload) ===")

@@ -18,6 +18,7 @@ import os
 import shlex
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.commands.cli.builtin.linear import LINEAR
@@ -25,7 +26,7 @@ from mirage.vfs.linear import LinearConfig, LinearVFS
 
 load_dotenv(".env.development")
 
-config = LinearConfig(api_key=os.environ["LINEAR_API_KEY"])
+config = LinearConfig(api_key=SecretStr(os.environ["LINEAR_API_KEY"]))
 vfs = LinearVFS(config=config)
 
 

@@ -18,6 +18,7 @@ import os
 import shlex
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.commands.cli.builtin.trello import TRELLO
@@ -26,8 +27,8 @@ from mirage.vfs.trello import TrelloConfig, TrelloVFS
 load_dotenv(".env.development")
 
 config = TrelloConfig(
-    api_key=os.environ["TRELLO_API_KEY"],
-    api_token=os.environ["TRELLO_API_TOKEN"],
+    api_key=SecretStr(os.environ["TRELLO_API_KEY"]),
+    api_token=SecretStr(os.environ["TRELLO_API_TOKEN"]),
 )
 vfs = TrelloVFS(config=config)
 

@@ -17,6 +17,7 @@ import os
 import shlex
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.commands.cli.builtin.ntn import NTN
@@ -24,7 +25,7 @@ from mirage.vfs.notion import NotionConfig, NotionVFS
 
 load_dotenv(".env.development")
 
-config = NotionConfig(api_key=os.environ["NOTION_API_KEY"])
+config = NotionConfig(api_key=SecretStr(os.environ["NOTION_API_KEY"]))
 vfs = NotionVFS(config=config)
 
 
