@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::hash::BuildHasher;
 
 use foldhash::fast::{FixedState, RandomState};
@@ -12,6 +13,12 @@ type Set<K> = HashSet<K, RandomState>;
 type Held = Box<[u8]>;
 
 const SLASH: u8 = b'/';
+
+/// The most observed paths a refill in flight is checked against, and the
+/// most bytes their keys hold; past either the oldest is forgotten, and a
+/// token taken before it is refused.
+const OBSERVED_PATHS: usize = 4096;
+const OBSERVED_BYTES: usize = 256 * 1024;
 
 /// The directory holding `key`; the root holds itself.
 pub fn folder_of(key: &[u8]) -> &[u8] {
@@ -423,6 +430,74 @@ fn bury<'n, R>(
     }
 }
 
+/// The paths observed to exist, each numbered as `RAMIndex::observation`
+/// counts it, so a listing fetched after a token was taken is refused only
+/// when an observation since then names a child it leaves out. A
+/// store-wide change refuses every earlier token.
+#[derive(Debug, Default)]
+struct Observed {
+    /// Each path's newest number.
+    newest: Map<Held, u64>,
+    /// Every observation in the order numbered, a path observed again
+    /// left behind with its older number.
+    order: VecDeque<(u64, Held)>,
+    bytes: usize,
+    /// No token below this is checked: a store-wide change or a forgotten
+    /// observation came after it.
+    refused_below: u64,
+}
+
+impl Observed {
+    fn note(&mut self, path: &[u8], number: u64) {
+        self.newest.insert(path.into(), number);
+        self.bytes += path.len();
+        self.order.push_back((number, path.into()));
+        while self.order.len() > OBSERVED_PATHS || self.bytes > OBSERVED_BYTES {
+            let Some((oldest, path)) = self.order.pop_front() else {
+                break;
+            };
+            self.bytes -= path.len();
+            if self.newest.get(&path) == Some(&oldest) {
+                self.newest.remove(&path);
+                self.refused_below = self.refused_below.max(oldest);
+            }
+        }
+    }
+
+    fn refuse_below(&mut self, number: u64) {
+        self.newest.clear();
+        self.order.clear();
+        self.bytes = 0;
+        self.refused_below = number;
+    }
+
+    /// Whether a listing of `folder` fetched after `token` was taken holds
+    /// every child observed in that folder since, `named` saying which of
+    /// its children it holds.
+    fn admits<'a>(&self, token: u64, folder: &[u8], named: impl Iterator<Item = &'a [u8]>) -> bool {
+        if token < self.refused_below {
+            return false;
+        }
+        let mut wanted: Set<&[u8]> = Set::default();
+        for (number, path) in self.order.iter().rev() {
+            if *number <= token {
+                break;
+            }
+            let (parent, name) = split(path);
+            if parent == folder && !name.is_empty() && self.newest.get(path) == Some(number) {
+                wanted.insert(name);
+            }
+        }
+        for name in named {
+            if wanted.is_empty() {
+                break;
+            }
+            wanted.remove(name);
+        }
+        wanted.is_empty()
+    }
+}
+
 /// The in-memory index: each path's row, each folder's listing and the
 /// tombstones a complete re-list diffs against. An invalidation in a large
 /// folder buries what changed since the last one. The host keeps the rows
@@ -433,6 +508,7 @@ fn bury<'n, R>(
 pub struct RAMIndex<R> {
     ttl: f64,
     observation: u64,
+    observed: Observed,
     /// The last stamp a listing was given.
     stamps: u64,
     entries: Entries<R>,
@@ -451,6 +527,7 @@ impl<R> RAMIndex<R> {
         Self {
             ttl,
             observation: 0,
+            observed: Observed::default(),
             stamps: 0,
             entries: Entries::new(),
             listings: Map::default(),
@@ -730,7 +807,7 @@ impl<R> RAMIndex<R> {
         refill: Option<&[u8]>,
         now: f64,
     ) -> Option<Vec<Evicted>> {
-        if refill.is_some_and(|token| token != self.observation.to_string().as_bytes()) {
+        if refill.is_some_and(|token| !self.refill_holds(token, path, &entries)) {
             for (_, row, _) in entries {
                 self.released.push(row);
             }
@@ -926,34 +1003,45 @@ impl<R> RAMIndex<R> {
         }
     }
 
-    /// The token a fetch captures before it lists, which an observation
-    /// since retires.
+    /// The token a fetch captures before it lists, which a later
+    /// observation of a child its listing leaves out retires.
     pub fn refill_token(&self) -> u64 {
         self.observation
     }
 
-    /// Expire the complete listings an observed path contradicts: a path
-    /// seen to exist that its folder's live listing leaves out.
+    /// Whether a listing of `folder` fetched after `token` was taken may
+    /// be kept: no store-wide change since, and every child observed in
+    /// the folder since among `entries`.
+    fn refill_holds(&self, token: &[u8], folder: &[u8], entries: &[(&[u8], R, bool)]) -> bool {
+        let Some(token) = std::str::from_utf8(token)
+            .ok()
+            .and_then(|token| token.parse::<u64>().ok())
+        else {
+            return false;
+        };
+        token <= self.observation
+            && self
+                .observed
+                .admits(token, folder, entries.iter().map(|(name, _, _)| *name))
+    }
+
+    /// Note each path seen to exist, for the refills in flight, and expire
+    /// the complete listings it contradicts: a live listing of its folder
+    /// that leaves it out.
     pub fn invalidate_missing(&mut self, paths: &[&[u8]], now: f64) -> bool {
         let mut changed = false;
         for path in paths {
+            self.observation += 1;
+            self.observed.note(path, self.observation);
             let (folder, name) = split(path);
             let Some(listing) = self.listings.get_mut(folder) else {
-                self.observation += 1;
                 continue;
             };
-            if now >= listing.expiry {
-                self.observation += 1;
-                continue;
-            }
-            let named = listing.named(name).is_some();
-            if listing.partial || listing.window {
-                if !named {
-                    self.observation += 1;
-                }
-                continue;
-            }
-            if named {
+            if now >= listing.expiry
+                || listing.partial
+                || listing.window
+                || listing.named(name).is_some()
+            {
                 continue;
             }
             listing.expiry = 0.0;
@@ -961,9 +1049,14 @@ impl<R> RAMIndex<R> {
             self.stamps += 1;
             listing.stamp = self.stamps;
             changed = true;
-            self.observation += 1;
         }
         changed
+    }
+
+    /// Refuse every refill token taken before now.
+    fn refuse_refills(&mut self) {
+        self.observation += 1;
+        self.observed.refuse_below(self.observation);
     }
 
     /// Drop a changed row and demote its parent's listing to partial,
@@ -1019,7 +1112,7 @@ impl<R> RAMIndex<R> {
     /// Drop `path` and everything below it, save the nested mounts
     /// `excluded`; `remember` buries what each listing held first.
     pub fn invalidate_prefix(&mut self, path: &[u8], excluded: &[&[u8]], remember: bool) {
-        self.observation += 1;
+        self.refuse_refills();
         if remember {
             let folders: Vec<Held> = self
                 .listings
@@ -1055,7 +1148,7 @@ impl<R> RAMIndex<R> {
     /// Expire every listing without dropping it, so a lookup tells an
     /// invalidated store from an empty one.
     pub fn invalidate(&mut self, now: f64) {
-        self.observation += 1;
+        self.refuse_refills();
         for listing in self.listings.values_mut() {
             listing.expiry = now - 1.0;
         }
@@ -1065,10 +1158,11 @@ impl<R> RAMIndex<R> {
     /// refills in flight and never reuse a stamp a gate has already seen.
     pub fn clear(&mut self) {
         *self = Self {
-            observation: self.observation + 1,
+            observation: self.observation,
             stamps: self.stamps,
             ..Self::new(self.ttl)
         };
+        self.refuse_refills();
     }
 }
 
@@ -1325,6 +1419,91 @@ mod tests {
         let gone = set(&mut store, "/d", &[("b", false)], 1.0);
         let paths: Vec<Text> = gone.into_iter().map(|evicted| evicted.path).collect();
         assert_eq!(names(&paths), ["/d/a"]);
+    }
+
+    fn refill(
+        store: &mut RAMIndex<u32>,
+        path: &str,
+        names: &[&str],
+        token: u64,
+        now: f64,
+    ) -> Option<Vec<Evicted>> {
+        let rows = names
+            .iter()
+            .enumerate()
+            .map(|(at, name)| (name.as_bytes(), at as u32, false))
+            .collect();
+        store.set_dir(
+            path.as_bytes(),
+            rows,
+            None,
+            false,
+            true,
+            &[],
+            None,
+            Some(token.to_string().as_bytes()),
+            now,
+        )
+    }
+
+    #[test]
+    fn a_refill_keeps_through_observations_its_listing_holds() {
+        let mut store = RAMIndex::new(10.0);
+        let token = store.refill_token();
+        store.invalidate_missing(&[b"/", b"/d", b"/d/a", b"/e", b"/e/x"], 1.0);
+        assert!(refill(&mut store, "/d", &["a", "b"], token, 1.0).is_some());
+        assert_eq!(entries(&store.list_dir(b"/d", None, 1.0)), ["/d/a", "/d/b"]);
+        assert!(refill(&mut store, "/", &["e"], token, 1.0).is_none());
+        assert!(refill(&mut store, "/", &["d", "e"], token, 1.0).is_some());
+    }
+
+    #[test]
+    fn a_refill_that_leaves_out_a_child_observed_since_is_refused() {
+        let mut store = RAMIndex::new(10.0);
+        set(&mut store, "/d", &[("a", false)], 0.0);
+        let token = store.refill_token();
+        store.invalidate_missing(&[b"/d/a"], 1.0);
+        assert!(refill(&mut store, "/d", &["b"], token, 1.0).is_none());
+        let later = store.refill_token();
+        assert!(refill(&mut store, "/d", &["b"], later, 1.0).is_some());
+    }
+
+    #[test]
+    fn a_store_wide_change_refuses_every_refill_in_flight() {
+        let mut store = RAMIndex::new(10.0);
+        let token = store.refill_token();
+        store.invalidate_prefix(b"/x", &[], false);
+        assert!(refill(&mut store, "/d", &["a"], token, 1.0).is_none());
+        let token = store.refill_token();
+        store.invalidate(1.0);
+        assert!(refill(&mut store, "/d", &["a"], token, 1.0).is_none());
+        let token = store.refill_token();
+        store.clear();
+        assert!(refill(&mut store, "/d", &["a"], token, 1.0).is_none());
+        let now = store.refill_token();
+        assert!(refill(&mut store, "/d", &["a"], now, 1.0).is_some());
+        assert!(refill(&mut store, "/d", &["a"], now + 1, 1.0).is_none());
+    }
+
+    #[test]
+    fn observations_past_the_bound_refuse_older_tokens() {
+        let mut store = RAMIndex::new(10.0);
+        let token = store.refill_token();
+        for _ in 0..OBSERVED_PATHS {
+            store.invalidate_missing(&[b"/d/a"], 1.0);
+        }
+        assert!(refill(&mut store, "/d", &["a"], token, 1.0).is_some());
+        let paths: Vec<Text> = (0..=OBSERVED_PATHS)
+            .map(|at| format!("/e/f{at}").into_bytes())
+            .collect();
+        let middle = store.refill_token();
+        for path in &paths {
+            store.invalidate_missing(&[path], 1.0);
+        }
+        assert!(refill(&mut store, "/d", &["a"], middle, 1.0).is_none());
+        let after = store.refill_token();
+        store.invalidate_missing(&[b"/e/late"], 1.0);
+        assert!(refill(&mut store, "/d", &["a"], after, 1.0).is_some());
     }
 
     #[test]

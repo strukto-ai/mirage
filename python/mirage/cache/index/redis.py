@@ -523,6 +523,59 @@ return {0, #paths == page and paths[#paths] or ''}
 """
 )
 
+# How many observed paths the index keeps for the refills in flight; past
+# that the oldest is forgotten and a token taken before it is refused.
+_OBSERVED_PATHS = 4096
+
+# The observations a refill in flight is checked against: a hash with the
+# epoch, the count of paths observed and the count below which a token is
+# refused, and a sorted set of each path observed scored by its number,
+# which holds the epoch too, at 0 (a path starts with a slash, an epoch
+# never does). Losing either key, as Redis may evict one,
+# starts a new epoch that no earlier token carries. A refill token is the
+# epoch and the count when its listing was fetched; the listing is kept
+# unless a child observed in its folder since is not among its children.
+_OBSERVATIONS = """
+local function observations(state, log, fresh)
+  local epoch = redis.call('HGET', state, 'epoch')
+  if epoch and redis.call('ZSCORE', log, epoch) then return epoch end
+  if not fresh then return nil end
+  redis.call('DEL', state, log)
+  redis.call('HSET', state, 'epoch', fresh, 'count', 0, 'below', 0)
+  redis.call('ZADD', log, 0, fresh)
+  return fresh
+end
+local function refill_holds(generation, token, folder, argv, first)
+  local state, log = generation .. '-observations', generation .. '-observed'
+  local epoch, count = string.match(token, '^(.*):(%d+)$')
+  if not epoch or observations(state, log, nil) ~= epoch then return false end
+  count = tonumber(count)
+  local held = redis.call('HMGET', state, 'count', 'below')
+  if count > tonumber(held[1]) or count < tonumber(held[2]) then return false end
+  local named = nil
+  for _, child in ipairs(redis.call('ZRANGEBYSCORE', log, '(' .. count, '+inf')) do
+    local parent = string.match(child, '^(.*)/[^/]+$')
+    if parent == '' then parent = '/' end
+    if parent == folder then
+      if not named then
+        named = {}
+        for i = first, #argv, 2 do named[argv[i]] = true end
+      end
+      if not named[child] then return false end
+    end
+  end
+  return true
+end
+"""
+
+_REFILL_TOKEN = (
+    _OBSERVATIONS
+    + """
+local epoch = observations(KEYS[1], KEYS[2], ARGV[1])
+return epoch .. ':' .. redis.call('HGET', KEYS[1], 'count')
+"""
+)
+
 _DELETE_ENTRY = (
     _LISTING_HISTORY
     + """
@@ -555,8 +608,10 @@ prune(KEYS[1], prefixes, ARGV[5])
 
 _WRITE_LISTING = (
     _LISTING_HISTORY
+    + _OBSERVATIONS
     + """
-if ARGV[8] ~= '' and redis.call('GET', KEYS[4] .. '-observation') ~= ARGV[8] then
+if ARGV[8] ~= '' and not refill_holds(
+    KEYS[4], ARGV[8], string.sub(KEYS[1], #ARGV[3] + 1), ARGV, 9) then
   return nil
 end
 local next = cjson.decode(ARGV[1])
@@ -586,8 +641,10 @@ return 1
 
 _SWAP_LISTING = (
     _LISTING_HISTORY
+    + _OBSERVATIONS
     + """
-if ARGV[8] ~= '' and redis.call('GET', KEYS[4] .. '-observation') ~= ARGV[8] then
+if ARGV[8] ~= '' and not refill_holds(
+    KEYS[4], ARGV[8], string.sub(KEYS[1], #ARGV[3] + 1), ARGV, 9) then
   return nil
 end
 if not redis.call('ZSCORE', KEYS[3], '') then
@@ -713,11 +770,14 @@ return {fields[1], fields[2], fields[3], fields[4], fields[5],
 
 _INVALIDATE_MISSING = (
     _LISTING_KEYS
+    + _OBSERVATIONS
     + """
-local changed, unknown = false, false
+local changed = false
 local current = redis.call('GET', KEYS[3])
-for i = 3, #ARGV do
+observations(KEYS[2], KEYS[5], ARGV[3])
+for i = 4, #ARGV do
   local path = ARGV[i]
+  redis.call('ZADD', KEYS[5], redis.call('HINCRBY', KEYS[2], 'count', 1), path)
   local folder = string.match(path, '^(.*)/[^/]+$')
   if folder == '' then folder = '/' end
   local meta, listed = listing_keys(KEYS[1], folder)
@@ -725,21 +785,23 @@ for i = 3, #ARGV do
     local fields = redis.call('HMGET', meta,
       'generation', 'expires_at', 'partial', 'window')
     local directory = redis.call('GET', KEYS[4] .. folder)
-    local found = redis.call('ZSCORE', listed, path)
-    if not current or not directory
-        or fields[1] ~= current .. ':' .. directory
-        or tonumber(fields[2]) <= tonumber(ARGV[1]) then
-      unknown = true
-    elseif fields[3] == '1' or fields[4] == '1' then
-      if not found then unknown = true end
-    elseif not found then
+    if current and directory
+        and fields[1] == current .. ':' .. directory
+        and tonumber(fields[2]) > tonumber(ARGV[1])
+        and fields[3] ~= '1' and fields[4] ~= '1'
+        and not redis.call('ZSCORE', listed, path) then
       redis.call('HSET', meta, 'expires_at', '0')
       redis.call('HDEL', meta, 'version')
       changed = true
     end
-  else unknown = true end
+  end
 end
-if changed or unknown then redis.call('SET', KEYS[2], ARGV[2]) end
+local extra = redis.call('ZCARD', KEYS[5]) - 1 - tonumber(ARGV[2])
+if extra > 0 then
+  local last = redis.call('ZRANGE', KEYS[5], extra, extra, 'WITHSCORES')
+  redis.call('ZREMRANGEBYRANK', KEYS[5], 1, extra)
+  redis.call('HSET', KEYS[2], 'below', last[2])
+end
 return changed and 1 or 0
 """
 )
@@ -1405,7 +1467,25 @@ class RedisIndexCacheStore(IndexCacheStore):
 
     async def refill_token(self) -> str:
         await self._flush_seed()
-        return await self._generation(self._generation_key + "-observation")
+        token = await cast(
+            Awaitable[str | bytes],
+            self._client.eval(
+                _REFILL_TOKEN,
+                2,
+                self._generation_key + "-observations",
+                self._generation_key + "-observed",
+                self._ids.uuid7(),
+            ),
+        )
+        return _text(token)
+
+    async def _refuse_refills(self) -> None:
+        """Refuse every refill token taken before now: the next one starts
+        a new epoch."""
+        await self._client.delete(
+            self._generation_key + "-observations",
+            self._generation_key + "-observed",
+        )
 
     async def invalidate_missing(self, paths: Sequence[str]) -> bool:
         await self._flush_seed()
@@ -1421,12 +1501,14 @@ class RedisIndexCacheStore(IndexCacheStore):
                     Awaitable[int],
                     self._client.eval(
                         _INVALIDATE_MISSING,
-                        4,
+                        5,
                         self._children_prefix,
-                        self._generation_key + "-observation",
+                        self._generation_key + "-observations",
                         self._generation_key,
                         self._directory_generation_prefix,
+                        self._generation_key + "-observed",
                         self.clock.now(),
+                        _OBSERVED_PATHS,
                         self._ids.uuid7(),
                         *paths,
                     ),
@@ -1522,9 +1604,7 @@ class RedisIndexCacheStore(IndexCacheStore):
         remember: bool = False,
     ) -> None:
         await self._flush_seed()
-        await self._client.set(
-            self._generation_key + "-observation", self._ids.uuid7()
-        )
+        await self._refuse_refills()
         # Tombstones survive until the next complete listing proves removals.
         await self._delete_paths([self._entry_prefix], vfs_path, excluded)
         await self._delete_paths(
@@ -1552,9 +1632,7 @@ class RedisIndexCacheStore(IndexCacheStore):
 
     @_counts_listing_write
     async def invalidate(self) -> None:
-        await self._client.set(
-            self._generation_key + "-observation", self._ids.uuid7()
-        )
+        await self._refuse_refills()
         await self._flush_seed()
         # One atomic generation change expires all listings without racing
         # another client's refill or resurrecting a concurrently removed path.
@@ -1562,9 +1640,7 @@ class RedisIndexCacheStore(IndexCacheStore):
 
     @_counts_listing_write
     async def clear(self) -> None:
-        await self._client.set(
-            self._generation_key + "-observation", self._ids.uuid7()
-        )
+        await self._refuse_refills()
         async with self._seed_lock:
             self._pending_seeds.clear()
             await self._delete_paths([self._entry_prefix], "/")

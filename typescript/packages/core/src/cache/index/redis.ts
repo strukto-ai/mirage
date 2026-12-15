@@ -498,10 +498,65 @@ redis.call('DEL', KEYS[6])
 prune(KEYS[1], prefixes, ARGV[5])
 `
 
+// How many observed paths the index keeps for the refills in flight; past
+// that the oldest is forgotten and a token taken before it is refused.
+const OBSERVED_PATHS = 4096
+
+// The observations a refill in flight is checked against: a hash with the
+// epoch, the count of paths observed and the count below which a token is
+// refused, and a sorted set of each path observed scored by its number, which
+// holds the epoch too, at 0 (a path starts with a slash, an epoch never does).
+// Losing either key, as Redis may evict one, starts a new
+// epoch that no earlier token carries. A refill token is the epoch and the
+// count when its listing was fetched; the listing is kept unless a child
+// observed in its folder since is not among its children. Mirrors Python's
+// `_OBSERVATIONS`.
+const OBSERVATIONS = `
+local function observations(state, log, fresh)
+  local epoch = redis.call('HGET', state, 'epoch')
+  if epoch and redis.call('ZSCORE', log, epoch) then return epoch end
+  if not fresh then return nil end
+  redis.call('DEL', state, log)
+  redis.call('HSET', state, 'epoch', fresh, 'count', 0, 'below', 0)
+  redis.call('ZADD', log, 0, fresh)
+  return fresh
+end
+local function refill_holds(generation, token, folder, argv, first)
+  local state, log = generation .. '-observations', generation .. '-observed'
+  local epoch, count = string.match(token, '^(.*):(%d+)$')
+  if not epoch or observations(state, log, nil) ~= epoch then return false end
+  count = tonumber(count)
+  local held = redis.call('HMGET', state, 'count', 'below')
+  if count > tonumber(held[1]) or count < tonumber(held[2]) then return false end
+  local named = nil
+  for _, child in ipairs(redis.call('ZRANGEBYSCORE', log, '(' .. count, '+inf')) do
+    local parent = string.match(child, '^(.*)/[^/]+$')
+    if parent == '' then parent = '/' end
+    if parent == folder then
+      if not named then
+        named = {}
+        for i = first, #argv, 2 do named[argv[i]] = true end
+      end
+      if not named[child] then return false end
+    end
+  end
+  return true
+end
+`
+
+const REFILL_TOKEN =
+  OBSERVATIONS +
+  `
+local epoch = observations(KEYS[1], KEYS[2], ARGV[1])
+return epoch .. ':' .. redis.call('HGET', KEYS[1], 'count')
+`
+
 const WRITE_LISTING =
   LISTING_HISTORY +
+  OBSERVATIONS +
   `
-if ARGV[8] ~= '' and redis.call('GET', KEYS[4] .. '-observation') ~= ARGV[8] then
+if ARGV[8] ~= '' and not refill_holds(
+    KEYS[4], ARGV[8], string.sub(KEYS[1], #ARGV[3] + 1), ARGV, 9) then
   return nil
 end
 local next = cjson.decode(ARGV[1])
@@ -530,8 +585,10 @@ return 1
 
 const SWAP_LISTING =
   LISTING_HISTORY +
+  OBSERVATIONS +
   `
-if ARGV[8] ~= '' and redis.call('GET', KEYS[4] .. '-observation') ~= ARGV[8] then
+if ARGV[8] ~= '' and not refill_holds(
+    KEYS[4], ARGV[8], string.sub(KEYS[1], #ARGV[3] + 1), ARGV, 9) then
   return nil
 end
 if not redis.call('ZSCORE', KEYS[3], '') then
@@ -654,11 +711,14 @@ return {fields[1], fields[2], fields[3], fields[4], fields[5],
 
 const INVALIDATE_MISSING =
   LISTING_KEYS +
+  OBSERVATIONS +
   `
-local changed, unknown = false, false
+local changed = false
 local current = redis.call('GET', KEYS[3])
-for i = 3, #ARGV do
+observations(KEYS[2], KEYS[5], ARGV[3])
+for i = 4, #ARGV do
   local path = ARGV[i]
+  redis.call('ZADD', KEYS[5], redis.call('HINCRBY', KEYS[2], 'count', 1), path)
   local folder = string.match(path, '^(.*)/[^/]+$')
   if folder == '' then folder = '/' end
   local meta, listed = listing_keys(KEYS[1], folder)
@@ -666,21 +726,23 @@ for i = 3, #ARGV do
     local fields = redis.call('HMGET', meta,
       'generation', 'expires_at', 'partial', 'window')
     local directory = redis.call('GET', KEYS[4] .. folder)
-    local found = redis.call('ZSCORE', listed, path)
-    if not current or not directory
-        or fields[1] ~= current .. ':' .. directory
-        or tonumber(fields[2]) <= tonumber(ARGV[1]) then
-      unknown = true
-    elseif fields[3] == '1' or fields[4] == '1' then
-      if not found then unknown = true end
-    elseif not found then
+    if current and directory
+        and fields[1] == current .. ':' .. directory
+        and tonumber(fields[2]) > tonumber(ARGV[1])
+        and fields[3] ~= '1' and fields[4] ~= '1'
+        and not redis.call('ZSCORE', listed, path) then
       redis.call('HSET', meta, 'expires_at', '0')
       redis.call('HDEL', meta, 'version')
       changed = true
     end
-  else unknown = true end
+  end
 end
-if changed or unknown then redis.call('SET', KEYS[2], ARGV[2]) end
+local extra = redis.call('ZCARD', KEYS[5]) - 1 - tonumber(ARGV[2])
+if extra > 0 then
+  local last = redis.call('ZRANGE', KEYS[5], extra, extra, 'WITHSCORES')
+  redis.call('ZREMRANGEBYRANK', KEYS[5], 1, extra)
+  redis.call('HSET', KEYS[2], 'below', last[2])
+end
 return changed and 1 or 0
 `
 
@@ -1255,7 +1317,21 @@ export class RedisIndexCacheStore extends IndexCacheStore {
 
   override async refillToken(): Promise<string> {
     await this.flushSeed()
-    return this.generation(await this.client(), `${this.generationKey}-observation`)
+    return String(
+      await (
+        await this.client()
+      ).eval(REFILL_TOKEN, {
+        keys: [`${this.generationKey}-observations`, `${this.generationKey}-observed`],
+        arguments: [this.ids.uuid7()],
+      }),
+    )
+  }
+
+  /** Refuse every refill token taken before now: the next one starts a new epoch. */
+  private async refuseRefills(): Promise<void> {
+    await (
+      await this.client()
+    ).del([`${this.generationKey}-observations`, `${this.generationKey}-observed`])
   }
 
   override async invalidateMissing(paths: readonly string[]): Promise<boolean> {
@@ -1269,11 +1345,12 @@ export class RedisIndexCacheStore extends IndexCacheStore {
       ).eval(INVALIDATE_MISSING, {
         keys: [
           this.childrenPrefix,
-          `${this.generationKey}-observation`,
+          `${this.generationKey}-observations`,
           this.generationKey,
           `${this.generationKey}:`,
+          `${this.generationKey}-observed`,
         ],
-        arguments: [String(this.clock.now()), this.ids.uuid7(), ...paths],
+        arguments: [String(this.clock.now()), String(OBSERVED_PATHS), this.ids.uuid7(), ...paths],
       })
       changed = result === 1
     } catch (err) {
@@ -1367,7 +1444,7 @@ export class RedisIndexCacheStore extends IndexCacheStore {
   ): Promise<void> {
     return this.listings.writing(async () => {
       await this.flushSeed()
-      await (await this.client()).set(`${this.generationKey}-observation`, this.ids.uuid7())
+      await this.refuseRefills()
       // Tombstones survive until the next complete listing proves removals.
       await this.deletePaths([this.entryPrefix], vfsPath, excluded)
       await this.deletePaths(
@@ -1398,7 +1475,7 @@ export class RedisIndexCacheStore extends IndexCacheStore {
     return this.listings.writing(async () => {
       await this.flushSeed()
       const c = await this.client()
-      await c.set(`${this.generationKey}-observation`, this.ids.uuid7())
+      await this.refuseRefills()
       // Atomically expire listings without overwriting concurrent refills/deletions.
       await c.set(this.generationKey, this.ids.uuid7())
     })
@@ -1407,8 +1484,7 @@ export class RedisIndexCacheStore extends IndexCacheStore {
   clear(): Promise<void> {
     return this.listings.writing(() =>
       this.seedLock.withLock('seed', async () => {
-        const client = await this.client()
-        await client.set(`${this.generationKey}-observation`, this.ids.uuid7())
+        await this.refuseRefills()
         this.pendingSeeds.length = 0
         await this.deletePaths([this.entryPrefix], '/')
         await this.deletePaths(

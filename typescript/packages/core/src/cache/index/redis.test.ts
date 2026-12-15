@@ -93,11 +93,16 @@ describe.skipIf(skip)('RedisIndexCacheStore', () => {
     return (store as unknown as { client: () => Promise<RedisClientLike> }).client()
   }
 
-  it.each([false, true])(
-    'eviction cannot revive an observation token (repeat=%s)',
-    async (repeat) => {
+  it.each([
+    [false, '-observations'],
+    [true, '-observations'],
+    [false, '-observed'],
+    [true, '-observed'],
+  ] as const)(
+    'eviction cannot revive an observation token (repeat=%s, evicted %s)',
+    async (repeat, evicted) => {
       const client = await redis()
-      const key = `${prefix}${GENERATION_KEY}-observation`
+      const key = `${prefix}${GENERATION_KEY}${evicted}`
       await client.del(key)
       await store.setDir('/dir', [])
       if (repeat) await store.invalidateMissing(['/dir/first'])
@@ -1381,8 +1386,13 @@ describe('Redis client protocol', () => {
     })
     await store.invalidate()
     const expected = new SeededIdSource(5)
-    expect(value.set).toHaveBeenCalledWith(`ids:${GENERATION_KEY}-observation`, expected.uuid7())
+    expect(value.del).toHaveBeenCalledWith([
+      `ids:${GENERATION_KEY}-observations`,
+      `ids:${GENERATION_KEY}-observed`,
+    ])
     expect(value.set).toHaveBeenCalledWith(`ids:${GENERATION_KEY}`, expected.uuid7())
+    await store.refillToken()
+    expect(vi.mocked(value.eval).mock.calls.at(-1)?.[1].arguments).toEqual([expected.uuid7()])
   })
 
   it.each([0, 1])('conditional replacement passes exact wire bytes to CAS: %s', async (result) => {

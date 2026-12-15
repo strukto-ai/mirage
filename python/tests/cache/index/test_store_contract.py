@@ -1233,6 +1233,26 @@ async def test_point_observation_fences_an_older_refill_even_without_a_cached_li
 
 
 @pytest.mark.asyncio
+async def test_point_observation_keeps_a_refill_that_names_the_path(
+    store_factory,
+):
+    """An observation retires only a listing of its folder that leaves it
+    out, so a search hit does not send an unrelated listing back."""
+    store = store_factory()
+    peer = store_factory()
+    ticket = await store.refill_token()
+    await peer.invalidate_missing(["/dir", "/dir/a", "/other", "/other/x"])
+    assert await store.refill_dir("/dir", [("a", entry("a"))], ticket) == []
+    assert (await store.list_dir("/dir")).entries == ["/dir/a"]
+    assert (
+        await store.refill_dir("/", [("other", folder("other"))], ticket)
+        is None
+    )
+    listed = [("dir", folder("dir")), ("other", folder("other"))]
+    assert await store.refill_dir("/", listed, ticket) == []
+
+
+@pytest.mark.asyncio
 async def test_point_observation_refill_ticket_does_not_survive_clear(store):
     token = await store.refill_token()
     await store.clear()

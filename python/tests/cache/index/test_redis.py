@@ -483,10 +483,11 @@ async def test_peer_unknown_observation_keeps_an_unrelated_memo(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("repeat", [False, True])
+@pytest.mark.parametrize("evicted", ["-observations", "-observed"])
 async def test_observation_token_eviction_cannot_revive_an_old_refill(
-    store, repeat
+    store, repeat, evicted
 ):
-    key = store._generation_key + "-observation"
+    key = store._generation_key + evicted
     await store._client.delete(key)
     await store.set_dir("/dir", [])
     if repeat:

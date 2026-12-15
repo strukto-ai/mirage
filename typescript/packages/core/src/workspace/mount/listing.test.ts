@@ -844,7 +844,7 @@ it('a rejected warm still resolves a backend id', async () => {
   const original = folders.readdir.bind(folders)
   folders.readdir = async (path, handed) => {
     const rows = await original(path, handed)
-    await index.invalidateMissing(['/unrelated/new'])
+    await index.invalidateMissing(['/f/new'])
     return rows
   }
   try {
@@ -863,7 +863,7 @@ it('a rejected complete listing answers a miss without listing again', async () 
   const original = folders.readdir.bind(folders)
   folders.readdir = async (path, handed) => {
     const rows = await original(path, handed)
-    await index.invalidateMissing(['/unrelated/new'])
+    await index.invalidateMissing(['/f/new'])
     return rows
   }
   try {
