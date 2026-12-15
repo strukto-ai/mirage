@@ -27,6 +27,7 @@ import {
   compiledTerms,
   groupedLiterals,
   openRg,
+  streamConfig,
   streamHaystack,
   type SearchHints,
 } from './rg_stream.ts'
@@ -37,6 +38,14 @@ const DEC = new TextDecoder()
 function flagsOf(flags: Record<string, FlagValue>): RgFlags {
   return parseFlags(new FlagView(flags, specOf('rg')))
 }
+
+it('takes both compile limits from the parsed flags', () => {
+  const flags = flagsOf({ regex_size_limit: '2K', dfa_size_limit: '4K' })
+  expect(streamConfig('needle', false, flags)).toMatchObject({
+    regex_size_limit: 2048,
+    dfa_size_limit: 4096,
+  })
+})
 
 it.each<{
   pattern: string

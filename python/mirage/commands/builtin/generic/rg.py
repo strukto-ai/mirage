@@ -740,13 +740,7 @@ async def rg_generic(
             operand_stream,
             RG_NO_PATTERN,
         )
-        pat = open_rg(
-            pattern,
-            never_match,
-            f,
-            f.regex_size_limit,
-            f.dfa_size_limit,
-        )
+        pat = open_rg(pattern, never_match, f)
 
     if not paths:
         # A line that names no path searches a piped stdin as an

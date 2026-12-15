@@ -53,8 +53,6 @@ def stream_config(
     pattern: str,
     never_match: bool,
     f: RgFlags,
-    regex_size_limit: int | None = None,
-    dfa_size_limit: int | None = None,
 ) -> dict[str, JsonValue]:
     # PCRE2 folds as -S reads the pattern here, which the default engine
     # works out itself; --engine auto hands it the same answer.
@@ -102,8 +100,8 @@ def stream_config(
         pattern=pattern,
         never_match=never_match,
         ban_nul=not (f.text or f.null_data),
-        regex_size_limit=regex_size_limit,
-        dfa_size_limit=dfa_size_limit,
+        regex_size_limit=f.regex_size_limit,
+        dfa_size_limit=f.dfa_size_limit,
         replace=None if f.replace is None else latin1(f.replace),
         context_separator=(
             None
@@ -120,8 +118,6 @@ def open_rg(
     pattern: str,
     never_match: bool,
     f: RgFlags,
-    regex_size_limit: int | None = None,
-    dfa_size_limit: int | None = None,
 ) -> RgProgram:
     try:
         pattern.encode("utf-8")
@@ -129,12 +125,7 @@ def open_rg(
         raise UsageError("rg: pattern given is not valid UTF-8") from exc
     try:
         return RgProgram(
-            open_stream(
-                "rg",
-                stream_config(
-                    pattern, never_match, f, regex_size_limit, dfa_size_limit
-                ),
-            )
+            open_stream("rg", stream_config(pattern, never_match, f))
         )
     except StreamRefusal as exc:
         raise UsageError(f"rg: {exc.message}") from exc

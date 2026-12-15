@@ -24,6 +24,7 @@ from mirage.commands.builtin.rg_stream import (
     compiled_terms,
     grouped_literals,
     open_rg,
+    stream_config,
     stream_haystack,
 )
 from mirage.commands.errors import UsageError
@@ -35,6 +36,13 @@ from mirage.io.yield_budget import YieldBudget
 
 def _flags(**flags: FlagValue) -> RgFlags:
     return parse_flags(FlagView(flags, spec=SPECS["rg"]))
+
+
+def test_compile_limits_come_from_the_parsed_flags() -> None:
+    flags = _flags(regex_size_limit="2K", dfa_size_limit="4K")
+    config = stream_config("needle", False, flags)
+    assert config["regex_size_limit"] == 2048
+    assert config["dfa_size_limit"] == 4096
 
 
 @pytest.mark.parametrize(

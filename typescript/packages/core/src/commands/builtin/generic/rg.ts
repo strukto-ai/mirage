@@ -552,13 +552,7 @@ export async function rgGeneric(
       return [null, new IOResult({ exitCode: 2, stderr: ENC.encode(resolution.error) })]
     }
     if (resolution.pattern === null) return usage(RG_NO_PATTERN)
-    pat = await openRg(
-      resolution.pattern,
-      resolution.neverMatch,
-      f,
-      f.regexSizeLimit ?? null,
-      f.dfaSizeLimit ?? null,
-    )
+    pat = await openRg(resolution.pattern, resolution.neverMatch, f)
   }
   try {
     // A line that names no path searches a piped stdin as an implicit `-`

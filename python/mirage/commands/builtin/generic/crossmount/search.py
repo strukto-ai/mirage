@@ -229,7 +229,7 @@ async def run_search(
     if rg is not None and not rg.list_files:
         pattern = pattern_arg(texts, view)
         if pattern is not None:
-            open_rg(pattern, False, rg)
+            open_rg(pattern, False, rg).stream.close()
     quiet = grep.quiet if grep is not None else bool(rg and rg.quiet)
     # -q stops at the first match, but --stats and --json count every file.
     stops = quiet and not (rg is not None and (rg.stats or rg.json))

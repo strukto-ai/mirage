@@ -50,8 +50,6 @@ export function streamConfig(
   pattern: string,
   neverMatch: boolean,
   f: RgFlags,
-  regexSizeLimit: number | null = null,
-  dfaSizeLimit: number | null = null,
 ): Record<string, JsonValue> {
   // PCRE2 folds as -S reads the pattern here, which the default engine works
   // out itself; --engine auto hands it the same answer.
@@ -61,8 +59,8 @@ export function streamConfig(
     never_match: neverMatch,
     engine: f.engine,
     ban_nul: !(f.text || f.nullData),
-    regex_size_limit: regexSizeLimit,
-    dfa_size_limit: dfaSizeLimit,
+    regex_size_limit: f.regexSizeLimit ?? null,
+    dfa_size_limit: f.dfaSizeLimit ?? null,
     ignore_case: pcre ? foldsCase(pattern, f.fixedString, f) : f.ignoreCase,
     smart_case: f.smartCase && !pcre,
     whole_word: f.wholeWord,
@@ -104,13 +102,7 @@ export function streamConfig(
   }
 }
 
-export async function openRg(
-  pattern: string,
-  neverMatch: boolean,
-  f: RgFlags,
-  regexSizeLimit: number | null = null,
-  dfaSizeLimit: number | null = null,
-): Promise<RgProgram> {
+export async function openRg(pattern: string, neverMatch: boolean, f: RgFlags): Promise<RgProgram> {
   try {
     new TextDecoder('utf-8', { fatal: true }).decode(encodeText(pattern))
   } catch (error) {
@@ -118,9 +110,7 @@ export async function openRg(
     throw error
   }
   try {
-    return new RgProgram(
-      await openStream('rg', streamConfig(pattern, neverMatch, f, regexSizeLimit, dfaSizeLimit)),
-    )
+    return new RgProgram(await openStream('rg', streamConfig(pattern, neverMatch, f)))
   } catch (error) {
     if (error instanceof StreamRefusal) throw new UsageError(`rg: ${error.message}`)
     throw error

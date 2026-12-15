@@ -344,6 +344,63 @@
       ]
     },
     {
+      "id": "rg_applies_engine_limits_before_querying_an_index",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "files": {"a": "ſigned\n", "b": "Kit\n", "scan/c": "other\n"},
+            "decline_search": "/db/scan",
+            "walk_limit": 0,
+            "search_limit": 5
+          },
+          "/ram": {"vfs": "ram", "files": {"note": "signed\n"}}
+        }
+      },
+      "steps": [
+        {
+          "command": "rg --regex-size-limit 1 -i 'signed|kit' /db",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "rg: compiled regex exceeds size limit of 1\n",
+            "native_calls": [],
+            "backend_counts": {"search_files": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg --regex-size-limit 1 -i 'signed|kit' /db/scan",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "rg: compiled regex exceeds size limit of 1\n",
+            "native_calls": [],
+            "backend_counts": {"search_files": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg --regex-size-limit 1 -i 'signed|kit' /db /ram",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "rg: compiled regex exceeds size limit of 1\n",
+            "backend_counts": {"search_files": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg --engine auto --regex-size-limit 1 -i 'signed|kit' /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a:ſigned\n/db/b:Kit\n",
+            "stderr": "",
+            "native_calls": ["stat /db", "search_files /db -i signed|kit"],
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read": 0}
+          }
+        }
+      ]
+    },
+    {
       "id": "indexed_search_can_run_when_an_unfiltered_walk_is_disabled",
       "world": {
         "track_reads": true,
