@@ -14,7 +14,7 @@ use {
 use crate::{
     config::Config,
     error::Error,
-    literal::{lookup_terms, InnerLiterals, LookupTerms},
+    literal::{lookup_terms, InnerLiterals, LiteralTexts},
 };
 
 /// Normalized compilation shared by resumable execution and literal rejection.
@@ -26,8 +26,9 @@ pub struct CompiledNfa {
     pub reverse: Option<regex_automata::nfa::thompson::NFA>,
     /// Bytes that cannot occur inside a match.
     pub non_matching_bytes: ByteSet,
-    /// Conservative UTF-8 lookup terms, tagged for the index that can use them.
-    pub lookup_terms: Option<LookupTerms>,
+    /// Conservative UTF-8 texts one of which every match contains, for
+    /// backend lookup, with whole-word and ASCII-fold flags.
+    pub lookup_terms: Option<LiteralTexts>,
     /// Optional acceleration derived from the exact matcher's normalized HIR.
     pub literal_filters: LiteralFilters,
 }

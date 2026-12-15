@@ -3068,7 +3068,8 @@ impl Rg {
         // A line index cannot rule out a match spanning a line boundary.
         let mut legacy = self
             .program
-            .legacy_terms()
+            .required_terms
+            .as_ref()
             .filter(|hints| !hints.texts.iter().any(|text| text.contains('\n')))
             .cloned();
         if pcre {
@@ -3088,7 +3089,6 @@ impl Rg {
         } else {
             None
         };
-        let grouped = grouped.or_else(|| self.program.grouped_terms().cloned());
         SearchMetadata::for_index(grouped, legacy, unicode_word)
     }
 
@@ -3746,7 +3746,7 @@ mod tests {
     }
 
     #[test]
-    fn rg_grouped_hints_keep_complete_fragment_sets() {
+    fn rg_hints_keep_complete_fragment_sets() {
         for (pattern, texts) in [
             ("no.show", vec!["show"]),
             ("no.show|needle", vec!["show", "needle"]),
@@ -3759,8 +3759,8 @@ mod tests {
             assert_eq!(
                 hints,
                 json!({
-                    "grouped": {"texts": texts, "ignore_case": false, "whole_word": false},
-                    "legacy": null
+                    "grouped": null,
+                    "legacy": {"texts": texts, "ignore_case": false, "whole_word": false}
                 }),
                 "{pattern}"
             );
@@ -3768,15 +3768,15 @@ mod tests {
         assert_eq!(
             metadata(json!({"pattern": "no.show|needle", "whole_word": true})),
             json!({
-                "grouped": {"texts": ["show", "needle"], "ignore_case": false, "whole_word": false},
-                "legacy": null
+                "grouped": null,
+                "legacy": {"texts": ["show", "needle"], "ignore_case": false, "whole_word": false}
             })
         );
         assert_eq!(
             metadata(json!({"pattern": "no.show|needle", "ignore_case": true})),
             json!({
-                "grouped": {"texts": ["how", "needle"], "ignore_case": true, "whole_word": false},
-                "legacy": null
+                "grouped": null,
+                "legacy": {"texts": ["how", "needle"], "ignore_case": true, "whole_word": false}
             })
         );
         assert_eq!(
@@ -3789,7 +3789,7 @@ mod tests {
     }
 
     #[test]
-    fn rg_grouped_hints_decline_incomplete_or_unusable_fragment_sets() {
+    fn rg_hints_decline_incomplete_or_unusable_fragment_sets() {
         for config in [
             json!({"pattern": "a*|needle"}),
             json!({"pattern": "no.show|"}),
@@ -3806,7 +3806,7 @@ mod tests {
             );
         }
         assert_eq!(
-            metadata(json!({"pattern": "no.show|needle", "multiline": true}))["grouped"],
+            metadata(json!({"pattern": "no.show|needle", "multiline": true}))["legacy"],
             json!({"texts": ["show", "needle"], "ignore_case": false, "whole_word": false})
         );
         assert_eq!(

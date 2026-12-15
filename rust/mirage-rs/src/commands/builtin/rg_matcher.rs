@@ -172,8 +172,7 @@ pub(crate) struct Program {
     multiline: bool,
     cr_selects: bool,
     record_context: bool,
-    lookup_terms: Option<SearchHints>,
-    lookup_grouped_only: bool,
+    pub(crate) required_terms: Option<SearchHints>,
 }
 
 impl Program {
@@ -189,8 +188,7 @@ impl Program {
                 selects_with_terminator: false,
                 pcre: None,
                 pcre_groups: 0,
-                lookup_terms: None,
-                lookup_grouped_only: false,
+                required_terms: None,
                 multiline: false,
                 cr_selects: false,
                 record_context: false,
@@ -238,7 +236,7 @@ impl Program {
             nfa,
             reverse,
             non_matching_bytes: non_matching,
-            lookup_terms,
+            lookup_terms: required_terms,
             literal_filters: filters,
         } = builder.build_nfa(patterns, captures).map_err(|err| {
             let mut message = err.to_string();
@@ -286,17 +284,6 @@ impl Program {
             && !looks.contains(Look::Start)
             && !looks.contains(Look::End)
             && !checks_candidates;
-        let lookup_grouped_only = lookup_terms
-            .as_ref()
-            .is_some_and(|terms| terms.grouped_only());
-        let lookup_terms = lookup_terms.map(|terms| {
-            let (texts, whole_word, ignore_case) = terms.into_parts();
-            SearchHints {
-                texts,
-                whole_word,
-                ignore_case,
-            }
-        });
         Ok(Self {
             nfa,
             automata,
@@ -317,8 +304,11 @@ impl Program {
                 && options.null_data
                 && non_matching.contains(terminator)
                 && !non_matching.contains(b'\n'),
-            lookup_terms,
-            lookup_grouped_only,
+            required_terms: required_terms.map(|(texts, whole_word, ignore_case)| SearchHints {
+                texts,
+                whole_word,
+                ignore_case,
+            }),
         })
     }
 
@@ -367,7 +357,7 @@ impl Program {
             CaptureRequirement::All => compiled.group_count(),
             CaptureRequirement::WholeMatch => 1,
         };
-        let lookup_terms = crate::utils::regex::perl_needles(
+        let required_terms = crate::utils::regex::perl_needles(
             &compiled.regular,
             options.ignore_case,
             options.unicode,
@@ -397,21 +387,8 @@ impl Program {
             multiline: options.multiline,
             cr_selects: false,
             record_context,
-            lookup_terms,
-            lookup_grouped_only: false,
+            required_terms,
         })
-    }
-
-    pub(crate) fn legacy_terms(&self) -> Option<&SearchHints> {
-        self.lookup_terms
-            .as_ref()
-            .filter(|_| !self.lookup_grouped_only)
-    }
-
-    pub(crate) fn grouped_terms(&self) -> Option<&SearchHints> {
-        self.lookup_terms
-            .as_ref()
-            .filter(|_| self.lookup_grouped_only)
     }
 
     pub(crate) fn capture_index(&self, name: &str) -> Option<usize> {
@@ -2618,7 +2595,7 @@ mod tests {
             ..Default::default()
         };
         let program = rg_matcher::Program::with_options(&[pattern.to_owned()], options).unwrap();
-        let hints = program.legacy_terms().cloned().unwrap();
+        let hints = program.required_terms.unwrap();
         assert!(!hints.whole_word);
         assert_eq!(hints.ignore_case, fold);
         hints.texts
@@ -2726,8 +2703,7 @@ mod tests {
             let program =
                 rg_matcher::Program::with_options(&[pattern.to_owned()], options).unwrap();
             let hints = program
-                .legacy_terms()
-                .cloned()
+                .required_terms
                 .map(|hints| (hints.texts, hints.whole_word, hints.ignore_case));
             let expected = expected.map(|(texts, word, fold)| {
                 (texts.into_iter().map(str::to_owned).collect(), word, fold)
@@ -2742,7 +2718,7 @@ mod tests {
             },
         )
         .unwrap();
-        let hints = program.legacy_terms().unwrap();
+        let hints = program.required_terms.unwrap();
         assert!(!hints.whole_word);
         assert!(hints.texts.iter().all(|text| text.len() <= 100));
         for pattern in ["fooa|barb", "foo[ab]+", "(?i:ada)", "^fooa$", "(?P<n>fooa)"] {
@@ -2751,7 +2727,7 @@ mod tests {
                 rg_matcher::Program::with_options(&[pattern.to_owned()], options).unwrap();
             let mut search = program.start(b"fooa barb fooab ADA ada\n".to_vec(), true);
             while !search.step(&program, &mut 1) {}
-            if let Some(hints) = program.legacy_terms() {
+            if let Some(hints) = &program.required_terms {
                 for found in search.matches() {
                     let text = &search.haystack()[found.start..found.end];
                     assert!(
@@ -2772,7 +2748,7 @@ mod tests {
     }
 
     #[test]
-    fn every_match_contains_a_grouped_fragment() {
+    fn every_match_contains_a_lookup_fragment() {
         let default = rg_matcher::Options::default();
         let caseless = rg_matcher::Options {
             ignore_case: true,
@@ -2782,6 +2758,7 @@ mod tests {
             ("no.show|needle.xy", "noXshow needleXxy", default, 2),
             ("no.show|needle.xy", "NoXſhow NEEDLEYxy", caseless, 2),
             ("(no.)?show", "show noXshow", default, 2),
+            ("(?i:alphaΣ)", "ALPHAσ alphaς", default, 2),
             ("no.kitten", "noXKitten", caseless, 1),
             (
                 "no.show|needle",
@@ -2813,8 +2790,7 @@ mod tests {
         ] {
             let program =
                 rg_matcher::Program::with_options(&[pattern.to_owned()], options).unwrap();
-            let hints = program.grouped_terms().expect("grouped terms");
-            assert!(program.legacy_terms().is_none());
+            let hints = program.required_terms.clone().expect("fragment terms");
             assert!(!hints.whole_word);
             let mut search = program.start(input.as_bytes().to_vec(), true);
             while !search.step(&program, &mut 1) {}
@@ -2856,7 +2832,7 @@ mod tests {
         ] {
             let program =
                 rg_matcher::Program::with_options(&[pattern.to_owned()], options).unwrap();
-            actual.push(program.legacy_terms().cloned().map(|hints| {
+            actual.push(program.required_terms.map(|hints| {
                 assert!(!hints.whole_word);
                 (hints.texts, hints.ignore_case)
             }));
@@ -2887,7 +2863,7 @@ mod tests {
             },
         )
         .unwrap();
-        let hints = program.legacy_terms().unwrap();
+        let hints = program.required_terms.unwrap();
         assert!(hints.whole_word, "{:?}", hints.texts);
         assert!(!hints.texts.contains(&"ey".to_owned()), "{:?}", hints.texts);
     }
@@ -3012,9 +2988,16 @@ mod tests {
                 Some((vec!["f00"], false)),
             ),
             ("(?i:alpha|.*)", rg_matcher::Options::default(), None),
-            ("(?i:alphaΣ)", rg_matcher::Options::default(), None),
-            (r"(?i-u:alpha\xFF)", rg_matcher::Options::default(), None),
-            ("[ab]{5}", rg_matcher::Options::default(), None),
+            (
+                "(?i:alphaΣ)",
+                rg_matcher::Options::default(),
+                Some((vec!["alpha"], false)),
+            ),
+            (
+                r"(?i-u:alpha\xFF)",
+                rg_matcher::Options::default(),
+                Some((vec!["alph"], false)),
+            ),
             ("(?i:s{5})", rg_matcher::Options::default(), None),
             (
                 "(?i:needleds{5})",
@@ -3025,8 +3008,7 @@ mod tests {
             let program =
                 rg_matcher::Program::with_options(&[pattern.to_owned()], options).unwrap();
             let hints = program
-                .legacy_terms()
-                .cloned()
+                .required_terms
                 .map(|hints| (hints.texts, hints.whole_word, hints.ignore_case));
             let expected = expected
                 .map(|(texts, word)| (texts.into_iter().map(str::to_owned).collect(), word, true));
@@ -3041,10 +3023,17 @@ mod tests {
             },
         )
         .unwrap();
-        let hints = program.legacy_terms().unwrap();
+        let hints = program.required_terms.unwrap();
         assert!(!hints.whole_word);
         assert!(hints.ignore_case);
         assert!(hints.texts.iter().all(|text| text.len() < 101));
+        // Past the term limit, the prefixes give way to the fragments that fit.
+        let program =
+            rg_matcher::Program::with_options(&["[ab]{5}".to_owned()], Default::default()).unwrap();
+        let hints = program.required_terms.unwrap();
+        assert_eq!(hints.texts.len(), 16);
+        assert!(hints.texts.iter().all(|text| text.len() == 4));
+        assert!(!hints.whole_word && !hints.ignore_case);
     }
 
     #[test]

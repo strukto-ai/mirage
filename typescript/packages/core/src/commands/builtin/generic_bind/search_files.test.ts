@@ -411,7 +411,7 @@ describe('grouped search through Workspace.shell', () => {
     },
   )
 
-  it('keeps grouped regex fragments off the legacy index on a decline', async () => {
+  it('narrows a declined regex search through the legacy index', async () => {
     const db = new IndexedSQLiteVFS({ decline: true })
     seedRegexDocuments(db)
     const [example] = FIXTURE.regexCases
@@ -419,9 +419,15 @@ describe('grouped search through Workspace.shell', () => {
     const [command, texts, , stdout, code] = example
     expect(await shell(db, command)).toEqual([stdout, '', code])
     expect(db.searches).toEqual([['/db', texts, false, false]])
-    expect(db.legacy).toEqual([])
-    expect(db.listings.length).toBeGreaterThan(0)
-    expect(db.reads.length).toBeGreaterThan(0)
+    expect(db.legacy).toEqual(texts)
+    expect([...db.reads].sort()).toEqual([
+      'other',
+      'regex-a',
+      'regex-b',
+      'regex-both',
+      'regex-decoy',
+      'regex-fold',
+    ])
   })
 
   it.each(['NEEDLE', '(NEEDLE)'])(

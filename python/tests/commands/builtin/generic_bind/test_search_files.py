@@ -424,13 +424,21 @@ async def test_grouped_regex_fragments_match_the_same_scan(
         assert indexed.reads == reads
 
 
-async def test_grouped_regex_fragments_skip_legacy_on_decline() -> None:
+async def test_declined_regex_search_narrows_through_legacy_index() -> None:
     db = IndexedSQLiteVFS(decline=True)
     _seed_regex_documents(db)
     command, texts, _, stdout, code, _ = FIXTURE["regexCases"][0]
     assert await _shell(db, command) == (stdout, "", code)
     assert db.searches == [("/db", tuple(texts), False, False)]
-    assert not db.legacy and db.listings and db.reads
+    assert db.legacy == texts
+    assert sorted(db.reads) == [
+        "other",
+        "regex-a",
+        "regex-b",
+        "regex-both",
+        "regex-decoy",
+        "regex-fold",
+    ]
 
 
 @pytest.mark.parametrize("pattern", ["NEEDLE", "(NEEDLE)"])
