@@ -15,8 +15,6 @@
 import type { z } from 'zod'
 import { type Accessor, NOOPAccessor } from '../accessor/base.ts'
 import type { ConditionSupport, ReplaceRequest } from '../cache/types.ts'
-import type { CLI } from '../commands/cli/types.ts'
-import type { Command } from '../commands/config.ts'
 import { enotsup } from '../errors/fs.ts'
 import type { DeltaHook } from '../events/base.ts'
 import { closeQuietly } from '../io/stream.ts'
@@ -37,7 +35,7 @@ import type { StorageUsage } from './capacity.ts'
 import { WALK_LIMIT } from './constants.ts'
 import type { RedactedSchema } from './secrets.ts'
 import { redactedConfigDump } from './secrets.ts'
-import type { BatchStream, VFSStateBase, WriteResult } from './types.ts'
+import type { BatchStream, MountCommand, VFSStateBase, WriteResult } from './types.ts'
 import { type ConfigState, Effect, type Handed, Target } from './types.ts'
 
 // The accessor a driver that brings none runs over: the default Python's
@@ -51,12 +49,6 @@ const NO_ACCESSOR = new NOOPAccessor()
  * loader's check: the class identity may differ, the brand does not.
  */
 export const VFS_BRAND: unique symbol = Symbol.for('mirage.BaseVFS')
-
-/** The two registration forms a backend hands to a mount. */
-export type MountCommand = Command | CLI
-
-/** The grammar every registration carries. */
-export type MountCommandSpec = MountCommand['spec']
 
 /**
  * The facts a subclass that does not declare them as members hands the

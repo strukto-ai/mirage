@@ -115,13 +115,19 @@ import { norm } from '../../utils/path.ts'
 import { isUnsatisfiableRange, sliceWindow } from '../../utils/ranges.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
-import type { BaseVFS, MountCommand, MountCommandSpec } from '../../vfs/base.ts'
+import type { BaseVFS } from '../../vfs/base.ts'
 import { declared, declaredCalls, methodName } from '../../vfs/call.ts'
 import { WRITE_EFFECTS } from '../../vfs/constants.ts'
 import { DevVFS } from '../../vfs/dev/dev.ts'
 import { HistoryViewVFS } from '../../vfs/history/history.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
-import { Effect, type Handed, type WriteResult } from '../../vfs/types.ts'
+import {
+  Effect,
+  type Handed,
+  type MountCommand,
+  type MountCommandSpec,
+  type WriteResult,
+} from '../../vfs/types.ts'
 import type { OpKwargs, SessionAccess } from '../../view/types.ts'
 import {
   answered,

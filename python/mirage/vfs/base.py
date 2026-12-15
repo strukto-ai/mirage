@@ -20,7 +20,7 @@ from collections.abc import (
     Sequence,
 )
 from types import MappingProxyType
-from typing import Any, Protocol
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -48,26 +48,10 @@ from mirage.vfs.secrets import redacted_config_dump
 from mirage.vfs.types import (
     BatchStream,
     Effect,
+    MountCommand,
     Target,
     WriteResult,
 )
-
-
-class MountCommandSpec(Protocol):
-    """The read-only grammar shared by flat commands and CLI trees."""
-
-    @property
-    def name(self) -> str: ...
-
-    @property
-    def subcommands(self) -> tuple["MountCommandSpec", ...]: ...
-
-
-class MountCommand(Protocol):
-    """A command or CLI tree a backend hands to the mount for registration."""
-
-    @property
-    def spec(self) -> MountCommandSpec: ...
 
 
 class BaseVFS:
