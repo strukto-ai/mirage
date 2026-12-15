@@ -49,6 +49,22 @@ describe('RAMIndex', () => {
     expect(index.storedStat('/m/f', RAW, [], 61)).toEqual([Stored.PASS, null])
   })
 
+  it('drops live and free slots on clear and starts the next listing from scratch', () => {
+    const [index, rows] = store()
+    index.storedListing('/m', false, RAW, [], 1)
+    index.invalidateEntry('/m/d')
+    const token = String(index.refillToken())
+    index.clear()
+    expect(index).toHaveProperty('rows.length', 0)
+    expect(index).toHaveProperty('free.length', 0)
+    expect(index).toHaveProperty('decoded', undefined)
+    expect(index.get('/m/f')).toBeUndefined()
+    expect(index.setDir('/m', [], null, false, true, [], null, token, 2)).toBeNull()
+    index.setDir('/m', [['f', rows.f, false]], null, false, true, [], null, null, 2)
+    expect(index.storedListing('/m', false, RAW, [], 3)).toEqual([Stored.ROW, ['/m/f']])
+    expect(index.get('/m/f')).toBe(rows.f)
+  })
+
   it('keys a row whole through lone surrogates', () => {
     const index = new RAMIndex<Row>(60)
     const name = '\ud800-\udcff-😀'

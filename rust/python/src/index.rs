@@ -371,7 +371,6 @@ impl RAMIndex {
 
     fn clear(&mut self) {
         self.inner.clear();
-        self.settle();
     }
 
     /// A stat the stored listings answer under a view's terms: `(0, None)`

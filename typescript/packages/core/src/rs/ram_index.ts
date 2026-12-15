@@ -423,8 +423,10 @@ export class RAMIndex<R> {
   }
 
   clear(): void {
+    this.ask('clear', [])
+    this.rows.length = 0
+    this.free.length = 0
     this.decoded = undefined
-    this.change('clear', [])
   }
 
   /** A stat the stored listings answer under a view's terms. */

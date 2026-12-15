@@ -425,10 +425,10 @@ fn bury<'n, R>(
 
 /// The in-memory index: each path's row, each folder's listing and the
 /// tombstones a complete re-list diffs against. An invalidation in a large
-/// folder buries what changed since the last one, not every child. Rows are whatever the host
-/// keeps; the store reads only whether one is a directory, and hands back
-/// in `released` every row it lets go of. A folder holds its children by
-/// name, so a key's bytes are held once.
+/// folder buries what changed since the last one. The host keeps the rows
+/// and takes back individual replacements and removals in `released`.
+/// Clearing the entire store drops all rows together on both sides.
+/// A folder holds its children by name, so a key's bytes are held once.
 #[derive(Debug)]
 pub struct RAMIndex<R> {
     ttl: f64,
@@ -1061,12 +1061,14 @@ impl<R> RAMIndex<R> {
         }
     }
 
+    /// Drop the tables without collecting every slot for the host. Retire
+    /// refills in flight and never reuse a stamp a gate has already seen.
     pub fn clear(&mut self) {
-        self.observation += 1;
-        let rows = std::mem::take(&mut self.entries.table);
-        self.released.extend(rows.into_iter().map(|row| row.row));
-        self.listings.clear();
-        self.tombstones.clear();
+        *self = Self {
+            observation: self.observation + 1,
+            stamps: self.stamps,
+            ..Self::new(self.ttl)
+        };
     }
 }
 
@@ -1103,6 +1105,23 @@ mod tests {
                 now,
             )
             .unwrap()
+    }
+
+    #[test]
+    fn clear_drops_slot_storage_and_keeps_stamps_distinct() {
+        let mut store = RAMIndex::new(10.0);
+        set(&mut store, "/d", &[("f", false)], 0.0);
+        set(&mut store, "/d", &[("f", false)], 1.0);
+        let token = store.refill_token();
+        let stamp = store.stamps;
+        assert!(!store.released.is_empty());
+        store.clear();
+        assert_eq!(store.released.capacity(), 0);
+        assert!(store.get(b"/d/f").is_none());
+        assert!(!store.holds_subtree(b"/d"));
+        assert_ne!(store.refill_token(), token);
+        set(&mut store, "/d", &[("g", false)], 2.0);
+        assert!(store.stamps > stamp);
     }
 
     #[test]

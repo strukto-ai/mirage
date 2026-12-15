@@ -182,7 +182,7 @@ fn store_call(store: &mut RAMIndex<u32>, op: &str, args: &mut Args) -> Reply {
         }
         "clear" => {
             store.clear();
-            released(store)
+            Item::Nil
         }
         _ => return Err(format!("no index op {op}")),
     })
