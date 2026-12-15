@@ -45,7 +45,9 @@ class RecentChanges:
     what its mounts answered that long starts a program only once nothing
     another made there may still be held. Each change is numbered as it
     is noted, so a reader that took ``count`` before reading files asks
-    ``reached_since`` whether one has reached them since.
+    ``reached_since`` whether one has reached them since. A bounded
+    path history keeps older changes for readers beyond that window.
+    Every retained change predates all changes still in the window.
 
     Args:
         clock (Clock): the workspace's clock.
@@ -186,6 +188,6 @@ class RecentChanges:
             or self._expired_bytes > EXPIRED_PATH_BYTES
         ):
             oldest = next(iter(self._expired))
-            evicted, size = self._expired.pop(oldest)
-            self._expired_bytes -= size
+            evicted, evicted_size = self._expired.pop(oldest)
+            self._expired_bytes -= evicted_size
             self._forgotten = max(self._forgotten, evicted)

@@ -122,10 +122,11 @@ describe('RecentChanges', () => {
     expect(changes.reachedSince(count, ['/data/f'])).toBe(false)
   })
 
-  it.each(['/data/link', '/other/real'])('reaches the expired file spelling %s', (spelling) => {
+  it.each(['/data/link', '/other/real'])('reaches both spellings %s', (spelling) => {
     const clock = new ManualClock()
     const changes = new RecentChanges(clock, 1)
     changes.note(spelling)
+    expect(changes.reachedSince(0, ['/data/link', '/other/real'])).toBe(true)
     clock.advance(1)
     expect(changes.reachedSince(0, ['/data/link', '/other/real'])).toBe(true)
   })

@@ -2338,11 +2338,13 @@ class Dispatcher:
         scope_checked_at = count
         scope_clean = True
 
-        def unchanged(virtual: str) -> bool:
+        def unchanged_within_scope(virtual: str) -> bool:
             nonlocal scope_checked_at, scope_clean
             current_count = changes.count
-            if current_count != scope_checked_at:
-                scope_clean = not changes.reached_since(count, (scope,))
+            if scope_clean and current_count != scope_checked_at:
+                scope_clean = not changes.reached_since(
+                    scope_checked_at, (scope,)
+                )
                 scope_checked_at = current_count
             # The caller has confined the path to this scope. A dirty
             # subtree still permits individual files that no write reached.
@@ -2371,7 +2373,7 @@ class Dispatcher:
                 and self._namespace.try_mount_for(virtual) is mount
                 and not mount.retiring
                 and self._namespace.symlink_targets() is links
-                and unchanged(virtual)
+                and unchanged_within_scope(virtual)
                 and (
                     self._batch_readable(virtual, mount, caller)
                     if path is not None

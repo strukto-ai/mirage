@@ -160,7 +160,7 @@ async def test_search_reuses_a_clean_scope_at_the_same_sequence() -> None:
     ws = Workspace({"/db": (mount, MountMode.WRITE)}, clock=clock)
     a = PathSpec.from_str_path("/db/a")
     b = PathSpec.from_str_path("/db/b")
-    changes = ws._registry.changes
+    changes = ws.registry.changes
     token = set_current_session(SessionState(session_id="search"))
     try:
         before = changes.count
@@ -179,6 +179,10 @@ async def test_search_reuses_a_clean_scope_at_the_same_sequence() -> None:
             assert await batch.read(a) == b"apple"
             assert await batch.stat(b) is not None
             reached.assert_not_called()
+
+            changes.note("/elsewhere/later")
+            assert batch.covers_tree
+            assert await batch.read(a) == b"apple"
 
             await ws.vfs.write(a, b"changed")
             assert not batch.covers_tree

@@ -1880,10 +1880,10 @@ export class Dispatcher {
 
     let scopeCheckedAt = count
     let scopeClean = true
-    const unchanged = (virtual: string): boolean => {
+    const unchangedWithinScope = (virtual: string): boolean => {
       const currentCount = changes.count
-      if (currentCount !== scopeCheckedAt) {
-        scopeClean = !changes.reachedSince(count, [scope])
+      if (scopeClean && currentCount !== scopeCheckedAt) {
+        scopeClean = !changes.reachedSince(scopeCheckedAt, [scope])
         scopeCheckedAt = currentCount
       }
       // The caller has confined the path to this scope. A dirty subtree
@@ -1910,7 +1910,7 @@ export class Dispatcher {
         this.namespace.tryMountFor(virtual) === mount &&
         !mount.retiring &&
         this.namespace.symlinkTargets() === links &&
-        unchanged(virtual) &&
+        unchangedWithinScope(virtual) &&
         (path === undefined
           ? stage?.open !== true || stage.under(virtual).length === 0
           : this.batchReadable(virtual, mount, caller))

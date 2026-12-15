@@ -44,7 +44,9 @@ function overlaps(path: string, prefix: string): boolean {
  * answered that long starts a program only once nothing another made there
  * may still be held. Each change is numbered as it is noted, so a reader that
  * took `count` before reading files asks `reachedSince` whether one has
- * reached them since. Mirrors Python's `RecentChanges`.
+ * reached them since. A bounded path history keeps older changes for
+ * readers beyond that window. Every retained change predates all
+ * changes still in the window. Mirrors Python's `RecentChanges`.
  */
 export class RecentChanges {
   // Oldest first; slots before `head` are emptied as changes expire and

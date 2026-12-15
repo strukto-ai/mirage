@@ -143,12 +143,12 @@ it('reuses a clean search scope at the same sequence', async () => {
   const a = PathSpec.fromStrPath('/db/a')
   const b = PathSpec.fromStrPath('/db/b')
   const changes = ws.registry.changes
+  const reached = vi.spyOn(changes, 'reachedSince')
   try {
     await setCurrentSession(new SessionState({ sessionId: 'search' }), async () => {
       const before = changes.count
       const batch = await search(ws, '/db')
       for (let index = 0; index < 129; index++) changes.note(`/elsewhere/${String(index)}`)
-      const reached = vi.spyOn(changes, 'reachedSince')
       expect(batch.coversTree).toBe(true)
       clock.advance(1)
       expect(changes.reachedSince(before, ['/db'])).toBe(true)
@@ -159,12 +159,16 @@ it('reuses a clean search scope at the same sequence', async () => {
       await expect(batch.stat(b)).resolves.toBeInstanceOf(FileStat)
       expect(reached).not.toHaveBeenCalled()
 
+      changes.note('/elsewhere/later')
+      expect(batch.coversTree).toBe(true)
+      await expect(batch.read(a)).resolves.toEqual(encode('apple'))
+
       await ws.vfs.write(a.virtual, encode('changed'))
       expect(batch.coversTree).toBe(false)
       await expect(batch.read(a)).resolves.toBeNull()
-      reached.mockRestore()
     })
   } finally {
+    reached.mockRestore()
     await ws.close()
   }
 })

@@ -123,11 +123,12 @@ def test_a_change_before_the_count_reaches_nothing_read_after_it():
 
 
 @pytest.mark.parametrize("spelling", ["/data/link", "/other/real"])
-def test_either_expired_spelling_of_a_read_file_is_reached(spelling):
+@pytest.mark.parametrize("age", [0, 1])
+def test_either_spelling_of_a_read_file_is_reached(spelling, age):
     clock = ManualClock()
     changes = RecentChanges(clock, 1)
     changes.note(spelling)
-    clock.advance(1)
+    clock.advance(age)
     assert changes.reached_since(0, ["/data/link", "/other/real"])
 
 
