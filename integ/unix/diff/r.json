@@ -104,7 +104,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "mkdir -p /data/crs/x && echo a > /data/crs/x/f && (cd /data/crs && diff -rs x x; echo rc=$?; diff -rs x ./x/; echo rc=$?; diff -s x/f ./x/f; echo rc=$?)",
+      "command": "mkdir -p /data/diff_rs_same/x && echo a > /data/diff_rs_same/x/f && (cd /data/diff_rs_same && diff -rs x x; echo rc=$?; diff -rs x ./x/; echo rc=$?; diff -s x/f ./x/f; echo rc=$?)",
       "expect": {
         "exit": 0,
         "stdout": "rc=0\nrc=0\nFiles x/f and ./x/f are identical\nrc=0\n",

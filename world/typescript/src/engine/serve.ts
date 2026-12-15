@@ -150,12 +150,31 @@ export async function serve(sim: Sim, argv: string[] = process.argv.slice(2)): P
     arms: ports,
   })
   for (const a of started.announces) emit(a)
+  let ending = false
   const bye = (): void => {
+    if (ending) return
+    ending = true
     void started.close().then(() => {
       process.exit(0)
     })
   }
   process.on('SIGINT', bye)
   process.on('SIGTERM', bye)
+  stopWithStdin(bye)
   return started
+}
+
+/**
+ * Call `stop` once this process's standard input closes, when the process that
+ * started it set `SIMWORLD_STOP_WITH_STDIN=1` and holds that input open. The
+ * system closes it however the holder ends, a signal it does not handle or a
+ * SIGKILL included, so a sim never outlives the process that owns it. Opt-in,
+ * since a sim started in the background by a shell reads an input that is
+ * already closed.
+ */
+export function stopWithStdin(stop: () => void): void {
+  if (process.env.SIMWORLD_STOP_WITH_STDIN !== '1') return
+  process.stdin.on('end', stop)
+  process.stdin.on('error', stop)
+  process.stdin.resume()
 }

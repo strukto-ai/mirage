@@ -72,6 +72,41 @@
         "s",
         "f"
       ]
+    },
+    {
+      "id": "csplit_q_suppresses_sizes",
+      "seq": 14490258,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "gridfs",
+        "s3-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(mkdir -p /data/quiet-csplit && printf 'left\\nright\\n' > /data/quiet-csplit/input && cd /data/quiet-csplit && csplit -q input 2; cat xx00 xx01)",
+      "expect": {
+        "exit": 0,
+        "stdout": "left\nright\n",
+        "stderr": ""
+      },
+      "flags": [
+        "q"
+      ]
     }
   ]
 }

@@ -73,7 +73,7 @@ export interface CommitFacts {
 // The presets this build renders, and the real git presets it refuses by
 // name rather than calling invalid.
 const PRESET_KINDS = ['oneline', 'short', 'medium', 'full', 'fuller', 'raw']
-const UNSUPPORTED_PRESETS = ['email', 'mboxrd', 'reference']
+const UNSUPPORTED_PRESETS = ['email', 'mboxrd']
 const HEX_DIGITS = /[0-9a-fA-F]/
 
 /** Ref labels per commit id, for %d/%D. */
@@ -118,12 +118,14 @@ export interface CommitDisplay {
  * @throws UnsupportedPrettyError for a real git preset this build lacks
  * @throws BadPrettyError for a name git itself would refuse
  */
-export function parsePretty(value: string): LogFormat {
+export function parsePretty(value: string, dated = false): LogFormat {
   if (value.startsWith('format:')) return { kind: 'format', template: value.slice(7) }
   if (value.startsWith('tformat:')) return { kind: 'tformat', template: value.slice(8) }
   // A bare % string is tformat; so is the empty string, which renders
   // every commit as nothing and therefore prints nothing at all.
   if (value.includes('%') || value === '') return { kind: 'tformat', template: value }
+  if (value === 'reference')
+    return { kind: 'tformat', template: dated ? '%h (%s, %ad)' : '%h (%s, %as)' }
   if (PRESET_KINDS.includes(value)) return { kind: value, template: null }
   if (UNSUPPORTED_PRESETS.includes(value)) throw new UnsupportedPrettyError(value)
   throw new BadPrettyError(value)
@@ -350,6 +352,7 @@ export function renderTemplate(
   date: DateMode = DEFAULT_DATE,
   mailmap: readonly MailmapEntry[] = [],
   parents: readonly string[] | null = null,
+  notes = '',
 ): string {
   const labels = decor?.get(commit.oid) ?? []
   const out: string[] = []
@@ -362,7 +365,8 @@ export function renderTemplate(
       continue
     }
     const marker = template[i + 1] ?? ''
-    const expanded = simplePlaceholder(marker, commit, length, labels, parents)
+    const expanded =
+      marker === 'N' ? notes : simplePlaceholder(marker, commit, length, labels, parents)
     if (expanded !== null) {
       out.push(expanded)
       i += 2
@@ -416,6 +420,16 @@ function simplePlaceholder(
       return shown.map((p) => short(p, length)).join(' ')
     case 's':
       return subjectFolded(commit.message)
+    case 'f': {
+      const line = commit.message.replace(/^[ \t\r\n]+/, '').split('\n', 1)[0] ?? ''
+      const clean = line
+        .replace(/[^a-zA-Z0-9_.]+/g, '-')
+        .replace(/^-/, '')
+        .replace(/\.{2,}/g, '.')
+      let end = clean.length
+      while (end > 0 && (clean[end - 1] === '.' || clean[end - 1] === '-')) end--
+      return clean.slice(0, end)
+    }
     case 'b':
       return body(commit.message)
     case 'B':
@@ -493,12 +507,13 @@ export function commitHeader(
   width: number,
   decor: Decorations | null,
   parents: readonly string[] | null = null,
+  terminator = '\n',
 ): string {
   const fmt = display.pretty
   const decorated = display.decorate !== Decoration.NONE
   if (fmt.kind === 'oneline') {
     const length = display.abbrevCommit ? width : FULL_SHA
-    return `${decorated ? renderTemplate('%h%d %s', commit, length, decor) : oneline(commit, length)}\n`
+    return `${decorated ? renderTemplate('%h%d %s', commit, length, decor) : oneline(commit, length)}${terminator}`
   }
   if (TEMPLATE_KINDS.includes(fmt.kind)) {
     const text = renderTemplate(
@@ -511,7 +526,7 @@ export function commitHeader(
       parents,
     )
     if (fmt.kind === 'tformat') {
-      return fmt.template === null || fmt.template === '' ? '' : `${text}\n`
+      return fmt.template === null || fmt.template === '' ? '' : text + terminator
     }
     return text
   }

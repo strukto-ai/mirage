@@ -132,7 +132,8 @@ jobs:
         include:
           - leg: cli
             typecheck: true
-            # This leg's tests take ~7s; rest already spends ~330s testing.
+            # The server and Worker tests run with CLI. This leg already
+            # builds Cloudflare for typecheck and has room alongside examples.
             examples: true
     services:
       redis:
@@ -150,7 +151,9 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       postgres:
-        image: postgres:16
+        # Only the node package's SQL tests use Postgres. Keep POSTGRES_URL
+        # on every leg so moving a test without its service fails loudly.
+        image: ${{ matrix.leg == 'rest' && 'postgres:16' || '' }}
         env:
           POSTGRES_USER: mirage
           POSTGRES_PASSWORD: mirage
@@ -199,9 +202,16 @@ jobs:
         working-directory: typescript
         run: pnpm --filter @struktoai/mirage-core build
 
+      # The other packages never import Cloudflare. Building it here as
+      # well optimized the same SDKs twice on a cold cache.
+      - name: Build the remaining packages for their unit tests
+        if: matrix.leg == 'rest'
+        working-directory: typescript
+        run: pnpm -r --fail-if-no-match --filter './packages/*' --filter '!@struktoai/mirage-cloudflare' build
+
       - name: Build TypeScript packages
         id: build
-        if: ${{ !startsWith(matrix.leg, 'core-') }}
+        if: matrix.typecheck
         working-directory: typescript
         run: pnpm -r build
 

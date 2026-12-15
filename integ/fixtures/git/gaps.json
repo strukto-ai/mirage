@@ -16,6 +16,7 @@
   "reflog main",
   "log --format=%aN",
   "log --format=%an,%ae,%aN,%aE,%cN,%cE",
+  "rev-list --no-commit-header --format=%an,%ae,%aN,%aE,%cn,%ce,%cN,%cE HEAD",
   "log --mailmap --format=%aN",
   "log --no-mailmap --format=%aN",
   "log --use-mailmap --pretty=full",

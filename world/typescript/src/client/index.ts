@@ -12,9 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-export type { JsonValue } from '../engine/types.ts'
+export type { JsonValue, RunSnapshot } from '../engine/types.ts'
 export { PACKAGE } from '../paths.ts'
 export { RUN_TOKENS, RUN_TOKEN_ENV, Sim, command, start } from './process.ts'
 export type { CommandOptions, StartOptions } from './process.ts'
 export { Run, runToken } from './run.ts'
-export type { Where } from './run.ts'
+export type { ResetOptions, Where } from './run.ts'
+export { Task } from './task.ts'
+export type { TaskOptions } from './task.ts'

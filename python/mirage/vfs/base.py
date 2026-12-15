@@ -822,14 +822,18 @@ class BaseVFS:
                 asked once per directory.
             text (str): plain text every match holds, never a pattern:
                 the pattern or each -e of grep and rg, or for a regex a
-                fixed piece of at least three characters every match
-                contains. Asked once per text; a file any answer holds
-                is read.
+                fixed piece every match contains: at least three
+                characters, or two where rg cuts a caseless text at a
+                letter whose case fold leaves ASCII. Asked once per text;
+                a file any answer holds is read. Answer None for a text
+                too short to answer completely.
             whole_word (bool): True under -w or -x with a plain-text
                 pattern, where ``text`` is a whole word of every match;
                 False otherwise, where it may sit inside a word.
             ignore_case (bool): True under -i, and under rg -S with a
-                lowercase pattern; folding case when False is fine.
+                lowercase pattern, where ASCII letters compare without
+                case whatever the store's locale; folding case when False
+                is fine.
         """
         return None
 

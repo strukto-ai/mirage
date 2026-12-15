@@ -104,6 +104,88 @@
         "stdout": "",
         "stderr": ""
       }
+    },
+    {
+      "id": "xxd_short_help_and_version",
+      "seq": 14490256,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "xxd -h 2>&1 | grep -q 'Usage:'; echo help=$?; xxd -h -v -h 2>/dev/null; echo rc=$?; xxd -v -c 2>&1 | grep -q '^xxd '; echo version=$?; xxd -v -h -v 2>/dev/null; echo rc=$?; printf x | xxd -i -n -v; xxd -cols -h -v 2>/dev/null; echo value=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "help=0\nrc=1\nversion=0\nrc=0\nunsigned char _v[] = {\n  0x78\n};\nunsigned int _v_len = 1;\nvalue=0\n",
+        "stderr": ""
+      },
+      "flags": [
+        "h",
+        "v",
+        "c",
+        "i",
+        "n"
+      ]
+    },
+    {
+      "id": "xxd_reverse_rejects_include_and_little_endian",
+      "seq": 14490257,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf '6162\\n' | xxd -ri; echo rc=$?; printf '6162\\n' | xxd -er; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=255\nrc=255\n",
+        "stderr": "xxd: Sorry, cannot revert this type of hexdump\nxxd: Sorry, cannot revert this type of hexdump\n"
+      },
+      "flags": [
+        "r",
+        "i",
+        "e"
+      ]
     }
   ]
 }

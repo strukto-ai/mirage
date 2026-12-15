@@ -21,8 +21,14 @@ import { Minter } from './mint.ts'
 import { RunPool } from './db.ts'
 import type { SimConfig } from './config.ts'
 import type { Route, Router } from './route.ts'
-import type { RunSnapshot } from './snapshot.ts'
-import type { Announce, JsonValue, MintSharing, Reply, ResetResponse } from './types.ts'
+import type {
+  Announce,
+  JsonValue,
+  MintSharing,
+  Reply,
+  ResetResponse,
+  RunSnapshot,
+} from './types.ts'
 
 // A listener a sim serves BESIDE its HTTP one: mail's IMAP and SMTP sockets,
 // hf_hub's MCP endpoint.
@@ -46,11 +52,12 @@ export interface RowsWritten {
   // rather than one carrying the first caller's clock.
   extras: Record<string, JsonValue>
   epoch: string | undefined
-  // The folder this server reads its fixtures from. Passed rather than
-  // imported, because `--fixture-root` moves it: a sim that expands a
-  // `sourceDir` into file rows (github, hf_hub) has to read the tree under
-  // the root this SERVER was launched with.
-  fixtureRoot: string
+  // The files beside the world's tables, by their path inside it: what a row
+  // names and the sim turns into rows (a repository's tree, a file's bytes, a
+  // mail manifest). A reset has its world's; a rows call carries none, so a
+  // row it writes that names a file is refused. A sim reads them here and
+  // keeps what it needs in its rows: a run reads no file after it loads.
+  files: ReadonlyMap<string, Buffer>
 }
 
 // What a service implements. Everything else in the engine is machinery around

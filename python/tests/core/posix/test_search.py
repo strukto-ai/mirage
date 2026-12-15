@@ -18,5 +18,6 @@ from mirage.core.posix.search import grep_command
 def test_grep_command_quotes_the_text_and_every_scope():
     assert grep_command("it's", ["data/a b"], True) == (
         "env LC_ALL=C grep --dereference-recursive --devices=skip -lF "
-        "--null -i -e 'it'\\''s' -- 'data/a b'"
+        r"""--null -e "$(printf '\377\376\n\376\377')" """
+        "-i -e 'it'\\''s' -- 'data/a b'"
     )

@@ -128,6 +128,45 @@ COLOR_OPTIONS = (
 )
 
 DIFF_OPTIONS = (
+    Argument(
+        "-w",
+        "--ignore-all-space",
+        action="store_true",
+        help="Ignore all whitespace within lines",
+    ),
+    Argument(
+        "-b",
+        "--ignore-space-change",
+        action="store_true",
+        help="Ignore changes in the amount of whitespace",
+    ),
+    Argument(
+        "--ignore-space-at-eol",
+        action="store_true",
+        help="Ignore whitespace at line endings",
+    ),
+    Argument(
+        "--ignore-cr-at-eol",
+        action="store_true",
+        help="Ignore carriage returns at line endings",
+    ),
+    Argument(
+        "-R", action="store_true", help="Swap the two sides of the comparison"
+    ),
+    Argument("--stat-width", help="Set the total width of the diffstat table"),
+    Argument(
+        "-z", action="store_true", help="Use NUL delimiters and unquoted paths"
+    ),
+    Argument(
+        "--patch-with-stat",
+        action="store_true",
+        help="Show a patch and diffstat",
+    ),
+    Argument(
+        "--patch-with-raw",
+        action="store_true",
+        help="Show a patch and raw changes",
+    ),
     *COLOR_OPTIONS,
     Argument(
         "--diff-filter",
@@ -160,7 +199,14 @@ DIFF_OPTIONS = (
         action="store_true",
         help="Show whole functions as diff context",
     ),
-    Argument("-U", "--unified", type="int", help="Number of context lines"),
+    Argument(
+        "-U",
+        "--unified",
+        nargs="?",
+        attached_only=True,
+        metavar="n",
+        help="Show a patch with <n> lines of context",
+    ),
     Argument(
         "--name-status",
         action="store_true",
@@ -191,7 +237,9 @@ DIFF_OPTIONS = (
         action="store_true",
         help="Summarize creations, deletions and mode changes",
     ),
-    Argument("-p", "--patch", action="store_true", help="Show the patch"),
+    Argument(
+        "-p", "-u", "--patch", action="store_true", help="Show the patch"
+    ),
     Argument(
         "-s",
         "--no-patch",
@@ -217,6 +265,18 @@ DIFF_OPTIONS = (
     Argument("--raw", action="store_true", help="Show the raw diff format"),
 )
 
+ABBREV_OPTIONS = (
+    Argument(
+        "--abbrev",
+        nargs="?",
+        attached_only=True,
+        help="Abbreviate ids to this many digits",
+    ),
+    Argument(
+        "--no-abbrev", action="store_true", help="Show whole ids in --raw"
+    ),
+)
+
 # Where a comparison answers by exit status, and takes the id width.
 DIFF_RESULT_OPTIONS = (
     Argument(
@@ -229,15 +289,7 @@ DIFF_RESULT_OPTIONS = (
         action="store_true",
         help="Exit 1 if there are differences",
     ),
-    Argument(
-        "--abbrev",
-        nargs="?",
-        attached_only=True,
-        help="Abbreviate ids to this many digits",
-    ),
-    Argument(
-        "--no-abbrev", action="store_true", help="Show whole ids in --raw"
-    ),
+    *ABBREV_OPTIONS,
 )
 
 # git's optional-value form: a bare --decorate is short, and a detached
@@ -1068,8 +1120,25 @@ GIT = CLI(
                         help="Count selected lines in each matching file",
                     ),
                     Argument(
+                        "-o",
+                        "--only-matching",
+                        action="store_true",
+                        help="Print each matching fragment",
+                    ),
+                    Argument(
+                        "--column",
+                        action="store_true",
+                        help="Prefix matches with their byte column",
+                    ),
+                    Argument(
+                        "--no-line-number",
+                        action="store_true",
+                        help="Suppress line numbers",
+                    ),
+                    Argument(
                         "-l",
                         "--files-with-matches",
+                        "--name-only",
                         action="store_true",
                         help="Show only matching filenames",
                     ),
@@ -2002,6 +2071,32 @@ GIT = CLI(
                 arguments=(
                     *LOG_OPTIONS,
                     *COLOR_OPTIONS,
+                    *ABBREV_OPTIONS,
+                    Argument(
+                        "--parents",
+                        action="store_true",
+                        help="Print parent ids after each commit",
+                    ),
+                    Argument(
+                        "--no-commit-header",
+                        action="store_true",
+                        help="Skip commit headers for a custom format",
+                    ),
+                    Argument(
+                        "--abbrev-commit",
+                        action="store_true",
+                        help="Show abbreviated commit ids",
+                    ),
+                    Argument(
+                        "--no-abbrev-commit",
+                        action="store_true",
+                        help="Show full commit ids",
+                    ),
+                    Argument(
+                        "--quiet",
+                        action="store_true",
+                        help="Suppress commit output",
+                    ),
                     Argument(
                         "--count",
                         action="store_true",
@@ -2279,6 +2374,7 @@ GIT = CLI(
                 arguments=(
                     *LOG_OPTIONS,
                     *MAILMAP_OPTIONS,
+                    *ABBREV_OPTIONS,
                     *DIFF_OPTIONS,
                     REVISION,
                 ),
@@ -2288,6 +2384,7 @@ GIT = CLI(
                 description="Show a commit and its diff",
                 arguments=(
                     *SHOW_OPTIONS,
+                    *ABBREV_OPTIONS,
                     *DECORATE_OPTIONS,
                     REVISION,
                 ),

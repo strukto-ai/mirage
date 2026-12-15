@@ -20,6 +20,21 @@ from tests.commands.cli.builtin.git.conftest import mounted_rw
         "show-ref main",
         "rev-list --all --count",
         "rev-list HEAD",
+        "rev-list --graph --oneline --abbrev=10 -2 HEAD",
+        "rev-list --parents --oneline --no-abbrev-commit HEAD",
+        "rev-list --boundary HEAD~2..HEAD",
+        "rev-list --format=%s -2 HEAD",
+        "rev-list --no-commit-header --pretty=format:%h/%s -2 HEAD",
+        "rev-list --pretty=short -1 HEAD",
+        "rev-list --quiet --count HEAD",
+        "rev-list --graph --count HEAD",
+        "log --graph --oneline -z -2 --name-status",
+        "log --graph --format=%s -z -1 --numstat",
+        "log --graph --oneline -z -1 --raw -p",
+        "log -2 --format=%h/%T/%t/%f/%N",
+        "log --boundary --oneline HEAD~2..HEAD",
+        "log --boundary --pretty=short HEAD~2..HEAD",
+        "log --diff-filter=m --format=%s --name-only -1",
         "log -1 --date=iso --format=%ad",
         "log -1 --date=iso-strict --format=%ad",
         "log -1 --format=%aI%n%ai%n%cI%n%ci",
@@ -29,9 +44,17 @@ from tests.commands.cli.builtin.git.conftest import mounted_rw
         "branch -a -vv",
         "show --name-status --format= HEAD",
         "show --summary --format=%h HEAD",
+        "show -s --pretty=reference --date=unix HEAD",
+        "show --abbrev=10 --format=%h/%p --raw HEAD",
         "diff-tree --no-commit-id --name-only -r HEAD",
         "diff-tree HEAD",
         "diff-tree -r HEAD",
+        "grep -Fon --column -e on -e one -- a.txt",
+        "grep -on --column -e ^o -e ne -- a.txt",
+        "grep -ow --cached -e one -e two",
+        "grep --heading --break -n -e one -e two HEAD",
+        "grep --untracked --cached one",
+        "grep --threads=-1 one",
     ],
 )
 async def test_reads_match_git(git_ws, repo_path, command):
@@ -120,6 +143,11 @@ def inspection_repos(tmp_path_factory):
         (name, command)
         for name in ("gaps", "merge-base", "branch")
         for command in json.loads(GAPS.with_name(name + ".json").read_text())
+    ]
+    + [
+        ("gaps", "grep -n -B1 -A2 return -- f.c functions.c"),
+        ("gaps", "grep -o -C2 -m2 -e return -e void -- functions.c"),
+        ("gaps", "grep --untracked --no-exclude-standard ignored debug.log"),
     ],
 )
 async def test_inspection_forms_match_git(inspection_repos, fixture, command):

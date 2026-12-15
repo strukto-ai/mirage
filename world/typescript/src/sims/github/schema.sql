@@ -35,11 +35,11 @@ CREATE TABLE "GithubRepo" (
   -- Answer /contents listings with GitHub's truncation marker, which is a
   -- property of the repository as the fixture declares it, not of a request.
   "truncated" BOOLEAN NOT NULL DEFAULT false,
-  -- Directory under integ/fixtures/ whose files are this repository's contents,
-  -- or "" for a metadata-only repository. A fixture cannot state 120 files of
-  -- sample source as JSON and stay reviewable, so it names the directory and
-  -- afterSeed walks it into GithubFile rows. This is also the column the
-  -- python sim's `--repo owner/name=<dir>` flag set.
+  -- Folder of the world whose files are this repository's contents, by its
+  -- path inside it, or "" for a metadata-only repository. A fixture cannot
+  -- state 120 files of sample source as JSON and stay reviewable, so it names
+  -- the folder and afterRows walks it into GithubFile rows. This is also the
+  -- column the python sim's `--repo owner/name=<dir>` flag set.
   "sourceDir" TEXT NOT NULL DEFAULT '',
   -- The branch that directory loads into, for a fixture whose repository has a
   -- second branch: the python sim spelled this `:into=<branch>`.

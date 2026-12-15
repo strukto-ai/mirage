@@ -15,7 +15,10 @@
 from collections.abc import Awaitable, Callable
 
 from mirage.accessor.notion import NotionAccessor
+from mirage.commands.cli.constants import CLAP_EXIT
+from mirage.commands.cli.refusal import clap_conflict
 from mirage.commands.config import Context
+from mirage.commands.spec.flag_view import FlagView, spec_flag_names
 from mirage.core.notion.client import NotionAPIError
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -138,6 +141,22 @@ async def guarded(
         tuple[ByteSource | None, IOResult]: the verb's own output, or the
             rendered failure.
     """
+    if ctx.spec:
+        fl = FlagView(ctx.flags, ctx.spec)
+        names = fl.typed_order(*spec_flag_names(ctx.spec))
+        modes = [
+            "--" + name
+            for name in names
+            if name in ("json", "plain") and fl.as_bool(name)
+        ]
+        if len(modes) == 2:
+            used = ["--" + name.replace("_", "-") for name in names]
+            verbs = ctx.argv[:1] if ctx.spec.name == "whoami" else ctx.argv[:2]
+            prog = " ".join((ctx.cli_name or "ntn", *verbs))
+            error = clap_conflict(
+                prog, ctx.spec, modes[0], modes[1], used, len(texts)
+            )
+            return None, IOResult(stderr=error.encode(), exit_code=CLAP_EXIT)
     try:
         return await fn(accessor, paths, texts, ctx)
     except NotionAPIError as failed:

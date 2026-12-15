@@ -79,13 +79,15 @@ CREATE TABLE "SlackFile" (
   -- Both DERIVED, so the fixture does not state them: `timestamp` is the
   -- message ts floored, and `size` is the byte length of `content` or of the
   -- file `contentPath` names. Baking them into the fixture would let a changed
-  -- content file leave a stale size behind; afterSeed recomputes on every seed.
+  -- content file leave a stale size behind; afterRows recomputes on every seed.
   "size" INTEGER NOT NULL DEFAULT 0,
   "timestamp" INTEGER NOT NULL DEFAULT 0,
   "content" TEXT NOT NULL DEFAULT '',
+  -- A file of the world, by its path inside it, holding the bytes.
   "contentPath" TEXT,
-  -- The bytes of a file shared through files.completeUploadExternal, which
-  -- `content` (text) cannot hold. A fixture file never sets it.
+  -- The bytes of a file shared through files.completeUploadExternal, or of the
+  -- file `contentPath` names, read once as the world loads; `content` (text)
+  -- cannot hold either.
   "blob" BLOB,
   "seq" INTEGER NOT NULL,
   PRIMARY KEY ("tenant", "id")

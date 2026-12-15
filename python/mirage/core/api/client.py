@@ -33,6 +33,8 @@ from tenacity import (
 )
 from yarl import URL
 
+from mirage.bridge.sync import BLOCKED, soon
+from mirage.concurrency.limiter import on_loop
 from mirage.core.api.constants import DEFAULT_TIMEOUT
 from mirage.core.api.errors import ApiError, ResponseTooLargeError
 from mirage.io.cooperative import CHUNK_SIZE, chunks
@@ -188,7 +190,7 @@ class SessionPool:
                 and self._loop is not None
                 and not self._loop.is_closed()
             ):
-                asyncio.run_coroutine_threadsafe(stale.close(), self._loop)
+                soon(self._loop, stale.close())
             self._session = None
         if self._session is None:
             self._session = aiohttp.ClientSession(timeout=self._timeout)
@@ -204,10 +206,16 @@ class SessionPool:
         if self._holders > 1:
             self._holders -= 1
             return
-        if self._session is not None and not self._session.closed:
-            await self._session.close()
-        self._session = None
-        self._loop = None
+        session, self._session = self._session, None
+        loop, self._loop = self._loop, None
+        if session is None or session.closed:
+            return
+        if loop is None or loop.is_closed():
+            await session.close()
+        elif loop in BLOCKED or not loop.is_running():
+            soon(loop, session.close())
+        else:
+            await on_loop(session.close(), loop)
 
 
 SessionArg = aiohttp.ClientSession | SessionPool | None

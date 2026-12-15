@@ -542,7 +542,7 @@ jobs:
   # mirage._rs that pull requests restore from main's cache.
   typescript-build:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true' || needs.changes.outputs.hosting == 'true' || needs.changes.outputs.cloudflare == 'true' || needs.changes.outputs.database == 'true' || needs.changes.outputs.fuse == 'true' || needs.changes.outputs.observability == 'true' || needs.changes.outputs.runtime == 'true') }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true' || needs.changes.outputs.hosting == 'true' || needs.changes.outputs.cloudflare == 'true' || needs.changes.outputs.database == 'true' || needs.changes.outputs.fuse == 'true' || needs.changes.outputs.observability == 'true' || needs.changes.outputs.runtime == 'true' || needs.changes.outputs.shared_full == 'true') }}
     name: TypeScript build bootstrap
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -553,6 +553,7 @@ jobs:
         uses: ./.github/actions/setup-node-pnpm
         with:
           node-version: '24'
+          save-sdk-cache: 'true'
 
       # After a change under rust/, each job that waits for this one compiled
       # mirage._rs for itself: a minute and a half in some twenty jobs, from
@@ -611,11 +612,11 @@ jobs:
   # minutes on setup for half a minute of cases on the two hosts. It runs
   # last, against the postgres, chroma, qdrant and mongodb fleet both hosts
   # share, and its settings stay on its own steps, so nothing before it sees
-  # them. Either filter starts the job and every step runs: the two were
-  # set together on nine pull request runs in ten.
+  # them. Either filter runs the entire job, so a green record of either
+  # on the merged tree covers both.
   integ-hosting:
     needs: [changes, typescript-build]
-    if: ${{ !cancelled() && (needs.changes.outputs.hosting != 'tested' || needs.changes.outputs.database != 'tested') && (github.event_name != 'pull_request' || needs.changes.outputs.hosting == 'true' || needs.changes.outputs.database == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.hosting != 'tested' && needs.changes.outputs.database != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hosting == 'true' || needs.changes.outputs.database == 'true') }}
     name: integ-hosting, integ-interrupt and integ-database
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -721,6 +722,7 @@ jobs:
       - uses: ./.github/actions/setup-node-pnpm
         with:
           node-version: '24'
+          build-wasm: 'false'
       - name: Install TypeScript dependencies
         working-directory: typescript
         # Reuse dist/generated from this run. Build the native addon explicitly:
@@ -857,6 +859,7 @@ jobs:
       - uses: ./.github/actions/setup-node-pnpm
         with:
           node-version: '24'
+          build-wasm: 'false'
       - name: Install TypeScript dependencies
         working-directory: typescript
         run: pnpm install --frozen-lockfile=false --ignore-scripts
@@ -864,11 +867,13 @@ jobs:
         with:
           name: integ-typescript-dist
           path: typescript/packages
-      # The test worker runs the Cloudflare package's source, whose Monty
-      # bundle is generated.
-      - name: Bundle the Cloudflare package's Monty runtime
+      # The worker loads source. The bootstrap's copy-generated.mjs put the
+      # same JS and wasm in dist, including the optimized Monty core.
+      - name: Reuse the Cloudflare build's Monty runtime
         working-directory: typescript/packages/cloudflare
-        run: node scripts/bundle-monty.mjs
+        run: |
+          mkdir -p src/generated
+          cp dist/generated/monty.* src/generated/
       # The corpus's targets for every built-in CLI on a Cloudflare worker
       # (workerd under wrangler dev), each line over the server API.
       - name: Assert the Cloudflare groups preserve full coverage
@@ -1225,13 +1230,10 @@ jobs:
             -p "$WASI_BUILD.zip" -O /tmp/wasi-build.zip
           unzip -q /tmp/wasi-build.zip -d /tmp/cpython-wasi
 
-      # One runner process per target, four at a time: a runner's
-      # --target-jobs lanes share one core, and the battery is CPU-bound
-      # there. shard.py splits the targets this host runs across the shard
-      # jobs by measured seconds (integ/ci/shard_seconds.json), leaving out
-      # the services --allow-skip names (other jobs provision and run
-      # those), and prints each target's time at the end, which is what to
-      # read before changing --procs, the shard count or that table. The
+      # Four processes use the runner's four cores. shard.py splits the
+      # targets by measured seconds (integ/ci/shard_seconds.json), leaving
+      # out the services other jobs provision. Short independent targets
+      # share startup and corpus validation after the split. The
       # http facet rides the same split: its fixture server is a TypeScript
       # fake the adapter starts, and this python-host job already has
       # node for it.
@@ -1445,10 +1447,9 @@ jobs:
   # TiDB Cloud Filesystem runs on the open-source drive9 server, so both
   # hosts' batteries reach the same REST API on a server built here at a
   # pinned commit over a local TiDB, with large files on its local object
-  # store. The event batteries follow on the same runner: they poll and
-  # wait on deliveries, so they stay off integ-data's Nextcloud corpus, and
-  # this job has already set up both hosts and built the packages they
-  # load. The notion battery rides with them for its node fake.
+  # store. Both hosts run in the background while the event tests poll
+  # their own services. Neither event delivery nor the Notion cases touch
+  # drive9. Wait for both batteries even if another step fails.
   integ-tidb-filesystem:
     needs: [changes, typescript-build]
     if: ${{ !cancelled() && needs.changes.outputs.battery != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true') }}
@@ -1541,7 +1542,7 @@ jobs:
 
       - uses: ./.github/actions/integ-battery-setup
         with:
-          start-services: "false"
+          services: none
           typescript-build-artifact: integ-typescript-dist
 
       - name: Run declarative battery on tidb-filesystem (typescript, background)
@@ -1549,25 +1550,32 @@ jobs:
           integ/scripts/background.sh start tidb-filesystem-ts \
             'cd integ && pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts --target tidb-filesystem --strict'
 
-      - name: Run declarative battery on tidb-filesystem (python)
-        run: ./python/.venv/bin/python integ/runners/python/main.py --target tidb-filesystem --strict
-
-      - name: Wait for the typescript battery
-        if: ${{ !cancelled() }}
-        run: integ/scripts/background.sh wait tidb-filesystem-ts
-
-      - name: Show the drive9 log
-        if: failure()
-        run: tail -200 "$RUNNER_TEMP/drive9.log"
-
-      - name: Start fake Notion API
-        if: ${{ !cancelled() }}
-        working-directory: integ
+      - name: Run declarative battery on tidb-filesystem (python, background)
         run: |
-          nohup ./node_modules/.bin/tsx ../world/typescript/src/cli.ts serve notion --fixture-root fixtures --port 5091 > /tmp/notionsrv.log 2>&1 &
-          for i in $(seq 1 30); do grep -q "NOTION_URL=" /tmp/notionsrv.log && break; sleep 1; done
-          cat /tmp/notionsrv.log
-          echo "NOTION_URL=http://127.0.0.1:5091" >> "$GITHUB_ENV"
+          integ/scripts/background.sh start tidb-filesystem-py \
+            './python/.venv/bin/python integ/runners/python/main.py --target tidb-filesystem --strict'
+
+      # Each sim announces its URL after binding its own port. A missing URL
+      # would silently skip the corresponding event cases.
+      - name: Start the Notion and event servers
+        if: ${{ !cancelled() }}
+        working-directory: world/typescript
+        run: |
+          log="$RUNNER_TEMP/events-fakes.log"
+          services=(NOTION GWS DROPBOX BOX ONEDRIVE AIRTABLE)
+          : > "$log"
+          # Keep the fakes' disposable SQLite databases in memory as in integ-battery-setup.
+          TMPDIR=/dev/shm nohup ./node_modules/.bin/tsx src/cli.ts launch \
+            --config ../../integ/ci/events-fakes.json --fixture-root ../../integ/fixtures > "$log" 2>&1 &
+          pid=$!
+          for i in $(seq 1 60); do
+            if [ "$(grep -c '_URL=' "$log")" -ge "${#services[@]}" ] || ! kill -0 "$pid" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          cat "$log"
+          for service in "${services[@]}"; do
+            grep -E "^${service}_URL=http://127[.]0[.]0[.]1:[0-9]+$" "$log" >> "$GITHUB_ENV" || exit 1
+          done
 
       - name: Run notion integ (mock server, JSON harness)
         if: ${{ !cancelled() }}
@@ -1607,84 +1615,6 @@ jobs:
             cgr.dev/chainguard/minio-client@sha256:b8b144ab34694ecea25aa352c4be9de4c26ee2a02701521dce02ee5593c57338 \
             mb --ignore-existing local/mirage-events
 
-      # gdrive, dropbox, box and onedrive are the ping batteries' targets, each
-      # a TypeScript fake out of process. Every one of these backends SKIPS
-      # ITSELF when its URL is unset, so a server that is not started here
-      # costs coverage in silence rather than failing the job.
-      - name: Start the fake Google Workspace server
-        if: ${{ !cancelled() }}
-        run: |
-          cd integ && nohup pnpm exec tsx ../world/typescript/src/cli.ts serve gws --fixture-root fixtures --port 19999 \
-            > /tmp/gws.log 2>&1 &
-          for i in $(seq 1 30); do
-            grep -q "GWS_URL=" /tmp/gws.log && break
-            sleep 1
-          done
-          cat /tmp/gws.log
-
-      - name: Start the fake Dropbox server
-        if: ${{ !cancelled() }}
-        working-directory: integ
-        run: |
-          nohup pnpm exec tsx ../world/typescript/src/cli.ts serve dropbox --fixture-root fixtures --port 5088 \
-            > /tmp/dropbox-events.log 2>&1 &
-          for i in $(seq 1 30); do
-            grep -q "DROPBOX_URL=" /tmp/dropbox-events.log && break
-            sleep 1
-          done
-          cat /tmp/dropbox-events.log
-          # Fail HERE, not 20 minutes later as a connection refused inside the
-          # battery: a server that died on startup still leaves this step green
-          # if the only thing it does is cat the log.
-          grep -q "DROPBOX_URL=" /tmp/dropbox-events.log
-
-      - name: Start the fake Box server
-        if: ${{ !cancelled() }}
-        working-directory: integ
-        run: |
-          nohup pnpm exec tsx ../world/typescript/src/cli.ts serve box --fixture-root fixtures --port 5096 \
-            > /tmp/box-events.log 2>&1 &
-          for i in $(seq 1 30); do
-            grep -q "BOX_URL=" /tmp/box-events.log && break
-            sleep 1
-          done
-          cat /tmp/box-events.log
-          # Fail HERE, not 20 minutes later as a connection refused inside the
-          # battery: a server that died on startup still leaves this step green
-          # if the only thing it does is cat the log.
-          grep -q "BOX_URL=" /tmp/box-events.log
-
-      - name: Start the fake Microsoft Graph server
-        if: ${{ !cancelled() }}
-        working-directory: integ
-        run: |
-          nohup pnpm exec tsx ../world/typescript/src/cli.ts serve onedrive --fixture-root fixtures --port 5089 \
-            > /tmp/onedrive-events.log 2>&1 &
-          for i in $(seq 1 30); do
-            grep -q "ONEDRIVE_URL=" /tmp/onedrive-events.log && break
-            sleep 1
-          done
-          cat /tmp/onedrive-events.log
-          # Fail HERE, not 20 minutes later as a connection refused inside the
-          # battery: a server that died on startup still leaves this step green
-          # if the only thing it does is cat the log.
-          grep -q "ONEDRIVE_URL=" /tmp/onedrive-events.log
-
-      # The Airtable ping cases create a webhook on the fake and read its
-      # payloads, on both hosts.
-      - name: Start the fake Airtable server
-        if: ${{ !cancelled() }}
-        working-directory: integ
-        run: |
-          nohup pnpm exec tsx ../world/typescript/src/cli.ts serve airtable --fixture-root fixtures --port 5084 \
-            > /tmp/airtable-events.log 2>&1 &
-          for i in $(seq 1 30); do
-            grep -q "AIRTABLE_URL=" /tmp/airtable-events.log && break
-            sleep 1
-          done
-          cat /tmp/airtable-events.log
-          grep -q "AIRTABLE_URL=" /tmp/airtable-events.log
-
       - name: Event cache invalidation (both hosts)
         if: ${{ !cancelled() }}
         env:
@@ -1699,8 +1629,6 @@ jobs:
 
       - name: Airtable pings (both hosts)
         if: ${{ !cancelled() }}
-        env:
-          AIRTABLE_URL: http://127.0.0.1:5084
         run: |
           ./python/.venv/bin/python integ/events/airtable/run.py
           pnpm -C integ exec tsx events/airtable/run.ts
@@ -1708,13 +1636,6 @@ jobs:
       - name: Run events battery
         if: ${{ !cancelled() }}
         env:
-          NEXTCLOUD_URL: http://localhost:8080/remote.php/dav/files/admin/
-          NEXTCLOUD_USERNAME: admin
-          NEXTCLOUD_PASSWORD: admin123
-          GWS_URL: http://127.0.0.1:19999
-          DROPBOX_URL: http://127.0.0.1:5088
-          BOX_URL: http://127.0.0.1:5096
-          ONEDRIVE_URL: http://127.0.0.1:5089
           EVENTS_RESULTS_FILE: /tmp/events-battery-results.txt
         run: ./python/.venv/bin/python integ/events/run.py
 
@@ -1731,6 +1652,18 @@ jobs:
           path: /tmp/events-battery-results.txt
           if-no-files-found: error
           retention-days: 1
+
+      - name: Wait for the Python TiDB battery
+        if: ${{ !cancelled() }}
+        run: integ/scripts/background.sh wait tidb-filesystem-py
+
+      - name: Wait for the TypeScript TiDB battery
+        if: ${{ !cancelled() }}
+        run: integ/scripts/background.sh wait tidb-filesystem-ts
+
+      - name: Show the drive9 log
+        if: failure()
+        run: tail -200 "$RUNNER_TEMP/drive9.log"
 
   integ-fuse:
     needs: [changes, typescript-build]
@@ -1771,6 +1704,7 @@ jobs:
         uses: ./.github/actions/setup-node-pnpm
         with:
           node-version: '24'
+          build-wasm: 'false'
 
       - name: Install dependencies
         working-directory: typescript
@@ -1984,7 +1918,7 @@ jobs:
             --predicate '(process == "fskitd" OR process == "fskit_agent") AND messageType == error' \
             2>/dev/null | tail -40 || true
 
-  # The suite battery is split in nine: the runner, both in-process hosts
+  # The suite battery is split in seven: the runner, both in-process hosts
   # and the CLI driver all take the same suite-name filter, so one leg's
   # list drives every step that costs time. Legs A to G name folders or
   # suites; leg H is whatever is left, so a new folder or suite under
@@ -2070,12 +2004,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The selftest exercises the resolver for every leg.
+      - name: Check the runtime suite partition
+        if: strategy.job-index == 0
+        run: python3 integ/runtime/check_partition.py --selftest
+
       - name: Resolve this leg's suites
         env:
           LEG: ${{ matrix.leg }}
         run: |
           set -euo pipefail
-          python3 integ/runtime/check_partition.py --selftest
           # Collation for sort/comm, and for the name pattern below.
           export LC_ALL=C
           # A suite is named by its path under integ/runtime, without
@@ -2242,6 +2180,7 @@ jobs:
         uses: ./.github/actions/setup-node-pnpm
         with:
           node-version: '24'
+          build-wasm: 'false'
 
       - name: Install TypeScript dependencies
         working-directory: typescript
@@ -2410,7 +2349,8 @@ jobs:
         if: ${{ !cancelled() && contains(env.SUITES, 'pyodide/network') }}
         timeout-minutes: 10
         run: |
-          pnpm -C typescript --filter @struktoai/mirage-core add --save-dev pyodide@0.29.0
+          # Change the interpreter only. Keep the bootstrap's core build.
+          pnpm -C typescript --filter @struktoai/mirage-core add --save-dev --ignore-scripts pyodide@0.29.0
           pnpm -C typescript --filter @struktoai/mirage-integ exec tsx runtime/run.ts pyodide/network pyodide/invoke pyodide/containment
 
   # The shared sandbox cases on three providers: e2b against E2B Embed and
@@ -2447,6 +2387,9 @@ jobs:
 
       - name: Start E2B Embed (background)
         run: |
+          # Reserve the 2 MiB pages before image pulls and parallel installs
+          # fragment memory. Embed sets the same target and checks the count.
+          sudo sysctl -w "vm.nr_hugepages=$HUGEPAGES"
           mkdir -p "$RUNNER_TEMP/e2b"
           cd "$RUNNER_TEMP/e2b"
           curl -fsSL --remote-name-all \
@@ -2492,6 +2435,7 @@ jobs:
         uses: ./.github/actions/setup-node-pnpm
         with:
           node-version: '24'
+          build-wasm: 'false'
 
       - name: Install TypeScript dependencies
         working-directory: typescript
@@ -2670,6 +2614,7 @@ jobs:
         uses: ./.github/actions/setup-node-pnpm
         with:
           node-version: '24'
+          build-wasm: 'false'
 
       - name: Install dependencies
         working-directory: typescript
@@ -2748,7 +2693,7 @@ jobs:
   # The runtime filter starts the job too, as it started the self-tests.
   integ-facets:
     needs: [changes, typescript-build]
-    if: ${{ !cancelled() && needs.changes.outputs.battery != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true' || needs.changes.outputs.runtime == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.battery != 'tested' && needs.changes.outputs.runtime != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true' || needs.changes.outputs.runtime == 'true') }}
     name: integ-selftests and integ-facets
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -2785,6 +2730,7 @@ jobs:
         uses: ./.github/actions/setup-node-pnpm
         with:
           node-version: '24'
+          build-wasm: 'false'
 
       - name: Install dependencies
         working-directory: typescript
@@ -2956,7 +2902,7 @@ jobs:
       # process. Mirage's own tests start theirs another way (one detached
       # fake shared by every test file), so nothing else reaches what it says
       # for a fake that exits, says nothing or says something else first.
-      - name: Assert the client's start (a fake that answers, stops, never announces)
+      - name: Assert the client's start and attach (a fake that answers, stops, never announces, takes a task's world)
         working-directory: world/typescript
         run: pnpm run selftest client
 
@@ -3274,7 +3220,7 @@ jobs:
       # the battery never loads it (`all` would bring it back).
       - uses: ./.github/actions/integ-battery-setup
         with:
-          start-services: "false"
+          services: none
           typescript-build-artifact: integ-typescript-dist
           python-version: "3.14"
           uv-sync-args: --all-extras --no-extra all --no-extra 1password

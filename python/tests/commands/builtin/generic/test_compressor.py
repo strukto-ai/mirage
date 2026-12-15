@@ -11,13 +11,43 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+from collections.abc import AsyncIterator
+
 import pytest
 
-from mirage.types import MountMode
+from mirage.types import MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.lookup.constants import line_facts
 from tests.fixtures.fault_ram import FaultRAM
+
+
+class TrackedInput(RAMVFS):
+    closed = False
+
+    async def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> AsyncIterator[bytes]:
+        try:
+            yield b"first"
+            raise AssertionError("skipped input read past its first chunk")
+        finally:
+            self.closed = True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line", ["gzip f.gz", "gunzip f", "bzip2 f.bz2", "xz f.xz", "xz f"]
+)
+async def test_skipped_inputs_are_closed(line):
+    files = TrackedInput()
+    ws = Workspace({"/data": files}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data && touch f f.gz f.bz2 f.xz")
+        await ws.shell(line)
+        assert files.closed
+    finally:
+        await ws.close()
 
 
 @pytest.mark.parametrize(

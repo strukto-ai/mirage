@@ -18,7 +18,7 @@ import pytest_asyncio
 
 from mirage.accessor.hubspot import HubSpotAccessor
 from mirage.core.hubspot.config import HubSpotConfig
-from tests.fixtures.simworld_server import Run
+from tests.fixtures.simworld_server import FIXTURES, Run
 
 
 @pytest_asyncio.fixture
@@ -37,7 +37,7 @@ async def faulted(
     its next requests as a test says."""
     run = Run(hubspot_origin, {"Authorization": "Bearer pat-integ"})
     try:
-        await run.call("POST", "/reset", json={})
+        await run.reset(world=FIXTURES / "hubspot" / "v1")
         config = HubSpotConfig(token="pat-integ", base_url=run.url)
         async with HubSpotAccessor(config) as accessor:
             yield accessor, run

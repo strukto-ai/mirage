@@ -31,17 +31,21 @@ class _Paced(JobConsole):
         await super().emit(channel, data)
 
 
-async def _write_until(tty: Terminal, stop: asyncio.Event) -> None:
+async def _write_until(
+    tty: Terminal, started: asyncio.Event, stop: asyncio.Event
+) -> None:
     """Write a numbered line as a job on every turn of the loop.
 
     Args:
         tty (Terminal): the terminal the job writes to.
+        started (asyncio.Event): set once the job has queued output.
         stop (asyncio.Event): ends the writes once set.
     """
     count = 0
     while not stop.is_set():
         count += 1
         await tty.jobs.emit(Channel.STDOUT, f"{count}\n".encode())
+        started.set()
         await asyncio.sleep(0)
 
 
@@ -155,15 +159,19 @@ async def test_a_job_writing_while_a_reader_attaches_lands_after_what_waited():
 @pytest.mark.asyncio
 async def test_a_noisy_job_does_not_hold_a_reader_from_attaching():
     tty = Terminal()
+    started = asyncio.Event()
     stop = asyncio.Event()
-    job = asyncio.create_task(_write_until(tty, stop))
-    await asyncio.sleep(0.01)
+    job = asyncio.create_task(_write_until(tty, started, stop))
     reader = _Paced()
-    await asyncio.wait_for(tty.attach(reader), 1)
-    assert tty.reader is reader
-    stop.set()
-    await job
+    try:
+        await asyncio.wait_for(started.wait(), 1)
+        await asyncio.wait_for(tty.attach(reader), 1)
+        assert tty.reader is reader
+    finally:
+        stop.set()
+        await job
     lines = (await reader.snapshot(Channel.STDOUT)).decode().split()
+    assert len(lines) >= 2
     assert lines == [str(n) for n in range(1, len(lines) + 1)]
 
 

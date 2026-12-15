@@ -782,6 +782,21 @@ async def _overflow_core(
         await stream.close()
 
 
+async def _close_pair(ws: Workspace, op: ExternalWriter) -> None:
+    """Close the subscriber and any workspace the external writer owns.
+
+    Args:
+        ws (Workspace): The subscribed workspace.
+        op (ExternalWriter): The separate writer used to mutate its files.
+    """
+    try:
+        await ws.close()
+    finally:
+        closer = getattr(op, "close", None)
+        if closer is not None:
+            await closer()
+
+
 async def _overflow_workspace(spec: dict) -> tuple[Workspace, ExternalWriter]:
     """Build the overflow battery's own workspace with a tiny queue.
 
@@ -819,7 +834,7 @@ async def _run_overflow_ping(spec: dict, results: list) -> None:
             spec, ws, op, PingTrigger(consumer), "ping", results
         )
     finally:
-        await ws.close()
+        await _close_pair(ws, op)
 
 
 async def _run_overflow_push(spec: dict, results: list) -> None:
@@ -854,7 +869,7 @@ async def _run_overflow_push(spec: dict, results: list) -> None:
             finally:
                 await runner.cleanup()
     finally:
-        await ws.close()
+        await _close_pair(ws, op)
 
 
 async def _seed_nested(op: ExternalWriter, block: dict) -> None:
@@ -946,7 +961,7 @@ async def _run_nested_push(spec: dict, results: list) -> None:
             finally:
                 await runner.cleanup()
     finally:
-        await ws.close()
+        await _close_pair(ws, op)
 
 
 async def _baseline(
@@ -1161,10 +1176,7 @@ async def _run_file(spec: dict) -> list[tuple[str, bool, str]]:
         try:
             results.extend(await modes[name](spec, ws, op))
         finally:
-            await ws.close()
-            closer = getattr(op, "close", None)
-            if closer is not None:
-                await closer()
+            await _close_pair(ws, op)
     return results
 
 
@@ -1338,9 +1350,21 @@ async def main() -> None:
     results = ResultsFile()
     print(f"event battery results: {results.path}")
     failed = 0
+    errors: list[Exception] = []
     for path in files:
-        for spec in _expand(json.loads(path.read_text())):
-            for case_id, ok, detail in await _run_file(spec):
+        # Each backend has its own writer and subscription. Overlap their
+        # negative-delivery windows, keeping case and report order intact.
+        specs = _expand(json.loads(path.read_text()))
+        runs = await asyncio.gather(
+            *(_run_file(spec) for spec in specs), return_exceptions=True
+        )
+        for spec, run in zip(specs, runs, strict=True):
+            if isinstance(run, BaseException):
+                if not isinstance(run, Exception):
+                    raise run
+                errors.append(run)
+                run = [("backend", False, type(run).__name__)]
+            for case_id, ok, detail in run:
                 status = "PASS" if ok else "FAIL"
                 line = f"{status} [{spec['vfs']}] {case_id}: {detail}"
                 print(line)
@@ -1353,6 +1377,8 @@ async def main() -> None:
         verdict = f"FAIL: {failed} event case(s) failed"
         results.add(verdict)
         print(verdict, file=sys.stderr)
+        if errors:
+            raise ExceptionGroup(verdict, errors)
         sys.exit(1)
     verdict = "OK: all event cases passed"
     results.add(verdict)

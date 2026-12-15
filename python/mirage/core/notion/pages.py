@@ -25,6 +25,7 @@ from mirage.core.notion.client import (
     paginate_post,
 )
 from mirage.core.notion.constants import MAX_PAGE_SIZE
+from mirage.types import JsonValue
 
 
 async def search_pages(
@@ -142,15 +143,22 @@ async def get_page_markdown(
 
 
 async def replace_page_markdown(
-    accessor: NotionAccessor, page_id: str, markdown: str
+    accessor: NotionAccessor,
+    page_id: str,
+    markdown: str,
+    *,
+    allow_deleting_content: bool = False,
 ) -> dict[str, Any]:
+    replacement: dict[str, JsonValue] = {"new_str": markdown}
+    if allow_deleting_content:
+        replacement["allow_deleting_content"] = True
     return await notion_request(
         accessor,
         "PATCH",
         f"/pages/{page_id}/markdown",
         {
             "type": "replace_content",
-            "replace_content": {"new_str": markdown},
+            "replace_content": replacement,
         },
     )
 

@@ -15,6 +15,8 @@
 import pytest
 
 from mirage import Workspace
+from mirage.accessor.notion import NotionAccessor
+from mirage.bridge.sync import handed
 from mirage.commands.cli.builtin.ntn import NTN
 from mirage.commands.spec.compile import compile_spec
 from mirage.core.notion.config import NotionConfig
@@ -139,6 +141,50 @@ def test_write_classification():
     assert not NTN.handlers["datasources resolve"].write
     assert not NTN.handlers["whoami"].write
     assert not NTN.handlers["auth token"].write
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("close_inside", [True, False])
+async def test_context_closes_the_live_api_session(
+    notion_workspace, close_inside
+):
+    with Workspace({}) as ws:
+        ws.register_cli("ntn", NTN, notion_workspace.config())
+        result = await ws.shell(f"ntn api v1/pages/{TOP}")
+        assert result.exit_code == 0
+        accessor = ws.clis()["ntn"].accessor
+        assert isinstance(accessor, NotionAccessor)
+        session = accessor.pool.get()
+        if close_inside:
+            await ws.close()
+            assert session.closed
+    await handed()
+    assert session.closed
+
+
+@pytest.mark.asyncio
+async def test_invalid_options_never_reach_notion(notion_workspace):
+    with Workspace({}) as ws:
+        ws.register_cli("ntn", NTN, notion_workspace.config())
+        for args in (
+            "-X",
+            "-d",
+            "-z",
+            "v1/search -X GET --method POST",
+            "ls",
+            "v1/users/me ls",
+            "v1/users/me --help",
+        ):
+            result = await ws.shell(f"ntn api {args}")
+            assert result.exit_code == 2
+        assert (await ws.shell("ntn api help")).exit_code == 0
+        edit = await ws.shell(
+            f"ntn pages edit --json --plai {TOP} --content X"
+        )
+        assert edit.exit_code == 2
+        stderr = await materialize(edit.stderr)
+        assert b"'--json' cannot be used with '--plain'" in stderr
+        assert await notion_workspace.run.requests() == []
 
 
 @pytest.mark.asyncio

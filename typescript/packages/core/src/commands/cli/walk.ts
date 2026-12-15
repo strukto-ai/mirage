@@ -59,6 +59,9 @@ import { encodeText } from '../../shell/bytes.ts'
 // which is why basename has one and still refuses an option it does not know.
 const PASSTHROUGH_REST = new Argument('args', { metavar: '', nargs: '*' })
 
+// Keep a repository selector before the verb in the policy's word and flag records.
+const GH_GROUP = new CommandSpec({ name: 'gh', arguments: [new Argument(['-R', '--repo'])] })
+
 // Each leaf's parse grammar, kept so every parse of the leaf reuses one
 // spec object and hits the parse cache, as compileSpec keeps its tables.
 const GRAMMARS = new WeakMap<CommandSpec, Map<string, [CommandSpec, boolean]>>()
@@ -376,7 +379,9 @@ export function leafParse(
     spec,
     mirageHelp,
     unknownIsOperand:
-      root.usageStyle !== UsageStyle.COBRA && root.usageStyle !== UsageStyle.COMMANDER,
+      root.usageStyle !== UsageStyle.COBRA &&
+      root.usageStyle !== UsageStyle.COMMANDER &&
+      leaf.usageStyle !== UsageStyle.CLAP,
     abbreviations: root.name === 'git' ? (GIT_LONG_OPTIONS.get(path.join(' ')) ?? []) : undefined,
   }
 }
@@ -470,6 +475,7 @@ export function listedNode(
     return node
   const names =
     (style === UsageStyle.ARGPARSE ||
+      style === UsageStyle.CLAP ||
       style === UsageStyle.COBRA ||
       style === UsageStyle.POPPLER ||
       style === UsageStyle.COMMANDER) &&
@@ -1053,6 +1059,7 @@ export function walk(
   // Read once off the root and never off a node: a program answers in one
   // voice at every level, so a subcommand cannot pick its own.
   const style = spec.usageStyle
+  const gh = style === UsageStyle.COBRA && spec.name === 'gh'
   let path: string[] = []
   let positions: number[] = []
   const flags: WalkFlagBag = {}
@@ -1082,6 +1089,15 @@ export function walk(
     // remaining argv rides the ordinary spec machinery for validation,
     // then passes to the program verbatim.
     if (node.subcommands.length === 0) {
+      if (gh && '--repo' in flags && !compileSpec(node).dest.has('--repo')) {
+        return usageError(
+          [head, ...path].join(' '),
+          node,
+          'unknown option: --repo',
+          style,
+          '--repo',
+        )
+      }
       const tape = flagOccurrences(flags)
       tape.length = 0
       for (const t of taken) tape.push([t.dest, t.value])
@@ -1096,7 +1112,7 @@ export function walk(
       })
     }
     const name = [head, ...path].join(' ')
-    const cs = compileSpec(node)
+    const cs = compileSpec(gh && node.arguments.length === 0 ? GH_GROUP : node)
     const start = i
     let descended = false
     let optionsEnded = false
@@ -1350,6 +1366,14 @@ export function walk(
       // render as `gws checkout`).
       const child = token.startsWith('-') ? null : findChild(node, token)
       if (child === null) {
+        if (style === UsageStyle.CLAP && token === 'help' && !optionsEnded) {
+          const topic = findNode(node, argv.slice(i + 1))
+          if (topic !== null) {
+            return new WalkResult({
+              output: encodeText(nodeHelp([name, ...topic.path].join(' '), topic.node, style)),
+            })
+          }
+        }
         if (style === UsageStyle.COBRA) {
           return new WalkResult({
             output: encodeText(cobraRefusal(unknownCommand(token, name, node), name, node)),

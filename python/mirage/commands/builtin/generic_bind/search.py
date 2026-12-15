@@ -15,7 +15,9 @@
 import asyncio
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
+from itertools import batched, product
 
+from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
 from mirage.commands.builtin.generic.grep import (
     parse_flags as parse_grep_flags,
 )
@@ -59,6 +61,7 @@ from mirage.utils.filetype import BINARY_EXTENSIONS, get_extension
 from mirage.utils.key_prefix import mount_key
 from mirage.utils.path import CycleError, glob_prefix_match
 from mirage.view.types import LinkView, MountView
+from mirage.workspace.files import reader_of
 
 logger = logging.getLogger(__name__)
 
@@ -205,7 +208,7 @@ def rg_terms(f: RgFlags, fl: FlagView, texts: list[str]) -> SearchTerms | None:
             or f.null_data
             or f.multiline
         ),
-        reads_binary=f.binary,
+        reads_binary=f.text or f.null_data or f.binary,
     )
 
 
@@ -440,7 +443,7 @@ async def matching_tree(
         ):
             return None
         text = pattern_arg(texts, fl)
-        if not flags.fixed_string:
+        if not flags.fixed_string or flags.ignore_case:
             terms = grep_terms(flags, fl, texts, utf8_locale(ctx.env))
             text = (
                 terms.texts[0]
@@ -530,30 +533,32 @@ async def ruled_out(
             return None
     elif not files.answers("files_containing"):
         return None
+    found: set[str] = set()
+    scopes = {d.virtual: d for d in dirs}
+    queries = product(scopes.values(), dict.fromkeys(terms.texts))
     try:
-        answers = await asyncio.gather(
-            *(
-                files.files_containing(
-                    scope,
-                    text,
-                    whole_word=terms.whole_word,
-                    ignore_case=terms.ignore_case,
+        for batch in batched(queries, OPERAND_CONCURRENCY):
+            answers = await asyncio.gather(
+                *(
+                    files.files_containing(
+                        scope,
+                        text,
+                        whole_word=terms.whole_word,
+                        ignore_case=terms.ignore_case,
+                    )
+                    for scope, text in batch
                 )
-                for scope in dirs
-                for text in terms.texts
             )
-        )
+            for answer in answers:
+                if answer is None:
+                    return None
+                found.update(hit.vfs_path.lower() for hit in answer)
     except PolicyDenied as exc:
         logger.debug("search refused, reading each file: %s", exc)
         return None
-    found: set[str] = set()
-    for answer in answers:
-        if answer is None:
-            return None
-        found.update(hit.vfs_path.lower() for hit in answer)
     links = links_of(ctx)
     asked = (
-        {view.root_of(d.virtual) for d in dirs} if view is not None else set()
+        {view.root_of(path) for path in scopes} if crossing and view else set()
     )
     served = mount_root(ctx)
     mounts = mounts_of(ctx)
@@ -563,6 +568,7 @@ async def ruled_out(
         else None
     )
     dispatch = vfs.dispatch
+    reader = reader_of(vfs) if crossing else None
 
     async def misses(path: PathSpec) -> bool:
         if _linked(links, path.virtual):
@@ -596,8 +602,16 @@ async def ruled_out(
             )
         ):
             return False
-        if not crossing:
+        if reader is None:
             return not await files.is_warm(path)
+        # Git reads the rendering, which a stored-byte index cannot rule out.
+        owner = reader.owner(path.virtual)
+        if (
+            owner
+            and owner.renders
+            and owner.renders(get_extension(path.virtual))
+        ):
+            return False
         held = await dispatched_call(
             dispatch, "read", path, filetype=None, warm=True
         )
@@ -679,9 +693,9 @@ async def search_reads(
     except UsageError as exc:
         logger.debug("%s search left to the scan: %s", name, exc)
         return read
-    dirs = await _directories(files, paths) if walked else []
     if terms is None:
         return read
+    dirs = await _directories(files, paths) if walked and narrows else []
     drops_mark = isinstance(f, RgFlags) and f.encoding != "none"
     named = {p.virtual for p in paths} - {p.virtual for p in dirs}
     misses = (

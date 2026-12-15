@@ -436,9 +436,18 @@ describe('BoxdMachine', () => {
     const machine = makeMachine()
     await machine.connect()
     const abort = new AbortController()
-    const line = execArgv(machine, ['/bin/sh', '-c', 'sleep 30'], ignore, ignore, abort.signal)
-    while (FakeClient.streams.length === 0) await new Promise((r) => setTimeout(r, 10))
-    abort.abort()
+    // Once the shell writes, exec leaves no fork racing the group's TERM
+    // that could inherit the output pipes and keep the stream open.
+    const line = execArgv(
+      machine,
+      ['/bin/sh', '-c', 'printf ready; exec sleep 30'],
+      () => {
+        abort.abort()
+        return Promise.resolve()
+      },
+      ignore,
+      abort.signal,
+    )
     await expect(line).rejects.toThrow('aborted')
     const stream = lastStream()
     expect(stream.closed).toBe(true)

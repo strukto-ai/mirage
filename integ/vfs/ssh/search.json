@@ -12,6 +12,33 @@
         "stdout": "/links/poem_link.txt:violets are blue\n/links/poem_link.txt\n/links/poem_link.txt:1\nrc=1\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "ssh_search_rg_reads_warm_utf16_files",
+      "seq": 923371,
+      "targets": [
+        "ssh"
+      ],
+      "command": "mkdir /data/marks; printf '\\377\\376h\\000e\\000l\\000l\\000o\\000' > /data/marks/le; printf '\\376\\377\\000h\\000e\\000l\\000l\\000o' > /data/marks/be; printf '\\377\\376x\\000' > /data/marks/other; echo hello > /data/marks/plain; rg -l hello /data/marks | sort",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/marks/be\n/data/marks/le\n/data/marks/plain\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ssh_search_keeps_cold_utf16_candidates_for_rg",
+      "seq": 923372,
+      "targets": [
+        "ssh"
+      ],
+      "clear_cache": true,
+      "command": "rg -l hello /data/marks | sort; rg -l -E none hello /data/marks; rm -r /data/marks",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/marks/be\n/data/marks/le\n/data/marks/plain\n/data/marks/plain\n",
+        "stderr": ""
+      }
     }
   ]
 }

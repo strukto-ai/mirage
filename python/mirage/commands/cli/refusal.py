@@ -330,7 +330,14 @@ def clap_usage(
             slot = operand_slot(rest, ellipsis=True)
             typed = operands > len(compiled.positional)
             bits.append(_angled(slot) if typed else slot)
-    return "Usage: " + " ".join(bits)
+    line = " ".join(bits)
+    if (
+        used is None
+        and isinstance(spec, GroupedCommand)
+        and spec.name == "api"
+    ):
+        return f"Usage: {line}\n       {line} <COMMAND>"
+    return f"Usage: {line}"
 
 
 def _matched(spec: CommandSpec, argv: Sequence[str]) -> list[str]:
@@ -696,7 +703,9 @@ def clap_leaf_refusal(
         parsed (ParsedCommand): the parse result.
         argv (Sequence[str]): the leaf's words, as typed.
     """
-    footer = "\n\nFor more information, try '--help'.\n"
+    api = isinstance(spec, GroupedCommand) and spec.name == "api"
+    help_word = "help" if api else "--help"
+    footer = f"\n\nFor more information, try '{help_word}'.\n"
     compiled = compile_spec(spec)
     by_dest = {argument_dest(opt): opt for opt in compiled.options}
 
@@ -730,7 +739,10 @@ def clap_leaf_refusal(
                 if compiled.positional or compiled.rest is not None
                 else ""
             )
-            usage = _seen_usage(prog, spec, argv, word)
+            if api and not word.startswith("--"):
+                usage = clap_usage(prog, spec)
+            else:
+                usage = _seen_usage(prog, spec, argv, word)
             return encode_text(
                 f"{clap_unexpected_argument(word)}{tip}\n\n{usage}{footer}"
             )
@@ -865,6 +877,10 @@ def leaf_refusal(
         return encode_text(line + git_usage(path, spec)), USAGE_EXIT, None
     if kind == "needs_value" and parsed.needs_value_options:
         needy = parsed.needs_value_options[0]
+        if needy == "n" and path in ("log", "reflog", "rev-list"):
+            return b"error: -n requires an argument\n", 128, None
+        if needy == "--max-count" and path != "grep":
+            return b"fatal: Option '--max-count' requires a value\n", 128, None
         named = (
             f"option `{needy[2:]}'"
             if needy.startswith(LONG_PREFIX)

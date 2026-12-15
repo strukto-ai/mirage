@@ -162,6 +162,18 @@
    ]
   },
   {
+   "id": "zip_option_values_do_not_disable_mount_root_protection",
+   "settings": {"mode": "write", "mounts": {"/data": {"vfs": "ram", "config": {}}, "/out": {"vfs": "ram", "config": {}}}},
+   "steps": [
+    {"op": "exec", "command": "echo sample > /data/file", "expect": {"value": {"exit_code": 0}}},
+    {"op": "exec", "command": "zip -r /out/z.zip /data --exclude -d", "expect": {"value": {"exit_code": 1, "stdout": "", "stderr": "zip: cannot read '/data': Device or resource busy\n", "decision": null}}},
+    {"op": "exec", "command": "zip --include --delete -r /data/z.zip /data", "expect": {"value": {"exit_code": 1, "stdout": "", "stderr": "zip: cannot read '/data': Device or resource busy\n", "decision": null}}},
+    {"op": "exec", "command": "zip --temp-path -qd -r /out/z.zip /data", "expect": {"value": {"exit_code": 1, "stdout": "", "stderr": "zip: cannot read '/data': Device or resource busy\n", "decision": null}}},
+    {"op": "vfs", "call": "exists", "args": {"path": "/out/z.zip"}, "expect": {"value": false}},
+    {"op": "vfs", "call": "exists", "args": {"path": "/data/z.zip"}, "expect": {"value": false}}
+   ]
+  },
+  {
    "id": "mount_modes_narrow_what_a_session_may_write",
    "settings": {"mode": "write", "mounts": {"/data": {"vfs": "ram", "config": {}}, "/ro": {"vfs": "ram", "config": {}, "mode": "read"}}},
    "steps": [

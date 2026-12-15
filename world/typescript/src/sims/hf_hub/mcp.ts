@@ -131,7 +131,6 @@ async function callRoute(
       },
       clock: state.clock,
       minter: state.minter,
-      fixtureRoot: at.runtime.fixtureRoot,
       // The routes authenticate off a bearer, and the tenant IS the token in this
       // sim, so the tool arm presents the same credential the REST arm does.
       headers: { authorization: `Bearer ${at.tenant}` },

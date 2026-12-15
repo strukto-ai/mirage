@@ -20,7 +20,7 @@ import pytest_asyncio
 
 from mirage.accessor.slack import SlackAccessor
 from mirage.vfs.slack.config import SlackConfig
-from tests.fixtures.simworld_server import Run
+from tests.fixtures.simworld_server import FIXTURES, Run
 
 TEAM = "unit"
 # The bot, in every conversation the fixture holds.
@@ -74,8 +74,8 @@ class SlackWorkspace:
         Args:
             fixture (str): the fixture under integ/fixtures/slack/.
         """
-        await self.run.call(
-            "POST", "/reset", json={"fixture": fixture, "tenants": [TEAM]}
+        await self.run.reset(
+            world=FIXTURES / "slack" / fixture, tenants=[TEAM]
         )
         await self.record()
 

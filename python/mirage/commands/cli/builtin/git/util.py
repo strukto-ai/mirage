@@ -18,7 +18,6 @@ from string import hexdigits
 
 from dulwich.config import ConfigFile
 
-from mirage.commands.cli.builtin.git.constants import HEAD
 from mirage.commands.cli.builtin.git.errors import (
     BadConfigValueError,
     BadNumericConfigError,
@@ -90,16 +89,6 @@ def start_point(fl: FlagView) -> PathSpec:
         fl (FlagView): spec-validated view over the leaf's flag bag.
     """
     return fl.as_path("C") or PathSpec.from_str_path(ROOT)
-
-
-def revision_arg(texts: tuple[str, ...], default: str = HEAD) -> str:
-    """The revision operand a verb was given, or git's own default.
-
-    Args:
-        texts (tuple[str, ...]): positional text operands.
-        default (str): what an absent operand means.
-    """
-    return texts[0] if texts else default
 
 
 def escaped(argv: tuple[str, ...]) -> frozenset[str]:

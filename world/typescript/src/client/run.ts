@@ -13,7 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { randomUUID } from 'node:crypto'
-import type { JsonValue } from '../engine/types.ts'
+import type { JsonValue, RunSnapshot } from '../engine/types.ts'
+import { documentOf } from './world.ts'
 
 const SETUP_HEADER = 'X-Simworld-Setup'
 // Taken when the module loads, so a test that stubs the global fetch to
@@ -46,6 +47,24 @@ function queryOf(where: Where): string | null {
   }
   const text = query.toString()
   return text === '' ? '' : `?${text}`
+}
+
+/** What a run's reset seeds its tenants from, and with what. */
+export interface ResetOptions {
+  /**
+   * The world: the path of its folder, whose files go with it, or its rows,
+   * each table's as a world file spells them. The caller reads it, so the sim
+   * needs nothing on its own disk.
+   */
+  world?: string | Record<string, JsonValue[]>
+  /** A world on the sim's own disk, by name, for a sim started on a fixture root. */
+  fixture?: string
+  /** The tenants, the service's default when left out. */
+  tenants?: string[]
+  /** The ISO time their clocks start from. */
+  epoch?: string
+  /** The service's own settings. */
+  extras?: Record<string, JsonValue>
 }
 
 /** What one request to the sim sends beyond its method and path. */
@@ -263,22 +282,13 @@ export class Run {
   }
 
   /**
-   * Seed tenants of the run from a named fixture, dropping what they held.
-   *
-   * @param request `fixture` names the fixture, the sim's own when left
-   *   out; `tenants` the tenants, the service's default when left out;
-   *   `epoch` the ISO time their clocks start from; `extras` the service's
-   *   own settings.
+   * Seed tenants of the run from a world, dropping what they held. With
+   * neither `world` nor `fixture`, the run's last world again.
    */
-  async reset(
-    request: {
-      fixture?: string
-      tenants?: string[]
-      epoch?: string
-      extras?: Record<string, JsonValue>
-    } = {},
-  ): Promise<JsonValue> {
-    return await this.call('POST', '/reset', { json: request })
+  async reset(request: ResetOptions = {}): Promise<JsonValue> {
+    const { world, ...rest } = request
+    const json = world === undefined ? rest : { ...rest, world: await documentOf(world) }
+    return await this.call('POST', '/reset', { json })
   }
 
   /**
@@ -355,6 +365,27 @@ export class Run {
    */
   async runClock(now: string): Promise<void> {
     await this.call('POST', '/_world/clock', { json: { now } })
+  }
+
+  /**
+   * The run as one document, which `load` takes back: its rows, each tenant's
+   * clock, id counters and armed answers, and the world a bare `reset` seeds
+   * it from again.
+   */
+  async snapshot(): Promise<RunSnapshot> {
+    return await this.call<RunSnapshot>('GET', `/_world/runs/${this.name}/snapshot`)
+  }
+
+  /**
+   * Make the run the one `snapshot` was taken of, in place of what it holds; a
+   * sim that has no such run makes it. A snapshot of another service, or of
+   * another schema, is refused, and the run keeps what it held.
+   *
+   * @param snapshot what `snapshot` answered, of this run or another of the
+   *   same service.
+   */
+  async load(snapshot: RunSnapshot): Promise<void> {
+    await this.call('POST', `/_world/runs/${this.name}/load`, { json: snapshot })
   }
 
   /**

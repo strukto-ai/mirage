@@ -78,7 +78,7 @@ OUTPUT_GROUP = ("--json", "--plain", "--notion-version")
 # `ntn blocks`/`ntn comments`/`ntn search`; those are `ntn api
 # v1/blocks/...`, `ntn api v1/comments` and `ntn api v1/search`.
 # Upstream's interactive and deploy verbs (`login`, `logout`, `update`,
-# `workers`, `notion-as-code`, `doctor`, `files`) are out of scope for a
+# `workers`, `notion-as-code`, `doctor`) are out of scope for a
 # virtualized CLI. Install with a NotionConfig.
 NTN = CLI(
     spec=CommandSpec(
@@ -91,6 +91,8 @@ NTN = CLI(
         subcommands=(
             GroupedCommand(
                 name="api",
+                usage_style=UsageStyle.CLAP,
+                allow_abbrev=False,
                 description="Call the public Notion API (beta)",
                 groups=(
                     (
@@ -120,6 +122,12 @@ NTN = CLI(
                         help="Override the inferred HTTP method",
                     ),
                     NOTION_VERSION,
+                    Argument(
+                        "-h",
+                        "--help",
+                        action="store_true",
+                        help="Print API help",
+                    ),
                 ),
             ),
             CommandSpec(
@@ -211,6 +219,7 @@ NTN = CLI(
                         arguments=(
                             DATABASE_ID,
                             JSON_OUT,
+                            PLAIN,
                             NOTION_VERSION,
                         ),
                     ),
@@ -312,6 +321,7 @@ NTN = CLI(
                                 help="page:<id>, database:<id>, or data-source:<id>",
                             ),
                             JSON_OUT,
+                            PLAIN,
                             NOTION_VERSION,
                         ),
                     ),
@@ -331,7 +341,14 @@ NTN = CLI(
                         arguments=(
                             PAGE_ID,
                             CONTENT,
+                            Argument(
+                                "--allow-deleting-content",
+                                action="store_true",
+                                help="Allow replacement to delete "
+                                "protected page content",
+                            ),
                             JSON_OUT,
+                            PLAIN,
                             NOTION_VERSION,
                         ),
                     ),

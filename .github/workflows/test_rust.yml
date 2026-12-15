@@ -25,6 +25,8 @@ permissions:
       - .github/workflows/test_rust.yml
       - .github/workflows/build_wheels.yml
       - .github/actions/setup-rust/action.yml
+      - .github/actions/tested-tree/action.yml
+      - scripts/ci_tested_tree.py
   pull_request:
     branches: [main]
     paths:
@@ -41,22 +43,48 @@ permissions:
       - typescript/packages/core/THIRD_PARTY_NOTICES
       - .github/workflows/test_rust.yml
       - .github/actions/setup-rust/action.yml
+      - .github/actions/tested-tree/action.yml
+      - scripts/ci_tested_tree.py
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-defaults:
-  run:
-    working-directory: rust
-
 jobs:
-  # One job: with the cache warm each check takes seconds, about what a
-  # job of its own would spend setting up.
+  # The pull_request trigger already filters paths. Every such run covers
+  # the whole test job. Wheels have no PR equivalent and always run on main.
+  changes:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      hit: ${{ steps.tested.outputs.hit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            .github/actions/tested-tree
+            scripts/ci_tested_tree.py
+      - uses: ./.github/actions/tested-tree
+        id: tested
+        with:
+          groups: '{"hit":"true"}'
+
   test:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.hit != 'tested' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: rust
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-rust

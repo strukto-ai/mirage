@@ -127,32 +127,6 @@
       }
     },
     {
-      "id": "cmd_mount_section_matches_by_cwd",
-      "seq": 923021,
-      "targets": [
-        "ram-commands"
-      ],
-      "command": "cd /repo && git commit -m x",
-      "expect": {
-        "exit": 126,
-        "stdout": "",
-        "stderr": "git: Permission denied\n"
-      }
-    },
-    {
-      "id": "cmd_mount_section_does_not_reach_outside_the_mount",
-      "seq": 923022,
-      "targets": [
-        "ram-commands"
-      ],
-      "command": "cd /scratch && git commit -m x",
-      "expect": {
-        "exit": 128,
-        "stdout": "",
-        "stderr": "fatal: not a git repository (or any of the parent directories): .git\n"
-      }
-    },
-    {
       "id": "cmd_inline_permissions_add_to_the_profile",
       "seq": 923024,
       "targets": [

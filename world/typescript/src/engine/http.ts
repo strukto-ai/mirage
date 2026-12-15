@@ -43,11 +43,11 @@ import { DEFAULT_FIXTURE, schemaDigest } from './fixture.ts'
 import { applyReset, defaultTenantsOf, parseResetBody, withPathRun } from './reset.ts'
 import { ROWS_PATH, addRows, changeRows, readRows, removeRows, replaceRows } from './rows.ts'
 import { loadState, parseSnapshot, snapshotOf } from './snapshot.ts'
-import type { LoadedSnapshot, RunSnapshot } from './snapshot.ts'
+import type { LoadedSnapshot } from './snapshot.ts'
 import { checkName, DEFAULT_RUN, RUN_PREFIX, resolveIdentity, splitRunPath } from './tenant.ts'
 import type { Headers } from './tenant.ts'
 import { unrouted } from './unrouted.ts'
-import type { JsonValue, Reply } from './types.ts'
+import type { JsonValue, Reply, ResetRequest, RunSnapshot } from './types.ts'
 
 export const HEALTH_PATH = '/_world/health'
 export const RESET_PATH = '/reset'
@@ -94,7 +94,11 @@ export function makeRuntime(
     states.set(run, made)
     return made
   }
-  const fixtures = new Map<string, string>()
+  // What each run was last reset from, which a bare /reset of it reseeds: a
+  // fixture's name, or the world a body carried.
+  const seeds = new Map<string, Pick<ResetRequest, 'fixture' | 'world'>>()
+  const seedOf = (run: string): Pick<ResetRequest, 'fixture' | 'world'> =>
+    seeds.get(run) ?? { fixture }
   let digest: string | undefined
   const schema = (): string => (digest ??= schemaDigest(sim.config.schema))
   const declares = (method: string, route: string): boolean => router.declares(method, route)
@@ -102,25 +106,19 @@ export function makeRuntime(
     checkName('run', run)
     return router.enqueue(run, () => {
       if (!pool.has(run)) throw new NoRunError(`no run ${run}`)
-      return snapshotOf(
-        sim.config.service,
-        schema(),
-        fixtures.get(run) ?? fixture,
-        state(run),
-        pool.snapshot(run),
-      )
+      return snapshotOf(sim.config.service, schema(), seedOf(run), state(run), pool.snapshot(run))
     })
   }
   // On the run's queue: the run replaced by the snapshot's file, its tenants'
-  // state and its fixture. The sim forgets what it cached of the old rows,
-  // as after a reset.
+  // state and what it was reset from. The sim forgets what it cached of the
+  // old rows, as after a reset.
   const loadInto = async (run: string, taken: LoadedSnapshot): Promise<JsonValue> => {
     const sql = await pool.load(run, taken.db)
     const st = makeState(sim)
     loadState(st, taken.tenants)
     states.get(run)?.clearHolds()
     states.set(run, st)
-    fixtures.set(run, taken.fixture)
+    seeds.set(run, taken.seed)
     const tenants = [...taken.tenants.keys()]
     try {
       sim.afterReset?.(sql, tenants)
@@ -161,13 +159,12 @@ export function makeRuntime(
     },
     reset: (body: JsonValue) =>
       router.enqueue(runOfReset(body), async () => {
-        const req = parseResetBody(
-          body,
-          defaultTenantsOf(sim),
-          fixtures.get(runOfReset(body)) ?? fixture,
-        )
+        const req = parseResetBody(body, defaultTenantsOf(sim), seedOf(runOfReset(body)))
         const out = await applyReset(sim, pool, state, req, fixtureRoot)
-        fixtures.set(req.run, req.fixture)
+        seeds.set(
+          req.run,
+          req.world === undefined ? { fixture: req.fixture ?? fixture } : { world: req.world },
+        )
         return out
       }),
     drop: (run: string) => {
@@ -176,13 +173,13 @@ export function makeRuntime(
         await pool.drop(run)
         states.get(run)?.clearHolds()
         states.delete(run)
-        fixtures.delete(run)
+        seeds.delete(run)
       })
     },
     dispose: async () => {
       await router.drain()
       states.clear()
-      fixtures.clear()
+      seeds.clear()
       pool.dispose()
     },
   }
@@ -562,6 +559,7 @@ async function answer(
     }
   }
   if (path === RESET_PATH && method === 'POST') {
+    let carried = false
     try {
       // Enqueued on the run's own write queue. A reset deletes and reseeds
       // rows, and for a sim with no tenant column recreates the SQLite file
@@ -573,16 +571,19 @@ async function answer(
       // under a prefix is a caller contradicting itself, and is refused rather
       // than silently resolved in favour of either.
       const body = withPathRun(parseResetRequest(raw), pathRun)
+      carried = typeof body === 'object' && body !== null && 'world' in body
       const done = await rt.reset(body)
       return { status: 200, body: JSON.parse(JSON.stringify(done)) as JsonValue }
     } catch (err: unknown) {
       // A body the engine will not interpret is the caller's mistake, so it is a
-      // 400 naming the field. Only a failure inside the seed falls through to
-      // the 500 envelope, where it belongs.
+      // 400 naming the field, and so are rows of a world the body carried that
+      // the seed refuses. Only a failure inside the seed of a world on this
+      // server's disk falls through to the 500 envelope, where it belongs.
       if (
         err instanceof ResetBodyError ||
         err instanceof FixtureError ||
-        err instanceof TenantError
+        err instanceof TenantError ||
+        (carried && err instanceof SeedError)
       ) {
         return {
           status: 400,
@@ -685,7 +686,6 @@ async function answer(
       minter: st.minter,
       headers,
       url,
-      fixtureRoot: rt.fixtureRoot,
       json: () => parseBody(raw),
     }
     return hit.spec.handler(ctx)

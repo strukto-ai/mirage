@@ -13,6 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { FlagView } from '../../../spec/flag_view.ts'
+import { CLAP_EXIT } from '../../constants.ts'
+import { clapOption, clapUsage } from '../../refusal.ts'
+import { nodeHelp } from '../../walk.ts'
 import type { RestCall } from '../../../../core/notion/client.ts'
 import { checkMemory } from '../../../../io/memory.ts'
 import { IOResult, materialize } from '../../../../io/types.ts'
@@ -210,6 +213,29 @@ function refusal(stderr: string, code: number): CommandFnResult {
   return [null, new IOResult({ stderr: ENC.encode(stderr), exitCode: code })]
 }
 
+function apiUsage(ctx: Context, fl: FlagView, hasPath: boolean): string | null {
+  const spec = ctx.spec
+  if (spec === undefined) return null
+  const prog = `${ctx.cliName ?? 'ntn'} api`
+  const used: string[] = []
+  const footer = "\n\nFor more information, try 'help'.\n"
+  for (const [name] of fl.occurrences('method', 'data', 'help', 'notion_version')) {
+    const dest = '--' + name.replaceAll('_', '-')
+    if (used.includes(dest)) {
+      for (const arg of spec.arguments) {
+        if (arg.names.includes(dest)) {
+          return `error: the argument '${clapOption(arg)}' cannot be used multiple times\n\n${clapUsage(prog, spec)}${footer}`
+        }
+      }
+    }
+    used.push(dest)
+  }
+  if (hasPath || (used.length === 1 && used[0] === '--help')) return null
+  if (!used.length) return nodeHelp(prog, spec, spec.usageStyle)
+  const usage = clapUsage(prog, spec, used, [], 1)
+  return `error: the following required arguments were not provided:\n  <PATH>\n\n${usage}${footer}`
+}
+
 export async function api(
   accessor: NtnAccessor,
   _paths: PathSpec[],
@@ -217,6 +243,32 @@ export async function api(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
+  const invalid = apiUsage(ctx, fl, texts.length > 0)
+  if (invalid !== null) return refusal(invalid, CLAP_EXIT)
+  // clap reserves these words anywhere before the operand separator.
+  const argv = ctx.argv ?? []
+  const literal = argv.includes('--') ? argv.length - argv.indexOf('--') - 1 : 0
+  for (let i = 0; i < texts.length - literal; i++) {
+    if (texts[i] === 'ls' || (texts[i] === 'help' && texts[i + 1] === 'ls')) {
+      return refusal(
+        'error: ntn api ls requires the live OpenAPI index, unavailable in Mirage\n',
+        CLAP_EXIT,
+      )
+    }
+    if (texts[i] === 'help' && ctx.spec !== undefined) {
+      const text = nodeHelp(`${ctx.cliName ?? 'ntn'} api`, ctx.spec, ctx.spec.usageStyle)
+      return [ENC.encode(text), new IOResult()]
+    }
+  }
+  if (fl.asBool('help') && ctx.spec !== undefined) {
+    if (texts.length > 0)
+      return refusal(
+        'error: endpoint help requires the live OpenAPI index, unavailable in Mirage\n',
+        CLAP_EXIT,
+      )
+    // ntn 0.21.9 omits the installed name only for the help flag.
+    return [ENC.encode(nodeHelp('api', ctx.spec, ctx.spec.usageStyle)), new IOResult()]
+  }
   const inline: Record<string, unknown> = {}
   const params: Record<string, unknown> = {}
   const headers: Record<string, string> = {}

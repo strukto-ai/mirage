@@ -1967,6 +1967,15 @@ class Dispatcher:
             and mount.prefix == norm_dir(call.path.virtual)
         ):
             raise ebusy(call.path)
+        # A cross-mount search has no per-file revision map to check
+        # before trusting a miss from the current-content index.
+        if (
+            name == "files_containing"
+            and caller.mount is None
+            and mount is not None
+            and mount.revisions
+        ):
+            return None, IOResult()
         if prune and (
             mount is None
             or not mount.vfs.search_covers_tree
@@ -1993,10 +2002,19 @@ class Dispatcher:
         # one, judged as the read it stands in for. A content shortcut
         # also gives way when a post_vfs policy would judge its answer:
         # a count or a checksum carries none of the bytes it would judge.
+        # Line queries see current content. Version-aware checksums and
+        # follow streams receive the revision through their mount.
         if (
             name in READ_SHORTCUT_OPS
-            and await self._namespace.registry.policies.wants_for(
-                "post_vfs", _session_id(caller)
+            and (
+                (
+                    name not in {"checksum", "follow"}
+                    and mount is not None
+                    and call.path.virtual in mount.revisions
+                )
+                or await self._namespace.registry.policies.wants_for(
+                    "post_vfs", _session_id(caller)
+                )
             )
         ) or (name in READ_STAND_IN_OPS and await self._held(call, mount)):
             _memory_answered(report)
@@ -3275,9 +3293,10 @@ class Dispatcher:
         read are not kept. A ranged read comes from the store only where
         the store can serve one; elsewhere the read op would fetch the
         whole file and slice it for every range, so the whole file is
-        read once, kept, and each range sliced from it. The op is
-        resolved only once the mount is ready, so a renderer can land
-        after this check; the fill asks again before it keeps anything.
+        read once, kept, and each range sliced from it. A raw read uses
+        the store's range support even when the file has a renderer.
+        A renderer can register while the mount opens, so the fill
+        checks again before keeping any bytes.
 
         Args:
             call (_Call): the admitted op.
@@ -3289,10 +3308,7 @@ class Dispatcher:
             and not call.direct
             and call.name in DISPATCH_READ_OPS
             and size != 0
-            and (
-                (offset, size) == (0, None)
-                or not mount.reads_ranges(call.path.virtual)
-            )
+            and ((offset, size) == (0, None) or not mount.vfs.reads_ranges)
             and not call.renders_read(mount)
         ):
             return mount.cache_manager

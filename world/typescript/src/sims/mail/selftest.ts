@@ -650,18 +650,18 @@ async function accountChecks(): Promise<void> {
   }
 }
 
-// The messages come from a manifest under the fixture root, and the ONLY
-// tolerated way for it to be absent is for the file not to exist. A manifest
-// that is present but malformed -- or a name with a typo, which from here is
-// the same thing -- must fail the reset rather than seed an empty mailbox and
-// report success, because every later assertion against an empty mailbox
-// passes vacuously. Run against a fixture root of our own (item 5's
+// The messages come from a manifest in the world, `email/<name>.json`, and
+// the ONLY tolerated way for it to be absent is for the file not to exist. A
+// manifest that is present but malformed -- or a name with a typo, which from
+// here is the same thing -- must fail the reset rather than seed an empty
+// mailbox and report success, because every later assertion against an empty
+// mailbox passes vacuously. Run against a fixture root of our own (item 5's
 // `--fixture-root`), which is the only way to put a bad file in front of it.
 async function manifestChecks(): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), 'simworld-mail-fixtures-'))
-  mkdirSync(join(root, 'email'), { recursive: true })
-  writeFixture('mail', 'v1', root, { mailboxes: [] })
-  writeFileSync(join(root, 'email', 'broken.json'), '{ not json')
+  const world = writeFixture('mail', 'v1', root, { mailboxes: [] })
+  mkdirSync(join(world, 'email'), { recursive: true })
+  writeFileSync(join(world, 'email', 'broken.json'), '{ not json')
   const sim = await launch(['--fixture-root', root])
   try {
     const base = sim.http

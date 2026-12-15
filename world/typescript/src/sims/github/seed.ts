@@ -12,33 +12,18 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { readFileSync, readdirSync, statSync } from 'node:fs'
-import { join, relative, sep } from 'node:path'
-
 import { SeedError } from '../../engine/index.ts'
 import type { DatabaseSync } from 'node:sqlite'
-import { count, first, insert, select } from '../../engine/index.ts'
+import { count, filesUnder, first, insert, select } from '../../engine/index.ts'
 import { workflowsOf } from './actions.ts'
 import { addBranch, allRepos, resolveRef } from './store.ts'
 import type { Db, RepoRow } from './store.ts'
 import type { GithubCheck, GithubRun, GithubSetting, GithubStatus, GithubTagRef } from './rows.ts'
 
-// A fixture root file naming submodule gitlink paths, one per line. It is a
-// manifest rather than repository content, so it never becomes a GithubFile.
+// A file at the top of a repository's folder naming submodule gitlink paths,
+// one per line. It is a manifest rather than repository content, so it never
+// becomes a GithubFile.
 const SUBMODULES = 'SUBMODULES'
-
-function walkFiles(root: string): string[] {
-  const out: string[] = []
-  const visit = (dir: string): void => {
-    for (const entry of readdirSync(dir).sort()) {
-      const full = join(dir, entry)
-      if (statSync(full).isDirectory()) visit(full)
-      else out.push(full)
-    }
-  }
-  visit(root)
-  return out.sort()
-}
 
 // Two models, so two counts. Returning one total made /reset publish the sum
 // as GithubFile and never mention GithubSubmodule, which is exactly the drift
@@ -52,18 +37,19 @@ async function loadTree(
   db: Db,
   tenant: string,
   repo: RepoRow,
-  fixtureRoot: string,
+  files: ReadonlyMap<string, Buffer>,
 ): Promise<TreeCounts> {
   if (repo.sourceDir === '') return { files: 0, submodules: 0 }
-  const root = join(fixtureRoot, ...repo.sourceDir.split('/'))
   const branch = repo.sourceBranch === '' ? repo.defaultBranch : repo.sourceBranch
   await addBranch(db, tenant, repo.fullName, branch)
   let seq = 0
   let subs = 0
-  for (const full of walkFiles(root)) {
-    const rel = relative(root, full).split(sep).join('/')
+  const tree = [...filesUnder(files, repo.sourceDir)].sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  )
+  for (const [rel, data] of tree) {
     if (rel === SUBMODULES) {
-      const lines = readFileSync(full, 'utf8').split('\n')
+      const lines = data.toString('utf8').split('\n')
       for (const line of lines) {
         const path = line.trim()
         if (path === '') continue
@@ -77,7 +63,7 @@ async function loadTree(
       repo: repo.fullName,
       branch,
       path: rel,
-      data: readFileSync(full),
+      data,
       seq,
     })
     seq += 1
@@ -97,8 +83,9 @@ export async function initRepo(db: Db, tenant: string, repo: RepoRow): Promise<v
   await addBranch(db, tenant, repo.fullName, repo.defaultBranch)
 }
 
-// What a fixture cannot state: a repository's 120 files come from the directory
-// its row names, and every repository starts with the state initRepo gives it.
+// What a fixture cannot state: a repository's 120 files come from the folder
+// of its world its row names, and every repository starts with the state
+// initRepo gives it.
 // Both are counted into the /reset report, because a table no fixture key names
 // would otherwise read back as empty. Each repository's workflow files are
 // registered here too, after every fixture row: a row the fixture states keeps
@@ -108,14 +95,14 @@ export async function seedRepos(
   db: DatabaseSync,
   tenant: string,
   counts: Record<string, number>,
-  fixtureRoot: string,
+  world: ReadonlyMap<string, Buffer>,
 ): Promise<void> {
   let files = 0
   let submodules = 0
   const repos = await allRepos(db, tenant)
   for (const repo of repos) {
     await initRepo(db, tenant, repo)
-    const loaded = await loadTree(db, tenant, repo, fixtureRoot)
+    const loaded = await loadTree(db, tenant, repo, world)
     files += loaded.files
     submodules += loaded.submodules
   }

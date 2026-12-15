@@ -199,7 +199,12 @@ impl Automata {
 }
 
 impl Engine {
-    fn new(asts: &[&Ast], options: &Options, extents: bool) -> Result<Engine, &'static str> {
+    fn new(
+        asts: &[&Ast],
+        options: &Options,
+        extents: bool,
+        dialect: Dialect,
+    ) -> Result<Engine, &'static str> {
         let word = options.word && !options.line;
         let lower = Lower {
             ignore_case: options.ignore_case,
@@ -207,7 +212,7 @@ impl Engine {
             terminator: Some(options.terminator),
             multiline: false,
             nul_lines: false,
-            dot_skips_nul: false,
+            dot_skips_nul: dialect == Dialect::Posix,
         };
         // Under UTF-8 a word is made of the locale's letters and digits, which
         // the automata's word checks do not read: -w and the word anchors go
@@ -219,7 +224,7 @@ impl Engine {
             nul_lines: false,
             unicode_words: options.utf8,
             consumed_newlines: false,
-            dot_skips_nul: false,
+            dot_skips_nul: dialect == Dialect::Posix,
         };
         let mut hirs = Vec::new();
         let mut programs = Vec::new();
@@ -356,6 +361,14 @@ impl Engine {
 
 impl Regex {
     pub(crate) fn compile(patterns: &[Vec<u8>], options: &Options) -> Result<Compiled, String> {
+        Self::compile_lines(patterns, options, Dialect::Grep)
+    }
+
+    fn compile_lines(
+        patterns: &[Vec<u8>],
+        options: &Options,
+        dialect: Dialect,
+    ) -> Result<Compiled, String> {
         if options.syntax == Syntax::Perl && !patterns.is_empty() {
             return Self::perl(patterns, options);
         }
@@ -369,12 +382,8 @@ impl Regex {
                     extents.push(None);
                 }
                 syntax => {
-                    let parsed = parse::parse(
-                        pattern,
-                        syntax == Syntax::Extended,
-                        options.utf8,
-                        Dialect::Grep,
-                    )?;
+                    let parsed =
+                        parse::parse(pattern, syntax == Syntax::Extended, options.utf8, dialect)?;
                     warnings.extend(parsed.warnings);
                     selects.push(parsed.ast);
                     extents.push(parsed.extents);
@@ -383,14 +392,14 @@ impl Regex {
         }
         let differs = options.extents && extents.iter().any(Option::is_some);
         let select_asts: Vec<&Ast> = selects.iter().collect();
-        let select = Engine::new(&select_asts, options, options.extents && !differs)?;
+        let select = Engine::new(&select_asts, options, options.extents && !differs, dialect)?;
         let extent = if differs {
             let asts: Vec<&Ast> = selects
                 .iter()
                 .zip(&extents)
                 .map(|(select, extent)| extent.as_ref().unwrap_or(select))
                 .collect();
-            Some(Engine::new(&asts, options, true)?)
+            Some(Engine::new(&asts, options, true, dialect)?)
         } else {
             None
         };

@@ -21,7 +21,7 @@ import pytest_asyncio
 
 from mirage.accessor.airtable import AirtableAccessor
 from mirage.core.airtable.config import AirtableConfig
-from tests.fixtures.simworld_server import Run
+from tests.fixtures.simworld_server import FIXTURES, Run
 
 TOKEN = "patTest0000000001.secret"
 ROADMAP = "appRoadmapBase001"
@@ -74,10 +74,10 @@ class AirtableAccount:
                 a page holds, the fixture's own if None.
             fixture (str): the fixture under integ/fixtures/airtable/.
         """
-        body: dict[str, Any] = {"fixture": fixture}
-        if page_cap is not None:
-            body["extras"] = {"pageCap": page_cap}
-        await self.run.call("POST", "/reset", json=body)
+        await self.run.reset(
+            world=FIXTURES / "airtable" / fixture,
+            extras=None if page_cap is None else {"pageCap": page_cap},
+        )
 
     def fields(self, **overrides: Any) -> dict[str, Any]:
         """A mount config's fields on the account, pacing off so a test

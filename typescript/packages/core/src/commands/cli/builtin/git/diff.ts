@@ -21,6 +21,7 @@ import {
   compare,
   limited,
   renderChanges,
+  differs,
   parseDiffFlags,
   renamesEnabled,
   filtered,
@@ -36,6 +37,7 @@ import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { GitError, InvalidOptionError, NoMergeBaseError, UsageError } from './errors.ts'
 import { configValues } from './fs.ts'
+import { walkOperands } from './history.ts'
 import { exists } from './io.ts'
 import {
   absoluteOperand,
@@ -124,13 +126,15 @@ export async function diff(
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags)
   const cached = fl.asBool('cached') || fl.asBool('staged')
-  const [revisions, marked] = splitMarked(texts, ctx.argv ?? [])
   const vfs = requireVfs(ctx)
   const word = optionOperand(ctx, texts, STDERR)
-  if (word !== null && (cached || revisions.some((text) => !text.startsWith('-')))) {
-    throw new UsageError('', verbUsage(ctx))
+  if (word !== null) {
+    const [leading] = splitMarked(texts, ctx.argv ?? [])
+    let usage = cached
+    for (const text of leading) usage ||= !text.startsWith('-')
+    if (usage) throw new UsageError('', verbUsage(ctx))
+    throw new InvalidOptionError(word, verbUsage(ctx))
   }
-  if (word !== null) throw new InvalidOptionError(word, verbUsage(ctx))
   const repo = await opened(ctx, fl)
   const parsed = parseDiffFlags(
     fl,
@@ -142,18 +146,14 @@ export async function diff(
     await prefixConfig(repo),
   )
   let rules: WhitespaceRules | null = null
-  if (fl.asBool('check')) {
-    if (parsed.nameOnly || parsed.nameStatus)
-      throw new GitError(
-        "options '--name-only', '--name-status', '--check', and '-s' cannot be used together",
-      )
+  if (parsed.check) {
     rules = parseRules((await configValues(repo.vfs, repo.location, 'core.whitespace')).at(-1))
   }
   let before: Tree, after: Tree
   let indexSide: Tree = new Map()
   let workTree = false
   let warning = ''
-  const pathspecs = pathspecPatterns(repo.location, startPoint(fl).virtual, marked)
+  const [revisions, pathspecs] = await walkOperands(ctx, fl, repo, texts)
   if (cached) {
     if (revisions.length > 1) throw new GitError('--cached accepts at most one revision')
     const state = await readIndex(repo, repo.vfs)
@@ -171,9 +171,11 @@ export async function diff(
     if (fresh === null) {
       const state = await readIndex(repo, repo.vfs)
       after = await workEntries(repo, vfs, state, patternRoots(pathspecs))
-      if (old === null) for (const path of state.conflicts.keys()) after.delete(path)
       indexSide = shownEntries(repo, stagedEntries(state))
       before = old ?? indexSide
+      if (old === null && state.conflicts.size > 0) {
+        parsed.unmerged = unmergedSides(repo, state, pathspecs, before, after)
+      }
       workTree = true
     } else {
       before = old ?? new Map<string, TreeEntry>()
@@ -200,7 +202,7 @@ function sameAsIndex(index: Tree, work: Tree): ReadonlySet<string> {
 }
 
 /** Answer one comparison: its rows, and exit 1 when asked whether anything differs. */
-function compared(
+export function compared(
   repo: Repo,
   flags: DiffFlags,
   sides: readonly [Tree, Tree],
@@ -210,6 +212,7 @@ function compared(
 ): CommandFnResult {
   const quiet = fl.asBool('quiet')
   const report = quiet || fl.asBool('exit_code')
+  if (flags.reversedSides) sides = [sides[1], sides[0]]
   const rows = deltas(repo.location, [
     [limited(sides[0], flags.pathspecs), limited(sides[1], flags.pathspecs)],
   ])
@@ -217,7 +220,7 @@ function compared(
     const [oldSide, newSide] = shownSides(shown, 1)[0] ?? [new Map(), new Map()]
     const changes = await compare(repo, oldSide, newSide, flags.renames)
     const kept = filtered(withUnmerged(changes, flags), flags)
-    if (report && kept.length) io.exitCode = 1
+    if (report && (await differs(repo, kept, flags, quiet))) io.exitCode = 1
     if (quiet) return null
     if (rules !== null && !flags.noPatch) {
       const errors = await checkChanges(repo, kept, rules)

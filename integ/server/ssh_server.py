@@ -121,6 +121,8 @@ SEARCH = [
     "--devices=skip",
     "-lF",
     "--null",
+    "-e",
+    r"$(printf '\377\376\n\376\377')",
 ]
 
 
@@ -177,10 +179,10 @@ def search_names(
     root: str, text: bytes, fold: bool, scopes: list[str]
 ) -> tuple[int, bytes, bytes]:
     """What the search's grep answers over ``scopes`` under the chroot the
-    SFTP server applies: the regular files holding ``text`` (ASCII case
-    folded under ``fold``), links followed, NUL-ended, with grep's exit
-    status. Nothing outside ``root`` is read, through a link or not, and
-    a loop or an unreadable file exits 2, as grep does.
+    SFTP server applies: the regular files holding a UTF-16 byte order mark
+    or ``text`` (ASCII case folded under ``fold``), links followed, NUL-ended,
+    with grep's exit status. Nothing outside ``root`` is read, through a
+    link or not, and a loop or an unreadable file exits 2, as grep does.
 
     Args:
         root (str): Local directory served as the SFTP root.
@@ -213,7 +215,11 @@ def search_names(
                 )
                 status = 2
                 continue
-            if needle in (data.lower() if fold else data):
+            if (
+                b"\xff\xfe" in data
+                or b"\xfe\xff" in data
+                or needle in (data.lower() if fold else data)
+            ):
                 names.append(scope.rstrip("/") + path[len(base) :])
     if names and status != 2:
         status = 0

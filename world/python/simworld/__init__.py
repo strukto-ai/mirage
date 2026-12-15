@@ -15,12 +15,14 @@
 from simworld.constants import RUN_TOKEN_ENV, RUN_TOKENS
 from simworld.process import Sim, command, home, serve, start
 from simworld.run import Run, run_token
+from simworld.task import Task
 
 __all__ = [
     "RUN_TOKENS",
     "RUN_TOKEN_ENV",
     "Run",
     "Sim",
+    "Task",
     "command",
     "home",
     "run_token",

@@ -115,10 +115,17 @@ function words(data: Uint8Array): number[] {
 }
 
 function spans(subject: Subject, data: Uint8Array): Span[] {
-  const found = words(data)
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
   const out: Span[] = []
-  for (let at = 0; at + 1 < found.length; at += 2)
-    out.push([subject.index(found[at] ?? 0), subject.index(found[at + 1] ?? 0)])
+  let previous = 0
+  let end = 0
+  for (let at = 0; at + 8 <= data.byteLength; at += 8) {
+    const start = view.getUint32(at, true)
+    const begin = start === previous ? end : subject.index(start)
+    previous = view.getUint32(at + 4, true)
+    end = subject.index(previous)
+    out.push([begin, end])
+  }
   return out
 }
 
@@ -327,6 +334,7 @@ export class LineRegex {
     readonly utf8 = false,
     word = false,
     line = false,
+    git = false,
   ) {
     const config = {
       mode: 'lines',
@@ -336,6 +344,7 @@ export class LineRegex {
       utf8,
       word,
       line,
+      git,
     }
     this.streams = new StreamPool(config)
     this.unicodeFolds = ignoreCase && utf8

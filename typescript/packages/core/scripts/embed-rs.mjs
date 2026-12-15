@@ -201,6 +201,8 @@ const outcomes = await Promise.allSettled([
       'num-integer',
       'num-traits',
       'encoding_rs',
+      'serde_json',
+      'similar',
     ],
   ),
   embed('mirage-shell-wasm', 'mirage_shell', ['--release', '--', '-C', 'opt-level=3']),

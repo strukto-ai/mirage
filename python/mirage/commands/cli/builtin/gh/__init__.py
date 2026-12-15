@@ -54,6 +54,11 @@ BODY_FILE = Argument(
     help='Read body text from file (use "-" to read from standard input)',
 )
 TITLE = Argument("-t", "--title", help="Set the new title.")
+HOSTNAME = Argument(
+    "-h",
+    "--hostname",
+    help="The hostname of the GitHub instance authenticated with",
+)
 REOPEN_COMMENT = Argument("-c", "--comment", help="Add a reopening comment")
 NUMBER = Argument("NUMBER", metavar="[<number> | <url> | <branch>]")
 COMMENT_OPTIONS = (
@@ -959,8 +964,18 @@ def _repo() -> CommandSpec:
                 description="List repositories",
                 arguments=(
                     Argument("OWNER", nargs="?", metavar="[<owner>]"),
+                    _flag(
+                        long="--archived",
+                        description="Show only archived repositories",
+                    ),
+                    _flag(long="--fork", description="Show only forks"),
                     JSON,
                     JQ,
+                    Argument(
+                        "-l",
+                        "--language",
+                        help="Filter by primary coding language",
+                    ),
                     Argument(
                         "-L",
                         "--limit",
@@ -968,7 +983,21 @@ def _repo() -> CommandSpec:
                         default="30",
                         help="Maximum number of repositories to list",
                     ),
+                    _flag(
+                        long="--no-archived",
+                        description="Omit archived repositories",
+                    ),
+                    _flag(long="--source", description="Show only non-forks"),
                     TEMPLATE,
+                    Argument(
+                        "--topic", action="append", help="Filter by topic"
+                    ),
+                    Argument(
+                        "--visibility",
+                        choices=("public", "private", "internal"),
+                        help="Filter by repository visibility: "
+                        "{public|private|internal}",
+                    ),
                 ),
             ),
             CommandSpec(
@@ -1003,6 +1032,11 @@ def _repo() -> CommandSpec:
                         "REPOSITORY", nargs="?", metavar="[<repository>]"
                     ),
                     REPO,
+                    Argument(
+                        "-b",
+                        "--branch",
+                        help="View a specific branch of the repository",
+                    ),
                     JSON,
                     JQ,
                     TEMPLATE,
@@ -1010,6 +1044,7 @@ def _repo() -> CommandSpec:
             ),
             CommandSpec(
                 name="create",
+                aliases=("new",),
                 description="Create a repository",
                 arguments=(
                     Argument("NAME", nargs="?", metavar="[<name>]"),
@@ -1236,6 +1271,7 @@ def _release() -> CommandSpec:
             ),
             CommandSpec(
                 name="create",
+                aliases=("new",),
                 description="Create a release",
                 arguments=(
                     Argument(
@@ -1854,18 +1890,15 @@ GH = CLI(
                 description="Manage authentication",
                 subcommands=(
                     CommandSpec(
-                        name="status", description="Check the configured token"
+                        name="status",
+                        description="Check the configured token",
+                        arguments=(HOSTNAME,),
                     ),
                     CommandSpec(
                         name="token",
                         description="Token display is unavailable in Mirage",
                         arguments=(
-                            Argument(
-                                "-h",
-                                "--hostname",
-                                help="The hostname of the GitHub instance "
-                                "authenticated with",
-                            ),
+                            HOSTNAME,
                             Argument(
                                 "-u",
                                 "--user",

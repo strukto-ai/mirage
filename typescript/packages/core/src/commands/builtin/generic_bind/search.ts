@@ -30,9 +30,11 @@ import { FileType, type FileStat, type PathSpec, type ReadStreamFn } from '../..
 import type { Context, WalkCharge } from '../../config.ts'
 import { WalkLimitError } from '../../../errors/types.ts'
 import type { LinkView, MountView } from '../../../view/types.ts'
+import { readerOf } from '../../../workspace/files.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 
+import { OPERAND_CONCURRENCY } from '../constants.ts'
 import { parseFlags as parseGrepFlags } from '../generic/grep.ts'
 import type { GrepFlags } from '../grep_binary.ts'
 import { UsageError } from '../../errors.ts'
@@ -185,7 +187,7 @@ export async function rgTerms(
       f.nullData ||
       f.multiline === true
     ),
-    readsBinary: f.binary,
+    readsBinary: f.text || f.nullData || f.binary,
   }
 }
 
@@ -380,7 +382,7 @@ export async function matchingTree(
       flags.filesWithoutMatch
     )
       return null
-    if (!flags.fixedString) {
+    if (!flags.fixedString || flags.ignoreCase) {
       const terms = grepTerms(flags, fl, texts, utf8Locale(ctx.env))
       text = terms?.texts.length === 1 ? (terms.texts[0] ?? null) : null
     }
@@ -457,30 +459,33 @@ export async function ruledOut(
       : !files.answers('files_containing')
   )
     return null
-  let answers: (PathSpec[] | null)[]
+  const found = new Set<string>()
+  const scopes = new Map(dirs.map((dir) => [dir.virtual, dir]))
+  const texts = new Set(terms.texts)
+  const opts = { wholeWord: terms.wholeWord, ignoreCase: terms.ignoreCase }
+  const batch: Promise<PathSpec[] | null>[] = []
+  let remaining = scopes.size * texts.size
   try {
-    answers = await Promise.all(
-      dirs.flatMap((scope) =>
-        terms.texts.map((text) =>
-          files.filesContaining(scope, text, {
-            wholeWord: terms.wholeWord,
-            ignoreCase: terms.ignoreCase,
-          }),
-        ),
-      ),
-    )
+    for (const scope of scopes.values()) {
+      for (const text of texts) {
+        batch.push(files.filesContaining(scope, text, opts))
+        remaining -= 1
+        if (batch.length < OPERAND_CONCURRENCY && remaining > 0) continue
+        for (const answer of await Promise.all(batch)) {
+          if (answer === null) return null
+          for (const hit of answer) found.add(hit.vfsPath.toLowerCase())
+        }
+        batch.length = 0
+      }
+    }
   } catch (err) {
     if (!(err instanceof PolicyDenied)) throw err
     logger.debug?.(`search refused, reading each file: ${String(err)}`)
     return null
   }
-  const found = new Set<string>()
-  for (const answer of answers) {
-    if (answer === null) return null
-    for (const hit of answer) found.add(hit.vfsPath.toLowerCase())
-  }
   const links = linksOf(ctx)
-  const asked = new Set(dirs.map((dir) => view?.rootOf(dir.virtual)))
+  const reader = crossing ? readerOf(vfs) : null
+  const asked = new Set(crossing ? [...scopes.keys()].map((path) => view?.rootOf(path)) : [])
   const served = mountRoot(ctx)
   const covered = mountsOf(ctx)?.searchable(first.virtual) ?? null
   return async (path) => {
@@ -499,7 +504,9 @@ export async function ruledOut(
       !(searchable === null || searchable.some((glob) => globPrefixMatch(key, glob)))
     )
       return false
-    if (!crossing) return !(await files.isWarm(path))
+    if (reader === null) return !(await files.isWarm(path))
+    // Git reads the rendering, which a stored-byte index cannot rule out.
+    if (reader.owner(path.virtual)?.renders?.(getExtension(path.virtual))) return false
     return (
       (await dispatchedCall(vfs.dispatch, 'read', path, [], { filetype: null, warm: true })) !==
       true
@@ -575,8 +582,8 @@ export async function searchReads(
     logger.debug?.(`${name} search left to the scan: ${err.message}`)
     return stream
   }
-  const dirs = walked ? await directories(files, paths) : []
   if (terms === null) return stream
+  const dirs = walked && narrows ? await directories(files, paths) : []
   const asked = terms
   const dropsMark = rg !== null && rg.encoding !== 'none'
   const dirNames = new Set(dirs.map((p) => p.virtual))

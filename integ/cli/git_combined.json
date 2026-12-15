@@ -195,12 +195,53 @@
       }
     },
     {
-      "id": "git_combined_teardown",
+      "id": "git_combined_nul_separator",
       "seq": 17200019,
+      "command": "git -C /repo/merges log --graph --oneline --cc -z --raw --numstat --stat -p -1 merge -- conflict.txt; git -C /repo/merges show --oneline --cc --name-status -z merge -- conflict.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "*   34e6438 merge\n|\\  \u0000| | \u0000| | 1\t1\tconflict.txt\u0000| |  conflict.txt | 2 +-\n| |  1 file changed, 1 insertion(+), 1 deletion(-)\n| | ::100644 100644 100644 5a06346 dd7f740 c3d6731 MM\u0000conflict.txt\u0000| | \u0000| | diff --cc conflict.txt\n| | index 5a06346,dd7f740..c3d6731\n| | --- a/conflict.txt\n| | +++ b/conflict.txt\n| | @@@ -2,7 -2,7 +2,7 @@@\n| |   2\n| |   3\n| |   4\n| | - ours\n| |  -theirs\n| | ++both\n| |   6\n| |   7\n| |   8\n34e6438 merge\u0000\u0000MM\u0000conflict.txt\u0000",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_combined_diff_tree_status",
+      "seq": 17200020,
+      "command": "(cd /repo/merges && git diff-tree -r -c --quiet merge -- conflict.txt && git diff-tree -r -c --exit-code --name-only merge -- conflict.txt && git diff-tree -r --cc --quiet --no-commit-id merge)",
+      "expect": {
+        "exit": 0,
+        "stdout": "34e6438eba8106afa8a4e9cddc7c02306138ec80\n34e6438eba8106afa8a4e9cddc7c02306138ec80\nconflict.txt\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_combined_ignore_whitespace_subject",
+      "seq": 17200021,
+      "command": "(cd /repo/merges && git show ours:conflict.txt | sed 's/^ours$/o urs/' > conflict.txt && git add conflict.txt && git -c user.name=A -c user.email=a@example.com commit -qm spaces && id=$(printf 'tree %s\\nparent %s\\nparent %s\\nauthor A <a@example.com> 1700000000 +0000\\ncommitter A <a@example.com> 1700000000 +0000\\n\\n \\t\\r\\n\\nFirst subject!\\nsecond line\\n' \"$(git rev-parse 'HEAD^{tree}')\" \"$(git rev-parse ours)\" \"$(git rev-parse theirs)\" | git hash-object -w -t commit --stdin) && git show --format=%f --cc -w \"$id\" -- conflict.txt && git show --format= -c -w \"$id\" -- conflict.txt)",
+      "expect": {
+        "exit": 0,
+        "stdout": "First-subject\n\ndiff --combined conflict.txt\nindex 5a06346,dd7f740..f86d4be\n--- a/conflict.txt\n+++ b/conflict.txt\n@@@ -2,7 -2,7 +2,7 @@@\n  2\n  3\n  4\n -theirs\n +o urs\n  6\n  7\n  8\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_combined_teardown",
+      "seq": 17200022,
       "command": "rm -rf /repo/merges",
       "expect": {
         "exit": 0,
         "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_combined_modify_delete_checks_only_worktree_edits",
+      "seq": 17200023,
+      "note": "Git update-index --index-info created the v2 index with the base blob at stage 1, ours at stage 2 and no stage 3. Mirage reads conflicted indexes but cannot create them through merge.",
+      "command": "(git init -q -b main /repo/conflicted && cd /repo/conflicted && echo base | git hash-object -w --stdin >/dev/null && printf 'ours \\n' > f && git add f && echo RElSQwAAAAIAAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACBpAAAAAAAAAAAAAAAAN+We5aleeRaGLglFzLRaASy5WpVEAFmAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgaQAAAAAAAAAAAAAAAAIesLeMx4pyaJvsPdCvCDzoR3hWCABZgBUUkVFAAAABgAtMSAwCsxS8kjq8XdMo7NEidvLckQiqr06 | base64 -d > .git/index && git diff && git diff --check; echo clean=$?; printf 'added \\n' >> f; git diff --check; echo edited=$?); rm -rf /repo/conflicted",
+      "expect": {
+        "exit": 0,
+        "stdout": "* Unmerged path f\nclean=0\nf:2: trailing whitespace.\n+added \nedited=2\n",
         "stderr": ""
       }
     }

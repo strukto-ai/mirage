@@ -18,14 +18,16 @@ concurrency:
 # extra) before any test ran.
 env:
   UV_HTTP_TIMEOUT: 120
-  # Whole-repo checks a shorter file list cannot speed up, each already
-  # run by a Test workflow.
-  SKIP: no-commit-to-branch,py-mypy,integ-typecheck,world-typecheck,ts-knip
+  # Whole-repo checks run by a Test workflow or by an unconditional step
+  # below. check_skip_hooks.py requires each replacement.
+  SKIP: no-commit-to-branch,py-mypy,integ-typecheck,world-typecheck,ts-knip,vfs-md-parity,doc-tables-python,doc-tables-typescript
 
 jobs:
   pre-commit:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # A cold Python extension, core wasm and Cloudflare SDK build took
+    # 25 minutes before the hooks and parity checks even started.
+    timeout-minutes: 45
     steps:
       # `--from-ref` needs a merge base and both PR parents; the default
       # depth-1 fetch of refs/pull/N/merge has neither.
@@ -58,6 +60,7 @@ jobs:
         uses: ./.github/actions/setup-node-pnpm
         with:
           node-version: "24"
+          save-sdk-cache: "true"
 
       - name: Install node-gyp
         run: npm install -g node-gyp
@@ -311,10 +314,8 @@ jobs:
           ./python/.venv/bin/python scripts/gen_command_docs.py --check
           node --experimental-strip-types typescript/scripts/check-cli-docs.ts
 
-      # The config option, optional peer and adapter export tables are
-      # rendered from the schemas, manifests and entry modules. The hooks
-      # above run only on a diff that touches their files; this run also
-      # catches a table that went stale through a file they do not list.
+      # Run both generators once on every diff, including changes outside
+      # the file lists that trigger the hooks locally.
       - name: Generated doc tables
         run: |
           ./python/.venv/bin/python scripts/gen_doc_tables.py --selftest

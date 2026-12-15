@@ -25,13 +25,27 @@ from simworld import Run, run_token
 FIXTURES = Path(__file__).resolve().parents[3] / "integ" / "fixtures"
 T = TypeVar("T")
 
-__all__ = ["LoopThread", "Run", "run_token", "serve"]
+__all__ = ["FIXTURES", "LoopThread", "Run", "run_token", "serve"]
+
+
+async def load_default(sim: simworld.Sim) -> None:
+    """Load the sim's default run with its integ world ``v1``, as a sim
+    started on the integ fixtures held it from the start.
+
+    Args:
+        sim (simworld.Sim): the sim.
+    """
+    run = sim.run({}, "default")
+    try:
+        await run.reset(world=FIXTURES / sim.service / "v1")
+    finally:
+        await run.close(drop=False)
 
 
 @contextmanager
 def serve(service: str) -> Iterator[str]:
-    """Run one of Mirage's fakes on the integ fixtures and yield its
-    origin.
+    """Run one of Mirage's fakes, its default run holding the integ world
+    ``v1``, and yield its origin.
 
     The fake is the one the integ battery runs against, started on a port
     of its own. A bearer token of :func:`run_token`'s shape names its run
@@ -42,10 +56,13 @@ def serve(service: str) -> Iterator[str]:
         service (str): the service, as ``simworld list`` names it.
     """
     with simworld.serve(
-        service,
-        FIXTURES,
-        env={simworld.RUN_TOKEN_ENV: simworld.RUN_TOKENS},
+        service, env={simworld.RUN_TOKEN_ENV: simworld.RUN_TOKENS}
     ) as sim:
+        thread = LoopThread()
+        try:
+            thread.run(load_default(sim))
+        finally:
+            thread.close()
         yield sim.url
 
 

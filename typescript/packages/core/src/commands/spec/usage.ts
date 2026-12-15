@@ -398,6 +398,13 @@ export function missingValueError(
   token: string,
   builtin = true,
 ): [Uint8Array, number] {
+  if (builtin && cmdName === 'unzip' && token === 'd') {
+    return [encodeText('error:  must specify directory to which to extract with -d option\n'), 10]
+  }
+  if (builtin && cmdName === 'xxd') {
+    const page = helpPage(cmdName, specOf(cmdName))
+    return [encodeText(page.slice(page.indexOf('Usage: '))), 1]
+  }
   if (builtin && cmdName === 'tree') {
     const said = token.startsWith('--') ? token : `-${token} option.`
     return [encodeText(`tree: Missing argument to ${said}\n`), 1]

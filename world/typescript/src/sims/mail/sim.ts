@@ -12,8 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { readFileSync } from 'node:fs'
-import { fixturePath } from '../../engine/index.ts'
+import { checkFixtureName } from '../../engine/index.ts'
 import type { Sim } from '../../engine/index.ts'
 import { startMailArms } from './arms.ts'
 import { mailBackend } from './backend.ts'
@@ -30,8 +29,9 @@ import {
 import { buildRfc822, type MailEntry } from './rfc822.ts'
 import { appendMessage, canonicalName, createMailbox, mailboxOf } from './store.ts'
 
-// The fixture states MAILBOXES; the messages come from the shared mail manifest
-// under integ/fixtures/email/. That split is deliberate: the manifest is the
+// The fixture states MAILBOXES; the messages come from a mail manifest in the
+// world, `email/<name>.json` (Mirage's links the shared one under
+// integ/fixtures/email/ in). That split is deliberate: the manifest is the
 // same file the GreenMail seeder already reads, written in terms a person can
 // edit (from, subject, body, attachments), and it is expanded into RFC822 here
 // by the one builder both paths use. Restating those messages as rows of
@@ -45,7 +45,7 @@ export const mailSim: Sim = {
   // which usernames exist. The manifest names an account per message, but an
   // account with no mail still has to be loginable -- the CLI installs each
   // take one, and two of the three start empty.
-  afterRows: async (db, tenant, { reset, extras, fixtureRoot }) => {
+  afterRows: async (db, tenant, { reset, extras, files }) => {
     if (!reset) return
     for (const name of DEFAULT_MAILBOXES) {
       if ((await mailboxOf(db, tenant, name)) === null) await createMailbox(db, tenant, name)
@@ -54,9 +54,9 @@ export const mailSim: Sim = {
     const manifest = typeof named === 'string' && named !== '' ? named : 'v1'
     // The manifest is a NAME, never a path: it rides an unauthenticated /reset
     // body, and joined verbatim it chose which host-side .json the sim read.
-    // `fixturePath` is the same check every ordinary fixture name passes; the
-    // manifest is the .json of that name.
-    const path = `${fixturePath(MANIFEST_DIR, manifest, fixtureRoot)}.json`
+    // `checkFixtureName` is the same check every ordinary fixture name passes;
+    // the manifest is the world's `email/` .json of that name.
+    const raw = files.get(`${MANIFEST_DIR}/${checkFixtureName(manifest)}.json`)
     // ONLY a missing file is a legal empty world, which is what a run seeded
     // just to hold a CLI account wants. Catching everything meant a manifest
     // that was present but malformed -- or a name with a typo in it, which is
@@ -64,14 +64,8 @@ export const mailSim: Sim = {
     // so every assertion against it passed vacuously. That is the exact failure
     // the unseeded-account refusal in login() exists to prevent, reintroduced
     // one layer up.
-    let raw: string
-    try {
-      raw = readFileSync(path, 'utf8')
-    } catch (err: unknown) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
-      return
-    }
-    const entries = JSON.parse(raw) as MailEntry[]
+    if (raw === undefined) return
+    const entries = JSON.parse(raw.toString('utf8')) as MailEntry[]
     const primaryRaw = extras.primary
     const primary =
       typeof primaryRaw === 'string' && primaryRaw !== '' ? primaryRaw : DEFAULT_PRIMARY

@@ -14,10 +14,14 @@
 
 import asyncio
 import json
+import socket
+import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import aiohttp
 import pytest
@@ -25,13 +29,56 @@ import simworld
 from simworld import process
 from simworld.process import origin_of
 
+OWNER = """
+import asyncio
+
+import simworld
+
+
+async def main() -> None:
+    task = simworld.Task({"trello": {}})
+    await task.start()
+    print(task.run("trello").origin, flush=True)
+    await asyncio.sleep(600)
+
+
+asyncio.run(main())
+"""
+
+NOTE = {
+    "id": "F1",
+    "channelId": "C1",
+    "messageTs": "1767225600.000100",
+    "name": "note.txt",
+    "title": "note",
+    "mimetype": "text/plain",
+    "filetype": "text",
+}
+
+
+def write_table(folder: Path, table: str, *rows: dict[str, Any]) -> None:
+    """Write a world's table, one row a line.
+
+    Args:
+        folder (Path): the world's folder.
+        table (str): the table.
+        *rows (dict[str, Any]): its rows.
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    lines = "".join(json.dumps(row) + "\n" for row in rows)
+    (folder / f"{table}.jsonl").write_text(lines)
+
 
 @pytest.fixture
-def worlds(tmp_path: Path) -> Path:
-    """A fixture root holding one empty Box account."""
-    (tmp_path / "box" / "v1").mkdir(parents=True)
-    (tmp_path / "box" / "v1" / "items.jsonl").write_text("")
-    return tmp_path
+def chat(tmp_path: Path) -> Path:
+    """A Slack world whose one file row names a file of the world."""
+    world = tmp_path / "chat"
+    (world / "blobs").mkdir(parents=True)
+    (world / "blobs" / "note.txt").write_bytes(b"hello from a world\n")
+    channel = {"id": "C1", "name": "general", "kind": "channel"}
+    write_table(world, "channels", {**channel, "created": 1767225600})
+    write_table(world, "files", {**NOTE, "contentPath": "blobs/note.txt"})
+    return world
 
 
 def test_home_is_the_folder_beside_the_package(
@@ -141,10 +188,8 @@ def test_only_an_announce_line_names_an_origin() -> None:
 
 
 @pytest.mark.asyncio
-async def test_serve_runs_the_sim_while_the_context_lasts(
-    worlds: Path,
-) -> None:
-    with simworld.serve("box", worlds) as sim:
+async def test_serve_runs_the_sim_while_the_context_lasts() -> None:
+    with simworld.serve("box") as sim:
         async with aiohttp.ClientSession() as http:
             async with http.get(f"{sim.url}/_world/health") as resp:
                 assert (await resp.json())["service"] == "box"
@@ -154,11 +199,10 @@ async def test_serve_runs_the_sim_while_the_context_lasts(
 
 
 @pytest.mark.asyncio
-async def test_start_answers_the_sim_and_its_stop_ends_it(
-    worlds: Path,
-) -> None:
-    sim = await simworld.start("box", worlds)
+async def test_start_answers_the_sim_and_its_stop_ends_it() -> None:
+    sim = await simworld.start("box")
     try:
+        assert sim.service == "box"
         run = sim.run({"Authorization": "Bearer one"}, "named")
         try:
             assert run.url == f"{sim.url}/_run/named"
@@ -217,6 +261,24 @@ async def test_a_start_cancelled_midway_leaves_no_sim(
         while not begun or begun[0].process.poll() is None:
             await asyncio.sleep(0.01)
     assert ended and threading.get_ident() not in ended
+
+
+@pytest.mark.asyncio
+async def test_a_started_sim_is_the_one_this_process_runs_until_it_stops() -> (
+    None
+):
+    first = await simworld.start("box")
+    second = await simworld.start("box")
+    try:
+        assert process.running("box") is first
+        await first.stop()
+        assert process.running("box") is second
+    finally:
+        await second.stop()
+    assert process.running("box") is None
+    with simworld.serve("box") as sim:
+        assert process.running("box") is sim
+    assert process.running("box") is None
 
 
 @pytest.mark.asyncio
@@ -296,14 +358,69 @@ async def test_a_run_reads_adds_changes_and_removes_rows() -> None:
 
 
 @pytest.mark.asyncio
-async def test_serve_reads_a_relative_fixture_root_from_the_callers_folder(
-    monkeypatch: pytest.MonkeyPatch, worlds: Path
+async def test_a_bare_reset_loads_the_run_with_its_world_again(
+    chat: Path,
 ) -> None:
-    monkeypatch.chdir(worlds.parent)
-    with simworld.serve("box", worlds.name) as sim:
-        async with aiohttp.ClientSession() as http:
-            async with http.get(f"{sim.url}/_world/health") as resp:
-                assert (await resp.json())["service"] == "box"
+    with simworld.serve("slack") as sim:
+        run = sim.run({})
+        try:
+            await run.reset(world=chat)
+            await run.remove_rows("files")
+            await run.reset()
+            [note] = await run.rows("files")
+            assert note["size"] == 19
+        finally:
+            await run.close()
+
+
+@pytest.mark.asyncio
+async def test_a_snapshot_of_a_run_keeps_the_world_it_was_loaded_with(
+    chat: Path,
+) -> None:
+    with simworld.serve("slack") as sim:
+        run = sim.run({}, "first")
+        other = sim.run({}, "second")
+        try:
+            await run.reset(world=chat)
+            taken = await run.snapshot()
+            assert "fixture" not in taken
+            assert set(taken["world"]["files"]) == {"blobs/note.txt"}
+            await other.load(taken)
+            await other.remove_rows("files")
+            await other.reset()
+            [note] = await other.rows("files")
+            assert note["size"] == 19
+        finally:
+            await run.close()
+            await other.close()
+
+
+@pytest.mark.asyncio
+async def test_a_world_naming_a_file_it_has_not_is_refused(
+    chat: Path,
+) -> None:
+    write_table(chat, "files", {**NOTE, "contentPath": "blobs/gone.txt"})
+    with simworld.serve("slack") as sim:
+        run = sim.run({})
+        try:
+            with pytest.raises(AssertionError, match="a file its world has"):
+                await run.reset(world=chat)
+        finally:
+            await run.close()
+
+
+@pytest.mark.asyncio
+async def test_a_rows_call_naming_a_file_is_refused() -> None:
+    with simworld.serve("slack") as sim:
+        run = sim.run({})
+        try:
+            with pytest.raises(AssertionError, match="carries no files"):
+                await run.replace_rows(
+                    {"files": [{**NOTE, "contentPath": "blobs/note.txt"}]}
+                )
+            assert await run.rows("files") == []
+        finally:
+            await run.close()
 
 
 @pytest.mark.asyncio
@@ -446,10 +563,10 @@ async def test_a_discord_world_keeps_the_posts_it_states_itself(
     }
     for table, row in tables.items():
         (world / f"{table}.jsonl").write_text(json.dumps(row) + "\n")
-    with simworld.serve("discord", tmp_path) as sim:
+    with simworld.serve("discord") as sim:
         run = sim.run({"Authorization": "Bot any"})
         try:
-            await run.reset()
+            await run.reset(world)
             posts = await run.rows("discordMessages")
             assert [post["content"] for post in posts] == ["hello"]
         finally:
@@ -520,9 +637,40 @@ def test_a_sim_that_says_nothing_fails_as_slow(
             pass
 
 
-def test_a_sim_that_cannot_start_fails_with_its_status(
-    tmp_path: Path,
-) -> None:
+def test_a_sim_that_cannot_start_fails_with_its_status() -> None:
     with pytest.raises(RuntimeError, match="before it announced"):
-        with simworld.serve("no-such-service", tmp_path):
+        with simworld.serve("no-such-service"):
             pass
+
+
+def answers(origin: str) -> bool:
+    """Whether a server still listens at ``origin``.
+
+    Args:
+        origin (str): the server's origin.
+    """
+    at = urlsplit(origin)
+    try:
+        socket.create_connection((at.hostname, at.port), timeout=1).close()
+    except OSError:
+        return False
+    return True
+
+
+def test_a_sim_ends_when_the_process_that_started_it_is_killed() -> None:
+    owner = subprocess.Popen(
+        [sys.executable, "-c", OWNER], stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert owner.stdout is not None
+        origin = owner.stdout.readline().strip()
+    finally:
+        owner.kill()
+        owner.wait()
+        if owner.stdout is not None:
+            owner.stdout.close()
+    assert origin.startswith("http://"), origin
+    deadline = time.monotonic() + process.START_SECONDS
+    while answers(origin) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert not answers(origin), f"the sim at {origin} outlived its owner"

@@ -40,6 +40,8 @@ enum Config {
         word: bool,
         #[serde(default)]
         line: bool,
+        #[serde(default)]
+        git: bool,
     },
 }
 
@@ -81,6 +83,8 @@ enum Matcher {
     },
     Lines {
         regex: Box<Regex>,
+        git: bool,
+        word: bool,
         warnings: Vec<&'static str>,
         needles: Option<Vec<Vec<u8>>>,
     },
@@ -141,6 +145,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             utf8,
             word,
             line,
+            git,
         } => {
             let options = GrepOptions {
                 syntax,
@@ -151,13 +156,17 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
                 terminator: b'\n',
                 extents: true,
             };
-            let compiled = Regex::compile(&patterns, &options).map_err(StreamError::new)?;
+            let dialect = if git { Dialect::Posix } else { Dialect::Grep };
+            let compiled =
+                Regex::compile_lines(&patterns, &options, dialect).map_err(StreamError::new)?;
             let needles = match compiled.regex.perl_regular() {
                 Some(regular) => super::perl_needles(regular, ignore_case, utf8),
-                None => line_needles(&patterns, syntax, ignore_case, utf8),
+                None => line_needles(&patterns, syntax, ignore_case, utf8, dialect),
             };
             Matcher::Lines {
                 regex: Box::new(compiled.regex),
+                git,
+                word,
                 warnings: compiled.warnings,
                 needles,
             }
@@ -189,6 +198,7 @@ fn line_needles(
     syntax: Syntax,
     ignore_case: bool,
     utf8: bool,
+    dialect: Dialect,
 ) -> Option<Vec<Vec<u8>>> {
     if patterns.is_empty() {
         return None;
@@ -197,7 +207,7 @@ fn line_needles(
         .iter()
         .map(|pattern| match syntax {
             Syntax::Fixed => Some(parse::literal(pattern, utf8)),
-            syntax => parse::parse(pattern, syntax == Syntax::Extended, utf8, Dialect::Grep)
+            syntax => parse::parse(pattern, syntax == Syntax::Extended, utf8, dialect)
                 .ok()
                 .map(|parsed| parsed.ast),
         })
@@ -223,7 +233,7 @@ impl RegexStream {
     /// `Step::Paused` leaves the rest to the next `drain`. A line search's
     /// subject ends in the terminator `finish` added.
     fn answer(&mut self, budget: &mut u64) -> Result<Step<()>, StreamError> {
-        let hay = self.subject.as_slice();
+        let hay = self.subject.as_mut_slice();
         let out = &mut self.reply;
         match (&mut self.matcher, self.operation) {
             (Matcher::Posix { regex, .. }, Operation::Search) => {
@@ -263,7 +273,12 @@ impl RegexStream {
                 }
                 out.push(u8::from(hit));
             }
-            (Matcher::Lines { regex, .. }, Operation::Extents) => {
+            (
+                Matcher::Lines {
+                    regex, git, word, ..
+                },
+                Operation::Extents,
+            ) => {
                 let to = hay.len() - 1;
                 while self.at <= to {
                     let found = match regex.extent(hay, 0, self.at, to, budget) {
@@ -276,9 +291,20 @@ impl RegexStream {
                     let Some((start, end)) = found else {
                         break;
                     };
-                    if end > start {
+                    // Git selects a line on an empty match but stops printing
+                    // fragments there. Under -w only nonempty matches count.
+                    if end > start || (*git && !*word) {
                         put(out, Some(start));
                         put(out, Some(end));
+                        if end == start {
+                            break;
+                        }
+                        // Git checks -w against the remaining fragment. A
+                        // nonword byte in the consumed prefix keeps ^ tied
+                        // to the original line without copying the suffix.
+                        if *git && *word {
+                            hay[end - 1] = b' ';
+                        }
                         self.at = end;
                     } else {
                         self.at = start + regex.unit_len(hay, start, to);
@@ -391,6 +417,34 @@ mod tests {
             stream.drain(&mut out).unwrap();
         }
         out
+    }
+
+    #[test]
+    fn git_extents_share_the_line_and_stop_at_an_empty_winner() {
+        let mut stream =
+            open(br#"{"mode":"lines","git":true,"syntax":"extended","patterns":["^ab","baba"]}"#)
+                .unwrap();
+        let request = r#"{"op":"extents"}"#;
+        assert_eq!(
+            words(&ask(stream.as_mut(), request, b"abababa")),
+            [0, 2, 3, 7]
+        );
+        let mut empty =
+            open(br#"{"mode":"lines","git":true,"syntax":"extended","patterns":["^","b+"]}"#)
+                .unwrap();
+        assert_eq!(words(&ask(empty.as_mut(), request, b"abb")), [0, 0]);
+        let mut word = open(
+            br#"{"mode":"lines","git":true,"word":true,"syntax":"extended","patterns":["^","b+"]}"#,
+        )
+        .unwrap();
+        assert_eq!(words(&ask(word.as_mut(), request, b"!bb")), [1, 3]);
+        let mut edges = open(
+            br#"{"mode":"lines","git":true,"word":true,"syntax":"extended","patterns":["x","@","^!"]}"#,
+        )
+        .unwrap();
+        assert_eq!(words(&ask(edges.as_mut(), request, b"x@")), [0, 1, 1, 2]);
+        assert_eq!(words(&ask(edges.as_mut(), request, b"x!")), [0, 1]);
+        assert!(ask(edges.as_mut(), request, b"y@").is_empty());
     }
 
     #[test]

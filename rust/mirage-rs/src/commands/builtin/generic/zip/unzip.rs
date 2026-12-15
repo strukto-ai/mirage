@@ -1,5 +1,5 @@
 //! unzip as UnZip 6.00 runs it, as mirage models it: list (`-l`, `-v`,
-//! zipinfo's `-Z`), test (`-t`), pipe (`-p`) or extract, over the members
+//! zipinfo's `-Z`), test (`-t`), pipe (`-p` or `-c`) or extract, over the members
 //! the filespecs and `-x` leave.
 
 use std::collections::HashSet;
@@ -66,6 +66,7 @@ pub(super) struct Config {
     v: bool,
     t: bool,
     p: bool,
+    c: bool,
     #[serde(rename = "Z")]
     zipinfo: bool,
     #[serde(rename = "1")]
@@ -90,7 +91,7 @@ pub(super) struct Config {
     /// -C: filespecs match without regard to case.
     #[serde(rename = "C")]
     ignore_case: bool,
-    /// -a: text members' CRLF to LF; twice, every member's.
+    /// -a: normalize text members' line endings; twice, every member's.
     a: u8,
     /// -L: names from uppercase systems lowered; twice, every name.
     #[serde(rename = "L")]
@@ -106,6 +107,10 @@ pub(super) struct Config {
 }
 
 impl Config {
+    fn pipe(&self) -> bool {
+        self.p || self.c
+    }
+
     fn filtered(&self) -> bool {
         !self.members.is_empty() || !self.excludes.is_empty()
     }
@@ -391,7 +396,7 @@ impl Run<'_> {
             let mut rest = chunk.as_slice();
             loop {
                 rest = &rest[decoder.step(rest, &mut window)..];
-                if !window.is_empty() && !sink.take(self.host, &window).await {
+                if !window.is_empty() && !sink.take(self.host, &mut window).await {
                     return Decoded::Sound;
                 }
                 if rest.is_empty() && !decoder.pending() {
@@ -401,18 +406,43 @@ impl Run<'_> {
         }
         decoder.finish()
     }
+
+    async fn output(&mut self, entry: &Entry, file: Option<&mut File>) -> Decoded {
+        let mut sink = Output {
+            file,
+            convert: self.config.a >= 2 || (self.config.a == 1 && entry.internal & 1 != 0),
+            previous_cr: false,
+        };
+        self.decode(entry, &mut sink).await
+    }
+
+    fn progress(&self, entry: &Entry, shown: &[u8]) {
+        let verb: &[u8] = match entry.method {
+            0 => b" extracting",
+            12 => b" bunzipping",
+            _ => b"  inflating",
+        };
+        let tag: &[u8] = match (self.config.a, entry.internal & 1) {
+            (1, _) if entry.csize == 0 => b"[empty] ",
+            (1, 1) => b"[text]  ",
+            (1, _) => b"[binary]",
+            _ => b"",
+        };
+        self.host
+            .print(&say("{}: {}  {}\n", &[verb, &padded(shown, 22), tag]));
+    }
 }
 
 /// Where a member's decoded bytes go; false stops the member.
 trait Sink {
-    async fn take(&mut self, host: &Host, window: &[u8]) -> bool;
+    async fn take(&mut self, host: &Host, window: &mut [u8]) -> bool;
 }
 
 /// `-t`: nowhere, the host given its turn after each window.
 struct Discard;
 
 impl Sink for Discard {
-    async fn take(&mut self, host: &Host, _: &[u8]) -> bool {
+    async fn take(&mut self, host: &Host, _: &mut [u8]) -> bool {
         host.pause().await;
         true
     }
@@ -422,7 +452,7 @@ impl Sink for Discard {
 struct Frames;
 
 impl Sink for Frames {
-    async fn take(&mut self, host: &Host, window: &[u8]) -> bool {
+    async fn take(&mut self, host: &Host, window: &mut [u8]) -> bool {
         host.print(&[0]);
         host.print(&(window.len() as u32).to_le_bytes());
         host.print(window);
@@ -431,44 +461,38 @@ impl Sink for Frames {
     }
 }
 
-/// `-p`: the output, the host taking each window before the next.
-struct Print;
+/// A file or stdout. A CR emits LF immediately, even at the end of a
+/// window. Only the LF that follows a CR needs to be skipped.
+struct Output<'f> {
+    file: Option<&'f mut File>,
+    convert: bool,
+    previous_cr: bool,
+}
 
-impl Sink for Print {
-    async fn take(&mut self, host: &Host, window: &[u8]) -> bool {
+impl Sink for Output<'_> {
+    async fn take(&mut self, host: &Host, window: &mut [u8]) -> bool {
+        let mut len = window.len();
+        if self.convert {
+            len = 0;
+            for i in 0..window.len() {
+                let byte = window[i];
+                if byte != b'\n' || !self.previous_cr {
+                    window[len] = if byte == b'\r' { b'\n' } else { byte };
+                    len += 1;
+                }
+                self.previous_cr = byte == b'\r';
+            }
+            if len == 0 {
+                return true;
+            }
+        }
+        let window = &window[..len];
+        if let Some(file) = &mut self.file {
+            return file.take(host, window).await;
+        }
         host.print(window);
         host.pause().await;
         true
-    }
-}
-
-impl Sink for File {
-    async fn take(&mut self, host: &Host, window: &[u8]) -> bool {
-        File::take(self, host, window).await
-    }
-}
-
-/// A member's bytes through `-a`: CRLF to LF, a carriage return that ends a
-/// window held for the one after.
-struct Texted<'f> {
-    file: &'f mut File,
-    held_cr: bool,
-}
-
-impl Sink for Texted<'_> {
-    async fn take(&mut self, host: &Host, window: &[u8]) -> bool {
-        let mut out = Vec::with_capacity(window.len() + 1);
-        for &byte in window {
-            if std::mem::take(&mut self.held_cr) && byte != b'\n' {
-                out.push(b'\r');
-            }
-            if byte == b'\r' {
-                self.held_cr = true;
-            } else {
-                out.push(byte);
-            }
-        }
-        out.is_empty() || self.file.take(host, &out).await
     }
 }
 
@@ -627,7 +651,9 @@ pub(super) async fn run(host: Host, mut config: Config) -> i32 {
     if config.o && config.n {
         host.warn(b"caution:  both -n and -o specified; ignoring -o\n");
     }
-    if config.dest.is_some() && (config.zipinfo || config.t || config.p || config.l || config.v) {
+    if config.dest.is_some()
+        && (config.zipinfo || config.t || config.pipe() || config.l || config.v)
+    {
         host.warn(b"caution:  not extracting; -d ignored\n");
     }
     // Bytes before the archive, or missing from it, shift every offset:
@@ -808,7 +834,7 @@ async fn mode(run: &mut Run<'_>, directory: &Directory, warning: Vec<u8>) -> i32
     }
     // -l lists only when neither -t nor -p asks for another mode, and -v
     // widens it into the verbose table; neither prints a caution.
-    if (config.l || config.v) && !(config.t || config.p) {
+    if (config.l || config.v) && !(config.t || config.pipe()) {
         out.extend(opening(config, &directory.comment));
         let walls = walls_of(run.host, &selected, true).await;
         listing::list(&selected, &walls, config.q, config.v, &mut out);
@@ -821,10 +847,11 @@ async fn mode(run: &mut Run<'_>, directory: &Directory, warning: Vec<u8>) -> i32
         return test(run, &selected, unmatched, cautions, opened).await;
     }
     let status = if unmatched { NO_MATCH_EXIT } else { nothing };
-    if !config.p {
+    if !config.pipe() {
         return extract(run, &selected, status, &cautions, &opened).await;
     }
-    for entry in selected.iter().filter(|e| !e.is_dir()) {
+    run.host.print(&opened);
+    for entry in selected {
         pipe(run, entry).await;
     }
     run.host.warn(&cautions);
@@ -931,17 +958,27 @@ async fn test(
 /// `-p`: one member's bytes to the output; what went wrong on stderr in
 /// `-q`'s words.
 async fn pipe(run: &mut Run<'_>, entry: &Entry) {
+    let quiet = run.config.p || run.config.q > 0;
+    if quiet && entry.is_dir() {
+        return;
+    }
     if let Some(text) = run.misplaced(entry).await {
         run.host.warn(&text);
         return;
     }
-    if let Some(text) = run.skips(entry, true) {
+    if let Some(text) = run.skips(entry, quiet) {
         run.host.warn(&text);
         return;
     }
     let warning = run.sized(entry);
     run.host.warn(&warning);
-    let verdict = run.decode(entry, &mut Print).await;
+    if !quiet {
+        run.progress(entry, &entry.name);
+    }
+    let verdict = run.output(entry, None).await;
+    if !quiet {
+        run.host.print(b"\n");
+    }
     if !matches!(verdict, Decoded::Sound) {
         run.damaged(ERROR_EXIT);
         run.host
@@ -1122,8 +1159,7 @@ async fn extract(
     let host = run.host;
     let config = &run.config;
     let quiet = config.q > 0;
-    let (junk, lower, update, freshen, text_mode) =
-        (config.j, config.lower, config.u, config.f, config.a);
+    let (junk, lower, update, freshen) = (config.j, config.lower, config.u, config.f);
     let mut state = Extract {
         base: config.base.clone(),
         typed: config.dest.clone().unwrap_or_default(),
@@ -1260,21 +1296,7 @@ async fn extract(
         let mut file = File::new(target.clone());
         let warning = run.sized(entry);
         host.warn(&warning);
-        let text_member = entry.internal & 1 != 0;
-        let convert = text_mode >= 2 || (text_mode == 1 && text_member);
-        let verdict = if convert {
-            let mut texted = Texted {
-                file: &mut file,
-                held_cr: false,
-            };
-            let verdict = run.decode(entry, &mut texted).await;
-            if texted.held_cr {
-                texted.file.take(host, b"\r").await;
-            }
-            verdict
-        } else {
-            run.decode(entry, &mut file).await
-        };
+        let verdict = run.output(entry, Some(&mut file)).await;
         if file.failed.is_none() {
             file.close(host).await;
         }
@@ -1297,17 +1319,7 @@ async fn extract(
         restamp(host, &target, entry).await;
         state.written.insert(target);
         if !quiet {
-            let verb: &[u8] = match entry.method {
-                0 => b" extracting",
-                12 => b" bunzipping",
-                _ => b"  inflating",
-            };
-            let tag: &[u8] = match (text_mode, text_member) {
-                (1, true) => b"[text]  ",
-                (1, false) => b"[binary]",
-                _ => b"",
-            };
-            host.print(&say("{}: {}  {}\n", &[verb, &padded(&shown, 22), tag]));
+            run.progress(entry, &shown);
         }
         if !matches!(verdict, Decoded::Sound) {
             run.damaged(ERROR_EXIT);

@@ -42,7 +42,7 @@ export const SPECS: Record<string, CommandSpec> = {
       new Argument(['-n', '--digits']),
       new Argument('--silent', { action: 'store_true' }),
       new Argument(['-k', '--keep-files'], { action: 'store_true' }),
-      new Argument(['-s', '--quiet'], { action: 'store_true' }),
+      new Argument(['-s', '-q', '--quiet'], { action: 'store_true' }),
       new Argument(['-b', '--suffix-format']),
       new Argument('--suppress-matched', { action: 'store_true' }),
       new Argument(['-z', '--elide-empty-files'], { action: 'store_true' }),

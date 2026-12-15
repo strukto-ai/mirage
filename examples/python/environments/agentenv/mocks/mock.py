@@ -12,18 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import json
 import logging
 import os
-import shutil
 import subprocess
-import tempfile
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-import anyio
 import httpx
 from constants import LOAD_SECONDS, REQUEST_SECONDS, STARTUP_SECONDS
 from services import GOOGLE_KEY, MOCK_PORT
@@ -34,20 +30,17 @@ logger = logging.getLogger(__name__)
 MOCKS = Path(os.environ.get("MIRAGE_MOCKS", "/mocks"))
 
 
-def write_world(folder: Path, tables: dict) -> None:
-    """Write a mock's data as it reads a world: a file a table, a row a
-    line, in place of what the folder held.
+def reset_body(tables: dict) -> dict:
+    """A reset that loads ``tables`` as the mock's world.
 
     Args:
-        folder (Path): the world's folder.
         tables (dict): each table's rows.
     """
-    shutil.rmtree(folder, ignore_errors=True)
-    folder.mkdir()
-    for table, rows in tables.items():
-        listed = rows if isinstance(rows, list) else [rows]
-        lines = [json.dumps(row) + "\n" for row in listed]
-        (folder / f"{table}.jsonl").write_text("".join(lines))
+    listed = {
+        t: rows if isinstance(rows, list) else [rows]
+        for t, rows in tables.items()
+    }
+    return {"world": {"tables": listed}}
 
 
 class Mock:
@@ -55,12 +48,12 @@ class Mock:
 
     Args:
         url (str): the mock's address.
-        fixtures (Path | None): the folder it loads its data from, None
-            for a mock another env runs.
+        spawned (bool): whether this env started the mock and so loads its
+            data; False for a mock another env runs.
     """
 
-    def __init__(self, url: str, fixtures: Path | None = None) -> None:
-        self.fixtures = fixtures
+    def __init__(self, url: str, spawned: bool = False) -> None:
+        self.spawned = spawned
         self.http = httpx.AsyncClient(base_url=url, timeout=REQUEST_SECONDS)
 
     @classmethod
@@ -86,41 +79,39 @@ class Mock:
                 proxy in front of it; None for its own.
         """
         url = f"http://127.0.0.1:{port}"
-        with tempfile.TemporaryDirectory(prefix="mock-") as root:
-            fixtures = Path(root) / service
-            fixtures.mkdir()
-            write_world(fixtures / "v1", empty)
-            process = subprocess.Popen(
-                [
-                    "node_modules/.bin/tsx",
-                    "src/cli.ts",
-                    "serve",
-                    service,
-                    "--port",
-                    str(port),
-                    "--fixture-root",
-                    root,
-                ],
-                cwd=MOCKS,
-                env={
-                    **os.environ,
-                    "SIMWORLD_BIND_HOST": host,
-                    "SIMWORLD_RUN_TOKEN_PATTERN": GOOGLE_KEY,
-                },
-            )
-            try:
-                deadline = time.monotonic() + STARTUP_SECONDS
-                while not cls.healthy(url):
-                    if (
-                        process.poll() is not None
-                        or time.monotonic() > deadline
-                    ):
-                        raise RuntimeError(f"no {service} mock at {url}")
-                    time.sleep(0.2)
-                yield cls(via or url, fixtures)
-            finally:
-                process.terminate()
-                process.wait()
+        process = subprocess.Popen(
+            [
+                "node_modules/.bin/tsx",
+                "src/cli.ts",
+                "serve",
+                service,
+                "--port",
+                str(port),
+            ],
+            cwd=MOCKS,
+            env={
+                **os.environ,
+                "SIMWORLD_BIND_HOST": host,
+                "SIMWORLD_RUN_TOKEN_PATTERN": GOOGLE_KEY,
+            },
+        )
+        try:
+            deadline = time.monotonic() + STARTUP_SECONDS
+            while not cls.healthy(url):
+                if process.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError(f"no {service} mock at {url}")
+                time.sleep(0.2)
+            if empty:
+                loaded = httpx.post(
+                    f"{url}/reset",
+                    json=reset_body(empty),
+                    timeout=LOAD_SECONDS,
+                )
+                loaded.raise_for_status()
+            yield cls(via or url, spawned=True)
+        finally:
+            process.terminate()
+            process.wait()
 
     @staticmethod
     def healthy(url: str) -> bool:
@@ -141,13 +132,10 @@ class Mock:
         Args:
             fixture (dict): the data, in the mock's own shape.
         """
-        if self.fixtures is None:
+        if not self.spawned:
             raise ValueError("another env runs this mock and loads its data")
-        await anyio.to_thread.run_sync(
-            write_world, self.fixtures / "company", fixture
-        )
         response = await self.http.post(
-            "/reset", json={"fixture": "company"}, timeout=LOAD_SECONDS
+            "/reset", json=reset_body(fixture), timeout=LOAD_SECONDS
         )
         response.raise_for_status()
 

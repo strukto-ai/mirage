@@ -12,8 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { rangeReply } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { BOT_ID, BOT_USER_ID, BOT_USER_NAME, TEAM_ID, TEAM_NAME } from './config.ts'
@@ -48,20 +46,10 @@ import {
   userJson,
 } from './wire.ts'
 
-// A file's bytes: its stored blob, the file its row names under the fixture
-// root's slack folder, or its inline text.
-export function fileBytes(
-  f: {
-    content: string
-    contentPath: string | null
-    blob: Uint8Array | null
-  },
-  fixtureRoot: string,
-): Buffer {
-  if (f.blob !== null) return Buffer.from(f.blob)
-  return f.contentPath !== null && f.contentPath !== ''
-    ? readFileSync(join(fixtureRoot, 'slack', f.contentPath))
-    : Buffer.from(f.content, 'utf8')
+// A file's bytes: its stored blob, which holds the file of the world its row
+// names once the world has loaded, or its inline text.
+export function fileBytes(f: { content: string; blob: Uint8Array | null }): Buffer {
+  return f.blob !== null ? Buffer.from(f.blob) : Buffer.from(f.content, 'utf8')
 }
 
 // A page size as Slack reads one: unset or not a positive number means the
@@ -472,7 +460,7 @@ export function emojiList(): Reply {
 export async function download(ctx: Ctx): Promise<Reply> {
   const file = await fileById(ctx.sql, ctx.tenant, ctx.params.id ?? '')
   if (file === null) return { status: 404, body: { error: 'not_found' } }
-  return rangeReply(ctx.headers, fileBytes(file, ctx.fixtureRoot), file.mimetype)
+  return rangeReply(ctx.headers, fileBytes(file), file.mimetype)
 }
 
 export { channelById, channels }

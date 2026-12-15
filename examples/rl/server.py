@@ -23,13 +23,9 @@ import aiohttp
 import simworld
 
 from examples.rl.constants import (
-    ANNOUNCE_RE,
-    DEFAULT_FIXTURE,
     DEFAULT_HEALTH_POLL_INTERVAL,
     DEFAULT_SERVER_START_TIMEOUT,
     HEALTH_PATH,
-    RESET_PATH,
-    RUN_PATH_PREFIX,
 )
 
 logger = logging.getLogger(__name__)
@@ -73,7 +69,9 @@ class ServerPool:
     Supports multiple backend services within a single episode. When a
     service is not open yet, callers wait for it to boot (or become healthy
     if configured externally); once open, each episode immediately receives
-    its own run-scoped endpoint ``{origin}/_run/{run_id}`` via ``POST /reset``.
+    its own run-scoped endpoint ``{origin}/_run/{run_id}``, loaded with the
+    task's world: this process reads the world's folder and carries it in
+    the run's reset, so a backend elsewhere needs no copy of it.
 
     Args:
         fixture_root (Path): Directory holding ``<service>/<fixture>/``.
@@ -95,7 +93,7 @@ class ServerPool:
         self._startup_timeout = startup_timeout
         self._origins: dict[str, str] = {}
         self._locks: dict[str, asyncio.Lock] = {}
-        self._procs: dict[str, asyncio.subprocess.Process] = {}
+        self._sims: dict[str, simworld.Sim] = {}
         self._session: aiohttp.ClientSession | None = None
 
     def _http(self) -> aiohttp.ClientSession:
@@ -103,14 +101,11 @@ class ServerPool:
             self._session = aiohttp.ClientSession()
         return self._session
 
-    async def ensure_open(
-        self, service: str, default_fixture: str = DEFAULT_FIXTURE
-    ) -> str:
+    async def ensure_open(self, service: str) -> str:
         """Return a ready origin URL for ``service``, waiting if still opening.
 
         Args:
             service (str): Backend service name (e.g. ``github``, ``linear``).
-            default_fixture (str): Initial fixture if spawning the server.
 
         Returns:
             str: Ready origin URL for ``service``.
@@ -132,9 +127,12 @@ class ServerPool:
                 self._origins[service] = external
                 return external
 
-            origin = await self._spawn_service(service, default_fixture, token)
-            self._origins[service] = origin
-            return origin
+            sim = await asyncio.wait_for(
+                simworld.start(service), timeout=self._startup_timeout
+            )
+            self._sims[service] = sim
+            self._origins[service] = sim.url
+            return sim.url
 
     async def _wait_until_healthy(self, origin: str) -> None:
         deadline = time.monotonic() + self._startup_timeout
@@ -156,52 +154,16 @@ class ServerPool:
             f"{self._startup_timeout}s: {last_err}"
         )
 
-    async def _spawn_service(
-        self, service: str, fixture: str, expected_token: str
-    ) -> str:
-        proc = await asyncio.create_subprocess_exec(
-            *simworld.command(service, self._fixture_root, fixture=fixture),
-            cwd=simworld.home(),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        self._procs[service] = proc
-        return await asyncio.wait_for(
-            self._read_announce(proc, service, expected_token),
-            timeout=self._startup_timeout,
-        )
-
-    async def _read_announce(
-        self,
-        proc: asyncio.subprocess.Process,
-        service: str,
-        expected_token: str,
-    ) -> str:
-        assert proc.stdout is not None
-        while True:
-            raw = await proc.stdout.readline()
-            if not raw:
-                err = b""
-                if proc.stderr is not None:
-                    err = await proc.stderr.read()
-                detail = err.decode("utf-8", errors="replace").strip()
-                raise RuntimeError(f"{service} fake exited early: {detail}")
-            line = raw.decode("utf-8", errors="replace").strip()
-            match = ANNOUNCE_RE.match(line)
-            if match and match.group(1) == expected_token:
-                return match.group(2).rstrip("/")
-
     async def _allocate_one(
         self, run_id: str, service: str, fixture: str
     ) -> tuple[str, str]:
-        origin = await self.ensure_open(service, default_fixture=fixture)
-        async with self._http().post(
-            f"{origin}{RESET_PATH}",
-            json={"run": run_id, "fixture": fixture},
-        ) as resp:
-            resp.raise_for_status()
-        run_url = f"{origin}/{RUN_PATH_PREFIX}/{run_id}"
-        return announce_token(service), run_url
+        origin = await self.ensure_open(service)
+        run = simworld.Run(origin, {}, run_id)
+        try:
+            await run.reset(world=self._fixture_root / service / fixture)
+        finally:
+            await run.close(drop=False)
+        return announce_token(service), run.url
 
     async def allocate_endpoints(
         self, run_id: str, backends: Mapping[str, str]
@@ -229,9 +191,7 @@ class ServerPool:
         if self._session is not None and not self._session.closed:
             await self._session.close()
         self._session = None
-        for proc in self._procs.values():
-            if proc.returncode is None:
-                proc.terminate()
-                await proc.wait()
-        self._procs.clear()
+        for sim in self._sims.values():
+            await sim.stop()
+        self._sims.clear()
         self._origins.clear()

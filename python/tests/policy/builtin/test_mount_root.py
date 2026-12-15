@@ -290,6 +290,29 @@ async def test_zip_archive_slot_is_not_a_source():
 @pytest.mark.parametrize(
     "argv,denied",
     [
+        (["--exclude", "-d"], True),
+        (["--include", "--delete"], True),
+        (["--temp-path", "-qd"], True),
+        (["--excl", "-d"], True),
+        (["-qxd"], True),
+        (["--", "--delete"], True),
+        (["--exclude=-d", "--delete"], False),
+        (["--include", "-d", "-qd"], False),
+        (["--del"], False),
+    ],
+)
+@pytest.mark.asyncio
+async def test_only_zip_delete_treats_sources_as_members(argv, denied):
+    operands = [_path("/out.zip"), _path("/data")]
+    deny = await MountRootPolicy(_registry()).pre_command(
+        _ctx("zip", operands, argv)
+    )
+    assert (deny is not None) == denied
+
+
+@pytest.mark.parametrize(
+    "argv,denied",
+    [
         (["-cf", "/a.tar"], True),
         (["--create", "-f", "/a.tar"], True),
         (["cf", "/a.tar"], True),

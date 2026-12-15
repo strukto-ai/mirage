@@ -22,7 +22,7 @@ import pytest_asyncio
 
 from mirage.accessor.hf_buckets import HfBucketsAccessor
 from mirage.vfs.hf_buckets.config import HfBucketsConfig
-from tests.fixtures.simworld_server import Run
+from tests.fixtures.simworld_server import FIXTURES, Run
 
 BUCKET = "o/b"
 # The run the fake's Xet storage lives in. Content addressed by hash is
@@ -115,7 +115,9 @@ class HfBucket:
 
     async def reset(self) -> None:
         """Empty the bucket's account; the Xet storage stays."""
-        await self.run.call("POST", "/reset", json={"tenants": [self.token]})
+        await self.run.reset(
+            world=FIXTURES / "hf" / "v1", tenants=[self.token]
+        )
 
     async def put(self, **files: bytes) -> None:
         """Write files, bucket-absolute keys, as another client would.

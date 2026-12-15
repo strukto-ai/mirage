@@ -117,13 +117,7 @@ const NO_COLUMN_OPTION = new Argument('--no-column', {
   help: 'List one entry per line',
 })
 
-// Where a comparison answers by exit status, and takes the id width.
-const DIFF_RESULT_OPTIONS = [
-  new Argument('--quiet', {
-    action: 'store_true',
-    help: 'Print nothing; exit 1 if there are differences',
-  }),
-  new Argument('--exit-code', { action: 'store_true', help: 'Exit 1 if there are differences' }),
+const ABBREV_OPTIONS = [
   new Argument('--abbrev', {
     nargs: '?',
     attachedOnly: true,
@@ -132,7 +126,38 @@ const DIFF_RESULT_OPTIONS = [
   new Argument('--no-abbrev', { action: 'store_true', help: 'Show whole ids in --raw' }),
 ]
 
+// Where a comparison answers by exit status, and takes the id width.
+const DIFF_RESULT_OPTIONS = [
+  new Argument('--quiet', {
+    action: 'store_true',
+    help: 'Print nothing; exit 1 if there are differences',
+  }),
+  new Argument('--exit-code', { action: 'store_true', help: 'Exit 1 if there are differences' }),
+  ...ABBREV_OPTIONS,
+]
+
 const DIFF_OPTIONS = [
+  new Argument(['-w', '--ignore-all-space'], {
+    action: 'store_true',
+    help: 'Ignore all whitespace within lines',
+  }),
+  new Argument(['-b', '--ignore-space-change'], {
+    action: 'store_true',
+    help: 'Ignore changes in the amount of whitespace',
+  }),
+  new Argument('--ignore-space-at-eol', {
+    action: 'store_true',
+    help: 'Ignore whitespace at line endings',
+  }),
+  new Argument('--ignore-cr-at-eol', {
+    action: 'store_true',
+    help: 'Ignore carriage returns at line endings',
+  }),
+  new Argument('-R', { action: 'store_true', help: 'Swap the two sides of the comparison' }),
+  new Argument('--stat-width', { help: 'Set the total width of the diffstat table' }),
+  new Argument('-z', { action: 'store_true', help: 'Use NUL delimiters and unquoted paths' }),
+  new Argument('--patch-with-stat', { action: 'store_true', help: 'Show a patch and diffstat' }),
+  new Argument('--patch-with-raw', { action: 'store_true', help: 'Show a patch and raw changes' }),
   ...COLOR_OPTIONS,
   new Argument('--diff-filter', {
     metavar: '[ACDMRTUXB*]',
@@ -154,7 +179,12 @@ const DIFF_OPTIONS = [
     action: 'store_true',
     help: 'Show whole functions as diff context',
   }),
-  new Argument(['-U', '--unified'], { type: 'int', help: 'Number of context lines' }),
+  new Argument(['-U', '--unified'], {
+    nargs: '?',
+    attachedOnly: true,
+    metavar: 'n',
+    help: 'Show a patch with <n> lines of context',
+  }),
   new Argument('--name-status', { action: 'store_true', help: 'Show changed paths and status' }),
   new Argument('--name-only', {
     action: 'store_true',
@@ -176,7 +206,7 @@ const DIFF_OPTIONS = [
     action: 'store_true',
     help: 'Summarize creations, deletions and mode changes',
   }),
-  new Argument(['-p', '--patch'], { action: 'store_true', help: 'Show the patch' }),
+  new Argument(['-p', '-u', '--patch'], { action: 'store_true', help: 'Show the patch' }),
   new Argument(['-s', '--no-patch'], { action: 'store_true', help: 'Suppress all diff output' }),
   new Argument('--no-ext-diff', {
     action: 'store_true',
@@ -806,7 +836,16 @@ export const GIT = new CLI({
             action: 'store_true',
             help: 'Count selected lines in each matching file',
           }),
-          new Argument(['-l', '--files-with-matches'], {
+          new Argument(['-o', '--only-matching'], {
+            action: 'store_true',
+            help: 'Print each matching fragment',
+          }),
+          new Argument('--column', {
+            action: 'store_true',
+            help: 'Prefix matches with their byte column',
+          }),
+          new Argument('--no-line-number', { action: 'store_true', help: 'Suppress line numbers' }),
+          new Argument(['-l', '--files-with-matches', '--name-only'], {
             action: 'store_true',
             help: 'Show only matching filenames',
           }),
@@ -1416,6 +1455,24 @@ export const GIT = new CLI({
         arguments: [
           ...LOG_OPTIONS,
           ...COLOR_OPTIONS,
+          ...ABBREV_OPTIONS,
+          new Argument('--parents', {
+            action: 'store_true',
+            help: 'Print parent ids after each commit',
+          }),
+          new Argument('--no-commit-header', {
+            action: 'store_true',
+            help: 'Skip commit headers for a custom format',
+          }),
+          new Argument('--abbrev-commit', {
+            action: 'store_true',
+            help: 'Show abbreviated commit ids',
+          }),
+          new Argument('--no-abbrev-commit', {
+            action: 'store_true',
+            help: 'Show full commit ids',
+          }),
+          new Argument('--quiet', { action: 'store_true', help: 'Suppress commit output' }),
           new Argument('--count', { action: 'store_true', help: 'Print commit count' }),
           REVISION,
         ],
@@ -1611,12 +1668,18 @@ export const GIT = new CLI({
       new CommandSpec({
         name: 'log',
         description: 'Show commit logs',
-        arguments: [...LOG_OPTIONS, ...MAILMAP_OPTIONS, ...DIFF_OPTIONS, REVISION],
+        arguments: [
+          ...LOG_OPTIONS,
+          ...MAILMAP_OPTIONS,
+          ...ABBREV_OPTIONS,
+          ...DIFF_OPTIONS,
+          REVISION,
+        ],
       }),
       new CommandSpec({
         name: 'show',
         description: 'Show a commit and its diff',
-        arguments: [...SHOW_OPTIONS, ...DECORATE_OPTIONS, REVISION],
+        arguments: [...SHOW_OPTIONS, ...ABBREV_OPTIONS, ...DECORATE_OPTIONS, REVISION],
       }),
       new CommandSpec({
         name: 'diff',

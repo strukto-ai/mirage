@@ -170,13 +170,17 @@ fn selections_follow_input_order_with_complement_and_separators() {
             ("1-3,2-4", b"abcd\n"),
             ("3-", b"cdef\n"),
             ("3,1", b"ac\n"),
+            ("1,3-4,6-", b"acdf\n"),
+            ("4294967296-", b"\n"),
         ] {
             assert_eq!(execute(&config(list, mode), b"abcdef", 1), expected);
+            assert_eq!(execute(&config(list, mode), b"abcdef\n", 7), expected);
         }
         let mut options = config("2-3", mode);
         options.push(switch("complement"));
         options.push(typed("output_delimiter", b":"));
         assert_eq!(execute(&options, b"abcde\n\n", 2), b"a:de\n\n");
+        assert_eq!(execute(&options, b"abcde\n\n", 7), b"a:de\n\n");
     }
     let mut options = config("3,1", "fields");
     assert_eq!(execute(&options, b"a\tb\tc\nraw\n", 1), b"a\tc\nraw\n");

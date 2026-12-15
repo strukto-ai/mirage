@@ -310,7 +310,7 @@ def pretty_format(fl: FlagView) -> LogFormat:
             if raw is True:
                 pretty = LogFormat(kind="oneline")
         elif isinstance(raw, str):
-            pretty = parse_pretty(raw)
+            pretty = parse_pretty(raw, fl.raw("date") is not None)
         elif raw is True:
             if key == "format":
                 raise UnrecognizedArgumentError("--format")

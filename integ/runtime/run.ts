@@ -68,6 +68,7 @@ import {
   type FilesystemOperation,
   type Context,
 } from '@struktoai/mirage-node'
+import { revisionFor } from '@struktoai/mirage-core/observe/context'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { singleQuote } from '@struktoai/mirage-core/utils/quote'
 import { mountedPath } from '@struktoai/mirage-core/utils/key_prefix'
@@ -179,6 +180,8 @@ interface MountSpecJson {
   // prefix of its own, so variants never see each other's.
   scoped?: boolean
   files?: Record<string, string>
+  pinned_files?: Record<string, string>
+  search_covers_tree?: boolean
   generated_files?: number
   cache_reads?: boolean
   // Names, spelled as `files` spells them, whose stat and read fail the
@@ -722,8 +725,30 @@ async function ensureMongo(): Promise<void> {
 }
 
 class ShortcutRAMVFS extends RAMVFS {
-  override readonly cachesReads = true
+  override readonly cachesReads: boolean
+  override readonly searchCoversTree: boolean
   readonly asked: string[] = []
+
+  constructor(searchCoversTree: boolean) {
+    super()
+    this.searchCoversTree = searchCoversTree
+    this.cachesReads = !searchCoversTree
+  }
+
+  override read(
+    path: PathSpec,
+    handed?: Handed,
+    offset = 0,
+    size: number | null = null,
+    signal?: AbortSignal,
+  ): ReturnType<RAMVFS['read']> {
+    // The revision token holds the saved content. Shortcuts see only the current version.
+    const saved = revisionFor(path.virtual)
+    if (saved === null) return super.read(path, handed, offset, size, signal)
+    return Promise.resolve(
+      ENC.encode(saved).subarray(offset, size === null ? undefined : offset + size),
+    )
+  }
 
   private body(name: string, path: PathSpec): Uint8Array {
     this.asked.push(name)
@@ -883,7 +908,7 @@ class FailingRAMVFS extends RAMVFS {
 }
 
 async function buildVfs(spec: MountSpecJson, runId: string): Promise<BaseVFS> {
-  if (spec.vfs === 'shortcuts') return new ShortcutRAMVFS()
+  if (spec.vfs === 'shortcuts') return new ShortcutRAMVFS(spec.search_covers_tree ?? false)
   if (spec.vfs === 'sizeless') return new SizelessRAMVFS()
   if (spec.vfs === 'ram') {
     const vfs =
@@ -1083,6 +1108,11 @@ async function buildWorkspace(world: World, runId: string): Promise<Workspace> {
   }
   // A seed is a file the backend already holds, not one the case wrote.
   await ws.cache.clear()
+  for (const [prefix, spec] of Object.entries(mountSpecs)) {
+    for (const [name, content] of Object.entries(spec.pinned_files ?? {})) {
+      ws.mount(prefix).revisions.set(norm(`${prefix}/${name}`), content)
+    }
+  }
   return ws
 }
 
@@ -1956,9 +1986,8 @@ function standsAlone(testCase: Case): boolean {
  * others, the first to make the case's directory in the folder they share
  * does, and a helper asks only for a case that stands alone, which leaves
  * the rest to the driver it helps, one at a time as before. The directory
- * carries the case's place in its suite, since a suite may list one id
- * twice (policy/cached_reads does) and each still runs. Mirrors run.py
- * `_claim`.
+ * includes the case's position so distinct entries with the same id still
+ * run. Mirrors run.py `_claim`.
  */
 function claim(suite: string, place: number, testCase: Case): boolean {
   if (CLAIMS === '') return true
@@ -2091,9 +2120,9 @@ async function main(): Promise<number> {
     .map((f) => f.split(sep).join('/'))
     .sort()
   for (const file of files) {
-    const suite = JSON.parse(readFileSync(join(SUITE_DIR, file), 'utf8')) as Suite
     const name = file.slice(0, -'.json'.length)
     if (only.size > 0 && ![...only].some((o) => name === o || name.startsWith(`${o}/`))) continue
+    const suite = JSON.parse(readFileSync(join(SUITE_DIR, file), 'utf8')) as Suite
     const requires = suite.requires ?? {}
     const hostRequires = Array.isArray(requires) ? requires : (requires[HOST] ?? [])
     const unmet = hostRequires.filter((r) => !requirementMet(r))

@@ -235,6 +235,22 @@ describe('MountRootPolicy: whole-mount archivers', () => {
     expect(deny).toBeNull()
   })
 
+  it.each([
+    [['--exclude', '-d'], true],
+    [['--include', '--delete'], true],
+    [['--temp-path', '-qd'], true],
+    [['--excl', '-d'], true],
+    [['-qxd'], true],
+    [['--', '--delete'], true],
+    [['--exclude=-d', '--delete'], false],
+    [['--include', '-d', '-qd'], false],
+    [['--del'], false],
+  ])('only zip delete treats sources as members: %j', (argv, denied) => {
+    const operands = [path('/out.zip'), path('/data')]
+    const deny = new MountRootPolicy(registry()).preCommand(ctx('zip', operands, argv))
+    expect(deny !== null).toBe(denied)
+  })
+
   it('watches only the commands whose operands it reads', () => {
     const policy = new MountRootPolicy(registry())
     for (const command of ['rm', 'rmdir', 'mv', 'mkdir', 'touch', 'ln', 'tar', 'zip', 'cp']) {

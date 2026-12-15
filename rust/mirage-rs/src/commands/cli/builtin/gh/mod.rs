@@ -61,7 +61,7 @@ struct Config {
 
 async fn dispatch(leaf: &str, account: &Account, flags: &Flags, texts: &[String]) -> Result<Out> {
     match leaf {
-        "auth status" => auth::status(account).await,
+        "auth status" => auth::status(account, flags).await,
         "auth token" => auth::token(account, flags),
         "version" => Ok(version::version(account)),
         "api" => api::api(account, flags, texts).await,

@@ -102,7 +102,11 @@ and runs conformance after.
   it, given its path.
 - `fixtures/`: the seed data cases assume. A fake's world is a folder of JSONL
   tables, `fixtures/<service>/<world>/<table>.jsonl`, in the columns the
-  service's `README.md` under `world/typescript/src/sims/` lists.
+  service's `README.md` under `world/typescript/src/sims/` lists. A file a row
+  names (a repository's tree, a Slack file's bytes, a mail manifest) sits in
+  the world's folder by the path the row states; a tree several worlds or
+  targets share (`github/repo-v1`, `files/v1`, `columnar/v1`, `email/`) is
+  linked in, so the corpus keeps one copy.
 
 The Rust `cat`, `rg_input` and `shuf` streams, the grep, zgrep and rg option
 grammars (`grep.rs`, `rg_options.rs`) and find's expression grammar (`find.rs`,
@@ -291,15 +295,19 @@ REST and MCP share run routing and request scheduling.
 `DELETE /_world/runs/<run>` waits for that run's requests, disconnects its client,
 deletes its SQLite files and forgets its clocks, counters and remembered
 fixture. It is idempotent; a later reset can reuse the name. Other runs are
-unaffected. A bare reset remembers the last successful fixture **for that
-run**; a new or deleted run starts from the process's `--fixture` choice.
+unaffected. A reset names a fixture on the fake's disk or carries the world
+itself, `{"world": {"tables": {...}, "files": {"<path>": "<base64>"}}}`, never
+both; a carried world's rows the fake refuses answer 400. A bare reset
+reseeds the last successful one **for that run**; a new or deleted run starts
+from the process's `--fixture` choice.
 `GET /_world/health` reports `runs` as a count, never run identifiers.
 
 `GET /_world/runs/<run>/snapshot` answers the run's world as one JSON document:
 its SQLite file whole (`db`, base64, taken with `VACUUM INTO` so the latest
 commits are in), each tenant's clock, id counters, armed fault plans and
-whether a reset seeded it, the fixture a bare reset of the run reseeds from,
-and the `service` and `schema` (the digest of the fake's `schema.sql`) that
+whether a reset seeded it, the fixture a bare reset of the run reseeds from
+(or, for a run a carried world seeded, that world as `world`), and the
+`service` and `schema` (the digest of the fake's `schema.sql`) that
 can load it. `POST /_world/runs/<run>/load` with that document makes the run
 that world, replacing it or making it: the next id and timestamp it hands out
 are the ones the snapshotted run would have. A document of another fake or
@@ -489,37 +497,43 @@ does a run started by hand.
 
 A pull request runs only the jobs whose path filter matches a changed file;
 the filters live in that workflow's `changes` job, and `typescript-build`
-runs whenever a job that downloads the built packages does. `integ-ts` and
-`integ-shared-ts`, which finish last, build the packages in the job instead
-of waiting for it.
+runs whenever a job that downloads the built packages does. The shared
+TypeScript shards use that build. `integ-ts` builds its own packages so it
+can start its long Nextcloud run early.
 
 The bootstrap artifact carries both `dist` and `core/src/generated`, so
-consumers install dependencies without rerunning core's Rust/WASM prepare
-hook, then run the allowed native dependency's `buildgyp` script directly.
-`pnpm rebuild` skips `@zkochan/fuse-native` because its build is implicit in
-`binding.gyp` rather than an install script; `buildgyp` loads an existing
-native build or compiles it when missing.
-Python-only battery jobs use the same install path because their fake servers
-do not import mirage packages. Jobs that build TypeScript still run prepare.
+consumers install dependencies without restoring the WebAssembly caches or
+rerunning core's prepare hook. Node consumers run `buildgyp` directly because
+`pnpm rebuild` misses the implicit `binding.gyp` build of `@zkochan/fuse-native`.
+Python-only shards need just the fake servers and skip that native build.
+Jobs that build TypeScript still run prepare.
 After a change under `rust/` the bootstrap also builds `mirage._rs` once,
 behind the wasm modules it compiles on the same change, so the jobs that wait
 on it restore that build instead of compiling it in each.
 
-The shared shards (three Python, two TypeScript, whose targets run faster)
-still run every eligible target once with four processes each; only the six
-shared-contract targets select fewer cases,
-and a pull request that runs `Shared backends full` leaves them out
+The shared shards (three Python, two TypeScript) run every eligible target
+once with four processes per shard. A pull request that runs
+`Shared backends full` leaves its six targets out of the shared shards
 (`shard.py --skip-targets`).
-`ci/shard_seconds.json` uses successful target timings from run 41797128971:
-focused coverage for those six backends, full coverage for every other target.
-The scheduler balances the shared fake launcher's load and the worker pool's
-predicted finish time. Targets keep their complete ordered case sequence;
-only their shard placement and launch order change. Timing replay is a
-scheduling estimate, not a measured end-to-end improvement.
+Otherwise those six run the focused contract. Every other target runs its
+full set of cases.
 
-The Cloudflare corpus runs in four isolated jobs: RAM, Google Drive, Google
-Drive folder, and every other supported target. Each job owns its worker and
-fake services, so targets keep their serial fixture lifecycle. The partition
+The scheduler uses `ci/shard_seconds.json` to balance the fake server load
+and the worker pool's predicted finish time. After placing targets, it groups
+up to four adjacent independent targets measured at 20 seconds or less into
+one process. They share imports and corpus validation. Each keeps its own
+workspace and ordered cases. A batch reports one combined time, and parity
+reads the target name from each result row.
+
+The TiDB job runs both hosts in the background while the event tests use
+their own services. One Simworld process serves the six endpoints in
+`ci/events-fakes.json`. The event runner checks independent backends in
+parallel and keeps each backend's mutations and delivery checks in order.
+
+Two Cloudflare jobs each run two isolated workers. Google Drive runs alongside
+RAM and Google Drive folder alongside the remaining targets. Both jobs reuse
+the optimized Monty bundle from the bootstrap artifact. The workers in each
+job share its fake services. Each target runs its cases in order. The partition
 gate checks that the groups are disjoint and cover the original target/case
 inventory. These jobs keep the full Cloudflare corpus; the local default
 still runs every supported target.
@@ -531,8 +545,10 @@ and `sandbox/mounts`, which mounts fixed paths in their shared Docker container.
 The `integ/runtime/**` filter covers the driver; the gate selftest checks its
 overlap, exact suite coverage, database and mount serialization, duplicate
 launch detection and failure propagation.
-The runtime suites run as nine jobs, split at whole-suite boundaries by
-each suite's measured time; the last takes every suite no other names.
+The runtime suites run in seven jobs, split at whole-suite boundaries by
+each suite's measured time. The last takes every suite no other job names.
+The CLI runner seeds each workspace with one `workspace tools write --files`
+call before running the case's shell commands.
 Both SDK hosts and both CLI daemons keep every existing runtime/backend
 combination, including fresh-interpreter cases and the oldest supported
 Pyodide check. The suite partition gate rejects missing, duplicate and unknown

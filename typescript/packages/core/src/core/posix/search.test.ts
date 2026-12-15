@@ -18,7 +18,9 @@ import { grepCommand } from './search.ts'
 describe('grepCommand', () => {
   it('quotes the text and every scope', () => {
     expect(grepCommand("it's", ['data/a b'], true)).toBe(
-      "env LC_ALL=C grep --dereference-recursive --devices=skip -lF --null -i -e 'it'\\''s' -- 'data/a b'",
+      'env LC_ALL=C grep --dereference-recursive --devices=skip -lF --null ' +
+        '-e "$(printf \'\\377\\376\\n\\376\\377\')" ' +
+        "-i -e 'it'\\''s' -- 'data/a b'",
     )
   })
 })

@@ -1,5 +1,5 @@
 import { FUNCNAME_START, GIT_SPACE } from './constants.ts'
-import { lineOpcodes } from './opcodes.ts'
+import { comparisonKey, lineOpcodes } from './opcodes.ts'
 
 // Measured against git 2.47.3 and 2.50.1. Both print a -U0 hunk that reaches
 // past the last line with every count one short, so dropping a final line
@@ -64,14 +64,16 @@ interface Mark {
  * @param result - the merge result's lines, newlines kept.
  * @param dense - `--cc` rather than `-c`.
  * @param context - the requested number of context lines.
+ * @param ignore - whitespace comparison mode.
  */
 export function combinedLines(
   parents: string[][],
   result: string[],
   dense: boolean,
   context = CONTEXT,
+  ignore = '',
 ): string[] {
-  const layout = compareSides(parents, result)
+  const layout = compareSides(parents, result, ignore)
   let marks = changedRows(layout, context)
   if (dense) {
     const every = 2 ** layout.width - 1
@@ -103,15 +105,15 @@ export function combinedLines(
 }
 
 /** Compare every parent with the result. */
-function compareSides(parents: string[][], result: string[]): Layout {
+function compareSides(parents: string[][], result: string[], ignore: string): Layout {
   const newcomers = new Array<number>(result.length).fill(0)
   const gaps: Removal[][] = Array.from({ length: result.length + 1 }, () => [])
   parents.forEach((lines, index) => {
     const bit = 2 ** index
-    for (const [tag, lo, hi, start, stop] of lineOpcodes(lines, result)) {
+    for (const [tag, lo, hi, start, stop] of lineOpcodes(lines, result, ignore)) {
       if (tag === 'equal') continue
       for (let row = start; row < stop; row++) newcomers[row] = (newcomers[row] ?? 0) | bit
-      if (hi > lo) gaps[start] = coalesce(gaps[start] ?? [], lines.slice(lo, hi), bit)
+      if (hi > lo) gaps[start] = coalesce(gaps[start] ?? [], lines.slice(lo, hi), bit, ignore)
     }
   })
   return { result, newcomers, gaps, width: parents.length }
@@ -240,12 +242,13 @@ function columns(bits: number, sign: string, width: number): string {
  * row's earlier ones along a longest common subsequence; between two pairs
  * the earlier parents' unpaired lines come first, then this parent's.
  */
-function coalesce(held: Removal[], dropped: string[], bit: number): Removal[] {
+function coalesce(held: Removal[], dropped: string[], bit: number, ignore: string): Removal[] {
   if (held.length === 0) return dropped.map((line) => [line, bit])
-  const pairs = pairing(
-    held.map(([line]) => bare(line)),
-    dropped.map(bare),
-  )
+  const prior: string[] = []
+  const current: string[] = []
+  for (const [line] of held) prior.push(bare(line, ignore))
+  for (const line of dropped) current.push(bare(line, ignore))
+  const pairs = pairing(prior, current)
   const merged: Removal[] = []
   let old = 0,
     fresh = 0
@@ -267,7 +270,8 @@ function coalesce(held: Removal[], dropped: string[], bit: number): Removal[] {
  * A line without its newline, so a dropped final line with none still pairs
  * with the same line elsewhere.
  */
-function bare(line: string): string {
+function bare(line: string, ignore: string): string {
+  if (ignore) return comparisonKey(line, ignore)
   return line.endsWith('\n') ? line.slice(0, -1) : line
 }
 

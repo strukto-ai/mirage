@@ -1,0 +1,8 @@
+{
+  "notion": { "port": 5091 },
+  "gws": { "port": 19999 },
+  "dropbox": { "port": 5088 },
+  "box": { "port": 5096 },
+  "onedrive": { "port": 5089 },
+  "airtable": { "port": 5084 }
+}

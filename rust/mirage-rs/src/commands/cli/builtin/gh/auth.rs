@@ -39,8 +39,16 @@ fn missing_scopes(scopes: &str) -> Vec<&'static str> {
 
 /// Check the configured credential; the credential itself is never
 /// printed, only the mask the host made of it.
-pub(crate) async fn status(account: &Account) -> Result<Out> {
+pub(crate) async fn status(account: &Account, flags: &Flags) -> Result<Out> {
     let host = web_host(account)?;
+    if flags
+        .as_nonempty("hostname")
+        .is_some_and(|name| !host.eq_ignore_ascii_case(name))
+    {
+        return Ok(Out::failed(
+            "no account configured for the requested hostname\n",
+        ));
+    }
     let failed = |who: String| {
         Ok(Out::failed(format!(
             "{host}\n  X Failed to log in to {host} {who} ({TOKEN_SOURCE})\n  - Active account: true\n  - The token in {TOKEN_SOURCE} is invalid.\n"

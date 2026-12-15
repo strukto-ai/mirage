@@ -422,7 +422,8 @@ class DatabricksVolumeService:
 
 
 async def start_simworld_server(service: str) -> simworld.Sim:
-    """Start one fake on the integ fixtures; its ``stop`` ends it.
+    """Start one fake, its default run holding the integ world ``v1``;
+    its ``stop`` ends it.
 
     The adapter owns the process rather than reading a URL from the
     environment, which is what keeps a single-target run free of CI setup.
@@ -434,7 +435,16 @@ async def start_simworld_server(service: str) -> simworld.Sim:
         simworld.Sim: the running fake, its origin at ``url``.
     """
     fixtures = Path(__file__).resolve().parents[3] / "fixtures"
-    return await simworld.start(service, fixtures)
+    sim = await simworld.start(service)
+    run = sim.run({}, "default")
+    try:
+        await run.reset(world=fixtures / service / "v1")
+    except BaseException:
+        await run.close(drop=False)
+        await sim.stop()
+        raise
+    await run.close(drop=False)
+    return sim
 
 
 def _load_module(path: Path) -> ModuleType:

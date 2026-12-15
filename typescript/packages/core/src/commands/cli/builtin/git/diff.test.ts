@@ -135,6 +135,12 @@ describe('trees that swap a file for a directory beside an untouched subtree', (
 
   it.each([
     'diff --name-status HEAD~1 HEAD',
+    'diff -R -z --name-status HEAD~1 HEAD',
+    'diff --name-status --name-only HEAD~1 HEAD',
+    'diff --name-only -s -p HEAD~1 HEAD',
+    'diff --patch-with-stat --stat-width=36 -R HEAD~1 HEAD',
+    'diff --patch-with-raw -U0 HEAD~1 HEAD',
+    'diff -U HEAD~1 HEAD m.txt',
     'diff --raw HEAD~1 HEAD',
     'diff --stat HEAD~2 HEAD',
     'diff -p HEAD HEAD~1',
@@ -142,10 +148,47 @@ describe('trees that swap a file for a directory beside an untouched subtree', (
     'show --format= --name-status HEAD',
     'show --format= --stat HEAD~1',
     'diff-tree -r --name-status HEAD',
+    'diff-tree -r -R --name-status HEAD~1 HEAD',
+    'diff-tree -R --quiet --diff-filter=A HEAD~1 HEAD -- m.txt',
     'diff-tree -r --root --name-only HEAD~2',
     'log --format=%s --name-status',
   ])('matches git: %s', async (command) => {
     expect(await run(command)).toEqual(native(command.split(' ')))
+  })
+})
+
+describe('a commit changing only whitespace', () => {
+  beforeAll(async () => {
+    history()
+    commit('a.txt', 'one  changed \r\n', 'spacing')
+    ws = await mounted()
+  })
+
+  it.each([
+    'diff -b --exit-code HEAD~1 HEAD',
+    'diff -w --quiet --name-only HEAD~1 HEAD',
+    'diff --ignore-space-at-eol --numstat HEAD~1 HEAD',
+    'diff-tree -r -w --quiet HEAD~1 HEAD',
+    'diff-tree -r -w -p --exit-code HEAD',
+    'show -w --format= --numstat HEAD',
+    'log -1 -b --format= --stat',
+    'log -1 --ignore-cr-at-eol --format= --numstat',
+  ])('matches git: %s', async (command) => {
+    expect(await run(command)).toEqual(native(command.split(' ')))
+  })
+
+  // Git 2.50.1 still lists whitespace-only changes in these modes. Git 2.56 omits them.
+  it('keeps the raw row but uses the empty stat for the exit code', async () => {
+    expect(await run('diff -w --raw --stat --exit-code HEAD~1 HEAD')).toEqual(
+      native(['diff', '--raw', 'HEAD~1', 'HEAD']),
+    )
+  })
+
+  it.each([
+    ['diff -w --name-status --exit-code HEAD~1 HEAD', 'M\ta.txt\n'],
+    ['diff-tree -r -w --no-commit-id --name-only --exit-code HEAD', 'a.txt\n'],
+  ])('reports named changes with exit 1: %s', async (command, names) => {
+    expect(await run(command)).toEqual([1, names, ''])
   })
 })
 
@@ -157,6 +200,8 @@ describe('a merge stopped on a conflict', () => {
 
   it.each([
     'diff-files',
+    'diff-files -R',
+    'diff -R --raw',
     'diff-files --name-status',
     'diff-files --stat',
     'diff-files --numstat',
@@ -164,6 +209,44 @@ describe('a merge stopped on a conflict', () => {
   ])('matches git: %s', async (command) => {
     expect(await run(command)).toEqual(native(command.split(' ')))
   })
+})
+
+it.each([
+  [false, false],
+  [false, true],
+  [true, false],
+  [true, true],
+])(
+  'matches a modify/delete conflict with local deletion %s and edit %s',
+  async (deletedHere, edited) => {
+    history()
+    native(['checkout', '-q', '-b', 'drop', 'HEAD~1'])
+    native(['rm', '-q', 'a.txt'])
+    native(['commit', '-q', '-m', 'drop'])
+    if (!deletedHere) native(['checkout', '-q', 'main'])
+    expect(native(['merge', '-q', deletedHere ? 'main' : 'drop'])[0]).toBe(1)
+    if (edited) writeFileSync(join(repoPath, 'a.txt'), 'one changed\nadded \n')
+    ws = await mounted()
+    for (const line of ['diff', 'diff-files -p', 'diff --check', 'diff --check --exit-code']) {
+      expect(await run(line)).toEqual(native(line.split(' ')))
+    }
+    await ws.close()
+  },
+)
+
+it('ignores spacing in combined hunks before and after committing a resolution', async () => {
+  conflicted()
+  writeFileSync(join(repoPath, 'a.txt'), 'one  changed \n')
+  ws = await mounted()
+  expect(await run('diff-files -p -w')).toEqual(native(['diff-files', '-p', '-w']))
+  await ws.close()
+  native(['add', 'a.txt'])
+  native(['commit', '-q', '-m', 'merge'])
+  ws = await mounted()
+  for (const line of ['show --format= --cc -w HEAD', 'show --format= -c -b HEAD']) {
+    expect(await run(line)).toEqual(native(line.split(' ')))
+  }
+  await ws.close()
 })
 
 describe('a merge that resolved a conflict', () => {

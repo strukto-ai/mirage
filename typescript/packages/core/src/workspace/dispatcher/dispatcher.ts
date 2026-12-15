@@ -1501,6 +1501,9 @@ export class Dispatcher {
     if (name === 'rmdir' && owner !== null && owner.prefix === normDir(call.path.virtual)) {
       throw ebusy(call.path)
     }
+    // A cross-mount search cannot check a current index miss against per-file pins.
+    if (name === 'files_containing' && !caller?.mount && owner?.revisions.size)
+      return [null, new IOResult()]
     // A pruned walk cannot stop at an omitted entry to check its access,
     // consult a cached or pinned body, or cross into another filesystem.
     if (
@@ -1527,10 +1530,12 @@ export class Dispatcher {
     // which is judged, and a warm read answers whether it holds one, judged
     // as the read it stands in for. A content shortcut also gives way when a
     // postVfs policy would judge its answer: a count or a checksum carries
-    // none of the bytes it would judge.
+    // none of the bytes it would judge. Line queries see current content.
+    // Version-aware checksums and follow streams receive the revision through their mount.
     if (
       (READ_SHORTCUT_OPS.has(name) &&
-        (await this.policies.wantsFor('postVfs', this.sessionId()))) ||
+        ((name !== 'checksum' && name !== 'follow' && owner?.revisions.has(call.path.virtual)) ||
+          (await this.policies.wantsFor('postVfs', this.sessionId())))) ||
       (READ_STAND_IN_OPS.has(name) && (await this.held(call, owner)))
     ) {
       memoryAnswered(report)
@@ -2970,9 +2975,10 @@ export class Dispatcher {
    * are not kept. A ranged read comes from the store only where the store
    * can serve one; elsewhere the read op would fetch the whole file and
    * slice it for every range, so the whole file is read once, kept, and
-   * each range sliced from it. The op is resolved only once the mount is
-   * ready, so a renderer can land after this check; the fill asks again
-   * before it keeps anything. Mirrors Python's Dispatcher._filler.
+   * each range sliced from it. A raw read uses the store's range support
+   * even when the file has a renderer. A renderer can register while the
+   * mount opens, so the fill checks again before keeping any bytes.
+   * Mirrors Python's Dispatcher._filler.
    */
   private filler(call: Call, mount: MountEntry): CacheManager | null {
     const [offset, size] = readWindow(call.kwargs)
@@ -2981,7 +2987,7 @@ export class Dispatcher {
       !call.direct &&
       DISPATCH_READ_OPS.has(call.name) &&
       size !== 0 &&
-      (whole || !mount.readsRanges(call.path.virtual)) &&
+      (whole || !mount.vfs.readsRanges) &&
       !this.rendersRead(call, mount)
       ? mount.cacheManager
       : null

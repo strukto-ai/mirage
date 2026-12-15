@@ -20,9 +20,18 @@ TypeScript names methods and arguments in camelCase (`files_containing` is
 
 ### `files_containing`
 
-Which files under a folder may contain a text.
+Return every file under the folder that could match. Extra candidates cost a
+read. Missing candidates can hide results. If the index covers only part of
+the mount, set `searchable` to the mount-relative globs it covers. If the
+index cannot answer a query completely, return `None` (`null` in TypeScript).
+For example, `rg` can decode UTF-16 files with a byte-order mark. An index
+that only searches UTF-8 bytes must include those files as candidates or
+decline the query.
 
-**Commands:** `grep -r` and `rg` on a folder, with any other flags.
+**Commands:** `grep -r` and `rg` on a folder, and `git grep` on the working tree.
+Git reads files with custom renderers even if the index omits them. It skips
+the index on mounts with pinned revisions because the index sees current bytes.
+
 `grep -v`, `grep -f FILE`, and `rg` with `--passthru`, `--files-without-match`,
 `--json`, `--stats`, `-z`, `-L`, `--pre` or `-E` read every file without
 asking.
@@ -32,7 +41,10 @@ The folder the command searches, on this mount. Return only files inside it.
 </ParamField>
 
 <ParamField body="text" type="str" required>
-The text to look for, always plain text, never a regular expression. A command that looks for several texts calls once per text. One with no plain text of 3 or more characters does not call, and every file is read.
+The literal text to look for. Mirage can ask about several terms concurrently.
+Repeated directory operands share the same lookup for each term. Mirage still
+prints results for each operand. When no safe search term can be extracted,
+Mirage scans the files.
 </ParamField>
 
 <ParamField body="whole_word" type="bool" required>
@@ -124,7 +136,10 @@ With this example, `grep -rn mirage /notes` reads only the pages that contain
 
 ### `lines_containing`
 
-Which lines of one file may contain a text.
+Return candidate lines in file order, including their original line endings.
+You can stream the answer. Stop fetching when the consumer closes the stream.
+For a file pinned to a revision, Mirage reads that revision directly because
+the service's line search may only cover current content.
 
 **Commands:** `grep` and `rg` on one file. `-v` and `-f FILE` read the file
 without asking.
