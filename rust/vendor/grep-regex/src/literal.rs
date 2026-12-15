@@ -3,7 +3,7 @@ use {
     regex_syntax::hir::{
         self,
         literal::{Literal, Seq},
-        Hir,
+        Class, ClassBytes, ClassBytesRange, ClassUnicode, ClassUnicodeRange, Hir, HirKind,
     },
 };
 
@@ -90,6 +90,12 @@ pub(crate) fn lookup_prefixes(hir: &Hir, word: bool) -> Option<(Vec<String>, boo
                 ignore_case = true;
             }
         }
+        if !whole_word && texts.len() > 1 {
+            let shortest = texts.iter().map(String::len).min()?;
+            if let Some(term) = shared_required_literal(hir, shortest) {
+                return Some((vec![term], false, ignore_case));
+            }
+        }
         (texts.len() <= LOOKUP_TERM_LIMIT).then_some((texts, whole_word, ignore_case))
     };
     fold_lookup_classes(hir)
@@ -97,11 +103,41 @@ pub(crate) fn lookup_prefixes(hir: &Hir, word: bool) -> Option<(Vec<String>, boo
         .or_else(|| extract(hir, false))
 }
 
+// Only direct literals are required. Do not descend into optional groups,
+// repetitions or nested alternatives.
+fn direct_literals(branch: &Hir) -> impl Iterator<Item = &[u8]> {
+    let nodes = match branch.kind() {
+        HirKind::Concat(parts) => parts.as_slice(),
+        _ => std::slice::from_ref(branch),
+    };
+    nodes.iter().filter_map(|node| match node.kind() {
+        HirKind::Literal(literal) => Some(literal.0.as_ref()),
+        _ => None,
+    })
+}
+
+// A longer literal shared across all alternatives can avoid fetching every
+// file containing a short prefix of just one branch.
+fn shared_required_literal(hir: &Hir, shortest: usize) -> Option<String> {
+    let HirKind::Alternation(branches) = hir.kind() else {
+        return None;
+    };
+    let (first, rest) = branches.split_first()?;
+    // Only replace usable prefixes with printable ASCII. A line index
+    // cannot look up a newline, and the fold marker is not a literal NUL.
+    let term = direct_literals(first)
+        .filter(|bytes| (3..=100).contains(&bytes.len()) && bytes.len() > shortest)
+        .filter(|bytes| bytes.iter().all(|byte| (b' '..=b'~').contains(byte)))
+        .filter_map(|bytes| std::str::from_utf8(bytes).ok())
+        .max_by_key(|part| part.len())?;
+    rest.iter()
+        .all(|branch| direct_literals(branch).any(|bytes| bytes == term.as_bytes()))
+        .then(|| term.to_owned())
+}
+
 // Collapse ASCII case choices before the extractor budgets their cross
 // product. Keep every other class member in the lookup expression.
 fn fold_lookup_classes(hir: &Hir) -> Option<Hir> {
-    use hir::{Class, ClassBytes, ClassBytesRange, ClassUnicode, ClassUnicodeRange, HirKind};
-
     Some(match hir.kind() {
         HirKind::Class(Class::Unicode(class)) => {
             let chars = fold_lookup_class(class.iter().flat_map(|r| r.start()..=r.end()))?;

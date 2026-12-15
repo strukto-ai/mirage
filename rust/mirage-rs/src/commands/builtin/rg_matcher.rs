@@ -2589,6 +2589,38 @@ mod tests {
         assert!(search.matches().is_empty());
     }
 
+    fn substring_terms(pattern: &str, fold: bool) -> Vec<String> {
+        let options = rg_matcher::Options {
+            ignore_case: fold,
+            ..Default::default()
+        };
+        let program = rg_matcher::Program::with_options(&[pattern.to_owned()], options).unwrap();
+        let hints = program.required_terms.unwrap();
+        assert!(!hints.whole_word);
+        assert_eq!(hints.ignore_case, fold);
+        hints.texts
+    }
+
+    #[test]
+    fn backend_lookup_uses_only_a_literal_required_in_every_branch() {
+        let required = "broad.*waterfall|waterfall.*ridge|name[ -_]waterfall";
+        for fold in [false, true] {
+            assert_eq!(substring_terms(required, fold), ["waterfall"]);
+            for tail in ["(waterfall)?", "(waterfall|brook)", "(waterfall){0}"] {
+                let pattern = format!("broad.*waterfall|waterfall.*ridge|name[ -_]{tail}");
+                assert!(
+                    substring_terms(&pattern, fold)
+                        .iter()
+                        .any(|t| "name brook".contains(t))
+                );
+            }
+        }
+        // The Unicode case fold of Kelvin sign also matches an ASCII k.
+        let kelvin = "broad.*booklet|booklet.*ridge|name[ -_]booklet";
+        let hints = substring_terms(kelvin, true);
+        assert!(hints.iter().any(|t| "name booKlet".contains(t)));
+    }
+
     #[test]
     fn backend_hints_are_conservative_and_keep_literal_word_searches() {
         for (pattern, options, expected) in [
