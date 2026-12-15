@@ -20,8 +20,9 @@ kernel mount, `<backend>_vfs.py` stays fully virtual.
 The [notebook](../tools/code_mode.ipynb) and [script](../tools/code_mode.py)
 use MCP tools through Code Mode with no CLI registration or data mounts.
 They discover `get_weather` on a local server with sample data. The notebook
-also reads the public DeepWiki outline for the OpenAI Agents SDK. Set
-`USE_DEEPWIKI = False` to run offline. Neither example needs an API key.
+also reads a public DeepWiki outline. Set `USE_DEEPWIKI = False` to run
+offline. The [TypeScript example](../typescript/tools/code_mode.ts) uses
+the same data. None of these examples needs an API key.
 
 ```bash
 uv run --project python --extra monty python examples/tools/code_mode.py --deepwiki

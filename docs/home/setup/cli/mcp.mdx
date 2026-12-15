@@ -13,6 +13,7 @@ needs a Streamable HTTP endpoint. Omit `auth` for a public server.
 mounts:
   /: {vfs: ram, mode: exec}
 machines:
+  py: {provider: in_process, runtime: monty}
   js: {provider: in_process, runtime: quickjs}
 mcp_servers:
   tracker:
@@ -22,8 +23,10 @@ mcp_servers:
       token: {from: env, key: ISSUES_TOKEN}
 ```
 
-[Install QuickJS](/home/setup/runtime/quickjs#installation), replace the URL
-and set `ISSUES_TOKEN`. Configure your agent to launch
+Install [Monty](/home/setup/runtime/monty#installation) for Python or
+[QuickJS](/home/setup/runtime/quickjs#installation) for JavaScript.
+Remove any unused runtime from `machines`. Replace the URL and set
+`ISSUES_TOKEN`. Configure your agent to launch
 the second command as its [MCP server](/home/access/mcp).
 
 ```bash
@@ -31,16 +34,31 @@ mirage workspace create workspace.yaml -w demo
 mirage mcp -w demo
 ```
 
-If the server offers `search_issues`, the agent can call it directly
-or use its qualified name in [Code Mode](/home/setup/cli/code-mode).
-Use `text(ALL_TOOLS.map(t => t.name))` to list names. The
-[weather example](/home/examples/code-mode) shows how to choose between
-a direct tool call and a program.
+If the server offers `search_issues`, the agent can call it directly or
+use [Code Mode](/home/setup/cli/code-mode). These programs find matching
+names and search for a login bug. Python keeps the original tool name
+when possible. In the default Codex mode, QuickJS includes the server
+name and runs the TypeScript example as plain JavaScript.
 
-```javascript
+<CodeGroup>
+```python Python · Monty
+matches = await tool_search(query="issues")
+print([t["name"] for t in matches["tools"]])
+result = await search_issues(query="login bug")
+if result["isError"]:
+    raise RuntimeError(result["content"])
+print(result.get("structuredContent", result["content"]))
+```
+```typescript TypeScript · QuickJS
+text(ALL_TOOLS.filter(t => t.name.includes("issues")).map(t => t.name))
 const result = await tools.mcp__tracker__search_issues({ query: "login bug" })
+if (result.isError) throw new Error(JSON.stringify(result.content))
 text(result.structuredContent ?? result.content)
 ```
+</CodeGroup>
+
+The [weather example](/home/examples/code-mode) shows when to use a
+direct tool call or a program.
 
 Set `mcp: false` on `tracker` to hide its individual tools. Set
 `code_mode: false` to exclude them from programs and `tool_search`.

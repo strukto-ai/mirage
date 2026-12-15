@@ -49,9 +49,18 @@ without a tool list in its task prompt.
 [Try the local weather example](/home/examples/code-mode) to compare
 this setup with a direct MCP call.
 
-```javascript
-text(ALL_TOOLS.filter(t => t.name.includes("orders")))
+To find the orders tools inside a program, filter `ALL_TOOLS` on QuickJS.
+For the Python example, enable Monty and pass `code_mode(session, "monty")`.
+
+<CodeGroup>
+```python Python · Monty
+matches = await tool_search(query="orders")
+print([tool["name"] for tool in matches["tools"]])
 ```
+```typescript TypeScript · QuickJS
+text(ALL_TOOLS.filter(t => t.name.includes("orders")).map(t => t.name))
+```
+</CodeGroup>
 
 If QuickJS is the only runtime, `code_mode(session)` selects it automatically.
 Use `"monty"` for Python. Monty, Claude mode and a choice of both runtimes

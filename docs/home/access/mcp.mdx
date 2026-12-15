@@ -152,8 +152,9 @@ mcp_servers:
     code_mode: true   # Default
 ```
 
-Call `search_flights` directly over MCP or use `tools.mcp__travel__search_flights`
-in [Codex JavaScript](/home/setup/cli/code-mode). Mirage preserves
+Call `search_flights` directly over MCP. In [Code Mode](/home/setup/cli/code-mode),
+Python uses `search_flights` and Codex JavaScript uses
+`tools.mcp__travel__search_flights`. Mirage preserves
 the tool's schemas, annotations and structured results. A name collision
 can add a server prefix. The optional [shell command](/home/setup/cli/mcp)
 makes the same tool available as `trip search-flights`.
@@ -290,23 +291,43 @@ with `store` and `load`. Clients using the same session share its keys.
 <ParamField body="code" type="string" required>The program. If the session offers one language, this is the only field.</ParamField>
 <ParamField body="runtime" type="string">Required when both languages are available. Choose `monty` for Python or `quickjs` for JavaScript.</ParamField>
 
-This program calls the [`orders` CLI](#individual-cli-tools) three times
-and prints one line.
+These programs call the [`orders` CLI](#individual-cli-tools) in parallel
+and print the IDs of orders that cost more than 30 to ship. QuickJS
+runs the TypeScript example as plain JavaScript.
 
-```python
+<CodeGroup>
+```python Python · Monty
+import asyncio
 import json
 
 weights = {"A1": 2.5, "B7": 0.4, "C3": 12}
-dear = []
-for order, weight in weights.items():
-    said = await mcp__orders__quote(weight=weight, service="express")
-    if json.loads(said["content"][0]["text"])["price"] > 30:
-        dear.append(order)
-print(len(weights), "priced;", "over 30:", ", ".join(dear))
+quotes = await asyncio.gather(*[
+    mcp__orders__quote(weight=w, service="express") for w in weights.values()
+])
+for order, quote in zip(weights, quotes):
+    body = quote["content"][0]["text"]
+    if quote["isError"]:
+        raise RuntimeError(body)
+    if json.loads(body)["price"] > 30:
+        print(order)
 ```
+```typescript TypeScript · QuickJS
+const weights = { A1: 2.5, B7: 0.4, C3: 12 }
+const quotes = await Promise.all(Object.values(weights).map(weight =>
+  tools.mcp__orders__quote({ weight, service: "express" })
+))
+const orders = Object.keys(weights)
+for (const [i, quote] of quotes.entries()) {
+  const body = quote.content[0].text
+  if (quote.isError) throw new Error(body)
+  if (JSON.parse(body).price > 30) text(orders[i])
+}
+```
+</CodeGroup>
 
 ```text
-3 priced; over 30: A1, C3
+A1
+C3
 ```
 
 ## Output progress

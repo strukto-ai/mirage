@@ -1,7 +1,7 @@
 ---
 title: "Direct MCP or Code Mode?"
 sidebarTitle: "MCP and Code Mode"
-description: "Compare direct tool calls with a JavaScript program that reads two temperatures in parallel. Try both with one MCP registration."
+description: "Compare direct tool calls with a Python or JavaScript program that reads two temperatures in parallel. Try both with one MCP registration."
 icon: code
 ---
 
@@ -16,46 +16,62 @@ either interface or both. The same choice applies to
 
 ## Try both with one local server
 
-The [weather example](https://github.com/strukto-ai/mirage/blob/main/examples/tools/code_mode.py)
-provides fixed readings of 23 °C in Tokyo and 17 °C in Paris.
-From the repository root, run this command to try the Python version
-without an API key. The [notebook](https://github.com/strukto-ai/mirage/blob/main/examples/tools/code_mode.ipynb)
-also shows how to connect to DeepWiki.
+The [Python](https://github.com/strukto-ai/mirage/blob/main/examples/tools/code_mode.py)
+and [TypeScript](https://github.com/strukto-ai/mirage/blob/main/examples/typescript/tools/code_mode.ts)
+examples serve fixed readings of 23 °C in Tokyo and 17 °C in Paris.
+Run either from the repository root. No API key is required.
+Add `--deepwiki` to read a public repository outline, or follow the
+[notebook](https://github.com/strukto-ai/mirage/blob/main/examples/tools/code_mode.ipynb).
 
-```bash
+For TypeScript, use Node.js 24, [install QuickJS](/home/setup/runtime/quickjs#installation)
+and set `MIRAGE_QUICKJS_HOME` to the directory containing `qjs-wasi.wasm`.
+
+<CodeGroup>
+```bash Python
 uv run --project python --extra monty python examples/tools/code_mode.py
 ```
+```bash TypeScript
+pnpm --dir typescript install
+pnpm --dir typescript build
+node --experimental-strip-types examples/typescript/tools/code_mode.ts
+```
+</CodeGroup>
 
-To try JavaScript, [install QuickJS](/home/setup/runtime/quickjs#installation)
-and set `MIRAGE_QUICKJS_HOME` to the directory containing `qjs-wasi.wasm`.
-Save this file at the repository root. It runs the tools locally and
-builds an OpenAI agent without sending a model request.
+## Compare the calls
 
-```python compare_weather.py
+Save `compare_weather.py` at the repository root or `compare_weather.ts`
+in `examples/typescript/tools/` beside the weather script. Both examples
+register one server, try both interfaces and build an OpenAI agent
+without sending a model request.
+
+<CodeGroup>
+```python Python · compare_weather.py
 import asyncio
 
 from agents import Agent
 from examples.tools.code_mode import serve, weather
 from mirage import MountMode, Workspace, code_mode
 from mirage.agents.openai_agents import code_mode as agent_code_mode
-from mirage.runtime.js import QuickJsRuntime
+from mirage.runtime.python.monty import MontyRuntime
 
 compare = """
-const match = ALL_TOOLS.find(t => t.name.endsWith("__get_weather"))
-if (!match) throw new Error("Weather tool unavailable")
-const readings = await Promise.all(["Tokyo", "Paris"].map(async city => {
-  const result = await tools[match.name]({ city })
-  if (result.isError) throw new Error(result.content[0].text)
-  return result.structuredContent ?? JSON.parse(result.content[0].text)
-}))
-store("readings", readings)
-text(readings[0].celsius - readings[1].celsius)
-"""
+import asyncio
+import json
 
+results = await asyncio.gather(get_weather(city="Tokyo"), get_weather(city="Paris"))
+readings = []
+for result in results:
+    body = result["content"][0]["text"]
+    if result["isError"]:
+        raise RuntimeError(body)
+    readings.append(json.loads(body))
+store("readings", readings)
+print(readings[0]["celsius"] - readings[1]["celsius"])
+"""
 
 async def main():
     async with serve(weather) as url:
-        ws = Workspace({}, mode=MountMode.EXEC, machines=[QuickJsRuntime()])
+        ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
         try:
             await ws.register_mcp("weather", {"url": url})
             session = await ws.session("trip")
@@ -78,38 +94,97 @@ async def main():
         finally:
             await ws.close()
 
-
 asyncio.run(main())
 ```
+```typescript TypeScript · compare_weather.ts
+import { Agent } from '@openai/agents'
+import { MountMode, Workspace, codeMode } from '@struktoai/mirage-node'
+import { codeMode as agentCodeMode } from '@struktoai/mirage-openai-agents'
+import { serveWeather } from './code_mode.ts'
 
-```bash
-uv run --project python --extra monty --extra quickjs --extra openai python compare_weather.py
+const compare = `
+const match = ALL_TOOLS.find(t => t.name.endsWith("__get_weather"))
+if (!match) throw new Error("Weather tool unavailable")
+const readings = await Promise.all(["Tokyo", "Paris"].map(async city => {
+  const result = await tools[match.name]({ city })
+  if (result.isError) throw new Error(result.content[0].text)
+  return result.structuredContent ?? JSON.parse(result.content[0].text)
+}))
+store("readings", readings)
+text(readings[0].celsius - readings[1].celsius)
+`
+
+const ws = new Workspace({}, {
+  mode: MountMode.EXEC,
+  machines: { js: { provider: 'in_process', runtime: 'quickjs' } },
+})
+const weather = await serveWeather()
+try {
+  await ws.registerMcp('weather', { url: weather.url })
+  const session = await ws.session('trip')
+
+  console.log([...session.tools.mcp.keys()])
+  const direct = session.tools.mcp.get('get_weather')
+  if (!direct) throw new Error('Weather tool unavailable')
+  const reply = await direct.execute({ city: 'Tokyo' })
+  if (reply.isError) throw new Error(reply.content[0]?.text)
+  console.log(reply.content[0]?.text)
+
+  const run = codeMode(session)
+  const result = await run.execute({ code: compare })
+  if (result.isError) throw new Error(result.content[0]?.text)
+  console.log(result.content[0]?.text.trim())
+
+  const agent = new Agent({ name: 'Travel', tools: [agentCodeMode(session)] })
+  console.log(agent.tools.map(tool => tool.name))
+} finally {
+  await ws.close()
+  await weather.close()
+}
 ```
+</CodeGroup>
 
-The direct call returns the Tokyo reading. The program looks up the tool
-in `ALL_TOOLS`, calls it twice in parallel and returns only `6`, the
-difference in degrees Celsius. The last line prints `['exec']`, the
-single tool the Python OpenAI Agents SDK exposes to the model in this
-configuration.
+<CodeGroup>
+```bash Python
+uv run --project python --extra monty --extra openai python compare_weather.py
+```
+```bash TypeScript
+node --experimental-strip-types examples/typescript/tools/compare_weather.ts
+```
+</CodeGroup>
+
+The direct call returns the Tokyo reading. The program requests both
+cities in parallel and prints only `6`, the difference in degrees Celsius.
+Both agents expose one tool, `code_execute`. The [Python adapter with
+QuickJS](/python/agents/openai-agents#code-mode) used in the benchmark
+below exposes JavaScript as a raw `exec` tool.
 
 ## Keep intermediate results out of the conversation
 
-The program saved both readings. Before closing the workspace, the agent
-can run this second program in the same session to list the cities without
-calling the server again.
+The program saved both readings. Before closing the workspace, send this
+second program to the same session to list the cities without another MCP
+request. QuickJS runs the TypeScript example as plain JavaScript.
 
-```javascript
+<CodeGroup>
+```python Python · Monty
+readings = load("readings")
+print([r["city"] for r in readings])
+```
+```typescript TypeScript · QuickJS
 const readings = load("readings")
 text(readings.map(r => r.city))
 ```
+</CodeGroup>
 
 [Stored values](/home/setup/cli/code-mode#keep-a-value-for-a-later-program)
 live in the Mirage host's memory. Use a separate session per conversation.
 Closing the session or restarting the host clears them.
 
-To see the available tool names, run `text(ALL_TOOLS.map(t => t.name))`.
-Inspect only the declarations you need. Printing the whole catalog or an
-entire MCP response can cost more tokens than sending a few tools directly.
+To [find tools](/home/setup/cli/code-mode#find-tools-inside-a-program),
+use `await tool_search(query="weather")` in Python or filter `ALL_TOOLS`
+in QuickJS. Inspect only the declarations you need. Printing the whole
+catalog or an entire MCP response can cost more tokens than sending a few
+tools directly.
 Some servers return the same data in both `content` and `structuredContent`.
 
 ## Compare costs on your workload

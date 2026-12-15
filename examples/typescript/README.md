@@ -17,6 +17,22 @@ cd ../examples/typescript && pnpm install && pnpm exec tsx vfs/s3/s3.ts
 Naming: `<backend>.ts` uses the command surface, `<backend>_fuse.ts` adds a
 kernel mount, `<backend>_vfs.ts` stays fully virtual.
 
+## Code Mode
+
+The [weather script](tools/code_mode.ts) discovers a local MCP tool,
+requests two temperatures in parallel and reads the saved values in a
+second call. Use Node.js 24 and point `MIRAGE_QUICKJS_HOME` at the folder
+containing `qjs-wasi.wasm` or put the file in `.cache/quickjs`. From the
+repository root, run
+
+```bash
+node --experimental-strip-types examples/typescript/tools/code_mode.ts
+```
+
+Add `--deepwiki` to read a public repository outline. The
+[Python script](../tools/code_mode.py) and [notebook](../tools/code_mode.ipynb)
+use the same weather data. No API key is required.
+
 ## Mount backends: fuse vs fskit
 
 Apple has deprecated third-party kernel extensions; on Apple Silicon the

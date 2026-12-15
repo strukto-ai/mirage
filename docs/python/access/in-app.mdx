@@ -511,7 +511,7 @@ result = await tool.execute({"code": "print(6 * 7)"})
 print(result.text, end="")
 ```
 
-Give [your SDK](/home/setup/cli/code-mode#use-your-own-agent-sdk) the tool's
+Give [your agent harness](/home/setup/cli/code-mode#use-your-own-agent-harness) the tool's
 `name`, `description`, `input_schema` and async `execute` handler. To select
 one runtime, pass `code_mode(session, "monty")` or `code_mode(session, "quickjs")`.
 If unavailable, `code_mode` raises `ValueError`. Use `session.tools.code_tool()`
