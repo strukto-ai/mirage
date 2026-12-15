@@ -14,7 +14,7 @@
 import errno
 from typing import ClassVar, Literal
 
-from mirage.machine.sync.types import MountSyncMode
+from mirage.machine.sync.types import GuestFailure, MountSyncMode
 
 
 class SyncModeNotImplementedError(RuntimeError):
@@ -44,3 +44,35 @@ class DirtyOnMachineError(OSError):
             f"changed on machine {machine!r}, which keeps it (sync: never)",
             path,
         )
+
+
+class GuestChannelLost(Exception):
+    """The control channel dropped before a reply came; a repeat may
+    succeed. ``status`` is the guest's exit status when it ran but
+    answered no reply line, as a binary without ``sync`` does; None when
+    the control line failed.
+
+    Args:
+        message (str): what was lost.
+        status (int | None): the guest's exit status, when it ran.
+    """
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+class GuestProtocolError(Exception):
+    """The guest answered with something that is not its protocol."""
+
+
+class GuestHelperError(Exception):
+    """The guest refused an operation; ``detail`` is its typed refusal."""
+
+    def __init__(self, detail: GuestFailure) -> None:
+        super().__init__(f"{detail['code']}: {detail['message']}")
+        self.detail = detail
+
+    @property
+    def code(self) -> str:
+        return str(self.detail["code"])

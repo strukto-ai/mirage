@@ -609,7 +609,12 @@ impl Guest {
         Ok(())
     }
 
-    pub fn state_op(&self, root: Option<&str>) -> Result<Value> {
+    /// Admission, the run groups and the replicas (`root`'s alone when
+    /// named). Naming `run` adds what each replica's root knows of it as
+    /// `claim`: `armed`, `sealed`, `finished`, or null when it never claimed
+    /// the run. Once admission is closed past the run's generation, null
+    /// means its line never started and never will.
+    pub fn state_op(&self, root: Option<&str>, run: Option<&str>) -> Result<Value> {
         let mut roots = Vec::new();
         for manifest in self.manifests()? {
             if root.is_some_and(|r| r != manifest.root) {
@@ -621,6 +626,15 @@ impl Guest {
                 None => false,
             };
             record["exec_active"] = active.into();
+            if let Some(run) = run {
+                record["claim"] = match manifest.claim(run) {
+                    Some(Claim::Armed) => "armed".into(),
+                    Some(Claim::Sealed(_)) => "sealed".into(),
+                    Some(Claim::Finished(_)) => "finished".into(),
+                    None if self.retired().join(run).try_exists()? => "finished".into(),
+                    None => Value::Null,
+                };
+            }
             roots.push(record);
         }
         Ok(json!({
@@ -1292,6 +1306,62 @@ impl Guest {
     ) -> Result<Value> {
         let mut manifest = self.get_root(root, incarnation)?;
         self.discard_root(&mut manifest, attempt, sha256)
+    }
+
+    /// Drops root `root`'s replica `incarnation`, one the host no longer
+    /// leases, so the root can be hydrated again. Refuses only while a
+    /// command still runs in it; a held seal or a pending apply goes with
+    /// the replica. Removes the replica folder only while it is still the
+    /// folder the guest hydrated, then the seal's transfers, then the
+    /// manifest last, so a replay finishes a partial drop. A root the guest
+    /// does not hold is already dropped.
+    pub fn drop_root(&self, root: &str, incarnation: &str) -> Result<Value> {
+        let Some(manifest) = self.load(root)? else {
+            return Ok(json!({}));
+        };
+        if manifest.incarnation != incarnation {
+            return Err(fence("Unknown replica incarnation"));
+        }
+        if let Some(armed) = &manifest.armed
+            && self.exec_active(&armed.run)?
+        {
+            return Err(
+                Failure::new("exec_active", "A command still runs in the replica")
+                    .with("run", armed.run.clone()),
+            );
+        }
+        let path = PathBuf::from(&manifest.path);
+        // A folder that is no longer the one hydrated stays, and the next
+        // hydrate refuses it.
+        match Tree::open(&path, Some(manifest.identity)).and_then(Tree::remove) {
+            Ok(()) => {
+                if let Some(parent) = path.parent() {
+                    sync_dir(parent)?;
+                }
+            }
+            Err(failure) if matches!(failure.code, "swapped_root" | "unexpected_tree") => {}
+            Err(failure) => return Err(failure),
+        }
+        fail::point("root_folder_dropped");
+        let sealed = manifest
+            .sealed
+            .as_ref()
+            .map(Sealed::transfer_ids)
+            .unwrap_or_default();
+        for id in sealed.iter().chain(&manifest.settled) {
+            transfer::remove(&self.transfers, id)?;
+        }
+        let dir = self.root_dir(root);
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            if entry.file_name() != "manifest" {
+                fs::remove_file(entry.path())?;
+            }
+        }
+        fs::remove_file(dir.join("manifest"))?;
+        fs::remove_dir(&dir)?;
+        sync_dir(&self.roots)?;
+        Ok(json!({}))
     }
 
     pub fn drop_transfer(&self, id: &str) -> Result<Value> {

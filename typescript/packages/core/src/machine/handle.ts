@@ -31,7 +31,7 @@ import { coerceRuntimeConfig, type ConfigFields } from '../runtime/config.ts'
 import type { MachineMemory, MountType, RunStatus, ScanFacts } from './types.ts'
 import type { OutputFn, RunAnswer, RunResult } from '../runtime/types.ts'
 import { CANNOT_EXECUTE_STATUS, NOT_FOUND_STATUS } from '../shell/constants.ts'
-import { abortable, mergeSignals, settledWithin } from '../utils/abort.ts'
+import { abortable, makeAbortError, mergeSignals, settledWithin } from '../utils/abort.ts'
 import { concat, findBytes, startsWith } from '../utils/bytes.ts'
 import { boundSystemClock } from '../utils/clock.ts'
 import { shellQuote } from '../utils/quote.ts'
@@ -77,6 +77,9 @@ import { ConnectionLostError, MachineUnreachableError } from './errors.ts'
 import { MachineIdle } from './idle.ts'
 import { isPipeTransport } from './mixin.ts'
 import { MachineMounts } from './mounts.ts'
+import { parseSyncFrame, runSyncMark, SyncFrameFilter } from './sync/frame.ts'
+import { supervisorArgv } from './sync/supervisor.ts'
+import type { SyncedRun, SyncFrame, SyncLaunch } from './sync/types.ts'
 import { getLogger } from '../utils/log.ts'
 
 const logger = getLogger('mirage.machine.handle')
@@ -526,8 +529,46 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   ): Promise<RunResult> {
     return this.localRefusal(ctx, binding, errors).then(
       (refusal) =>
-        refusal ?? this.idle.busyWith(() => this.runHere(argv, ctx, binding, output, errors)),
+        refusal ?? this.idle.busyWith(() => this.runHere(argv, ctx, binding, output, errors, null)),
     )
+  }
+
+  /**
+   * `run` as one sync boundary: `mirage-fuse sync exec` runs the program
+   * between the guest's `pre` and `post`, and the sync frame it writes on
+   * the run's stderr comes back with the result instead of reaching
+   * `errors`. The frame is null when none came whole, which the caller
+   * takes as a lost frame. Mirrors Python's `MachineHandle.run_synced`.
+   *
+   * @param argv the program and its arguments.
+   * @param ctx the run's stdin, environment and cwd.
+   * @param binding the workspace the run serves.
+   * @param output receives stdout as it arrives.
+   * @param errors receives stderr, less the frame, as it arrives.
+   * @param launch where the guest is, and the host's request.
+   */
+  async runSynced(
+    argv: readonly string[],
+    ctx: Context,
+    binding: WorkspaceBinding | null,
+    output: OutputFn,
+    errors: OutputFn,
+    launch: SyncLaunch,
+  ): Promise<SyncedRun> {
+    // The run is the boundary the workspace's sync check waits for, so only
+    // the machine's own rules apply.
+    const refusal = await this.mountsRefusal(ctx, binding, errors)
+    if (refusal !== null) return { result: refusal, frame: null, neverStarted: true, cut: null }
+    const supervised: Supervised = { launch, frame: null, neverStarted: true, cut: null }
+    const result = await this.idle.busyWith(() =>
+      this.runHere(argv, ctx, binding, output, errors, supervised),
+    )
+    return {
+      result,
+      frame: supervised.frame,
+      neverStarted: supervised.neverStarted,
+      cut: supervised.cut,
+    }
   }
 
   /**
@@ -545,26 +586,45 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     errors: OutputFn,
   ): Promise<RunResult | null> {
     binding?.checkMachineSync?.()
+    return this.mountsRefusal(ctx, binding, errors)
+  }
+
+  /** `localRefusal` by the machine's mount rules alone. */
+  private async mountsRefusal(
+    ctx: Context,
+    binding: WorkspaceBinding | null,
+    errors: OutputFn,
+  ): Promise<RunResult | null> {
     // Served here rather than in the constructor, which runs before a
     // subclass names itself.
     if (this.mounts === null) this.serveMounts(this.config.mountType ?? null)
     return this.mounts?.localRefusal(binding, ctx.cwd.virtual, errors) ?? null
   }
 
-  /** `run`'s body, inside its work. */
+  /**
+   * `run`'s body, inside its work; `supervised` runs it as a sync boundary
+   * (`runSynced`) and receives what the run reports besides its result. A
+   * plain run resolves as soon as its result is known, as `timeout` and job
+   * control time their signals by it.
+   */
   private async runHere(
     argv: readonly string[],
     ctx: Context,
     binding: WorkspaceBinding | null,
     output: OutputFn,
     errors: OutputFn,
+    supervised: Supervised | null,
   ): Promise<RunResult> {
+    const launch = supervised?.launch ?? null
     const [lead, reason, voice] = missingProgram(argv[0] ?? '')
     try {
       await this.ensureConnected(ctx.signal)
     } catch (error) {
       if (!(error instanceof MachineUnreachableError)) throw error
       return this.unreached(argv, error, errors)
+    }
+    if (launch !== null && this.joinsStreams) {
+      throw new Error(`${this.provider}: a synced run needs its stderr apart from its stdout`)
     }
     const refusal =
       (await this.mounts?.validate(binding, ctx.cwd.virtual, errors, ctx.signal)) ?? null
@@ -587,11 +647,22 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
       settle = resolve
     })
     const reported: RunStatus[] = []
+    // A supervised run outlives a caller that lets go, so its supervisor
+    // can still report the run's frame.
+    const tail =
+      launch === null
+        ? null
+        : new SupervisedTail(launch.graceSeconds, (signum) =>
+            this.stop(tag, signum, root(reported)),
+          )
+    const toOutput = tail?.guarded(output) ?? output
+    const toErrors = tail?.guarded(errors) ?? errors
     const found = (report: RunStatus): void => {
       if (reported.length > 0) return
       reported.push(report)
       if (report.started !== null)
         runner?.setMachinePid({ pid: report.pid, started: report.started, exited: null })
+      tail?.stopAgain()
     }
     const exited = (code: number): void => {
       settle(code)
@@ -600,10 +671,18 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     const drained = new Promise<number>((resolve) => {
       deliver = resolve
     })
-    const pidLine = new PidLineFilter(errors, found, true)
+    const pidLine = new PidLineFilter(toErrors, found, true)
     const exitLine = new ExitLineFilter(pidLine.write, exited, mark)
-    const doneLine = new ExitLineFilter(output, deliver, runDoneMark(nonce))
-    let filters: (ExitLineFilter | PidLineFilter)[] = [exitLine, pidLine, doneLine]
+    const doneLine = new ExitLineFilter(toOutput, deliver, runDoneMark(nonce))
+    // A supervised run's frame comes ahead of its exit line on stderr, so
+    // it is taken out before that line is looked for.
+    const frames = launch === null ? null : new SyncFrameFilter(exitLine.write, runSyncMark(nonce))
+    let filters: (ExitLineFilter | PidLineFilter | SyncFrameFilter)[] = [
+      ...(frames === null ? [] : [frames]),
+      exitLine,
+      pidLine,
+      doneLine,
+    ]
     let sink = doneLine.write
     if (this.joinsStreams) {
       const outPid = new PidLineFilter(doneLine.write, found, false)
@@ -616,28 +695,47 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     const cgroup = (await this.joinsCgroups(ctx.signal)) ? runCgroup(tag, nonce) : ''
     // Counted once the probe is past: a run cancelled during it ran nothing.
     this.runs += 1
+    const umask = mask === DEFAULT_UMASK ? null : mask
     const execution = this.execArgv(
-      runArgv(
-        tag,
-        nonce,
-        run,
-        missing,
-        currentCaller().joinsErrors,
-        mask === DEFAULT_UMASK ? null : mask,
-        cgroup,
-      ),
+      launch === null
+        ? runArgv(tag, nonce, run, missing, currentCaller().joinsErrors, umask, cgroup)
+        : supervisorArgv(
+            launch,
+            {
+              nonce,
+              cwd: ctx.cwd.virtual,
+              tag,
+              group: cgroup,
+              umask,
+              joined: currentCaller().joinsErrors,
+            },
+            run,
+          ),
       ctx.stdin,
       { ...given, ...clock },
-      ctx.cwd.virtual,
+      launch === null ? ctx.cwd.virtual : '/',
       watch.watched(sink),
-      watch.watched(exitLine.write),
-      mergeSignals(ctx.signal, letGo.signal),
+      watch.watched(frames?.write ?? exitLine.write),
+      mergeSignals(tail?.exec.signal ?? ctx.signal, letGo.signal),
     )
+    tail?.follow(ctx.signal, () => runner?.signal ?? runner?.interrupted ?? 15)
     let done: RunResult
+    let connectionLost = false
     try {
-      done = await this.outcome(execution, ended, drained, watch, letGo, ctx.signal)
+      done = await this.outcome(
+        execution,
+        ended,
+        drained,
+        watch,
+        letGo,
+        tail?.exec.signal ?? ctx.signal,
+      )
       for (const filter of filters) await filter.finish()
     } catch (error) {
+      if (tail?.cut != null) {
+        await this.stop(tag, tail.signum, root(reported))
+        throw tail.cut
+      }
       if (ctx.signal?.aborted === true) {
         await this.stop(tag, runner?.signal ?? runner?.interrupted ?? 15, root(reported))
         throw error
@@ -651,10 +749,11 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
         done = await this.unreached(argv, error, errors)
       } else {
         if (!(error instanceof ConnectionLostError)) throw error
+        connectionLost = true
         logger.debug?.(`${String(this.machine)}: connection lost: ${String(error)}`)
         runner?.programSignaled(HANGUP_EXIT_CODE - 128)
         for (const filter of filters) await filter.finish()
-        await errors(
+        await toErrors(
           new TextEncoder().encode(
             `${saidBy(argv)} lost the connection to ${String(this.machine)}; it may still be running there\n`,
           ),
@@ -663,14 +762,21 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
       }
     } finally {
       this.runs -= 1
+      if (tail !== null) await tail.ended()
     }
     if (done.exitCode === NOT_FOUND_STATUS) this.forgetPrograms(argv)
     if (done.exitCode === CANNOT_EXECUTE_STATUS) this.mounts?.forget()
-    // sshfs acknowledged the writes before they landed.
-    const lost =
-      this.mounts === null ? [] : await abortable(this.mounts.land(ctx.signal), ctx.signal)
+    if (supervised !== null) {
+      supervised.frame = frames === null ? null : syncFrameOf(frames.payload)
+      supervised.neverStarted = !connectionLost && reported.length === 0
+      supervised.cut = tail?.cut ?? null
+    }
+    // sshfs acknowledged the writes before they landed. A supervised run
+    // whose caller let go still lands them.
+    const landing = tail === null ? ctx.signal : undefined
+    const lost = this.mounts === null ? [] : await abortable(this.mounts.land(landing), landing)
     if (lost.length === 0) return done
-    await errors(new TextEncoder().encode(lost.map((line) => `${line}\n`).join('')))
+    await toErrors(new TextEncoder().encode(lost.map((line) => `${line}\n`).join('')))
     return { exitCode: done.exitCode || 1 }
   }
 
@@ -1382,6 +1488,102 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
    */
   protected pauseMachine(): Promise<void> {
     return Promise.resolve()
+  }
+}
+
+/** A supervised run's launch, and what the run reports besides its result. */
+interface Supervised {
+  readonly launch: SyncLaunch
+  frame: SyncFrame | null
+  neverStarted: boolean
+  cut: Error | null
+}
+
+/**
+ * What keeps a supervised run going once its caller lets go, by abort or
+ * a closed pipe: the program is stopped, its output to the caller dropped,
+ * and the supervisor's exec aborted only after `graceSeconds`, so the
+ * supervisor can still report the run's frame.
+ */
+class SupervisedTail {
+  /** Aborts the supervisor's exec once the grace runs out. */
+  readonly exec = new AbortController()
+  /** Why the caller let go; null while it waits. */
+  cut: Error | null = null
+  /** The signal the program was stopped with. */
+  signum = 15
+  private timer: ReturnType<typeof setTimeout> | null = null
+  private unfollow = (): void => undefined
+  private readonly stops: Promise<boolean>[] = []
+
+  constructor(
+    private readonly graceSeconds: number,
+    private readonly stopRun: (signum: number) => Promise<boolean>,
+  ) {}
+
+  /** Let go once `signal` aborts, stopping the program with the signal `signum` gives then. */
+  follow(signal: AbortSignal | undefined, signum: () => number): void {
+    if (signal === undefined) return
+    const onAbort = (): void => {
+      this.letGo(makeAbortError(signal), signum())
+    }
+    if (signal.aborted) {
+      onAbort()
+      return
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    this.unfollow = (): void => {
+      signal.removeEventListener('abort', onAbort)
+    }
+  }
+
+  /** `write`, dropping output once the caller let go and letting go when its pipe closes. */
+  guarded(write: OutputFn): OutputFn {
+    return async (chunk) => {
+      if (this.cut !== null) return
+      try {
+        await write(chunk)
+      } catch (error) {
+        if (!(error instanceof PipeClosed)) throw error
+        this.letGo(error, PIPE_SIGNAL)
+      }
+    }
+  }
+
+  /** Stop the program again once it reports its pid, as a stop before that finds nothing. */
+  stopAgain(): void {
+    if (this.cut !== null) this.stops.push(this.stopRun(this.signum))
+  }
+
+  /** Stop following the caller, once its stops are done. */
+  async ended(): Promise<void> {
+    this.unfollow()
+    if (this.timer !== null) clearTimeout(this.timer)
+    await Promise.all(this.stops)
+  }
+
+  private letGo(cut: Error, signum: number): void {
+    if (this.cut !== null) return
+    this.cut = cut
+    this.signum = signum
+    this.stops.push(this.stopRun(signum))
+    this.timer = setTimeout(() => {
+      this.exec.abort(cut)
+    }, this.graceSeconds * 1000)
+  }
+}
+
+/**
+ * The run's report in a sync frame's payload, or null for none, or for one
+ * the guest could not have written: either is a lost frame.
+ */
+function syncFrameOf(payload: Uint8Array | null): SyncFrame | null {
+  if (payload === null) return null
+  try {
+    return parseSyncFrame(payload)
+  } catch (error) {
+    logger.debug?.(`malformed sync frame: ${String(error)}`)
+    return null
   }
 }
 
