@@ -47,13 +47,14 @@ import {
 } from '@struktoai/mirage-core/workspace/tools/tool_descriptions'
 import type {
   ToolResult,
+  MCPTool,
   MirageToolOperations,
   MirageToolOperationsOptions,
 } from '@struktoai/mirage-core/workspace/tools/tool_operations'
 import type { JsonValue } from '@struktoai/mirage-core/types'
 import { Session } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { McpToolOperations, OutputProgress } from './progress.ts'
-import { fsError } from '../errors.ts'
+import { fsError, paramOf } from '../errors.ts'
 import { answered, bodyOf, checked, explanationToDict } from '../io_serde.ts'
 import { VFS_CALLS, schemaOf, type VfsCall } from '../vfs_calls.ts'
 import { MachineName } from '@struktoai/mirage-core/execution/types'
@@ -173,21 +174,99 @@ function json(value: JsonValue, isError = false): ToolResult {
   }
 }
 
-/** Agent-facing discovery uses the session schema. Calls also accept an explicit runtime. */
+function builtins(names: readonly string[], allCalls: boolean): (typeof TOOLS)[number][] {
+  const tools = TOOLS.filter((tool) => names.includes(tool.name))
+  if (!allCalls) return tools
+  return [
+    ...tools.map((tool) => (tool.name === 'shell' ? EXPLAINED_SHELL : tool)),
+    ...[...VFS_TOOLS.values()].map(({ tool }) => tool),
+    DOCTOR_TOOL,
+  ]
+}
+
+/** List the session's tools with the agent-facing Code Mode schema. */
 export async function listedTools(
   operations: MirageToolOperations,
-  describe = true,
-): Promise<(typeof TOOLS)[number][]> {
+  allCalls = false,
+): Promise<Tool[]> {
   const names = await operations.offered()
-  const tools = TOOLS.filter((tool) => names.includes(tool.name))
-  if (!describe || !names.includes('code_execute')) return tools
-  const code = operations.codeTool()
-  if (code === undefined) return tools
-  return tools.map((tool) =>
-    tool.name === code.name
-      ? { name: code.name, description: code.description, inputSchema: code.inputSchema }
-      : tool,
+  const code = names.includes('code_execute') ? operations.codeTool() : undefined
+  const tools: Tool[] = builtins(names, allCalls).map((tool) =>
+    tool.name === code?.name
+      ? {
+          name: code.name,
+          description: code.description,
+          inputSchema: code.inputSchema as { type: 'object' },
+        }
+      : { ...tool, inputSchema: tool.inputSchema as { type: 'object' } },
   )
+  const reserved = new Set([...TOOLS, ...tools].map((tool) => tool.name))
+  for (const tool of operations.mcp.values()) {
+    if (!reserved.has(tool.name)) {
+      tools.push({
+        ...(tool.definition ?? { description: tool.description }),
+        name: tool.name,
+        inputSchema: tool.inputSchema as { type: 'object' },
+      })
+    }
+  }
+  return tools
+}
+
+/** Resolve a visible tool with its full wire schema, including runtime. */
+export async function resolveTool(
+  operations: MirageToolOperations,
+  name: string,
+  allCalls = false,
+): Promise<(typeof TOOLS)[number] | MCPTool | undefined> {
+  const tool = builtins(await operations.offered(), allCalls).find((t) => t.name === name)
+  if (tool !== undefined || TOOLS.some((t) => t.name === name)) return tool
+  return operations.mcp.get(name)
+}
+
+/** The validation message and field, if invalid. Never fetch remote schema references. */
+export async function toolInputError(
+  tool: (typeof TOOLS)[number] | MCPTool,
+  args: Readonly<Record<string, unknown>>,
+): Promise<[string, string] | undefined> {
+  try {
+    const { issues } = await fromJsonSchema(tool.inputSchema as JsonSchemaType)[
+      '~standard'
+    ].validate(args)
+    if (issues === undefined) return undefined
+    const required = tool.inputSchema.required
+    const missing: unknown = Array.isArray(required)
+      ? required.find((key: unknown) => typeof key === 'string' && !Object.hasOwn(args, key))
+      : undefined
+    const why =
+      typeof missing === 'string'
+        ? `'${missing}' is a required property`
+        : 'input does not match the schema'
+    const at = /^data(\/\S+)? /.exec(issues[0]?.message ?? '')?.[1] ?? ''
+    const param = paramOf(
+      at
+        .split('/')
+        .filter((key) => key !== '')
+        .map((key) => (/^\d+$/.test(key) ? Number(key) : key)),
+    )
+    return [`Invalid arguments for tool ${tool.name}: ${why}`, param]
+  } catch (error) {
+    logger.debug(
+      'invalid input schema for %s: %s',
+      tool.name,
+      error instanceof Error ? error.name : 'Error',
+    )
+    return [`Invalid input schema for tool ${tool.name}`, '']
+  }
+}
+
+/** HTTP and RPC carry the native MCP result alongside the text projection. */
+export function toolResponse(result: ToolResult): Record<string, JsonValue> {
+  return {
+    text: result.content[0]?.text ?? '',
+    is_error: result.isError === true,
+    ...(result.mcp === undefined ? {} : { mcp: result.mcp }),
+  }
 }
 
 export interface MirageMcpServerOptions extends MirageToolOperationsOptions {
@@ -227,62 +306,22 @@ export function createMirageMcpServer(
   // what a call refuses and miss what a widened profile allows. A tool
   // the session is not offered is "not found", as Python's server says.
   server.server.registerCapabilities({ tools: { listChanged: true } })
-  const listed = async (describe = true): Promise<(typeof TOOLS)[number][]> => {
-    let tools = await listedTools(operations, describe)
-    if (options.allCalls) {
-      tools = tools.map((tool) => (tool.name === 'shell' ? EXPLAINED_SHELL : tool))
-      tools.push(...[...VFS_TOOLS.values()].map(({ tool }) => tool), DOCTOR_TOOL)
-    }
-    return tools
-  }
-  server.server.setRequestHandler('tools/list', async () => {
-    const tools: Tool[] = (await listed()).map((tool) => ({
-      ...tool,
-      inputSchema: tool.inputSchema as { type: 'object' },
-    }))
-    const reserved = new Set(tools.map((tool) => tool.name))
-    for (const tool of operations.mcp.values()) {
-      if (!reserved.has(tool.name)) {
-        tools.push({
-          ...(tool.definition ?? { description: tool.description }),
-          name: tool.name,
-          inputSchema: tool.inputSchema as { type: 'object' },
-        })
-      }
-    }
-    return { tools }
-  })
+  server.server.setRequestHandler('tools/list', async () => ({
+    tools: await listedTools(operations, options.allCalls),
+  }))
   server.server.setRequestHandler('tools/call', (request, ctx) =>
     context.with(
       propagation.extract(context.active(), ctx.mcpReq._meta ?? {}),
       async (): Promise<CallToolResult> => {
         const name = request.params.name
-        const tool =
-          (await listed(false)).find((candidate) => candidate.name === name) ??
-          operations.mcp.get(name)
+        const tool = await resolveTool(operations, name, options.allCalls)
         if (tool === undefined) {
           throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Tool ${name} not found`)
         }
         const args = request.params.arguments ?? {}
-        let valid
-        try {
-          valid = await fromJsonSchema(tool.inputSchema as JsonSchemaType)['~standard'].validate(
-            args,
-          )
-        } catch (error) {
-          logger.debug(
-            'invalid input schema for %s: %s',
-            name,
-            error instanceof Error ? error.name : 'Error',
-          )
-          return {
-            content: [{ type: 'text', text: `Invalid input schema for tool ${name}` }],
-            isError: true,
-          }
-        }
-        if (valid.issues !== undefined) {
-          const why = valid.issues.map((issue) => issue.message).join('; ')
-          const text = `Input validation error: Invalid arguments for tool ${name}: ${why}`
+        const issue = await toolInputError(tool, args)
+        if (issue !== undefined) {
+          const text = `Input validation error: ${issue[0]}`
           return { content: [{ type: 'text', text }], isError: true }
         }
         const { explain, ...given } = args

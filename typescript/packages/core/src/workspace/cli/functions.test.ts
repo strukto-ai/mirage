@@ -53,7 +53,13 @@ import { type JsonValue, MountMode, type PathSpec } from '../../types.ts'
 import { Activity } from '../../utils/activity.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from '../workspace/workspace.ts'
-import { WORDS_KEY, callFunction, functionsOf, installedFunctions } from './functions.ts'
+import {
+  CLIFunction,
+  WORDS_KEY,
+  callFunction,
+  functionsOf,
+  installedFunctions,
+} from './functions.ts'
 import type { CLIInstall, CLIShell } from './types.ts'
 
 const ENC = new TextEncoder()
@@ -202,7 +208,9 @@ describe('functionsOf', () => {
     expect(() => ack?.line({ by: {}, incident_id: 'x' })).toThrow('--by: expected a string')
     expect(raw?.inputSchema.properties).toHaveProperty('args')
     expect(raw?.line({ args: ['-vv', 'a b'] })).toBe("pager raw -vv 'a b'")
-    expect(() => raw?.line({ args: 'x' })).toThrow('takes args, a list of strings')
+    expect(raw?.line({})).toBe('pager raw')
+    for (const invalid of [{ args: null }, { args: 'x' }, { args: ['a', 2] }, { argv: [] }])
+      expect(() => raw?.line(invalid)).toThrow('takes args, a list of strings')
   })
 
   it('reads an option that spells its boolean out as one boolean property', () => {
@@ -614,6 +622,44 @@ except RuntimeError as error:
     }
   }, 30_000)
 
+  it('validates structured calls before lowering to CLI words', async () => {
+    const api = await servedOpenapi()
+    const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })
+    try {
+      const orders = functionsCli(
+        'def quote(count: int) -> int:\n    "Price an order."\n    return count * 5\n',
+      )
+      ws.registerCli('orders', orders, null, { mcp: true })
+      ws.registerCli('pager', PAGER, null, { mcp: true })
+      const config = { spec: api.specUrl, base_url: api.url }
+      ws.registerCli('catalog', await openapiCli(config), config, { mcp: true })
+      const direct = ws.tools.mcp
+      const quote = direct.get('mcp__orders__quote')
+      expect((await quote?.execute({ count: 3 }))?.content[0]?.text).toBe('15')
+      expect((await ws.shell('orders quote --count 3')).stdoutText).toBe('15\n')
+      for (const args of [{ count: '3' }, { count: true }, { count: 1.5 }, {}])
+        expect((await quote?.execute(args))?.isError).toBe(true)
+      expect(
+        (await direct.get('mcp__pager__ack')?.execute({ incident_id: 'i', by: 7 }))?.isError,
+      ).toBe(true)
+      expect(
+        (await direct.get('mcp__catalog__create_item')?.execute({ name: 'pear', tags: [1] }))
+          ?.isError,
+      ).toBe(true)
+      const program = await ws.tools.codeExecute(
+        'monty',
+        'print((await mcp__orders__quote(count="3"))["isError"])\n' +
+          'print((await mcp__catalog__list_items(limit="3"))["isError"])\n' +
+          'print((await mcp__pager__raw(args=None))["isError"])',
+      )
+      expect(program.content[0]?.text).toBe('True\nTrue\nTrue\n')
+      expect(api.requests).toEqual([])
+    } finally {
+      await ws.close()
+      await api.close()
+    }
+  }, 30_000)
+
   it('exposes a hidden CLI only through its selected interfaces', async () => {
     const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })
     try {
@@ -899,6 +945,21 @@ describe('callFunction', () => {
     (exitCode: number, out: string, err: string): CLIShell =>
     () =>
       Promise.resolve(new IOResult({ exitCode, stdout: ENC.encode(out), stderr: ENC.encode(err) }))
+
+  it('does not fetch remote references in a generated input schema', async () => {
+    if (ack === undefined) throw new Error('no function')
+    const remote = new CLIFunction(
+      ack.name,
+      ack.words,
+      ack.description,
+      { $ref: 'https://example.invalid/schema' },
+      ack.lower,
+    )
+    const given = { incident_id: 'INC-1', by: 'sam' }
+    await expect(callFunction(remote, given, shellOf(0, '', ''), 'claude_code')).rejects.toThrow(
+      /^pager ack: invalid input schema$/,
+    )
+  })
 
   it('answers as Claude Code does: the text, JSON read, a failure thrown', async () => {
     if (ack === undefined) throw new Error('no function')

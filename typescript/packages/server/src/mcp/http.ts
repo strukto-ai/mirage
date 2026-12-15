@@ -62,6 +62,17 @@ export class DaemonToolOperations extends McpToolOperations {
     return new Session(this.entry.runner.ws, this.sessionId).tools.call(name, args, signal)
   }
 
+  override async list(): ReturnType<McpToolOperations['list']> {
+    return new Session(this.entry.runner.ws, this.sessionId).tools.list()
+  }
+
+  override async search(
+    query: string,
+    options: Parameters<McpToolOperations['search']>[1] = {},
+  ): ReturnType<McpToolOperations['search']> {
+    return new Session(this.entry.runner.ws, this.sessionId).tools.search(query, options)
+  }
+
   override async shell(
     command: string,
     signal?: AbortSignal,

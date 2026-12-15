@@ -16,6 +16,7 @@ import asyncio
 import json
 import os
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -211,8 +212,15 @@ def test_an_object_is_spelled_as_the_line_its_subcommand_takes() -> None:
     assert isinstance(raw.input_schema["properties"], dict)
     assert "args" in raw.input_schema["properties"]
     assert raw.line({"args": ["-vv", "a b"]}) == "pager raw -vv 'a b'"
-    with pytest.raises(ValueError, match="takes args, a list of strings"):
-        raw.line({"args": "x"})
+    assert raw.line({}) == "pager raw"
+    for invalid in (
+        {"args": None},
+        {"args": "x"},
+        {"args": ["a", 2]},
+        {"argv": []},
+    ):
+        with pytest.raises(ValueError, match="takes args, a list of strings"):
+            raw.line(invalid)
 
 
 def test_an_option_that_spells_its_boolean_out_is_one_boolean_property() -> (
@@ -717,6 +725,52 @@ async def test_hidden_cli_uses_policy_for_code_and_direct_tools() -> None:
 
 
 @pytest.mark.asyncio
+async def test_structured_calls_validate_before_lowering_to_cli_words() -> (
+    None
+):
+    async with served_openapi() as api:
+        ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+        try:
+            orders = functions_cli(
+                "def quote(count: int) -> int:\n"
+                '    "Price an order."\n'
+                "    return count * 5\n"
+            )
+            ws.register_cli("orders", orders, mcp=True)
+            ws.register_cli("pager", PAGER, mcp=True)
+            config = {"spec": api.spec_url, "base_url": api.url}
+            ws.register_cli(
+                "catalog", await openapi_cli(config), config, mcp=True
+            )
+            direct = ws.tools.mcp
+            quote = direct["mcp__orders__quote"]
+            assert (await quote.execute({"count": 3})).text == "15"
+            assert (await ws.shell("orders quote --count 3")).stdout == b"15\n"
+            for args in ({"count": "3"}, {"count": True}, {"count": 1.5}, {}):
+                assert (await quote.execute(args)).is_error
+            assert (
+                await direct["mcp__pager__ack"].execute(
+                    {"incident_id": "i", "by": 7}
+                )
+            ).is_error
+            assert (
+                await direct["mcp__catalog__create_item"].execute(
+                    {"name": "pear", "tags": [1]}
+                )
+            ).is_error
+            program = await ws.tools.code_execute(
+                "monty",
+                'print((await mcp__orders__quote(count="3"))["isError"])\n'
+                'print((await mcp__catalog__list_items(limit="3"))["isError"])\n'
+                'print((await mcp__pager__raw(args=None))["isError"])',
+            )
+            assert program.text == "True\nTrue\nTrue\n"
+            assert api.requests == []
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_hidden_cli_exposes_only_selected_interfaces() -> None:
     ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
     try:
@@ -1027,6 +1081,18 @@ def _shell_of(exit_code: int, out: str, err: str) -> CLIShell:
 
 
 GIVEN = {"incident_id": "INC-1", "by": "sam"}
+
+
+@pytest.mark.asyncio
+async def test_generated_tools_do_not_fetch_remote_schema_refs() -> None:
+    ack = functions_of(CLIInstall("pager", PAGER))[0]
+    remote = replace(
+        ack, input_schema={"$ref": "https://example.invalid/schema"}
+    )
+    with pytest.raises(
+        FunctionError, match="^pager ack: invalid input schema$"
+    ):
+        await call_function(remote, GIVEN, _shell_of(0, "", ""), "claude_code")
 
 
 @pytest.mark.asyncio

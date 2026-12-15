@@ -144,7 +144,10 @@ Live additions last until the workspace stops.
 | --- | --- |
 | `mirage workspace shell -c LINE` | Run a line, streaming its stdout and stderr. |
 | `mirage workspace vfs CALL ARGS` | Make one of the 23 [VFS calls](/api/reference). |
-| `mirage workspace tools TOOL ARGS` | Run one of the [agent tools](/home/access/mcp#tools). |
+| `mirage workspace tools list` | Show the session's tool sources and how to use each one. |
+| `mirage workspace tools search QUERY` | Find available operations by name or description and see their arguments. |
+| `mirage workspace tools call NAME [--input FILE]` | Run an operation using its MCP name. |
+| `mirage workspace tools TOOL ARGS` | Run a built-in [agent tool](/home/access/mcp#tools) such as `read` or `code_execute`. |
 
 The workspace is `-w`, else `MIRAGE_WORKSPACE`. With neither, the command
 exits 2. Each takes `-s SESSION`, the default session when absent. `shell` and `vfs`
@@ -210,6 +213,26 @@ echo "hello" | mirage workspace vfs write /data/hi.txt -w demo
 mirage workspace vfs read /data/hi.txt -w demo
 mirage workspace vfs read /data/img.png -w demo > img.png
 ```
+
+### `mirage workspace tools`
+
+With [DeepWiki registered](#register-tools), find the operation first and
+use the MCP name from the search result.
+
+```bash
+mirage workspace tools list -w demo
+mirage workspace tools search wiki --mcp -w demo
+echo '{"repoName":"openai/openai-agents-python"}' | \
+  mirage workspace tools call read_wiki_structure --input - -w demo
+```
+
+- `search` shows up to 8 matches. Set `--limit` from 1 to 100.
+  Combine `--cli`, `--mcp` and `--code_mode` to see operations available
+  through any selected interface. Omit the filters to see all interfaces.
+- `call` reads a JSON object from `--input FILE` or from stdin with
+  `--input -`. Without `--input` it sends `{}`.
+- Pipe `list` or `search` to get a JSON array. Pipe `call` to get the
+  full JSON result, including the MCP response when available.
 
 ### Relays
 

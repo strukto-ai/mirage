@@ -15,7 +15,6 @@
 import { Buffer } from 'node:buffer'
 import { stderr } from 'node:process'
 import { format } from 'node:util'
-import { fromJsonSchema } from '@modelcontextprotocol/server'
 import type { MirageToolOperations } from '@struktoai/mirage-core/workspace/tools/tool_operations'
 import { PipeClosed } from '@struktoai/mirage-core/io/errors'
 import { BytePipe } from '@struktoai/mirage-core/io/pipe'
@@ -35,7 +34,7 @@ import {
 } from '../io_serde.ts'
 import { fsError } from '../errors.ts'
 import { InFlight } from '../inflight.ts'
-import { TOOLS, listedTools } from '../mcp/server.ts'
+import { TOOLS, listedTools, resolveTool, toolInputError, toolResponse } from '../mcp/server.ts'
 import {
   RPC_INTERNAL_ERROR,
   RPC_INVALID_PARAMS,
@@ -172,18 +171,9 @@ export class MirageRpcServer {
       ...Object.fromEntries(
         VFS_CALLS.map((call) => [`vfs/${call.name}`, (params: Params) => this.vfs(call, params)]),
       ),
-      'tools/list': async () => {
-        return {
-          tools: (await listedTools(this.operations)).map((tool) => ({
-            name: tool.name,
-            description: tool.description,
-            inputSchema: tool.inputSchema as JsonValue,
-            ...(tool.annotations === undefined
-              ? {}
-              : { annotations: tool.annotations as JsonValue }),
-          })),
-        }
-      },
+      'tools/list': async () => ({
+        tools: (await listedTools(this.operations)) as JsonValue,
+      }),
       'tools/call': (params, signal) => this.toolsCall(params, signal),
       ...Object.fromEntries(
         TOOLS.map((tool) => [
@@ -364,20 +354,17 @@ export class MirageRpcServer {
 
   private async toolsCall(params: Params, signal?: AbortSignal): Promise<JsonValue> {
     const name = text(params, 'name')
-    const tool = TOOLS.find((candidate) => candidate.name === name)
-    if (tool === undefined || !(await this.operations.offered()).includes(name)) {
+    const tool = await resolveTool(this.operations, name)
+    if (tool === undefined) {
       throw new RpcError(RPC_INVALID_PARAMS, `Tool ${name} not found`)
     }
-    const args = params.arguments ?? {}
-    if (typeof args !== 'object' || Array.isArray(args)) {
+    const args = params.arguments === undefined ? {} : params.arguments
+    if (typeof args !== 'object' || args === null || Array.isArray(args)) {
       throw new RpcError(RPC_INVALID_PARAMS, 'arguments must be an object')
     }
-    const checked = await fromJsonSchema(tool.inputSchema)['~standard'].validate(args)
-    if (checked.issues !== undefined) {
-      const why = checked.issues.map((issue) => issue.message).join('; ')
-      throw new RpcError(RPC_INVALID_PARAMS, `Invalid arguments for tool ${name}: ${why}`)
-    }
-    const result = await this.operations.call(name, args as Record<string, unknown>, signal)
-    return { text: result.content[0]?.text ?? '', is_error: result.isError === true }
+    const given = args as Record<string, unknown>
+    const issue = await toolInputError(tool, given)
+    if (issue !== undefined) throw new RpcError(RPC_INVALID_PARAMS, issue[0])
+    return toolResponse(await this.operations.call(name, given, signal))
   }
 }

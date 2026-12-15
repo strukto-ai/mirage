@@ -479,6 +479,50 @@ paths:
       x-hosts:
         - daemon
   /v1/workspaces/{workspace_id}/tools:
+    get:
+      summary: List tool sources
+      operationId: list_tools_v1_workspaces__workspace_id__tools_get
+      description: |
+        List the registered sources visible to this session. Each entry shows the
+        command name, if any, and whether the session can use individual MCP tools
+        or Code Mode functions. Use `tools/search` to find operations.
+      parameters:
+        - $ref: '#/components/parameters/workspaceId'
+        - $ref: '#/components/parameters/sessionId'
+      responses:
+        '200':
+          description: Visible tool sources.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ToolSourceSummary'
+              example:
+                items:
+                  - name: weather
+                    source: mcp
+                    cli: null
+                    mcp: true
+                    code_mode: false
+        '400':
+          $ref: '#/components/responses/400'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '429':
+          $ref: '#/components/responses/429'
+      tags:
+        - Workspaces
+      x-hosts:
+        - daemon
     post:
       summary: Register tools
       operationId: register_tools_v1_workspaces__workspace_id__tools_post
@@ -525,6 +569,134 @@ paths:
           $ref: '#/components/responses/429'
         '501':
           $ref: '#/components/responses/501'
+      tags:
+        - Workspaces
+      x-hosts:
+        - daemon
+  /v1/workspaces/{workspace_id}/tools/search:
+    post:
+      summary: Search tools
+      operationId: search_tools_v1_workspaces__workspace_id__tools_search_post
+      description: |
+        Find operations by name, command, description or parameter. Set one
+        or more interface flags to true to search only those interfaces.
+        With no flags enabled, results include all interfaces available to
+        the session. Use the returned `mcp` name with `tools/call`.
+      parameters:
+        - $ref: '#/components/parameters/workspaceId'
+        - $ref: '#/components/parameters/sessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [query]
+              properties:
+                query:
+                  type: string
+                  minLength: 1
+                  maxLength: 256
+                  pattern: '\S'
+                cli: {type: boolean, default: false}
+                mcp: {type: boolean, default: false}
+                code_mode: {type: boolean, default: false}
+                limit: {type: integer, minimum: 1, maximum: 100, default: 8}
+            example:
+              query: weather
+              mcp: true
+      responses:
+        '200':
+          description: Matching operations and their input schemas.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ToolMatch'
+              example:
+                items:
+                  - source: weather
+                    mcp: get_weather
+                    description: Get the temperature in a city.
+                    inputSchema:
+                      type: object
+                      properties:
+                        city: {type: string}
+                      required: [city]
+        '400':
+          $ref: '#/components/responses/400'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '429':
+          $ref: '#/components/responses/429'
+      tags:
+        - Workspaces
+      x-hosts:
+        - daemon
+  /v1/workspaces/{workspace_id}/tools/call:
+    post:
+      summary: Call a tool
+      operationId: call_named_tool_v1_workspaces__workspace_id__tools_call_post
+      description: |
+        Call a built-in tool or an individual MCP operation by name.
+        Pass an empty object for a tool with no arguments. For a tool exposed
+        only in Code Mode, call `code_execute` with code that invokes it.
+        A tool failure returns HTTP 200 with `is_error` set to true.
+      parameters:
+        - $ref: '#/components/parameters/workspaceId'
+        - $ref: '#/components/parameters/sessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, arguments]
+              properties:
+                name: {type: string, minLength: 1}
+                arguments:
+                  type: object
+                  additionalProperties: true
+            example:
+              name: get_weather
+              arguments:
+                city: Tokyo
+      responses:
+        '200':
+          description: The tool's reply and any native MCP result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ToolResponse'
+              example:
+                text: 22 °C
+                is_error: false
+                mcp:
+                  content:
+                    - type: text
+                      text: 22 °C
+                  structuredContent: {temperature_c: 22}
+        '400':
+          $ref: '#/components/responses/400'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '429':
+          $ref: '#/components/responses/429'
       tags:
         - Workspaces
       x-hosts:
@@ -8155,8 +8327,51 @@ components:
         - description
         - config
       title: TemplateResponse
+    ToolSourceSummary:
+      type: object
+      required: [name, source, cli, mcp, code_mode]
+      properties:
+        name:
+          type: string
+          description: Installed name of the source.
+        source:
+          type: string
+          enum: [cli, script, functions, openapi, mcp, program]
+        cli:
+          type: [string, 'null']
+          description: Command name, or null when the CLI is unavailable.
+        mcp: {type: boolean}
+        code_mode: {type: boolean}
+    ToolMatch:
+      type: object
+      required: [source, description, inputSchema]
+      properties:
+        source:
+          type: string
+          description: Installed name of the source.
+        description: {type: string}
+        inputSchema:
+          type: object
+          additionalProperties: true
+          description: JSON Schema for the operation's arguments.
+        cli:
+          type: string
+          description: Command and subcommands in the virtual shell.
+        mcp:
+          type: string
+          description: Name to pass to `tools/call`.
+        code_mode:
+          type: object
+          description: Function name in each available Code Mode runtime.
+          properties:
+            monty: {type: string}
+            quickjs: {type: string}
     ToolResponse:
       properties:
+        mcp:
+          type: object
+          additionalProperties: true
+          description: Full MCP result, including structured content when present.
         text:
           type: string
           title: Text

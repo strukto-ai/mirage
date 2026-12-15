@@ -29,6 +29,16 @@ import { SystemClock, type Clock } from '../../utils/clock.ts'
 import type { CLIEntry, CLIInstall, MCPInstall } from './types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 
+export function checkExposure(
+  name: string,
+  shell: string | boolean,
+  codeMode: boolean,
+  mcp: boolean,
+): void {
+  if (!shell && !codeMode && !mcp)
+    throw new Error(`tools entry '${name}': expose at least one of cli, mcp or code_mode`)
+}
+
 /**
  * Installed CLIs and MCP servers sharing one namespace and lifecycle.
  *
@@ -132,6 +142,7 @@ export class CLIRegistry {
   ): CLIInstall {
     this.checkInstall(name, codeMode, mcp, false)
     if (typeof shellEnabled !== 'boolean') throw new Error(`CLI '${name}': shell must be a boolean`)
+    checkExposure(name, shellEnabled, codeMode, mcp)
     const validated = this.validateConfig(name, spec, config)
     const install: CLIInstall = {
       name,
@@ -156,6 +167,7 @@ export class CLIRegistry {
     mcp = true,
   ): MCPInstall {
     this.checkInstall(name, codeMode, mcp, true)
+    checkExposure(name, false, codeMode, mcp)
     let validated: MCPConfig
     try {
       validated = parseMCPConfig(config ?? {})

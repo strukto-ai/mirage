@@ -1,0 +1,174 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import pytest
+
+from mirage import MountMode, Workspace, functions_cli
+from mirage.runtime.js.quickjs import QuickJsRuntime
+from mirage.runtime.python.monty import MontyRuntime
+from tests.fixtures.mcp_server import served_mcp
+
+
+@pytest.mark.asyncio
+async def test_search_returns_callable_names_and_schemas():
+    ws = Workspace({})
+    try:
+        with pytest.raises(ValueError, match="expose at least one"):
+            await ws.register_mcp("unused", {}, mcp=False, code_mode=False)
+        await ws.register_tools(
+            {
+                "repo": {
+                    "source": {"cli": "git"},
+                    "expose": {"cli": "vcs", "mcp": True, "code_mode": False},
+                },
+            }
+        )
+        assert await ws.tools.list() == [
+            {
+                "name": "vcs",
+                "source": "cli",
+                "cli": "vcs",
+                "mcp": True,
+                "code_mode": False,
+            }
+        ]
+        name = "mcp__vcs__version"
+        tool = ws.tools.mcp[name]
+        expected = {
+            "source": "vcs",
+            "description": tool.description,
+            "inputSchema": tool.input_schema,
+            "mcp": name,
+        }
+        assert await ws.tools.search(name, mcp=True, limit=1) == [expected]
+        assert (await ws.tools.search("vcs version", limit=1)) == [
+            {**expected, "cli": "vcs version"}
+        ]
+        assert "git version" in (await ws.tools.call(name, {})).text
+        assert await ws.tools.search("vcs", code_mode=True) == []
+        assert len(await ws.tools.search("vcs")) == 8
+        await ws.unregister_cli("vcs")
+        assert await ws.tools.list() == []
+        with pytest.raises(KeyError):
+            await ws.tools.call(name, {})
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_uses_the_active_profile_and_interpreters():
+    ws = Workspace(
+        {}, mode=MountMode.EXEC, machines=[MontyRuntime(), QuickJsRuntime()]
+    )
+    try:
+        tree = functions_cli('''
+def quote(weight: int):
+    """Price a shipment."""
+    return weight
+
+def cancel():
+    """Cancel a shipment."""
+    return "cancelled"
+''')
+        ws.register_cli("orders", tree, shell=False)
+        ws.register_cli("shop", tree, code_mode=False)
+        agent = await ws.session(
+            "agent",
+            profile={
+                "commands": {"orders": {"cancel": "deny"}, "shop": "deny"}
+            },
+        )
+        assert await agent.tools.list() == [
+            {
+                "name": "orders",
+                "source": "functions",
+                "cli": None,
+                "mcp": False,
+                "code_mode": True,
+            }
+        ]
+        (hit,) = await agent.tools.search("weight")
+        name = "mcp__orders__quote"
+        assert hit["code_mode"] == {"monty": name, "quickjs": name}
+        assert "mcp" not in hit and "cli" not in hit
+        assert await agent.tools.search("price", cli=True, mcp=True) == []
+        assert await agent.tools.search("cancel") == []
+        assert (
+            len(await ws.tools.search("shipment", cli=True, code_mode=True))
+            == 4
+        )
+        with pytest.raises(KeyError):
+            await agent.tools.call(name, {"weight": 2})
+        with pytest.raises(KeyError):
+            await ws.tools.call("mcp__shop__quote", {"weight": 2})
+        await ws.set_session_profile(
+            "agent", {"commands": {"python3": "deny", "node": "deny"}}
+        )
+        assert await agent.tools.search("orders") == []
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_native_search_keeps_qualified_names_and_rechecks_access():
+    async with served_mcp() as server:
+        ws = Workspace(
+            {},
+            mode=MountMode.EXEC,
+            machines=[QuickJsRuntime()],
+            code_mode="codex",
+        )
+        try:
+            await ws.register_mcp(
+                "fruit", server.bearer_config(), cli="market"
+            )
+            (hit,) = await ws.tools.search("list_items", limit=1)
+            assert hit["mcp"] == "list_items"
+            assert hit["cli"] == "market list-items"
+            assert hit["code_mode"] == {"quickjs": "mcp__fruit__list_items"}
+            invalid = await ws.tools.call("add_item", {})
+            assert invalid.is_error and "invalid MCP arguments" in invalid.text
+            await ws.register_mcp("other", server.bearer_config())
+            agent = await ws.session(
+                "agent", profile={"commands": {"other": "deny"}}
+            )
+            name = "mcp__market__list_items"
+            (hit,) = await agent.tools.search(name, mcp=True, limit=1)
+            assert hit["mcp"] == name
+            assert hit["inputSchema"] == agent.tools.mcp[name].input_schema
+            assert not server.started
+            result = await agent.tools.call(name, {})
+            assert result.mcp and result.text == "apple\nbanana"
+            await ws.set_session_profile(
+                "agent", {"commands": {"market": "deny"}}
+            )
+            with pytest.raises(KeyError):
+                await agent.tools.call(name, {})
+            assert server.started == ["list_items"]
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "query,limit",
+    [(" ", 1), ("x" * 257, 1), ("x", 0), ("x", 101), ("x", True)],
+)
+async def test_search_validates_bounds(query, limit):
+    ws = Workspace({})
+    try:
+        with pytest.raises(ValueError):
+            await ws.tools.search(query, limit=limit)
+    finally:
+        await ws.close()

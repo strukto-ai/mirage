@@ -35,7 +35,7 @@ from referencing.exceptions import Unresolvable
 from mirage import __version__
 from mirage.core.render.json import compact_json_text
 from mirage.execution.types import MachineName
-from mirage.server.errors import fs_error
+from mirage.server.errors import fs_error, param_of
 from mirage.server.io_serde import (
     answered,
     body_of,
@@ -65,6 +65,7 @@ from mirage.workspace.tools.tool_descriptions import (
     WRITE_INPUT,
 )
 from mirage.workspace.tools.tool_operations import (
+    MCPTool,
     MirageToolOperations,
     ToolResult,
 )
@@ -124,31 +125,6 @@ TOOLS = [
 ]
 
 
-async def listed_tools(
-    ops: MirageToolOperations, *, describe: bool = True
-) -> list[Tool]:
-    """List the session's tools for MCP and RPC.
-
-    Args:
-        ops (MirageToolOperations): the session's tool table.
-        describe (bool): tailor the agent-facing schema and function list.
-            Calls accept the full wire schema, including an explicit runtime.
-    """
-    names = await ops.offered()
-    code = ops.code_tool() if describe and "code_execute" in names else None
-    return [
-        Tool(
-            name=code.name,
-            description=code.description,
-            input_schema=code.input_schema,
-        )
-        if code and tool.name == code.name
-        else tool
-        for tool in TOOLS
-        if tool.name in names
-    ]
-
-
 EXPLAIN: dict[str, JsonValue] = {
     "type": "boolean",
     "description": "Answer what the call would do instead of doing it.",
@@ -201,6 +177,121 @@ VFS_TOOLS: dict[str, tuple[Tool, VfsCall]] = {
     )
     for call in VFS_CALLS
 }
+
+
+def _builtins(names: tuple[str, ...], all_calls: bool) -> list[Tool]:
+    tools = [tool for tool in TOOLS if tool.name in names]
+    if not all_calls:
+        return tools
+    return [EXPLAINED_SHELL if t.name == "shell" else t for t in tools] + [
+        *(tool for tool, _ in VFS_TOOLS.values()),
+        DOCTOR_TOOL,
+    ]
+
+
+async def listed_tools(
+    ops: MirageToolOperations, *, all_calls: bool = False
+) -> list[Tool]:
+    """List the current session's tools with the agent-facing Code Mode schema.
+
+    Args:
+        ops (MirageToolOperations): the session's tool table.
+        all_calls (bool): include the VFS calls, explain and doctor.
+    """
+    names = await ops.offered()
+    tools = _builtins(names, all_calls)
+    code = ops.code_tool() if "code_execute" in names else None
+    if code is not None:
+        tools = [
+            Tool(
+                name=code.name,
+                description=code.description,
+                input_schema=code.input_schema,
+            )
+            if tool.name == code.name
+            else tool
+            for tool in tools
+        ]
+    reserved = {tool.name for tool in TOOLS + tools}
+    tools.extend(
+        Tool.model_validate(tool.definition)
+        if tool.definition is not None
+        else Tool(
+            name=tool.name,
+            description=tool.description,
+            input_schema=tool.input_schema,
+        )
+        for tool in ops.mcp.values()
+        if tool.name not in reserved
+    )
+    return tools
+
+
+async def resolve_tool(
+    ops: MirageToolOperations, name: str, *, all_calls: bool = False
+) -> Tool | MCPTool | None:
+    """Resolve a visible tool with its full wire schema, including runtime.
+
+    Args:
+        ops (MirageToolOperations): the session's tool table.
+        name (str): the requested name.
+        all_calls (bool): include the VFS calls, explain and doctor.
+    """
+    for tool in _builtins(await ops.offered(), all_calls):
+        if tool.name == name:
+            return tool
+    if any(tool.name == name for tool in TOOLS):
+        return None
+    return ops.mcp.get(name)
+
+
+def tool_input_error(
+    tool: Tool | MCPTool, arguments: Mapping[str, Any]
+) -> tuple[str, str] | None:
+    """Check a tool input without fetching remote schema references.
+
+    Args:
+        tool (Tool | MCPTool): the visible tool.
+        arguments (Mapping[str, Any]): the call's arguments.
+
+    Returns:
+        tuple[str, str] | None: the validation message and field, if invalid.
+    """
+    try:
+        jsonschema.validate(arguments, tool.input_schema, registry=Registry())
+    except jsonschema.ValidationError as exc:
+        why = "input does not match the schema"
+        required = tool.input_schema.get("required")
+        if isinstance(required, list):
+            for key in required:
+                if isinstance(key, str) and key not in arguments:
+                    why = f"'{key}' is a required property"
+                    break
+        return (
+            f"Invalid arguments for tool {tool.name}: {why}",
+            param_of(list(exc.absolute_path)),
+        )
+    except (jsonschema.SchemaError, Unresolvable) as exc:
+        logger.debug(
+            "invalid input schema for %s: %s", tool.name, type(exc).__name__
+        )
+        return f"Invalid input schema for tool {tool.name}", ""
+    return None
+
+
+def tool_response(result: ToolResult) -> dict[str, JsonValue]:
+    """Serialize a tool result for HTTP and RPC.
+
+    Args:
+        result (ToolResult): the tool's text and any native MCP result.
+    """
+    body: dict[str, JsonValue] = {
+        "text": result.text,
+        "is_error": result.is_error,
+    }
+    if result.mcp is not None:
+        body["mcp"] = result.mcp
+    return body
 
 
 def _to_mcp(result: ToolResult) -> CallToolResult:
@@ -279,15 +370,6 @@ class MirageMcpServer:
         """
         return await work
 
-    async def _tools(self, *, describe: bool = True) -> list[Tool]:
-        tools = await listed_tools(self._ops, describe=describe)
-        if not self._all_calls:
-            return tools
-        return [EXPLAINED_SHELL if t.name == "shell" else t for t in tools] + [
-            *(tool for tool, _ in VFS_TOOLS.values()),
-            DOCTOR_TOOL,
-        ]
-
     async def list_tools(
         self,
         ctx: ServerRequestContext[dict[str, Any]],
@@ -304,20 +386,9 @@ class MirageMcpServer:
             ListToolsResult: The tools the session's profile leaves it,
                 then the VFS calls when this server serves them.
         """
-        tools = await self._tools()
-        reserved = {tool.name for tool in tools}
-        tools.extend(
-            Tool.model_validate(tool.definition)
-            if tool.definition is not None
-            else Tool(
-                name=tool.name,
-                description=tool.description,
-                input_schema=tool.input_schema,
-            )
-            for tool in self._ops.mcp.values()
-            if tool.name not in reserved
+        return ListToolsResult(
+            tools=await listed_tools(self._ops, all_calls=self._all_calls)
         )
-        return ListToolsResult(tools=tools)
 
     async def call_tool(
         self,
@@ -345,41 +416,16 @@ class MirageMcpServer:
         Raises:
             MCPError: The tool name is not one this server serves.
         """
-        tool = next(
-            (
-                t
-                for t in await self._tools(describe=False)
-                if t.name == params.name
-            ),
-            None,
-        ) or self._ops.mcp.get(params.name)
+        tool = await resolve_tool(
+            self._ops, params.name, all_calls=self._all_calls
+        )
         if tool is None:
             raise MCPError(INVALID_PARAMS, f"Tool {params.name} not found")
         arguments = params.arguments or {}
-        try:
-            # A provider's schema may use local references. Validation
-            # must never retrieve remote references on the host.
-            jsonschema.validate(
-                arguments, tool.input_schema, registry=Registry()
-            )
-        except jsonschema.ValidationError as exc:
+        issue = tool_input_error(tool, arguments)
+        if issue is not None:
             return _to_mcp(
-                ToolResult(
-                    "Input validation error: Invalid arguments for tool "
-                    f"{params.name}: {exc.message}",
-                    True,
-                )
-            )
-        except (jsonschema.SchemaError, Unresolvable) as exc:
-            logger.debug(
-                "invalid input schema for %s: %s",
-                params.name,
-                type(exc).__name__,
-            )
-            return _to_mcp(
-                ToolResult(
-                    f"Invalid input schema for tool {params.name}", True
-                )
+                ToolResult(f"Input validation error: {issue[0]}", True)
             )
         try:
             if not isinstance(tool, Tool):

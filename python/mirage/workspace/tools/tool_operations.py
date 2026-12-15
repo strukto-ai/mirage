@@ -40,6 +40,7 @@ from mirage.workspace.cli.types import CLIInvocation
 from mirage.workspace.files import Files
 from mirage.workspace.mount.registry import DEV_PREFIX, MountEntry
 from mirage.workspace.session.session import SessionState
+from mirage.workspace.tools.catalog import ToolEntry, search_tools, sources
 from mirage.workspace.tools.constants import INTERPRETERS, TOOL_NAMES
 from mirage.workspace.tools.file_version import FileVersionTracker
 from mirage.workspace.tools.io_text import (
@@ -52,6 +53,7 @@ from mirage.workspace.tools.tool_descriptions import (
     code_execute_description,
     code_execute_input,
 )
+from mirage.workspace.tools.types import ToolMatch, ToolSource
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +88,8 @@ class SessionLike(Protocol):
     def code_mode(self) -> CodeMode: ...
 
     def code_runtimes(self) -> tuple[CodeRuntime, ...]: ...
+
+    def _tool_catalog(self) -> list[ToolEntry]: ...
 
     async def _cli_shell(
         self, line: str, call: CLIInvocation | None = None
@@ -692,8 +696,13 @@ class MirageToolOperations:
         fn = self._session.cli_functions("mcp").get(name)
         if fn is None:
             return ToolResult(f"{name}: tool unavailable", True)
+        return await self._execute_mcp(fn, arguments)
+
+    async def _execute_mcp(
+        self, fn: CLIFunction, arguments: Mapping[str, Any]
+    ) -> ToolResult:
         if not isinstance(arguments, Mapping):
-            return ToolResult(f"{name}: expected an object", True)
+            return ToolResult(f"{fn.name}: expected an object", True)
         if fn.tool is not None:
             result = await self._session._call_mcp(fn, arguments)
             return ToolResult(
@@ -850,8 +859,7 @@ class MirageToolOperations:
         tool answers the same way through each of them.
 
         Args:
-            name (str): ``shell``, ``read``, ``write``, ``edit``, ``ls``,
-                ``grep``, ``glob`` or ``code_execute``.
+            name (str): a built-in tool or a visible MCP operation.
             arguments (Mapping[str, Any]): the tool's input, already
                 checked against its schema.
 
@@ -943,7 +951,44 @@ class MirageToolOperations:
             return await self.code_execute(
                 arguments.get("runtime"), arguments["code"]
             )
-        raise KeyError(name)
+        await self._session._loaded()
+        fn = self._session.cli_functions("mcp").get(name)
+        if fn is None:
+            raise KeyError(name)
+        return await self._execute_mcp(fn, arguments)
+
+    async def search(
+        self,
+        query: str,
+        *,
+        cli: bool = False,
+        mcp: bool = False,
+        code_mode: bool = False,
+        limit: int = 8,
+    ) -> list[ToolMatch]:
+        """Find visible operations and their names on the selected interfaces.
+
+        Args:
+            query (str): tool name, command, description or parameter.
+            cli (bool): include virtual commands.
+            mcp (bool): include individual MCP operations.
+            code_mode (bool): include callable names by available interpreter.
+            limit (int): maximum matches, from 1 to 100.
+        """
+        await self._session._loaded()
+        return search_tools(
+            self._session._tool_catalog(),
+            query,
+            cli=cli,
+            mcp=mcp,
+            code_mode=code_mode,
+            limit=limit,
+        )
+
+    async def list(self) -> list[ToolSource]:
+        """List installed sources visible to this session, one per source."""
+        await self._session._loaded()
+        return sources(self._session._tool_catalog())
 
 
 class ToolHost(Protocol):

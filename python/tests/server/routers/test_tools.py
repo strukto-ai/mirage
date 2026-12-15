@@ -8,11 +8,16 @@ from mirage.execution.line.types import LineState
 from mirage.server import build_app
 
 
-async def _create_workspace(client: AsyncClient) -> str:
-    r = await client.post(
-        "/v1/workspaces",
-        json={"config": {"mounts": {"/": {"vfs": "ram", "mode": "WRITE"}}}},
-    )
+async def _create_workspace(
+    client: AsyncClient, *, monty: bool = False
+) -> str:
+    mode = "EXEC" if monty else "WRITE"
+    config = {"mounts": {"/": {"vfs": "ram", "mode": mode}}}
+    if monty:
+        config["machines"] = {
+            "py": {"provider": "in_process", "runtime": "monty"}
+        }
+    r = await client.post("/v1/workspaces", json={"config": config})
     assert r.status_code == 201
     return r.json()["id"]
 
@@ -192,3 +197,155 @@ async def test_a_canceled_request_cancels_the_shell():
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(calling, 5)
     assert job.line.record.signal == 2
+
+
+@pytest.mark.asyncio
+async def test_discovery_and_calls_follow_live_registrations_and_profiles():
+    app = build_app()
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        wid = await _create_workspace(client, monty=True)
+        root = f"/v1/workspaces/{wid}"
+        tools = f"{root}/tools"
+        assert (await client.get(tools)).json() == {"items": []}
+        registered = await client.post(
+            tools,
+            json={
+                "tools": {
+                    "repo": {
+                        "source": {"cli": "git"},
+                        "expose": {
+                            "cli": False,
+                            "mcp": True,
+                            "code_mode": False,
+                        },
+                    },
+                    "private": {
+                        "source": {"cli": "git"},
+                        "expose": {
+                            "cli": False,
+                            "mcp": False,
+                            "code_mode": True,
+                        },
+                    },
+                }
+            },
+        )
+        assert registered.status_code == 204, registered.text
+        entries = (await client.get(tools)).json()["items"]
+        assert {
+            "name": "repo",
+            "source": "cli",
+            "cli": None,
+            "mcp": True,
+            "code_mode": False,
+        } in entries
+        search = {"query": " version ", "mcp": True, "limit": 1}
+        [operation] = (await _tool(client, wid, "search", search))["items"]
+        assert operation["source"] == "repo"
+        assert operation["mcp"] == "mcp__repo__version"
+        assert "cli" not in operation and "code_mode" not in operation
+        assert operation["inputSchema"]["type"] == "object"
+        call = {"name": operation["mcp"], "arguments": {}}
+        result = await _tool(client, wid, "call", call)
+        assert result["text"].startswith("git version ")
+        assert result["is_error"] is False
+        coding = await _tool(
+            client,
+            wid,
+            "search",
+            {"query": "version", "code_mode": True, "limit": 1},
+        )
+        [code] = coding["items"]
+        assert code["code_mode"] == {"monty": "mcp__private__version"}
+        assert "mcp" not in code
+        private = {"name": code["code_mode"]["monty"], "arguments": {}}
+        assert (
+            await client.post(f"{tools}/call", json=private)
+        ).status_code == 404
+        created = await client.post(
+            f"{root}/sessions", json={"session_id": "agent"}
+        )
+        assert created.status_code == 201
+        params = {"session_id": "agent"}
+        assert (await client.get(tools, params=params)).json()[
+            "items"
+        ] == entries
+        restricted = await client.patch(
+            f"{root}/sessions/agent",
+            json={"profile": {"commands": {"repo": "deny"}}},
+        )
+        assert restricted.status_code == 200
+        entries = (await client.get(tools, params=params)).json()["items"]
+        assert all(entry["name"] != "repo" for entry in entries)
+        found = await client.post(
+            f"{tools}/search", params=params, json=search
+        )
+        assert found.json() == {"items": []}
+        denied = await client.post(f"{tools}/call", params=params, json=call)
+        assert denied.status_code == 404
+        for method, args in [
+            ("tools/list", {}),
+            ("tools/call", call),
+            ("tools/call", private),
+        ]:
+            response = await client.post(
+                f"{root}/rpc",
+                params=params,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": method,
+                    "params": args,
+                },
+            )
+            if method == "tools/list":
+                assert all(
+                    not t["name"].startswith("mcp__")
+                    for t in response.json()["result"]["tools"]
+                )
+            else:
+                assert response.json()["error"]["code"] == -32602
+        answer = await _tool(
+            client,
+            wid,
+            "call",
+            {"name": "shell", "arguments": {"command": "echo hi"}},
+        )
+        assert answer == {"text": "hi\n", "is_error": False}
+    await app.state.registry.close_all()
+
+
+@pytest.mark.asyncio
+async def test_discovery_and_calls_validate_the_request():
+    app = build_app()
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        wid = await _create_workspace(client)
+        tools = f"/v1/workspaces/{wid}/tools"
+        missing = await client.get(tools, params={"session_id": "absent"})
+        assert missing.status_code == 404
+        for body in [
+            {},
+            {"query": " "},
+            {"query": "x" * 257},
+            {"query": "x", "limit": 0},
+            {"query": "x", "limit": 101},
+            {"query": "x", "limit": 1.5},
+            {"query": "x", "mcp": "yes"},
+            {"query": "x", "unknown": True},
+        ]:
+            r = await client.post(f"{tools}/search", json=body)
+            assert r.status_code == 400, r.text
+        for body in [
+            {},
+            {"name": "read"},
+            {"name": "read", "arguments": []},
+            {"name": "read", "arguments": {}},
+            {"name": "read", "arguments": {"path": "/a"}, "extra": True},
+        ]:
+            r = await client.post(f"{tools}/call", json=body)
+            assert r.status_code == 400, r.text
+    await app.state.registry.close_all()

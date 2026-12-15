@@ -34,6 +34,8 @@ import { DEV_PREFIX } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
 import type { ExecuteResult, SessionExecuteOptions } from '../workspace/types.ts'
 import { INTERPRETERS, TOOL_NAMES } from './constants.ts'
+import { type ToolEntry, searchTools, sources } from './catalog.ts'
+import type { ToolMatch, ToolSource } from './types.ts'
 import { codeExecuteDescription, codeExecuteInput } from './tool_descriptions.ts'
 import { FileVersionTracker } from './file_version.ts'
 import { decode, errorText, ioToStr, replaceText } from './io_text.ts'
@@ -77,6 +79,7 @@ export interface SessionLike {
   mounts(): readonly MountEntry[]
   readonly codeMode: CodeMode
   codeRuntimes(): readonly CodeRuntime[]
+  toolCatalog(): ToolEntry[]
   callMcp(
     fn: CLIFunction,
     args: Readonly<Record<string, JsonValue>>,
@@ -335,30 +338,49 @@ export class MirageToolOperations {
           await this.session.loaded()
           const current = this.session.cliFunctions('mcp').get(name)
           if (!current) return errorResult(`${name}: tool unavailable`)
-          if (!isRecord(args)) return errorResult(`${name}: expected an object`)
-          if (current.tool) {
-            const mcp = await this.session.callMcp(
-              current,
-              args as Record<string, JsonValue>,
-              signal,
-            )
-            const text = mcpText(mcp)
-            return { ...(mcp.isError === true ? errorResult(text) : textResult(text)), mcp }
-          }
-          const [text, failed] = await invokeFunction(
-            current,
-            args as Record<string, JsonValue>,
-            (line, cliCall) =>
-              this.session.shell(line, {
-                ...this.lineOptions(signal),
-                ...(cliCall ? { cliCall } : {}),
-              }),
-          )
-          return failed ? errorResult(text) : textResult(text)
+          return this.executeMcp(current, args, signal)
         },
       })
     }
     return tools
+  }
+
+  private async executeMcp(
+    current: CLIFunction,
+    args: Readonly<Record<string, unknown>>,
+    signal?: AbortSignal,
+  ): Promise<ToolResult> {
+    if (!isRecord(args)) return errorResult(`${current.name}: expected an object`)
+    if (current.tool) {
+      const mcp = await this.session.callMcp(current, args as Record<string, JsonValue>, signal)
+      const text = mcpText(mcp)
+      return { ...(mcp.isError === true ? errorResult(text) : textResult(text)), mcp }
+    }
+    const [text, failed] = await invokeFunction(
+      current,
+      args as Record<string, JsonValue>,
+      (line, cliCall) =>
+        this.session.shell(line, {
+          ...this.lineOptions(signal),
+          ...(cliCall ? { cliCall } : {}),
+        }),
+    )
+    return failed ? errorResult(text) : textResult(text)
+  }
+
+  /** List visible installed sources, one per source. */
+  async list(): Promise<ToolSource[]> {
+    await this.session.loaded()
+    return sources(this.session.toolCatalog())
+  }
+
+  /** Find operations on any selected interface, or all interfaces by default. */
+  async search(
+    query: string,
+    options: { cli?: boolean; mcp?: boolean; code_mode?: boolean; limit?: number } = {},
+  ): Promise<ToolMatch[]> {
+    await this.session.loaded()
+    return searchTools(this.session.toolCatalog(), query, options)
   }
 
   /**
@@ -843,8 +865,12 @@ export class MirageToolOperations {
           args.code as string,
           signal,
         )
-      default:
-        throw new Error(`unknown tool: ${name}`)
+      default: {
+        await this.session.loaded()
+        const fn = this.session.cliFunctions('mcp').get(name)
+        if (!fn) throw new Error(`unknown tool: ${name}`)
+        return this.executeMcp(fn, args, signal)
+      }
     }
   }
 }

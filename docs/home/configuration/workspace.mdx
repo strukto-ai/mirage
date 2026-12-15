@@ -184,11 +184,13 @@ settings into `expose`. For an MCP server, put its URL in `source.mcp`.
 | [`script: ./hello.py`](/home/setup/cli/new#script-clis) | On | Off | On |
 | `program: /usr/bin/reports` | On | Off | Off |
 
+Enable at least one interface per source. Omitted settings use the defaults above.
+
 - `expose.cli` accepts `true` for the registration name, a string for a
   different command name, or `false` to hide the command from the shell.
 - `expose.mcp` controls [individual tools](/home/access/mcp#individual-tools)
   in `mirage mcp`, HTTP and `session.tools.mcp`.
-- `expose.code_mode` controls availability in programs and tool search.
+- `expose.code_mode` controls availability in programs and their tool search.
   The workspace’s top-level `code_mode` chooses the result format.
 - `config` holds source-specific options such as `auth` and `flags` for an
   MCP server or `base_url` and `tags` for OpenAPI. Snapshots keep URLs and

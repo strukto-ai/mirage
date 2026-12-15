@@ -21,6 +21,10 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from typing import Literal
 
+import jsonschema
+from referencing import Registry
+from referencing.exceptions import Unresolvable
+
 from mirage.commands.builtin.utils.limit import guard_output, run_with_timeout
 from mirage.commands.cli import mcp
 from mirage.commands.cli.mcp.types import MCPTool
@@ -647,6 +651,23 @@ def installed_functions(
         installs (Mapping[str, CLIInstall | MCPInstall]): workspace registrations.
         target (Literal["code", "mcp", "codex"]): the interface to expose.
     """
+    return resolve_functions(operations_of(installs), target)
+
+
+def operations_of(
+    installs: Mapping[str, CLIInstall | MCPInstall],
+) -> list[tuple[CLIInstall | MCPInstall, CLIFunction]]:
+    return [
+        (install, fn)
+        for _, install in sorted(installs.items())
+        for fn in functions_of(install)
+    ]
+
+
+def resolve_functions(
+    operations: Sequence[tuple[CLIInstall | MCPInstall, CLIFunction]],
+    target: Literal["code", "mcp", "codex"],
+) -> dict[str, CLIFunction]:
     table: dict[str, CLIFunction] = {}
     taken = {
         *TOOL_NAMES,
@@ -658,11 +679,6 @@ def installed_functions(
         "log",
         "tools",
     }
-    operations = [
-        (install, fn)
-        for _, install in sorted(installs.items())
-        for fn in functions_of(install)
-    ]
     seen: set[str] = set()
     for _, fn in operations:
         if target == "codex" and fn.tool is not None:
@@ -802,6 +818,32 @@ async def call_function(
     return _parsed(text)
 
 
+def _validate_arguments(
+    function: CLIFunction, arguments: Mapping[str, JsonValue]
+) -> None:
+    """Validate structured inputs before dispatch or conversion to flags."""
+    if function.lower is typed_words:
+        return
+    properties = function.input_schema.get("properties")
+    if function.tool is None and isinstance(properties, dict):
+        unknown = [key for key in arguments if key not in properties]
+        if unknown:
+            raise ValueError(f"unknown argument: {', '.join(unknown)}")
+    try:
+        jsonschema.validate(
+            dict(arguments), function.input_schema, registry=Registry()
+        )
+    except jsonschema.ValidationError:
+        raise ValueError("arguments do not match the input schema") from None
+    except (jsonschema.SchemaError, Unresolvable, RecursionError) as exc:
+        logger.debug(
+            "invalid input schema for %s: %s",
+            function.name,
+            type(exc).__name__,
+        )
+        raise ValueError("invalid input schema") from None
+
+
 async def invoke_function(
     function: CLIFunction,
     arguments: Mapping[str, JsonValue],
@@ -815,6 +857,7 @@ async def invoke_function(
         shell (Callable): the caller's session or a program's child.
     """
     try:
+        _validate_arguments(function, arguments)
         argv = function.argv(arguments)
     except ValueError as error:
         said = f"{' '.join(function.words)}: {error}"
@@ -943,6 +986,7 @@ async def call_mcp(
         )
         try:
             payload = copy.deepcopy(dict(arguments))
+            _validate_arguments(function, payload)
             tokens = (*function.words, *_mcp_words(function, payload))
         except (TypeError, ValueError) as error:
             logger.debug("Invalid MCP arguments: %s", type(error).__name__)

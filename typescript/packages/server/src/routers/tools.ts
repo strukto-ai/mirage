@@ -12,98 +12,112 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import {
-  DEFAULT_MAX_REQUEST_BODY_SIZE,
-  fromJsonSchema,
-  type JsonSchemaType,
-} from '@modelcontextprotocol/server'
-import { HttpError, paramOf } from '../errors.ts'
-import type { RouteApp } from '../routes.ts'
-import type { McpEndpoint } from '../mcp/http.ts'
-import { TOOLS } from '../mcp/server.ts'
+import { DEFAULT_MAX_REQUEST_BODY_SIZE } from '@modelcontextprotocol/server'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+import * as z from '@struktoai/mirage-core/zod'
+import { HttpError, validationError } from '../errors.ts'
+import type { RouteApp, RouteRequest } from '../routes.ts'
+import type { DaemonToolOperations, McpEndpoint } from '../mcp/http.ts'
+import { TOOLS, resolveTool, toolInputError, toolResponse } from '../mcp/server.ts'
 import { jsonBody } from './vfs.ts'
 
-const INPUTS: ReadonlyMap<string, JsonSchemaType> = new Map(
-  TOOLS.map((tool) => [tool.name, tool.inputSchema]),
-)
+const logger = getLogger('mirage.server.routers.tools')
 
-interface ToolResponse {
-  text: string
-  is_error: boolean
+const ToolSearchRequest = z.strictObject({
+  query: z
+    .string()
+    .regex(/\S/)
+    .refine((query) => Array.from(query).length <= 256, 'query must be at most 256 characters'),
+  cli: z.boolean().default(false),
+  mcp: z.boolean().default(false),
+  code_mode: z.boolean().default(false),
+  limit: z.number().int().min(1).max(100).default(8),
+})
+
+const ToolCallRequest = z.strictObject({
+  name: z.string().min(1),
+  arguments: z.record(z.string(), z.unknown()),
+})
+
+interface RouterOptions {
+  Params: { wsId: string }
+  Querystring: { session_id?: string }
+}
+type ToolResponse = ReturnType<typeof toolResponse>
+
+async function toolsFor(
+  mcp: McpEndpoint,
+  req: RouteRequest<RouterOptions>,
+): Promise<DaemonToolOperations> {
+  const tools = await mcp.tools(req.params.wsId, req.query.session_id ?? null, req.account)
+  if (typeof tools === 'string') throw new HttpError('not_found', tools)
+  return tools
 }
 
-/**
- * Run one tool for an HTTP caller, as MCP runs it: the body is the
- * tool's input, checked against the same schema MCP checks it against,
- * and the call goes to the table the MCP endpoint serves the session
- * with, so a read over HTTP stamps the file for an edit over MCP and
- * back. A caller that disconnects cancels the call, as an MCP client's
- * cancel does. Mirrors Python's `call_tool`.
- */
+/** Run a validated call on the MCP session and cancel on disconnect. */
 async function callTool(
   mcp: McpEndpoint,
-  workspaceId: string,
+  req: RouteRequest<RouterOptions>,
   name: string,
-  input: JsonSchemaType,
-  args: unknown,
-  sessionId: string | null,
-  account: string | null,
-  signal: AbortSignal,
+  args: Record<string, unknown>,
 ): Promise<ToolResponse> {
-  const arguments_ = jsonBody(args)
-  const issue = (await fromJsonSchema(input)['~standard'].validate(arguments_)).issues?.[0]
+  const tools = await toolsFor(mcp, req)
+  const tool = await resolveTool(tools, name)
+  if (tool === undefined) throw new HttpError('not_found', `tool ${name} not found`)
+  const issue = await toolInputError(tool, args)
   if (issue !== undefined) {
-    const at = /^data(\/\S+)? /.exec(issue.message)?.[1] ?? ''
-    const param = paramOf(
-      at
-        .split('/')
-        .filter((key) => key !== '')
-        .map((key) => (/^\d+$/.test(key) ? Number(key) : key)),
-    )
+    const param = issue[1]
     throw new HttpError(
       param === '' ? 'invalid_request' : 'invalid_value',
       `arguments do not fit tool ${name}'s input schema`,
       { param: param === '' ? undefined : param },
     )
   }
-  const tools = await mcp.tools(workspaceId, sessionId, account)
-  if (typeof tools === 'string') throw new HttpError('not_found', tools)
-  if (!(await tools.offered()).includes(name)) {
-    throw new HttpError('not_found', `tool ${name} not found`)
-  }
   try {
-    const result = await tools.call(name, arguments_, signal)
-    return { text: result.content[0]?.text ?? '', is_error: result.isError === true }
+    return toolResponse(await tools.call(name, args, req.closed))
   } catch (err) {
-    return { text: err instanceof Error ? err.message : String(err), is_error: true }
+    logger.debug?.(`tool ${name} failed: ${err instanceof Error ? err.name : 'Error'}`)
+    return { text: `tool ${name} failed`, is_error: true }
   }
 }
 
-/**
- * Serve each tool at `POST /v1/workspaces/:wsId/tools/<tool>`, with the
- * MCP route's body limit, so an input MCP takes is one these take.
- */
+async function listTools(mcp: McpEndpoint, req: RouteRequest<RouterOptions>) {
+  const tools = await toolsFor(mcp, req)
+  return { items: await tools.list() }
+}
+
+async function searchTools(mcp: McpEndpoint, req: RouteRequest<RouterOptions>) {
+  const parsed = ToolSearchRequest.safeParse(jsonBody(req.body))
+  if (!parsed.success) throw validationError(parsed.error, req.body)
+  const { query, ...options } = parsed.data
+  const tools = await toolsFor(mcp, req)
+  return { items: await tools.search(query, options) }
+}
+
+async function callNamedTool(
+  mcp: McpEndpoint,
+  req: RouteRequest<RouterOptions>,
+): Promise<ToolResponse> {
+  const parsed = ToolCallRequest.safeParse(jsonBody(req.body))
+  if (!parsed.success) throw validationError(parsed.error, req.body)
+  return callTool(mcp, req, parsed.data.name, parsed.data.arguments)
+}
+
+/** Tool discovery and calls share the session the MCP endpoint serves. */
 export function router(
   app: RouteApp,
   deps: {
     mcp: McpEndpoint
   },
 ): void {
-  for (const [name, input] of INPUTS) {
-    app.post<{ Params: { wsId: string }; Querystring: { session_id?: string } }>(
-      `/v1/workspaces/:wsId/tools/${name}`,
-      { bodyLimit: DEFAULT_MAX_REQUEST_BODY_SIZE },
-      async (req) =>
-        await callTool(
-          deps.mcp,
-          req.params.wsId,
-          name,
-          input,
-          req.body,
-          req.query.session_id ?? null,
-          req.account,
-          req.closed,
-        ),
+  const root = '/v1/workspaces/:wsId/tools'
+  const config = { bodyLimit: DEFAULT_MAX_REQUEST_BODY_SIZE }
+  app.get<RouterOptions>(root, listTools.bind(undefined, deps.mcp))
+  app.post<RouterOptions>(`${root}/search`, config, searchTools.bind(undefined, deps.mcp))
+  app.post<RouterOptions>(`${root}/call`, config, callNamedTool.bind(undefined, deps.mcp))
+  for (const { name } of TOOLS) {
+    app.post<RouterOptions>(`${root}/${name}`, config, async (req) =>
+      callTool(deps.mcp, req, name, jsonBody(req.body)),
     )
   }
 }

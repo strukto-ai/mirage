@@ -234,6 +234,13 @@ def cancel():
       expect(firstText(failed.content)).toContain('Invalid input schema')
       expect(execute).not.toHaveBeenCalled()
       expect(tools.find((tool) => tool.name === native.name)).toEqual(definition)
+      const rejected = await client.callTool({
+        name: native.name,
+        arguments: { explain: 'private-value' },
+      })
+      expect(rejected.isError).toBe(true)
+      expect(firstText(rejected.content)).not.toContain('private-value')
+      expect(execute).not.toHaveBeenCalled()
       const result = await client.callTool({ name: native.name, arguments: { explain: true } })
       expect(execute).toHaveBeenCalledWith({ explain: true }, expect.anything())
       expect(result).toMatchObject(response)

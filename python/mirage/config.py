@@ -117,6 +117,7 @@ from mirage.vfs.history.history import HISTORY_PREFIX
 from mirage.vfs.machine.constants import MACHINE_MARK
 from mirage.vfs.registry import build_vfs
 from mirage.vfs.s3.config import S3Config
+from mirage.workspace.cli.registry import check_exposure
 from mirage.workspace.cli.types import CLIEntry
 from mirage.workspace.mount.read_policy import (
     coerce_read_policy,
@@ -778,13 +779,21 @@ def _cli_entry(name: str, block: ToolBlock) -> str | CLI:
     return resolved if ":" in ref else ref
 
 
+def _tool_exposure(block: ToolBlock) -> tuple[str | bool, bool, bool]:
+    return (
+        block.shell,
+        block.expose.get("code_mode", "program" not in block.source),
+        block.expose.get("mcp", "mcp" in block.source),
+    )
+
+
 def _build_cli_entries(
     blocks: Mapping[str, ToolBlock],
     built: Mapping[str, CLI | MCPSource],
 ) -> dict[str, CLIEntry]:
     entries: dict[str, CLIEntry] = {}
     for name, block in blocks.items():
-        shell = block.shell
+        shell, code, individual = _tool_exposure(block)
         key = shell if isinstance(shell, str) else name
         native = "mcp" in block.source
         spec: str | CLI | MCPSource
@@ -798,8 +807,6 @@ def _build_cli_entries(
         else:
             spec = _cli_entry(key, block)
         config = tool_settings(block)
-        code = block.expose.get("code_mode", "program" not in block.source)
-        individual = block.expose.get("mcp", native)
         if not shell and not isinstance(spec, MCPSource):
             entries[key] = (spec, config, code, individual, False)
         elif individual or isinstance(spec, MCPSource):
@@ -893,7 +900,8 @@ def check_tools(tools: Mapping[str, ToolBlock], machines: Set[str]) -> None:
     """
     names: set[str] = set()
     for name, block in tools.items():
-        key = block.shell if isinstance(block.shell, str) else name
+        shell, code, individual = _tool_exposure(block)
+        key = shell if isinstance(shell, str) else name
         if (
             not name
             or not key
@@ -904,6 +912,7 @@ def check_tools(tools: Mapping[str, ToolBlock], machines: Set[str]) -> None:
                 f"invalid or duplicate registration name: {key!r}"
             )
         names.add(key)
+        check_exposure(name, shell, code, individual)
         if "program" in block.source and block.machine not in machines:
             raise ValueError(
                 f"program {name!r} requires a named sandbox machine"

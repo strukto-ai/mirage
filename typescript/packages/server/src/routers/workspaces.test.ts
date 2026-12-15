@@ -2149,6 +2149,7 @@ describe('workspace cancel, kill, stop and start', () => {
 
 // The MCP fixture is outside rootDir, so it is imported by URL.
 interface FakeMCP {
+  started: string[]
   url: string
   requests: unknown[]
   close: () => Promise<void>
@@ -2268,6 +2269,79 @@ describe('MCP CLIs in a create', () => {
       for (const res of [cloned, swapped, loaded]) {
         const ran = await run(app, res.json<{ id: string }>().id, 'fx list-items')
         expect(ran.stdout).toBe('apple\nbanana\n')
+      }
+    } finally {
+      await app.close()
+      await fake.close()
+    }
+  })
+
+  it('preserves native MCP metadata and results across HTTP and RPC', async () => {
+    const { TOKEN, TOOLS, servedMcp } = await fixture()
+    const fake = await servedMcp([
+      ...TOOLS,
+      { name: 'echo_structured', inputSchema: { type: 'object' } },
+    ])
+    const app = buildApp()
+    try {
+      const made = await app.inject({
+        method: 'POST',
+        url: '/v1/workspaces',
+        payload: { config: { ...RAM, tools: { fruit: mcpEntry(fake.url, TOKEN) } } },
+      })
+      expect(made.statusCode, made.body).toBe(201)
+      const root = `/v1/workspaces/${made.json<{ id: string }>().id}`
+      const rpc = async (method: string, params: Record<string, unknown>) =>
+        app.inject({
+          method: 'POST',
+          url: `${root}/rpc`,
+          payload: { jsonrpc: '2.0', id: 1, method, params },
+        })
+      const listed = (await rpc('tools/list', {})).json<{ result: { tools: { name: string }[] } }>()
+        .result.tools
+      expect(listed.find((t) => t.name === 'list_items')).toMatchObject({
+        annotations: { readOnlyHint: true },
+        inputSchema: { type: 'object', properties: {} },
+      })
+      const sources = await app.inject({ method: 'GET', url: `${root}/tools` })
+      const found = await app.inject({
+        method: 'POST',
+        url: `${root}/tools/search`,
+        payload: { query: 'echo_structured', mcp: true },
+      })
+      expect(found.json<{ items: { mcp: string }[] }>().items[0]?.mcp).toBe('echo_structured')
+      for (const response of [sources, found]) {
+        expect(response.body).not.toContain(TOKEN)
+        expect(response.body).not.toContain(fake.url)
+      }
+      const bad = { name: 'add_item', arguments: {} }
+      expect(
+        (await app.inject({ method: 'POST', url: `${root}/tools/call`, payload: bad })).statusCode,
+      ).toBe(400)
+      expect((await rpc('tools/call', bad)).json()).toMatchObject({ error: { code: -32602 } })
+      const invalid = await rpc('tools/call', {
+        name: 'add_item',
+        arguments: { name: ['private-value'] },
+      })
+      expect(invalid.json()).toMatchObject({ error: { code: -32602 } })
+      expect(invalid.body).not.toContain('private-value')
+      expect(fake.started).toEqual([])
+      for (const params of [
+        { name: 'echo_structured', arguments: { count: 2, explain: true } },
+        { name: 'fail_always', arguments: { quiet: true } },
+      ]) {
+        const result = (
+          await app.inject({ method: 'POST', url: `${root}/tools/call`, payload: params })
+        ).json<Record<string, unknown>>()
+        expect((await rpc('tools/call', params)).json<{ result: unknown }>().result).toEqual(result)
+        if (params.name === 'echo_structured') {
+          expect(result).toMatchObject({
+            is_error: false,
+            mcp: { content: [], structuredContent: params.arguments },
+          })
+        } else {
+          expect(result).toMatchObject({ is_error: true, mcp: { content: [], isError: true } })
+        }
       }
     } finally {
       await app.close()

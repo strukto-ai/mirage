@@ -79,7 +79,7 @@ function documentTerms(fn: Operation): Map<string, number> {
 }
 
 /** BM25 over the visible catalog, resolving exact names first. */
-function rank(functions: ReadonlyMap<string, Operation>, query: string): Operation[] {
+export function rank(functions: ReadonlyMap<string, Operation>, query: string): Operation[] {
   const exact = functions.get(query)
   if (exact) return [exact]
   const words = new Set(terms(query))

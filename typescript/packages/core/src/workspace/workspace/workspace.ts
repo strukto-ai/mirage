@@ -182,6 +182,7 @@ import {
   installedFunctions,
   visibleFunctions,
 } from '../cli/functions.ts'
+import { checkExposure } from '../cli/registry.ts'
 import type { CLIInstall, MCPInstall } from '../cli/types.ts'
 import { Dispatcher } from '../dispatcher/index.ts'
 import { Documents } from '../documentation/documents.ts'
@@ -240,6 +241,7 @@ import { QUIESCE_SECONDS } from '../snapshot/utils.ts'
 import type { WorkspaceStateStore } from '../store/base.ts'
 import { FileVersionTracker } from '../tools/file_version.ts'
 import { INTERPRETERS } from '../tools/constants.ts'
+import { type ToolEntry, toolCatalog } from '../tools/catalog.ts'
 import { MirageToolOperations } from '../tools/tool_operations.ts'
 import { resolveControlStores } from './build.ts'
 import { STAGED_LIMIT } from '../../cache/staged/constants.ts'
@@ -1309,6 +1311,7 @@ export class Workspace {
   ): Promise<MCPInstall | CLIInstall> {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
     const { cli, codeMode = true, mcp = true } = options
+    checkExposure(name, cli !== undefined, codeMode, mcp)
     if (cli === undefined) this.registry.clis.checkName(name, 'MCP server')
     const source = await runWithNetwork(this.registry.network, () => mcpSource(config))
     if (cli !== undefined)
@@ -3765,6 +3768,10 @@ export class Session {
         { owner: this.ws.sessionManager },
       )
     })
+  }
+
+  toolCatalog(): ToolEntry[] {
+    return toolCatalog(this.ws.registry, this.state, this.codeRuntimes())
   }
 
   /** The functions this session can discover, as in SKILL.md. */

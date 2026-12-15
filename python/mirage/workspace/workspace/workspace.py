@@ -234,6 +234,7 @@ from mirage.workspace.cli.functions import (
     installed_functions,
     visible_functions,
 )
+from mirage.workspace.cli.registry import check_exposure
 from mirage.workspace.cli.types import (
     CLIEntry,
     CLIInstall,
@@ -310,6 +311,7 @@ from mirage.workspace.snapshot.state import (
 from mirage.workspace.snapshot.tar_io import Writable
 from mirage.workspace.snapshot.utils import QUIESCE_SECONDS
 from mirage.workspace.store import WorkspaceStateStore
+from mirage.workspace.tools.catalog import ToolEntry, tool_catalog
 from mirage.workspace.tools.constants import INTERPRETERS
 from mirage.workspace.tools.file_version import FileVersionTracker
 from mirage.workspace.tools.tool_operations import MirageToolOperations
@@ -1718,6 +1720,7 @@ class Workspace:
         """
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
+        check_exposure(name, cli is not None, code_mode, mcp)
         if cli is None:
             self._registry.clis.check_name(name, "MCP server")
         source = await run_with_network(
@@ -4849,6 +4852,11 @@ class Session:
                 reset_caller(token)
 
         return await self._ws._run_top_level(self.session_id, None, call)
+
+    def _tool_catalog(self) -> list[ToolEntry]:
+        return tool_catalog(
+            self._ws.registry, self.state, self.code_runtimes()
+        )
 
     def cli_functions(
         self, target: Literal["code", "mcp"]

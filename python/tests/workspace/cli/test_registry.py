@@ -88,6 +88,17 @@ def test_invalid_mcp_config_keeps_credentials_out_of_errors() -> None:
     assert reg.registrations() == {}
 
 
+def test_registering_a_cli_or_server_needs_a_visible_interface():
+    reg = CLIRegistry()
+    with pytest.raises(ValueError, match="expose at least one"):
+        reg.install("prog", tree(), code_mode=False, shell_enabled=False)
+    with pytest.raises(ValueError, match="expose at least one"):
+        reg.install_mcp(
+            "orders", MCPSource("Orders", ()), None, code_mode=False, mcp=False
+        )
+    assert reg.registrations() == {}
+
+
 def test_visibility_flags_require_booleans_before_install():
     reg = CLIRegistry()
     with pytest.raises(ValueError, match="mcp must be a boolean"):

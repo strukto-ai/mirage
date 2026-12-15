@@ -143,7 +143,7 @@ const tools = {
   reports: { source: { program: '/usr/bin/reports' }, machine: 'sandbox' },
 }
 await ws.registerTools(tools)
-console.log([...ws.tools.mcp.keys()])
+console.log(await ws.tools.list())
 ```
 
 This Node.js example reads local files. [`orders.py`](/home/setup/cli/new#function-files)
@@ -503,6 +503,8 @@ session.tools.edit(
 session.tools.ls(path, signal?): Promise<ToolResult>
 session.tools.grep(pattern, path, { ignoreCase?, ... }, signal?)
 session.tools.glob(pattern, path?): Promise<ToolResult>
+session.tools.list(): Promise<ToolSource[]>
+session.tools.search(query, { cli?, mcp?, code_mode?, limit? }?): Promise<ToolMatch[]>
 session.tools.mcp: ReadonlyMap<string, MCPTool>
 session.tools.codeTool(runtime?): CodeTool | undefined
 session.tools.codeExecute(runtime, code, signal?): Promise<ToolResult>
@@ -562,17 +564,25 @@ one runtime, pass `codeMode(session, 'monty')` or `codeMode(session, 'quickjs')`
 If unavailable, `codeMode` throws. Use `session.tools.codeTool()` to get
 `undefined` in that case.
 
-To expose just one installed operation, look it up by its MCP name.
-`session.tools.mcp` lists the individual tools enabled for this session.
-[Native MCP servers](/typescript/cli/mcp) publish them by default. For a CLI
-such as `orders`, pass `{ mcp: true }` as the fourth argument to `registerCli`.
-Access is independent of Code Mode. Calling a tool directly needs no sandbox
-unless the command itself requires one.
+### Find and call a tool
+
+`await ws.tools.list()` shows one row per installed source in the default
+session. Use `session.tools` to see what a particular agent can use.
+Search by name, command, description or parameter. Each match includes
+`inputSchema` and the names available to that session.
 
 ```ts
-const quote = session.tools.mcp.get('mcp__orders__quote')
-if (quote) {
-  const answer = await quote.execute({ weight: 2 })
+const matches = await session.tools.search('quote', { mcp: true })
+for (const match of matches) console.log(match.mcp, match.inputSchema)
+
+const quote = matches.find(match => match.source === 'orders')
+if (quote?.mcp) {
+  const answer = await session.tools.call(quote.mcp, { weight: 2 })
   console.log(answer.content[0]?.text)
 }
 ```
+
+Omit filters to see all interfaces. Combine `cli: true`, `mcp: true` and
+`code_mode: true` to include any of them. Pass an `mcp` name to `call`, or use
+`session.tools.mcp.get(name)` to get the SDK handler. Use `cli` in the shell
+and `code_mode` names inside the corresponding interpreter.

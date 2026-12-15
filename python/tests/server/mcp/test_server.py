@@ -379,6 +379,13 @@ async def test_native_mcp_keeps_metadata_and_structured_results(
         assert (
             listed.model_dump(by_alias=True, exclude_none=True) == definition
         )
+        rejected = await client.call_tool(
+            native.name, {"explain": "private-value"}
+        )
+        assert (
+            rejected.is_error
+            and "private-value" not in rejected.content[0].text
+        )
         result = await client.call_tool(native.name, {"explain": True})
         wire = result.model_dump(by_alias=True, exclude_none=True)
         assert wire["content"] == response["content"]

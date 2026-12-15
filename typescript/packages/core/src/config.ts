@@ -84,6 +84,7 @@ import { norm } from './utils/path.ts'
 import { isPlainObject } from './utils/records.ts'
 import { parseLimit } from './utils/size.ts'
 import { compareCodePoints } from './utils/sort.ts'
+import { checkExposure } from './workspace/cli/registry.ts'
 import type { CLIEntry } from './workspace/cli/types.ts'
 import { coerceReadPolicy, resolveReadSpec } from './workspace/mount/read_policy.ts'
 import { Mount } from './workspace/mount/spec.ts'
@@ -695,6 +696,17 @@ function sandboxNames(machines: unknown): Set<string> {
   return names
 }
 
+function toolExposure(
+  source: ToolSource,
+  expose: ToolExposure,
+): { shell: string | boolean; code: boolean; individual: boolean } {
+  return {
+    shell: expose.cli ?? source.mcp === undefined,
+    code: expose.code_mode ?? source.program === undefined,
+    individual: expose.mcp ?? source.mcp !== undefined,
+  }
+}
+
 export function checkTools(tools: unknown, machines: ReadonlySet<string>): void {
   if (!isPlainObject(tools)) throw new Error('tools must be a mapping')
   const names = new Set<string>()
@@ -730,10 +742,12 @@ export function checkTools(tools: unknown, machines: ReadonlySet<string>): void 
           `${at}: expose.${key} must be a boolean${key === 'cli' ? ' or command name' : ''}`,
         )
     }
-    const key = typeof expose.cli === 'string' ? expose.cli : name
+    const { shell, code, individual } = toolExposure(source, expose)
+    const key = typeof shell === 'string' ? shell : name
     if (!name || !key || /\s/.test(name + key) || names.has(key))
       throw new Error(`invalid or duplicate registration name: '${key}'`)
     names.add(key)
+    checkExposure(name, shell, code, individual)
     if (typeof machine !== 'string') throw new Error(`${at}: machine must be a string`)
     if (runtime !== null && typeof runtime !== 'string')
       throw new Error(`${at}: runtime must be a string`)
@@ -1226,11 +1240,8 @@ async function buildCliEntries(
   const out: Record<string, CLIEntry> = Object.create(null) as Record<string, CLIEntry>
   for (const [name, block] of Object.entries(tools)) {
     const { source, expose = {} } = block
-    const native = source.mcp !== undefined
-    const shell = expose.cli ?? !native
+    const { shell, code, individual } = toolExposure(source, expose)
     const key = typeof shell === 'string' ? shell : name
-    const code = expose.code_mode ?? source.program === undefined
-    const individual = expose.mcp ?? native
     const config = await resolveConfigSecrets(toolSettings(block), sources, `tools.${name}.config`)
     let spec: CLI | string
     if (source.mcp !== undefined) {

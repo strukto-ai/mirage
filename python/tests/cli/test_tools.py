@@ -28,6 +28,7 @@ class _Client:
 
     def __init__(self) -> None:
         self.answer: dict[str, Any] = {"text": "done", "is_error": False}
+        self.status = 200
         self.calls: list[tuple[str, str, dict[str, Any]]] = []
 
     def __enter__(self):
@@ -41,7 +42,7 @@ class _Client:
 
     def request(self, method: str, path: str, **kwargs: Any):
         self.calls.append((method, path, kwargs))
-        return httpx.Response(200, json=self.answer)
+        return httpx.Response(self.status, json=self.answer)
 
 
 @pytest.fixture()
@@ -55,6 +56,149 @@ def _tools(*args: str, stdin: str | None = None):
     return CliRunner().invoke(
         app, ["workspace", "tools", *args, "-w", "w"], input=stdin
     )
+
+
+def test_workspace_help_includes_tools():
+    result = CliRunner().invoke(app, ["workspace", "--help"])
+    assert result.exit_code == 0
+    assert "Find and run tools" in result.output
+
+
+def test_list_shows_the_sessions_sources(client):
+    items = [
+        {
+            "name": "wiki",
+            "source": "mcp",
+            "cli": "wiki",
+            "mcp": True,
+            "code_mode": False,
+        }
+    ]
+    client.answer = {"items": items}
+    result = _tools("list", "-s", "alice")
+    assert result.exit_code == 0
+    assert json.loads(result.output) == items
+    assert client.calls == [
+        ("GET", "/v1/workspaces/w/tools", {"params": {"session_id": "alice"}})
+    ]
+    assert tools_cli._format_sources(items).splitlines()[1].split() == [
+        "wiki",
+        "mcp",
+        "wiki",
+        "yes",
+        "-",
+    ]
+
+
+def test_search_only_sends_requested_filters_and_prints_the_names(client):
+    match = {
+        "source": "wiki",
+        "cli": "wiki read-wiki-structure",
+        "mcp": "read_wiki_structure",
+        "code_mode": {
+            "monty": "read_wiki_structure",
+            "quickjs": "mcp__wiki__read_wiki_structure",
+        },
+        "description": "List pages",
+        "inputSchema": {"required": ["repoName"]},
+    }
+    client.answer = {"items": [match]}
+    result = _tools(
+        "search",
+        "wiki",
+        "--cli",
+        "--mcp",
+        "--code_mode",
+        "--limit",
+        "5",
+        "-s",
+        "alice",
+    )
+    assert result.exit_code == 0
+    assert json.loads(result.output) == [match]
+    assert client.calls == [
+        (
+            "POST",
+            "/v1/workspaces/w/tools/search",
+            {
+                "params": {"session_id": "alice"},
+                "json": {
+                    "query": "wiki",
+                    "cli": True,
+                    "mcp": True,
+                    "code_mode": True,
+                    "limit": 5,
+                },
+            },
+        )
+    ]
+    assert tools_cli._format_matches([match]).splitlines() == [
+        "wiki  List pages",
+        "  CLI  wiki read-wiki-structure",
+        "  MCP  read_wiki_structure",
+        "  Monty  read_wiki_structure",
+        "  QuickJS  mcp__wiki__read_wiki_structure",
+        '  Input  {"required":["repoName"]}',
+    ]
+    client.answer = {"items": []}
+    assert json.loads(_tools("search", "absent").output) == []
+    assert client.calls[-1][2] == {"params": None, "json": {"query": "absent"}}
+    assert tools_cli._format_matches([]) == "No matching tools."
+
+
+def test_call_takes_an_object_from_a_file_or_stdin_and_defaults_to_empty(
+    client, tmp_path
+):
+    args = {"page": "東京", "params": [1, 2.5]}
+    path = tmp_path / "args.json"
+    path.write_text(json.dumps(args))
+    client.answer = {
+        "text": "ok",
+        "is_error": False,
+        "mcp": {"structuredContent": {"page": "東京"}},
+    }
+    for source in ("-", str(path), None):
+        flags = [] if source is None else ["--input", source]
+        result = _tools(
+            "call", "wiki.read", *flags, "-s", "alice", stdin=json.dumps(args)
+        )
+        assert result.exit_code == 0
+        assert json.loads(result.output) == client.answer
+        assert client.calls[-1] == (
+            "POST",
+            "/v1/workspaces/w/tools/call",
+            {
+                "params": {"session_id": "alice"},
+                "json": {
+                    "name": "wiki.read",
+                    "arguments": {} if source is None else args,
+                },
+            },
+        )
+
+
+def test_call_distinguishes_tool_failures_from_a_server_refusal(client):
+    client.answer = {"text": "missing page", "is_error": True}
+    result = _tools("call", "wiki.read")
+    assert result.exit_code == 1
+    assert json.loads(result.output) == client.answer
+    client.status = 403
+    client.answer = {"error": {"message": "denied"}}
+    result = _tools("call", "wiki.read")
+    assert result.exit_code == 2
+    assert "error 403: denied" in result.output
+
+
+def test_invalid_input_and_filters_fail_before_any_request(client):
+    for text in ("[]", "null", "bad json", '{"x":NaN}', '{"x":1e999}'):
+        result = _tools("call", "wiki.read", "--input", "-", stdin=text)
+        assert result.exit_code == 2
+        assert "--input" in result.output
+    for limit in ("0", "101", "1.5", "bad"):
+        assert _tools("search", "wiki", "--limit", limit).exit_code == 2
+    assert _tools("search", " ").exit_code == 2
+    assert _tools("search", "x" * 257).exit_code == 2
+    assert client.calls == []
 
 
 # Each verb posts its own tool's input, with only the options given.

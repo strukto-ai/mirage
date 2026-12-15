@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { JsonSchemaType } from '@modelcontextprotocol/client'
 import { MCPAccessor } from '../../accessor/mcp.ts'
 import { bindCaller, currentCaller } from '../../context/session_context.ts'
 import { guardOutput } from '../../commands/builtin/utils/limit.ts'
@@ -234,7 +235,7 @@ export function jsonWords(given: Readonly<Record<string, JsonValue>>): string[] 
  * `typed_words`.
  */
 export function typedWords(given: Readonly<Record<string, JsonValue>>): string[] {
-  const words = given[WORDS_KEY] ?? []
+  const words = Object.hasOwn(given, WORDS_KEY) ? given[WORDS_KEY] : []
   if (
     Object.keys(given).some((key) => key !== WORDS_KEY) ||
     !Array.isArray(words) ||
@@ -558,6 +559,20 @@ export function installedFunctions(
   installs: ReadonlyMap<string, CLIInstall | MCPInstall>,
   target: 'code' | 'mcp' | 'codex' = 'code',
 ): Map<string, CLIFunction> {
+  return resolveFunctions(operationsOf(installs), target)
+}
+
+export function operationsOf(installs: ReadonlyMap<string, CLIInstall | MCPInstall>) {
+  return [...installs.keys()].sort(compareCodePoints).flatMap((name) => {
+    const install = installs.get(name)
+    return install === undefined ? [] : functionsOf(install).map((fn) => ({ install, fn }))
+  })
+}
+
+export function resolveFunctions(
+  operations: ReturnType<typeof operationsOf>,
+  target: 'code' | 'mcp' | 'codex',
+): Map<string, CLIFunction> {
   const table = new Map<string, CLIFunction>()
   const taken = new Set<string>([
     ...TOOL_NAMES,
@@ -569,10 +584,6 @@ export function installedFunctions(
     'log',
     'tools',
   ])
-  const operations = [...installs.keys()].sort(compareCodePoints).flatMap((name) => {
-    const install = installs.get(name)
-    return install === undefined ? [] : functionsOf(install).map((fn) => ({ install, fn }))
-  })
   const seen = new Set<string>()
   for (const { fn } of operations) {
     if (target === 'codex' && fn.tool) continue
@@ -691,6 +702,33 @@ export async function callFunction(
   return parsed(text)
 }
 
+/** Validate structured inputs before dispatch or conversion to flags. */
+async function validateArguments(
+  one: CLIFunction,
+  given: Readonly<Record<string, JsonValue>>,
+): Promise<void> {
+  if (one.lower === typedWords) return
+  const properties = one.inputSchema.properties
+  if (!one.tool && properties && typeof properties === 'object') {
+    const unknown = Object.keys(given).filter((key) => !Object.hasOwn(properties, key))
+    if (unknown.length > 0) throw new Error(`unknown argument: ${unknown.join(', ')}`)
+  }
+  const { CfWorkerJsonSchemaValidator } =
+    await import('@modelcontextprotocol/client/validators/cf-worker')
+  let valid
+  try {
+    const check = new CfWorkerJsonSchemaValidator().getValidator(
+      structuredClone(one.inputSchema) as JsonSchemaType,
+    )
+    valid = check(given).valid
+  } catch (error) {
+    const reason = error instanceof Error ? error.name : 'Error'
+    logger.debug?.(`invalid input schema for ${one.name}: ${reason}`)
+    throw new Error('invalid input schema')
+  }
+  if (!valid) throw new Error('arguments do not match the input schema')
+}
+
 /** Run one operation and return its text and failure flag. */
 export async function invokeFunction(
   one: CLIFunction,
@@ -702,6 +740,7 @@ export async function invokeFunction(
 ): Promise<[string, boolean]> {
   let argv: string[]
   try {
+    await validateArguments(one, given)
     argv = one.argv(given)
   } catch (error) {
     return [`${one.words.join(' ')}: ${(error as Error).message}`, true]
@@ -815,6 +854,7 @@ async function callMcp(
     let tokens: string[]
     try {
       payload = structuredClone(args)
+      await validateArguments(fn, payload)
       tokens = [...fn.words, ...mcpWords(fn, payload)]
     } catch (error) {
       logger.debug?.('Invalid MCP arguments', error instanceof Error ? error.name : 'Error')

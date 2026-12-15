@@ -20,8 +20,6 @@ from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from functools import partial
 from typing import Any, TypeVar
 
-import jsonschema
-
 from mirage import __version__
 from mirage.errors.types import FsCondition
 from mirage.io.errors import PipeClosed
@@ -37,7 +35,13 @@ from mirage.server.io_serde import (
     explanation_to_dict,
     io_result_to_dict,
 )
-from mirage.server.mcp.server import TOOLS, listed_tools
+from mirage.server.mcp.server import (
+    TOOLS,
+    listed_tools,
+    resolve_tool,
+    tool_input_error,
+    tool_response,
+)
 from mirage.server.rpc.constants import (
     RPC_INTERNAL_ERROR,
     RPC_INVALID_PARAMS,
@@ -468,18 +472,13 @@ class MirageRpcServer:
 
     async def _tools_call(self, params: Params) -> JsonValue:
         name = _text(params, "name")
-        tool = next((t for t in TOOLS if t.name == name), None)
-        if tool is None or name not in await self._ops.offered():
+        tool = await resolve_tool(self._ops, name)
+        if tool is None:
             raise RpcError(RPC_INVALID_PARAMS, f"Tool {name} not found")
         arguments = params.get("arguments", {})
         if not isinstance(arguments, dict):
             raise RpcError(RPC_INVALID_PARAMS, "arguments must be an object")
-        try:
-            jsonschema.validate(arguments, tool.input_schema)
-        except jsonschema.ValidationError as exc:
-            raise RpcError(
-                RPC_INVALID_PARAMS,
-                f"Invalid arguments for tool {name}: {exc.message}",
-            ) from exc
-        result = await self._ops.call(name, arguments)
-        return {"text": result.text, "is_error": result.is_error}
+        issue = tool_input_error(tool, arguments)
+        if issue is not None:
+            raise RpcError(RPC_INVALID_PARAMS, issue[0])
+        return tool_response(await self._ops.call(name, arguments))

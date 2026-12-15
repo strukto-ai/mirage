@@ -13,21 +13,42 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+import httpx
 import typer
 
 from mirage.cli.client import make_client
-from mirage.cli.output import emit, handle_response
+from mirage.cli.output import emit, format_table, handle_list, handle_response
 from mirage.cli.settings import resolve_workspace
 from mirage.cli.vfs import SESSION, WORKSPACE
+from mirage.workspace.tools.types import ToolMatch, ToolSource
 
 app = typer.Typer(
-    help="The session's agent tools, as MCP serves them.", no_args_is_help=True
+    help="Find and run tools in a session.", no_args_is_help=True
 )
+
+
+def _tool_request(
+    workspace_id: str | None,
+    session_id: str | None,
+    route: str = "",
+    body: dict[str, Any] | None = None,
+) -> httpx.Response:
+    workspace_id = resolve_workspace(workspace_id)
+    path = f"/v1/workspaces/{quote(workspace_id, safe='')}/tools"
+    params = {"session_id": session_id} if session_id else None
+    with make_client() as client:
+        client.ensure_running(allow_spawn=False)
+        if body is None:
+            return client.request("GET", path, params=params)
+        return client.request(
+            "POST", f"{path}/{route}", json=body, params=params
+        )
 
 
 def call_tool(
@@ -48,30 +69,22 @@ def call_tool(
         name (str): the tool.
         arguments (dict[str, Any]): the tool's input.
     """
-    workspace_id = resolve_workspace(workspace_id)
-    path = f"/v1/workspaces/{quote(workspace_id, safe='')}/tools/{name}"
-    params = {"session_id": session_id} if session_id else None
-    with make_client() as client:
-        client.ensure_running(allow_spawn=False)
-        response = client.request("POST", path, json=arguments, params=params)
-    result = handle_response(response)
+    result = handle_response(
+        _tool_request(workspace_id, session_id, name, arguments)
+    )
     emit(result, human=lambda r: r["text"])
     if isinstance(result, dict) and result.get("is_error"):
         raise typer.Exit(code=1)
 
 
-def json_list(source: str, option: str) -> list[Any]:
-    """The JSON list a list option names: a file's, or stdin's for ``-``.
-    A file that cannot be read, or a text that is not a JSON list, is a
-    usage error, exit 2.
+def _finite_number(raw: str) -> float:
+    value = float(raw)
+    if not math.isfinite(value):
+        raise ValueError("non-finite number")
+    return value
 
-    Args:
-        source (str): the file, or ``-``.
-        option (str): the option, which a refusal names.
 
-    Returns:
-        list[Any]: the list.
-    """
+def _json_input(source: str, option: str) -> Any:
     try:
         text = (
             sys.stdin.read()
@@ -84,12 +97,122 @@ def json_list(source: str, option: str) -> list[Any]:
             f"cannot read {source}: {why}", param_hint=option
         ) from exc
     try:
-        value = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise typer.BadParameter(str(exc), param_hint=option) from exc
+        return json.loads(
+            text, parse_float=_finite_number, parse_constant=_finite_number
+        )
+    except ValueError as exc:
+        raise typer.BadParameter("invalid JSON", param_hint=option) from exc
+
+
+def json_list(source: str, option: str) -> list[Any]:
+    value = _json_input(source, option)
     if not isinstance(value, list):
         raise typer.BadParameter("takes a JSON list", param_hint=option)
     return value
+
+
+def _format_sources(items: list[ToolSource]) -> str:
+    return format_table(
+        ["NAME", "SOURCE", "CLI", "MCP", "CODE MODE"],
+        [
+            [
+                item["name"],
+                item["source"],
+                item["cli"] or "-",
+                "yes" if item["mcp"] else "-",
+                "yes" if item["code_mode"] else "-",
+            ]
+            for item in items
+        ],
+    )
+
+
+def _format_matches(items: list[ToolMatch]) -> str:
+    matches = []
+    for item in items:
+        code = item.get("code_mode", {})
+        lines = [f"{item['source']}  {item['description']}"]
+        for label, name in (
+            ("CLI", item.get("cli")),
+            ("MCP", item.get("mcp")),
+            ("Monty", code.get("monty")),
+            ("QuickJS", code.get("quickjs")),
+        ):
+            if name:
+                lines.append(f"  {label}  {name}")
+        schema = json.dumps(
+            item["inputSchema"], ensure_ascii=False, separators=(",", ":")
+        )
+        lines.append(f"  Input  {schema}")
+        matches.append("\n".join(lines))
+    return "\n\n".join(matches) or "No matching tools."
+
+
+def list_cmd(
+    workspace_id: str | None = WORKSPACE,
+    session_id: str | None = SESSION,
+) -> None:
+    """List tool sources available to this session."""
+    emit(
+        handle_list(_tool_request(workspace_id, session_id)),
+        human=_format_sources,
+    )
+
+
+def search_cmd(
+    query: str = typer.Argument(
+        ..., help="Text to find in tool names and descriptions."
+    ),
+    workspace_id: str | None = WORKSPACE,
+    session_id: str | None = SESSION,
+    cli: bool = typer.Option(False, "--cli", help="Show CLI commands."),
+    mcp: bool = typer.Option(False, "--mcp", help="Show direct MCP tools."),
+    code_mode: bool = typer.Option(
+        False, "--code_mode", help="Show Code Mode functions."
+    ),
+    limit: int | None = typer.Option(
+        None, "--limit", min=1, max=100, help="Maximum matches (default 8)."
+    ),
+) -> None:
+    """Find operations and their input schemas. Combine filters to match any."""
+    if not query.strip() or len(query) > 256:
+        raise typer.BadParameter("use 1 to 256 characters", param_hint="QUERY")
+    body: dict[str, Any] = {"query": query}
+    if cli:
+        body["cli"] = True
+    if mcp:
+        body["mcp"] = True
+    if code_mode:
+        body["code_mode"] = True
+    if limit is not None:
+        body["limit"] = limit
+    response = _tool_request(workspace_id, session_id, "search", body)
+    emit(handle_list(response), human=_format_matches)
+
+
+def call_cmd(
+    name: str = typer.Argument(..., help="MCP name shown by search --mcp."),
+    workspace_id: str | None = WORKSPACE,
+    session_id: str | None = SESSION,
+    input_file: str | None = typer.Option(
+        None,
+        "--input",
+        metavar="FILE",
+        help="JSON object from a file or - for stdin. Defaults to {}.",
+    ),
+) -> None:
+    """Call an operation by its MCP name."""
+    arguments = (
+        {} if input_file is None else _json_input(input_file, "--input")
+    )
+    if not isinstance(arguments, dict):
+        raise typer.BadParameter("takes a JSON object", param_hint="--input")
+    call_tool(
+        workspace_id,
+        session_id,
+        "call",
+        {"name": name, "arguments": arguments},
+    )
 
 
 def read_cmd(
@@ -322,6 +445,9 @@ def shell_cmd(
     call_tool(workspace_id, session_id, "shell", {"command": command})
 
 
+app.command("list")(list_cmd)
+app.command("search")(search_cmd)
+app.command("call")(call_cmd)
 app.command("shell")(shell_cmd)
 app.command("read")(read_cmd)
 app.command("write")(write_cmd)

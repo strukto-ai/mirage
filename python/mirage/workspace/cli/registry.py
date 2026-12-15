@@ -38,6 +38,15 @@ from mirage.workspace.lookup.constants import (
 )
 
 
+def check_exposure(
+    name: str, shell: str | bool, code_mode: bool, mcp: bool
+) -> None:
+    if not (shell or code_mode or mcp):
+        raise ValueError(
+            f"tools entry {name!r}: expose at least one of cli, mcp or code_mode"
+        )
+
+
 class CLIRegistry:
     """Installed CLIs and MCP servers sharing one namespace and lifecycle.
 
@@ -194,6 +203,7 @@ class CLIRegistry:
         self._check_install(name, code_mode, mcp, native=False)
         if not isinstance(shell_enabled, bool):
             raise ValueError(f"CLI {name!r}: shell must be a boolean")
+        check_exposure(name, shell_enabled, code_mode, mcp)
         validated = self._validate_config(name, spec, config)
         install = CLIInstall(
             name=name,
@@ -227,6 +237,7 @@ class CLIRegistry:
             mcp (bool): expose tools individually over MCP.
         """
         self._check_install(name, code_mode, mcp, native=True)
+        check_exposure(name, False, code_mode, mcp)
         try:
             validated = MCPConfig.model_validate(config)
         except ValidationError as exc:

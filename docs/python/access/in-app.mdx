@@ -138,7 +138,7 @@ tools = {
     "reports": {"source": {"program": "/usr/bin/reports"}, "machine": "sandbox"},
 }
 await ws.register_tools(tools)
-print(list(ws.tools.mcp))
+print(await ws.tools.list())
 ```
 
 The file entries need local files. [`orders.py`](/home/setup/cli/new#function-files)
@@ -492,6 +492,8 @@ await session.tools.edit(
 await session.tools.ls(path) -> ToolResult
 await session.tools.grep(pattern, path, ignore_case=False, ...)
 await session.tools.glob(pattern, path="/") -> ToolResult
+await session.tools.list() -> list[ToolSource]
+await session.tools.search(query, *, cli=False, mcp=False, code_mode=False, limit=8) -> list[ToolMatch]
 session.tools.mcp: Mapping[str, MCPTool]
 session.tools.code_tool(runtime=None) -> CodeTool | None
 await session.tools.code_execute(runtime, code) -> ToolResult
@@ -551,15 +553,25 @@ one runtime, pass `code_mode(session, "monty")` or `code_mode(session, "quickjs"
 If unavailable, `code_mode` raises `ValueError`. Use `session.tools.code_tool()`
 to get `None` in that case.
 
-To expose just one installed operation, look it up by its MCP name.
-`session.tools.mcp` lists the individual tools enabled for this session.
-[Native MCP servers](/python/cli/mcp) publish them by default. For a CLI
-such as `orders`, pass `mcp=True` to `register_cli`.
-Access is independent of Code Mode. Calling a tool directly needs no sandbox
-unless the command itself requires one.
+### Find and call a tool
+
+`await ws.tools.list()` shows one row per installed source in the default
+session. Use `session.tools` to see what a particular agent can use.
+Search by name, command, description or parameter. Each match includes
+`inputSchema` and the names available to that session.
 
 ```python
-quote = session.tools.mcp["mcp__orders__quote"]
-result = await quote.execute({"weight": 2})
-print(result.text)
+matches = await session.tools.search("quote", mcp=True)
+for match in matches:
+    print(match["mcp"], match["inputSchema"])
+
+# With the orders example above, quote is the only match from orders.
+(quote,) = [m for m in matches if m["source"] == "orders"]
+answer = await session.tools.call(quote["mcp"], {"weight": 2})
+print(answer.text)
 ```
+
+Omit filters to see all interfaces. Combine `cli=True`, `mcp=True` and
+`code_mode=True` to include any of them. Pass an `mcp` name to `call`, or use
+`session.tools.mcp[name]` to get the SDK handler. Use `cli` in the shell and
+`code_mode` names inside the corresponding interpreter.

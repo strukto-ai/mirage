@@ -157,9 +157,10 @@ over MCP, run `trip search-flights` in the shell or call it in
 schemas, annotations and structured results. A name collision can add a
 server prefix.
 
-Set `expose.mcp` to `false` to hide individual tools from MCP clients or
-`expose.code_mode` to `false` to exclude them from programs and search.
-Direct calls need no code sandbox.
+Use standard MCP `tools/list` to discover the exact names this session can
+pass to `tools/call`. Each operation has its own entry. Set `expose.mcp`
+to `false` to hide those entries, or `expose.code_mode` to `false` to exclude
+them from programs. Direct calls work without a Code Mode runtime.
 
 ### Individual CLI tools
 

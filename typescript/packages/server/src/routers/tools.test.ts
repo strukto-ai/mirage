@@ -21,13 +21,18 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.close()
 })
 
-async function workspace(): Promise<{ app: ReturnType<typeof buildApp>; id: string }> {
+async function workspace(monty = false): Promise<{ app: ReturnType<typeof buildApp>; id: string }> {
   const app = buildApp()
   apps.push(app)
   const res = await app.inject({
     method: 'POST',
     url: '/v1/workspaces',
-    payload: { config: { mounts: { '/': { vfs: 'ram', mode: 'write' } } } },
+    payload: {
+      config: {
+        mounts: { '/': { vfs: 'ram', mode: monty ? 'exec' : 'write' } },
+        ...(monty ? { machines: { py: { provider: 'in_process', runtime: 'monty' } } } : {}),
+      },
+    },
   })
   expect(res.statusCode).toBe(201)
   return { app, id: res.json<{ id: string }>().id }
@@ -141,5 +146,141 @@ describe('the tool routes', () => {
     await vi.waitFor(() => {
       expect(job.line.record.signal).toBe(2)
     })
+  })
+
+  it('uses live registrations and profiles for discovery and calls', async () => {
+    const { app, id } = await workspace(true)
+    const root = `/v1/workspaces/${id}`
+    const tools = `${root}/tools`
+    expect((await app.inject({ method: 'GET', url: tools })).json()).toEqual({ items: [] })
+    const registered = await app.inject({
+      method: 'POST',
+      url: tools,
+      payload: {
+        tools: {
+          repo: { source: { cli: 'git' }, expose: { cli: false, mcp: true, code_mode: false } },
+          private: { source: { cli: 'git' }, expose: { cli: false, mcp: false, code_mode: true } },
+        },
+      },
+    })
+    expect(registered.statusCode, registered.body).toBe(204)
+    const entries = (await app.inject({ method: 'GET', url: tools })).json<{
+      items: { name: string }[]
+    }>().items
+    expect(entries).toContainEqual({
+      name: 'repo',
+      source: 'cli',
+      cli: null,
+      mcp: true,
+      code_mode: false,
+    })
+    const search = { query: ' version ', mcp: true, limit: 1 }
+    const found = await app.inject({ method: 'POST', url: `${tools}/search`, payload: search })
+    const { items } = found.json<{ items: { source: string; mcp: string }[] }>()
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      source: 'repo',
+      mcp: 'mcp__repo__version',
+      inputSchema: { type: 'object' },
+    })
+    expect(items[0]).not.toHaveProperty('cli')
+    expect(items[0]).not.toHaveProperty('code_mode')
+    const call = { name: items[0]?.mcp, arguments: {} }
+    const result = await tool(app, id, 'call', call)
+    expect(result.text).toMatch(/^git version /)
+    expect(result.is_error).toBe(false)
+    const coding = await app.inject({
+      method: 'POST',
+      url: `${tools}/search`,
+      payload: { query: 'version', code_mode: true, limit: 1 },
+    })
+    const code = coding.json<{ items: { code_mode: { monty: string } }[] }>().items[0]
+    expect(code?.code_mode).toEqual({ monty: 'mcp__private__version' })
+    expect(code).not.toHaveProperty('mcp')
+    const hidden = { name: code?.code_mode.monty, arguments: {} }
+    expect(
+      (await app.inject({ method: 'POST', url: `${tools}/call`, payload: hidden })).statusCode,
+    ).toBe(404)
+    const created = await app.inject({
+      method: 'POST',
+      url: `${root}/sessions`,
+      payload: { session_id: 'agent' },
+    })
+    expect(created.statusCode).toBe(201)
+    const query = { session_id: 'agent' }
+    expect((await app.inject({ method: 'GET', url: tools, query })).json()).toEqual({
+      items: entries,
+    })
+    const restricted = await app.inject({
+      method: 'PATCH',
+      url: `${root}/sessions/agent`,
+      payload: { profile: { commands: { repo: 'deny' } } },
+    })
+    expect(restricted.statusCode).toBe(200)
+    const listed = (await app.inject({ method: 'GET', url: tools, query })).json<{
+      items: { name: string }[]
+    }>()
+    expect(listed.items.map((item) => item.name)).not.toContain('repo')
+    const restrictedSearch = await app.inject({
+      method: 'POST',
+      url: `${tools}/search`,
+      query,
+      payload: search,
+    })
+    expect(restrictedSearch.json()).toEqual({ items: [] })
+    const denied = await app.inject({ method: 'POST', url: `${tools}/call`, query, payload: call })
+    expect(denied.statusCode).toBe(404)
+    for (const [method, params] of [
+      ['tools/list', {}],
+      ['tools/call', call],
+      ['tools/call', hidden],
+    ] as const) {
+      const response = await app.inject({
+        method: 'POST',
+        url: `${root}/rpc`,
+        query,
+        payload: { jsonrpc: '2.0', id: 1, method, params },
+      })
+      if (method === 'tools/list') {
+        const { result } = response.json<{ result: { tools: { name: string }[] } }>()
+        expect(result.tools.some((t) => t.name.startsWith('mcp__'))).toBe(false)
+      } else {
+        expect(response.json()).toMatchObject({ error: { code: -32602 } })
+      }
+    }
+    expect(
+      await tool(app, id, 'call', { name: 'shell', arguments: { command: 'echo hi' } }),
+    ).toEqual({ text: 'hi\n', is_error: false })
+  })
+
+  it('validates the discovery and call requests', async () => {
+    const { app, id } = await workspace()
+    const tools = `/v1/workspaces/${id}/tools`
+    expect(
+      (await app.inject({ method: 'GET', url: `${tools}?session_id=absent` })).statusCode,
+    ).toBe(404)
+    for (const payload of [
+      {},
+      { query: ' ' },
+      { query: 'x'.repeat(257) },
+      { query: 'x', limit: 0 },
+      { query: 'x', limit: 101 },
+      { query: 'x', limit: 1.5 },
+      { query: 'x', mcp: 'yes' },
+      { query: 'x', unknown: true },
+    ]) {
+      const r = await app.inject({ method: 'POST', url: `${tools}/search`, payload })
+      expect(r.statusCode, r.body).toBe(400)
+    }
+    for (const payload of [
+      {},
+      { name: 'read' },
+      { name: 'read', arguments: [] },
+      { name: 'read', arguments: {} },
+      { name: 'read', arguments: { path: '/a' }, extra: true },
+    ]) {
+      const r = await app.inject({ method: 'POST', url: `${tools}/call`, payload })
+      expect(r.statusCode, r.body).toBe(400)
+    }
   })
 })

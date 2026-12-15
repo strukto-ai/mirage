@@ -51,6 +51,7 @@ from mirage.types import JsonValue
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.tools.io_text import io_to_str
 from mirage.workspace.tools.tool_operations import ToolResult
+from mirage.workspace.tools.types import ToolMatch, ToolSource
 from mirage.workspace.workspace import Session
 
 MCP_PATH = "/v1/workspaces/{workspace_id}/mcp"
@@ -154,6 +155,34 @@ class DaemonToolOperations(McpToolOperations):
             ).tools.call(name, arguments)
 
         return await self._entry.runner.call(on_loop())
+
+    async def search(
+        self,
+        query: str,
+        *,
+        cli: bool = False,
+        mcp: bool = False,
+        code_mode: bool = False,
+        limit: int = 8,
+    ) -> list[ToolMatch]:
+        """Search the session's operations on the workspace loop.
+
+        Args:
+            query (str): text to find.
+            cli (bool): include matching CLI commands.
+            mcp (bool): include matching standalone MCP tools.
+            code_mode (bool): include matching Code Mode functions.
+            limit (int): maximum matches.
+        """
+        return await self._entry.runner.call(
+            super().search(
+                query, cli=cli, mcp=mcp, code_mode=code_mode, limit=limit
+            )
+        )
+
+    async def list(self) -> list[ToolSource]:
+        """Read the session's visible sources on the workspace loop."""
+        return await self._entry.runner.call(super().list())
 
     async def offered(self) -> tuple[str, ...]:
         """The tools the session can use, read on the workspace's loop,

@@ -102,6 +102,17 @@ describe('CLIRegistry', () => {
     expect(reg.registrations().size).toBe(0)
   })
 
+  it('requires a visible interface for a CLI or MCP server', () => {
+    const reg = new CLIRegistry()
+    expect(() => reg.install('prog', tree(), null, false, false, false)).toThrow(
+      'expose at least one',
+    )
+    expect(() =>
+      reg.installMcp('orders', { title: 'Orders', tools: [] }, null, false, false),
+    ).toThrow('expose at least one')
+    expect(reg.registrations().size).toBe(0)
+  })
+
   it('requires boolean visibility flags before installation', () => {
     const reg = new CLIRegistry()
     expect(() => reg.install('prog', tree(), null, true, 'false' as never)).toThrow(

@@ -15,29 +15,101 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 import anyio
-import jsonschema
 from fastapi import APIRouter, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from mirage.server.errors import ErrorCode, HttpError, param_of
-from mirage.server.mcp.server import TOOLS
+from mirage.server.errors import ErrorCode, HttpError, validation_error
+from mirage.server.mcp.http import DaemonToolOperations, McpEndpoint
+from mirage.server.mcp.server import (
+    TOOLS,
+    resolve_tool,
+    tool_input_error,
+    tool_response,
+)
 from mirage.server.routers.vfs import json_body
-from mirage.types import JsonValue
+from mirage.workspace.tools.types import ToolMatch, ToolSource
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v1/workspaces/{workspace_id}")
 
-INPUTS: dict[str, dict[str, JsonValue]] = {
-    tool.name: tool.input_schema for tool in TOOLS
-}
+
+class ToolSearchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    query: str = Field(max_length=256, pattern=r"\S")
+    cli: bool = False
+    mcp: bool = False
+    code_mode: bool = False
+    limit: int = Field(default=8, ge=1, le=100)
+
+
+class ToolCallRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    name: str = Field(min_length=1)
+    arguments: dict[str, Any]
 
 
 class ToolResponse(BaseModel):
     text: str
     is_error: bool
+    mcp: dict[str, Any] | None = None
+
+
+async def _tools_for(
+    request: Request, workspace_id: str, session_id: str | None
+) -> DaemonToolOperations:
+    try:
+        endpoint: McpEndpoint = request.app.state.mcp
+        return await endpoint.tools(
+            workspace_id, session_id, request.state.account
+        )
+    except LookupError as exc:
+        raise HttpError(ErrorCode.NOT_FOUND, exc.args[0]) from exc
+
+
+@router.get("/tools", response_model=None)
+async def list_tools(
+    workspace_id: str, request: Request, session_id: str | None = None
+) -> dict[str, list[ToolSource]]:
+    tools = await _tools_for(request, workspace_id, session_id)
+    return {"items": await tools.list()}
+
+
+@router.post("/tools/search", response_model=None)
+async def search_tools(
+    workspace_id: str, request: Request, session_id: str | None = None
+) -> dict[str, list[ToolMatch]]:
+    try:
+        search = ToolSearchRequest.model_validate(await json_body(request))
+    except ValidationError as exc:
+        raise validation_error(exc.errors()) from exc
+    tools = await _tools_for(request, workspace_id, session_id)
+    items = await tools.search(
+        search.query,
+        cli=search.cli,
+        mcp=search.mcp,
+        code_mode=search.code_mode,
+        limit=search.limit,
+    )
+    return {"items": items}
+
+
+@router.post("/tools/call", response_model_exclude_none=True)
+async def call_named_tool(
+    workspace_id: str, request: Request, session_id: str | None = None
+) -> ToolResponse:
+    try:
+        call = ToolCallRequest.model_validate(await json_body(request))
+    except ValidationError as exc:
+        raise validation_error(exc.errors()) from exc
+    return await call_tool(
+        request, workspace_id, call.name, session_id, call.arguments
+    )
 
 
 async def call_tool(
@@ -45,46 +117,31 @@ async def call_tool(
     workspace_id: str,
     name: str,
     session_id: str | None,
+    arguments: dict[str, Any],
 ) -> ToolResponse:
-    """Run one tool for an HTTP caller, as MCP runs it.
-
-    The body is the tool's input, held to the MCP route's size limit and
-    checked against the same schema MCP checks it against, so an input
-    MCP takes is one this takes. The call goes to the table the MCP
-    endpoint serves the session with, so a read over HTTP stamps the
-    file for an edit over MCP and back. A caller that disconnects
-    cancels the call, as an MCP client's cancel does.
+    """Run a validated call on the MCP session and cancel on disconnect.
 
     Args:
-        request (Request): the HTTP request, carrying the body and the
-            app's MCP endpoint.
+        request (Request): the request.
         workspace_id (str): the workspace.
         name (str): the tool.
-        session_id (str | None): the session; None is the default.
-
-    Returns:
-        ToolResponse: the tool's text and whether it failed.
+        session_id (str | None): the session, default when omitted.
+        arguments (dict[str, Any]): the tool's input.
     """
-    arguments = await json_body(request)
-    try:
-        jsonschema.validate(arguments, INPUTS[name])
-    except jsonschema.ValidationError as exc:
-        param = param_of(list(exc.absolute_path)) or None
+    tools = await _tools_for(request, workspace_id, session_id)
+    tool = await resolve_tool(tools, name)
+    if tool is None:
+        raise HttpError(ErrorCode.NOT_FOUND, f"tool {name} not found")
+    issue = tool_input_error(tool, arguments)
+    if issue is not None:
+        param = issue[1] or None
         raise HttpError(
             ErrorCode.INVALID_REQUEST
             if param is None
             else ErrorCode.INVALID_VALUE,
             f"arguments do not fit tool {name}'s input schema",
             param=param,
-        ) from exc
-    try:
-        tools = await request.app.state.mcp.tools(
-            workspace_id, session_id, request.state.account
         )
-    except LookupError as exc:
-        raise HttpError(ErrorCode.NOT_FOUND, exc.args[0]) from exc
-    if name not in await tools.offered():
-        raise HttpError(ErrorCode.NOT_FOUND, f"tool {name} not found")
 
     async def caller_gone() -> None:
         while (await request.receive())["type"] != "http.disconnect":
@@ -106,9 +163,9 @@ async def call_tool(
     try:
         result = call.result()
     except Exception as exc:
-        logger.debug("tool %s failed", name, exc_info=True)
-        return ToolResponse(text=str(exc), is_error=True)
-    return ToolResponse(text=result.text, is_error=result.is_error)
+        logger.debug("tool %s failed: %s", name, type(exc).__name__)
+        return ToolResponse(text=f"tool {name} failed", is_error=True)
+    return ToolResponse.model_validate(tool_response(result))
 
 
 def tool_route(name: str) -> Callable[..., Awaitable[ToolResponse]]:
@@ -124,15 +181,18 @@ def tool_route(name: str) -> Callable[..., Awaitable[ToolResponse]]:
     async def endpoint(
         workspace_id: str, request: Request, session_id: str | None = None
     ) -> ToolResponse:
-        return await call_tool(request, workspace_id, name, session_id)
+        return await call_tool(
+            request, workspace_id, name, session_id, await json_body(request)
+        )
 
     return endpoint
 
 
-for _name in INPUTS:
+for _tool in TOOLS:
     router.add_api_route(
-        f"/tools/{_name}",
-        tool_route(_name),
+        f"/tools/{_tool.name}",
+        tool_route(_tool.name),
         methods=["POST"],
         response_model=ToolResponse,
+        response_model_exclude_none=True,
     )

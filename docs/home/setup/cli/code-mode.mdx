@@ -163,9 +163,10 @@ console.log(result.content[0]?.text)
    result to the model. Reuse the same session on later turns.
 3. Call `await ws.close()` when you finish using the workspace.
 
-To offer individual tools too, inspect `list(session.tools.mcp)` in Python
-or `[...session.tools.mcp.keys()]` in TypeScript. Each tool has the same
-fields and an async `execute` handler.
+Call `await session.tools.search("wiki")` in either SDK to see the exact
+names for each available interpreter and any individual MCP tools.
+See [Python](/python/access/in-app#find-and-call-a-tool) or
+[TypeScript](/typescript/access/in-app#find-and-call-a-tool).
 
 Pin a runtime with `code_mode(session, "monty")` or
 `codeMode(session, 'quickjs')`. For OpenAI Agents, see the
@@ -177,7 +178,7 @@ Pin a runtime with `code_mode(session, "monty")` or
 [Register a source](/home/configuration/workspace#tools) under `tools`.
 MCP servers, virtual CLIs, OpenAPI operations, scripts and functions files
 appear in Code Mode by default. Set `expose.code_mode` to `false` to exclude
-one from programs and search. A program on a named machine needs
+one from programs and their search results. A program on a named machine needs
 `expose.code_mode` set to `true`.
 
 | Registration | Python | JavaScript in Codex mode |
