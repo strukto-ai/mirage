@@ -101,7 +101,10 @@ const server = createMirageMcpServer(ws)
 await server.connect(new StdioServerTransport())
 ```
 
-`createMirageMcpServer(ws, { sessionId?, operations?, name?, version?, staleWriteProtection?, allCalls? })` returns the MCP SDK's `McpServer`. `allCalls: true` adds the [VFS calls and explain](/home/access/mcp#vfs-calls).
+`createMirageMcpServer(ws, { sessionId?, operations?, name?, version?, staleWriteProtection?, allCalls?, manageTools? })` returns the MCP SDK's `McpServer`. `allCalls: true` adds the [VFS calls and explain](/home/access/mcp#vfs-calls).
+
+Clients can use `tools_list` and `tools_search` by default. Pass
+`manageTools: true` to allow a trusted client to [add and remove sources](/home/access/mcp#manage-workspace-tools) for every session.
 
 ```ts
 import { MirageRpcServer } from '@struktoai/mirage-server/rpc'

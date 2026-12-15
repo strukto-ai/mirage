@@ -9,6 +9,7 @@
   "cancel": ["inapp", "http", "cli", "mcp", "mcp_stdio", "rpc", "rpc_stdio", "ssh", "ssh_proxy"],
   "session": ["inapp", "http", "cli", "mcp", "mcp_stdio", "rpc", "rpc_stdio", "ssh"],
   "workspace": ["inapp", "http", "cli"],
+  "tool_sources": ["inapp", "http", "cli", "mcp", "mcp_stdio"],
   "session_admin": ["inapp", "http", "cli"],
   "snapshot": ["inapp", "http", "cli"],
   "ask": ["inapp", "http", "cli"],
@@ -18,10 +19,10 @@
  },
  "matrix": {
   "Create, list, delete workspaces": "workspace",
-  "Add tools": "workspace",
-  "Remove a tool source": "workspace",
-  "List tool sources": "workspace",
-  "Search tools": "workspace",
+  "Add tools": "tool_sources",
+  "Remove a tool source": "tool_sources",
+  "List tool sources": "tool_sources",
+  "Search tools": "tool_sources",
   "Call a tool": "tool",
   "Create, list, delete sessions": "session_admin",
   "Run a line": "shell",
@@ -134,6 +135,7 @@
    "op": "tool",
    "setup": ["mkdir -p /src/deep", "printf 'Needle\\nhay\\n' > /src/a.py", "printf 'needle\\n' > /src/b.txt", "printf 'x\\n' > /src/deep/c.py", "printf 'a.b\\naxb\\n' > /src/deep/dots.txt", "printf '1\\n2\\n3\\n' > /src/deep/three.txt"],
    "cases": [
+    {"id": "discovery_is_on_by_default", "accesses": ["mcp", "mcp_stdio"], "input": {"step": "mcp_catalog"}, "expect": {"names": ["tools_list", "tools_search"]}},
     {"id": "shell_runs_a_line", "input": {"tool": "shell", "arguments": {"command": "echo hi"}}, "expect": {"text": "hi\n", "is_error": false}},
     {"id": "shell_reports_a_failure", "input": {"tool": "shell", "arguments": {"command": "cat /src/none.txt"}}, "expect": {"text": "cat: /src/none.txt: No such file or directory\n", "is_error": true}},
     {"id": "read_numbers_lines", "input": {"tool": "read", "arguments": {"path": "/src/a.py"}}, "expect": {"text": "     1\tNeedle\n     2\thay\n", "is_error": false}},
@@ -273,6 +275,24 @@
    ]
   },
   {
+   "id": "tool_sources",
+   "op": "tool_sources",
+   "cases": [
+    {"id": "creates", "accesses": ["inapp", "http", "cli"], "input": {"step": "create", "id": "w1"}, "expect": {"text": "w1"}},
+    {"id": "management_is_opt_in", "accesses": ["mcp", "mcp_stdio"], "input": {"step": "mcp_catalog"}, "expect": {"names": ["tools_add", "tools_list", "tools_remove", "tools_search"]}},
+    {"id": "before_add", "input": {"step": "list_tools", "id": "w1"}, "expect": {"items": []}},
+    {"id": "adds_tools", "input": {"step": "add_tools", "id": "w1", "tools": {"repo": {"source": {"cli": "git"}, "expose": {"cli": "vcs", "mcp": true, "code_mode": false}}}}, "expect": {"text": "added"}},
+    {"id": "lists_tool_sources", "input": {"step": "list_tools", "id": "w1"}, "expect": {"items": [{"name": "repo", "kind": "cli", "cli": "vcs", "mcp": true, "code_mode": false}]}},
+    {"id": "uses_the_new_alias", "input": {"step": "shell", "id": "w1", "command": "vcs --help >/dev/null && echo ready"}, "expect": {"text": "ready\n", "is_error": false}},
+    {"id": "finds_the_mcp_name", "input": {"step": "search_tools", "id": "w1", "query": "version"}, "expect": {"items": [{"source": "repo", "mcp": "mcp__repo__version", "input_type": "object"}]}},
+    {"id": "calls_the_tool", "input": {"step": "call_tool", "id": "w1", "name": "mcp__repo__version", "prefix": "git version "}, "expect": {"starts_with": true, "is_error": false}},
+    {"id": "removes_the_source", "input": {"step": "remove_tool", "id": "w1", "name": "repo"}, "expect": {"text": "removed"}},
+    {"id": "alias_is_gone", "input": {"step": "shell", "id": "w1", "command": "vcs version 2>/dev/null || echo $?"}, "expect": {"text": "127\n", "is_error": false}},
+    {"id": "operation_is_gone", "input": {"step": "search_tools", "id": "w1", "query": "version"}, "expect": {"items": []}},
+    {"id": "deletes", "accesses": ["inapp", "http", "cli"], "input": {"step": "delete", "id": "w1"}, "expect": {"text": "deleted"}}
+   ]
+  },
+  {
    "id": "workspace",
    "op": "workspace",
    "cases": [
@@ -283,15 +303,6 @@
     {"id": "gets_its_internals", "accesses": ["http", "cli"], "input": {"step": "internals", "id": "w1"}, "expect": {"text": "cache_bytes cache_entries"}},
     {"id": "clones", "input": {"step": "clone", "id": "w1", "to": "w2"}, "expect": {"text": "w2"}},
     {"id": "the_clone_has_the_file", "input": {"step": "shell", "id": "w2", "command": "cat /f"}, "expect": {"text": "one\n", "is_error": false}},
-    {"id": "before_add", "input": {"step": "list_tools", "id": "w1"}, "expect": {"items": []}},
-    {"id": "adds_tools", "input": {"step": "add_tools", "id": "w1", "tools": {"repo": {"source": {"cli": "git"}, "expose": {"cli": "vcs", "mcp": true, "code_mode": false}}}}, "expect": {"text": "added"}},
-    {"id": "lists_tool_sources", "input": {"step": "list_tools", "id": "w1"}, "expect": {"items": [{"name": "repo", "kind": "cli", "cli": "vcs", "mcp": true, "code_mode": false}]}},
-    {"id": "uses_the_new_alias", "input": {"step": "shell", "id": "w1", "command": "vcs --help >/dev/null && echo ready"}, "expect": {"text": "ready\n", "is_error": false}},
-    {"id": "finds_the_mcp_name", "input": {"step": "search_tools", "id": "w1", "query": "version"}, "expect": {"items": [{"source": "repo", "mcp": "mcp__repo__version", "input_type": "object"}]}},
-    {"id": "calls_the_tool", "input": {"step": "call_tool", "id": "w1", "name": "mcp__repo__version", "prefix": "git version "}, "expect": {"starts_with": true, "is_error": false}},
-    {"id": "removes_the_source", "input": {"step": "remove_tool", "id": "w1", "name": "repo"}, "expect": {"text": "removed"}},
-    {"id": "alias_is_gone", "input": {"step": "shell", "id": "w1", "command": "vcs version 2>/dev/null || echo $?"}, "expect": {"text": "127\n", "is_error": false}},
-    {"id": "operation_is_gone", "input": {"step": "search_tools", "id": "w1", "query": "version"}, "expect": {"items": []}},
     {"id": "starts_a_background_job", "input": {"step": "shell", "id": "w2", "command": "sleep 30 &"}, "expect": {"text": "", "is_error": false}},
     {"id": "cancels_its_lines", "input": {"step": "cancel_lines", "id": "w2"}, "expect": {"text": "0"}},
     {"id": "kills_its_jobs", "input": {"step": "kill_jobs", "id": "w2"}, "expect": {"text": "1"}},

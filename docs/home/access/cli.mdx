@@ -242,7 +242,7 @@ echo '{"repoName":"openai/openai-agents-python"}' | \
 
 | Command | Does |
 | --- | --- |
-| `mirage mcp [CONFIG] [-w ID] [-s S] [--all-calls]` | Serve the session's [MCP tools](/home/access/mcp), including [registered tools](/home/access/mcp#individual-tools), over stdio. `--all-calls` adds the [VFS calls](/home/access/mcp#vfs-calls). |
+| `mirage mcp [CONFIG] [-w ID] [-s S] [--all-calls] [--manage-tools]` | Serve [MCP tools](/home/access/mcp) over stdio. `--all-calls` adds [VFS calls](/home/access/mcp#vfs-calls). `--manage-tools` lets the client [add and remove sources](/home/access/mcp#manage-workspace-tools). |
 | `mirage rpc [CONFIG] [-w ID] [-s S]` | Serve [RPC](/home/access/rpc) on stdio. |
 | `mirage ssh-proxy ID` | Carry [SSH](/home/access/ssh#over-https) to workspace `ID` over the server's HTTPS port, for ssh's `ProxyCommand`. |
 | `mirage codex-exec ID [--listen HOST:PORT]` | Serve workspace `ID` on a local port to [`codex exec-server forward`](/home/agents/codex#exec-server-forward). |

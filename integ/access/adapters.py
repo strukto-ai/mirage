@@ -1420,6 +1420,19 @@ class InAppSteps:
         await self.workspaces[wid].decisions.answer(ask, Outcome.DENY)
 
 
+def search_answer(matches: list[Answer]) -> Answer:
+    return {
+        "items": [
+            {
+                "source": m["source"],
+                "mcp": m["mcp"],
+                "input_type": m["inputSchema"]["type"],
+            }
+            for m in matches
+        ]
+    }
+
+
 async def run_steps(
     steps: Any, suite: dict[str, Any], prefix: str, config: dict[str, Any]
 ) -> list[Answer]:
@@ -1523,17 +1536,9 @@ async def run_steps(
             elif kind == "list_tools":
                 answer = {"items": await steps.list_tools(wid)}
             elif kind == "search_tools":
-                matches = await steps.search_tools(wid, step["query"])
-                answer = {
-                    "items": [
-                        {
-                            "source": m["source"],
-                            "mcp": m["mcp"],
-                            "input_type": m["inputSchema"]["type"],
-                        }
-                        for m in matches
-                    ]
-                }
+                answer = search_answer(
+                    await steps.search_tools(wid, step["query"])
+                )
             elif kind == "call_tool":
                 result = await steps.call_tool(wid, step["name"])
                 answer = {
@@ -1610,7 +1615,14 @@ async def run_steps(
 
 
 STEP_OPS = frozenset(
-    {"workspace", "session_admin", "snapshot", "ask", "history"}
+    {
+        "workspace",
+        "tool_sources",
+        "session_admin",
+        "snapshot",
+        "ask",
+        "history",
+    }
 )
 
 
@@ -1770,6 +1782,7 @@ class InAppPython:
             "cancel",
             "session",
             "workspace",
+            "tool_sources",
             "session_admin",
             "snapshot",
             "ask",
@@ -1986,6 +1999,7 @@ class Http:
             "cancel",
             "session",
             "workspace",
+            "tool_sources",
             "session_admin",
             "snapshot",
             "ask",
@@ -2237,6 +2251,7 @@ class Cli:
             "cancel",
             "session",
             "workspace",
+            "tool_sources",
             "session_admin",
             "snapshot",
             "ask",
@@ -2477,10 +2492,21 @@ ALL_CALLS = frozenset({"bytes", "explain"})
 
 class Mcp:
     """MCP over the HTTP endpoint. The ``bytes`` and ``explain`` suites
-    ask for every call (``?calls=all``); the rest take the default list."""
+    ask for every call (``?calls=all``). Only the ``tool_sources`` suite
+    opts in to adding and removing tools."""
 
     name = "mcp"
-    OPS = frozenset({"shell", "tool", "bytes", "explain", "cancel", "session"})
+    OPS = frozenset(
+        {
+            "shell",
+            "tool",
+            "tool_sources",
+            "bytes",
+            "explain",
+            "cancel",
+            "session",
+        }
+    )
 
     def __init__(self, server: Server, scratch: Path) -> None:
         self.server = server
@@ -2489,6 +2515,8 @@ class Mcp:
         query = {"session_id": session} if session else {}
         if op in ALL_CALLS:
             query["calls"] = "all"
+        if op == "tool_sources":
+            query["manage_tools"] = "true"
         url = f"{self.server.d.url}/v1/workspaces/{wid}/mcp" + (
             f"?{urlencode(query)}" if query else ""
         )
@@ -2538,6 +2566,7 @@ class McpStdio(Mcp):
             wid,
             *(["-s", session] if session else []),
             *(["--all-calls"] if suite["op"] in ALL_CALLS else []),
+            *(["--manage-tools"] if suite["op"] == "tool_sources" else []),
         )
         params = StdioServerParameters(
             command=argv[0],
@@ -2571,11 +2600,55 @@ class McpStdio(Mcp):
             )
 
 
+async def mcp_source_case(client: Any, step: dict[str, Any]) -> Answer:
+    kind = step["step"]
+    if kind == "add_tools":
+        result = await client.call_tool("tools_add", {"tools": step["tools"]})
+        assert (
+            not result.is_error and result.content[0].text == "Added tools."
+        ), result
+        return {"text": "added"}
+    if kind == "remove_tool":
+        result = await client.call_tool("tools_remove", {"name": step["name"]})
+        assert (
+            not result.is_error
+            and result.content[0].text == "Removed tool source."
+        ), result
+        return {"text": "removed"}
+    if kind == "call_tool":
+        result = await client.call_tool(step["name"], {})
+        return {
+            "starts_with": result.content[0].text.startswith(step["prefix"]),
+            "is_error": bool(result.is_error),
+        }
+    if kind == "list_tools":
+        result = await client.call_tool("tools_list", {})
+    elif kind == "search_tools":
+        result = await client.call_tool(
+            "tools_search", {"query": step["query"], "mcp": True, "limit": 1}
+        )
+    else:
+        raise ValueError(kind)
+    assert not result.is_error, result
+    body = json.loads(result.content[0].text)
+    assert body == result.structured_content, result
+    return body if kind == "list_tools" else search_answer(body["items"])
+
+
 async def mcp_case(
     server: Server, client: Any, wid: str, op: str, step: dict[str, Any]
 ) -> Answer:
-    if op in ("shell", "session"):
+    if step.get("step") == "mcp_catalog":
+        tools = (await client.list_tools()).tools
+        return {
+            "names": sorted(
+                t.name for t in tools if t.name.startswith("tools_")
+            )
+        }
+    if op in ("shell", "session") or step.get("step") == "shell":
         tool, arguments = "shell", {"command": step["command"]}
+    elif op == "tool_sources":
+        return await mcp_source_case(client, step)
     elif op == "tool":
         tool, arguments = step["tool"], step["arguments"]
     elif op == "explain":

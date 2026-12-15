@@ -15,6 +15,7 @@
 import { stderr } from 'node:process'
 import { format } from 'node:util'
 import { context, propagation } from '@opentelemetry/api'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 import { VERSION } from '@struktoai/mirage-core/version'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import {
@@ -54,7 +55,7 @@ import type {
 import type { JsonValue } from '@struktoai/mirage-core/types'
 import { Session } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { McpToolOperations, OutputProgress } from './progress.ts'
-import { fsError, paramOf } from '../errors.ts'
+import { fsError, HttpError, paramOf } from '../errors.ts'
 import { answered, bodyOf, checked, explanationToDict } from '../io_serde.ts'
 import { VFS_CALLS, schemaOf, type VfsCall } from '../vfs_calls.ts'
 import { MachineName } from '@struktoai/mirage-core/execution/types'
@@ -123,6 +124,122 @@ export const TOOLS: readonly {
   },
 ]
 
+const DISCOVERY_TOOLS: typeof TOOLS = [
+  {
+    name: 'tools_list',
+    description:
+      'List tool sources visible in this session and the interfaces enabled for each one.',
+    annotations: READ_ONLY,
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      required: [],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'tools_search',
+    description:
+      'Find operations and input schemas by keyword. Omit filters for all interfaces or combine them to match any.',
+    annotations: READ_ONLY,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description: 'Search names, descriptions and parameters.',
+          pattern: '\\S',
+          maxLength: 256,
+        },
+        cli: {
+          type: 'boolean',
+          description: 'Include shell commands.',
+        },
+        mcp: {
+          type: 'boolean',
+          description: 'Include individual MCP tools.',
+        },
+        code_mode: {
+          type: 'boolean',
+          description: 'Include Code Mode functions.',
+        },
+        limit: {
+          type: 'integer',
+          description: 'Maximum results. Defaults to 8.',
+          minimum: 1,
+          maximum: 100,
+        },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+  },
+]
+
+const MANAGEMENT_TOOLS: typeof TOOLS = [
+  {
+    name: 'tools_add',
+    description:
+      'Add sources to the running workspace for all sessions. Use the tools map from workspace YAML. Use credential references for secrets.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tools: {
+          type: 'object',
+          description:
+            'Entries keyed by source name, e.g. {"repo":{"source":{"cli":"git"},"expose":{"mcp":true}}}.',
+          minProperties: 1,
+          additionalProperties: {
+            type: 'object',
+            required: ['source'],
+            properties: {
+              source: {
+                type: 'object',
+                description: 'One of cli, mcp, openapi, functions, script or program.',
+                minProperties: 1,
+                maxProperties: 1,
+              },
+              expose: {
+                type: 'object',
+                description: 'Set cli (boolean or alias), mcp or code_mode.',
+              },
+              config: {
+                type: 'object',
+              },
+              machine: {
+                type: 'string',
+              },
+              runtime: {
+                type: ['string', 'null'],
+              },
+            },
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['tools'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'tools_remove',
+    description:
+      'Remove a source and all its operations from the running workspace for all sessions.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: {
+          type: 'string',
+          description: 'Source name from tools_list, independent of the shell alias.',
+          minLength: 1,
+        },
+      },
+      required: ['name'],
+      additionalProperties: false,
+    },
+  },
+]
+
 const EXPLAIN = {
   type: 'boolean',
   description: 'Answer what the call would do instead of doing it.',
@@ -188,10 +305,11 @@ function builtins(names: readonly string[], allCalls: boolean): (typeof TOOLS)[n
 export async function listedTools(
   operations: MirageToolOperations,
   allCalls = false,
+  extra: typeof TOOLS = [],
 ): Promise<Tool[]> {
   const names = await operations.offered()
   const code = names.includes('code_execute') ? operations.codeTool() : undefined
-  const tools: Tool[] = builtins(names, allCalls).map((tool) =>
+  const tools: Tool[] = [...builtins(names, allCalls), ...extra].map((tool) =>
     tool.name === code?.name
       ? {
           name: code.name,
@@ -282,6 +400,8 @@ export interface MirageMcpServerOptions extends MirageToolOperationsOptions {
    * `explain` on `shell` and on each of them, as the HTTP routes do.
    */
   allCalls?: boolean
+  /** Allow trusted clients to manage sources. The daemon supplies its policy-aware handlers. */
+  manageTools?: boolean | Pick<Workspace, 'addTools' | 'removeTool'>
 }
 
 export function createMirageMcpServer(
@@ -289,6 +409,8 @@ export function createMirageMcpServer(
   options: MirageMcpServerOptions = {},
 ): McpServer {
   const session = new Session(workspace, options.sessionId ?? null)
+  const manager = options.manageTools === true ? workspace : options.manageTools
+  const catalog = manager ? [...DISCOVERY_TOOLS, ...MANAGEMENT_TOOLS] : DISCOVERY_TOOLS
   const operations =
     options.operations ??
     new McpToolOperations(
@@ -307,14 +429,16 @@ export function createMirageMcpServer(
   // the session is not offered is "not found", as Python's server says.
   server.server.registerCapabilities({ tools: { listChanged: true } })
   server.server.setRequestHandler('tools/list', async () => ({
-    tools: await listedTools(operations, options.allCalls),
+    tools: await listedTools(operations, options.allCalls, catalog),
   }))
   server.server.setRequestHandler('tools/call', (request, ctx) =>
     context.with(
       propagation.extract(context.active(), ctx.mcpReq._meta ?? {}),
       async (): Promise<CallToolResult> => {
         const name = request.params.name
-        const tool = await resolveTool(operations, name, options.allCalls)
+        const tool =
+          catalog.find((t) => t.name === name) ??
+          (await resolveTool(operations, name, options.allCalls))
         if (tool === undefined) {
           throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Tool ${name} not found`)
         }
@@ -327,6 +451,26 @@ export function createMirageMcpServer(
         const { explain, ...given } = args
         const vfs = options.allCalls ? VFS_TOOLS.get(name) : undefined
         try {
+          if (DISCOVERY_TOOLS.includes(tool)) {
+            const items =
+              name === 'tools_list'
+                ? await operations.list()
+                : await operations.search(String(args.query), args)
+            const payload = { items }
+            return {
+              content: [{ type: 'text', text: JSON.stringify(payload) }],
+              structuredContent: payload,
+            }
+          }
+          if (manager && MANAGEMENT_TOOLS.includes(tool)) {
+            if (name === 'tools_add') {
+              await manager.addTools(args.tools as Parameters<Workspace['addTools']>[0])
+            } else {
+              await manager.removeTool(String(args.name))
+            }
+            const text = name === 'tools_add' ? 'Added tools.' : 'Removed tool source.'
+            return { content: [{ type: 'text', text }] }
+          }
           if ('execute' in tool) {
             const result = await tool.execute(args, ctx.mcpReq.signal)
             return (result.mcp ?? result) as CallToolResult
@@ -365,6 +509,14 @@ export function createMirageMcpServer(
           }
           return await operations.call(name, given, ctx.mcpReq.signal)
         } catch (err) {
+          if (MANAGEMENT_TOOLS.includes(tool)) {
+            getLogger('mirage.server.mcp.server').debug?.(
+              `mcp tool ${name} failed: ${err instanceof Error ? err.name : 'Error'}`,
+            )
+            const reason =
+              err instanceof HttpError ? err.code : 'check the source name and configuration'
+            return { content: [{ type: 'text', text: `${name} failed: ${reason}` }], isError: true }
+          }
           logger.debug('mcp tool %s failed', name, err)
           // A call that failed is a tool result the agent reads, not a
           // protocol error.

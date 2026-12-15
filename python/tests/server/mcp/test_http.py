@@ -15,6 +15,7 @@ from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE
 from mcp.shared.exceptions import MCPError
 from mcp.types import INVALID_PARAMS, CallToolResult
 
+from mirage.policy.types import Deny
 from mirage.server import build_app
 from mirage.server.auth import AuthConfig, AuthMode
 
@@ -64,7 +65,17 @@ async def test_serves_the_tools(tmp_path):
                 "write", {"path": "/a.txt", "content": "hi\n"}
             )
             read = await client.call_tool("read", {"path": "/a.txt"})
-    assert tools == ["edit", "glob", "grep", "ls", "read", "shell", "write"]
+    assert tools == [
+        "edit",
+        "glob",
+        "grep",
+        "ls",
+        "read",
+        "shell",
+        "tools_list",
+        "tools_search",
+        "write",
+    ]
     assert written.is_error is False
     assert read.content[0].text == "     1\thi\n"
 
@@ -132,6 +143,77 @@ async def test_an_unknown_workspace_or_session_is_not_found(tmp_path):
     assert workspace.json()["error"]["message"] == "workspace not found"
     assert session.status_code == 404
     assert session.json()["error"]["message"] == "session not found"
+
+
+@pytest.mark.asyncio
+async def test_mcp_add_applies_workspace_admission_before_install(tmp_path):
+    async with daemon(tmp_path) as (base, app):
+        root = f"{base}/v1/workspaces/{await create_workspace(base)}"
+        args = {"tools": {"repo": {"source": {"cli": "git"}}}}
+        async with Client(f"{root}/mcp?manage_tools=true") as client:
+            with mock.patch.object(
+                app.state.registry,
+                "refusal",
+                return_value=Deny("private-value"),
+            ) as refusal:
+                failed = await client.call_tool("tools_add", args)
+                refusal.assert_awaited_once_with(args, None)
+            assert failed.is_error
+            assert "policy_refused" in failed.content[0].text
+            assert "private-value" not in failed.content[0].text
+            assert (
+                await client.call_tool("tools_list", {})
+            ).structured_content == {"items": []}
+
+
+@pytest.mark.asyncio
+async def test_manage_tools_is_opt_in_and_scoped_to_the_connection(tmp_path):
+    async with daemon(tmp_path) as (base, _):
+        url = f"{base}/v1/workspaces/{await create_workspace(base)}/mcp"
+        block = {
+            "source": {"cli": "git"},
+            "expose": {"cli": "vcs", "mcp": True},
+        }
+        args = {"tools": {"repo": block}}
+        async with (
+            Client(f"{url}?calls=all&manage_tools=true") as manager,
+            Client(f"{url}?calls=all") as reader,
+        ):
+            names = {t.name for t in (await manager.list_tools()).tools}
+            assert {"tools_add", "tools_remove", "vfs_read"} <= names
+            for op, body in [
+                ("tools_add", args),
+                ("tools_remove", {"name": "repo"}),
+            ]:
+                with pytest.raises(MCPError, match="not found"):
+                    await reader.call_tool(op, body)
+            assert not (await manager.call_tool("tools_add", args)).is_error
+            assert (await manager.call_tool("tools_add", args)).is_error
+            result = await reader.call_tool("tools_list", {})
+            payload = json.loads(result.content[0].text)
+            assert result.structured_content == payload
+            assert [row["name"] for row in payload["items"]] == ["repo"]
+            query = {"query": "vcs version", "mcp": True, "limit": 1}
+            match = await reader.call_tool("tools_search", query)
+            (row,) = match.structured_content["items"]
+            assert row["mcp"] == "mcp__repo__version" and "cli" not in row
+            result = await reader.call_tool(row["mcp"], {})
+            assert result.content[0].text.startswith("git version ")
+            assert (
+                await manager.call_tool("tools_remove", {"name": "vcs"})
+            ).is_error
+            assert not (
+                await manager.call_tool("tools_remove", {"name": "repo"})
+            ).is_error
+            assert (
+                await reader.call_tool("tools_search", query)
+            ).structured_content == {"items": []}
+        async with httpx.AsyncClient() as http:
+            for value in ("yes", "false&manage_tools=true"):
+                refused = await http.post(
+                    f"{url}?manage_tools={value}", json={}
+                )
+                assert refused.status_code == 400
 
 
 @pytest.mark.asyncio
@@ -207,7 +289,7 @@ async def test_calls_all_serves_the_vfs_calls_and_explain(tmp_path):
             doctor = await client.call_tool("doctor", {})
         async with httpx.AsyncClient() as http:
             refused = await http.post(f"{url}?calls=some", json={})
-    assert len(names) == 31 and "doctor" in names
+    assert len(names) == 33 and "doctor" in names
     assert [
         f["check"] for f in json.loads(doctor.content[0].text)["items"]
     ] == ["reachable"]
@@ -259,7 +341,7 @@ async def test_the_endpoint_sits_behind_auth(tmp_path, monkeypatch):
             async with Client(transport) as client:
                 tools = (await client.list_tools()).tools
     assert refused.status_code == 401
-    assert len(tools) == 7
+    assert len(tools) == 9
 
 
 @pytest.mark.asyncio

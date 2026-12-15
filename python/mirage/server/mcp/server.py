@@ -35,7 +35,7 @@ from referencing.exceptions import Unresolvable
 from mirage import __version__
 from mirage.core.render.json import compact_json_text
 from mirage.execution.types import MachineName
-from mirage.server.errors import fs_error, param_of
+from mirage.server.errors import HttpError, fs_error, param_of
 from mirage.server.io_serde import (
     answered,
     body_of,
@@ -144,6 +144,135 @@ EXPLAINED_SHELL = Tool(
     input_schema=_explainable(SHELL_INPUT),
 )
 
+DISCOVERY_TOOLS = [
+    Tool(
+        name="tools_list",
+        description=(
+            "List tool sources visible in this session and the interfaces enabled "
+            "for each one."
+        ),
+        annotations=READ_ONLY,
+        input_schema={
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": False,
+        },
+    ),
+    Tool(
+        name="tools_search",
+        description=(
+            "Find operations and input schemas by keyword. Omit filters for all "
+            "interfaces or combine them to match any."
+        ),
+        annotations=READ_ONLY,
+        input_schema={
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Search names, descriptions and parameters.",
+                    "pattern": "\\S",
+                    "maxLength": 256,
+                },
+                "cli": {
+                    "type": "boolean",
+                    "description": "Include shell commands.",
+                },
+                "mcp": {
+                    "type": "boolean",
+                    "description": "Include individual MCP tools.",
+                },
+                "code_mode": {
+                    "type": "boolean",
+                    "description": "Include Code Mode functions.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Maximum results. Defaults to 8.",
+                    "minimum": 1,
+                    "maximum": 100,
+                },
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    ),
+]
+
+MANAGEMENT_TOOLS = [
+    Tool(
+        name="tools_add",
+        description=(
+            "Add sources to the running workspace for all sessions. Use the tools "
+            "map from workspace YAML. Use credential references for secrets."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "tools": {
+                    "type": "object",
+                    "description": (
+                        "Entries keyed by source name, e.g. "
+                        '{"repo":{"source":{"cli":"git"},"expose":{"mcp":true}}}.'
+                    ),
+                    "minProperties": 1,
+                    "additionalProperties": {
+                        "type": "object",
+                        "required": ["source"],
+                        "properties": {
+                            "source": {
+                                "type": "object",
+                                "description": (
+                                    "One of cli, mcp, openapi, functions, script "
+                                    "or program."
+                                ),
+                                "minProperties": 1,
+                                "maxProperties": 1,
+                            },
+                            "expose": {
+                                "type": "object",
+                                "description": (
+                                    "Set cli (boolean or alias), mcp or "
+                                    "code_mode."
+                                ),
+                            },
+                            "config": {"type": "object"},
+                            "machine": {"type": "string"},
+                            "runtime": {"type": ["string", "null"]},
+                        },
+                        "additionalProperties": False,
+                    },
+                }
+            },
+            "required": ["tools"],
+            "additionalProperties": False,
+        },
+    ),
+    Tool(
+        name="tools_remove",
+        description=(
+            "Remove a source and all its operations from the running workspace "
+            "for all sessions."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": (
+                        "Source name from tools_list, independent of the shell "
+                        "alias."
+                    ),
+                    "minLength": 1,
+                }
+            },
+            "required": ["name"],
+            "additionalProperties": False,
+        },
+    ),
+]
+
 DOCTOR_TOOL = Tool(
     name="doctor",
     description=(
@@ -190,16 +319,21 @@ def _builtins(names: tuple[str, ...], all_calls: bool) -> list[Tool]:
 
 
 async def listed_tools(
-    ops: MirageToolOperations, *, all_calls: bool = False
+    ops: MirageToolOperations,
+    *,
+    all_calls: bool = False,
+    extra: tuple[Tool, ...] = (),
 ) -> list[Tool]:
     """List the current session's tools with the agent-facing Code Mode schema.
 
     Args:
         ops (MirageToolOperations): the session's tool table.
         all_calls (bool): include the VFS calls, explain and doctor.
+        extra (tuple[Tool, ...]): additional operations served by this transport.
     """
     names = await ops.offered()
     tools = _builtins(names, all_calls)
+    tools.extend(extra)
     code = ops.code_tool() if "code_execute" in names else None
     if code is not None:
         tools = [
@@ -330,6 +464,7 @@ class MirageMcpServer:
             serve; a streaming table for the session when None. The
             daemon passes one that runs each call through its API.
         all_calls (bool): Also serve the VFS calls and explain.
+        manage_tools (bool): Let trusted clients add and remove workspace sources.
     """
 
     def __init__(
@@ -341,11 +476,13 @@ class MirageMcpServer:
         session_id: str | None = None,
         operations: MirageToolOperations | None = None,
         all_calls: bool = False,
+        manage_tools: bool = False,
     ) -> None:
         session = Session(workspace, session_id)
         self._session = session
         self._workspace = workspace
         self._all_calls = all_calls
+        self._manage_tools = manage_tools
         if operations is not None:
             self._ops = operations
         else:
@@ -370,6 +507,27 @@ class MirageMcpServer:
         """
         return await work
 
+    def _catalog(
+        self, ctx: ServerRequestContext[dict[str, Any]]
+    ) -> tuple[Tool, ...]:
+        if self._can_manage(ctx):
+            return (*DISCOVERY_TOOLS, *MANAGEMENT_TOOLS)
+        return tuple(DISCOVERY_TOOLS)
+
+    def _can_manage(self, ctx: ServerRequestContext[dict[str, Any]]) -> bool:
+        return self._manage_tools
+
+    async def _change_tools(
+        self,
+        ctx: ServerRequestContext[dict[str, Any]],
+        name: str,
+        arguments: dict[str, Any],
+    ) -> None:
+        if name == "tools_add":
+            await self._workspace.add_tools(arguments["tools"])
+        else:
+            await self._workspace.remove_tool(arguments["name"])
+
     async def list_tools(
         self,
         ctx: ServerRequestContext[dict[str, Any]],
@@ -387,7 +545,9 @@ class MirageMcpServer:
                 then the VFS calls when this server serves them.
         """
         return ListToolsResult(
-            tools=await listed_tools(self._ops, all_calls=self._all_calls)
+            tools=await listed_tools(
+                self._ops, all_calls=self._all_calls, extra=self._catalog(ctx)
+            )
         )
 
     async def call_tool(
@@ -416,9 +576,14 @@ class MirageMcpServer:
         Raises:
             MCPError: The tool name is not one this server serves.
         """
-        tool = await resolve_tool(
-            self._ops, params.name, all_calls=self._all_calls
+        catalog = self._catalog(ctx)
+        tool: Tool | MCPTool | None = next(
+            (t for t in catalog if t.name == params.name), None
         )
+        if tool is None:
+            tool = await resolve_tool(
+                self._ops, params.name, all_calls=self._all_calls
+            )
         if tool is None:
             raise MCPError(INVALID_PARAMS, f"Tool {params.name} not found")
         arguments = params.arguments or {}
@@ -428,6 +593,29 @@ class MirageMcpServer:
                 ToolResult(f"Input validation error: {issue[0]}", True)
             )
         try:
+            if tool in DISCOVERY_TOOLS:
+                items = (
+                    await self._ops.list()
+                    if params.name == "tools_list"
+                    else await self._ops.search(**arguments)
+                )
+                payload: dict[str, Any] = {"items": items}
+                return CallToolResult(
+                    content=[
+                        TextContent(
+                            type="text", text=compact_json_text(payload)
+                        )
+                    ],
+                    structured_content=payload,
+                )
+            if tool in MANAGEMENT_TOOLS:
+                await self._change_tools(ctx, params.name, arguments)
+                text = (
+                    "Added tools."
+                    if params.name == "tools_add"
+                    else "Removed tool source."
+                )
+                return _to_mcp(ToolResult(text, False))
             if not isinstance(tool, Tool):
 
                 async def execute() -> ToolResult:
@@ -491,6 +679,18 @@ class MirageMcpServer:
                 )
             return _to_mcp(await self._ops.call(params.name, given))
         except Exception as exc:
+            if tool in MANAGEMENT_TOOLS:
+                logger.debug(
+                    "mcp tool %s failed: %s", params.name, type(exc).__name__
+                )
+                reason = (
+                    exc.code.value
+                    if isinstance(exc, HttpError)
+                    else "check the source name and configuration"
+                )
+                return _to_mcp(
+                    ToolResult(f"{params.name} failed: {reason}", True)
+                )
             logger.debug("mcp tool %s failed", params.name, exc_info=True)
             if isinstance(tool, Tool) and params.name in VFS_TOOLS:
                 return _json(fs_error(exc).record(), True)

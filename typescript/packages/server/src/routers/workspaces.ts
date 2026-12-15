@@ -1043,21 +1043,41 @@ async function killWorkspaceJobs(
 /** Add tools to the running workspace without changing its saved config. */
 async function addTools(
   deps: WorkspaceRoutesDeps,
-  req: RouteRequest<{ Params: WorkspaceIdParams; Body: unknown }>,
+  req: RouteRequest<{ Params: WorkspaceIdParams; Body: Record<string, unknown> }>,
   reply: RouteReply,
 ) {
-  const parsed = AddToolsRequest.safeParse(req.body)
-  if (!parsed.success) throw validationError(parsed.error, req.body)
-  const entry = requireEntry(deps.registry, req.params.id, req.account)
+  await addWorkspaceTools(deps, req.params.id, req.account, req.body)
+  return reply.status(204).send()
+}
+
+/** Validate the caller's tools document before admitting the update. */
+export async function addWorkspaceTools(
+  deps: WorkspaceRoutesDeps,
+  id: string,
+  account: string | null,
+  written: Record<string, unknown>,
+): Promise<void> {
+  const parsed = AddToolsRequest.safeParse(written)
+  if (!parsed.success) throw validationError(parsed.error, written)
+  await installWorkspaceTools(deps, id, account, written as Record<string, JsonValue>, parsed.data)
+}
+
+async function installWorkspaceTools(
+  deps: WorkspaceRoutesDeps,
+  id: string,
+  account: string | null,
+  written: Record<string, JsonValue>,
+  validated: z.infer<typeof AddToolsRequest>,
+): Promise<void> {
+  const entry = requireEntry(deps.registry, id, account)
   const ws = entry.runner.ws
-  let tools = parsed.data.tools
+  let tools = validated.tools
   try {
     checkTools(tools, new Set(ws.machineTable.handles().map((handle) => handle.name)))
   } catch (e) {
-    throw loaderError(e, ['tools'], req.body)
+    throw loaderError(e, ['tools'], written)
   }
-  const written = req.body as Record<string, JsonValue>
-  await admit(deps, req.account, written)
+  await admit(deps, account, written)
   let secrets: Record<string, SecretSource> = {}
   const refs = secretRefs(written)
   if (refs.length > 0) {
@@ -1070,7 +1090,7 @@ async function addTools(
       tools = AddToolsRequest.parse(inlined).tools
       secrets = sources
     } catch (e) {
-      if (e instanceof z.ZodError) throw validationError(e, req.body)
+      if (e instanceof z.ZodError) throw validationError(e, written)
       if (!(e instanceof ResourceError)) throw e
       throw storeRefusal(e)
     }
@@ -1081,7 +1101,6 @@ async function addTools(
   } catch (e) {
     throw refusedBuild(e, 'tools could not be added')
   }
-  return reply.status(204).send()
 }
 
 /** Remove one source by its key in the running workspace. */
@@ -1091,7 +1110,18 @@ async function removeTool(
   reply: RouteReply,
 ) {
   const { id, name } = req.params
-  const entry = requireEntry(deps.registry, id, req.account)
+  await removeWorkspaceTool(deps, id, req.account, name)
+  return reply.status(204).send()
+}
+
+/** Remove a live tool source from the caller's workspace. */
+export async function removeWorkspaceTool(
+  deps: WorkspaceRoutesDeps,
+  id: string,
+  account: string | null,
+  name: string,
+): Promise<void> {
+  const entry = requireEntry(deps.registry, id, account)
   if (!entry.acceptingJobs) throw new HttpError('not_found', 'workspace not found')
   const ws = entry.runner.ws
   try {
@@ -1102,7 +1132,6 @@ async function removeTool(
     }
     throw error
   }
-  return reply.status(204).send()
 }
 
 function setProfile(

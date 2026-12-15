@@ -71,7 +71,7 @@ from mirage.workspace.executor.command.reading import context_words, read_line
 from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.node.admission import resolved
 from mirage.workspace.session.session import SessionState
-from mirage.workspace.tools.constants import TOOL_NAMES
+from mirage.workspace.tools.constants import MCP_TOOL_NAMES, TOOL_NAMES
 from mirage.workspace.types import ExecutionNode
 
 logger = logging.getLogger(__name__)
@@ -701,6 +701,8 @@ def resolve_functions(
         "log",
         "tools",
     }
+    if target == "mcp":
+        taken.update(MCP_TOOL_NAMES)
     seen: set[str] = set()
     for _, fn in operations:
         if target == "codex" and fn.tool is not None:

@@ -1,7 +1,7 @@
 ---
 title: "Mirage as an MCP Server for Coding Agents"
 sidebarTitle: "MCP"
-description: "Connect Claude Code, Cursor, VS Code or Codex to a Mirage workspace over MCP. The agent gets a shell and six file tools over the workspace's files."
+description: "Connect an agent to workspace files, shell commands, Code Mode and tool discovery over MCP."
 icon: /images/mcp-icon.svg
 ---
 
@@ -11,7 +11,8 @@ Every workspace on the Mirage server is an [MCP](https://modelcontextprotocol.io
 http://127.0.0.1:8765/v1/workspaces/{id}/mcp
 ```
 
-An agent gets a shell and six file tools. Register [another MCP server](#individual-tools)
+An agent can use the shell, work with files and [find tools](#manage-workspace-tools).
+Add [another MCP server](#individual-tools)
 to offer its tools through the same connection. If the session can run Python
 on Monty or JavaScript on QuickJS, the agent also gets [`code_execute`](#code_execute)
 to combine calls in a program.
@@ -121,6 +122,10 @@ Mirage's built-in tools return text and set `isError` on failure.
 
 | Tool | Does | Read-only |
 | --- | --- | --- |
+| [`tools_list`](#manage-workspace-tools) | List sources visible to this session. | yes |
+| [`tools_search`](#manage-workspace-tools) | Find operations, their names and input schemas. | yes |
+| [`tools_add`](#manage-workspace-tools) | Add sources to the workspace with management enabled. | |
+| [`tools_remove`](#manage-workspace-tools) | Remove one source with management enabled. | |
 | [`shell`](#shell) | Run a shell line. | |
 | [`read`](#read) | Read a file as numbered lines. | yes |
 | [`write`](#write) | Write a file. | |
@@ -137,6 +142,35 @@ those commands, and `write` and `edit` need a mount the session may write.
 [sandbox](/home/setup/cli/code-mode#the-code_execute-tool). The session must
 be able to run `python3` on Monty or `node` on QuickJS. A tool outside the
 list answers `not found`.
+
+### Manage workspace tools
+
+Use MCP `tools/list` to see callable operations. Call `tools_list` to see
+the sources behind them. Both `tools_list` and `tools_search` return
+`{ "items": [...] }` as JSON text and `structuredContent`.
+
+To let a trusted agent change the workspace, launch the relay with
+`mirage mcp -w demo --manage-tools` or connect to
+`/v1/workspaces/demo/mcp?manage_tools=true`. The flag controls which
+tools the client sees. The server checks the caller’s existing workspace
+access and applies the same rules as the [HTTP API](/home/access/http#add-tools).
+`--all-calls` alone keeps management disabled.
+
+For example, use MCP `tools/call` with these names and arguments in order.
+
+| Name | Arguments |
+| --- | --- |
+| `tools_add` | `{"tools":{"repo":{"source":{"cli":"git"},"expose":{"cli":"vcs","mcp":true}}}}` |
+| `tools_list` | `{}` |
+| `tools_search` | `{"query":"vcs version","mcp":true,"limit":1}` |
+| `mcp__repo__version` | `{}` |
+| `tools_remove` | `{"name":"repo"}` |
+
+Search accepts `cli`, `mcp` and `code_mode` filters. Use the returned
+`mcp` name to call an operation. Refresh `tools/list` after a change.
+Adding or removing a source affects **all sessions** until the workspace
+stops. Edit [workspace YAML](/home/configuration/workspace#tools) to keep
+the change across restarts.
 
 ### Individual tools
 

@@ -47,6 +47,10 @@ from mirage.server.mcp.server import MirageMcpServer
 from mirage.server.metrics import refused
 from mirage.server.registry import WorkspaceEntry, WorkspaceRegistry
 from mirage.server.requests import RequestTable
+from mirage.server.routers.workspaces import (
+    add_workspace_tools,
+    remove_workspace_tool,
+)
 from mirage.types import JsonValue
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.tools.io_text import io_to_str
@@ -226,6 +230,28 @@ class DaemonMcpServer(MirageMcpServer):
         )
         self._entry = entry
 
+    def _can_manage(self, ctx: ServerRequestContext[dict[str, Any]]) -> bool:
+        request = ctx.request
+        return (
+            isinstance(request, Request)
+            and request.query_params.get("manage_tools") == "true"
+        )
+
+    async def _change_tools(
+        self,
+        ctx: ServerRequestContext[dict[str, Any]],
+        name: str,
+        arguments: dict[str, Any],
+    ) -> None:
+        if not isinstance(ctx.request, Request):
+            raise MCPError(INVALID_REQUEST, "not an HTTP request")
+        if name == "tools_add":
+            await add_workspace_tools(ctx.request, self._entry.id, arguments)
+        else:
+            await remove_workspace_tool(
+                ctx.request, self._entry.id, arguments["name"]
+            )
+
     async def hop(self, work: Coroutine[Any, Any, T]) -> T:
         """Run a Session call on the workspace's loop.
 
@@ -313,6 +339,15 @@ class McpEndpoint:
             return
         request = Request(scope, receive)
         workspace_id = request.path_params["workspace_id"]
+        manage = request.query_params.getlist("manage_tools")
+        if manage and manage not in (["true"], ["false"]):
+            response = HttpError(
+                ErrorCode.INVALID_VALUE,
+                "manage_tools must be true or false",
+                param="manage_tools",
+            ).response()
+            await response(scope, receive, send)
+            return
         if request.query_params.get("calls", "tools") not in CALLS:
             refused = HttpError(
                 ErrorCode.INVALID_VALUE,

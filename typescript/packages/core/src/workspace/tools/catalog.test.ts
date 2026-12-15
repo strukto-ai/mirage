@@ -117,6 +117,46 @@ def cancel():
   }
 })
 
+it('qualifies MCP management names only for direct tools', async () => {
+  const names = ['tools_list', 'tools_search', 'tools_add', 'tools_remove']
+  const native = [...names, 'tool_search']
+  const server = await servedMcp(native.map((name) => ({ name, inputSchema: { type: 'object' } })))
+  const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })
+  try {
+    const offered = await ws.tools.offered()
+    expect(names.filter((name) => offered.includes(name))).toEqual([])
+    expect(ws.tools.mcp.size).toBe(0)
+    await ws.registerMcp('vendor', bearerConfig(server))
+    const direct = ws.tools.mcp
+    expect([...direct.keys()].sort()).toEqual(native.map((name) => 'mcp__vendor__' + name).sort())
+    for (const name of native) {
+      const qualified = 'mcp__vendor__' + name
+      const [hit] = await ws.tools.search(qualified, { limit: 1 })
+      expect(hit?.mcp).toBe(qualified)
+      expect(hit?.code_mode).toEqual({ monty: name === 'tool_search' ? qualified : name })
+      expect(direct.get(qualified)?.definition?.name).toBe(qualified)
+      expect((await ws.tools.call(qualified, {})).content[0]?.text).toBe('{}')
+      await expect(ws.tools.call(name, {})).rejects.toThrow('unknown tool')
+    }
+    const program = await ws.tools.codeExecute(
+      'monty',
+      'hits = await tool_search(query="tools_search", limit=1)\n' +
+        'print(hits["tools"][0]["name"])\n' +
+        'print((await mcp__vendor__tool_search())["content"][0]["text"])',
+    )
+    expect(program.content[0]?.text).toBe('tools_search\n{}\n')
+    const agent = await ws.session('agent', {
+      profile: SessionProfile({ commands: { vendor: 'deny' } }),
+    })
+    expect(await agent.tools.search('tools_remove')).toEqual([])
+    await expect(agent.tools.call('mcp__vendor__tools_remove', {})).rejects.toThrow('unknown tool')
+    expect(server.started).toEqual([...native, 'tool_search'])
+  } finally {
+    await ws.close()
+    await server.close()
+  }
+})
+
 it('keeps qualified native names and rechecks access', async () => {
   const server = await servedMcp()
   const ws = new Workspace(

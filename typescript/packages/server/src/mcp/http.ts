@@ -27,7 +27,12 @@ import { HttpError } from '../errors.ts'
 import { InFlight, rpcMessages } from '../inflight.ts'
 import { ioResultToDict } from '../io_serde.ts'
 import type { RequestTable } from '../requests.ts'
-import type { WorkspaceEntry, WorkspaceRegistry } from '../registry.ts'
+import type { WorkspaceEntry } from '../registry.ts'
+import {
+  addWorkspaceTools,
+  removeWorkspaceTool,
+  type WorkspaceRoutesDeps,
+} from '../routers/workspaces.ts'
 import type { RouteApp, RouteReply, RouteRequest } from '../routes.ts'
 import { McpToolOperations, collectExecution, type OutputProgress } from './progress.ts'
 import { createMirageMcpServer } from './server.ts'
@@ -134,17 +139,14 @@ export class McpEndpoint {
       entry: WorkspaceEntry
       session: SessionState
       operations: DaemonToolOperations
-      handlers: Map<boolean, McpHttpHandler>
+      handlers: Map<string, McpHttpHandler>
     }
   >()
 
   /** Tool calls still running, so a client's cancel reaches them. */
   readonly inflight = new InFlight()
 
-  constructor(
-    private readonly registry: WorkspaceRegistry,
-    private readonly jobs: RequestTable,
-  ) {}
+  constructor(private readonly deps: WorkspaceRoutesDeps) {}
 
   private async fetch(
     request: Request,
@@ -152,6 +154,13 @@ export class McpEndpoint {
     account: string | null,
   ): Promise<Response> {
     const url = new URL(request.url)
+    const manage = url.searchParams.getAll('manage_tools')
+    if (manage.length > 1 || !['true', 'false'].includes(manage[0] ?? 'false')) {
+      const refused = new HttpError('invalid_value', 'manage_tools must be true or false', {
+        param: 'manage_tools',
+      })
+      return Response.json(refused.body(), { status: refused.status })
+    }
     if (!Object.hasOwn(CALLS, url.searchParams.get('calls') ?? 'tools')) {
       const refused = new HttpError('invalid_value', 'calls must be one of tools, all', {
         param: 'calls',
@@ -275,9 +284,26 @@ export class McpEndpoint {
       account,
     )
     if (typeof served === 'string') return served
-    const handler = served.handlers.get(CALLS[url.searchParams.get('calls') ?? 'tools'] === true)
-    if (handler === undefined) return 'not found'
-    return { handler, workspaceId, sessionId: served.session.sessionId }
+    const { sessionId } = served.session
+    const allCalls = CALLS[url.searchParams.get('calls') ?? 'tools'] === true
+    const manage = url.searchParams.get('manage_tools') === 'true'
+    const key = JSON.stringify([allCalls, manage, account])
+    let handler = served.handlers.get(key)
+    if (!handler) {
+      handler = createMcpHandler(() =>
+        createMirageMcpServer(served.entry.runner.ws, {
+          operations: served.operations,
+          sessionId,
+          allCalls,
+          manageTools: manage && {
+            addTools: (tools) => addWorkspaceTools(this.deps, workspaceId, account, { tools }),
+            removeTool: (name) => removeWorkspaceTool(this.deps, workspaceId, account, name),
+          },
+        }),
+      )
+      served.handlers.set(key, handler)
+    }
+    return { handler, workspaceId, sessionId }
   }
 
   private async servedFor(
@@ -289,12 +315,12 @@ export class McpEndpoint {
         entry: WorkspaceEntry
         session: SessionState
         operations: DaemonToolOperations
-        handlers: Map<boolean, McpHttpHandler>
+        handlers: Map<string, McpHttpHandler>
       }
     | string
   > {
     await this.dropStale()
-    const entry = this.registry.visible(workspaceId, account)
+    const entry = this.deps.registry.visible(workspaceId, account)
     if (entry === null) return 'workspace not found'
     const ws = entry.runner.ws
     await ws.ensureSessionsLoaded()
@@ -308,13 +334,8 @@ export class McpEndpoint {
     const current = this.served.get(key)
     if (current?.session === session) return current
     await this.forget(key)
-    const operations = new DaemonToolOperations(entry, this.jobs, sessionId)
-    const handlers = new Map(
-      Object.values(CALLS).map((allCalls) => [
-        allCalls,
-        createMcpHandler(() => createMirageMcpServer(ws, { sessionId, operations, allCalls })),
-      ]),
-    )
+    const operations = new DaemonToolOperations(entry, this.deps.registry.jobs, sessionId)
+    const handlers = new Map<string, McpHttpHandler>()
     const served = { entry, session, operations, handlers }
     this.served.set(key, served)
     return served
@@ -324,8 +345,8 @@ export class McpEndpoint {
     for (const [key, served] of [...this.served]) {
       const id = served.entry.id
       const live =
-        this.registry.has(id) &&
-        this.registry.get(id) === served.entry &&
+        this.deps.registry.has(id) &&
+        this.deps.registry.get(id) === served.entry &&
         served.entry.runner.ws.listSessions().includes(served.session)
       if (!live) await this.forget(key)
     }
@@ -343,12 +364,8 @@ export class McpEndpoint {
  * Serve MCP at `/v1/workspaces/:workspaceId/mcp`, behind the app's host
  * check and auth as every other route is.
  */
-export function registerMcpRoutes(
-  app: RouteApp,
-  registry: WorkspaceRegistry,
-  jobs: RequestTable,
-): McpEndpoint {
-  const endpoint = new McpEndpoint(registry, jobs)
+export function registerMcpRoutes(app: RouteApp, deps: WorkspaceRoutesDeps): McpEndpoint {
+  const endpoint = new McpEndpoint(deps)
   app.route({
     method: ['GET', 'POST', 'DELETE'],
     url: MCP_PATH,

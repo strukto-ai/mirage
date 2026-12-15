@@ -10,6 +10,7 @@ from mirage import RAMVFS, MountMode, Workspace, functions_cli
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.server.mcp.server import MirageMcpServer
 from mirage.server.vfs_calls import VFS_CALLS
+from mirage.workspace.tools.constants import MCP_TOOL_NAMES
 from mirage.workspace.tools.tool_operations import MCPTool, ToolResult
 
 
@@ -45,8 +46,46 @@ async def test_lists_the_tools(server):
         "ls",
         "read",
         "shell",
+        "tools_list",
+        "tools_search",
         "write",
     ]
+
+
+@pytest.mark.asyncio
+async def test_catalog_validates_before_changing_the_workspace(workspace):
+    server = MirageMcpServer(workspace, manage_tools=True)
+    async with Client(server.server) as client:
+        tools = (await client.list_tools()).tools
+        assert {t.name for t in tools if t.name.startswith("tools_")} == set(
+            MCP_TOOL_NAMES
+        )
+        for name, args in [
+            ("tools_list", {"session_id": "other"}),
+            ("tools_search", {"query": " "}),
+            ("tools_search", {"query": "git", "limit": 101}),
+            ("tools_search", {"query": "git", "mcp": "false"}),
+            ("tools_add", {"tools": {}}),
+            ("tools_remove", {"name": ""}),
+        ]:
+            assert (await client.call_tool(name, args)).is_error
+        repo = {"source": {"cli": "git"}}
+        invalid = {"source": {"cli": "private-value"}}
+        failed = await client.call_tool(
+            "tools_add", {"tools": {"repo": repo, "bad": invalid}}
+        )
+        assert (
+            failed.is_error and "private-value" not in failed.content[0].text
+        )
+        assert await workspace.tools.list() == []
+        assert not (
+            await client.call_tool("tools_add", {"tools": {"repo": repo}})
+        ).is_error
+        assert (await workspace.tools.list())[0]["name"] == "repo"
+        assert not (
+            await client.call_tool("tools_remove", {"name": "repo"})
+        ).is_error
+        assert await workspace.tools.list() == []
 
 
 @pytest.mark.asyncio
@@ -55,6 +94,8 @@ async def test_read_only_tools_are_annotated(server):
         t.name: t.annotations and t.annotations.read_only_hint
         for t in await list_tools(server)
     }
+    assert annotations["tools_list"] is True
+    assert annotations["tools_search"] is True
     assert annotations["read"] is True
     assert annotations["ls"] is True
     assert annotations["grep"] is True
@@ -219,6 +260,8 @@ async def test_a_profile_narrows_the_tool_list():
         "ls",
         "grep",
         "glob",
+        "tools_list",
+        "tools_search",
     ]
     async with Client(server.server) as client:
         with pytest.raises(MCPError) as caught:
@@ -244,7 +287,7 @@ async def test_code_execute_is_offered_once_a_sandbox_runs_programs(server):
     ws.register_cli("orders", functions_cli(ORDERS))
     coding = MirageMcpServer(ws)
     tools = {t.name: t for t in await list_tools(coding)}
-    assert list(tools)[-1] == "code_execute"
+    assert "code_execute" in tools
     said = (tools["code_execute"].description or "").split("\n")
     assert "Python" in said[1]
     assert "JavaScript" not in tools["code_execute"].description
@@ -298,6 +341,12 @@ def cancel():
             tools = (await client.list_tools()).tools
             visible = [tool for tool in tools if tool.name.startswith("mcp__")]
             assert [tool.name for tool in visible] == ["mcp__orders__quote"]
+            search = await client.call_tool(
+                "tools_search", {"query": "orders"}
+            )
+            assert [
+                row["mcp"] for row in search.structured_content["items"]
+            ] == ["mcp__orders__quote"]
             assert visible[0].description == "Price a shipment."
             assert visible[0].input_schema["required"] == ["weight"]
             assert len(tools) == len({tool.name for tool in tools})
@@ -421,7 +470,7 @@ async def test_all_calls_serves_the_vfs_calls_and_explain(workspace):
     tools = {
         t.name: t.input_schema["properties"] for t in await list_tools(server)
     }
-    assert len(tools) == 7 + len(VFS_CALLS) + 1
+    assert len(tools) == 9 + len(VFS_CALLS) + 1
     assert "explain" in tools["shell"] and "explain" in tools["vfs_write"]
     assert "explain" not in tools["read"]
     await call_tool(server, "vfs_write", {"path": "/a", "data": "aGk="})

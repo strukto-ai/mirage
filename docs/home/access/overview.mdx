@@ -24,16 +24,16 @@ HTTP, MCP, RPC, CLI and SSH connections go through the Mirage server, a FastAPI 
 
 ## What each one exposes
 
-Each way in exposes what its own protocol defines. A dash means the protocol has no such operation.
+A dash marks an unavailable operation. Over MCP, [adding and removing sources](/home/access/mcp#manage-workspace-tools) requires an explicit opt-in.
 
 | | In-app | HTTP | MCP | RPC | CLI | SSH |
 | --- | --- | --- | --- | --- | --- | --- |
 | Create, list, delete workspaces | ✓ | ✓ | – | – | ✓ | – |
-| Add tools | ✓ | ✓ | – | – | ✓ | – |
-| List tool sources | ✓ | ✓ | – | – | ✓ | – |
-| Search tools | ✓ | ✓ | – | – | ✓ | – |
+| Add tools | ✓ | ✓ | ✓ | – | ✓ | – |
+| List tool sources | ✓ | ✓ | ✓ | – | ✓ | – |
+| Search tools | ✓ | ✓ | ✓ | – | ✓ | – |
 | Call a tool | ✓ | ✓ | ✓ | ✓ | ✓ | – |
-| Remove a tool source | ✓ | ✓ | – | – | ✓ | – |
+| Remove a tool source | ✓ | ✓ | ✓ | – | ✓ | – |
 | Create, list, delete sessions | ✓ | ✓ | – | – | ✓ | – |
 | Run a line | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Send stdin to a line | ✓ | ✓ | – | ✓ | ✓ | ✓ |

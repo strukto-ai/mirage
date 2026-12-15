@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import pytest
+from mcp import types
 
 from mirage import MountMode, Workspace, functions_cli
 from mirage.runtime.python.monty import MontyRuntime
@@ -20,7 +21,7 @@ from tests.fixtures.mcp_server import served_mcp
 
 
 @pytest.mark.asyncio
-async def test_search_returns_callable_names_and_schemas():
+async def test_search_returns_callable_names_and_schemas() -> None:
     ws = Workspace({})
     try:
         with pytest.raises(ValueError, match="expose at least one"):
@@ -98,7 +99,7 @@ async def test_search_returns_callable_names_and_schemas():
 
 
 @pytest.mark.asyncio
-async def test_search_uses_the_active_profile_and_interpreters():
+async def test_search_uses_the_active_profile_and_interpreters() -> None:
     ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
     try:
         tree = functions_cli('''
@@ -150,7 +151,55 @@ def cancel():
 
 
 @pytest.mark.asyncio
-async def test_native_search_keeps_qualified_names_and_rechecks_access():
+async def test_mcp_management_names_qualify_only_direct_tools() -> None:
+    names = ["tools_list", "tools_search", "tools_add", "tools_remove"]
+    native = [*names, "tool_search"]
+    tools = [
+        types.Tool(name=name, input_schema={"type": "object"})
+        for name in native
+    ]
+    async with served_mcp(tools) as server:
+        ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+        try:
+            assert not set(names).intersection(await ws.tools.offered())
+            assert not ws.tools.mcp
+            await ws.register_mcp("vendor", server.bearer_config())
+            direct = ws.tools.mcp
+            assert set(direct) == {f"mcp__vendor__{name}" for name in native}
+            for name in native:
+                qualified = f"mcp__vendor__{name}"
+                (hit,) = await ws.tools.search(qualified, limit=1)
+                assert hit["mcp"] == qualified
+                assert hit["code_mode"] == {
+                    "monty": qualified if name == "tool_search" else name
+                }
+                definition = direct[qualified].definition
+                assert definition and definition["name"] == qualified
+                assert (await ws.tools.call(qualified, {})).text == "{}"
+                with pytest.raises(KeyError):
+                    await ws.tools.call(name, {})
+            program = await ws.tools.code_execute(
+                "monty",
+                'hits = await tool_search(query="tools_search", limit=1)\n'
+                'print(hits["tools"][0]["name"])\n'
+                'print((await mcp__vendor__tool_search())["content"][0]["text"])',
+            )
+            assert program.text == "tools_search\n{}\n"
+            agent = await ws.session(
+                "agent", profile={"commands": {"vendor": "deny"}}
+            )
+            assert await agent.tools.search("tools_remove") == []
+            with pytest.raises(KeyError):
+                await agent.tools.call("mcp__vendor__tools_remove", {})
+            assert server.started == [*native, "tool_search"]
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_native_search_keeps_qualified_names_and_rechecks_access() -> (
+    None
+):
     async with served_mcp() as server:
         ws = Workspace(
             {},
@@ -194,7 +243,7 @@ async def test_native_search_keeps_qualified_names_and_rechecks_access():
     "query,limit",
     [(" ", 1), ("x" * 257, 1), ("x", 0), ("x", 101), ("x", True)],
 )
-async def test_search_validates_bounds(query, limit):
+async def test_search_validates_bounds(query: str, limit: int) -> None:
     ws = Workspace({})
     try:
         with pytest.raises(ValueError):

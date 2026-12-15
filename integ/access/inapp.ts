@@ -49,7 +49,14 @@ interface Suite {
   cases: Case[]
 }
 
-const STEP_OPS = new Set(['workspace', 'session_admin', 'snapshot', 'ask', 'history'])
+const STEP_OPS = new Set([
+  'workspace',
+  'tool_sources',
+  'session_admin',
+  'snapshot',
+  'ask',
+  'history',
+])
 const WAITED = 'the line waited for all of its input'
 const STREAM_WAIT_MS = 10_000
 const BESIDE_WAIT_MS = 20_000

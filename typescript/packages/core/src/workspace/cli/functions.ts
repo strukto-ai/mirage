@@ -44,7 +44,7 @@ import { allowed } from '../documentation/render.ts'
 import { contextWords, readLine } from '../executor/command/reading.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
-import { TOOL_NAMES } from '../tools/constants.ts'
+import { MCP_TOOL_NAMES, TOOL_NAMES } from '../tools/constants.ts'
 import { catalog, search } from './discovery.ts'
 import { toolName } from './registry.ts'
 import type { Activity } from '../../utils/activity.ts'
@@ -585,6 +585,7 @@ export function resolveFunctions(
   const table = new Map<string, CLIFunction>()
   const taken = new Set<string>([
     ...TOOL_NAMES,
+    ...(target === 'mcp' ? MCP_TOOL_NAMES : []),
     'tool_search',
     'store',
     'load',

@@ -83,7 +83,17 @@ describe('the MCP endpoint over HTTP', () => {
       arguments: { path: '/a.txt', content: 'hi\n' },
     })
     const read = await client.callTool({ name: 'read', arguments: { path: '/a.txt' } })
-    expect(tools).toEqual(['edit', 'glob', 'grep', 'ls', 'read', 'shell', 'write'])
+    expect(tools).toEqual([
+      'edit',
+      'glob',
+      'grep',
+      'ls',
+      'read',
+      'shell',
+      'tools_list',
+      'tools_search',
+      'write',
+    ])
     expect(written.isError).not.toBe(true)
     expect((read.content as { text: string }[])[0]?.text).toBe('     1\thi\n')
   })
@@ -143,6 +153,70 @@ describe('the MCP endpoint over HTTP', () => {
     expect(await session.json()).toEqual({
       error: { code: 'not_found', message: 'session not found' },
     })
+  })
+
+  it('applies workspace admission before installing tools over MCP', async () => {
+    const { base, app } = await daemon()
+    const root = `${base}/v1/workspaces/${await createWorkspace(base)}`
+    const client = await connect(`${root}/mcp?manage_tools=true`)
+    const args = { tools: { repo: { source: { cli: 'git' } } } }
+    const refusal = vi
+      .spyOn(app.registry, 'refusal')
+      .mockResolvedValueOnce({ kind: 'deny', reason: 'private-value' })
+    const failed = await client.callTool({ name: 'tools_add', arguments: args })
+    expect(refusal).toHaveBeenCalledWith(args, null)
+    expect(failed.isError).toBe(true)
+    const text = (failed.content as { text: string }[])[0]?.text
+    expect(text).toContain('policy_refused')
+    expect(text).not.toContain('private-value')
+    expect(
+      (await client.callTool({ name: 'tools_list', arguments: {} })).structuredContent,
+    ).toEqual({ items: [] })
+  })
+
+  it('keeps tool management opt-in for each connection sharing a session', async () => {
+    const { base } = await daemon()
+    const url = `${base}/v1/workspaces/${await createWorkspace(base)}/mcp`
+    const manager = await connect(`${url}?calls=all&manage_tools=true`)
+    const reader = await connect(`${url}?calls=all`)
+    const repo = { source: { cli: 'git' }, expose: { cli: 'vcs', mcp: true } }
+    const add = { name: 'tools_add', arguments: { tools: { repo } } }
+    const remove = { name: 'tools_remove', arguments: { name: 'repo' } }
+    const names = (await manager.listTools()).tools.map((t) => t.name)
+    expect(names).toEqual(expect.arrayContaining(['tools_add', 'tools_remove', 'vfs_read']))
+    for (const request of [add, remove]) {
+      await expect(reader.callTool(request)).rejects.toThrow(/not found/)
+    }
+    expect((await manager.callTool(add)).isError).not.toBe(true)
+    expect((await manager.callTool(add)).isError).toBe(true)
+    const result = await reader.callTool({ name: 'tools_list', arguments: {} })
+    const payload: unknown = JSON.parse((result.content as { text: string }[])[0]?.text ?? '')
+    expect(result.structuredContent).toEqual(payload)
+    expect(payload).toMatchObject({ items: [{ name: 'repo' }] })
+    const search = {
+      name: 'tools_search',
+      arguments: { query: 'vcs version', mcp: true, limit: 1 },
+    }
+    const match = await reader.callTool(search)
+    const [row] = (match.structuredContent as { items: { mcp: string }[] }).items
+    if (!row) throw new Error('Expected a version tool')
+    expect(row.mcp).toBe('mcp__repo__version')
+    expect(row).not.toHaveProperty('cli')
+    const called = await reader.callTool({ name: row.mcp, arguments: {} })
+    expect((called.content as { text: string }[])[0]?.text).toMatch(/^git version /)
+    expect(
+      (await manager.callTool({ name: 'tools_remove', arguments: { name: 'vcs' } })).isError,
+    ).toBe(true)
+    expect((await manager.callTool(remove)).isError).not.toBe(true)
+    expect((await reader.callTool(search)).structuredContent).toEqual({ items: [] })
+    for (const value of ['yes', 'false&manage_tools=true']) {
+      const refused = await fetch(`${url}?manage_tools=${value}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      })
+      expect(refused.status).toBe(400)
+    }
   })
 
   it('shows live registrations in an existing MCP session', async () => {
@@ -214,7 +288,7 @@ describe('the MCP endpoint over HTTP', () => {
     })
     const text = (result: typeof read): string =>
       (result.content as { text: string }[])[0]?.text ?? ''
-    expect([names.length, names.includes('doctor')]).toEqual([31, true])
+    expect([names.length, names.includes('doctor')]).toEqual([33, true])
     expect(
       (JSON.parse(text(doctor)) as { items: { check: string }[] }).items.map((f) => f.check),
     ).toEqual(['reachable'])
@@ -246,7 +320,7 @@ describe('the MCP endpoint over HTTP', () => {
     })
     const client = await connect(url, auth)
     expect(refused.status).toBe(401)
-    expect((await client.listTools()).tools).toHaveLength(7)
+    expect((await client.listTools()).tools).toHaveLength(9)
   })
 
   it('starts a fresh tool table for a recreated session', async () => {

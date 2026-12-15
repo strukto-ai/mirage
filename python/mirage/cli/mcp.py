@@ -69,6 +69,11 @@ def mcp_cmd(
         "--all-calls",
         help="Also serve each VFS call as a tool, and explain.",
     ),
+    manage_tools: bool = typer.Option(
+        False,
+        "--manage-tools",
+        help="Allow MCP clients to add and remove workspace tool sources.",
+    ),
 ) -> None:
     """Serve a Mirage workspace's MCP tools over stdio.
 
@@ -103,7 +108,13 @@ def mcp_cmd(
     from mirage.server.mcp.relay import relay_stdio  # noqa: PLC0415
 
     relay_workspace(
-        path, workspace_id, session_id, "mcp", relay_stdio, all_calls
+        path,
+        workspace_id,
+        session_id,
+        "mcp",
+        relay_stdio,
+        all_calls=all_calls,
+        manage_tools=manage_tools,
     )
 
 
@@ -149,7 +160,9 @@ def relay_workspace(
     session_id: str | None,
     endpoint: str,
     relay: Callable[[str, Callable[[], str]], Coroutine[Any, Any, None]],
+    *,
     all_calls: bool = False,
+    manage_tools: bool = False,
 ) -> None:
     """Relay this process's stdio to one of a workspace's endpoints.
 
@@ -168,6 +181,7 @@ def relay_workspace(
             relays stdio to a URL, asking for the bearer token on every
             request.
         all_calls (bool): ask the MCP endpoint for the VFS calls too.
+        manage_tools (bool): request tools_add and tools_remove over MCP.
     """
     minted = False
     with make_client() as client:
@@ -196,6 +210,8 @@ def relay_workspace(
         query = {"session_id": session_id} if session_id is not None else {}
         if all_calls:
             query["calls"] = "all"
+        if manage_tools:
+            query["manage_tools"] = "true"
         if query:
             url += f"?{urlencode(query, quote_via=quote)}"
         token = client.token

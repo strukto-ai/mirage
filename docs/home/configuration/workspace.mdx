@@ -167,8 +167,9 @@ Skip the add step for tools already in `workspace.yaml`.
 | [Python](/python/access/in-app#add-tools) | `await ws.add_tools(tools)` | `await ws.remove_tool("deepwiki")` |
 | [TypeScript](/typescript/access/in-app#add-tools) | `await ws.addTools(tools)` | `await ws.removeTool('deepwiki')` |
 | [HTTP](/home/access/http#add-tools) | `POST /v1/workspaces/demo/tools` | `DELETE /v1/workspaces/demo/tools/deepwiki` |
+| [MCP with management enabled](/home/access/mcp#manage-workspace-tools) | `tools_add` with `{"tools": {...}}` | `tools_remove` with `{"name":"deepwiki"}` |
 
-Use a single `tools` block in the CLI file or HTTP body. Pass the map
+Use a single `tools` block in the CLI file, HTTP body or MCP arguments. Pass the map
 inside that block to the SDK. One source may expose many operations.
 Removing it withdraws them all.
 

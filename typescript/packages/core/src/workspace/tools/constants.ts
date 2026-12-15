@@ -20,7 +20,7 @@ export const INTERPRETERS: Readonly<Record<CodeRuntime, string>> = {
   quickjs: 'node',
 }
 
-/** Every tool, in the order the entry points list them. */
+/** The session's built-in tools, in the order the entry points list them. */
 export const TOOL_NAMES = [
   'shell',
   'read',
@@ -31,3 +31,6 @@ export const TOOL_NAMES = [
   'glob',
   'code_execute',
 ] as const
+
+/** Reserve these names for the MCP server even when management is disabled. */
+export const MCP_TOOL_NAMES = ['tools_list', 'tools_search', 'tools_add', 'tools_remove'] as const
