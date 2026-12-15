@@ -108,6 +108,25 @@ describe('treeWalk', () => {
     expect(mount.asked).toEqual([])
   })
 
+  it('releases the previous subtree when the next listing is supplied', async () => {
+    const rows = new Map([['file', new FileStat({ name: 'file', type: FILE })]])
+    const mount = new Mount(null, undefined, rows)
+    const [readdir, stat] = treeWalk(
+      mount.readTree,
+      mount.readdir,
+      mount.stat,
+      false,
+      undefined,
+      2,
+      (path) => (path.virtual === '/m/indexed' ? [] : null),
+    )
+    expect(await readdir(at('/m/scan'))).toEqual(['/m/scan/file'])
+    expect(await readdir(at('/m/indexed'))).toEqual([])
+    await stat(at('/m/scan/file'))
+    expect(mount.levels).toEqual(['/m/scan'])
+    expect(mount.calls).toEqual(['stat /m/scan/file'])
+  })
+
   it('lists and stats the whole walk from one answer', async () => {
     const mount = new Mount(found())
     const [readdir, stat] = mount.walk()

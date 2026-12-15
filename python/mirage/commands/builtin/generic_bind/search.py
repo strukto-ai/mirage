@@ -77,7 +77,7 @@ from mirage.types import (
 from mirage.utils.encoding import bom_of
 from mirage.utils.filetype import BINARY_EXTENSIONS, get_extension
 from mirage.utils.key_prefix import mount_key
-from mirage.utils.path import CycleError, glob_prefix_match
+from mirage.utils.path import CycleError, glob_prefix_match, parent
 from mirage.view.types import LinkView, MountView
 from mirage.workspace.dispatcher.read_batch import READ_AHEAD_BYTES
 from mirage.workspace.dispatcher.search_batch import FileBatch
@@ -465,6 +465,36 @@ def _search_scope(scope: PathSpec, links: LinkView | None) -> bool:
     )
 
 
+def _prunable_scopes(
+    dirs: list[PathSpec], links: LinkView | None, *, rg: bool
+) -> set[str]:
+    """Choose directory roots whose listings belong to just one scope.
+
+    Args:
+        dirs (list[PathSpec]): the directory operands.
+        links (LinkView | None): the namespace's symlink facts.
+        rg (bool): whether to exclude rg's implicit cwd.
+    """
+    scopes = {d.virtual for d in dirs}
+    eligible = scopes.copy()
+    for directory in dirs:
+        if not _search_scope(directory, links) or (
+            rg and is_implicit_cwd(directory)
+        ):
+            eligible.discard(directory.virtual)
+
+        # A listing has no originating operand. Keep overlapping roots on
+        # the ordinary walk so one answer cannot hide another scope.
+        ancestor = directory.virtual
+        while ancestor != "/":
+            ancestor = parent(ancestor)
+            if ancestor in scopes:
+                eligible.discard(ancestor)
+                eligible.discard(directory.virtual)
+                break
+    return eligible
+
+
 def _prune_grep(flags: GrepFlags) -> bool:
     return (
         flags.recursive
@@ -499,26 +529,26 @@ async def _legacy_tree(
     )
     if hits is None:
         return None
-    return _candidate_tree(root, (hit.virtual for hit in hits), links)
+    return _candidate_tree(root.virtual, (hit.virtual for hit in hits), links)
 
 
 def _candidate_tree(
-    root: PathSpec, hits: Iterable[str], links: LinkView | None
+    root: str, hits: Iterable[str], links: LinkView | None
 ) -> dict[str, list[str]] | None:
     """Name the candidate files and the directories that lead to them."""
-    base = root.virtual.rstrip("/") or "/"
+    base = root.rstrip("/") or "/"
     prefix = base.rstrip("/") + "/"
     tree: dict[str, set[str]] = {}
     for child in hits:
         if not child.startswith(prefix) or _linked(links, child):
             return None
         while child != base:
-            parent = child.rpartition("/")[0] or "/"
-            siblings = tree.setdefault(parent, set())
+            folder = parent(child)
+            siblings = tree.setdefault(folder, set())
             if child in siblings:
                 break
             siblings.add(child)
-            child = parent
+            child = folder
     return {folder: sorted(children) for folder, children in tree.items()}
 
 
@@ -547,7 +577,7 @@ async def _search_batches(
     links: LinkView | None,
     terms: SearchTerms,
     *,
-    prune: bool,
+    prune_scopes: set[str],
     redirected: bool,
 ) -> dict[str, FileBatch]:
     """Ask once per distinct scope, sharing one allowance across operands."""
@@ -565,7 +595,7 @@ async def _search_batches(
             whole_word=terms.whole_word,
             ignore_case=terms.ignore_case,
             inline_bytes=allowance,
-            prune=prune and not terms.reads_binary,
+            prune=scope.virtual in prune_scopes and not terms.reads_binary,
         )
         if batch is not None:
             batches[scope.virtual] = batch
@@ -704,7 +734,7 @@ class SearchInputs:
     retained_stat: Callable[[PathSpec], Awaitable[FileStat | None]] | None = (
         None
     )
-    listing: Callable[[PathSpec], Awaitable[list[str] | None]] | None = None
+    listing: Callable[[PathSpec], list[str] | None] | None = None
 
     def walk(
         self, whole: bool, *, subtree_limit: int | None = None
@@ -715,11 +745,8 @@ class SearchInputs:
             self.files.stat,
             whole,
             subtree_limit=subtree_limit,
+            listing_for=self.listing,
         )
-
-        async def listed(path: PathSpec) -> list[str]:
-            names = None if self.listing is None else await self.listing(path)
-            return await readdir(path) if names is None else names
 
         async def stated(path: PathSpec) -> FileStat:
             row = (
@@ -729,10 +756,7 @@ class SearchInputs:
             )
             return await stat(path) if row is None else row
 
-        return (
-            readdir if self.listing is None else listed,
-            stat if self.retained_stat is None else stated,
-        )
+        return readdir, stat if self.retained_stat is None else stated
 
 
 async def search_inputs(
@@ -745,7 +769,7 @@ async def search_inputs(
     """Bind grep's or rg's walker and matcher to one search of each scope.
 
     A grouped answer can supply contents and stat rows through the dispatcher.
-    A complete tree answer can also replace the listings for one operand.
+    A complete tree answer can also replace listings within its scope.
     Otherwise the normal walk still visits directories and applies its filters.
     A declined grouped query leaves the scope to the existing search hooks.
     """
@@ -817,51 +841,83 @@ async def search_inputs(
     )
     root = dirs[0] if len(paths) == 1 and dirs else None
     redirected = current_caller().output_file is not None
-    explicit_tree = (
-        root is not None and _search_scope(root, links) and not redirected
-    )
-    prune = (
-        explicit_tree
-        and root is not None
-        and (grep_tree or (grep is None and not is_implicit_cwd(root)))
+    prune_scopes = (
+        _prunable_scopes(dirs, links, rg=grep is None)
+        if not redirected and (grep is None or grep_tree)
+        else set()
     )
     batches = (
         await _search_batches(
-            files, dirs, links, terms, prune=prune, redirected=redirected
+            files,
+            dirs,
+            links,
+            terms,
+            prune_scopes=prune_scopes,
+            redirected=redirected,
         )
         if grouped and terms is not None
         else {}
     )
-    tree = None
-    tree_batch = None if root is None else batches.get(root.virtual)
-    if root is not None and explicit_tree:
-        if tree_batch is not None and tree_batch.covers_tree:
-            tree = _candidate_tree(root, tree_batch.paths, links)
-        elif tree_batch is None and legacy and grep is not None and grep_tree:
-            tree = await _legacy_tree(
-                files, root, grep, fl, texts, terms, links
-            )
 
-    if index_only and root is not None and tree_batch is None and tree is None:
+    legacy_tree = None
+    tree_batch = None if root is None else batches.get(root.virtual)
+    if (
+        root is not None
+        and tree_batch is None
+        and root.virtual in prune_scopes
+        and legacy
+        and grep is not None
+        and grep_tree
+    ):
+        legacy_tree = await _legacy_tree(
+            files, root, grep, fl, texts, terms, links
+        )
+
+    if (
+        index_only
+        and root is not None
+        and tree_batch is None
+        and legacy_tree is None
+    ):
         raise UsageError(f"{name}: {WalkLimitError(root, 0)}")
 
     budget = YieldBudget()
+    named = {p.virtual for p in paths} - {p.virtual for p in dirs}
+    tree_batches = {
+        scope: batch
+        for scope, batch in batches.items()
+        if scope in prune_scopes and batch.covers_tree
+    }
+    cached_scope = None
+    cached_tree = None
 
-    async def listing(path: PathSpec) -> list[str] | None:
-        await budget.run()
-        if tree is None or (
-            tree_batch is not None and not tree_batch.covers_tree
-        ):
+    def listing(path: PathSpec) -> list[str] | None:
+        nonlocal cached_scope, cached_tree
+        if legacy_tree is not None:
+            return legacy_tree.get(path.virtual, [])
+        scope = path.virtual
+        while scope != "/" and scope not in tree_batches:
+            scope = parent(scope)
+        batch = tree_batches.get(scope)
+        if batch is None or path.virtual in named or not batch.covers_tree:
+            cached_scope = None
+            cached_tree = None
             return None
-        return tree.get(path.virtual, [])
+        if cached_scope != scope:
+            # Release the previous listings before building the next tree.
+            cached_tree = None
+            cached_scope = scope
+            cached_tree = _candidate_tree(scope, batch.paths, links)
+        if cached_tree is None:
+            return None
+        return cached_tree.get(path.virtual, [])
 
-    pruned = listing if tree is not None else None
-    if terms is None or (tree is not None and tree_batch is None):
+    pruned = listing if legacy_tree is not None or tree_batches else None
+    if terms is None or legacy_tree is not None:
         return SearchInputs(files, read, listing=pruned)
 
     drops_mark = isinstance(f, RgFlags) and f.encoding != "none"
     needs_size = isinstance(f, RgFlags) and f.max_filesize is not None
-    named = {p.virtual for p in paths} - {p.virtual for p in dirs}
     missed_scopes = [d for d in dirs if d.virtual not in batches]
     misses = (
         await ruled_out(files, ctx, missed_scopes, named, fallback)
