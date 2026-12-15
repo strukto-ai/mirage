@@ -157,7 +157,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
                 extents: true,
             };
             let dialect = if git { Dialect::Posix } else { Dialect::Grep };
-            let compiled = Regex::compile_lines(&patterns, &options, dialect, Lookup::Needles)
+            let compiled = Regex::compile_lines(&patterns, &options, dialect, Lookup::Legacy)
                 .map_err(StreamError::new)?;
             Matcher::Lines {
                 regex: Box::new(compiled.regex),

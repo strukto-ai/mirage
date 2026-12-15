@@ -14,6 +14,7 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import Literal
 
 from pydantic import TypeAdapter
 
@@ -21,6 +22,8 @@ from mirage.commands.builtin.grep_binary import GrepFlags
 from mirage.commands.builtin.rg_search import RgFlags
 from mirage.rs.stream import OpenStream
 from mirage.types import ReaddirFn, ReadStreamFn, StatFn
+
+SearchLookup = Literal["none", "legacy", "grouped"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,7 +53,7 @@ class SearchInputs:
 class SearchBinding:
     """Select readers from the compiled query without sharing its stream."""
 
-    indexed: bool
+    lookup: SearchLookup
     inputs: Callable[
         [GrepFlags | RgFlags, CompiledHints | None, str | None],
         Awaitable[SearchInputs],

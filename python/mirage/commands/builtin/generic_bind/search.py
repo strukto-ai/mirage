@@ -30,6 +30,7 @@ from mirage.commands.builtin.grep_pushdown import (
     SearchBinding,
     SearchHints,
     SearchInputs,
+    SearchLookup,
 )
 from mirage.commands.builtin.rg_search import RgFlags
 from mirage.commands.builtin.types import SearchTerms
@@ -660,24 +661,34 @@ async def ruled_out(
     return misses
 
 
+def search_lookup(files: CommandFiles, ctx: Context) -> SearchLookup:
+    if files.answers("search_files"):
+        return "grouped"
+    if (
+        files.answers("files_containing")
+        or files.answers("lines_containing")
+        or crosses_mounts(ctx)
+    ):
+        return "legacy"
+    return "none"
+
+
 def search_binding(
     files: CommandFiles, paths: list[PathSpec], ctx: Context
 ) -> SearchBinding | None:
     if not paths:
         return None
-    indexed = (
-        files.answers("search_files")
-        or files.answers("files_containing")
-        or files.answers("lines_containing")
-        or crosses_mounts(ctx)
+    lookup = search_lookup(files, ctx)
+    return SearchBinding(
+        lookup, partial(search_inputs, files, paths, ctx, lookup)
     )
-    return SearchBinding(indexed, partial(search_inputs, files, paths, ctx))
 
 
 async def search_inputs(
     files: CommandFiles,
     paths: list[PathSpec],
     ctx: Context,
+    lookup: SearchLookup,
     f: GrepFlags | RgFlags,
     hints: CompiledHints | None,
     fixed_pattern: str | None,
@@ -739,7 +750,7 @@ async def search_inputs(
         links if grep is not None and grep.dereference else None,
         ctx.charge_walk_read,
     )
-    grouped = files.answers("search_files")
+    grouped = lookup == "grouped"
     legacy = files.answers("files_containing")
     narrows = legacy or crosses_mounts(ctx)
     lines = files.answers("lines_containing")

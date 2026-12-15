@@ -571,7 +571,10 @@ export async function rgGeneric(
     let refusedOperands: ReadonlySet<string> = new Set()
     if (binding !== undefined) {
       const hints =
-        pat !== null && binding.indexed && canUseIndex(f) && fl.asPaths('file').length === 0
+        pat !== null &&
+        binding.lookup !== 'none' &&
+        canUseIndex(f) &&
+        fl.asPaths('file').length === 0
           ? compiledHints(pat.stream)
           : null
       const inputs = await binding.inputs(f, hints, null)

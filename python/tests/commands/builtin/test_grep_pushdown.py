@@ -25,12 +25,12 @@ def test_short_alternative_prevents_filtering() -> None:
         ("café", re.I, True, True, None),
         ("ada", re.I, True, True, (("ada",), True)),
         ("sun", re.I, True, True, None),
-        ("sun", re.I | re.ASCII, True, True, (("sun",), False)),
+        ("sun", re.I | re.ASCII, True, True, (("sun",), True)),
         ("tie", re.I, True, True, None),
         ("TIE", re.I, True, True, None),
         ("ada\ntie", re.I, True, True, None),
         ("tie", 0, True, False, (("tie",), True)),
-        ("tie", re.I | re.ASCII, True, True, (("tie",), False)),
+        ("tie", re.I | re.ASCII, True, True, (("tie",), True)),
     ],
 )
 def test_legacy_hints_only_include_safe_terms(pattern, flags, w, i, expected):
@@ -42,7 +42,7 @@ def test_legacy_hints_only_include_safe_terms(pattern, flags, w, i, expected):
         parse_flags(view, False),
         pattern,
         not flags & re.ASCII,
-        search_hints=True,
+        lookup="legacy",
     )
     stream, _ = open_grep(config)
     try:

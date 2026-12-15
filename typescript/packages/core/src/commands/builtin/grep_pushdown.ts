@@ -29,6 +29,8 @@ const DEC = new TextDecoder()
 export type SearchHints = z.infer<typeof SearchHints>
 export type CompiledHints = z.infer<typeof HINTS>
 
+export type SearchLookup = 'none' | 'legacy' | 'grouped'
+
 export interface SearchInputs {
   readonly read: ReadStreamFn
   readonly readdir: ReaddirFn
@@ -38,7 +40,7 @@ export interface SearchInputs {
 
 /** Select readers from the compiled query without sharing its stream. */
 export interface SearchBinding {
-  readonly indexed: boolean
+  readonly lookup: SearchLookup
   readonly inputs: (
     flags: GrepFlags | RgFlags,
     hints: CompiledHints | null,

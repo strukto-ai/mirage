@@ -48,9 +48,9 @@ impl SearchMetadata {
     pub(crate) fn for_index(
         grouped: Option<SearchHints>,
         legacy: Option<SearchHints>,
-        unicode_words: bool,
+        word_index: bool,
     ) -> Self {
-        let normalize = |hint: SearchHints| hint.for_index(unicode_words);
+        let normalize = |hint: SearchHints| hint.for_index(word_index);
         let grouped = grouped.and_then(normalize);
         let legacy = legacy.and_then(normalize);
         Self {
@@ -61,12 +61,11 @@ impl SearchMetadata {
 }
 
 impl SearchHints {
-    // A byte boundary can split a Unicode word. And -w checks the characters
-    // outside the match, so it accepts "foo-" in "foo--" where a word index
-    // may not. Only request whole words when both boundaries are safe.
-    fn for_index(mut self, unicode_words: bool) -> Option<Self> {
+    // -w checks the characters outside the match, so it accepts "foo-"
+    // in "foo--" where a word index may not. Check both ends of every term.
+    fn for_index(mut self, word_index: bool) -> Option<Self> {
         if self.whole_word {
-            self.whole_word = unicode_words
+            self.whole_word = word_index
                 && self.texts.iter().all(|text| {
                     text.chars().next().is_some_and(word_char)
                         && text.chars().next_back().is_some_and(word_char)

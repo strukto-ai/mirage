@@ -119,11 +119,13 @@ pub(crate) struct Compiled {
     pub(crate) grouped: Option<SearchHints>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Lookup {
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Lookup {
+    #[default]
     None,
-    Needles,
-    Search,
+    Legacy,
+    Grouped,
 }
 
 impl Automata {
@@ -378,8 +380,9 @@ impl Regex {
     pub(crate) fn compile_search(
         patterns: &[Vec<u8>],
         options: &Options,
+        lookup: Lookup,
     ) -> Result<Compiled, String> {
-        Self::compile_lines(patterns, options, Dialect::Grep, Lookup::Search)
+        Self::compile_lines(patterns, options, Dialect::Grep, lookup)
     }
 
     fn compile_lines(
@@ -415,7 +418,7 @@ impl Regex {
         let needles = (lookup != Lookup::None)
             .then(|| posix::needles(&select_asts, options.ignore_case, options.utf8))
             .flatten();
-        let grouped = if lookup == Lookup::Search && options.ignore_case && options.utf8 {
+        let grouped = if lookup == Lookup::Grouped && options.ignore_case && options.utf8 {
             hints::grep_literals(&selects, options.word || options.line)
         } else {
             None

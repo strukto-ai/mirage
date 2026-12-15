@@ -352,26 +352,25 @@ async def grep_generic(
     if never_match:
         f = replace(f, fixed_string=False)
     utf8 = utf8_locale(ctx.env)
-    indexed = (
-        binding is not None
-        and binding.indexed
+    lookup = (
+        binding.lookup
+        if binding is not None
         and not f.invert
         and not never_match
         and not fl.as_paths("file")
+        else "none"
     )
     stream, warning = open_grep(
-        stream_config(
-            f, None if never_match else pattern, utf8, search_hints=indexed
-        )
+        stream_config(f, None if never_match else pattern, utf8, lookup=lookup)
     )
     refused_operands: frozenset[str] = frozenset()
     if binding is not None:
         try:
             inputs = await binding.inputs(
                 f,
-                compiled_hints(stream) if indexed else None,
+                compiled_hints(stream) if lookup != "none" else None,
                 pattern
-                if indexed and f.fixed_string and not f.ignore_case
+                if lookup != "none" and f.fixed_string and not f.ignore_case
                 else None,
             )
         except BaseException:

@@ -764,7 +764,7 @@ async def rg_generic(
             hints = (
                 compiled_hints(pat.stream)
                 if pat is not None
-                and binding.indexed
+                and binding.lookup != "none"
                 and can_use_index(f)
                 and not fl.as_paths("file")
                 else None

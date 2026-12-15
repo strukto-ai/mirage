@@ -286,16 +286,15 @@ export async function grepGeneric(
     ]
   if (resolution.neverMatch) f.fixedString = false
   const utf8 = utf8Locale(ctx.env)
-  const indexed =
-    binding?.indexed === true &&
-    !f.invert &&
-    !resolution.neverMatch &&
-    fl.asPaths('file').length === 0
+  const lookup =
+    binding !== undefined && !f.invert && !resolution.neverMatch && fl.asPaths('file').length === 0
+      ? binding.lookup
+      : 'none'
   let searcher: OpenStream
   let warning: Uint8Array
   try {
     const [opened, warnings] = await openGrep(
-      streamConfig(f, resolution.neverMatch ? null : resolution.pattern, utf8, indexed),
+      streamConfig(f, resolution.neverMatch ? null : resolution.pattern, utf8, lookup),
     )
     searcher = opened
     warning = fl.asBool('unix_byte_offsets')
@@ -310,8 +309,8 @@ export async function grepGeneric(
     try {
       const inputs = await binding.inputs(
         f,
-        indexed ? compiledHints(searcher) : null,
-        indexed && f.fixedString && !f.ignoreCase ? resolution.pattern : null,
+        lookup !== 'none' ? compiledHints(searcher) : null,
+        lookup !== 'none' && f.fixedString && !f.ignoreCase ? resolution.pattern : null,
       )
       read = inputs.read
       readdir = inputs.readdir

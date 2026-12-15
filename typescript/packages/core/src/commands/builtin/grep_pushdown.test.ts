@@ -35,18 +35,18 @@ describe('legacy hints', () => {
     ['café', 'iu', true, true, null],
     ['ada', 'iu', true, true, [['ada'], true]],
     ['sun', 'iu', true, true, null],
-    ['sun', 'i', true, true, [['sun'], false]],
+    ['sun', 'i', true, true, [['sun'], true]],
     ['tie', 'iu', true, true, null],
     ['TIE', 'iu', true, true, null],
     ['ada\ntie', 'iu', true, true, null],
     ['tie', 'u', true, false, [['tie'], true]],
-    ['tie', 'i', true, true, [['tie'], false]],
+    ['tie', 'i', true, true, [['tie'], true]],
   ])('asks %j (flags %j)', async (pattern, flags, w, i, expected) => {
     const view = new FlagView(
       { extended_regexp: true, word_regexp: w, ignore_case: i },
       specOf('grep'),
     )
-    const config = streamConfig(parseFlags(view), pattern, flags.includes('u'), true)
+    const config = streamConfig(parseFlags(view), pattern, flags.includes('u'), 'legacy')
     const [stream] = await openGrep(config)
     try {
       const hint = compiledHints(stream).legacy

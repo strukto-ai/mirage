@@ -20,6 +20,7 @@ from mirage.commands.builtin.grep_binary import (
     GrepFlags,
     group_line,
 )
+from mirage.commands.builtin.grep_pushdown import SearchLookup
 from mirage.commands.builtin.types import RegexSyntax
 from mirage.commands.errors import UsageError
 from mirage.io.async_line_iterator import SharedInput
@@ -46,7 +47,7 @@ def stream_config(
     pattern: str | None,
     utf8: bool,
     *,
-    search_hints: bool = False,
+    lookup: SearchLookup = "none",
 ) -> dict[str, JsonValue]:
     """The mirage-rs grep stream's configuration for a command line.
 
@@ -55,7 +56,7 @@ def stream_config(
         pattern (str | None): the newline-separated pattern list, None
             for a -f list of no patterns, which matches nothing.
         utf8 (bool): lines are text under a UTF-8 locale.
-        search_hints (bool): collect index hints while compiling the patterns.
+        lookup (SearchLookup): the index to prepare hints for.
     """
     patterns = [] if pattern is None else encode_text(pattern).split(b"\n")
     if f.fixed_string:
@@ -69,7 +70,7 @@ def stream_config(
     separator = group_line(f)
     return {
         "patterns": [latin1(part) for part in patterns],
-        "search_hints": search_hints,
+        "lookup": lookup,
         "syntax": syntax,
         "ignore_case": f.ignore_case,
         "word": f.whole_word,

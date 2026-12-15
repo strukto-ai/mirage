@@ -8,7 +8,7 @@ use crate::commands::builtin::utils::number;
 use crate::commands::spec::scan_grammar::{self, Typed, Values};
 use crate::constants::MAX_HELD;
 use crate::utils::regex::hints::{SearchHints, SearchMetadata};
-use crate::utils::regex::{Options, Regex, STEPS, Step, Syntax};
+use crate::utils::regex::{Lookup, Options, Regex, STEPS, Step, Syntax};
 use crate::{PIECE, Stream, StreamError, parse_config, quoted};
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Default)]
@@ -28,7 +28,7 @@ struct Config {
     patterns: Vec<Vec<u8>>,
     syntax: Syntax,
     #[serde(default)]
-    search_hints: bool,
+    lookup: Lookup,
     #[serde(default)]
     ignore_case: bool,
     #[serde(default)]
@@ -77,6 +77,13 @@ struct Config {
 }
 
 impl Config {
+    // Legacy files_containing receives grep's -w request even in the C
+    // locale. A grouped index can use Unicode tokens, which would miss
+    // NEEDLE in NEEDLEſ. Use substrings there, including on a decline.
+    fn can_use_word_index(&self) -> bool {
+        self.utf8 || self.line || self.lookup == Lookup::Legacy
+    }
+
     fn summary(&self) -> bool {
         self.count || self.quiet || self.files_with_matches || self.files_without_match
     }
@@ -400,13 +407,9 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         terminator,
         extents: config.only_matching,
     };
-    let compiled = if config.search_hints {
-        Regex::compile_search(&config.patterns, &options)
-    } else {
-        Regex::compile(&config.patterns, &options)
-    }
-    .map_err(StreamError::new)?;
-    let words = if config.search_hints && (config.word || config.line) {
+    let compiled = Regex::compile_search(&config.patterns, &options, config.lookup)
+        .map_err(StreamError::new)?;
+    let words = if config.lookup != Lookup::None && (config.word || config.line) {
         config
             .patterns
             .iter()
@@ -425,7 +428,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         None
     };
     let legacy = words.or_else(|| SearchHints::substrings(compiled.needles?, config.ignore_case));
-    let search = SearchMetadata::for_index(compiled.grouped, legacy, config.utf8 || config.line);
+    let search = SearchMetadata::for_index(compiled.grouped, legacy, config.can_use_word_index());
     let mut stderr = Vec::new();
     for warning in compiled.warnings {
         stderr.extend_from_slice(b"grep: warning: ");
@@ -1142,7 +1145,7 @@ impl Stream for Grep {
     /// Before the first input, the compiled hints. During a search,
     /// `positioned` is the byte past -m's last selected line if reached.
     fn metadata(&self, out: &mut Vec<u8>) {
-        if self.config.search_hints && self.input.is_none() {
+        if self.config.lookup != Lookup::None && self.input.is_none() {
             serde_json::to_writer(out, &self.search).expect("grep hints serialize");
             return;
         }
@@ -1181,7 +1184,7 @@ mod tests {
                 "syntax": syntax,
                 "utf8": true,
                 "ignore_case": true,
-                "search_hints": true,
+                "lookup": "grouped",
             });
             let hints = metadata(config);
             assert_eq!(hints["legacy"], Value::Null);
@@ -1202,17 +1205,19 @@ mod tests {
     }
 
     #[test]
-    fn grep_never_asks_a_word_index_for_a_byte_or_punctuation_boundary() {
-        for (text, utf8, whole) in [
-            ("NEEDLE", false, false),
-            ("foo!", true, false),
-            ("alpha", true, true),
+    fn grep_word_hints_respect_the_index_contract() {
+        for (lookup, text, utf8, whole) in [
+            ("legacy", "NEEDLE", false, true),
+            ("grouped", "NEEDLE", false, false),
+            ("legacy", "foo!", false, false),
+            ("grouped", "foo!", true, false),
+            ("grouped", "alpha", true, true),
         ] {
             let hints = metadata(json!({
                 "patterns":[text], "syntax":"fixed", "word":true,
-                "ignore_case":true, "utf8":utf8, "search_hints":true,
+                "ignore_case":true, "utf8":utf8, "lookup":lookup,
             }));
-            assert_eq!(hints["legacy"]["whole_word"], whole, "{text}");
+            assert_eq!(hints["legacy"]["whole_word"], whole, "{lookup} {text}");
             assert_eq!(hints["grouped"], Value::Null);
         }
     }
@@ -1227,7 +1232,7 @@ mod tests {
             "word": true,
         });
         assert_eq!(metadata(config.clone()), json!({"positioned": null}));
-        config["search_hints"] = json!(true);
+        config["lookup"] = json!("grouped");
         assert_eq!(
             metadata(config.clone()),
             json!({

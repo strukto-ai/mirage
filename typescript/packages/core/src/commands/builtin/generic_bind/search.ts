@@ -39,7 +39,13 @@ import { OPERAND_CONCURRENCY } from '../constants.ts'
 import type { GrepFlags } from '../grep_binary.ts'
 import { UsageError } from '../../errors.ts'
 import { isImplicitCwd, type RgFlags } from '../generic/rg.ts'
-import type { CompiledHints, SearchHints, SearchInputs, SearchBinding } from '../grep_pushdown.ts'
+import type {
+  CompiledHints,
+  SearchHints,
+  SearchInputs,
+  SearchBinding,
+  SearchLookup,
+} from '../grep_pushdown.ts'
 import type { SearchTerms } from '../types.ts'
 import {
   crossesMounts,
@@ -528,21 +534,24 @@ export async function ruledOut(
   }
 }
 
+function searchLookup(files: CommandFiles, ctx: Context): SearchLookup {
+  if (files.answers('search_files')) return 'grouped'
+  if (files.answers('files_containing') || files.answers('lines_containing') || crossesMounts(ctx))
+    return 'legacy'
+  return 'none'
+}
+
 export function searchBinding(
   files: CommandFiles,
   paths: PathSpec[],
   ctx: Context,
 ): SearchBinding | undefined {
   if (paths.length === 0) return undefined
-  const indexed =
-    files.answers('search_files') ||
-    files.answers('files_containing') ||
-    files.answers('lines_containing') ||
-    crossesMounts(ctx)
+  const lookup = searchLookup(files, ctx)
   return {
-    indexed,
+    lookup,
     inputs: (flags, hints, fixedPattern) =>
-      searchInputs(files, paths, ctx, flags, hints, fixedPattern),
+      searchInputs(files, paths, ctx, lookup, flags, hints, fixedPattern),
   }
 }
 
@@ -557,6 +566,7 @@ async function searchInputs(
   files: CommandFiles,
   paths: PathSpec[],
   ctx: Context,
+  lookup: SearchLookup,
   f: GrepFlags | RgFlags,
   hints: CompiledHints | null,
   fixedPattern: string | null,
@@ -603,7 +613,7 @@ async function searchInputs(
     grep?.dereference === true ? links : undefined,
     ctx.chargeWalkRead,
   )
-  const grouped = files.answers('search_files')
+  const grouped = lookup === 'grouped'
   const legacy = files.answers('files_containing')
   const narrows = legacy || crossesMounts(ctx)
   const lines = files.answers('lines_containing')
