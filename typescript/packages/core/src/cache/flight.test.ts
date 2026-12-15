@@ -186,44 +186,53 @@ describe('StreamFlight', () => {
     }
   })
 
-  it('aborts the last reader before its pending replay write completes', async () => {
-    const source = new Source(['a'.repeat(MEMORY_LIMIT + 1), 'b'])
-    const { flight: shared } = flight(source, 0)
-    const stop = new AbortController()
-    const fast = shared.reader(stop.signal)
-    const slow = shared.reader()
-    const started = new Gate()
-    const resume = new Gate()
-    const closed = new Gate()
-    setSpoolFactory(() =>
-      Promise.resolve({
-        write() {
-          started.open()
-          return resume.ready
-        },
-        read: () => Promise.reject(new Error('unexpected read')),
-        close() {
-          closed.open()
-          return Promise.resolve()
-        },
-      }),
-    )
-    try {
-      source.open(0)
-      source.open(1)
-      await fast.next()
-      const read = fast.next()
-      await started.ready
-      await slow.return?.()
-      stop.abort()
-      await expect(read).rejects.toMatchObject({ name: 'AbortError' })
-    } finally {
-      resume.open()
-      setSpoolFactory(null)
-    }
-    await closed.ready
-    expect(source.closed).toBe(true)
-  })
+  it.each(['write', 'read'])(
+    'aborts the last reader before its replay %s completes',
+    async (op) => {
+      const source = new Source(['a'.repeat(MEMORY_LIMIT + 1), 'b'])
+      const { flight: shared } = flight(source, 0)
+      const stop = new AbortController()
+      const fast = shared.reader(stop.signal)
+      const slow = shared.reader(stop.signal)
+      const started = new Gate()
+      const resume = new Gate()
+      const closed = new Gate()
+      setSpoolFactory(() =>
+        Promise.resolve({
+          write() {
+            if (op === 'read') return Promise.resolve()
+            started.open()
+            return resume.ready
+          },
+          async read() {
+            started.open()
+            await resume.ready
+            return Uint8Array.of(97)
+          },
+          close() {
+            closed.open()
+            return Promise.resolve()
+          },
+        }),
+      )
+      try {
+        source.open(0)
+        source.open(1)
+        await fast.next()
+        if (op === 'read') await fast.next()
+        const read = (op === 'read' ? slow : fast).next()
+        await started.ready
+        await (op === 'read' ? fast : slow).return?.()
+        stop.abort()
+        await expect(read).rejects.toMatchObject({ name: 'AbortError' })
+      } finally {
+        resume.open()
+        setSpoolFactory(null)
+      }
+      await closed.ready
+      expect(source.closed).toBe(true)
+    },
+  )
 
   it('ends an aborted reader before it pulls', async () => {
     const source = new Source(['a'])

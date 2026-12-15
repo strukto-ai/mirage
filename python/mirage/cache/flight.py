@@ -19,6 +19,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from io import BytesIO
 
+from mirage.concurrency.limiter import FirstDone, owned_task
 from mirage.io.cooperative import CHUNK_SIZE
 from mirage.io.spool import MEMORY_LIMIT, ByteSpool
 from mirage.io.stream import close_quietly
@@ -105,6 +106,7 @@ class StreamFlight:
         self._prefix = BytesIO()
         self._last = b""
         self._replay: list[tuple[int, ByteSpool]] = []
+        self._retiring: set[asyncio.Task[bytes]] = set()
         self._size = 0
         self._over = False
         self._done = False
@@ -145,8 +147,8 @@ class StreamFlight:
                     base, spool = self._replay[-1]
                     if at < base:
                         base, spool = self._replay[0]
-                    chunk = await spool.read(
-                        at - base, min(start - at, CHUNK_SIZE)
+                    chunk = await self._read_replay(
+                        spool, at - base, min(start - at, CHUNK_SIZE)
                     )
                     if me not in self._at:
                         break
@@ -171,6 +173,29 @@ class StreamFlight:
             ):
                 return b""
         raise StopAsyncIteration
+
+    async def _read_replay(
+        self, spool: ByteSpool, offset: int, size: int
+    ) -> bytes:
+        data = spool.read_nowait(offset, size)
+        if data is not None:
+            return data
+        # A worker already holding the spool lock must finish before close.
+        # Let the flight keep it alive without delaying the cancelled reader.
+        read = owned_task(spool.read(offset, size))
+        try:
+            await FirstDone([read])
+        except asyncio.CancelledError:
+            read.cancel()
+            self._retiring.add(read)
+            read.add_done_callback(self._read_done)
+            raise
+        return read.result()
+
+    def _read_done(self, read: asyncio.Task[bytes]) -> None:
+        self._retiring.discard(read)
+        if not read.cancelled() and read.exception() is not None:
+            logger.debug("shared stream replay failed after reader left")
 
     def _detach(self, me: int) -> None:
         del self._at[me]
