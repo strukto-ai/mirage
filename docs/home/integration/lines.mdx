@@ -111,20 +111,36 @@ describes the whole file, even for previews.
   ```
 </Accordion>
 
-Yield `MissingPath(path)` in Python or `new MissingPath(path)` in TypeScript
-when the requested backend key holds no file, explicit directory, or implicit
-directory. A direct `read` or `stat` can raise `MissingPathError(path)` in Python
-or throw `new MissingPathError(path)` in TypeScript for the same result. Use the
-scoped path supplied to the operation. The workspace checks its own namespace
-and policy before using the result, and the shell reports the usual missing-file
-error.
+### Confirm a missing path
 
-For example, a database can confirm that `notes/a` is missing if it finds
-neither an exact key nor any keys under `notes/a/`. If it checked only the
-exact key, use the ordinary missing-file error or omit the batch row.
+If a database finds no file, directory or keys below `notes/a/`, it can
+confirm that `notes/a` is missing. Use the scoped path from the request.
+The workspace checks its own namespace and policy before skipping further
+probes. The shell reports the usual missing-file error.
 
-Omit a path to leave it to normal reads and errors. Use empty bytes for an empty
-file. Return `None` (`null`) before streaming to decline the batch.
+<Tabs>
+  <Tab title="Python" icon="/images/python-logo.svg">
+    ```python
+    from mirage import MissingPath, MissingPathError
+    ```
+
+    In `read_many`, use `yield MissingPath(path)` and continue the batch.
+    In `read` or `stat`, use `raise MissingPathError(path)`.
+  </Tab>
+  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+    ```typescript
+    import { MissingPath, MissingPathError } from '@struktoai/mirage-node'
+    ```
+
+    In `readMany`, use `yield new MissingPath(path)` and continue the batch.
+    In `read` or `stat`, use `throw new MissingPathError(path)`.
+  </Tab>
+</Tabs>
+
+If the database checked only the exact key, omit the batch row or raise
+the ordinary missing-file error so the workspace can check for a directory.
+Use empty bytes for an empty file. Return `None` (`null`) before streaming
+to decline the batch.
 
 ## One file
 
