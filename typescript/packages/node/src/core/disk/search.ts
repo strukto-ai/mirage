@@ -161,7 +161,8 @@ async function holds(
  * A hidden entry and all below it are left unread, and so is all below a
  * folder holding one of rg's ignore files or a repository: rg may never
  * search them, and grep reads them itself. A folder `admits` answers false
- * for is listed but not entered.
+ * for is listed but not entered, and no folder is entered once `signal` is
+ * aborted.
  *
  * @param dir the host folder
  * @param folder its path from the folder the walk began in, with a trailing
@@ -170,6 +171,7 @@ async function holds(
  * @param unread whether the search leaves this folder unread
  * @param admits whether the command's walk may search an entry, by its path
  *   and whether it is a folder; undefined for every entry
+ * @param signal the search's abort signal
  */
 async function* walk(
   dir: string,
@@ -177,6 +179,7 @@ async function* walk(
   proven: BigIntStats,
   unread = false,
   admits?: (key: string, isDir: boolean) => boolean,
+  signal?: AbortSignal,
 ): AsyncGenerator<[string, string, Dirent, BigIntStats, boolean]> {
   const entries = (await readdir(dir, { withFileTypes: true })).sort((a, b) =>
     compareCodePoints(a.name, b.name),
@@ -190,6 +193,7 @@ async function* walk(
     yield [folder + entry.name, dir, entry, proven, left || entry.name.startsWith('.')]
   }
   for (const entry of entries) {
+    if (signal?.aborted === true) return
     if (!entry.isDirectory()) continue
     if (admits !== undefined && !admits(folder + entry.name, true)) continue
     const child = join(dir, entry.name)
@@ -198,20 +202,33 @@ async function* walk(
     if (!seen.isDirectory() || parent.dev !== proven.dev || parent.ino !== proven.ino) {
       throw new Error(`${child} moved during the search`)
     }
-    yield* walk(child, `${folder}${entry.name}/`, seen, left || entry.name.startsWith('.'), admits)
+    yield* walk(
+      child,
+      `${folder}${entry.name}/`,
+      seen,
+      left || entry.name.startsWith('.'),
+      admits,
+      signal,
+    )
   }
 }
 
 /**
  * Whether the host folder holds more than `limit` entries that are no folder,
- * counted before any file is read. Mirrors Python's `_over`.
+ * counted before any file is read, or `signal` was aborted before the count
+ * ended. Mirrors Python's `_over`.
  */
-async function over(dir: string, proven: BigIntStats, limit: number): Promise<boolean> {
+async function over(
+  dir: string,
+  proven: BigIntStats,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<boolean> {
   let count = 0
-  for await (const [, , entry] of walk(dir, '', proven)) {
+  for await (const [, , entry] of walk(dir, '', proven, false, undefined, signal)) {
     if (!entry.isDirectory() && ++count > limit) return true
   }
-  return false
+  return signal?.aborted === true
 }
 
 /**
@@ -232,8 +249,9 @@ async function over(dir: string, proven: BigIntStats, limit: number): Promise<bo
  * its stat and, while the bytes kept fit in `keep`, its bytes. Null when
  * `spec` is no folder, a
  * folder or file cannot be opened or read (the walk then meets it and reports
- * it), the folder holds more than `limit` entries that are no folder, or more
- * than `MAX_CANDIDATES` entries are candidates. Mirrors Python's `_scan`.
+ * it), the folder holds more than `limit` entries that are no folder, more
+ * than `MAX_CANDIDATES` entries are candidates, or `signal` is aborted.
+ * Mirrors Python's `_scan`.
  *
  * @param accessor the mount's disk handle
  * @param spec the folder searched
@@ -244,7 +262,8 @@ async function over(dir: string, proven: BigIntStats, limit: number): Promise<bo
  * @param width how many files are read at once (`concurrentReads`)
  * @param admits whether the command's walk may search an entry, by its path
  *   and whether it is a folder; undefined for every entry
- * @param signal the search's abort signal, which leaves every file unread
+ * @param signal the search's abort signal, which ends the walk and leaves
+ *   every file unread
  */
 async function scan(
   accessor: DiskAccessor,
@@ -315,14 +334,17 @@ async function scan(
     const top = await stat(host, { bigint: true })
     if (!top.isDirectory()) return null
     await resolveInside(root, spec)
-    if (limit >= 0 && (await over(host, top, limit))) return null
+    if (limit >= 0 && (await over(host, top, limit, signal))) return null
     try {
-      for await (const [rel, dir, entry, proven, unread] of walk(host, '', top, false, admits)) {
-        if (failed !== null || found.length > MAX_CANDIDATES) break
-        if (signal?.aborted === true) {
-          failed ??= signal.reason
-          break
-        }
+      for await (const [rel, dir, entry, proven, unread] of walk(
+        host,
+        '',
+        top,
+        false,
+        admits,
+        signal,
+      )) {
+        if (failed !== null || found.length > MAX_CANDIDATES || signal?.aborted === true) break
         const marker = IGNORE_NAMES.has(entry.name)
         if (entry.isDirectory()) {
           if (marker) found.push([rel, null, null])
@@ -356,6 +378,7 @@ async function scan(
   } catch (err) {
     failed ??= err
   }
+  if (signal?.aborted === true) failed ??= signal.reason
   if (failed !== null) {
     logger.debug?.(`search of ${spec.virtual} reads every file`, failed)
     return null

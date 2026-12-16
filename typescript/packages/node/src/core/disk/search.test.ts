@@ -16,7 +16,8 @@ import { execFileSync } from 'node:child_process'
 import { lstatSync, renameSync, symlinkSync } from 'node:fs'
 import { chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import type * as Fs from 'node:fs'
-import { join } from 'node:path'
+import type * as FsPromises from 'node:fs/promises'
+import { join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FileEntry } from '@struktoai/mirage-core/types'
 import { DiskAccessor } from '../../accessor/disk.ts'
@@ -355,6 +356,51 @@ describe('core/disk/search', () => {
       ),
     ).toBeNull()
   })
+
+  it.each([-1, 10])(
+    'enters no further folder once its signal is aborted mid-walk (limit %i)',
+    async (limit) => {
+      await mkdir(join(root, 'src', 'a'), { recursive: true })
+      await mkdir(join(root, 'src', 'b'))
+      await writeFile(join(root, 'src', 'b', 'x.txt'), 'NEEDLE')
+      const src = join(root, 'src')
+      const stopped = new AbortController()
+      const listed: string[] = []
+      vi.resetModules()
+      vi.doMock('node:fs/promises', async (importOriginal) => {
+        const real = await importOriginal<typeof FsPromises>()
+        const counted = ((...args: Parameters<typeof real.readdir>) => {
+          const below = relative(src, String(args[0]))
+          if (!below.startsWith('..')) {
+            listed.push(below)
+            if (below === 'a') stopped.abort()
+          }
+          return real.readdir(...args)
+        }) as typeof real.readdir
+        return { ...real, readdir: counted }
+      })
+      try {
+        const fresh = await import('./search.ts')
+        expect(
+          await fresh.searchFiles(
+            accessor,
+            spec('/src'),
+            ['NEEDLE'],
+            false,
+            0,
+            limit,
+            8,
+            undefined,
+            stopped.signal,
+          ),
+        ).toBeNull()
+        expect(listed).toEqual(['', 'a'])
+      } finally {
+        vi.doUnmock('node:fs/promises')
+        vi.resetModules()
+      }
+    },
+  )
 
   it('leaves out, unread, the entries the walk never searches', async () => {
     await tree(root)

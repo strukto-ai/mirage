@@ -14,6 +14,7 @@
 
 import os
 import threading
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 
@@ -261,6 +262,46 @@ def test_a_scan_told_to_stop_answers_nothing(tmp_path):
         )
         is None
     )
+
+
+@pytest.mark.parametrize("limit", [-1, 10])
+def test_a_scan_told_to_stop_mid_walk_enters_no_further_folder(
+    tmp_path, monkeypatch, limit
+):
+    (tmp_path / "src" / "a").mkdir(parents=True)
+    (tmp_path / "src" / "b").mkdir()
+    (tmp_path / "src" / "b" / "x.txt").write_bytes(b"NEEDLE")
+    stop = threading.Event()
+    listed: list[str] = []
+    walk = disk_search._walk
+
+    def listing(
+        fd: int,
+        folder: str,
+        stopped: threading.Event,
+        unread: bool = False,
+        admits: Callable[[str, bool], bool] | None = None,
+    ) -> Iterator[tuple[str, int, os.DirEntry[str], bool]]:
+        listed.append(folder)
+        if folder == "a/":
+            stop.set()
+        return walk(fd, folder, stopped, unread, admits)
+
+    monkeypatch.setattr(disk_search, "_walk", listing)
+    assert (
+        disk_search._scan(
+            DiskAccessor(tmp_path),
+            PathSpec.from_str_path("/src"),
+            [b"NEEDLE"],
+            False,
+            limit,
+            0,
+            None,
+            stop,
+        )
+        is None
+    )
+    assert listed == ["", "a/"]
 
 
 @pytest.mark.asyncio

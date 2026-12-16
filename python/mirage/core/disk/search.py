@@ -156,6 +156,7 @@ def _holds(
 def _walk(
     fd: int,
     folder: str,
+    stop: threading.Event,
     unread: bool = False,
     admits: Callable[[str, bool], bool] | None = None,
 ) -> Iterator[tuple[str, int, os.DirEntry[str], bool]]:
@@ -170,12 +171,14 @@ def _walk(
     A hidden entry and all below it are left unread, and so is all
     below a folder holding one of rg's ignore files or a repository:
     rg may never search them, and grep reads them itself. A folder
-    ``admits`` answers False for is listed but not entered.
+    ``admits`` answers False for is listed but not entered, and no
+    folder is entered once ``stop`` is set.
 
     Args:
         fd (int): the folder, open for reading.
         folder (str): its path from the folder the walk began in, with a
             trailing slash; empty for that folder.
+        stop (threading.Event): set when the search is abandoned.
         unread (bool): whether the search leaves this folder unread.
         admits (Callable[[str, bool], bool] | None): whether the
             command's walk may search an entry, by its path and whether
@@ -190,6 +193,8 @@ def _walk(
     for entry in entries:
         yield folder + entry.name, fd, entry, unread or entry.name[0] == "."
     for entry in entries:
+        if stop.is_set():
+            return
         if entry.is_dir(follow_symlinks=False) and (
             admits is None or admits(folder + entry.name, True)
         ):
@@ -202,6 +207,7 @@ def _walk(
                 yield from _walk(
                     child,
                     f"{folder}{entry.name}/",
+                    stop,
                     unread or entry.name[0] == ".",
                     admits,
                 )
@@ -209,21 +215,23 @@ def _walk(
                 os.close(child)
 
 
-def _over(fd: int, limit: int) -> bool:
+def _over(fd: int, limit: int, stop: threading.Event) -> bool:
     """Whether the open folder holds more than ``limit`` entries that
-    are no folder, counted before any file is read.
+    are no folder, counted before any file is read, or ``stop`` was set
+    before the count ended.
 
     Args:
         fd (int): the folder, open for reading.
         limit (int): the mount's walk limit.
+        stop (threading.Event): set when the search is abandoned.
     """
     count = 0
-    for _, _, entry, _ in _walk(fd, ""):
+    for _, _, entry, _ in _walk(fd, "", stop):
         if not entry.is_dir(follow_symlinks=False):
             count += 1
             if count > limit:
                 return True
-    return False
+    return stop.is_set()
 
 
 def _scan(
@@ -283,13 +291,13 @@ def _scan(
         return None
     try:
         if not os.path.samestat(os.fstat(top), info) or (
-            limit >= 0 and _over(top, limit)
+            limit >= 0 and _over(top, limit, stop)
         ):
             return None
         now_ns = wall_ns()
         room = keep
         found: list[tuple[str, FileStat | None, bytes | None]] = []
-        for rel, fd, entry, unread in _walk(top, "", admits=admits):
+        for rel, fd, entry, unread in _walk(top, "", stop, admits=admits):
             if stop.is_set():
                 return None
             marker = entry.name in IGNORE_NAMES
@@ -343,7 +351,7 @@ def _scan(
                     room -= 0 if data is None else len(data)
             if len(found) > MAX_CANDIDATES:
                 return None
-        return found
+        return None if stop.is_set() else found
     except (OSError, RecursionError) as exc:
         logger.debug("search of %s reads every file: %s", spec.virtual, exc)
         return None
