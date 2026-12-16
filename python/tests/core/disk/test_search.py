@@ -13,6 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import os
+import threading
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -65,6 +67,27 @@ async def _named(
         if found is None
         else sorted([entry.path.virtual async for entry in found])
     )
+
+
+def _unread(
+    fd: int,
+    size: int,
+    literals: list[bytes],
+    ignore_case: bool,
+    keep: int,
+    stop: threading.Event,
+) -> tuple[bool, bytes | None]:
+    """A ``_holds`` that fails the test: no file may be read.
+
+    Args:
+        fd (int): the open file.
+        size (int): its size when opened.
+        literals (list[bytes]): the bytes searched for.
+        ignore_case (bool): whether case is ignored.
+        keep (int): the most bytes worth returning.
+        stop (threading.Event): set when the search is abandoned.
+    """
+    raise AssertionError("a file was read past the walk limit")
 
 
 @pytest.mark.asyncio
@@ -140,17 +163,7 @@ async def test_a_folder_past_the_walk_limit_is_left_to_the_walk_unread(
 ):
     _tree(tmp_path)
     assert await _named(tmp_path, "NEEDLE", limit=5) is not None
-
-    def unread(
-        fd: int,
-        size: int,
-        literals: list[bytes],
-        ignore_case: bool,
-        keep: int,
-    ) -> tuple[bool, bytes | None]:
-        raise AssertionError("a file was read past the walk limit")
-
-    monkeypatch.setattr(disk_search, "_holds", unread)
+    monkeypatch.setattr(disk_search, "_holds", _unread)
     assert await _named(tmp_path, "NEEDLE", limit=4) is None
 
 
@@ -164,6 +177,159 @@ async def test_more_candidates_than_the_search_names_are_left_to_the_walk(
     assert len(await _named(tmp_path, "NEEDLE") or []) == MAX_CANDIDATES
     (tmp_path / "src" / "one-more").write_bytes(b"NEEDLE")
     assert await _named(tmp_path, "NEEDLE") is None
+
+
+def test_a_file_grown_past_its_opened_size_is_left_to_the_walk(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "grown"
+    path.write_bytes(b"x" * 10 + b"." * (2 * CHUNK) + b"NEEDLE")
+    asked: list[int] = []
+    read = os.read
+
+    def counting(fd: int, length: int) -> bytes:
+        asked.append(length)
+        return read(fd, length)
+
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        monkeypatch.setattr(os, "read", counting)
+        found = disk_search._holds(
+            fd, 10, [b"absent"], False, 1 << 30, threading.Event()
+        )
+    finally:
+        monkeypatch.undo()
+        os.close(fd)
+    assert (found, asked) == ((True, None), [11])
+
+
+@pytest.mark.parametrize(
+    ("size", "found"), [(100, (False, None)), (CHUNK + 1, (True, None))]
+)
+def test_a_large_file_reaching_a_nul_before_a_match_is_left_to_the_walk(
+    tmp_path, size, found
+):
+    path = tmp_path / "blob"
+    path.write_bytes(b"\0" + b"." * (size - 1))
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        assert (
+            disk_search._holds(
+                fd, size, [b"NEEDLE"], False, 0, threading.Event()
+            )
+            == found
+        )
+    finally:
+        os.close(fd)
+
+
+@pytest.mark.asyncio
+async def test_a_binary_extension_is_a_candidate_unread(tmp_path, monkeypatch):
+    _tree(tmp_path)
+    (tmp_path / "src" / "w.npy").write_bytes(b"x" * 7777)
+    holds = disk_search._holds
+
+    def refusing(
+        fd: int,
+        size: int,
+        literals: list[bytes],
+        ignore_case: bool,
+        keep: int,
+        stop: threading.Event,
+    ) -> tuple[bool, bytes | None]:
+        assert size != 7777, "a binary-extension file was read"
+        return holds(fd, size, literals, ignore_case, keep, stop)
+
+    monkeypatch.setattr(disk_search, "_holds", refusing)
+    assert "/src/w.npy" in (await _named(tmp_path, "NEEDLE") or [])
+
+
+def test_a_scan_told_to_stop_answers_nothing(tmp_path):
+    _tree(tmp_path)
+    stop = threading.Event()
+    stop.set()
+    assert (
+        disk_search._scan(
+            DiskAccessor(tmp_path),
+            PathSpec.from_str_path("/src"),
+            [b"NEEDLE"],
+            False,
+            -1,
+            0,
+            None,
+            stop,
+        )
+        is None
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_tree_too_deep_to_walk_is_left_to_the_walk(
+    tmp_path, monkeypatch
+):
+    _tree(tmp_path)
+
+    def too_deep(*args, **kwargs):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(disk_search, "_walk", too_deep)
+    assert await _named(tmp_path, "NEEDLE") is None
+
+
+@pytest.mark.asyncio
+async def test_entries_the_walk_never_searches_are_left_out_unread(
+    tmp_path, monkeypatch
+):
+    _tree(tmp_path)
+    src = tmp_path / "src"
+    (src / "skip").mkdir()
+    for i in range(MAX_CANDIDATES + 1):
+        (src / "skip" / f"f{i}").write_bytes(b"NEEDLE")
+    (src / "a.pdf").write_bytes(b"x" * 7777)
+    (src / "vendor").mkdir()
+    (src / "vendor" / ".gitignore").write_bytes(b"*\n")
+    (src / "vendor" / "lib.txt").write_bytes(b"NEEDLE")
+    assert await _named(tmp_path, "NEEDLE") is None
+    holds = disk_search._holds
+
+    def refusing(
+        fd: int,
+        size: int,
+        literals: list[bytes],
+        ignore_case: bool,
+        keep: int,
+        stop: threading.Event,
+    ) -> tuple[bool, bytes | None]:
+        assert size != 7777, "a file the walk never searches was read"
+        return holds(fd, size, literals, ignore_case, keep, stop)
+
+    monkeypatch.setattr(disk_search, "_holds", refusing)
+    asked: list[tuple[str, bool]] = []
+
+    def admits(key: str, is_dir: bool) -> bool:
+        asked.append((key, is_dir))
+        if is_dir:
+            return key != "skip"
+        return not key.endswith(".pdf") and not key.startswith("vendor/")
+
+    found = await search_files(
+        DiskAccessor(tmp_path),
+        PathSpec.from_str_path("/src"),
+        ("NEEDLE",),
+        False,
+        0,
+        -1,
+        admits,
+    )
+    assert found is not None
+    assert sorted([entry.path.virtual async for entry in found]) == [
+        "/src/a.txt",
+        "/src/edge",
+        "/src/vendor/.gitignore",
+        "/src/wide",
+    ]
+    assert ("deep", True) in asked and ("skip", True) in asked
+    assert not any(key.startswith("skip/") for key, _ in asked)
 
 
 @pytest.mark.asyncio
@@ -223,12 +389,13 @@ async def test_a_folder_swapped_for_a_link_mid_search_is_refused(
         literals: list[bytes],
         ignore_case: bool,
         keep: int,
+        stop: threading.Event,
     ) -> tuple[bool, bytes | None]:
         sub = root / "src" / "sub"
         if not sub.is_symlink():
             sub.rename(root / "src" / "moved")
             sub.symlink_to(elsewhere)
-        return holds(fd, size, literals, ignore_case, keep)
+        return holds(fd, size, literals, ignore_case, keep, stop)
 
     monkeypatch.setattr(disk_search, "_holds", swapping)
     assert await _named(root, "NEEDLE") is None
@@ -253,9 +420,10 @@ async def test_hidden_entries_and_folders_holding_ignore_files_are_left_unread(
         literals: list[bytes],
         ignore_case: bool,
         keep: int,
+        stop: threading.Event,
     ) -> tuple[bool, bytes | None]:
         assert size != 7777, "a hidden or ignored file was read"
-        return holds(fd, size, literals, ignore_case, keep)
+        return holds(fd, size, literals, ignore_case, keep, stop)
 
     monkeypatch.setattr(disk_search, "_holds", refusing)
     assert await _named(tmp_path, "NEEDLE") == [
@@ -314,7 +482,9 @@ async def test_grouped_search_keeps_small_bytes_with_stats_and_markers(
     assert full["/src/edge"].content == (src / "edge").read_bytes()
     for name, entry in full.items():
         if name not in unread:
-            assert entry.stat == await stat(accessor, entry.path)
+            assert entry.stat is not None
+            want = replace(await stat(accessor, entry.path), fingerprint=None)
+            assert replace(entry.stat, fingerprint=None) == want
     small = await search(100)
     assert small["/src/a.txt"].content == b"one NEEDLE here"
     assert small["/src/edge"].content is None

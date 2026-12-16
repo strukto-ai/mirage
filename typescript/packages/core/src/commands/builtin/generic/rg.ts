@@ -341,9 +341,7 @@ export function parseFlags(fl: FlagView): RgFlags {
       ['heading', 'pretty'].includes(last(fl, 'heading', 'no_heading', 'pretty') ?? '') &&
       !vimgrep &&
       !jsonRecords,
-    // -c, --count-matches, -l, --files-without-match and -q print no line, so
-    // --passthru has nothing to show (14.1.1).
-    passthru: values.passthru && listing === null && !fl.asBool('quiet'),
+    passthru: values.passthru,
     maxCount: values.max_count,
     stopOnNonmatch: last(fl, 'stop_on_nonmatch', 'multiline') === 'stop_on_nonmatch',
     contextAfter: values.context_after,
@@ -522,12 +520,10 @@ export function rgTypeListing(f: RgFlags): CommandFnResult | null {
   return [formatRecords(typeListing(types.definitions)), new IOResult()]
 }
 
-/** Only prune when the output needs no non-matches or scan totals, the
- * index sees the same content as the matcher, and the walk reads every file
- * below its directories, as a search of one answers for them all (no
- * --max-depth). */
+/** Only prune when the output needs no non-matches or scan totals
+ * and the index sees the same content as the matcher. */
 function canUseIndex(f: RgFlags): boolean {
-  if (f.invert || f.passthru || f.maxDepth !== null) return false
+  if (f.invert || f.passthru) return false
   if (!f.quiet && (f.filesWithoutMatch || (f.includeZero && (f.countOnly || f.countMatches))))
     return false
   if (f.stats === true || f.json === true || f.follow) return false

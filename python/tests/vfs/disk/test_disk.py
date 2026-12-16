@@ -15,6 +15,7 @@
 import asyncio
 import functools
 import os
+from collections.abc import Callable
 
 import pytest
 
@@ -346,15 +347,28 @@ SEARCHES = [
     "rg -il NEEDLE .",
     "rg -l --hidden needle .",
     "rg -n absent .; echo status=$?",
+    "grep -rl --include='*.txt' needle .",
+    "grep -rc --exclude='a*' needle .",
+    "grep -rl --exclude-dir=d needle . d",
+    "grep -rl -a needle .",
+    "rg -l -g '*.txt' needle",
+    "rg -l -g '!d/' needle . d",
+    "rg -l -t txt -g '!b*' needle .",
+    "rg -c --iglob '!D' needle .",
+    "rg -l -a needle .",
+    "cd d && rg -l -g '/c.txt' needle . ..",
+    "cd d && rg -li -g '!/c.txt' needle . ..",
+    "grep -rli --exclude-dir=d needle . d/.",
+    "rg -li -g '!d' needle . d/.",
 ]
 
 
 async def _searched(vfs: BaseVFS) -> tuple[Workspace, list[tuple]]:
-    """A repository and a plain folder on ``vfs`` and what each search
-    answers in them: with no rule, with one that seals a file, and with
-    one that seals a folder. The disk scan reads the plain folder and
-    leaves the repository, with its marker, ignore file and hidden file,
-    to the walk.
+    """A repository and a plain folder on ``vfs``, each with a
+    binary-extension file, and what each search answers in them: with no
+    rule, with one that seals a file, and with one that seals a folder.
+    The disk scan reads the plain folder and leaves the repository, with
+    its marker, ignore file and hidden file, to the walk.
 
     Args:
         vfs (BaseVFS): the mount searched, at ``/w``.
@@ -365,6 +379,7 @@ async def _searched(vfs: BaseVFS) -> tuple[Workspace, list[tuple]]:
             f"mkdir -p /w/{top}/d && cd /w/{top}"
             " && printf 'alpha needle\\n' > a.txt && printf 'beta\\n' > b.txt"
             " && printf 'x\\nNeedle two\\n' > d/c.txt"
+            " && printf 'needle\\n' > d/e.npy"
         )
         assert seeded.exit_code == 0, seeded.stderr
     seeded = await ws.shell(
@@ -453,7 +468,7 @@ async def test_a_search_reads_only_the_files_the_disk_scan_names(
 
 
 @pytest.mark.asyncio
-async def test_rg_under_a_max_depth_walks_without_the_disk_scan(tmp_path):
+async def test_rg_under_a_max_depth_scans_no_deeper_than_the_walk(tmp_path):
     vfs = DiskVFS(str(tmp_path))
     ws = Workspace({"/": RAMVFS(), "/w": vfs}, mode=MountMode.WRITE)
     try:
@@ -462,20 +477,22 @@ async def test_rg_under_a_max_depth_walks_without_the_disk_scan(tmp_path):
             " && printf 'needle\\n' > /w/d/deep/b.txt"
         )
         assert seeded.exit_code == 0, seeded.stderr
-        asked: list[PathSpec] = []
+        admitted: list[Callable[[str, bool], bool]] = []
         search = vfs.search_files
 
         @functools.wraps(search)
         async def searching(scope: PathSpec, *args, **kwargs):
-            asked.append(scope)
+            admitted.append(kwargs["admits"])
             return await search(scope, *args, **kwargs)
 
         vfs.search_files = searching  # type: ignore[method-assign]
         ran = await ws.shell("cd /w/d && rg -d 1 -l needle .")
         assert (ran.stdout, ran.exit_code) == (b"./a.txt\n", 0)
-        assert asked == []
-        ran = await ws.shell("cd /w/d && rg -l needle . | sort")
+        ran = await ws.shell("cd /w/d && rg -d 2 -l needle . | sort")
         assert ran.stdout == b"./a.txt\n./deep/b.txt\n"
-        assert asked
+        one, two = admitted
+        assert one("a.txt", False)
+        assert not one("deep", True) and not one("deep/b.txt", False)
+        assert two("deep", True) and two("deep/b.txt", False)
     finally:
         await ws.close()

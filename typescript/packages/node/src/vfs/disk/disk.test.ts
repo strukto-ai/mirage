@@ -776,17 +776,31 @@ const SEARCHES = [
   'rg -il NEEDLE .',
   'rg -l --hidden needle .',
   'rg -n absent .; echo status=$?',
+  "grep -rl --include='*.txt' needle .",
+  "grep -rc --exclude='a*' needle .",
+  'grep -rl --exclude-dir=d needle . d',
+  'grep -rl -a needle .',
+  "rg -l -g '*.txt' needle",
+  "rg -l -g '!d/' needle . d",
+  "rg -l -t txt -g '!b*' needle .",
+  "rg -c --iglob '!D' needle .",
+  'rg -l -a needle .',
+  "cd d && rg -l -g '/c.txt' needle . ..",
+  "cd d && rg -li -g '!/c.txt' needle . ..",
+  'grep -rli --exclude-dir=d needle . d/.',
+  "rg -li -g '!d' needle . d/.",
 ]
 
-// A repository and a plain folder on `vfs`, and what each search answers in
-// them: with no rule, with one that seals a file, and with one that seals a
-// folder. The disk scan reads the plain folder and leaves the repository, with
-// its marker, ignore file and hidden file, to the walk.
+// A repository and a plain folder on `vfs`, each with a binary-extension file,
+// and what each search answers in them: with no rule, with one that seals a
+// file, and with one that seals a folder. The disk scan reads the plain folder
+// and leaves the repository, with its marker, ignore file and hidden file, to
+// the walk.
 async function searched(vfs: BaseVFS): Promise<[Workspace, [string, string, string, number][]]> {
   const ws = new Workspace({ '/': new RAMVFS(), '/w': vfs }, { mode: MountMode.WRITE })
   for (const top of ['repo', 'docs']) {
     const seeded = await ws.shell(
-      `mkdir -p /w/${top}/d && cd /w/${top} && printf 'alpha needle\\n' > a.txt && printf 'beta\\n' > b.txt && printf 'x\\nNeedle two\\n' > d/c.txt`,
+      `mkdir -p /w/${top}/d && cd /w/${top} && printf 'alpha needle\\n' > a.txt && printf 'beta\\n' > b.txt && printf 'x\\nNeedle two\\n' > d/c.txt && printf 'needle\\n' > d/e.npy`,
     )
     expect([seeded.stderrText, seeded.exitCode]).toEqual(['', 0])
   }
@@ -864,7 +878,7 @@ describe('searches narrowed by the disk scan', () => {
 })
 
 describe('rg under a max depth', () => {
-  it('walks without the disk scan', async () => {
+  it('scans no deeper than the walk goes', async () => {
     const vfs = new DiskVFS({ root })
     const ws = new Workspace({ '/': new RAMVFS(), '/w': vfs }, { mode: MountMode.WRITE })
     try {
@@ -875,10 +889,16 @@ describe('rg under a max depth', () => {
       const search = vi.spyOn(vfs, 'searchFiles')
       const shallow = await ws.shell('cd /w/d && rg -d 1 -l needle .')
       expect([shallow.stdoutText, shallow.exitCode]).toEqual(['./a.txt\n', 0])
-      expect(search).not.toHaveBeenCalled()
-      const deep = await ws.shell('cd /w/d && rg -l needle . | sort')
-      expect(deep.stdoutText).toBe('./a.txt\n./deep/b.txt\n')
-      expect(search).toHaveBeenCalled()
+      const deeper = await ws.shell('cd /w/d && rg -d 2 -l needle . | sort')
+      expect(deeper.stdoutText).toBe('./a.txt\n./deep/b.txt\n')
+      const [one, two] = search.mock.calls.map(([, options]) => options.admits)
+      if (one === undefined || two === undefined) throw new Error('no admits handed')
+      expect([one('a.txt', false), one('deep', true), one('deep/b.txt', false)]).toEqual([
+        true,
+        false,
+        false,
+      ])
+      expect([two('deep', true), two('deep/b.txt', false)]).toEqual([true, true])
     } finally {
       await ws.close()
     }

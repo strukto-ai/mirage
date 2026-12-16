@@ -332,7 +332,8 @@ describe('core/disk/batchRead', () => {
   it('reads width files at once and answers as one at a time would', async () => {
     // Every open, stat and read of a file is a trip of its own, so a batch
     // keeps `width` files open at once; the files it answers, and their bytes,
-    // are those it answers reading one file after another.
+    // are those it answers reading one file after another. A batch its room
+    // bounds reads one file at a time, so no read fetches what cannot fit.
     await mkdir(join(root, 'a'))
     const names = Array.from({ length: 12 }, (_, n) => `f${String(n)}`)
     for (const name of names) await writeFile(join(root, 'a', name), `${name}\n`)
@@ -364,6 +365,10 @@ describe('core/disk/batchRead', () => {
       expect(most).toBeLessThanOrEqual(4)
       expect(wide.size).toBe(names.length)
       expect(wide).toEqual(await batchRead(accessor, keys.map(spec), 8))
+      most = 0
+      const bounded = await fresh.batchRead(accessor, keys.map(spec), 8, 30, 4)
+      expect(most).toBe(1)
+      expect(bounded).toEqual(await batchRead(accessor, keys.map(spec), 8, 30))
     } finally {
       vi.doUnmock('node:fs/promises')
       vi.resetModules()

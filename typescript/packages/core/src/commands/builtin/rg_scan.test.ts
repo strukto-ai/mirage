@@ -27,6 +27,7 @@ import { specOf } from '../spec/builtins.ts'
 import { FlagView } from '../spec/flag_view.ts'
 import type { FlagValue } from '../spec/types.ts'
 import { parseFlags, rgGeneric, walkFilter } from './generic/rg.ts'
+import { IgnoreRules } from './rg_glob.ts'
 import {
   loopErrorLine,
   onOtherMount,
@@ -155,6 +156,25 @@ describe('WalkFilter', () => {
     expect(walkOf({ binary: true }).admitsFile('m.gguf', 'm.gguf', null)).toBe(true)
     expect(walkOf({ unrestricted: 3 }).admitsFile('m.gguf', 'm.gguf', null)).toBe(true)
     expect(walkOf({ text: true, no_text: true }).admitsFile('m.gguf', 'm.gguf', null)).toBe(false)
+  })
+
+  it('may admit all but what no other rule keeps', () => {
+    expect(walkOf({ glob: ['!build/'] }).mayAdmit('build', 'build', true)).toBe(false)
+    expect(walkOf({ glob: ['*.py'] }).mayAdmit('src', 'src', true)).toBe(true)
+    expect(walkOf({ type: ['py'] }).mayAdmit('a.txt', 'a.txt', false)).toBe(false)
+    expect(walkOf({ type: ['py'], glob: ['*.txt'] }).mayAdmit('a.txt', 'a.txt', false)).toBe(true)
+    expect(walkOf({ type: ['py'], glob: ['!b.py'] }).mayAdmit('b.py', 'b.py', false)).toBe(false)
+    expect(walkOf().mayAdmit('.env', '.env', false)).toBe(true)
+    expect(walkOf().admitsFile('.env', '.env', null)).toBe(false)
+    expect(walkOf().mayAdmit('m.gguf', 'm.gguf', false)).toBe(false)
+    expect(walkOf({ binary: true }).mayAdmit('m.gguf', 'm.gguf', false)).toBe(true)
+    const ignoring = walkFilter(
+      parseFlags(new FlagView({}, specOf('rg'))),
+      undefined,
+      new IgnoreRules(['*.log']),
+    )
+    expect(ignoring.mayAdmit('a.log', 'a.log', false)).toBe(true)
+    expect(ignoring.admitsFile('a.log', 'a.log', null)).toBe(false)
   })
 })
 

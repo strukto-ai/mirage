@@ -237,7 +237,7 @@ function taken(name: string, kwargs: OpKwargs): void {
     write: ['atomic'],
     mkdir: ['parents'],
     truncate: ['no_create'],
-    search_files: ['texts', 'whole_word', 'ignore_case', 'inline_bytes', 'search_budget'],
+    search_files: ['texts', 'whole_word', 'ignore_case', 'inline_bytes', 'search_budget', 'admits'],
     files_containing: ['whole_word', 'ignore_case'],
     lines_containing: ['ignore_case'],
     before_full_walk: ['files'],
@@ -1153,8 +1153,12 @@ export class MountEntry {
                 wholeWord: kw.whole_word === true,
                 ignoreCase: kw.ignore_case === true,
                 inlineBytes: Number(kw.inline_bytes),
+                ...(typeof kw.admits === 'function'
+                  ? { admits: kw.admits as (key: string, isDir: boolean) => boolean }
+                  : {}),
               },
               handedOf(kw),
+              callerSignal(),
             ),
         ]
       case 'files_containing':

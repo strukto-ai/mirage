@@ -24,6 +24,7 @@ from mirage.commands.builtin.generic.rg import (
     rg_generic,
     walk_filter,
 )
+from mirage.commands.builtin.rg_glob import IgnoreRules
 from mirage.commands.builtin.rg_scan import (
     WalkFilter,
     loop_error_line,
@@ -133,6 +134,27 @@ class TestWalkFilter:
         assert not _walk(text=True, no_text=True).admits_file(
             "m.gguf", "m.gguf", None
         )
+
+    def test_may_admit_drops_only_what_no_other_rule_keeps(self):
+        assert not _walk(glob=["!build/"]).may_admit("build", "build", True)
+        assert _walk(glob=["*.py"]).may_admit("src", "src", True)
+        assert not _walk(type=["py"]).may_admit("a.txt", "a.txt", False)
+        assert _walk(type=["py"], glob=["*.txt"]).may_admit(
+            "a.txt", "a.txt", False
+        )
+        assert not _walk(type=["py"], glob=["!b.py"]).may_admit(
+            "b.py", "b.py", False
+        )
+        assert _walk().may_admit(".env", ".env", False)
+        assert not _walk().admits_file(".env", ".env", None)
+        assert not _walk().may_admit("m.gguf", "m.gguf", False)
+        assert _walk(binary=True).may_admit("m.gguf", "m.gguf", False)
+        ignoring = walk_filter(
+            parse_flags(FlagView({}, spec=SPECS["rg"])),
+            ignores=IgnoreRules(["*.log"]),
+        )
+        assert ignoring.may_admit("a.log", "a.log", False)
+        assert not ignoring.admits_file("a.log", "a.log", None)
 
 
 FIXTURE = (

@@ -182,6 +182,29 @@ class WalkFilter:
             or not name.startswith(".")
         )
 
+    def may_admit(self, candidate: str, name: str, is_dir: bool) -> bool:
+        """Whether the walk can keep an entry, whatever the ignore files,
+        --ignore-file's rules, the dot rule and --max-filesize say of it:
+        False only for an entry a ``-g`` glob drops, a file whose types
+        leave it out, or a binary-extension file the walk skips.
+
+        Args:
+            candidate (str): the entry's path as the globs match it.
+            name (str): the entry's file name.
+            is_dir (bool): whether it is a directory.
+        """
+        verdict = self.overrides.verdict(candidate, is_dir)
+        if verdict is Verdict.IGNORE:
+            return False
+        if is_dir:
+            return True
+        if (
+            verdict is Verdict.NONE
+            and self.types.verdict(name, False) is Verdict.IGNORE
+        ):
+            return False
+        return self.binary or get_extension(name) not in BINARY_EXTENSIONS
+
     def admits_file(
         self,
         candidate: str,

@@ -266,6 +266,139 @@ describe('core/disk/search', () => {
     }
   })
 
+  it('leaves a file grown past its opened size to the walk', async () => {
+    await mkdir(join(root, 'src'))
+    await writeFile(join(root, 'src', 'grown'), 'x'.repeat(10) + '.'.repeat(2 * CHUNK) + 'NEEDLE')
+    const asked: number[] = []
+    vi.resetModules()
+    vi.doMock('node:fs', async (importOriginal) => {
+      const real = await importOriginal<typeof Fs>()
+      const opened = (
+        fd: number,
+        options: Fs.StatOptions & { bigint: true },
+        done: (err: NodeJS.ErrnoException | null, st: Fs.BigIntStats) => void,
+      ): void => {
+        real.fstat(fd, options, (err, st) => {
+          if (err !== null) {
+            done(err, st)
+            return
+          }
+          const older = Object.create(Object.getPrototypeOf(st) as object) as Fs.BigIntStats
+          done(null, Object.assign(older, st, { size: 10n }))
+        })
+      }
+      const counted = (
+        fd: number,
+        buffer: Buffer,
+        offset: number,
+        length: number,
+        position: number,
+        done: (err: NodeJS.ErrnoException | null, n: number, buf: Buffer) => void,
+      ): void => {
+        asked.push(length)
+        real.read(fd, buffer, offset, length, position, done)
+      }
+      return {
+        ...real,
+        fstat: opened as unknown as typeof real.fstat,
+        read: counted as unknown as typeof real.read,
+      }
+    })
+    try {
+      const fresh = await import('./search.ts')
+      const hits = await paths(
+        await fresh.searchFiles(accessor, spec('/src'), ['NEEDLE'], false, 0, -1, 8),
+      )
+      expect(hits).toEqual(['/src/grown'])
+      expect(asked).toEqual([11])
+    } finally {
+      vi.doUnmock('node:fs')
+      vi.resetModules()
+    }
+  })
+
+  it('leaves a large file to the walk once a read meets a NUL before a match', async () => {
+    await mkdir(join(root, 'src'))
+    await writeFile(join(root, 'src', 'small'), '\0' + '.'.repeat(99))
+    await writeFile(join(root, 'src', 'large'), '\0' + '.'.repeat(CHUNK))
+    expect(await named(accessor, 'NEEDLE')).toEqual(['/src/large'])
+  })
+
+  it('names a binary-extension file unread', async () => {
+    await tree(root)
+    await writeFile(join(root, 'src', 'w.npy'), 'NEEDLE')
+    const found = await searchFiles(accessor, spec('/src'), ['absent'], false, 1 << 20, -1, 8)
+    if (found === null) throw new Error('the grouped search declined')
+    const entries: FileEntry[] = []
+    for await (const entry of found) entries.push(entry)
+    expect(entries.map((entry) => [entry.path.virtual, entry.stat, entry.content])).toEqual([
+      ['/src/w.npy', undefined, undefined],
+      ['/src/wide', expect.anything(), expect.anything()],
+    ])
+  })
+
+  it('answers nothing once its signal is aborted', async () => {
+    await tree(root)
+    const stopped = new AbortController()
+    stopped.abort()
+    expect(
+      await searchFiles(
+        accessor,
+        spec('/src'),
+        ['NEEDLE'],
+        false,
+        0,
+        -1,
+        8,
+        undefined,
+        stopped.signal,
+      ),
+    ).toBeNull()
+  })
+
+  it('leaves out, unread, the entries the walk never searches', async () => {
+    await tree(root)
+    const src = join(root, 'src')
+    await mkdir(join(src, 'skip'))
+    for (let i = 0; i <= MAX_CANDIDATES; i++) {
+      await writeFile(join(src, 'skip', `f${String(i)}`), 'NEEDLE')
+    }
+    await writeFile(join(src, 'a.pdf'), 'x'.repeat(7777))
+    await mkdir(join(src, 'vendor'))
+    await writeFile(join(src, 'vendor', '.gitignore'), '*\n')
+    await writeFile(join(src, 'vendor', 'lib.txt'), 'NEEDLE')
+    expect(await named(accessor, 'NEEDLE')).toBeNull()
+    const asked: [string, boolean][] = []
+    const admits = (key: string, isDir: boolean): boolean => {
+      asked.push([key, isDir])
+      return isDir ? key !== 'skip' : !key.endsWith('.pdf') && !key.startsWith('vendor/')
+    }
+    const opened: string[] = []
+    vi.resetModules()
+    vi.doMock('node:fs', async (importOriginal) => {
+      const real = await importOriginal<typeof Fs>()
+      const counted = ((...args: Parameters<typeof real.open>) => {
+        opened.push(String(args[0]))
+        real.open(...args)
+      }) as typeof real.open
+      return { ...real, open: counted }
+    })
+    try {
+      const fresh = await import('./search.ts')
+      const hits = await paths(
+        await fresh.searchFiles(accessor, spec('/src'), ['NEEDLE'], false, 0, -1, 8, admits),
+      )
+      expect(hits).toEqual(['/src/a.txt', '/src/edge', '/src/vendor/.gitignore', '/src/wide'])
+      expect(opened.filter((file) => file.endsWith('a.pdf') || file.includes('skip'))).toEqual([])
+      expect(asked).toContainEqual(['deep', true])
+      expect(asked).toContainEqual(['skip', true])
+      expect(asked.some(([key]) => key.startsWith('skip/'))).toBe(false)
+    } finally {
+      vi.doUnmock('node:fs')
+      vi.resetModules()
+    }
+  })
+
   it('keeps small bytes with stats and markers in a grouped search', async () => {
     await tree(root)
     const src = join(root, 'src')
@@ -305,7 +438,9 @@ describe('core/disk/search', () => {
       new Uint8Array(await readFile(join(src, 'edge'))),
     )
     for (const [name, entry] of full) {
-      if (!unread.includes(name)) expect(entry.stat).toEqual(await stat(accessor, entry.path))
+      if (unread.includes(name)) continue
+      const want = (await stat(accessor, entry.path)).with({ fingerprint: null })
+      expect(entry.stat?.with({ fingerprint: null })).toEqual(want)
     }
     const small = await search(100)
     expect(small.get('/src/a.txt')?.content).toEqual(new TextEncoder().encode('one NEEDLE here'))

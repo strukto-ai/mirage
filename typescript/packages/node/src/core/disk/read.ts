@@ -105,7 +105,8 @@ export async function read(
  * recorded as a whole streamed read records it. Mirrors Python's `batch_read`,
  * which reads the batch in one trip off the event loop; here every open, stat
  * and read is a trip of its own, so `width` files are read at once, each kept
- * as it lands while it still fits in `room`.
+ * as it lands. A batch `room` bounds is read one file at a time, so each read
+ * is sized by the bytes already kept and none fetches what cannot fit.
  *
  * @param accessor the mount's disk handle
  * @param paths the files, all on this mount
@@ -157,7 +158,8 @@ export async function batchRead(
       read.set(spec.virtual, data)
     }
   }
-  await Promise.all(Array.from({ length: Math.min(Math.max(1, width), paths.length) }, readRest))
+  const lanes = room === null ? Math.max(1, width) : 1
+  await Promise.all(Array.from({ length: Math.min(lanes, paths.length) }, readRest))
   return read
 }
 

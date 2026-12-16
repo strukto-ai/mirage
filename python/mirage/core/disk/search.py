@@ -16,7 +16,8 @@ import asyncio
 import logging
 import os
 import stat
-from collections.abc import AsyncIterator, Iterator
+import threading
+from collections.abc import AsyncIterator, Callable, Iterator
 
 from mirage.accessor.disk import DiskAccessor
 from mirage.core.disk.stat import stat_of
@@ -27,6 +28,7 @@ from mirage.core.disk.utils import (
 )
 from mirage.types import FileEntry, FileStat, PathSpec
 from mirage.utils.dates import wall_ns
+from mirage.utils.filetype import BINARY_EXTENSIONS, get_extension
 from mirage.utils.key_prefix import mounted_path
 
 logger = logging.getLogger(__name__)
@@ -89,7 +91,12 @@ def _folded(data: bytes) -> bytes:
 
 
 def _holds(
-    fd: int, size: int, literals: list[bytes], ignore_case: bool, keep: int
+    fd: int,
+    size: int,
+    literals: list[bytes],
+    ignore_case: bool,
+    keep: int,
+    stop: threading.Event,
 ) -> tuple[bool, bytes | None]:
     """Whether the open file may match, and its bytes when they come to
     no more than ``keep``. It may match when it holds one of ``literals``,
@@ -99,6 +106,11 @@ def _holds(
     at the first match unless the bytes are still wanted, and each read is
     sized from ``size``, so a small file costs no full chunk.
 
+    The walk decides a file, which is then a candidate without its
+    bytes, once it has grown past ``size``, once a read of a file longer
+    than a chunk finds a NUL byte before any match (rg stops reading
+    there, grep reads on), and once ``stop`` is set.
+
     Args:
         fd (int): the open file, at its start.
         size (int): its size when opened.
@@ -107,6 +119,7 @@ def _holds(
         ignore_case (bool): whether the file's bytes are folded
             (``_folded``) before they are compared.
         keep (int): the most bytes worth returning.
+        stop (threading.Event): set when the search is abandoned.
     """
     overlap = (3 if ignore_case else 1) * max(map(len, literals)) - 1
     parts: list[bytes] | None = []
@@ -116,6 +129,12 @@ def _holds(
     hit = chunk[:1] in (b"\xfe", b"\xff")
     at = len(chunk)
     while chunk:
+        if (
+            at > size
+            or stop.is_set()
+            or (not hit and size > CHUNK and b"\0" in chunk)
+        ):
+            return True, None
         if parts is not None:
             held += len(chunk)
             if held <= keep:
@@ -129,13 +148,16 @@ def _holds(
             tail = window[-overlap:] if overlap else b""
         if hit and parts is None:
             break
-        chunk = os.read(fd, min(CHUNK, max(size - at, 0) + 1))
+        chunk = os.read(fd, min(CHUNK, size - at + 1))
         at += len(chunk)
     return hit, None if parts is None else b"".join(parts)
 
 
 def _walk(
-    fd: int, folder: str, unread: bool = False
+    fd: int,
+    folder: str,
+    unread: bool = False,
+    admits: Callable[[str, bool], bool] | None = None,
 ) -> Iterator[tuple[str, int, os.DirEntry[str], bool]]:
     """Every entry below the open folder ``fd``, each with its path from
     the folder the walk began in, the descriptor of the folder holding
@@ -147,13 +169,17 @@ def _walk(
 
     A hidden entry and all below it are left unread, and so is all
     below a folder holding one of rg's ignore files or a repository:
-    rg may never search them, and grep reads them itself.
+    rg may never search them, and grep reads them itself. A folder
+    ``admits`` answers False for is listed but not entered.
 
     Args:
         fd (int): the folder, open for reading.
         folder (str): its path from the folder the walk began in, with a
             trailing slash; empty for that folder.
         unread (bool): whether the search leaves this folder unread.
+        admits (Callable[[str, bool], bool] | None): whether the
+            command's walk may search an entry, by its path and whether
+            it is a folder; None for every entry.
 
     Raises:
         OSError: a folder could not be opened or listed.
@@ -164,7 +190,9 @@ def _walk(
     for entry in entries:
         yield folder + entry.name, fd, entry, unread or entry.name[0] == "."
     for entry in entries:
-        if entry.is_dir(follow_symlinks=False):
+        if entry.is_dir(follow_symlinks=False) and (
+            admits is None or admits(folder + entry.name, True)
+        ):
             child = os.open(
                 entry.name,
                 os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0),
@@ -175,6 +203,7 @@ def _walk(
                     child,
                     f"{folder}{entry.name}/",
                     unread or entry.name[0] == ".",
+                    admits,
                 )
             finally:
                 os.close(child)
@@ -204,23 +233,28 @@ def _scan(
     ignore_case: bool,
     limit: int,
     keep: int,
+    admits: Callable[[str, bool], bool] | None,
+    stop: threading.Event,
 ) -> list[tuple[str, FileStat | None, bytes | None]] | None:
     """The entries below the folder ``spec`` a search for ``literals`` may
     match, each with its path from that folder, or None when the search
     cannot answer for every file there.
 
-    Every regular file is read but those ``_walk`` leaves unread. Such a
-    file, a host link the mount shows, and an entry that is neither a
-    regular file nor a folder, is a candidate unread, so the walk meets
-    it as it would anyway; a link the mount hides is left out, as every
-    listing leaves it out. rg's ignore files and repository markers are
+    Every regular file is read but those ``_walk`` leaves unread, those
+    with a binary extension, which the walk reads only under -a, and
+    those ``admits`` answers False for, which are left out with every
+    file below a folder it answers False for. A file left unread, a host
+    link the mount shows, and an entry that is neither a regular file
+    nor a folder, is a candidate unread, so the walk meets it as it
+    would anyway; a link the mount hides is left out, as every listing
+    leaves it out. rg's ignore files and repository markers are
     candidates whatever they hold, and each regular candidate it reads
     carries its stat and, while the bytes kept fit in ``keep``, its
     bytes. None when
     ``spec`` is no folder, a folder or file cannot be opened or read (the
     walk then meets it and reports it), the folder holds more than
-    ``limit`` entries that are no folder, or more than ``MAX_CANDIDATES``
-    entries are candidates.
+    ``limit`` entries that are no folder, more than ``MAX_CANDIDATES``
+    entries are candidates, or ``stop`` is set.
 
     Args:
         accessor (DiskAccessor): the mount's disk handle.
@@ -229,6 +263,10 @@ def _scan(
         ignore_case (bool): whether ASCII letters compare without case.
         limit (int): the mount's walk limit; -1 for none.
         keep (int): the most bytes of candidates to return.
+        admits (Callable[[str, bool], bool] | None): whether the
+            command's walk may search an entry, by its path and whether
+            it is a folder; None for every entry.
+        stop (threading.Event): set when the search is abandoned.
     """
     if os.open not in os.supports_dir_fd or os.scandir not in os.supports_fd:
         return None
@@ -251,12 +289,25 @@ def _scan(
         now_ns = wall_ns()
         room = keep
         found: list[tuple[str, FileStat | None, bytes | None]] = []
-        for rel, fd, entry, unread in _walk(top, ""):
+        for rel, fd, entry, unread in _walk(top, "", admits=admits):
+            if stop.is_set():
+                return None
             marker = entry.name in IGNORE_NAMES
             if entry.is_dir(follow_symlinks=False):
                 if marker:
                     found.append((rel, None, None))
-            elif unread or not entry.is_file(follow_symlinks=False):
+            elif (
+                not marker
+                and admits is not None
+                and entry.is_file(follow_symlinks=False)
+                and not admits(rel, False)
+            ):
+                continue
+            elif (
+                unread
+                or not entry.is_file(follow_symlinks=False)
+                or get_extension(entry.name) in BINARY_EXTENSIONS
+            ):
                 if (
                     not entry.is_symlink()
                     or shown_target(root, host / rel) is not None
@@ -274,6 +325,7 @@ def _scan(
                         literals,
                         ignore_case,
                         room,
+                        stop,
                     )
                     if hit or marker:
                         st = os.fstat(opened)
@@ -292,7 +344,7 @@ def _scan(
             if len(found) > MAX_CANDIDATES:
                 return None
         return found
-    except OSError as exc:
+    except (OSError, RecursionError) as exc:
         logger.debug("search of %s reads every file: %s", spec.virtual, exc)
         return None
     finally:
@@ -306,10 +358,12 @@ async def search_files(
     ignore_case: bool,
     inline_bytes: int,
     limit: int,
+    admits: Callable[[str, bool], bool] | None = None,
 ) -> AsyncIterator[FileEntry] | None:
     """The candidates below ``scope`` for any of ``texts``, from one read
-    of every file (``_scan``), each regular one with its stat and, while
-    they fit in ``inline_bytes`` together, its bytes. Mirrors
+    of every file the command's walk may search (``_scan``), each regular
+    one with its stat and, while they fit in ``inline_bytes`` together,
+    its bytes. A search cancelled while the scan runs stops it. Mirrors
     TypeScript's ``searchFiles``.
 
     Args:
@@ -319,19 +373,28 @@ async def search_files(
         ignore_case (bool): whether ASCII letters compare without case.
         inline_bytes (int): the most bytes of contents to return.
         limit (int): the mount's walk limit; -1 for none.
+        admits (Callable[[str, bool], bool] | None): whether the
+            command's walk may search an entry, by its path from
+            ``scope`` and whether it is a folder; None for every entry.
     """
     literals = _literals(texts, ignore_case)
     if literals is None:
         return None
-    found = await asyncio.to_thread(
-        _scan,
-        accessor,
-        scope,
-        literals,
-        ignore_case,
-        limit,
-        max(inline_bytes, 0),
-    )
+    stop = threading.Event()
+    try:
+        found = await asyncio.to_thread(
+            _scan,
+            accessor,
+            scope,
+            literals,
+            ignore_case,
+            limit,
+            max(inline_bytes, 0),
+            admits,
+            stop,
+        )
+    finally:
+        stop.set()
     if found is None:
         return None
     base = scope.mount_path.rstrip("/")

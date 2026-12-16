@@ -155,6 +155,7 @@ export interface CommandFiles {
       ignore_case: boolean
       inline_bytes: number
       prune: boolean
+      admits?: (key: string, isDir: boolean) => boolean
     },
   ) => Promise<FileBatch | null>
   /** The lines of `path` that may contain `text`; null when the search cannot answer for this file. */

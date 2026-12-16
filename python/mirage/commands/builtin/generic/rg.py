@@ -423,11 +423,7 @@ def parse_flags(fl: FlagView) -> RgFlags:
         in ("heading", "pretty")
         and not vimgrep
         and not json_records,
-        # -c, --count-matches, -l, --files-without-match and -q print no
-        # line, so --passthru has nothing to show (14.1.1).
-        passthru=values["passthru"]
-        and listing is None
-        and not fl.as_bool("quiet"),
+        passthru=values["passthru"],
         max_count=values["max_count"],
         stop_on_nonmatch=_last(fl, "stop_on_nonmatch", "multiline")
         == "stop_on_nonmatch",
@@ -672,12 +668,10 @@ def sort_haystacks(found: list[Haystack], f: RgFlags) -> list[Haystack]:
 
 
 def can_use_index(f: RgFlags) -> bool:
-    """Only prune when the output needs no non-matches or scan totals,
-    the index sees the same content as the matcher, and the walk reads
-    every file below its directories, as a search of one answers for
-    them all (no --max-depth).
+    """Only prune when the output needs no non-matches or scan totals
+    and the index sees the same content as the matcher.
     """
-    if f.invert or f.passthru or f.max_depth is not None:
+    if f.invert or f.passthru:
         return False
     if not f.quiet and (
         f.files_without_match

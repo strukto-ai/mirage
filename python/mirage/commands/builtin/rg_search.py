@@ -345,9 +345,7 @@ class Totals:
         self.with_match += int(tally.selected)
         self.searched += 1
         self.printed += printed
-        # A walked binary file ripgrep skipped counts as searched, with
-        # no byte of it searched (14.1.1).
-        self.bytes_searched += 0 if tally.skipped else tally.searched
+        self.bytes_searched += tally.searched
         self.elapsed += elapsed
 
 

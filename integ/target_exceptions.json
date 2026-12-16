@@ -1449,6 +1449,13 @@
       "tidb-filesystem": "`<>` opens a file to read and write it in place, which a store that replaces whole objects (Drive, Box, Dropbox, OneDrive, SharePoint, Nextcloud, Hugging Face, Databricks, GridFS, TiDB) refuses with Operation not supported. What the case pins, exec creating a missing file it opens both ways, does not vary on the backends that allow the open.",
       "gdrive": "`<>` opens a file to read and write it in place, which a store that replaces whole objects (Drive, Box, Dropbox, OneDrive, SharePoint, Nextcloud, Hugging Face, Databricks, GridFS, TiDB) refuses with Operation not supported. What the case pins, exec creating a missing file it opens both ways, does not vary on the backends that allow the open.",
       "gdrive-folder": "`<>` opens a file to read and write it in place, which a store that replaces whole objects (Drive, Box, Dropbox, OneDrive, SharePoint, Nextcloud, Hugging Face, Databricks, GridFS, TiDB) refuses with Operation not supported. What the case pins, exec creating a missing file it opens both ways, does not vary on the backends that allow the open."
+    },
+    "integ/unix/regressions.json :: recursive_grep_quiet_no_match": {
+      "disk": "This case pins the reads of a recursive grep that walks the tree and reads each file until -q stops it. The disk mount answers the search from one scan of the folder (its search_files), which reads no file that cannot hold the text, so on disk the walk reads nothing: recursive_grep_quiet_no_match_disk_search_reads_none pins that, with the same command."
+    },
+    "integ/unix/regressions.json :: recursive_grep_quiet_no_match_disk_search_reads_none": {
+      "opfs": "This case pins that a disk mount's own folder scan leaves a quiet recursive grep with no file to read. RAM and OPFS have no folder search, so their walk reads every file until -q stops it, which recursive_grep_quiet_no_match pins with the same command.",
+      "ram": "This case pins that a disk mount's own folder scan leaves a quiet recursive grep with no file to read. RAM and OPFS have no folder search, so their walk reads every file until -q stops it, which recursive_grep_quiet_no_match pins with the same command."
     }
   }
 }

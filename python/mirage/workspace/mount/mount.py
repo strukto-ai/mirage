@@ -288,10 +288,11 @@ def _taken(
 ) -> dict[str, Any]:
     """The keywords of ``kwargs`` that ``fn`` takes.
 
-    The mount hands every function its ``index``, and a walk hands a
-    listing its ``limit``; a function that does not name either never
-    sees it, and one that takes any keyword is handed ``limit`` only by
-    name, so a plug-in passing its keywords on to another listing is not
+    The mount hands every function its ``index``, a walk hands a listing
+    its ``limit``, and a search what the command's walk admits
+    (``admits``); a function that does not name one never sees it, and
+    one that takes any keyword is handed ``limit`` and ``admits`` only by
+    name, so a plug-in passing its keywords on to another function is not
     handed a hint that one refuses. Every other keyword is the caller's,
     and one the function does not take is the TypeError a direct call
     would raise, never silently dropped.
@@ -305,17 +306,16 @@ def _taken(
     target = getattr(bound, "__func__", bound)
     names = _parameters(target)
     listing = name in ("readdir", "read_tree")
+    hint = "limit" if listing else "admits" if name == "search_files" else ""
     if names is None:
         parameters = inspect.signature(target).parameters
-        if name == "search_files" and "index" not in parameters:
-            return {k: v for k, v in kwargs.items() if k != "index"}
-        named = "limit" in parameters
-        return {
-            k: v
-            for k, v in kwargs.items()
-            if not listing or k != "limit" or named
+        handed = {
+            k: v for k, v in kwargs.items() if k != hint or k in parameters
         }
-    exempt = {"index", "limit"} if listing else {"index"}
+        if name == "search_files" and "index" not in parameters:
+            return {k: v for k, v in handed.items() if k != "index"}
+        return handed
+    exempt = {"index", hint} if hint else {"index"}
     unknown = sorted(set(kwargs) - names - exempt)
     if unknown:
         raise TypeError(

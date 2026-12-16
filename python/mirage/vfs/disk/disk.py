@@ -15,7 +15,7 @@
 import os
 import shutil
 import stat
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager
 from functools import partial
 from pathlib import Path
@@ -158,6 +158,7 @@ class DiskVFS(BaseVFS):
         whole_word: bool,
         ignore_case: bool,
         inline_bytes: int,
+        admits: Callable[[str, bool], bool] | None = None,
     ) -> AsyncIterator[FileEntry] | None:
         return await _search_files(
             self.accessor,
@@ -166,6 +167,7 @@ class DiskVFS(BaseVFS):
             ignore_case,
             inline_bytes,
             self.walk_limit,
+            admits,
         )
 
     async def write(

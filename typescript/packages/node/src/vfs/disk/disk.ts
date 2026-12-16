@@ -212,7 +212,10 @@ export class DiskVFS extends BaseVFS {
       wholeWord: boolean
       ignoreCase: boolean
       inlineBytes: number
+      admits?: (key: string, isDir: boolean) => boolean
     },
+    _handed?: Handed,
+    signal?: AbortSignal,
   ): Promise<AsyncIterable<FileEntry> | null> {
     return diskSearchFiles(
       this.accessor,
@@ -222,6 +225,8 @@ export class DiskVFS extends BaseVFS {
       options.inlineBytes,
       this.walkLimit,
       this.concurrentReads,
+      options.admits,
+      signal,
     )
   }
 
