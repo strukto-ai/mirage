@@ -162,7 +162,7 @@ export async function headRepoOf(
   return await forkOwnedBy(ctx.sql, ctx.tenant, repo, owner, headBranch(row))
 }
 
-async function pullHead(
+export async function pullHead(
   ctx: { sql: Db; tenant: string },
   repo: RepoRow,
   row: PullRow,
@@ -231,7 +231,8 @@ export async function pullJson(
     ref,
     sha,
     user: { login: owner },
-    repo: at === null ? null : await repoJson(ctx.sql, ctx.tenant, at),
+    repo:
+      at === null ? null : { id: at.seq + 1, ...record(await repoJson(ctx.sql, ctx.tenant, at)) },
   })
   return {
     number: row.number,

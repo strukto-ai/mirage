@@ -42,6 +42,11 @@ This list is generated from Mirage's registered command tree.
 | `gh pr status` | Show status of relevant pull requests |
 | `gh pr unlock` | Unlock pull request conversation |
 | `gh pr update-branch` | Update a pull request branch with latest changes of the base branch |
+| `gh pr-artifact list` | List artifacts on a pull request (preview). Aliases: `ls`. |
+| `gh pr-artifact view` | View a pull request artifact (preview) |
+| `gh pr-artifact publish` | Create or update pull request artifacts by name (preview) |
+| `gh pr-artifact edit` | Edit a pull request artifact (preview) |
+| `gh pr-artifact delete` | Delete pull request artifacts (preview) |
 | `gh repo list` | List repositories. Aliases: `ls`. |
 | `gh repo clone` | Clone a repository locally |
 | `gh repo view` | View a repository |
@@ -150,6 +155,65 @@ flags explicitly. Body/notes files and `--input` files use the workspace VFS;
 `-` selects stdin. Workflow YAML is read at the selected ref. Run logs are
 available only after completion; `--log-failed` selects failed steps,
 `-j/--job` one job, whose run it names, and `-a/--attempt` one attempt.
+
+### Pull request artifacts
+
+Mirage includes the five commands of GitHub's
+[`gh-pr-artifact` extension](https://github.com/github/gh-pr-artifact).
+They work with files in the workspace. No extension installation is needed.
+GitHub's [preview API](https://docs.github.com/en/rest/pulls/artifacts)
+requires authentication, including on public repositories. Give the token
+**Pull requests** read access for `list` and `view`, or write access to publish,
+edit and delete.
+
+Capture the head before starting a review. Use that same commit for the
+checkout and the report, even if the branch moves during the review.
+
+```bash
+sha=$(gh pr view 17 --json headRefOid --jq .headRefOid) || exit 1
+[ -n "$sha" ] || exit 1
+gh pr-artifact publish 17 --name mirage-review --body-file /work/review.md --commit "$sha"
+gh pr-artifact publish 17 /work/coverage.html --commit "$sha"
+gh pr-artifact list 17 --commit "$sha" --json number,name,commitOid
+gh pr-artifact view 17 1 --json body,versions
+gh pr-artifact view 17 1 --version 2
+gh pr-artifact edit 17 mirage-review --body-file /work/revised.md
+gh pr-artifact edit 17 1 --restore-version 2
+gh pr-artifact delete 17 1 --yes
+```
+
+- `publish` creates or updates your report by name. Use a file, several
+  files, `'file.md#Display name'`, or `--name` with `--body` or `--body-file -`.
+  Files ending in `.htm` or `.html` use `embedded_html`. The default for other
+  inputs is `generic` Markdown. Use `--type` to override detection. GitHub
+  keeps the type fixed across versions.
+- By default, `publish` uses the PR head at publication time. A full
+  `--commit` pins the version. An explicit `--commit ''` leaves it
+  unassociated. `list` (alias `ls`) defaults to the current head and
+  can fall back to unassociated reports. Use `--commit all` for the latest
+  version of each report regardless of commit. `view` uses an artifact number
+  or URL and shows the latest version unless you select one.
+- `edit` and `delete` accept your own artifact's name or an artifact number.
+  Restoring a version records its content and any associated commit as a
+  new version. A restore by name requires a token that can read `GET /user`.
+  Use a number with installation tokens. Deletion requires `--yes`.
+- `publish` and `edit` print tab-separated status, number, name, source file
+  and reason. Check the exit code and reason for partial upload failures.
+  Mirage runs without a browser or interactive prompts.
+
+For Markdown, pass each image or video explicitly. Mirage reads the supplied
+files through workspace policy, uploads them to GitHub.com and rewrites
+matching local links. A single Markdown report can also append unreferenced
+attachments. Media uploads need repository write access and use the public
+GitHub.com upload endpoint. Custom API hosts and the GitHub Actions
+attachment grant flow are unsupported.
+
+```bash
+gh pr-artifact publish 17 /work/review.md --attach /work/screenshots/after.png
+```
+
+The [code review example](/home/examples/in-process-terminal/code-review)
+restricts publication to one PR, commit, report name and file.
 
 ### Repositories
 

@@ -18,6 +18,7 @@ import { throttling } from '@octokit/plugin-throttling'
 import { RequestError } from '@octokit/request-error'
 import type { ApiResponse } from '../api/client.ts'
 import {
+  apiRequest,
   apiStream,
   bodyChunks,
   loweredHeaders,
@@ -62,6 +63,13 @@ export interface GitHubTransport {
     body?: unknown,
     params?: Record<string, string>,
     headers?: Record<string, string>,
+  ): Promise<ApiResponse>
+  /** Upload a PR artifact attachment to GitHub's fixed upload endpoint. */
+  postAttachment?(
+    name: string,
+    contentType: string,
+    repositoryId: string,
+    data: Uint8Array,
   ): Promise<ApiResponse>
   /** GET a path's raw media type as its bytes arrive. */
   stream?(path: string): AsyncIterable<Uint8Array>
@@ -232,6 +240,42 @@ export class HttpGitHubTransport implements GitHubTransport {
       if (value !== undefined) responseHeaders[key.toLowerCase()] = String(value)
     }
     return { data, status: r.status, headers: responseHeaders }
+  }
+
+  async postAttachment(
+    name: string,
+    contentType: string,
+    repositoryId: string,
+    data: Uint8Array,
+  ): Promise<ApiResponse> {
+    if (rstripSlash(this.baseUrl) !== API_BASE)
+      throw new GitHubApiError('attaching files is not supported on GitHub Enterprise Server', 0)
+    try {
+      const token = await this.token()
+      if (token === null || token === '')
+        throw new GitHubApiError('attaching files requires authentication', 0)
+      return (await apiRequest('POST', 'https://uploads.github.com/user-attachments/assets', {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/octet-stream',
+        },
+        params: { name, content_type: contentType, repository_id: repositoryId },
+        body: data as Uint8Array<ArrayBuffer>,
+        read: 'response',
+        errorOf: (response) => new GitHubApiError('attachment upload failed', response.status),
+        timeout: this.timeout,
+        redirect: 'manual',
+      })) as ApiResponse
+    } catch (err) {
+      if (
+        err instanceof RequestError ||
+        err instanceof TypeError ||
+        (err instanceof Error && err.name === 'TimeoutError')
+      )
+        throw new GitHubConnectionError('error connecting to uploads.github.com')
+      throw err
+    }
   }
 
   async *stream(path: string): AsyncGenerator<Uint8Array, void> {
@@ -436,6 +480,28 @@ export class GitHubApiError extends ApiError {
     this.data = decodedBody(body)
     this.headers = headers
   }
+}
+
+/** Upload one attachment and accept only GitHub asset URLs as Markdown destinations. */
+export async function uploadAttachment(
+  transport: GitHubTransport,
+  name: string,
+  contentType: string,
+  repositoryId: string,
+  data: Uint8Array,
+): Promise<string> {
+  if (transport.postAttachment === undefined)
+    throw new GitHubApiError('this transport cannot upload attachments', 0)
+  const response = await transport.postAttachment(name, contentType, repositoryId, data)
+  if (response.status < 200 || response.status >= 300)
+    throw new GitHubApiError('redirect not followed', 0)
+  const url = (response.data as { url?: unknown } | null)?.url
+  if (
+    typeof url !== 'string' ||
+    !/^https:\/\/github\.com\/user-attachments\/assets\/[a-fA-F0-9-]+$/.test(url)
+  )
+    throw new GitHubApiError('the server returned no valid asset URL', 0)
+  return url
 }
 
 export interface GitHubTreeItem {

@@ -32,6 +32,7 @@ from mirage.core.github.client import (
     GitHubApiError,
     GitHubConnectionError,
     github_raw_response,
+    upload_attachment,
 )
 from mirage.core.github.constants import API_BASE
 from mirage.core.jq import (
@@ -196,6 +197,30 @@ class GhHost:
             response.data,
         )
 
+    async def _upload_attachment(
+        self, request: Mapping[str, JsonValue], data: bytes
+    ) -> Served:
+        try:
+            url = await upload_attachment(
+                self.accessor,
+                str(request["name"]),
+                str(request["content_type"]),
+                str(request["repository_id"]),
+                data,
+            )
+        except GitHubApiError as exc:
+            if exc.status == 404:
+                reason = (
+                    "attaching files requires write access to the repository"
+                )
+                return Served({"error": reason})
+            return Served(
+                {"error": f"HTTP {exc.status}" if exc.status else str(exc)}
+            )
+        except GitHubConnectionError as exc:
+            return Served({"error": str(exc)})
+        return Served({}, url.encode())
+
     async def _read_file(self, request: Mapping[str, JsonValue]) -> Served:
         flag = request.get("flag")
         raw = (
@@ -258,6 +283,8 @@ class GhHost:
         op = request["op"]
         if op == "http":
             return await self._http(request, data)
+        if op == "upload_attachment":
+            return await self._upload_attachment(request, data)
         if op == "read_file":
             return await self._read_file(request)
         if op == "jq":
@@ -317,6 +344,7 @@ async def run_leaf(
                 name: _flag_value(value) for name, value in ctx.flags.items()
             },
             "texts": list(texts),
+            "cwd": ctx.cwd.virtual,
             "repo": config.repo,
             "branch": config.branch,
             "token_mask": (

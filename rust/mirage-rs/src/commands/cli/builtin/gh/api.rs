@@ -206,7 +206,7 @@ fn query_value(item: &Json) -> String {
     }
 }
 
-fn next_path(link: Option<&str>, base_url: Option<&str>) -> Option<String> {
+pub(super) fn next_path(link: Option<&str>, base_url: Option<&str>) -> Option<String> {
     let link = link.filter(|link| !link.is_empty())?;
     for item in link.split(',') {
         let item = item.trim_start();

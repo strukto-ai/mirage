@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
 import { GitHubAccount } from '../../../../accessor/github.ts'
 import type { ApiResponse } from '../../../../core/api/client.ts'
@@ -34,6 +34,12 @@ import { GhHost, checkHost, readCliFile, runLeaf, webOrigin } from './host.ts'
 
 const DEC = new TextDecoder()
 const ENC = new TextEncoder()
+const UPLOAD = {
+  op: 'upload_attachment',
+  name: 'a & b.png',
+  content_type: 'image/png',
+  repository_id: '42',
+}
 
 class FakeTransport implements GitHubTransport {
   readonly calls: [string, string][] = []
@@ -146,6 +152,66 @@ describe('the install origin', () => {
     }).toThrow(
       'error connecting to other.example\ncheck your internet connection or https://githubstatus.com',
     )
+  })
+})
+
+describe('PR artifact attachments', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('uses only the GitHub upload origin', async () => {
+    const url = 'https://github.com/user-attachments/assets/be9b3920'
+    const send = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(Response.json({ url }, { status: 201 }))
+    const host = new GhHost(new GitHubAccount({ token: 't' } as GhConfig), ctx())
+    const bytes = Uint8Array.of(0x89, 80, 78, 71, 0)
+    const result = await host.serve(UPLOAD, bytes)
+    expect(result.reply).toEqual({})
+    expect(result.data).toEqual(ENC.encode(url))
+    const first = send.mock.calls[0]
+    if (first === undefined) throw new Error('missing attachment upload')
+    const [input, init] = first
+    const req = new Request(input, init)
+    const target = new URL(req.url)
+    expect(req.method).toBe('POST')
+    expect(target.origin + target.pathname).toBe(
+      'https://uploads.github.com/user-attachments/assets',
+    )
+    expect(Object.fromEntries(target.searchParams)).toEqual({
+      name: 'a & b.png',
+      content_type: 'image/png',
+      repository_id: '42',
+    })
+    expect(req.headers.get('authorization')).toBe('Bearer t')
+    expect(req.headers.get('content-type')).toBe('application/octet-stream')
+    expect(req.redirect).toBe('manual')
+    expect(new Uint8Array(await req.arrayBuffer())).toEqual(bytes)
+    const config = { token: 'private', baseUrl: 'https://ghe.example/api/v3' } as GhConfig
+    const refused = await new GhHost(new GitHubAccount(config), ctx()).serve(UPLOAD, bytes)
+    expect(refused.reply.error).toContain('GitHub Enterprise Server')
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    [307, 'redirect not followed'],
+    [201, 'the server returned no valid asset URL'],
+    [422, 'HTTP 422'],
+    [404, 'attaching files requires write access to the repository'],
+    [0, 'error connecting to uploads.github.com'],
+  ] as const)('does not echo a failed upload (%i)', async (status, reason) => {
+    const send = vi.spyOn(globalThis, 'fetch')
+    if (status === 0) send.mockRejectedValue(new TypeError('secret'))
+    else
+      send.mockResolvedValue(
+        Response.json({ url: 'https://other.example/secret', message: 'secret' }, { status }),
+      )
+    const host = new GhHost(new GitHubAccount({ token: 'secret' } as GhConfig), ctx())
+    const result = await host.serve(UPLOAD, ENC.encode('content'))
+    expect(result.reply).toEqual({ error: reason })
+    expect(result.data).toBeUndefined()
+    expect(send).toHaveBeenCalledTimes(1)
   })
 })
 

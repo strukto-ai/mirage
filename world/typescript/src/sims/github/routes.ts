@@ -22,6 +22,7 @@ import { gitRoutes } from './git.ts'
 import { graphqlRoutes } from './graphql.ts'
 import { issueRoutes } from './issues.ts'
 import { pullRoutes } from './pulls.ts'
+import { artifactRoutes } from './artifacts.ts'
 import { releaseRoutes } from './releases.ts'
 import { actionRoutes } from './actions.ts'
 import { adminRoutes } from './admin.ts'
@@ -67,6 +68,7 @@ export function githubRoutes(): Route[] {
     ...gitRoutes(),
     ...issueRoutes(),
     ...pullRoutes(),
+    ...artifactRoutes(),
     ...releaseRoutes(),
     ...compareRoutes(),
     ...pageRoutes(),

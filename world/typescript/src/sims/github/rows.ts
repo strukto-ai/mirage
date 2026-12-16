@@ -123,6 +123,19 @@ export interface GithubPull {
   seq: number
 }
 
+export interface GithubPullArtifact {
+  pk: number
+  tenant: string
+  repo: string
+  pullNumber: number
+  id: number
+  number: number
+  name: string
+  type: string
+  creator: string
+  versionsJson: string
+}
+
 export interface GithubReview {
   pk: number
   tenant: string

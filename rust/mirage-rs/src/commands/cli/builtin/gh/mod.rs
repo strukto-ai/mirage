@@ -6,6 +6,7 @@ mod accessor;
 mod actions;
 mod api;
 mod args;
+mod artifact;
 mod auth;
 mod cache;
 mod comment;
@@ -44,6 +45,8 @@ struct Config {
     flags: Json,
     texts: Vec<String>,
     #[serde(default)]
+    cwd: String,
+    #[serde(default)]
     repo: Option<String>,
     #[serde(default)]
     branch: Option<String>,
@@ -65,6 +68,11 @@ async fn dispatch(leaf: &str, account: &Account, flags: &Flags, texts: &[String]
         "auth token" => auth::token(account, flags),
         "version" => Ok(version::version(account)),
         "api" => api::api(account, flags, texts).await,
+        "pr-artifact list" => artifact::list(account, flags, texts).await,
+        "pr-artifact view" => artifact::view(account, flags, texts).await,
+        "pr-artifact publish" => artifact::publish(account, flags, texts).await,
+        "pr-artifact edit" => artifact::edit(account, flags, texts).await,
+        "pr-artifact delete" => artifact::delete(account, flags, texts).await,
         "repo archive" => repo_admin::archive_cmd(account, flags, texts).await,
         "repo unarchive" => repo_admin::unarchive_cmd(account, flags, texts).await,
         "repo sync" => repo_admin::sync_cmd(account, flags, texts).await,
@@ -167,6 +175,7 @@ async fn dispatch(leaf: &str, account: &Account, flags: &Flags, texts: &[String]
 async fn run(config: Config, host: Host) -> i32 {
     let account = Account {
         host: host.clone(),
+        cwd: config.cwd,
         repo: config.repo,
         branch: config.branch,
         token_mask: config.token_mask,

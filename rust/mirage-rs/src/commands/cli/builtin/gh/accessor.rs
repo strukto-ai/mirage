@@ -582,7 +582,7 @@ pub(crate) fn jq_line(value: &Json) -> String {
     }
 }
 
-fn select(value: &Json, fields: &[String]) -> Json {
+pub(super) fn select(value: &Json, fields: &[String]) -> Json {
     let mut keys: Vec<&str> = fields.iter().map(String::as_str).collect();
     keys.sort_unstable();
     keys.dedup();

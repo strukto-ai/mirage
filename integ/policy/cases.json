@@ -1146,6 +1146,17 @@
    ]
   },
   {
+   "id": "a_review_session_can_publish_a_pr_artifact_without_raw_api_or_deletion_access",
+   "settings": {"mode": "write", "mounts": {"/work": {"vfs": "ram", "config": {}}}, "tools": {"gh": {"source": {"cli": "gh"}, "config": {"token": "t", "repo": "integ/repo-cli", "base_url": "http://127.0.0.1:1"}}}},
+   "steps": [
+    {"op": "session", "id": "review", "profile": {"commands": {"gh": {"*": "deny", "pr-artifact": {"list": "allow", "view": "allow", "publish": "allow"}}}}},
+    {"op": "explain", "session": "review", "command": "gh pr-artifact ls 5", "expect": {"value": {"commands": [{"command": "gh", "outcome": "allow"}]}}},
+    {"op": "explain", "session": "review", "command": "gh pr-artifact publish 5 --name review --body-file /work/report.md", "expect": {"value": {"commands": [{"command": "gh", "outcome": "allow"}]}}},
+    {"op": "exec", "session": "review", "command": "gh pr-artifact delete 5 1 --yes", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "gh: Permission denied\n", "decision": "gh is not allowed", "matched": {"command": ["gh"], "flags": [], "keys": []}}}},
+    {"op": "exec", "session": "review", "command": "gh api repos/integ/repo-cli/pulls/5/artifacts", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "gh: Permission denied\n", "decision": "gh is not allowed", "matched": {"command": ["gh"], "flags": [], "keys": []}}}}
+   ]
+  },
+  {
    "id": "a_cli_write_option_counts_when_abbreviated",
    "settings": {"mode": "write", "mounts": {"/data": {"vfs": "ram", "config": {}}}, "machines": {"monty": {"provider": "in_process", "runtime": "monty"}}, "tools": {"himalaya": {"source": {"cli": "himalaya"}, "config": {"imap_host": "127.0.0.1", "smtp_host": "127.0.0.1", "username": "u", "password": "p"}}}},
    "steps": [

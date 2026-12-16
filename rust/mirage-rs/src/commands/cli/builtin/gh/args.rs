@@ -23,6 +23,7 @@ enum Rule {
 fn rule_of(leaf: &str) -> Option<Rule> {
     Some(match leaf {
         "api"
+        | "pr-artifact list"
         | "issue close"
         | "issue comment"
         | "issue delete"
@@ -61,7 +62,7 @@ fn rule_of(leaf: &str) -> Option<Rule> {
         | "repo view" | "ruleset check" | "ruleset view" | "run cancel" | "run delete"
         | "run rerun" | "run view" | "variable set" | "workflow disable" | "workflow enable"
         | "workflow view" => Rule::AtMost(1),
-        "issue edit" => Rule::AtLeast(1),
+        "issue edit" | "pr-artifact publish" => Rule::AtLeast(1),
         "cache list" | "gist list" | "label list" | "release list" | "repo autolink list"
         | "run list" | "secret list" | "variable list" | "workflow list" => Rule::None,
         "issue create" | "issue list" | "issue status" | "pr create" | "pr list" | "pr status" => {
