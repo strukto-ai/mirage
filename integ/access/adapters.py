@@ -56,7 +56,7 @@ CLI_GROUPS = (
     "context",
     "policy",
     "vfs",
-    "cli",
+    "tool",
     "machine",
 )
 # A group inside a group: its commands are three words.
