@@ -402,6 +402,98 @@ describe('core/disk/search', () => {
     },
   )
 
+  it.each([-1, 10])(
+    'lists no folder once its signal is aborted on the way into it (limit %i)',
+    async (limit) => {
+      await mkdir(join(root, 'src', 'a'), { recursive: true })
+      await mkdir(join(root, 'src', 'b'))
+      const src = join(root, 'src')
+      const stopped = new AbortController()
+      const listed: string[] = []
+      vi.resetModules()
+      vi.doMock('node:fs/promises', async (importOriginal) => {
+        const real = await importOriginal<typeof FsPromises>()
+        const counted = ((...args: Parameters<typeof real.readdir>) => {
+          const below = relative(src, String(args[0]))
+          if (!below.startsWith('..')) listed.push(below)
+          return real.readdir(...args)
+        }) as typeof real.readdir
+        const entering = ((...args: Parameters<typeof real.lstat>) => {
+          if (relative(src, String(args[0])) === 'a') stopped.abort()
+          return real.lstat(...args)
+        }) as typeof real.lstat
+        return { ...real, readdir: counted, lstat: entering }
+      })
+      try {
+        const fresh = await import('./search.ts')
+        expect(
+          await fresh.searchFiles(
+            accessor,
+            spec('/src'),
+            ['NEEDLE'],
+            false,
+            0,
+            limit,
+            8,
+            undefined,
+            stopped.signal,
+          ),
+        ).toBeNull()
+        expect(listed).toEqual([''])
+      } finally {
+        vi.doUnmock('node:fs/promises')
+        vi.resetModules()
+      }
+    },
+  )
+
+  it('takes no further entry into the walk-limit count once its signal is aborted', async () => {
+    await mkdir(join(root, 'src'))
+    for (const name of ['f0', 'f1', 'f2']) await writeFile(join(root, 'src', name), 'other')
+    const src = join(root, 'src')
+    const stopped = new AbortController()
+    const taken: string[] = []
+    vi.resetModules()
+    vi.doMock('node:fs/promises', async (importOriginal) => {
+      const real = await importOriginal<typeof FsPromises>()
+      const watched = (async (...args: Parameters<typeof real.readdir>) => {
+        const found = await real.readdir(...args)
+        if (relative(src, String(args[0])) === '') {
+          for (const entry of found as unknown as Fs.Dirent[]) {
+            const folder = entry.isDirectory()
+            entry.isDirectory = () => {
+              taken.push(entry.name)
+              stopped.abort()
+              return folder
+            }
+          }
+        }
+        return found
+      }) as typeof real.readdir
+      return { ...real, readdir: watched }
+    })
+    try {
+      const fresh = await import('./search.ts')
+      expect(
+        await fresh.searchFiles(
+          accessor,
+          spec('/src'),
+          ['NEEDLE'],
+          false,
+          0,
+          10,
+          8,
+          undefined,
+          stopped.signal,
+        ),
+      ).toBeNull()
+      expect(taken).toEqual(['f0'])
+    } finally {
+      vi.doUnmock('node:fs/promises')
+      vi.resetModules()
+    }
+  })
+
   it('leaves out, unread, the entries the walk never searches', async () => {
     await tree(root)
     const src = join(root, 'src')

@@ -319,6 +319,64 @@ def test_a_file_that_does_not_match_leaves_its_room_to_the_next(tmp_path):
     assert [rel for rel, _, data in found if data is not None] == ["b"]
 
 
+def test_a_walk_told_to_stop_lists_nothing(tmp_path, monkeypatch):
+    (tmp_path / "a").mkdir()
+    listed: list[int] = []
+    scandir = os.scandir
+
+    def listing(fd: int) -> Iterator[os.DirEntry[str]]:
+        listed.append(fd)
+        return scandir(fd)
+
+    stop = threading.Event()
+    stop.set()
+    fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        monkeypatch.setattr(os, "scandir", listing)
+        assert list(disk_search._walk(fd, "", stop)) == []
+    finally:
+        monkeypatch.undo()
+        os.close(fd)
+    assert listed == []
+
+
+def test_a_count_told_to_stop_takes_no_further_entry(tmp_path, monkeypatch):
+    (tmp_path / "src").mkdir()
+    for name in ("f0", "f1", "f2"):
+        (tmp_path / "src" / name).write_bytes(b"other")
+    stop = threading.Event()
+    taken: list[str] = []
+    walk = disk_search._walk
+
+    def taking(
+        fd: int,
+        folder: str,
+        stopped: threading.Event,
+        unread: bool = False,
+        admits: Callable[[str, bool], bool] | None = None,
+    ) -> Iterator[tuple[str, int, os.DirEntry[str], bool]]:
+        for row in walk(fd, folder, stopped, unread, admits):
+            taken.append(row[0])
+            stop.set()
+            yield row
+
+    monkeypatch.setattr(disk_search, "_walk", taking)
+    assert (
+        disk_search._scan(
+            DiskAccessor(tmp_path),
+            PathSpec.from_str_path("/src"),
+            [b"NEEDLE"],
+            False,
+            10,
+            0,
+            None,
+            stop,
+        )
+        is None
+    )
+    assert taken == ["f0"]
+
+
 @pytest.mark.parametrize("limit", [-1, 10])
 def test_a_scan_told_to_stop_mid_walk_enters_no_further_folder(
     tmp_path, monkeypatch, limit

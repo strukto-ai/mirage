@@ -161,8 +161,8 @@ async function holds(
  * A hidden entry and all below it are left unread, and so is all below a
  * folder holding one of rg's ignore files or a repository: rg may never
  * search them, and grep reads them itself. A folder `admits` answers false
- * for is listed but not entered, and no folder is entered once `signal` is
- * aborted.
+ * for is listed but not entered. Once `signal` is aborted the walk lists,
+ * yields and enters nothing more.
  *
  * @param dir the host folder
  * @param folder its path from the folder the walk began in, with a trailing
@@ -181,6 +181,8 @@ async function* walk(
   admits?: (key: string, isDir: boolean) => boolean,
   signal?: AbortSignal,
 ): AsyncGenerator<[string, string, Dirent, BigIntStats, boolean]> {
+  const stopped = (): boolean => signal?.aborted === true
+  if (stopped()) return
   const entries = (await readdir(dir, { withFileTypes: true })).sort((a, b) =>
     compareCodePoints(a.name, b.name),
   )
@@ -190,10 +192,11 @@ async function* walk(
   }
   const left = unread || entries.some((entry) => IGNORE_NAMES.has(entry.name))
   for (const entry of entries) {
+    if (stopped()) return
     yield [folder + entry.name, dir, entry, proven, left || entry.name.startsWith('.')]
   }
   for (const entry of entries) {
-    if (signal?.aborted === true) return
+    if (stopped()) return
     if (!entry.isDirectory()) continue
     if (admits !== undefined && !admits(folder + entry.name, true)) continue
     const child = join(dir, entry.name)

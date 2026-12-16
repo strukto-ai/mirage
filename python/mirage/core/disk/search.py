@@ -171,8 +171,8 @@ def _walk(
     A hidden entry and all below it are left unread, and so is all
     below a folder holding one of rg's ignore files or a repository:
     rg may never search them, and grep reads them itself. A folder
-    ``admits`` answers False for is listed but not entered, and no
-    folder is entered once ``stop`` is set.
+    ``admits`` answers False for is listed but not entered. Once
+    ``stop`` is set the walk lists, yields and enters nothing more.
 
     Args:
         fd (int): the folder, open for reading.
@@ -187,10 +187,14 @@ def _walk(
     Raises:
         OSError: a folder could not be opened or listed.
     """
+    if stop.is_set():
+        return
     with os.scandir(fd) as listing:
         entries = sorted(listing, key=lambda entry: entry.name)
     unread = unread or any(entry.name in IGNORE_NAMES for entry in entries)
     for entry in entries:
+        if stop.is_set():
+            return
         yield folder + entry.name, fd, entry, unread or entry.name[0] == "."
     for entry in entries:
         if stop.is_set():
