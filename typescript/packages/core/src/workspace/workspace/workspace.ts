@@ -510,6 +510,7 @@ export class Workspace {
       () => this.registry.systemClock?.now() ?? systemNow(),
       (record) => {
         this.observer.traceProcess(record)
+        this.jobTable.processEnded()
       },
       (record) => {
         this.jobTable.store.note(record)

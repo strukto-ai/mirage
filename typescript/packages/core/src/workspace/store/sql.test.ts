@@ -72,3 +72,34 @@ it('keeps the execution plane in the database', async () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+// A lease without a length leaves nothing pending as soon as a line has ended,
+// so a Durable Object can hibernate; one with a length is renewed on a timer,
+// and what runs is published each second.
+it.each([
+  { leaseSeconds: null, pending: 0 },
+  { leaseSeconds: 30, pending: 2 },
+])('leaves $pending timers pending with leaseSeconds $leaseSeconds', async (expected) => {
+  const dir = mkdtempSync(join(tmpdir(), 'mirage-state-'))
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const ws = new Workspace(
+    { '/m': [new RAMVFS(), MountMode.WRITE] },
+    {
+      mode: MountMode.WRITE,
+      store: new SqlWorkspaceStateStore(fileDriver(join(dir, 'state.db')), {
+        ownsDriver: true,
+        leaseSeconds: expected.leaseSeconds,
+      }),
+      ownsStore: true,
+    },
+  )
+  try {
+    await ws.shell('echo hi > /m/a')
+    await vi.advanceTimersByTimeAsync(50)
+    expect(vi.getTimerCount()).toBe(expected.pending)
+  } finally {
+    await ws.close()
+    vi.useRealTimers()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

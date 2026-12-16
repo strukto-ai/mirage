@@ -148,17 +148,28 @@ const ws = new Workspace(
   { '/work': new SqlVFS(driver) },
   {
     workspaceId: 'w1',
-    store: new SqlWorkspaceStateStore(driver),
+    store: new SqlWorkspaceStateStore(driver, { leaseSeconds: null }),
     ownsStore: true,
     daemonId: this.ctx.id.toString(),
   },
 )
 ```
 
-`daemonId` set to the Durable Object's id lets a woken Durable Object take its
-workspace back at once. A Durable Object per workspace gives each workspace
-its own database, but not its own memory: Cloudflare may run several of one
-class in one isolate, sharing its 128 MB.
+Set both options in a Durable Object:
+
+- **`leaseSeconds: null`** lets the object sleep between requests, so you don't
+  pay for idle time. Use it only when a single Durable Object uses the database.
+- **`daemonId`** tells Mirage it is the same object when it wakes up. Without
+  it, the object can't take its workspace back.
+
+When the object sleeps:
+
+- Files and sessions stored in SQL are kept.
+- Anything in memory is lost, including files in a `RAMVFS` mount.
+
+Use one Durable Object per workspace, so each has its own database. They can
+still share memory: Cloudflare may run several in one isolate, with 128 MB
+between them.
 
 ## Secrets
 

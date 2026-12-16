@@ -571,7 +571,7 @@ class Workspace:
                 if self._registry.system_clock is None
                 else self._registry.system_clock.now()
             ),
-            ended=lambda record: self.observer.trace_process(record),
+            ended=self._process_ended,
             note=stores.execution.note,
         )
         self.process_table.ceiling = self._registry.ceilings.max_processes
@@ -879,6 +879,16 @@ class Workspace:
             None if max_env is None else parse_limit(max_env, "max_env"),
             self._registry.ceilings.max_env,
         )
+
+    def _process_ended(self, record: Process) -> None:
+        """Tell the observer a process ended, and the job table, which
+        publishes what runs.
+
+        Args:
+            record (Process): the process.
+        """
+        self.observer.trace_process(record)
+        self.job_table.process_ended()
 
     def _trace_job(self, record: Job) -> None:
         """Tell the observer a job started or ended, on the machine it

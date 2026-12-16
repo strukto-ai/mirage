@@ -19,10 +19,13 @@ from collections.abc import Callable, Iterator
 
 import pytest
 
+from mirage.execution.job.constants import LEASE_SECONDS
 from mirage.execution.job.types import JobState
 from mirage.execution.line.types import LineState
 from mirage.execution.process.types import ProcessState
+from mirage.execution.sql import SqlExecutionStore
 from mirage.types import MountMode
+from mirage.utils.clock import ShiftedClock, SystemClock
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.sql.driver import SqliteDriver
 from mirage.vfs.sql.postgres import PostgresSqlDriver
@@ -91,3 +94,59 @@ async def test_the_execution_plane_lives_in_the_database(open_workspace):
         ]
     finally:
         await later.close()
+
+
+# A lease without a length is held past the default one's end, and only until
+# the workspace closes.
+@pytest.mark.asyncio
+async def test_a_lease_without_a_length_holds_until_close(tmp_path):
+    path = str(tmp_path / "state.db")
+    later = ShiftedClock(SystemClock(), LEASE_SECONDS * 2)
+    ws = Workspace(
+        {"/m": (RAMVFS(), MountMode.WRITE)},
+        mode=MountMode.WRITE,
+        workspace_id="shared",
+        store=SqlWorkspaceStateStore(
+            SqliteDriver(path), owns_driver=True, lease_seconds=None
+        ),
+        owns_store=True,
+    )
+    seen = SqlExecutionStore(SqliteDriver(path), "shared/", clock=later)
+    try:
+        await ws.shell("true")
+        assert await seen.holder() is not None
+        await ws.close()
+        assert await seen.holder() is None
+    finally:
+        await ws.close()
+        await seen.close()
+
+
+# With no other daemon to read it, the record of what runs goes as the last
+# process ends, not at the next round.
+@pytest.mark.asyncio
+async def test_a_lease_without_a_length_publishes_the_end_at_once(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr("mirage.execution.job.table.PUBLISH_SECONDS", 60)
+    path = str(tmp_path / "state.db")
+    ws = Workspace(
+        {"/m": (RAMVFS(), MountMode.WRITE)},
+        mode=MountMode.WRITE,
+        workspace_id="shared",
+        store=SqlWorkspaceStateStore(
+            SqliteDriver(path), owns_driver=True, lease_seconds=None
+        ),
+        owns_store=True,
+    )
+    seen = SqlExecutionStore(SqliteDriver(path), "shared/")
+    try:
+        await ws.shell("sleep 0.5 &")
+        async with asyncio.timeout(10):
+            while not await seen.processes():
+                await asyncio.sleep(0.01)
+            while await seen.processes():
+                await asyncio.sleep(0.01)
+    finally:
+        await ws.close()
+        await seen.close()

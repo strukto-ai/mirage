@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.execution.base import ExecutionStore
+from mirage.execution.job.constants import LEASE_SECONDS
 from mirage.execution.sql import SqlExecutionStore
 from mirage.observe.store import ObserverStore
 from mirage.vfs.sql.types import SqlDriver
@@ -52,6 +53,7 @@ class SqlWorkspaceStateStore(WorkspaceStateStore):
         *,
         scope: str = "",
         owns_driver: bool = False,
+        lease_seconds: float | None = LEASE_SECONDS,
         namespace: WorkspaceStateStore | None = None,
         logs: WorkspaceStateStore | None = None,
         sessions: WorkspaceStateStore | None = None,
@@ -63,6 +65,11 @@ class SqlWorkspaceStateStore(WorkspaceStateStore):
             share one database.
         owns_driver (bool): whether closing the store closes ``driver``;
             a passed driver is borrowed by default.
+        lease_seconds (float | None): how long the workspace's lease
+            lasts past its last renewal, renewed on a timer while the
+            workspace is open. None holds it until the workspace
+            closes, with no timer: for a database only one host
+            reaches.
         namespace (WorkspaceStateStore | None): serves the namespace
             plane instead.
         logs (WorkspaceStateStore | None): serves the command logs
@@ -81,6 +88,7 @@ class SqlWorkspaceStateStore(WorkspaceStateStore):
         self._driver = driver
         self._scope = scope
         self._owns_driver = owns_driver
+        self._lease_seconds = lease_seconds
         self._meta = SqlRecordClient(driver, f"{scope}workspaces/")
         self._memory = RAMWorkspaceStateStore()
         self._tables: dict[str, RecordNamespaceStore] = {}
@@ -106,7 +114,9 @@ class SqlWorkspaceStateStore(WorkspaceStateStore):
     def _make_execution(self, workspace_id: str) -> ExecutionStore:
         if workspace_id not in self._executions:
             self._executions[workspace_id] = SqlExecutionStore(
-                self._driver, f"{self._scope}{workspace_id}/"
+                self._driver,
+                f"{self._scope}{workspace_id}/",
+                self._lease_seconds,
             )
         return self._executions[workspace_id]
 
