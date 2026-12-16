@@ -21,6 +21,18 @@ from tests.fixtures.mcp_server import served_mcp
 
 
 @pytest.mark.asyncio
+async def test_invalid_source_fails_before_mcp_discovery() -> None:
+    ws = Workspace({})
+    try:
+        for alias in (None, "wiki"):
+            with pytest.raises(ValueError, match="invalid tool source name"):
+                await ws.register_mcp("a/b", {}, cli=alias)
+        assert await ws.tools.list() == []
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_search_returns_callable_names_and_schemas() -> None:
     ws = Workspace({})
     try:

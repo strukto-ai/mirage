@@ -17,6 +17,7 @@ import {
   BINARY,
   CJK,
   SECRET,
+  SPEC,
   UTF16,
   servedOpenapi,
   type FakeAPI,
@@ -66,6 +67,40 @@ describe('an OpenAPI operation call', () => {
     expect(seen.headers['content-type']?.startsWith('application/json')).toBe(true)
     expect(seen.body).toBe('{"name":"pear","tags":["a"]}')
   })
+
+  it.each([true, false])(
+    'sends nullable OpenAPI 3.0 tool bodies and checks bounds (flags %s)',
+    async (flags) => {
+      const document = structuredClone(SPEC)
+      const body = document.paths['/items'].post.requestBody
+      const schema = {
+        type: 'array',
+        nullable: true,
+        items: {
+          type: 'integer',
+          minimum: 0,
+          exclusiveMinimum: true,
+          maximum: 4,
+          exclusiveMaximum: true,
+        },
+      }
+      Object.assign(body.content['application/json'], { schema })
+      const fake = await servedOpenapi()
+      const config = { spec: fake.specUrl, base_url: fake.url, flags }
+      const ws = new Workspace({})
+      opened.push({ ws, fake })
+      ws.registerCli('items', await openapiCli(config, document), config, { mcp: true })
+      const create = ws.tools.mcp.get('mcp__items__create_item')
+      if (create === undefined) throw new Error('missing create_item')
+      for (const value of [null, [1, 3]]) {
+        expect((await create.execute({ body: value })).isError).not.toBe(true)
+      }
+      for (const invalid of ['string', [0], [4], [2.5]]) {
+        expect((await create.execute({ body: invalid })).isError).toBe(true)
+      }
+      expect(fake.requests.map((r) => r.body)).toEqual(['null', '[1,3]'])
+    },
+  )
 
   it('sends a form body and an encoded path value', async () => {
     const [code, out] = await run(

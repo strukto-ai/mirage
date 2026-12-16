@@ -677,11 +677,24 @@ def installed_functions(
 def operations_of(
     installs: Mapping[str, CLIInstall | MCPInstall],
 ) -> list[tuple[CLIInstall | MCPInstall, CLIFunction]]:
-    return [
+    operations = [
         (install, fn)
         for _, install in sorted(installs.items())
         for fn in functions_of(install)
     ]
+    reserved = {fn.name for _, fn in operations}
+    if len(reserved) == len(operations):
+        return operations
+    generated: set[str] = set()
+    for index, (install, fn) in enumerate(operations):
+        if fn.tool is not None:
+            continue
+        if fn.name in generated:
+            fn = _qualified(fn, reserved)
+            reserved.add(fn.name)
+            operations[index] = (install, fn)
+        generated.add(fn.name)
+    return operations
 
 
 def resolve_functions(
@@ -708,19 +721,10 @@ def resolve_functions(
         if fn.name in seen:
             taken.add(fn.name)
         seen.add(fn.name)
-    claimed: set[str] = set()
     for install, fn in operations:
         if fn.tool is not None and (target == "codex" or fn.name in taken):
             fn = _qualified(fn, seen)
             seen.add(fn.name)
-        if fn.name in claimed:
-            logger.debug(
-                "function %s of %s is already registered",
-                fn.name,
-                install.name,
-            )
-            continue
-        claimed.add(fn.name)
         enabled = install.mcp if target == "mcp" else install.code_mode
         if enabled:
             table[fn.name] = replace(fn, owner=install.activity)
@@ -743,7 +747,11 @@ _PYTHON_RESERVED = frozenset(
 
 
 def _qualified(fn: CLIFunction, taken: set[str]) -> CLIFunction:
-    base = identifier(PREFIX, fn.source_name or fn.words[0], fn.name)
+    base = (
+        identifier(PREFIX, fn.source_name or fn.words[0], fn.name)
+        if fn.tool is not None
+        else fn.name
+    )
     name, index = base, 1
     while name in taken:
         index += 1

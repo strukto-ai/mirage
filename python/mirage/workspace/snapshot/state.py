@@ -928,7 +928,8 @@ def build_mount_args(
                 config,
                 e.get(CLIKey.CODE_MODE, True),
                 e.get(CLIKey.MCP_ENABLED, False),
-                e.get(CLIKey.SHELL_ENABLED, e.get(CLIKey.ALIAS, True)),
+                e.get(CLIKey.SHELL_ENABLED, True),
+                e.get(CLIKey.ALIAS, e[CLIKey.NAME]),
             )
         elif isinstance(spec, MCPSource) or CLIKey.MCP_ENABLED in e:
             cli_args[e[CLIKey.NAME]] = (

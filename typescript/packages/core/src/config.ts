@@ -84,7 +84,7 @@ import { norm } from './utils/path.ts'
 import { isPlainObject } from './utils/records.ts'
 import { parseLimit } from './utils/size.ts'
 import { compareCodePoints } from './utils/sort.ts'
-import { checkExposure } from './workspace/cli/registry.ts'
+import { checkExposure, checkSourceName } from './workspace/cli/registry.ts'
 import type { CLIEntry } from './workspace/cli/types.ts'
 import { coerceReadPolicy, resolveReadSpec } from './workspace/mount/read_policy.ts'
 import { Mount } from './workspace/mount/spec.ts'
@@ -744,9 +744,8 @@ export function checkTools(tools: unknown, machines: ReadonlySet<string>): void 
     }
     const { shell, code, individual } = toolExposure(source, expose)
     const key = typeof shell === 'string' ? shell : name
-    if (name === '.' || name === '..' || name.includes('/'))
-      throw new Error(`invalid tool source name: '${name}'`)
-    if (!name || !key || /\s/.test(name + key) || names.has(key))
+    checkSourceName(name)
+    if (!key || /\s/.test(key) || names.has(key))
       throw new Error(`invalid or duplicate registration name: '${key}'`)
     names.add(key)
     checkExposure(name, shell, code, individual)
@@ -1258,7 +1257,7 @@ async function buildCliEntries(
     } else {
       spec = await cliEntry(key, block, host)
     }
-    if (shell !== true) out[name] = [spec, config, code, individual, shell]
+    if (shell !== true) out[name] = [spec, config, code, individual, shell !== false, key]
     else if (individual) out[key] = [spec, config, code, individual]
     else if (!code || source.program !== undefined) out[key] = [spec, config, code]
     else out[key] = [spec, config]

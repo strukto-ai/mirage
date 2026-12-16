@@ -30,7 +30,8 @@ CLIEntry = (
     tuple[str | CLI, dict[str, Any] | None]
     | tuple[str | CLI, dict[str, Any] | None, bool]
     | tuple[str | CLI | MCPSource, dict[str, Any] | None, bool, bool]
-    | tuple[str | CLI, dict[str, Any] | None, bool, bool, bool | str]
+    | tuple[str | CLI, dict[str, Any] | None, bool, bool, bool]
+    | tuple[str | CLI, dict[str, Any] | None, bool, bool, bool, str]
 )
 
 

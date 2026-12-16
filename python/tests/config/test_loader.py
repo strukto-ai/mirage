@@ -1087,7 +1087,7 @@ async def test_live_tools_use_named_machines_and_literal_values(tmp_path):
         tools, machines={"box"}, secrets={}, network=True
     )
     assert entries["reports"][0].program == "/opt/report"
-    assert entries["reports"][2:] == (False, False, "sales")
+    assert entries["reports"][2:] == (False, False, True, "sales")
     script, settings = entries["pager"]
     assert script.script.source == "print('page')"
     assert settings == {"title": "${HOST_SECRET}"}

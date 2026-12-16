@@ -125,6 +125,22 @@ def test_name_must_be_a_single_word():
         reg.install("", tree())
 
 
+@pytest.mark.parametrize("key", ["", ".", "..", "a/b", "two words"])
+def test_source_key_is_checked_independently_of_the_command(key: str) -> None:
+    reg = CLIRegistry()
+    with pytest.raises(ValueError, match="invalid tool source name"):
+        reg.install("wiki", tree(), source_name=key)
+    with pytest.raises(ValueError, match="invalid tool source name"):
+        reg.install_mcp(key, MCPSource("Wiki", ()), None)
+    assert reg.registrations() == {}
+
+
+def test_source_key_can_be_a_shell_builtin_if_the_alias_is_not() -> None:
+    reg = CLIRegistry()
+    install = reg.install("wiki", tree(), source_name="cd")
+    assert reg.by_source("cd") is install
+
+
 def test_duplicate_name_is_refused():
     reg = CLIRegistry()
     reg.install("prog", tree())

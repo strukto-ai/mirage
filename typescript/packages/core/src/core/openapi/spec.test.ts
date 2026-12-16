@@ -102,6 +102,29 @@ describe('buildSource', () => {
     ])
   })
 
+  it('converts only OpenAPI 3.0 schema keywords', () => {
+    const doc = items()
+    const bound = { type: 'number', maximum: 3, exclusiveMaximum: false }
+    const field = {
+      type: 'object',
+      properties: { nullable: { oneOf: [bound] } },
+      additionalProperties: { not: bound },
+      example: bound,
+    }
+    at(doc, 'components', 'schemas', 'Item', 'properties').data = field
+    at(doc, 'paths', '/items', 'get', 'parameters', '0', 'schema').nullable = true
+    const inputs = operation(doc, 'list-items').inputSchema
+    expect(at(inputs, 'properties', 'limit').type).toEqual(['integer', 'null'])
+    const data = at(operation(doc, 'create-item').inputSchema, 'properties', 'data')
+    const inclusive = { type: 'number', maximum: 3 }
+    expect(at(data, 'properties', 'nullable').oneOf).toEqual([inclusive])
+    expect(data.additionalProperties).toEqual({ not: inclusive })
+    expect(data.example).toEqual(bound)
+    expect(bound.exclusiveMaximum).toBe(false)
+    doc.openapi = '3.1.0'
+    expect(at(operation(doc, 'create-item').inputSchema, 'properties', 'data')).toEqual(field)
+  })
+
   it('flattens a body object with local refs expanded and cycles cut', () => {
     const op = operation(items(), 'create-item')
     expect(op.body).toBe('application/json')

@@ -44,6 +44,15 @@ def tool_name(install: CLIInstall | MCPInstall) -> str:
     return install.name
 
 
+def check_source_name(name: str) -> None:
+    if not name or any(ch.isspace() for ch in name):
+        raise ValueError(
+            f"invalid tool source name: {name!r} must be a single word"
+        )
+    if name in (".", "..") or "/" in name:
+        raise ValueError(f"invalid tool source name: {name!r}")
+
+
 def check_exposure(
     name: str, shell: str | bool, code_mode: bool, mcp: bool
 ) -> None:
@@ -146,14 +155,13 @@ class CLIRegistry:
                 if isinstance(spec_or_key, CLI)
                 else cli_spec_for(spec_or_key)
             )
-            shell = entry[4] if len(entry) == 5 else True
             self.install(
-                shell if isinstance(shell, str) else cli_name,
+                entry[5] if len(entry) == 6 else cli_name,
                 cli_spec,
                 cli_config,
                 code_mode=None if len(entry) == 2 else entry[2],
                 mcp=entry[3] if len(entry) >= 4 else False,
-                shell_enabled=True if isinstance(shell, str) else shell,
+                shell_enabled=entry[4] if len(entry) >= 5 else True,
                 source_name=cli_name,
             )
 
@@ -283,6 +291,7 @@ class CLIRegistry:
         if name in self._installs:
             raise ValueError(f"{kind} name {name!r} is already installed")
         key = source_name if source_name is not None else name
+        check_source_name(key)
         if self.by_source(key) is not None:
             raise ValueError(f"tool {key!r} is already installed")
         self.check_name(name, kind)

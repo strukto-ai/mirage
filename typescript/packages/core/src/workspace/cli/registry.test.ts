@@ -139,6 +139,26 @@ describe('CLIRegistry', () => {
     expect(() => reg.install('', tree())).toThrow(/single word/)
   })
 
+  it.each(['', '.', '..', 'a/b', 'two words'])(
+    'checks source key "%s" independently of the command',
+    (key) => {
+      const reg = new CLIRegistry()
+      expect(() => reg.install('wiki', tree(), null, true, true, true, key)).toThrow(
+        'invalid tool source name',
+      )
+      expect(() => reg.installMcp(key, { title: 'Wiki', tools: [] }, null)).toThrow(
+        'invalid tool source name',
+      )
+      expect(reg.registrations().size).toBe(0)
+    },
+  )
+
+  it('allows a shell builtin as a source key with a distinct alias', () => {
+    const reg = new CLIRegistry()
+    const install = reg.install('wiki', tree(), null, true, true, true, 'cd')
+    expect(reg.bySource('cd')).toBe(install)
+  })
+
   it('refuses a duplicate name', () => {
     const reg = new CLIRegistry()
     reg.install('prog', tree())

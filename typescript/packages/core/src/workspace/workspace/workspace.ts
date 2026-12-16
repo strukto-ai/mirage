@@ -182,7 +182,7 @@ import {
   installedFunctions,
   visibleFunctions,
 } from '../cli/functions.ts'
-import { checkExposure } from '../cli/registry.ts'
+import { checkExposure, checkSourceName } from '../cli/registry.ts'
 import type { CLIInstall, MCPInstall } from '../cli/types.ts'
 import { Dispatcher } from '../dispatcher/index.ts'
 import { Documents } from '../documentation/documents.ts'
@@ -1342,6 +1342,7 @@ export class Workspace {
   ): Promise<MCPInstall | CLIInstall> {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
     const { cli, codeMode = true, mcp = true } = options
+    checkSourceName(name)
     checkExposure(name, cli !== undefined, codeMode, mcp)
     if (cli === undefined) this.registry.clis.checkName(name, 'MCP server')
     const source = await runWithNetwork(this.registry.network, () => mcpSource(config))

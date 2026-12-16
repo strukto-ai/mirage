@@ -235,7 +235,7 @@ from mirage.workspace.cli.functions import (
     installed_functions,
     visible_functions,
 )
-from mirage.workspace.cli.registry import check_exposure
+from mirage.workspace.cli.registry import check_exposure, check_source_name
 from mirage.workspace.cli.types import (
     CLIEntry,
     CLIInstall,
@@ -1776,6 +1776,7 @@ class Workspace:
         """
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
+        check_source_name(name)
         check_exposure(name, cli is not None, code_mode, mcp)
         if cli is None:
             self._registry.clis.check_name(name, "MCP server")

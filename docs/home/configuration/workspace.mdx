@@ -241,6 +241,11 @@ each affected source under `override.tools` with its original key,
 `source` and full `config`. For example, use `deepwiki`. The snapshot
 already includes the `wiki` shell alias.
 
+Snapshot format v9 stores the source key, command alias and shell visibility
+separately. This keeps command policies in effect even for hidden aliases.
+If you have a v8 snapshot, regenerate it from the original workspace with
+`mirage workspace snapshot` before restoring.
+
 Snapshots omit machines and runtimes. Workspaces cloned or loaded over
 HTTP cannot run Code Mode, scripts, Python functions or machine programs.
 To run them after a restore, pass `machines` to `Workspace.load` in

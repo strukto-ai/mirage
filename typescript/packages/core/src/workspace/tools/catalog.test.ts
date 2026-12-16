@@ -22,6 +22,18 @@ import { MontyRuntime } from '../../runtime/python/monty/index.ts'
 import { MountMode } from '../../types.ts'
 import { Workspace } from '../workspace/workspace.ts'
 
+it('rejects an invalid source before MCP discovery', async () => {
+  const ws = new Workspace({})
+  try {
+    for (const options of [{}, { cli: 'wiki' }]) {
+      await expect(ws.registerMcp('a/b', {}, options)).rejects.toThrow('invalid tool source name')
+    }
+    expect(await ws.tools.list()).toEqual([])
+  } finally {
+    await ws.close()
+  }
+})
+
 it('keeps deferred tools local to one conversation and revokes stale handlers', async () => {
   const ws = new Workspace({})
   try {

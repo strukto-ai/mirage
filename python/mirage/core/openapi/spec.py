@@ -190,6 +190,43 @@ def build_source(
     )
 
 
+def _normalize_v30(schema: Any, json_body: bool) -> None:
+    """Translate OpenAPI 3.0 keywords on the expanded input schema only.
+
+    Args:
+        schema (Any): a generated schema, independent of the source document.
+        json_body (bool): use a JSON option to send an explicit null.
+    """
+    if not isinstance(schema, dict):
+        return
+    kind = schema.get("type")
+    if schema.pop("nullable", False) is True and isinstance(kind, str):
+        if json_body and "anyOf" not in schema:
+            del schema["type"]
+            schema["anyOf"] = [{"type": kind}, {"const": None}]
+        else:
+            schema["type"] = [kind, "null"]
+    for bound, exclusive in (
+        ("minimum", "exclusiveMinimum"),
+        ("maximum", "exclusiveMaximum"),
+    ):
+        if isinstance(schema.get(exclusive), bool):
+            if schema.pop(exclusive) and bound in schema:
+                schema[exclusive] = schema.pop(bound)
+    properties = schema.get("properties")
+    if isinstance(properties, dict):
+        for child in properties.values():
+            _normalize_v30(child, json_body)
+    for key in ("items", "additionalProperties", "not"):
+        if key in schema:
+            _normalize_v30(schema[key], json_body)
+    for key in ("allOf", "oneOf", "anyOf"):
+        branches = schema.get(key)
+        if isinstance(branches, list):
+            for child in branches:
+                _normalize_v30(child, json_body)
+
+
 def _command_of(
     document: Mapping[str, Any],
     base_url: str | None,
@@ -242,6 +279,7 @@ def _command_of(
         params,
         body,
         content,
+        document["openapi"].startswith("3.0."),
     )
     keys = [binding.key for binding in operation.bindings]
     doubled = next((key for key in keys if keys.count(key) > 1), None)
@@ -495,6 +533,7 @@ def _operation(
     params: list[dict[str, Any]],
     body: Mapping[str, Any],
     content: Mapping[str, Any],
+    openapi_30: bool,
 ) -> OpenAPIOperation:
     styles = {
         (param["in"], str(param["name"])): _style_of(param) for param in params
@@ -529,6 +568,11 @@ def _operation(
             ]
         else:
             entries.append(("body", "body_whole", "body", schema, needed))
+    if openapi_30:
+        for _, location, _, prop, _ in entries:
+            _normalize_v30(
+                prop, location in ("body", "body_whole") and not is_form(kind)
+            )
     counts: dict[str, int] = {}
     for key, *_ in entries:
         counts[key] = counts.get(key, 0) + 1

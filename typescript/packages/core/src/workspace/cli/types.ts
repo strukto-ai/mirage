@@ -27,7 +27,8 @@ export type CLIEntry =
       config: Record<string, unknown> | null,
       codeMode: boolean,
       mcp: boolean,
-      shell?: boolean | string,
+      shell?: boolean,
+      alias?: string,
     ]
 
 /**

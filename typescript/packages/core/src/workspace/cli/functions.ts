@@ -568,10 +568,22 @@ export function installedFunctions(
 }
 
 export function operationsOf(installs: ReadonlyMap<string, CLIInstall | MCPInstall>) {
-  return [...installs.keys()].sort(compareCodePoints).flatMap((name) => {
+  const operations = [...installs.keys()].sort(compareCodePoints).flatMap((name) => {
     const install = installs.get(name)
     return install === undefined ? [] : functionsOf(install).map((fn) => ({ install, fn }))
   })
+  const reserved = new Set(operations.map(({ fn }) => fn.name))
+  if (reserved.size === operations.length) return operations
+  const generated = new Set<string>()
+  for (const op of operations) {
+    if (op.fn.tool) continue
+    if (generated.has(op.fn.name)) {
+      op.fn = qualified(op.fn, reserved)
+      reserved.add(op.fn.name)
+    }
+    generated.add(op.fn.name)
+  }
+  return operations
 }
 
 export function resolveFunctions(
@@ -596,15 +608,9 @@ export function resolveFunctions(
     if (seen.has(fn.name)) taken.add(fn.name)
     seen.add(fn.name)
   }
-  const claimed = new Set<string>()
   for (const { install, fn } of operations) {
     const one = fn.tool && (target === 'codex' || taken.has(fn.name)) ? qualified(fn, seen) : fn
     seen.add(one.name)
-    if (claimed.has(one.name)) {
-      logger.debug?.(`function ${one.name} of ${install.name} is already registered`)
-      continue
-    }
-    claimed.add(one.name)
     if (target === 'mcp' ? install.mcp === true : install.codeMode !== false)
       table.set(
         one.name,
@@ -639,7 +645,7 @@ __import__`.split(/\s+/),
 )
 
 function qualified(fn: CLIFunction, taken: ReadonlySet<string>): CLIFunction {
-  const base = identifier(PREFIX, fn.sourceName ?? fn.words[0] ?? '', fn.name)
+  const base = fn.tool ? identifier(PREFIX, fn.sourceName ?? fn.words[0] ?? '', fn.name) : fn.name
   let name = base
   let index = 1
   while (taken.has(name)) name = `${base}__${String(++index)}`

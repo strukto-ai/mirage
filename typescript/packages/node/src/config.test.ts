@@ -1289,7 +1289,7 @@ describe('tools section', () => {
       }
       const entries = await buildToolEntries(tools, new Set(['box']), {}, true, HOST)
       expect(entries.reports?.[0]).toMatchObject({ program: '/opt/report' })
-      expect(entries.reports?.slice(2)).toEqual([false, false, 'sales'])
+      expect(entries.reports?.slice(2)).toEqual([false, false, true, 'sales'])
       expect(entries.pager?.[0]).toMatchObject({ script: { source: "print('page')" } })
       expect(entries.pager?.[1]).toEqual({ title: '${HOST_SECRET}' })
     } finally {

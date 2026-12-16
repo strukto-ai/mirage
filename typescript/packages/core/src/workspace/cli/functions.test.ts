@@ -1010,24 +1010,56 @@ print((await mcp__west__list_items())["content"][0]["text"])
     expect(any?.line({ a: [1, 'two'] })).toBe('items any-of \'{"a":[1,"two"]}\'')
   })
 
-  it('keeps the first of two functions that share a name', () => {
-    const table = installedFunctions(
-      new Map([
-        ['pa_ger', installOf('pa_ger', PAGER)],
-        ['pa-ger', installOf('pa-ger', PAGER)],
-      ]),
-    )
-    expect([...table.keys()]).toEqual(['mcp__pa_ger__ack', 'mcp__pa_ger__list', 'mcp__pa_ger__raw'])
-    expect(table.get('mcp__pa_ger__ack')?.words).toEqual(['pa-ger', 'ack'])
-    const aliases = new Map([
-      ['pa_ger', installOf('pa_ger', PAGER)],
-      ['pa-ger', { ...installOf('pa-ger', PAGER), codeMode: false, mcp: true }],
-    ])
-    expect(installedFunctions(aliases, 'code').size).toBe(0)
-    expect(installedFunctions(aliases, 'mcp').get('mcp__pa_ger__ack')?.words).toEqual([
-      'pa-ger',
-      'ack',
-    ])
+  it('disambiguates generated names before exposure filtering', () => {
+    for (const [cli, verb] of [
+      [PAGER, 'ack'],
+      [openapiCliOf(buildSource(OPENAPI_SPEC)), 'list_items'],
+      [functionsCli('def quote():\n    "Price an order."\n    return 5\n'), 'quote'],
+    ] as const) {
+      const aliases = new Map<string, CLIInstall>([
+        ['second', { ...installOf('second', cli), sourceName: 'a_b' }],
+        ['first', { ...installOf('first', cli), sourceName: 'a-b', codeMode: false, mcp: true }],
+      ])
+      const name = `mcp__a_b__${verb}`
+      const direct = installedFunctions(aliases, 'mcp')
+      expect(direct.get(name)?.words[0]).toBe('first')
+      expect(direct.has(`${name}__2`)).toBe(false)
+      for (const target of ['code', 'codex'] as const) {
+        const code = installedFunctions(aliases, target)
+        expect(code.has(name)).toBe(false)
+        expect(code.get(`${name}__2`)?.words[0]).toBe('second')
+      }
+    }
+  })
+
+  it('keeps both operations callable when source keys collide', async () => {
+    const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })
+    try {
+      await ws.addTools({
+        a_b: { source: { cli: 'git' }, expose: { cli: 'second', mcp: true, code_mode: true } },
+        'a-b': { source: { cli: 'git' }, expose: { cli: 'first', mcp: true, code_mode: true } },
+      })
+      const name = 'mcp__a_b__version'
+      for (const [alias, key, tool] of [
+        ['first', 'a-b', name],
+        ['second', 'a_b', `${name}__2`],
+      ] as const) {
+        const [hit] = await ws.tools.search(`${alias} version`, { limit: 1 })
+        expect(hit).toMatchObject({ source: key, mcp: tool, code_mode: { monty: tool } })
+        expect((await ws.tools.call(tool, {})).content[0]?.text).toContain('git version')
+      }
+      const agent = await ws.session('agent', {
+        profile: SessionProfile({ commands: { first: 'deny' } }),
+      })
+      expect(agent.tools.mcp.has(name)).toBe(false)
+      const result = await agent.tools.codeExecute(
+        'monty',
+        `print((await ${name}__2())["content"][0]["text"])`,
+      )
+      expect(result.content[0]?.text).toContain('git version')
+    } finally {
+      await ws.close()
+    }
   })
 
   it('repeats the install name for a CLI with no subcommands', () => {

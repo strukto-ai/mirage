@@ -1140,28 +1140,68 @@ def test_a_one_item_list_stays_a_list_where_a_value_or_a_list_is_taken() -> (
     assert find.line({"query": "a"}) == "search find --query=a"
 
 
-def test_the_first_of_two_functions_that_share_a_name_stands() -> None:
-    table = installed_functions(
-        {
-            "pa_ger": CLIInstall("pa_ger", PAGER),
-            "pa-ger": CLIInstall("pa-ger", PAGER),
+def test_generated_names_are_disambiguated_before_exposure_filtering() -> None:
+    for cli, verb in (
+        (PAGER, "ack"),
+        (openapi_cli_of(build_source(OPENAPI_SPEC)), "list_items"),
+        (
+            functions_cli(
+                'def quote():\n    "Price an order."\n    return 5\n'
+            ),
+            "quote",
+        ),
+    ):
+        aliases = {
+            "second": CLIInstall("second", cli, source_name="a_b"),
+            "first": CLIInstall(
+                "first", cli, source_name="a-b", code_mode=False, mcp=True
+            ),
         }
-    )
-    assert list(table) == [
-        "mcp__pa_ger__ack",
-        "mcp__pa_ger__list",
-        "mcp__pa_ger__raw",
-    ]
-    assert table["mcp__pa_ger__ack"].words == ("pa-ger", "ack")
-    aliases = {
-        "pa_ger": CLIInstall("pa_ger", PAGER),
-        "pa-ger": CLIInstall("pa-ger", PAGER, code_mode=False, mcp=True),
-    }
-    assert installed_functions(aliases, "code") == {}
-    assert installed_functions(aliases, "mcp")["mcp__pa_ger__ack"].words == (
-        "pa-ger",
-        "ack",
-    )
+        name = f"mcp__a_b__{verb}"
+        direct = installed_functions(aliases, "mcp")
+        assert direct[name].words[0] == "first"
+        assert f"{name}__2" not in direct
+        for code in (
+            installed_functions(aliases),
+            installed_functions(aliases, "codex"),
+        ):
+            assert name not in code
+            assert code[f"{name}__2"].words[0] == "second"
+
+
+@pytest.mark.asyncio
+async def test_colliding_source_keys_keep_both_operations_callable() -> None:
+    ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+    try:
+        await ws.add_tools(
+            {
+                key: {
+                    "source": {"cli": "git"},
+                    "expose": {"cli": alias, "mcp": True, "code_mode": True},
+                }
+                for key, alias in (("a_b", "second"), ("a-b", "first"))
+            }
+        )
+        name = "mcp__a_b__version"
+        for alias, key, tool in (
+            ("first", "a-b", name),
+            ("second", "a_b", f"{name}__2"),
+        ):
+            (hit,) = await ws.tools.search(f"{alias} version", limit=1)
+            assert hit["source"] == key
+            assert hit["mcp"] == tool
+            assert hit["code_mode"] == {"monty": tool}
+            assert "git version" in (await ws.tools.call(tool, {})).text
+        agent = await ws.session(
+            "agent", profile={"commands": {"first": "deny"}}
+        )
+        assert name not in agent.tools.mcp
+        result = await agent.tools.code_execute(
+            "monty", f'print((await {name}__2())["content"][0]["text"])'
+        )
+        assert "git version" in result.text
+    finally:
+        await ws.close()
 
 
 def test_a_cli_with_no_subcommands_repeats_its_install_name() -> None:

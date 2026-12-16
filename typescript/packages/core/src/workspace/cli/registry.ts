@@ -33,6 +33,13 @@ export function toolName(install: CLIInstall | MCPInstall): string {
   return 'cli' in install ? (install.sourceName ?? install.name) : install.name
 }
 
+export function checkSourceName(name: string): void {
+  if (!name || /\s/.test(name))
+    throw new Error(`invalid tool source name: '${name}' must be a single word`)
+  if (name === '.' || name === '..' || name.includes('/'))
+    throw new Error(`invalid tool source name: '${name}'`)
+}
+
 export function checkExposure(
   name: string,
   shell: string | boolean,
@@ -102,21 +109,13 @@ export class CLIRegistry {
   /** Install prepared entries synchronously during setup or a live update. */
   installEntries(entries: Readonly<Record<string, CLIEntry>>): void {
     for (const [cliName, entry] of Object.entries(entries)) {
-      const [specOrKey, cliConfig, codeMode, mcp, shell] = entry
+      const [specOrKey, cliConfig, codeMode, mcp, shell, alias] = entry
       if (typeof specOrKey !== 'string' && 'tools' in specOrKey) {
         this.installMcp(cliName, specOrKey, cliConfig ?? {}, codeMode, mcp)
         continue
       }
       const cliSpec = typeof specOrKey === 'string' ? cliSpecFor(specOrKey) : specOrKey
-      this.install(
-        typeof shell === 'string' ? shell : cliName,
-        cliSpec,
-        cliConfig,
-        codeMode,
-        mcp,
-        typeof shell === 'string' ? true : shell,
-        cliName,
-      )
+      this.install(alias ?? cliName, cliSpec, cliConfig, codeMode, mcp, shell, cliName)
     }
   }
 
@@ -220,6 +219,7 @@ export class CLIRegistry {
     const kind = native ? 'MCP server' : 'CLI'
     if (this.installs.has(name)) throw new Error(`${kind} name '${name}' is already installed`)
     const key = sourceName ?? name
+    checkSourceName(key)
     if (this.bySource(key)) throw new Error(`tool '${key}' is already installed`)
     this.checkName(name, kind)
     if (typeof codeMode !== 'boolean')

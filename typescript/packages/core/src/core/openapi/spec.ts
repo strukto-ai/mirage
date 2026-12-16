@@ -188,6 +188,39 @@ export function buildSource(
   return { title: textOf(docOf(document.info).title), operations: built }
 }
 
+/** Translate OpenAPI 3.0 keywords, retaining explicit nulls through JSON body options. */
+function normalizeV30(schema: unknown, jsonBody: boolean): void {
+  if (!isDoc(schema)) return
+  if (schema.nullable === true && typeof schema.type === 'string') {
+    if (jsonBody && !('anyOf' in schema)) {
+      schema.anyOf = [{ type: schema.type }, { const: null }]
+      delete schema.type
+    } else {
+      schema.type = [schema.type, 'null']
+    }
+  }
+  delete schema.nullable
+  for (const [bound, exclusive] of [
+    ['minimum', 'exclusiveMinimum'],
+    ['maximum', 'exclusiveMaximum'],
+  ] as const) {
+    if (typeof schema[exclusive] !== 'boolean') continue
+    if (schema[exclusive] && bound in schema) {
+      schema[exclusive] = schema[bound]
+      Reflect.deleteProperty(schema, bound)
+    } else {
+      Reflect.deleteProperty(schema, exclusive)
+    }
+  }
+  for (const child of Object.values(docOf(schema.properties))) normalizeV30(child, jsonBody)
+  for (const key of ['items', 'additionalProperties', 'not']) {
+    if (key in schema) normalizeV30(schema[key], jsonBody)
+  }
+  for (const key of ['allOf', 'oneOf', 'anyOf']) {
+    for (const child of listOf(schema[key])) normalizeV30(child, jsonBody)
+  }
+}
+
 /** The command an operation becomes, or why it cannot become one; expanding its schemas spends `budget`. */
 function commandOf(
   document: Doc,
@@ -222,7 +255,17 @@ function commandOf(
       : docOf(body.content)
   const reason = unsendable(method, path, params, content)
   if (reason !== null) return reason
-  const made = operation(name, operationIdOf(op), text, method, path, params, body, content)
+  const made = operation(
+    name,
+    operationIdOf(op),
+    text,
+    method,
+    path,
+    params,
+    body,
+    content,
+    textOf(document.openapi).startsWith('3.0.'),
+  )
   const keys = made.bindings.map((binding) => binding.key)
   const doubled = keys.find((key, index) => keys.indexOf(key) !== index)
   if (doubled !== undefined) return `two inputs become '${doubled}'`
@@ -435,6 +478,7 @@ function operation(
   params: Doc[],
   body: Doc,
   content: Doc,
+  openapi30: boolean,
 ): OpenAPIOperation {
   const styles = new Map<string, [string, boolean]>(
     params.map((param) => [`${textOf(param.in)} ${textOf(param.name)}`, styleOf(param)]),
@@ -466,6 +510,12 @@ function operation(
       }
     } else {
       entries.push(['body', 'body_whole', 'body', schema as JsonValue, needed])
+    }
+  }
+  if (openapi30) {
+    const json = media !== null && !isForm(media[0])
+    for (const [, location, , schema] of entries) {
+      normalizeV30(schema, json && (location === 'body' || location === 'body_whole'))
     }
   }
   const counts = new Map<string, number>()

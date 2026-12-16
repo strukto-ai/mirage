@@ -743,7 +743,8 @@ export function buildMountArgs(
         config,
         e.code_mode ?? true,
         e.mcp_enabled ?? false,
-        e.shell_enabled ?? e.alias ?? true,
+        e.shell_enabled ?? true,
+        e.alias ?? e.name,
       ]
     } else if ((typeof spec !== 'string' && 'tools' in spec) || e.mcp_enabled !== undefined) {
       cliArgs[e.name] = [spec, config, e.code_mode ?? true, e.mcp_enabled ?? true]
