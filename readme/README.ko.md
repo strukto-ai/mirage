@@ -89,7 +89,7 @@ ws = Workspace(
         "/gmail": (GmailVFS(GmailConfig(**google_credentials)), MountMode.READ),
     },
     # Slack CLI를 설치한다. 다른 프로그램처럼 이름으로 실행되고 `man`과 `which`에 나타난다
-    clis={"slack": (SLACK, {"token": slack_bot_token})},
+    tools={"slack": (SLACK, {"token": slack_bot_token})},
     # analyst 프로파일은 /s3/secrets를 숨기고 Slack 게시와 curl을 금지한다
     profiles={
         "analyst": {

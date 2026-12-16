@@ -89,7 +89,7 @@ ws = Workspace(
         "/gmail": (GmailVFS(GmailConfig(**google_credentials)), MountMode.READ),
     },
     # cài CLI Slack, chạy theo tên và được `man`, `which` liệt kê như mọi chương trình
-    clis={"slack": (SLACK, {"token": slack_bot_token})},
+    tools={"slack": (SLACK, {"token": slack_bot_token})},
     # profile analyst ẩn /s3/secrets và cấm đăng lên Slack cũng như curl
     profiles={
         "analyst": {

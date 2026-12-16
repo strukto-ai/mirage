@@ -468,7 +468,8 @@ export function codeExecuteDescription(
     count += 1
   }
   let search =
-    'Search returns {tools: [{name, description, inputSchema}]}. Use an empty query to browse.'
+    'Search returns {tools: [{name, description, inputSchema}]}. ' +
+    `Search a ${mcpOnly ? 'server' : 'CLI'} name to list its tools.`
   if (!mcpOnly) search += ' If shell is available, use `COMMAND --help` for full arguments.'
   lines.push(search)
   return lines.join('\n')

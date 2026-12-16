@@ -493,7 +493,7 @@ def code_execute_description(
         lines.append(line)
     search = (
         "Search returns {tools: [{name, description, inputSchema}]}. "
-        "Use an empty query to browse."
+        f"Search a {'server' if mcp_only else 'CLI'} name to list its tools."
     )
     if not mcp_only:
         search += (
