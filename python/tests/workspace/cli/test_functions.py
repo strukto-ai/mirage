@@ -36,6 +36,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.core.openapi.spec import build_source
+from mirage.execution.line.types import LineState
 from mirage.io import IOResult
 from mirage.policy.base import Policy
 from mirage.policy.types import (
@@ -54,6 +55,7 @@ from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.cli.functions import (
     WORDS_KEY,
+    bound_functions,
     call_function,
     functions_of,
     installed_functions,
@@ -683,6 +685,66 @@ async def test_native_transport_failure_keeps_the_tool_usable() -> None:
             assert result.text == "list_items: MCP call failed"
             mcp.down = False
             assert (await tool.execute({})).text == "apple\nbanana"
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_queued_tool_call_cannot_run_a_replacement_cli() -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class Hold(Policy):
+        async def pre_execute(self, ctx: RouteContext) -> None:
+            started.set()
+            await release.wait()
+
+    ws = Workspace({}, policies=[Hold()])
+    ws.register_cli("pager", PAGER, mcp=True)
+    hold = asyncio.ensure_future(ws.shell("echo first"))
+    try:
+        async with asyncio.timeout(5):
+            await started.wait()
+            pending = asyncio.ensure_future(
+                ws.tools.mcp["mcp__pager__list"].execute({})
+            )
+            while not await ws.lines(state=LineState.WAITING):
+                await asyncio.sleep(0)
+            await ws.unregister_cli("pager")
+            ws.register_cli("pager", PAGER)
+            release.set()
+            assert (await pending).is_error
+            assert (await ws.shell("pager list")).exit_code == 0
+    finally:
+        release.set()
+        await hold
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_code_callbacks_cannot_rebind_reused_specs() -> None:
+    async with served_mcp() as mcp:
+        ws = Workspace({})
+        try:
+            config = mcp.bearer_config()
+            fruit = await mcp_cli(config)
+            ws.register_cli("market", fruit, config)
+            pager = ws.register_cli("pager", PAGER)
+            view = ws.registry.clis.for_call(pager)
+            session = await ws.session("agent")
+            calls, _ = bound_functions(
+                ws.registry, session.state, session._cli_shell, python=True
+            )
+            await ws.unregister_cli("market")
+            await ws.unregister_cli("pager")
+            ws.register_cli("market", fruit, config, code_mode=False)
+            ws.register_cli("pager", PAGER, code_mode=False)
+            assert view.get("pager") is None
+            assert view.get("market") is not None
+            for name in ("list_items", "mcp__pager__list"):
+                result = await calls[name]({})
+                assert isinstance(result, dict) and result["isError"]
+            assert mcp.started == []
         finally:
             await ws.close()
 

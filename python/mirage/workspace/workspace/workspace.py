@@ -4534,6 +4534,7 @@ class Workspace:
         stream: Literal[False] = False,
         session: SessionState | None = None,
         machine: str | None = None,
+        cli_call: CLIInvocation | None = None,
     ) -> IOResult: ...
 
     @overload
@@ -4642,7 +4643,7 @@ class Workspace:
                 ``bash -c``) that the line starts its own in, where its
                 caller's ``jobs`` and ``wait`` never see them; None for
                 the session's.
-            cli_call: Internal. The literal command bound to a tool-only
+            cli_call: Internal. The literal command bound to the original
                 install for a single Code Mode or MCP call.
             session: Internal. The exact session the line runs on, an
                 unregistered fork of ``session_id``'s included, as an
@@ -4897,11 +4898,7 @@ class Session:
     async def _cli_shell(
         self, line: str, call: CLIInvocation | None = None
     ) -> IOResult:
-        if call is None:
-            return await self.shell(line)
-        if self._ws._shutting_down:
-            raise RuntimeError("Workspace is closed")
-        return await self._ws._shell(line, self.session_id, cli_call=call)
+        return await self._ws.shell(line, self.session_id, cli_call=call)
 
     async def _call_mcp(
         self, function: CLIFunction, arguments: Mapping[str, JsonValue]

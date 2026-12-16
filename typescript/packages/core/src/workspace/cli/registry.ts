@@ -396,7 +396,7 @@ export class CLIRegistry {
     return tracked
   }
 
-  /** Resolve one otherwise hidden install in a tool's literal command. */
+  /** Bind a tool's literal command to its original install, even if hidden. */
   forCall(install: CLIInstall): CLIRegistry {
     const view = Object.create(this) as CLIRegistry
     view.invoked = install
@@ -406,9 +406,8 @@ export class CLIRegistry {
   /** Look up an installation by head word. */
   get(name: string): CLIInstall | null {
     const install = this.installs.get(name)
-    return install !== undefined &&
-      'cli' in install &&
-      (install.shellEnabled !== false || install === this.invoked)
+    if (this.invoked?.name === name) return install === this.invoked ? this.invoked : null
+    return install !== undefined && 'cli' in install && install.shellEnabled !== false
       ? install
       : null
   }

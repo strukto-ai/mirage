@@ -56,7 +56,7 @@ from mirage.server.routers.workspaces import (
 from mirage.types import JsonValue
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.tools.io_text import io_to_str
-from mirage.workspace.tools.tool_operations import ToolResult
+from mirage.workspace.tools.tool_operations import MCPTool, ToolResult
 from mirage.workspace.tools.types import ToolMatch, ToolSourceSummary
 from mirage.workspace.workspace import Session
 
@@ -139,6 +139,21 @@ class DaemonToolOperations(McpToolOperations):
         if job.error is not None or not answers:
             return ToolResult(job.error or "shell failed", True)
         return answers[0]
+
+    async def execute(
+        self, tool: MCPTool, arguments: Mapping[str, Any]
+    ) -> ToolResult:
+        """Run the validated registration on its workspace loop.
+
+        Args:
+            tool (MCPTool): the session-bound operation resolved before validation.
+            arguments (Mapping[str, Any]): the tool's input.
+        """
+
+        async def on_loop() -> ToolResult:
+            return await tool.execute(arguments)
+
+        return await self._entry.runner.call(on_loop())
 
     async def call(
         self, name: str, arguments: Mapping[str, Any]

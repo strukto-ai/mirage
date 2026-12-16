@@ -460,7 +460,7 @@ class CLIRegistry:
             )
 
     def for_call(self, install: CLIInstall) -> "CLIRegistry":
-        """Resolve one otherwise hidden install in a tool's literal command.
+        """Bind a tool's literal command to its original install, even if hidden.
 
         Args:
             install (CLIInstall): the exact registration bound to the call.
@@ -476,9 +476,9 @@ class CLIRegistry:
             name (str): candidate head word.
         """
         install = self._installs.get(name)
-        if isinstance(install, CLIInstall) and (
-            install.shell_enabled or install is self._invoked
-        ):
+        if self._invoked is not None and self._invoked.name == name:
+            return self._invoked if install is self._invoked else None
+        if isinstance(install, CLIInstall) and install.shell_enabled:
             return install
         return None
 

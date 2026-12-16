@@ -30,6 +30,7 @@ from mirage.server.mcp.server import (
     tool_response,
 )
 from mirage.server.routers.vfs import json_body
+from mirage.workspace.tools.tool_operations import MCPTool
 from mirage.workspace.tools.types import ToolMatch, ToolSourceSummary
 
 logger = logging.getLogger(__name__)
@@ -147,7 +148,11 @@ async def _invoke_tool(
         while (await request.receive())["type"] != "http.disconnect":
             pass
 
-    call = asyncio.ensure_future(tools.call(name, arguments))
+    call = asyncio.ensure_future(
+        tools.execute(tool, arguments)
+        if isinstance(tool, MCPTool)
+        else tools.call(name, arguments)
+    )
     gone = asyncio.ensure_future(caller_gone())
     try:
         await asyncio.wait({call, gone}, return_when=asyncio.FIRST_COMPLETED)

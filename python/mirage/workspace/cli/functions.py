@@ -124,9 +124,8 @@ class CLIFunction:
             the words the line opens with in place of ``words``, each
             command's own options after its word, for a subcommand under
             commands that take options; None when none does.
-        hidden (Activity | None): identity of a tool-only registration,
-            without retaining its accessor or credentials in the catalog.
-        owner (Activity | None): identity captured by direct MCP handlers.
+        owner (Activity | None): registration bound to a tool call, without
+            retaining its accessor or credentials in the catalog.
         source_name (str | None): source key for qualifying native names.
         python_containers (bool): the Python function restores containers
             from their JSON arrays before running.
@@ -140,7 +139,6 @@ class CLIFunction:
     opening: Callable[[Mapping[str, JsonValue]], list[str]] | None = None
 
     tool: MCPTool | None = None
-    hidden: Activity | None = None
     owner: Activity | None = None
     source_name: str | None = None
     python_containers: bool = False
@@ -725,16 +723,7 @@ def resolve_functions(
         claimed.add(fn.name)
         enabled = install.mcp if target == "mcp" else install.code_mode
         if enabled:
-            hidden = (
-                isinstance(install, CLIInstall) and not install.shell_enabled
-            )
-            if hidden or target == "mcp":
-                fn = replace(
-                    fn,
-                    hidden=install.activity if hidden else None,
-                    owner=install.activity,
-                )
-            table[fn.name] = fn
+            table[fn.name] = replace(fn, owner=install.activity)
     return table
 
 
@@ -898,7 +887,7 @@ async def invoke_function(
     except ValueError as error:
         said = f"{' '.join(function.words)}: {error}"
         return said, True
-    call = CLIInvocation(function.hidden, argv) if function.hidden else None
+    call = CLIInvocation(function.owner, argv) if function.owner else None
     io = await shell(shell_join(argv), call)
     out, err = await io.stdout_str(), await io.stderr_str()
     failed = io.exit_code != 0
@@ -995,7 +984,11 @@ async def call_mcp(
     """
     name, tool = function.words[0], function.tool
     install = registry.clis.registration(name)
-    if install is None or tool is None:
+    if (
+        install is None
+        or install.activity is not function.owner
+        or tool is None
+    ):
         return _failure(f"{function.name}: tool unavailable")
     source = (
         install.source if isinstance(install, MCPInstall) else install.cli.mcp
@@ -1032,8 +1025,6 @@ async def call_mcp(
         if isinstance(install, CLIInstall):
             grammar = registry
             if not install.shell_enabled:
-                if function.hidden is not install.activity:
-                    return denied
                 grammar = copy.copy(registry)
                 grammar.clis = registry.clis.for_call(install)
             reading = read_line(grammar, name, argv, argv, session.cwd)

@@ -6,6 +6,7 @@ from httpx import ASGITransport, AsyncClient
 
 from mirage.execution.line.types import LineState
 from mirage.server import build_app
+from mirage.server.routers import tools as tools_router
 
 
 async def _create_workspace(
@@ -367,6 +368,41 @@ async def test_cli_alias_keeps_the_source_name_for_search_and_calls():
             "code": "not_found",
             "message": "tool source not found",
         }
+    await app.state.registry.close_all()
+
+
+@pytest.mark.asyncio
+async def test_a_reinstalled_source_cannot_receive_a_resolved_call(
+    monkeypatch,
+):
+    app = build_app()
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        wid = await _create_workspace(client)
+        runner = app.state.registry.get(wid).runner
+        tools = {"repo": {"source": {"cli": "git"}, "expose": {"mcp": True}}}
+        await runner.call(runner.ws.add_tools(tools))
+        resolve = tools_router.resolve_tool
+
+        async def replace_after_resolution(operations, name):
+            tool = await resolve(operations, name)
+            await runner.call(runner.ws.remove_tool("repo"))
+            await runner.call(runner.ws.add_tools(tools))
+            return tool
+
+        request = {"name": "mcp__repo__version", "arguments": {}}
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                tools_router, "resolve_tool", replace_after_resolution
+            )
+            stale = await _tool(client, wid, "call", request)
+        assert stale == {
+            "text": "mcp__repo__version: tool unavailable",
+            "is_error": True,
+        }
+        fresh = await _tool(client, wid, "call", request)
+        assert fresh["text"].startswith("git version ")
     await app.state.registry.close_all()
 
 

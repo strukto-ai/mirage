@@ -14,6 +14,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildApp } from '../app.ts'
+import * as mcp from '../mcp/server.ts'
 
 const apps: ReturnType<typeof buildApp>[] = []
 
@@ -297,6 +298,30 @@ describe('the tool routes', () => {
     expect(missing.json()).toEqual({
       error: { code: 'not_found', message: 'tool source not found' },
     })
+  })
+
+  it('does not send a resolved call to a reinstalled source', async () => {
+    const { app, id } = await workspace()
+    const ws = app.registry.get(id).runner.ws
+    const tools = { repo: { source: { cli: 'git' }, expose: { mcp: true } } }
+    await ws.addTools(tools)
+    const resolve = mcp.resolveTool
+    const swap = vi.spyOn(mcp, 'resolveTool').mockImplementationOnce(async (operations, name) => {
+      const resolved = await resolve(operations, name)
+      await ws.removeTool('repo')
+      await ws.addTools(tools)
+      return resolved
+    })
+    const request = { name: 'mcp__repo__version', arguments: {} }
+    try {
+      expect(await tool(app, id, 'call', request)).toEqual({
+        text: 'mcp__repo__version: tool unavailable',
+        is_error: true,
+      })
+    } finally {
+      swap.mockRestore()
+    }
+    expect((await tool(app, id, 'call', request)).text).toMatch(/^git version /)
   })
 
   it('validates the discovery and call requests', async () => {

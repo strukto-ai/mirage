@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import '../../clis/airtable.ts'
 import '../../clis/ast_grep.ts'
 import '../../clis/discord.ts'
@@ -56,6 +56,7 @@ import { Workspace } from '../workspace/workspace.ts'
 import {
   CLIFunction,
   WORDS_KEY,
+  boundFunctions,
   callFunction,
   functionsOf,
   installedFunctions,
@@ -578,6 +579,78 @@ except RuntimeError as error:
       })
       mcp.down = false
       expect((await tool?.execute({}))?.content[0]?.text).toBe('apple\nbanana')
+    } finally {
+      await ws.close()
+      await mcp.close()
+    }
+  })
+
+  it('prevents a queued tool call from running a replacement CLI', async () => {
+    let release = (): void => undefined
+    const gate = new Promise<void>((done) => {
+      release = done
+    })
+    const ws = new Workspace(
+      {},
+      {
+        policies: [
+          {
+            async preExecute() {
+              await gate
+              return null
+            },
+          },
+        ],
+      },
+    )
+    ws.registerCli('pager', PAGER, null, { mcp: true })
+    const hold = ws.shell('echo first')
+    try {
+      await vi.waitFor(async () => {
+        expect(await ws.lines({ state: 'running' })).toHaveLength(1)
+      })
+      const pending = ws.tools.mcp.get('mcp__pager__list')?.execute({})
+      await vi.waitFor(async () => {
+        expect(await ws.lines({ state: 'waiting' })).toHaveLength(1)
+      })
+      await ws.unregisterCli('pager')
+      ws.registerCli('pager', PAGER)
+      release()
+      expect((await pending)?.isError).toBe(true)
+      expect((await ws.shell('pager list')).exitCode).toBe(0)
+    } finally {
+      release()
+      await hold
+      await ws.close()
+    }
+  })
+
+  it('prevents code callbacks from rebinding reused specs', async () => {
+    const mcp = await servedMcp()
+    const ws = new Workspace({})
+    try {
+      const config = bearerConfig(mcp)
+      const fruit = await mcpCli(config)
+      ws.registerCli('market', fruit, config)
+      const pager = ws.registerCli('pager', PAGER)
+      const view = ws.registry.clis.forCall(pager)
+      const session = await ws.session('agent')
+      const { functions } = boundFunctions(
+        ws.registry,
+        session.state,
+        async (line, cliCall) =>
+          new IOResult(await session.shell(line, cliCall ? { cliCall } : {})),
+        true,
+      )
+      await ws.unregisterCli('market')
+      await ws.unregisterCli('pager')
+      ws.registerCli('market', fruit, config, { codeMode: false })
+      ws.registerCli('pager', PAGER, null, { codeMode: false })
+      expect(view.get('pager')).toBeNull()
+      expect(view.get('market')).not.toBeNull()
+      for (const name of ['list_items', 'mcp__pager__list'])
+        expect(await functions[name]?.({})).toMatchObject({ isError: true })
+      expect(mcp.started).toEqual([])
     } finally {
       await ws.close()
       await mcp.close()

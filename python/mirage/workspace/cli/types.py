@@ -77,14 +77,14 @@ class CLIInstall:
 
 @dataclass(frozen=True)
 class CLIInvocation:
-    """One tool call to an install that has no public shell command."""
+    """A generated tool call bound to the installation that supplied it."""
 
     activity: Activity
     argv: tuple[str, ...]
 
 
 class CLIShell(Protocol):
-    """Run a generated CLI line, optionally bound to a hidden installation."""
+    """Run a generated CLI line, optionally bound to an installation."""
 
     async def __call__(
         self, line: str, cli_call: CLIInvocation | None = None, /

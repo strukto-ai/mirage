@@ -74,7 +74,11 @@ async function invokeTool(
     )
   }
   try {
-    return toolResponse(await tools.call(name, args, req.closed))
+    const result =
+      'execute' in tool
+        ? await tool.execute(args, req.closed)
+        : await tools.call(name, args, req.closed)
+    return toolResponse(result)
   } catch (err) {
     logger.debug?.(`tool ${name} failed: ${err instanceof Error ? err.name : 'Error'}`)
     return { text: `tool ${name} failed`, is_error: true }

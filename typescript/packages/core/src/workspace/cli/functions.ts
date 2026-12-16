@@ -85,7 +85,6 @@ const SCALARS: Readonly<Record<Exclude<FlagKind, 'json'>, string>> = {
  * Mirrors Python's `CLIFunction`.
  */
 export class CLIFunction {
-  readonly hidden: Activity | undefined
   readonly owner: Activity | undefined
   readonly sourceName: string | undefined
   readonly pythonContainers: boolean
@@ -111,11 +110,8 @@ export class CLIFunction {
     readonly lower: (given: Readonly<Record<string, JsonValue>>) => string[],
     readonly opening: ((given: Readonly<Record<string, JsonValue>>) => string[]) | null = null,
     readonly tool?: MCPTool,
-    options: Partial<
-      Pick<CLIFunction, 'hidden' | 'owner' | 'sourceName' | 'pythonContainers'>
-    > = {},
+    options: Partial<Pick<CLIFunction, 'owner' | 'sourceName' | 'pythonContainers'>> = {},
   ) {
-    this.hidden = options.hidden
     this.owner = options.owner
     this.sourceName = options.sourceName
     this.pythonContainers = options.pythonContainers ?? false
@@ -609,27 +605,23 @@ export function resolveFunctions(
       continue
     }
     claimed.add(one.name)
-    const hidden = 'cli' in install && install.shellEnabled === false
     if (target === 'mcp' ? install.mcp === true : install.codeMode !== false)
       table.set(
         one.name,
-        hidden || target === 'mcp'
-          ? new CLIFunction(
-              one.name,
-              one.words,
-              one.description,
-              one.inputSchema,
-              one.lower,
-              one.opening,
-              one.tool,
-              {
-                hidden: hidden ? install.activity : undefined,
-                owner: install.activity,
-                sourceName: one.sourceName,
-                pythonContainers: one.pythonContainers,
-              },
-            )
-          : one,
+        new CLIFunction(
+          one.name,
+          one.words,
+          one.description,
+          one.inputSchema,
+          one.lower,
+          one.opening,
+          one.tool,
+          {
+            owner: install.activity,
+            sourceName: one.sourceName,
+            pythonContainers: one.pythonContainers,
+          },
+        ),
       )
   }
   return table
@@ -767,7 +759,7 @@ export async function invokeFunction(
   } catch (error) {
     return [`${one.words.join(' ')}: ${(error as Error).message}`, true]
   }
-  const io = await shell(shellJoin(argv), one.hidden ? { activity: one.hidden, argv } : undefined)
+  const io = await shell(shellJoin(argv), one.owner ? { activity: one.owner, argv } : undefined)
   const out = DEC.decode(await materialize(io.stdout))
   const err = DEC.decode(await materialize(io.stderr))
   const failed = io.exitCode !== 0
@@ -860,7 +852,8 @@ async function callMcp(
   const [name = ''] = fn.words
   const tool = fn.tool
   const install = registry.clis.registration(name)
-  if (!install || !tool) return failure(`${fn.name}: tool unavailable`)
+  if (!install || install.activity !== fn.owner || !tool)
+    return failure(`${fn.name}: tool unavailable`)
   const source = 'source' in install ? install.source : install.cli.mcp
   const accessor = install.accessor
   if (!source?.tools.includes(tool) || !(accessor instanceof MCPAccessor))
@@ -885,7 +878,6 @@ async function callMcp(
     const argv = tokens.slice(1)
     let grammar = registry
     if ('cli' in install && install.shellEnabled === false) {
-      if (fn.hidden !== install.activity) return denied
       grammar = Object.create(registry, {
         clis: { value: registry.clis.forCall(install) },
       }) as MountRegistry
