@@ -646,8 +646,11 @@ async function searchInputs(
     probeDirs && walked && (grouped || narrows) ? await directories(files, paths, missing) : []
   const root = paths.length === 1 ? dirs[0] : undefined
   const redirected = currentCaller().outputFile !== null
+  // rg prunes only through a grouped answer, which the dispatcher refuses for
+  // a scope its output lands under; grep's legacy tree has no such check, so a
+  // redirected grep walks every file.
   const pruneScopes =
-    !redirected && (grep === null || grepTree)
+    grep === null || (grepTree && !redirected)
       ? independentScopes(dirs, links, grep === null)
       : new Set<string>()
   const batches =

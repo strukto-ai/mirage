@@ -103,9 +103,6 @@ export async function searchFiles(
   ignoreCase: boolean,
   inlineBytes: number,
 ): Promise<AsyncIterable<FileEntry> | null> {
-  // A plain single literal already has an exact candidate query. Keep its
-  // batch read-ahead, especially for common terms that match most files.
-  if (texts.length === 1 && !ignoreCase) return null
   const rows = await candidates(accessor, path, texts, ignoreCase, inlineBytes)
   if (rows === null) return null
   const files = new Map<string, SqlRow[]>()

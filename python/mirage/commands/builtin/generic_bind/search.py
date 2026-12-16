@@ -785,9 +785,12 @@ async def search_inputs(
     )
     root = dirs[0] if len(paths) == 1 and dirs else None
     redirected = current_caller().output_file is not None
+    # rg prunes only through a grouped answer, which the dispatcher refuses
+    # for a scope its output lands under; grep's legacy tree has no such
+    # check, so a redirected grep walks every file.
     prune_scopes = (
         _independent_scopes(dirs, links, rg=grep is None)
-        if not redirected and (grep is None or grep_tree)
+        if grep is None or (grep_tree and not redirected)
         else set()
     )
     batches = (

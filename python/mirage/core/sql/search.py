@@ -107,10 +107,6 @@ async def search_files(
     inline_bytes: int,
 ) -> AsyncIterator[FileEntry] | None:
     """A single snapshot supplies the candidates, stats and complete small bodies."""
-    # A plain single literal already has an exact candidate query. Keep its
-    # batch read-ahead, especially for common terms that match most files.
-    if len(texts) == 1 and not ignore_case:
-        return None
     rows = await _candidates(accessor, path, texts, ignore_case, inline_bytes)
     if rows is None:
         return None

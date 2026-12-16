@@ -102,52 +102,62 @@ export async function read(
  * saw; one longer than `limit`, one that does not fit in `room` beside the
  * files read before it, and one whose check or read fails is left out for its
  * own read to meet. A path named twice is read once. Each file read is
- * recorded as a whole streamed read records it. Mirrors Python's `batch_read`.
+ * recorded as a whole streamed read records it. Mirrors Python's `batch_read`,
+ * which reads the batch in one trip off the event loop; here every open, stat
+ * and read is a trip of its own, so `width` files are read at once, each kept
+ * as it lands while it still fits in `room`.
  *
  * @param accessor the mount's disk handle
  * @param paths the files, all on this mount
  * @param limit the most bytes worth reading for one file
  * @param room the most bytes the files read may come to together, null for
  *   no bound
+ * @param width how many files are read at once (`concurrentReads`)
  */
 export async function batchRead(
   accessor: DiskAccessor,
   paths: readonly PathSpec[],
   limit: number,
   room: number | null = null,
+  width = 1,
 ): Promise<Map<string, Uint8Array>> {
   const opened = new Map<string, Promise<void>>()
-  const folders = new Map<string, [string, BigIntStats] | null>()
+  const folders = new Map<string, Promise<[string, BigIntStats] | null>>()
   const read = new Map<string, Uint8Array>()
   let total = 0
-  for (const spec of new Map(paths.map((p) => [p.virtual, p])).values()) {
-    const key = norm(spec.mountPath)
-    const cut = key.lastIndexOf('/')
-    const folder = key.slice(0, cut) || '/'
-    const name = key.slice(cut + 1)
-    let proven = folders.get(folder)
-    if (proven === undefined) {
-      proven = await folderInside(accessor.root, spec, folder, opened)
-      folders.set(folder, proven)
+  const pending = new Map(paths.map((p) => [p.virtual, p])).values()
+  const readRest = async (): Promise<void> => {
+    for (const spec of pending) {
+      const key = norm(spec.mountPath)
+      const cut = key.lastIndexOf('/')
+      const folder = key.slice(0, cut) || '/'
+      const name = key.slice(cut + 1)
+      let proving = folders.get(folder)
+      if (proving === undefined) {
+        proving = folderInside(accessor.root, spec, folder, opened)
+        folders.set(folder, proving)
+      }
+      const proven = await proving
+      const most = room === null ? limit : Math.min(limit, room - total)
+      if (proven === null || name === '' || most < 0) continue
+      let data: Uint8Array | null
+      try {
+        data = await readChecked(...proven, name, most, opened)
+      } catch (err) {
+        logger.debug?.(`batch read leaves ${spec.virtual} to its own read: ${String(err)}`)
+        continue
+      }
+      if (data === null || (room !== null && total + data.byteLength > room)) continue
+      total += data.byteLength
+      const rec = recordStream('read', spec.virtual, VFSName.DISK)
+      if (rec !== null) {
+        rec.bytes = data.byteLength
+        rec.complete = true
+      }
+      read.set(spec.virtual, data)
     }
-    const most = room === null ? limit : Math.min(limit, room - total)
-    if (proven === null || name === '' || most < 0) continue
-    let data: Uint8Array | null
-    try {
-      data = await readChecked(...proven, name, most, opened)
-    } catch (err) {
-      logger.debug?.(`batch read leaves ${spec.virtual} to its own read: ${String(err)}`)
-      continue
-    }
-    if (data === null) continue
-    total += data.byteLength
-    const rec = recordStream('read', spec.virtual, VFSName.DISK)
-    if (rec !== null) {
-      rec.bytes = data.byteLength
-      rec.complete = true
-    }
-    read.set(spec.virtual, data)
   }
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, width), paths.length) }, readRest))
   return read
 }
 

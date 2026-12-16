@@ -831,16 +831,16 @@ async def _ignore_gone(_gone) -> None:
 
 
 @pytest.mark.asyncio
-async def test_probed_stats_of_finished_commands_are_dropped_past_the_bound(
+async def test_probed_stats_of_finished_commands_age_out_past_the_bound(
     monkeypatch,
 ):
-    # Only the probing command can be served an answer, so once the map is
-    # full the other commands' entries are dead weight; dropping one costs at
-    # most a backend stat, never a wrong answer.
+    # Only the probing command can be served an answer, so the oldest
+    # entries go first; dropping one costs at most a backend stat, never a
+    # wrong answer.
     monkeypatch.setattr("mirage.cache.manager.PROBED_LIMIT", 4)
     cache, index = _stores()
     manager = CacheManager(cache, index, "/data/", True)
-    for n in range(4):
+    for n in range(6):
         async with command_scope():
             manager.note_probed(
                 PathSpec.from_str_path(f"/data/old{n}"), _probed()
@@ -849,7 +849,12 @@ async def test_probed_stats_of_finished_commands_are_dropped_past_the_bound(
         mine = PathSpec.from_str_path("/data/mine")
         manager.note_probed(mine, _probed())
         assert manager.probed_stat(mine) is not None
-        assert len(manager._probed) == 1
+        assert list(manager._probed) == [
+            "/data/old3",
+            "/data/old4",
+            "/data/old5",
+            "/data/mine",
+        ]
 
 
 @pytest.mark.asyncio
@@ -881,21 +886,11 @@ async def test_an_overlapping_probe_belongs_only_to_its_command(scoped):
 
 
 @pytest.mark.asyncio
-async def test_one_large_command_does_not_rescan_its_probes_on_every_insert(
-    monkeypatch,
-):
-    # Past the bound, a prune that frees nothing (every entry is the running
-    # command's) must not run again on the next insert, or a large walk turns
-    # quadratic: the next prune waits until the map has doubled.
+async def test_one_large_command_keeps_only_its_newest_probes(monkeypatch):
+    # A walk probes each file just before it reads it, so the newest answers
+    # are the ones it asks for; the map stays at the bound however large the
+    # walk, during it and after it.
     monkeypatch.setattr("mirage.cache.manager.PROBED_LIMIT", 4)
-    scans = []
-    original = CacheManager._prune_probes
-
-    def counting(self, started):
-        scans.append(len(self._probed))
-        original(self, started)
-
-    monkeypatch.setattr(CacheManager, "_prune_probes", counting)
     cache, index = _stores()
     manager = CacheManager(cache, index, "/data/", True)
     async with command_scope():
@@ -903,8 +898,12 @@ async def test_one_large_command_does_not_rescan_its_probes_on_every_insert(
             manager.note_probed(
                 PathSpec.from_str_path(f"/data/f{n}"), _probed()
             )
-        assert len(manager._probed) == 64
-    assert len(scans) <= 5
+        assert len(manager._probed) == 4
+        assert manager.probed_stat(PathSpec.from_str_path("/data/f63"))
+        assert manager.probed_stat(PathSpec.from_str_path("/data/f0")) is None
+        manager.note_probed(PathSpec.from_str_path("/data/f60"), _probed())
+        assert list(manager._probed)[-1] == "/data/f60"
+    assert len(manager._probed) == 4
 
 
 @pytest.mark.asyncio

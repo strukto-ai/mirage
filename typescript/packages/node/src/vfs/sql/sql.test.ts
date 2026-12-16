@@ -826,7 +826,11 @@ it('bounds inline SQLite search bytes without dropping paths or splitting files'
       names.push(hit.path.virtual)
     }
     expect(names.sort()).toEqual(['/a', '/b'])
-    expect(await search(200, ['second'])).toBeNull()
+    const single = await search(200, ['second'])
+    if (single === null) throw new Error('SQLite declined a single text')
+    const found = []
+    for await (const hit of single) found.push([hit.path.virtual, hit.content])
+    expect(found).toEqual([['/b', enc.encode('second')]])
     expect(await search(200, ['other', 'é'])).toBeNull()
     expect(
       await search(
@@ -865,6 +869,7 @@ it('reuses an identical decline and allows a distinct whole-word query', async (
   const ws = new Workspace({ '/work': vfs }, { mode: MountMode.WRITE })
   try {
     await ops(vfs).write(at('/file'), enc.encode('needle\nneedleſ\n'))
+    vi.spyOn(vfs, 'searchFiles').mockResolvedValue(null)
     const candidates = vi.spyOn(vfs, 'filesContaining').mockResolvedValue(null)
     const result = await ws.shell('grep -rlF needle /work')
     expect([result.stdoutText, result.exitCode]).toEqual(['/work/file\n', 0])

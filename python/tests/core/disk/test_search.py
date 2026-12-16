@@ -1,0 +1,321 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import os
+from pathlib import Path
+
+import pytest
+
+from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk import search as disk_search
+from mirage.core.disk.search import CHUNK, MAX_CANDIDATES, search_files
+from mirage.core.disk.stat import stat
+from mirage.types import FileEntry, PathSpec
+
+
+def _tree(root: Path) -> None:
+    """A folder of five files, some holding NEEDLE, beside one outside it:
+    one holds it across the first read's end, and one is UTF-16 with a
+    byte order mark, which rg decodes before it matches.
+
+    Args:
+        root (Path): the mount root on the host.
+    """
+    (root / "src" / "deep").mkdir(parents=True)
+    (root / "src" / "a.txt").write_bytes(b"one NEEDLE here")
+    (root / "src" / "deep" / "b.txt").write_bytes(b"needle")
+    (root / "src" / "edge").write_bytes(b"." * (CHUNK - 3) + b"NEEDLE")
+    (root / "src" / "wide").write_bytes("other".encode("utf-16"))
+    (root / "src" / "miss").write_bytes(b"other")
+    (root / "outside").write_bytes(b"NEEDLE")
+
+
+async def _named(
+    root: Path, text: str, ignore_case: bool = False, limit: int = -1
+) -> list[str] | None:
+    """The paths a search of ``/src`` for ``text`` names, sorted.
+
+    Args:
+        root (Path): the mount root on the host.
+        text (str): the text searched for.
+        ignore_case (bool): whether ASCII letters compare without case.
+        limit (int): the mount's walk limit.
+    """
+    found = await search_files(
+        DiskAccessor(root),
+        PathSpec.from_str_path("/src"),
+        (text,),
+        ignore_case,
+        0,
+        limit,
+    )
+    return (
+        None
+        if found is None
+        else sorted([entry.path.virtual async for entry in found])
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_search_names_every_file_that_may_hold_the_text(tmp_path):
+    _tree(tmp_path)
+    assert await _named(tmp_path, "NEEDLE") == [
+        "/src/a.txt",
+        "/src/edge",
+        "/src/wide",
+    ]
+    assert await _named(tmp_path, "needle", ignore_case=True) == [
+        "/src/a.txt",
+        "/src/deep/b.txt",
+        "/src/edge",
+        "/src/wide",
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text, ignore_case",
+    [("", False), ("é", True), ("a\tb", True)],
+)
+async def test_a_text_the_search_cannot_derive_reads_every_file(
+    tmp_path, text, ignore_case
+):
+    _tree(tmp_path)
+    assert await _named(tmp_path, text, ignore_case) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scope", ["/missing", "/outside"])
+async def test_a_scope_that_is_no_folder_reads_every_file(tmp_path, scope):
+    _tree(tmp_path)
+    found = await search_files(
+        DiskAccessor(tmp_path),
+        PathSpec.from_str_path(scope),
+        ("NEEDLE",),
+        False,
+        0,
+        -1,
+    )
+    assert found is None
+
+
+@pytest.mark.asyncio
+async def test_a_case_sensitive_text_is_searched_as_utf8(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "de").write_bytes("Frau Müller\tzahlt".encode())
+    (tmp_path / "src" / "ascii").write_bytes(b"Frau Mueller zahlt")
+    assert await _named(tmp_path, "Müller\tz") == ["/src/de"]
+
+
+@pytest.mark.asyncio
+async def test_a_caseless_search_folds_the_letters_that_reach_ascii(tmp_path):
+    (tmp_path / "src").mkdir()
+    match = "diſK preſſure".encode()
+    for cut in (13, 15, 17):
+        (tmp_path / "src" / f"f{cut}").write_bytes(
+            b"." * (CHUNK - cut) + match + b"\n"
+        )
+    (tmp_path / "src" / "miss").write_bytes(b"disk pres sure\n")
+    assert await _named(tmp_path, "Disk Pressure", ignore_case=True) == [
+        "/src/f13",
+        "/src/f15",
+        "/src/f17",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_folder_past_the_walk_limit_is_left_to_the_walk_unread(
+    tmp_path, monkeypatch
+):
+    _tree(tmp_path)
+    assert await _named(tmp_path, "NEEDLE", limit=5) is not None
+
+    def unread(
+        fd: int,
+        size: int,
+        literals: list[bytes],
+        ignore_case: bool,
+        keep: int,
+    ) -> tuple[bool, bytes | None]:
+        raise AssertionError("a file was read past the walk limit")
+
+    monkeypatch.setattr(disk_search, "_holds", unread)
+    assert await _named(tmp_path, "NEEDLE", limit=4) is None
+
+
+@pytest.mark.asyncio
+async def test_more_candidates_than_the_search_names_are_left_to_the_walk(
+    tmp_path,
+):
+    (tmp_path / "src").mkdir()
+    for i in range(MAX_CANDIDATES):
+        (tmp_path / "src" / f"f{i}").write_bytes(b"NEEDLE")
+    assert len(await _named(tmp_path, "NEEDLE") or []) == MAX_CANDIDATES
+    (tmp_path / "src" / "one-more").write_bytes(b"NEEDLE")
+    assert await _named(tmp_path, "NEEDLE") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(
+    os.geteuid() == 0, reason="root ignores the permission bits under test"
+)
+@pytest.mark.parametrize("name", ["src/miss", "src/deep"])
+async def test_a_file_or_folder_the_search_cannot_open_is_left_to_the_walk(
+    tmp_path, name
+):
+    _tree(tmp_path)
+    (tmp_path / name).chmod(0)
+    try:
+        assert await _named(tmp_path, "NEEDLE") is None
+    finally:
+        (tmp_path / name).chmod(0o755)
+
+
+@pytest.mark.asyncio
+async def test_links_and_fifos_are_candidates_unread_and_hidden_links_left_out(
+    tmp_path,
+):
+    root = tmp_path / "root"
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "x").write_bytes(b"NEEDLE")
+    _tree(root)
+    src = root / "src"
+    (src / "shown").symlink_to("miss")
+    (src / "hidden").symlink_to(elsewhere / "x")
+    (src / "climbs").symlink_to("../../elsewhere")
+    os.mkfifo(src / "pipe")
+    assert await _named(root, "NEEDLE") == [
+        "/src/a.txt",
+        "/src/edge",
+        "/src/pipe",
+        "/src/shown",
+        "/src/wide",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_folder_swapped_for_a_link_mid_search_is_refused(
+    tmp_path, monkeypatch
+):
+    root = tmp_path / "root"
+    elsewhere = tmp_path / "elsewhere"
+    (root / "src" / "sub").mkdir(parents=True)
+    (root / "src" / "first").write_bytes(b"first")
+    elsewhere.mkdir()
+    (elsewhere / "secret").write_bytes(b"NEEDLE")
+    holds = disk_search._holds
+
+    def swapping(
+        fd: int,
+        size: int,
+        literals: list[bytes],
+        ignore_case: bool,
+        keep: int,
+    ) -> tuple[bool, bytes | None]:
+        sub = root / "src" / "sub"
+        if not sub.is_symlink():
+            sub.rename(root / "src" / "moved")
+            sub.symlink_to(elsewhere)
+        return holds(fd, size, literals, ignore_case, keep)
+
+    monkeypatch.setattr(disk_search, "_holds", swapping)
+    assert await _named(root, "NEEDLE") is None
+
+
+@pytest.mark.asyncio
+async def test_hidden_entries_and_folders_holding_ignore_files_are_left_unread(
+    tmp_path, monkeypatch
+):
+    _tree(tmp_path)
+    src = tmp_path / "src"
+    (src / ".cache").mkdir()
+    (src / ".cache" / "big").write_bytes(b"x" * 7777)
+    (src / "vendor").mkdir()
+    (src / "vendor" / ".gitignore").write_bytes(b"*\n")
+    (src / "vendor" / "lib").write_bytes(b"x" * 7777)
+    holds = disk_search._holds
+
+    def refusing(
+        fd: int,
+        size: int,
+        literals: list[bytes],
+        ignore_case: bool,
+        keep: int,
+    ) -> tuple[bool, bytes | None]:
+        assert size != 7777, "a hidden or ignored file was read"
+        return holds(fd, size, literals, ignore_case, keep)
+
+    monkeypatch.setattr(disk_search, "_holds", refusing)
+    assert await _named(tmp_path, "NEEDLE") == [
+        "/src/.cache/big",
+        "/src/a.txt",
+        "/src/edge",
+        "/src/vendor/.gitignore",
+        "/src/vendor/lib",
+        "/src/wide",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_grouped_search_keeps_small_bytes_with_stats_and_markers(
+    tmp_path,
+):
+    _tree(tmp_path)
+    src = tmp_path / "src"
+    (src / ".hidden").write_bytes(b"NEEDLE")
+    (src / "repo" / ".git").mkdir(parents=True)
+    (src / "repo" / ".gitignore").write_bytes(b"miss\n")
+    (src / "repo" / "kept.txt").write_bytes(b"other")
+    (src / "deep" / ".ignore").write_bytes(b"")
+    accessor = DiskAccessor(tmp_path)
+
+    async def search(
+        inline_bytes: int, texts: tuple[str, ...] = ("NEEDLE",)
+    ) -> dict[str, FileEntry]:
+        found = await search_files(
+            accessor,
+            PathSpec.from_str_path("/src"),
+            texts,
+            False,
+            inline_bytes,
+            -1,
+        )
+        assert found is not None
+        return {entry.path.virtual: entry async for entry in found}
+
+    full = await search(2 * CHUNK)
+    unread = {
+        "/src/.hidden",
+        "/src/deep/.ignore",
+        "/src/deep/b.txt",
+        "/src/repo/.git",
+        "/src/repo/.gitignore",
+        "/src/repo/kept.txt",
+    }
+    assert sorted(full) == sorted(
+        unread | {"/src/a.txt", "/src/edge", "/src/wide"}
+    )
+    for name in unread:
+        assert full[name].stat is None
+        assert full[name].content is None
+    assert full["/src/a.txt"].content == b"one NEEDLE here"
+    assert full["/src/edge"].content == (src / "edge").read_bytes()
+    for name, entry in full.items():
+        if name not in unread:
+            assert entry.stat == await stat(accessor, entry.path)
+    small = await search(100)
+    assert small["/src/a.txt"].content == b"one NEEDLE here"
+    assert small["/src/edge"].content is None
+    assert "/src/miss" in await search(100, ("NEEDLE", "other"))

@@ -16,6 +16,7 @@ import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import type {
   CapacityResult,
   DirListing,
+  FileEntry,
   FileStat,
   SetAttrFields,
 } from '@struktoai/mirage-core/types'
@@ -47,6 +48,7 @@ import { readdir as diskReaddir } from '../../core/disk/readdir.ts'
 import { rename as diskRename } from '../../core/disk/rename.ts'
 import { rmR as diskRmR } from '../../core/disk/rm.ts'
 import { rmdir as diskRmdir } from '../../core/disk/rmdir.ts'
+import { searchFiles as diskSearchFiles } from '../../core/disk/search.ts'
 import { setAttrs as diskSetAttrs } from '../../core/disk/set_attrs.ts'
 import { stat as diskStat } from '../../core/disk/stat.ts'
 import { readStream as diskStream } from '../../core/disk/stream.ts'
@@ -104,6 +106,11 @@ export class DiskVFS extends BaseVFS {
   readonly root: string
   readonly folderVersions: boolean
   override walkLimit: number = LOCAL_WALK_LIMIT
+  // The search reads every file below its folder (core/disk/search.ts), so a
+  // folder holding more than walkLimit files is left to the walk. It answers
+  // searchFiles alone: a filesContaining asked after a declined searchFiles
+  // would read the same files to decline again.
+  override readonly searchCoversTree: boolean = true
   override readonly accessor: DiskAccessor
   override readonly usage: StorageUsage | null
 
@@ -187,7 +194,7 @@ export class DiskVFS extends BaseVFS {
     _handed?: readonly Handed[],
     room: number | null = null,
   ): Promise<Map<string, Uint8Array>> {
-    return diskBatchRead(this.accessor, paths, limit, room)
+    return diskBatchRead(this.accessor, paths, limit, room, this.concurrentReads)
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
@@ -196,6 +203,26 @@ export class DiskVFS extends BaseVFS {
 
   override exists(path: PathSpec): Promise<boolean> {
     return diskExists(this.accessor, path)
+  }
+
+  override searchFiles(
+    scope: PathSpec,
+    options: {
+      texts: readonly string[]
+      wholeWord: boolean
+      ignoreCase: boolean
+      inlineBytes: number
+    },
+  ): Promise<AsyncIterable<FileEntry> | null> {
+    return diskSearchFiles(
+      this.accessor,
+      scope,
+      options.texts,
+      options.ignoreCase,
+      options.inlineBytes,
+      this.walkLimit,
+      this.concurrentReads,
+    )
   }
 
   override write(

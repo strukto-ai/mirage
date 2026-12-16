@@ -73,6 +73,46 @@
         "C",
         "n"
       ]
+    },
+    {
+      "id": "rg_passthru_prints_no_line_when_counting_listing_or_quiet",
+      "seq": 15200103,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "rg --passthru -c world /data/a.txt; rg --passthru --count-matches world /data/a.txt /data/b.txt --include-zero; rg --passthru -l world /data/a.txt /data/b.txt; rg --passthru --files-without-match world /data/a.txt /data/b.txt; rg --passthru -q world /data/a.txt; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n/data/a.txt:1\n/data/b.txt:0\n/data/a.txt\n/data/b.txt\nrc=0\n",
+        "stderr": ""
+      },
+      "flags": [
+        "passthru",
+        "c",
+        "count-matches",
+        "include-zero",
+        "l",
+        "files-without-match",
+        "q"
+      ]
     }
   ]
 }

@@ -303,7 +303,9 @@ export class Totals {
     this.withMatch += tally.selected ? 1 : 0
     this.searched += 1
     this.printed += printed
-    this.bytesSearched += tally.searched ?? 0
+    // A walked binary file ripgrep skipped counts as searched, with no byte
+    // of it searched (14.1.1).
+    this.bytesSearched += tally.skipped === true ? 0 : (tally.searched ?? 0)
     this.elapsed += elapsed
   }
 }

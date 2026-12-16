@@ -328,4 +328,45 @@ describe('core/disk/batchRead', () => {
     expect(got).toEqual(new Map([['/a/x', new TextEncoder().encode('x\n')]]))
     expect(records.map((r) => r.path)).toEqual(['/a/x'])
   })
+
+  it('reads width files at once and answers as one at a time would', async () => {
+    // Every open, stat and read of a file is a trip of its own, so a batch
+    // keeps `width` files open at once; the files it answers, and their bytes,
+    // are those it answers reading one file after another.
+    await mkdir(join(root, 'a'))
+    const names = Array.from({ length: 12 }, (_, n) => `f${String(n)}`)
+    for (const name of names) await writeFile(join(root, 'a', name), `${name}\n`)
+    await writeFile(join(root, 'a', 'long'), 'z'.repeat(9))
+    const keys = [...names, 'long', 'gone'].map((name) => `/a/${name}`)
+    let inFlight = 0
+    let most = 0
+    vi.resetModules()
+    vi.doMock('node:fs/promises', async (importOriginal) => {
+      const real = await importOriginal<typeof FsPromises>()
+      const counted: typeof real.open = async (...args) => {
+        const handle = await real.open(...args)
+        if (!String(args[0]).startsWith(join(root, 'a', 'f'))) return handle
+        inFlight += 1
+        most = Math.max(most, inFlight)
+        const close = handle.close.bind(handle)
+        handle.close = async () => {
+          inFlight -= 1
+          await close()
+        }
+        return handle
+      }
+      return { ...real, open: counted }
+    })
+    try {
+      const fresh = await import('./read.ts')
+      const wide = await fresh.batchRead(accessor, keys.map(spec), 8, null, 4)
+      expect(most).toBeGreaterThan(1)
+      expect(most).toBeLessThanOrEqual(4)
+      expect(wide.size).toBe(names.length)
+      expect(wide).toEqual(await batchRead(accessor, keys.map(spec), 8))
+    } finally {
+      vi.doUnmock('node:fs/promises')
+      vi.resetModules()
+    }
+  })
 })
