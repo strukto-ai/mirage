@@ -61,7 +61,7 @@ def root(
 workspace_module.app.add_typer(shell_module.app, name="shell")
 workspace_module.app.add_typer(vfs_module.app, name="vfs")
 workspace_module.app.add_typer(session_module.app, name="session")
-workspace_module.app.add_typer(tools_module.app, name="tools", hidden=True)
+workspace_module.app.add_typer(tools_module.app, name="tools")
 app.add_typer(workspace_module.app, name="workspace")
 app.add_typer(shell_module.app, name="shell")
 app.add_typer(policy_module.app, name="policy")

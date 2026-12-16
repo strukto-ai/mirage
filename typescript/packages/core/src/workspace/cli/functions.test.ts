@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import '../../clis/airtable.ts'
 import '../../clis/ast_grep.ts'
 import '../../clis/discord.ts'
@@ -53,7 +53,14 @@ import { type JsonValue, MountMode, type PathSpec } from '../../types.ts'
 import { Activity } from '../../utils/activity.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from '../workspace/workspace.ts'
-import { WORDS_KEY, callFunction, functionsOf, installedFunctions } from './functions.ts'
+import {
+  CLIFunction,
+  WORDS_KEY,
+  boundFunctions,
+  callFunction,
+  functionsOf,
+  installedFunctions,
+} from './functions.ts'
 import type { CLIInstall, CLIShell } from './types.ts'
 
 const ENC = new TextEncoder()
@@ -202,7 +209,9 @@ describe('functionsOf', () => {
     expect(() => ack?.line({ by: {}, incident_id: 'x' })).toThrow('--by: expected a string')
     expect(raw?.inputSchema.properties).toHaveProperty('args')
     expect(raw?.line({ args: ['-vv', 'a b'] })).toBe("pager raw -vv 'a b'")
-    expect(() => raw?.line({ args: 'x' })).toThrow('takes args, a list of strings')
+    expect(raw?.line({})).toBe('pager raw')
+    for (const invalid of [{ args: null }, { args: 'x' }, { args: ['a', 2] }, { argv: [] }])
+      expect(() => raw?.line(invalid)).toThrow('takes args, a list of strings')
   })
 
   it('reads an option that spells its boolean out as one boolean property', () => {
@@ -335,7 +344,7 @@ describe('functionsOf', () => {
         const fruit = bearerConfig(mcp)
         const catalog = { spec: api.specUrl, base_url: api.url }
         if (batch) {
-          await ws.registerTools({
+          await ws.addTools({
             fruit: {
               source: { mcp: fruit.url },
               config: { auth: fruit.auth },
@@ -379,7 +388,8 @@ print(json.loads(reply["content"][0]["text"])["query"])
 `,
         )
         expect(out.content[0]?.text).toBe('True True\nlimit=2\n')
-        await ws.unregisterMcp('market')
+        await expect(ws.unregisterMcp('market')).rejects.toThrow('not registered')
+        await ws.unregisterMcp('fruit')
         expect(ws.tools.mcp.has('list_items')).toBe(false)
         expect(ws.clis().has('market')).toBe(false)
       } finally {
@@ -575,6 +585,90 @@ except RuntimeError as error:
     }
   })
 
+  it.each(['queued', 'replaced', 'admitting'])(
+    'prevents a removed tool from falling through to a mounted CLI when %s',
+    async (phase) => {
+      let release = (): void => undefined
+      const gate = new Promise<void>((done) => {
+        release = done
+      })
+      let started = (): void => undefined
+      const entered = new Promise<void>((done) => {
+        started = done
+      })
+      const ws = new Workspace(
+        { '/': new RAMVFS() },
+        {
+          policies: [
+            {
+              async preExecute() {
+                started()
+                await gate
+                return null
+              },
+            },
+          ],
+        },
+      )
+      ws.mount('/').registerCommands([PAGER])
+      ws.registerCli('pager', PAGER, null, { mcp: true })
+      const hold = phase === 'admitting' ? undefined : ws.shell('echo first')
+      try {
+        if (hold !== undefined) await entered
+        const pending = ws.tools.mcp.get('mcp__pager__list')?.execute({})
+        if (hold === undefined) await entered
+        else
+          await vi.waitFor(async () => {
+            expect(await ws.lines({ state: 'waiting' })).toHaveLength(1)
+          })
+        await ws.unregisterCli('pager')
+        if (phase === 'replaced') ws.registerCli('pager', PAGER)
+        release()
+        const result = await pending
+        expect(result?.isError).toBe(true)
+        expect(result?.content[0]?.text).toContain('tool unavailable')
+        expect(await ws.lines({ state: 'waiting' })).toHaveLength(0)
+        expect((await ws.shell('pager list')).exitCode).toBe(0)
+      } finally {
+        release()
+        await hold
+        await ws.close()
+      }
+    },
+  )
+
+  it('prevents code callbacks from rebinding reused specs', async () => {
+    const mcp = await servedMcp()
+    const ws = new Workspace({})
+    try {
+      const config = bearerConfig(mcp)
+      const fruit = await mcpCli(config)
+      ws.registerCli('market', fruit, config)
+      const pager = ws.registerCli('pager', PAGER)
+      const view = ws.registry.clis.forCall(pager)
+      const session = await ws.session('agent')
+      const { functions } = boundFunctions(
+        ws.registry,
+        session.state,
+        async (line, cliCall) =>
+          new IOResult(await session.shell(line, cliCall ? { cliCall } : {})),
+        true,
+      )
+      await ws.unregisterCli('market')
+      await ws.unregisterCli('pager')
+      ws.registerCli('market', fruit, config, { codeMode: false })
+      ws.registerCli('pager', PAGER, null, { codeMode: false })
+      expect(view.get('pager')).toBeNull()
+      expect(view.get('market')).not.toBeNull()
+      for (const name of ['list_items', 'mcp__pager__list'])
+        expect(await functions[name]?.({})).toMatchObject({ isError: true })
+      expect(mcp.started).toEqual([])
+    } finally {
+      await ws.close()
+      await mcp.close()
+    }
+  })
+
   it('applies policy to hidden CLI calls from both Code Mode and direct MCP', async () => {
     const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })
     try {
@@ -609,6 +703,72 @@ except RuntimeError as error:
       )
       expect(program.content[0]?.text).toContain('acknowledged INC-2 by kim\nTrue\n')
       expect((await session.shell('pager list')).stdoutText).toBe('shadow\n')
+    } finally {
+      await ws.close()
+    }
+  }, 30_000)
+
+  it('validates structured calls before lowering to CLI words', async () => {
+    const api = await servedOpenapi()
+    const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })
+    try {
+      const orders = functionsCli(
+        'def quote(count: int) -> int:\n    "Price an order."\n    return count * 5\n',
+      )
+      ws.registerCli('orders', orders, null, { mcp: true })
+      ws.registerCli('pager', PAGER, null, { mcp: true })
+      const config = { spec: api.specUrl, base_url: api.url }
+      ws.registerCli('catalog', await openapiCli(config), config, { mcp: true })
+      const direct = ws.tools.mcp
+      const quote = direct.get('mcp__orders__quote')
+      expect((await quote?.execute({ count: 3 }))?.content[0]?.text).toBe('15')
+      expect((await ws.shell('orders quote --count 3')).stdoutText).toBe('15\n')
+      for (const args of [{ count: '3' }, { count: true }, { count: 1.5 }, {}])
+        expect((await quote?.execute(args))?.isError).toBe(true)
+      expect(
+        (await direct.get('mcp__pager__ack')?.execute({ incident_id: 'i', by: 7 }))?.isError,
+      ).toBe(true)
+      expect(
+        (await direct.get('mcp__catalog__create_item')?.execute({ name: 'pear', tags: [1] }))
+          ?.isError,
+      ).toBe(true)
+      const program = await ws.tools.codeExecute(
+        'monty',
+        'print((await mcp__orders__quote(count="3"))["isError"])\n' +
+          'print((await mcp__catalog__list_items(limit="3"))["isError"])\n' +
+          'print((await mcp__pager__raw(args=None))["isError"])',
+      )
+      expect(program.content[0]?.text).toBe('True\nTrue\nTrue\n')
+      expect(api.requests).toEqual([])
+    } finally {
+      await ws.close()
+      await api.close()
+    }
+  }, 30_000)
+
+  it('accepts repeated values in Python set parameters', async () => {
+    const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })
+    try {
+      const parcels = functionsCli(
+        'def count(tags: set[str], groups: list[set[int]]) -> int:\n' +
+          '    "Count distinct values."\n' +
+          '    return len(tags) + len(groups[0])\n',
+      )
+      ws.registerCli('parcels', parcels, null, { shell: false, mcp: true })
+      const count = ws.tools.mcp.get('mcp__parcels__count')
+      const result = await count?.execute({ tags: ['a', 'a'], groups: [[1, 1]] })
+      expect(result?.content[0]?.text).toBe('2')
+      expect(count?.inputSchema.properties).toMatchObject({
+        tags: { type: 'array', items: { type: 'string' }, uniqueItems: true },
+      })
+      const invalid = await count?.execute({ tags: ['a'], groups: [['1']] })
+      expect(invalid?.isError).toBe(true)
+      const program = await ws.tools.codeExecute(
+        'monty',
+        'reply = await mcp__parcels__count(tags=["a", "a"], groups=[[1, 1]])\n' +
+          'print(reply["content"][0]["text"])',
+      )
+      expect(program.content[0]?.text).toBe('2\n')
     } finally {
       await ws.close()
     }
@@ -862,24 +1022,56 @@ print((await mcp__west__list_items())["content"][0]["text"])
     expect(any?.line({ a: [1, 'two'] })).toBe('items any-of \'{"a":[1,"two"]}\'')
   })
 
-  it('keeps the first of two functions that share a name', () => {
-    const table = installedFunctions(
-      new Map([
-        ['pa_ger', installOf('pa_ger', PAGER)],
-        ['pa-ger', installOf('pa-ger', PAGER)],
-      ]),
-    )
-    expect([...table.keys()]).toEqual(['mcp__pa_ger__ack', 'mcp__pa_ger__list', 'mcp__pa_ger__raw'])
-    expect(table.get('mcp__pa_ger__ack')?.words).toEqual(['pa-ger', 'ack'])
-    const aliases = new Map([
-      ['pa_ger', installOf('pa_ger', PAGER)],
-      ['pa-ger', { ...installOf('pa-ger', PAGER), codeMode: false, mcp: true }],
-    ])
-    expect(installedFunctions(aliases, 'code').size).toBe(0)
-    expect(installedFunctions(aliases, 'mcp').get('mcp__pa_ger__ack')?.words).toEqual([
-      'pa-ger',
-      'ack',
-    ])
+  it('disambiguates generated names before exposure filtering', () => {
+    for (const [cli, verb] of [
+      [PAGER, 'ack'],
+      [openapiCliOf(buildSource(OPENAPI_SPEC)), 'list_items'],
+      [functionsCli('def quote():\n    "Price an order."\n    return 5\n'), 'quote'],
+    ] as const) {
+      const aliases = new Map<string, CLIInstall>([
+        ['second', { ...installOf('second', cli), sourceName: 'a_b' }],
+        ['first', { ...installOf('first', cli), sourceName: 'a-b', codeMode: false, mcp: true }],
+      ])
+      const name = `mcp__a_b__${verb}`
+      const direct = installedFunctions(aliases, 'mcp')
+      expect(direct.get(name)?.words[0]).toBe('first')
+      expect(direct.has(`${name}__2`)).toBe(false)
+      for (const target of ['code', 'codex'] as const) {
+        const code = installedFunctions(aliases, target)
+        expect(code.has(name)).toBe(false)
+        expect(code.get(`${name}__2`)?.words[0]).toBe('second')
+      }
+    }
+  })
+
+  it('keeps both operations callable when source keys collide', async () => {
+    const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })
+    try {
+      await ws.addTools({
+        a_b: { source: { cli: 'git' }, expose: { cli: 'second', mcp: true, code_mode: true } },
+        'a-b': { source: { cli: 'git' }, expose: { cli: 'first', mcp: true, code_mode: true } },
+      })
+      const name = 'mcp__a_b__version'
+      for (const [alias, key, tool] of [
+        ['first', 'a-b', name],
+        ['second', 'a_b', `${name}__2`],
+      ] as const) {
+        const [hit] = await ws.tools.search(`${alias} version`, { limit: 1 })
+        expect(hit).toMatchObject({ source: key, mcp: tool, code_mode: { monty: tool } })
+        expect((await ws.tools.call(tool, {})).content[0]?.text).toContain('git version')
+      }
+      const agent = await ws.session('agent', {
+        profile: SessionProfile({ commands: { first: 'deny' } }),
+      })
+      expect(agent.tools.mcp.has(name)).toBe(false)
+      const result = await agent.tools.codeExecute(
+        'monty',
+        `print((await ${name}__2())["content"][0]["text"])`,
+      )
+      expect(result.content[0]?.text).toContain('git version')
+    } finally {
+      await ws.close()
+    }
   })
 
   it('repeats the install name for a CLI with no subcommands', () => {
@@ -899,6 +1091,35 @@ describe('callFunction', () => {
     (exitCode: number, out: string, err: string): CLIShell =>
     () =>
       Promise.resolve(new IOResult({ exitCode, stdout: ENC.encode(out), stderr: ENC.encode(err) }))
+
+  it('still enforces uniqueItems on OpenAPI operations', async () => {
+    const spec = structuredClone(OPENAPI_SPEC)
+    const body = spec.paths['/items'].post.requestBody
+    const schema = body.content['application/json'].schema
+    Object.assign(schema.properties.tags, { uniqueItems: true })
+    const cli = openapiCliOf(buildSource(spec))
+    const create = functionsOf(installOf('items', cli))[1]
+    if (create === undefined) throw new Error('no function')
+    const args = { name: 'pear', tags: ['a', 'a'] }
+    await expect(callFunction(create, args, shellOf(0, '', ''), 'claude_code')).rejects.toThrow(
+      'do not match the input schema',
+    )
+  })
+
+  it('does not fetch remote references in a generated input schema', async () => {
+    if (ack === undefined) throw new Error('no function')
+    const remote = new CLIFunction(
+      ack.name,
+      ack.words,
+      ack.description,
+      { $ref: 'https://example.invalid/schema' },
+      ack.lower,
+    )
+    const given = { incident_id: 'INC-1', by: 'sam' }
+    await expect(callFunction(remote, given, shellOf(0, '', ''), 'claude_code')).rejects.toThrow(
+      /^pager ack: invalid input schema$/,
+    )
+  })
 
   it('answers as Claude Code does: the text, JSON read, a failure thrown', async () => {
     if (ack === undefined) throw new Error('no function')

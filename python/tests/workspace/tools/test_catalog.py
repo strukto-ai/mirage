@@ -1,0 +1,311 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import pytest
+from mcp import types
+
+from mirage import MountMode, Workspace, functions_cli
+from mirage.runtime.python.monty import MontyRuntime
+from tests.fixtures.mcp_server import served_mcp
+
+
+@pytest.mark.asyncio
+async def test_invalid_source_fails_before_mcp_discovery() -> None:
+    ws = Workspace({})
+    try:
+        for alias in (None, "wiki"):
+            with pytest.raises(ValueError, match="invalid tool source name"):
+                await ws.register_mcp("a/b", {}, cli=alias)
+        assert await ws.tools.list() == []
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_returns_callable_names_and_schemas() -> None:
+    ws = Workspace({})
+    try:
+        with pytest.raises(ValueError, match="expose at least one"):
+            await ws.register_mcp("unused", {}, mcp=False, code_mode=False)
+        await ws.add_tools(
+            {
+                "repo": {
+                    "source": {"cli": "git"},
+                    "expose": {"cli": "vcs", "mcp": True, "code_mode": False},
+                },
+            }
+        )
+        assert await ws.tools.list() == [
+            {
+                "name": "repo",
+                "kind": "cli",
+                "cli": "vcs",
+                "mcp": True,
+                "code_mode": False,
+            }
+        ]
+        name = "mcp__repo__version"
+        tool = ws.tools.mcp[name]
+        expected = {
+            "source": "repo",
+            "description": tool.description,
+            "inputSchema": tool.input_schema,
+            "mcp": name,
+        }
+        assert await ws.tools.search(name, mcp=True, limit=1) == [expected]
+        assert await ws.tools.search("vcs version", mcp=True, limit=1) == [
+            expected
+        ]
+        assert (await ws.tools.search("vcs version", limit=1)) == [
+            {**expected, "cli": "vcs version"}
+        ]
+        assert "git version" in (await ws.tools.call(name, {})).text
+        assert await ws.tools.search("vcs", code_mode=True) == []
+        assert len(await ws.tools.search("vcs")) == 8
+        with pytest.raises(KeyError):
+            await ws.remove_tool("vcs")
+        with pytest.raises(ValueError, match="already installed"):
+            await ws.add_tools(
+                {
+                    "repo": {
+                        "source": {"cli": "git"},
+                        "expose": {"cli": "other"},
+                    }
+                }
+            )
+        copied = await ws.copy()
+        try:
+            assert await copied.tools.list() == await ws.tools.list()
+            assert name in copied.tools.mcp
+            await copied.remove_tool("repo")
+            assert (await copied.shell("vcs version")).exit_code == 127
+        finally:
+            await copied.close()
+        await ws.remove_tool("repo")
+        assert await ws.tools.list() == []
+        with pytest.raises(KeyError):
+            await ws.tools.call(name, {})
+        await ws.add_tools(
+            {
+                "repo": {
+                    "source": {"cli": "git"},
+                    "expose": {"cli": "new", "mcp": True},
+                }
+            }
+        )
+        assert name in ws.tools.mcp
+        assert (await tool.execute({})).is_error
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_deferred_tools_are_local_to_a_conversation() -> None:
+    ws = Workspace({})
+    try:
+        agent = await ws.session("agent")
+        tools = agent.tools.deferred()
+        other = agent.tools.deferred()
+        search = "tools_search"
+        (find,) = await tools.list()
+        assert find.name == search
+        repo = {"repo": {"source": {"cli": "git"}, "expose": {"mcp": True}}}
+        await ws.add_tools(repo)
+        name = "mcp__repo__version"
+        query = {"query": name, "limit": 1}
+        for bad in (
+            {"query": " "},
+            {"query": name, "cli": True},
+            {"query": name, "limit": 0},
+        ):
+            assert (await tools.call(search, bad)).is_error
+        assert (await tools.call(name, {})).is_error
+        assert (
+            await find.execute(query)
+        ).text == '{"items":[{"mcp":"mcp__repo__version"}]}'
+        await tools.call(search, query)
+        await tools.call(search, {"query": "mcp__repo__status", "limit": 1})
+        assert [tool.name for tool in await tools.list()] == [
+            search,
+            name,
+            "mcp__repo__status",
+        ]
+        assert [tool.name for tool in await other.list()] == [search]
+        assert (await other.call(name, {})).is_error
+        await ws.remove_tool("repo")
+        await ws.add_tools(repo)
+        assert (await tools.call(name, {})).is_error
+        assert [tool.name for tool in await tools.list()] == [search]
+        await tools.call(search, query)
+        assert "git version" in (await tools.call(name, {})).text
+        await ws.set_session_profile("agent", {"commands": {"repo": "deny"}})
+        assert (await tools.call(name, {})).is_error
+        assert (await tools.call(search, query)).text == '{"items":[]}'
+        assert [tool.name for tool in await tools.list()] == [search]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_uses_the_active_profile_and_interpreters() -> None:
+    ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+    try:
+        tree = functions_cli('''
+def quote(weight: int):
+    """Price a shipment."""
+    return weight
+
+def cancel():
+    """Cancel a shipment."""
+    return "cancelled"
+''')
+        ws.register_cli("orders", tree, shell=False)
+        ws.register_cli("shop", tree, code_mode=False)
+        agent = await ws.session(
+            "agent",
+            profile={
+                "commands": {"orders": {"cancel": "deny"}, "shop": "deny"}
+            },
+        )
+        assert await agent.tools.list() == [
+            {
+                "name": "orders",
+                "kind": "functions",
+                "cli": None,
+                "mcp": False,
+                "code_mode": True,
+            }
+        ]
+        (hit,) = await agent.tools.search("weight")
+        name = "mcp__orders__quote"
+        assert hit["code_mode"] == {"monty": name}
+        assert "mcp" not in hit and "cli" not in hit
+        assert await agent.tools.search("price", cli=True, mcp=True) == []
+        assert await agent.tools.search("cancel") == []
+        assert (
+            len(await ws.tools.search("shipment", cli=True, code_mode=True))
+            == 4
+        )
+        with pytest.raises(KeyError):
+            await agent.tools.call(name, {"weight": 2})
+        with pytest.raises(KeyError):
+            await ws.tools.call("mcp__shop__quote", {"weight": 2})
+        await ws.set_session_profile(
+            "agent", {"commands": {"python3": "deny", "node": "deny"}}
+        )
+        assert await agent.tools.search("orders") == []
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_mcp_management_names_qualify_only_direct_tools() -> None:
+    names = ["tools_list", "tools_search", "tools_add", "tools_remove"]
+    native = [*names, "tool_search"]
+    tools = [
+        types.Tool(name=name, input_schema={"type": "object"})
+        for name in native
+    ]
+    async with served_mcp(tools) as server:
+        ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+        try:
+            assert not set(names).intersection(await ws.tools.offered())
+            assert not ws.tools.mcp
+            await ws.register_mcp("vendor", server.bearer_config())
+            direct = ws.tools.mcp
+            assert set(direct) == {f"mcp__vendor__{name}" for name in native}
+            for name in native:
+                qualified = f"mcp__vendor__{name}"
+                (hit,) = await ws.tools.search(qualified, limit=1)
+                assert hit["mcp"] == qualified
+                assert hit["code_mode"] == {
+                    "monty": qualified if name == "tool_search" else name
+                }
+                definition = direct[qualified].definition
+                assert definition and definition["name"] == qualified
+                assert (await ws.tools.call(qualified, {})).text == "{}"
+                with pytest.raises(KeyError):
+                    await ws.tools.call(name, {})
+            program = await ws.tools.code_execute(
+                "monty",
+                'hits = await tool_search(query="tools_search", limit=1)\n'
+                'print(hits["tools"][0]["name"])\n'
+                'print((await mcp__vendor__tool_search())["content"][0]["text"])',
+            )
+            assert program.text == "tools_search\n{}\n"
+            agent = await ws.session(
+                "agent", profile={"commands": {"vendor": "deny"}}
+            )
+            assert await agent.tools.search("tools_remove") == []
+            with pytest.raises(KeyError):
+                await agent.tools.call("mcp__vendor__tools_remove", {})
+            assert server.started == [*native, "tool_search"]
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_native_search_keeps_qualified_names_and_rechecks_access() -> (
+    None
+):
+    async with served_mcp() as server:
+        ws = Workspace(
+            {},
+            mode=MountMode.EXEC,
+            machines=[MontyRuntime()],
+            code_mode="codex",
+        )
+        try:
+            await ws.register_mcp(
+                "fruit", server.bearer_config(), cli="market"
+            )
+            (hit,) = await ws.tools.search("list_items", limit=1)
+            assert hit["mcp"] == "list_items"
+            assert hit["cli"] == "market list-items"
+            assert hit["code_mode"] == {"monty": "list_items"}
+            invalid = await ws.tools.call("add_item", {})
+            assert invalid.is_error and "invalid MCP arguments" in invalid.text
+            await ws.register_mcp("other", server.bearer_config())
+            agent = await ws.session(
+                "agent", profile={"commands": {"other": "deny"}}
+            )
+            name = "mcp__fruit__list_items"
+            (hit,) = await agent.tools.search(name, mcp=True, limit=1)
+            assert hit["mcp"] == name
+            assert hit["inputSchema"] == agent.tools.mcp[name].input_schema
+            assert not server.started
+            result = await agent.tools.call(name, {})
+            assert result.mcp and result.text == "apple\nbanana"
+            await ws.set_session_profile(
+                "agent", {"commands": {"market": "deny"}}
+            )
+            with pytest.raises(KeyError):
+                await agent.tools.call(name, {})
+            assert server.started == ["list_items"]
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "query,limit",
+    [(" ", 1), ("x" * 257, 1), ("x", 0), ("x", 101), ("x", True)],
+)
+async def test_search_validates_bounds(query: str, limit: int) -> None:
+    ws = Workspace({})
+    try:
+        with pytest.raises(ValueError):
+            await ws.tools.search(query, limit=limit)
+    finally:
+        await ws.close()

@@ -66,6 +66,23 @@ await run(agent, "Create /hello.txt with 'hi from mirage' and cat it.")
 
 For Chat Completions or Responses, import `mirageTools` from `@struktoai/mirage-openai-agents` and pass `tools: mirageTools(ws)` to `Agent`. When the session can run Python on Monty or JavaScript on QuickJS, this array includes [`code_execute`](/home/setup/cli/code-mode) as a strict function tool.
 
+## Load tools on demand
+
+For individual MCP tools, give each conversation its own provider.
+The runner starts with `tools_search` and sends the matching definitions
+on the next model turn. This works without a Code Mode runtime.
+
+```ts
+import { Agent } from '@openai/agents'
+import { deferredTools } from '@struktoai/mirage-openai-agents'
+
+const agent = new Agent({ name: 'Orders', mcpServers: [deferredTools(session)] })
+```
+
+Use a workspace in place of `session` for its default session.
+[Register sources](/home/configuration/workspace#tools) with `expose.mcp`
+enabled. Removing a source revokes its loaded tools.
+
 ## Code mode
 
 For a single tool, configure [Monty or QuickJS](/home/setup/cli/code-mode#try-it)
@@ -121,6 +138,7 @@ How the session behaves:
 | <code style={{ whiteSpace: 'nowrap' }}>MirageCapability</code> | Tell a SandboxAgent's model which Mirage mounts it is working in. |
 | <code style={{ whiteSpace: 'nowrap' }}>MirageEditor</code> | An `Editor` that applies patches through the workspace's file operations; pass it to `applyPatchTool({ editor })`. |
 | <code style={{ whiteSpace: 'nowrap' }}>codeMode</code> | Pass `tools: [codeMode(session)]` to an OpenAI agent to offer only `code_execute`. A workspace uses its default session. Programs share the session's files, permissions and stored values. Pin a runtime or let the agent choose when both are available. |
+| <code style={{ whiteSpace: 'nowrap' }}>deferredTools</code> | Pass one instance per conversation to an Agent's mcpServers array. |
 | <code style={{ whiteSpace: 'nowrap' }}>mirageTools</code> | Returns Mirage's shell and file tools as OpenAI Agents function tools, plus `code_execute` when the session can run a program on Monty or QuickJS. |
 | <code style={{ whiteSpace: 'nowrap' }}>mirageReadFileTool</code> | Returns a `read_file` function tool: text comes back as text, images as image input and PDFs as file input the model can see. |
 | <code style={{ whiteSpace: 'nowrap' }}>MirageReadFileOutput</code> | What the `read_file` tool returns: text, an image, or a file such as a PDF, as the model receives it. |

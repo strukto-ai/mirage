@@ -34,6 +34,7 @@ import pytest
 import pytest_asyncio
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
+from mcp.types import Tool
 from moto.server import ThreadedMotoServer
 from pydantic import BaseModel
 
@@ -61,7 +62,7 @@ from mirage.vfs.s3.config import S3Config
 from mirage.workspace.snapshot.tar_io import write_tar
 from mirage.workspace.snapshot.utils import BLOB_REF_KEY
 from mirage.workspace.store import DiskWorkspaceStateStore
-from tests.fixtures.mcp_server import TOKEN, served_mcp
+from tests.fixtures.mcp_server import TOKEN, TOOLS, served_mcp
 from tests.fixtures.openapi_server import served_openapi
 from tests.fixtures.runner import HoldPwd
 
@@ -2231,7 +2232,7 @@ async def test_start_of_an_unknown_id_is_not_found(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_register_tools_is_atomic_and_only_changes_the_live_workspace(
+async def test_add_tools_is_atomic_and_only_changes_the_live_workspace(
     tmp_path,
 ):
     app = build_app(idle_grace_seconds=10.0, state_root=tmp_path / "state")
@@ -2264,6 +2265,7 @@ async def test_register_tools_is_atomic_and_only_changes_the_live_workspace(
         )
         assert (await client.post(f"{base}/stop")).status_code == 200
         assert (await client.post(route, json=body)).status_code == 409
+        assert (await client.delete(f"{route}/repo")).status_code == 409
         assert (await client.post(f"{base}/start")).status_code == 200
         assert (await _run(client, "w", "repo version"))["exit_code"] == 127
     await app.state.registry.close_all()
@@ -2568,6 +2570,85 @@ class NoMCP(Policy):
         ):
             return Deny("no MCP servers")
         return None
+
+
+@pytest.mark.asyncio
+async def test_native_mcp_metadata_and_results_survive_http_and_rpc():
+    app = build_app()
+    echo = Tool(name="echo_structured", input_schema={"type": "object"})
+    async with (
+        served_mcp([*TOOLS, echo]) as fake,
+        AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client,
+    ):
+        try:
+            body = _minimal_config()
+            body["config"]["tools"] = {"fruit": _mcp_entry(fake.url)}
+            made = await client.post("/v1/workspaces", json=body)
+            assert made.status_code == 201, made.text
+            root = f"/v1/workspaces/{made.json()['id']}"
+
+            async def rpc(method: str, params: dict) -> dict:
+                result = await client.post(
+                    f"{root}/rpc",
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": method,
+                        "params": params,
+                    },
+                )
+                return result.json()
+
+            listed = (await rpc("tools/list", {}))["result"]["tools"]
+            native = next(
+                tool for tool in listed if tool["name"] == "list_items"
+            )
+            assert native["annotations"]["readOnlyHint"] is True
+            assert native["inputSchema"] == {
+                "type": "object",
+                "properties": {},
+            }
+            sources = await client.get(f"{root}/tools")
+            assert TOKEN not in sources.text and fake.url not in sources.text
+            [source] = sources.json()["items"]
+            assert (source["name"], source["kind"]) == ("fruit", "mcp")
+            found = await client.post(
+                f"{root}/tools/search",
+                json={"query": "echo_structured", "mcp": True},
+            )
+            assert found.json()["items"][0]["mcp"] == "echo_structured"
+            assert TOKEN not in found.text and fake.url not in found.text
+            bad = {"name": "add_item", "arguments": {}}
+            assert (
+                await client.post(f"{root}/tools/call", json=bad)
+            ).status_code == 400
+            assert (await rpc("tools/call", bad))["error"]["code"] == -32602
+            bad["arguments"] = {"name": ["private-value"]}
+            error = (await rpc("tools/call", bad))["error"]
+            assert (
+                error["code"] == -32602
+                and "private-value" not in error["message"]
+            )
+            assert not fake.started
+            for name, arguments in [
+                ("echo_structured", {"count": 2, "explain": True}),
+                ("fail_always", {"quiet": True}),
+            ]:
+                params = {"name": name, "arguments": arguments}
+                result = (
+                    await client.post(f"{root}/tools/call", json=params)
+                ).json()
+                assert (await rpc("tools/call", params))["result"] == result
+                assert result["mcp"]["content"] == []
+                if name == "echo_structured":
+                    assert not result["is_error"]
+                    assert result["mcp"]["structuredContent"] == arguments
+                else:
+                    assert result["is_error"] and result["mcp"]["isError"]
+        finally:
+            await app.state.registry.close_all()
 
 
 @pytest.mark.asyncio

@@ -14,6 +14,7 @@
 
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
+import { MCP_TOOL_NAMES } from '@struktoai/mirage-core/workspace/tools/constants'
 import { MountMode } from '@struktoai/mirage-core/types'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { Workspace, functionsCli } from '@struktoai/mirage-node'
@@ -50,6 +51,134 @@ function firstText(content: unknown): string {
 }
 
 describe('createMirageMcpServer', () => {
+  it('observes a registration that completes during the first list request', async () => {
+    const ws = mkWs()
+    const operations = ws.tools
+    const initial = operations.mcp
+    vi.spyOn(operations, 'mcp', 'get').mockImplementationOnce(() => {
+      queueMicrotask(() => ws.registerCli('orders', functionsCli(ORDERS), null, { mcp: true }))
+      return initial
+    })
+    const server = createMirageMcpServer(ws, { operations })
+    const client = new Client({ name: 'mirage-test', version: '1.0.0' })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    try {
+      await server.connect(serverTransport)
+      await client.connect(clientTransport)
+      const update = vi.fn()
+      client.setNotificationHandler('notifications/tools/list_changed', update)
+      const first = await client.listTools()
+      if (!first.tools.some((tool) => tool.name === 'mcp__orders__quote')) {
+        await vi.waitFor(() => {
+          expect(update).toHaveBeenCalledOnce()
+        })
+      }
+      expect((await client.listTools()).tools.map((tool) => tool.name)).toContain(
+        'mcp__orders__quote',
+      )
+    } finally {
+      await client.close()
+      await server.close()
+      await ws.close()
+    }
+  })
+
+  it('notifies a connected client only when its visible definitions change', async () => {
+    const ws = mkWs()
+    const server = createMirageMcpServer(ws)
+    const client = new Client({ name: 'mirage-test', version: '1.0.0' })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    try {
+      await server.connect(serverTransport)
+      await client.connect(clientTransport)
+      const update = vi.fn()
+      client.setNotificationHandler('notifications/tools/list_changed', update)
+      await client.listTools()
+      await client.listTools()
+      await ws.addTools({ hidden: { source: { cli: 'git' }, expose: { cli: true } } })
+      await ws.addTools({ repo: { source: { cli: 'git' }, expose: { mcp: true } } })
+      expect((await client.listTools()).tools.map((tool) => tool.name)).toContain(
+        'mcp__repo__version',
+      )
+      expect(update).toHaveBeenCalledTimes(1)
+      await ws.setSessionProfile(
+        ws.defaultSessionId,
+        SessionProfile({ commands: { repo: 'deny' } }),
+      )
+      expect((await client.listTools()).tools.map((tool) => tool.name)).not.toContain(
+        'mcp__repo__version',
+      )
+      expect(update).toHaveBeenCalledTimes(2)
+      await ws.setSessionProfile(ws.defaultSessionId, SessionProfile({}))
+      expect((await client.listTools()).tools.map((tool) => tool.name)).toContain(
+        'mcp__repo__version',
+      )
+      expect(update).toHaveBeenCalledTimes(3)
+      const repo = ws.clis().get('repo')
+      if (!repo) throw new Error('missing repo installation')
+      const release = repo.activity.acquire()
+      const removing = ws.removeTool('repo')
+      try {
+        await vi.waitFor(() => {
+          expect(update).toHaveBeenCalledTimes(4)
+        })
+        expect((await client.listTools()).tools.map((tool) => tool.name)).not.toContain(
+          'mcp__repo__version',
+        )
+      } finally {
+        release()
+        await removing
+      }
+      expect(update).toHaveBeenCalledTimes(4)
+    } finally {
+      await client.close()
+      await server.close()
+      await ws.close()
+    }
+  })
+
+  it('validates the catalog before changing the workspace', async () => {
+    const ws = mkWs()
+    const server = createMirageMcpServer(ws, { manageTools: true })
+    const client = new Client({ name: 'mirage-test', version: '1.0.0' })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    try {
+      await server.connect(serverTransport)
+      await client.connect(clientTransport)
+      const names = (await client.listTools()).tools.map((t) => t.name)
+      expect(names.filter((name) => name.startsWith('tools_'))).toEqual(MCP_TOOL_NAMES)
+      for (const [name, args] of [
+        ['tools_list', { session_id: 'other' }],
+        ['tools_search', { query: ' ' }],
+        ['tools_search', { query: 'git', limit: 101 }],
+        ['tools_search', { query: 'git', mcp: 'false' }],
+        ['tools_add', { tools: {} }],
+        ['tools_remove', { name: '' }],
+      ] as const) {
+        expect((await client.callTool({ name, arguments: args })).isError).toBe(true)
+      }
+      const repo = { source: { cli: 'git' } }
+      const bad = { source: { cli: 'private-value' } }
+      const failed = await client.callTool({
+        name: 'tools_add',
+        arguments: { tools: { repo, bad } },
+      })
+      expect(failed.isError).toBe(true)
+      expect(firstText(failed.content)).not.toContain('private-value')
+      expect(await ws.tools.list()).toEqual([])
+      const added = await client.callTool({ name: 'tools_add', arguments: { tools: { repo } } })
+      expect(added.isError).not.toBe(true)
+      expect(await ws.tools.list()).toMatchObject([{ name: 'repo' }])
+      const removed = await client.callTool({ name: 'tools_remove', arguments: { name: 'repo' } })
+      expect(removed.isError).not.toBe(true)
+      expect(await ws.tools.list()).toEqual([])
+    } finally {
+      await client.close()
+      await server.close()
+      await ws.close()
+    }
+  })
+
   it('exposes Mirage tools over the MCP protocol', async () => {
     const workspace = mkWs()
     const server = createMirageMcpServer(workspace)
@@ -59,7 +188,7 @@ describe('createMirageMcpServer', () => {
     await client.connect(clientTransport)
     const tools = await client.listTools()
     expect(tools.tools.map((tool) => tool.name).sort()).toEqual(
-      ['edit', 'glob', 'grep', 'ls', 'read', 'shell', 'write'].sort(),
+      ['edit', 'glob', 'grep', 'ls', 'read', 'shell', 'tools_list', 'tools_search', 'write'].sort(),
     )
     const write = await client.callTool({
       name: 'write',
@@ -84,7 +213,15 @@ describe('createMirageMcpServer', () => {
     await server.connect(serverTransport)
     await client.connect(clientTransport)
     const tools = await client.listTools()
-    expect(tools.tools.map((tool) => tool.name)).toEqual(['shell', 'read', 'ls', 'grep', 'glob'])
+    expect(tools.tools.map((tool) => tool.name)).toEqual([
+      'shell',
+      'read',
+      'ls',
+      'grep',
+      'glob',
+      'tools_list',
+      'tools_search',
+    ])
     await expect(
       client.callTool({ name: 'write', arguments: { path: '/x', content: 'y' } }),
     ).rejects.toThrow(/Tool write not found/)
@@ -113,13 +250,14 @@ describe('createMirageMcpServer', () => {
     await server.connect(serverTransport)
     await client.connect(clientTransport)
     const tools = (await client.listTools()).tools
-    expect(tools.at(-1)?.name).toBe('code_execute')
-    const said = (tools.at(-1)?.description ?? '').split('\n')
+    const code = tools.find((t) => t.name === 'code_execute')
+    expect(code).toBeDefined()
+    const said = (code?.description ?? '').split('\n')
     expect(said[1]).toContain('Python')
-    expect(tools.at(-1)?.description).not.toContain('JavaScript')
+    expect(code?.description).not.toContain('JavaScript')
     expect(said).toContain('- mcp__orders__quote({weight, service?}): Price a shipment.')
-    expect(tools.at(-1)?.inputSchema.required).toEqual(['code'])
-    expect(Object.keys(tools.at(-1)?.inputSchema.properties ?? {})).toEqual(['code'])
+    expect(code?.inputSchema.required).toEqual(['code'])
+    expect(Object.keys(code?.inputSchema.properties ?? {})).toEqual(['code'])
     const result = await client.callTool({
       name: 'code_execute',
       arguments: {
@@ -164,6 +302,8 @@ def cancel():
       const tools = (await client.listTools()).tools
       const visible = tools.filter((tool) => tool.name.startsWith('mcp__'))
       expect(visible.map((tool) => tool.name)).toEqual(['mcp__orders__quote'])
+      const search = await client.callTool({ name: 'tools_search', arguments: { query: 'orders' } })
+      expect(search.structuredContent).toMatchObject({ items: [{ mcp: 'mcp__orders__quote' }] })
       expect(visible[0]?.description).toBe('Price a shipment.')
       expect(visible[0]?.inputSchema.required).toEqual(['weight'])
       expect(new Set(tools.map((tool) => tool.name)).size).toBe(tools.length)
@@ -234,6 +374,13 @@ def cancel():
       expect(firstText(failed.content)).toContain('Invalid input schema')
       expect(execute).not.toHaveBeenCalled()
       expect(tools.find((tool) => tool.name === native.name)).toEqual(definition)
+      const rejected = await client.callTool({
+        name: native.name,
+        arguments: { explain: 'private-value' },
+      })
+      expect(rejected.isError).toBe(true)
+      expect(firstText(rejected.content)).not.toContain('private-value')
+      expect(execute).not.toHaveBeenCalled()
       const result = await client.callTool({ name: native.name, arguments: { explain: true } })
       expect(execute).toHaveBeenCalledWith({ explain: true }, expect.anything())
       expect(result).toMatchObject(response)
@@ -288,6 +435,8 @@ def cancel():
     const tools = new Map((await client.listTools()).tools.map((t) => [t.name, t]))
     const required = (name: string): unknown => tools.get(name)?.inputSchema.required
     const readOnly = (name: string): unknown => tools.get(name)?.annotations?.readOnlyHint
+    expect(readOnly('tools_list')).toBe(true)
+    expect(readOnly('tools_search')).toBe(true)
     expect(required('shell')).toEqual(['command'])
     expect(required('read')).toEqual(['path'])
     // write and edit take one change or a list of them, so neither form's
@@ -418,7 +567,7 @@ def cancel():
         tool.inputSchema.properties ?? {},
       ]),
     )
-    expect(tools.size).toBe(7 + VFS_CALLS.length + 1)
+    expect(tools.size).toBe(9 + VFS_CALLS.length + 1)
     expect(tools.get('shell')).toHaveProperty('explain')
     expect(tools.get('vfs_write')).toHaveProperty('explain')
     expect(tools.get('read')).not.toHaveProperty('explain')

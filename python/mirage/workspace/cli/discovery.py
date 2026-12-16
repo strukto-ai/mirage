@@ -83,7 +83,7 @@ def _document_terms(fn: Operation) -> Counter[str]:
     return Counter(terms)
 
 
-def _rank(functions: Mapping[str, Operation], query: str) -> list[Operation]:
+def rank(functions: Mapping[str, Operation], query: str) -> list[Operation]:
     """Rank session-visible tools with BM25, resolving exact names first."""
     if query in functions:
         return [functions[query]]
@@ -128,5 +128,5 @@ def search(
         raise FunctionError("tool_search", "query must not be empty")
     if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
         raise FunctionError("tool_search", "limit must be greater than zero")
-    hits = _rank(functions, query.strip())
+    hits = rank(functions, query.strip())
     return {"tools": [_entry(fn) for fn in hits[:limit]]}

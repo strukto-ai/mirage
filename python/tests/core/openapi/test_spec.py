@@ -81,6 +81,32 @@ def test_params_flatten_with_their_descriptions_minus_reserved_headers(items):
     )
 
 
+def test_only_openapi_30_schema_keywords_are_converted(items):
+    bound = {"type": "number", "maximum": 3, "exclusiveMaximum": False}
+    field = {
+        "type": "object",
+        "properties": {"nullable": {"oneOf": [bound]}},
+        "additionalProperties": {"not": bound},
+        "example": bound,
+    }
+    items["components"]["schemas"]["Item"]["properties"]["data"] = field
+    query = items["paths"]["/items"]["get"]["parameters"][0]["schema"]
+    query["nullable"] = True
+    inputs = _operation(items, "list-items").input_schema["properties"]
+    assert inputs["limit"]["type"] == ["integer", "null"]
+    props = _operation(items, "create-item").input_schema["properties"]
+    inclusive = {"type": "number", "maximum": 3}
+    assert props["data"]["properties"]["nullable"]["oneOf"] == [inclusive]
+    assert props["data"]["additionalProperties"] == {"not": inclusive}
+    assert props["data"]["example"] == bound
+    assert bound["exclusiveMaximum"] is False
+    items["openapi"] = "3.1.0"
+    assert (
+        _operation(items, "create-item").input_schema["properties"]["data"]
+        == field
+    )
+
+
 def test_a_body_object_flattens_with_local_refs_expanded_and_cycles_cut(items):
     op = _operation(items, "create-item")
     assert op.body == "application/json"

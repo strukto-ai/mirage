@@ -38,6 +38,30 @@ from mirage.workspace.lookup.constants import (
 )
 
 
+def tool_name(install: CLIInstall | MCPInstall) -> str:
+    if isinstance(install, CLIInstall) and install.source_name is not None:
+        return install.source_name
+    return install.name
+
+
+def check_source_name(name: str) -> None:
+    if not name or any(ch.isspace() for ch in name):
+        raise ValueError(
+            f"invalid tool source name: {name!r} must be a single word"
+        )
+    if name in (".", "..") or "/" in name:
+        raise ValueError(f"invalid tool source name: {name!r}")
+
+
+def check_exposure(
+    name: str, shell: str | bool, code_mode: bool, mcp: bool
+) -> None:
+    if not (shell or code_mode or mcp):
+        raise ValueError(
+            f"tools entry {name!r}: expose at least one of cli, mcp or code_mode"
+        )
+
+
 class CLIRegistry:
     """Installed CLIs and MCP servers sharing one namespace and lifecycle.
 
@@ -132,12 +156,13 @@ class CLIRegistry:
                 else cli_spec_for(spec_or_key)
             )
             self.install(
-                cli_name,
+                entry[5] if len(entry) == 6 else cli_name,
                 cli_spec,
                 cli_config,
                 code_mode=None if len(entry) == 2 else entry[2],
                 mcp=entry[3] if len(entry) >= 4 else False,
-                shell_enabled=entry[4] if len(entry) == 5 else True,
+                shell_enabled=entry[4] if len(entry) >= 5 else True,
+                source_name=cli_name,
             )
 
     async def extend(
@@ -171,6 +196,7 @@ class CLIRegistry:
         code_mode: bool | None = None,
         mcp: bool = False,
         shell_enabled: bool = True,
+        source_name: str | None = None,
     ) -> CLIInstall:
         """Install a CLI under a head word.
 
@@ -188,12 +214,18 @@ class CLIRegistry:
                 require opt-in. Other CLIs are available by default.
             mcp (bool): expose its operations as individual MCP tools.
             shell_enabled (bool): make its command available in the shell.
+            source_name (str | None): original tool key for an aliased command.
         """
         if code_mode is None:
             code_mode = spec.program is None
-        self._check_install(name, code_mode, mcp, native=False)
+        if source_name is None and spec.mcp is not None:
+            source_name = spec.mcp.server
+        self._check_install(
+            name, code_mode, mcp, native=False, source_name=source_name
+        )
         if not isinstance(shell_enabled, bool):
             raise ValueError(f"CLI {name!r}: shell must be a boolean")
+        check_exposure(name, shell_enabled, code_mode, mcp)
         validated = self._validate_config(name, spec, config)
         install = CLIInstall(
             name=name,
@@ -201,6 +233,7 @@ class CLIRegistry:
             config=validated,
             accessor=spec.accessor(validated),
             shell_enabled=shell_enabled,
+            source_name=source_name if source_name != name else None,
             code_mode=code_mode,
             mcp=mcp,
         )
@@ -227,6 +260,7 @@ class CLIRegistry:
             mcp (bool): expose tools individually over MCP.
         """
         self._check_install(name, code_mode, mcp, native=True)
+        check_exposure(name, False, code_mode, mcp)
         try:
             validated = MCPConfig.model_validate(config)
         except ValidationError as exc:
@@ -245,11 +279,21 @@ class CLIRegistry:
         return install
 
     def _check_install(
-        self, name: str, code_mode: bool, mcp: bool, *, native: bool
+        self,
+        name: str,
+        code_mode: bool,
+        mcp: bool,
+        *,
+        native: bool,
+        source_name: str | None = None,
     ) -> None:
         kind = "MCP server" if native else "CLI"
         if name in self._installs:
             raise ValueError(f"{kind} name {name!r} is already installed")
+        key = source_name if source_name is not None else name
+        check_source_name(key)
+        if self.by_source(key) is not None:
+            raise ValueError(f"tool {key!r} is already installed")
         self.check_name(name, kind)
         if not isinstance(code_mode, bool):
             raise ValueError(f"{kind} {name!r}: code_mode must be a boolean")
@@ -367,13 +411,17 @@ class CLIRegistry:
         for install in self._installs.values():
             install.accessor.release_clock(id(install))
 
-    async def uninstall(self, name: str) -> None:
+    async def uninstall(
+        self, name: str, changed: Callable[[], None] | None = None
+    ) -> None:
         """Remove an installed CLI now and close its accessor once the
         lines running on it and their output streams are done; its head
         word stops resolving (127) at once.
 
         Args:
             name (str): installed head word.
+            changed (Callable[[], None] | None): announce removal before
+                waiting for active calls and output streams.
         """
         install = self._installs.pop(name, None)
         if install is None:
@@ -382,6 +430,8 @@ class CLIRegistry:
         closing = asyncio.create_task(_retire(install, self._shutdown))
         self._retiring[identity] = closing
         try:
+            if changed is not None:
+                changed()
             await asyncio.shield(closing)
         finally:
             if closing.done():
@@ -425,7 +475,7 @@ class CLIRegistry:
             )
 
     def for_call(self, install: CLIInstall) -> "CLIRegistry":
-        """Resolve one otherwise hidden install in a tool's literal command.
+        """Bind a tool's literal command to its original install, even if hidden.
 
         Args:
             install (CLIInstall): the exact registration bound to the call.
@@ -434,6 +484,11 @@ class CLIRegistry:
         view._invoked = install
         return view
 
+    @property
+    def invoked_name(self) -> str | None:
+        """The head reserved for this tool call, even after removal."""
+        return self._invoked.name if self._invoked is not None else None
+
     def get(self, name: str) -> CLIInstall | None:
         """Look up an installation by head word.
 
@@ -441,11 +496,16 @@ class CLIRegistry:
             name (str): candidate head word.
         """
         install = self._installs.get(name)
-        if isinstance(install, CLIInstall) and (
-            install.shell_enabled or install is self._invoked
-        ):
+        if self._invoked is not None and self._invoked.name == name:
+            return self._invoked if install is self._invoked else None
+        if isinstance(install, CLIInstall) and install.shell_enabled:
             return install
         return None
+
+    def by_source(self, name: str) -> CLIInstall | MCPInstall | None:
+        return next(
+            (i for i in self._installs.values() if tool_name(i) == name), None
+        )
 
     def registration(self, name: str) -> CLIInstall | MCPInstall | None:
         """Look up a command or a native server without copying the catalog.

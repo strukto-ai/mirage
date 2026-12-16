@@ -57,8 +57,8 @@ async function readDocument(path: string, kind?: 'profile' | 'config') {
 }
 
 // Rebase a partial config as `create` does. Overrides and tool registrations
-// need no mounts. Mirrors Python's `_load_config_argument`.
-async function loadConfigArgument(path: string): Promise<Record<string, JsonValue>> {
+// need no mounts. Mirrors Python's `load_config_argument`.
+export async function loadConfigArgument(path: string): Promise<Record<string, JsonValue>> {
   const { config: host, parse } = await readDocument(path, 'config')
   let config: JsonValue
   try {
@@ -404,12 +404,6 @@ export function app(program: Command): Command {
     .option('--explain', "Say what the server's policies make of it; create nothing")
     .action(createCmd)
 
-  ws.command('register-tools')
-    .description('Add tools to a running workspace.')
-    .argument('<path>', 'YAML/JSON file with a tools mapping.')
-    .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
-    .action(registerToolsCmd)
-
   ws.command('list').description('List active workspaces.').action(listCmd)
 
   ws.command('get')
@@ -588,23 +582,6 @@ async function createCmd(
   const created = (await handleResponse(r)) as WorkspaceDetail
   header(`created ${created.id}`)
   emit(created, formatWorkspaceDetail)
-}
-
-async function registerToolsCmd(path: string, opts: { workspace?: string }): Promise<void> {
-  const id = resolveWorkspace(opts.workspace)
-  const body = await loadConfigArgument(path)
-  if (
-    Object.keys(body).length !== 1 ||
-    !isRecord(body.tools) ||
-    Object.keys(body.tools).length === 0
-  )
-    fail('expected a file with only a nonempty tools mapping', 2)
-  const c = makeClient()
-  await c.ensureRunning({ allowSpawn: false })
-  const response = await c.request('POST', `/v1/workspaces/${encodeURIComponent(id)}/tools`, {
-    body: JSON.stringify(body),
-  })
-  await handleResponse(response)
 }
 
 async function listCmd(): Promise<void> {

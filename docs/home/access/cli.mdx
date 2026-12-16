@@ -101,14 +101,14 @@ mirage shell -w work -c 'ls /repo && echo draft > /scratch/notes.txt'
 `tools`, `machines`, `profiles` and the other top-level keys are in
 [Workspace configuration](/home/configuration/workspace).
 
-## Register tools
+## Add tools
 
 For normal setup, put [`tools`](/home/configuration/workspace#tools)
 in `workspace.yaml`. The `mirage workspace create workspace.yaml -w demo`
 command registers every entry in that file.
 
-Use `register-tools` only to add tools while sessions are running.
-Give it a YAML or JSON file containing just the new entries under `tools`.
+To add sources to a running workspace, pass a YAML or JSON file with
+the new entries under `tools`. Use `-f` or `--file` for the file path.
 
 ```yaml tools.yaml
 tools:
@@ -118,14 +118,18 @@ tools:
 ```
 
 ```bash
-mirage workspace register-tools tools.yaml -w demo
-mirage shell -w demo -c 'wiki --help'
+mirage workspace tools add -f tools.yaml -w demo
+mirage workspace shell -w demo -c 'wiki --help'
 ```
 
-Run `register-tools` on the host. The CLI expands `${NAME}` and resolves
+The CLI expands `${NAME}` and resolves
 relative file paths from the folder containing `tools.yaml`. The server
 needs access to those files. Existing sessions can use the tools immediately.
 Live additions last until the workspace stops.
+
+Remove the source by its key with `mirage workspace tools remove deepwiki -w demo`.
+This removes the `wiki` command and its MCP and Code Mode operations
+from every session. The saved workspace file stays unchanged.
 
 ## Exit codes
 
@@ -144,7 +148,10 @@ Live additions last until the workspace stops.
 | --- | --- |
 | `mirage workspace shell -c LINE` | Run a line, streaming its stdout and stderr. |
 | `mirage workspace vfs CALL ARGS` | Make one of the 23 [VFS calls](/api/reference). |
-| `mirage workspace tools TOOL ARGS` | Run one of the [agent tools](/home/access/mcp#tools). |
+| `mirage workspace tools list` | Show the session's tool sources and how to use each one. |
+| `mirage workspace tools search QUERY` | Find available operations by name or description and see their arguments. |
+| `mirage workspace tools call NAME [--input FILE]` | Run an operation using its MCP name. |
+| `mirage workspace tools TOOL ARGS` | Run a built-in [agent tool](/home/access/mcp#tools) such as `read` or `code_execute`. |
 
 The workspace is `-w`, else `MIRAGE_WORKSPACE`. With neither, the command
 exits 2. Each takes `-s SESSION`, the default session when absent. `shell` and `vfs`
@@ -211,11 +218,31 @@ mirage workspace vfs read /data/hi.txt -w demo
 mirage workspace vfs read /data/img.png -w demo > img.png
 ```
 
+### `mirage workspace tools`
+
+With [DeepWiki registered](#add-tools), find the operation first and
+use the MCP name from the search result.
+
+```bash
+mirage workspace tools list -w demo
+mirage workspace tools search wiki --mcp -w demo
+echo '{"repoName":"openai/openai-agents-python"}' | \
+  mirage workspace tools call read_wiki_structure --input - -w demo
+```
+
+- `search` shows up to 8 matches. Set `--limit` from 1 to 100.
+  Combine `--cli`, `--mcp` and `--code_mode` to see operations available
+  through any selected interface. Omit the filters to see all interfaces.
+- `call` reads a JSON object from `--input FILE` or from stdin with
+  `--input -`. Without `--input` it sends `{}`.
+- Pipe `list` or `search` to get a JSON array. Pipe `call` to get the
+  full JSON result, including the MCP response when available.
+
 ### Relays
 
 | Command | Does |
 | --- | --- |
-| `mirage mcp [CONFIG] [-w ID] [-s S] [--all-calls]` | Serve the session's [MCP tools](/home/access/mcp), including [registered tools](/home/access/mcp#individual-tools), over stdio. `--all-calls` adds the [VFS calls](/home/access/mcp#vfs-calls). |
+| `mirage mcp [CONFIG] [-w ID] [-s S] [--all-calls] [--manage-tools]` | Serve [MCP tools](/home/access/mcp) over stdio. `--all-calls` adds [VFS calls](/home/access/mcp#vfs-calls). `--manage-tools` lets the client [add and remove sources](/home/access/mcp#manage-workspace-tools). |
 | `mirage rpc [CONFIG] [-w ID] [-s S]` | Serve [RPC](/home/access/rpc) on stdio. |
 | `mirage ssh-proxy ID` | Carry [SSH](/home/access/ssh#over-https) to workspace `ID` over the server's HTTPS port, for ssh's `ProxyCommand`. |
 | `mirage codex-exec ID [--listen HOST:PORT]` | Serve workspace `ID` on a local port to [`codex exec-server forward`](/home/agents/codex#exec-server-forward). |
@@ -233,7 +260,8 @@ a `workspace_id`.
 | `mirage workspace create CONFIG [-w ID]` | Create a workspace from a YAML or JSON config. `--id` is another name for `-w`. |
 | `mirage workspace create --template NAME [-w ID]` | Create a workspace from a saved template. Give a config file or `--template`, not both. |
 | `mirage workspace create CONFIG --explain` | Show what the [server policies](/home/access/http#server-policies) say of the config, and create nothing. |
-| `mirage workspace register-tools FILE [-w ID]` | [Add tools](#register-tools) to a running workspace. |
+| `mirage workspace tools add -f FILE [-w ID]` | [Add tools](#add-tools) to a running workspace. |
+| `mirage workspace tools remove NAME [-w ID]` | Remove one source by its name under `tools`. |
 | `mirage workspace list` | List workspaces, running and stopped, with the status of each. |
 | `mirage workspace get ID [--verbose]` | Show its status, mounts and sessions. A stopped workspace shows the mounts its config names and no sessions. |
 | `mirage workspace delete ID...` | Delete one or more workspaces, running or stopped, with their state and config. A failed delete is reported and the rest still go; the command then exits 2. |

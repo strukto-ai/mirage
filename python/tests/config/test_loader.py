@@ -1086,8 +1086,8 @@ async def test_live_tools_use_named_machines_and_literal_values(tmp_path):
     entries = await build_tool_entries(
         tools, machines={"box"}, secrets={}, network=True
     )
-    assert entries["sales"][0].program == "/opt/report"
-    assert entries["sales"][2] is False
+    assert entries["reports"][0].program == "/opt/report"
+    assert entries["reports"][2:] == (False, False, True, "sales")
     script, settings = entries["pager"]
     assert script.script.source == "print('page')"
     assert settings == {"title": "${HOST_SECRET}"}
@@ -2394,7 +2394,7 @@ async def test_mcp_source_can_add_a_cli_and_limit_each_source():
                 await session.shell("fx list-items")
             ).stdout == b"apple\nbanana\n"
             native = "mcp__fruit__list_items"
-            alias = "mcp__fx__list_items"
+            alias = "mcp__store__list_items"
             tools = session.tools.mcp
             functions = session.cli_functions("code")
             assert native in tools and alias not in tools

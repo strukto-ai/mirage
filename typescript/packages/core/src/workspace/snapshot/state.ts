@@ -91,6 +91,7 @@ import {
   vfsStateRequiresOverride,
 } from '../../vfs/secrets.ts'
 import type { VFSStateBase } from '../../vfs/types.ts'
+import { toolName } from '../cli/registry.ts'
 import type { CLIEntry, CLIInstall, MCPInstall } from '../cli/types.ts'
 import type { Documents } from '../documentation/documents.ts'
 import { WritePolicyError } from '../mount/errors.ts'
@@ -250,9 +251,7 @@ export async function toStateDict(ws: WorkspaceLike): Promise<WorkspaceStateDict
   const processRecords = (await ws.processes())
     .filter((process) => process.state === 'exited')
     .map((process) => processToFields(process))
-  const clisState: CLISnapshot[] = [...ws.registry.clis.registrations()].map(([name, install]) =>
-    cliSnapshot(name, install),
-  )
+  const clisState = [...ws.registry.clis.registrations().values()].map(cliSnapshot)
   const historyEvents = (await ws.observer.events()).filter(
     (e) =>
       e.type === EVENT_COMMAND ||
@@ -392,13 +391,14 @@ function cliConfigDump(install: CLIInstall | MCPInstall): Record<string, unknown
 }
 
 /** One installed CLI or MCP server as snapshot state. */
-function cliSnapshot(name: string, install: CLIInstall | MCPInstall): CLISnapshot {
+function cliSnapshot(install: CLIInstall | MCPInstall): CLISnapshot {
   const entry: CLISnapshot = {
-    [CLIKey.NAME]: name,
+    [CLIKey.NAME]: toolName(install),
     [CLIKey.SPEC]: 'source' in install ? MCP_NAME : install.cli.spec.name,
     [CLIKey.CONFIG]: cliConfigDump(install),
   }
   if ('cli' in install && install.shellEnabled === false) entry[CLIKey.SHELL_ENABLED] = false
+  if ('cli' in install && install.sourceName !== undefined) entry[CLIKey.ALIAS] = install.name
   if (install.codeMode === false || ('cli' in install && install.cli.program !== null)) {
     entry[CLIKey.CODE_MODE] = install.codeMode === true
   }
@@ -734,8 +734,18 @@ export function buildMountArgs(
     const [spec, config] = Array.isArray(override)
       ? override
       : [cliSpecFromEntry(e), override ?? e.config]
-    if (e.shell_enabled !== undefined && (typeof spec === 'string' || !('tools' in spec))) {
-      cliArgs[e.name] = [spec, config, e.code_mode ?? true, e.mcp_enabled ?? false, e.shell_enabled]
+    if (
+      (e.shell_enabled !== undefined || e.alias !== undefined) &&
+      (typeof spec === 'string' || !('tools' in spec))
+    ) {
+      cliArgs[e.name] = [
+        spec,
+        config,
+        e.code_mode ?? true,
+        e.mcp_enabled ?? false,
+        e.shell_enabled ?? true,
+        e.alias ?? e.name,
+      ]
     } else if ((typeof spec !== 'string' && 'tools' in spec) || e.mcp_enabled !== undefined) {
       cliArgs[e.name] = [spec, config, e.code_mode ?? true, e.mcp_enabled ?? true]
     } else if (e.code_mode !== undefined) {
@@ -1254,8 +1264,8 @@ export function reusableMounts(
  */
 export function reusableClis(ws: WorkspaceLike): CLIOverrides {
   const overrides = Object.create(null) as CLIOverrides
-  for (const [name, install] of ws.registry.clis.registrations()) {
-    overrides[name] =
+  for (const install of ws.registry.clis.registrations().values()) {
+    overrides[toolName(install)] =
       'source' in install
         ? install.config
         : [install.cli, install.config as Record<string, unknown> | null]

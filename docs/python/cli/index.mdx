@@ -39,7 +39,7 @@ Each page lists the subset Mirage implements, its limits and its licenses; see
 
 ## Register a CLI
 
-Use the [same map as YAML](/python/access/in-app#register-tools) on a
+Use the [same map as YAML](/python/access/in-app#add-tools) on a
 running workspace. Account CLIs need credentials and work without a
 service mount.
 
@@ -47,7 +47,7 @@ service mount.
 from mirage import Workspace
 
 ws = Workspace({})
-await ws.register_tools({
+await ws.add_tools({
     "slack": {
         "source": {"cli": "slack"},
         "config": {"token": {"from": "env", "key": "SLACK_TOKEN"}},

@@ -404,23 +404,26 @@ def test_override_tools_require_a_config_or_source(value):
         override_clis({"tools": value})
 
 
-def test_override_tools_restore_the_source_under_the_installed_name():
+def test_override_tools_use_source_names_with_or_without_cli_aliases():
     tools = {
         "deepwiki": {
             "source": {"mcp": "https://example.test"},
             "expose": {"cli": "wiki"},
         },
+        "wiki": {"config": {"account": "other"}},
         "api": {
             "source": {"openapi": "./spec.yaml"},
             "config": {"base_url": "https://example.test"},
         },
     }
     assert override_clis({"tools": tools}) == {
-        "wiki": {"url": "https://example.test"},
+        "deepwiki": {"url": "https://example.test"},
+        "wiki": {"account": "other"},
         "api": {"spec": "./spec.yaml", "base_url": "https://example.test"},
     }
-    with pytest.raises(ValueError, match="duplicate"):
-        override_clis({"tools": {**tools, "wiki": {"config": {}}}})
+    assert override_clis(
+        {"tools": {"deepwiki": {"config": {"token": "new"}}}}
+    ) == {"deepwiki": {"token": "new"}}
 
 
 class LiveRAM(RAMVFS):

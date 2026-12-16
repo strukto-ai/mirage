@@ -17,7 +17,7 @@ from mirage.runtime.types import CodeRuntime
 # The command ``code_execute`` runs a program through on each sandbox.
 INTERPRETERS: dict[CodeRuntime, str] = {"monty": "python3", "quickjs": "node"}
 
-# Every tool, in the order the entry points list them.
+# The session's built-in tools, in the order the entry points list them.
 TOOL_NAMES = (
     "shell",
     "read",
@@ -28,3 +28,6 @@ TOOL_NAMES = (
     "glob",
     "code_execute",
 )
+
+# Reserve these names for the MCP server even when management is disabled.
+MCP_TOOL_NAMES = ("tools_list", "tools_search", "tools_add", "tools_remove")

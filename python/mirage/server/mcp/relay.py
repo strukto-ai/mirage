@@ -19,7 +19,7 @@ from typing import Any
 import httpx2
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
-from mcp.server import Server, ServerRequestContext
+from mcp.server import ServerRequestContext
 from mcp.server.stdio import stdio_server
 from mcp.types import (
     CallToolRequestParams,
@@ -31,6 +31,7 @@ from mcp.types import (
 from mirage import __version__
 from mirage.concurrency.limiter import run_blocking
 from mirage.server.env import trace_headers
+from mirage.server.mcp.server import ToolNotifications
 
 
 class McpRelay:
@@ -46,11 +47,12 @@ class McpRelay:
 
     def __init__(self, upstream: Client) -> None:
         self._upstream = upstream
-        self.server: Server[dict[str, Any]] = Server(
+        self.server = ToolNotifications(
             "mirage",
             version=__version__,
             on_list_tools=self.list_tools,
             on_call_tool=self.call_tool,
+            watch=lambda: upstream.listen(tools_list_changed=True),
         )
 
     async def list_tools(

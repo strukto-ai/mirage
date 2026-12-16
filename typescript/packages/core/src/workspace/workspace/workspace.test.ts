@@ -19,6 +19,8 @@ import { setCurrentSession } from '../../context/session_context.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import { MachineHandle } from '../../machine/handle.ts'
 import { MontyRuntime } from '../../runtime/python/monty/index.ts'
+import { functionsCli } from '../../commands/cli/functions/index.ts'
+import { onLog } from '../../test-utils.ts'
 import type { RunResult } from '../../runtime/types.ts'
 import { RAMExecutionStore } from '../../execution/ram.ts'
 import type { Process } from '../../execution/process/types.ts'
@@ -273,6 +275,127 @@ describe('session tools', () => {
     return ws
   }
 
+  it('notifies listeners only about committed tool changes', async () => {
+    const server = await servedMcp()
+    const ws = new Workspace({})
+    const block = { source: { mcp: server.url }, config: { auth: bearerConfig(server).auth } }
+    const changes: string[][] = []
+    const stop = ws.onToolsChanged(() => {
+      changes.push([...ws.clis().keys()].sort())
+    })
+    try {
+      await ws.addTools({
+        fruit: { ...block, expose: { cli: 'market' } },
+        veg: { ...block, expose: { cli: 'stall' } },
+      })
+      await expect(ws.addTools({ spare: block, fruit: block })).rejects.toThrow(/already installed/)
+      await expect(ws.unregisterCli('missing')).rejects.toThrow(/not installed/)
+      await ws.removeTool('fruit')
+      await ws.unregisterMcp('veg')
+      await ws.registerMcp('fruit', bearerConfig(server))
+      await ws.unregisterMcp('fruit')
+      await ws.registerMcp('veg', bearerConfig(server), { cli: 'shop' })
+      stop()
+      stop()
+      await ws.unregisterCli('shop')
+    } finally {
+      await ws.close()
+      await server.close()
+    }
+    expect(changes).toEqual([['market', 'stall'], ['stall'], [], [], [], ['shop']])
+  })
+
+  it('notifies tools before an unmount drains open calls', async () => {
+    const ws = new Workspace({ '/': new RAMVFS(), '/work': [new RAMVFS(), MountMode.WRITE] })
+    open.push(ws)
+    expect(await ws.tools.offered()).toContain('write')
+    const changes: (readonly string[])[] = []
+    ws.onToolsChanged(() => {
+      changes.push(ws.tools.names())
+    })
+    const release = ws.mount('/work').activity.acquire()
+    const unmounting = ws.unmount('/work')
+    try {
+      await vi.waitFor(() => {
+        expect(ws.mounts().some((m) => m.prefix === '/work/')).toBe(false)
+      })
+      expect(changes).toHaveLength(1)
+      expect(changes[0]).not.toContain('write')
+      expect(changes[0]).not.toContain('edit')
+    } finally {
+      release()
+      await unmounting
+    }
+    expect(changes).toHaveLength(1)
+  })
+
+  it('notifies tools even when unmount cleanup fails', async () => {
+    const vfs = new RAMVFS()
+    const ws = new Workspace({ '/': new RAMVFS(), '/work': [vfs, MountMode.WRITE] })
+    open.push(ws)
+    const changes: boolean[] = []
+    ws.onToolsChanged(() => {
+      changes.push(ws.tools.names().includes('write'))
+    })
+    await expect(ws.unmount('/missing')).rejects.toThrow(/no mount/)
+    vi.spyOn(vfs, 'close').mockRejectedValueOnce(new Error('failed'))
+    await expect(ws.unmount('/work')).rejects.toThrow('failed')
+    expect(changes).toEqual([false])
+  })
+
+  it.each([false, true])(
+    'notifies when machines change code_execute (fail close = %s)',
+    async (failClose) => {
+      const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.EXEC })
+      open.push(ws)
+      const changes: boolean[] = []
+      expect(await ws.tools.offered()).not.toContain('code_execute')
+      ws.onToolsChanged(() => {
+        changes.push(ws.tools.names().includes('code_execute'))
+      })
+      const runtime = ws.addMachine('py', new MontyRuntime())
+      expect(() => ws.addMachine('py', new MontyRuntime())).toThrow(/duplicate machine/)
+      await expect(ws.removeMachine('missing')).rejects.toThrow(/no machine/)
+      expect(changes).toEqual([true])
+      if (failClose) {
+        vi.spyOn(runtime, 'close').mockRejectedValueOnce(new Error('failed'))
+        await expect(ws.removeMachine('py')).rejects.toThrow('failed')
+      } else {
+        await ws.removeMachine('py')
+      }
+      expect(changes).toEqual([true, false])
+    },
+  )
+
+  it('keeps notifying listeners after a callback fails and invalidates once at close', async () => {
+    const ws = new Workspace({})
+    const changes: boolean[] = []
+    const debug = vi.fn()
+    const stopLog = onLog('mirage.workspace.workspace.workspace', 'debug', debug)
+    const stop = ws.onToolsChanged(() => {
+      stop()
+      throw new Error('private diagnostic')
+    })
+    const record = () => {
+      changes.push(ws.isShuttingDown())
+    }
+    ws.onToolsChanged(record)
+    ws.onToolsChanged(record)
+    try {
+      ws.registerCli('docs', functionsCli('def name():\n    """Show name."""\n    return "docs"\n'))
+      await ws.unregisterCli('docs')
+    } finally {
+      await ws.close()
+      stopLog()
+    }
+    await ws.close()
+    expect(changes).toEqual([false, false, true])
+    expect(debug).toHaveBeenCalledOnce()
+    expect(debug.mock.calls[0]?.[0]).toBe('tool change listener failed')
+    expect(JSON.stringify(debug.mock.calls)).not.toContain('private diagnostic')
+    expect(() => ws.onToolsChanged(record)).toThrow(/closed/)
+  })
+
   it('registers a batch for existing and future sessions, rolling back a duplicate', async () => {
     const server = await servedMcp()
     const ws = new Workspace({})
@@ -280,12 +403,12 @@ describe('session tools', () => {
     try {
       const session = await ws.session('existing')
       expect(session.tools.mcp.size).toBe(0)
-      await ws.registerTools({ fruit: block })
+      await ws.addTools({ fruit: block })
       expect((await session.tools.mcp.get('list_items')?.execute({}))?.content[0]?.text).toBe(
         'apple\nbanana',
       )
       await expect(
-        ws.registerTools({ other: { ...block, expose: { cli: 'shop' } }, fruit: block }),
+        ws.addTools({ other: { ...block, expose: { cli: 'shop' } }, fruit: block }),
       ).rejects.toThrow(/already installed/)
       expect(ws.clis().size).toBe(0)
       expect(session.tools.mcp.has('list_items')).toBe(true)
@@ -294,7 +417,7 @@ describe('session tools', () => {
       await ws.close()
       await server.close()
     }
-    await expect(ws.registerTools({ fruit: block })).rejects.toThrow(/closed/)
+    await expect(ws.addTools({ fruit: block })).rejects.toThrow(/closed/)
   })
 
   it('limits individual native MCP tools under a profile', async () => {
@@ -425,7 +548,7 @@ describe('session tools', () => {
         /no subcommand typo/,
       )
       const block = { source: { mcp: server.url }, config: { auth: bearerConfig(server).auth } }
-      await expect(ws.registerTools({ spare: block, fruit: block })).rejects.toThrow(
+      await expect(ws.addTools({ spare: block, fruit: block })).rejects.toThrow(
         /no subcommand typo/,
       )
       expect(ws.tools.mcp.size).toBe(0)

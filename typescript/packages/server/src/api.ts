@@ -82,7 +82,7 @@ export function registerApi(app: RouteApp, deps: ApiDeps): McpEndpoint {
   registerProcessesRoutes(app, { registry })
   registerMachinesRoutes(app, { registry })
   registerShellRoutes(app, { registry, jobs })
-  const mcp = registerMcpRoutes(app, registry, jobs)
+  const mcp = registerMcpRoutes(app, deps)
   registerRpcRoutes(app, registry, jobs, mcp)
   registerToolsRoutes(app, { mcp })
   registerVfsRoutes(app, { registry })

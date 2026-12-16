@@ -102,6 +102,17 @@ describe('CLIRegistry', () => {
     expect(reg.registrations().size).toBe(0)
   })
 
+  it('requires a visible interface for a CLI or MCP server', () => {
+    const reg = new CLIRegistry()
+    expect(() => reg.install('prog', tree(), null, false, false, false)).toThrow(
+      'expose at least one',
+    )
+    expect(() =>
+      reg.installMcp('orders', { title: 'Orders', tools: [] }, null, false, false),
+    ).toThrow('expose at least one')
+    expect(reg.registrations().size).toBe(0)
+  })
+
   it('requires boolean visibility flags before installation', () => {
     const reg = new CLIRegistry()
     expect(() => reg.install('prog', tree(), null, true, 'false' as never)).toThrow(
@@ -126,6 +137,26 @@ describe('CLIRegistry', () => {
     const reg = new CLIRegistry()
     expect(() => reg.install('two words', tree())).toThrow(/single word/)
     expect(() => reg.install('', tree())).toThrow(/single word/)
+  })
+
+  it.each(['', '.', '..', 'a/b', 'two words'])(
+    'checks source key "%s" independently of the command',
+    (key) => {
+      const reg = new CLIRegistry()
+      expect(() => reg.install('wiki', tree(), null, true, true, true, key)).toThrow(
+        'invalid tool source name',
+      )
+      expect(() => reg.installMcp(key, { title: 'Wiki', tools: [] }, null)).toThrow(
+        'invalid tool source name',
+      )
+      expect(reg.registrations().size).toBe(0)
+    },
+  )
+
+  it('allows a shell builtin as a source key with a distinct alias', () => {
+    const reg = new CLIRegistry()
+    const install = reg.install('wiki', tree(), null, true, true, true, 'cd')
+    expect(reg.bySource('cd')).toBe(install)
   })
 
   it('refuses a duplicate name', () => {

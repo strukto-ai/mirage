@@ -1,49 +1,43 @@
 ---
 title: "MCP servers in Python"
 sidebarTitle: "From MCP"
-description: "Register MCP tools for direct calls and Code Mode. Add an optional shell command for the same tools."
+description: "Add MCP tools for direct calls and Code Mode. Add an optional shell command for the same tools."
 icon: /images/mcp-icon.svg
 ---
 
-## Register a server
+## Add a server
 
-To use a [`tools` map](/python/access/in-app#register-tools), set
-`source.mcp` to the endpoint and `config.auth` to the credentials.
-For a single server, `register_mcp` also accepts the connection settings
-directly.
+Use the same [`tools` map](/python/access/in-app#add-tools) as in YAML.
+Here `tracker` identifies the server and `issues` runs it in the shell.
 
 ```python
 import os
 
 from mirage import Workspace
 
-config = {
-    "url": "https://mcp.example.com/mcp",
-    "auth": {"type": "bearer", "token": os.environ["ISSUES_TOKEN"]},
+url = "https://mcp.example.com/mcp"
+auth = {"type": "bearer", "token": os.environ["ISSUES_TOKEN"]}
+tools = {
+    "tracker": {
+        "source": {"mcp": url},
+        "config": {"auth": auth},
+        "expose": {"cli": "issues"},
+    },
 }
 ws = Workspace({})
-await ws.register_mcp("tracker", config)
-tool = ws.tools.mcp["search_issues"]
-result = await tool.execute({"query": "login bug"})
+await ws.add_tools(tools)
+matches = await ws.tools.search("search_issues", mcp=True)
+result = await ws.tools.call(matches[0]["mcp"], {"query": "login bug"})
 print(result.mcp)
 ```
 
-The server’s tools are available individually and in
-[Code Mode](/home/setup/cli/code-mode) when a sandbox is configured.
-Use `mcp=False` or `code_mode=False` to disable either interface.
 The `mcp` field on a result carries the full upstream response.
+Omit `expose` for direct MCP calls and [Code Mode](/home/setup/cli/code-mode)
+without a shell command. Only the shell needs distinct subcommand names.
 
-To add a shell command called `issues`, pass `cli="issues"` at registration.
-Mirage reads the server’s tools once. To refresh the list and add this alias,
-disconnect and reconnect.
-
-```python
-await ws.unregister_mcp("tracker")
-await ws.register_mcp("tracker", config, cli="issues")
-```
-
-The alias becomes the registration name for profiles and removal.
-Only the shell requires tools to map to distinct subcommands.
+To disconnect the server, use `await ws.remove_tool("tracker")`. Add it again
+to refresh its tool list. The single-server method `ws.register_mcp` also
+uses the original server name for removal.
 
 ## Authentication
 
@@ -59,7 +53,7 @@ The token is redacted in snapshots. The URL is saved as written, so keep
 credentials in `auth`, not in the URL. A token must be printable ASCII
 with no leading or trailing space; any other is refused at registration.
 
-## Register from YAML
+## Add from YAML
 
 The token can come from an environment variable or a
 [credential pointer](/home/service-credentials).
@@ -188,11 +182,11 @@ tools:
 
 ## Snapshots
 
-A snapshot keeps the tool list. Loading it restores the registration
-without contacting the server. Supply the full config again because the
-snapshot redacts the token. Use the shell alias `issues` as the key if
-you set one, or `tracker` for the original registration without an alias.
+A snapshot keeps the tool list and shell alias. Loading it restores both
+without contacting the server. Supply the full config under the original
+source name because the snapshot redacts the token.
 
 ```python
-ws = await Workspace.load("snap.tar", clis={"issues": config})
+config = {"url": url, "auth": auth}
+ws = await Workspace.load("snap.tar", clis={"tracker": config})
 ```

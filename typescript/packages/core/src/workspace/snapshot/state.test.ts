@@ -19,16 +19,54 @@ import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import * as z from 'zod'
 import { functionsCli } from '../../commands/cli/functions/build.ts'
+import { buildCli } from '../../commands/cli/mcp/build.ts'
 import { registerCliSpec, unregisterCliSpec } from '../../commands/cli/specs.ts'
 import { CLI, CLIHandler } from '../../commands/cli/types.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
 import { IOResult } from '../../io/types.ts'
+import { SessionProfile } from '../../policy/profile.ts'
 import { registerSecrets } from '../../secrets/registry.ts'
 import { JobKey, StateKey } from './keys.ts'
 import { resolveCliOverrides, toStateDict } from './state.ts'
 import type { WorkspaceStateDict } from './types.ts'
 
 describe('toStateDict', () => {
+  it('keeps a hidden CLI alias and its command policy', async () => {
+    const cli = buildCli({
+      title: 'Fruit',
+      server: 'fruit',
+      tools: [
+        {
+          name: 'list_items',
+          description: 'List fruit',
+          inputSchema: { type: 'object' },
+          annotations: {},
+        },
+      ],
+    })
+    const ws = new Workspace({})
+    let state: WorkspaceStateDict
+    try {
+      ws.registerCli('fx', cli, { url: 'https://example.com' }, { shell: false, mcp: true })
+      await ws.session('restricted', { profile: SessionProfile({ commands: { fx: 'deny' } }) })
+      state = await toStateDict(ws)
+    } finally {
+      await ws.close()
+    }
+    const restored = await Workspace.fromState(state)
+    try {
+      expect(restored.clis().size).toBe(0)
+      expect(await restored.tools.list()).toMatchObject([{ name: 'fruit', cli: null }])
+      expect(restored.tools.mcp.has('list_items')).toBe(true)
+      const restricted = await restored.session('restricted')
+      expect(restricted.tools.mcp.has('list_items')).toBe(false)
+      await restored.unregisterCli('fx')
+      expect(await restored.tools.list()).toEqual([])
+    } finally {
+      await restored.close()
+    }
+  })
+
   // A snapshot keeps the finished lines and processes, with each finished
   // job's line, and a workspace loaded from it lists them under its own id,
   // numbering new processes past them.
@@ -87,7 +125,6 @@ describe('a functions CLI and the code mode', () => {
     { codeMode: false, mcp: true, shell: true },
     { codeMode: true, mcp: false, shell: false },
     { codeMode: true, mcp: true, shell: false },
-    { codeMode: false, mcp: false, shell: false },
     { codeMode: false, mcp: true, shell: false },
   ])('restore visibility from a snapshot: %j', async ({ codeMode, mcp, shell }) => {
     const source =

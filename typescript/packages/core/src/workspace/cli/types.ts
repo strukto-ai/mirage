@@ -27,7 +27,8 @@ export type CLIEntry =
       config: Record<string, unknown> | null,
       codeMode: boolean,
       mcp: boolean,
-      shellEnabled?: boolean,
+      shell?: boolean,
+      alias?: string,
     ]
 
 /**
@@ -53,15 +54,17 @@ export interface CLIInstall {
   readonly mcp?: boolean
   /** Expose the head word in the virtual shell. Defaults to true. */
   readonly shellEnabled?: boolean
+  /** Original tool key when the command has a different name. */
+  readonly sourceName?: string
 }
 
-/** One tool call to an install that has no public shell command. */
+/** A generated tool call bound to the installation that supplied it. */
 export interface CLIInvocation {
   readonly activity: Activity
   readonly argv: readonly string[]
 }
 
-/** Run a generated CLI line, optionally bound to a hidden installation. */
+/** Run a generated CLI line, optionally bound to an installation. */
 export type CLIShell = (
   line: string,
   cliCall?: CLIInvocation,

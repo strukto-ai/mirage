@@ -1288,8 +1288,8 @@ describe('tools section', () => {
         await expect(buildToolEntries(raw, new Set(), {}, true, HOST)).rejects.toThrow()
       }
       const entries = await buildToolEntries(tools, new Set(['box']), {}, true, HOST)
-      expect(entries.sales?.[0]).toMatchObject({ program: '/opt/report' })
-      expect(entries.sales?.[2]).toBe(false)
+      expect(entries.reports?.[0]).toMatchObject({ program: '/opt/report' })
+      expect(entries.reports?.slice(2)).toEqual([false, false, true, 'sales'])
       expect(entries.pager?.[0]).toMatchObject({ script: { source: "print('page')" } })
       expect(entries.pager?.[1]).toEqual({ title: '${HOST_SECRET}' })
     } finally {
@@ -2537,7 +2537,7 @@ describe('MCP sources', () => {
         expect(ws.clis().get('fx')?.cli.mcp?.server).toBe('store')
         expect((await session.shell('fx list-items')).stdoutText).toBe('apple\nbanana\n')
         const native = 'mcp__fruit__list_items'
-        const alias = 'mcp__fx__list_items'
+        const alias = 'mcp__store__list_items'
         const tools = session.tools.mcp
         const functions = session.cliFunctions('code')
         expect(tools.has(native)).toBe(true)

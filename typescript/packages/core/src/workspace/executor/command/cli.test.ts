@@ -433,7 +433,7 @@ it('runs a program CLI with verbatim argv on its own machine', async () => {
       machine: 'sandbox',
     })
     ws.registerCli('private', spec)
-    await ws.registerTools({
+    await ws.addTools({
       sales: {
         source: { program: '/usr/bin/reports' },
         machine: 'sandbox',

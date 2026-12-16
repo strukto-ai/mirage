@@ -44,6 +44,7 @@ class ScriptedModel(Model):
     ) -> None:
         self.calls = list(calls)
         self.instructions: list[str | None] = []
+        self.tool_names: list[list[str]] = []
 
     async def get_response(
         self,
@@ -53,6 +54,7 @@ class ScriptedModel(Model):
         **kwargs: Any,
     ) -> ModelResponse:
         self.instructions.append(system_instructions)
+        self.tool_names.append([tool.name for tool in kwargs.get("tools", [])])
         turn = len(self.instructions)
         if self.calls:
             name, arguments = self.calls.pop(0)

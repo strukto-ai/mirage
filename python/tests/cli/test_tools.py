@@ -17,6 +17,7 @@ from typing import Any
 
 import httpx
 import pytest
+from click import unstyle
 from typer.testing import CliRunner
 
 from mirage.cli import tools as tools_cli
@@ -28,6 +29,7 @@ class _Client:
 
     def __init__(self) -> None:
         self.answer: dict[str, Any] = {"text": "done", "is_error": False}
+        self.status = 200
         self.calls: list[tuple[str, str, dict[str, Any]]] = []
 
     def __enter__(self):
@@ -41,7 +43,9 @@ class _Client:
 
     def request(self, method: str, path: str, **kwargs: Any):
         self.calls.append((method, path, kwargs))
-        return httpx.Response(200, json=self.answer)
+        return httpx.Response(
+            self.status, json=None if self.status == 204 else self.answer
+        )
 
 
 @pytest.fixture()
@@ -55,6 +59,238 @@ def _tools(*args: str, stdin: str | None = None):
     return CliRunner().invoke(
         app, ["workspace", "tools", *args, "-w", "w"], input=stdin
     )
+
+
+def test_workspace_help_includes_tools():
+    result = CliRunner().invoke(app, ["workspace", "--help"])
+    assert result.exit_code == 0
+    assert "Manage workspace tools" in result.output
+
+
+def test_add_rebases_paths_and_interpolates_env(client, tmp_path, monkeypatch):
+    path = tmp_path / "tools.yaml"
+    path.write_text(
+        "tools:\n"
+        "  orders:\n"
+        "    source: {functions: ./orders.py}\n"
+        "    expose: {cli: shop, mcp: true, code_mode: false}\n"
+        "  catalog:\n"
+        "    source: {openapi: ./spec.yaml}\n"
+        "    config: {base_url: '${MIRAGE_CATALOG_URL}'}\n"
+    )
+    monkeypatch.setenv("MIRAGE_CATALOG_URL", "https://example.com")
+    client.status = 204
+    result = CliRunner().invoke(
+        app, ["workspace", "tools", "add", "-f", str(path), "-w", "a/b"]
+    )
+    assert (result.exit_code, result.output) == (0, "")
+    (request,) = client.calls
+    assert request[:2] == ("POST", "/v1/workspaces/a%2Fb/tools")
+    assert request[2]["json"] == {
+        "tools": {
+            "orders": {
+                "source": {"functions": str(tmp_path.resolve() / "orders.py")},
+                "expose": {"cli": "shop", "mcp": True, "code_mode": False},
+            },
+            "catalog": {
+                "source": {"openapi": str(tmp_path.resolve() / "spec.yaml")},
+                "config": {"base_url": "https://example.com"},
+            },
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    "text, message",
+    [
+        ("mounts: {}", "tools mapping"),
+        ("tools: []", "tools mapping"),
+        ("tools: {}", "tools mapping"),
+        ("tools: {git: {source: {cli: git}}}\nmounts: {}", "tools mapping"),
+        (
+            "tools: {api: {source: {mcp: '${MIRAGE_UNSET_URL}'}}}",
+            "MIRAGE_UNSET_URL",
+        ),
+    ],
+)
+def test_add_refuses_invalid_files_before_posting(
+    client, tmp_path, monkeypatch, text, message
+):
+    path = tmp_path / "tools.yaml"
+    path.write_text(text)
+    monkeypatch.delenv("MIRAGE_UNSET_URL", raising=False)
+    result = _tools("add", "-f", str(path))
+    assert result.exit_code == 2
+    assert message in result.output
+    assert not client.calls
+
+
+def test_add_reports_the_current_workspaces_refusal(
+    client, tmp_path, monkeypatch
+):
+    path = tmp_path / "tools.json"
+    path.write_text('{"tools":{"git":{"source":{"cli":"git"}}}}')
+    monkeypatch.setenv("MIRAGE_WORKSPACE", "demo")
+    client.status = 400
+    client.answer = {
+        "error": {"code": "invalid_request", "message": "already installed"}
+    }
+    result = CliRunner().invoke(
+        app, ["workspace", "tools", "add", "--file", str(path)]
+    )
+    assert result.exit_code == 2
+    assert "already installed" in result.output
+    assert client.calls[0][:2] == ("POST", "/v1/workspaces/demo/tools")
+
+
+def test_remove_uses_the_source_name_and_never_a_parent_path(client):
+    client.status = 204
+    result = _tools("remove", "a#b")
+    assert (result.exit_code, result.output) == (0, "")
+    assert client.calls == [
+        ("DELETE", "/v1/workspaces/w/tools/a%23b", {"params": None})
+    ]
+    for name in ("", ".", "..", "a/b"):
+        assert _tools("remove", name).exit_code == 2
+    assert _tools("add", "tools.yaml").exit_code == 2
+    assert len(client.calls) == 1
+
+
+def test_list_shows_the_sessions_sources(client):
+    items = [
+        {
+            "name": "deepwiki",
+            "kind": "mcp",
+            "cli": "wiki",
+            "mcp": True,
+            "code_mode": False,
+        }
+    ]
+    client.answer = {"items": items}
+    result = _tools("list", "-s", "alice")
+    assert result.exit_code == 0
+    assert json.loads(result.output) == items
+    assert client.calls == [
+        ("GET", "/v1/workspaces/w/tools", {"params": {"session_id": "alice"}})
+    ]
+    assert tools_cli._format_sources(items).splitlines()[1].split() == [
+        "deepwiki",
+        "mcp",
+        "wiki",
+        "yes",
+        "-",
+    ]
+
+
+def test_search_only_sends_requested_filters_and_prints_the_names(client):
+    match = {
+        "source": "deepwiki",
+        "cli": "wiki read-wiki-structure",
+        "mcp": "read_wiki_structure",
+        "code_mode": {
+            "monty": "read_wiki_structure",
+            "quickjs": "mcp__deepwiki__read_wiki_structure",
+        },
+        "description": "List pages",
+        "inputSchema": {"required": ["repoName"]},
+    }
+    client.answer = {"items": [match]}
+    result = _tools(
+        "search",
+        "wiki",
+        "--cli",
+        "--mcp",
+        "--code_mode",
+        "--limit",
+        "5",
+        "-s",
+        "alice",
+    )
+    assert result.exit_code == 0
+    assert json.loads(result.output) == [match]
+    assert client.calls == [
+        (
+            "POST",
+            "/v1/workspaces/w/tools/search",
+            {
+                "params": {"session_id": "alice"},
+                "json": {
+                    "query": "wiki",
+                    "cli": True,
+                    "mcp": True,
+                    "code_mode": True,
+                    "limit": 5,
+                },
+            },
+        )
+    ]
+    assert tools_cli._format_matches([match]).splitlines() == [
+        "deepwiki  List pages",
+        "  CLI  wiki read-wiki-structure",
+        "  MCP  read_wiki_structure",
+        "  Monty  read_wiki_structure",
+        "  QuickJS  mcp__deepwiki__read_wiki_structure",
+        '  Input  {"required":["repoName"]}',
+    ]
+    client.answer = {"items": []}
+    assert json.loads(_tools("search", "absent").output) == []
+    assert client.calls[-1][2] == {"params": None, "json": {"query": "absent"}}
+    assert tools_cli._format_matches([]) == "No matching tools."
+
+
+def test_call_takes_an_object_from_a_file_or_stdin_and_defaults_to_empty(
+    client, tmp_path
+):
+    args = {"page": "東京", "params": [1, 2.5]}
+    path = tmp_path / "args.json"
+    path.write_text(json.dumps(args))
+    client.answer = {
+        "text": "ok",
+        "is_error": False,
+        "mcp": {"structuredContent": {"page": "東京"}},
+    }
+    for source in ("-", str(path), None):
+        flags = [] if source is None else ["--input", source]
+        result = _tools(
+            "call", "wiki.read", *flags, "-s", "alice", stdin=json.dumps(args)
+        )
+        assert result.exit_code == 0
+        assert json.loads(result.output) == client.answer
+        assert client.calls[-1] == (
+            "POST",
+            "/v1/workspaces/w/tools/call",
+            {
+                "params": {"session_id": "alice"},
+                "json": {
+                    "name": "wiki.read",
+                    "arguments": {} if source is None else args,
+                },
+            },
+        )
+
+
+def test_call_distinguishes_tool_failures_from_a_server_refusal(client):
+    client.answer = {"text": "missing page", "is_error": True}
+    result = _tools("call", "wiki.read")
+    assert result.exit_code == 1
+    assert json.loads(result.output) == client.answer
+    client.status = 403
+    client.answer = {"error": {"message": "denied"}}
+    result = _tools("call", "wiki.read")
+    assert result.exit_code == 2
+    assert "error 403: denied" in result.output
+
+
+def test_invalid_input_and_filters_fail_before_any_request(client):
+    for text in ("[]", "null", "bad json", '{"x":NaN}', '{"x":1e999}'):
+        result = _tools("call", "wiki.read", "--input", "-", stdin=text)
+        assert result.exit_code == 2
+        assert "--input" in unstyle(result.output)
+    for limit in ("0", "101", "1.5", "bad"):
+        assert _tools("search", "wiki", "--limit", limit).exit_code == 2
+    assert _tools("search", " ").exit_code == 2
+    assert _tools("search", "x" * 257).exit_code == 2
+    assert client.calls == []
 
 
 # Each verb posts its own tool's input, with only the options given.

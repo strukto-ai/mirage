@@ -46,7 +46,7 @@ reads the spec and discovers the operations.
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
     spec = "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json"
-    await ws.register_tools({
+    await ws.add_tools({
         "github": {
             "source": {"openapi": spec},
             "config": {
@@ -61,7 +61,7 @@ reads the spec and discovers the operations.
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
     const spec = 'https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json'
-    await ws.registerTools({
+    await ws.addTools({
       github: {
         source: { openapi: spec },
         config: {

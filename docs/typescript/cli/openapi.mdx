@@ -12,7 +12,7 @@ network rules and snapshots apply to it as to any CLI.
 ## Register an API
 
 For a spec file or URL, [register the API](/home/setup/cli/openapi) with
-`await ws.registerTools(tools)`. To build a typed `CLI` first, pass the
+`await ws.addTools(tools)`. To build a typed `CLI` first, pass the
 same config to `openapiCli` and `ws.registerCli`.
 
 GitHub publishes its REST API as an OpenAPI spec; this installs the
@@ -289,6 +289,7 @@ Each input becomes one option:
 | a property | `--` and its name in lower-case words joined by dashes: `pull_number` and `pullNumber` read `--pull-number`, `owner__path` reads `--owner-path`, a body taken whole is `--body`. Where two properties would read as one option, each keeps its own name (`--linodeId`, `--linode_id`) |
 | a string, integer or number | `--x VALUE`; an integer or number is checked before anything is sent |
 | an enum of strings | `--x {a,b}`, its choices checked |
+| an OpenAPI 3.0 JSON body or field with `nullable: true` and a declared type | `--x JSON` accepts an explicit `null`. For a nullable string, use `--x '"pear"'` or `--x null`. |
 | a type or `null` (`type: [T, "null"]`, or `anyOf`/`oneOf` of `T` and `null`) | the option of `T`; a plain option cannot send `null`, a JSON one can |
 | a boolean | `--x` sends `true` and `--no-x` sends `false`; the last one typed wins. Where another property holds `--no-x`, `--x {true,false}` |
 | a list of strings or numbers | the option repeats: `--tags a --tags b`, and `--no-tags` sends an empty list, unless another property holds `--no-tags` |

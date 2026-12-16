@@ -1079,7 +1079,11 @@
                   "POST /v1/workspaces/{workspace_id}/start",
                   "POST /v1/workspaces/{workspace_id}/cancel",
                   "POST /v1/workspaces/{workspace_id}/kill",
-                  "POST /v1/workspaces/{workspace_id}/tools"
+                  "GET /v1/workspaces/{workspace_id}/tools",
+                  "POST /v1/workspaces/{workspace_id}/tools",
+                  "POST /v1/workspaces/{workspace_id}/tools/search",
+                  "POST /v1/workspaces/{workspace_id}/tools/call",
+                  "DELETE /v1/workspaces/{workspace_id}/tools/{name}"
                 ]
               },
               {
@@ -1251,6 +1255,10 @@
     ]
   },
   "redirects": [
+    {
+      "source": "/api/operations/workspaces/register-tools",
+      "destination": "/api/operations/workspaces/add-tools"
+    },
     {
       "source": "/home/agents/acp",
       "destination": "/home/agents"

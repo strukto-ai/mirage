@@ -34,6 +34,8 @@ import { DEV_PREFIX } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
 import type { ExecuteResult, SessionExecuteOptions } from '../workspace/types.ts'
 import { INTERPRETERS, TOOL_NAMES } from './constants.ts'
+import { type ToolEntry, searchTools, sources } from './catalog.ts'
+import type { ToolMatch, ToolSourceSummary } from './types.ts'
 import { codeExecuteDescription, codeExecuteInput } from './tool_descriptions.ts'
 import { FileVersionTracker } from './file_version.ts'
 import { decode, errorText, ioToStr, replaceText } from './io_text.ts'
@@ -77,6 +79,7 @@ export interface SessionLike {
   mounts(): readonly MountEntry[]
   readonly codeMode: CodeMode
   codeRuntimes(): readonly CodeRuntime[]
+  toolCatalog(): ToolEntry[]
   callMcp(
     fn: CLIFunction,
     args: Readonly<Record<string, JsonValue>>,
@@ -325,40 +328,67 @@ export class MirageToolOperations {
    * session await offered() first. */
   get mcp(): ReadonlyMap<string, MCPTool> {
     const tools = new Map<string, MCPTool>()
-    for (const [name, fn] of this.session.cliFunctions('mcp')) {
-      tools.set(name, {
-        name,
-        description: fn.description,
-        inputSchema: fn.inputSchema,
-        ...(fn.definition ? { definition: fn.definition } : {}),
-        execute: async (args, signal) => {
-          await this.session.loaded()
-          const current = this.session.cliFunctions('mcp').get(name)
-          if (!current) return errorResult(`${name}: tool unavailable`)
-          if (!isRecord(args)) return errorResult(`${name}: expected an object`)
-          if (current.tool) {
-            const mcp = await this.session.callMcp(
-              current,
-              args as Record<string, JsonValue>,
-              signal,
-            )
-            const text = mcpText(mcp)
-            return { ...(mcp.isError === true ? errorResult(text) : textResult(text)), mcp }
-          }
-          const [text, failed] = await invokeFunction(
-            current,
-            args as Record<string, JsonValue>,
-            (line, cliCall) =>
-              this.session.shell(line, {
-                ...this.lineOptions(signal),
-                ...(cliCall ? { cliCall } : {}),
-              }),
-          )
-          return failed ? errorResult(text) : textResult(text)
-        },
-      })
-    }
+    for (const [name, fn] of this.session.cliFunctions('mcp')) tools.set(name, this.mcpTool(fn))
     return tools
+  }
+
+  private mcpTool(fn: CLIFunction): MCPTool {
+    const { name, owner, description, inputSchema, definition } = fn
+    return {
+      name,
+      description,
+      inputSchema,
+      ...(definition ? { definition } : {}),
+      execute: async (args, signal) => {
+        await this.session.loaded()
+        const current = this.session.cliFunctions('mcp').get(name)
+        if (!current || current.owner !== owner) return errorResult(`${name}: tool unavailable`)
+        return this.executeMcp(current, args, signal)
+      },
+    }
+  }
+
+  /** Start an independent set of tools for one agent conversation. */
+  deferred(): DeferredTools {
+    return new DeferredTools(this.session, (fn) => this.mcpTool(fn))
+  }
+
+  private async executeMcp(
+    current: CLIFunction,
+    args: Readonly<Record<string, unknown>>,
+    signal?: AbortSignal,
+  ): Promise<ToolResult> {
+    if (!isRecord(args)) return errorResult(`${current.name}: expected an object`)
+    if (current.tool) {
+      const mcp = await this.session.callMcp(current, args as Record<string, JsonValue>, signal)
+      const text = mcpText(mcp)
+      return { ...(mcp.isError === true ? errorResult(text) : textResult(text)), mcp }
+    }
+    const [text, failed] = await invokeFunction(
+      current,
+      args as Record<string, JsonValue>,
+      (line, cliCall) =>
+        this.session.shell(line, {
+          ...this.lineOptions(signal),
+          ...(cliCall ? { cliCall } : {}),
+        }),
+    )
+    return failed ? errorResult(text) : textResult(text)
+  }
+
+  /** List visible installed sources, one per source. */
+  async list(): Promise<ToolSourceSummary[]> {
+    await this.session.loaded()
+    return sources(this.session.toolCatalog())
+  }
+
+  /** Find operations on any selected interface, or all interfaces by default. */
+  async search(
+    query: string,
+    options: { cli?: boolean; mcp?: boolean; code_mode?: boolean; limit?: number } = {},
+  ): Promise<ToolMatch[]> {
+    await this.session.loaded()
+    return searchTools(this.session.toolCatalog(), query, options)
   }
 
   /**
@@ -843,9 +873,89 @@ export class MirageToolOperations {
           args.code as string,
           signal,
         )
-      default:
-        throw new Error(`unknown tool: ${name}`)
+      default: {
+        await this.session.loaded()
+        const fn = this.session.cliFunctions('mcp').get(name)
+        if (!fn) throw new Error(`unknown tool: ${name}`)
+        return this.executeMcp(fn, args, signal)
+      }
     }
+  }
+}
+
+/** Tools for one conversation. Read the list before each model turn. */
+export class DeferredTools {
+  private readonly selected = new Map<string, { owner: CLIFunction['owner']; tool: MCPTool }>()
+  private readonly search: MCPTool = {
+    name: 'tools_search',
+    description:
+      'Find tools by name or keyword. Matching tools become available on your next turn.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', pattern: '\\S', maxLength: 256 },
+        limit: { type: 'integer', minimum: 1, maximum: 100, default: 8 },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+    execute: (args) => this.load(args),
+  }
+
+  constructor(
+    private readonly session: SessionLike,
+    private readonly bind: (fn: CLIFunction) => MCPTool,
+  ) {}
+
+  private async load(args: Readonly<Record<string, unknown>>): Promise<ToolResult> {
+    if (!isRecord(args) || Object.keys(args).some((key) => key !== 'query' && key !== 'limit'))
+      return errorResult('Expected query and optional limit')
+    await this.session.loaded()
+    const entries = this.session.toolCatalog()
+    let matches: ToolMatch[]
+    try {
+      matches = searchTools(entries, args.query as string, {
+        mcp: true,
+        limit: args.limit as number,
+      })
+    } catch (err) {
+      if (!(err instanceof Error)) throw err
+      return errorResult(err.message)
+    }
+    const visible = new Map(entries.map((entry) => [entry.mcp, entry.fn]))
+    const items: { mcp: string }[] = []
+    for (const { mcp } of matches) {
+      if (!mcp) continue
+      const fn = visible.get(mcp)
+      if (!fn) continue
+      this.selected.set(mcp, { owner: fn.owner, tool: this.bind(fn) })
+      items.push({ mcp })
+    }
+    return textResult(JSON.stringify({ items }))
+  }
+
+  /** Search and matching tools that are still available. */
+  async list(): Promise<MCPTool[]> {
+    const tools = [this.search]
+    if (!this.selected.size) return tools
+    await this.session.loaded()
+    const visible = this.session.cliFunctions('mcp')
+    for (const [name, { owner, tool }] of this.selected) {
+      const current = visible.get(name)
+      if (!current || current.owner !== owner) this.selected.delete(name)
+      else tools.push(tool)
+    }
+    return tools
+  }
+
+  /** Only operations loaded in this conversation are callable. */
+  async call(
+    name: string,
+    args: Readonly<Record<string, unknown>>,
+    signal?: AbortSignal,
+  ): Promise<ToolResult> {
+    const tool = name === this.search.name ? this.search : this.selected.get(name)?.tool
+    return tool ? tool.execute(args, signal) : errorResult(`${name}: tool unavailable`)
   }
 }
 

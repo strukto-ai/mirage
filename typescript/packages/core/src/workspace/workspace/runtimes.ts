@@ -133,7 +133,7 @@ export class Runtimes {
   }
 
   /** Unbind an entry's commands now and close it once it is idle. */
-  async remove(name: string): Promise<void> {
+  async remove(name: string, onRemove: () => void): Promise<void> {
     const entry = this.entries.find(
       (candidate) => candidate.name === name && !(candidate instanceof WorkspaceRuntime),
     )
@@ -144,6 +144,7 @@ export class Runtimes {
       this.retiring.delete(entry)
     })
     this.retiring.set(entry, closing)
+    onRemove()
     await closing
   }
 

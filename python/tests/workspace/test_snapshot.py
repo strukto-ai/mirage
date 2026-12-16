@@ -909,7 +909,7 @@ async def test_an_mcp_cli_loads_offline_with_its_token_redacted(
         with pytest.raises(ValueError, match="clis= must include"):
             await Workspace.load(str(path))
         fake.requests.clear()
-        restored = await Workspace.load(str(path), clis={"fx": config})
+        restored = await Workspace.load(str(path), clis={"fruit": config})
         try:
             help_io = await restored.shell("fx --help")
             offline = list(fake.requests)
@@ -920,6 +920,10 @@ async def test_an_mcp_cli_loads_offline_with_its_token_redacted(
             handlers = cli.handlers
             writes = (handlers["list-items"].write, handlers["add-item"].write)
             listed = await restored.shell("fx list-items")
+            (source,) = await restored.tools.list()
+            assert source["name"] == "fruit" and source["cli"] == "fx"
+            await restored.remove_tool("fruit")
+            assert await restored.tools.list() == []
         finally:
             await restored.close()
     assert offline == []

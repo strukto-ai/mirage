@@ -12,12 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { RunContext } from '@openai/agents'
+import { Agent, RunContext, run } from '@openai/agents'
+import { ScriptedModel, assistantMessage, functionCall } from '@openai/agents/testing'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { MountMode } from '@struktoai/mirage-core/types'
 import { SessionProfile, Workspace, functionsCli } from '@struktoai/mirage-node'
 import { describe, expect, it, vi } from 'vitest'
-import { codeMode, mirageTools } from './tools.ts'
+import { codeMode, deferredTools, mirageTools } from './tools.ts'
 
 function mkWs(): Workspace {
   const ram = new RAMVFS()
@@ -33,6 +34,60 @@ async function invoke(
   if (found === undefined) throw new Error(`no tool ${name}`)
   return found.invoke(new RunContext(), JSON.stringify(args))
 }
+
+it('preserves the original schema and structured MCP result', async () => {
+  const fixture = new URL('../../core/tests/fixtures/mcp_server.ts', import.meta.url)
+  const { TOKEN, servedMcp } = (await import(fixture.href)) as {
+    TOKEN: string
+    servedMcp: (tools: unknown[]) => Promise<{ url: string; close: () => Promise<void> }>
+  }
+  const name = 'echo_structured'
+  const inputSchema = { type: 'object' }
+  const server = await servedMcp([{ name, inputSchema }])
+  const ws = new Workspace({})
+  try {
+    await ws.addTools({
+      demo: { source: { mcp: server.url }, config: { auth: { type: 'bearer', token: TOKEN } } },
+    })
+    const provider = deferredTools(ws)
+    await provider.callTool('tools_search', { query: name })
+    expect((await provider.listTools())[1]?.inputSchema).toEqual(inputSchema)
+    expect((await provider.callTool(name, { count: 2 })).structuredContent).toEqual({ count: 2 })
+    expect(provider.useStructuredContent).toBe(true)
+  } finally {
+    await ws.close()
+    await server.close()
+  }
+})
+
+it('loads only the matching operation for the next model turn', async () => {
+  const ws = new Workspace({})
+  try {
+    const provider = deferredTools(ws)
+    await provider.connect()
+    await ws.addTools({ repo: { source: { cli: 'git' }, expose: { mcp: true } } })
+    const name = 'mcp__repo__version'
+    const model = new ScriptedModel([
+      [functionCall('tools_search', { query: 'git version', limit: 1 }, { callId: 'find' })],
+      [functionCall(name, {}, { callId: 'version' })],
+      [assistantMessage('done')],
+    ])
+    const agent = new Agent({ name: 'git', model, mcpServers: [provider] })
+    const result = await run(agent, 'version')
+    const outputs = result.newItems.filter((item) => item.type === 'tool_call_output_item')
+    expect(JSON.stringify(outputs.map((item) => item.output))).toContain('git version')
+    expect(model.calls.map(({ request }) => request.tools.map((tool) => tool.name))).toEqual([
+      ['tools_search'],
+      ['tools_search', name],
+      ['tools_search', name],
+    ])
+    await provider.invalidateToolsCache()
+    expect((await provider.callTool('unknown', {})).isError).toBe(true)
+    await provider.close()
+  } finally {
+    await ws.close()
+  }
+})
 
 describe('openai codeMode', () => {
   it('passes JavaScript in the code field with the JS SDK function tool', async () => {

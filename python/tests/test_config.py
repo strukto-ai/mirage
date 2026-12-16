@@ -4,6 +4,44 @@ from mirage.config import WorkspaceConfig
 from mirage.workspace.workspace import Workspace
 
 
+@pytest.mark.parametrize("name", [".", "..", "a/b"])
+def test_tool_source_name_must_fit_the_removal_path(name):
+    tools = {name: {"source": {"cli": "git"}, "expose": {"cli": "vcs"}}}
+    with pytest.raises(ValueError, match="invalid tool source name"):
+        WorkspaceConfig.model_validate({"mounts": {}, "tools": tools})
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [
+        {
+            "source": {"cli": "git"},
+            "expose": {"cli": False, "code_mode": False},
+        },
+        {
+            "source": {"mcp": "https://example.test/mcp"},
+            "expose": {"mcp": False, "code_mode": False},
+        },
+        {
+            "source": {"program": "reports"},
+            "machine": "box",
+            "expose": {"cli": False},
+        },
+    ],
+)
+@pytest.mark.asyncio
+async def test_tool_exposure_is_checked_before_discovery(tool):
+    tools = {"hidden": tool}
+    with pytest.raises(ValueError, match="expose at least one"):
+        WorkspaceConfig.model_validate({"mounts": {}, "tools": tools})
+    ws = Workspace({})
+    try:
+        with pytest.raises(ValueError, match="expose at least one"):
+            await ws.add_tools(tools)
+    finally:
+        await ws.close()
+
+
 @pytest.mark.parametrize(
     "value, expected", [(1024, 1024), ("1MB", 1048576), (None, 67108864)]
 )

@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import copy
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -26,6 +27,7 @@ from tests.fixtures.openapi_server import (
     BINARY,
     CJK,
     SECRET,
+    SPEC,
     UTF16,
     FakeAPI,
     served_openapi,
@@ -86,6 +88,39 @@ async def test_a_json_body_is_sent_from_the_flat_object():
     assert code == 0
     assert seen["headers"]["content-type"].startswith("application/json")
     assert seen["body"] == '{"name":"pear","tags":["a"]}'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("flags", [True, False])
+async def test_openapi_30_tool_sends_null_and_checks_numeric_bounds(flags):
+    document = copy.deepcopy(SPEC)
+    body = document["paths"]["/items"]["post"]["requestBody"]
+    body["content"]["application/json"]["schema"] = {
+        "type": "array",
+        "nullable": True,
+        "items": {
+            "type": "integer",
+            "minimum": 0,
+            "exclusiveMinimum": True,
+            "maximum": 4,
+            "exclusiveMaximum": True,
+        },
+    }
+    async with served_openapi() as api:
+        config = {"spec": api.spec_url, "base_url": api.url, "flags": flags}
+        ws = Workspace({})
+        try:
+            cli = await openapi_cli(config, document)
+            ws.register_cli("items", cli, config, mcp=True)
+            create = ws.tools.mcp["mcp__items__create_item"]
+            for value in (None, [1, 3]):
+                result = await create.execute({"body": value})
+                assert not result.is_error, result.text
+            for invalid in ("string", [0], [4], [2.5]):
+                assert (await create.execute({"body": invalid})).is_error
+            assert [r["body"] for r in api.requests] == ["null", "[1,3]"]
+        finally:
+            await ws.close()
 
 
 @pytest.mark.asyncio

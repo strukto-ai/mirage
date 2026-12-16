@@ -54,7 +54,7 @@ def override_system_time(override: dict[str, Any] | None) -> str | None:
 
 
 def override_clis(override: dict[str, Any] | None) -> dict[str, Any]:
-    """Restore redacted tool settings without replacing the saved handlers.
+    """Restore redacted tool settings by source name, preserving saved handlers.
 
     Args:
         override (dict[str, Any] | None): a full or partial workspace document.
@@ -78,16 +78,12 @@ def override_clis(override: dict[str, Any] | None) -> dict[str, Any]:
             raise ValueError(
                 "override tool source and expose must be mappings"
             )
-        alias = expose.get("cli")
-        key = alias if isinstance(alias, str) else name
         config = dict(entry.get("config", {}))
         if "mcp" in source:
             config["url"] = source["mcp"]
         if "openapi" in source:
             config["spec"] = source["openapi"]
-        if key in out:
-            raise ValueError(f"duplicate registration name: {key!r}")
-        out[key] = config
+        out[name] = config
     return out
 
 

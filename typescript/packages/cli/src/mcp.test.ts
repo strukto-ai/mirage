@@ -143,6 +143,25 @@ describe('mirage mcp over stdio', () => {
     }
   })
 
+  it.each([
+    [['--manage-tools'], 'manage_tools=true'],
+    [
+      ['--manage-tools', '--all-calls', '-s', 'agent'],
+      'session_id=agent&calls=all&manage_tools=true',
+    ],
+  ] as [string[], string][])(
+    'requests tool management independently of VFS calls %j',
+    async (flags, query) => {
+      const daemon = await mcpDaemon([200, { items: [{ session_id: 'agent', cwd: '/' }] }])
+      try {
+        expect((await mirage(daemon.url, ['mcp', '-w', 'ws_1', ...flags])).code).toBe(0)
+        expect(relayed).toEqual([`${daemon.url}/v1/workspaces/ws_1/mcp?${query} ${TOKEN}`])
+      } finally {
+        await daemon.close()
+      }
+    },
+  )
+
   it('serves a daemon workspace or a named config, and leaves either', async () => {
     const daemon = await mcpDaemon()
     try {

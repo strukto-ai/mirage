@@ -10,6 +10,7 @@ import pytest
 import uvicorn
 from mcp import Client
 from mcp.server.stdio import stdio_server
+from mcp.server.subscriptions import ToolsListChanged
 from mcp.shared.exceptions import MCPError
 
 from mirage import RAMVFS, MountMode, Workspace
@@ -31,6 +32,48 @@ async def test_relays_the_tool_table():
         async with Client(McpRelay(upstream).server) as client:
             relayed = (await client.list_tools()).tools
     assert relayed == upstream_tools
+
+
+@pytest.mark.asyncio
+async def test_relay_forwards_live_tool_changes():
+    workspace = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    async with (
+        asyncio.timeout(10),
+        Client(MirageMcpServer(workspace).server) as upstream,
+        Client(McpRelay(upstream).server) as client,
+        client.listen(tools_list_changed=True) as changes,
+    ):
+        await workspace.add_tools(
+            {"repo": {"source": {"cli": "git"}, "expose": {"mcp": True}}}
+        )
+        assert isinstance(await anext(changes), ToolsListChanged)
+
+
+@pytest.mark.asyncio
+async def test_relay_forwards_tool_changes_to_legacy_stdio():
+    changed = asyncio.Event()
+    workspace = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+
+    async def receive(message):
+        if (
+            getattr(message, "method", None)
+            == "notifications/tools/list_changed"
+        ):
+            changed.set()
+
+    async with (
+        asyncio.timeout(10),
+        Client(MirageMcpServer(workspace).server) as upstream,
+        Client(
+            McpRelay(upstream).server, mode="legacy", message_handler=receive
+        ) as client,
+    ):
+        assert client.server_capabilities.tools.list_changed
+        await client.list_tools()
+        await workspace.add_tools(
+            {"repo": {"source": {"cli": "git"}, "expose": {"mcp": True}}}
+        )
+        await changed.wait()
 
 
 @pytest.mark.asyncio

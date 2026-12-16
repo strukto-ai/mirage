@@ -38,6 +38,8 @@ from mirage import (
 from mirage.cache.file.config import CacheConfig, RedisCacheConfig
 from mirage.cache.index import IndexConfig, RedisIndexConfig
 from mirage.commands.cli.functions import functions_cli
+from mirage.commands.cli.mcp.build import build_cli
+from mirage.commands.cli.mcp.types import MCPSource, MCPTool
 from mirage.commands.cli.specs import (
     register_cli_spec,
     unregister_cli_spec,
@@ -256,11 +258,20 @@ async def test_a_modelless_cli_override_refuses_a_pointer():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mcp", [False, True])
-@pytest.mark.parametrize("code_mode", [False, True])
-@pytest.mark.parametrize("shell", [False, True])
+@pytest.mark.parametrize(
+    "code_mode,mcp,shell",
+    [
+        (True, False, True),
+        (True, True, True),
+        (False, False, True),
+        (False, True, True),
+        (True, False, False),
+        (True, True, False),
+        (False, True, False),
+    ],
+)
 async def test_a_functions_cli_and_its_visibility_round_trip(
-    mcp, code_mode, shell
+    code_mode, mcp, shell
 ):
     """A functions install has no name to resolve and no file to read
     again, so its file's text rides in the state and the load rebuilds
@@ -300,6 +311,40 @@ async def test_a_functions_cli_and_its_visibility_round_trip(
         assert cli.functions is not None
         assert cli.functions.source == source
         assert [node.name for node in cli.spec.subcommands] == ["quote"]
+    finally:
+        await restored.close()
+
+
+@pytest.mark.asyncio
+async def test_hidden_cli_keeps_its_alias_and_command_policy():
+    cli = build_cli(
+        MCPSource(
+            title="Fruit",
+            server="fruit",
+            tools=(
+                MCPTool("list_items", "List fruit", {"type": "object"}, {}),
+            ),
+        )
+    )
+    ws = Workspace({})
+    try:
+        ws.register_cli(
+            "fx", cli, {"url": "https://example.com"}, shell=False, mcp=True
+        )
+        await ws.session("restricted", profile={"commands": {"fx": "deny"}})
+        state = await to_state_dict(ws)
+    finally:
+        await ws.close()
+    restored = await Workspace._from_state(state)
+    try:
+        assert not restored.clis()
+        (source,) = await restored.tools.list()
+        assert source["name"] == "fruit" and source["cli"] is None
+        assert "list_items" in restored.tools.mcp
+        restricted = await restored.session("restricted")
+        assert "list_items" not in restricted.tools.mcp
+        await restored.unregister_cli("fx")
+        assert await restored.tools.list() == []
     finally:
         await restored.close()
 
@@ -1025,7 +1070,7 @@ async def test_snapshot_rejects_fresh_on_a_mount_without_caching():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("version", [3, 4])
+@pytest.mark.parametrize("version", [3, 4, 8])
 async def test_an_older_snapshot_is_refused_with_the_regenerate_message(
     version,
 ):
@@ -1090,7 +1135,7 @@ async def test_a_v4_entry_missing_the_read_key_raises_rather_than_defaulting(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("version", [3, 4])
+@pytest.mark.parametrize("version", [3, 4, 8])
 async def test_apply_state_dict_runs_the_version_check_too(version):
     """Both entry points, or the same bytes get two answers.
 

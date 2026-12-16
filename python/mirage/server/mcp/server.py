@@ -12,12 +12,36 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import logging
-from collections.abc import Coroutine, Mapping
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Coroutine,
+    Mapping,
+)
+from contextlib import (
+    AbstractAsyncContextManager,
+    AsyncExitStack,
+    asynccontextmanager,
+)
 from typing import Any, TypeVar
 
+import anyio
 import jsonschema
-from mcp.server import Server, ServerRequestContext
+from mcp.server import (
+    InitializationOptions,
+    NotificationOptions,
+    Server,
+    ServerRequestContext,
+)
+from mcp.server.subscriptions import (
+    InMemorySubscriptionBus,
+    ListenHandler,
+    ServerEvent,
+    ToolsListChanged,
+)
 from mcp.shared.exceptions import MCPError
 from mcp.types import (
     INVALID_PARAMS,
@@ -25,17 +49,20 @@ from mcp.types import (
     CallToolResult,
     ListToolsResult,
     PaginatedRequestParams,
+    SubscriptionsListenRequestParams,
+    SubscriptionsListenResult,
     TextContent,
     Tool,
     ToolAnnotations,
 )
+from mcp.types.version import HANDSHAKE_PROTOCOL_VERSIONS
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 
 from mirage import __version__
 from mirage.core.render.json import compact_json_text
 from mirage.execution.types import MachineName
-from mirage.server.errors import fs_error
+from mirage.server.errors import HttpError, fs_error, param_of
 from mirage.server.io_serde import (
     answered,
     body_of,
@@ -65,6 +92,7 @@ from mirage.workspace.tools.tool_descriptions import (
     WRITE_INPUT,
 )
 from mirage.workspace.tools.tool_operations import (
+    MCPTool,
     MirageToolOperations,
     ToolResult,
 )
@@ -124,31 +152,6 @@ TOOLS = [
 ]
 
 
-async def listed_tools(
-    ops: MirageToolOperations, *, describe: bool = True
-) -> list[Tool]:
-    """List the session's tools for MCP and RPC.
-
-    Args:
-        ops (MirageToolOperations): the session's tool table.
-        describe (bool): tailor the agent-facing schema and function list.
-            Calls accept the full wire schema, including an explicit runtime.
-    """
-    names = await ops.offered()
-    code = ops.code_tool() if describe and "code_execute" in names else None
-    return [
-        Tool(
-            name=code.name,
-            description=code.description,
-            input_schema=code.input_schema,
-        )
-        if code and tool.name == code.name
-        else tool
-        for tool in TOOLS
-        if tool.name in names
-    ]
-
-
 EXPLAIN: dict[str, JsonValue] = {
     "type": "boolean",
     "description": "Answer what the call would do instead of doing it.",
@@ -167,6 +170,135 @@ EXPLAINED_SHELL = Tool(
     description=SHELL_DESCRIPTION,
     input_schema=_explainable(SHELL_INPUT),
 )
+
+DISCOVERY_TOOLS = [
+    Tool(
+        name="tools_list",
+        description=(
+            "List tool sources visible in this session and the interfaces enabled "
+            "for each one."
+        ),
+        annotations=READ_ONLY,
+        input_schema={
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": False,
+        },
+    ),
+    Tool(
+        name="tools_search",
+        description=(
+            "Find operations and input schemas by keyword. Omit filters for all "
+            "interfaces or combine them to match any."
+        ),
+        annotations=READ_ONLY,
+        input_schema={
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Search names, descriptions and parameters.",
+                    "pattern": "\\S",
+                    "maxLength": 256,
+                },
+                "cli": {
+                    "type": "boolean",
+                    "description": "Include shell commands.",
+                },
+                "mcp": {
+                    "type": "boolean",
+                    "description": "Include individual MCP tools.",
+                },
+                "code_mode": {
+                    "type": "boolean",
+                    "description": "Include Code Mode functions.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Maximum results. Defaults to 8.",
+                    "minimum": 1,
+                    "maximum": 100,
+                },
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    ),
+]
+
+MANAGEMENT_TOOLS = [
+    Tool(
+        name="tools_add",
+        description=(
+            "Add sources to the running workspace for all sessions. Use the tools "
+            "map from workspace YAML. Use credential references for secrets."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "tools": {
+                    "type": "object",
+                    "description": (
+                        "Entries keyed by source name, e.g. "
+                        '{"repo":{"source":{"cli":"git"},"expose":{"mcp":true}}}.'
+                    ),
+                    "minProperties": 1,
+                    "additionalProperties": {
+                        "type": "object",
+                        "required": ["source"],
+                        "properties": {
+                            "source": {
+                                "type": "object",
+                                "description": (
+                                    "One of cli, mcp, openapi, functions, script "
+                                    "or program."
+                                ),
+                                "minProperties": 1,
+                                "maxProperties": 1,
+                            },
+                            "expose": {
+                                "type": "object",
+                                "description": (
+                                    "Set cli (boolean or alias), mcp or "
+                                    "code_mode."
+                                ),
+                            },
+                            "config": {"type": "object"},
+                            "machine": {"type": "string"},
+                            "runtime": {"type": ["string", "null"]},
+                        },
+                        "additionalProperties": False,
+                    },
+                }
+            },
+            "required": ["tools"],
+            "additionalProperties": False,
+        },
+    ),
+    Tool(
+        name="tools_remove",
+        description=(
+            "Remove a source and all its operations from the running workspace "
+            "for all sessions."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": (
+                        "Source name from tools_list, independent of the shell "
+                        "alias."
+                    ),
+                    "minLength": 1,
+                }
+            },
+            "required": ["name"],
+            "additionalProperties": False,
+        },
+    ),
+]
 
 DOCTOR_TOOL = Tool(
     name="doctor",
@@ -203,6 +335,126 @@ VFS_TOOLS: dict[str, tuple[Tool, VfsCall]] = {
 }
 
 
+def _builtins(names: tuple[str, ...], all_calls: bool) -> list[Tool]:
+    tools = [tool for tool in TOOLS if tool.name in names]
+    if not all_calls:
+        return tools
+    return [EXPLAINED_SHELL if t.name == "shell" else t for t in tools] + [
+        *(tool for tool, _ in VFS_TOOLS.values()),
+        DOCTOR_TOOL,
+    ]
+
+
+async def listed_tools(
+    ops: MirageToolOperations,
+    *,
+    all_calls: bool = False,
+    extra: tuple[Tool, ...] = (),
+) -> list[Tool]:
+    """List the current session's tools with the agent-facing Code Mode schema.
+
+    Args:
+        ops (MirageToolOperations): the session's tool table.
+        all_calls (bool): include the VFS calls, explain and doctor.
+        extra (tuple[Tool, ...]): additional operations served by this transport.
+    """
+    names = await ops.offered()
+    tools = _builtins(names, all_calls)
+    tools.extend(extra)
+    code = ops.code_tool() if "code_execute" in names else None
+    if code is not None:
+        tools = [
+            Tool(
+                name=code.name,
+                description=code.description,
+                input_schema=code.input_schema,
+            )
+            if tool.name == code.name
+            else tool
+            for tool in tools
+        ]
+    reserved = {tool.name for tool in TOOLS + tools}
+    tools.extend(
+        Tool.model_validate(tool.definition)
+        if tool.definition is not None
+        else Tool(
+            name=tool.name,
+            description=tool.description,
+            input_schema=tool.input_schema,
+        )
+        for tool in ops.mcp.values()
+        if tool.name not in reserved
+    )
+    return tools
+
+
+async def resolve_tool(
+    ops: MirageToolOperations, name: str, *, all_calls: bool = False
+) -> Tool | MCPTool | None:
+    """Resolve a visible tool with its full wire schema, including runtime.
+
+    Args:
+        ops (MirageToolOperations): the session's tool table.
+        name (str): the requested name.
+        all_calls (bool): include the VFS calls, explain and doctor.
+    """
+    for tool in _builtins(await ops.offered(), all_calls):
+        if tool.name == name:
+            return tool
+    if any(tool.name == name for tool in TOOLS):
+        return None
+    return ops.mcp.get(name)
+
+
+def tool_input_error(
+    tool: Tool | MCPTool, arguments: Mapping[str, Any]
+) -> tuple[str, str] | None:
+    """Check a tool input without fetching remote schema references.
+
+    Args:
+        tool (Tool | MCPTool): the visible tool.
+        arguments (Mapping[str, Any]): the call's arguments.
+
+    Returns:
+        tuple[str, str] | None: the validation message and field, if invalid.
+    """
+    try:
+        jsonschema.validate(arguments, tool.input_schema, registry=Registry())
+    except jsonschema.ValidationError as exc:
+        why = "input does not match the schema"
+        required = tool.input_schema.get("required")
+        if isinstance(required, list):
+            for key in required:
+                if isinstance(key, str) and key not in arguments:
+                    why = f"'{key}' is a required property"
+                    break
+        return (
+            f"Invalid arguments for tool {tool.name}: {why}",
+            param_of(list(exc.absolute_path)),
+        )
+    except (jsonschema.SchemaError, Unresolvable) as exc:
+        logger.debug(
+            "invalid input schema for %s: %s", tool.name, type(exc).__name__
+        )
+        return f"Invalid input schema for tool {tool.name}", ""
+    return None
+
+
+def tool_response(result: ToolResult) -> dict[str, JsonValue]:
+    """Serialize a tool result for HTTP and RPC.
+
+    Args:
+        result (ToolResult): the tool's text and any native MCP result.
+    """
+    body: dict[str, JsonValue] = {
+        "text": result.text,
+        "is_error": result.is_error,
+    }
+    if result.mcp is not None:
+        body["mcp"] = result.mcp
+    return body
+
+
 def _to_mcp(result: ToolResult) -> CallToolResult:
     if result.mcp is not None:
         return CallToolResult.model_validate(result.mcp)
@@ -217,12 +469,135 @@ def _json(value: JsonValue, is_error: bool = False) -> CallToolResult:
     return _to_mcp(ToolResult(text, is_error))
 
 
+class ToolNotifications(Server[dict[str, Any]]):
+    """Serve tool changes on a subscription or a legacy duplex connection."""
+
+    def __init__(
+        self,
+        name: str,
+        *,
+        version: str,
+        on_list_tools: Callable[
+            [ServerRequestContext, PaginatedRequestParams | None],
+            Awaitable[ListToolsResult],
+        ],
+        on_call_tool: Callable[
+            [ServerRequestContext, CallToolRequestParams],
+            Awaitable[CallToolResult],
+        ],
+        watch: Callable[
+            [], AbstractAsyncContextManager[AsyncIterator[ServerEvent]]
+        ],
+    ) -> None:
+        self._watch = watch
+
+        async def listing(
+            ctx: ServerRequestContext, params: PaginatedRequestParams | None
+        ) -> ListToolsResult:
+            if (
+                ctx.protocol_version in HANDSHAKE_PROTOCOL_VERSIONS
+                and ctx.request is None
+            ):
+                state = ctx.lifespan_context
+                async with state["lock"]:
+                    if not state.get("watching"):
+                        await state["tasks"].start(self._legacy, ctx)
+                        state["watching"] = True
+            return await on_list_tools(ctx, params)
+
+        super().__init__(
+            name,
+            version=version,
+            lifespan=self._lifetime,
+            on_list_tools=listing,
+            on_call_tool=on_call_tool,
+            on_subscriptions_listen=self.listen,
+        )
+
+    def create_initialization_options(
+        self,
+        notification_options: NotificationOptions | None = None,
+        experimental_capabilities: dict[str, dict[str, Any]] | None = None,
+        extensions: dict[str, dict[str, Any]] | None = None,
+    ) -> InitializationOptions:
+        return super().create_initialization_options(
+            notification_options or NotificationOptions(tools_changed=True),
+            experimental_capabilities,
+            extensions,
+        )
+
+    @asynccontextmanager
+    async def _lifetime(
+        self, server: Server[dict[str, Any]]
+    ) -> AsyncIterator[dict[str, Any]]:
+        async with anyio.create_task_group() as tasks:
+            try:
+                yield {"tasks": tasks, "lock": asyncio.Lock()}
+            finally:
+                tasks.cancel_scope.cancel()
+
+    async def _legacy(
+        self,
+        ctx: ServerRequestContext,
+        *,
+        task_status: anyio.abc.TaskStatus[None],
+    ) -> None:
+        async with self._watch() as changes:
+            task_status.started()
+            async for _ in changes:
+                await ctx.session.send_tool_list_changed()
+
+    async def listen(
+        self,
+        ctx: ServerRequestContext,
+        params: SubscriptionsListenRequestParams,
+        *,
+        stopping: asyncio.Event | None = None,
+    ) -> SubscriptionsListenResult:
+        """Subscribe before acknowledging so no change is lost during setup.
+
+        Args:
+            ctx (ServerRequestContext): The subscribe request's stream.
+            params (SubscriptionsListenRequestParams): The events requested.
+            stopping (asyncio.Event | None): Ends HTTP streams before the
+                server waits for connections to close.
+        """
+        bus = InMemorySubscriptionBus()
+        handler = ListenHandler(bus)
+        async with (
+            AsyncExitStack() as stack,
+            anyio.create_task_group() as tasks,
+        ):
+            if params.notifications.tools_list_changed:
+                changes = await stack.enter_async_context(self._watch())
+
+                async def forward() -> None:
+                    try:
+                        async for change in changes:
+                            await bus.publish(change)
+                    finally:
+                        handler.close()
+
+                tasks.start_soon(forward)
+            if stopping is not None:
+
+                async def close_on_shutdown() -> None:
+                    await stopping.wait()
+                    handler.close()
+
+                tasks.start_soon(close_on_shutdown)
+            try:
+                result = await handler(ctx, params)
+            finally:
+                tasks.cancel_scope.cancel()
+        return result
+
+
 class MirageMcpServer:
     """Serves one workspace's tools over the MCP protocol.
 
     The handlers are bound methods handed to the SDK's constructor, so
-    the tool table stays readable and nothing nests. The server runs
-    with no lifespan, so its context is the default one's empty dict.
+    the tool table stays readable and nothing nests.
     With ``all_calls`` it also serves each ``session.vfs`` call as a
     ``vfs_<call>`` tool, and ``shell`` and every ``vfs_<call>`` take
     ``explain``, as the HTTP routes do.
@@ -239,6 +614,7 @@ class MirageMcpServer:
             serve; a streaming table for the session when None. The
             daemon passes one that runs each call through its API.
         all_calls (bool): Also serve the VFS calls and explain.
+        manage_tools (bool): Let trusted clients add and remove workspace sources.
     """
 
     def __init__(
@@ -250,23 +626,57 @@ class MirageMcpServer:
         session_id: str | None = None,
         operations: MirageToolOperations | None = None,
         all_calls: bool = False,
+        manage_tools: bool = False,
     ) -> None:
         session = Session(workspace, session_id)
         self._session = session
         self._workspace = workspace
         self._all_calls = all_calls
+        self._manage_tools = manage_tools
         if operations is not None:
             self._ops = operations
         else:
             self._ops = McpToolOperations(
                 workspace, session_id, stale_write_protection
             )
-        self.server: Server[dict[str, Any]] = Server(
+        self.server = ToolNotifications(
             name,
             version=version,
             on_list_tools=self.list_tools,
             on_call_tool=self.call_tool,
+            watch=self._watch,
         )
+
+    @asynccontextmanager
+    async def _watch(self) -> AsyncIterator[AsyncIterator[ServerEvent]]:
+        loop = asyncio.get_running_loop()
+        changed = asyncio.Event()
+
+        def wake() -> None:
+            loop.call_soon_threadsafe(changed.set)
+
+        async def events() -> AsyncIterator[ServerEvent]:
+            previous = initial
+            while True:
+                await changed.wait()
+                changed.clear()
+                if self._workspace._shutting_down or not any(
+                    session is current
+                    for current in self._workspace.list_sessions()
+                ):
+                    return
+                tools = await listed_tools(self._ops)
+                if tools != previous:
+                    previous = tools
+                    yield ToolsListChanged()
+
+        unsubscribe = self._workspace.on_tools_changed(wake)
+        try:
+            initial = await listed_tools(self._ops)
+            session = self._session.state
+            yield events()
+        finally:
+            unsubscribe()
 
     async def hop(self, work: Coroutine[Any, Any, T]) -> T:
         """Run a Session call where the workspace lives.
@@ -279,14 +689,26 @@ class MirageMcpServer:
         """
         return await work
 
-    async def _tools(self, *, describe: bool = True) -> list[Tool]:
-        tools = await listed_tools(self._ops, describe=describe)
-        if not self._all_calls:
-            return tools
-        return [EXPLAINED_SHELL if t.name == "shell" else t for t in tools] + [
-            *(tool for tool, _ in VFS_TOOLS.values()),
-            DOCTOR_TOOL,
-        ]
+    def _catalog(
+        self, ctx: ServerRequestContext[dict[str, Any]]
+    ) -> tuple[Tool, ...]:
+        if self._can_manage(ctx):
+            return (*DISCOVERY_TOOLS, *MANAGEMENT_TOOLS)
+        return tuple(DISCOVERY_TOOLS)
+
+    def _can_manage(self, ctx: ServerRequestContext[dict[str, Any]]) -> bool:
+        return self._manage_tools
+
+    async def _change_tools(
+        self,
+        ctx: ServerRequestContext[dict[str, Any]],
+        name: str,
+        arguments: dict[str, Any],
+    ) -> None:
+        if name == "tools_add":
+            await self._workspace.add_tools(arguments["tools"])
+        else:
+            await self._workspace.remove_tool(arguments["name"])
 
     async def list_tools(
         self,
@@ -304,20 +726,11 @@ class MirageMcpServer:
             ListToolsResult: The tools the session's profile leaves it,
                 then the VFS calls when this server serves them.
         """
-        tools = await self._tools()
-        reserved = {tool.name for tool in tools}
-        tools.extend(
-            Tool.model_validate(tool.definition)
-            if tool.definition is not None
-            else Tool(
-                name=tool.name,
-                description=tool.description,
-                input_schema=tool.input_schema,
+        return ListToolsResult(
+            tools=await listed_tools(
+                self._ops, all_calls=self._all_calls, extra=self._catalog(ctx)
             )
-            for tool in self._ops.mcp.values()
-            if tool.name not in reserved
         )
-        return ListToolsResult(tools=tools)
 
     async def call_tool(
         self,
@@ -345,43 +758,46 @@ class MirageMcpServer:
         Raises:
             MCPError: The tool name is not one this server serves.
         """
-        tool = next(
-            (
-                t
-                for t in await self._tools(describe=False)
-                if t.name == params.name
-            ),
-            None,
-        ) or self._ops.mcp.get(params.name)
+        catalog = self._catalog(ctx)
+        tool: Tool | MCPTool | None = next(
+            (t for t in catalog if t.name == params.name), None
+        )
+        if tool is None:
+            tool = await resolve_tool(
+                self._ops, params.name, all_calls=self._all_calls
+            )
         if tool is None:
             raise MCPError(INVALID_PARAMS, f"Tool {params.name} not found")
         arguments = params.arguments or {}
-        try:
-            # A provider's schema may use local references. Validation
-            # must never retrieve remote references on the host.
-            jsonschema.validate(
-                arguments, tool.input_schema, registry=Registry()
-            )
-        except jsonschema.ValidationError as exc:
+        issue = tool_input_error(tool, arguments)
+        if issue is not None:
             return _to_mcp(
-                ToolResult(
-                    "Input validation error: Invalid arguments for tool "
-                    f"{params.name}: {exc.message}",
-                    True,
-                )
-            )
-        except (jsonschema.SchemaError, Unresolvable) as exc:
-            logger.debug(
-                "invalid input schema for %s: %s",
-                params.name,
-                type(exc).__name__,
-            )
-            return _to_mcp(
-                ToolResult(
-                    f"Invalid input schema for tool {params.name}", True
-                )
+                ToolResult(f"Input validation error: {issue[0]}", True)
             )
         try:
+            if tool in DISCOVERY_TOOLS:
+                items = (
+                    await self._ops.list()
+                    if params.name == "tools_list"
+                    else await self._ops.search(**arguments)
+                )
+                payload: dict[str, Any] = {"items": items}
+                return CallToolResult(
+                    content=[
+                        TextContent(
+                            type="text", text=compact_json_text(payload)
+                        )
+                    ],
+                    structured_content=payload,
+                )
+            if tool in MANAGEMENT_TOOLS:
+                await self._change_tools(ctx, params.name, arguments)
+                text = (
+                    "Added tools."
+                    if params.name == "tools_add"
+                    else "Removed tool source."
+                )
+                return _to_mcp(ToolResult(text, False))
             if not isinstance(tool, Tool):
 
                 async def execute() -> ToolResult:
@@ -445,6 +861,18 @@ class MirageMcpServer:
                 )
             return _to_mcp(await self._ops.call(params.name, given))
         except Exception as exc:
+            if tool in MANAGEMENT_TOOLS:
+                logger.debug(
+                    "mcp tool %s failed: %s", params.name, type(exc).__name__
+                )
+                reason = (
+                    exc.code.value
+                    if isinstance(exc, HttpError)
+                    else "check the source name and configuration"
+                )
+                return _to_mcp(
+                    ToolResult(f"{params.name} failed: {reason}", True)
+                )
             logger.debug("mcp tool %s failed", params.name, exc_info=True)
             if isinstance(tool, Tool) and params.name in VFS_TOOLS:
                 return _json(fs_error(exc).record(), True)

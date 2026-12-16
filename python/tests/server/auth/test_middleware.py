@@ -366,8 +366,18 @@ async def test_an_account_reaches_only_its_own_workspaces(rsa_keys, tmp_path):
         assert (
             await alice.post(endpoint, json=registration)
         ).status_code == 501
+        repo = {"tools": {"repo": {"source": {"cli": "git"}}}}
+        assert (await alice.post(endpoint, json=repo)).status_code == 204
         for method, path, body in [
             ("POST", endpoint, registration),
+            ("GET", endpoint, None),
+            ("POST", f"{endpoint}/search", {"query": "version"}),
+            (
+                "POST",
+                f"{endpoint}/call",
+                {"name": "shell", "arguments": {"command": "echo denied"}},
+            ),
+            ("DELETE", f"{endpoint}/repo", None),
             ("GET", "/v1/workspaces/a", None),
             ("DELETE", "/v1/workspaces/a", None),
             ("POST", "/v1/workspaces/a/shell", {"command": "echo x"}),
@@ -386,6 +396,7 @@ async def test_an_account_reaches_only_its_own_workspaces(rsa_keys, tmp_path):
         ]:
             r = await bob.request(method, path, json=body)
             assert r.status_code == 404, (method, path, r.status_code)
+        assert (await alice.delete(f"{endpoint}/repo")).status_code == 204
         # The id is taken, whoever asks; bob learns no more than that.
         r = await bob.post("/v1/workspaces", json={**_RAM, "id": "a"})
         assert r.status_code == 409

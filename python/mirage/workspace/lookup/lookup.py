@@ -507,6 +507,10 @@ def _layers(
     native = _is_native(bound, name)
     refused = runtime_refused(name, session, registry, routing)
     install = registry.clis.get(name)
+    if registry.clis.invoked_name == name:
+        if install is not None:
+            yield CliTarget(install)
+        return
     body = (
         session.functions.get(name)
         if install is None or install.shell_enabled

@@ -14,15 +14,35 @@
 
 import { readFile } from 'node:fs/promises'
 import { buffer } from 'node:stream/consumers'
+import { isRecord } from '@struktoai/mirage-core/utils/records'
+import type { ToolMatch, ToolSourceSummary } from '@struktoai/mirage-core/workspace/tools/types'
 import type { Command } from 'commander'
 import { makeClient } from './client.ts'
 import { resolveWorkspace } from './settings.ts'
-import { emit, handleResponse } from './output.ts'
+import { emit, fail, formatTable, handleList, handleResponse } from './output.ts'
+import { WORKSPACE_FLAGS, WORKSPACE_HELP } from './vfs.ts'
+import { loadConfigArgument } from './workspace.ts'
 
 interface Target {
   /** The workspace; the current one when left out. */
   workspace?: string
   session?: string
+}
+
+async function toolRequest(
+  method: 'GET' | 'POST' | 'DELETE',
+  target: Target,
+  route = '',
+  body?: Record<string, unknown>,
+): Promise<Response> {
+  const workspace = resolveWorkspace(target.workspace)
+  const c = makeClient()
+  await c.ensureRunning({ allowSpawn: false })
+  const query =
+    target.session === undefined ? '' : `?session_id=${encodeURIComponent(target.session)}`
+  const suffix = route === '' ? '' : `/${encodeURIComponent(route)}`
+  const path = `/v1/workspaces/${encodeURIComponent(workspace)}/tools${suffix}${query}`
+  return c.request(method, path, body === undefined ? {} : { body: JSON.stringify(body) })
 }
 
 /**
@@ -34,29 +54,20 @@ async function callTool(
   name: string,
   args: Record<string, unknown>,
 ): Promise<void> {
-  const workspace = resolveWorkspace(target.workspace)
-  const c = makeClient()
-  await c.ensureRunning({ allowSpawn: false })
-  const query =
-    target.session === undefined ? '' : `?session_id=${encodeURIComponent(target.session)}`
-  const path = `/v1/workspaces/${encodeURIComponent(workspace)}/tools/${name}${query}`
-  const response = (await handleResponse(
-    await c.request('POST', path, { body: JSON.stringify(args) }),
-  )) as { text: string; is_error: boolean }
+  const response = (await handleResponse(await toolRequest('POST', target, name, args))) as {
+    text: string
+    is_error: boolean
+  }
   emit(response, (r) => r.text)
   if (response.is_error) process.exitCode = 1
 }
 
-/**
- * The JSON list a list option names: a file's, or stdin's for `-`. A file that
- * cannot be read, or a text that is not a JSON list, is a usage error, exit 2.
- * Mirrors Python's `json_list`.
- */
-export async function jsonList(
-  source: string,
-  option: string,
-  command: Command,
-): Promise<unknown[]> {
+function finiteNumber(_key: string, value: unknown): unknown {
+  if (typeof value === 'number' && !Number.isFinite(value)) throw new Error('non-finite number')
+  return value
+}
+
+async function jsonInput(source: string, option: string, command: Command): Promise<unknown> {
   let text = ''
   try {
     text =
@@ -69,31 +80,91 @@ export async function jsonList(
       { exitCode: 2 },
     )
   }
-  let value: unknown
   try {
-    value = JSON.parse(text)
-  } catch (err) {
-    command.error(`error: ${option}: ${err instanceof Error ? err.message : String(err)}`, {
-      exitCode: 2,
-    })
+    return JSON.parse(text, finiteNumber) as unknown
+  } catch {
+    command.error(`error: ${option}: invalid JSON`, { exitCode: 2 })
   }
+}
+
+export async function jsonList(
+  source: string,
+  option: string,
+  command: Command,
+): Promise<unknown[]> {
+  const value = await jsonInput(source, option, command)
   if (!Array.isArray(value)) command.error(`error: ${option} takes a JSON list`, { exitCode: 2 })
   return value as unknown[]
+}
+
+function formatSources(items: ToolSourceSummary[]): string {
+  return formatTable(
+    ['NAME', 'KIND', 'CLI', 'MCP', 'CODE MODE'],
+    items.map((item) => [
+      item.name,
+      item.kind,
+      item.cli ?? '-',
+      item.mcp ? 'yes' : '-',
+      item.code_mode ? 'yes' : '-',
+    ]),
+  )
+}
+
+function formatMatches(items: ToolMatch[]): string {
+  if (items.length === 0) return 'No matching tools.'
+  return items
+    .map((item) => {
+      const lines = [`${item.source}  ${item.description}`]
+      if (item.cli !== undefined) lines.push(`  CLI  ${item.cli}`)
+      if (item.mcp !== undefined) lines.push(`  MCP  ${item.mcp}`)
+      if (item.code_mode?.monty !== undefined) lines.push(`  Monty  ${item.code_mode.monty}`)
+      if (item.code_mode?.quickjs !== undefined) lines.push(`  QuickJS  ${item.code_mode.quickjs}`)
+      lines.push(`  Input  ${JSON.stringify(item.inputSchema)}`)
+      return lines.join('\n')
+    })
+    .join('\n\n')
 }
 
 function toolCommand(program: Command, name: string, description: string): Command {
   return program
     .command(name)
     .description(description)
-    .option('-w, --workspace <id>', 'Workspace id; the current workspace when left out')
+    .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
     .option('-s, --session <id>', 'Session id')
 }
 
-/** `mirage workspace tools <tool>`: the session's agent tools, one verb each, run as MCP runs them. */
 export function registerToolCommands(parent: Command): void {
   const program = parent
-    .command('tools', { hidden: true })
-    .description("The session's agent tools, as MCP serves them.")
+    .command('tools')
+    .description('Manage workspace tools and run them in a session.')
+  program
+    .command('add')
+    .description('Add tools to a running workspace.')
+    .requiredOption('-f, --file <file>', 'YAML or JSON file containing a tools mapping')
+    .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
+    .action(addCmd)
+  program
+    .command('remove')
+    .description('Remove a tool source from a running workspace.')
+    .argument('<name>', 'Source name shown by tools list')
+    .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
+    .action(removeCmd)
+  toolCommand(program, 'list', 'List tool sources available to this session.').action(listCmd)
+  toolCommand(
+    program,
+    'search',
+    'Find operations and their input schemas. Combine filters to match any.',
+  )
+    .argument('<query>', 'Text to find in tool names and descriptions')
+    .option('--cli', 'Show CLI commands')
+    .option('--mcp', 'Show direct MCP tools')
+    .option('--code_mode', 'Show Code Mode functions')
+    .option('--limit <n>', 'Maximum matches (1-100, default 8)')
+    .action(searchCmd)
+  toolCommand(program, 'call', 'Call an operation by its MCP name.')
+    .argument('<name>', 'MCP name shown by search --mcp')
+    .option('--input <file>', 'JSON object from a file or - for stdin. Defaults to {}')
+    .action(callCmd)
   toolCommand(program, 'shell', 'Run a command line and read its output as the agent does.')
     .argument('<command>', 'The command line to run')
     .action(shellCmd)
@@ -150,6 +221,57 @@ export function registerToolCommands(parent: Command): void {
     .argument('[runtime]', 'Choose monty (Python) or quickjs (JavaScript) when both are available')
     .option('--code <text>', 'Program text. Reads stdin if omitted')
     .action(codeExecuteCmd)
+}
+
+async function addCmd(opts: Target & { file: string }): Promise<void> {
+  const body = await loadConfigArgument(opts.file)
+  if (
+    Object.keys(body).length !== 1 ||
+    !isRecord(body.tools) ||
+    Object.keys(body.tools).length === 0
+  )
+    fail('expected a file with only a nonempty tools mapping', 2)
+  await handleResponse(await toolRequest('POST', opts, '', body))
+}
+
+async function removeCmd(name: string, opts: Target): Promise<void> {
+  if (name === '' || name === '.' || name === '..' || name.includes('/'))
+    fail('invalid tool source name', 2)
+  await handleResponse(await toolRequest('DELETE', opts, name))
+}
+
+async function listCmd(opts: Target): Promise<void> {
+  emit((await handleList(await toolRequest('GET', opts))) as ToolSourceSummary[], formatSources)
+}
+
+async function searchCmd(
+  query: string,
+  opts: Target & { cli?: boolean; mcp?: boolean; code_mode?: boolean; limit?: string },
+  command: Command,
+): Promise<void> {
+  if (query.trim() === '' || Array.from(query).length > 256) {
+    command.error('error: QUERY: use 1 to 256 characters', { exitCode: 2 })
+  }
+  const { cli, mcp, code_mode } = opts
+  let limit: number | undefined
+  if (opts.limit !== undefined) {
+    limit = Number(opts.limit)
+    if (!/^\+?\d+$/.test(opts.limit) || limit < 1 || limit > 100) {
+      command.error('error: --limit: use an integer from 1 to 100', { exitCode: 2 })
+    }
+  }
+  const response = await toolRequest('POST', opts, 'search', { query, cli, mcp, code_mode, limit })
+  emit((await handleList(response)) as ToolMatch[], formatMatches)
+}
+
+async function callCmd(
+  name: string,
+  opts: Target & { input?: string },
+  command: Command,
+): Promise<void> {
+  const args = opts.input === undefined ? {} : await jsonInput(opts.input, '--input', command)
+  if (!isRecord(args)) command.error('error: --input takes a JSON object', { exitCode: 2 })
+  await callTool(opts, 'call', { name, arguments: args })
 }
 
 async function codeExecuteCmd(

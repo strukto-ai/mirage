@@ -120,7 +120,7 @@ describe('McpRelay cancel', () => {
 })
 
 describe('relayStdio', () => {
-  it('asks for the token on every request', async () => {
+  it('authenticates each request and forwards changes from HTTP to legacy stdio', async () => {
     const app = buildApp({
       allowedHosts: ['*'],
       pidFile: join(mkdtempSync(join(tmpdir(), 'mirage-mcp-relay-')), 'daemon.pid'),
@@ -140,16 +140,21 @@ describe('relayStdio', () => {
     const stdin = new PassThrough()
     vi.spyOn(process, 'stdin', 'get').mockReturnValue(stdin as unknown as typeof process.stdin)
     const answers = new Map<number, { result: { tools: { name: string }[] } }>()
+    let changed = false
     let pending = ''
     vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
       pending += String(chunk)
       const lines = pending.split('\n')
       pending = lines.pop() ?? ''
       for (const line of lines) {
-        const answer = JSON.parse(line) as { id?: number; result: { tools: { name: string }[] } }
+        const answer = JSON.parse(line) as {
+          id?: number
+          method?: string
+          result: { tools: { name: string }[] }
+        }
         if (answer.id !== undefined) answers.set(answer.id, answer)
+        if (answer.method === 'notifications/tools/list_changed') changed = true
       }
-      if (answers.has(3)) stdin.end()
       return true
     })
     for (const message of [
@@ -170,10 +175,24 @@ describe('relayStdio', () => {
       stdin.write(JSON.stringify(message) + '\n')
     }
     let asked = 0
-    await relayStdio(`${base}/v1/workspaces/${id}/mcp`, () => {
+    const relay = relayStdio(`${base}/v1/workspaces/${id}/mcp`, () => {
       asked += 1
       return Promise.resolve('secret')
     })
+    try {
+      await vi.waitFor(() => {
+        expect(answers.has(3)).toBe(true)
+      })
+      await app.registry
+        .get(id)
+        .runner.ws.addTools({ repo: { source: { cli: 'git' }, expose: { mcp: true } } })
+      await vi.waitFor(() => {
+        expect(changed).toBe(true)
+      })
+    } finally {
+      stdin.end()
+      await relay
+    }
     for (const n of [2, 3]) {
       expect(answers.get(n)?.result.tools.map((tool) => tool.name)).toContain('shell')
     }

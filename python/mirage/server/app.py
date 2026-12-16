@@ -158,12 +158,12 @@ async def _watch_exit(
 def _drain_on_signals(
     app: FastAPI,
 ) -> dict[signal.Signals, Callable[[int, FrameType | None], Any]]:
-    """Drain running lines for the configured grace period and revoke
-    sandbox leases before the server starts draining HTTP connections.
+    """End subscriptions, drain running lines and revoke sandbox leases
+    before the server starts draining HTTP connections.
 
     The server installs its handlers before the lifespan starts. Only the
-    main thread may wrap them. With zero grace, leave the interpreter's
-    default SIGINT handler in place for an embedded app.
+    main thread may wrap them. With zero grace and no leases, wrap only
+    Uvicorn's handlers so an embedded app keeps its own.
 
     Args:
         app (FastAPI): the app.
@@ -174,14 +174,16 @@ def _drain_on_signals(
     """
     app.state.drain_task = None
     graceful = app.state.graceful_timeout > 0
-    if threading.current_thread() is not threading.main_thread() or (
-        not graceful and app.state.e2b is None
-    ):
+    if threading.current_thread() is not threading.main_thread():
         return {}
     loop = asyncio.get_running_loop()
     wrapped = {}
     for signum in (signal.SIGTERM, signal.SIGINT):
         stop = signal.getsignal(signum)
+        if not graceful and app.state.e2b is None:
+            server = getattr(stop, "__self__", None)
+            if not isinstance(server, uvicorn.Server) or server.should_exit:
+                continue
         if callable(stop) and (
             graceful or stop is not signal.default_int_handler
         ):

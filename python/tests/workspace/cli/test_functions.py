@@ -13,9 +13,11 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import copy
 import json
 import os
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -34,6 +36,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.core.openapi.spec import build_source
+from mirage.execution.line.types import LineState
 from mirage.io import IOResult
 from mirage.policy.base import Policy
 from mirage.policy.types import (
@@ -52,6 +55,7 @@ from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.cli.functions import (
     WORDS_KEY,
+    bound_functions,
     call_function,
     functions_of,
     installed_functions,
@@ -211,8 +215,16 @@ def test_an_object_is_spelled_as_the_line_its_subcommand_takes() -> None:
     assert isinstance(raw.input_schema["properties"], dict)
     assert "args" in raw.input_schema["properties"]
     assert raw.line({"args": ["-vv", "a b"]}) == "pager raw -vv 'a b'"
-    with pytest.raises(ValueError, match="takes args, a list of strings"):
-        raw.line({"args": "x"})
+    assert raw.line({}) == "pager raw"
+    invalid_inputs: tuple[dict[str, JsonValue], ...] = (
+        {"args": None},
+        {"args": "x"},
+        {"args": ["a", 2]},
+        {"argv": []},
+    )
+    for invalid in invalid_inputs:
+        with pytest.raises(ValueError, match="takes args, a list of strings"):
+            raw.line(invalid)
 
 
 def test_an_option_that_spells_its_boolean_out_is_one_boolean_property() -> (
@@ -420,7 +432,7 @@ async def test_one_registration_serves_the_shell_search_and_calls(
             fruit = mcp.bearer_config()
             catalog = {"spec": api.spec_url, "base_url": api.url}
             if batch:
-                await ws.register_tools(
+                await ws.add_tools(
                     {
                         "fruit": {
                             "source": {"mcp": mcp.url},
@@ -479,7 +491,9 @@ print(json.loads(reply["content"][0]["text"])["query"])
 """,
             )
             assert result.text == "True True\nlimit=2\n"
-            await ws.unregister_mcp("market")
+            with pytest.raises(KeyError, match="not registered"):
+                await ws.unregister_mcp("market")
+            await ws.unregister_mcp("fruit")
             assert "list_items" not in ws.tools.mcp
             assert "market" not in ws.clis()
         finally:
@@ -555,6 +569,10 @@ async def test_quickjs_discovers_qualified_names_while_another_call_waits() -> (
         )
         try:
             await ws.register_mcp("fruit", mcp.bearer_config(), cli="market")
+            (hit,) = await ws.tools.search("list_items", limit=1)
+            assert hit["source"] == "fruit"
+            assert hit["cli"] == "market list-items"
+            assert hit["code_mode"] == {"quickjs": "mcp__fruit__list_items"}
             async with asyncio.timeout(15):
                 result = await ws.tools.code_execute(
                     "quickjs",
@@ -672,6 +690,82 @@ async def test_native_transport_failure_keeps_the_tool_usable() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["queued", "replaced", "admitting"])
+async def test_removed_tool_cannot_fall_through_to_a_mounted_cli(
+    phase: str,
+) -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class Hold(Policy):
+        async def pre_execute(self, ctx: RouteContext) -> None:
+            started.set()
+            await release.wait()
+
+    ws = Workspace({"/": RAMVFS()}, policies=[Hold()])
+    ws.mount("/").register_commands([PAGER])
+    ws.register_cli("pager", PAGER, mcp=True)
+    hold = (
+        None
+        if phase == "admitting"
+        else asyncio.ensure_future(ws.shell("echo first"))
+    )
+    try:
+        async with asyncio.timeout(5):
+            if hold is not None:
+                await started.wait()
+            pending = asyncio.ensure_future(
+                ws.tools.mcp["mcp__pager__list"].execute({})
+            )
+            if hold is None:
+                await started.wait()
+            else:
+                while not await ws.lines(state=LineState.WAITING):
+                    await asyncio.sleep(0)
+            await ws.unregister_cli("pager")
+            if phase == "replaced":
+                ws.register_cli("pager", PAGER)
+            release.set()
+            result = await pending
+            assert result.is_error and "tool unavailable" in result.text
+            assert not await ws.lines(state=LineState.WAITING)
+            assert (await ws.shell("pager list")).exit_code == 0
+    finally:
+        release.set()
+        if hold is not None:
+            await hold
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_code_callbacks_cannot_rebind_reused_specs() -> None:
+    async with served_mcp() as mcp:
+        ws = Workspace({})
+        try:
+            config = mcp.bearer_config()
+            fruit = await mcp_cli(config)
+            ws.register_cli("market", fruit, config)
+            pager = ws.register_cli("pager", PAGER)
+            view = ws.registry.clis.for_call(pager)
+            session = await ws.session("agent")
+            calls, _ = bound_functions(
+                ws.registry, session.state, session._cli_shell, python=True
+            )
+            await ws.unregister_cli("market")
+            await ws.unregister_cli("pager")
+            ws.register_cli("market", fruit, config, code_mode=False)
+            ws.register_cli("pager", PAGER, code_mode=False)
+            assert view.get("pager") is None
+            assert view.get("market") is not None
+            for name in ("list_items", "mcp__pager__list"):
+                result = await calls[name]({})
+                assert isinstance(result, dict) and result["isError"]
+            assert mcp.started == []
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_hidden_cli_uses_policy_for_code_and_direct_tools() -> None:
     ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
     try:
@@ -712,6 +806,84 @@ async def test_hidden_cli_uses_policy_for_code_and_direct_tools() -> None:
             await (await session.shell("pager list")).stdout_str()
             == "shadow\n"
         )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_structured_calls_validate_before_lowering_to_cli_words() -> (
+    None
+):
+    async with served_openapi() as api:
+        ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+        try:
+            orders = functions_cli(
+                "def quote(count: int) -> int:\n"
+                '    "Price an order."\n'
+                "    return count * 5\n"
+            )
+            ws.register_cli("orders", orders, mcp=True)
+            ws.register_cli("pager", PAGER, mcp=True)
+            config = {"spec": api.spec_url, "base_url": api.url}
+            ws.register_cli(
+                "catalog", await openapi_cli(config), config, mcp=True
+            )
+            direct = ws.tools.mcp
+            quote = direct["mcp__orders__quote"]
+            assert (await quote.execute({"count": 3})).text == "15"
+            assert (await ws.shell("orders quote --count 3")).stdout == b"15\n"
+            for args in ({"count": "3"}, {"count": True}, {"count": 1.5}, {}):
+                assert (await quote.execute(args)).is_error
+            assert (
+                await direct["mcp__pager__ack"].execute(
+                    {"incident_id": "i", "by": 7}
+                )
+            ).is_error
+            assert (
+                await direct["mcp__catalog__create_item"].execute(
+                    {"name": "pear", "tags": [1]}
+                )
+            ).is_error
+            program = await ws.tools.code_execute(
+                "monty",
+                'print((await mcp__orders__quote(count="3"))["isError"])\n'
+                'print((await mcp__catalog__list_items(limit="3"))["isError"])\n'
+                'print((await mcp__pager__raw(args=None))["isError"])',
+            )
+            assert program.text == "True\nTrue\nTrue\n"
+            assert api.requests == []
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_python_set_parameters_accept_repeated_values() -> None:
+    ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+    try:
+        parcels = functions_cli(
+            "def count(tags: set[str], groups: list[set[int]]) -> int:\n"
+            '    "Count distinct values."\n'
+            "    return len(tags) + len(groups[0])\n"
+        )
+        ws.register_cli("parcels", parcels, shell=False, mcp=True)
+        count = ws.tools.mcp["mcp__parcels__count"]
+        result = await count.execute({"tags": ["a", "a"], "groups": [[1, 1]]})
+        assert result.text == "2"
+        properties = count.input_schema["properties"]
+        assert isinstance(properties, dict)
+        assert properties["tags"] == {
+            "type": "array",
+            "items": {"type": "string"},
+            "uniqueItems": True,
+        }
+        invalid = await count.execute({"tags": ["a"], "groups": [["1"]]})
+        assert invalid.is_error
+        program = await ws.tools.code_execute(
+            "monty",
+            'reply = await mcp__parcels__count(tags=["a", "a"], groups=[[1, 1]])\n'
+            'print(reply["content"][0]["text"])',
+        )
+        assert program.text == "2\n"
     finally:
         await ws.close()
 
@@ -984,28 +1156,68 @@ def test_a_one_item_list_stays_a_list_where_a_value_or_a_list_is_taken() -> (
     assert find.line({"query": "a"}) == "search find --query=a"
 
 
-def test_the_first_of_two_functions_that_share_a_name_stands() -> None:
-    table = installed_functions(
-        {
-            "pa_ger": CLIInstall("pa_ger", PAGER),
-            "pa-ger": CLIInstall("pa-ger", PAGER),
+def test_generated_names_are_disambiguated_before_exposure_filtering() -> None:
+    for cli, verb in (
+        (PAGER, "ack"),
+        (openapi_cli_of(build_source(OPENAPI_SPEC)), "list_items"),
+        (
+            functions_cli(
+                'def quote():\n    "Price an order."\n    return 5\n'
+            ),
+            "quote",
+        ),
+    ):
+        aliases = {
+            "second": CLIInstall("second", cli, source_name="a_b"),
+            "first": CLIInstall(
+                "first", cli, source_name="a-b", code_mode=False, mcp=True
+            ),
         }
-    )
-    assert list(table) == [
-        "mcp__pa_ger__ack",
-        "mcp__pa_ger__list",
-        "mcp__pa_ger__raw",
-    ]
-    assert table["mcp__pa_ger__ack"].words == ("pa-ger", "ack")
-    aliases = {
-        "pa_ger": CLIInstall("pa_ger", PAGER),
-        "pa-ger": CLIInstall("pa-ger", PAGER, code_mode=False, mcp=True),
-    }
-    assert installed_functions(aliases, "code") == {}
-    assert installed_functions(aliases, "mcp")["mcp__pa_ger__ack"].words == (
-        "pa-ger",
-        "ack",
-    )
+        name = f"mcp__a_b__{verb}"
+        direct = installed_functions(aliases, "mcp")
+        assert direct[name].words[0] == "first"
+        assert f"{name}__2" not in direct
+        for code in (
+            installed_functions(aliases),
+            installed_functions(aliases, "codex"),
+        ):
+            assert name not in code
+            assert code[f"{name}__2"].words[0] == "second"
+
+
+@pytest.mark.asyncio
+async def test_colliding_source_keys_keep_both_operations_callable() -> None:
+    ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+    try:
+        await ws.add_tools(
+            {
+                key: {
+                    "source": {"cli": "git"},
+                    "expose": {"cli": alias, "mcp": True, "code_mode": True},
+                }
+                for key, alias in (("a_b", "second"), ("a-b", "first"))
+            }
+        )
+        name = "mcp__a_b__version"
+        for alias, key, tool in (
+            ("first", "a-b", name),
+            ("second", "a_b", f"{name}__2"),
+        ):
+            (hit,) = await ws.tools.search(f"{alias} version", limit=1)
+            assert hit["source"] == key
+            assert hit["mcp"] == tool
+            assert hit["code_mode"] == {"monty": tool}
+            assert "git version" in (await ws.tools.call(tool, {})).text
+        agent = await ws.session(
+            "agent", profile={"commands": {"first": "deny"}}
+        )
+        assert name not in agent.tools.mcp
+        result = await agent.tools.code_execute(
+            "monty", f'print((await {name}__2())["content"][0]["text"])'
+        )
+        assert "git version" in result.text
+    finally:
+        await ws.close()
 
 
 def test_a_cli_with_no_subcommands_repeats_its_install_name() -> None:
@@ -1027,6 +1239,35 @@ def _shell_of(exit_code: int, out: str, err: str) -> CLIShell:
 
 
 GIVEN = {"incident_id": "INC-1", "by": "sam"}
+
+
+@pytest.mark.asyncio
+async def test_openapi_still_enforces_unique_items() -> None:
+    spec = copy.deepcopy(OPENAPI_SPEC)
+    body = spec["paths"]["/items"]["post"]["requestBody"]
+    schema = body["content"]["application/json"]["schema"]
+    schema["properties"]["tags"]["uniqueItems"] = True
+    cli = openapi_cli_of(build_source(spec))
+    create = functions_of(CLIInstall("items", cli))[1]
+    with pytest.raises(FunctionError, match="do not match the input schema"):
+        await call_function(
+            create,
+            {"name": "pear", "tags": ["a", "a"]},
+            _shell_of(0, "", ""),
+            "claude_code",
+        )
+
+
+@pytest.mark.asyncio
+async def test_generated_tools_do_not_fetch_remote_schema_refs() -> None:
+    ack = functions_of(CLIInstall("pager", PAGER))[0]
+    remote = replace(
+        ack, input_schema={"$ref": "https://example.invalid/schema"}
+    )
+    with pytest.raises(
+        FunctionError, match="^pager ack: invalid input schema$"
+    ):
+        await call_function(remote, GIVEN, _shell_of(0, "", ""), "claude_code")
 
 
 @pytest.mark.asyncio

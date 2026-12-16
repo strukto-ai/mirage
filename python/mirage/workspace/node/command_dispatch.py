@@ -2239,6 +2239,16 @@ async def bind_command(
     placed = context.frame.routing
     name = argv.name
 
+    invoked = registry.clis.invoked_name
+    if invoked is not None:
+        install = registry.clis.get(invoked)
+        if install is None or invoked != name:
+            return ResolvedCommand(
+                argv, script_error(invoked, "tool unavailable", 127)
+            )
+        lifetime.callback(install.activity.acquire())
+        return ResolvedCommand(argv, CliTarget(install))
+
     if "/" in name or isinstance(argv.found, FoundFile):
         held, _ = await _held_machine(argv, deps, context, stdin)
         if held is not None:

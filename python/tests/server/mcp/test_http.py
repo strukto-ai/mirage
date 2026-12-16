@@ -1,5 +1,8 @@
 import asyncio
 import json
+import os
+import socket
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from unittest import mock
@@ -11,12 +14,20 @@ import uvicorn
 from fastapi import FastAPI
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
+from mcp.server.subscriptions import ToolsListChanged
 from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE
 from mcp.shared.exceptions import MCPError
 from mcp.types import INVALID_PARAMS, CallToolResult
 
+from mirage.policy.types import Deny
 from mirage.server import build_app
 from mirage.server.auth import AuthConfig, AuthMode
+from mirage.server.env import (
+    ENV_GRACEFUL_TIMEOUT,
+    ENV_HOME,
+    ENV_WORKER_TYPE,
+    ENV_WORKERS,
+)
 
 CONFIG = {"config": {"mounts": {"/": {"vfs": "ram", "mode": "WRITE"}}}}
 
@@ -64,7 +75,17 @@ async def test_serves_the_tools(tmp_path):
                 "write", {"path": "/a.txt", "content": "hi\n"}
             )
             read = await client.call_tool("read", {"path": "/a.txt"})
-    assert tools == ["edit", "glob", "grep", "ls", "read", "shell", "write"]
+    assert tools == [
+        "edit",
+        "glob",
+        "grep",
+        "ls",
+        "read",
+        "shell",
+        "tools_list",
+        "tools_search",
+        "write",
+    ]
     assert written.is_error is False
     assert read.content[0].text == "     1\thi\n"
 
@@ -135,11 +156,188 @@ async def test_an_unknown_workspace_or_session_is_not_found(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_mcp_add_applies_workspace_admission_before_install(tmp_path):
+    async with daemon(tmp_path) as (base, app):
+        root = f"{base}/v1/workspaces/{await create_workspace(base)}"
+        args = {"tools": {"repo": {"source": {"cli": "git"}}}}
+        async with Client(f"{root}/mcp?manage_tools=true") as client:
+            with mock.patch.object(
+                app.state.registry,
+                "refusal",
+                return_value=Deny("private-value"),
+            ) as refusal:
+                failed = await client.call_tool("tools_add", args)
+                refusal.assert_awaited_once_with(args, None)
+            assert failed.is_error
+            assert "policy_refused" in failed.content[0].text
+            assert "private-value" not in failed.content[0].text
+            assert (
+                await client.call_tool("tools_list", {})
+            ).structured_content == {"items": []}
+
+
+@pytest.mark.asyncio
+async def test_manage_tools_is_opt_in_and_scoped_to_the_connection(tmp_path):
+    async with daemon(tmp_path) as (base, _):
+        url = f"{base}/v1/workspaces/{await create_workspace(base)}/mcp"
+        block = {
+            "source": {"cli": "git"},
+            "expose": {"cli": "vcs", "mcp": True},
+        }
+        args = {"tools": {"repo": block}}
+        async with (
+            Client(f"{url}?calls=all&manage_tools=true") as manager,
+            Client(f"{url}?calls=all") as reader,
+        ):
+            names = {t.name for t in (await manager.list_tools()).tools}
+            assert {"tools_add", "tools_remove", "vfs_read"} <= names
+            for op, body in [
+                ("tools_add", args),
+                ("tools_remove", {"name": "repo"}),
+            ]:
+                with pytest.raises(MCPError, match="not found"):
+                    await reader.call_tool(op, body)
+            assert not (await manager.call_tool("tools_add", args)).is_error
+            assert (await manager.call_tool("tools_add", args)).is_error
+            result = await reader.call_tool("tools_list", {})
+            payload = json.loads(result.content[0].text)
+            assert result.structured_content == payload
+            assert [row["name"] for row in payload["items"]] == ["repo"]
+            query = {"query": "vcs version", "mcp": True, "limit": 1}
+            match = await reader.call_tool("tools_search", query)
+            (row,) = match.structured_content["items"]
+            assert row["mcp"] == "mcp__repo__version" and "cli" not in row
+            result = await reader.call_tool(row["mcp"], {})
+            assert result.content[0].text.startswith("git version ")
+            assert (
+                await manager.call_tool("tools_remove", {"name": "vcs"})
+            ).is_error
+            assert not (
+                await manager.call_tool("tools_remove", {"name": "repo"})
+            ).is_error
+            assert (
+                await reader.call_tool("tools_search", query)
+            ).structured_content == {"items": []}
+        async with httpx.AsyncClient() as http:
+            for value in ("yes", "false&manage_tools=true"):
+                refused = await http.post(
+                    f"{url}?manage_tools={value}", json={}
+                )
+                assert refused.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_disconnecting_listener_releases_workspace(
+    tmp_path, monkeypatch
+):
+    async with daemon(tmp_path) as (base, app):
+        workspace_id = await create_workspace(base)
+        ws = app.state.registry.get(workspace_id).runner.ws
+        subscribe = ws.on_tools_changed
+        released = asyncio.Event()
+
+        def track(callback):
+            unsubscribe = subscribe(callback)
+
+            def release():
+                unsubscribe()
+                released.set()
+
+            return release
+
+        monkeypatch.setattr(ws, "on_tools_changed", track)
+        url = f"{base}/v1/workspaces/{workspace_id}/mcp"
+        async with asyncio.timeout(10), Client(url) as client:
+            async with client.listen(tools_list_changed=True) as changes:
+                assert changes.honored.tools_list_changed
+            await released.wait()
+            assert (await client.list_tools()).tools
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "endpoint, workers", [(True, 1), (False, 1), (True, 2)]
+)
+async def test_daemon_ends_subscriptions_before_waiting_for_http(
+    tmp_path, endpoint, workers
+):
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        base = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        server = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            "uvicorn",
+            "mirage.server.daemon:app",
+            "--fd",
+            str(listener.fileno()),
+            "--log-level",
+            "warning",
+            pass_fds=(listener.fileno(),),
+            env={
+                **os.environ,
+                ENV_HOME: str(tmp_path),
+                ENV_GRACEFUL_TIMEOUT: "5" if endpoint else "0",
+                ENV_WORKERS: str(workers),
+                ENV_WORKER_TYPE: "thread",
+            },
+        )
+    try:
+        async with (
+            asyncio.timeout(20),
+            httpx.AsyncClient(base_url=base, timeout=15) as http,
+        ):
+            created = await http.post("/v1/workspaces", json=CONFIG)
+            assert created.status_code == 201, created.text
+            url = f"{base}/v1/workspaces/{created.json()['id']}/mcp"
+            async with (
+                Client(url) as client,
+                client.listen(tools_list_changed=True) as changes,
+                client.listen(prompts_list_changed=True) as other,
+            ):
+                if endpoint:
+                    result = await http.post("/v1/daemon/shutdown")
+                    assert result.json()["pid"] == server.pid
+                else:
+                    server.terminate()
+                assert await anext(changes, None) is None
+                assert await anext(other, None) is None
+                await server.wait()
+                assert not (tmp_path / "daemon.pid").exists()
+    finally:
+        if server.returncode is None:
+            server.kill()
+            await server.wait()
+
+
+@pytest.mark.asyncio
+async def test_draining_refuses_new_subscriptions(tmp_path):
+    async with daemon(tmp_path) as (base, app):
+        url = f"{base}/v1/workspaces/{await create_workspace(base)}/mcp"
+        app.state.registry.draining = True
+        async with httpx.AsyncClient() as http:
+            response = await http.post(
+                url,
+                json={
+                    "jsonrpc": "2.0",
+                    "method": "subscriptions/listen",
+                    "id": 1,
+                    "params": {"notifications": {"toolsListChanged": True}},
+                },
+            )
+        assert response.status_code == 503
+        assert response.json()["error"]["code"] == "shutting_down"
+
+
+@pytest.mark.asyncio
 async def test_an_existing_mcp_session_sees_live_registrations(tmp_path):
     async with daemon(tmp_path) as (base, _):
         root = f"/v1/workspaces/{await create_workspace(base)}"
         async with (
+            asyncio.timeout(10),
             Client(f"{base}{root}/mcp") as client,
+            client.listen(tools_list_changed=True) as changes,
             httpx.AsyncClient(base_url=base) as http,
         ):
             name = "mcp__repo__version"
@@ -154,9 +352,18 @@ async def test_an_existing_mcp_session_sees_live_registrations(tmp_path):
                 f"{root}/tools", json={"tools": {"repo": block}}
             )
             assert r.status_code == 204, r.text
+            assert isinstance(await anext(changes), ToolsListChanged)
             assert name in [t.name for t in (await client.list_tools()).tools]
             result = await client.call_tool(name, {})
             assert result.content[0].text.startswith("git version ")
+            removed = await http.delete(f"{root}/tools/repo")
+            assert removed.status_code == 204
+            assert isinstance(await anext(changes), ToolsListChanged)
+            assert name not in [
+                t.name for t in (await client.list_tools()).tools
+            ]
+            with pytest.raises(MCPError, match="not found"):
+                await client.call_tool(name, {})
 
 
 @pytest.mark.asyncio
@@ -200,7 +407,7 @@ async def test_calls_all_serves_the_vfs_calls_and_explain(tmp_path):
             doctor = await client.call_tool("doctor", {})
         async with httpx.AsyncClient() as http:
             refused = await http.post(f"{url}?calls=some", json={})
-    assert len(names) == 31 and "doctor" in names
+    assert len(names) == 33 and "doctor" in names
     assert [
         f["check"] for f in json.loads(doctor.content[0].text)["items"]
     ] == ["reachable"]
@@ -252,7 +459,7 @@ async def test_the_endpoint_sits_behind_auth(tmp_path, monkeypatch):
             async with Client(transport) as client:
                 tools = (await client.list_tools()).tools
     assert refused.status_code == 401
-    assert len(tools) == 7
+    assert len(tools) == 9
 
 
 @pytest.mark.asyncio

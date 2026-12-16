@@ -14,7 +14,7 @@
 
 import { Client, StreamableHTTPClientTransport, type Progress } from '@modelcontextprotocol/client'
 import { McpServer } from '@modelcontextprotocol/server'
-import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
+import { serveStdio, StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { VERSION } from '@struktoai/mirage-core/version'
 import { traceHeaders } from '../env.ts'
 
@@ -32,7 +32,16 @@ export class McpRelay {
   constructor(private readonly upstream: Client) {
     this.server = new McpServer({ name: 'mirage', version: VERSION })
     const inner = this.server.server
-    inner.registerCapabilities({ tools: {} })
+    const changes = upstream.getServerCapabilities()?.tools?.listChanged === true
+    inner.registerCapabilities({ tools: changes ? { listChanged: true } : {} })
+    if (changes) {
+      upstream.setNotificationHandler('notifications/tools/list_changed', () =>
+        inner.sendToolListChanged(),
+      )
+      inner.onclose = () => {
+        upstream.removeNotificationHandler('notifications/tools/list_changed')
+      }
+    }
     inner.setRequestHandler('tools/list', (request) => this.upstream.listTools(request.params))
     inner.setRequestHandler('tools/call', async (request, ctx) => {
       const token = ctx.mcpReq._meta?.progressToken
@@ -90,7 +99,10 @@ export class McpRelay {
  * refreshed while the relay runs is sent; an empty one sends none.
  */
 export async function relayStdio(url: string, token: () => Promise<string>): Promise<void> {
-  const upstream = new Client({ name: 'mirage', version: VERSION })
+  const upstream = new Client(
+    { name: 'mirage', version: VERSION },
+    { versionNegotiation: { mode: 'auto' } },
+  )
   const authProvider = {
     token: async (): Promise<string | undefined> => {
       const bearer = await token()
@@ -104,12 +116,25 @@ export async function relayStdio(url: string, token: () => Promise<string>): Pro
     }),
   )
   try {
-    const { server } = new McpRelay(upstream)
-    const closed = new Promise<void>((resolve) => {
-      server.server.onclose = resolve
-    })
-    await server.connect(new StdioServerTransport())
-    await closed
+    if (
+      upstream.getProtocolEra() === 'modern' &&
+      upstream.getServerCapabilities()?.tools?.listChanged
+    ) {
+      await upstream.listen({ toolsListChanged: true })
+    }
+    const transport = new StdioServerTransport()
+    const handle = serveStdio(() => new McpRelay(upstream).server, { transport })
+    try {
+      await new Promise<void>((resolve) => {
+        const closed = transport.onclose
+        transport.onclose = () => {
+          closed?.()
+          resolve()
+        }
+      })
+    } finally {
+      await handle.close()
+    }
   } finally {
     await upstream.close()
   }

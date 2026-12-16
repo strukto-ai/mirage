@@ -29,6 +29,27 @@ import { SystemClock, type Clock } from '../../utils/clock.ts'
 import type { CLIEntry, CLIInstall, MCPInstall } from './types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 
+export function toolName(install: CLIInstall | MCPInstall): string {
+  return 'cli' in install ? (install.sourceName ?? install.name) : install.name
+}
+
+export function checkSourceName(name: string): void {
+  if (!name || /\s/.test(name))
+    throw new Error(`invalid tool source name: '${name}' must be a single word`)
+  if (name === '.' || name === '..' || name.includes('/'))
+    throw new Error(`invalid tool source name: '${name}'`)
+}
+
+export function checkExposure(
+  name: string,
+  shell: string | boolean,
+  codeMode: boolean,
+  mcp: boolean,
+): void {
+  if (!shell && !codeMode && !mcp)
+    throw new Error(`tools entry '${name}': expose at least one of cli, mcp or code_mode`)
+}
+
 /**
  * Installed CLIs and MCP servers sharing one namespace and lifecycle.
  *
@@ -88,13 +109,13 @@ export class CLIRegistry {
   /** Install prepared entries synchronously during setup or a live update. */
   installEntries(entries: Readonly<Record<string, CLIEntry>>): void {
     for (const [cliName, entry] of Object.entries(entries)) {
-      const [specOrKey, cliConfig, codeMode, mcp, shellEnabled] = entry
+      const [specOrKey, cliConfig, codeMode, mcp, shell, alias] = entry
       if (typeof specOrKey !== 'string' && 'tools' in specOrKey) {
         this.installMcp(cliName, specOrKey, cliConfig ?? {}, codeMode, mcp)
         continue
       }
       const cliSpec = typeof specOrKey === 'string' ? cliSpecFor(specOrKey) : specOrKey
-      this.install(cliName, cliSpec, cliConfig, codeMode, mcp, shellEnabled)
+      this.install(alias ?? cliName, cliSpec, cliConfig, codeMode, mcp, shell, cliName)
     }
   }
 
@@ -129,9 +150,11 @@ export class CLIRegistry {
     codeMode = spec.program === null,
     mcp = false,
     shellEnabled = true,
+    sourceName: string | undefined = spec.mcp?.server,
   ): CLIInstall {
-    this.checkInstall(name, codeMode, mcp, false)
+    this.checkInstall(name, codeMode, mcp, false, sourceName)
     if (typeof shellEnabled !== 'boolean') throw new Error(`CLI '${name}': shell must be a boolean`)
+    checkExposure(name, shellEnabled, codeMode, mcp)
     const validated = this.validateConfig(name, spec, config)
     const install: CLIInstall = {
       name,
@@ -139,6 +162,7 @@ export class CLIRegistry {
       config: validated,
       accessor: spec.accessor(validated),
       shellEnabled,
+      ...(sourceName !== undefined && sourceName !== name ? { sourceName } : {}),
       activity: new Activity(),
       codeMode,
       mcp,
@@ -156,6 +180,7 @@ export class CLIRegistry {
     mcp = true,
   ): MCPInstall {
     this.checkInstall(name, codeMode, mcp, true)
+    checkExposure(name, false, codeMode, mcp)
     let validated: MCPConfig
     try {
       validated = parseMCPConfig(config ?? {})
@@ -177,9 +202,25 @@ export class CLIRegistry {
     return install
   }
 
-  private checkInstall(name: string, codeMode: boolean, mcp: boolean, native: boolean): void {
+  bySource(name: string): CLIInstall | MCPInstall | undefined {
+    for (const install of this.installs.values()) {
+      if (toolName(install) === name) return install
+    }
+    return undefined
+  }
+
+  private checkInstall(
+    name: string,
+    codeMode: boolean,
+    mcp: boolean,
+    native: boolean,
+    sourceName?: string,
+  ): void {
     const kind = native ? 'MCP server' : 'CLI'
     if (this.installs.has(name)) throw new Error(`${kind} name '${name}' is already installed`)
+    const key = sourceName ?? name
+    checkSourceName(key)
+    if (this.bySource(key)) throw new Error(`tool '${key}' is already installed`)
     this.checkName(name, kind)
     if (typeof codeMode !== 'boolean')
       throw new Error(`${kind} '${name}': codeMode must be a boolean`)
@@ -313,13 +354,15 @@ export class CLIRegistry {
    * on it and their output streams are done; its head word stops resolving
    * (127) at once.
    */
-  async uninstall(name: string): Promise<void> {
+  async uninstall(name: string, changed?: () => void): Promise<void> {
     const install = this.installs.get(name)
     if (install === undefined) {
       throw new Error(`CLI name '${name}' is not installed`)
     }
     this.installs.delete(name)
-    await this.track(install, retire(install, this.shutdown.signal))
+    const closing = this.track(install, retire(install, this.shutdown.signal))
+    changed?.()
+    await closing
   }
 
   /**
@@ -355,19 +398,23 @@ export class CLIRegistry {
     return tracked
   }
 
-  /** Resolve one otherwise hidden install in a tool's literal command. */
+  /** Bind a tool's literal command to its original install, even if hidden. */
   forCall(install: CLIInstall): CLIRegistry {
     const view = Object.create(this) as CLIRegistry
     view.invoked = install
     return view
   }
 
+  /** The head reserved for this tool call, even after removal. */
+  get invokedName(): string | undefined {
+    return this.invoked?.name
+  }
+
   /** Look up an installation by head word. */
   get(name: string): CLIInstall | null {
     const install = this.installs.get(name)
-    return install !== undefined &&
-      'cli' in install &&
-      (install.shellEnabled !== false || install === this.invoked)
+    if (this.invoked?.name === name) return install === this.invoked ? this.invoked : null
+    return install !== undefined && 'cli' in install && install.shellEnabled !== false
       ? install
       : null
   }

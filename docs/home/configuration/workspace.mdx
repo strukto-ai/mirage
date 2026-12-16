@@ -30,7 +30,7 @@ saved on the server takes the same document.
 | `mounts` | Virtual prefixes and their VFSs. See [Mount settings](#mount-settings). |
 | `mode` | Default mount access: `read`, `write` or `exec`. YAML defaults to `write`, the `Workspace` constructors to `read`. |
 | `read`, `write` | Default [read and write behavior](/home/setup/vfs#read-and-write-behavior) for every mount. |
-| `tools` | [Register tools](#tools) once and choose which appear in the shell, over MCP or in Code Mode. |
+| `tools` | [Add tools](#tools) once and choose which appear in the shell, over MCP or in Code Mode. |
 | `machines` | The [machines](/home/setup/machine/overview) programs run on. |
 | `route_policy` | Which [machine](/home/policy/route-machine) a line runs on. |
 | `code_mode` | How programs receive results. Defaults to `codex`. See [Code Mode](/home/setup/cli/code-mode#what-a-call-returns) for `claude_code`. |
@@ -154,21 +154,28 @@ Here `wiki` is the shell command for DeepWiki. The [orders file](/home/setup/cli
 creates an `orders` command and one MCP tool per function. A program can
 call both registrations through [Code Mode](/home/setup/cli/code-mode).
 
-**Add tools to a running workspace**
+**Add or remove tools in a running workspace**
 
-Skip this step for tools already in `workspace.yaml`. To add new tools
-without restarting sessions, use the same keys, including `expose.code_mode`.
+The key under `tools` identifies the source. Choose a name without spaces
+or slashes. The names `.` and `..` are reserved. In the example above, use
+`deepwiki` to manage the source and `wiki` to run it in the shell.
+Skip the add step for tools already in `workspace.yaml`.
 
-| Interface | Add tools |
-| --- | --- |
-| [Host CLI](/home/access/cli#register-tools) | `mirage workspace register-tools tools.yaml -w demo` with a file containing only `tools` |
-| [Python](/python/access/in-app#register-tools) | `await ws.register_tools(tools)` with the map under `tools` |
-| [TypeScript](/typescript/access/in-app#register-tools) | `await ws.registerTools(tools)` with the map under `tools` |
-| [HTTP](/home/access/http#register-tools) | `POST /v1/workspaces/{workspace_id}/tools` with a `{"tools": {...}}` body |
+| Interface | Add tools | Remove a source |
+| --- | --- | --- |
+| [CLI](/home/access/cli#add-tools) | `mirage workspace tools add -f tools.yaml -w demo` | `mirage workspace tools remove deepwiki -w demo` |
+| [Python](/python/access/in-app#add-tools) | `await ws.add_tools(tools)` | `await ws.remove_tool("deepwiki")` |
+| [TypeScript](/typescript/access/in-app#add-tools) | `await ws.addTools(tools)` | `await ws.removeTool('deepwiki')` |
+| [HTTP](/home/access/http#add-tools) | `POST /v1/workspaces/demo/tools` | `DELETE /v1/workspaces/demo/tools/deepwiki` |
+| [MCP with management enabled](/home/access/mcp#manage-workspace-tools) | `tools_add` with `{"tools": {...}}` | `tools_remove` with `{"name":"deepwiki"}` |
+
+Use a single `tools` block in the CLI file, HTTP body or MCP arguments. Pass the map
+inside that block to the SDK. One source may expose many operations.
+Removing it withdraws them all.
 
 Existing and future sessions see the new tools according to their
 profiles. If any entry fails, Mirage adds none of the entries. Live
-registration leaves the saved configuration unchanged. Put tools in
+changes leave the saved configuration unchanged. Put tools in
 `workspace.yaml` to keep them across restarts.
 
 Migrating an existing workspace? Move entries from `clis` and `mcp_servers`
@@ -184,11 +191,13 @@ settings into `expose`. For an MCP server, put its URL in `source.mcp`.
 | [`script: ./hello.py`](/home/setup/cli/new#script-clis) | On | Off | On |
 | `program: /usr/bin/reports` | On | Off | Off |
 
+Enable at least one interface per source. Omitted settings use the defaults above.
+
 - `expose.cli` accepts `true` for the registration name, a string for a
   different command name, or `false` to hide the command from the shell.
 - `expose.mcp` controls [individual tools](/home/access/mcp#individual-tools)
   in `mirage mcp`, HTTP and `session.tools.mcp`.
-- `expose.code_mode` controls availability in programs and tool search.
+- `expose.code_mode` controls availability in programs and their tool search.
   The workspace’s top-level `code_mode` chooses the result format.
 - `config` holds source-specific options such as `auth` and `flags` for an
   MCP server or `base_url` and `tags` for OpenAPI. Snapshots keep URLs and
@@ -228,9 +237,14 @@ the shell can still find a program named `reports` on the container’s
 
 A snapshot saves tool definitions and redacts credentials such as
 `auth.token`. To supply fresh credentials on HTTP load or clone, repeat
-each affected registration under `override.tools`. Include its original
-key, `source`, full `config` and any `expose.cli` alias. For example,
-keep the key `deepwiki` and the alias `wiki` together.
+each affected source under `override.tools` with its original key,
+`source` and full `config`. For example, use `deepwiki`. The snapshot
+already includes the `wiki` shell alias.
+
+Snapshot format v9 stores the source key, command alias and shell visibility
+separately. This keeps command policies in effect even for hidden aliases.
+If you have a v8 snapshot, regenerate it from the original workspace with
+`mirage workspace snapshot` before restoring.
 
 Snapshots omit machines and runtimes. Workspaces cloned or loaded over
 HTTP cannot run Code Mode, scripts, Python functions or machine programs.

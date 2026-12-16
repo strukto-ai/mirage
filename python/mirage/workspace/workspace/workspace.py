@@ -13,13 +13,13 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-import copy
 import dataclasses
 import errno
 import logging
 import shutil
 import socket
 import tempfile
+import threading
 from collections import deque
 from collections.abc import (
     AsyncIterator,
@@ -234,6 +234,7 @@ from mirage.workspace.cli.functions import (
     installed_functions,
     visible_functions,
 )
+from mirage.workspace.cli.registry import check_exposure, check_source_name
 from mirage.workspace.cli.types import (
     CLIEntry,
     CLIInstall,
@@ -310,7 +311,9 @@ from mirage.workspace.snapshot.state import (
 from mirage.workspace.snapshot.tar_io import Writable
 from mirage.workspace.snapshot.utils import QUIESCE_SECONDS
 from mirage.workspace.store import WorkspaceStateStore
+from mirage.workspace.tools.catalog import ToolEntry, tool_catalog
 from mirage.workspace.tools.constants import INTERPRETERS
+from mirage.workspace.tools.errors import ToolNotFoundError
 from mirage.workspace.tools.file_version import FileVersionTracker
 from mirage.workspace.tools.tool_operations import MirageToolOperations
 from mirage.workspace.workspace.build import resolve_control_stores
@@ -590,6 +593,8 @@ class Workspace:
         self._line_budget = YieldBudget()
         self._lines: dict[asyncio.Event, tuple[str | None, asyncio.Event]] = {}
         self._shell_executions: dict[ShellExecution, None] = {}
+        self._tool_listeners: dict[int, Callable[[], None]] = {}
+        self._tool_listener_lock = threading.Lock()
         self._admitting = asyncio.Event()
         self._admitting.set()
         self._capture_lock = asyncio.Lock()
@@ -1557,18 +1562,24 @@ class Workspace:
         entry.trees_changed = self._trees_changed
         if handed:
             self._restate_trees(self._grammars())
+        self._tools_changed()
         return entry
 
     async def unmount(self, prefix: str) -> None:
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
+
+        def unmounted(normalized: str) -> None:
+            self._documents.views.pop(normalized.rstrip("/"), None)
+            self._tools_changed()
+
         await unmount_prefix(
             self._registry,
             prefix,
             lambda: self._shutting_down,
             self._shared_mounts,
+            unmounted,
         )
-        self._documents.views.pop(prefix.rstrip("/") or "/", None)
 
     def set_mount_mode(self, prefix: str, mode: MountMode) -> None:
         """Change an exact mount's ceiling, retaining data and session caps.
@@ -1584,6 +1595,7 @@ class Workspace:
         entry.mode = mode
         self._registry.rows_changed()
         self._registry.changes.note(entry.prefix)
+        self._tools_changed()
 
     def add_fuse_mount(
         self,
@@ -1622,7 +1634,41 @@ class Workspace:
     def kernel_backends(self) -> dict[str, MountBackend]:
         return self._kernel_mounts.backends
 
-    async def register_tools(
+    def on_tools_changed(
+        self, callback: Callable[[], None]
+    ) -> Callable[[], None]:
+        """Track changes to tools, mounts, machines and profiles, plus closure.
+
+        Args:
+            callback (Callable[[], None]): synchronous listener called on the
+                thread that changed the workspace.
+
+        Returns:
+            Callable[[], None]: unsubscribe the listener.
+        """
+        with self._tool_listener_lock:
+            if self._shutting_down:
+                raise RuntimeError("Workspace is closed")
+            self._tool_listeners[id(callback)] = callback
+
+        def unsubscribe() -> None:
+            with self._tool_listener_lock:
+                self._tool_listeners.pop(id(callback), None)
+
+        return unsubscribe
+
+    def _tools_changed(self) -> None:
+        with self._tool_listener_lock:
+            listeners = tuple(self._tool_listeners.values())
+            if self._shutting_down:
+                self._tool_listeners.clear()
+        for callback in listeners:
+            try:
+                callback()
+            except Exception:
+                logger.debug("tool change listener failed")
+
+    async def add_tools(
         self,
         tools: Mapping[str, Any],
         *,
@@ -1651,6 +1697,20 @@ class Workspace:
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
         await self._registry.clis.extend(entries, self._trees_changed)
+        self._tools_changed()
+
+    async def remove_tool(self, name: str) -> None:
+        """Remove one source and all its interfaces from every session.
+
+        Args:
+            name (str): the original key in the workspace tools map.
+        """
+        if self._shutting_down:
+            raise RuntimeError("Workspace is closed")
+        install = self._registry.clis.by_source(name)
+        if install is None:
+            raise ToolNotFoundError(f"tool {name!r} is not installed")
+        await self.unregister_cli(install.name)
 
     def register_cli(
         self,
@@ -1696,6 +1756,7 @@ class Workspace:
             shell_enabled=shell,
         )
         self._restate_trees(grammars)
+        self._tools_changed()
         return install
 
     async def register_mcp(
@@ -1718,6 +1779,8 @@ class Workspace:
         """
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
+        check_source_name(name)
+        check_exposure(name, cli is not None, code_mode, mcp)
         if cli is None:
             self._registry.clis.check_name(name, "MCP server")
         source = await run_with_network(
@@ -1740,20 +1803,21 @@ class Workspace:
             name, source, config, code_mode=code_mode, mcp=mcp
         )
         self._restate_trees(grammars)
+        self._tools_changed()
         return install
 
     async def unregister_mcp(self, name: str) -> None:
         """Disconnect an MCP server and close its client.
 
         Args:
-            name (str): the registered name or its configured shell alias.
+            name (str): the original MCP server name.
         """
-        install = self._registry.clis.registration(name)
+        install = self._registry.clis.by_source(name)
         if install is None or (
             isinstance(install, CLIInstall) and install.cli.mcp is None
         ):
             raise KeyError(f"MCP server {name!r} is not registered")
-        await self.unregister_cli(name)
+        await self.unregister_cli(install.name)
 
     async def unregister_cli(self, name: str) -> None:
         """Remove an installed CLI and close its accessor; its head word
@@ -1764,7 +1828,7 @@ class Workspace:
         """
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
-        await self._registry.clis.uninstall(name)
+        await self._registry.clis.uninstall(name, self._tools_changed)
 
     def clis(self) -> dict[str, CLIInstall]:
         """Snapshot of the installed CLIs keyed by head word."""
@@ -2117,7 +2181,9 @@ class Workspace:
         """
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
-        return self._runtimes.add(name, spec)
+        runtime = self._runtimes.add(name, spec)
+        self._tools_changed()
+        return runtime
 
     async def remove_machine(self, name: str) -> None:
         """Remove a machine, closing its engine once its runs finish.
@@ -2127,7 +2193,7 @@ class Workspace:
         """
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
-        await self._runtimes.remove(name)
+        await self._runtimes.remove(name, self._tools_changed)
 
     @property
     def _cwd(self) -> str:
@@ -2456,6 +2522,7 @@ class Workspace:
         # close lists. Keep _closed separate so runtime journals can still
         # dispatch.
         self._closing = True
+        self._tools_changed()
         self._diff_pool.stop()
         executions = list(self._shell_executions)
         for execution in executions:
@@ -3487,6 +3554,7 @@ class Workspace:
         session = await self._session_mgr.set_profile(session_id, compiled)
         self.process_table.revoke_session(session_id)
         self._registry.changes.note("/")
+        self._tools_changed()
         return session
 
     def list_sessions(self) -> list[SessionState]:
@@ -4114,6 +4182,7 @@ class Workspace:
             await self._session_mgr.close(session_id)
         finally:
             if was_open and not self._session_mgr.has(session_id):
+                self._tools_changed()
                 self._tools.pop(session_id, None)
                 self._reads.pop(session_id, None)
                 self._registry.stored.pop(session_id, None)
@@ -4463,6 +4532,7 @@ class Workspace:
         stream: Literal[False] = False,
         session: SessionState | None = None,
         machine: str | None = None,
+        cli_call: CLIInvocation | None = None,
     ) -> IOResult: ...
 
     @overload
@@ -4571,7 +4641,7 @@ class Workspace:
                 ``bash -c``) that the line starts its own in, where its
                 caller's ``jobs`` and ``wait`` never see them; None for
                 the session's.
-            cli_call: Internal. The literal command bound to a tool-only
+            cli_call: Internal. The literal command bound to the original
                 install for a single Code Mode or MCP call.
             session: Internal. The exact session the line runs on, an
                 unregistered fork of ``session_id``'s included, as an
@@ -4700,27 +4770,9 @@ class Workspace:
                 else set_current_session(session, self._session_mgr)
             )
             try:
-                execution = self._execute_env()
-                if cli_call is not None:
-                    # Only this literal line gets the install. A nested
-                    # shell re-enters with the workspace's normal registry.
-                    install = self._registry.clis.registration(
-                        cli_call.argv[0]
-                    )
-                    if (
-                        not isinstance(install, CLIInstall)
-                        or install.activity is not cli_call.activity
-                    ):
-                        return IOResult(
-                            exit_code=127, stderr=b"tool unavailable\n"
-                        )
-                    execution.registry = copy.copy(self._registry)
-                    execution.registry.clis = self._registry.clis.for_call(
-                        install
-                    )
                 run = partial(
                     execute_line,
-                    execution,
+                    self._execute_env(),
                     command,
                     session_id,
                     stdin,
@@ -4731,7 +4783,7 @@ class Workspace:
                     routing_decision,
                     handed,
                     frame,
-                    argv=cli_call.argv if cli_call is not None else None,
+                    cli_call=cli_call,
                     sink=sink,
                     call_stack=call_stack,
                     line_handle=line_handle,
@@ -4826,11 +4878,7 @@ class Session:
     async def _cli_shell(
         self, line: str, call: CLIInvocation | None = None
     ) -> IOResult:
-        if call is None:
-            return await self.shell(line)
-        if self._ws._shutting_down:
-            raise RuntimeError("Workspace is closed")
-        return await self._ws._shell(line, self.session_id, cli_call=call)
+        return await self._ws.shell(line, self.session_id, cli_call=call)
 
     async def _call_mcp(
         self, function: CLIFunction, arguments: Mapping[str, JsonValue]
@@ -4849,6 +4897,11 @@ class Session:
                 reset_caller(token)
 
         return await self._ws._run_top_level(self.session_id, None, call)
+
+    def _tool_catalog(self) -> list[ToolEntry]:
+        return tool_catalog(
+            self._ws.registry, self.state, self.code_runtimes()
+        )
 
     def cli_functions(
         self, target: Literal["code", "mcp"]

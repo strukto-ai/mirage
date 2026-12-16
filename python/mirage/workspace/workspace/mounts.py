@@ -374,6 +374,7 @@ async def unmount_prefix(
     prefix: str,
     is_shutting_down: Callable[[], bool],
     shared_mounts: set[int],
+    on_unmount: Callable[[str], None],
 ) -> None:
     """Remove one mount and close its VFS.
 
@@ -389,6 +390,8 @@ async def unmount_prefix(
         prefix (str): the mount's virtual prefix.
         is_shutting_down: live admission check after asynchronous cleanup.
         shared_mounts: instances owned by another workspace.
+        on_unmount (Callable[[str], None]): publish the detached prefix
+            before waiting for admitted calls to finish.
 
     Raises:
         ValueError: the prefix names a permanent mount.
@@ -437,6 +440,7 @@ async def unmount_prefix(
             task.exception()
 
     closing.add_done_callback(release)
+    on_unmount(norm)
     await asyncio.shield(closing)
 
 

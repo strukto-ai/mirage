@@ -76,6 +76,7 @@ async function deleteWorkspace(client: DaemonClient, workspaceId: string): Promi
  * holds; a created workspace with no `workspace_id` in its config is
  * deleted when the relay ends (see `deleteWorkspace`). A named session
  * must exist. `allCalls` asks the MCP endpoint for the VFS calls too.
+ * `manageTools` requests tools_add and tools_remove over MCP.
  */
 export async function relayWorkspace(
   path: string | undefined,
@@ -83,7 +84,7 @@ export async function relayWorkspace(
   session: string | undefined,
   endpoint: 'mcp' | 'rpc',
   relay: (url: string, token: () => Promise<string>) => Promise<void>,
-  allCalls = false,
+  options: { allCalls?: boolean; manageTools?: boolean } = {},
 ): Promise<void> {
   const client = makeClient()
   try {
@@ -108,7 +109,8 @@ export async function relayWorkspace(
   const workspacePath = `/v1/workspaces/${encodeURIComponent(workspaceId)}`
   const query = new URLSearchParams()
   if (session !== undefined) query.set('session_id', session)
-  if (allCalls) query.set('calls', 'all')
+  if (options.allCalls) query.set('calls', 'all')
+  if (options.manageTools) query.set('manage_tools', 'true')
   const suffix = query.size === 0 ? '' : `?${query.toString()}`
   const url = `${client.settings.url}${workspacePath}/${endpoint}${suffix}`
   let refusal: string | undefined
@@ -146,13 +148,14 @@ export function registerMcpCommand(program: Command): void {
     .option('-w, --workspace <id>', 'Serve this daemon workspace instead of loading a config')
     .option('-s, --session <id>', "Session the tools act as; the workspace's default when absent")
     .option('--all-calls', 'Also serve each VFS call as a tool, and explain')
+    .option('--manage-tools', 'Allow MCP clients to add and remove workspace tool sources')
     .description("Serve a Mirage workspace's MCP tools over stdio.")
     .action(mcpCmd)
 }
 
 async function mcpCmd(
   config: string | undefined,
-  options: { workspace?: string; session?: string; allCalls?: boolean },
+  options: { workspace?: string; session?: string; allCalls?: boolean; manageTools?: boolean },
 ): Promise<void> {
   if (options.workspace !== undefined && config !== undefined) {
     fail('pass a config or --workspace, not both', 2)
@@ -166,12 +169,5 @@ async function mcpCmd(
     }
   }
   const { relayStdio } = await import('@struktoai/mirage-server/mcp')
-  await relayWorkspace(
-    path,
-    options.workspace,
-    options.session,
-    'mcp',
-    relayStdio,
-    options.allCalls === true,
-  )
+  await relayWorkspace(path, options.workspace, options.session, 'mcp', relayStdio, options)
 }

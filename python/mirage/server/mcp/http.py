@@ -27,6 +27,8 @@ from mcp.types import (
     CallToolResult,
     ListToolsResult,
     PaginatedRequestParams,
+    SubscriptionsListenRequestParams,
+    SubscriptionsListenResult,
 )
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -47,10 +49,15 @@ from mirage.server.mcp.server import MirageMcpServer
 from mirage.server.metrics import refused
 from mirage.server.registry import WorkspaceEntry, WorkspaceRegistry
 from mirage.server.requests import RequestTable
+from mirage.server.routers.workspaces import (
+    add_workspace_tools,
+    remove_workspace_tool,
+)
 from mirage.types import JsonValue
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.tools.io_text import io_to_str
-from mirage.workspace.tools.tool_operations import ToolResult
+from mirage.workspace.tools.tool_operations import MCPTool, ToolResult
+from mirage.workspace.tools.types import ToolMatch, ToolSourceSummary
 from mirage.workspace.workspace import Session
 
 MCP_PATH = "/v1/workspaces/{workspace_id}/mcp"
@@ -133,6 +140,21 @@ class DaemonToolOperations(McpToolOperations):
             return ToolResult(job.error or "shell failed", True)
         return answers[0]
 
+    async def execute(
+        self, tool: MCPTool, arguments: Mapping[str, Any]
+    ) -> ToolResult:
+        """Run the validated registration on its workspace loop.
+
+        Args:
+            tool (MCPTool): the session-bound operation resolved before validation.
+            arguments (Mapping[str, Any]): the tool's input.
+        """
+
+        async def on_loop() -> ToolResult:
+            return await tool.execute(arguments)
+
+        return await self._entry.runner.call(on_loop())
+
     async def call(
         self, name: str, arguments: Mapping[str, Any]
     ) -> ToolResult:
@@ -154,6 +176,34 @@ class DaemonToolOperations(McpToolOperations):
             ).tools.call(name, arguments)
 
         return await self._entry.runner.call(on_loop())
+
+    async def search(
+        self,
+        query: str,
+        *,
+        cli: bool = False,
+        mcp: bool = False,
+        code_mode: bool = False,
+        limit: int = 8,
+    ) -> list[ToolMatch]:
+        """Search the session's operations on the workspace loop.
+
+        Args:
+            query (str): text to find.
+            cli (bool): include matching CLI commands.
+            mcp (bool): include matching standalone MCP tools.
+            code_mode (bool): include matching Code Mode functions.
+            limit (int): maximum matches.
+        """
+        return await self._entry.runner.call(
+            super().search(
+                query, cli=cli, mcp=mcp, code_mode=code_mode, limit=limit
+            )
+        )
+
+    async def list(self) -> list[ToolSourceSummary]:
+        """Read the session's visible sources on the workspace loop."""
+        return await self._entry.runner.call(super().list())
 
     async def offered(self) -> tuple[str, ...]:
         """The tools the session can use, read on the workspace's loop,
@@ -196,6 +246,28 @@ class DaemonMcpServer(MirageMcpServer):
             all_calls=all_calls,
         )
         self._entry = entry
+
+    def _can_manage(self, ctx: ServerRequestContext[dict[str, Any]]) -> bool:
+        request = ctx.request
+        return (
+            isinstance(request, Request)
+            and request.query_params.get("manage_tools") == "true"
+        )
+
+    async def _change_tools(
+        self,
+        ctx: ServerRequestContext[dict[str, Any]],
+        name: str,
+        arguments: dict[str, Any],
+    ) -> None:
+        if not isinstance(ctx.request, Request):
+            raise MCPError(INVALID_REQUEST, "not an HTTP request")
+        if name == "tools_add":
+            await add_workspace_tools(ctx.request, self._entry.id, arguments)
+        else:
+            await remove_workspace_tool(
+                ctx.request, self._entry.id, arguments["name"]
+            )
 
     async def hop(self, work: Coroutine[Any, Any, T]) -> T:
         """Run a Session call on the workspace's loop.
@@ -245,6 +317,7 @@ class McpEndpoint:
             version=__version__,
             on_list_tools=self.list_tools,
             on_call_tool=self.call_tool,
+            on_subscriptions_listen=self._listen,
         )
         self._manager = StreamableHTTPSessionManager(
             app=self.server, stateless=True
@@ -259,9 +332,8 @@ class McpEndpoint:
     ) -> None:
         """Serve one MCP request over streamable HTTP.
 
-        The endpoint is stateless, so it has no stream for the server to
-        push on: ``GET`` answers 405, as ``DELETE`` does, the same on
-        both hosts.
+        Clients subscribe with a ``subscriptions/listen`` POST. Legacy
+        standalone GET streams and DELETE are unavailable.
 
         Args:
             scope (Scope): the ASGI scope.
@@ -269,7 +341,7 @@ class McpEndpoint:
             send (Send): the ASGI send channel.
         """
         if scope["method"] == "GET":
-            refused = JSONResponse(
+            response = JSONResponse(
                 {
                     "jsonrpc": "2.0",
                     "error": {
@@ -280,17 +352,26 @@ class McpEndpoint:
                 },
                 status_code=405,
             )
-            await refused(scope, receive, send)
+            await response(scope, receive, send)
             return
         request = Request(scope, receive)
         workspace_id = request.path_params["workspace_id"]
+        manage = request.query_params.getlist("manage_tools")
+        if manage and manage not in (["true"], ["false"]):
+            response = HttpError(
+                ErrorCode.INVALID_VALUE,
+                "manage_tools must be true or false",
+                param="manage_tools",
+            ).response()
+            await response(scope, receive, send)
+            return
         if request.query_params.get("calls", "tools") not in CALLS:
-            refused = HttpError(
+            response = HttpError(
                 ErrorCode.INVALID_VALUE,
                 "calls must be one of tools, all",
                 param="calls",
             ).response()
-            await refused(scope, receive, send)
+            await response(scope, receive, send)
             return
         try:
             served = await self._served_for(
@@ -320,6 +401,14 @@ class McpEndpoint:
         calls = []
         for message in rpc_messages(body):
             params = message.get("params")
+            if (
+                message.get("method") == "subscriptions/listen"
+                and self._jobs.draining
+            ):
+                refused("shutting_down")
+                raise HttpError(
+                    ErrorCode.SHUTTING_DOWN, "server is shutting down"
+                )
             if message.get("method") == "notifications/cancelled":
                 if isinstance(params, dict):
                     self.inflight.cancel(
@@ -562,6 +651,16 @@ class McpEndpoint:
         """
         target = await self._context_target(ctx)
         return await target.list_tools(ctx, params)
+
+    async def _listen(
+        self,
+        ctx: ServerRequestContext[dict[str, Any]],
+        params: SubscriptionsListenRequestParams,
+    ) -> SubscriptionsListenResult:
+        target = await self._context_target(ctx)
+        return await target.server.listen(
+            ctx, params, stopping=self._jobs.shutdown_event
+        )
 
     async def call_tool(
         self,

@@ -46,7 +46,7 @@ and set `USE_DEEPWIKI = False`. The [Python and TypeScript examples](/home/examp
 compare individual calls and Code Mode.
 
 If your workspace already has a runtime, add DeepWiki with
-[`mirage workspace register-tools`](/home/access/cli#register-tools).
+[`mirage workspace tools add`](/home/access/cli#add-tools).
 
 ## The code_execute tool
 
@@ -120,8 +120,8 @@ Send `runtime` alongside `code`, or specify the runtime on the CLI with
 
 Use `code_mode(ws)` or `codeMode(ws)` for the workspace’s default session.
 For a separate conversation, bind the tool to a named session.
-[Python](/python/access/in-app#register-tools) and
-[TypeScript](/typescript/access/in-app#register-tools) accept the same
+[Python](/python/access/in-app#add-tools) and
+[TypeScript](/typescript/access/in-app#add-tools) accept the same
 `tools` map as YAML. These examples run in an async function with
 [Monty](/home/setup/runtime/monty#installation) or
 [QuickJS](/home/setup/runtime/quickjs#installation) installed.
@@ -133,7 +133,7 @@ from mirage.runtime.python.monty import MontyRuntime
 
 ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
 tools = {"deepwiki": {"source": {"mcp": "https://mcp.deepwiki.com/mcp"}}}
-await ws.register_tools(tools)
+await ws.add_tools(tools)
 session = await ws.session("research")
 tool = code_mode(session)
 
@@ -148,7 +148,7 @@ const ws = new Workspace({}, {
   machines: { js: { provider: 'in_process', runtime: 'quickjs' } },
 })
 const tools = { deepwiki: { source: { mcp: 'https://mcp.deepwiki.com/mcp' } } }
-await ws.registerTools(tools)
+await ws.addTools(tools)
 const session = await ws.session('research')
 const tool = codeMode(session)
 
@@ -163,9 +163,10 @@ console.log(result.content[0]?.text)
    result to the model. Reuse the same session on later turns.
 3. Call `await ws.close()` when you finish using the workspace.
 
-To offer individual tools too, inspect `list(session.tools.mcp)` in Python
-or `[...session.tools.mcp.keys()]` in TypeScript. Each tool has the same
-fields and an async `execute` handler.
+Call `await session.tools.search("wiki")` in either SDK to see the exact
+names for each available interpreter and any individual MCP tools.
+See [Python](/python/access/in-app#find-and-call-a-tool) or
+[TypeScript](/typescript/access/in-app#find-and-call-a-tool).
 
 Pin a runtime with `code_mode(session, "monty")` or
 `codeMode(session, 'quickjs')`. For OpenAI Agents, see the
@@ -174,18 +175,22 @@ Pin a runtime with `code_mode(session, "monty")` or
 
 ## What becomes a function
 
-[Register a source](/home/configuration/workspace#tools) under `tools`.
+[Add a source](/home/configuration/workspace#tools) under `tools`.
 MCP servers, virtual CLIs, OpenAPI operations, scripts and functions files
 appear in Code Mode by default. Set `expose.code_mode` to `false` to exclude
-one from programs and search. A program on a named machine needs
+one from programs and their search results. A program on a named machine needs
 `expose.code_mode` set to `true`.
 
-| Registration | Python | JavaScript in Codex mode |
+| Source | Python | JavaScript in Codex mode |
 | --- | --- | --- |
 | [MCP server](/home/setup/cli/mcp) named `deepwiki` | `read_wiki_structure` | `tools.mcp__deepwiki__read_wiki_structure` |
 | [OpenAPI spec](/home/setup/cli/openapi) named `github` | `mcp__github__licenses_get` | `tools.mcp__github__licenses_get` |
 | [Functions file](/home/setup/cli/new#function-files) named `orders` | `mcp__orders__quote` | `tools.mcp__orders__quote` |
 | [CLI](/home/setup/clis) command `gh pr list` | `mcp__gh__pr_list` | `tools.mcp__gh__pr_list` |
+
+The key under `tools` determines the generated name. For example, a source
+named `repo` with `expose.cli: vcs` runs as `vcs version` in the shell and
+`tools.mcp__repo__version({})` in JavaScript.
 
 Native MCP calls preserve the server’s arguments. For a CLI, pass the
 long options as keys with underscores. A command with its own argument

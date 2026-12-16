@@ -49,7 +49,7 @@ def test_mcp_help_describes_stdio():
         for param in mcp.params
         for opt in (*param.opts, *param.secondary_opts)
     }
-    assert {"--workspace", "-w", "--session", "-s"} <= opts
+    assert {"--workspace", "-w", "--session", "-s", "--manage-tools"} <= opts
 
 
 def test_missing_config_exits_two(tmp_path, monkeypatch):
@@ -385,6 +385,26 @@ def test_a_minted_workspace_is_relayed_as_its_session_then_deleted(
         "GET /v1/workspaces/minted/sessions",
         "DELETE /v1/workspaces/minted",
     ]
+
+
+@pytest.mark.parametrize(
+    "flags, query",
+    [
+        (["--manage-tools"], "manage_tools=true"),
+        (
+            ["--manage-tools", "--all-calls", "-s", "agent"],
+            "session_id=agent&calls=all&manage_tools=true",
+        ),
+    ],
+)
+def test_management_is_independent_of_vfs_calls(
+    tmp_path, relayed, flags, query
+):
+    listed = (200, {"items": [{"session_id": "agent", "cwd": "/"}]})
+    with mcp_daemon(listed) as (url, _):
+        result = _mcp(url, tmp_path, "-w", "ws_1", *flags)
+    assert result.exit_code == 0, result.output
+    assert relayed == [f"{url}/v1/workspaces/ws_1/mcp?{query} {TOKEN}"]
 
 
 def test_a_daemon_workspace_or_a_named_config_is_served_and_left(

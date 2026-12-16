@@ -105,11 +105,11 @@ For workspace creation and command execution, see
 [Run shell command](/api/operations/shell/run-shell-command).
 Replace the example API host with your server's base URL.
 
-## Register tools
+## Add tools
 
 Include [`tools`](/home/configuration/workspace#tools) in `config` when
 you [create a workspace](/api/operations/workspaces/create-workspace).
-To add tools later, call [Register tools](/api/operations/workspaces/register-tools)
+To add tools later, call [Add tools](/api/operations/workspaces/add-tools)
 with `POST /v1/workspaces/{workspace_id}/tools` and the same map.
 This request adds DeepWiki to a running workspace named `demo`.
 
@@ -122,13 +122,31 @@ curl --fail --show-error http://127.0.0.1:8765/v1/workspaces/demo/tools \
 
 A `204 No Content` response means Mirage added every entry. The response
 has no body. Existing and new sessions can use the tools their profiles
-allow. If any entry fails, Mirage adds none of them. To see the available
-[MCP tools](/home/access/mcp#individual-tools), call `tools/list` from
-the session that will use them.
+allow. If any entry fails, Mirage adds none of them.
 
 The daemon reads any files the entries name. Use paths it can access.
 Live registration leaves the saved configuration unchanged. To keep the
 tools after a stop and start, include them in the workspace config.
+
+To [remove a source](/api/operations/workspaces/remove-a-tool-source), send
+`DELETE /v1/workspaces/demo/tools/deepwiki`. Use the `name` from
+`GET /v1/workspaces/demo/tools`. A `204` response confirms removal from
+all sessions. The saved workspace configuration stays unchanged.
+
+### Find and call a tool
+
+These paths start at `/v1/workspaces/{workspace_id}`. Add `?session_id=alice`
+to use Alice’s permissions. Omit it to use the default session.
+
+| Request | JSON body | Response |
+| --- | --- | --- |
+| `GET /tools` | None | `items` lists visible sources and enabled interfaces. |
+| `POST /tools/search` | `{"query":"wiki","mcp":true}` | `items` lists matching operations and input schemas. |
+| `POST /tools/call` | `{"name":"read_wiki_structure","arguments":{"repoName":"openai/openai-agents-python"}}` | `text`, `is_error` and the native `mcp` result when available. |
+
+Use the `mcp` name returned by search. Omit filters to include commands
+and Code Mode functions too. Search returns up to eight matches by default.
+Set `limit` to a value from 1 to 100.
 
 ## Connect an E2B client
 

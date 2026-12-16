@@ -129,7 +129,10 @@ async with stdio_server() as (read, write):
     await server.run(read, write, options)
 ```
 
-`MirageMcpServer(workspace, stale_write_protection=True, name="mirage", version=..., session_id=None, operations=None, all_calls=False)`. Its `server` is the MCP SDK's low-level `Server`. `all_calls=True` adds the [VFS calls and explain](/home/access/mcp#vfs-calls).
+`MirageMcpServer(workspace, stale_write_protection=True, name="mirage", version=..., session_id=None, operations=None, all_calls=False, manage_tools=False)`. Its `server` is the MCP SDK's low-level `Server`. `all_calls=True` adds the [VFS calls and explain](/home/access/mcp#vfs-calls).
+
+Clients can use `tools_list` and `tools_search` by default. Pass
+`manage_tools=True` to allow a trusted client to [add and remove sources](/home/access/mcp#manage-workspace-tools) for every session.
 
 ```python
 from mirage.server.rpc import MirageRpcServer

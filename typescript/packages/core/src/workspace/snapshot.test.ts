@@ -1206,7 +1206,7 @@ describe('the read policy survives a snapshot round trip', () => {
     await restored.close()
   })
 
-  it.each([3, 4])('refuses a v%i snapshot', async (version) => {
+  it.each([3, 4, 8])('refuses a v%i snapshot', async (version) => {
     const ws = new Workspace({ '/d': new RAMVFS() }, { mode: MountMode.WRITE })
     const state = await toStateDict(ws)
     await ws.close()
@@ -1227,7 +1227,7 @@ describe('the read policy survives a snapshot round trip', () => {
   // Both entry points, or the same bytes get two answers: buildMountArgs builds
   // a workspace from the state, applyStateDict restores into one that
   // exists and is what `version checkout` and the sandbox hydrate call.
-  it.each([3, 4])(
+  it.each([3, 4, 8])(
     'refuses a v%i snapshot at the applyStateDict entry point too',
     async (version) => {
       const ws = new Workspace({ '/d': new RAMVFS() }, { cache: {}, mode: MountMode.WRITE })
@@ -1461,7 +1461,7 @@ describe('an MCP CLI snapshot', () => {
       expect(definition?.annotations).toEqual({ readOnlyHint: true })
       await expect(Workspace.load(path)).rejects.toThrow(/clis= must include/)
       fake.requests.length = 0
-      const restored = await Workspace.load(path, {}, {}, { fx: config })
+      const restored = await Workspace.load(path, {}, {}, { fruit: config })
       try {
         const help = await restored.shell('fx --help')
         expect(help.exitCode).toBe(0)
@@ -1478,6 +1478,9 @@ describe('an MCP CLI snapshot', () => {
         ])
         const listed = await restored.shell('fx list-items')
         expect([listed.exitCode, listed.stdoutText]).toEqual([0, 'apple\nbanana\n'])
+        expect(await restored.tools.list()).toMatchObject([{ name: 'fruit', cli: 'fx' }])
+        await restored.removeTool('fruit')
+        expect(await restored.tools.list()).toEqual([])
       } finally {
         await restored.close()
       }

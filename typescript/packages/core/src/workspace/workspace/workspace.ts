@@ -182,6 +182,7 @@ import {
   installedFunctions,
   visibleFunctions,
 } from '../cli/functions.ts'
+import { checkExposure, checkSourceName } from '../cli/registry.ts'
 import type { CLIInstall, MCPInstall } from '../cli/types.ts'
 import { Dispatcher } from '../dispatcher/index.ts'
 import { Documents } from '../documentation/documents.ts'
@@ -240,6 +241,8 @@ import { QUIESCE_SECONDS } from '../snapshot/utils.ts'
 import type { WorkspaceStateStore } from '../store/base.ts'
 import { FileVersionTracker } from '../tools/file_version.ts'
 import { INTERPRETERS } from '../tools/constants.ts'
+import { ToolNotFoundError } from '../tools/errors.ts'
+import { type ToolEntry, toolCatalog } from '../tools/catalog.ts'
 import { MirageToolOperations } from '../tools/tool_operations.ts'
 import { resolveControlStores } from './build.ts'
 import { STAGED_LIMIT } from '../../cache/staged/constants.ts'
@@ -263,7 +266,7 @@ import { Router } from './routing.ts'
 import { Runtimes } from './runtimes.ts'
 import {
   type ExecuteOptions,
-  ExecuteResult,
+  type ExecuteResult,
   type MountSpec,
   type SessionExecuteOptions,
   type WorkspaceOptions,
@@ -362,6 +365,7 @@ export class Workspace {
   private readonly reads = new Map<string, FileVersionTracker>()
   private readonly diffPool = new DiffPool()
   private readonly shellExecutions = new Set<ShellExecution>()
+  private readonly toolListeners = new Set<() => void>()
   private closed = false
   readonly documents: Documents
   private readonly lineLock = new KeyLock()
@@ -400,7 +404,7 @@ export class Workspace {
    * teardown finishes; their public entry points do not. A method keeps TypeScript
    * from treating a pre-await check as proof that the state is still open.
    */
-  private isShuttingDown(): boolean {
+  isShuttingDown(): boolean {
     return this.closing !== null || this.closed
   }
   private readonly eventManager: EventManager
@@ -1235,13 +1239,17 @@ export class Workspace {
   /** Add a machine to the workspace's ordered set; `Runtimes.add` places it. */
   addMachine(name: string, spec: MachineSpec): Runtime {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
-    return this.runtimeWorld.add(name, spec)
+    const runtime = this.runtimeWorld.add(name, spec)
+    this.toolsChanged()
+    return runtime
   }
 
   /** Remove a machine, closing its runtime once its runs finish; `workspace` is permanent. */
   async removeMachine(name: string): Promise<void> {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
-    await this.runtimeWorld.remove(name)
+    await this.runtimeWorld.remove(name, () => {
+      this.toolsChanged()
+    })
   }
 
   /** Host support for loading local tool files and module references. */
@@ -1249,8 +1257,27 @@ export class Workspace {
     return undefined
   }
 
+  /** Track changes to tools, mounts, machines and profiles, plus closure. */
+  onToolsChanged(callback: () => void): () => void {
+    if (this.isShuttingDown()) throw new Error('Workspace is closed')
+    this.toolListeners.add(callback)
+    return () => {
+      this.toolListeners.delete(callback)
+    }
+  }
+
+  private toolsChanged(): void {
+    for (const callback of [...this.toolListeners]) {
+      try {
+        callback()
+      } catch {
+        logger.debug?.('tool change listener failed')
+      }
+    }
+  }
+
   /** Add a workspace document's tools map to existing and future sessions. */
-  async registerTools(
+  async addTools(
     tools: Readonly<Record<string, ToolBlock>>,
     options: { secrets?: Readonly<Record<string, SecretSource>> } = {},
   ): Promise<void> {
@@ -1266,6 +1293,15 @@ export class Workspace {
     await this.registry.clis.extend(entries, () => {
       this.treesChanged()
     })
+    this.toolsChanged()
+  }
+
+  /** Remove a source by its tools key, including every exposed interface. */
+  async removeTool(name: string): Promise<void> {
+    if (this.isShuttingDown()) throw new Error('Workspace is closed')
+    const install = this.registry.clis.bySource(name)
+    if (!install) throw new ToolNotFoundError(`tool '${name}' is not installed`)
+    await this.unregisterCli(install.name)
   }
 
   /**
@@ -1296,6 +1332,7 @@ export class Workspace {
       options.shell,
     )
     this.restateTrees(grammars)
+    this.toolsChanged()
     return install
   }
 
@@ -1309,6 +1346,8 @@ export class Workspace {
   ): Promise<MCPInstall | CLIInstall> {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
     const { cli, codeMode = true, mcp = true } = options
+    checkSourceName(name)
+    checkExposure(name, cli !== undefined, codeMode, mcp)
     if (cli === undefined) this.registry.clis.checkName(name, 'MCP server')
     const source = await runWithNetwork(this.registry.network, () => mcpSource(config))
     if (cli !== undefined)
@@ -1322,22 +1361,25 @@ export class Workspace {
     this.checkTrees(grammars)
     const install = this.registry.clis.installMcp(name, source, config, codeMode, mcp)
     this.restateTrees(grammars)
+    this.toolsChanged()
     return install
   }
 
-  /** Disconnect an MCP server by its registered name or shell alias. */
+  /** Disconnect an MCP server by its original source name. */
   async unregisterMcp(name: string): Promise<void> {
-    const install = this.registry.clis.registration(name)
+    const install = this.registry.clis.bySource(name)
     if (!install || ('cli' in install && !install.cli.mcp))
       throw new Error(`MCP server '${name}' is not registered`)
-    await this.unregisterCli(name)
+    await this.unregisterCli(install.name)
   }
 
   /** Remove an installed CLI and close its accessor; its head word stops
    * resolving (127). */
   async unregisterCli(name: string): Promise<void> {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
-    await this.registry.clis.uninstall(name)
+    await this.registry.clis.uninstall(name, () => {
+      this.toolsChanged()
+    })
   }
 
   /** Snapshot of the installed CLIs keyed by head word. */
@@ -2036,6 +2078,7 @@ export class Workspace {
     const session = await this.sessionManager.setProfile(sessionId, compiled)
     this.processTable.revokeSession(sessionId)
     this.registry.changes.note('/')
+    this.toolsChanged()
     return session
   }
 
@@ -2251,6 +2294,7 @@ export class Workspace {
       await this.sessionManager.close(sessionId)
     } finally {
       if (wasOpen && !this.sessionManager.has(sessionId)) {
+        this.toolsChanged()
         this.toolTables.delete(sessionId)
         this.reads.delete(sessionId)
         this.registry.stored.delete(sessionId)
@@ -2608,6 +2652,7 @@ export class Workspace {
       this.treesChanged()
     }
     if (handed.length > 0) this.restateTrees(this.grammars())
+    this.toolsChanged()
     return m
   }
 
@@ -2618,6 +2663,7 @@ export class Workspace {
     const entry = this.registry.mountForPrefix(prefix)
     entry.mode = parsed
     this.registry.changes.note(entry.prefix)
+    this.toolsChanged()
   }
 
   /**
@@ -2629,8 +2675,16 @@ export class Workspace {
    */
   async unmount(prefix: string): Promise<void> {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
-    await unmountPrefix(this.registry, prefix, () => this.isShuttingDown(), this.sharedMounts)
-    this.documents.views.delete(rstripSlash(prefix) || '/')
+    await unmountPrefix(
+      this.registry,
+      prefix,
+      () => this.isShuttingDown(),
+      this.sharedMounts,
+      (normalized) => {
+        this.documents.views.delete(rstripSlash(normalized))
+        this.toolsChanged()
+      },
+    )
   }
 
   /**
@@ -3183,27 +3237,7 @@ export class Workspace {
     return this.serializeLine(
       options.sessionId,
       options.signal,
-      () => {
-        const env = this.executeEnv()
-        const call = options.cliCall
-        if (call) {
-          // A nested shell re-enters with the workspace's normal registry.
-          const install = this.registry.clis.registration(call.argv[0] ?? '')
-          if (!install || !('cli' in install) || install.activity !== call.activity)
-            return Promise.resolve(
-              new ExecuteResult(
-                new Uint8Array(),
-                new TextEncoder().encode('tool unavailable\n'),
-                127,
-              ),
-            )
-          const registry = Object.create(this.registry, {
-            clis: { value: this.registry.clis.forCall(install) },
-          }) as MountRegistry
-          return executeLine({ ...env, registry }, command, options, call.argv)
-        }
-        return executeLine(env, command, options)
-      },
+      () => executeLine(this.executeEnv(), command, options),
       options.session,
       options.lineHandle,
     )
@@ -3652,6 +3686,8 @@ export class Workspace {
     const executionResults = await Promise.allSettled(
       executions.map((execution) => execution.close()),
     )
+    this.toolsChanged()
+    this.toolListeners.clear()
     const executionErrors: unknown[] = []
     for (const result of executionResults)
       if (result.status === 'rejected') {
@@ -3765,6 +3801,10 @@ export class Session {
         { owner: this.ws.sessionManager },
       )
     })
+  }
+
+  toolCatalog(): ToolEntry[] {
+    return toolCatalog(this.ws.registry, this.state, this.codeRuntimes())
   }
 
   /** The functions this session can discover, as in SKILL.md. */

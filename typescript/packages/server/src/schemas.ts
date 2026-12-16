@@ -157,7 +157,7 @@ export interface TemplateResponse {
 }
 
 /** Live registrations. The workspace checks each block against its installed machines. */
-export const RegisterToolsRequest = z.strictObject({
+export const AddToolsRequest = z.strictObject({
   tools: z
     .record(z.string(), z.looseObject({ source: z.record(z.string(), z.unknown()) }))
     .refine((tools) => Object.keys(tools).length > 0),

@@ -75,9 +75,21 @@ class RequestTable:
         self._requests: dict[LineId, LineRequest] = {}
         # Set once the server starts shutting down: every door that
         # submits a line refuses a new one.
-        self.draining = False
+        self.shutdown_event = asyncio.Event()
         self._closed = False
         self._closing: asyncio.Task[None] | None = None
+
+    @property
+    def draining(self) -> bool:
+        """Whether the daemon has stopped accepting new work."""
+        return self.shutdown_event.is_set()
+
+    @draining.setter
+    def draining(self, value: bool) -> None:
+        if value:
+            self.shutdown_event.set()
+        else:
+            self.shutdown_event.clear()
 
     def requests(self) -> list[LineRequest]:
         """The requests held, as of now, read off the server's loop too."""

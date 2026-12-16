@@ -26,7 +26,7 @@ The CLI’s `config.max_memory` sets the Rust engine’s WebAssembly memory ceil
 The setting belongs to each installation. The workspace API accepts the same `tools` block in the `config` object of `POST /v1/workspaces`. To register the CLI in an existing workspace:
 
 ```python
-await ws.register_tools({
+await ws.add_tools({
     "ast-grep": {
         "source": {"cli": "ast-grep"},
         "config": {"max_memory": "32MB"},
@@ -35,7 +35,7 @@ await ws.register_tools({
 ```
 
 ```ts
-await ws.registerTools({
+await ws.addTools({
   'ast-grep': {
     source: { cli: 'ast-grep' },
     config: { max_memory: '32MB' },

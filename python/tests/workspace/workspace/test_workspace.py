@@ -17,12 +17,14 @@ import contextlib
 import inspect
 import io
 import itertools
+import logging
 import re
 import subprocess
 import sys
 import uuid
 from datetime import datetime, timezone
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -30,6 +32,7 @@ from mirage.cache.file.config import CacheConfig
 from mirage.cache.index import IndexConfig
 from mirage.cache.index.config import LookupStatus
 from mirage.commands.cli.builtin.gws import GWS
+from mirage.commands.cli.functions import functions_cli
 from mirage.context import reset_caller, set_current_session
 from mirage.execution.job import JobState
 from mirage.execution.line.types import Line, LineState
@@ -327,7 +330,168 @@ async def test_a_handle_forwards_per_call_options():
 
 
 @pytest.mark.asyncio
-async def test_register_tools_adds_a_batch_to_existing_sessions():
+async def test_tool_listeners_see_only_committed_changes():
+    async with served_mcp() as server:
+        ws = Workspace({})
+        block = {
+            "source": {"mcp": server.url},
+            "config": {"auth": server.bearer_config()["auth"]},
+        }
+        changes = []
+
+        def record():
+            changes.append(sorted(ws.clis()))
+
+        stop = ws.on_tools_changed(record)
+        try:
+            await ws.add_tools(
+                {
+                    "fruit": {**block, "expose": {"cli": "market"}},
+                    "veg": {**block, "expose": {"cli": "stall"}},
+                }
+            )
+            with pytest.raises(ValueError, match="already installed"):
+                await ws.add_tools({"spare": block, "fruit": block})
+            with pytest.raises(KeyError):
+                await ws.unregister_cli("missing")
+            await ws.remove_tool("fruit")
+            await ws.unregister_mcp("veg")
+            await ws.register_mcp("fruit", server.bearer_config())
+            await ws.unregister_mcp("fruit")
+            await ws.register_mcp("veg", server.bearer_config(), cli="shop")
+            stop()
+            stop()
+            await ws.unregister_cli("shop")
+        finally:
+            await ws.close()
+        assert changes == [
+            ["market", "stall"],
+            ["stall"],
+            [],
+            [],
+            [],
+            ["shop"],
+        ]
+
+
+@pytest.mark.asyncio
+async def test_unmount_notifies_tools_before_draining_open_calls():
+    ws = Workspace({"/": RAMVFS(), "/work": (RAMVFS(), MountMode.WRITE)})
+    changes = []
+    try:
+        assert "write" in await ws.tools.offered()
+        ws.on_tools_changed(lambda: changes.append(ws.tools.names()))
+        release = ws.mount("/work").activity.acquire()
+        unmounting = asyncio.create_task(ws.unmount("/work"))
+        try:
+            async with asyncio.timeout(5):
+                while any(m.prefix == "/work/" for m in ws.mounts()):
+                    await asyncio.sleep(0)
+            assert not unmounting.done()
+            assert len(changes) == 1
+            assert "write" not in changes[0] and "edit" not in changes[0]
+        finally:
+            release()
+            await unmounting
+        assert len(changes) == 1
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_unmount_notifies_tools_even_when_close_fails(monkeypatch):
+    vfs = RAMVFS()
+    ws = Workspace({"/": RAMVFS(), "/work": (vfs, MountMode.WRITE)})
+    changes = []
+    try:
+        ws.on_tools_changed(
+            lambda: changes.append("write" in ws.tools.names())
+        )
+        with pytest.raises(ValueError, match="no mount"):
+            await ws.unmount("/missing")
+        monkeypatch.setattr(
+            vfs, "close", AsyncMock(side_effect=OSError("failed"))
+        )
+        with pytest.raises(OSError, match="failed"):
+            await ws.unmount("/work")
+        assert changes == [False]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fail_close", [False, True])
+async def test_machines_notify_when_code_execute_changes(
+    monkeypatch, fail_close
+):
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.EXEC)
+    changes = []
+    try:
+        assert "code_execute" not in await ws.tools.offered()
+        ws.on_tools_changed(
+            lambda: changes.append("code_execute" in ws.tools.names())
+        )
+        runtime = ws.add_machine("py", MontyRuntime())
+        with pytest.raises(ValueError, match="duplicate machine"):
+            ws.add_machine("py", MontyRuntime())
+        with pytest.raises(ValueError, match="no machine"):
+            await ws.remove_machine("missing")
+        assert changes == [True]
+        if fail_close:
+            monkeypatch.setattr(
+                runtime, "close", AsyncMock(side_effect=OSError("failed"))
+            )
+            with pytest.raises(OSError, match="failed"):
+                await ws.remove_machine("py")
+        else:
+            await ws.remove_machine("py")
+        assert changes == [True, False]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_tool_listener_failure_does_not_block_other_listeners(caplog):
+    ws = Workspace({})
+    changes = []
+
+    def fail_once():
+        stop()
+        raise RuntimeError("private diagnostic")
+
+    def record():
+        changes.append(ws._shutting_down)
+
+    stop = ws.on_tools_changed(fail_once)
+    ws.on_tools_changed(record)
+    ws.on_tools_changed(record)
+    with caplog.at_level(
+        logging.DEBUG, logger="mirage.workspace.workspace.workspace"
+    ):
+        try:
+            ws.register_cli(
+                "docs",
+                functions_cli(
+                    'def name():\n    """Show name."""\n    return "docs"\n'
+                ),
+            )
+            await ws.unregister_cli("docs")
+        finally:
+            await ws.close()
+        await ws.close()
+    assert changes == [False, False, True]
+    assert [
+        r.levelno
+        for r in caplog.records
+        if r.message == "tool change listener failed"
+    ] == [logging.DEBUG]
+    assert "private diagnostic" not in caplog.text
+    with pytest.raises(RuntimeError, match="closed"):
+        ws.on_tools_changed(record)
+
+
+@pytest.mark.asyncio
+async def test_add_tools_publishes_a_batch_to_existing_sessions():
     async with served_mcp() as server:
         ws = Workspace({})
         block = {
@@ -337,12 +501,12 @@ async def test_register_tools_adds_a_batch_to_existing_sessions():
         try:
             session = await ws.session("existing")
             assert not session.tools.mcp
-            await ws.register_tools({"fruit": block})
+            await ws.add_tools({"fruit": block})
             assert (
                 await session.tools.mcp["list_items"].execute({})
             ).text == "apple\nbanana"
             with pytest.raises(ValueError, match="already installed"):
-                await ws.register_tools(
+                await ws.add_tools(
                     {
                         "other": {**block, "expose": {"cli": "shop"}},
                         "fruit": block,
@@ -354,7 +518,7 @@ async def test_register_tools_adds_a_batch_to_existing_sessions():
         finally:
             await ws.close()
         with pytest.raises(RuntimeError, match="closed"):
-            await ws.register_tools({"fruit": block})
+            await ws.add_tools({"fruit": block})
 
 
 @pytest.mark.asyncio
@@ -498,7 +662,7 @@ async def test_native_mcp_checks_existing_profiles_before_install():
                 "config": {"auth": server.bearer_config()["auth"]},
             }
             with pytest.raises(PolicyError, match="no subcommand typo"):
-                await ws.register_tools({"spare": block, "fruit": block})
+                await ws.add_tools({"spare": block, "fruit": block})
             assert not ws.tools.mcp
         finally:
             await ws.close()

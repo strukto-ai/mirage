@@ -35,7 +35,7 @@ keyless within Tavily's rate-limit cap; `crawl`, `map` and `research` need one.
   </Tab>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    await ws.register_tools({
+    await ws.add_tools({
         "tvly": {
             "source": {"cli": "tvly"},
             "config": {"api_key": {"from": "env", "key": "TAVILY_API_KEY"}},
@@ -45,7 +45,7 @@ keyless within Tavily's rate-limit cap; `crawl`, `map` and `research` need one.
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
-    await ws.registerTools({
+    await ws.addTools({
       tvly: {
         source: { cli: 'tvly' },
         config: { api_key: { from: 'env', key: 'TAVILY_API_KEY' } },

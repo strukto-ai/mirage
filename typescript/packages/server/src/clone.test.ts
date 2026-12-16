@@ -144,16 +144,20 @@ describe('cloneWorkspaceWithOverride', () => {
     },
   )
 
-  it('restores tool sources under their installed names', () => {
+  it('uses source names with or without CLI aliases', () => {
     const tools = {
       deepwiki: { source: { mcp: 'https://example.test' }, expose: { cli: 'wiki' } },
+      wiki: { config: { account: 'other' } },
       api: { source: { openapi: './spec.yaml' }, config: { base_url: 'https://example.test' } },
     }
     expect(overrideClis({ tools })).toEqual({
-      wiki: { url: 'https://example.test' },
+      deepwiki: { url: 'https://example.test' },
+      wiki: { account: 'other' },
       api: { spec: './spec.yaml', base_url: 'https://example.test' },
     })
-    expect(() => overrideClis({ tools: { ...tools, wiki: { config: {} } } })).toThrow(/duplicate/)
+    expect(overrideClis({ tools: { deepwiki: { config: { token: 'new' } } } })).toEqual({
+      deepwiki: { token: 'new' },
+    })
   })
 
   it('keeps the recorded system_time without one', () => {
