@@ -110,10 +110,10 @@ export function sources(entries: ToolEntry[]): ToolSourceSummary[] {
 export function searchTools(
   entries: ToolEntry[],
   query: string,
-  options: { cli?: boolean; mcp?: boolean; code_mode?: boolean; limit?: number },
+  options: { cli?: boolean; mcp?: boolean; code_mode?: boolean; limit?: number | null },
 ): ToolMatch[] {
   const { cli = false, mcp = false, code_mode: codeMode = false } = options
-  const [term, limit] = checked(query, options.limit ?? SEARCH_LIMIT)
+  const [term, limit] = checked(query, options.limit === undefined ? SEARCH_LIMIT : options.limit)
   if (![cli, mcp, codeMode].every((flag) => typeof flag === 'boolean'))
     throw new Error('cli, mcp and code_mode must be booleans')
   const all = !cli && !mcp && !codeMode

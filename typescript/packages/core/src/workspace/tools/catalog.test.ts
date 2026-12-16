@@ -47,7 +47,12 @@ it('keeps deferred tools local to one conversation and revokes stale handlers', 
     await ws.addTools(repo)
     const name = 'mcp__repo__version'
     const query = { query: name, limit: 1 }
-    for (const bad of [{ query: ' ' }, { query: name, cli: true }, { query: name, limit: 0 }]) {
+    for (const bad of [
+      { query: ' ' },
+      { query: name, cli: true },
+      { query: name, limit: 0 },
+      { query: name, limit: null },
+    ]) {
       expect((await tools.call(search, bad)).isError).toBe(true)
     }
     expect((await tools.call(name, {})).isError).toBe(true)
