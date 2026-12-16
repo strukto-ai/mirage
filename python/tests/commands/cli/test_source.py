@@ -43,16 +43,6 @@ def test_json_leaf_of_one_line_starts_at_the_schema():
     )
 
 
-def test_json_leaf_cuts_a_schema_past_its_limit():
-    schema = {"a": "y" * 50}
-    text = '{"a":"' + "y" * 50 + '"}'
-    epilog = json_leaf("x", "d", schema, "h", limit=20).epilog
-    assert epilog == (
-        f"JSON arguments (schema, cut at 20 of {len(text)} characters):\n"
-        + text[:20]
-    )
-
-
 def test_command_clash_names_an_option_lookalike():
     assert command_clash([("-x", "-x")], "tool") == (
         "tool '-x' would become the option '-x'"

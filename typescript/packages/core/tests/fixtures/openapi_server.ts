@@ -17,6 +17,9 @@ import type { AddressInfo } from 'node:net'
 import { MAX_REPLY } from '../../src/core/openapi/constants.ts'
 
 export const TITLE = 'Fixture Items'
+/** The client `/oauth/token` takes, as basic auth, and the token it issues; a token starting `stale` is answered 401. */
+export const OAUTH_BASIC = 'Basic Zml4dHVyZS1jbGllbnQ6Zml4dHVyZS1zZWNyZXQ='
+export const OAUTH_TOKEN = 'oauth-token'
 /** Where a path ending in /moved redirects: a port nothing listens on. */
 export const MOVED_TO = 'http://127.0.0.1:9/elsewhere'
 /** The query auth key a path ending in /slash keeps in its redirect. */
@@ -85,7 +88,65 @@ export const SPEC = {
         },
       },
     },
+    '/uploads': {
+      post: {
+        operationId: 'upload',
+        summary: 'Upload a file.',
+        requestBody: {
+          content: {
+            'multipart/form-data': {
+              schema: {
+                type: 'object',
+                required: ['file'],
+                properties: {
+                  file: { type: 'string', format: 'binary' },
+                  title: { type: 'string' },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/blobs': {
+      put: {
+        operationId: 'putBlob',
+        summary: 'Store bytes.',
+        requestBody: { content: { 'application/octet-stream': {} } },
+      },
+    },
+    '/pages': {
+      get: {
+        operationId: 'listPages',
+        summary: 'List records a page at a time.',
+        parameters: [
+          { name: 'cursor', in: 'query', schema: {} },
+          { name: 'linked', in: 'query', schema: {} },
+        ],
+      },
+    },
   },
+}
+
+/** The records /pages serves, two a page. */
+export const RECORDS = ['r1', 'r2', 'r3', 'r4', 'r5']
+
+/**
+ * One page of `RECORDS` after `cursor`: its next cursor in the body, or with
+ * `linked` a relative Link header. Answers the body and its headers.
+ */
+function pageOf(query: URLSearchParams): [string, Record<string, string>] {
+  const start = Number(query.get('cursor') ?? '0')
+  const end = start + 2
+  const more = end < RECORDS.length
+  const body: Record<string, unknown> = { data: RECORDS.slice(start, end) }
+  const headers: Record<string, string> = { 'content-type': 'application/json' }
+  if (query.has('linked')) {
+    if (more) headers.link = `</pages?linked=1&cursor=${String(end)}>; rel="next"`
+  } else {
+    body.next_cursor = more ? String(end) : null
+  }
+  return [JSON.stringify(body), headers]
 }
 
 export interface Seen {
@@ -101,6 +162,10 @@ export interface FakeAPI {
   url: string
   specUrl: string
   requests: Seen[]
+  /** Access tokens `/oauth/token` hands out first, in order, before `OAUTH_TOKEN`. */
+  issue: string[]
+  /** Each token request's form body, as sent. */
+  grants: string[]
   specAuth: (string | null)[]
   specTenant: (string | null)[]
   close: () => Promise<void>
@@ -117,6 +182,8 @@ export async function servedOpenapi(): Promise<FakeAPI> {
     url: '',
     specUrl: '',
     requests: [],
+    issue: [],
+    grants: [],
     specAuth: [],
     specTenant: [],
     close: () => Promise.resolve(),
@@ -133,6 +200,24 @@ export async function servedOpenapi(): Promise<FakeAPI> {
         res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(SPEC))
         return
       }
+      if (path === '/oauth/token') {
+        fake.grants.push(await bodyOf(req))
+        if (req.headers.authorization !== OAUTH_BASIC) {
+          res
+            .writeHead(401, { 'content-type': 'application/json' })
+            .end('{"error":"invalid_client"}')
+          return
+        }
+        const issued = fake.issue.shift() ?? OAUTH_TOKEN
+        res
+          .writeHead(200, { 'content-type': 'application/json' })
+          .end(JSON.stringify({ access_token: issued, token_type: 'bearer', expires_in: 3600 }))
+        return
+      }
+      if ((req.headers.authorization ?? '').startsWith('Bearer stale')) {
+        res.writeHead(401).end('{"error":"stale"}')
+        return
+      }
       const headers: Record<string, string> = {}
       for (const name of ECHOED) {
         const value = req.headers[name]
@@ -146,6 +231,11 @@ export async function servedOpenapi(): Promise<FakeAPI> {
         body: await bodyOf(req),
       }
       fake.requests.push(seen)
+      if (path === '/pages') {
+        const [page, pageHeaders] = pageOf(new URLSearchParams(seen.query))
+        res.writeHead(200, pageHeaders).end(page)
+        return
+      }
       if (path.endsWith('/octets')) {
         res.writeHead(200, { 'content-type': 'application/octet-stream' }).end(Buffer.from([0, 1]))
         return

@@ -322,7 +322,8 @@ def cli_snapshot(install: CLIInstall | MCPInstall) -> dict[str, Any]:
                 }
                 for tool in source.tools
             ],
-            MCPKey.FLAGS: source.flags,
+            MCPKey.RESOURCES: source.resources,
+            MCPKey.PROMPTS: source.prompts,
         }
     if isinstance(install, MCPInstall):
         return entry
@@ -358,7 +359,6 @@ def cli_snapshot(install: CLIInstall | MCPInstall) -> dict[str, Any]:
                 }
                 for op in described.operations
             ],
-            OpenAPIKey.FLAGS: described.flags,
         }
     if install.cli.functions is not None:
         entry[CLIKey.FUNCTIONS] = install.cli.functions.source
@@ -382,6 +382,8 @@ def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI | MCPSource:
         server = MCPSource(
             title=str(source[MCPKey.TITLE]),
             server=source.get(MCPKey.SERVER),
+            resources=source.get(MCPKey.RESOURCES) is True,
+            prompts=source.get(MCPKey.PROMPTS) is True,
             tools=tuple(
                 MCPTool(
                     name=str(tool[MCPKey.NAME]),
@@ -392,7 +394,6 @@ def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI | MCPSource:
                 )
                 for tool in source[MCPKey.TOOLS]
             ),
-            flags=source.get(MCPKey.FLAGS) is not False,
         )
         return server if entry.get(CLIKey.MCP_ONLY) else mcp.build_cli(server)
     described = entry.get(CLIKey.OPENAPI)
@@ -416,7 +417,6 @@ def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI | MCPSource:
                     )
                     for op in described[OpenAPIKey.OPERATIONS]
                 ),
-                flags=described.get(OpenAPIKey.FLAGS) is not False,
             )
         )
     functions = entry.get(CLIKey.FUNCTIONS)

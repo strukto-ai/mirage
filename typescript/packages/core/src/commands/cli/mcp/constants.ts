@@ -13,3 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 export const NAME = 'mcp'
+/**
+ * The subcommands a server's resources and prompts become, beside its tools;
+ * a tool of the same name keeps the name.
+ */
+export const LIST_RESOURCES = 'list-resources'
+export const READ_RESOURCE = 'read-resource'
+export const LIST_PROMPTS = 'list-prompts'
+export const GET_PROMPT = 'get-prompt'

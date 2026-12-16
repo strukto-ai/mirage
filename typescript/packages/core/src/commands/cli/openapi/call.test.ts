@@ -23,16 +23,17 @@ import {
   type FakeAPI,
   type Seen,
 } from '../../../../tests/fixtures/openapi_server.ts'
+import { MountMode } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { openapiCli } from './index.ts'
 
 const opened: { ws: Workspace; fake: FakeAPI }[] = []
 
-async function installed(flags = false): Promise<{ ws: Workspace; fake: FakeAPI }> {
+async function installed(): Promise<{ ws: Workspace; fake: FakeAPI }> {
   const fake = await servedOpenapi()
-  const config = { spec: fake.specUrl, base_url: fake.url, flags }
-  const ws = new Workspace({ '/data': new RAMVFS() })
+  const config = { spec: fake.specUrl, base_url: fake.url }
+  const ws = new Workspace({ '/data': [new RAMVFS(), MountMode.WRITE] })
   ws.registerCli('items', await openapiCli(config), config)
   opened.push({ ws, fake })
   return { ws, fake }
@@ -53,7 +54,7 @@ async function run(line: string): Promise<[number, string, string]> {
 
 describe('an OpenAPI operation call', () => {
   it('sends query and header params', async () => {
-    const [code, out, err] = await run(`items list-items '{"limit": 2, "X-Trace": "t1"}'`)
+    const [code, out, err] = await run('items list-items --limit 2 --x-trace t1')
     expect([code, err]).toEqual([0, ''])
     const seen = JSON.parse(out) as Seen
     expect([seen.method, seen.query, seen.headers]).toEqual(['GET', 'limit=2', { 'x-trace': 't1' }])
@@ -61,50 +62,47 @@ describe('an OpenAPI operation call', () => {
   })
 
   it('sends a JSON body from the flat object', async () => {
-    const [code, out] = await run(`items create-item '{"name": "pear", "tags": ["a"]}'`)
+    const [code, out] = await run('items create-item --name pear --tags a --tags b,c')
     const seen = JSON.parse(out) as Seen
     expect(code).toBe(0)
     expect(seen.headers['content-type']?.startsWith('application/json')).toBe(true)
-    expect(seen.body).toBe('{"name":"pear","tags":["a"]}')
+    expect(seen.body).toBe('{"name":"pear","tags":["a","b,c"]}')
   })
 
-  it.each([true, false])(
-    'sends nullable OpenAPI 3.0 tool bodies and checks bounds (flags %s)',
-    async (flags) => {
-      const document = structuredClone(SPEC)
-      const body = document.paths['/items'].post.requestBody
-      const schema = {
-        type: 'array',
-        nullable: true,
-        items: {
-          type: 'integer',
-          minimum: 0,
-          exclusiveMinimum: true,
-          maximum: 4,
-          exclusiveMaximum: true,
-        },
-      }
-      Object.assign(body.content['application/json'], { schema })
-      const fake = await servedOpenapi()
-      const config = { spec: fake.specUrl, base_url: fake.url, flags }
-      const ws = new Workspace({})
-      opened.push({ ws, fake })
-      ws.registerCli('items', await openapiCli(config, document), config, { mcp: true })
-      const create = ws.tools.mcp.get('mcp__items__create_item')
-      if (create === undefined) throw new Error('missing create_item')
-      for (const value of [null, [1, 3]]) {
-        expect((await create.execute({ body: value })).isError).not.toBe(true)
-      }
-      for (const invalid of ['string', [0], [4], [2.5]]) {
-        expect((await create.execute({ body: invalid })).isError).toBe(true)
-      }
-      expect(fake.requests.map((r) => r.body)).toEqual(['null', '[1,3]'])
-    },
-  )
+  it('sends nullable OpenAPI 3.0 tool bodies and checks bounds', async () => {
+    const document = structuredClone(SPEC)
+    const body = document.paths['/items'].post.requestBody
+    const schema = {
+      type: 'array',
+      nullable: true,
+      items: {
+        type: 'integer',
+        minimum: 0,
+        exclusiveMinimum: true,
+        maximum: 4,
+        exclusiveMaximum: true,
+      },
+    }
+    Object.assign(body.content['application/json'], { schema })
+    const fake = await servedOpenapi()
+    const config = { spec: fake.specUrl, base_url: fake.url }
+    const ws = new Workspace({})
+    opened.push({ ws, fake })
+    ws.registerCli('items', await openapiCli(config, document), config, { mcp: true })
+    const create = ws.tools.mcp.get('mcp__items__create_item')
+    if (create === undefined) throw new Error('missing create_item')
+    for (const value of [null, [1, 3]]) {
+      expect((await create.execute({ body: value })).isError).not.toBe(true)
+    }
+    for (const invalid of ['string', [0], [4], [2.5]]) {
+      expect((await create.execute({ body: invalid })).isError).toBe(true)
+    }
+    expect(fake.requests.map((r) => r.body)).toEqual(['null', '[1,3]'])
+  })
 
   it('sends a form body and an encoded path value', async () => {
     const [code, out] = await run(
-      `items replace-item '{"id__path": "a/b", "id": "x", "metadata": {"plan": "pro"}}'`,
+      `items replace-item --id-path a/b --id x --metadata '{"plan": "pro"}'`,
     )
     const seen = JSON.parse(out) as Seen
     expect(code).toBe(0)
@@ -116,7 +114,7 @@ describe('an OpenAPI operation call', () => {
     ['missing', 'replace-item: HTTP 404: {"error":"no such item"}\n'],
     ['gone', 'replace-item: HTTP 404\n'],
   ])('exits 1 with the body for an error status (%s)', async (name, err) => {
-    expect(await run(`items replace-item '{"id__path": "${name}"}'`)).toEqual([1, '', err])
+    expect(await run(`items replace-item --id-path ${name}`)).toEqual([1, '', err])
   })
 
   it('exits 1 when the API cannot be reached', async () => {
@@ -131,20 +129,20 @@ describe('an OpenAPI operation call', () => {
   })
 
   it('exits 1 for a reply past the cap', async () => {
-    const [code, out, err] = await run(`items replace-item '{"id__path": "huge"}'`)
+    const [code, out, err] = await run('items replace-item --id-path huge')
     expect([code, out]).toEqual([1, ''])
     expect(err.startsWith('replace-item: request failed: ')).toBe(true)
   })
 
   it('adds no newline to a binary answer that reads as UTF-8', async () => {
     const { ws } = await installed()
-    const result = await ws.shell(`items replace-item '{"id__path": "octets"}'`)
+    const result = await ws.shell('items replace-item --id-path octets')
     expect([result.exitCode, [...result.stdout]]).toEqual([0, [0, 1]])
   })
 
   it('does not send again a write whose connection drops', async () => {
     const { ws, fake } = await installed()
-    const result = await ws.shell(`items replace-item '{"id__path": "drop", "id": "x"}'`)
+    const result = await ws.shell('items replace-item --id-path drop --id x')
     expect(result.exitCode).toBe(1)
     expect(fake.requests.map((seen) => seen.path)).toEqual(['/items/drop'])
   })
@@ -157,18 +155,18 @@ describe('an OpenAPI operation call', () => {
     ['cjk', CJK],
   ])('adds no newline to a text answer that is not UTF-8 (%s)', async (path, body) => {
     const { ws } = await installed()
-    const result = await ws.shell(`items replace-item '{"id__path": "${path}"}'`)
+    const result = await ws.shell(`items replace-item --id-path ${path}`)
     expect([result.exitCode, [...result.stdout]]).toEqual([0, [...body]])
   })
 
   it('prints a binary answer byte for byte', async () => {
     const { ws } = await installed()
-    const result = await ws.shell(`items replace-item '{"id__path": "binary"}'`)
+    const result = await ws.shell('items replace-item --id-path binary')
     expect([result.exitCode, [...result.stdout]]).toEqual([0, [...BINARY]])
   })
 
   it('does not follow a redirect', async () => {
-    expect(await run(`items replace-item '{"id__path": "moved"}'`)).toEqual([
+    expect(await run('items replace-item --id-path moved')).toEqual([
       1,
       '',
       'replace-item: HTTP 302: redirect not followed\n',
@@ -190,44 +188,9 @@ describe('an OpenAPI operation call', () => {
     expect([result.exitCode, result.stdoutText]).toEqual([1, ''])
     expect(result.stderrText).not.toContain(SECRET)
   })
-
-  it.each([
-    [`items list-items '{nope'`, 'list-items: invalid JSON\n'],
-    [`items list-items '[1]'`, 'list-items: JSON must be an object\n'],
-    [`items list-items '{}' '{}'`, 'list-items: takes one JSON object\n'],
-    [`items list-items '{"nope": 1}'`, "list-items: unknown argument 'nope'\n"],
-    ['items replace-item', "replace-item: missing 'id__path'\n"],
-    [
-      `items list-items '{"X-Trace": "a\\nb"}'`,
-      "list-items: 'X-Trace' cannot hold a line break or NUL\n",
-    ],
-    [`items create-item '{"tags": []}'`, "create-item: missing 'name'\n"],
-  ])('exits 2 without a request for %s', async (line, err) => {
-    const { ws, fake } = await installed()
-    const result = await ws.shell(line)
-    expect(fake.requests).toEqual([])
-    expect([result.exitCode, result.stderrText]).toEqual([2, err])
-  })
 })
 
 describe('a flag-mode OpenAPI operation call', () => {
-  it.each([
-    [`items list-items '{"limit": 2, "X-Trace": "t1"}'`, 'items list-items --limit 2 --x-trace t1'],
-    [
-      `items create-item '{"name": "pear", "tags": ["a", "b,c"]}'`,
-      'items create-item --name pear --tags a --tags b,c',
-    ],
-    [
-      `items replace-item '{"id__path": "a b", "id": "x", "metadata": {"k": "v"}}'`,
-      `items replace-item --id-path 'a b' --id x --metadata '{"k": "v"}'`,
-    ],
-  ])('sends the request the JSON object sends (%s)', async (jsonLine, flagLine) => {
-    const byJson = await (await installed()).ws.shell(jsonLine)
-    const byFlags = await (await installed(true)).ws.shell(flagLine)
-    expect([byFlags.exitCode, byFlags.stderrText]).toEqual([0, ''])
-    expect(byFlags.stdoutText).toBe(byJson.stdoutText)
-  })
-
   it.each([
     [
       'items create-item',
@@ -246,10 +209,118 @@ describe('a flag-mode OpenAPI operation call', () => {
     ],
     [`items replace-item --id-path x --metadata '{'`, 'replace-item: --metadata: invalid JSON\n'],
     [`items replace-item --id-path ''`, "replace-item: 'id__path' cannot be ''\n"],
+    [
+      `items list-items --x-trace 'a\nb'`,
+      "list-items: 'X-Trace' cannot hold a line break or NUL\n",
+    ],
   ])('exits 2 without a request for %s', async (line, err) => {
-    const { ws, fake } = await installed(true)
+    const { ws, fake } = await installed()
     const result = await ws.shell(line)
     expect(fake.requests).toEqual([])
     expect([result.exitCode, result.stderrText]).toEqual([2, err])
   })
+})
+
+describe('an OpenAPI body or page beyond JSON', () => {
+  it('sends a multipart file field from a workspace file', async () => {
+    const { ws, fake } = await installed()
+    await ws.shell("printf 'hello' > /data/note.txt")
+    const result = await ws.shell("items upload --file /data/note.txt --title 'My note'")
+    const sent = fake.requests.at(-1)
+    if (sent === undefined) throw new Error('no request')
+    expect([result.exitCode, result.stderrText]).toEqual([0, ''])
+    const type = sent.headers['content-type'] ?? ''
+    const boundary = type.split('boundary=')[1] ?? ''
+    expect(type.startsWith('multipart/form-data;')).toBe(true)
+    expect(sent.body).toBe(
+      `--${boundary}\r\n` +
+        'Content-Disposition: form-data; name="file"; filename="note.txt"\r\n' +
+        'Content-Type: application/octet-stream\r\n\r\nhello\r\n' +
+        `--${boundary}\r\n` +
+        'Content-Disposition: form-data; name="title"\r\n\r\nMy note\r\n' +
+        `--${boundary}--\r\n`,
+    )
+  })
+
+  it('exits 2 without a request for a missing file', async () => {
+    const { ws, fake } = await installed()
+    const result = await ws.shell('items upload --file /data/none.txt')
+    expect(fake.requests).toEqual([])
+    expect([result.exitCode, result.stderrText]).toEqual([
+      2,
+      'upload: read /data/none.txt: No such file or directory\n',
+    ])
+  })
+
+  it('sends a raw body from stdin', async () => {
+    const { ws, fake } = await installed()
+    const result = await ws.shell("printf 'a\\0b' | items put-blob")
+    const sent = fake.requests.at(-1)
+    if (sent === undefined) throw new Error('no request')
+    const empty = await ws.shell('items put-blob')
+    expect(result.exitCode).toBe(0)
+    expect([sent.headers['content-type'], sent.body]).toEqual(['application/octet-stream', 'a\0b'])
+    expect(empty.exitCode).toBe(0)
+    expect((JSON.parse(empty.stdoutText) as Seen).body).toBe('')
+  })
+
+  it.each(['', ' --linked 1'])('reads every page one line each%s', async (extra) => {
+    const [code, out, err] = await run(`items list-pages --page-all${extra}`)
+    expect([code, err]).toEqual([0, ''])
+    expect(
+      out
+        .trimEnd()
+        .split('\n')
+        .map((line) => (JSON.parse(line) as { data: string[] }).data),
+    ).toEqual([['r1', 'r2'], ['r3', 'r4'], ['r5']])
+  })
+
+  it('stops at --max-pages and reads one page by default', async () => {
+    let [code, out] = await run('items list-pages --page-all --max-pages 2')
+    expect([code, out.trimEnd().split('\n').length]).toEqual([0, 2])
+    ;[code, out] = await run('items list-pages')
+    expect([code, (JSON.parse(out) as { next_cursor: string }).next_cursor]).toEqual([0, '2'])
+    const [limitCode, , err] = await run('items list-pages --page-all --max-pages 0')
+    expect([limitCode, err]).toEqual([2, 'list-pages: --max-pages must be at least 1\n'])
+  })
+
+  it('gives --page-all to a GET only', async () => {
+    const [code, , err] = await run('items put-blob --page-all')
+    expect(code).toBe(2)
+    expect(err).toContain('--page-all')
+  })
+})
+
+describe('an OpenAPI call with oauth', () => {
+  it.each([[[]], [['stale-token']]])(
+    'sends the granted token, renewing a refused one (issued first: %j)',
+    async (issued: string[]) => {
+      const fake = await servedOpenapi()
+      fake.issue.push(...issued)
+      const config = {
+        spec: fake.specUrl,
+        base_url: fake.url,
+        oauth: {
+          client_id: 'fixture-client',
+          client_secret: 'fixture-secret',
+          token_url: `${fake.url}/oauth/token`,
+          scope: 'items',
+        },
+      }
+      const ws = new Workspace({ '/data': new RAMVFS() })
+      opened.push({ ws, fake })
+      ws.registerCli('items', await openapiCli(config), config)
+      const result = await ws.shell('items list-items')
+      expect(result.exitCode).toBe(0)
+      expect((JSON.parse(result.stdoutText) as Seen).headers.authorization).toBe(
+        'Bearer oauth-token',
+      )
+      expect(fake.grants).toEqual(
+        Array.from(
+          { length: 1 + issued.length },
+          () => 'grant_type=client_credentials&scope=items',
+        ),
+      )
+    },
+  )
 })

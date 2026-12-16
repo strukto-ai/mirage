@@ -31,6 +31,7 @@ from mirage.accessor.mcp import (
     timed_out,
 )
 from mirage.commands.cli.mcp import build_cli, mcp_cli
+from mirage.commands.cli.mcp.errors import MCPToolsError
 from mirage.core.mcp.config import MCPConfig
 from mirage.core.mcp.constants import (
     MAX_REPLY,
@@ -87,6 +88,18 @@ async def kept(
 def test_auth_becomes_one_header(auth, headers):
     accessor = MCPAccessor(MCPConfig(url="http://x/mcp", auth=auth))
     assert accessor.headers() == headers
+
+
+def test_configured_headers_come_first_and_auth_replaces_one_in_any_case():
+    config = MCPConfig(
+        url="http://x/mcp",
+        headers={"DD-API-KEY": "a", "authorization": "stale"},
+        auth={"type": "bearer", "token": "t"},
+    )
+    assert MCPAccessor(config).headers() == {
+        "DD-API-KEY": "a",
+        "Authorization": "Bearer t",
+    }
 
 
 @pytest.mark.asyncio
@@ -379,3 +392,49 @@ async def test_a_session_held_to_another_rule_never_shares_the_client():
         result = await ws.shell("fx list-items", session_id="closed")
     assert result.exit_code == 1
     assert fake.requests == []
+
+
+@pytest.mark.asyncio
+async def test_oauth_discovers_the_token_endpoint_and_sends_its_token():
+    async with served_mcp() as fake:
+        oauth = {
+            "client_id": "fixture-client",
+            "client_secret": "fixture-secret",
+        }
+        accessor = MCPAccessor(MCPConfig(url=fake.url, oauth=oauth))
+        try:
+            _, tools, _ = await accessor.list_tools()
+        finally:
+            await accessor.close()
+    assert tools
+    assert fake.grants == ["grant_type=client_credentials"]
+    assert {r["authorization"] for r in fake.requests} == {
+        "Bearer fixture-token"
+    }
+
+
+@pytest.mark.asyncio
+async def test_oauth_renews_a_refused_token_and_sends_the_request_again():
+    async with served_mcp() as fake:
+        fake.issue.append("stale-token")
+        oauth = {
+            "client_id": "fixture-client",
+            "client_secret": "fixture-secret",
+            "token_url": fake.url.removesuffix("/mcp") + "/token",
+        }
+        accessor = MCPAccessor(MCPConfig(url=fake.url, oauth=oauth))
+        try:
+            await accessor.list_tools()
+        finally:
+            await accessor.close()
+    assert len(fake.grants) == 2
+    assert fake.requests[0]["authorization"] == "Bearer stale-token"
+    assert fake.requests[-1]["authorization"] == "Bearer fixture-token"
+
+
+@pytest.mark.asyncio
+async def test_oauth_with_a_wrong_secret_fails_to_list():
+    async with served_mcp() as fake:
+        oauth = {"client_id": "fixture-client", "client_secret": "nope"}
+        with pytest.raises(MCPToolsError, match="cannot list the server's"):
+            await mcp_cli({"url": fake.url, "oauth": oauth})

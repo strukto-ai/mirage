@@ -97,6 +97,12 @@ export abstract class TokenManager {
     this.expiresAt = expiresAt
   }
 
+  /** Drop the held token, so the next `getToken` fetches a fresh one: the service answered 401 to it. */
+  expire(): void {
+    this.accessToken = null
+    this.expiresAt = 0
+  }
+
   /**
    * The token, refreshed when it is due. `signal` is the waiting call's: its
    * stop ends its own wait, and a refresh it started answers to it.

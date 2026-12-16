@@ -20,7 +20,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from mirage import Workspace
+from mirage import MountMode, Workspace
 from mirage.commands.cli.openapi import openapi_cli
 from mirage.vfs.ram import RAMVFS
 from tests.fixtures.openapi_server import (
@@ -43,12 +43,10 @@ STDERR = {
 
 
 @asynccontextmanager
-async def installed(
-    flags: bool = False,
-) -> AsyncIterator[tuple[Workspace, FakeAPI]]:
+async def installed() -> AsyncIterator[tuple[Workspace, FakeAPI]]:
     async with served_openapi() as fake:
-        config = {"spec": fake.spec_url, "base_url": fake.url, "flags": flags}
-        ws = Workspace({"/data": RAMVFS()})
+        config = {"spec": fake.spec_url, "base_url": fake.url}
+        ws = Workspace({"/data": (RAMVFS(), MountMode.WRITE)})
         ws.register_cli("items", await openapi_cli(config), config)
         try:
             yield ws, fake
@@ -68,9 +66,7 @@ async def _run(line: str) -> tuple[int, str, str]:
 
 @pytest.mark.asyncio
 async def test_query_and_header_params_reach_the_service():
-    code, out, err = await _run(
-        """items list-items '{"limit": 2, "X-Trace": "t1"}'"""
-    )
+    code, out, err = await _run("items list-items --limit 2 --x-trace t1")
     assert (code, err) == (0, "")
     seen = json.loads(out)
     assert seen["method"] == "GET"
@@ -82,17 +78,16 @@ async def test_query_and_header_params_reach_the_service():
 @pytest.mark.asyncio
 async def test_a_json_body_is_sent_from_the_flat_object():
     code, out, _ = await _run(
-        """items create-item '{"name": "pear", "tags": ["a"]}'"""
+        "items create-item --name pear --tags a --tags b,c"
     )
     seen = json.loads(out)
     assert code == 0
     assert seen["headers"]["content-type"].startswith("application/json")
-    assert seen["body"] == '{"name":"pear","tags":["a"]}'
+    assert seen["body"] == '{"name":"pear","tags":["a","b,c"]}'
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("flags", [True, False])
-async def test_openapi_30_tool_sends_null_and_checks_numeric_bounds(flags):
+async def test_openapi_30_tool_sends_null_and_checks_numeric_bounds():
     document = copy.deepcopy(SPEC)
     body = document["paths"]["/items"]["post"]["requestBody"]
     body["content"]["application/json"]["schema"] = {
@@ -107,7 +102,7 @@ async def test_openapi_30_tool_sends_null_and_checks_numeric_bounds(flags):
         },
     }
     async with served_openapi() as api:
-        config = {"spec": api.spec_url, "base_url": api.url, "flags": flags}
+        config = {"spec": api.spec_url, "base_url": api.url}
         ws = Workspace({})
         try:
             cli = await openapi_cli(config, document)
@@ -126,8 +121,8 @@ async def test_openapi_30_tool_sends_null_and_checks_numeric_bounds(flags):
 @pytest.mark.asyncio
 async def test_a_form_body_and_an_encoded_path_value():
     code, out, _ = await _run(
-        "items replace-item "
-        """'{"id__path": "a/b", "id": "x", "metadata": {"plan": "pro"}}'"""
+        "items replace-item --id-path a/b --id x "
+        """--metadata '{"plan": "pro"}'"""
     )
     seen = json.loads(out)
     assert code == 0
@@ -144,9 +139,7 @@ async def test_a_form_body_and_an_encoded_path_value():
 )
 @pytest.mark.asyncio
 async def test_an_error_status_exits_1_with_the_body(name, err):
-    code, out, got = await _run(
-        f"""items replace-item '{{"id__path": "{name}"}}'"""
-    )
+    code, out, got = await _run(f"items replace-item --id-path {name}")
     assert (code, out, got) == (1, "", err)
 
 
@@ -166,9 +159,7 @@ async def test_an_unreachable_api_exits_1():
 
 @pytest.mark.asyncio
 async def test_a_reply_past_the_cap_exits_1():
-    code, out, err = await _run(
-        """items replace-item '{"id__path": "huge"}'"""
-    )
+    code, out, err = await _run("items replace-item --id-path huge")
     assert (code, out) == (1, "")
     assert err.startswith("replace-item: request failed: ")
 
@@ -176,18 +167,14 @@ async def test_a_reply_past_the_cap_exits_1():
 @pytest.mark.asyncio
 async def test_a_binary_answer_that_reads_as_utf8_gains_no_newline():
     async with installed() as (ws, _):
-        result = await ws.shell(
-            """items replace-item '{"id__path": "octets"}'"""
-        )
+        result = await ws.shell("items replace-item --id-path octets")
     assert (result.exit_code, result.stdout) == (0, b"\x00\x01")
 
 
 @pytest.mark.asyncio
 async def test_a_write_whose_connection_drops_is_not_sent_again():
     async with installed() as (ws, fake):
-        result = await ws.shell(
-            """items replace-item '{"id__path": "drop", "id": "x"}'"""
-        )
+        result = await ws.shell("items replace-item --id-path drop --id x")
     assert result.exit_code == 1
     assert [seen["path"] for seen in fake.requests] == ["/items/drop"]
 
@@ -205,26 +192,20 @@ async def test_a_write_whose_connection_drops_is_not_sent_again():
 @pytest.mark.asyncio
 async def test_a_text_answer_that_is_not_utf8_gains_no_newline(path, body):
     async with installed() as (ws, _):
-        result = await ws.shell(
-            f"""items replace-item '{{"id__path": "{path}"}}'"""
-        )
+        result = await ws.shell(f"items replace-item --id-path {path}")
     assert (result.exit_code, result.stdout) == (0, body)
 
 
 @pytest.mark.asyncio
 async def test_a_binary_answer_is_printed_byte_for_byte():
     async with installed() as (ws, _):
-        result = await ws.shell(
-            """items replace-item '{"id__path": "binary"}'"""
-        )
+        result = await ws.shell("items replace-item --id-path binary")
     assert (result.exit_code, result.stdout) == (0, BINARY)
 
 
 @pytest.mark.asyncio
 async def test_a_redirect_is_not_followed():
-    code, out, err = await _run(
-        """items replace-item '{"id__path": "moved"}'"""
-    )
+    code, out, err = await _run("items replace-item --id-path moved")
     assert (code, out) == (1, "")
     assert err == "replace-item: HTTP 302: redirect not followed\n"
 
@@ -250,66 +231,6 @@ async def test_a_query_auth_key_never_reaches_stderr_or_the_log(path, caplog):
     assert result.stderr.decode().startswith(STDERR[path])
     assert SECRET not in result.stderr.decode()
     assert SECRET not in caplog.text
-
-
-@pytest.mark.parametrize(
-    "line, err",
-    [
-        ("items list-items '{nope'", "list-items: invalid JSON\n"),
-        ("items list-items '[1]'", "list-items: JSON must be an object\n"),
-        ("items list-items '{}' '{}'", "list-items: takes one JSON object\n"),
-        (
-            """items list-items '{"nope": 1}'""",
-            "list-items: unknown argument 'nope'\n",
-        ),
-        ("items replace-item", "replace-item: missing 'id__path'\n"),
-        (
-            """items list-items '{"X-Trace": "a\\nb"}'""",
-            "list-items: 'X-Trace' cannot hold a line break or NUL\n",
-        ),
-        (
-            """items create-item '{"tags": []}'""",
-            "create-item: missing 'name'\n",
-        ),
-    ],
-)
-@pytest.mark.asyncio
-async def test_a_bad_operand_exits_2_without_a_request(line, err):
-    async with installed() as (ws, fake):
-        result = await ws.shell(line)
-        assert fake.requests == []
-    assert result.exit_code == 2
-    assert result.stderr.decode() == err
-
-
-@pytest.mark.parametrize(
-    "json_line, flag_line",
-    [
-        (
-            """items list-items '{"limit": 2, "X-Trace": "t1"}'""",
-            "items list-items --limit 2 --x-trace t1",
-        ),
-        (
-            """items create-item '{"name": "pear", "tags": ["a", "b,c"]}'""",
-            "items create-item --name pear --tags a --tags b,c",
-        ),
-        (
-            "items replace-item "
-            """'{"id__path": "a b", "id": "x", "metadata": {"k": "v"}}'""",
-            """items replace-item --id-path 'a b' --id x --metadata '{"k": "v"}'""",
-        ),
-    ],
-)
-@pytest.mark.asyncio
-async def test_options_send_the_request_the_json_object_sends(
-    json_line, flag_line
-):
-    async with installed() as (ws, _):
-        by_json = await ws.shell(json_line)
-    async with installed(flags=True) as (ws, _):
-        by_flags = await ws.shell(flag_line)
-    assert (by_flags.exit_code, by_flags.stderr) == (0, None)
-    assert by_flags.stdout == by_json.stdout
 
 
 @pytest.mark.parametrize(
@@ -342,11 +263,121 @@ async def test_options_send_the_request_the_json_object_sends(
             "items replace-item --id-path ''",
             "replace-item: 'id__path' cannot be ''\n",
         ),
+        (
+            "items list-items --x-trace 'a\nb'",
+            "list-items: 'X-Trace' cannot hold a line break or NUL\n",
+        ),
     ],
 )
 @pytest.mark.asyncio
 async def test_a_bad_option_exits_2_without_a_request(line, err):
-    async with installed(flags=True) as (ws, fake):
+    async with installed() as (ws, fake):
         result = await ws.shell(line)
         assert fake.requests == []
     assert (result.exit_code, result.stderr.decode()) == (2, err)
+
+
+@pytest.mark.asyncio
+async def test_a_multipart_file_field_sends_a_workspace_file():
+    async with installed() as (ws, fake):
+        await ws.shell("printf 'hello' > /data/note.txt")
+        result = await ws.shell(
+            "items upload --file /data/note.txt --title 'My note'"
+        )
+        sent = fake.requests[-1]
+    assert (result.exit_code, result.stderr) == (0, None)
+    boundary = sent["headers"]["content-type"].split("boundary=")[1]
+    assert sent["headers"]["content-type"].startswith("multipart/form-data;")
+    assert sent["body"] == (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="file"; filename="note.txt"\r\n'
+        "Content-Type: application/octet-stream\r\n\r\nhello\r\n"
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="title"\r\n\r\nMy note\r\n'
+        f"--{boundary}--\r\n"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_missing_file_exits_2_without_a_request():
+    async with installed() as (ws, fake):
+        result = await ws.shell("items upload --file /data/none.txt")
+        assert fake.requests == []
+    assert (result.exit_code, result.stderr.decode()) == (
+        2,
+        "upload: read /data/none.txt: No such file or directory\n",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_raw_body_comes_from_stdin():
+    async with installed() as (ws, fake):
+        result = await ws.shell("printf 'a\\0b' | items put-blob")
+        sent = fake.requests[-1]
+        empty = await ws.shell("items put-blob")
+    assert result.exit_code == 0
+    assert (sent["headers"]["content-type"], sent["body"]) == (
+        "application/octet-stream",
+        "a\x00b",
+    )
+    assert empty.exit_code == 0
+    assert json.loads(empty.stdout)["body"] == ""
+
+
+@pytest.mark.parametrize("extra", ["", " --linked 1"])
+@pytest.mark.asyncio
+async def test_page_all_reads_every_page_one_line_each(extra):
+    code, out, err = await _run(f"items list-pages --page-all{extra}")
+    assert (code, err) == (0, "")
+    assert [json.loads(line)["data"] for line in out.splitlines()] == [
+        ["r1", "r2"],
+        ["r3", "r4"],
+        ["r5"],
+    ]
+
+
+@pytest.mark.asyncio
+async def test_max_pages_stops_early_and_one_page_is_the_default():
+    code, out, _ = await _run("items list-pages --page-all --max-pages 2")
+    assert (code, len(out.splitlines())) == (0, 2)
+    code, out, _ = await _run("items list-pages")
+    assert (code, json.loads(out)["next_cursor"]) == (0, "2")
+    code, _, err = await _run("items list-pages --page-all --max-pages 0")
+    assert (code, err) == (2, "list-pages: --max-pages must be at least 1\n")
+
+
+@pytest.mark.asyncio
+async def test_only_a_get_takes_page_all():
+    code, _, err = await _run("items put-blob --page-all")
+    assert code == 2
+    assert "--page-all" in err
+
+
+@pytest.mark.parametrize("issued", [[], ["stale-token"]])
+@pytest.mark.asyncio
+async def test_oauth_sends_the_granted_token_renewing_a_refused_one(issued):
+    async with served_openapi() as fake:
+        fake.issue.extend(issued)
+        config = {
+            "spec": fake.spec_url,
+            "base_url": fake.url,
+            "oauth": {
+                "client_id": "fixture-client",
+                "client_secret": "fixture-secret",
+                "token_url": f"{fake.url}/oauth/token",
+                "scope": "items",
+            },
+        }
+        ws = Workspace({"/data": RAMVFS()})
+        ws.register_cli("items", await openapi_cli(config), config)
+        try:
+            result = await ws.shell("items list-items")
+        finally:
+            await ws.close()
+    assert result.exit_code == 0
+    assert json.loads(result.stdout)["headers"]["authorization"] == (
+        "Bearer oauth-token"
+    )
+    assert fake.grants == ["grant_type=client_credentials&scope=items"] * (
+        1 + len(issued)
+    )

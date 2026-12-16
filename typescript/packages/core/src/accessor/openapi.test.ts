@@ -46,7 +46,7 @@ describe('OpenAPIAccessor', () => {
     const listItems = buildSource(SPEC).operations[0]
     if (listItems === undefined) throw new Error('no operation')
     const accessor = new OpenAPIAccessor(config)
-    const [body] = await accessor.send(listItems, requestOf(listItems, {}))
+    const { body } = await accessor.send(listItems, requestOf(listItems, {}))
     const seen = JSON.parse(new TextDecoder().decode(body)) as Record<string, unknown>
     expect([seen.path, seen.headers, seen.query]).toEqual(['/items', headers, query])
   })
@@ -72,7 +72,7 @@ describe('OpenAPIAccessor', () => {
     const accessor = new OpenAPIAccessor(
       parseOpenAPIConfig({ spec: fake.specUrl, base_url: fake.url }),
     )
-    const [body] = await accessor.send(op, requestOf(op, { csv: ['a,b', 'c'], q: 'a b' }))
+    const { body } = await accessor.send(op, requestOf(op, { csv: ['a,b', 'c'], q: 'a b' }))
     expect((JSON.parse(new TextDecoder().decode(body)) as { query: string }).query).toBe(
       'csv=a%2Cb,c&q=a%20b',
     )
@@ -103,7 +103,7 @@ describe('OpenAPIAccessor', () => {
         auth: { type: 'query', name: 'key', token: 't' },
       }),
     )
-    const [body] = await accessor.send(op, requestOf(op, { key: 'mine', Key: 'other' }))
+    const { body } = await accessor.send(op, requestOf(op, { key: 'mine', Key: 'other' }))
     expect((JSON.parse(new TextDecoder().decode(body)) as { query: string }).query).toBe(
       'Key=other&key=t',
     )
@@ -132,7 +132,7 @@ describe('OpenAPIAccessor', () => {
     const accessor = new OpenAPIAccessor(
       parseOpenAPIConfig({ spec: fake.specUrl, base_url: fake.url }),
     )
-    const [body] = await accessor.send(op, requestOf(op, args))
+    const { body } = await accessor.send(op, requestOf(op, args))
     const seen = JSON.parse(new TextDecoder().decode(body)) as {
       headers: Record<string, string>
       body: string
@@ -164,7 +164,7 @@ describe('OpenAPIAccessor', () => {
     const accessor = new OpenAPIAccessor(
       parseOpenAPIConfig({ spec: fake.specUrl, base_url: fake.url }),
     )
-    const [body] = await accessor.send(op, requestOf(op, { data: 'x y' }))
+    const { body } = await accessor.send(op, requestOf(op, { data: 'x y' }))
     const seen = JSON.parse(new TextDecoder().decode(body)) as {
       headers: Record<string, string>
       body: string
@@ -220,7 +220,7 @@ describe('OpenAPIAccessor', () => {
     if (listItems === undefined) throw new Error('no operation')
     const accessor = new OpenAPIAccessor(config)
     await accessor.fetchSpec()
-    const [body] = await accessor.send(listItems, requestOf(listItems, {}))
+    const { body } = await accessor.send(listItems, requestOf(listItems, {}))
     const seen = JSON.parse(new TextDecoder().decode(body)) as Record<string, unknown>
     expect(seen.headers).toEqual({ authorization: 'Bearer t', 'x-tenant': 't1' })
     expect([fake.specAuth, fake.specTenant]).toEqual([['nope'], ['t1']])
@@ -247,7 +247,7 @@ describe('OpenAPIAccessor', () => {
     })
     const listItems = buildSource(SPEC).operations[0]
     if (listItems === undefined) throw new Error('no operation')
-    const [body] = await new OpenAPIAccessor(config).send(listItems, requestOf(listItems, {}))
+    const { body } = await new OpenAPIAccessor(config).send(listItems, requestOf(listItems, {}))
     const seen = JSON.parse(new TextDecoder().decode(body)) as Record<string, unknown>
     expect(seen.headers).toEqual({ authorization: 'Bearer t' })
   })

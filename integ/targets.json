@@ -2738,7 +2738,6 @@
       ],
       "service": "mcp",
       "facet": "cli",
-      "cli_flags": false,
       "clis": [
         "items"
       ],
@@ -2773,7 +2772,6 @@
       ],
       "service": "mcp",
       "facet": "cli",
-      "cli_flags": false,
       "cli_door": "yaml",
       "clis": [
         "items"
@@ -2787,17 +2785,63 @@
       ]
     },
     {
-      "id": "cli-mcp-flags",
+      "id": "cli-mcp-oauth",
       "hosts": [
         "python",
         "typescript-node"
       ],
       "service": "mcp",
       "facet": "cli",
+      "cli_door": "oauth",
       "clis": [
         "items"
       ],
       "mounts": [
+        {
+          "path": "/scratch",
+          "vfs": "ram",
+          "backend": "memory"
+        }
+      ]
+    },
+    {
+      "id": "mcp-mount",
+      "hosts": [
+        "python",
+        "typescript-node"
+      ],
+      "service": "mcp",
+      "facet": "cli",
+      "mounts": [
+        {
+          "path": "/mcp",
+          "vfs": "mcp",
+          "backend": "mcp"
+        },
+        {
+          "path": "/scratch",
+          "vfs": "ram",
+          "backend": "memory"
+        }
+      ]
+    },
+    {
+      "id": "mcp-mount-skills",
+      "hosts": [
+        "python",
+        "typescript-node"
+      ],
+      "service": "mcp",
+      "facet": "cli",
+      "mounts": [
+        {
+          "path": "/skills",
+          "vfs": "mcp",
+          "backend": "mcp",
+          "config": {
+            "view": "skills"
+          }
+        },
         {
           "path": "/scratch",
           "vfs": "ram",
@@ -2813,7 +2857,6 @@
       ],
       "service": "openapi",
       "facet": "cli",
-      "cli_flags": false,
       "clis": [
         "items"
       ],
@@ -2848,7 +2891,6 @@
       ],
       "service": "openapi",
       "facet": "cli",
-      "cli_flags": false,
       "cli_door": "yaml",
       "clis": [
         "items"
@@ -2862,16 +2904,20 @@
       ]
     },
     {
-      "id": "cli-openapi-flags",
+      "id": "cli-openapi-oauth",
       "hosts": [
         "python",
         "typescript-node"
       ],
       "service": "openapi",
       "facet": "cli",
-      "cli_door": "yaml",
+      "cli_door": "oauth",
       "clis": [
-        "items"
+        "items",
+        "denied"
+      ],
+      "oauth_refused": [
+        "denied"
       ],
       "mounts": [
         {

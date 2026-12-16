@@ -25,7 +25,7 @@ import type { CommandContext } from '../../policy/types.ts'
 import { resolved } from '../node/admission.ts'
 import { ExecutionNode } from '../types.ts'
 import type { MCPTool } from '../../commands/cli/mcp/types.ts'
-import { flagLeaf, takesFlags } from '../../commands/cli/source.ts'
+import { flagLeaf, flattened, takesFlags } from '../../commands/cli/source.ts'
 import type { FlagInput, FlagKind } from '../../commands/cli/types.ts'
 import { ownsArgv } from '../../commands/cli/walk.ts'
 import { argumentDest } from '../../commands/spec/compile.ts'
@@ -78,6 +78,7 @@ const SCALARS: Readonly<Record<Exclude<FlagKind, 'json'>, string>> = {
   int: 'integer',
   float: 'number',
   bool: 'boolean',
+  file: 'string',
 }
 
 /**
@@ -477,6 +478,17 @@ function sourced(
   return new CLIFunction(name, words, description, schema, lower, null, options.tool, options)
 }
 
+/**
+ * A tool's schema as its leaf reads it, and whether that leaf takes options:
+ * flattened when it takes them, else as the server wrote it.
+ */
+function flagSchema(
+  schema: Readonly<Record<string, JsonValue>>,
+): [Readonly<Record<string, JsonValue>>, boolean] {
+  const flat = flattened(schema)
+  return takesFlags(flat) ? [flat, true] : [schema, false]
+}
+
 /** The native tools or generated functions of one registration. */
 export function functionsOf(install: CLIInstall | MCPInstall): CLIFunction[] {
   const head = install.name
@@ -498,16 +510,17 @@ export function functionsOf(install: CLIInstall | MCPInstall): CLIFunction[] {
   const cli = install.cli
   const mcp = cli.mcp
   if (mcp !== null)
-    return mcp.tools.map((tool) =>
-      sourced(
+    return mcp.tools.map((tool) => {
+      const [schema, flags] = flagSchema(tool.inputSchema)
+      return sourced(
         tool.name,
         [head, tool.name.replaceAll('_', '-')],
         tool.description,
-        tool.inputSchema,
-        mcp.flags !== false && takesFlags(tool.inputSchema),
+        schema,
+        flags,
         { tool, sourceName: key },
-      ),
-    )
+      )
+    })
   const openapi = cli.openapi
   if (openapi !== null)
     return openapi.operations.map((operation) =>
@@ -516,7 +529,7 @@ export function functionsOf(install: CLIInstall | MCPInstall): CLIFunction[] {
         [head, operation.name],
         operation.description,
         operation.inputSchema,
-        openapi.flags !== false,
+        true,
       ),
     )
   const functions = cli.functions

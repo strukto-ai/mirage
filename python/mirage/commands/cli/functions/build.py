@@ -62,7 +62,7 @@ def build_cli(source: FunctionsSource) -> CLI:
     return CLI(
         spec=CommandSpec(
             name=NAME,
-            epilog=inputs_note(True),
+            epilog=inputs_note(),
             subcommands=tuple(spec for spec, _ in leaves),
         ),
         handlers={

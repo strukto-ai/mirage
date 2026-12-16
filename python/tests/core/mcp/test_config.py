@@ -12,10 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import re
+
 import pytest
 from pydantic import ValidationError
 
 from mirage.core.mcp.config import MCPAuth, MCPConfig
+from mirage.vfs.secrets import REDACTED_SECRET, redacted_config_dump
 
 
 def test_auth_is_optional():
@@ -43,6 +46,57 @@ def test_the_token_never_prints():
         url="http://x/mcp", auth={"type": "bearer", "token": "s3cr3t"}
     )
     assert "s3cr3t" not in repr(config)
+
+
+def test_a_snapshot_redacts_every_header():
+    config = MCPConfig(url="http://x/mcp", headers={"DD-API-KEY": "k"})
+    assert redacted_config_dump(config) == {
+        "url": "http://x/mcp",
+        "headers": REDACTED_SECRET,
+        "auth": None,
+        "oauth": None,
+    }
+
+
+def test_a_snapshot_redacts_the_oauth_secrets():
+    config = MCPConfig(
+        url="http://x/mcp",
+        oauth={"client_id": "c", "client_secret": "s", "refresh_token": "r"},
+    )
+    dumped = redacted_config_dump(config)
+    assert dumped["oauth"]["client_id"] == "c"
+    assert "s" not in (
+        dumped["oauth"]["client_secret"],
+        dumped["oauth"]["refresh_token"],
+    )
+    assert dumped["oauth"]["client_secret"] == REDACTED_SECRET
+
+
+@pytest.mark.parametrize(
+    "oauth, error",
+    [
+        (
+            {"client_id": "c"},
+            "oauth needs a client_secret, a refresh_token, or both",
+        ),
+        (
+            {"client_id": "c", "client_secret": "s", "token_url": "ftp://x"},
+            "token_url must be an http(s) URL",
+        ),
+    ],
+)
+def test_oauth_refuses_credentials_no_grant_can_use(oauth, error):
+    with pytest.raises(ValueError, match=re.escape(error)):
+        MCPConfig(url="http://x/mcp", oauth=oauth)
+
+
+def test_auth_and_oauth_together_are_refused():
+    with pytest.raises(ValueError, match="set auth or oauth, not both"):
+        MCPConfig(
+            url="http://x/mcp",
+            auth={"type": "bearer", "token": "t"},
+            oauth={"client_id": "c", "client_secret": "s"},
+        )
 
 
 @pytest.mark.parametrize(
@@ -85,8 +139,14 @@ def test_a_refused_auth_block_never_prints_its_token():
     assert "s3cr3t" not in str(caught.value)
 
 
-def test_flags_is_on_unless_set_and_takes_only_a_boolean():
-    assert MCPConfig(url="http://x/mcp").flags is True
-    assert MCPConfig(url="http://x/mcp", flags=False).flags is False
-    with pytest.raises(ValidationError):
-        MCPConfig(url="http://x/mcp", flags="maybe")
+@pytest.mark.parametrize(
+    "headers, wording",
+    [
+        ({"bad name": "v"}, "'bad name' is not a header name"),
+        ({"X-Key": "a\nb"}, "header 'X-Key' holds a character no header"),
+    ],
+)
+def test_a_header_no_request_can_carry_is_refused(headers, wording):
+    with pytest.raises(ValidationError) as caught:
+        MCPConfig(url="http://x/mcp", headers=headers)
+    assert wording in str(caught.value)

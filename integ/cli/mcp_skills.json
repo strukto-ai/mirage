@@ -1,0 +1,127 @@
+{
+  "targets": [
+    "mcp-mount-skills"
+  ],
+  "cases": [
+    {
+      "id": "mcp_skills_root_lists_each_skill",
+      "seq": 575000,
+      "command": "ls /skills",
+      "expect": {
+        "exit": 0,
+        "stdout": "acme\ntriage\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_skills_find_every_file",
+      "seq": 575001,
+      "command": "find /skills -type f | sort",
+      "expect": {
+        "exit": 0,
+        "stdout": "/skills/acme/billing/refunds/SKILL.md\n/skills/triage/SKILL.md\n/skills/triage/references/colors.md\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_skills_cat_a_skill_md",
+      "seq": 575002,
+      "command": "cat /skills/triage/SKILL.md",
+      "expect": {
+        "exit": 0,
+        "stdout": "---\nname: triage\ndescription: Sort items.\n---\nSort the items by color.\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_skills_reads_a_reference",
+      "seq": 575003,
+      "command": "cat /skills/triage/references/colors.md",
+      "expect": {
+        "exit": 0,
+        "stdout": "red, yellow\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_skills_reads_a_nested_skill",
+      "seq": 575004,
+      "command": "head -n 3 /skills/acme/billing/refunds/SKILL.md",
+      "expect": {
+        "exit": 0,
+        "stdout": "---\nname: refunds\ndescription: Refund an order.\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_skills_grep_reads_every_description",
+      "seq": 575005,
+      "command": "grep -r '^description:' /skills | sort",
+      "expect": {
+        "exit": 0,
+        "stdout": "/skills/acme/billing/refunds/SKILL.md:description: Refund an order.\n/skills/triage/SKILL.md:description: Sort items.\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_skills_stat_takes_the_manifest_size",
+      "seq": 575006,
+      "command": "stat -c '%s %F' /skills/triage/references/colors.md",
+      "expect": {
+        "exit": 0,
+        "stdout": "12 regular file\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_skills_hides_the_resources",
+      "seq": 575007,
+      "command": "ls /skills/resources",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "ls: cannot access '/skills/resources': No such file or directory\n"
+      }
+    },
+    {
+      "id": "mcp_skills_root_is_a_directory",
+      "seq": 575008,
+      "command": "cat /skills",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "cat: /skills: Is a directory\n"
+      }
+    },
+    {
+      "id": "mcp_skills_write_is_refused",
+      "seq": 575009,
+      "command": "echo x > /skills/triage/new.md",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "bash: line 1: /skills/triage/new.md: Operation not supported\n"
+      }
+    },
+    {
+      "id": "mcp_skills_missing_skill_is_enoent",
+      "seq": 575010,
+      "command": "cat /skills/nope/SKILL.md",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "cat: /skills/nope/SKILL.md: No such file or directory\n"
+      }
+    },
+    {
+      "id": "mcp_skills_copies_a_skill_out",
+      "seq": 575011,
+      "command": "cp -r /skills/triage /scratch/ && find /scratch/triage -type f | sort",
+      "expect": {
+        "exit": 0,
+        "stdout": "/scratch/triage/SKILL.md\n/scratch/triage/references/colors.md\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

@@ -893,13 +893,13 @@ function shapeOf(
         return shapeOf(target, source, env, packagesRoot, label)
       }
       if (
-        method === 'object' &&
+        ['object', 'strictObject', 'looseObject'].includes(method) &&
         ts.isIdentifier(callee.expression) &&
         callee.expression.text === 'z'
       ) {
         const arg = expr.arguments[0]
         if (arg === undefined || !ts.isObjectLiteralExpression(arg)) {
-          throw new Error(`${label}: z.object() without an object literal`)
+          throw new Error(`${label}: z.${method}() without an object literal`)
         }
         return shapeOfLiteral(arg, source, env, packagesRoot, label)
       }
@@ -1328,7 +1328,8 @@ function registeredNormalizer(
       normalizer !== undefined
     )
       return { expr: normalizer, source, env }
-    if (method === 'extend' || method === 'safeExtend' || method === 'object') return undefined
+    if (['extend', 'safeExtend', 'object', 'strictObject', 'looseObject'].includes(method))
+      return undefined
     return registeredNormalizer(callee.expression, source, env, packagesRoot, label)
   }
   if (ts.isIdentifier(callee)) {

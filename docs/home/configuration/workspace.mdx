@@ -199,10 +199,11 @@ Enable at least one interface per source. Omitted settings use the defaults abov
   in `mirage mcp`, HTTP and `session.tools.mcp`.
 - `expose.code_mode` controls availability in programs and their tool search.
   The workspace’s top-level `code_mode` chooses the result format.
-- `config` holds source-specific options such as `auth` and `flags` for an
-  MCP server or `base_url` and `tags` for OpenAPI. Snapshots keep URLs and
-  spec paths. Put [credentials](/home/service-credentials) in `config.auth`
-  or OpenAPI headers. Scripts read secrets from their environment.
+- `config` holds source-specific options such as `auth`, `oauth` and
+  `headers` for an MCP server or `base_url` and `tags` for OpenAPI.
+  Snapshots keep URLs and spec paths. Put [credentials](/home/service-credentials)
+  in `config.auth`, `config.oauth` or `config.headers`. Scripts read
+  secrets from their environment.
 
 ### Where a tool runs
 

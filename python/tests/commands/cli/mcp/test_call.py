@@ -15,12 +15,14 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 
 import pytest
 from mcp import types
 
 from mirage import Workspace
 from mirage.commands.cli.mcp import mcp_cli
+from mirage.commands.cli.mcp.build import build_cli, mcp_source
 from mirage.commands.cli.mcp.call import causes, render
 from mirage.core.mcp.constants import MAX_REPLY, REPLY_ENCODING
 from mirage.policy import NetworkContext, Policy
@@ -33,16 +35,26 @@ class _Listening(Policy):
         return None
 
 
+FREE_FORM = {"type": "object", "additionalProperties": True}
+
+
 @asynccontextmanager
 async def installed(
-    policy: Policy | None = None, flags: bool = False
+    policy: Policy | None = None,
 ) -> AsyncIterator[tuple[Workspace, FakeMCP]]:
     async with served_mcp() as fake:
-        config = {**fake.bearer_config(), "flags": flags}
+        config = fake.bearer_config()
+        source = await mcp_source(config)
+        tools = tuple(
+            replace(tool, input_schema=FREE_FORM)
+            if tool.name in ("echo_args", "fail_always")
+            else tool
+            for tool in source.tools
+        )
         ws = Workspace({"/data": RAMVFS()})
         if policy is not None:
             ws.policies.add(policy)
-        ws.register_cli("fx", await mcp_cli(config), config)
+        ws.register_cli("fx", build_cli(replace(source, tools=tools)), config)
         try:
             yield ws, fake
         finally:
@@ -252,22 +264,60 @@ def _text(text: str) -> types.TextContent:
     return types.TextContent(type="text", text=text)
 
 
+_IMAGE = types.ImageContent(type="image", data="AAE=", mime_type="image/png")
+
+
 @pytest.mark.parametrize(
     "content, structured, out",
     [
-        ([], None, ""),
-        ([_text("a\n")], None, "a\n"),
-        ([_text("a"), _text("b")], None, "a\nb\n"),
-        ([_text("a")], {"n": 1}, "a\n"),
-        ([], {"n": 1}, '{"n":1}\n'),
+        ([], None, b""),
+        ([_text("a\n")], None, b"a\n"),
+        ([_text("a"), _text("b")], None, b"a\nb\n"),
+        ([_text("a")], {"n": 1}, b"a\n"),
+        ([], {"n": 1}, b'{"n":1}\n'),
+        ([_IMAGE], None, b"\x00\x01"),
+        ([_text("see"), _IMAGE], None, b"see\n[image: image/png, 2 bytes]\n"),
         (
             [
-                types.ImageContent(
-                    type="image", data="AA==", mime_type="image/png"
+                types.EmbeddedResource(
+                    type="resource",
+                    resource=types.BlobResourceContents(
+                        uri="file:///a.pdf",
+                        mime_type="application/pdf",
+                        blob="AAE",
+                    ),
                 )
             ],
             None,
-            '{"type":"image","data":"AA==","mimeType":"image/png"}\n',
+            b"\x00\x01",
+        ),
+        (
+            [
+                _text("x"),
+                types.EmbeddedResource(
+                    type="resource",
+                    resource=types.BlobResourceContents(
+                        uri="file:///a.pdf", blob="AAE="
+                    ),
+                ),
+                types.EmbeddedResource(
+                    type="resource",
+                    resource=types.TextResourceContents(
+                        uri="file:///a.md", text="# A"
+                    ),
+                ),
+            ],
+            None,
+            b"x\n[resource: file:///a.pdf, 2 bytes]\n# A\n",
+        ),
+        (
+            [
+                types.ImageContent(
+                    type="image", data="*", mime_type="image/png"
+                )
+            ],
+            None,
+            b'{"type":"image","data":"*","mimeType":"image/png"}\n',
         ),
     ],
 )
@@ -287,16 +337,16 @@ def test_causes_names_each_leaf_error_inside_a_group():
 
 @pytest.mark.asyncio
 async def test_options_reach_the_tool_as_its_arguments():
-    async with installed(flags=True) as (ws, fake):
+    async with installed() as (ws, fake):
         added = await ws.shell("fx add-item --name pear")
         missing = await ws.shell("fx add-item")
-        stray = await ws.shell("fx echo-args extra")
+        stray = await ws.shell("fx list-items extra")
         called = [r["mcp"] for r in fake.requests].count("tools/call")
     assert (added.exit_code, added.stdout) == (0, b"added pear\n")
     assert missing.exit_code == 2
     assert b"option '--name' is required" in missing.stderr
     assert (stray.exit_code, stray.stderr) == (
         2,
-        b"echo-args: unrecognized arguments: extra\n",
+        b"list-items: unrecognized arguments: extra\n",
     )
     assert called == 1

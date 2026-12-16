@@ -1,0 +1,336 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import base64
+import json
+import logging
+import math
+from collections.abc import Callable
+from urllib.parse import quote, urlsplit
+
+import aiohttp
+
+from mirage.core.api.client import ApiResponse, api_request
+from mirage.core.api.config import OAuthConfig
+from mirage.core.api.constants import OAUTH_EARLY
+from mirage.core.api.errors import ApiError
+from mirage.core.api.oauth import TokenManager
+from mirage.secrets.summary import mask_values
+from mirage.types import JsonValue
+
+logger = logging.getLogger(__name__)
+
+
+class OAuthGrantError(ApiError):
+    """A token endpoint, or the metadata naming it, refused or answered
+    with something no token can be read from."""
+
+
+def described(text: str) -> str:
+    """The OAuth error code a refusal carries and its description
+    (RFC 6749, section 5.2), as ``: code (description)``; empty for an
+    answer that carries none.
+
+    Args:
+        text (str): the refusal's body.
+    """
+    try:
+        answer = json.loads(text)
+    except ValueError:
+        logger.debug("the token endpoint's refusal is not JSON")
+        return ""
+    if not isinstance(answer, dict):
+        return ""
+    code = answer.get("error")
+    if not isinstance(code, str) or not code:
+        return ""
+    description = answer.get("error_description")
+    if isinstance(description, str) and description:
+        return f": {code} ({description})"
+    return f": {code}"
+
+
+def _error_of(response: aiohttp.ClientResponse, text: str) -> Exception:
+    return OAuthGrantError(
+        f"the token endpoint answered {response.status}{described(text)}",
+        response.status,
+    )
+
+
+def _metadata_error_of(
+    response: aiohttp.ClientResponse, text: str
+) -> Exception:
+    return OAuthGrantError(f"answered {response.status}", response.status)
+
+
+def _encoded(text: str) -> str:
+    return quote(text, safe="")
+
+
+def token_request(
+    oauth: OAuthConfig, refresh_token: str | None
+) -> tuple[dict[str, str], bytes]:
+    """The headers and form body of one token request: the refresh-token
+    grant while a refresh token is held, else client credentials; a
+    client secret goes as basic auth, a public client's id in the body.
+
+    Args:
+        oauth (OAuthConfig): the credentials.
+        refresh_token (str | None): the refresh token held, if any.
+    """
+    pairs: list[tuple[str, str]] = (
+        [("grant_type", "refresh_token"), ("refresh_token", refresh_token)]
+        if refresh_token is not None
+        else [("grant_type", "client_credentials")]
+    )
+    if oauth.scope:
+        pairs.append(("scope", oauth.scope))
+    headers = {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Accept": "application/json",
+    }
+    if oauth.client_secret is None:
+        pairs.append(("client_id", oauth.client_id))
+    else:
+        secret = oauth.client_secret.get_secret_value()
+        pair = f"{_encoded(oauth.client_id)}:{_encoded(secret)}"
+        headers["Authorization"] = (
+            f"Basic {base64.b64encode(pair.encode()).decode()}"
+        )
+    body = "&".join(
+        f"{_encoded(name)}={_encoded(value)}" for name, value in pairs
+    )
+    return headers, body.encode()
+
+
+def _object_of(body: bytes, what: str) -> dict[str, JsonValue]:
+    try:
+        value = json.loads(body)
+    except ValueError:
+        raise OAuthGrantError(f"the {what} is not JSON") from None
+    if not isinstance(value, dict):
+        raise OAuthGrantError(f"the {what} is not a JSON object")
+    return value
+
+
+def token_answer(body: bytes) -> tuple[str, float, str | None]:
+    """What a token endpoint answered: the access token, the seconds it
+    lives (forever without ``expires_in``), and a rotated refresh token.
+
+    Args:
+        body (bytes): the answer.
+
+    Raises:
+        OAuthGrantError: the answer is not JSON or holds no access token.
+    """
+    answer = _object_of(body, "token answer")
+    access = answer.get("access_token")
+    if not isinstance(access, str) or not access:
+        raise OAuthGrantError("the token answer holds no access_token")
+    expires = answer.get("expires_in")
+    lives = (
+        float(expires)
+        if isinstance(expires, (int, float)) and not isinstance(expires, bool)
+        else math.inf
+    )
+    rotated = answer.get("refresh_token")
+    return (
+        access,
+        lives,
+        rotated if isinstance(rotated, str) and rotated else None,
+    )
+
+
+def _origin_and_path(url: str) -> tuple[str, str]:
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}", parts.path.rstrip("/")
+
+
+def resource_metadata_urls(url: str) -> list[str]:
+    """Where a protected resource's metadata may live (RFC 9728), in the
+    order MCP clients try them: ``/.well-known/oauth-protected-resource``
+    with the resource's path after it, then at the origin alone.
+
+    Args:
+        url (str): the resource, an MCP server's endpoint.
+    """
+    origin, path = _origin_and_path(url)
+    root = f"{origin}/.well-known/oauth-protected-resource"
+    return [f"{root}{path}", root] if path else [root]
+
+
+def server_metadata_urls(issuer: str) -> list[str]:
+    """Where an authorization server's metadata may live, in the order
+    MCP clients try them: OAuth metadata (RFC 8414), then OpenID Connect
+    discovery, each with the issuer's path after the well-known name,
+    then OpenID Connect's own form, the path before it.
+
+    Args:
+        issuer (str): the authorization server's issuer URL.
+    """
+    origin, path = _origin_and_path(issuer)
+    oauth = f"{origin}/.well-known/oauth-authorization-server"
+    oidc = f"{origin}/.well-known/openid-configuration"
+    if not path:
+        return [oauth, oidc]
+    return [
+        f"{oauth}{path}",
+        f"{oidc}{path}",
+        f"{origin}{path}/.well-known/openid-configuration",
+    ]
+
+
+def issuer_of(body: bytes) -> str:
+    """The first authorization server a protected resource names.
+
+    Args:
+        body (bytes): the protected-resource metadata.
+
+    Raises:
+        OAuthGrantError: it names none.
+    """
+    servers = _object_of(body, "resource metadata").get(
+        "authorization_servers"
+    )
+    first = servers[0] if isinstance(servers, list) and servers else None
+    if not isinstance(first, str) or not first:
+        raise OAuthGrantError("the resource names no authorization server")
+    return first
+
+
+def token_endpoint_of(body: bytes) -> str:
+    """The token endpoint an authorization server's metadata names.
+
+    Args:
+        body (bytes): the authorization server metadata.
+
+    Raises:
+        OAuthGrantError: it names none.
+    """
+    endpoint = _object_of(body, "server metadata").get("token_endpoint")
+    if not isinstance(endpoint, str) or not endpoint:
+        raise OAuthGrantError(
+            "the authorization server names no token endpoint"
+        )
+    return endpoint
+
+
+class GrantTokenManager(TokenManager):
+    """Access tokens from an OAuth 2 grant: client credentials, or a
+    refresh token while one is held, at the configured token endpoint or
+    the one ``resource``'s metadata names (RFC 9728, then RFC 8414). A
+    rotated refresh token replaces the configured one for the manager's
+    life.
+
+    Args:
+        oauth (OAuthConfig): the credentials.
+        resource (str | None): the protected resource whose metadata
+            names the token endpoint when ``oauth`` gives none.
+        timeout (float): seconds a token request may wait.
+    """
+
+    def __init__(
+        self,
+        oauth: OAuthConfig,
+        resource: str | None = None,
+        timeout: float = 30.0,
+    ) -> None:
+        super().__init__(OAUTH_EARLY, timeout=timeout)
+        self.oauth = oauth
+        self.resource = resource
+        self.token_url = oauth.token_url
+        secret = oauth.refresh_token
+        self.refresh_token = (
+            None if secret is None else secret.get_secret_value()
+        )
+
+    async def _first(
+        self, urls: list[str], read: Callable[[bytes], str], what: str
+    ) -> str:
+        """What ``read`` finds in the first of ``urls`` that answers with
+        it; a URL that refuses, or answers without it, passes to the next.
+
+        Args:
+            urls (list[str]): where the metadata may live, in order.
+            read (Callable[[bytes], str]): reads the value from a body.
+            what (str): the metadata, for the error.
+
+        Raises:
+            OAuthGrantError: no URL answers with the value.
+        """
+        for url in urls:
+            try:
+                answer: ApiResponse = await api_request(
+                    "GET",
+                    url,
+                    error_of=_metadata_error_of,
+                    headers={"Accept": "application/json"},
+                    read="bytes_response",
+                    session=self.pool,
+                )
+                return read(bytes(answer.data))
+            except OAuthGrantError as error:
+                logger.debug("no %s at %s: %s", what, url, error)
+        raise OAuthGrantError(f"no {what} at {' or '.join(urls)}")
+
+    async def endpoint(self) -> str:
+        """The token endpoint: the configured one, else the one the
+        resource's metadata names, found once.
+
+        Raises:
+            OAuthGrantError: neither is known, or no metadata names it.
+        """
+        if self.token_url is None:
+            if self.resource is None:
+                raise OAuthGrantError("oauth needs a token_url")
+            issuer = await self._first(
+                resource_metadata_urls(self.resource),
+                issuer_of,
+                "resource metadata",
+            )
+            self.token_url = await self._first(
+                server_metadata_urls(issuer),
+                token_endpoint_of,
+                "authorization server metadata",
+            )
+        return self.token_url
+
+    def _secrets(self) -> list[str]:
+        held = [self.refresh_token or ""]
+        for secret in (self.oauth.client_secret, self.oauth.refresh_token):
+            if secret is not None:
+                held.append(secret.get_secret_value())
+        return held
+
+    async def refresh_pair(self) -> tuple[str, float]:
+        url = await self.endpoint()
+        headers, body = token_request(self.oauth, self.refresh_token)
+        try:
+            answer: ApiResponse = await api_request(
+                "POST",
+                url,
+                error_of=_error_of,
+                headers=headers,
+                data=body,
+                read="bytes_response",
+                session=self.pool,
+            )
+        except OAuthGrantError as error:
+            raise OAuthGrantError(
+                mask_values(str(error), self._secrets()), error.status
+            ) from None
+        access, lives, rotated = token_answer(bytes(answer.data))
+        if rotated is not None:
+            self.refresh_token = rotated
+        return access, lives

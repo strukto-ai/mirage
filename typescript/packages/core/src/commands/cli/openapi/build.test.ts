@@ -45,7 +45,14 @@ describe('buildCli', () => {
     expect(cli.spec.name).toBe('openapi')
     expect(cli.spec.description).toBe(TITLE)
     const leaves = new Map(cli.spec.subcommands.map((leaf) => [leaf.name, leaf]))
-    expect([...leaves.keys()]).toEqual(['list-items', 'create-item', 'replace-item'])
+    expect([...leaves.keys()]).toEqual([
+      'list-items',
+      'create-item',
+      'replace-item',
+      'upload',
+      'put-blob',
+      'list-pages',
+    ])
     expect(leaves.get('create-item')?.description).toBe('Create an item.')
     expect(
       [...leaves.values()].every((leaf) =>
@@ -57,17 +64,6 @@ describe('buildCli', () => {
     )
   })
 
-  it('makes each operation a leaf taking one JSON object with its schema without flags', () => {
-    const cli = buildCli({ ...buildSource(SPEC), flags: false })
-    const leaves = new Map(cli.spec.subcommands.map((leaf) => [leaf.name, leaf]))
-    expect(
-      leaves.get('create-item')?.epilog?.startsWith('Stores it.\n\nJSON arguments (schema):\n'),
-    ).toBe(true)
-    expect(leaves.get('list-items')?.arguments[0]?.help).toBe(
-      "the operation's arguments as one object",
-    )
-  })
-
   it('makes only a reading method not a write', () => {
     const cli = buildCli(buildSource(SPEC))
     expect(
@@ -76,6 +72,9 @@ describe('buildCli', () => {
       'list-items': false,
       'create-item': true,
       'replace-item': true,
+      upload: true,
+      'put-blob': true,
+      'list-pages': false,
     })
   })
 
@@ -106,6 +105,9 @@ describe('openapiCli', () => {
       'list-items',
       'create-item',
       'replace-item',
+      'upload',
+      'put-blob',
+      'list-pages',
     ])
   })
 
@@ -130,33 +132,29 @@ describe('openapiCli', () => {
 
   it.each([
     [{}, ['list-items']],
-    [{ flags: false }, ['list-items', 'search-items']],
     [
       { unsupported: 'refuse' },
       "operations that cannot become commands: search-items (property 'help' has no option name of its own)",
     ],
-  ])(
-    'takes an input with no option name as unsupported under flags (%j)',
-    async (setting, outcome) => {
-      const helpQuery = { name: 'help', in: 'query', schema: { type: 'string' } }
-      const document = {
-        openapi: '3.0.0',
-        paths: {
-          '/items': { get: { operationId: 'listItems', description: 'l' } },
-          '/search': {
-            get: { operationId: 'searchItems', description: 's', parameters: [helpQuery] },
-          },
+  ])('takes an input with no option name as unsupported (%j)', async (setting, outcome) => {
+    const helpQuery = { name: 'help', in: 'query', schema: { type: 'string' } }
+    const document = {
+      openapi: '3.0.0',
+      paths: {
+        '/items': { get: { operationId: 'listItems', description: 'l' } },
+        '/search': {
+          get: { operationId: 'searchItems', description: 's', parameters: [helpQuery] },
         },
-      }
-      const config = { spec: './m.json', base_url: 'http://x', ...setting }
-      if (Array.isArray(outcome)) {
-        const cli = await openapiCli(config, document)
-        expect(cli.spec.subcommands.map((leaf) => leaf.name)).toEqual(outcome)
-        return
-      }
-      expect(await refusal(() => openapiCli(config, document))).toBe(outcome)
-    },
-  )
+      },
+    }
+    const config = { spec: './m.json', base_url: 'http://x', ...setting }
+    if (Array.isArray(outcome)) {
+      const cli = await openapiCli(config, document)
+      expect(cli.spec.subcommands.map((leaf) => leaf.name)).toEqual(outcome)
+      return
+    }
+    expect(await refusal(() => openapiCli(config, document))).toBe(outcome)
+  })
 
   it('uses a given document as is', async () => {
     const cli = await openapiCli(
@@ -192,15 +190,13 @@ describe('openapiCli', () => {
 
   it('cuts a large schema in help', () => {
     const spec = structuredClone(SPEC)
-    const schema = spec.paths['/items'].post.requestBody.content['application/json'].schema
-    ;(schema.properties as Record<string, unknown>).name = {
-      type: 'string',
-      description: 'n'.repeat(20000),
+    const form =
+      spec.paths['/items/{id}'].put.requestBody.content['application/x-www-form-urlencoded']
+    ;(form.schema.properties.metadata as Record<string, unknown>).properties = {
+      note: { type: 'string', description: 'n'.repeat(20000) },
     }
-    const leaf = buildCli({ ...buildSource(spec), flags: false }).spec.subcommands.find(
-      (l) => l.name === 'create-item',
-    )
-    expect(leaf?.epilog?.includes('JSON arguments (schema, cut at 16384 of ')).toBe(true)
+    const leaf = buildCli(buildSource(spec)).spec.subcommands.find((l) => l.name === 'replace-item')
+    expect(leaf?.epilog?.includes('JSON options (schema, cut at 16384 of ')).toBe(true)
     expect((leaf?.epilog?.length ?? 0) < 16384 + 200).toBe(true)
   })
 })

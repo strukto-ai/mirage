@@ -33,8 +33,10 @@ export interface MCPTool {
 export interface MCPSource {
   readonly title: string
   readonly tools: readonly MCPTool[]
-  /** Each subcommand takes one option per argument unless false, which takes one JSON object instead. */
-  readonly flags?: boolean
   /** Server name when a CLI alias is installed. */
   readonly server?: string
+  /** Whether the server declares resources, which `list-resources` and `read-resource` reach. */
+  readonly resources?: boolean
+  /** Whether it declares prompts, which `list-prompts` and `get-prompt` reach. */
+  readonly prompts?: boolean
 }

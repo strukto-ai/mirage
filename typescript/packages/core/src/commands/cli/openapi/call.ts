@@ -14,15 +14,21 @@
 
 import type { OpenAPIAccessor } from '../../../accessor/openapi.ts'
 import { OpenAPIHTTPError } from '../../../core/openapi/errors.ts'
+import { bodyKind } from '../../../core/openapi/media.ts'
+import { nextPage, recordsOf } from '../../../core/openapi/page.ts'
 import { requestOf } from '../../../core/openapi/request.ts'
-import type { OpenAPIOperation } from '../../../core/openapi/types.ts'
-import { IOResult, type CommandOutput } from '../../../io/types.ts'
-import type { PathSpec } from '../../../types.ts'
+import type { OpenAPIAnswer, OpenAPIOperation } from '../../../core/openapi/types.ts'
+import { compactJsonText } from '../../../core/render/json.ts'
+import { IOResult, materialize, type CommandOutput } from '../../../io/types.ts'
+import type { JsonValue, PathSpec } from '../../../types.ts'
 import type { Context } from '../../config.ts'
+import { flagKwargName } from '../../spec/constants.ts'
 import { FlagView } from '../../spec/flag_view.ts'
-import { flagObject, jsonObject } from '../operand.ts'
+import { flagObject, readOperand } from '../operand.ts'
 import type { FlagInput } from '../types.ts'
+import { concat, startsWith } from '../../../utils/bytes.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { PAGE_ALL, MAX_PAGES, MAX_PAGES_OPTION } from './constants.ts'
 
 const ENCODER = new TextEncoder()
 
@@ -60,49 +66,138 @@ function refuse(message: string, code: number): CommandOutput {
   return [null, new IOResult({ exitCode: code, stderr: ENCODER.encode(`${message}\n`) })]
 }
 
+function failed(operation: OpenAPIOperation, error: unknown, ctx: Context): CommandOutput {
+  if (ctx.signal?.aborted === true) throw error
+  if (error instanceof OpenAPIHTTPError) return refuse(`${operation.name}: ${error.message}`, 1)
+  return refuse(`${operation.name}: request failed: ${String(error)}`, 1)
+}
+
+/** Each file option's files, read from the workspace, by key. */
+async function filesOf(
+  inputs: readonly FlagInput[],
+  flags: FlagView,
+  ctx: Context,
+): Promise<Record<string, [string, Uint8Array][]>> {
+  const files: Record<string, [string, Uint8Array][]> = {}
+  for (const flag of inputs) {
+    if (flag.kind !== 'file') continue
+    for (const path of flags.asPaths(flagKwargName(flag.option))) {
+      const data = await readOperand(ctx.vfs ?? undefined, path, flag.option)
+      const name = path.virtual.replace(/\/+$/, '').split('/').pop() ?? ''
+      ;(files[flag.key] ??= []).push([name, data])
+    }
+  }
+  return files
+}
+
 /**
- * Call one operation with the JSON object given as its operand, or the
- * object its options describe.
+ * Call one operation with the object its options describe; with
+ * `--page-all`, every page, each page's JSON on its own line.
  *
  * @param operation the operation.
- * @param inputs the leaf's options; null when it takes one JSON object.
+ * @param inputs the leaf's options.
+ * @param paged whether the leaf takes `--page-all`.
  * @param accessor the install's API.
  * @param _paths unused; an operation takes no path.
- * @param texts at most one JSON object; none with options.
+ * @param texts positional operands, which it refuses.
  * @param ctx the command context; its signal abandons the call.
  */
 export async function callOperation(
   operation: OpenAPIOperation,
-  inputs: readonly FlagInput[] | null,
+  inputs: readonly FlagInput[],
+  paged: boolean,
   accessor: OpenAPIAccessor,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
 ): Promise<CommandOutput> {
+  const flags = new FlagView(ctx.flags, ctx.spec)
   let request
+  let args: Record<string, JsonValue>
+  let limit = 1
   try {
-    const args =
-      inputs === null
-        ? jsonObject(texts)
-        : flagObject(inputs, new FlagView(ctx.flags, ctx.spec), texts)
-    request = requestOf(operation, args)
-  } catch (error) {
-    return refuse(`${operation.name}: ${(error as Error).message}`, 2)
-  }
-  let body: Uint8Array
-  let contentType: string
-  try {
-    ;[body, contentType] = await accessor.send(operation, request, ctx.signal)
+    args = flagObject(inputs, flags, texts)
+    const files = await filesOf(inputs, flags, ctx)
+    const raw =
+      bodyKind(operation.body) === 'raw' && ctx.stdin !== null
+        ? await materialize(ctx.stdin, ctx.signal)
+        : null
+    request = requestOf(operation, args, files, raw)
+    if (paged) limit = flags.asInt(flagKwargName(MAX_PAGES_OPTION)) ?? MAX_PAGES
+    if (limit < 1) throw new Error(`${MAX_PAGES_OPTION} must be at least 1`)
   } catch (error) {
     if (ctx.signal?.aborted === true) throw error
-    if (error instanceof OpenAPIHTTPError) return refuse(`${operation.name}: ${error.message}`, 1)
-    return refuse(`${operation.name}: request failed: ${String(error)}`, 1)
+    return refuse(`${operation.name}: ${(error as Error).message}`, 2)
   }
-  if (body.length > 0 && body[body.length - 1] !== 0x0a && isText(contentType, body)) {
-    const ended = new Uint8Array(body.length + 1)
-    ended.set(body)
-    ended[body.length] = 0x0a
-    body = ended
+  let answer: OpenAPIAnswer
+  try {
+    answer = await accessor.send(operation, request, ctx.signal)
+  } catch (error) {
+    return failed(operation, error, ctx)
   }
-  return [body, new IOResult()]
+  if (!paged || !flags.asBool(flagKwargName(PAGE_ALL))) {
+    let body = answer.body
+    const contentType = answer.headers['content-type'] ?? ''
+    if (body.length > 0 && body[body.length - 1] !== 0x0a && isText(contentType, body)) {
+      const ended = new Uint8Array(body.length + 1)
+      ended.set(body)
+      ended[body.length] = 0x0a
+      body = ended
+    }
+    return [body, new IOResult()]
+  }
+  return everyPage(operation, args, accessor, answer, request.path, limit, ctx)
+}
+
+/**
+ * Print the first page and each one after it, at most `limit`, as one
+ * compact JSON line a page; a page that is not JSON, or repeats the one
+ * before, ends the run.
+ */
+async function everyPage(
+  operation: OpenAPIOperation,
+  first: Record<string, JsonValue>,
+  accessor: OpenAPIAccessor,
+  firstAnswer: OpenAPIAnswer,
+  path: string,
+  limit: number,
+  ctx: Context,
+): Promise<CommandOutput> {
+  let args = first
+  let answer = firstAnswer
+  let url = accessor.config.baseUrl.replace(/\/+$/, '') + path
+  const chunks: Uint8Array[] = []
+  let seen: Uint8Array | null = null
+  for (let count = 0; count < limit; count += 1) {
+    if (seen !== null && seen.length === answer.body.length && startsWith(answer.body, seen)) break
+    seen = answer.body
+    let page: JsonValue
+    try {
+      page = JSON.parse(new TextDecoder().decode(answer.body)) as JsonValue
+    } catch (error) {
+      logger.debug?.(`${operation.name}: a page is not JSON; stopping: ${String(error)}`)
+      chunks.push(answer.body)
+      break
+    }
+    const records = recordsOf(page)
+    if (count > 0 && records !== null && records.length === 0) break
+    chunks.push(ENCODER.encode(`${compactJsonText(page)}\n`))
+    const following = nextPage(operation, args, page, answer.headers)
+    if (following === null || count + 1 === limit) break
+    try {
+      if (following.url !== null) {
+        url = new URL(following.url, url).toString()
+        answer = await accessor.follow(url, ctx.signal)
+      } else {
+        args = following.arguments ?? {}
+        const request = requestOf(operation, args)
+        url = accessor.config.baseUrl.replace(/\/+$/, '') + request.path
+        answer = await accessor.send(operation, request, ctx.signal)
+      }
+    } catch (error) {
+      const [, result] = failed(operation, error, ctx)
+      return [concat(chunks), result]
+    }
+  }
+  return [concat(chunks), new IOResult()]
 }

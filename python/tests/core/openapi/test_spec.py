@@ -201,10 +201,17 @@ def test_a_one_of_body_goes_under_body(items):
     assert op.input_schema["required"] == ["body"]
 
 
-def test_every_operation_without_a_description_is_skipped(items, caplog):
+def test_a_summary_alone_describes_the_command(items):
     get = items["paths"]["/items"]["get"]
     get.pop("description", None)
-    get["summary"] = "A summary alone is not enough."
+    get["summary"] = "List them."
+    assert _operation(items, "list-items").description == "List them."
+
+
+def test_every_operation_without_a_summary_or_description_is_skipped(
+    items, caplog
+):
+    items["paths"]["/items"]["get"].pop("description", None)
     items["paths"]["/items/{id}"]["put"]["description"] = "  "
     with caplog.at_level(logging.DEBUG, logger="mirage.core.openapi.spec"):
         source = build_source(items)
@@ -226,12 +233,12 @@ def test_an_operation_the_cli_cannot_send_is_skipped_in_spec_order(items):
         "multipart/form-data": {"schema": {"type": "object"}}
     }
     items["paths"]["/items"]["get"]["parameters"].append(
-        {"name": "session", "in": "cookie", "schema": {}}
+        {"name": "a session", "in": "cookie", "schema": {}}
     )
     # list before create is spec order, not alphabetical.
     assert _problems(items) == (
-        "list-items (cookie parameter 'session'), "
-        "create-item (multipart/form-data body)"
+        "list-items (cookie parameter 'a session' is not a cookie name), "
+        "create-item (multipart body that is not an object of named fields)"
     )
 
 
@@ -524,18 +531,36 @@ def test_a_parameter_style_the_cli_cannot_send_is_refused(items):
                                 "name": "filter",
                                 "in": "query",
                                 "content": {
-                                    "application/json": {"schema": {}}
+                                    "application/octet-stream": {"schema": {}}
                                 },
                             }
                         ],
                     }
                 }
             },
-            "get-x (parameter 'filter' in query is written as content)",
+            "get-x (parameter 'filter' in query is written as "
+            "application/octet-stream)",
         ),
         (
-            {"/x/{id}": {"get": {"description": "s"}}},
-            "get-x-id (path placeholder 'id' has no path parameter)",
+            {
+                "/x": {
+                    "get": {
+                        "description": "s",
+                        "parameters": [
+                            {
+                                "name": "filter",
+                                "in": "query",
+                                "content": {
+                                    "application/json": {"schema": {}},
+                                    "text/plain": {"schema": {}},
+                                },
+                            }
+                        ],
+                    }
+                }
+            },
+            "get-x (parameter 'filter' in query is written as content of "
+            "other than one media type)",
         ),
         ({"/x": {"trace": {"description": "s"}}}, "trace-x (TRACE method)"),
         (

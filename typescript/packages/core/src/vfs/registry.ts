@@ -189,6 +189,11 @@ export const DIRECT_REGISTRY: Readonly<Record<string, VFSFactory>> = {
     const { JaegerConfig } = await import('./jaeger/config.ts')
     return new JaegerVFS(parseConfigWithSchema(JaegerConfig, config))
   },
+  mcp: async (config) => {
+    const { MCPVFS } = await import('./direct/mcp.ts')
+    const { MCPMountConfig } = await import('../core/mcp/config.ts')
+    return new MCPVFS(parseConfigWithSchema(MCPMountConfig, config))
+  },
   databricks_volume: async (config) => {
     const { DatabricksVolumeVFS } = await import('./direct/databricks_volume.ts')
     const { DatabricksVolumeConfig } = await import('./databricks_volume/config.ts')
@@ -343,6 +348,7 @@ export const CONFIG_SCHEMAS: Readonly<Record<string, ConfigSchemaLoader>> = {
   discord: async () => (await import('./discord/config.ts')).DiscordConfig,
   notion: async () => (await import('../core/notion/config.ts')).NotionConfig,
   jaeger: async () => (await import('./jaeger/config.ts')).JaegerConfig,
+  mcp: async () => (await import('../core/mcp/config.ts')).MCPMountConfig,
   databricks_volume: async () =>
     (await import('./databricks_volume/config.ts')).DatabricksVolumeConfig,
   tidb_filesystem: async () => (await import('./tidb_filesystem/config.ts')).TiDBFilesystemConfig,

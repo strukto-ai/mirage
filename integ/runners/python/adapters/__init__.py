@@ -109,6 +109,7 @@ from mirage.vfs.jaeger import JaegerConfig, JaegerVFS
 from mirage.vfs.lancedb import LanceDBConfig, LanceDBVFS
 from mirage.vfs.langfuse import LangfuseConfig, LangfuseVFS
 from mirage.vfs.linear import LinearConfig, LinearVFS
+from mirage.vfs.mcp import MCPVFS, MCPMountConfig
 from mirage.vfs.mem0 import Mem0Config, Mem0VFS
 from mirage.vfs.minio import MinIOConfig, MinIOVFS
 from mirage.vfs.mongodb import MongoDBConfig, MongoDBVFS
@@ -1892,15 +1893,35 @@ class TrelloService:
         return None
 
 
+# The OAuth client the fakes' token endpoints take: a ``cli_door: oauth``
+# target trades it for the token, the MCP server's endpoint discovered. A
+# CLI the target lists under ``oauth_refused`` sends the wrong secret.
+INTEG_OAUTH: dict[str, JsonValue] = {
+    "client_id": "integ-client",
+    "client_secret": "integ-secret",
+}
+
+
+def integ_oauth(target: dict, name: str) -> dict[str, JsonValue]:
+    """The OAuth client a ``cli_door: oauth`` target's CLI sends: the
+    fakes' own, or a wrong secret for one ``oauth_refused`` lists.
+
+    Args:
+        target (dict): the target.
+        name (str): the CLI's name.
+    """
+    if name in target.get("oauth_refused", []):
+        return {**INTEG_OAUTH, "client_secret": "wrong-secret"}
+    return dict(INTEG_OAUTH)
+
+
 class MCPService:
     """Builds the mcp installs from the shared fake MCP server.
 
     The server (integ/server/mcp/) is stateless, so both hosts share one
     instance; the tool list is read once, when the target opens. A
     ``cli_door: yaml`` target builds them through the workspace config
-    loader with header auth, any other in code with a bearer; a
-    ``cli_flags`` target sets the config's ``flags`` to its value, and
-    one without it installs the default, one option per argument.
+    loader with header auth, any other in code with a bearer.
 
     Args:
         installs (dict[str, tuple[CLI, dict[str, JsonValue]]]): each
@@ -1916,13 +1937,18 @@ class MCPService:
     async def create(cls, target: dict) -> "MCPService":
         url = os.environ["MCP_URL"]
         names = target.get("clis", [])
-        flags = {"flags": target["cli_flags"]} if "cli_flags" in target else {}
-        if target.get("cli_door") == "yaml":
-            auth = {
-                "type": "header",
-                "name": "X-Api-Key",
-                "token": "integ-token",
-            }
+        if target.get("cli_door") in ("yaml", "oauth"):
+            credential: dict[str, JsonValue] = (
+                {"oauth": dict(INTEG_OAUTH)}
+                if target.get("cli_door") == "oauth"
+                else {
+                    "auth": {
+                        "type": "header",
+                        "name": "X-Api-Key",
+                        "token": "integ-token",
+                    }
+                }
+            )
             config = await resolve_secrets(
                 load_config(
                     {
@@ -1931,7 +1957,7 @@ class MCPService:
                             name: {
                                 "source": {"mcp": url},
                                 "expose": {"cli": True, "mcp": False},
-                                "config": {"auth": auth, **flags},
+                                "config": credential,
                             }
                             for name in names
                         },
@@ -1945,13 +1971,23 @@ class MCPService:
         install: dict[str, JsonValue] = {
             "url": url,
             "auth": {"type": "bearer", "token": "integ-token"},
-            **flags,
         }
         cli = await mcp_cli(install)
         return cls({name: (cli, install) for name in names})
 
     def cli_installs(self) -> dict[str, tuple[CLI, dict[str, JsonValue]]]:
         return self.installs
+
+    def vfs(self, mount: dict) -> MCPVFS:
+        return MCPVFS(
+            MCPMountConfig.model_validate(
+                {
+                    "url": os.environ["MCP_URL"],
+                    "auth": {"type": "bearer", "token": "integ-token"},
+                    **mount.get("config", {}),
+                }
+            )
+        )
 
     async def teardown(self) -> None:
         return None
@@ -1963,9 +1999,7 @@ class OpenAPIService:
     The server (integ/server/openapi/) is stateless, so both hosts share
     one instance; the spec is read once, when the target opens. A
     ``cli_door: yaml`` target builds them through the workspace config
-    loader with header auth, any other in code with a bearer; a
-    ``cli_flags`` target sets the config's ``flags`` to its value, and
-    one without it installs the default, one option per argument.
+    loader with header auth, any other in code with a bearer.
 
     Args:
         installs (dict[str, tuple[CLI, dict[str, JsonValue]]]): each
@@ -1982,13 +2016,24 @@ class OpenAPIService:
         url = os.environ["OPENAPI_URL"]
         names = target.get("clis", [])
         spec = f"{url}/openapi.json"
-        flags = {"flags": target["cli_flags"]} if "cli_flags" in target else {}
-        if target.get("cli_door") == "yaml":
-            auth = {
-                "type": "header",
-                "name": "X-Api-Key",
-                "token": "integ-token",
-            }
+        if target.get("cli_door") in ("yaml", "oauth"):
+
+            def credential(name: str) -> dict[str, JsonValue]:
+                if target.get("cli_door") == "oauth":
+                    return {
+                        "oauth": {
+                            **integ_oauth(target, name),
+                            "token_url": f"{url}/oauth/token",
+                        }
+                    }
+                return {
+                    "auth": {
+                        "type": "header",
+                        "name": "X-Api-Key",
+                        "token": "integ-token",
+                    }
+                }
+
             config = await resolve_secrets(
                 load_config(
                     {
@@ -1998,8 +2043,7 @@ class OpenAPIService:
                                 "source": {"openapi": spec},
                                 "config": {
                                     "base_url": url,
-                                    "auth": auth,
-                                    **flags,
+                                    **credential(name),
                                 },
                             }
                             for name in names
@@ -2015,7 +2059,6 @@ class OpenAPIService:
             "spec": spec,
             "base_url": url,
             "auth": {"type": "bearer", "token": "integ-token"},
-            **flags,
         }
         cli = await openapi_cli(install)
         return cls({name: (cli, install) for name in names})
@@ -3379,6 +3422,7 @@ BUILDERS = {
     "linear": mount_from(LinearService),
     "langfuse": mount_from(LangfuseService),
     "jaeger": mount_from(JaegerService),
+    "mcp": mount_from(MCPService),
     "dify": mount_from(DifyService),
     "arg_error": build_arg_error,
     # The mounts are plain RAM; HttpService is what makes this target special.

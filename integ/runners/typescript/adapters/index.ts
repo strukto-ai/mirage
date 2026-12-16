@@ -78,6 +78,7 @@ import {
   LangfuseVFS,
   LINEAR,
   LinearVFS,
+  MCPVFS,
   Mem0VFS,
   mcpCli,
   MinIOVFS,
@@ -334,6 +335,22 @@ async function installConfiguredClis(ws: Workspace, tools: Record<string, unknow
 }
 
 /**
+ * The OAuth client the fakes' token endpoints take: a `cli_door: oauth` target
+ * trades it for the token, the MCP server's endpoint discovered.
+ */
+const INTEG_OAUTH = { client_id: 'integ-client', client_secret: 'integ-secret' }
+
+/**
+ * The OAuth client a `cli_door: oauth` target's CLI sends: the fakes' own,
+ * or a wrong secret for one `oauth_refused` lists.
+ */
+function integOauth(target: Target, name: string): typeof INTEG_OAUTH {
+  return (target.oauth_refused ?? []).includes(name)
+    ? { ...INTEG_OAUTH, client_secret: 'wrong-secret' }
+    : INTEG_OAUTH
+}
+
+/**
  * Install an `openapi` target's CLIs from the shared fake API, whose spec is
  * read once, when the target opens.
  */
@@ -341,18 +358,20 @@ async function installOpenapiClis(ws: Workspace, target: Target): Promise<void> 
   const url = process.env.OPENAPI_URL
   if (!url) throw new Error('openapi target requires OPENAPI_URL')
   const spec = `${url}/openapi.json`
-  const flags = target.cli_flags === undefined ? {} : { flags: target.cli_flags }
-  if (target.cli_door === 'yaml') {
-    const auth = { type: 'header', name: 'X-Api-Key', token: 'integ-token' }
+  if (target.cli_door === 'yaml' || target.cli_door === 'oauth') {
+    const credential = (name: string): Record<string, unknown> =>
+      target.cli_door === 'oauth'
+        ? { oauth: { ...integOauth(target, name), token_url: `${url}/oauth/token` } }
+        : { auth: { type: 'header', name: 'X-Api-Key', token: 'integ-token' } }
     const tools = Object.fromEntries(
       (target.clis ?? []).map((name) => [
         name,
-        { source: { openapi: spec }, config: { base_url: url, auth, ...flags } },
+        { source: { openapi: spec }, config: { base_url: url, ...credential(name) } },
       ]),
     )
     return installConfiguredClis(ws, tools)
   }
-  const config = { spec, base_url: url, auth: { type: 'bearer', token: 'integ-token' }, ...flags }
+  const config = { spec, base_url: url, auth: { type: 'bearer', token: 'integ-token' } }
   const cli = await openapiCli(config)
   for (const name of target.clis ?? []) ws.registerCli(name, cli, config)
 }
@@ -364,18 +383,20 @@ async function installOpenapiClis(ws: Workspace, target: Target): Promise<void> 
 async function installMcpClis(ws: Workspace, target: Target): Promise<void> {
   const url = process.env.MCP_URL
   if (!url) throw new Error('mcp target requires MCP_URL')
-  const flags = target.cli_flags === undefined ? {} : { flags: target.cli_flags }
-  if (target.cli_door === 'yaml') {
-    const auth = { type: 'header', name: 'X-Api-Key', token: 'integ-token' }
+  if (target.cli_door === 'yaml' || target.cli_door === 'oauth') {
+    const credential =
+      target.cli_door === 'oauth'
+        ? { oauth: INTEG_OAUTH }
+        : { auth: { type: 'header', name: 'X-Api-Key', token: 'integ-token' } }
     const tools = Object.fromEntries(
       (target.clis ?? []).map((name) => [
         name,
-        { source: { mcp: url }, expose: { cli: true, mcp: false }, config: { auth, ...flags } },
+        { source: { mcp: url }, expose: { cli: true, mcp: false }, config: credential },
       ]),
     )
     return installConfiguredClis(ws, tools)
   }
-  const config = { url, auth: { type: 'bearer', token: 'integ-token' }, ...flags }
+  const config = { url, auth: { type: 'bearer', token: 'integ-token' } }
   const cli = await mcpCli(config)
   for (const name of target.clis ?? []) ws.registerCli(name, cli, config)
 }
@@ -2585,6 +2606,26 @@ async function openJaeger(target: Target): Promise<Open> {
   return { ws: ws as unknown as ExecWorkspace, cleanup: () => ws.close() }
 }
 
+// The mcp mount reads the shared fake MCP server's resources (integ/server/
+// mcp/), the server the mcp CLIs reach.
+async function openMcpMount(target: Target): Promise<Open> {
+  const url = process.env.MCP_URL
+  if (!url) throw new Error('mcp mount requires MCP_URL')
+  const mounts: Record<string, MCPVFS | RAMVFS> = {}
+  for (const m of target.mounts) {
+    mounts[m.path] =
+      m.vfs === 'ram'
+        ? new RAMVFS()
+        : new MCPVFS({
+            url,
+            auth: { type: 'bearer', token: 'integ-token' },
+            ...(m.config as { view?: 'all' | 'skills' } | undefined),
+          })
+  }
+  const ws = new Workspace(mounts, WORKSPACE_OPTIONS)
+  return { ws: ws as unknown as ExecWorkspace, cleanup: () => ws.close() }
+}
+
 // The langfuse stack is a real self-hosted Langfuse (integ/server/
 // langfuse_compose.yml), seeded by integ/server/langfuse_seed.py. The project
 // keys come from LANGFUSE_INIT_* headless initialization, so they are fixed.
@@ -2729,6 +2770,7 @@ export const ADAPTERS: Record<string, (target: Target, options?: OpenOptions) =>
   linear: openLinear,
   langfuse: openLangfuse,
   jaeger: openJaeger,
+  mcp: openMcpMount,
   dify: openDify,
   arg_error: openArgError,
   http_fixture: openHttp,

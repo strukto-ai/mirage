@@ -327,7 +327,8 @@ function cliSpecFromEntry(entry: CLISnapshot): string | CLI | MCPSource {
         annotations: tool[MCPKey.ANNOTATIONS],
         ...(tool[MCPKey.DEFINITION] === undefined ? {} : { definition: tool[MCPKey.DEFINITION] }),
       })),
-      flags: source[MCPKey.FLAGS] !== false,
+      resources: source[MCPKey.RESOURCES] === true,
+      prompts: source[MCPKey.PROMPTS] === true,
     }
     return entry.mcp_only === true ? server : buildMcpCli(server)
   }
@@ -352,7 +353,6 @@ function cliSpecFromEntry(entry: CLISnapshot): string | CLI | MCPSource {
         })),
         body: op[OpenAPIKey.BODY],
       })),
-      flags: described[OpenAPIKey.FLAGS] !== false,
     })
   }
   if (entry.program !== undefined) {
@@ -419,7 +419,8 @@ function cliSnapshot(install: CLIInstall | MCPInstall): CLISnapshot {
         [MCPKey.ANNOTATIONS]: { ...tool.annotations },
         ...(tool.definition === undefined ? {} : { [MCPKey.DEFINITION]: { ...tool.definition } }),
       })),
-      [MCPKey.FLAGS]: source.flags !== false,
+      [MCPKey.RESOURCES]: source.resources === true,
+      [MCPKey.PROMPTS]: source.prompts === true,
     }
   }
   if ('source' in install) return entry
@@ -462,7 +463,6 @@ function cliSnapshot(install: CLIInstall | MCPInstall): CLISnapshot {
         ),
         [OpenAPIKey.BODY]: op.body,
       })),
-      [OpenAPIKey.FLAGS]: described.flags !== false,
     }
   }
   if (install.cli.functions !== null) entry[CLIKey.FUNCTIONS] = install.cli.functions.source

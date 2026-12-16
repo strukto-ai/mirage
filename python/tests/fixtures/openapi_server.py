@@ -40,6 +40,10 @@ UTF16 = b"\xff\xfe" + "<x/>".encode("utf-16-le")
 # What a path ending in /cjk answers: UTF-16LE text with no NUL byte.
 CJK = "中".encode("utf-16-le")
 ECHOED = ("authorization", "x-api-key", "x-trace", "x-tenant", "content-type")
+# The client ``/oauth/token`` takes, as basic auth, and the token it issues;
+# a token starting ``stale`` is answered 401.
+OAUTH_BASIC = "Basic Zml4dHVyZS1jbGllbnQ6Zml4dHVyZS1zZWNyZXQ="
+OAUTH_TOKEN = "oauth-token"
 
 SPEC: dict[str, Any] = {
     "openapi": "3.0.3",
@@ -122,8 +126,66 @@ SPEC: dict[str, Any] = {
                 },
             },
         },
+        "/uploads": {
+            "post": {
+                "operationId": "upload",
+                "summary": "Upload a file.",
+                "requestBody": {
+                    "content": {
+                        "multipart/form-data": {
+                            "schema": {
+                                "type": "object",
+                                "required": ["file"],
+                                "properties": {
+                                    "file": {
+                                        "type": "string",
+                                        "format": "binary",
+                                    },
+                                    "title": {"type": "string"},
+                                },
+                            }
+                        }
+                    }
+                },
+            }
+        },
+        "/blobs": {
+            "put": {
+                "operationId": "putBlob",
+                "summary": "Store bytes.",
+                "requestBody": {"content": {"application/octet-stream": {}}},
+            }
+        },
+        "/pages": {
+            "get": {
+                "operationId": "listPages",
+                "summary": "List records a page at a time.",
+                "parameters": [
+                    {"name": "cursor", "in": "query", "schema": {}},
+                    {"name": "linked", "in": "query", "schema": {}},
+                ],
+            }
+        },
     },
 }
+# The records /pages serves, two a page.
+RECORDS = ["r1", "r2", "r3", "r4", "r5"]
+
+
+def page_of(query: dict[str, str]) -> web.Response:
+    """One page of ``RECORDS`` after ``cursor``: its next cursor in the
+    body, or with ``linked`` a relative Link header."""
+    start = int(query.get("cursor", "0"))
+    end = start + 2
+    more = end < len(RECORDS)
+    body: dict[str, Any] = {"data": RECORDS[start:end]}
+    headers: dict[str, str] = {}
+    if "linked" in query:
+        if more:
+            headers["Link"] = f'</pages?linked=1&cursor={end}>; rel="next"'
+    else:
+        body["next_cursor"] = str(end) if more else None
+    return web.json_response(body, headers=headers)
 
 
 @dataclass
@@ -143,6 +205,8 @@ class FakeAPI:
     requests: list[dict[str, Any]] = field(default_factory=list)
     spec_auth: list[str | None] = field(default_factory=list)
     spec_tenant: list[str | None] = field(default_factory=list)
+    issue: list[str] = field(default_factory=list)
+    grants: list[str] = field(default_factory=list)
 
     @property
     def spec_url(self) -> str:
@@ -161,6 +225,19 @@ async def served_openapi() -> AsyncIterator[FakeAPI]:
         fake.spec_tenant.append(request.headers.get("x-tenant"))
         return web.json_response(SPEC)
 
+    async def token(request: web.Request) -> web.Response:
+        fake.grants.append(await request.text())
+        if request.headers.get("authorization") != OAUTH_BASIC:
+            return web.json_response({"error": "invalid_client"}, status=401)
+        issued = fake.issue.pop(0) if fake.issue else OAUTH_TOKEN
+        return web.json_response(
+            {
+                "access_token": issued,
+                "token_type": "bearer",
+                "expires_in": 3600,
+            }
+        )
+
     async def echo(request: web.Request) -> web.Response:
         seen = {
             "method": request.method,
@@ -174,6 +251,11 @@ async def served_openapi() -> AsyncIterator[FakeAPI]:
             "body": await request.text(),
         }
         fake.requests.append(seen)
+        bearer = request.headers.get("authorization", "")
+        if bearer.startswith("Bearer stale"):
+            return web.Response(status=401, text='{"error":"stale"}')
+        if seen["path"] == "/pages":
+            return page_of(dict(request.rel_url.query))
         if seen["path"].endswith("/octets"):
             return web.Response(
                 body=b"\x00\x01", content_type="application/octet-stream"
@@ -241,6 +323,7 @@ async def served_openapi() -> AsyncIterator[FakeAPI]:
 
     app = web.Application()
     app.router.add_get("/openapi.json", spec)
+    app.router.add_post("/oauth/token", token)
     app.router.add_route("*", "/{tail:.*}", echo)
     server = TestServer(app)
     await server.start_server()

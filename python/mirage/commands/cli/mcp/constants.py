@@ -13,3 +13,9 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 NAME = "mcp"
+# The subcommands a server's resources and prompts become, beside its
+# tools; a tool of the same name keeps the name.
+LIST_RESOURCES = "list-resources"
+READ_RESOURCE = "read-resource"
+LIST_PROMPTS = "list-prompts"
+GET_PROMPT = "get-prompt"

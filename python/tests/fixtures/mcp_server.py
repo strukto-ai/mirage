@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import base64
 import gzip
 import json
 import zlib
@@ -29,7 +30,8 @@ from mcp.server.lowlevel import Server
 from mcp.shared.exceptions import MCPError
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from mirage.core.mcp.constants import MAX_REPLY
+from mirage.core.mcp.constants import MAX_REPLY, SKILLS_EXTENSION
+from mirage.core.mcp.types import ListSkillsResult, Skill, SkillFile
 from mirage.types import JsonValue
 
 TOKEN = "fixture-token"
@@ -99,6 +101,9 @@ class FakeMCP:
             content encoding, whatever the client accepts.
         padding (int): bytes of ``_meta`` padding in that answer, which
             no rendering prints.
+        issue (list[str]): access tokens ``/token`` hands out first, in
+            order, before ``TOKEN``; one that is not ``TOKEN`` is refused.
+        grants (list[str]): each token request's form body, as sent.
         damage (str | None): ``truncated``, ``garbled`` or ``trailing``
             (bytes after the end) spoils that answer's compressed body,
             sent as one chunk.
@@ -118,6 +123,8 @@ class FakeMCP:
     encoding: str | None = None
     padding: int = 0
     damage: str | None = None
+    issue: list[str] = field(default_factory=list)
+    grants: list[str] = field(default_factory=list)
 
     def opens(self) -> int:
         """How many clients connected: each probes ``server/discover``
@@ -140,7 +147,151 @@ def _text(text: str, error: bool = False) -> types.CallToolResult:
     )
 
 
-def _server(fake: FakeMCP, tools: list[types.Tool]) -> Server:
+# What a server served with ``catalog`` lists beside its tools: two
+# resources (one text, one a PNG blob), a template, and one prompt.
+RESOURCES = [
+    types.Resource(
+        uri="items://catalog/apple.txt",
+        name="apple",
+        mime_type="text/plain",
+        size=6,
+    ),
+    types.Resource(uri="items://logo.png", name="logo", mime_type="image/png"),
+]
+TEMPLATES = [
+    types.ResourceTemplate(
+        uri_template="items://catalog/{name}.txt", name="item"
+    )
+]
+LOGO = "iVBORw=="
+# What a server served with ``skills`` answers to ``skills/list`` (SEP-2640),
+# and reads: one skill with a supporting file that no resource listing
+# names, one at a nested path whose files the server does not list.
+SKILL_TEXTS = {
+    "skill://triage/SKILL.md": "# triage\n",
+    "skill://triage/notes/labels.md": "bug\n",
+    "skill://acme/billing/refunds/SKILL.md": "# refunds\n",
+}
+SKILLS = [
+    Skill(
+        uri="skill://triage/SKILL.md",
+        resources=[
+            SkillFile(uri=uri, size=len(SKILL_TEXTS[uri]))
+            for uri in (
+                "skill://triage/SKILL.md",
+                "skill://triage/notes/labels.md",
+            )
+        ],
+    ),
+    Skill(uri="skill://acme/billing/refunds/SKILL.md", resources="dynamic"),
+]
+PROMPTS = [
+    types.Prompt(
+        name="summarize",
+        description="Summarize an item.",
+        arguments=[
+            types.PromptArgument(name="item", required=True),
+            types.PromptArgument(name="tone"),
+        ],
+    )
+]
+
+
+def _catalog() -> dict[str, Any]:
+    """The resource and prompt hooks of a server served with ``catalog``."""
+
+    async def list_resources(
+        ctx: ServerRequestContext[Any],
+        params: types.PaginatedRequestParams | None,
+    ) -> types.ListResourcesResult:
+        return types.ListResourcesResult(resources=RESOURCES)
+
+    async def list_templates(
+        ctx: ServerRequestContext[Any],
+        params: types.PaginatedRequestParams | None,
+    ) -> types.ListResourceTemplatesResult:
+        return types.ListResourceTemplatesResult(resource_templates=TEMPLATES)
+
+    async def read_resource(
+        ctx: ServerRequestContext[Any], params: types.ReadResourceRequestParams
+    ) -> types.ReadResourceResult:
+        uri = str(params.uri)
+        if uri == "items://logo.png":
+            contents: list[
+                types.TextResourceContents | types.BlobResourceContents
+            ] = [
+                types.BlobResourceContents(
+                    uri=uri, mime_type="image/png", blob=LOGO
+                )
+            ]
+        elif uri in SKILL_TEXTS:
+            contents = [
+                types.TextResourceContents(
+                    uri=uri, mime_type="text/markdown", text=SKILL_TEXTS[uri]
+                )
+            ]
+        elif uri.startswith("items://catalog/"):
+            name = uri.removeprefix("items://catalog/").removesuffix(".txt")
+            contents = [
+                types.TextResourceContents(
+                    uri=uri, mime_type="text/plain", text=f"{name}!\n"
+                )
+            ]
+        else:
+            raise MCPError(types.INVALID_PARAMS, f"no resource {uri}")
+        return types.ReadResourceResult(contents=contents)
+
+    async def list_prompts(
+        ctx: ServerRequestContext[Any],
+        params: types.PaginatedRequestParams | None,
+    ) -> types.ListPromptsResult:
+        return types.ListPromptsResult(prompts=PROMPTS)
+
+    async def get_prompt(
+        ctx: ServerRequestContext[Any], params: types.GetPromptRequestParams
+    ) -> types.GetPromptResult:
+        given = params.arguments or {}
+        if params.name != "summarize" or "item" not in given:
+            raise MCPError(types.INVALID_PARAMS, "summarize takes an item")
+        tone = given.get("tone", "plain")
+        return types.GetPromptResult(
+            messages=[
+                types.PromptMessage(
+                    role="user",
+                    content=types.TextContent(
+                        type="text", text=f"Summarize {given['item']}, {tone}."
+                    ),
+                ),
+                types.PromptMessage(
+                    role="assistant",
+                    content=types.ImageContent(
+                        type="image", data=LOGO, mime_type="image/png"
+                    ),
+                ),
+            ]
+        )
+
+    return {
+        "on_list_resources": list_resources,
+        "on_list_resource_templates": list_templates,
+        "on_read_resource": read_resource,
+        "on_list_prompts": list_prompts,
+        "on_get_prompt": get_prompt,
+    }
+
+
+async def _list_skills(
+    ctx: ServerRequestContext[Any], params: types.PaginatedRequestParams
+) -> ListSkillsResult:
+    return ListSkillsResult(skills=SKILLS)
+
+
+def _server(
+    fake: FakeMCP,
+    tools: list[types.Tool],
+    catalog: bool = False,
+    skills: bool = False,
+) -> Server:
     async def list_tools(
         ctx: ServerRequestContext[Any],
         params: types.PaginatedRequestParams | None,
@@ -186,12 +337,19 @@ def _server(fake: FakeMCP, tools: list[types.Tool]) -> Server:
                 fake.cancelled.append(params.name)
         return _text(json.dumps(arguments, sort_keys=True))
 
-    return Server(
+    server = Server(
         "fixture",
         title=TITLE,
         on_list_tools=list_tools,
         on_call_tool=call_tool,
+        **(_catalog() if catalog or skills else {}),
     )
+    if skills:
+        server.extensions[SKILLS_EXTENSION] = {}
+        server.add_request_handler(
+            "skills/list", types.PaginatedRequestParams, _list_skills
+        )
+    return server
 
 
 async def _answer(send: Send, status: int, body: bytes) -> None:
@@ -266,12 +424,77 @@ async def _encoded(fake: FakeMCP, receive: Receive, send: Send) -> None:
     )
 
 
+# The OAuth client the fixture's token endpoint takes, as basic auth.
+OAUTH_CLIENT = "fixture-client:fixture-secret"
+
+
+async def _json(send: Send, status: int, value: dict[str, Any]) -> None:
+    await send(
+        {
+            "type": "http.response.start",
+            "status": status,
+            "headers": [(b"content-type", b"application/json")],
+        }
+    )
+    await send(
+        {"type": "http.response.body", "body": json.dumps(value).encode()}
+    )
+
+
+async def _oauth(
+    fake: FakeMCP,
+    scope: Scope,
+    receive: Receive,
+    send: Send,
+    headers: dict[str, str],
+) -> bool:
+    """Answer the OAuth paths: the server's resource metadata, the
+    authorization server's metadata, and a client-credentials token
+    endpoint; False for any other path."""
+    origin = f"http://{headers.get('host', '')}"
+    path = scope["path"]
+    if path == "/.well-known/oauth-protected-resource/mcp":
+        await _json(
+            send,
+            200,
+            {"resource": f"{origin}/mcp", "authorization_servers": [origin]},
+        )
+        return True
+    if path == "/.well-known/oauth-authorization-server":
+        await _json(
+            send, 200, {"issuer": origin, "token_endpoint": f"{origin}/token"}
+        )
+        return True
+    if path != "/token":
+        return False
+    body = b""
+    while True:
+        message = await receive()
+        body += message.get("body", b"")
+        if not message.get("more_body"):
+            break
+    fake.grants.append(body.decode())
+    basic = headers.get("authorization", "").removeprefix("Basic ")
+    if base64.b64decode(basic or "=").decode(errors="replace") != OAUTH_CLIENT:
+        await _json(send, 401, {"error": "invalid_client"})
+        return True
+    token = fake.issue.pop(0) if fake.issue else TOKEN
+    await _json(
+        send,
+        200,
+        {"access_token": token, "token_type": "bearer", "expires_in": 3600},
+    )
+    return True
+
+
 def _guard(app: ASGIApp, fake: FakeMCP, legacy: bool) -> ASGIApp:
     async def guarded(scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await app(scope, receive, send)
             return
         headers = {k.decode(): v.decode() for k, v in scope["headers"]}
+        if await _oauth(fake, scope, receive, send, headers):
+            return
         session = headers.get("mcp-session-id", "")
         mcp = headers.get("mcp-method", "")
         fake.requests.append(
@@ -311,6 +534,8 @@ def _guard(app: ASGIApp, fake: FakeMCP, legacy: bool) -> ASGIApp:
 async def served_mcp(
     tools: list[types.Tool] | None = None,
     legacy: bool = False,
+    catalog: bool = False,
+    skills: bool = False,
 ) -> AsyncIterator[FakeMCP]:
     """Serve the fixture MCP server over streamable HTTP on a free port.
 
@@ -321,10 +546,14 @@ async def served_mcp(
         tools (list[types.Tool] | None): the tool list; defaults to TOOLS.
         legacy (bool): refuse ``server/discover``, so a client falls back
             to ``initialize`` and an MCP session id, as pre-2026 servers.
+        catalog (bool): also serve ``RESOURCES``, ``TEMPLATES`` and
+            ``PROMPTS``.
+        skills (bool): also serve the catalog and declare the skills
+            extension, answering ``skills/list`` with ``SKILLS``.
     """
     fake = FakeMCP(url="")
     app = _server(
-        fake, TOOLS if tools is None else tools
+        fake, TOOLS if tools is None else tools, catalog, skills
     ).streamable_http_app()
     server = uvicorn.Server(
         uvicorn.Config(

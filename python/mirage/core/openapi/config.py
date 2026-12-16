@@ -23,6 +23,7 @@ from pydantic import (
     model_validator,
 )
 
+from mirage.core.api.config import OAuthConfig, check_headers
 from mirage.core.api.constants import HEADER_NAME, HEADER_VALUE
 
 
@@ -92,8 +93,8 @@ class OpenAPIConfig(BaseModel):
             the same name.
         auth (OpenAPIAuth | None): how requests authenticate; none for a
             public API.
-        flags (bool): each subcommand takes one option per argument;
-            false takes one JSON object instead.
+        oauth (OAuthConfig | None): OAuth 2 credentials traded for the
+            bearer token every request carries; exclusive with ``auth``.
         unsupported (Literal["skip", "refuse"]): what a selected
             operation that cannot become a command does: ``skip`` leaves
             it out, ``refuse`` refuses the whole spec.
@@ -109,7 +110,7 @@ class OpenAPIConfig(BaseModel):
     operations: list[str] | None = None
     headers: dict[str, SecretStr] | None = None
     auth: OpenAPIAuth | None = None
-    flags: bool = True
+    oauth: OAuthConfig | None = None
     unsupported: Literal["skip", "refuse"] = "skip"
 
     @field_validator("headers")
@@ -117,14 +118,7 @@ class OpenAPIConfig(BaseModel):
     def _v_headers(
         cls, value: dict[str, SecretStr] | None
     ) -> dict[str, SecretStr] | None:
-        for name, secret in (value or {}).items():
-            if not HEADER_NAME.fullmatch(name):
-                raise ValueError(f"{name!r} is not a header name")
-            if not HEADER_VALUE.fullmatch(secret.get_secret_value()):
-                raise ValueError(
-                    f"header {name!r} holds a character no header carries"
-                )
-        return value
+        return check_headers(value)
 
     @field_validator("base_url")
     @classmethod
@@ -149,10 +143,14 @@ class OpenAPIConfig(BaseModel):
         local = host in ("localhost", "127.0.0.1", "::1") or host.endswith(
             ".localhost"
         )
+        if self.auth is not None and self.oauth is not None:
+            raise ValueError("set auth or oauth, not both")
         if (
             urlsplit(self.base_url).scheme == "http"
             and not local
-            and (self.auth is not None or self.headers)
+            and (
+                self.auth is not None or self.oauth is not None or self.headers
+            )
         ):
             raise ValueError(
                 "auth and headers need an https base_url unless its host is "

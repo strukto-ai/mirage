@@ -215,11 +215,17 @@ describe('buildSource', () => {
     expect(op.inputSchema.required).toEqual(['body'])
   })
 
-  it('skips every operation without a description', () => {
+  it('describes a command by its summary alone', () => {
     const doc = items()
     const get = at(doc, 'paths', '/items', 'get')
     delete get.description
-    get.summary = 'A summary alone is not enough.'
+    get.summary = 'List them.'
+    expect(operation(doc, 'list-items').description).toBe('List them.')
+  })
+
+  it('skips every operation without a summary or description', () => {
+    const doc = items()
+    delete at(doc, 'paths', '/items', 'get').description
     at(doc, 'paths', '/items/{id}', 'put').description = '  '
     const debug = vi.fn()
     const stopLog = onLog('mirage.core.openapi.spec', 'debug', debug)
@@ -242,10 +248,11 @@ describe('buildSource', () => {
       'multipart/form-data': { schema: { type: 'object' } },
     }
     const params = at(doc, 'paths', '/items', 'get').parameters as unknown[]
-    params.push({ name: 'session', in: 'cookie', schema: {} })
+    params.push({ name: 'a session', in: 'cookie', schema: {} })
     // list before create is spec order, not alphabetical.
     expect(problems(doc)).toBe(
-      "list-items (cookie parameter 'session'), create-item (multipart/form-data body)",
+      "list-items (cookie parameter 'a session' is not a cookie name), " +
+        'create-item (multipart body that is not an object of named fields)',
     )
   })
 
@@ -442,16 +449,33 @@ describe('inputs the CLI cannot write', () => {
           get: {
             description: 's',
             parameters: [
-              { name: 'filter', in: 'query', content: { 'application/json': { schema: {} } } },
+              {
+                name: 'filter',
+                in: 'query',
+                content: { 'application/octet-stream': { schema: {} } },
+              },
             ],
           },
         },
       },
-      "get-x (parameter 'filter' in query is written as content)",
+      "get-x (parameter 'filter' in query is written as application/octet-stream)",
     ],
     [
-      { '/x/{id}': { get: { description: 's' } } },
-      "get-x-id (path placeholder 'id' has no path parameter)",
+      {
+        '/x': {
+          get: {
+            description: 's',
+            parameters: [
+              {
+                name: 'filter',
+                in: 'query',
+                content: { 'application/json': { schema: {} }, 'text/plain': { schema: {} } },
+              },
+            ],
+          },
+        },
+      },
+      "get-x (parameter 'filter' in query is written as content of other than one media type)",
     ],
     [{ '/x': { trace: { description: 's' } } }, 'trace-x (TRACE method)'],
     [

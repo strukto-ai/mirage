@@ -16,17 +16,25 @@ import type {
   CallToolResult,
   Client,
   FetchLike,
+  GetPromptResult,
+  Prompt,
+  ReadResourceResult,
+  Resource,
+  ResourceTemplateType,
   StreamableHTTPClientTransport,
   Tool,
 } from '@modelcontextprotocol/client'
+import { GrantTokenManager } from '../core/api/grant.ts'
 import type { MCPConfig } from '../core/mcp/config.ts'
 import {
   MAX_PAGES,
   MAX_REPLY,
   REPLY_ENCODING,
   REPLY_TOO_LARGE,
+  SKILLS_EXTENSION,
   TIMEOUT,
 } from '../core/mcp/constants.ts'
+import { ListSkillsResult, type ListSkillsRequest, type Skill } from '../core/mcp/types.ts'
 import type { JsonValue } from '../types.ts'
 import { abortable } from '../utils/abort.ts'
 import { VERSION } from '../version.ts'
@@ -125,6 +133,22 @@ export function replyCap(shared: boolean): FetchLike {
 }
 
 /**
+ * A fetch that carries a grant's access token on every request, renewed and
+ * sent once more when the server answers 401. Mirrors Python's `GrantAuth`.
+ */
+export function withGrant(inner: FetchLike, grant: GrantTokenManager): FetchLike {
+  return async (url, init) => {
+    const headers = new Headers(init?.headers)
+    headers.set('Authorization', `Bearer ${await grant.getToken(init?.signal ?? undefined)}`)
+    const response = await inner(url, { ...init, headers })
+    if (response.status !== 401) return response
+    grant.expire()
+    headers.set('Authorization', `Bearer ${await grant.getToken(init?.signal ?? undefined)}`)
+    return inner(url, { ...init, headers })
+  }
+}
+
+/**
  * A streamable-HTTP MCP server, one client kept per install.
  *
  * The client opens on first use and stays open until the CLI is removed. A
@@ -141,24 +165,38 @@ export class MCPAccessor extends Accessor {
   private readonly dropped = new Set<Promise<Client>>()
   private readonly closing = new Set<Promise<void>>()
 
+  readonly grant: GrantTokenManager | null
+
   constructor(readonly config: MCPConfig) {
     super()
+    this.grant =
+      config.oauth === undefined || config.oauth === null
+        ? null
+        : new GrantTokenManager(config.oauth, config.url)
   }
 
-  /** The one header `auth` asks for; none without auth. */
+  /** The configured headers, then the one `auth` asks for, which replaces a configured header of the same name in any case. */
   headers(): Record<string, string> {
+    const headers: Record<string, string> = { ...(this.config.headers ?? {}) }
     const auth = this.config.auth
-    if (auth === undefined || auth === null) return {}
-    if (auth.type === 'bearer') return { Authorization: `Bearer ${auth.token}` }
-    return { [auth.name ?? '']: auth.token }
+    if (auth === undefined || auth === null) return headers
+    const [name, value] =
+      auth.type === 'bearer'
+        ? ['Authorization', `Bearer ${auth.token}`]
+        : [auth.name ?? '', auth.token]
+    const kept = Object.fromEntries(
+      Object.entries(headers).filter(([key]) => key.toLowerCase() !== name.toLowerCase()),
+    )
+    return { ...kept, [name]: value }
   }
 
   /** An initialized client, which the caller closes; `shared` holds every reply to one cap. */
   async connect(signal?: AbortSignal, shared = false): Promise<Client> {
     const { Client, StreamableHTTPClientTransport } = await import('@modelcontextprotocol/client')
+    const capped = replyCap(shared)
     const transport = new StreamableHTTPClientTransport(new URL(this.config.url), {
       requestInit: { headers: this.headers() },
-      fetch: replyCap(shared),
+      fetch: this.grant === null ? capped : withGrant(capped, this.grant),
     })
     const client = new Client({ name: 'mirage', version: VERSION }, { listMaxPages: MAX_PAGES })
     try {
@@ -260,18 +298,122 @@ export class MCPAccessor extends Accessor {
     if (this.dropped.delete(opening)) void this.shutting(opening)
   }
 
-  /** The server's title and every tool it lists; the SDK reads every page, all held to one reply cap and one `TIMEOUT`. */
-  async listTools(): Promise<[string, Tool[]]> {
+  /**
+   * The server's title, every tool it lists, and the capabilities it declares
+   * among `tools`, `resources` and `prompts`; a server that declares resources
+   * or prompts but no tools lists none. The SDK reads every page, all held to
+   * one reply cap and one `TIMEOUT`.
+   */
+  async listTools(): Promise<[string, Tool[], ReadonlySet<string>]> {
     const deadline = AbortSignal.timeout(TIMEOUT * 1000)
     return this.session(
       async (client) => {
-        const { tools } = await client.listTools({}, { timeout: TIMEOUT * 1000, signal: deadline })
+        const declared = client.getServerCapabilities() ?? {}
+        const offers = new Set(
+          (['tools', 'resources', 'prompts'] as const).filter(
+            (name) => declared[name] !== undefined,
+          ),
+        )
+        const tools =
+          offers.has('tools') || offers.size === 0
+            ? (await client.listTools({}, { timeout: TIMEOUT * 1000, signal: deadline })).tools
+            : []
         const info = client.getServerVersion()
-        if (info === undefined) return ['', tools]
-        return [info.title === undefined || info.title === '' ? info.name : info.title, tools]
+        if (info === undefined) return ['', tools, offers]
+        return [
+          info.title === undefined || info.title === '' ? info.name : info.title,
+          tools,
+          offers,
+        ]
       },
       deadline,
       true,
+    )
+  }
+
+  /** Every resource the server lists; the SDK reads every page. */
+  async listResources(signal?: AbortSignal): Promise<Resource[]> {
+    return this.use(
+      async (client, options) => (await client.listResources({}, options)).resources,
+      signal,
+    )
+  }
+
+  /** Every resource template the server lists; none from a server that does not implement the listing. */
+  async listResourceTemplates(signal?: AbortSignal): Promise<ResourceTemplateType[]> {
+    return this.use(async (client, options) => {
+      try {
+        return (await client.listResourceTemplates({}, options)).resourceTemplates
+      } catch (error) {
+        const { METHOD_NOT_FOUND, ProtocolError } = await import('@modelcontextprotocol/client')
+        if (!(error instanceof ProtocolError) || error.code !== METHOD_NOT_FOUND) throw error
+        logger.debug?.('the server lists no resource templates')
+        return []
+      }
+    }, signal)
+  }
+
+  /**
+   * Every skill the server lists with the skills extension (SEP-2640), page
+   * by page, ending where a page names no next cursor or repeats the page
+   * before it; none from a server that does not declare it.
+   */
+  async listSkills(signal?: AbortSignal): Promise<Skill[]> {
+    return this.use(async (client, options) => {
+      const declared = client.getServerCapabilities()?.extensions ?? {}
+      if (!(SKILLS_EXTENSION in declared)) return []
+      const page = (cursor: string | null) => {
+        const request: ListSkillsRequest = {
+          method: 'skills/list',
+          ...(cursor === null ? {} : { params: { cursor } }),
+        }
+        return client.request(request, ListSkillsResult, options)
+      }
+      let current = await page(null)
+      const found = [...current.skills]
+      let pages = 1
+      while (current.nextCursor) {
+        if (pages === MAX_PAGES) {
+          throw new Error(`the skill list did not end within ${String(MAX_PAGES)} pages`)
+        }
+        const cursor = current.nextCursor
+        const previous = current
+        current = await page(cursor)
+        if (
+          current.nextCursor === cursor &&
+          JSON.stringify(current.skills) === JSON.stringify(previous.skills)
+        ) {
+          break
+        }
+        found.push(...current.skills)
+        pages += 1
+      }
+      return found
+    }, signal)
+  }
+
+  /** Read one resource by its URI. */
+  async readResource(uri: string, signal?: AbortSignal): Promise<ReadResourceResult> {
+    return this.use((client, options) => client.readResource({ uri }, options), signal)
+  }
+
+  /** Every prompt the server lists; the SDK reads every page. */
+  async listPrompts(signal?: AbortSignal): Promise<Prompt[]> {
+    return this.use(
+      async (client, options) => (await client.listPrompts({}, options)).prompts,
+      signal,
+    )
+  }
+
+  /** Fill one prompt with its arguments, each a string. */
+  async getPrompt(
+    name: string,
+    args: Record<string, string>,
+    signal?: AbortSignal,
+  ): Promise<GetPromptResult> {
+    return this.use(
+      (client, options) => client.getPrompt({ name, arguments: args }, options),
+      signal,
     )
   }
 
@@ -281,14 +423,22 @@ export class MCPAccessor extends Accessor {
     args: Record<string, JsonValue>,
     signal?: AbortSignal,
   ): Promise<CallToolResult> {
+    return this.use(
+      (client, options) => client.callTool({ name, arguments: args }, options),
+      signal,
+    )
+  }
+
+  /** Run `use` on the kept client, abandoned when `signal` aborts. */
+  private async use<T>(
+    use: (client: Client, options: { timeout: number; signal?: AbortSignal }) => Promise<T>,
+    signal?: AbortSignal,
+  ): Promise<T> {
     const opening = this.kept()
     this.calls.set(opening, (this.calls.get(opening) ?? 0) + 1)
     try {
       const client = await abortable(opening, signal)
-      return await client.callTool(
-        { name, arguments: args },
-        { timeout: TIMEOUT * 1000, ...(signal ? { signal } : {}) },
-      )
+      return await use(client, { timeout: TIMEOUT * 1000, ...(signal ? { signal } : {}) })
     } catch (error) {
       if (signal?.aborted !== true && !(await answered(error))) this.drop(opening)
       throw error

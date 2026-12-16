@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import * as z from 'zod'
+import { checkHeaders, OAuthConfig } from '../api/config.ts'
 import { HEADER_NAME, HEADER_VALUE } from '../api/constants.ts'
 import type { ConfigOf } from '../../vfs/secrets.ts'
 import { parseConfigWithSchema, secretStr } from '../../vfs/secrets.ts'
@@ -66,16 +67,49 @@ export type MCPAuth = ConfigOf<typeof MCPAuth>
 
 /**
  * Where an MCP server is and how to authenticate to it; no auth for a public
- * server. Each subcommand takes one option per argument; with `flags: false`,
- * one JSON object instead.
+ * server. `headers` go on every request, such as a second key; auth wins over
+ * one of the same name.
  */
-export const MCPConfig = z.strictObject({
-  url: z.string(),
-  auth: MCPAuth.nullish(),
-  flags: z.boolean().default(true),
-})
+export const MCPConfig = z
+  .strictObject({
+    url: z.string().describe("The server's Streamable HTTP endpoint."),
+    headers: z
+      .record(z.string(), secretStr())
+      .superRefine(checkHeaders)
+      .nullish()
+      .describe(
+        'Headers every request carries, such as a second key; `auth` wins over one of the same name.',
+      ),
+    auth: MCPAuth.nullish().describe(
+      'The one header that authenticates every request: `bearer` with a `token`, or `header` with a `name` and a `token`.',
+    ),
+    oauth: OAuthConfig.nullish().describe(
+      'OAuth 2 credentials traded for the bearer token every request carries: `client_id`, and `client_secret`, `refresh_token` or both.',
+    ),
+  })
+  .superRefine((config, ctx) => {
+    if ((config.auth ?? null) !== null && (config.oauth ?? null) !== null) {
+      ctx.addIssue({ code: 'custom', message: 'set auth or oauth, not both' })
+    }
+  })
 
 export type MCPConfig = ConfigOf<typeof MCPConfig>
+
+/**
+ * An MCP server mounted as files: the server, and what the mount shows of it.
+ * `view: all` shows `resources/` and `skills/`; `view: skills` shows only the
+ * skills, each one's directory at the mount's root.
+ */
+export const MCPMountConfig = MCPConfig.safeExtend({
+  view: z
+    .enum(['all', 'skills'])
+    .default('all')
+    .describe(
+      "What the mount shows: `all`, the `resources/` and `skills/` directories; `skills`, only the skills, each at the mount's root.",
+    ),
+})
+
+export type MCPMountConfig = ConfigOf<typeof MCPMountConfig>
 
 /** `config` checked against MCPConfig, as every config is parsed; ZodError for one it refuses. */
 export function parseMCPConfig(config: Record<string, unknown>): MCPConfig {

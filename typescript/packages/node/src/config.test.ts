@@ -1253,6 +1253,8 @@ describe('tools section', () => {
     { source: { cli: 'mcp' } },
     { source: { mcp: { from: 'env', key: 'SECRET' } } },
     { source: { mcp: 'http://example.test' }, config: { url: 'x' } },
+    { source: { mcp: 'http://example.test' }, config: { flags: true } },
+    { source: { mcp: 'http://example.test' }, config: { headers: 'x' } },
     { source: { openapi: 'api.yaml' }, config: { spec: 'x' } },
     { source: { cli: 'git' }, expose: { cli: 'bad name' } },
     { source: { unknown: 'x' } },

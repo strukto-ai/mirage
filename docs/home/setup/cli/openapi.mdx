@@ -12,9 +12,8 @@ Use `expose: {mcp: true}` for [individual MCP tools](/home/access/mcp#individual
 or `expose: {code_mode: false}` to keep the operations out of programs.
 
 Mirage skips an operation it can't turn into a working command. For
-example, it skips one that has no description (a one-line summary is not
-enough), or one that uploads a file as a multipart form. The rest of the
-API still installs. To reject the whole spec instead, set
+example, it skips one that has neither a summary nor a description, or one
+that names servers of its own. The rest of the API still installs. To reject the whole spec instead, set
 `unsupported: refuse`. The
 [Python](/python/cli/openapi#what-is-skipped-what-is-refused) and
 [TypeScript](/typescript/cli/openapi#what-is-skipped-what-is-refused) pages
@@ -84,10 +83,79 @@ github licenses-get --help
 github licenses-get --license mit | jq -c '{key, name}'
 ```
 
-The SDK guides list how each schema type becomes a flag. With `flags: false`
-in the config, each subcommand takes one JSON string instead:
-`github licenses-get '{"license": "mit"}'` rather than
-`github licenses-get --license mit`.
+The SDK guides list how each schema type becomes a flag.
+
+## Inputs beyond JSON
+
+| The spec says | The command takes |
+|---|---|
+| A cookie parameter | A flag; every cookie goes in one `Cookie` header. |
+| A parameter written as JSON `content` | A flag holding the value, sent as compact JSON text. |
+| A path placeholder no parameter declares, such as `{owner}` | A required string flag of that name. |
+| A `multipart/form-data` body | One flag per field; a file field (`format: binary`) takes the path of a workspace file. |
+| A body of any other type, such as `application/octet-stream` | The bytes on standard input; `--help` says so. |
+
+```bash
+printf 'hello' > /scratch/a.txt
+items upload-file --file /scratch/a.txt --title T
+printf 'raw bytes' | items put-blob --name b1
+```
+
+## Every page of a list
+
+A GET operation also takes `--page-all`, which reads page after page and
+prints each page's JSON on its own line. `--max-pages N` stops after N
+pages; the default is 10.
+
+```bash
+items list-by-cursor --page-all
+```
+
+```text
+{"data":[{"id":"r1"},{"id":"r2"}],"next_cursor":"2"}
+{"data":[{"id":"r3"},{"id":"r4"}],"next_cursor":"4"}
+{"data":[{"id":"r5"}],"next_cursor":null}
+```
+
+OpenAPI has no standard way to say where the next page is, so Mirage
+reads each answer for it, in this order:
+
+1. A `Link` header with `rel="next"`, as GitHub and Sentry send.
+2. A next-page URL in the body, under a key with `next` in it, such as
+   `links.next`.
+3. A next value in the body that matches one of the operation's query
+   parameters: `next_cursor` feeds `cursor`, `nextPageToken` feeds
+   `pageToken`, `meta.page.after` feeds `page[cursor]`.
+4. A page-number parameter, until the body's page count is reached.
+5. An offset parameter, moved forward by the records the page held.
+6. A `starting_after` parameter, set to the last record's `id`.
+
+It stops at an empty page, at `has_more: false`, when the next value is
+missing or repeats, or at `--max-pages`.
+
+## OAuth
+
+An API that takes OAuth 2 tokens takes `config.oauth` in place of `auth`.
+Mirage trades the client's credentials at `token_url` for an access
+token, sends it as `Authorization: Bearer`, and gets a new one before it
+expires or when the API answers 401.
+
+```yaml
+tools:
+  crm:
+    source: {openapi: https://api.example.com/openapi.json}
+    config:
+      base_url: https://api.example.com
+      oauth:
+        token_url: https://auth.example.com/oauth/token
+        client_id: mirage-agent
+        client_secret: {from: env, key: CRM_CLIENT_SECRET}
+        scope: contacts:read
+```
+
+`client_secret` alone uses the client-credentials grant; a
+`refresh_token` uses the refresh-token grant. The
+[MCP page](/home/setup/cli/mcp#control-access) lists every key.
 
 ## SDK guides
 

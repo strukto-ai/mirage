@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import base64
+import secrets
 from collections.abc import Iterable, Mapping
 
 import aiohttp
@@ -19,12 +20,17 @@ from yarl import URL
 
 from mirage.accessor.base import SessionAccessor
 from mirage.core.api.client import ApiResponse, api_request
+from mirage.core.api.grant import GrantTokenManager
 from mirage.core.openapi.config import OpenAPIConfig
-from mirage.core.openapi.constants import MAX_REPLY
+from mirage.core.openapi.constants import MAX_REPLY, MULTIPART_MEDIA
 from mirage.core.openapi.errors import OpenAPIHTTPError
-from mirage.core.openapi.form import is_form
+from mirage.core.openapi.media import body_kind, multipart_body, sent_type
 from mirage.core.openapi.request import percent_encoded
-from mirage.core.openapi.types import OpenAPIOperation, OpenAPIRequest
+from mirage.core.openapi.types import (
+    OpenAPIAnswer,
+    OpenAPIOperation,
+    OpenAPIRequest,
+)
 from mirage.core.render.json import compact_json_bytes
 
 
@@ -43,6 +49,11 @@ class OpenAPIAccessor(SessionAccessor):
         """
         super().__init__(retry_connection=False)
         self.config = config
+        self.grant = (
+            GrantTokenManager(config.oauth)
+            if config.oauth is not None
+            else None
+        )
 
     def auth(self) -> tuple[dict[str, str], list[tuple[str, str]]]:
         """The headers and query pairs ``auth`` adds to every call."""
@@ -96,9 +107,9 @@ class OpenAPIAccessor(SessionAccessor):
 
     async def send(
         self, operation: OpenAPIOperation, request: OpenAPIRequest
-    ) -> tuple[bytes, str]:
-        """Send one call and return the answer's body and content type;
-        auth wins over a header or query param of the same name.
+    ) -> OpenAPIAnswer:
+        """Send one call and return what it answered; auth wins over a
+        header or query param of the same name.
 
         Args:
             operation (OpenAPIOperation): the operation called.
@@ -113,43 +124,96 @@ class OpenAPIAccessor(SessionAccessor):
             ValueError: the request's URL leaves ``base_url``'s origin.
         """
         url = self.config.base_url.rstrip("/") + request.path
-        target = URL(url)
+        data, media = _body_of(operation, request)
+        return await self._call(
+            operation.method,
+            URL(url),
+            request.query,
+            _merged(
+                request.headers,
+                {"Content-Type": media} if media is not None else {},
+            ),
+            data,
+        )
+
+    async def follow(self, url: str) -> OpenAPIAnswer:
+        """GET the next page at a URL an answer named, with the same
+        headers and auth; only on ``base_url``'s origin.
+
+        Args:
+            url (str): the absolute URL.
+
+        Raises:
+            OpenAPIHTTPError: the service answered an error status or a
+                redirect.
+            aiohttp.ClientError: the answer is not valid HTTP.
+            ValueError: the URL leaves ``base_url``'s origin.
+        """
+        target = URL(url, encoded=True)
+        query: list[tuple[str, str]] = []
+        for pair in target.raw_query_string.split("&"):
+            if pair:
+                name, _, value = pair.partition("=")
+                query.append((name, value))
+        return await self._call(
+            "GET", target.with_query(None).with_fragment(None), query, {}, None
+        )
+
+    async def close(self) -> None:
+        """Close the pool, and the grant's when it has one."""
+        if self.grant is not None:
+            await self.grant.close()
+        await super().close()
+
+    async def _call(
+        self,
+        method: str,
+        target: URL,
+        query: Iterable[tuple[str, str]],
+        headers: Mapping[str, str],
+        data: bytes | None,
+    ) -> OpenAPIAnswer:
+        """Send one request; with ``oauth``, carrying the grant's token,
+        renewed and sent once more when the service answers 401."""
+        if self.grant is None:
+            return await self._sent(method, target, query, headers, data, {})
+        bearer = {"Authorization": f"Bearer {await self.grant.get_token()}"}
+        try:
+            return await self._sent(
+                method, target, query, headers, data, bearer
+            )
+        except OpenAPIHTTPError as error:
+            if error.status != 401:
+                raise
+        self.grant.expire()
+        bearer = {"Authorization": f"Bearer {await self.grant.get_token()}"}
+        return await self._sent(method, target, query, headers, data, bearer)
+
+    async def _sent(
+        self,
+        method: str,
+        target: URL,
+        query: Iterable[tuple[str, str]],
+        headers: Mapping[str, str],
+        data: bytes | None,
+        bearer: Mapping[str, str],
+    ) -> OpenAPIAnswer:
         if target.origin() != URL(self.config.base_url).origin():
-            raise ValueError(f"{url} is outside base_url")
-        headers, auth_query = self.auth()
+            raise ValueError(f"{target} is outside base_url")
+        auth_headers, auth_query = self.auth()
         auth_pairs = [
             (percent_encoded(k), percent_encoded(v)) for k, v in auth_query
         ]
         taken = {name for name, _ in auth_pairs}
-        query = _joined(
-            [
-                *(pair for pair in request.query if pair[0] not in taken),
-                *auth_pairs,
-            ]
-        )
-        json = request.has_body and not is_form(operation.body)
-        data: bytes | None = (
-            compact_json_bytes(request.json_body)
-            if json
-            else _joined(request.form).encode()
-            if request.form is not None
-            else None
+        joined = _joined(
+            [*(pair for pair in query if pair[0] not in taken), *auth_pairs]
         )
         try:
             answer: ApiResponse = await api_request(
-                operation.method,
-                URL(f"{target}?{query}", encoded=True) if query else target,
+                method,
+                URL(f"{target}?{joined}", encoded=True) if joined else target,
                 error_of=_error_of,
-                headers=_merged(
-                    request.headers,
-                    (
-                        {"Content-Type": str(operation.body)}
-                        if data is not None
-                        else {}
-                    ),
-                    self.headers(),
-                    headers,
-                ),
+                headers=_merged(headers, self.headers(), auth_headers, bearer),
                 data=data,
                 read="bytes_response",
                 max_body_bytes=MAX_REPLY,
@@ -162,7 +226,28 @@ class OpenAPIAccessor(SessionAccessor):
             raise aiohttp.ClientError("the reply is not valid HTTP") from None
         if 300 <= answer.status < 400:
             raise OpenAPIHTTPError(answer.status, "redirect not followed")
-        return bytes(answer.data), answer.headers.get("content-type", "")
+        return OpenAPIAnswer(bytes(answer.data), dict(answer.headers))
+
+
+def _body_of(
+    operation: OpenAPIOperation, request: OpenAPIRequest
+) -> tuple[bytes | None, str | None]:
+    """A request's body bytes and the Content-Type they go with; None for
+    a request without a body."""
+    kind = body_kind(operation.body)
+    if kind == "multipart" and request.parts is not None:
+        boundary = f"mirage-{secrets.token_hex(16)}"
+        return (
+            multipart_body(request.parts, boundary),
+            f"{MULTIPART_MEDIA}; boundary={boundary}",
+        )
+    if kind == "raw" and request.raw is not None:
+        return request.raw, sent_type(str(operation.body))
+    if kind == "form" and request.form is not None:
+        return _joined(request.form).encode(), str(operation.body)
+    if kind == "json" and request.has_body:
+        return compact_json_bytes(request.json_body), str(operation.body)
+    return None, None
 
 
 def _joined(pairs: Iterable[tuple[str, str]]) -> str:

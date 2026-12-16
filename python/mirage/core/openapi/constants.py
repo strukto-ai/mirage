@@ -46,7 +46,72 @@ STYLES = {
         {"form", "spaceDelimited", "pipeDelimited", "deepObject"}
     ),
     "header": frozenset({"simple"}),
+    "cookie": frozenset({"form"}),
 }
 # The body media types the CLI sends, and how.
 JSON_MEDIA = "application/json"
 FORM_MEDIA = "application/x-www-form-urlencoded"
+MULTIPART_MEDIA = "multipart/form-data"
+# What a raw body whose media type is a range (``*/*``, ``image/*``) is
+# sent as.
+OCTET_MEDIA = "application/octet-stream"
+# How --page-all reads a page, every name compared in lower case with only
+# its letters and digits: words in a key or parameter that carries the next
+# page's position, and in one that carries an earlier page's.
+CURSOR_WORDS = ("next", "cursor", "after", "token", "marker", "continuation")
+PREVIOUS_WORDS = ("prev", "before", "self", "first")
+# Body keys whose false value says the page is the last.
+MORE_KEYS = frozenset(
+    {
+        "hasmore",
+        "more",
+        "hasnext",
+        "hasnextpage",
+        "moreresults",
+        "hasmoreresults",
+    }
+)
+# Body keys whose list holds a page's records, and keys that never do.
+RECORD_KEYS = frozenset(
+    {
+        "data",
+        "items",
+        "results",
+        "entries",
+        "records",
+        "rows",
+        "entities",
+        "payload",
+        "content",
+        "objects",
+        "values",
+        "hits",
+    }
+)
+NON_RECORD_KEYS = frozenset(
+    {"meta", "metadata", "pagination", "links", "extras", "headers", "errors"}
+)
+# Query parameters for a page number, an offset, a page size and the last
+# record's id; body keys for the current page, the page count and the
+# record count.
+PAGE_PARAMS = frozenset(
+    {"page", "pagenumber", "pageno", "pagenum", "pageindex"}
+)
+OFFSET_PARAMS = frozenset(
+    {"offset", "skip", "start", "startindex", "pageoffset"}
+)
+SIZE_PARAMS = frozenset(
+    {"limit", "pagesize", "perpage", "size", "pagelimit", "maxresults"}
+)
+START_AFTER_PARAMS = frozenset(
+    {"startingafter", "startafter", "after", "afterid", "sinceid"}
+)
+PAGE_KEYS = frozenset({"page", "currentpage", "pagenumber", "pageindex"})
+TOTAL_PAGE_KEYS = frozenset(
+    {"totalpages", "pages", "pagecount", "numpages", "lastpage"}
+)
+TOTAL_KEYS = frozenset(
+    {"total", "totalcount", "totalitems", "totalresults", "totalrecords"}
+)
+# A cookie's name: an RFC 6265 token.
+COOKIE_NAME = r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+"

@@ -16,3 +16,8 @@ NAME = "openapi"
 HELP_LIMIT = 16384
 # Methods that change nothing on the service.
 READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+# The options a GET operation gains to read every page, and the pages
+# --page-all reads when --max-pages is not given.
+PAGE_ALL = "--page-all"
+MAX_PAGES_OPTION = "--max-pages"
+MAX_PAGES = 10

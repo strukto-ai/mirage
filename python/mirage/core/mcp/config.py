@@ -14,8 +14,15 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, SecretStr, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 
+from mirage.core.api.config import OAuthConfig, check_headers
 from mirage.core.api.constants import HEADER_NAME, HEADER_VALUE
 
 
@@ -60,10 +67,15 @@ class MCPConfig(BaseModel):
 
     Args:
         url (str): the server's streamable-HTTP endpoint.
+        headers (dict[str, SecretStr] | None): headers every request
+            carries, such as a second key; auth wins over one of the same
+            name.
         auth (MCPAuth | None): the header every request carries; none
             for a public server.
-        flags (bool): each subcommand takes one option per argument;
-            false takes one JSON object instead.
+        oauth (OAuthConfig | None): OAuth 2 credentials traded for the
+            bearer token every request carries; the token endpoint, when
+            not given, is the one the server's metadata names. Exclusive
+            with ``auth``.
     """
 
     model_config = ConfigDict(
@@ -71,5 +83,41 @@ class MCPConfig(BaseModel):
     )
 
     url: str
+    """The server's Streamable HTTP endpoint."""
+    headers: dict[str, SecretStr] | None = None
+    """Headers every request carries, such as a second key; `auth` wins
+    over one of the same name."""
     auth: MCPAuth | None = None
-    flags: bool = True
+    """The one header that authenticates every request: `bearer` with a
+    `token`, or `header` with a `name` and a `token`."""
+    oauth: OAuthConfig | None = None
+    """OAuth 2 credentials traded for the bearer token every request
+    carries: `client_id`, and `client_secret`, `refresh_token` or both."""
+
+    @field_validator("headers")
+    @classmethod
+    def _v_headers(
+        cls, value: dict[str, SecretStr] | None
+    ) -> dict[str, SecretStr] | None:
+        return check_headers(value)
+
+    @model_validator(mode="after")
+    def _v_one_credential(self) -> "MCPConfig":
+        if self.auth is not None and self.oauth is not None:
+            raise ValueError("set auth or oauth, not both")
+        return self
+
+
+class MCPMountConfig(MCPConfig):
+    """An MCP server mounted as files: the server, and what the mount
+    shows of it.
+
+    Args:
+        view (Literal["all", "skills"]): ``all`` shows ``resources/`` and
+            ``skills/``; ``skills`` shows only the skills, each one's
+            directory at the mount's root.
+    """
+
+    view: Literal["all", "skills"] = "all"
+    """What the mount shows: `all`, the `resources/` and `skills/`
+    directories; `skills`, only the skills, each at the mount's root."""

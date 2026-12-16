@@ -13,7 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import copy
-from dataclasses import replace
 
 import pytest
 
@@ -28,7 +27,14 @@ def test_each_operation_becomes_a_leaf_taking_its_options():
     assert cli.spec.name == "openapi"
     assert cli.spec.description == TITLE
     leaves = {leaf.name: leaf for leaf in cli.spec.subcommands}
-    assert list(leaves) == ["list-items", "create-item", "replace-item"]
+    assert list(leaves) == [
+        "list-items",
+        "create-item",
+        "replace-item",
+        "upload",
+        "put-blob",
+        "list-pages",
+    ]
     assert leaves["create-item"].description == "Create an item."
     assert all(
         argument.names[0].startswith("--")
@@ -40,23 +46,15 @@ def test_each_operation_becomes_a_leaf_taking_its_options():
     )
 
 
-def test_without_flags_each_leaf_takes_one_json_object_with_its_schema():
-    cli = build_cli(replace(build_source(SPEC), flags=False))
-    leaves = {leaf.name: leaf for leaf in cli.spec.subcommands}
-    assert leaves["create-item"].epilog.startswith(
-        "Stores it.\n\nJSON arguments (schema):\n"
-    )
-    assert leaves["list-items"].arguments[0].help == (
-        "the operation's arguments as one object"
-    )
-
-
 def test_only_a_reading_method_is_not_a_write():
     cli = build_cli(build_source(SPEC))
     assert {name: h.write for name, h in cli.handlers.items()} == {
         "list-items": False,
         "create-item": True,
         "replace-item": True,
+        "upload": True,
+        "put-blob": True,
+        "list-pages": False,
     }
 
 
@@ -90,6 +88,9 @@ async def test_the_spec_is_read_from_its_url():
         "list-items",
         "create-item",
         "replace-item",
+        "upload",
+        "put-blob",
+        "list-pages",
     ]
 
 
@@ -141,7 +142,6 @@ async def test_openapi_cli_passes_base_url_and_unsupported(
     "setting, outcome",
     [
         ({}, ["list-items"]),
-        ({"flags": False}, ["list-items", "search-items"]),
         (
             {"unsupported": "refuse"},
             "operations that cannot become commands: search-items "
@@ -149,9 +149,7 @@ async def test_openapi_cli_passes_base_url_and_unsupported(
         ),
     ],
 )
-async def test_an_input_with_no_option_name_is_unsupported_under_flags(
-    setting, outcome
-):
+async def test_an_input_with_no_option_name_is_unsupported(setting, outcome):
     help_query = {"name": "help", "in": "query", "schema": {"type": "string"}}
     paths = {
         "/items": {"get": {"operationId": "listItems", "description": "l"}},
@@ -205,16 +203,16 @@ async def test_a_spec_past_the_cap_is_refused():
 
 def test_a_large_schema_is_cut_in_help():
     spec = copy.deepcopy(SPEC)
-    body = spec["paths"]["/items"]["post"]["requestBody"]["content"]
-    body["application/json"]["schema"]["properties"]["name"]["description"] = (
-        "n" * 20000
-    )
+    form = spec["paths"]["/items/{id}"]["put"]["requestBody"]["content"][
+        "application/x-www-form-urlencoded"
+    ]
+    form["schema"]["properties"]["metadata"]["properties"] = {
+        "note": {"type": "string", "description": "n" * 20000}
+    }
     leaf = next(
         leaf
-        for leaf in build_cli(
-            replace(build_source(spec), flags=False)
-        ).spec.subcommands
-        if leaf.name == "create-item"
+        for leaf in build_cli(build_source(spec)).spec.subcommands
+        if leaf.name == "replace-item"
     )
-    assert "JSON arguments (schema, cut at 16384 of " in leaf.epilog
+    assert "JSON options (schema, cut at 16384 of " in leaf.epilog
     assert len(leaf.epilog) < 16384 + 200

@@ -46,7 +46,7 @@ export function buildCli(source: FunctionsSource): CLI {
   return new CLI({
     spec: new CommandSpec({
       name: NAME,
-      epilog: inputsNote(true),
+      epilog: inputsNote(),
       subcommands: leaves.map(([, spec]) => spec),
     }),
     handlers: Object.fromEntries(

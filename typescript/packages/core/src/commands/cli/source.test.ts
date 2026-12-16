@@ -29,15 +29,6 @@ describe('jsonLeaf', () => {
   })
 })
 
-describe('jsonLeaf with a limit', () => {
-  it('cuts a schema past its limit', () => {
-    const text = `{"a":"${'y'.repeat(50)}"}`
-    expect(jsonLeaf('x', 'd', { a: 'y'.repeat(50) }, 'h', 20).epilog).toBe(
-      `JSON arguments (schema, cut at 20 of ${String(text.length)} characters):\n${text.slice(0, 20)}`,
-    )
-  })
-})
-
 describe('commandClash', () => {
   it('names an option lookalike', () => {
     expect(commandClash([['-x', '-x']], 'tool')).toBe("tool '-x' would become the option '-x'")

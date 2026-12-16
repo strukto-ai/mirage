@@ -1,0 +1,234 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import base64
+import math
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
+
+import pytest
+from aiohttp import web
+
+from mirage.core.api.config import OAuthConfig
+from mirage.core.api.grant import (
+    GrantTokenManager,
+    OAuthGrantError,
+    described,
+    issuer_of,
+    resource_metadata_urls,
+    server_metadata_urls,
+    token_answer,
+    token_endpoint_of,
+    token_request,
+)
+from mirage.types import JsonValue
+
+
+@asynccontextmanager
+async def served(
+    routes: Mapping[str, tuple[int, JsonValue]],
+) -> AsyncIterator[str]:
+    """Serve each path's status and JSON body on a free port; 404 for
+    any other path. Yields the origin; ``{origin}`` in a body names it."""
+    origin = ""
+
+    async def answer(request: web.Request) -> web.Response:
+        status, body = routes.get(request.path, (404, {"error": "nope"}))
+        text = web.json_response(body).text or ""
+        return web.Response(
+            status=status,
+            text=text.replace("{origin}", origin),
+            content_type="application/json",
+        )
+
+    app = web.Application()
+    app.router.add_route("*", "/{tail:.*}", answer)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = runner.addresses[0][1]
+    origin = f"http://127.0.0.1:{port}"
+    try:
+        yield origin
+    finally:
+        await runner.cleanup()
+
+
+def test_client_credentials_send_the_secret_as_basic_auth():
+    oauth = OAuthConfig(
+        client_id="a b", client_secret="s:1", scope="read write"
+    )
+    headers, body = token_request(oauth, None)
+    assert body == b"grant_type=client_credentials&scope=read%20write"
+    pair = base64.b64decode(headers["Authorization"].removeprefix("Basic "))
+    assert pair == b"a%20b:s%3A1"
+    assert headers["Content-Type"] == "application/x-www-form-urlencoded"
+
+
+def test_a_refresh_token_uses_its_grant_and_a_public_client_names_itself():
+    oauth = OAuthConfig(client_id="c", refresh_token="r")
+    headers, body = token_request(oauth, "r2")
+    assert body == b"grant_type=refresh_token&refresh_token=r2&client_id=c"
+    assert "Authorization" not in headers
+
+
+@pytest.mark.parametrize(
+    "body, answer",
+    [
+        (b'{"access_token":"t","expires_in":60}', ("t", 60.0, None)),
+        (b'{"access_token":"t","refresh_token":"r2"}', ("t", math.inf, "r2")),
+        (b'{"access_token":"t","expires_in":true}', ("t", math.inf, None)),
+    ],
+)
+def test_a_token_answer_gives_the_token_its_life_and_a_rotated_refresh(
+    body, answer
+):
+    assert token_answer(body) == answer
+
+
+@pytest.mark.parametrize(
+    "body, error",
+    [
+        (b"nope", "the token answer is not JSON"),
+        (b"[]", "the token answer is not a JSON object"),
+        (b'{"token_type":"bearer"}', "the token answer holds no access_token"),
+    ],
+)
+def test_a_token_answer_without_a_token_is_refused(body, error):
+    with pytest.raises(OAuthGrantError, match=error):
+        token_answer(body)
+
+
+def test_resource_metadata_is_tried_under_the_path_then_the_origin():
+    assert resource_metadata_urls("https://h.example/v1/mcp/") == [
+        "https://h.example/.well-known/oauth-protected-resource/v1/mcp",
+        "https://h.example/.well-known/oauth-protected-resource",
+    ]
+    assert resource_metadata_urls("https://h.example") == [
+        "https://h.example/.well-known/oauth-protected-resource"
+    ]
+
+
+def test_server_metadata_is_tried_as_oauth_then_openid():
+    assert server_metadata_urls("https://accounts.google.com/") == [
+        "https://accounts.google.com/.well-known/oauth-authorization-server",
+        "https://accounts.google.com/.well-known/openid-configuration",
+    ]
+    assert server_metadata_urls("https://auth.example/tenant") == [
+        "https://auth.example/.well-known/oauth-authorization-server/tenant",
+        "https://auth.example/.well-known/openid-configuration/tenant",
+        "https://auth.example/tenant/.well-known/openid-configuration",
+    ]
+
+
+@pytest.mark.parametrize(
+    "text, said",
+    [
+        (
+            '{"error":"invalid_client","error_description":"not found."}',
+            ": invalid_client (not found.)",
+        ),
+        ('{"error":"unsupported_grant_type"}', ": unsupported_grant_type"),
+        ('{"error":""}', ""),
+        ("[1]", ""),
+        ("<html>", ""),
+    ],
+)
+def test_a_refusal_says_its_oauth_error(text, said):
+    assert described(text) == said
+
+
+@pytest.mark.asyncio
+async def test_discovery_falls_back_to_the_origin_and_openid_metadata():
+    routes: dict[str, tuple[int, JsonValue]] = {
+        "/.well-known/oauth-protected-resource": (
+            200,
+            {"authorization_servers": ["{origin}/tenant"]},
+        ),
+        "/tenant/.well-known/openid-configuration": (
+            200,
+            {"token_endpoint": "{origin}/token"},
+        ),
+    }
+    async with served(routes) as origin:
+        grant = GrantTokenManager(
+            OAuthConfig(client_id="c", client_secret="s"),
+            resource=f"{origin}/mcp",
+        )
+        try:
+            assert await grant.endpoint() == f"{origin}/token"
+        finally:
+            await grant.close()
+
+
+@pytest.mark.asyncio
+async def test_no_metadata_names_every_place_it_was_looked_for():
+    async with served({}) as origin:
+        grant = GrantTokenManager(
+            OAuthConfig(client_id="c", client_secret="s"),
+            resource=f"{origin}/mcp",
+        )
+        try:
+            with pytest.raises(OAuthGrantError) as caught:
+                await grant.endpoint()
+        finally:
+            await grant.close()
+    assert str(caught.value) == (
+        f"no resource metadata at {origin}/.well-known/"
+        f"oauth-protected-resource/mcp or {origin}/.well-known/"
+        "oauth-protected-resource"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_refused_grant_quotes_its_error_and_masks_the_secrets():
+    routes: dict[str, tuple[int, JsonValue]] = {
+        "/token": (
+            400,
+            {
+                "error": "invalid_grant",
+                "error_description": "refresh r-secret expired",
+            },
+        )
+    }
+    async with served(routes) as origin:
+        grant = GrantTokenManager(
+            OAuthConfig(
+                client_id="c",
+                client_secret="s-secret",
+                refresh_token="r-secret",
+                token_url=f"{origin}/token",
+            )
+        )
+        try:
+            with pytest.raises(OAuthGrantError) as caught:
+                await grant.get_token()
+        finally:
+            await grant.close()
+    assert str(caught.value) == (
+        "the token endpoint answered 400: invalid_grant (refresh *** expired)"
+    )
+    assert caught.value.status == 400
+
+
+def test_metadata_names_the_issuer_and_the_token_endpoint():
+    assert issuer_of(b'{"authorization_servers":["https://a"]}') == "https://a"
+    assert token_endpoint_of(b'{"token_endpoint":"https://a/t"}') == (
+        "https://a/t"
+    )
+    with pytest.raises(OAuthGrantError, match="names no authorization"):
+        issuer_of(b'{"authorization_servers":[]}')
+    with pytest.raises(OAuthGrantError, match="names no token endpoint"):
+        token_endpoint_of(b"{}")

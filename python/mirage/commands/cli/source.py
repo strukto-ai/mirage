@@ -14,7 +14,7 @@
 
 import re
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 
 from mirage.commands.cli.constants import (
     FLAG_SCHEMA_HEADING,
@@ -70,7 +70,6 @@ def json_leaf(
     description: str,
     schema: Mapping[str, JsonValue],
     help: str,
-    limit: int | None = None,
 ) -> CommandSpec:
     """A subcommand taking one JSON object: the description's first line,
     then the rest and the object's compact schema as its epilog.
@@ -80,10 +79,8 @@ def json_leaf(
         description (str): what it does, possibly several lines.
         schema (Mapping[str, JsonValue]): the JSON schema of its object.
         help (str): the help of its one positional.
-        limit (int | None): the characters of schema shown; past it the
-            schema is cut and the heading says so. None shows it whole.
     """
-    first, epilog = _epilog(description, JSON_SCHEMA_HEADING, schema, limit)
+    first, epilog = _epilog(description, JSON_SCHEMA_HEADING, schema, None)
     return CommandSpec(
         name=name,
         description=first,
@@ -92,28 +89,126 @@ def json_leaf(
     )
 
 
-def inputs_note(flags: bool, strings: Sequence[str] = ()) -> str:
+def inputs_note(strings: Sequence[str] = ()) -> str:
     """The line a source CLI's help ends with, saying how its subcommands
     take their arguments.
 
     Args:
-        flags (bool): whether each subcommand takes one flag per argument.
-        strings (Sequence[str]): with ``flags``, the subcommands that keep
-            a single JSON string.
+        strings (Sequence[str]): the subcommands that keep a single JSON
+            string, their schema having no flag form.
     """
-    if flags and strings:
+    if strings:
         verb = "takes" if len(strings) == 1 else "take"
         return (
             f"Each subcommand takes its arguments as flags, except "
             f"{', '.join(strings)}, which {verb} a single JSON string; "
             "a subcommand's --help shows its usage."
         )
-    if flags:
-        return "Each subcommand takes its arguments as flags; its --help lists them."
     return (
-        "Each subcommand takes its arguments as a single JSON string; "
-        "its --help shows the schema."
+        "Each subcommand takes its arguments as flags; its --help lists them."
     )
+
+
+def _pointed(
+    root: Mapping[str, JsonValue], node: JsonValue
+) -> dict[str, JsonValue] | None:
+    """A schema with its local ``$ref`` chain followed, its own keys
+    beside the ref kept over the target's; None for a ref outside the
+    schema, to nothing, or around a cycle."""
+    seen: set[str] = set()
+    while isinstance(node, dict) and "$ref" in node:
+        ref = node["$ref"]
+        if not isinstance(ref, str) or not ref.startswith("#/") or ref in seen:
+            return None
+        seen.add(ref)
+        target: JsonValue = dict(root)
+        for part in ref[2:].split("/"):
+            key = part.replace("~1", "/").replace("~0", "~")
+            if not isinstance(target, dict) or key not in target:
+                return None
+            target = target[key]
+        if not isinstance(target, dict):
+            return None
+        node = {**target, **{k: v for k, v in node.items() if k != "$ref"}}
+    return node if isinstance(node, dict) else None
+
+
+def flattened(schema: Mapping[str, JsonValue]) -> Mapping[str, JsonValue]:
+    """An object schema as plain ``properties``, where it can be: a root
+    ``$ref`` followed, ``allOf`` objects merged into one (their
+    properties and required keys together, a property two of them
+    declare kept as ``allOf`` of both), and a property's own ``$ref``, or
+    an ``allOf`` of one schema, read in place, so an enum a server keeps
+    in ``$defs`` still lists its choices. A schema that cannot merge (a
+    branch that is not an object, or a ref that points nowhere) comes
+    back as it was.
+
+    Args:
+        schema (Mapping[str, JsonValue]): the JSON schema of the object.
+    """
+    own = schema.get("properties")
+    if not (
+        {"$ref", "allOf"} & schema.keys()
+        or isinstance(own, dict)
+        and any(_inlined(schema, prop) is not prop for prop in own.values())
+    ):
+        return schema
+    root = _pointed(schema, dict(schema))
+    every = root.get("allOf", []) if root is not None else None
+    if root is None or not isinstance(every, list):
+        return schema
+    properties: dict[str, JsonValue] = {}
+    required: list[JsonValue] = []
+    for branch in [{k: v for k, v in root.items() if k != "allOf"}, *every]:
+        part = _pointed(schema, branch)
+        if (
+            part is None
+            or {"anyOf", "oneOf", "not", "allOf"} & part.keys()
+            or part.get("type", "object") != "object"
+        ):
+            return schema
+        listed = part.get("properties")
+        for name, prop in (listed if isinstance(listed, dict) else {}).items():
+            properties[name] = (
+                {"allOf": [properties[name], prop]}
+                if name in properties and properties[name] != prop
+                else prop
+            )
+        wanted = part.get("required")
+        required += [
+            key
+            for key in (wanted if isinstance(wanted, list) else [])
+            if key not in required
+        ]
+    out: dict[str, JsonValue] = {
+        k: v
+        for k, v in root.items()
+        if k not in ("allOf", "properties", "required")
+    }
+    out["type"] = "object"
+    out["properties"] = {
+        name: _inlined(schema, prop) for name, prop in properties.items()
+    }
+    if required:
+        out["required"] = required
+    return out
+
+
+def _inlined(root: Mapping[str, JsonValue], prop: JsonValue) -> JsonValue:
+    """A property's own ``$ref``, or ``allOf`` of one schema, read in
+    place, its own keys (a description) kept over the target's; the
+    property itself when it has neither or they point nowhere."""
+    if not isinstance(prop, dict):
+        return prop
+    every = prop.get("allOf")
+    if isinstance(every, list) and len(every) == 1:
+        target = _pointed(root, every[0])
+        if target is None:
+            return prop
+        return {**target, **{k: v for k, v in prop.items() if k != "allOf"}}
+    if "$ref" in prop:
+        return _pointed(root, prop) or prop
+    return prop
 
 
 def takes_flags(schema: Mapping[str, JsonValue]) -> bool:
@@ -307,6 +402,7 @@ def flag_leaf(
     description: str,
     schema: Mapping[str, JsonValue],
     limit: int | None = None,
+    files: Collection[str] = (),
 ) -> tuple[CommandSpec, tuple[FlagInput, ...]]:
     """A subcommand taking one option per property of its object, and how
     each option sets its property.
@@ -318,7 +414,9 @@ def flag_leaf(
     list of scalars repeats, as does a scalar that may also come as a list
     of it, and its ``--no-<name>``, where no other property holds that
     name, sends it empty; an object or any other union takes JSON text,
-    whose schemas the epilog shows. Long options are never abbreviated.
+    whose schemas the epilog shows; a property in ``files`` takes a
+    workspace file's path, repeating for a list. Long options are never
+    abbreviated.
 
     Args:
         name (str): the subcommand.
@@ -326,6 +424,8 @@ def flag_leaf(
         schema (Mapping[str, JsonValue]): the JSON schema of its object.
         limit (int | None): the characters of the JSON options' schema
             shown; None shows it whole.
+        files (Collection[str]): the properties that are files, whose
+            bytes the leaf reads from the workspace.
 
     Raises:
         ValueError: a property has no usable option name.
@@ -345,6 +445,21 @@ def flag_leaf(
     inputs: list[FlagInput] = []
     shown: dict[str, JsonValue] = {}
     for (key, prop), option in zip(properties.items(), options):
+        if key in files:
+            many = isinstance(prop, dict) and prop.get("type") == "array"
+            help_text = _flag_help(prop)
+            arguments.append(
+                Argument(
+                    option,
+                    type="path",
+                    action="append" if many else "store",
+                    required=key in required,
+                    metavar="PATH",
+                    help=f"{help_text or ''} (a workspace file)".strip(),
+                )
+            )
+            inputs.append(FlagInput(option, key, "file", many))
+            continue
         either = _value_or_list(prop)
         kind, many, choices = _flag_type(prop if either is None else either)
         many = many or either is not None

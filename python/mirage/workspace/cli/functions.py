@@ -28,7 +28,7 @@ from referencing.exceptions import Unresolvable
 from mirage.commands.builtin.utils.limit import guard_output, run_with_timeout
 from mirage.commands.cli import mcp
 from mirage.commands.cli.mcp.types import MCPTool
-from mirage.commands.cli.source import flag_leaf, takes_flags
+from mirage.commands.cli.source import flag_leaf, flattened, takes_flags
 from mirage.commands.cli.types import FlagInput, FlagKind
 from mirage.commands.cli.walk import owns_argv
 from mirage.commands.spec.compile import argument_dest
@@ -103,6 +103,7 @@ _SCALARS: dict[FlagKind, str] = {
     "int": "integer",
     "float": "number",
     "bool": "boolean",
+    "file": "string",
 }
 
 
@@ -203,7 +204,7 @@ def _word(kind: FlagKind, option: str, value: JsonValue) -> str:
         return "true" if value else "false"
     if isinstance(value, bool) or not isinstance(value, (str, int, float)):
         raise ValueError(f"{option}: expected a {_SCALARS[kind]}")
-    if kind == "str":
+    if kind in ("str", "file"):
         return value if isinstance(value, str) else compact_json_text(value)
     if isinstance(value, str):
         return value
@@ -568,6 +569,19 @@ def _sourced(
     )
 
 
+def _flag_schema(
+    schema: Mapping[str, JsonValue],
+) -> tuple[Mapping[str, JsonValue], bool]:
+    """A tool's schema as its leaf reads it, and whether that leaf takes
+    options: flattened when it takes them, else as the server wrote it.
+
+    Args:
+        schema (Mapping[str, JsonValue]): the tool's input schema.
+    """
+    flat = flattened(schema)
+    return (flat, True) if takes_flags(flat) else (schema, False)
+
+
 def functions_of(install: CLIInstall | MCPInstall) -> list[CLIFunction]:
     """The native tools or generated functions of one registration.
 
@@ -597,8 +611,7 @@ def functions_of(install: CLIInstall | MCPInstall) -> list[CLIFunction]:
                     tool.name,
                     (head, tool.name.replace("_", "-")),
                     tool.description,
-                    tool.input_schema,
-                    cli.mcp.flags and takes_flags(tool.input_schema),
+                    *_flag_schema(tool.input_schema),
                 ),
                 tool=tool,
                 source_name=key,
@@ -612,7 +625,7 @@ def functions_of(install: CLIInstall | MCPInstall) -> list[CLIFunction]:
                 (head, operation.name),
                 operation.description,
                 operation.input_schema,
-                cli.openapi.flags,
+                True,
             )
             for operation in cli.openapi.operations
         ]

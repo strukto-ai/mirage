@@ -93,7 +93,7 @@ class OptionalCommandRoot(GroupedCommand):
     where another clap root refuses it on stderr with exit 2."""
 
 
-FlagKind = Literal["str", "int", "float", "bool", "json"]
+FlagKind = Literal["str", "int", "float", "bool", "json", "file"]
 
 
 @dataclass(frozen=True)
@@ -105,7 +105,9 @@ class FlagInput:
         option (str): the option's spelling, such as ``--pull-number``.
         key (str): the property it sets, as the schema spells it.
         kind (FlagKind): how its text becomes a JSON value: as a string,
-            a whole or other number, a boolean or a JSON text.
+            a whole or other number, a boolean or a JSON text; ``file``
+            names a workspace file whose bytes the leaf sends, set as the
+            file's absolute path.
         many (bool): whether it repeats, one item per occurrence.
         bare_when_one (bool): whether one occurrence of a repeating option
             sends its value alone rather than a list of one, for a schema

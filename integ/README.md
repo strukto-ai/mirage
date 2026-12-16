@@ -51,13 +51,17 @@ and runs conformance after.
   `linear:conformance` against the pinned real CLI; the shared battery
   exercises the remaining Linear and Trello commands.
 - `server/`: the servers that are not vendor fakes. `server/mcp/main.ts` is a stateless
-  streamable-HTTP MCP server for the `cli-mcp` target (built in code) and
-  `cli-mcp-yaml` (built through the YAML loader), shared by both hosts. `server/openapi/main.ts`
-  serves a spec and answers each call with what it received, for `cli-openapi` and
-  `cli-openapi-yaml` the same way. Those four install with `flags: false`, each
-  subcommand taking one JSON object; `cli-mcp-flags` (in code) and
-  `cli-openapi-flags` (through the YAML loader) install the same servers with
-  the default config, each subcommand taking one option per argument.
+  streamable-HTTP MCP server with tools, resources, prompts and the skills extension's
+  `skills/list` for the `cli-mcp` target (built in code), `cli-mcp-yaml` (built through
+  the YAML loader), `cli-mcp-oauth` (the YAML loader with OAuth client credentials, its
+  token endpoint discovered through the fallbacks: resource metadata at the origin, the
+  issuer's OpenID Connect document), the `mcp-mount` target, which mounts its resources
+  and skills (`cli/mcp_mount.json`), and `mcp-mount-skills`, the same mount with
+  `view: skills` (`cli/mcp_skills.json`); shared by both hosts. `server/openapi/main.ts`
+  serves a spec and answers each call with what it received, plus paged lists, a
+  multipart echo and a token endpoint, for `cli-openapi`, `cli-openapi-yaml` and
+  `cli-openapi-oauth` the same way; `cli-openapi-oauth` also installs `denied`, a CLI
+  whose client secret the token endpoint refuses (`oauth_refused`).
 - `access/`: every way into a workspace (in-app, HTTP, the CLI, MCP over
   HTTP and `mirage mcp`, RPC over HTTP and `mirage rpc`, SSH) under every
   deployment (`dev`, the CLI's own daemon; `token` and `jwt`, the server as a

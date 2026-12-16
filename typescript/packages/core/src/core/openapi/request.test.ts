@@ -392,3 +392,153 @@ describe('keys an object inherits', () => {
     expect(JSON.stringify(given.jsonBody)).toBe('{"__proto__":1}')
   })
 })
+
+function one(paths: Doc): OpenAPIOperation {
+  const found = buildSource({ openapi: '3.1.0', paths }).operations[0]
+  if (found === undefined) throw new Error('no operation')
+  return found
+}
+
+const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
+
+describe('requestOf beyond JSON and forms', () => {
+  it('makes an undeclared path placeholder a required string', () => {
+    const op = one({ '/repos/{owner}/{repo}': { get: { summary: 's' } } })
+    expect(op.inputSchema.required).toEqual(['owner', 'repo'])
+    expect((op.inputSchema.properties as Doc).owner).toMatchObject({ type: 'string' })
+    expect(requestOf(op, { owner: 'a b', repo: 'r' }).path).toBe('/repos/a%20b/r')
+  })
+
+  it('puts cookie params in one Cookie header, each value encoded', () => {
+    const op = one({
+      '/x': {
+        get: {
+          summary: 's',
+          parameters: [
+            { name: 'session', in: 'cookie', schema: {} },
+            { name: 'ids', in: 'cookie', schema: { type: 'array' } },
+          ],
+        },
+      },
+    })
+    expect(requestOf(op, { session: 'a;b c', ids: ['1', '2'] }).headers).toEqual({
+      Cookie: 'session=a%3Bb%20c; ids=1,2',
+    })
+  })
+
+  it('sends a param written as JSON content as JSON text', () => {
+    const content = { 'application/json': { schema: { type: 'object' } } }
+    const op = one({
+      '/x/{f}': {
+        get: {
+          summary: 's',
+          parameters: [
+            { name: 'q', in: 'query', content },
+            { name: 'f', in: 'path', content },
+            { name: 'H', in: 'header', content },
+          ],
+        },
+      },
+    })
+    expect((op.inputSchema.properties as Doc).q).toEqual({ type: 'object' })
+    const request = requestOf(op, { q: { a: 1 }, f: { b: 'c' }, H: [1] })
+    expect(request.query).toEqual([['q', '%7B%22a%22%3A1%7D']])
+    expect(request.path).toBe('/x/%7B%22b%22%3A%22c%22%7D')
+    expect(request.headers).toEqual({ H: '[1]' })
+  })
+
+  it('takes a string for a param written as text content', () => {
+    const op = one({
+      '/x': {
+        get: {
+          summary: 's',
+          parameters: [{ name: 'q', in: 'query', content: { 'text/plain': { schema: {} } } }],
+        },
+      },
+    })
+    expect((op.inputSchema.properties as Doc).q).toEqual({ type: 'string' })
+    expect(requestOf(op, { q: 'a b' }).query).toEqual([['q', 'a%20b']])
+  })
+
+  it('sends a multipart body as parts: files, then fields', () => {
+    const op = one({
+      '/upload': {
+        post: {
+          summary: 's',
+          requestBody: {
+            required: true,
+            content: {
+              'multipart/form-data': {
+                schema: {
+                  type: 'object',
+                  required: ['file'],
+                  properties: {
+                    file: { type: 'string', format: 'binary' },
+                    images: {
+                      type: 'array',
+                      items: { type: 'string', contentMediaType: 'image/png' },
+                    },
+                    title: { type: 'string' },
+                    tags: { type: 'array', items: { type: 'string' } },
+                    meta: { type: 'object' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    })
+    expect(Object.fromEntries(op.bindings.map((b) => [b.key, b.style]))).toEqual({
+      file: 'file',
+      images: 'file',
+      title: null,
+      tags: null,
+      meta: null,
+    })
+    const request = requestOf(
+      op,
+      { file: '/a.txt', title: 'T', tags: ['x', 'y'], meta: { k: 1 } },
+      { file: [['a.txt', bytes('A')]], images: [['p.png', bytes('P')]] },
+    )
+    expect(
+      (request.parts ?? []).map((p) => [
+        p.name,
+        new TextDecoder().decode(p.data),
+        p.filename,
+        p.contentType,
+      ]),
+    ).toEqual([
+      ['file', 'A', 'a.txt', 'application/octet-stream'],
+      ['images', 'P', 'p.png', 'image/png'],
+      ['title', 'T', null, null],
+      ['tags', 'x', null, null],
+      ['tags', 'y', null, null],
+      ['meta', '{"k":1}', null, 'application/json'],
+    ])
+    expect([request.jsonBody, request.form, request.raw]).toEqual([null, null, null])
+  })
+
+  it('sends the raw bytes given for a body of another type', () => {
+    const op = one({
+      '/blob': { put: { summary: 's', requestBody: { content: { 'image/*': {} } } } },
+    })
+    expect([op.body, op.bindings]).toEqual(['image/*', []])
+    expect(requestOf(op, {}, {}, bytes('PNG')).raw).toEqual(bytes('PNG'))
+    expect(requestOf(op, {}).raw).toBeNull()
+  })
+
+  it('prefers JSON over multipart and multipart over raw', () => {
+    const content: Doc = {
+      'text/plain': {},
+      'multipart/form-data': { schema: { type: 'object', properties: { a: {} } } },
+      'application/json': { schema: { type: 'object' } },
+    }
+    const paths = { '/x': { post: { summary: 's', requestBody: { content } } } }
+    expect(one(paths).body).toBe('application/json')
+    delete content['application/json']
+    expect(one(paths).body).toBe('multipart/form-data')
+    delete content['multipart/form-data']
+    expect(one(paths).body).toBe('text/plain')
+  })
+})

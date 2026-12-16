@@ -1,0 +1,307 @@
+{
+  "targets": [
+    "mcp-mount"
+  ],
+  "cases": [
+    {
+      "id": "mcp_mount_root_lists_resources_and_skills",
+      "seq": 574000,
+      "command": "ls /mcp",
+      "expect": {
+        "exit": 0,
+        "stdout": "resources\nskills\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_mount_lists_a_scheme_directory",
+      "seq": 574001,
+      "command": "ls /mcp/resources/items",
+      "expect": {
+        "exit": 0,
+        "stdout": "catalog\nlogo.png\nsearch~suffix?q=red\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_mount_finds_every_resource",
+      "seq": 574002,
+      "command": "find /mcp -type f | sort",
+      "expect": {
+        "exit": 0,
+        "stdout": "/mcp/resources/file/~empty/docs/readme.txt\n/mcp/resources/items/catalog/apple.txt\n/mcp/resources/items/catalog/banana.txt\n/mcp/resources/items/catalog/~value\n/mcp/resources/items/logo.png\n/mcp/resources/items/search~suffix?q=red\n/mcp/resources/urn/~opaque/items:pear\n/mcp/skills/acme/billing/refunds/SKILL.md\n/mcp/skills/triage/SKILL.md\n/mcp/skills/triage/references/colors.md\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_mount_cat_prints_a_text_resource",
+      "seq": 574003,
+      "command": "cat /mcp/resources/items/catalog/apple.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "apple: red\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_mount_reads_a_blob_as_its_bytes",
+      "seq": 574004,
+      "command": "wc -c < /mcp/resources/items/logo.png",
+      "expect": {
+        "exit": 0,
+        "stdout": "8\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_mount_stat_takes_the_listed_size",
+      "seq": 574005,
+      "command": "stat -c '%s %F' /mcp/resources/items/catalog/banana.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "15 regular file\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_mount_skill_reads_its_skill_md",
+      "seq": 574006,
+      "command": "cat /mcp/skills/triage/SKILL.md",
+      "expect": {
+        "exit": 0,
+        "stdout": "---\nname: triage\ndescription: Sort items.\n---\nSort the items by color.\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_mount_head_reads_a_skill",
+      "seq": 574007,
+      "command": "head -n 1 /mcp/skills/triage/SKILL.md",
+      "expect": {
+        "exit": 0,
+        "stdout": "---\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_mount_grep_searches_every_resource",
+      "seq": 574008,
+      "command": "grep -rl yellow /mcp",
+      "expect": {
+        "exit": 0,
+        "stdout": "/mcp/resources/items/catalog/banana.txt\n/mcp/skills/triage/references/colors.md\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_mount_copies_a_resource_out",
+      "seq": 574009,
+      "command": "cp /mcp/resources/items/catalog/apple.txt /scratch/ && cat /scratch/apple.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "apple: red\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_mount_missing_file_is_enoent",
+      "seq": 574010,
+      "command": "cat /mcp/resources/items/nope.txt",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "cat: /mcp/resources/items/nope.txt: No such file or directory\n"
+      }
+    },
+    {
+      "id": "mcp_mount_missing_directory_is_enoent",
+      "seq": 574011,
+      "command": "ls /mcp/resources/nope",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "ls: cannot access '/mcp/resources/nope': No such file or directory\n"
+      }
+    },
+    {
+      "id": "mcp_mount_cat_of_a_directory_is_eisdir",
+      "seq": 574012,
+      "command": "cat /mcp/resources",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "cat: /mcp/resources: Is a directory\n"
+      }
+    },
+    {
+      "id": "mcp_mount_refuses_a_write",
+      "seq": 574013,
+      "command": "echo x > /mcp/resources/items/new.txt",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "bash: line 1: /mcp/resources/items/new.txt: Operation not supported\n"
+      }
+    },
+    {
+      "id": "mcp_mount_path_through_a_file_is_enotdir",
+      "seq": 574014,
+      "command": "ls /mcp/resources/items/logo.png/x",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "ls: cannot access '/mcp/resources/items/logo.png/x': Not a directory\n"
+      }
+    },
+    {
+      "id": "mcp_mount_value_holds_a_resource_that_is_a_directory",
+      "seq": 574015,
+      "command": "cat /mcp/resources/items/catalog/~value",
+      "expect": {
+        "exit": 0,
+        "stdout": "the catalog: apple, banana\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_mount_lists_a_value_beside_the_children",
+      "seq": 574016,
+      "command": "ls /mcp/resources/items/catalog",
+      "expect": {
+        "exit": 0,
+        "stdout": "apple.txt\nbanana.txt\n~value\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_mount_empty_authority_reads",
+      "seq": 574017,
+      "command": "cat /mcp/resources/file/~empty/docs/readme.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "read me\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_mount_opaque_uri_reads",
+      "seq": 574018,
+      "command": "cat '/mcp/resources/urn/~opaque/items:pear'",
+      "expect": {
+        "exit": 0,
+        "stdout": "pear: green\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_mount_query_stays_on_the_last_part",
+      "seq": 574019,
+      "command": "cat '/mcp/resources/items/search~suffix?q=red'",
+      "expect": {
+        "exit": 0,
+        "stdout": "apple\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_mount_skill_reference_from_the_manifest",
+      "seq": 574020,
+      "command": "cat /mcp/skills/triage/references/colors.md",
+      "expect": {
+        "exit": 0,
+        "stdout": "red, yellow\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_mount_nested_skill_path",
+      "seq": 574021,
+      "command": "cat /mcp/skills/acme/billing/refunds/SKILL.md",
+      "expect": {
+        "exit": 0,
+        "stdout": "---\nname: refunds\ndescription: Refund an order.\n---\nRefund within 30 days.\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_mount_find_names_every_skill_md",
+      "seq": 574022,
+      "command": "find /mcp -name SKILL.md | sort",
+      "expect": {
+        "exit": 0,
+        "stdout": "/mcp/skills/acme/billing/refunds/SKILL.md\n/mcp/skills/triage/SKILL.md\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_mount_lists_each_scheme",
+      "seq": 574023,
+      "command": "ls /mcp/resources",
+      "expect": {
+        "exit": 0,
+        "stdout": "file\nitems\nurn\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_mount_wc_counts_a_skill",
+      "seq": 574024,
+      "command": "wc -l /mcp/skills/triage/SKILL.md",
+      "expect": {
+        "exit": 0,
+        "stdout": "5 /mcp/skills/triage/SKILL.md\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_mount_stat_of_a_skill_directory",
+      "seq": 574025,
+      "command": "stat -c '%F' /mcp/skills/acme",
+      "expect": {
+        "exit": 0,
+        "stdout": "directory\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_mount_mkdir_is_refused",
+      "seq": 574026,
+      "command": "mkdir /mcp/new",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "mkdir: cannot create directory '/mcp/new': Operation not supported\n"
+      }
+    },
+    {
+      "id": "mcp_mount_rm_is_refused",
+      "seq": 574027,
+      "command": "rm /mcp/resources/items/logo.png",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "rm: cannot remove '/mcp/resources/items/logo.png': Operation not supported\n"
+      }
+    },
+    {
+      "id": "mcp_mount_cat_of_a_skill_directory_is_eisdir",
+      "seq": 574028,
+      "command": "cat /mcp/skills/triage",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "cat: /mcp/skills/triage: Is a directory\n"
+      }
+    },
+    {
+      "id": "mcp_mount_tail_reads_a_resource",
+      "seq": 574029,
+      "command": "tail -n 1 /mcp/resources/items/catalog/banana.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "banana: yellow\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

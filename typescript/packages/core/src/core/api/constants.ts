@@ -16,6 +16,10 @@
 // reads of its response, when its mount or account names no `timeout`.
 export const DEFAULT_TIMEOUT = 30
 
+// Seconds before an OAuth access token expires that a grant renews it, so a
+// token never expires mid-request.
+export const OAUTH_EARLY = 60
+
 // A refusal a client may answer for a change that went through: one that
 // retries a 503 (Graph's) answers with what its retry met, a 404 once the
 // first attempt moved the item.

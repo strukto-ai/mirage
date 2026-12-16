@@ -17,7 +17,7 @@ from typing import Literal
 
 from mirage.types import JsonValue
 
-Location = Literal["path", "query", "header", "body", "body_whole"]
+Location = Literal["path", "query", "header", "cookie", "body", "body_whole"]
 
 
 @dataclass(frozen=True)
@@ -26,13 +26,16 @@ class OpenAPIBinding:
 
     Args:
         key (str): the key in the command's object.
-        location (Location): ``path``, ``query`` or ``header`` for a
-            param, ``body`` for a property of the body object,
-            ``body_whole`` for the whole body.
+        location (Location): ``path``, ``query``, ``header`` or
+            ``cookie`` for a param, ``body`` for a property of the body
+            object, ``body_whole`` for the whole body.
         name (str): the param's or property's own name.
         style (str | None): how a param's value is written (``form``,
             ``deepObject``, ``pipeDelimited``, ``spaceDelimited`` in the
-            query, ``simple`` in the path or a header); None for the body.
+            query, ``simple`` in the path or a header, ``form`` in a
+            cookie, ``json`` for a param the spec writes as JSON
+            ``content``); ``file`` for a multipart part that is a file;
+            None for any other body property.
         explode (bool): whether a list or object spreads over several
             keys (``form``) or values (``simple``).
     """
@@ -57,8 +60,9 @@ class OpenAPIOperation:
         input_schema (Mapping[str, JsonValue]): the JSON schema of the
             command's object, params and body flattened.
         bindings (tuple[OpenAPIBinding, ...]): where each key goes.
-        body (str | None): the body's media type as the spec writes it,
-            JSON or a form; None for an operation without one.
+        body (str | None): the body's media type as the spec writes it:
+            JSON, a form, multipart, or any other, whose bytes come from
+            standard input; None for an operation without one.
     """
 
     name: str
@@ -79,13 +83,28 @@ class OpenAPISource:
         title (str): the spec's ``info.title``, the root's description.
         operations (tuple[OpenAPIOperation, ...]): every selected
             operation that became a command, in the spec's order.
-        flags (bool): each subcommand takes one option per argument;
-            false takes one JSON object instead.
     """
 
     title: str
     operations: tuple[OpenAPIOperation, ...]
-    flags: bool = True
+
+
+@dataclass(frozen=True)
+class OpenAPIPart:
+    """One part of a multipart body.
+
+    Args:
+        name (str): the form field.
+        data (bytes): the part's bytes.
+        filename (str | None): the file's name, for a file part.
+        content_type (str | None): the part's media type; None sends
+            none, which reads as text.
+    """
+
+    name: str
+    data: bytes
+    filename: str | None = None
+    content_type: str | None = None
 
 
 @dataclass(frozen=True)
@@ -101,6 +120,10 @@ class OpenAPIRequest:
         form (tuple[tuple[str, str], ...] | None): the form body's pairs,
             percent-encoded; None to send none.
         has_body (bool): whether a JSON body is sent, even a null one.
+        parts (tuple[OpenAPIPart, ...] | None): a multipart body's parts;
+            None to send none.
+        raw (bytes | None): a body of any other media type, as given;
+            None to send none.
     """
 
     path: str
@@ -109,3 +132,19 @@ class OpenAPIRequest:
     json_body: JsonValue
     form: tuple[tuple[str, str], ...] | None
     has_body: bool = False
+    parts: tuple[OpenAPIPart, ...] | None = None
+    raw: bytes | None = None
+
+
+@dataclass(frozen=True)
+class OpenAPIAnswer:
+    """What one call answered.
+
+    Args:
+        body (bytes): the answer's body.
+        headers (Mapping[str, str]): its headers, names lower case, a
+            repeated header's values joined by ``, ``.
+    """
+
+    body: bytes
+    headers: Mapping[str, str]

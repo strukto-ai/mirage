@@ -14,18 +14,25 @@
 
 import type { JsonValue } from '../../types.ts'
 
-export type Location = 'path' | 'query' | 'header' | 'body' | 'body_whole'
+export type Location = 'path' | 'query' | 'header' | 'cookie' | 'body' | 'body_whole'
 
 /**
  * Where one key of a command's JSON object goes in the request: `path`,
- * `query` or `header` for a param, `body` for a property of the body object,
- * `body_whole` for the whole body. `name` is the param's or property's own.
+ * `query`, `header` or `cookie` for a param, `body` for a property of the
+ * body object, `body_whole` for the whole body. `name` is the param's or
+ * property's own.
  */
 export interface OpenAPIBinding {
   readonly key: string
   readonly location: Location
   readonly name: string
-  /** How a param's value is written (`form`, `deepObject`, `pipeDelimited`, `spaceDelimited` in the query, `simple` in the path or a header); null for the body. */
+  /**
+   * How a param's value is written (`form`, `deepObject`, `pipeDelimited`,
+   * `spaceDelimited` in the query, `simple` in the path or a header, `form`
+   * in a cookie, `json` for a param the spec writes as JSON `content`);
+   * `file` for a multipart part that is a file; null for any other body
+   * property.
+   */
   readonly style: string | null
   /** Whether a list or object spreads over several keys (`form`) or values (`simple`). */
   readonly explode: boolean
@@ -36,7 +43,8 @@ export interface OpenAPIBinding {
  * operationId (null without one), summary then
  * description, upper-case method, path template, the JSON schema of its
  * flattened object, where each key goes, and its body's media type as the
- * spec writes it, JSON or a form (null for none).
+ * spec writes it: JSON, a form, multipart, or any other, whose bytes come
+ * from standard input (null for none).
  */
 export interface OpenAPIOperation {
   readonly name: string
@@ -53,15 +61,26 @@ export interface OpenAPIOperation {
 export interface OpenAPISource {
   readonly title: string
   readonly operations: readonly OpenAPIOperation[]
-  /** Each subcommand takes one option per argument unless false, which takes one JSON object instead. */
-  readonly flags?: boolean
+}
+
+/**
+ * One part of a multipart body: the form field, its bytes, the file's name
+ * for a file part, and its media type (null sends none, which reads as
+ * text).
+ */
+export interface OpenAPIPart {
+  readonly name: string
+  readonly data: Uint8Array
+  readonly filename: string | null
+  readonly contentType: string | null
 }
 
 /**
  * One call's request before the base URL and auth: the filled, encoded path,
  * the query pairs, header params, and the JSON body (sent when `hasBody`, even
  * null) or the form's pairs (null to send none); query and form pairs come
- * percent-encoded.
+ * percent-encoded. A multipart body's `parts`, and any other type's `raw`
+ * bytes, are null to send none.
  */
 export interface OpenAPIRequest {
   readonly path: string
@@ -70,4 +89,15 @@ export interface OpenAPIRequest {
   readonly jsonBody: JsonValue
   readonly form: readonly (readonly [string, string])[] | null
   readonly hasBody: boolean
+  readonly parts: readonly OpenAPIPart[] | null
+  readonly raw: Uint8Array | null
+}
+
+/**
+ * What one call answered: its body, and its headers, names lower case, a
+ * repeated header's values joined by `, `.
+ */
+export interface OpenAPIAnswer {
+  readonly body: Uint8Array
+  readonly headers: Readonly<Record<string, string>>
 }

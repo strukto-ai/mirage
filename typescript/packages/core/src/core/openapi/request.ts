@@ -13,8 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonValue } from '../../types.ts'
+import { compactJsonText } from '../render/json.ts'
+import { JSON_MEDIA, OCTET_MEDIA } from './constants.ts'
 import { formPairs, isForm, scalar } from './form.ts'
-import type { OpenAPIBinding, OpenAPIOperation, OpenAPIRequest } from './types.ts'
+import { bodyKind } from './media.ts'
+import type { OpenAPIBinding, OpenAPIOperation, OpenAPIPart, OpenAPIRequest } from './types.ts'
 
 /** Percent-encode every byte but letters, digits and `-._~`, RFC 3986's unreserved characters. */
 export function percentEncoded(value: string): string {
@@ -33,20 +36,28 @@ export function percentEncoded(value: string): string {
  * header); a path value is percent-encoded whole and may not be empty, `.` or
  * `..`, so it cannot leave its segment; the query and form pairs come
  * percent-encoded, each list item before it is joined, so an item's own comma
- * stays apart from the delimiter; an empty form sends no body. Throws an
- * Error for a key no binding takes, a required key missing, such a path value, a header
- * value holding a line break or NUL, or a form body that is not an object.
+ * stays apart from the delimiter; an empty form sends no body. A param
+ * written as JSON `content` sends its value as compact JSON text; cookies go
+ * in one `Cookie` header, each value percent-encoded. A multipart body sends a
+ * part per field: a file field's files from `files` (each name and bytes, by
+ * key), a list of scalars as one part an item, an object as a JSON part; any
+ * other body type sends `raw`. Throws an Error for a key no binding takes, a
+ * required key missing, such a path value, a header value holding a line
+ * break or NUL, or a form body that is not an object.
  */
 export function requestOf(
   operation: OpenAPIOperation,
   args: Readonly<Record<string, JsonValue>>,
+  files: Readonly<Record<string, readonly (readonly [string, Uint8Array])[]>> = {},
+  raw: Uint8Array | null = null,
 ): OpenAPIRequest {
   const keys = new Set(operation.bindings.map((binding) => binding.key))
   for (const key of Object.keys(args)) {
     if (!keys.has(key)) throw new Error(`unknown argument '${key}'`)
   }
+  const kind = bodyKind(operation.body)
   const bodies = new Set(
-    isForm(operation.body)
+    kind !== 'json'
       ? []
       : operation.bindings
           .filter((binding) => binding.location === 'body' || binding.location === 'body_whole')
@@ -60,6 +71,7 @@ export function requestOf(
   let path = operation.path
   const query: [string, string][] = []
   const headers: Record<string, string> = {}
+  const cookies: string[] = []
   const fields: [string, JsonValue][] = []
   let whole: JsonValue = null
   let wholeGiven = false
@@ -72,7 +84,7 @@ export function requestOf(
       wholeGiven = given
       whole = value
     } else if (binding.location === 'path') {
-      const segment = flat(value, ',', binding.explode)
+      const segment = written(binding, value, ',')
       if (segment === '' || segment === '.' || segment === '..') {
         throw new Error(`'${binding.key}' cannot be '${segment}'`)
       }
@@ -81,15 +93,27 @@ export function requestOf(
       continue
     } else if (binding.location === 'query') {
       query.push(...queryPairs(binding, value))
+    } else if (binding.location === 'cookie') {
+      const text =
+        binding.style === 'json'
+          ? percentEncoded(compactJsonText(value))
+          : flat(value, ',', false, percentEncoded)
+      cookies.push(`${binding.name}=${text}`)
     } else {
-      const header = flat(value, ',', binding.explode)
+      const header = written(binding, value, ',')
       if (/[\r\n\0]/.test(header))
         throw new Error(`'${binding.key}' cannot hold a line break or NUL`)
       headers[binding.name] = header
     }
   }
+  if (cookies.length > 0) headers.Cookie = cookies.join('; ')
   const wholeBody = operation.bindings.some((binding) => binding.location === 'body_whole')
   const payload: JsonValue = wholeBody ? (wholeGiven ? whole : null) : Object.fromEntries(fields)
+  const none = { jsonBody: null, form: null, hasBody: false, parts: null, raw: null }
+  if (kind === 'multipart') {
+    return { path, query, headers, ...none, parts: partsOf(operation, new Map(fields), files) }
+  }
+  if (kind === 'raw') return { path, query, headers, ...none, raw }
   if (isForm(operation.body) && payload !== null) {
     if (typeof payload !== 'object' || Array.isArray(payload))
       throw new Error('a form body must be an object')
@@ -110,17 +134,70 @@ export function requestOf(
             item,
           ),
     )
-    return {
-      path,
-      query,
-      headers,
-      jsonBody: null,
-      form: pairs.length > 0 ? pairs : null,
-      hasBody: false,
-    }
+    return { path, query, headers, ...none, form: pairs.length > 0 ? pairs : null }
   }
   const hasBody = operation.body !== null && (wholeGiven || !wholeBody)
-  return { path, query, headers, jsonBody: hasBody ? payload : null, form: null, hasBody }
+  return { path, query, headers, ...none, jsonBody: hasBody ? payload : null, hasBody }
+}
+
+/** A path or header value as one string: JSON text for a param written as JSON `content`, else its items joined by `sep`. */
+function written(binding: OpenAPIBinding, value: JsonValue, sep: string): string {
+  if (binding.style === 'json') return compactJsonText(value)
+  return flat(value, sep, binding.explode)
+}
+
+/**
+ * A multipart body's parts, in the operation's field order: a file field's
+ * files, a list of scalars one part an item, an object or a list of objects
+ * one JSON part, any other value its text; a null or absent field sends
+ * nothing.
+ */
+function partsOf(
+  operation: OpenAPIOperation,
+  fields: ReadonlyMap<string, JsonValue>,
+  files: Readonly<Record<string, readonly (readonly [string, Uint8Array])[]>>,
+): OpenAPIPart[] {
+  const encoder = new TextEncoder()
+  const properties = operation.inputSchema.properties
+  const schemas =
+    properties !== null && typeof properties === 'object' && !Array.isArray(properties)
+      ? properties
+      : {}
+  const parts: OpenAPIPart[] = []
+  const text = (name: string, value: string, contentType: string | null = null): OpenAPIPart => ({
+    name,
+    data: encoder.encode(value),
+    filename: null,
+    contentType,
+  })
+  for (const binding of operation.bindings) {
+    if (binding.location !== 'body') continue
+    if (binding.style === 'file') {
+      const media = fileType(schemas[binding.key] ?? null)
+      for (const [filename, data] of files[binding.key] ?? []) {
+        parts.push({ name: binding.name, data, filename, contentType: media })
+      }
+      continue
+    }
+    const value = fields.get(binding.name) ?? null
+    if (value === null) continue
+    if (Array.isArray(value) && !value.some((item) => item !== null && typeof item === 'object')) {
+      for (const item of value) if (item !== null) parts.push(text(binding.name, scalar(item)))
+    } else if (typeof value === 'object') {
+      parts.push(text(binding.name, compactJsonText(value), JSON_MEDIA))
+    } else {
+      parts.push(text(binding.name, scalar(value)))
+    }
+  }
+  return parts
+}
+
+/** The media type a file part is sent as: the schema's `contentMediaType`, or `application/octet-stream`. */
+function fileType(schema: JsonValue): string {
+  if (schema === null || typeof schema !== 'object' || Array.isArray(schema)) return OCTET_MEDIA
+  if (schema.type === 'array') return fileType(schema.items ?? null)
+  const media = schema.contentMediaType
+  return typeof media === 'string' && !media.includes('*') ? media : OCTET_MEDIA
 }
 
 /** A list or object written as one value: items, each passed through `encode`, joined by `sep`; an object's keys and values alternate, or with `explode` read `k=v`. */
@@ -141,6 +218,9 @@ function flat(
 
 /** A query param's pairs in its style, percent-encoded. */
 function queryPairs(binding: OpenAPIBinding, value: JsonValue): [string, string][] {
+  if (binding.style === 'json') {
+    return [[percentEncoded(binding.name), percentEncoded(compactJsonText(value))]]
+  }
   const isObject = value !== null && typeof value === 'object' && !Array.isArray(value)
   let pairs: [string, string][]
   if (binding.style === 'deepObject' && isObject) pairs = formPairs({ [binding.name]: value })

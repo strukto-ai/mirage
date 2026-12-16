@@ -15,47 +15,96 @@
 import { OpenAPIAccessor } from '../../../accessor/openapi.ts'
 import { OpenAPIConfig, parseOpenAPIConfig } from '../../../core/openapi/config.ts'
 import { OpenAPISpecError } from '../../../core/openapi/errors.ts'
+import { bodyKind } from '../../../core/openapi/media.ts'
 import { buildSource, loadDocument } from '../../../core/openapi/spec.ts'
 import type { OpenAPIOperation, OpenAPISource } from '../../../core/openapi/types.ts'
-import { CommandSpec } from '../../spec/types.ts'
-import { commandClash, flagLeaf, inputsNote, jsonLeaf } from '../source.ts'
+import { flagKwargName } from '../../spec/constants.ts'
+import { Argument, CommandSpec } from '../../spec/types.ts'
+import { commandClash, flagLeaf, inputsNote } from '../source.ts'
 import { CLI, CLIHandler, type CLIVerbFn, type FlagInput } from '../types.ts'
 import { callOperation } from './call.ts'
-import { HELP_LIMIT, NAME, READ_METHODS } from './constants.ts'
+import {
+  HELP_LIMIT,
+  NAME,
+  PAGE_ALL,
+  MAX_PAGES,
+  MAX_PAGES_OPTION,
+  READ_METHODS,
+} from './constants.ts'
 
 /** Why an operation's inputs cannot each become an option, or null. */
 function noOptionName(operation: OpenAPIOperation): string | null {
   try {
-    flagLeaf(operation.name, operation.description, operation.inputSchema, HELP_LIMIT)
+    operationLeaf(operation)
   } catch (error) {
     return (error as Error).message
   }
   return null
 }
 
+/** An operation's flag leaf: a multipart file field takes a workspace path, and a body of any other type says it comes from stdin. */
+function operationLeaf(operation: OpenAPIOperation): [CommandSpec, FlagInput[]] {
+  const description =
+    bodyKind(operation.body) === 'raw'
+      ? `${operation.description}\n\nThe request body (${operation.body ?? ''}) is read from standard input.`
+      : operation.description
+  return flagLeaf(
+    operation.name,
+    description,
+    operation.inputSchema,
+    HELP_LIMIT,
+    new Set(operation.bindings.filter((b) => b.style === 'file').map((b) => b.key)),
+  )
+}
+
 /**
- * One operation's subcommand, taking one option per argument, or without
- * `flags` one JSON object; and its options, null for the JSON object. Throws
+ * Whether a leaf reads every page on `--page-all`: a GET whose own options
+ * leave `--page-all` and `--max-pages` free.
+ */
+export function paged(operation: OpenAPIOperation, spec: CommandSpec): boolean {
+  const taken = new Set(spec.arguments.flatMap((argument) => argument.names.map(flagKwargName)))
+  return (
+    operation.method === 'GET' &&
+    !taken.has(flagKwargName(PAGE_ALL)) &&
+    !taken.has(flagKwargName(MAX_PAGES_OPTION))
+  )
+}
+
+/**
+ * One operation's subcommand, taking one option per argument, and its
+ * options; a GET also takes `--page-all` and `--max-pages`. Throws
  * OpenAPISpecError when an argument has no usable option name.
  */
-export function leaf(operation: OpenAPIOperation, flags = true): [CommandSpec, FlagInput[] | null] {
-  if (!flags) {
-    return [
-      jsonLeaf(
-        operation.name,
-        operation.description,
-        operation.inputSchema,
-        "the operation's arguments as one object",
-        HELP_LIMIT,
-      ),
-      null,
-    ]
-  }
+export function leaf(operation: OpenAPIOperation): [CommandSpec, FlagInput[]] {
+  let made: [CommandSpec, FlagInput[]]
   try {
-    return flagLeaf(operation.name, operation.description, operation.inputSchema, HELP_LIMIT)
+    made = operationLeaf(operation)
   } catch (error) {
     throw new OpenAPISpecError(`operation '${operation.name}': ${(error as Error).message}`)
   }
+  const [spec, inputs] = made
+  if (!paged(operation, spec)) return made
+  return [
+    new CommandSpec({
+      name: spec.name,
+      description: spec.description,
+      epilog: spec.epilog,
+      allowAbbrev: spec.allowAbbrev,
+      arguments: [
+        ...spec.arguments,
+        new Argument(PAGE_ALL, {
+          action: 'store_true',
+          help: "read every page, each page's JSON on its own line",
+        }),
+        new Argument(MAX_PAGES_OPTION, {
+          type: 'int',
+          metavar: 'N',
+          help: `stop after N pages (default: ${String(MAX_PAGES)})`,
+        }),
+      ],
+    }),
+    inputs,
+  ]
 }
 
 /**
@@ -69,19 +118,22 @@ export function buildCli(source: OpenAPISource): CLI {
     'operation',
   )
   if (clash !== null) throw new OpenAPISpecError(clash)
-  const leaves = source.operations.map((op) => leaf(op, source.flags !== false))
+  const leaves = source.operations.map((op) => leaf(op))
   return new CLI({
     spec: new CommandSpec({
       name: NAME,
       description: source.title,
-      epilog: inputsNote(source.flags !== false),
+      epilog: inputsNote(),
       subcommands: leaves.map(([spec]) => spec),
     }),
     handlers: Object.fromEntries(
       source.operations.map((op, index) => {
-        const inputs = leaves[index]?.[1] ?? null
+        const inputs = leaves[index]?.[1] ?? []
+        const pages =
+          leaves[index]?.[0].arguments.some((argument) => argument.names.includes(PAGE_ALL)) ??
+          false
         const fn: CLIVerbFn<OpenAPIAccessor> = (accessor, paths, texts, ctx) =>
-          callOperation(op, inputs, accessor, paths, texts, ctx)
+          callOperation(op, inputs, pages, accessor, paths, texts, ctx)
         return [op.name, new CLIHandler({ fn, write: !READ_METHODS.has(op.method) })]
       }),
     ),
@@ -126,7 +178,7 @@ export async function openapiCli(
     validated.operations ?? null,
     validated.baseUrl,
     validated.unsupported,
-    validated.flags ? noOptionName : null,
+    noOptionName,
   )
-  return buildCli({ ...source, flags: validated.flags })
+  return buildCli(source)
 }

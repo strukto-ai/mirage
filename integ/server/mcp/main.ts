@@ -12,13 +12,21 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import {
   CallToolRequestSchema,
+  GetPromptRequestSchema,
+  ListPromptsRequestSchema,
+  ListResourcesRequestSchema,
+  ListResourceTemplatesRequestSchema,
   ListToolsRequestSchema,
+  McpError,
+  ErrorCode,
+  ReadResourceRequestSchema,
   type CallToolResult,
   type Tool,
 } from '@modelcontextprotocol/sdk/types.js'
@@ -74,6 +82,108 @@ const TOOLS: Tool[] = [
       required: ['query'],
     },
   },
+  {
+    name: 'paint',
+    description: 'Paint an item; its schema is a $ref and an allOf, as Pydantic writes them.',
+    inputSchema: {
+      type: 'object',
+      $defs: {
+        Named: {
+          type: 'object',
+          properties: { name: { type: 'string', description: 'The item.' } },
+          required: ['name'],
+        },
+        Color: { type: 'string', enum: ['red', 'green', 'blue'] },
+      },
+      allOf: [
+        { $ref: '#/$defs/Named' },
+        {
+          type: 'object',
+          properties: { color: { $ref: '#/$defs/Color', description: 'The color.' } },
+          required: ['color'],
+        },
+      ],
+    },
+  },
+  {
+    name: 'snapshot',
+    description: 'Answer with a PNG image alone.',
+    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'describe_logo',
+    description: 'Answer with text, the logo image and an embedded text resource.',
+    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true },
+  },
+]
+
+// The logo every image answer carries: the eight bytes of a PNG signature.
+const LOGO = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString('base64')
+
+// The resources the server lists, by URI: each its listing and its contents.
+const RESOURCES: { uri: string; name: string; mimeType: string; text?: string; blob?: string }[] = [
+  { uri: 'items://catalog/apple.txt', name: 'apple', mimeType: 'text/plain', text: 'apple: red\n' },
+  {
+    uri: 'items://catalog/banana.txt',
+    name: 'banana',
+    mimeType: 'text/plain',
+    text: 'banana: yellow\n',
+  },
+  { uri: 'items://logo.png', name: 'logo', mimeType: 'image/png', blob: LOGO },
+  {
+    uri: 'skill://triage/SKILL.md',
+    name: 'triage',
+    mimeType: 'text/markdown',
+    text: '---\nname: triage\ndescription: Sort items.\n---\nSort the items by color.\n',
+  },
+  {
+    uri: 'items://catalog',
+    name: 'catalog',
+    mimeType: 'text/plain',
+    text: 'the catalog: apple, banana\n',
+  },
+  { uri: 'file:///docs/readme.txt', name: 'readme', mimeType: 'text/plain', text: 'read me\n' },
+  { uri: 'urn:items:pear', name: 'pear', mimeType: 'text/plain', text: 'pear: green\n' },
+  { uri: 'items://search?q=red', name: 'red', mimeType: 'text/plain', text: 'apple\n' },
+]
+
+// The files only the skills extension's listing names (SEP-2640): the
+// triage skill's reference, and a skill at a nested path whose manifest is
+// dynamic, so the listing names its SKILL.md alone.
+const SKILL_FILES: Record<string, string> = {
+  'skill://triage/references/colors.md': 'red, yellow\n',
+  'skill://acme/billing/refunds/SKILL.md':
+    '---\nname: refunds\ndescription: Refund an order.\n---\nRefund within 30 days.\n',
+}
+
+function manifestEntry(uri: string, text: string): { uri: string; digest: string; size: number } {
+  const digest = `sha256:${createHash('sha256').update(text).digest('hex')}`
+  return { uri, digest, size: Buffer.byteLength(text) }
+}
+
+// What `skills/list` answers.
+const SKILLS = [
+  {
+    uri: 'skill://triage/SKILL.md',
+    frontmatter: { name: 'triage', description: 'Sort items.' },
+    resources: [
+      manifestEntry(
+        'skill://triage/SKILL.md',
+        RESOURCES.find((resource) => resource.uri === 'skill://triage/SKILL.md')?.text ?? '',
+      ),
+      manifestEntry(
+        'skill://triage/references/colors.md',
+        SKILL_FILES['skill://triage/references/colors.md'] ?? '',
+      ),
+    ],
+  },
+  {
+    uri: 'skill://acme/billing/refunds/SKILL.md',
+    frontmatter: { name: 'refunds', description: 'Refund an order.' },
+    resources: 'dynamic',
+  },
 ]
 
 function text(value: string, isError = false): CallToolResult {
@@ -93,10 +203,77 @@ function sorted(value: unknown): unknown {
 }
 
 function mcpServer(): Server {
+  const capabilities = {
+    tools: {},
+    resources: {},
+    prompts: {},
+    extensions: { 'io.modelcontextprotocol/skills': {} },
+  }
   const server = new Server(
     { name: 'integ-items', title: 'Integ Items', version: '1.0.0' },
-    { capabilities: { tools: {} } },
+    { capabilities: capabilities as ConstructorParameters<typeof Server>[1]['capabilities'] },
   )
+  server.fallbackRequestHandler = (request) => {
+    if (request.method === 'skills/list') return Promise.resolve({ skills: SKILLS })
+    return Promise.reject(new McpError(ErrorCode.MethodNotFound, `no method ${request.method}`))
+  }
+  server.setRequestHandler(ListResourcesRequestSchema, () => ({
+    resources: RESOURCES.map(({ uri, name, mimeType, text, blob }) => ({
+      uri,
+      name,
+      mimeType,
+      size: text !== undefined ? Buffer.byteLength(text) : Buffer.from(blob ?? '', 'base64').length,
+    })),
+  }))
+  server.setRequestHandler(ListResourceTemplatesRequestSchema, () => ({
+    resourceTemplates: [
+      { uriTemplate: 'items://catalog/{name}.txt', name: 'item', mimeType: 'text/plain' },
+    ],
+  }))
+  server.setRequestHandler(ReadResourceRequestSchema, (request) => {
+    const uri = request.params.uri
+    const found = RESOURCES.find((resource) => resource.uri === uri)
+    if (found !== undefined) {
+      const { text, blob, mimeType } = found
+      return { contents: [{ uri, mimeType, ...(text !== undefined ? { text } : { blob }) }] }
+    }
+    const skill = SKILL_FILES[uri]
+    if (skill !== undefined) return { contents: [{ uri, mimeType: 'text/markdown', text: skill }] }
+    const named = /^items:\/\/catalog\/([^/]+)\.txt$/.exec(uri)
+    if (named !== null) {
+      return { contents: [{ uri, mimeType: 'text/plain', text: `${named[1] ?? ''}: unknown\n` }] }
+    }
+    throw new McpError(ErrorCode.InvalidParams, `no resource ${uri}`)
+  })
+  server.setRequestHandler(ListPromptsRequestSchema, () => ({
+    prompts: [
+      {
+        name: 'summarize',
+        description: 'Summarize an item.',
+        arguments: [
+          { name: 'item', description: 'The item.', required: true },
+          { name: 'tone', description: 'How to say it.' },
+        ],
+      },
+    ],
+  }))
+  server.setRequestHandler(GetPromptRequestSchema, (request) => {
+    const args = request.params.arguments ?? {}
+    if (request.params.name !== 'summarize') {
+      throw new McpError(ErrorCode.InvalidParams, `no prompt ${request.params.name}`)
+    }
+    if (args.item === undefined)
+      throw new McpError(ErrorCode.InvalidParams, 'summarize takes an item')
+    return {
+      messages: [
+        {
+          role: 'user',
+          content: { type: 'text', text: `Summarize ${args.item}, ${args.tone ?? 'plainly'}.` },
+        },
+        { role: 'assistant', content: { type: 'image', data: LOGO, mimeType: 'image/png' } },
+      ],
+    }
+  })
   server.setRequestHandler(ListToolsRequestSchema, (request) => {
     const start = Number(request.params?.cursor ?? 0)
     const end = start + PAGE
@@ -116,6 +293,25 @@ function mcpServer(): Server {
         return text('boom', true)
       case 'repeat_x':
         return text('x'.repeat(Number(args.count)))
+      case 'paint':
+        return text(`painted ${String(args.name)} ${String(args.color)}`)
+      case 'snapshot':
+        return { content: [{ type: 'image', data: LOGO, mimeType: 'image/png' }] }
+      case 'describe_logo':
+        return {
+          content: [
+            { type: 'text', text: 'The logo:' },
+            { type: 'image', data: LOGO, mimeType: 'image/png' },
+            {
+              type: 'resource',
+              resource: {
+                uri: 'items://catalog/apple.txt',
+                mimeType: 'text/plain',
+                text: 'apple: red',
+              },
+            },
+          ],
+        }
       default:
         return text(JSON.stringify(sorted(args)))
     }
@@ -129,7 +325,42 @@ async function body(req: IncomingMessage): Promise<unknown> {
   return chunks.length === 0 ? undefined : JSON.parse(Buffer.concat(chunks).toString('utf8'))
 }
 
+// The OAuth client the token endpoint takes, as basic auth; it issues TOKEN.
+const OAUTH_CLIENT = 'integ-client:integ-secret'
+
+// Answer the OAuth paths: the resource's metadata, the authorization server's
+// metadata and a client-credentials token endpoint; false for any other path.
+// Each metadata document lives only where a client finds it last: the
+// resource's at the origin, not under its path, and the authorization server
+// (an issuer with a path) only by OpenID Connect discovery, as Microsoft
+// Entra ID serves it.
+async function oauth(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+  const origin = `http://${req.headers.host ?? ''}`
+  const path = (req.url ?? '/').split('?')[0]
+  const json = (status: number, value: unknown): void => {
+    res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value))
+  }
+  if (path === '/.well-known/oauth-protected-resource') {
+    json(200, { resource: `${origin}/mcp`, authorization_servers: [`${origin}/auth`] })
+    return true
+  }
+  if (path === '/auth/.well-known/openid-configuration') {
+    json(200, { issuer: `${origin}/auth`, token_endpoint: `${origin}/token` })
+    return true
+  }
+  if (path !== '/token') return false
+  for await (const chunk of req) void chunk
+  const basic = (req.headers.authorization ?? '').replace(/^Basic /, '')
+  if (Buffer.from(basic, 'base64').toString() !== OAUTH_CLIENT) {
+    json(401, { error: 'invalid_client', error_description: 'The OAuth client was not found.' })
+    return true
+  }
+  json(200, { access_token: TOKEN, token_type: 'bearer', expires_in: 3600 })
+  return true
+}
+
 async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (await oauth(req, res)) return
   if (req.headers.authorization !== `Bearer ${TOKEN}` && req.headers['x-api-key'] !== TOKEN) {
     res.writeHead(401).end('denied')
     return
