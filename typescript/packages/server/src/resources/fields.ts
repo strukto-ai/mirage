@@ -159,7 +159,7 @@ async function vfsTypes(schemas: ServerHost['vfsSchemas']): Promise<TypeTable> {
 }
 
 /** Every registered CLI that takes a config, and `mcp` and `openapi`, with its fields. */
-function cliTypes(): TypeTable {
+function toolTypes(): TypeTable {
   const out: TypeTable = {
     [MCP_CLI]: modelFields(MCPConfig),
     [OPENAPI_CLI]: modelFields(OpenAPIConfig),
@@ -249,7 +249,7 @@ export async function typesOf(
   host: Pick<ServerHost, 'vfsSchemas'>,
 ): Promise<TypeTable> {
   if (kind === 'vfs') return vfsTypes(host.vfsSchemas)
-  if (kind === 'cli') return cliTypes()
+  if (kind === 'tool') return toolTypes()
   if (kind === 'machine') return machineTypes()
   throw new Error(`${kind} entries have no types`)
 }

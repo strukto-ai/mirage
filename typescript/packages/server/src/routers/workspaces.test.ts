@@ -2387,7 +2387,7 @@ describe('MCP CLIs in a create', () => {
     const store = memoryResourceStore()
     const app = buildApp({ resourceStore: store })
     try {
-      await store.createEntry('cli', {
+      await store.createEntry('tool', {
         name: 'items',
         type: 'mcp',
         fields: { url: fake.url, 'auth.type': 'bearer', reference: 'git' },

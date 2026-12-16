@@ -127,10 +127,10 @@ def test_a_secret_file_loses_one_trailing_newline(daemon, store, tmp_path):
 
 
 def test_missing_required_fields_are_named_without_a_terminal(daemon):
-    r = run("cli", "create", "m", "--type", "mcp", stdin="")
+    r = run("tool", "create", "m", "--type", "mcp", stdin="")
     assert r.exit_code == 2
     assert "missing required fields: url" in r.output
-    r = run("cli", "create", "g", "--type", "gh", stdin="")
+    r = run("tool", "create", "g", "--type", "gh", stdin="")
     assert r.exit_code == 2
     assert "missing required fields: token or app" in r.output
 
@@ -161,9 +161,11 @@ def terminal(monkeypatch):
 
 
 def test_a_terminal_chooses_the_gh_token(daemon, store, terminal):
-    r = run("cli", "create", "g", "--type", "gh", stdin="nope\ntoken\nghp_t\n")
+    r = run(
+        "tool", "create", "g", "--type", "gh", stdin="nope\ntoken\nghp_t\n"
+    )
     assert r.exit_code == 0, r.output
-    assert sealed(store, "cli", "g") == {"token": "ghp_t"}
+    assert sealed(store, "tool", "g") == {"token": "ghp_t"}
 
 
 def test_a_terminal_leaves_a_github_mount_public(daemon, store, terminal):
@@ -189,11 +191,11 @@ def test_a_terminal_chooses_a_github_app_and_reads_its_key_file(
         "-----BEGIN RSA PRIVATE KEY-----\nk\n-----END RSA PRIVATE KEY-----\n"
     )
     answers = f"app\n7\n@{key}\n42\n"
-    r = run("cli", "create", "gh", "--type", "gh", stdin=answers)
+    r = run("tool", "create", "gh", "--type", "gh", stdin=answers)
     assert r.exit_code == 0, r.output
-    got = json.loads(run("cli", "get", "gh").output)
+    got = json.loads(run("tool", "get", "gh").output)
     assert got["config"] == {"app.app_id": "7", "app.installation_id": 42}
-    assert sealed(store, "cli", "gh") == {
+    assert sealed(store, "tool", "gh") == {
         "app.private_key": key.read_text().removesuffix("\n")
     }
 

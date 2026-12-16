@@ -1857,190 +1857,6 @@
       "remove": true
     },
     {
-      "target": "$.paths[\"/v1/clis\"].get",
-      "update": {
-        "x-mint": {
-          "content": "List saved CLI configurations for reuse in workspace templates.\n\n<Accordion title=\"Errors\">\n\n| Status | Meaning |\n| --- | --- |\n| `400` | The request is malformed: the body is not JSON (`invalid_json`) or not a JSON object, a field is missing (`missing_field`), unknown (`unknown_field`) or has a wrong value (`invalid_value`), or the request is otherwise invalid (`invalid_request`). `param` names the field at fault. |\n| `401` | The token is missing or wrong (`unauthorized`). |\n| `429` | Past a rate limit (`rate_limited`), or a new session past max_sessions (`session_limit`). |\n| `501` | The server does not support this call (`not_supported`). Saved configs are kept only on a server of one account. |\n\nSee [error examples and recovery steps](/api/errors). The [complete OpenAPI contract](https://github.com/strukto-ai/mirage/blob/main/docs/openapi.yaml) includes every response schema.\n\n</Accordion>"
-        }
-      }
-    },
-    {
-      "target": "$.paths[\"/v1/clis\"].get.description",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis\"].get.responses[\"400\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis\"].get.responses[\"401\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis\"].get.responses[\"429\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis\"].get.responses[\"501\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis\"].post",
-      "update": {
-        "x-mint": {
-          "content": "Save a named CLI configuration. Fields are validated for the selected type. Secret values are stored securely and omitted from read responses. String fields can reference secrets in a saved store. Returns `409` if the name exists.\n\n<Accordion title=\"Errors\">\n\n| Status | Meaning |\n| --- | --- |\n| `400` | The request is malformed or a field is not valid for the type (`param` names it), or the fields refer to a secret store that is not saved yet (`invalid_request`; `missing` lists the stores to add first). |\n| `401` | The token is missing or wrong (`unauthorized`). |\n| `409` | The request conflicts with the current state. The id or name is taken (`already_exists`), the workspace is busy on another server or starting or stopping (`workspace_busy`), the workspace is stopped (`workspace_stopped`), a file changed since it was read (`stale_write`), or the state allows no such change (`conflict`). |\n| `429` | Past a rate limit (`rate_limited`), or a new session past max_sessions (`session_limit`). |\n| `501` | The server does not support this call (`not_supported`). Saved configs are kept only on a server of one account. |\n\nSee [error examples and recovery steps](/api/errors). The [complete OpenAPI contract](https://github.com/strukto-ai/mirage/blob/main/docs/openapi.yaml) includes every response schema.\n\n</Accordion>"
-        }
-      }
-    },
-    {
-      "target": "$.paths[\"/v1/clis\"].post.description",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis\"].post.responses[\"400\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis\"].post.responses[\"401\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis\"].post.responses[\"409\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis\"].post.responses[\"429\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis\"].post.responses[\"501\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis/types\"].get",
-      "update": {
-        "x-mint": {
-          "content": "List supported CLI configuration types and their fields. Available types depend on the server.\n\n<Accordion title=\"Errors\">\n\n| Status | Meaning |\n| --- | --- |\n| `401` | The token is missing or wrong (`unauthorized`). |\n| `429` | Past a rate limit (`rate_limited`), or a new session past max_sessions (`session_limit`). |\n| `501` | The server does not support this call (`not_supported`). Saved configs are kept only on a server of one account. |\n\nSee [error examples and recovery steps](/api/errors). The [complete OpenAPI contract](https://github.com/strukto-ai/mirage/blob/main/docs/openapi.yaml) includes every response schema.\n\n</Accordion>"
-        }
-      }
-    },
-    {
-      "target": "$.paths[\"/v1/clis/types\"].get.description",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis/types\"].get.responses[\"401\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis/types\"].get.responses[\"429\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis/types\"].get.responses[\"501\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis/{ref}\"].get",
-      "update": {
-        "x-mint": {
-          "content": "Get a saved CLI configuration without secret values. The `sealed` field lists stored secret names.\n\n<Accordion title=\"Errors\">\n\n| Status | Meaning |\n| --- | --- |\n| `400` | The request is malformed: the body is not JSON (`invalid_json`) or not a JSON object, a field is missing (`missing_field`), unknown (`unknown_field`) or has a wrong value (`invalid_value`), or the request is otherwise invalid (`invalid_request`). `param` names the field at fault. |\n| `401` | The token is missing or wrong (`unauthorized`). |\n| `404` | The workspace, session, job, file or route does not exist, or the caller may not see it (`not_found`). |\n| `429` | Past a rate limit (`rate_limited`), or a new session past max_sessions (`session_limit`). |\n| `501` | The server does not support this call (`not_supported`). Saved configs are kept only on a server of one account. |\n\nSee [error examples and recovery steps](/api/errors). The [complete OpenAPI contract](https://github.com/strukto-ai/mirage/blob/main/docs/openapi.yaml) includes every response schema.\n\n</Accordion>"
-        }
-      }
-    },
-    {
-      "target": "$.paths[\"/v1/clis/{ref}\"].get.description",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis/{ref}\"].get.responses[\"400\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis/{ref}\"].get.responses[\"401\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis/{ref}\"].get.responses[\"404\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis/{ref}\"].get.responses[\"429\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis/{ref}\"].get.responses[\"501\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis/{ref}\"].put",
-      "update": {
-        "x-mint": {
-          "content": "Update a saved CLI configuration. The name and type cannot change. Omitted secret fields keep their values; `null` removes a field.\n\n<Accordion title=\"Errors\">\n\n| Status | Meaning |\n| --- | --- |\n| `400` | The request is malformed or a field is not valid for the type (`param` names it), or the fields refer to a secret store that is not saved yet (`invalid_request`; `missing` lists the stores to add first). |\n| `401` | The token is missing or wrong (`unauthorized`). |\n| `404` | The workspace, session, job, file or route does not exist, or the caller may not see it (`not_found`). |\n| `429` | Past a rate limit (`rate_limited`), or a new session past max_sessions (`session_limit`). |\n| `501` | The server does not support this call (`not_supported`). Saved configs are kept only on a server of one account. |\n\nSee [error examples and recovery steps](/api/errors). The [complete OpenAPI contract](https://github.com/strukto-ai/mirage/blob/main/docs/openapi.yaml) includes every response schema.\n\n</Accordion>"
-        }
-      }
-    },
-    {
-      "target": "$.paths[\"/v1/clis/{ref}\"].put.description",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis/{ref}\"].put.responses[\"400\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis/{ref}\"].put.responses[\"401\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis/{ref}\"].put.responses[\"404\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis/{ref}\"].put.responses[\"429\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis/{ref}\"].put.responses[\"501\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis/{ref}\"].delete",
-      "update": {
-        "x-mint": {
-          "content": "Delete a saved CLI configuration. Refused with `conflict` while a kept workspace config names it, since that workspace would not start again; `force` deletes it anyway.\n\n<div className=\"hidden\">\n<ResponseExample>\n\n```http 204 No Content\nHTTP/1.1 204 No Content\n```\n\n</ResponseExample>\n</div>\n\n<Accordion title=\"Errors\">\n\n| Status | Meaning |\n| --- | --- |\n| `400` | The request is malformed: the body is not JSON (`invalid_json`) or not a JSON object, a field is missing (`missing_field`), unknown (`unknown_field`) or has a wrong value (`invalid_value`), or the request is otherwise invalid (`invalid_request`). `param` names the field at fault. |\n| `401` | The token is missing or wrong (`unauthorized`). |\n| `404` | The workspace, session, job, file or route does not exist, or the caller may not see it (`not_found`). |\n| `409` | The request conflicts with the current state. The id or name is taken (`already_exists`), the workspace is busy on another server or starting or stopping (`workspace_busy`), the workspace is stopped (`workspace_stopped`), a file changed since it was read (`stale_write`), or the state allows no such change (`conflict`). |\n| `429` | Past a rate limit (`rate_limited`), or a new session past max_sessions (`session_limit`). |\n| `501` | The server does not support this call (`not_supported`). Saved configs are kept only on a server of one account. |\n\nSee [error examples and recovery steps](/api/errors). The [complete OpenAPI contract](https://github.com/strukto-ai/mirage/blob/main/docs/openapi.yaml) includes every response schema.\n\n</Accordion>"
-        }
-      }
-    },
-    {
-      "target": "$.paths[\"/v1/clis/{ref}\"].delete.description",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis/{ref}\"].delete.responses[\"400\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis/{ref}\"].delete.responses[\"401\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis/{ref}\"].delete.responses[\"404\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis/{ref}\"].delete.responses[\"409\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis/{ref}\"].delete.responses[\"429\"]",
-      "remove": true
-    },
-    {
-      "target": "$.paths[\"/v1/clis/{ref}\"].delete.responses[\"501\"]",
-      "remove": true
-    },
-    {
       "target": "$.paths[\"/v1/machines\"].get",
       "update": {
         "x-mint": {
@@ -2798,6 +2614,190 @@
     },
     {
       "target": "$.paths[\"/v1/daemon/shutdown\"].post.responses[\"429\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools\"].get",
+      "update": {
+        "x-mint": {
+          "content": "List saved tool configurations for reuse in workspace templates.\n\n<Accordion title=\"Errors\">\n\n| Status | Meaning |\n| --- | --- |\n| `400` | The request is malformed: the body is not JSON (`invalid_json`) or not a JSON object, a field is missing (`missing_field`), unknown (`unknown_field`) or has a wrong value (`invalid_value`), or the request is otherwise invalid (`invalid_request`). `param` names the field at fault. |\n| `401` | The token is missing or wrong (`unauthorized`). |\n| `429` | Past a rate limit (`rate_limited`), or a new session past max_sessions (`session_limit`). |\n| `501` | The server does not support this call (`not_supported`). Saved configs are kept only on a server of one account. |\n\nSee [error examples and recovery steps](/api/errors). The [complete OpenAPI contract](https://github.com/strukto-ai/mirage/blob/main/docs/openapi.yaml) includes every response schema.\n\n</Accordion>"
+        }
+      }
+    },
+    {
+      "target": "$.paths[\"/v1/tools\"].get.description",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools\"].get.responses[\"400\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools\"].get.responses[\"401\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools\"].get.responses[\"429\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools\"].get.responses[\"501\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools\"].post",
+      "update": {
+        "x-mint": {
+          "content": "Save a named tool configuration. Fields are validated for the selected type. Secret values are stored securely and omitted from read responses. String fields can reference secrets in a saved store. Returns `409` if the name exists.\n\n<Accordion title=\"Errors\">\n\n| Status | Meaning |\n| --- | --- |\n| `400` | The request is malformed or a field is not valid for the type (`param` names it), or the fields refer to a secret store that is not saved yet (`invalid_request`; `missing` lists the stores to add first). |\n| `401` | The token is missing or wrong (`unauthorized`). |\n| `409` | The request conflicts with the current state. The id or name is taken (`already_exists`), the workspace is busy on another server or starting or stopping (`workspace_busy`), the workspace is stopped (`workspace_stopped`), a file changed since it was read (`stale_write`), or the state allows no such change (`conflict`). |\n| `429` | Past a rate limit (`rate_limited`), or a new session past max_sessions (`session_limit`). |\n| `501` | The server does not support this call (`not_supported`). Saved configs are kept only on a server of one account. |\n\nSee [error examples and recovery steps](/api/errors). The [complete OpenAPI contract](https://github.com/strukto-ai/mirage/blob/main/docs/openapi.yaml) includes every response schema.\n\n</Accordion>"
+        }
+      }
+    },
+    {
+      "target": "$.paths[\"/v1/tools\"].post.description",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools\"].post.responses[\"400\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools\"].post.responses[\"401\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools\"].post.responses[\"409\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools\"].post.responses[\"429\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools\"].post.responses[\"501\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools/types\"].get",
+      "update": {
+        "x-mint": {
+          "content": "List supported tool configuration types and their fields. Available types depend on the server.\n\n<Accordion title=\"Errors\">\n\n| Status | Meaning |\n| --- | --- |\n| `401` | The token is missing or wrong (`unauthorized`). |\n| `429` | Past a rate limit (`rate_limited`), or a new session past max_sessions (`session_limit`). |\n| `501` | The server does not support this call (`not_supported`). Saved configs are kept only on a server of one account. |\n\nSee [error examples and recovery steps](/api/errors). The [complete OpenAPI contract](https://github.com/strukto-ai/mirage/blob/main/docs/openapi.yaml) includes every response schema.\n\n</Accordion>"
+        }
+      }
+    },
+    {
+      "target": "$.paths[\"/v1/tools/types\"].get.description",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools/types\"].get.responses[\"401\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools/types\"].get.responses[\"429\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools/types\"].get.responses[\"501\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools/{ref}\"].get",
+      "update": {
+        "x-mint": {
+          "content": "Get a saved tool configuration without secret values. The `sealed` field lists stored secret names.\n\n<Accordion title=\"Errors\">\n\n| Status | Meaning |\n| --- | --- |\n| `400` | The request is malformed: the body is not JSON (`invalid_json`) or not a JSON object, a field is missing (`missing_field`), unknown (`unknown_field`) or has a wrong value (`invalid_value`), or the request is otherwise invalid (`invalid_request`). `param` names the field at fault. |\n| `401` | The token is missing or wrong (`unauthorized`). |\n| `404` | The workspace, session, job, file or route does not exist, or the caller may not see it (`not_found`). |\n| `429` | Past a rate limit (`rate_limited`), or a new session past max_sessions (`session_limit`). |\n| `501` | The server does not support this call (`not_supported`). Saved configs are kept only on a server of one account. |\n\nSee [error examples and recovery steps](/api/errors). The [complete OpenAPI contract](https://github.com/strukto-ai/mirage/blob/main/docs/openapi.yaml) includes every response schema.\n\n</Accordion>"
+        }
+      }
+    },
+    {
+      "target": "$.paths[\"/v1/tools/{ref}\"].get.description",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools/{ref}\"].get.responses[\"400\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools/{ref}\"].get.responses[\"401\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools/{ref}\"].get.responses[\"404\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools/{ref}\"].get.responses[\"429\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools/{ref}\"].get.responses[\"501\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools/{ref}\"].put",
+      "update": {
+        "x-mint": {
+          "content": "Update a saved tool configuration. The name and type cannot change. Omitted secret fields keep their values; `null` removes a field.\n\n<Accordion title=\"Errors\">\n\n| Status | Meaning |\n| --- | --- |\n| `400` | The request is malformed or a field is not valid for the type (`param` names it), or the fields refer to a secret store that is not saved yet (`invalid_request`; `missing` lists the stores to add first). |\n| `401` | The token is missing or wrong (`unauthorized`). |\n| `404` | The workspace, session, job, file or route does not exist, or the caller may not see it (`not_found`). |\n| `429` | Past a rate limit (`rate_limited`), or a new session past max_sessions (`session_limit`). |\n| `501` | The server does not support this call (`not_supported`). Saved configs are kept only on a server of one account. |\n\nSee [error examples and recovery steps](/api/errors). The [complete OpenAPI contract](https://github.com/strukto-ai/mirage/blob/main/docs/openapi.yaml) includes every response schema.\n\n</Accordion>"
+        }
+      }
+    },
+    {
+      "target": "$.paths[\"/v1/tools/{ref}\"].put.description",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools/{ref}\"].put.responses[\"400\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools/{ref}\"].put.responses[\"401\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools/{ref}\"].put.responses[\"404\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools/{ref}\"].put.responses[\"429\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools/{ref}\"].put.responses[\"501\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools/{ref}\"].delete",
+      "update": {
+        "x-mint": {
+          "content": "Delete a saved tool configuration. Refused with `conflict` while a kept workspace config names it, since that workspace would not start again; `force` deletes it anyway.\n\n<div className=\"hidden\">\n<ResponseExample>\n\n```http 204 No Content\nHTTP/1.1 204 No Content\n```\n\n</ResponseExample>\n</div>\n\n<Accordion title=\"Errors\">\n\n| Status | Meaning |\n| --- | --- |\n| `400` | The request is malformed: the body is not JSON (`invalid_json`) or not a JSON object, a field is missing (`missing_field`), unknown (`unknown_field`) or has a wrong value (`invalid_value`), or the request is otherwise invalid (`invalid_request`). `param` names the field at fault. |\n| `401` | The token is missing or wrong (`unauthorized`). |\n| `404` | The workspace, session, job, file or route does not exist, or the caller may not see it (`not_found`). |\n| `409` | The request conflicts with the current state. The id or name is taken (`already_exists`), the workspace is busy on another server or starting or stopping (`workspace_busy`), the workspace is stopped (`workspace_stopped`), a file changed since it was read (`stale_write`), or the state allows no such change (`conflict`). |\n| `429` | Past a rate limit (`rate_limited`), or a new session past max_sessions (`session_limit`). |\n| `501` | The server does not support this call (`not_supported`). Saved configs are kept only on a server of one account. |\n\nSee [error examples and recovery steps](/api/errors). The [complete OpenAPI contract](https://github.com/strukto-ai/mirage/blob/main/docs/openapi.yaml) includes every response schema.\n\n</Accordion>"
+        }
+      }
+    },
+    {
+      "target": "$.paths[\"/v1/tools/{ref}\"].delete.description",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools/{ref}\"].delete.responses[\"400\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools/{ref}\"].delete.responses[\"401\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools/{ref}\"].delete.responses[\"404\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools/{ref}\"].delete.responses[\"409\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools/{ref}\"].delete.responses[\"429\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/tools/{ref}\"].delete.responses[\"501\"]",
       "remove": true
     }
   ]

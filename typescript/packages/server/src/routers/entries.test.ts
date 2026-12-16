@@ -107,11 +107,11 @@ describe('entries router', () => {
       body: { error: { code: 'conflict', message: 'github already exists' } },
     })
     const gh = { name: 'github', type: 'gh', fields: { token: 't' } }
-    expect((await call(app, 'POST', '/v1/clis', gh)).status).toBe(409)
-    const other = await call(app, 'GET', '/v1/clis/github')
+    expect((await call(app, 'POST', '/v1/tools', gh)).status).toBe(409)
+    const other = await call(app, 'GET', '/v1/tools/github')
     expect(other).toMatchObject({
       status: 404,
-      body: { error: { code: 'not_found', message: 'CLI not found' } },
+      body: { error: { code: 'not_found', message: 'tool not found' } },
     })
   })
 
@@ -129,16 +129,16 @@ describe('entries router', () => {
     })
     expect(anonymous.status).toBe(200)
     expect((await call(app, 'GET', '/v1/vfs/github')).body.sealed).toEqual([])
-    await call(app, 'POST', '/v1/clis', {
+    await call(app, 'POST', '/v1/tools', {
       name: 'mcp1',
       type: 'mcp',
       fields: { url: 'https://mcp.example.com', 'auth.type': 'bearer', 'auth.token': 's' },
     })
-    const removed = await call(app, 'PUT', '/v1/clis/mcp1', {
+    const removed = await call(app, 'PUT', '/v1/tools/mcp1', {
       fields: { url: 'https://mcp.example.com', 'auth.token': null },
     })
     expect(removed.status).toBe(200)
-    expect((await call(app, 'GET', '/v1/clis/mcp1')).body.sealed).toEqual([])
+    expect((await call(app, 'GET', '/v1/tools/mcp1')).body.sealed).toEqual([])
   })
 
   it('checks fields against the type', async () => {
@@ -162,7 +162,7 @@ describe('entries router', () => {
       expect(r.status).toBe(400)
       expect(r.body.error.message.startsWith(detail)).toBe(true)
     }
-    const mcp = await call(app, 'POST', '/v1/clis', {
+    const mcp = await call(app, 'POST', '/v1/tools', {
       name: 'm',
       type: 'mcp',
       fields: { url: 'http://a.b' },
@@ -177,7 +177,7 @@ describe('entries router', () => {
       fields: { owner: 'o', repo: 'r', ...APP },
     })
     expect(asApp.status).toBe(201)
-    const gh = await call(app, 'POST', '/v1/clis', { name: 'g', type: 'gh', fields: {} })
+    const gh = await call(app, 'POST', '/v1/tools', { name: 'g', type: 'gh', fields: {} })
     expect(gh).toMatchObject({
       status: 400,
       body: { error: { message: 'gh takes exactly one of token or app; got neither' } },
@@ -251,7 +251,7 @@ describe('entries router', () => {
     const key = vfs.github?.find((f) => f.name === 'app.private_key')
     expect(key).toMatchObject({ group: 'app', secret: true, required: true })
     expect(vfs.ram).toBeUndefined()
-    const clis = await types(app, '/v1/clis/types')
+    const clis = await types(app, '/v1/tools/types')
     expect(clis.git).toBeUndefined()
     const auth = clis.mcp?.find((f) => f.name === 'auth.type')
     expect(auth).toMatchObject({ group: 'auth', options: ['bearer', 'header'] })

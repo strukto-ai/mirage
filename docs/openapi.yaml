@@ -23,8 +23,8 @@ tags:
   - name: Saved VFS
     x-group: VFS
     parent: Configuration
-  - name: Saved CLIs
-    x-group: CLI
+  - name: Saved tools
+    x-group: Tool
     parent: Configuration
   - name: Saved machines
     x-group: Machine
@@ -5492,9 +5492,9 @@ paths:
       tags:
         - Saved VFS
       x-hosts: *id002
-  /v1/clis:
+  /v1/tools:
     get:
-      operationId: list_entries_v1_clis_get
+      operationId: list_entries_v1_tools_get
       parameters:
         - in: query
           name: type
@@ -5523,7 +5523,7 @@ paths:
                 items:
                   - id: github
                     name: github
-                    kind: cli
+                    kind: tool
                     type: gh
                     builtin: false
                     config:
@@ -5539,13 +5539,13 @@ paths:
           $ref: '#/components/responses/429'
         '501':
           $ref: '#/components/responses/501'
-      summary: List CLIs
-      description: List saved CLI configurations for reuse in workspace templates.
+      summary: List tools
+      description: List saved tool configurations for reuse in workspace templates.
       tags:
-        - Saved CLIs
+        - Saved tools
       x-hosts: *id002
     post:
-      operationId: create_entry_v1_clis_post
+      operationId: create_entry_v1_tools_post
       responses:
         '201':
           description: Created
@@ -5556,7 +5556,7 @@ paths:
               example:
                 id: github
                 name: github
-                kind: cli
+                kind: tool
                 type: gh
                 builtin: false
                 config:
@@ -5577,7 +5577,7 @@ paths:
           $ref: '#/components/responses/429'
         '501':
           $ref: '#/components/responses/501'
-      summary: Create CLI
+      summary: Create tool
       requestBody:
         required: true
         content:
@@ -5590,15 +5590,15 @@ paths:
               fields:
                 token: <github-token>
                 repo: owner/repository
-      description: Save a named CLI configuration. Fields are validated for the selected type. Secret
+      description: Save a named tool configuration. Fields are validated for the selected type. Secret
         values are stored securely and omitted from read responses. String fields can reference secrets
         in a saved store. Returns `409` if the name exists.
       tags:
-        - Saved CLIs
+        - Saved tools
       x-hosts: *id002
-  /v1/clis/types:
+  /v1/tools/types:
     get:
-      operationId: list_types_v1_clis_types_get
+      operationId: list_types_v1_tools_types_get
       responses:
         '200':
           description: OK
@@ -5635,15 +5635,15 @@ paths:
           $ref: '#/components/responses/429'
         '501':
           $ref: '#/components/responses/501'
-      summary: List CLI types
-      description: List supported CLI configuration types and their fields. Available types depend on
+      summary: List tool types
+      description: List supported tool configuration types and their fields. Available types depend on
         the server.
       tags:
-        - Saved CLIs
+        - Saved tools
       x-hosts: *id002
-  /v1/clis/{ref}:
+  /v1/tools/{ref}:
     get:
-      operationId: get_entry_v1_clis__ref__get
+      operationId: get_entry_v1_tools__ref__get
       parameters:
         - in: path
           name: ref
@@ -5661,7 +5661,7 @@ paths:
               example:
                 id: github
                 name: github
-                kind: cli
+                kind: tool
                 type: gh
                 builtin: false
                 config:
@@ -5681,14 +5681,14 @@ paths:
           $ref: '#/components/responses/429'
         '501':
           $ref: '#/components/responses/501'
-      summary: Get CLI
-      description: Get a saved CLI configuration without secret values. The `sealed` field lists stored
+      summary: Get tool
+      description: Get a saved tool configuration without secret values. The `sealed` field lists stored
         secret names.
       tags:
-        - Saved CLIs
+        - Saved tools
       x-hosts: *id002
     put:
-      operationId: update_entry_v1_clis__ref__put
+      operationId: update_entry_v1_tools__ref__put
       parameters:
         - in: path
           name: ref
@@ -5706,7 +5706,7 @@ paths:
               example:
                 id: github
                 name: github
-                kind: cli
+                kind: tool
                 type: gh
                 builtin: false
                 config:
@@ -5727,7 +5727,7 @@ paths:
           $ref: '#/components/responses/429'
         '501':
           $ref: '#/components/responses/501'
-      summary: Update CLI
+      summary: Update tool
       requestBody:
         required: true
         content:
@@ -5737,13 +5737,13 @@ paths:
             example:
               fields:
                 repo: owner/another-repository
-      description: Update a saved CLI configuration. The name and type cannot change. Omitted secret fields
+      description: Update a saved tool configuration. The name and type cannot change. Omitted secret fields
         keep their values; `null` removes a field.
       tags:
-        - Saved CLIs
+        - Saved tools
       x-hosts: *id002
     delete:
-      operationId: delete_entry_v1_clis__ref__delete
+      operationId: delete_entry_v1_tools__ref__delete
       parameters:
         - in: path
           name: ref
@@ -5773,12 +5773,12 @@ paths:
           $ref: '#/components/responses/429'
         '501':
           $ref: '#/components/responses/501'
-      summary: Delete CLI
-      description: Delete a saved CLI configuration. Refused with `conflict` while a kept
+      summary: Delete tool
+      description: Delete a saved tool configuration. Refused with `conflict` while a kept
         workspace config names it, since that workspace would not start again; `force` deletes
         it anyway.
       tags:
-        - Saved CLIs
+        - Saved tools
       x-hosts: *id002
   /v1/machines:
     get:
@@ -9374,11 +9374,11 @@ components:
           type: string
           enum:
             - vfs
-            - cli
+            - tool
             - machine
         type:
           type: string
-          description: The VFS, CLI or machine type, such as s3.
+          description: The VFS, tool or machine type, such as s3.
         builtin:
           type: boolean
         config:

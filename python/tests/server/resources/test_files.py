@@ -28,14 +28,14 @@ from mirage.server.resources.files import files_resource_store
 async def test_sealed_values_live_apart_in_owner_only_files(tmp_path):
     store = files_resource_store(tmp_path)
     await store.create_entry(
-        "cli", EntryInput("gh", "gh", {"a": 1}, {"token": "secret-x"})
+        "tool", EntryInput("gh", "gh", {"a": 1}, {"token": "secret-x"})
     )
-    sealed = tmp_path / ".sealed" / "cli" / "gh.json"
+    sealed = tmp_path / ".sealed" / "tool" / "gh.json"
     assert stat.S_IMODE(sealed.stat().st_mode) == 0o600
     assert stat.S_IMODE(sealed.parent.stat().st_mode) == 0o700
-    assert "secret-x" not in (tmp_path / "cli" / "gh.yaml").read_text()
+    assert "secret-x" not in (tmp_path / "tool" / "gh.yaml").read_text()
     again = files_resource_store(tmp_path)
-    assert (await again.reveal_entry("cli", "gh")).sealed == {
+    assert (await again.reveal_entry("tool", "gh")).sealed == {
         "token": "secret-x"
     }
 
@@ -69,12 +69,12 @@ async def test_a_malformed_sealed_file_is_never_quoted(tmp_path, caplog):
     caplog.set_level(logging.DEBUG)
     store = files_resource_store(tmp_path)
     await store.create_entry(
-        "cli", EntryInput("gh", "gh", {}, {"token": "secret-x"})
+        "tool", EntryInput("gh", "gh", {}, {"token": "secret-x"})
     )
-    sealed = tmp_path / ".sealed" / "cli" / "gh.json"
+    sealed = tmp_path / ".sealed" / "tool" / "gh.json"
     sealed.write_text("token: [secret-x\n")
     with pytest.raises(ResourceError) as broken:
-        await store.reveal_entry("cli", "gh")
+        await store.reveal_entry("tool", "gh")
     assert broken.value.code == "invalid"
     assert "secret-x" not in "".join(traceback.format_exception(broken.value))
     assert "secret-x" not in caplog.text

@@ -40,7 +40,7 @@ interface Kind {
 
 const KINDS: readonly Kind[] = [
   { name: 'vfs', route: '/v1/vfs', noun: 'VFS' },
-  { name: 'cli', route: '/v1/clis', noun: 'CLI' },
+  { name: 'tool', route: '/v1/tools', noun: 'tool' },
   { name: 'machine', route: '/v1/machines', noun: 'machine' },
 ]
 
@@ -268,7 +268,7 @@ async function typeFields(client: DaemonClient, kind: Kind, type: string): Promi
  * would prompt for none. gh authenticates with a token or as an App.
  */
 const ONE_CREDENTIAL: Readonly<Record<string, readonly string[]>> = {
-  'cli/gh': ['token', 'app'],
+  'tool/gh': ['token', 'app'],
 }
 
 /**

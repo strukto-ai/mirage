@@ -25,17 +25,17 @@ function root(): string {
 describe('filesResourceStore', () => {
   it('keeps sealed values apart, in owner-only files', async () => {
     const dir = root()
-    await filesResourceStore(dir).createEntry('cli', {
+    await filesResourceStore(dir).createEntry('tool', {
       name: 'gh',
       type: 'gh',
       fields: { a: 1 },
       sealed: { token: 'secret-x' },
     })
-    const sealed = join(dir, '.sealed', 'cli', 'gh.json')
+    const sealed = join(dir, '.sealed', 'tool', 'gh.json')
     expect(statSync(sealed).mode & 0o777).toBe(0o600)
-    expect(statSync(join(dir, '.sealed', 'cli')).mode & 0o777).toBe(0o700)
-    expect(readFileSync(join(dir, 'cli', 'gh.yaml'), 'utf-8')).not.toContain('secret-x')
-    expect((await filesResourceStore(dir).revealEntry('cli', 'gh')).sealed).toEqual({
+    expect(statSync(join(dir, '.sealed', 'tool')).mode & 0o777).toBe(0o700)
+    expect(readFileSync(join(dir, 'tool', 'gh.yaml'), 'utf-8')).not.toContain('secret-x')
+    expect((await filesResourceStore(dir).revealEntry('tool', 'gh')).sealed).toEqual({
       token: 'secret-x',
     })
   })
@@ -62,14 +62,14 @@ describe('filesResourceStore', () => {
   it('never quotes a malformed sealed file', async () => {
     const dir = root()
     const store = filesResourceStore(dir)
-    await store.createEntry('cli', {
+    await store.createEntry('tool', {
       name: 'gh',
       type: 'gh',
       fields: {},
       sealed: { token: 'secret-x' },
     })
-    writeFileSync(join(dir, '.sealed', 'cli', 'gh.json'), 'token: [secret-x\n')
-    await expect(store.revealEntry('cli', 'gh')).rejects.toMatchObject({
+    writeFileSync(join(dir, '.sealed', 'tool', 'gh.json'), 'token: [secret-x\n')
+    await expect(store.revealEntry('tool', 'gh')).rejects.toMatchObject({
       code: 'invalid',
       message: expect.not.stringContaining('secret-x') as string,
     })

@@ -19,7 +19,7 @@ from mirage.resources.types import EntryKind, ResourceKind
 
 ENTRY_KINDS: tuple[EntryKind, ...] = (
     "vfs",
-    "cli",
+    "tool",
     "machine",
     "store",
 )
@@ -38,7 +38,7 @@ STRUKTO = "strukto"
 
 NOUN: dict[ResourceKind, str] = {
     "vfs": "VFS",
-    "cli": "CLI",
+    "tool": "tool",
     "machine": "machine",
     "store": "secret store",
     "policy": "policy",

@@ -49,7 +49,7 @@ class Kind:
 
 KINDS: tuple[Kind, ...] = (
     Kind("vfs", "/v1/vfs", "VFS"),
-    Kind("cli", "/v1/clis", "CLI"),
+    Kind("tool", "/v1/tools", "tool"),
     Kind("machine", "/v1/machines", "machine"),
 )
 
@@ -266,7 +266,7 @@ def type_fields(
 # or a block by its group. No one of them is required, so the field spec
 # alone would prompt for none. gh authenticates with a token or as an App.
 ONE_CREDENTIAL: dict[str, tuple[str, ...]] = {
-    "cli/gh": ("token", "app"),
+    "tool/gh": ("token", "app"),
 }
 # The credentials an entry takes at most one of: asked at a terminal, where
 # an empty answer is none, and never required. A github mount with neither

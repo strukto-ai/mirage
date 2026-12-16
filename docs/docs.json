@@ -1204,14 +1204,14 @@
                 ]
               },
               {
-                "group": "CLI",
+                "group": "Tool",
                 "pages": [
-                  "GET /v1/clis",
-                  "POST /v1/clis",
-                  "GET /v1/clis/types",
-                  "GET /v1/clis/{ref}",
-                  "PUT /v1/clis/{ref}",
-                  "DELETE /v1/clis/{ref}"
+                  "GET /v1/tools",
+                  "POST /v1/tools",
+                  "GET /v1/tools/types",
+                  "GET /v1/tools/{ref}",
+                  "PUT /v1/tools/{ref}",
+                  "DELETE /v1/tools/{ref}"
                 ]
               },
               {
@@ -2511,27 +2511,27 @@
     },
     {
       "source": "/api/operations/saved-clis/create-a-cli-config",
-      "destination": "/api/operations/saved-clis/create-cli"
+      "destination": "/api/operations/saved-tools/create-tool"
     },
     {
       "source": "/api/operations/saved-clis/delete-a-cli-config",
-      "destination": "/api/operations/saved-clis/delete-cli"
+      "destination": "/api/operations/saved-tools/delete-tool"
     },
     {
       "source": "/api/operations/saved-clis/get-a-cli-config",
-      "destination": "/api/operations/saved-clis/get-cli"
+      "destination": "/api/operations/saved-tools/get-tool"
     },
     {
       "source": "/api/operations/saved-clis/list-cli-config-types",
-      "destination": "/api/operations/saved-clis/list-cli-types"
+      "destination": "/api/operations/saved-tools/list-tool-types"
     },
     {
       "source": "/api/operations/saved-clis/list-cli-configs",
-      "destination": "/api/operations/saved-clis/list-clis"
+      "destination": "/api/operations/saved-tools/list-tools"
     },
     {
       "source": "/api/operations/saved-clis/update-a-cli-config",
-      "destination": "/api/operations/saved-clis/update-cli"
+      "destination": "/api/operations/saved-tools/update-tool"
     },
     {
       "source": "/api/operations/saved-machines/create-a-machine-config",
@@ -2916,6 +2916,30 @@
     {
       "source": "/home/examples/in-process-terminal/log-triage",
       "destination": "/home/examples/in-process-terminal"
+    },
+    {
+      "source": "/api/operations/saved-clis/list-clis",
+      "destination": "/api/operations/saved-tools/list-tools"
+    },
+    {
+      "source": "/api/operations/saved-clis/create-cli",
+      "destination": "/api/operations/saved-tools/create-tool"
+    },
+    {
+      "source": "/api/operations/saved-clis/list-cli-types",
+      "destination": "/api/operations/saved-tools/list-tool-types"
+    },
+    {
+      "source": "/api/operations/saved-clis/get-cli",
+      "destination": "/api/operations/saved-tools/get-tool"
+    },
+    {
+      "source": "/api/operations/saved-clis/update-cli",
+      "destination": "/api/operations/saved-tools/update-tool"
+    },
+    {
+      "source": "/api/operations/saved-clis/delete-cli",
+      "destination": "/api/operations/saved-tools/delete-tool"
     }
   ],
   "navbar": {

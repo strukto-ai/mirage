@@ -14,7 +14,7 @@
 
 import type { EntryKind, ResourceKind } from './types.ts'
 
-export const ENTRY_KINDS: readonly EntryKind[] = ['vfs', 'cli', 'machine', 'store']
+export const ENTRY_KINDS: readonly EntryKind[] = ['vfs', 'tool', 'machine', 'store']
 
 /** The one scope a local daemon serves; a hosted server keeps one per team. */
 export const DEFAULT_SCOPE = 'local'
@@ -31,7 +31,7 @@ export const STRUKTO = 'strukto'
 /** Each kind as its messages name it. */
 export const NOUN: Readonly<Record<ResourceKind, string>> = {
   vfs: 'VFS',
-  cli: 'CLI',
+  tool: 'tool',
   machine: 'machine',
   store: 'secret store',
   policy: 'policy',

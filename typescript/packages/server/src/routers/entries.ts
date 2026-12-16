@@ -28,7 +28,7 @@ import { queryFlag } from './vfs.ts'
 /** Each kind's route. */
 export const ROUTES = {
   vfs: '/v1/vfs',
-  cli: '/v1/clis',
+  tool: '/v1/tools',
   machine: '/v1/machines',
 } as const satisfies Partial<Record<EntryKind, string>>
 

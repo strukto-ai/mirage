@@ -97,7 +97,7 @@ describe('RecordResourceStore', () => {
     const s = store()
     await s.createEntry('vfs', GITHUB)
     await expect(
-      s.createEntry('cli', { name: 'github', type: 'gh', fields: {} }),
+      s.createEntry('tool', { name: 'github', type: 'gh', fields: {} }),
     ).rejects.toMatchObject({
       code: 'conflict',
     })
