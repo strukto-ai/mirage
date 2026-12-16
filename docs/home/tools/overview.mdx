@@ -18,23 +18,29 @@ every operation in four ways, and all four run the same call:
 
 ## Sources
 
-| Source | `source` | Shell | MCP tool | Code Mode |
-| --- | --- | :-: | :-: | :-: |
-| [MCP server](/home/tools/mcp) | `mcp: https://mcp.deepwiki.com/mcp` | off | on | on |
-| [OpenAPI spec](/home/tools/openapi) | `openapi: ./spec.yaml` | on | off | on |
-| [Built-in CLI](/home/setup/clis), such as `gh` or `slack` | `cli: gh` | on | off | on |
-| [Functions file](/home/tools/custom#function-files) | `functions: ./orders.py` | on | off | on |
-| [Script](/home/tools/custom#script-clis) | `script: ./hello.py` | on | off | on |
-| [Program on a machine](/home/configuration/workspace#where-a-tool-runs) | `program: /usr/bin/reports` | on | off | off |
+Each source gives the agent some ways by itself. "Yes" means the agent
+gets that way with no extra setting; otherwise the cell shows the
+`expose` line to add.
 
-The columns show the defaults. `expose` changes them for one entry:
+| Source | `source` | Shell command | MCP tools | Code Mode functions |
+| --- | --- | --- | --- | --- |
+| [MCP server](/home/tools/mcp) | `mcp: URL` | `expose: {cli: true}` | yes | yes |
+| [OpenAPI spec](/home/tools/openapi) | `openapi: ./spec.yaml` | yes | `expose: {mcp: true}` | yes |
+| [Built-in CLI](/home/setup/clis), such as `gh` | `cli: gh` | yes | `expose: {mcp: true}` | yes |
+| [Functions file](/home/tools/custom#function-files) | `functions: ./orders.py` | yes | `expose: {mcp: true}` | yes |
+| [Script](/home/tools/custom#script-clis) | `script: ./hello.py` | yes | `expose: {mcp: true}` | yes |
+| [Program on a machine](/home/configuration/workspace#where-a-tool-runs) | `program: /usr/bin/reports` | yes | `expose: {mcp: true}` | `expose: {code_mode: true}` |
 
-- `cli`: `true` names the command after the entry, a string names it
-  something else (`cli: wiki`), and `false` keeps it out of the shell.
+`false` takes a way away: `expose: {code_mode: false}` keeps a source out
+of programs. The three keys:
+
+- `cli`: `true` names the shell command after the entry, a string names
+  it something else (`cli: wiki`), and `false` leaves the shell without
+  it.
 - `mcp`: `true` lists each operation as its own tool on Mirage's MCP
   server and in `session.tools.mcp`.
-- `code_mode`: `false` keeps the operations out of programs and their
-  search.
+- `code_mode`: `true` makes each operation a function in programs and
+  their search.
 
 `config` holds what the source needs to connect, such as `auth` for an
 MCP server or `base_url` for an API. The

@@ -182,16 +182,19 @@ Migrating an existing workspace? Move entries from `clis` and `mcp_servers`
 into `tools`. Put the provider under `source` and move the visibility
 settings into `expose`. For an MCP server, put its URL in `source.mcp`.
 
-| `source` | Shell by default | Individual MCP tools | Code Mode |
-| --- | --- | --- | --- |
-| [`mcp: https://mcp.deepwiki.com/mcp`](/home/tools/mcp) | Off | On | On |
-| [`cli: gh`](/home/setup/clis) | On | Off | On |
-| [`openapi: ./spec.yaml`](/home/tools/openapi) | On | Off | On |
-| [`functions: ./orders.py`](/home/tools/custom#function-files) | On | Off | On |
-| [`script: ./hello.py`](/home/tools/custom#script-clis) | On | Off | On |
-| `program: /usr/bin/reports` | On | Off | Off |
+What each source gives with no `expose` setting; a cell without "yes"
+shows the line that adds that way:
 
-Enable at least one interface per source. Omitted settings use the defaults above.
+| `source` | Shell command | MCP tools | Code Mode |
+| --- | --- | --- | --- |
+| [`mcp: https://mcp.deepwiki.com/mcp`](/home/tools/mcp) | `expose: {cli: true}` | yes | yes |
+| [`cli: gh`](/home/setup/clis) | yes | `expose: {mcp: true}` | yes |
+| [`openapi: ./spec.yaml`](/home/tools/openapi) | yes | `expose: {mcp: true}` | yes |
+| [`functions: ./orders.py`](/home/tools/custom#function-files) | yes | `expose: {mcp: true}` | yes |
+| [`script: ./hello.py`](/home/tools/custom#script-clis) | yes | `expose: {mcp: true}` | yes |
+| `program: /usr/bin/reports` | yes | `expose: {mcp: true}` | `expose: {code_mode: true}` |
+
+`false` takes a way away. Keep at least one way per source.
 
 - `expose.cli` accepts `true` for the registration name, a string for a
   different command name, or `false` to hide the command from the shell.
