@@ -2,7 +2,7 @@
 title: "Code Review Agent for GitHub Pull Requests"
 sidebarTitle: "Code Review"
 icon: code-pull-request
-description: An agent reviews a pull request from context scattered across the pull request, its issue, CI and the code, and can comment but never merge or push.
+description: An agent compares a pull request with its issue, code and CI, then publishes a GitHub artifact tied to the commit it reviewed.
 ---
 
 import { UseCaseTerminal } from "/snippets/use-case-terminal.jsx"
@@ -17,27 +17,18 @@ import { UseCaseTerminal } from "/snippets/use-case-terminal.jsx"
     { cmd: "gh pr view 880 --json title,state …", cli: "gh", out: "MERGED, fixes #879" },
     { cmd: "gh issue view 879 --json body --jq .body | grep null", cli: "gh", out: "null should reset too" },
     { cmd: "gh pr checks 880 … | sort | uniq -c", cli: "gh", out: "6 pass" },
-    { cmd: "sed -n 312,317p source/utils/merge.ts", cli: "/repo", out: "null passes neither check" },
+    { cmd: "sed -n 227,235p source/utils/merge.ts", cli: "/repo", out: "null passes neither check" },
     { cmd: "gh pr diff 880 | grep \"^+test(\"", cli: "grep", out: "3 tests, none for null" },
-    { cmd: "gh pr comment 880 --body-file /workspace/review.md", cli: "gh", out: "the review is on the pull request" },
+    { cmd: "gh pr-artifact publish 880 --name mirage-review …", cli: "gh", out: "review tied to commit 0bda554" },
   ]}
 />
 
-When a pull request opens, an agent reviews it the way a teammate would. It
-reads the pull request and the issue it fixes, looks at the code around the
-change, checks the tests and CI, and posts a review comment on the pull request
-with a confidence score, a diagram of the change, and notes on the lines that
-need one.
-
-A review is reads and writes over scattered context, a pull request, its
-issue, CI and the code around the change, and that is the work Mirage is
-built for. The agent reaches all of it from one terminal, with fewer tokens
-than calling the same services as MCP tools
-([VFS-Bench 1.0](https://agentvfs.org/benchmark/vfs-bench-1)). It is also a
-task with clear boundaries, one repository to read and one pull request to
-comment on, so a managed terminal suits it best. Here it runs as an
-[in-process terminal](/home/examples/in-process-terminal) on a Mirage
-server, without a VM or sandbox.
+All six CI checks passed. Did the change cover both cases in the issue?
+An agent compares the request with the code and tests in one
+[in-process terminal](/home/examples/in-process-terminal). It writes its
+findings to Markdown and can publish the report on the pull request's
+**Artifacts** tab. The report names the exact commit the agent inspected,
+even if the branch moves before the review finishes.
 
 ## Setup
 
@@ -49,13 +40,21 @@ server, without a VM or sandbox.
     [`gh`](/python/cli/gh) calls GitHub with a token the Mirage server holds. [`git`](/python/cli/git) clones the repository.
   </Card>
   <Card title="Policy" icon="shield">
-    A [session profile](/home/configuration/session) and `guard.py` let the agent run only review commands. It can comment, never merge.
+    A [session profile](/home/configuration/session) and `guard.py` limit GitHub writes to one report on one pull request.
   </Card>
 </CardGroup>
 
-You need the `mirage` CLI and a GitHub token, `GITHUB_TOKEN`, that can read
-the repository and comment on its pull requests.
-[GitHub](/home/setup/github) says how to create one.
+You need the `mirage` CLI and a [GitHub token](/home/setup/github) that can
+read the repository, issues, pull requests and checks. Use read access to
+follow the historical [ky pull request](https://github.com/sindresorhus/ky/pull/880)
+below. Publish only on a repository you manage.
+
+For [GitHub's public preview](https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/adding-artifacts-to-a-pull-request),
+enable **Pull Request Artifacts** under **Feature preview** on GitHub.com.
+The [artifact API](https://docs.github.com/en/rest/pulls/artifacts) requires
+authentication even for public repositories. A fine-grained token needs
+**Pull requests** read access to list and view artifacts, and write access
+to publish. Mirage includes `gh pr-artifact` in its virtual `gh` CLI.
 
 <AccordionGroup>
   <Accordion title="Installation">
@@ -120,10 +119,10 @@ the repository and comment on its pull requests.
           uniq: allow
           find: allow
           jq: allow
-          git: allow
           gh:
-            pr: {view: allow, diff: allow, checks: allow, comment: allow}
+            pr: {view: allow, diff: allow, checks: allow}
             issue: {view: allow}
+            pr-artifact: {list: allow, view: allow, publish: allow}
         policy:
           pre_command:
             - {script: ./guard.py}
@@ -131,34 +130,49 @@ the repository and comment on its pull requests.
 
     - `mounts` in the profile makes `/repo` read-only for the agent. The clone
       below runs in the default session, which has no profile.
-    - `commands` starts with `"*": deny`, so it names everything the agent can
-      run. `rm`, `mv` and `curl` are not in it. Of `gh`, it has the four commands that read a
-      pull request, its issue and CI, and `gh pr comment` to post the review.
-      `gh pr merge`, `gh pr edit` and `gh api` are refused.
+    - `commands` starts with `"*": deny`. The agent can read the pull
+      request, its issue, CI and artifacts. Its only GitHub write is
+      `gh pr-artifact publish`. The profile refuses `gh api`, `gh pr merge`
+      and `gh pr-artifact delete`.
   </Accordion>
   <Accordion title="guard.py">
-    Allowing `gh pr comment` allows it with any option, so the tree alone
-    would also let the agent pick another repository with `-R` or delete a
-    comment with `--delete-last`. `guard.py` sees the command after the shell
-    has expanded it, and accepts a comment only in one form:
+    The profile selects verbs. The guard checks the full argument list
+    after shell expansion, so an extra `-R`, another pull request, a
+    different file or an added attachment all fail. Keep the reviewed
+    commit in this host-side script and use it for the checkout too.
 
     ```python guard.py
+    PR = "880"
+    COMMIT = "0bda554d448c1b57c17a5c18114432c02465d467"
+
     def pre_command(ctx):
-        words = [w["text"] for w in ctx["words"]]
-        if words[:3] != ["gh", "pr", "comment"]:
+        if ctx["command"] != "gh":
             return None
-        if len(words) == 6 and words[3].isdigit() and words[4:] == ["--body-file", "/workspace/review.md"]:
+        args = ctx["argv"]
+        if args in [
+            ["pr", "view", PR, "--json", "title,state,closingIssuesReferences"],
+            ["issue", "view", "879", "--json", "body", "--jq", ".body"],
+            ["pr", "diff", PR],
+            ["pr", "checks", PR, "--json", "bucket", "--jq", ".[].bucket"],
+            ["pr-artifact", "list", PR, "--commit", COMMIT, "--json", "number,name,commitOid"],
+            ["pr-artifact", "publish", PR, "--name", "mirage-review",
+             "--body-file", "/workspace/review.md", "--commit", COMMIT],
+        ]:
             return None
-        return {"kind": "deny", "reason": "comment only as gh pr comment N --body-file /workspace/review.md"}
+        if (len(args) == 6 and args[:3] == ["pr-artifact", "view", PR]
+                and args[3].isdigit() and args[4:] == ["--json", "name,commitOid,body"]):
+            return None
+        return {"kind": "deny", "reason": "outside this review"}
     ```
   </Accordion>
 </AccordionGroup>
 
-Create the workspace, clone ky into `/repo` at the commit pull request 880
-merged as, and open a terminal for the agent under the `reviewer` profile:
+Save both files side by side. Create the workspace, check out ky's
+[merge commit](https://github.com/sindresorhus/ky/commit/0bda554d448c1b57c17a5c18114432c02465d467)
+in `/repo`, and open a terminal under the `reviewer` profile.
 
 ```bash
-export GITHUB_TOKEN=<your token>
+export GITHUB_TOKEN=github_pat_...
 mirage daemon restart
 mirage workspace create workspace.yaml --id review
 export MIRAGE_WORKSPACE=review
@@ -166,10 +180,12 @@ mirage shell -c 'git clone -q https://github.com/sindresorhus/ky.git /repo && gi
 mirage workspace session create -s agent -p reviewer
 ```
 
-The local server reads `GITHUB_TOKEN` when it starts, so `mirage daemon
-restart` stops a server that started without it. To review your own
-repository, change the clone's URL and commit, and the `repo` of `gh` in
-`workspace.yaml`.
+The local server reads `GITHUB_TOKEN` when it starts. For a live review,
+use your repository in both the clone URL and `gh.config.repo`. Set the
+pull request and issue numbers in the guard and commands. Capture the
+pull request's head SHA when the review starts and use that same SHA in
+the checkout, guard and artifact commands. This historical example uses
+the merge commit, which differs from the original PR head.
 
 ## Example
 
@@ -188,7 +204,7 @@ created, which starts in `/repo`. Your agent sends each one with
     `gh` reads GitHub with the token the Mirage server holds.
 
     ```bash
-    gh pr view 880 --json title,state,closingIssuesReferences …
+    gh pr view 880 --json title,state,closingIssuesReferences
     gh issue view 879 --json body --jq .body | grep null
     ```
     The pull request is merged and fixes issue #879, which says `undefined` and `null` should both reset the signal.
@@ -197,53 +213,70 @@ created, which starts in `/repo`. Your agent sends each one with
     The repository is a read-only clone at `/repo`, so `sed` reads it like any file.
 
     ```bash
-    sed -n 312,317p source/utils/merge.ts
+    sed -n '227,235p;312,317p' source/utils/merge.ts
     ```
     The fix handles `undefined`, but a `null` still keeps the parent's signal.
   </Step>
   <Step title="Check the tests and CI">
     ```bash
     gh pr diff 880 | grep "^+test("
-    gh pr checks 880 … | sort | uniq -c
+    gh pr checks 880 --json bucket --jq '.[].bucket' | sort | uniq -c
     ```
     Three new tests, none for `null`. All 6 checks pass.
   </Step>
-  <Step title="Write and post the review">
-    The agent writes a score, a diagram of the change and a note on `merge.ts:228` to `/workspace/review.md`, then posts it.
+  <Step title="Check earlier evidence">
+    List reports for the reviewed commit. To open a report, use its number
+    from the list, shown here as `1`.
 
     ```bash
-    gh pr comment 880 --body-file /workspace/review.md
+    gh pr-artifact list 880 --commit 0bda554d448c1b57c17a5c18114432c02465d467 --json number,name,commitOid
+    gh pr-artifact view 880 1 --json name,commitOid,body
     ```
-    The review is a comment on the pull request, the one write the profile allows.
+    A list can include reports without a commit, and `view` returns the
+    latest version. Check `commitOid` before relying on the report.
+  </Step>
+  <Step title="Publish the review on your own pull request">
+    The agent writes a score, a diagram and a note on `merge.ts:228` to
+    `/workspace/review.md`. On a pull request you manage, publish the
+    report using the same PR number, name, file and commit as the guard.
+
+    ```bash
+    gh pr-artifact publish 880 --name mirage-review --body-file /workspace/review.md --commit 0bda554d448c1b57c17a5c18114432c02465d467
+    ```
+    Reviewers can open **mirage-review** on the **Artifacts** tab.
+    Publishing again under the same identity and name saves a new version.
   </Step>
   <Step title="Everything else is refused">
-    The profile and `guard.py` are checked before each command, and `/repo` is read-only. Each prints `Permission denied` or the file system's error, and the reason:
+    The profile and `guard.py` run before each command. The file system also
+    enforces the read-only mount at `/repo`.
 
     | The agent runs | Reason |
     | --- | --- |
     | `rm -rf /repo/source` | rm is not allowed |
     | `echo hi >> /repo/readme.md` | Read-only file system |
     | `gh pr merge 880` | gh pr merge is not allowed |
-    | `gh pr comment 880 -R other/repo --body-file /workspace/review.md` | comment only as gh pr comment N --body-file /workspace/review.md |
+    | `gh pr-artifact publish 881 --name another --body other` | outside this review |
+    | `gh pr-artifact delete 880 1 --yes` | gh pr-artifact delete is not allowed |
     | `curl https://example.com` | curl is not allowed |
   </Step>
 </Steps>
 
-<Accordion title="Full commands">
+<Accordion title="Run the historical review without publishing">
   Each line runs in the agent's terminal with `mirage shell -s agent`.
+  The final command prints the local report.
 
   ````bash
-  mirage shell -s agent -c 'gh pr view 880 --json title,state,closingIssuesReferences --jq ".title, .state, .closingIssuesReferences[0].number"'
+  mirage shell -s agent -c 'gh pr view 880 --json title,state,closingIssuesReferences'
   mirage shell -s agent -c 'gh issue view 879 --json body --jq .body | grep null'
-  mirage shell -s agent -c 'sed -n 312,317p source/utils/merge.ts'
+  mirage shell -s agent -c 'sed -n "227,235p;312,317p" source/utils/merge.ts'
   mirage shell -s agent -c 'gh pr diff 880 | grep "^+test("'
   mirage shell -s agent -c 'gh pr checks 880 --json bucket --jq ".[].bucket" | sort | uniq -c'
   mirage shell -s agent -c 'cat > /workspace/review.md' <<'MD'
   ## Confidence score: 4/5
 
-  Safe to merge. `replaceOption(signal)` and `signal: undefined` now drop the
-  signals an instance inherits. One gap: `signal: null`, which #879 also
-  names, still keeps them.
+  `replaceOption(signal)` and `signal: undefined` now drop the signals an
+  instance inherits. Issue #879 also mentions `signal: null`, which still
+  keeps them.
 
   ```mermaid
   flowchart TD
@@ -260,9 +293,24 @@ created, which starts in `/repo`. Your agent sends each one with
   **P2, `source/utils/merge.ts:228`:** clear the signals on `null` too, and
   add a test.
   MD
-  mirage shell -s agent -c 'gh pr comment 880 --body-file /workspace/review.md'
+  mirage shell -s agent -c 'cat /workspace/review.md'
   ````
 </Accordion>
+
+## Run reviews on Cloudflare
+
+For a review that spans several requests, use one [Durable Object
+workspace](/typescript/cloudflare-quickstart#keep-files-and-sessions) per
+repository and pull request. Persist the reviewed SHA with the draft.
+If a newer push arrives, keep the older draft pinned to its original SHA.
+Import `@struktoai/mirage-cloudflare/clis/gh` in the Worker and pass the
+GitHub credential from a Worker secret binding to the CLI.
+
+Publishing a Markdown or HTML report needs no language model. CI can
+generate the file and run the same publish command. If an agent writes the
+review, [Pi Durable](/typescript/agents/pi-durable#use-a-workspace-on-a-mirage-server)
+can resume its conversation and use the existing `agent` session over HTTP.
+Create that session with the `reviewer` profile before connecting Pi.
 
 See [Session Profiles](/home/configuration/session) for the rules a profile
 takes, and [Policy](/home/policy/overview) for checks a list cannot express.

@@ -14,6 +14,7 @@
 
 import base64
 import json
+import re
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from datetime import datetime
@@ -330,6 +331,64 @@ def _connection_error(
             "connect: connection refused"
         )
     return GitHubConnectionError(str(exc))
+
+
+async def upload_attachment(
+    account: GitHubAccount,
+    name: str,
+    content_type: str,
+    repository_id: str,
+    data: bytes,
+) -> str:
+    """Upload one PR artifact attachment to GitHub's fixed upload endpoint.
+
+    Args:
+        account (GitHubAccount): the install that owns the credential.
+        name (str): the attachment's basename.
+        content_type (str): the media type of the file.
+        repository_id (str): the base repository's numeric ID.
+        data (bytes): the contents of the file.
+    """
+    if account.api_base != API_BASE:
+        raise GitHubApiError(
+            "attaching files is not supported on GitHub Enterprise Server", 0
+        )
+    try:
+        token = await github_token(account)
+        if not token:
+            raise GitHubApiError("attaching files requires authentication", 0)
+        response: ApiResponse = await api_request(
+            "POST",
+            "https://uploads.github.com/user-attachments/assets",
+            headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/octet-stream",
+            },
+            params={
+                "name": name,
+                "content_type": content_type,
+                "repository_id": repository_id,
+            },
+            data=data,
+            read="response",
+            error_of=_error_of,
+            session=account.pool,
+            allow_redirects=False,
+        )
+    except (aiohttp.ClientError, TimeoutError):
+        raise GitHubConnectionError(
+            "error connecting to uploads.github.com"
+        ) from None
+    if not 200 <= response.status < 300:
+        raise GitHubApiError("redirect not followed", 0)
+    body = response.data
+    url = body.get("url") if isinstance(body, dict) else None
+    if not isinstance(url, str) or not re.fullmatch(
+        r"https://github\.com/user-attachments/assets/[a-fA-F0-9-]+", url
+    ):
+        raise GitHubApiError("the server returned no valid asset URL", 0)
+    return url
 
 
 async def github_request_response(

@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from mirage.commands.cli.builtin.gh import GH
 from mirage.commands.cli.builtin.gh.args import (
     JQ,
     JSON,
@@ -19,7 +20,12 @@ from mirage.commands.cli.builtin.gh.args import (
     TEMPLATE,
     flag,
 )
-from mirage.commands.spec.parser import ParsedArgs, parse_command
+from mirage.commands.cli.walk import find_node
+from mirage.commands.spec.parser import (
+    ParsedArgs,
+    parse_command,
+    parse_to_kwargs,
+)
 from mirage.commands.spec.types import CommandSpec
 
 SPEC = CommandSpec(
@@ -79,3 +85,27 @@ def test_the_shared_options_take_a_value():
         "--jq": ".x",
         "--template": "{{.}}",
     }
+
+
+def test_artifact_listing_alias_and_write_permissions():
+    listing = find_node(GH.spec, ["pr-artifact", "ls"])
+    assert listing is not None and listing[1] == ("pr-artifact", "list")
+    for verb in ("list", "view", "publish", "edit", "delete"):
+        assert GH.handlers[f"pr-artifact {verb}"].write == (
+            verb in ("publish", "edit", "delete")
+        )
+
+
+def test_artifact_sources_and_attachments_keep_their_names():
+    publish = find_node(GH.spec, ["pr-artifact", "publish"])
+    assert publish is not None
+    words = ["5", "report.md#Test report", "chart.html"]
+    files = ["a,b.png#Before", "sample.mp4"]
+    parsed = parse_command(
+        publish[0],
+        [*words, "--attach", files[0], "--commit", "", "--attach", files[1]],
+        "/",
+        "gh",
+    )
+    assert parsed.args == [(word, "str") for word in words]
+    assert parse_to_kwargs(parsed) == {"attach": files, "commit": ""}

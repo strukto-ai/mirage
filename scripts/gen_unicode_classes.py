@@ -87,7 +87,7 @@ def case_maps(unicode_data: str) -> tuple[dict[int, int], dict[int, int]]:
 
 
 def classes() -> dict[str, list[int]]:
-    """Locale-specific ranges not already provided by regex-syntax."""
+    """Character classes for the shell and its standalone Wasm modules."""
     unicode_data = fetch("UnicodeData.txt")
     category, _ = categories(unicode_data)
     props = entries(fetch("DerivedCoreProperties.txt"))
@@ -107,6 +107,9 @@ def classes() -> dict[str, list[int]]:
         ),
         "lower_extra": sorted(upper_of.keys() - named["Lowercase"]),
         "upper_extra": sorted(lower_of.keys() - named["Uppercase"]),
+        "mark": sorted(
+            cp for cp, gc in category.items() if gc.startswith("M")
+        ),
         "print": sorted(
             cp
             for cp, gc in category.items()
@@ -125,6 +128,8 @@ def classes() -> dict[str, list[int]]:
 def table(name: str, codes: list[int]) -> str:
     spans = ranges(codes)
     head = f"pub(crate) const {name.upper()}: &[(u32, u32)] = &"
+    if name == "mark":
+        head = '#[cfg(feature = "gh")]\n' + head
     inline = ", ".join(f"(0x{lo:04X}, 0x{hi:04X})" for lo, hi in spans)
     # rustfmt keeps an array on one line while it fits in 60 columns.
     if len(inline) + 2 <= 60:
@@ -139,7 +144,7 @@ def render(members: dict[str, list[int]]) -> str:
 // DerivedCoreProperties.txt, SpecialCasing.txt). Do not edit by hand;
 // rerun the script.
 
-// C.UTF-8 character class ranges and additions to Unicode case properties.
+// Character class ranges and additions to Unicode case properties.
 
 {tables}
 """

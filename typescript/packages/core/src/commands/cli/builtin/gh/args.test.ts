@@ -13,9 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { parseCommand, type ParsedArgs } from '../../../spec/parser.ts'
+import { parseCommand, parseToKwargs, type ParsedArgs } from '../../../spec/parser.ts'
 import { CommandSpec } from '../../../spec/types.ts'
+import { findNode } from '../../walk.ts'
 import { flag, JQ, JSON as JSON_FIELDS, REPO, TEMPLATE } from './args.ts'
+import { GH } from './index.ts'
 
 const SPEC = new CommandSpec({
   name: 'list',
@@ -78,5 +80,29 @@ describe('gh flags', () => {
       '--jq': '.x',
       '--template': '{{.}}',
     })
+  })
+
+  it('resolves the artifact listing alias and marks only the writes', () => {
+    expect(findNode(GH.spec, ['pr-artifact', 'ls'])?.path).toEqual(['pr-artifact', 'list'])
+    for (const verb of ['list', 'view', 'publish', 'edit', 'delete']) {
+      expect(GH.handlers[`pr-artifact ${verb}`]?.write).toBe(
+        ['publish', 'edit', 'delete'].includes(verb),
+      )
+    }
+  })
+
+  it('keeps the names on artifact sources and attachments', () => {
+    const publish = findNode(GH.spec, ['pr-artifact', 'publish'])
+    if (publish === null) throw new Error('expected the publish command')
+    const words = ['5', 'report.md#Test report', 'chart.html']
+    const files = ['a,b.png#Before', 'sample.mp4'] as const
+    const parsed = parseCommand(
+      publish.node,
+      [...words, '--attach', files[0], '--commit', '', '--attach', files[1]],
+      '/',
+      'gh',
+    )
+    expect(parsed.args).toEqual(words.map((word) => [word, 'str']))
+    expect(parseToKwargs(parsed)).toEqual({ attach: files, commit: '' })
   })
 })

@@ -16,6 +16,7 @@ import asyncio
 import base64
 import json
 from collections.abc import Callable
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -44,6 +45,12 @@ from mirage.vfs.ram import RAMVFS
 from mirage.workspace.files import Files
 
 HOST = "mirage.commands.cli.builtin.gh.host.github_raw_response"
+UPLOAD = {
+    "op": "upload_attachment",
+    "name": "a & b.png",
+    "content_type": "image/png",
+    "repository_id": "42",
+}
 PULL = {
     "number": 5,
     "title": "t",
@@ -209,6 +216,118 @@ async def test_a_warning_lands_on_stderr_and_succeeds(monkeypatch):
     code, _, err = await _line(ws, "gh issue reopen 1")
     await ws.close()
     assert (code, err) == (0, "! Issue o/r#1 (t) is already open\n")
+
+
+@pytest.mark.asyncio
+async def test_publish_rewrites_a_relative_attachment_at_the_reviewed_commit(
+    monkeypatch,
+):
+    sha = "a" * 40
+    url = "https://github.com/user-attachments/assets/be9b3920"
+    pull = {"number": 14, "base": {"repo": {"id": 42}}, "head": {"sha": sha}}
+    headers = {"content-type": "application/json"}
+    send = AsyncMock(
+        side_effect=[
+            ApiResponse(json.dumps(pull).encode(), 200, headers),
+            ApiResponse({"url": url}, 201, headers),
+            ApiResponse(b'{"number":7}', 201, headers),
+        ]
+    )
+    monkeypatch.setattr("mirage.core.github.client.api_request", send)
+    ws = _workspace()
+    try:
+        outcome = await _line(
+            ws,
+            "cd /data && mkdir screenshots && "
+            "printf '![After](./screenshots/new.png)' > report.md && "
+            "printf image > screenshots/new.png && "
+            "gh pr-artifact publish 14 --body-file report.md "
+            "--attach ./screenshots/new.png --name walkthrough",
+        )
+    finally:
+        await ws.close()
+    assert outcome == (0, "created\t7\twalkthrough\treport.md\t\n", "")
+    lookup, upload, publish = send.await_args_list
+    endpoint = "https://api.github.com/repos/o/r/pulls/14"
+    assert lookup.args == ("GET", endpoint)
+    assert upload.args == (
+        "POST",
+        "https://uploads.github.com/user-attachments/assets",
+    )
+    assert upload.kwargs["params"]["name"] == "new.png"
+    assert upload.kwargs["params"]["repository_id"] == "42"
+    assert upload.kwargs["data"] == b"image"
+    assert publish.args == ("PUT", f"{endpoint}/artifacts/walkthrough")
+    assert publish.kwargs["json_body"] == {
+        "type": "generic",
+        "body": f"![After]({url})",
+        "commit_oid": sha,
+    }
+
+
+@pytest.mark.asyncio
+async def test_attachments_use_only_the_github_upload_origin(monkeypatch):
+    url = "https://github.com/user-attachments/assets/be9b3920"
+    send = AsyncMock(return_value=ApiResponse({"url": url}, 201, {}))
+    monkeypatch.setattr("mirage.core.github.client.api_request", send)
+    async with GitHubAccount(GhConfig(token="t")) as account:
+        host = GhHost(account, Context())
+        result = await host.serve(UPLOAD, b"\x89PNG\x00")
+    assert result.reply == {}
+    assert result.data == url.encode()
+    assert send.await_args.args == (
+        "POST",
+        "https://uploads.github.com/user-attachments/assets",
+    )
+    options = send.await_args.kwargs
+    assert options["params"] == {
+        "name": "a & b.png",
+        "content_type": "image/png",
+        "repository_id": "42",
+    }
+    assert options["headers"]["Authorization"] == "Bearer t"
+    assert options["headers"]["Content-Type"] == "application/octet-stream"
+    assert options["allow_redirects"] is False
+    assert options["data"] == b"\x89PNG\x00"
+
+    config = GhConfig(token="private", base_url="https://ghe.example/api/v3")
+    async with GitHubAccount(config) as account:
+        refused = await GhHost(account, Context()).serve(UPLOAD, b"content")
+    assert "GitHub Enterprise Server" in refused.reply["error"]
+    send.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "response, reason",
+    [
+        (ApiResponse({}, 307, {}), "redirect not followed"),
+        (
+            ApiResponse({"url": "https://other.example/secret"}, 201, {}),
+            "the server returned no valid asset URL",
+        ),
+        (GitHubApiError("secret", 422), "HTTP 422"),
+        (
+            GitHubApiError("secret", 404),
+            "attaching files requires write access to the repository",
+        ),
+        (TimeoutError("secret"), "error connecting to uploads.github.com"),
+    ],
+)
+async def test_an_upload_never_echoes_a_failed_response(
+    monkeypatch, response, reason
+):
+    send = AsyncMock()
+    if isinstance(response, Exception):
+        send.side_effect = response
+    else:
+        send.return_value = response
+    monkeypatch.setattr("mirage.core.github.client.api_request", send)
+    async with GitHubAccount(GhConfig(token="secret")) as account:
+        result = await GhHost(account, Context()).serve(UPLOAD, b"content")
+    assert result.reply == {"error": reason}
+    assert result.data == b""
+    send.assert_awaited_once()
 
 
 @pytest.mark.asyncio

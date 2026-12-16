@@ -15,7 +15,11 @@
 import type { util } from 'zod'
 import type { GitHubAccount } from '../../../../accessor/github.ts'
 import { API_BASE } from '../../../../core/github/constants.ts'
-import { GitHubApiError, GitHubConnectionError } from '../../../../core/github/client.ts'
+import {
+  GitHubApiError,
+  GitHubConnectionError,
+  uploadAttachment,
+} from '../../../../core/github/client.ts'
 import { Engine, JqCompileError, localZone, type Ending } from '../../../../core/jq/index.ts'
 import { fsStrerror, isEnoent, isEnotdir } from '../../../../errors/fs.ts'
 import { checkMemory } from '../../../../io/memory.ts'
@@ -164,6 +168,29 @@ export class GhHost {
     }
   }
 
+  private async uploadAttachment(request: Request, data: Uint8Array): Promise<Served> {
+    if (this.accessor.apiBase !== API_BASE)
+      return { reply: { error: 'attaching files is not supported on GitHub Enterprise Server' } }
+    try {
+      const url = await uploadAttachment(
+        this.accessor.transport,
+        request.name as string,
+        request.content_type as string,
+        request.repository_id as string,
+        data,
+      )
+      return { reply: {}, data: ENCODER.encode(url) }
+    } catch (err) {
+      if (err instanceof GitHubApiError) {
+        if (err.status === 404)
+          return { reply: { error: 'attaching files requires write access to the repository' } }
+        return { reply: { error: err.status === 0 ? err.message : `HTTP ${String(err.status)}` } }
+      }
+      if (err instanceof GitHubConnectionError) return { reply: { error: err.message } }
+      throw err
+    }
+  }
+
   private async readFile(request: Request): Promise<Served> {
     const flag = request.flag
     const raw = typeof flag === 'string' ? this.ctx.flags[flag] : request.path
@@ -214,6 +241,8 @@ export class GhHost {
     switch (request.op) {
       case 'http':
         return this.http(request, data)
+      case 'upload_attachment':
+        return this.uploadAttachment(request, data)
       case 'read_file':
         return this.readFile(request)
       case 'jq':
@@ -259,6 +288,7 @@ export async function runLeaf(
       Object.entries(ctx.flags).map(([name, value]) => [name, flagValue(value)]),
     ),
     texts: [...texts],
+    cwd: ctx.cwd.virtual,
     repo: config.repo ?? null,
     branch: config.branch ?? null,
     token_mask: config.token === undefined ? APP_TOKEN_MASK : maskedToken(config.token),

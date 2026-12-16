@@ -81,6 +81,42 @@ it('reads the pipe for a file option of a dash', async () => {
   ])
 })
 
+it('rewrites a relative attachment at the reviewed commit', async () => {
+  const sha = 'a'.repeat(40)
+  const url = 'https://github.com/user-attachments/assets/be9b3920'
+  const pull = { number: 14, base: { repo: { id: 42 } }, head: { sha } }
+  const send = vi.mocked(globalThis.fetch)
+  send
+    .mockResolvedValueOnce(Response.json(pull))
+    .mockResolvedValueOnce(Response.json({ url }, { status: 201 }))
+    .mockResolvedValueOnce(Response.json({ number: 7 }, { status: 201 }))
+  const outcome = await line(
+    'cd /data && mkdir screenshots && ' +
+      "printf '![After](./screenshots/new.png)' > report.md && " +
+      'printf image > screenshots/new.png && ' +
+      'gh pr-artifact publish 14 --body-file report.md --attach ./screenshots/new.png --name walkthrough',
+  )
+  expect(outcome).toEqual([0, 'created\t7\twalkthrough\treport.md\t\n', ''])
+  const [lookup, upload, publish] = send.mock.calls.map(([input, init]) => new Request(input, init))
+  if (!lookup || !upload || !publish) throw new Error('incomplete publish')
+  const endpoint = 'https://api.github.com/repos/o/r/pulls/14'
+  expect([lookup.method, lookup.url]).toEqual(['GET', endpoint])
+  const target = new URL(upload.url)
+  expect([upload.method, target.origin + target.pathname]).toEqual([
+    'POST',
+    'https://uploads.github.com/user-attachments/assets',
+  ])
+  expect(target.searchParams.get('name')).toBe('new.png')
+  expect(target.searchParams.get('repository_id')).toBe('42')
+  expect(await upload.text()).toBe('image')
+  expect([publish.method, publish.url]).toEqual(['PUT', `${endpoint}/artifacts/walkthrough`])
+  expect(await publish.json()).toEqual({
+    type: 'generic',
+    body: `![After](${url})`,
+    commit_oid: sha,
+  })
+})
+
 it('prints the root help and names an unknown topic', async () => {
   const [, root] = await line('gh help | head -1')
   const [, topic] = await line('gh help environment | head -1')

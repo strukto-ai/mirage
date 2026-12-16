@@ -936,6 +936,157 @@ def _pr() -> CommandSpec:
     )
 
 
+def _pr_artifact() -> CommandSpec:
+    pull = Argument(
+        "PULL", metavar="{<pull-request-number> | <pull-request-url>}"
+    )
+    kinds = ("generic", "embedded_html")
+    attach = Argument(
+        "--attach",
+        action="append",
+        metavar="file",
+        help="Attach an image or video file, in '<file>#<image alt text>' format",
+    )
+    return CommandSpec(
+        name="pr-artifact",
+        description="Work with pull request artifacts (preview)",
+        subcommands=(
+            CommandSpec(
+                name="list",
+                aliases=("ls",),
+                description="List artifacts on a pull request (preview)",
+                arguments=(
+                    pull,
+                    REPO,
+                    Argument(
+                        "-L",
+                        "--limit",
+                        type="int",
+                        help="Maximum number of artifacts to fetch",
+                    ),
+                    Argument("--type", choices=kinds, help="Filter by type"),
+                    Argument(
+                        "--commit",
+                        metavar="OID",
+                        help=(
+                            "Select versions for a full commit OID, current, "
+                            "or all (defaults to current)"
+                        ),
+                    ),
+                    JSON,
+                    JQ,
+                    TEMPLATE,
+                ),
+            ),
+            CommandSpec(
+                name="view",
+                description="View a pull request artifact (preview)",
+                arguments=(
+                    Argument(
+                        "ARTIFACT",
+                        nargs="*",
+                        metavar="{<pull-request> <artifact-number> | <artifact-url>}",
+                    ),
+                    REPO,
+                    _flag(
+                        short="-w",
+                        long="--web",
+                        description="Open in a browser (unsupported in Mirage)",
+                    ),
+                    Argument(
+                        "--version",
+                        type="int",
+                        metavar="number",
+                        help="Show the version with this number from the edit history",
+                    ),
+                    JSON,
+                    JQ,
+                    TEMPLATE,
+                ),
+            ),
+            CommandSpec(
+                name="publish",
+                description="Create or update pull request artifacts by name (preview)",
+                arguments=(
+                    pull,
+                    Argument(
+                        "FILE", nargs="*", metavar="[<file>[#<name>]]..."
+                    ),
+                    REPO,
+                    Argument(
+                        "-b", "--body", help="Content for a single document"
+                    ),
+                    BODY_FILE,
+                    Argument("--name", help="Name for a single artifact"),
+                    Argument(
+                        "--type", choices=kinds, help="Type for documents"
+                    ),
+                    Argument(
+                        "--commit",
+                        metavar="OID",
+                        help=(
+                            "Associate with a full commit OID (defaults to the "
+                            "PR head; an explicit empty value is unassociated)"
+                        ),
+                    ),
+                    attach,
+                ),
+            ),
+            CommandSpec(
+                name="edit",
+                description="Edit a pull request artifact (preview)",
+                arguments=(
+                    Argument(
+                        "ARTIFACT",
+                        nargs="*",
+                        metavar=(
+                            "{<pull-request> <artifact-number-or-name> "
+                            "| <artifact-url>}"
+                        ),
+                    ),
+                    REPO,
+                    Argument("-b", "--body", help="New content"),
+                    BODY_FILE,
+                    Argument(
+                        "--commit",
+                        metavar="OID",
+                        help="Associate with a full commit OID",
+                    ),
+                    attach,
+                    Argument(
+                        "--restore-version",
+                        type="int",
+                        metavar="number",
+                        help=(
+                            "Restore the version with this number "
+                            "from the edit history"
+                        ),
+                    ),
+                ),
+            ),
+            CommandSpec(
+                name="delete",
+                description="Delete pull request artifacts (preview)",
+                arguments=(
+                    Argument(
+                        "ARTIFACT",
+                        nargs="*",
+                        metavar=(
+                            "{<pull-request> <artifact-number-or-name>... "
+                            "| <artifact-url>...}"
+                        ),
+                    ),
+                    REPO,
+                    _flag(
+                        long="--yes",
+                        description="Confirm deletion without prompting",
+                    ),
+                ),
+            ),
+        ),
+    )
+
+
 REPO_EDIT_OPTIONS = (
     *(_repo_edit_option(field) for field in REPO_EDIT_FIELDS),
     Argument("--add-topic", action="append", help="Add repository topic"),
@@ -1783,6 +1934,8 @@ _READS = (
     "pr view",
     "pr diff",
     "pr checks",
+    "pr-artifact list",
+    "pr-artifact view",
     "repo list",
     "repo view",
     "release list",
@@ -1826,6 +1979,9 @@ _WRITES = (
     "pr close",
     "pr reopen",
     "pr comment",
+    "pr-artifact publish",
+    "pr-artifact edit",
+    "pr-artifact delete",
     "repo create",
     "repo fork",
     "repo rename",
@@ -2000,6 +2156,7 @@ GH = CLI(
             ),
             _issue(),
             _pr(),
+            _pr_artifact(),
             _repo(),
             _release(),
             _run(),

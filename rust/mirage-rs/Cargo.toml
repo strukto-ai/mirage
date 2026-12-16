@@ -10,7 +10,7 @@ publish = false
 
 [features]
 # The GitHub CLI, which the Python module and its own Wasm module carry.
-gh = []
+gh = ["dep:pulldown-cmark"]
 # pdftotext and pdfinfo, which the Python module and their own Wasm module
 # carry.
 pdf = ["dep:pdf_oxide", "dep:brotli"]
@@ -39,6 +39,7 @@ pdf_oxide = { version = "=0.3.78", default-features = false, features = ["legacy
 num-derive = "0.4"
 num-bigint.workspace = true
 num-traits.workspace = true
+pulldown-cmark = { version = "0.13.6", default-features = false, optional = true }
 regex-automata.workspace = true
 regex-syntax.workspace = true
 sha1.workspace = true

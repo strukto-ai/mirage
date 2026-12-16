@@ -196,6 +196,24 @@ CREATE TABLE "GithubPull" (
 );
 CREATE INDEX "GithubPull_tenant_repo_idx" ON "GithubPull" ("tenant", "repo");
 
+-- Per-pull numbering survives deletion. A deleted artifact keeps its number
+-- with an empty history. A live history is newest first.
+CREATE TABLE "GithubPullArtifact" (
+  "pk" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  "tenant" TEXT NOT NULL,
+  "repo" TEXT NOT NULL,
+  "pullNumber" INTEGER NOT NULL,
+  "id" INTEGER NOT NULL,
+  "number" INTEGER NOT NULL,
+  "name" TEXT NOT NULL,
+  "type" TEXT NOT NULL DEFAULT 'generic',
+  "creator" TEXT NOT NULL,
+  "versionsJson" TEXT NOT NULL,
+  CONSTRAINT "pullArtifacts" FOREIGN KEY ("tenant", "repo") REFERENCES "GithubRepo" ("tenant", "fullName")
+);
+CREATE UNIQUE INDEX "GithubPullArtifact_tenant_repo_pull_number_key" ON "GithubPullArtifact" ("tenant", "repo", "pullNumber", "number");
+CREATE UNIQUE INDEX "GithubPullArtifact_tenant_id_key" ON "GithubPullArtifact" ("tenant", "id");
+
 -- A submitted pull request review. `state` is the vendor's past-tense
 -- spelling (APPROVED, CHANGES_REQUESTED, COMMENTED), which the event the
 -- caller posted (APPROVE, REQUEST_CHANGES, COMMENT) decides.

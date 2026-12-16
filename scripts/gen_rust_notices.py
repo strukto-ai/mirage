@@ -63,6 +63,7 @@ def crate_sections(manifest: str) -> list[str]:
     Args:
         manifest (str): the binding's Cargo.toml, relative to rust/.
     """
+    features = ["--all-features"] if manifest == "mirage-rs/Cargo.toml" else []
     out = subprocess.run(
         [
             "cargo",
@@ -72,6 +73,7 @@ def crate_sections(manifest: str) -> list[str]:
             str(RUST / "about.toml"),
             "--manifest-path",
             str(RUST / manifest),
+            *features,
             str(RUST / "about.hbs"),
         ],
         cwd=RUST,
@@ -137,7 +139,7 @@ def append(
 def main() -> int:
     shared = bundled(crate_sections("ast-grep/Cargo.toml"))
     append(WHEEL, WHEEL_LEAD, "python/Cargo.toml", shared)
-    append(CORE, CORE_LEAD, "pdf-wasm/Cargo.toml", shared)
+    append(CORE, CORE_LEAD, "mirage-rs/Cargo.toml", shared)
     musl = (ROOT / "licenses/third_party/musl.txt").read_text().strip()
     append(FUSE, FUSE_LEAD, "fuse/Cargo.toml", [musl])
     written = ", ".join(str(p.relative_to(ROOT)) for p in (WHEEL, CORE, FUSE))

@@ -14,7 +14,7 @@ A world is a folder of JSONL files, one file per table and one row per line:
 - A `binary` column takes base64 text.
 - A child row names its parent by the parent's key column, or sits in a list under its parent's row.
 
-Schema sha256: `14a8710444cee2e1425d54a0ad1f0e24763dbf9ab7d9c820ea273038bca50e00`. A world that holds another digest in a
+Schema sha256: `07b90249267dc798b3375b0eabc76281698e2c1a20cbbc305ae028d58d215475`. A world that holds another digest in a
 `schema.sha256` file beside its tables is refused.
 
 | File | Table | Key |
@@ -27,6 +27,7 @@ Schema sha256: `14a8710444cee2e1425d54a0ad1f0e24763dbf9ab7d9c820ea273038bca50e00
 | `issues.jsonl` | `GithubIssue` | `pk` |
 | `comments.jsonl` | `GithubComment` | `pk` |
 | `githubPulls.jsonl` | `GithubPull` | `pk` |
+| `githubPullArtifacts.jsonl` | `GithubPullArtifact` | `pk` |
 | `githubReviews.jsonl` | `GithubReview` | `pk` |
 | `githubReviewComments.jsonl` | `GithubReviewComment` | `pk` |
 | `githubReleases.jsonl` | `GithubRelease` | `pk` |
@@ -61,7 +62,7 @@ Table `GithubRepo`; key `fullName`.
 | `pagesJson` | string | no | `""` |  |
 | `seq` | int64 | no |  | its line number unless stated |
 
-A row may nest `branches` (`branches.jsonl`), `files` (`githubFiles.jsonl`), `submodules` (`githubSubmodules.jsonl`), `commits` (`commits.jsonl`), `issues` (`issues.jsonl`), `comments` (`comments.jsonl`), `pulls` (`githubPulls.jsonl`), `reviews` (`githubReviews.jsonl`), `reviewComments` (`githubReviewComments.jsonl`), `releases` (`githubReleases.jsonl`), `workflows` (`workflows.jsonl`), `runs` (`runs.jsonl`), `checks` (`checks.jsonl`), `statuses` (`statuses.jsonl`), `stagedTrees` (`githubStagedTrees.jsonl`), `blobs` (`githubBlobs.jsonl`), `tags` (`githubTags.jsonl`), `tagRefs` (`tags.jsonl`).
+A row may nest `branches` (`branches.jsonl`), `files` (`githubFiles.jsonl`), `submodules` (`githubSubmodules.jsonl`), `commits` (`commits.jsonl`), `issues` (`issues.jsonl`), `comments` (`comments.jsonl`), `pulls` (`githubPulls.jsonl`), `pullArtifacts` (`githubPullArtifacts.jsonl`), `reviews` (`githubReviews.jsonl`), `reviewComments` (`githubReviewComments.jsonl`), `releases` (`githubReleases.jsonl`), `workflows` (`workflows.jsonl`), `runs` (`runs.jsonl`), `checks` (`checks.jsonl`), `statuses` (`statuses.jsonl`), `stagedTrees` (`githubStagedTrees.jsonl`), `blobs` (`githubBlobs.jsonl`), `tags` (`githubTags.jsonl`), `tagRefs` (`tags.jsonl`).
 
 ## `branches.jsonl`
 
@@ -177,6 +178,22 @@ Table `GithubPull`; key `pk`.
 | `createdAt` | string | yes |  |  |
 | `updatedAt` | string | yes |  |  |
 | `seq` | int64 | no |  | its line number unless stated |
+
+## `githubPullArtifacts.jsonl`
+
+Table `GithubPullArtifact`; key `pk`.
+
+| Column | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `pk` | int64 | no |  | numbered when left out |
+| `repo` | string | yes |  | `repos.jsonl` `fullName` |
+| `pullNumber` | int64 | yes |  |  |
+| `id` | int64 | yes |  |  |
+| `number` | int64 | yes |  |  |
+| `name` | string | yes |  |  |
+| `type` | string | no | `"generic"` |  |
+| `creator` | string | yes |  |  |
+| `versionsJson` | string | yes |  |  |
 
 ## `githubReviews.jsonl`
 
@@ -449,6 +466,8 @@ configs:
     data_files: comments.jsonl
   - config_name: githubPulls
     data_files: githubPulls.jsonl
+  - config_name: githubPullArtifacts
+    data_files: githubPullArtifacts.jsonl
   - config_name: githubReviews
     data_files: githubReviews.jsonl
   - config_name: githubReviewComments
@@ -650,6 +669,26 @@ dataset_info:
         dtype: string
       - name: seq
         dtype: int64
+  - config_name: githubPullArtifacts
+    features:
+      - name: pk
+        dtype: int64
+      - name: repo
+        dtype: string
+      - name: pullNumber
+        dtype: int64
+      - name: id
+        dtype: int64
+      - name: number
+        dtype: int64
+      - name: name
+        dtype: string
+      - name: type
+        dtype: string
+      - name: creator
+        dtype: string
+      - name: versionsJson
+        dtype: string
   - config_name: githubReviews
     features:
       - name: pk

@@ -15,6 +15,7 @@ pub(crate) type Pairs = [(String, String)];
 /// repository and branch a checkout would give.
 pub(crate) struct Account {
     pub(crate) host: Host,
+    pub(crate) cwd: String,
     pub(crate) repo: Option<String>,
     pub(crate) branch: Option<String>,
     pub(crate) token_mask: String,

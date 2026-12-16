@@ -196,6 +196,14 @@ pub(crate) enum Request {
         /// `body` goes as it is rather than read as JSON by the host.
         raw_body: bool,
     },
+    /// A Markdown attachment for the installation's GitHub repository.
+    #[cfg(feature = "gh")]
+    UploadAttachment {
+        repository_id: String,
+        name: String,
+        content_type: String,
+        bytes: Vec<u8>,
+    },
     /// A file a command's option names, or standard input as `-`.
     #[cfg(feature = "gh")]
     ReadFile {
@@ -481,6 +489,19 @@ impl Request {
                     }
                     take_payload(data, payload);
                 }
+            }
+            #[cfg(feature = "gh")]
+            Request::UploadAttachment {
+                repository_id,
+                name,
+                content_type,
+                bytes,
+            } => {
+                put("op", "upload_attachment".into());
+                put("repository_id", repository_id.as_str().into());
+                put("name", name.as_str().into());
+                put("content_type", content_type.as_str().into());
+                take_payload(data, bytes);
             }
             #[cfg(feature = "gh")]
             Request::ReadFile { flag, path, option } => {

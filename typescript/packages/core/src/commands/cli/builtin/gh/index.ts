@@ -620,6 +620,117 @@ function pr(): CommandSpec {
   })
 }
 
+function prArtifact(): CommandSpec {
+  const pull = new Argument('PULL', { metavar: '{<pull-request-number> | <pull-request-url>}' })
+  const kinds = ['generic', 'embedded_html']
+  const attach = new Argument('--attach', {
+    action: 'append',
+    metavar: 'file',
+    help: "Attach an image or video file, in '<file>#<image alt text>' format",
+  })
+  return new CommandSpec({
+    name: 'pr-artifact',
+    description: 'Work with pull request artifacts (preview)',
+    subcommands: [
+      new CommandSpec({
+        name: 'list',
+        aliases: ['ls'],
+        description: 'List artifacts on a pull request (preview)',
+        arguments: [
+          REPO,
+          new Argument(['-L', '--limit'], {
+            type: 'int',
+            help: 'Maximum number of artifacts to fetch',
+          }),
+          new Argument('--type', { choices: kinds, help: 'Filter by type' }),
+          new Argument('--commit', {
+            metavar: 'OID',
+            help: 'Select versions for a full commit OID, current, or all (defaults to current)',
+          }),
+          JSON_FIELDS,
+          JQ,
+          TEMPLATE,
+          pull,
+        ],
+      }),
+      new CommandSpec({
+        name: 'view',
+        description: 'View a pull request artifact (preview)',
+        arguments: [
+          REPO,
+          flag({
+            short: '-w',
+            long: '--web',
+            description: 'Open in a browser (unsupported in Mirage)',
+          }),
+          new Argument('--version', {
+            type: 'int',
+            metavar: 'number',
+            help: 'Show the version with this number from the edit history',
+          }),
+          JSON_FIELDS,
+          JQ,
+          TEMPLATE,
+          new Argument('ARTIFACT', {
+            nargs: '*',
+            metavar: '{<pull-request> <artifact-number> | <artifact-url>}',
+          }),
+        ],
+      }),
+      new CommandSpec({
+        name: 'publish',
+        description: 'Create or update pull request artifacts by name (preview)',
+        arguments: [
+          REPO,
+          new Argument(['-b', '--body'], { help: 'Content for a single document' }),
+          BODY_FILE,
+          new Argument('--name', { help: 'Name for a single artifact' }),
+          new Argument('--type', { choices: kinds, help: 'Type for documents' }),
+          new Argument('--commit', {
+            metavar: 'OID',
+            help: 'Associate with a full commit OID (defaults to the PR head; an explicit empty value is unassociated)',
+          }),
+          attach,
+          pull,
+          new Argument('FILE', { nargs: '*', metavar: '[<file>[#<name>]]...' }),
+        ],
+      }),
+      new CommandSpec({
+        name: 'edit',
+        description: 'Edit a pull request artifact (preview)',
+        arguments: [
+          REPO,
+          new Argument(['-b', '--body'], { help: 'New content' }),
+          BODY_FILE,
+          new Argument('--commit', { metavar: 'OID', help: 'Associate with a full commit OID' }),
+          attach,
+          new Argument('--restore-version', {
+            type: 'int',
+            metavar: 'number',
+            help: 'Restore the version with this number from the edit history',
+          }),
+          new Argument('ARTIFACT', {
+            nargs: '*',
+            metavar: '{<pull-request> <artifact-number-or-name> | <artifact-url>}',
+          }),
+        ],
+      }),
+      new CommandSpec({
+        name: 'delete',
+        description: 'Delete pull request artifacts (preview)',
+        arguments: [
+          REPO,
+          flag({ long: '--yes', description: 'Confirm deletion without prompting' }),
+          new Argument('ARTIFACT', {
+            nargs: '*',
+            metavar: '{<pull-request> <artifact-number-or-name>... | <artifact-url>...}',
+          }),
+        ],
+      }),
+    ],
+  })
+}
+
 const HOSTNAME = new Argument(['-h', '--hostname'], {
   help: 'The hostname of the GitHub instance authenticated with',
 })
@@ -1162,6 +1273,8 @@ const READS = [
   'pr view',
   'pr diff',
   'pr checks',
+  'pr-artifact list',
+  'pr-artifact view',
   'repo list',
   'repo view',
   'release list',
@@ -1205,6 +1318,9 @@ const WRITES = [
   'pr close',
   'pr reopen',
   'pr comment',
+  'pr-artifact publish',
+  'pr-artifact edit',
+  'pr-artifact delete',
   'repo create',
   'repo fork',
   'repo rename',
@@ -1348,6 +1464,7 @@ export const GH = new CLI({
       }),
       issue(),
       pr(),
+      prArtifact(),
       repo(),
       release(),
       run(),

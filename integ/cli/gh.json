@@ -269,7 +269,7 @@
       "command": "man gh | sed -n '3,4p;/^SYNOPSIS/,/^$/p'; man gh | sed -n '/^COMMANDS/,$p' | head -6",
       "expect": {
         "exit": 0,
-        "stdout": "NAME\n       gh - GitHub CLI\nSYNOPSIS\n       gh [-h] {auth,help,version\n       (--version),api,issue,pr,repo,release,run,workflow,search,cache,gist,label,org,ruleset\n       (rs),secret,variable} ...\n\nCOMMANDS\n       auth   Manage authentication\n\n       help   Help about any command\n\n       version (--version)\n",
+        "stdout": "NAME\n       gh - GitHub CLI\nSYNOPSIS\n       gh [-h] {auth,help,version (--version),api,issue,pr,pr-\n       artifact,repo,release,run,workflow,search,cache,gist,label,org,ruleset\n       (rs),secret,variable} ...\n\nCOMMANDS\n       auth   Manage authentication\n\n       help   Help about any command\n\n       version (--version)\n",
         "stderr": ""
       }
     },
@@ -2466,7 +2466,7 @@
       "command": "gh help | head -1; gh help repo fork | grep -c -- --default-branch-only; gh help repo nosuch | head -1",
       "expect": {
         "exit": 0,
-        "stdout": "usage: gh [-h] {auth,help,version (--version),api,issue,pr,repo,release,run,workflow,search,cache,gist,label,org,ruleset (rs),secret,variable} ...\n2\nusage: gh repo [-h] {list (ls),clone,view,create (new),fork,rename,edit,delete,archive,sync,unarchive,autolink,deploy-key,gitignore,license} ...\n",
+        "stdout": "usage: gh [-h] {auth,help,version (--version),api,issue,pr,pr-artifact,repo,release,run,workflow,search,cache,gist,label,org,ruleset (rs),secret,variable} ...\n2\nusage: gh repo [-h] {list (ls),clone,view,create (new),fork,rename,edit,delete,archive,sync,unarchive,autolink,deploy-key,gitignore,license} ...\n",
         "stderr": ""
       }
     },
@@ -2493,7 +2493,7 @@
       "expect": {
         "exit": 1,
         "stdout": "group=0\n",
-        "stderr": "Unknown help topic [`nosuch`]\nUsage:  gh <command> <subcommand> [flags]\n\nAvailable commands:\n  api\n  auth\n  cache\n  gist\n  issue\n  label\n  org\n  pr\n  release\n  repo\n  ruleset\n  run\n  search\n  secret\n  variable\n  version\n  workflow\nunknown command \"lizt\" for \"gh pr\"\n\nDid you mean this?\n\tlist\n\nUsage:  gh pr <command> [flags]\n\nAvailable commands:\n  checks\n  close\n  comment\n  create\n  diff\n  edit\n  list\n  lock\n  merge\n  ready\n  reopen\n  revert\n  review\n  status\n  unlock\n  update-branch\n  view\n\n"
+        "stderr": "Unknown help topic [`nosuch`]\nUsage:  gh <command> <subcommand> [flags]\n\nAvailable commands:\n  api\n  auth\n  cache\n  gist\n  issue\n  label\n  org\n  pr\n  pr-artifact\n  release\n  repo\n  ruleset\n  run\n  search\n  secret\n  variable\n  version\n  workflow\nunknown command \"lizt\" for \"gh pr\"\n\nDid you mean this?\n\tlist\n\nUsage:  gh pr <command> [flags]\n\nAvailable commands:\n  checks\n  close\n  comment\n  create\n  diff\n  edit\n  list\n  lock\n  merge\n  ready\n  reopen\n  revert\n  review\n  status\n  unlock\n  update-branch\n  view\n\n"
       }
     },
     {
@@ -3456,6 +3456,318 @@
         "exit": 0,
         "stdout": "# repo-v1\n0\n",
         "stderr": ""
+      }
+    },
+    {
+      "id": "gh_pr_artifact_publish_reads_workspace_files",
+      "seq": 19127937,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "printf '# Review' > /scratch/review.md && printf '<h1>Pass</h1>' > '/scratch/test (1).HTML' && gh pr-artifact publish 14 '/scratch/review.md#Code review' '/scratch/test (1).HTML'",
+      "expect": {
+        "exit": 0,
+        "stdout": "created\t1\tCode review\t/scratch/review.md\t\ncreated\t2\ttest 1.HTML\t/scratch/test (1).HTML\t\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_pr_artifact_list_uses_the_current_head",
+      "seq": 19127938,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "head=$(gh pr view 14 --json headRefOid --jq .headRefOid) && test \"${#head}\" = 40 && test \"$head\" = \"$(gh pr-artifact list 14 --json commitOid --jq '.[].commitOid' | sort -u)\" && gh pr-artifact list 14 | cut -f1-3 | sort",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\tCode review\tgeneric\n2\ttest 1.HTML\tembedded_html\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_pr_artifact_list_filters_before_limit_and_resolves_alias",
+      "seq": 19127939,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh pr-artifact ls https://github.com/integ/repo-cli/pull/14 --type embedded_html -L 1 --json name,number,type,body --jq 'map([.number,.name,.type,.body])'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[[2,\"test 1.HTML\",\"embedded_html\",\"\\u003ch1\\u003ePass\\u003c/h1\\u003e\"]]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_pr_artifact_publish_from_stdin_without_commit",
+      "seq": 19127940,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "printf 'Visible on all commits' | gh pr-artifact publish 14 --name Summary --body-file - --commit '' && gh pr-artifact view 14 3 --json commitOid,name,body",
+      "expect": {
+        "exit": 0,
+        "stdout": "created\t3\tSummary\t-\t\n{\"body\":\"Visible on all commits\",\"commitOid\":null,\"name\":\"Summary\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_pr_artifact_publish_replaces_own_artifact_by_name",
+      "seq": 19127941,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "base=$(gh pr view 14 --json baseRefOid --jq .baseRefOid) && gh pr-artifact publish https://github.com/integ/repo-cli/pull/14 --name 'Code review' --body 'Base report' --commit \"$base\" && gh pr-artifact list 14 --commit \"$base\" --json number,body --jq 'sort_by(.number) | map([.number,.body])'",
+      "expect": {
+        "exit": 0,
+        "stdout": "updated\t1\tCode review\t\t\n[[1,\"Base report\"],[3,\"Visible on all commits\"]]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_pr_artifact_list_selects_head_version_or_latest",
+      "seq": 19127942,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh pr-artifact list 14 --json number,body --jq '.[] | select(.number == 1) | .body'; gh pr-artifact list 14 --commit all --json number,body --jq '.[] | select(.number == 1) | .body'",
+      "expect": {
+        "exit": 0,
+        "stdout": "# Review\nBase report\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_pr_artifact_edit_by_name_preserves_the_commit",
+      "seq": 19127943,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "printf 'Revised' > /scratch/edit.md && gh pr-artifact edit 14 'Code review' --body-file /scratch/edit.md && gh pr-artifact view https://github.com/integ/repo-cli/pull/14/artifacts/1 --json creator,updatedByActor,url,versions --jq '[.creator.login,.updatedByActor.login,.url,(.versions[0].commitOid == .versions[1].commitOid),(.versions | map([.version,.body,.actor.login]))]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "updated\t1\tCode review\t/scratch/edit.md\t\n[\"integ-user\",\"integ-user\",\"https://github.com/integ/repo-cli/pull/14/artifacts/1\",true,[[3,\"Revised\",\"integ-user\"],[2,\"Base report\",\"integ-user\"],[1,\"# Review\",\"integ-user\"]]]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_pr_artifact_view_specific_version",
+      "seq": 19127944,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh pr-artifact view https://github.com/integ/repo-cli/pull/14/artifacts/1 --version 1 | sed -n '1,4p;6p;8p;10,$p'",
+      "expect": {
+        "exit": 0,
+        "stdout": "name:\tCode review\nnumber:\t1\nversion:\t1\ntype:\tgeneric\ncreator:\tinteg-user\nupdated-by:\tinteg-user\nurl:\thttps://github.com/integ/repo-cli/pull/14/artifacts/1\n--\n# Review\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_pr_artifact_edit_by_url_and_number",
+      "seq": 19127945,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "base=$(gh pr view 14 --json baseRefOid --jq .baseRefOid) && gh pr-artifact edit https://github.com/integ/repo-cli/pull/14/artifacts/2 --commit \"$base\" && printf '<p>More</p>' | gh pr-artifact edit 14 2 --body-file - && gh pr-artifact list 14 -R integ/repo-cli --commit \"$base\" --type embedded_html --json body --jq '.[].body'",
+      "expect": {
+        "exit": 0,
+        "stdout": "updated\t2\ttest 1.HTML\t\t\nupdated\t2\ttest 1.HTML\t-\t\n<p>More</p>\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_pr_artifact_restore_committed_version_once",
+      "seq": 19127946,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh pr-artifact edit 14 'Code review' --restore-version 1 && gh pr-artifact edit 14 1 --restore-version 1 && gh api repos/integ/repo-cli/pulls/14/artifacts/1 --jq '[.artifact.body, (.versions | length), (.artifact.commit_oid == .versions[-1].commit_oid)]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "restored\t1\tCode review\t\t\nskipped\t1\tCode review\t\talready matches version 1\n[\"# Review\",4,true]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_pr_artifact_publish_preserves_type",
+      "seq": 19127947,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh pr-artifact publish 14 --type embedded_html --name 'Code review' --body '<p>wrong type</p>'",
+      "expect": {
+        "exit": 1,
+        "stdout": "failed\t\tCode review\t\tArtifact type cannot be changed\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_pr_artifact_validate_every_file_before_publication",
+      "seq": 19127948,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "printf ' ' > /scratch/empty.md && gh pr-artifact publish 14 '/scratch/review.md#Unpublished' /scratch/empty.md",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "failed to read artifact content from /scratch/empty.md: file is empty\n"
+      }
+    },
+    {
+      "id": "gh_pr_artifact_publish_requires_valid_options",
+      "seq": 19127949,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh pr-artifact publish 14 --body report 2>&1 | head -1; gh pr-artifact publish 14 /scratch/review.md --commit abc 2>&1 | head -1; gh pr-artifact publish 14 --name report --type embedded_html --body '<p>report</p>' --attach image.png 2>&1 | head -1",
+      "expect": {
+        "exit": 0,
+        "stdout": "`--name` is required with `--body` or `--body-file -`\n`--commit` must be a full 40 or 64 character lowercase hex OID\n`--attach` can't be used with HTML artifacts\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_pr_artifact_invalid_identifiers_and_conflicting_options",
+      "seq": 19127950,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh pr-artifact list 14 --limit 0 2>&1 | head -1; gh pr-artifact view 14 Summary 2>&1 | head -1; gh pr-artifact view 14 1 --version 2 --json body 2>&1 | head -1; gh pr-artifact edit 14 1 --commit '' 2>&1 | head -1; gh pr-artifact delete 14 1 1 --yes 2>&1 | head -1; gh pr-artifact delete 14 Summary 2>&1 | head -1",
+      "expect": {
+        "exit": 0,
+        "stdout": "invalid limit: 0\ninvalid artifact number: \"Summary\"\nspecify only one of `--version` or `--json`\n`--commit` cannot be blank; the API can't remove a commit association\nduplicate artifact number: 1\n--yes required when not running interactively\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_pr_artifact_view_missing_version",
+      "seq": 19127951,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh pr-artifact view 14 1 --version 99",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "version 99 not found for artifact 1\n"
+      }
+    },
+    {
+      "id": "gh_pr_artifact_delete_by_name_number_and_url",
+      "seq": 19127952,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh pr-artifact delete 14 'Code review' 2 --yes && gh pr-artifact delete https://github.com/integ/repo-cli/pull/14/artifacts/3 --yes && gh pr-artifact list 14 --commit all --json number",
+      "expect": {
+        "exit": 0,
+        "stdout": "[]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_pr_artifact_delete_missing_artifact",
+      "seq": 19127953,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh pr-artifact delete 14 2 --yes",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "2: Not Found\n"
+      }
+    },
+    {
+      "id": "gh_pr_artifact_custom_api_host_refuses_attachment_instead_of_publishing",
+      "seq": 19127954,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "printf '<svg/>' > /scratch/test.svg && gh pr-artifact publish 14 --name demo --body '![Example](test.svg)' --attach /scratch/test.svg",
+      "expect": {
+        "exit": 1,
+        "stdout": "failed\t\tdemo\t\tcould not upload /scratch/test.svg: attaching files is not supported on GitHub Enterprise Server\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_pr_artifact_app_publishes_and_edits_by_name",
+      "seq": 19127955,
+      "targets": [
+        "cli-gh-app"
+      ],
+      "command": "repo=repos/integ/repo-cli && main=$(gh api $repo/git/ref/heads/main --jq .object.sha) && gh api $repo/git/refs -f ref=refs/heads/report -f sha=$main --silent && sha=$(gh api $repo/contents/report.md -X PUT -f branch=report -f message=report -f content=eA== --jq .commit.sha) && pr=$(gh api $repo/pulls -f base=main -f head=report -f title=report --jq .number) && gh pr-artifact publish $pr --name mirage-review --body 'First' --commit $sha && gh pr-artifact edit $pr mirage-review --body 'Second' && gh pr-artifact list $pr --commit $sha --json name,body && gh pr-artifact delete $pr mirage-review --yes",
+      "expect": {
+        "exit": 0,
+        "stdout": "created\t1\tmirage-review\t\t\nupdated\t1\tmirage-review\t\t\n[{\"body\":\"Second\",\"name\":\"mirage-review\"}]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_pr_artifact_keeps_combining_marks_in_file_names",
+      "seq": 19127956,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "printf plain > /scratch/cafe.md && printf accented > /scratch/cafe\u0301.md && gh pr-artifact publish 14 /scratch/cafe.md /scratch/cafe\u0301.md && gh pr-artifact view 'https://github.com/integ/repo-cli/pull/14/artifacts/5?ref=latest#body' --json body --jq .body",
+      "expect": {
+        "exit": 0,
+        "stdout": "created\t4\tcafe.md\t/scratch/cafe.md\t\ncreated\t5\tcafe\u0301.md\t/scratch/cafe\u0301.md\t\naccented\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_pr_artifact_delete_resolves_names_before_any_write",
+      "seq": 19127957,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh pr-artifact delete 14 5 4 cafe.md --yes 2>&1 | head -1; gh pr-artifact delete 14 cafe.md 4 --yes 2>&1 | head -1; gh pr-artifact list 14 --commit all --json number --jq 'map(.number) | sort'",
+      "expect": {
+        "exit": 0,
+        "stdout": "duplicate artifact number: 4\nduplicate artifact number: 4\n[4,5]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_pr_artifact_rejects_overflow_before_an_edit",
+      "seq": 19127958,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh pr-artifact list 14 --limit 9223372036854775808 2>&1 | head -1; gh pr-artifact view 14 4 --version 170141183460469231731687303715884105729 2>&1 | head -1; gh pr-artifact edit 14 4 --restore-version 9223372036854775808 --body changed 2>&1 | head -1; gh pr-artifact view 14 4 --json body,versions --jq '[.body, (.versions | length)]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "invalid argument \"9223372036854775808\" for \"-L, --limit\" flag: strconv.ParseInt: parsing \"9223372036854775808\": value out of range\ninvalid argument \"170141183460469231731687303715884105729\" for \"--version\" flag: strconv.ParseInt: parsing \"170141183460469231731687303715884105729\": value out of range\ninvalid argument \"9223372036854775808\" for \"--restore-version\" flag: strconv.ParseInt: parsing \"9223372036854775808\": value out of range\n[\"plain\",1]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_pr_artifact_restore_refuses_to_drop_a_commit",
+      "seq": 19127959,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh pr-artifact publish 14 --name Loose --body original --commit '' && gh pr-artifact edit 14 6 --restore-version 1 && gh pr-artifact publish 14 --name Loose --body original && gh pr-artifact edit 14 6 --restore-version 1 2>&1 | head -1; gh pr-artifact edit 14 6 --body revised && gh pr-artifact edit 14 6 --restore-version 1 2>&1 | head -1; gh pr-artifact view 14 6 --json body,commitOid,versions --jq '[.body, (.commitOid != null), (.versions | length)]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "created\t6\tLoose\t\t\nskipped\t6\tLoose\t\talready matches version 1\nupdated\t6\tLoose\t\t\ncannot restore version 1: the API can't remove a commit association\nupdated\t6\tLoose\t\t\ncannot restore version 1: the API can't remove a commit association\n[\"revised\",true,3]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_pr_artifact_view_help_discloses_browser_limit",
+      "seq": 19127960,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh pr-artifact view --help | grep -q 'unsupported in Mirage' && gh pr-artifact view 14 4 --web",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "no browser found\n"
       }
     }
   ]

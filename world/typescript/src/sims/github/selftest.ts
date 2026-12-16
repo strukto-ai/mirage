@@ -1464,6 +1464,154 @@ async function diffsSearchAndHistory(at: string): Promise<void> {
   )
 }
 
+async function pullArtifacts(at: string): Promise<void> {
+  const base = `${at}/_run/pull-artifacts`
+  await post(`${base}/reset`, { tenants: [TENANT], fixture: 'v1' })
+  const repo = `${base}/repos/${REPO}`
+  const root = field(field(await get(`${repo}/git/ref/heads/main`), 'object'), 'sha')
+  await post(`${repo}/git/refs`, { ref: 'refs/heads/reports', sha: root })
+  const push = async (name: string) =>
+    send('PUT', `${repo}/contents/${name}`, {
+      message: name,
+      content: Buffer.from(name).toString('base64'),
+      branch: 'reports',
+    })
+  await push('first.txt')
+  const opened = await post(`${repo}/pulls`, { title: 'Checks', head: 'reports', base: 'main' })
+  const pull = `${repo}/pulls/${String(field(opened.body, 'number'))}`
+  const detail = await get(pull)
+  const head = String(field(field(detail, 'head'), 'sha'))
+  const repoId = field(field(field(detail, 'base'), 'repo'), 'id')
+  check('the pull identifies its base repository', typeof repoId === 'number' && repoId > 0)
+  const url = `${pull}/artifacts`
+  const report = `${url}/Review%20notes`
+  const bodies = async (suffix = '') =>
+    ((await get(url + suffix)) as JsonValue[]).map((row) => field(row, 'body'))
+  eq(
+    'artifacts require authentication',
+    (await fetch(url, { headers: { 'x-simworld-tenant': TENANT } })).status,
+    401,
+  )
+  eq(
+    'a missing pull has no artifacts',
+    (await send('GET', `${repo}/pulls/99/artifacts`)).status,
+    404,
+  )
+  eq(
+    'a number is not a publishable name',
+    (await send('PUT', `${url}/7`, { body: 'x' })).status,
+    422,
+  )
+  eq('an empty artifact is refused', (await send('PUT', report, { body: ' ' })).status, 422)
+  eq(
+    'a short commit cannot select versions',
+    (await send('GET', `${url}?commit_oid=123`)).status,
+    422,
+  )
+  const created = await send('PUT', report, { body: 'first', commit_oid: head })
+  eq(
+    'publish by name assigns a number',
+    [created.status, field(created.body, 'number'), field(created.body, 'name')],
+    [201, 1, 'Review notes'],
+  )
+  const edited = await send('PATCH', `${url}/1`, { body: 'checked' })
+  eq('an edit keeps the commit', [edited.status, field(edited.body, 'commit_oid')], [200, head])
+  const replaced = await send('PUT', report, { body: 'fallback' })
+  eq(
+    'a replacement without a commit is unassociated',
+    [replaced.status, field(replaced.body, 'number'), field(replaced.body, 'commit_oid')],
+    [200, 1, null],
+  )
+  const html = { body: '<p>demo</p>', type: 'embedded_html', commit_oid: head }
+  eq('HTML reports can be published', (await send('PUT', `${url}/demo`, html)).status, 201)
+  eq(
+    'omitting the HTML type on replacement conflicts',
+    (await send('PUT', `${url}/demo`, { body: 'other' })).status,
+    409,
+  )
+  eq('an exact match wins over a newer fallback', await bodies(), ['checked', html.body])
+  const listed = await send('GET', `${url}?per_page=1`)
+  check('the next list page keeps the run', listed.link.includes(`${url}?per_page=1&page=2`))
+  const selected = (listed.body as JsonValue[])[0]!
+  eq(
+    'both list timestamps describe the selected version',
+    [field(selected, 'created_at'), field(selected, 'updated_at')],
+    [field(edited.body, 'updated_at'), field(edited.body, 'updated_at')],
+  )
+  await push('second.txt')
+  eq('a new head omits old reports and keeps fallbacks', await bodies(), ['fallback'])
+  eq('a historical commit sees its latest reports', await bodies(`?commit_oid=${head}`), [
+    'checked',
+    html.body,
+  ])
+  eq('all selects the latest of each report', await bodies('?commit_oid=all'), [
+    'fallback',
+    html.body,
+  ])
+  eq('a read by name is refused', (await send('GET', report)).status, 404)
+  const history = await get(`${url}/1?per_page=2`)
+  eq(
+    'history is newest first',
+    [
+      (field(history, 'versions') as JsonValue[]).map((v) => field(v, 'version')),
+      field(history, 'has_next_page'),
+    ],
+    [[3, 2], true],
+  )
+  const last = await get(`${url}/1?per_page=2&page=2`)
+  eq(
+    'history pages keep the current document',
+    [
+      field(field(last, 'artifact'), 'body'),
+      field((field(last, 'versions') as JsonValue[])[0]!, 'body'),
+      field(last, 'has_next_page'),
+    ],
+    ['fallback', 'first', false],
+  )
+  const changed = await send('PATCH', report, { commit_oid: head })
+  eq(
+    'a commit-only edit keeps the content',
+    [changed.status, field(changed.body, 'body')],
+    [200, 'fallback'],
+  )
+  const rows = `${base}/_world/rows/githubPullArtifacts`
+  await send('PATCH', `${rows}?number=1`, { creator: 'other' })
+  eq(
+    'by name a caller cannot edit another author’s document',
+    (await send('PATCH', report, { body: 'x' })).status,
+    404,
+  )
+  eq(
+    'by name a caller cannot delete another author’s document',
+    (await send('DELETE', report)).status,
+    404,
+  )
+  const numbered = await send('PATCH', `${url}/1`, { body: 'new' })
+  eq(
+    'numbered edits keep the creator and identify the editor',
+    [
+      field(field(numbered.body, 'creator'), 'login'),
+      field(field(numbered.body, 'updated_by_actor'), 'login'),
+    ],
+    ['other', 'integ-user'],
+  )
+  eq(
+    'another author can publish under the same name',
+    (await send('PUT', report, { body: 'mine' })).status,
+    201,
+  )
+  await send('PATCH', `${rows}?number=1`, { creator: 'integ-user' })
+  eq('ambiguous names cannot be deleted', (await send('DELETE', report)).status, 409)
+  eq('delete by number removes every version', (await send('DELETE', `${url}/1`)).status, 204)
+  eq('deleted versions are unavailable', (await send('GET', `${url}/1`)).status, 404)
+  eq('a unique name can be deleted', (await send('DELETE', report)).status, 204)
+  eq(
+    'a republished name gets a fresh number',
+    field((await send('PUT', report, { body: 'again' })).body, 'number'),
+    4,
+  )
+}
+
 async function reviewAncestry(at: string): Promise<void> {
   const run = 'review-ancestry'
   const base = `${at}/_run/${run}`
@@ -3011,6 +3159,7 @@ async function main(): Promise<void> {
   const at = sim.endpoint
   try {
     await refIdentity(at)
+    await pullArtifacts(at)
     await reviewAncestry(at)
     await mergeHistory(at)
     await emptyRepository(at)
