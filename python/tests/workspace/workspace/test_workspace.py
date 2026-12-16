@@ -41,7 +41,6 @@ from mirage.execution.ram import RAMExecutionStore
 from mirage.execution.types import LineId, MachineName, MachinePid, ProcessId
 from mirage.machine import MachineHandle
 from mirage.policy.errors import PolicyError
-from mirage.runtime.js.quickjs.runtime import QuickJsRuntime
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.types import (
     FileChangeKind,
@@ -432,20 +431,20 @@ async def test_machines_notify_when_code_execute_changes(
         ws.on_tools_changed(
             lambda: changes.append("code_execute" in ws.tools.names())
         )
-        js = ws.add_machine("js", QuickJsRuntime())
+        runtime = ws.add_machine("py", MontyRuntime())
         with pytest.raises(ValueError, match="duplicate machine"):
-            ws.add_machine("js", QuickJsRuntime())
+            ws.add_machine("py", MontyRuntime())
         with pytest.raises(ValueError, match="no machine"):
             await ws.remove_machine("missing")
         assert changes == [True]
         if fail_close:
             monkeypatch.setattr(
-                js, "close", AsyncMock(side_effect=OSError("failed"))
+                runtime, "close", AsyncMock(side_effect=OSError("failed"))
             )
             with pytest.raises(OSError, match="failed"):
-                await ws.remove_machine("js")
+                await ws.remove_machine("py")
         else:
-            await ws.remove_machine("js")
+            await ws.remove_machine("py")
         assert changes == [True, False]
     finally:
         await ws.close()

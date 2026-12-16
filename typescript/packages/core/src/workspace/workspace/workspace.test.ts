@@ -18,7 +18,6 @@ import { stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.t
 import { setCurrentSession } from '../../context/session_context.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import { MachineHandle } from '../../machine/handle.ts'
-import { QuickJsRuntime } from '../../runtime/js/quickjs/runtime.ts'
 import { MontyRuntime } from '../../runtime/python/monty/index.ts'
 import { functionsCli } from '../../commands/cli/functions/index.ts'
 import { onLog } from '../../test-utils.ts'
@@ -354,15 +353,15 @@ describe('session tools', () => {
       ws.onToolsChanged(() => {
         changes.push(ws.tools.names().includes('code_execute'))
       })
-      const js = ws.addMachine('js', new QuickJsRuntime())
-      expect(() => ws.addMachine('js', new QuickJsRuntime())).toThrow(/duplicate machine/)
+      const runtime = ws.addMachine('py', new MontyRuntime())
+      expect(() => ws.addMachine('py', new MontyRuntime())).toThrow(/duplicate machine/)
       await expect(ws.removeMachine('missing')).rejects.toThrow(/no machine/)
       expect(changes).toEqual([true])
       if (failClose) {
-        vi.spyOn(js, 'close').mockRejectedValueOnce(new Error('failed'))
-        await expect(ws.removeMachine('js')).rejects.toThrow('failed')
+        vi.spyOn(runtime, 'close').mockRejectedValueOnce(new Error('failed'))
+        await expect(ws.removeMachine('py')).rejects.toThrow('failed')
       } else {
-        await ws.removeMachine('js')
+        await ws.removeMachine('py')
       }
       expect(changes).toEqual([true, false])
     },
