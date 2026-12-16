@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 
-use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CowStr, Event, LinkType, Options, Parser, Tag, TagEnd};
 
 use super::super::accessor::read_cli_file;
 use crate::core::github::client::{Account, Failure, Result, usage, value};
@@ -118,45 +118,50 @@ fn decode(raw: &str) -> Vec<u8> {
     path
 }
 
-/// Locate just the source path of a destination accepted by the parser.
-/// The URL may have Markdown escapes. Keep titles, queries, fragments and
-/// the block quote markers on continuation lines exactly as written.
-fn source_path(tail: &str, end: usize, url: &str) -> Range<usize> {
+/// Match the decoded path against its spelling in the Markdown source.
+/// Stop at the end of the path even if the next character is an escaped
+/// or entity-encoded query or fragment delimiter.
+fn source_path(tail: &str, end: usize, url: &str) -> Option<Range<usize>> {
     let mut text = tail.trim_start_matches([' ', '\t']);
     if text.starts_with(['\r', '\n']) {
         text = text.trim_start_matches(['\r', '\n', ' ', '\t', '>']);
     }
-    let angle = text.starts_with('<');
-    if angle {
-        text = &text[1..];
+    let mut raw = text.strip_prefix('<').unwrap_or(text);
+    let start = end - raw.len();
+    let mut path = url.split(['?', '#']).next()?;
+    if raw.starts_with(path) {
+        return Some(start..start + path.len());
     }
-    let start = end - text.len();
-    let path = url.split(['?', '#']).next().unwrap_or("");
-    if text.starts_with(path) {
-        return start..start + path.len();
-    }
-    let mut depth = 0;
-    let mut escaped = false;
-    for (i, ch) in text.bytes().enumerate() {
-        if !escaped {
-            match ch {
-                b'#' if text[..i].ends_with('&')
-                    && text
-                        .as_bytes()
-                        .get(i + 1)
-                        .is_some_and(|c| c.is_ascii_digit() || matches!(c, b'x' | b'X')) => {}
-                b'?' | b'#' => return start..start + i,
-                b'>' if angle => return start..start + i,
-                b'(' if !angle => depth += 1,
-                b')' if !angle && depth > 0 => depth -= 1,
-                b')' if !angle => return start..start + i,
-                _ if !angle && ch.is_ascii_whitespace() => return start..start + i,
-                _ => {}
-            }
+    while !path.is_empty() {
+        if let Some(rest) = raw.strip_prefix('\\')
+            && rest.starts_with(|ch: char| ch.is_ascii_punctuation())
+        {
+            raw = rest;
+        } else if let Some((entity, rest)) = character_reference(raw)
+            && let Some(after) = path.strip_prefix(entity.as_ref())
+        {
+            path = after;
+            raw = rest;
+            continue;
         }
-        escaped = !escaped && ch == b'\\';
+        let ch = path.chars().next()?;
+        raw = raw.strip_prefix(ch)?;
+        path = &path[ch.len_utf8()..];
     }
-    start..end
+    Some(start..end - raw.len())
+}
+
+/// Use the same entity decoder as the link parser, restricted to a single
+/// candidate so a title or later link cannot contribute bytes to the path.
+fn character_reference(raw: &str) -> Option<(CowStr<'_>, &str)> {
+    let body = raw.strip_prefix('&')?;
+    let end = body.find(|c: char| !c.is_ascii_alphanumeric() && c != '#')?;
+    let rest = body[end..].strip_prefix(';')?;
+    let token = &raw[..end + 2];
+    Parser::new(token).find_map(|event| match event {
+        Event::Text(value) if value.as_ref() != token => Some((value, rest)),
+        _ => None,
+    })
 }
 
 fn definition_tail(text: &str) -> Option<&str> {
@@ -201,8 +206,10 @@ fn destinations(text: &str, mut found: impl FnMut(Range<usize>, &str)) {
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH,
     );
     for (_, def) in parser.reference_definitions().iter() {
-        if let Some(tail) = definition_tail(&text[def.span.clone()]) {
-            found(source_path(tail, def.span.end, &def.dest), &def.dest);
+        if let Some(tail) = definition_tail(&text[def.span.clone()])
+            && let Some(path) = source_path(tail, def.span.end, &def.dest)
+        {
+            found(path, &def.dest);
         }
     }
     let mut links = Vec::new();
@@ -229,8 +236,9 @@ fn destinations(text: &str, mut found: impl FnMut(Range<usize>, &str)) {
                 if let Some((LinkType::Inline, url)) = links.pop()
                     && let Some(tail) = text.get(previous..span.end)
                     && let Some((_, dest)) = tail.split_once("](")
+                    && let Some(path) = source_path(dest, span.end, &url)
                 {
-                    found(source_path(dest, span.end, &url), &url);
+                    found(path, &url);
                 }
             }
             _ => {}
@@ -393,6 +401,7 @@ mod tests {
             (b"/w/a.png".to_vec(), 1),
             (b"/w/chart.svg".to_vec(), 2),
             (b"/w/img#1.png".to_vec(), 3),
+            (b"/w/demo(1).png".to_vec(), 4),
         ]);
         for (span, _) in links(&doc, b"/w", &paths).into_iter().rev() {
             doc.body.replace_range(span, "URL");
@@ -406,6 +415,20 @@ mod tests {
             rewrite(r"[A](a\.png#view) [B](a&#46;png?x=1) [C](a.png\#panel)"),
             r"[A](URL#view) [B](URL?x=1) [C](URL\#panel)"
         );
+    }
+
+    #[test]
+    fn escaped_paths_and_suffixes_keep_their_original_markdown() {
+        for suffix in [r"\#page", r"\?v=42", "&#35;page", "&#x3f;v=42", "&num;page"] {
+            assert_eq!(
+                rewrite(&format!(r"[A](demo\(1\).png{suffix})")),
+                format!("[A](URL{suffix})")
+            );
+            assert_eq!(
+                rewrite(&format!("[ref]: <demo&#40;1&#41;.png{suffix}>")),
+                format!("[ref]: <URL{suffix}>")
+            );
+        }
     }
 
     #[test]
