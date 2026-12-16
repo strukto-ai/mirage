@@ -228,6 +228,81 @@ async def test_outline_lists_each_language_s_structure(repo):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,stdout,stderr",
+    [
+        (
+            "ast-grep outline polyglot/Counter.java polyglot/meter.go",
+            "polyglot/Counter.java\n"
+            "1: public class Counter {\n"
+            "     method: read\n     constructor: Counter\n     field: value\n"
+            "8: interface Reader {}\n\n"
+            "polyglot/meter.go\n"
+            " 3: type Meter struct {\n      field: value\n"
+            " 7: type Reader interface {\n      method: Value\n"
+            "11: func (m Meter) Value() int { return m.value }\n"
+            "12: func Report() { println(7) }\n",
+            "",
+        ),
+        (
+            "ast-grep outline polyglot",
+            "polyglot/Counter.java\nclass: Counter\n\n"
+            "polyglot/meter.go\nstruct: Meter\ninterface: Reader\n"
+            "function: Report\nmethod: Value\n\n"
+            "polyglot/sample.ts\nfunction: main\n",
+            "",
+        ),
+        (
+            "ast-grep run --lang java -p 'return $VALUE;' polyglot/Counter.java",
+            "polyglot/Counter.java:5:        return value;\n",
+            "",
+        ),
+        (
+            "ast-grep run --lang go -p 'println($VALUE)' polyglot",
+            "polyglot/meter.go:12:func Report() { println(7) }\n",
+            "",
+        ),
+        (
+            "ast-grep run --lang golang -p 'println($VALUE)' -r 'print($VALUE)' "
+            "-U polyglot/meter.go && tail -n 1 polyglot/meter.go",
+            "func Report() { print(7) }\n",
+            "Applied 1 changes\n",
+        ),
+        (
+            "ast-grep scan -r rules/returns.yml --report-style short polyglot",
+            "polyglot/Counter.java:5:9: warning[returns]: found\n",
+            "",
+        ),
+    ],
+    ids=[
+        "outline-files",
+        "outline-folder",
+        "java",
+        "go",
+        "golang-rewrite",
+        "scan",
+    ],
+)
+async def test_java_and_go(repo, line, stdout, stderr):
+    assert await shell(
+        repo,
+        "mkdir -p polyglot && "
+        "printf 'public class Counter {\\n    private int value;\\n"
+        "    public Counter(int value) { this.value = value; }\\n"
+        "    public int read() {\\n        return value;\\n    }\\n}\\n"
+        "interface Reader {}\\n' > polyglot/Counter.java && "
+        "printf 'package demo\\n\\ntype Meter struct {\\n    value int\\n}\\n\\n"
+        "type Reader interface {\\n    Value() int\\n}\\n\\n"
+        "func (m Meter) Value() int { return m.value }\\n"
+        "func Report() { println(7) }\\n' > polyglot/meter.go && "
+        "cp src/a.ts polyglot/sample.ts && "
+        "printf '%s\\n' '{id: returns, language: Java, severity: warning, "
+        'message: found, rule: {pattern: "return $VALUE;"}}\' > rules/returns.yml',
+    ) == (0, "", "")
+    assert await shell(repo, line) == (0, stdout, stderr)
+
+
+@pytest.mark.asyncio
 async def test_two_outlines_are_a_blank_line_apart(repo):
     # As ast-grep 0.51.3 prints them.
     assert await shell(repo, "ast-grep outline src/b.py src/a.ts") == (
@@ -619,13 +694,13 @@ async def test_an_error_answers_with_ast_grep_s_block(
     "line,stderr",
     [
         (
-            "ast-grep run -p x -l Go src",
-            "ast-grep: unsupported language: Go\n",
+            "ast-grep run -p x -l Kotlin src",
+            "ast-grep: unsupported language: Kotlin\n",
         ),
         (
-            "ast-grep scan --inline-rules '{id: x, language: golang, "
+            "ast-grep scan --inline-rules '{id: x, language: kt, "
             "rule: {pattern: a}}' src",
-            "ast-grep: unsupported language: golang\n",
+            "ast-grep: unsupported language: kt\n",
         ),
         (
             "printf 'x' > tool.sh && ast-grep run -p x tool.sh",

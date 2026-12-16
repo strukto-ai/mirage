@@ -2,12 +2,12 @@
 title: "ast-grep CLI for AI Agents"
 sidebarTitle: ast-grep
 icon: code
-description: "Search, scan, outline and rewrite JavaScript, TypeScript, Python and Rust files on Mirage mounts with ast-grep, installed as one of the workspace's CLIs."
+description: "Search, scan, outline and rewrite Go, Java, JavaScript, Markdown, Python, Rust and TypeScript files with ast-grep."
 ---
 
 import License from '/snippets/cli/license/ast-grep.mdx'
 
-Mirage runs the [ast-grep 0.51.3 Rust engine](https://github.com/ast-grep/ast-grep/releases/tag/0.51.3) on JavaScript, JSX, TypeScript, TSX, Python and Rust. It loads project configuration, rules and source files through the session’s VFS. Rewrites use the same write permissions as other shell commands. Python installations need the `mirage-ai[ast-grep]` extra.
+Mirage runs the [ast-grep 0.51.3 Rust engine](https://github.com/ast-grep/ast-grep/releases/tag/0.51.3) on Go, Java, JavaScript, JSX, Markdown, Python, Rust, TypeScript and TSX. It loads project configuration, rules and source files through the session’s VFS. Rewrites use the same write permissions as other shell commands. Python installations need the `mirage-ai[ast-grep]` extra.
 
 ```yaml
 tools:
@@ -21,7 +21,7 @@ command_limits:
   "ast-grep scan": {walk_limit: 200}
 ```
 
-The CLI’s `config.max_memory` sets the Rust engine’s WebAssembly memory ceiling for `run`, `scan`, and `outline`. It defaults to 16 MiB. Set it in bytes or with a size such as `32MB`. The engine starts at 6.25 MiB and grows in 64 KiB pages up to the smaller of the configured ceiling and the available workspace budget. The host runtime, compiled modules, and concurrent requests also use isolate memory.
+The CLI’s `config.max_memory` sets the Rust engine’s WebAssembly memory ceiling for `run`, `scan`, and `outline`. It defaults to 16 MiB. Set it in bytes or with a size such as `32MB`. The engine starts at 110 pages (6.875 MiB), which is also the minimum `max_memory`, and grows in 64 KiB pages up to the smaller of the configured ceiling and the available workspace budget. The host runtime, compiled modules, and concurrent requests also use isolate memory.
 
 The setting belongs to each installation. The workspace API accepts the same `tools` block in the `config` object of `POST /v1/workspaces`. To register the CLI in an existing workspace:
 

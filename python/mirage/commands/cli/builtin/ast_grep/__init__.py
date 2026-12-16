@@ -98,6 +98,9 @@ from mirage.workspace.files import Files
 logger = logging.getLogger(__name__)
 
 LANGUAGES = {
+    "go": "Go",
+    "golang": "Go",
+    "java": "Java",
     "javascript": "JavaScript",
     "js": "JavaScript",
     "jsx": "JavaScript",
@@ -112,6 +115,8 @@ LANGUAGES = {
     "tsx": "Tsx",
 }
 EXTENSIONS = {
+    ".go": "Go",
+    ".java": "Java",
     ".js": "JavaScript",
     ".jsx": "JavaScript",
     ".mjs": "JavaScript",
@@ -143,8 +148,6 @@ UNBUNDLED_EXTENSIONS = frozenset(
         "cu",
         "ino",
         "cs",
-        "go",
-        "java",
         "kt",
         "ktm",
         "kts",
@@ -212,13 +215,10 @@ UNBUNDLED_LANGUAGES = frozenset(
         "dart",
         "ex",
         "elixir",
-        "go",
-        "golang",
         "hs",
         "haskell",
         "hcl",
         "html",
-        "java",
         "json",
         "kotlin",
         "kt",
@@ -490,7 +490,7 @@ LANG = Argument(
     "-l",
     "--lang",
     metavar="LANG",
-    help="JavaScript, Markdown, Python, Rust, TypeScript or TSX",
+    help="Go, Java, JavaScript, Markdown, Python, Rust, TypeScript or TSX",
 )
 CONFIG = Argument(
     "-c",
