@@ -28,6 +28,7 @@ import {
   ErrorCode,
   ReadResourceRequestSchema,
   type CallToolResult,
+  type ServerCapabilities,
   type Tool,
 } from '@modelcontextprotocol/sdk/types.js'
 
@@ -211,7 +212,7 @@ function mcpServer(): Server {
   }
   const server = new Server(
     { name: 'integ-items', title: 'Integ Items', version: '1.0.0' },
-    { capabilities: capabilities as ConstructorParameters<typeof Server>[1]['capabilities'] },
+    { capabilities: capabilities as ServerCapabilities },
   )
   server.fallbackRequestHandler = (request) => {
     if (request.method === 'skills/list') return Promise.resolve({ skills: SKILLS })

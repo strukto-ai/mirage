@@ -108,6 +108,17 @@ describe('metadata', () => {
     ])
   })
 
+  it.each([
+    ['https://user:pass@h.example/mcp', 'https://h.example'],
+    ['https://H.example:443/mcp', 'https://h.example'],
+    ['http://h.example:8080/mcp', 'http://h.example:8080'],
+    ['http://[::1]:9/mcp', 'http://[::1]:9'],
+  ])('names the origin of %s without credentials', (url, origin) => {
+    expect(resourceMetadataUrls(url).at(-1)).toBe(
+      `${origin}/.well-known/oauth-protected-resource`,
+    )
+  })
+
   it('is tried as OAuth, then OpenID Connect', () => {
     expect(serverMetadataUrls('https://accounts.google.com/')).toEqual([
       'https://accounts.google.com/.well-known/oauth-authorization-server',

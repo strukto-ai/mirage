@@ -121,6 +121,21 @@ def test_resource_metadata_is_tried_under_the_path_then_the_origin():
     ]
 
 
+@pytest.mark.parametrize(
+    "url, origin",
+    [
+        ("https://user:pass@h.example/mcp", "https://h.example"),
+        ("https://H.example:443/mcp", "https://h.example"),
+        ("http://h.example:8080/mcp", "http://h.example:8080"),
+        ("http://[::1]:9/mcp", "http://[::1]:9"),
+    ],
+)
+def test_metadata_urls_name_the_origin_without_credentials(url, origin):
+    assert resource_metadata_urls(url)[-1] == (
+        f"{origin}/.well-known/oauth-protected-resource"
+    )
+
+
 def test_server_metadata_is_tried_as_oauth_then_openid():
     assert server_metadata_urls("https://accounts.google.com/") == [
         "https://accounts.google.com/.well-known/oauth-authorization-server",

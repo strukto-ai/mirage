@@ -153,8 +153,18 @@ def token_answer(body: bytes) -> tuple[str, float, str | None]:
 
 
 def _origin_and_path(url: str) -> tuple[str, str]:
+    """A URL's origin, without the credentials it may carry, and its
+    path without a trailing slash; a scheme's default port is left out."""
     parts = urlsplit(url)
-    return f"{parts.scheme}://{parts.netloc}", parts.path.rstrip("/")
+    host = parts.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    port = parts.port
+    if port is not None and port != {"http": 80, "https": 443}.get(
+        parts.scheme
+    ):
+        host = f"{host}:{port}"
+    return f"{parts.scheme}://{host}", parts.path.rstrip("/")
 
 
 def resource_metadata_urls(url: str) -> list[str]:
