@@ -20,6 +20,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable
 
+from mirage.concurrency.limiter import FirstDone, owned_task
 from mirage.execution.base import ExecutionStore
 from mirage.execution.errors import WorkspaceHeldError
 from mirage.execution.job.constants import (
@@ -114,6 +115,42 @@ def _held_consoles(fields: RecordFields | None) -> set[str]:
         return set()
     listed = {entry["console"] for entry in fields.get("jobs", {}).values()}
     return listed | set(fields.get("disowned", {}))
+
+
+async def _hold_cancels(work: asyncio.Future[int]) -> bool:
+    """Wait until ``work`` ends, holding off the cancels its caller's task
+    takes meanwhile (``uncancel``), so that ``_take_cancel`` delivers
+    them once what ``work`` set up is in place. ``work`` itself is never
+    cancelled by them.
+
+    Args:
+        work (asyncio.Future[int]): the step a cancel must not split.
+
+    Returns:
+        bool: whether a cancel was held.
+    """
+    current = asyncio.current_task()
+    held = False
+    while not work.done():
+        try:
+            await FirstDone([work])
+        except asyncio.CancelledError:
+            if current is None:
+                raise
+            current.uncancel()
+            held = True
+    return held
+
+
+def _take_cancel(held: bool) -> None:
+    """Deliver a cancel ``_hold_cancels`` held, at the task's next wait.
+
+    Args:
+        held (bool): whether one was held.
+    """
+    current = asyncio.current_task()
+    if held and current is not None:
+        current.cancel()
 
 
 class JobTable:
@@ -454,8 +491,8 @@ class JobTable:
             traits=traits,
         )
         line, group = process.record.line, process.record.group
-        try:
-            job_id = await self._allocate(
+        allocation = owned_task(
+            self._allocate(
                 session_id,
                 _list_entry(
                     Job(
@@ -472,12 +509,21 @@ class JobTable:
                     self.daemon,
                 ),
             )
+        )
+        # The job's process exists already, as a fork's child does, so a
+        # signal the launching shell takes meanwhile (timeout's INT) waits
+        # until the job is in place and the shell has it.
+        held = await _hold_cancels(allocation)
+        try:
+            job_id = allocation.result()
         except BaseException:
-            # A cancel can land after the store took the entry but before
-            # its answer did; the entry names a job no runner will start.
+            # A cancel can reach the store's own call after it took the
+            # entry but before its answer did; the entry names a job no
+            # runner will start.
             process.terminate()
             ready.set()
             await self._remove(session_id, {name}, give_back=True)
+            _take_cancel(held)
             raise
         try:
             console = JobConsole(self.store.console(name))
@@ -502,6 +548,7 @@ class JobTable:
             process.terminate()
             ready.set()
             await self._remove(session_id, {name}, give_back=True)
+            _take_cancel(held)
             raise
         job.process = process
         self._jobs.setdefault(session_id, {})[job_id] = job
@@ -519,6 +566,7 @@ class JobTable:
             lambda _: plane._job_tables.pop(pid, None)
         )
         self._keep_checking()
+        _take_cancel(held)
         return job
 
     async def load(self, job: JobHandle) -> None:

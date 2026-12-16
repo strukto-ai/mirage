@@ -1097,6 +1097,47 @@ async def test_a_launch_cancelled_after_its_write_leaves_no_entry():
     await table.kill_all()
 
 
+class _ParkedListWrite(RAMExecutionStore):
+    """A job store whose list writes park until the test opens the gate,
+    as a slow Redis reply does."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.parked = asyncio.Event()
+        self.gate = asyncio.Event()
+
+    async def cas_set(
+        self, session_id: str, fields: RecordFields, expected_generation: int
+    ) -> bool:
+        self.parked.set()
+        await self.gate.wait()
+        return await super().cas_set(session_id, fields, expected_generation)
+
+
+# The job's process exists before the store answers, as a fork's child
+# does, so a signal the launching shell takes then (timeout's INT) ends
+# the shell once the job is in place and leaves the job running.
+@pytest.mark.asyncio
+async def test_a_launch_cancelled_while_the_store_answers_keeps_its_job():
+    store = _ParkedListWrite()
+    table = JobTable(store)
+    launch = asyncio.ensure_future(
+        table.submit("sleep 30", _run_forever, "/", session_id="s")
+    )
+    await store.parked.wait()
+    launch.cancel()
+    await asyncio.sleep(0)
+    store.gate.set()
+    with pytest.raises(asyncio.CancelledError):
+        await launch
+    (job,) = table.list_jobs("s")
+    assert job.state is JobState.RUNNING
+    assert job.process is not None and not job.process.task.done()
+    stored = await store.load("s")
+    assert stored is not None and list(stored["jobs"]) == ["1"]
+    await table.kill_all()
+
+
 @pytest.mark.asyncio
 async def test_a_restore_never_hides_a_job_that_holds_its_number():
     store = RAMExecutionStore()
