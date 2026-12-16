@@ -104,6 +104,29 @@ def test_a_nullable_file_list_takes_its_option_again_for_each_file():
     ]
 
 
+def test_a_nullable_31_file_is_still_a_file():
+    one = {"type": ["string", "null"], "format": "binary"}
+    many = {"type": ["array", "null"], "items": one}
+    body = {"type": "object", "properties": {"one": one, "many": many}}
+    paths = {
+        "/mail": {
+            "post": {
+                "operationId": "send",
+                "description": "s",
+                "requestBody": {
+                    "content": {"multipart/form-data": {"schema": body}}
+                },
+            }
+        }
+    }
+    cli = build_cli(build_source({"openapi": "3.1.0", "paths": paths}))
+    leaf = cli.spec.subcommands[0]
+    assert [(a.names, a.type, a.action) for a in leaf.arguments] == [
+        (("--one",), "path", "store"),
+        (("--many",), "path", "append"),
+    ]
+
+
 def test_building_an_input_with_no_option_name_is_refused():
     paths = {
         "/search": {

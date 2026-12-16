@@ -162,13 +162,15 @@ SPEC: dict[str, Any] = {
                                     "constructor": {
                                         "type": "string",
                                         "format": "binary",
-                                    }
+                                    },
+                                    "notes": {"type": "string"},
                                 },
                             },
                             "encoding": {
                                 "constructor": {
                                     "contentType": "image/*, image/png"
-                                }
+                                },
+                                "notes": {"contentType": "text/csv"},
                             },
                         }
                     }

@@ -358,8 +358,10 @@ next page in this order:
 6. a `starting_after` parameter, set to the last record's `id`.
 
 A page a URL names is sent the first page's header and cookie parameters,
-and the parameters in that URL's query become where the run stands, so a
-page found by a later value continues from it.
+and the parameters in that URL's query become where the run stands, read
+back the way a request writes them (a list's repeated or joined values, a
+`content` parameter's JSON), so a page found by a later value continues from
+it; an object parameter keeps its value.
 
 The run ends at an empty page, at `has_more: false`, at a missing, empty or
 repeated next value, at a next URL it followed before, at a page that is not

@@ -181,17 +181,17 @@ async function everyPage(
   for (let count = 0; count < limit; count += 1) {
     if (seen !== null && seen.length === answer.body.length && startsWith(answer.body, seen)) break
     seen = answer.body
-    let page: JsonValue
+    let page: JsonValue = null
+    let parsed = true
     try {
       page = JSON.parse(new TextDecoder().decode(answer.body)) as JsonValue
     } catch (error) {
       logger.debug?.(`${operation.name}: a page is not JSON; stopping: ${String(error)}`)
-      chunks.push(answer.body)
-      break
+      parsed = false
     }
-    const records = recordsOf(page)
+    const records = parsed ? recordsOf(page) : null
     if (count > 0 && records !== null && records.length === 0) break
-    const line = ENCODER.encode(`${compactJsonText(page)}\n`)
+    const line = parsed ? ENCODER.encode(`${compactJsonText(page)}\n`) : answer.body
     chunks.push(line)
     printed += line.length
     if (printed > MAX_REPLY) {
@@ -201,11 +201,14 @@ async function everyPage(
       )
       return [concat(chunks), result]
     }
+    if (!parsed) break
     const following = nextPage(operation, args, page, answer.headers)
     if (following === null || count + 1 === limit) break
     try {
       if (following.url !== null) {
-        url = new URL(following.url, url).toString()
+        const target = new URL(following.url, url)
+        target.hash = ''
+        url = target.toString()
         if (followed.has(url)) break
         followed.add(url)
         args = argumentsAt(operation, args, url)

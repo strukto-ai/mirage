@@ -245,7 +245,7 @@ describe('an OpenAPI body or page beyond JSON', () => {
   it('sends a file part as the type its encoding names, under any field name', async () => {
     const { ws, fake } = await installed()
     await ws.shell("printf 'png' > /data/me.png")
-    const result = await ws.shell('items set-avatar --constructor /data/me.png')
+    const result = await ws.shell("items set-avatar --constructor /data/me.png --notes 'a,b'")
     const sent = fake.requests.at(-1)
     if (sent === undefined) throw new Error('no request')
     expect([result.exitCode, result.stderrText]).toEqual([0, ''])
@@ -254,6 +254,9 @@ describe('an OpenAPI body or page beyond JSON', () => {
       `--${boundary}\r\n` +
         'Content-Disposition: form-data; name="constructor"; filename="me.png"\r\n' +
         'Content-Type: image/png\r\n\r\npng\r\n' +
+        `--${boundary}\r\n` +
+        'Content-Disposition: form-data; name="notes"\r\n' +
+        'Content-Type: text/csv\r\n\r\na,b\r\n' +
         `--${boundary}--\r\n`,
     )
   })

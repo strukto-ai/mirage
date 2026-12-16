@@ -15,7 +15,7 @@ import json
 import logging
 import posixpath
 import re
-from urllib.parse import urljoin
+from urllib.parse import urldefrag, urljoin
 
 from mirage.accessor.openapi import OpenAPIAccessor
 from mirage.commands.cli.openapi.constants import (
@@ -143,15 +143,17 @@ async def _every_page(
         if answer.body == seen:
             break
         seen = answer.body
+        parsed = True
         try:
             page: JsonValue = json.loads(answer.body)
         except ValueError:
             logger.debug("%s: a page is not JSON; stopping", operation.name)
-            out += answer.body
+            parsed = False
+        if parsed and count > 0 and records_of(page) == []:
             break
-        if count > 0 and records_of(page) == []:
-            break
-        out += f"{compact_json_text(page)}\n".encode()
+        out += (
+            f"{compact_json_text(page)}\n".encode() if parsed else answer.body
+        )
         if len(out) > MAX_REPLY:
             _, result = _refuse(
                 f"{operation.name}: the pages passed {MAX_REPLY} bytes; "
@@ -159,12 +161,14 @@ async def _every_page(
                 1,
             )
             return bytes(out), result
+        if not parsed:
+            break
         following = next_page(operation, arguments, page, answer.headers)
         if following is None or count + 1 == limit:
             break
         try:
             if following.url is not None:
-                url = urljoin(url, following.url)
+                url = urldefrag(urljoin(url, following.url)).url
                 if url in followed:
                     break
                 followed.add(url)

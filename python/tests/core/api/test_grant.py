@@ -99,14 +99,15 @@ def test_an_mcp_token_request_names_its_resource():
     )
 
 
+@pytest.mark.parametrize("echoed", ["r%2Bsecret", "r%2bsecret"])
 @pytest.mark.asyncio
-async def test_a_refusal_echoing_the_encoded_token_is_masked():
+async def test_a_refusal_echoing_the_encoded_token_is_masked(echoed):
     routes: dict[str, tuple[int, JsonValue]] = {
         "/token": (
             400,
             {
                 "error": "invalid_grant",
-                "error_description": "refresh r%2Bsecret expired",
+                "error_description": f"refresh {echoed} expired",
             },
         )
     }
@@ -223,7 +224,7 @@ async def test_discovery_falls_back_to_the_origin_and_openid_metadata():
         ),
         "/tenant/.well-known/openid-configuration": (
             200,
-            {"token_endpoint": "{origin}/token"},
+            {"issuer": "{origin}/tenant", "token_endpoint": "{origin}/token"},
         ),
     }
     async with served(routes) as origin:
@@ -242,6 +243,7 @@ async def test_discovery_falls_back_to_the_origin_and_openid_metadata():
     [
         ("{origin}/", "{origin}", True),
         ("{origin}", "https://elsewhere.example", False),
+        ("{origin}", None, False),
     ],
 )
 @pytest.mark.asyncio
@@ -255,7 +257,8 @@ async def test_metadata_counts_only_for_the_issuer_the_resource_named(
         ),
         "/.well-known/oauth-authorization-server": (
             200,
-            {"issuer": issuer, "token_endpoint": "{origin}/token"},
+            {"token_endpoint": "{origin}/token"}
+            | ({} if issuer is None else {"issuer": issuer}),
         ),
     }
     async with served(routes) as origin:
@@ -282,7 +285,10 @@ async def test_a_discovered_endpoint_over_plain_http_gets_no_credentials():
         ),
         "/.well-known/oauth-authorization-server": (
             200,
-            {"token_endpoint": "http://auth.example/token"},
+            {
+                "issuer": "{origin}",
+                "token_endpoint": "http://auth.example/token",
+            },
         ),
     }
     async with served(routes) as origin:
@@ -330,6 +336,7 @@ async def test_a_later_grant_from_the_config_starts_from_the_rotated_token():
         token_url=f"http://127.0.0.1:{runner.addresses[0][1]}/token",
     )
     try:
+        earlier = GrantTokenManager(oauth)
         first = GrantTokenManager(oauth)
         try:
             assert await first.get_token() == "access-2"
@@ -340,6 +347,10 @@ async def test_a_later_grant_from_the_config_starts_from_the_rotated_token():
             assert await later.get_token() == "access-3"
         finally:
             await later.close()
+        try:
+            assert await earlier.get_token() == "access-4"
+        finally:
+            await earlier.close()
     finally:
         await runner.cleanup()
 

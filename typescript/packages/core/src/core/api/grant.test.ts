@@ -150,7 +150,10 @@ describe('metadata', () => {
         200,
         { authorization_servers: ['{origin}/tenant'] },
       ],
-      '/tenant/.well-known/openid-configuration': [200, { token_endpoint: '{origin}/token' }],
+      '/tenant/.well-known/openid-configuration': [
+        200,
+        { issuer: '{origin}/tenant', token_endpoint: '{origin}/token' },
+      ],
     }
     await served(routes, async (origin) => {
       const grant = new GrantTokenManager({ client_id: 'c', client_secret: 's' }, `${origin}/mcp`)
@@ -161,6 +164,7 @@ describe('metadata', () => {
   it.each([
     ['{origin}/', '{origin}', true],
     ['{origin}', 'https://elsewhere.example', false],
+    ['{origin}', null, false],
   ])(
     'counts metadata only for the issuer the resource named (%s, %s)',
     async (named, issuer, found) => {
@@ -168,7 +172,7 @@ describe('metadata', () => {
         '/.well-known/oauth-protected-resource': [200, { authorization_servers: [named] }],
         '/.well-known/oauth-authorization-server': [
           200,
-          { issuer, token_endpoint: '{origin}/token' },
+          { token_endpoint: '{origin}/token', ...(issuer === null ? {} : { issuer }) },
         ],
       }
       await served(routes, async (origin) => {
@@ -184,7 +188,7 @@ describe('metadata', () => {
       '/.well-known/oauth-protected-resource': [200, { authorization_servers: ['{origin}'] }],
       '/.well-known/oauth-authorization-server': [
         200,
-        { token_endpoint: 'http://auth.example/token' },
+        { issuer: '{origin}', token_endpoint: 'http://auth.example/token' },
       ],
     }
     await served(routes, async (origin) => {
@@ -228,8 +232,10 @@ describe('metadata', () => {
       token_url: `http://127.0.0.1:${String(port)}/token`,
     }
     try {
+      const earlier = new GrantTokenManager(oauth)
       expect(await new GrantTokenManager(oauth).getToken()).toBe('access-2')
       expect(await new GrantTokenManager(oauth).getToken()).toBe('access-3')
+      expect(await earlier.getToken()).toBe('access-4')
     } finally {
       await new Promise<void>((resolve) => {
         server.close(() => {
@@ -314,23 +320,26 @@ describe('a refusal', () => {
     expect(described(body)).toBe(said)
   })
 
-  it('masks a refusal that echoes the encoded token', async () => {
-    const routes: Record<string, [number, unknown]> = {
-      '/token': [400, { error: 'invalid_grant', error_description: 'refresh r%2Bsecret expired' }],
-    }
-    await served(routes, async (origin) => {
-      const grant = new GrantTokenManager({
-        client_id: 'c',
-        refresh_token: 'r+secret',
-        token_url: `${origin}/token`,
+  it.each(['r%2Bsecret', 'r%2bsecret'])(
+    'masks a refusal that echoes the token as %s',
+    async (echoed) => {
+      const routes: Record<string, [number, unknown]> = {
+        '/token': [400, { error: 'invalid_grant', error_description: `refresh ${echoed} expired` }],
+      }
+      await served(routes, async (origin) => {
+        const grant = new GrantTokenManager({
+          client_id: 'c',
+          refresh_token: 'r+secret',
+          token_url: `${origin}/token`,
+        })
+        const error = await grant.getToken().then(
+          () => null,
+          (caught: unknown) => caught as Error,
+        )
+        expect(error?.message).not.toContain('secret')
       })
-      const error = await grant.getToken().then(
-        () => null,
-        (caught: unknown) => caught as Error,
-      )
-      expect(error?.message).not.toContain('secret')
-    })
-  })
+    },
+  )
 
   it('quotes its error and masks the secrets', async () => {
     const routes: Record<string, [number, unknown]> = {

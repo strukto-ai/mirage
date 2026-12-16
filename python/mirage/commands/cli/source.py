@@ -113,9 +113,9 @@ def _beside(
     target: Mapping[str, JsonValue], own: Mapping[str, JsonValue]
 ) -> dict[str, JsonValue]:
     """A ref's target with the keys written beside the ref: their
-    ``properties`` and ``required`` joined with the target's (a property
-    both declare kept as ``allOf`` of the two), any other key kept over
-    the target's."""
+    ``properties``, ``required`` and ``allOf`` joined with the target's (a
+    property both declare kept as ``allOf`` of the two), any other key
+    kept over the target's."""
     merged = {**target, **own}
     theirs, ours = target.get("properties"), own.get("properties")
     if isinstance(theirs, dict) and isinstance(ours, dict):
@@ -133,6 +133,9 @@ def _beside(
             *needed,
             *(key for key in wanted if key not in needed),
         ]
+    first, then = target.get("allOf"), own.get("allOf")
+    if isinstance(first, list) and isinstance(then, list):
+        merged["allOf"] = [*first, *then]
     return merged
 
 
@@ -225,7 +228,7 @@ def flattened(schema: Mapping[str, JsonValue]) -> Mapping[str, JsonValue]:
 
 def _inlined(root: Mapping[str, JsonValue], prop: JsonValue) -> JsonValue:
     """A property's own ``$ref``, or ``allOf`` of one schema, read in
-    place, its own keys (a description) kept over the target's; the
+    place, its own keys joined with the target's (``_beside``); the
     property itself when it has neither or they point nowhere."""
     if not isinstance(prop, dict):
         return prop
@@ -234,7 +237,7 @@ def _inlined(root: Mapping[str, JsonValue], prop: JsonValue) -> JsonValue:
         target = _pointed(root, every[0])
         if target is None:
             return prop
-        return {**target, **{k: v for k, v in prop.items() if k != "allOf"}}
+        return _beside(target, {k: v for k, v in prop.items() if k != "allOf"})
     if "$ref" in prop:
         return _pointed(root, prop) or prop
     return prop

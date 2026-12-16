@@ -41,6 +41,44 @@ describe('flattened', () => {
     expect(flattened(schema)).toBe(schema)
   })
 
+  it('joins the allOf lists on both sides of a $ref', () => {
+    const needs = (name: string) => ({
+      type: 'object',
+      properties: { [name]: { type: 'string' } },
+      required: [name],
+    })
+    const out = flattened({
+      $defs: { Base: { type: 'object', allOf: [needs('x')] } },
+      $ref: '#/$defs/Base',
+      allOf: [needs('y')],
+    })
+    expect([Object.keys(out.properties as object), out.required]).toEqual([
+      ['x', 'y'],
+      ['x', 'y'],
+    ])
+  })
+
+  it('keeps both sides of a property allOf of one', () => {
+    const out = flattened({
+      type: 'object',
+      $defs: {
+        Base: { type: 'object', properties: { x: { type: 'string' } }, required: ['x'] },
+      },
+      properties: {
+        p: {
+          allOf: [{ $ref: '#/$defs/Base' }],
+          properties: { y: { type: 'string' } },
+          required: ['y'],
+        },
+      },
+    })
+    const p = (out.properties as Record<string, Record<string, unknown>>).p
+    expect([Object.keys(p?.properties as object), p?.required]).toEqual([
+      ['x', 'y'],
+      ['x', 'y'],
+    ])
+  })
+
   it('reads a property allOf of one in place', () => {
     const schema = {
       type: 'object',

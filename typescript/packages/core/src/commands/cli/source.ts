@@ -96,9 +96,9 @@ export function inputsNote(strings: readonly string[] = []): string {
  * around a cycle.
  */
 /**
- * A ref's target with the keys written beside the ref: their `properties` and
- * `required` joined with the target's (a property both declare kept as
- * `allOf` of the two), any other key kept over the target's.
+ * A ref's target with the keys written beside the ref: their `properties`,
+ * `required` and `allOf` joined with the target's (a property both declare
+ * kept as `allOf` of the two), any other key kept over the target's.
  */
 function beside(
   target: Readonly<Record<string, JsonValue>>,
@@ -123,6 +123,9 @@ function beside(
   if (Array.isArray(needed) && Array.isArray(wanted)) {
     merged.required = [...needed, ...wanted.filter((key) => !needed.includes(key))]
   }
+  const first = target.allOf
+  const then = own.allOf
+  if (Array.isArray(first) && Array.isArray(then)) merged.allOf = [...first, ...then]
   return merged
 }
 
@@ -156,8 +159,8 @@ function pointed(
 
 /**
  * A property's own `$ref`, or `allOf` of one schema, read in place, its own
- * keys (a description) kept over the target's; the property itself when it
- * has neither or they point nowhere.
+ * keys joined with the target's (`beside`); the property itself when it has
+ * neither or they point nowhere.
  */
 function inlined(root: Readonly<Record<string, JsonValue>>, prop: JsonValue): JsonValue {
   if (!isRecord(prop)) return prop
@@ -165,7 +168,7 @@ function inlined(root: Readonly<Record<string, JsonValue>>, prop: JsonValue): Js
   if (Array.isArray(every) && every.length === 1) {
     const target = pointed(root, every[0])
     if (target === null) return prop
-    return { ...target, ...Object.fromEntries(Object.entries(prop).filter(([k]) => k !== 'allOf')) }
+    return beside(target, Object.fromEntries(Object.entries(prop).filter(([k]) => k !== 'allOf')))
   }
   if ('$ref' in prop) return pointed(root, prop) ?? prop
   return prop

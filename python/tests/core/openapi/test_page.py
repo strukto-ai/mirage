@@ -124,6 +124,40 @@ def test_a_followed_url_moves_the_arguments_it_carries():
     ) == {"offset": 2, "limit": 2, "q": "b"}
 
 
+def test_a_followed_url_moves_lists_and_json_as_requests_write_them():
+    ints = {"type": "array", "items": {"type": "integer"}}
+    texts = {"type": ["array", "null"], "items": {"type": "string"}}
+    flag = {"application/json": {"schema": {"type": "boolean"}}}
+    parameters = [
+        {"name": "ids", "in": "query", "schema": ints},
+        {"name": "tags", "in": "query", "explode": False, "schema": texts},
+        {"name": "f", "in": "query", "content": flag},
+        {"name": "o", "in": "query", "schema": {"type": "object"}},
+    ]
+    document = {
+        "openapi": "3.1.0",
+        "paths": {"/x": {"get": {"summary": "s", "parameters": parameters}}},
+    }
+    op = build_source(document).operations[0]
+    before = {"ids": [1], "tags": ["old"], "f": True, "o": {"a": "1"}}
+    url = "https://h/x?ids=3&ids=4&tags=a,b&f=false&o=z"
+    assert arguments_at(op, before, url) == {
+        "ids": [3, 4],
+        "tags": ["a", "b"],
+        "f": False,
+        "o": {"a": "1"},
+    }
+
+
+def test_a_page_count_is_numbered_from_the_first_page_not_the_default():
+    op = _list(("page", {"type": "integer", "minimum": 1, "default": 2}))
+    body = {"items": [1], "page": 2, "total_pages": 2}
+    assert next_page(op, {}, body, {}) is None
+    assert next_page(op, {}, {**body, "page": 1}, {}) == NextPage(
+        arguments={"page": 2}
+    )
+
+
 def test_a_null_or_repeated_cursor_ends():
     op = _list("cursor", ("page", INT))
     assert next_page(op, {}, {"data": [1], "next_cursor": None}, {}) is None

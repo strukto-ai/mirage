@@ -302,7 +302,9 @@ async def test_a_multipart_file_field_sends_a_workspace_file():
 async def test_a_file_part_takes_the_type_its_encoding_names():
     async with installed() as (ws, fake):
         await ws.shell("printf 'png' > /data/me.png")
-        result = await ws.shell("items set-avatar --constructor /data/me.png")
+        result = await ws.shell(
+            "items set-avatar --constructor /data/me.png --notes 'a,b'"
+        )
         sent = fake.requests[-1]
     assert (result.exit_code, result.stderr) == (0, None)
     boundary = sent["headers"]["content-type"].split("boundary=")[1]
@@ -311,6 +313,9 @@ async def test_a_file_part_takes_the_type_its_encoding_names():
         'Content-Disposition: form-data; name="constructor"; '
         'filename="me.png"\r\n'
         "Content-Type: image/png\r\n\r\npng\r\n"
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="notes"\r\n'
+        "Content-Type: text/csv\r\n\r\na,b\r\n"
         f"--{boundary}--\r\n"
     )
 

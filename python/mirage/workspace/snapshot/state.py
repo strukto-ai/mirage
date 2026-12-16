@@ -352,7 +352,14 @@ def cli_snapshot(install: CLIInstall | MCPInstall) -> dict[str, Any]:
                     OpenAPIKey.PATH: op.path,
                     OpenAPIKey.INPUT_SCHEMA: dict(op.input_schema),
                     OpenAPIKey.BINDINGS: [
-                        [b.key, b.location, b.name, b.style, b.explode]
+                        [
+                            b.key,
+                            b.location,
+                            b.name,
+                            b.style,
+                            b.explode,
+                            b.content_type,
+                        ]
                         for b in op.bindings
                     ],
                     OpenAPIKey.BODY: op.body,

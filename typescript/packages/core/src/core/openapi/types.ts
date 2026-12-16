@@ -36,6 +36,8 @@ export interface OpenAPIBinding {
   readonly style: string | null
   /** Whether a list or object spreads over several keys (`form`) or values (`simple`). */
   readonly explode: boolean
+  /** The media type a multipart part is sent as, from its property's `encoding.contentType`; absent or null for the part's own default. */
+  readonly contentType?: string | null
 }
 
 /**

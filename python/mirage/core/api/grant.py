@@ -16,6 +16,7 @@ import base64
 import json
 import logging
 import math
+import re
 from collections.abc import Callable
 from urllib.parse import quote, urlsplit
 
@@ -232,8 +233,8 @@ def issuer_of(body: bytes) -> str:
 
 def token_endpoint_of(body: bytes, issuer: str | None = None) -> str:
     """The token endpoint an authorization server's metadata names; with
-    ``issuer``, only from metadata that names that issuer, or none, as RFC
-    8414 asks, a trailing slash aside: Google's resource metadata names
+    ``issuer``, only from metadata that names that issuer, as RFC 8414
+    asks, a trailing slash aside: Google's resource metadata names
     ``https://accounts.google.com/``, its own the issuer without it.
 
     Args:
@@ -245,14 +246,11 @@ def token_endpoint_of(body: bytes, issuer: str | None = None) -> str:
     """
     document = _object_of(body, "server metadata")
     named = document.get("issuer")
-    if (
-        issuer is not None
-        and isinstance(named, str)
-        and named.rstrip("/") != issuer.rstrip("/")
+    if issuer is not None and (
+        not isinstance(named, str) or named.rstrip("/") != issuer.rstrip("/")
     ):
         raise OAuthGrantError(
-            f"the authorization server metadata names issuer {named}, "
-            f"not {issuer}"
+            f"the authorization server metadata does not name issuer {issuer}"
         )
     endpoint = document.get("token_endpoint")
     if not isinstance(endpoint, str) or not endpoint:
@@ -267,7 +265,8 @@ class GrantTokenManager(TokenManager):
     refresh token while one is held, at the configured token endpoint or
     the one ``resource``'s metadata names (RFC 9728, then RFC 8414). A
     rotated refresh token replaces the configured one for the process's
-    life, in every manager made from that config.
+    life, in every manager made from that config, read again before each
+    refresh so a manager picks up a rotation another one made.
 
     Args:
         oauth (OAuthConfig): the credentials.
@@ -353,12 +352,25 @@ class GrantTokenManager(TokenManager):
 
     def _secrets(self) -> list[str]:
         """Every credential the grant sends, as held and as the form
-        encodes it, so an error that echoes either form is masked."""
+        encodes it, its escapes in either case, so an error that echoes
+        any of these spellings is masked."""
         held = [self.refresh_token or ""]
         for secret in (self.oauth.client_secret, self.oauth.refresh_token):
             if secret is not None:
                 held.append(secret.get_secret_value())
-        return [form for text in held for form in (text, _encoded(text))]
+        return [
+            form
+            for text in held
+            for form in (
+                text,
+                _encoded(text),
+                re.sub(
+                    r"%[0-9A-F]{2}",
+                    lambda m: m.group().lower(),
+                    _encoded(text),
+                ),
+            )
+        ]
 
     async def refresh_pair(self) -> tuple[str, float]:
         """A new access token and its life. A redirect is refused, not
@@ -370,6 +382,10 @@ class GrantTokenManager(TokenManager):
                 or answered without a token.
         """
         url = await self.endpoint()
+        if self.configured is not None:
+            self.refresh_token = _ROTATED.get(
+                self.configured, self.refresh_token
+            )
         headers, body = token_request(
             self.oauth, self.refresh_token, self.resource
         )

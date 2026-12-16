@@ -179,7 +179,9 @@ def _parts_of(
         if binding.location != "body":
             continue
         if binding.style == "file":
-            media = _file_type(schemas.get(binding.key))
+            media = binding.content_type or _file_type(
+                schemas.get(binding.key)
+            )
             parts.extend(
                 OpenAPIPart(binding.name, data, filename, media)
                 for filename, data in files.get(binding.key, ())
@@ -192,7 +194,11 @@ def _parts_of(
             isinstance(item, (dict, list)) for item in value
         ):
             parts.extend(
-                OpenAPIPart(binding.name, scalar(item).encode())
+                OpenAPIPart(
+                    binding.name,
+                    scalar(item).encode(),
+                    content_type=binding.content_type,
+                )
                 for item in value
                 if item is not None
             )
@@ -201,11 +207,17 @@ def _parts_of(
                 OpenAPIPart(
                     binding.name,
                     compact_json_text(value).encode(),
-                    content_type=JSON_MEDIA,
+                    content_type=binding.content_type or JSON_MEDIA,
                 )
             )
         else:
-            parts.append(OpenAPIPart(binding.name, scalar(value).encode()))
+            parts.append(
+                OpenAPIPart(
+                    binding.name,
+                    scalar(value).encode(),
+                    content_type=binding.content_type,
+                )
+            )
     return tuple(parts)
 
 

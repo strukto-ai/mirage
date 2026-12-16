@@ -479,27 +479,20 @@ def _part_type(encoding: Any) -> str | None:
     return None
 
 
-def _typed_file(schema: Any, media: str) -> dict[str, Any]:
-    """A file property's schema with the part type its encoding names as
-    its ``contentMediaType``, which the request sends the part as; a list
-    of files takes it on its items."""
-    typed = _doc_of(schema)
-    if typed.get("type") == "array":
-        typed["items"] = _typed_file(typed.get("items"), media)
-    else:
-        typed["contentMediaType"] = media
-    return typed
-
-
 def _is_file(schema: Any) -> bool:
     """Whether a multipart property is a file: a binary string
     (``format: binary``, or 3.1's ``contentMediaType`` with no
-    ``contentEncoding``), or a list of them."""
+    ``contentEncoding``), or a list of them; a 3.1 type list that also
+    allows ``null`` reads as its one other type."""
     if not isinstance(schema, Mapping):
         return False
-    if schema.get("type") == "array":
+    kind = schema.get("type", "string")
+    if isinstance(kind, list):
+        others = [item for item in kind if item != "null"]
+        kind = others[0] if len(others) == 1 else None
+    if kind == "array":
         return _is_file(schema.get("items"))
-    return schema.get("type", "string") == "string" and (
+    return kind == "string" and (
         schema.get("format") == "binary"
         or ("contentMediaType" in schema and "contentEncoding" not in schema)
     )
@@ -662,24 +655,16 @@ def _operation(
         for prop, value in schema["properties"].items():
             if _is_file(value):
                 styles[("body", prop)] = ("file", False)
-                part_type = _part_type(encodings.get(prop))
-                if part_type is not None:
-                    part_types[prop] = part_type
+            part_type = _part_type(encodings.get(prop))
+            if part_type is not None:
+                part_types[prop] = part_type
     if media is not None and body_kind(media[0]) != "raw":
         schema = _doc_of((media[1] or {}).get("schema"))
         needed = bool(body.get("required"))
         if _flattens(schema):
             wanted = set(schema.get("required") or ()) if needed else set()
             entries += [
-                (
-                    prop,
-                    "body",
-                    prop,
-                    _typed_file(value, part_types[prop])
-                    if prop in part_types
-                    else value,
-                    prop in wanted,
-                )
+                (prop, "body", prop, value, prop in wanted)
                 for prop, value in schema["properties"].items()
             ]
         else:
@@ -716,6 +701,18 @@ def _operation(
     ]
     if required_keys:
         input_schema["required"] = required_keys
+    bindings: list[OpenAPIBinding] = []
+    for key, location, own, _, _ in entries:
+        style, explode = styles.get(
+            (location, own),
+            ("form", True)
+            if location == "body" and is_form(kind)
+            else (None, False),
+        )
+        content_type = part_types.get(own) if location == "body" else None
+        bindings.append(
+            OpenAPIBinding(key, location, own, style, explode, content_type)
+        )
     return OpenAPIOperation(
         name=name,
         operation_id=operation_id,
@@ -723,20 +720,7 @@ def _operation(
         method=method.upper(),
         path=path,
         input_schema=input_schema,
-        bindings=tuple(
-            OpenAPIBinding(
-                key,
-                location,
-                own,
-                *styles.get(
-                    (location, own),
-                    ("form", True)
-                    if location == "body" and is_form(kind)
-                    else (None, False),
-                ),
-            )
-            for key, location, own, _, _ in entries
-        ),
+        bindings=tuple(bindings),
         body=kind,
     )
 

@@ -179,8 +179,8 @@ export function issuerOf(body: Uint8Array): string {
 
 /**
  * The token endpoint an authorization server's metadata names; with `issuer`,
- * only from metadata that names that issuer, or none, as RFC 8414 asks, a
- * trailing slash aside: Google's resource metadata names
+ * only from metadata that names that issuer, as RFC 8414 asks, a trailing
+ * slash aside: Google's resource metadata names
  * `https://accounts.google.com/`, its own the issuer without it.
  */
 export function tokenEndpointOf(body: Uint8Array, issuer: string | null = null): string {
@@ -188,12 +188,9 @@ export function tokenEndpointOf(body: Uint8Array, issuer: string | null = null):
   const named = document.issuer
   if (
     issuer !== null &&
-    typeof named === 'string' &&
-    named.replace(/\/+$/, '') !== issuer.replace(/\/+$/, '')
+    (typeof named !== 'string' || named.replace(/\/+$/, '') !== issuer.replace(/\/+$/, ''))
   ) {
-    throw new OAuthGrantError(
-      `the authorization server metadata names issuer ${named}, not ${issuer}`,
-    )
+    throw new OAuthGrantError(`the authorization server metadata does not name issuer ${issuer}`)
   }
   const endpoint = document.token_endpoint
   if (typeof endpoint !== 'string' || endpoint === '') {
@@ -213,7 +210,8 @@ const ROTATED = new Map<string, string>()
  * while one is held, at the configured token endpoint or the one `resource`'s
  * metadata names (RFC 9728, then RFC 8414). A rotated refresh token replaces
  * the configured one for the process's life, in every manager made from that
- * config.
+ * config, read again before each refresh so a manager picks up a rotation
+ * another one made.
  */
 export class GrantTokenManager extends TokenManager {
   readonly oauth: z.infer<typeof OAuthConfig>
@@ -282,14 +280,22 @@ export class GrantTokenManager extends TokenManager {
     return this.tokenUrl
   }
 
-  /** Every credential the grant sends, as held and as the form encodes it, so an error that echoes either form is masked. */
+  /**
+   * Every credential the grant sends, as held and as the form encodes it, its
+   * escapes in either case, so an error that echoes any of these spellings is
+   * masked.
+   */
   private secrets(): string[] {
     const held = [
       this.refreshToken ?? '',
       this.oauth.client_secret ?? '',
       this.oauth.refresh_token ?? '',
     ]
-    return held.flatMap((text) => [text, encoded(text)])
+    return held.flatMap((text) => [
+      text,
+      encoded(text),
+      encoded(text).replace(/%[0-9A-F]{2}/g, (escape) => escape.toLowerCase()),
+    ])
   }
 
   /**
@@ -299,6 +305,9 @@ export class GrantTokenManager extends TokenManager {
    */
   protected async refreshPair(): Promise<[string, number]> {
     const url = await this.endpoint()
+    if (this.configured !== null) {
+      this.refreshToken = ROTATED.get(this.configured) ?? this.refreshToken
+    }
     const [headers, body] = tokenRequest(this.oauth, this.refreshToken, this.resource)
     let answer: ApiResponse
     try {

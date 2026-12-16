@@ -29,6 +29,9 @@ import {
   TOTAL_PAGE_KEYS,
 } from './constants.ts'
 import type { OpenAPIBinding, OpenAPIOperation } from './types.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.openapi.page')
 
 /** Where the next page is: a URL the answer named (possibly relative to the page's), or the same call with one argument changed. */
 export interface NextPage {
@@ -139,26 +142,62 @@ function* scalars(page: JsonValue, depth = 0): Generator<[string, JsonValue]> {
 }
 
 /**
- * The arguments a followed page URL stands at: each scalar query param it
- * carries in place of the run's, a whole number where the param is numeric,
- * so a later page the arguments advance continues from that page rather
- * than from the first.
+ * The arguments a followed page URL stands at: each query param it carries in
+ * place of the run's, read back the way the request writes it, so a later
+ * page the arguments advance continues from that page rather than from the
+ * first. An object keeps the run's value.
  */
 export function argumentsAt(
   operation: OpenAPIOperation,
   args: Readonly<Record<string, JsonValue>>,
   url: string,
 ): Record<string, JsonValue> {
-  const carried = new URL(url).searchParams
+  const query = new URL(url).searchParams
   const moved: Record<string, JsonValue> = { ...args }
   for (const binding of operation.bindings) {
-    const text = carried.get(binding.name)
-    if (binding.location !== 'query' || text === null) continue
-    const schema = schemaOf(operation, binding.key)
-    if (schema.type === 'array' || schema.type === 'object') continue
-    moved[binding.key] = numeric(schema) && /^-?\d+$/.test(text) ? Number(text) : text
+    const texts = query.getAll(binding.name)
+    const last = texts.at(-1)
+    if (binding.location !== 'query' || last === undefined) continue
+    const value = carried(binding, schemaOf(operation, binding.key), texts, last)
+    if (value !== undefined) moved[binding.key] = value
   }
   return moved
+}
+
+/**
+ * The value a query param's texts stand for: JSON for one written as
+ * `content`; for a list, each repeated value, or the one value split as its
+ * style joins it; else the last text, a whole number where the param is
+ * numeric. Undefined for an object.
+ */
+function carried(
+  binding: OpenAPIBinding,
+  schema: Readonly<Record<string, JsonValue>>,
+  texts: string[],
+  last: string,
+): JsonValue | undefined {
+  if (binding.style === 'json') {
+    try {
+      return JSON.parse(last) as JsonValue
+    } catch (error) {
+      logger.debug?.(`${binding.name}: a carried value is not JSON`, error)
+      return last
+    }
+  }
+  const kinds = Array.isArray(schema.type) ? schema.type : [schema.type]
+  if (kinds.includes('object')) return undefined
+  if (!kinds.includes('array')) return numberOrText(schema, last)
+  const separator =
+    binding.style === 'spaceDelimited' ? ' ' : binding.style === 'pipeDelimited' ? '|' : ','
+  const items =
+    binding.style === 'form' && binding.explode ? texts : last === '' ? [] : last.split(separator)
+  const item = schema.items
+  const itemSchema = item !== null && typeof item === 'object' && !Array.isArray(item) ? item : {}
+  return items.map((text) => numberOrText(itemSchema, text))
+}
+
+function numberOrText(schema: Readonly<Record<string, JsonValue>>, text: string): JsonValue {
+  return numeric(schema) && /^-?\d+$/.test(text) ? Number(text) : text
 }
 
 /** Whether a page says it is the last: `has_more: false` or alike. */
@@ -275,9 +314,10 @@ function first(page: JsonValue, keys: ReadonlySet<string>): number | null {
 }
 
 /**
- * The next page number, while the body's page count, if any, has more: from
- * the page the body says it is, else the argument, else the parameter's
- * default, else its minimum, else 1.
+ * The next page number, while the body's last page, or its page count, if
+ * any, has more: from the page the body says it is, else the argument, else
+ * the parameter's default, else its first page (0 when its minimum is 0, else
+ * 1), from which a count is numbered.
  */
 function pageNumber(
   operation: OpenAPIOperation,
@@ -289,10 +329,11 @@ function pageNumber(
   const binding = query.find((b) => PAGE_PARAMS.has(norm(b.name)))
   if (binding === undefined) return null
   const schema = schemaOf(operation, binding.key)
-  const start = numberOf(schema.default) ?? (numberOf(schema.minimum) === 0 ? 0 : 1)
-  const current = first(page, PAGE_KEYS) ?? numberOf(args[binding.key]) ?? start
+  const origin = numberOf(schema.minimum) === 0 ? 0 : 1
+  const current =
+    first(page, PAGE_KEYS) ?? numberOf(args[binding.key]) ?? numberOf(schema.default) ?? origin
   const total = first(page, TOTAL_PAGE_KEYS)
-  const last = first(page, LAST_PAGE_KEYS) ?? (total === null ? null : total - 1 + start)
+  const last = first(page, LAST_PAGE_KEYS) ?? (total === null ? null : total - 1 + origin)
   if (last !== null && current + 1 > last) return null
   if (last === null && records === null) return null
   return { url: null, arguments: { ...args, [binding.key]: current + 1 } }

@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import json
+import logging
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
@@ -35,6 +37,8 @@ from mirage.core.openapi.constants import (
 )
 from mirage.core.openapi.types import OpenAPIBinding, OpenAPIOperation
 from mirage.types import JsonValue
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -175,31 +179,70 @@ def arguments_at(
     arguments: Mapping[str, JsonValue],
     url: str,
 ) -> dict[str, JsonValue]:
-    """The arguments a followed page URL stands at: each scalar query
-    param it carries in place of the run's, a whole number where the
-    param is numeric, so a later page the arguments advance continues
-    from that page rather than from the first.
+    """The arguments a followed page URL stands at: each query param it
+    carries in place of the run's, read back the way the request writes
+    it, so a later page the arguments advance continues from that page
+    rather than from the first. An object keeps the run's value.
 
     Args:
         operation (OpenAPIOperation): the operation.
         arguments (Mapping[str, JsonValue]): the run's arguments.
         url (str): the page's URL.
     """
-    carried = dict(parse_qsl(urlsplit(url).query, keep_blank_values=True))
+    pairs = parse_qsl(urlsplit(url).query, keep_blank_values=True)
     moved = dict(arguments)
     for binding in operation.bindings:
-        if binding.location != "query" or binding.name not in carried:
+        texts = [text for name, text in pairs if name == binding.name]
+        if binding.location != "query" or not texts:
             continue
-        schema = _schema_of(operation, binding.key)
-        if schema.get("type") in ("array", "object"):
-            continue
-        text = carried[binding.name]
-        moved[binding.key] = (
-            int(text)
-            if _numeric(schema) and re.fullmatch(r"-?\d+", text)
-            else text
-        )
+        value = _carried(binding, _schema_of(operation, binding.key), texts)
+        if value is not None:
+            moved[binding.key] = value
     return moved
+
+
+def _carried(
+    binding: OpenAPIBinding,
+    schema: Mapping[str, JsonValue],
+    texts: list[str],
+) -> "JsonValue | None":
+    """The value a query param's texts stand for: JSON for one written as
+    ``content``; for a list, each repeated value, or the one value split
+    as its style joins it; else the last text, a whole number where the
+    param is numeric. None for an object."""
+    if binding.style == "json":
+        try:
+            decoded: JsonValue = json.loads(texts[-1])
+        except ValueError:
+            logger.debug("%s: a carried value is not JSON", binding.name)
+            return texts[-1]
+        return decoded
+    kind = schema.get("type")
+    kinds = kind if isinstance(kind, list) else [kind]
+    if "object" in kinds:
+        return None
+    if "array" not in kinds:
+        return _number_or_text(schema, texts[-1])
+    if binding.style == "form" and binding.explode:
+        items = texts
+    else:
+        sep = {"spaceDelimited": " ", "pipeDelimited": "|"}.get(
+            str(binding.style), ","
+        )
+        items = texts[-1].split(sep) if texts[-1] else []
+    item = schema.get("items")
+    return [
+        _number_or_text(item if isinstance(item, dict) else {}, text)
+        for text in items
+    ]
+
+
+def _number_or_text(schema: Mapping[str, JsonValue], text: str) -> JsonValue:
+    return (
+        int(text)
+        if _numeric(schema) and re.fullmatch(r"-?\d+", text)
+        else text
+    )
 
 
 def _no_more(page: JsonValue) -> bool:
@@ -331,23 +374,24 @@ def _page_number(
 ) -> NextPage | None:
     """The next page number, while the body's last page, or its page
     count, if any, has more: from the page the body says it is, else the
-    argument, else the parameter's default, else its minimum, else 1."""
+    argument, else the parameter's default, else its first page (0 when
+    its minimum is 0, else 1), from which a count is numbered."""
     binding = next((b for b in query if _norm(b.name) in PAGE_PARAMS), None)
     if binding is None:
         return None
     schema = _schema_of(operation, binding.key)
-    start = _number_of(schema.get("default"))
-    if start is None:
-        start = 0 if _number_of(schema.get("minimum")) == 0 else 1
+    origin = 0 if _number_of(schema.get("minimum")) == 0 else 1
     current = _first(page, PAGE_KEYS)
     if current is None:
         current = _number_of(arguments.get(binding.key))
     if current is None:
-        current = start
+        current = _number_of(schema.get("default"))
+    if current is None:
+        current = origin
     last = _first(page, LAST_PAGE_KEYS)
     total = _first(page, TOTAL_PAGE_KEYS)
     if last is None and total is not None:
-        last = total - 1 + start
+        last = total - 1 + origin
     if last is not None and current + 1 > last:
         return None
     if last is None and records is None:

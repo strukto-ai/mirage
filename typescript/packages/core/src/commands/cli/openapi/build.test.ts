@@ -109,6 +109,29 @@ describe('buildCli', () => {
     expect(leaf?.arguments.map((a) => [a.names, a.action])).toEqual([[['--attachments'], 'append']])
   })
 
+  it('still takes a nullable 3.1 file as a file', () => {
+    const one = { type: ['string', 'null'], format: 'binary' }
+    const many = { type: ['array', 'null'], items: one }
+    const paths = {
+      '/mail': {
+        post: {
+          operationId: 'send',
+          description: 's',
+          requestBody: {
+            content: {
+              'multipart/form-data': { schema: { type: 'object', properties: { one, many } } },
+            },
+          },
+        },
+      },
+    }
+    const leaf = buildCli(buildSource({ openapi: '3.1.0', paths })).spec.subcommands[0]
+    expect(leaf?.arguments.map((a) => [a.names, a.type, a.action])).toEqual([
+      [['--one'], 'path', 'store'],
+      [['--many'], 'path', 'append'],
+    ])
+  })
+
   it('refuses to build an input with no option name', async () => {
     const paths = {
       '/search': {

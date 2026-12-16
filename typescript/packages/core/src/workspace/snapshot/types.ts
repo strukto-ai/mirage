@@ -148,7 +148,7 @@ export interface CLISnapshot {
       method: string
       path: string
       input_schema: Record<string, JsonValue>
-      bindings: [string, string, string, string | null, boolean][]
+      bindings: [string, string, string, string | null, boolean, (string | null)?][]
       body: string | null
     }[]
   }

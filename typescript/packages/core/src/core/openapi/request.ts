@@ -169,7 +169,7 @@ function partsOf(
   for (const binding of operation.bindings) {
     if (binding.location !== 'body') continue
     if (binding.style === 'file') {
-      const media = fileType(schemas[binding.key] ?? null)
+      const media = binding.contentType ?? fileType(schemas[binding.key] ?? null)
       for (const [filename, data] of files[binding.key] ?? []) {
         parts.push({ name: binding.name, data, filename, contentType: media })
       }
@@ -177,12 +177,13 @@ function partsOf(
     }
     const value = fields.get(binding.name) ?? null
     if (value === null) continue
+    const own = binding.contentType ?? null
     if (Array.isArray(value) && !value.some((item) => item !== null && typeof item === 'object')) {
-      for (const item of value) if (item !== null) parts.push(text(binding.name, scalar(item)))
+      for (const item of value) if (item !== null) parts.push(text(binding.name, scalar(item), own))
     } else if (typeof value === 'object') {
-      parts.push(text(binding.name, compactJsonText(value), JSON_MEDIA))
+      parts.push(text(binding.name, compactJsonText(value), own ?? JSON_MEDIA))
     } else {
-      parts.push(text(binding.name, scalar(value)))
+      parts.push(text(binding.name, scalar(value), own))
     }
   }
   return parts

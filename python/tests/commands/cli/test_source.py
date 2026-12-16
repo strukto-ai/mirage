@@ -75,6 +75,48 @@ def test_flattened_leaves_a_schema_it_cannot_merge_as_it_was(schema):
     assert flattened(schema) is schema
 
 
+def test_flattened_joins_the_allof_lists_on_both_sides_of_a_ref():
+    def needs(name):
+        return {
+            "type": "object",
+            "properties": {name: {"type": "string"}},
+            "required": [name],
+        }
+
+    schema = {
+        "$defs": {"Base": {"type": "object", "allOf": [needs("x")]}},
+        "$ref": "#/$defs/Base",
+        "allOf": [needs("y")],
+    }
+    out = flattened(schema)
+    assert (list(out["properties"]), out["required"]) == (
+        ["x", "y"],
+        ["x", "y"],
+    )
+
+
+def test_flattened_keeps_both_sides_of_a_property_allof_of_one():
+    schema = {
+        "type": "object",
+        "$defs": {
+            "Base": {
+                "type": "object",
+                "properties": {"x": {"type": "string"}},
+                "required": ["x"],
+            }
+        },
+        "properties": {
+            "p": {
+                "allOf": [{"$ref": "#/$defs/Base"}],
+                "properties": {"y": {"type": "string"}},
+                "required": ["y"],
+            }
+        },
+    }
+    p = flattened(schema)["properties"]["p"]
+    assert (list(p["properties"]), p["required"]) == (["x", "y"], ["x", "y"])
+
+
 def test_flattened_reads_a_property_allof_of_one_in_place():
     schema = {
         "type": "object",

@@ -120,6 +120,39 @@ describe('nextPage', () => {
     ).toEqual({ offset: 2, limit: 2, q: 'b' })
   })
 
+  it('moves lists and JSON the way requests write them', () => {
+    const parameters = [
+      { name: 'ids', in: 'query', schema: { type: 'array', items: { type: 'integer' } } },
+      {
+        name: 'tags',
+        in: 'query',
+        explode: false,
+        schema: { type: ['array', 'null'], items: { type: 'string' } },
+      },
+      { name: 'f', in: 'query', content: { 'application/json': { schema: { type: 'boolean' } } } },
+      { name: 'o', in: 'query', schema: { type: 'object' } },
+    ]
+    const op = buildSource({
+      openapi: '3.1.0',
+      paths: { '/x': { get: { summary: 's', parameters } } },
+    }).operations[0]
+    if (op === undefined) throw new Error('no operation')
+    const before = { ids: [1], tags: ['old'], f: true, o: { a: '1' } }
+    expect(argumentsAt(op, before, 'https://h/x?ids=3&ids=4&tags=a,b&f=false&o=z')).toEqual({
+      ids: [3, 4],
+      tags: ['a', 'b'],
+      f: false,
+      o: { a: '1' },
+    })
+  })
+
+  it('numbers a page count from the first page, not the default', () => {
+    const op = list(['page', { type: 'integer', minimum: 1, default: 2 }])
+    const body = { items: [1], page: 2, total_pages: 2 }
+    expect(nextPage(op, {}, body, {})).toBeNull()
+    expect(nextPage(op, {}, { ...body, page: 1 }, {})).toEqual(args({ page: 2 }))
+  })
+
   it('reads a last page as the final page number, not a count', () => {
     const op = list(['page', { type: 'integer', minimum: 0 }])
     const page = { items: [1], last_page: 2 }

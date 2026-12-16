@@ -117,9 +117,15 @@ export const SPEC = {
             'multipart/form-data': {
               schema: {
                 type: 'object',
-                properties: { constructor: { type: 'string', format: 'binary' } },
+                properties: {
+                  constructor: { type: 'string', format: 'binary' },
+                  notes: { type: 'string' },
+                },
               },
-              encoding: { constructor: { contentType: 'image/*, image/png' } },
+              encoding: {
+                constructor: { contentType: 'image/*, image/png' },
+                notes: { contentType: 'text/csv' },
+              },
             },
           },
         },

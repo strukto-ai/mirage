@@ -38,6 +38,9 @@ class OpenAPIBinding:
             None for any other body property.
         explode (bool): whether a list or object spreads over several
             keys (``form``) or values (``simple``).
+        content_type (str | None): the media type a multipart part is
+            sent as, from its property's ``encoding.contentType``; None
+            for the part's own default.
     """
 
     key: str
@@ -45,6 +48,7 @@ class OpenAPIBinding:
     name: str
     style: str | None = None
     explode: bool = False
+    content_type: str | None = None
 
 
 @dataclass(frozen=True)
