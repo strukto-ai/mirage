@@ -22,8 +22,9 @@ from agents import Agent, CustomTool, FunctionTool, ModelBehaviorError, Runner
 from agents.models.interface import Model
 from agents.run import RunConfig
 from agents.tool_context import ToolContext
+from mcp import types
 
-from mirage.agents.openai_agents import code_mode
+from mirage.agents.openai_agents import code_mode, deferred_tools
 from mirage.commands.cli.functions import functions_cli
 from mirage.runtime.js.quickjs import QuickJsRuntime
 from mirage.runtime.python.monty import MontyRuntime
@@ -31,6 +32,7 @@ from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.tools.tool_operations import ToolResult
+from tests.fixtures.mcp_server import served_mcp
 
 
 @pytest.fixture
@@ -38,6 +40,61 @@ def quickjs(tmp_path: Path) -> QuickJsRuntime:
     """Bind a runtime for adapter tests that intercept execution."""
     (tmp_path / "qjs-wasi.wasm").touch()
     return QuickJsRuntime(config={"home": str(tmp_path)})
+
+
+@pytest.mark.asyncio
+async def test_deferred_tools_load_matches_on_the_next_model_turn(
+    scripted_model,
+) -> None:
+    ws = Workspace({})
+    try:
+        provider = deferred_tools(ws)
+        await provider.connect()
+        await ws.add_tools(
+            {"repo": {"source": {"cli": "git"}, "expose": {"mcp": True}}}
+        )
+        name = "mcp__repo__version"
+        model = scripted_model(
+            [
+                ("tools_search", {"query": "git version", "limit": 1}),
+                (name, {}),
+            ]
+        )
+        agent = Agent(name="git", model=model, mcp_servers=[provider])
+        result = await Runner.run(
+            agent, "version", run_config=RunConfig(tracing_disabled=True)
+        )
+        assert "git version" in result.final_output
+        assert model.tool_names == [
+            ["tools_search"],
+            ["tools_search", name],
+            ["tools_search", name],
+        ]
+        assert (await provider.list_prompts()).prompts == []
+        with pytest.raises(ValueError, match="prompts"):
+            await provider.get_prompt("missing")
+        await provider.cleanup()
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_deferred_tools_preserve_structured_mcp_results() -> None:
+    echo = types.Tool(name="echo_structured", input_schema={"type": "object"})
+    async with served_mcp([echo]) as server:
+        ws = Workspace({})
+        try:
+            await ws.register_mcp("demo", server.bearer_config())
+            provider = deferred_tools(ws)
+            await provider.call_tool("tools_search", {"query": echo.name})
+            _, match = await provider.list_tools()
+            assert match.name == echo.name
+            assert match.input_schema == echo.input_schema
+            answer = await provider.call_tool(match.name, {"count": 2})
+            assert answer.structured_content == {"count": 2}
+            assert provider.use_structured_content
+        finally:
+            await ws.close()
 
 
 @pytest.mark.asyncio

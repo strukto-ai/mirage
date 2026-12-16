@@ -219,26 +219,59 @@ describe('the MCP endpoint over HTTP', () => {
     }
   })
 
+  it('ends an active subscription before the daemon waits for HTTP connections', async () => {
+    const { app, base } = await daemon()
+    const client = new Client(
+      { name: 'mirage-test', version: '1.0.0' },
+      { versionNegotiation: { mode: 'auto' } },
+    )
+    clients.push(client)
+    const url = `${base}/v1/workspaces/${await createWorkspace(base)}/mcp`
+    await client.connect(new StreamableHTTPClientTransport(new URL(url)))
+    const subscription = await client.listen({ toolsListChanged: true })
+    await app.close()
+    expect(await subscription.closed).toBe('graceful')
+  })
+
   it('shows live registrations in an existing MCP session', async () => {
     const { base } = await daemon()
     const root = `${base}/v1/workspaces/${await createWorkspace(base)}`
-    const client = await connect(`${root}/mcp`)
+    const client = new Client(
+      { name: 'mirage-test', version: '1.0.0' },
+      { versionNegotiation: { mode: 'auto' } },
+    )
+    clients.push(client)
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${root}/mcp`)))
+    expect(client.getServerCapabilities()?.tools?.listChanged).toBe(true)
+    const listen = await client.listen({ toolsListChanged: true })
+    expect(listen.honoredFilter.toolsListChanged).toBe(true)
+    const changed = () =>
+      new Promise<void>((resolve) => {
+        client.setNotificationHandler('notifications/tools/list_changed', () => {
+          resolve()
+        })
+      })
     const name = 'mcp__repo__version'
     expect((await client.listTools()).tools.map((tool) => tool.name)).not.toContain(name)
     const repo = { source: { cli: 'git' }, expose: { cli: false, mcp: true } }
+    const added = changed()
     const res = await fetch(`${root}/tools`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ tools: { repo } }),
     })
     expect(res.status).toBe(204)
+    await added
     expect((await client.listTools()).tools.map((tool) => tool.name)).toContain(name)
     const result = await client.callTool({ name, arguments: {} })
     expect((result.content as { text: string }[])[0]?.text).toMatch(/^git version /)
+    const deleted = changed()
     const removed = await fetch(`${root}/tools/repo`, { method: 'DELETE' })
     expect(removed.status).toBe(204)
+    await deleted
     expect((await client.listTools()).tools.map((tool) => tool.name)).not.toContain(name)
     await expect(client.callTool({ name, arguments: {} })).rejects.toThrow(/not found/)
+    await listen.close()
   })
 
   it('exposes MCP tools per install without requiring a sandbox', async () => {

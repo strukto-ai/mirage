@@ -51,6 +51,49 @@ function firstText(content: unknown): string {
 }
 
 describe('createMirageMcpServer', () => {
+  it('notifies a connected client only when its visible definitions change', async () => {
+    const ws = mkWs()
+    const server = createMirageMcpServer(ws)
+    const client = new Client({ name: 'mirage-test', version: '1.0.0' })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    try {
+      await server.connect(serverTransport)
+      await client.connect(clientTransport)
+      const update = vi.fn()
+      client.setNotificationHandler('notifications/tools/list_changed', update)
+      await client.listTools()
+      await client.listTools()
+      await ws.addTools({ hidden: { source: { cli: 'git' }, expose: { cli: true } } })
+      await ws.addTools({ repo: { source: { cli: 'git' }, expose: { mcp: true } } })
+      expect((await client.listTools()).tools.map((tool) => tool.name)).toContain(
+        'mcp__repo__version',
+      )
+      expect(update).toHaveBeenCalledTimes(1)
+      await ws.setSessionProfile(
+        ws.defaultSessionId,
+        SessionProfile({ commands: { repo: 'deny' } }),
+      )
+      expect((await client.listTools()).tools.map((tool) => tool.name)).not.toContain(
+        'mcp__repo__version',
+      )
+      expect(update).toHaveBeenCalledTimes(2)
+      await ws.setSessionProfile(ws.defaultSessionId, SessionProfile({}))
+      expect((await client.listTools()).tools.map((tool) => tool.name)).toContain(
+        'mcp__repo__version',
+      )
+      expect(update).toHaveBeenCalledTimes(3)
+      await ws.removeTool('repo')
+      expect((await client.listTools()).tools.map((tool) => tool.name)).not.toContain(
+        'mcp__repo__version',
+      )
+      expect(update).toHaveBeenCalledTimes(4)
+    } finally {
+      await client.close()
+      await server.close()
+      await ws.close()
+    }
+  })
+
   it('validates the catalog before changing the workspace', async () => {
     const ws = mkWs()
     const server = createMirageMcpServer(ws, { manageTools: true })

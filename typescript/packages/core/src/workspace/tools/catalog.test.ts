@@ -22,6 +22,46 @@ import { MontyRuntime } from '../../runtime/python/monty/index.ts'
 import { MountMode } from '../../types.ts'
 import { Workspace } from '../workspace/workspace.ts'
 
+it('keeps deferred tools local to one conversation and revokes stale handlers', async () => {
+  const ws = new Workspace({})
+  try {
+    const agent = await ws.session('agent')
+    const tools = agent.tools.deferred()
+    const other = agent.tools.deferred()
+    const search = 'tools_search'
+    const [find] = await tools.list()
+    expect(find?.name).toBe(search)
+    const repo = { repo: { source: { cli: 'git' }, expose: { mcp: true } } }
+    await ws.addTools(repo)
+    const name = 'mcp__repo__version'
+    const query = { query: name, limit: 1 }
+    for (const bad of [{ query: ' ' }, { query: name, cli: true }, { query: name, limit: 0 }]) {
+      expect((await tools.call(search, bad)).isError).toBe(true)
+    }
+    expect((await tools.call(name, {})).isError).toBe(true)
+    expect((await find?.execute(query))?.content[0]?.text).toBe(
+      '{"items":[{"mcp":"mcp__repo__version"}]}',
+    )
+    await tools.call(search, query)
+    await tools.call(search, { query: 'mcp__repo__status', limit: 1 })
+    expect((await tools.list()).map((t) => t.name)).toEqual([search, name, 'mcp__repo__status'])
+    expect((await other.list()).map((t) => t.name)).toEqual([search])
+    expect((await other.call(name, {})).isError).toBe(true)
+    await ws.removeTool('repo')
+    await ws.addTools(repo)
+    expect((await tools.call(name, {})).isError).toBe(true)
+    expect((await tools.list()).map((t) => t.name)).toEqual([search])
+    await tools.call(search, query)
+    expect((await tools.call(name, {})).content[0]?.text).toContain('git version')
+    await ws.setSessionProfile('agent', SessionProfile({ commands: { repo: 'deny' } }))
+    expect((await tools.call(name, {})).isError).toBe(true)
+    expect((await tools.call(search, query)).content[0]?.text).toBe('{"items":[]}')
+    expect((await tools.list()).map((t) => t.name)).toEqual([search])
+  } finally {
+    await ws.close()
+  }
+})
+
 it('returns callable names and schemas from search', async () => {
   const ws = new Workspace({})
   try {

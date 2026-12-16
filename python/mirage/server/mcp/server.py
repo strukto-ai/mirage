@@ -12,12 +12,32 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import logging
-from collections.abc import Coroutine, Mapping
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Coroutine,
+    Mapping,
+)
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any, TypeVar
 
+import anyio
 import jsonschema
-from mcp.server import Server, ServerRequestContext
+from mcp.server import (
+    InitializationOptions,
+    NotificationOptions,
+    Server,
+    ServerRequestContext,
+)
+from mcp.server.subscriptions import (
+    InMemorySubscriptionBus,
+    ListenHandler,
+    ServerEvent,
+    ToolsListChanged,
+)
 from mcp.shared.exceptions import MCPError
 from mcp.types import (
     INVALID_PARAMS,
@@ -25,10 +45,13 @@ from mcp.types import (
     CallToolResult,
     ListToolsResult,
     PaginatedRequestParams,
+    SubscriptionsListenRequestParams,
+    SubscriptionsListenResult,
     TextContent,
     Tool,
     ToolAnnotations,
 )
+from mcp.types.version import HANDSHAKE_PROTOCOL_VERSIONS
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 
@@ -442,12 +465,124 @@ def _json(value: JsonValue, is_error: bool = False) -> CallToolResult:
     return _to_mcp(ToolResult(text, is_error))
 
 
+class ToolNotifications(Server[dict[str, Any]]):
+    """Serve tool changes on a subscription or a legacy duplex connection."""
+
+    def __init__(
+        self,
+        name: str,
+        *,
+        version: str,
+        on_list_tools: Callable[
+            [ServerRequestContext, PaginatedRequestParams | None],
+            Awaitable[ListToolsResult],
+        ],
+        on_call_tool: Callable[
+            [ServerRequestContext, CallToolRequestParams],
+            Awaitable[CallToolResult],
+        ],
+        watch: Callable[
+            [], AbstractAsyncContextManager[AsyncIterator[ServerEvent]]
+        ],
+    ) -> None:
+        self._watch = watch
+
+        async def listing(
+            ctx: ServerRequestContext, params: PaginatedRequestParams | None
+        ) -> ListToolsResult:
+            if (
+                ctx.protocol_version in HANDSHAKE_PROTOCOL_VERSIONS
+                and ctx.request is None
+            ):
+                state = ctx.lifespan_context
+                async with state["lock"]:
+                    if not state.get("watching"):
+                        await state["tasks"].start(self._legacy, ctx)
+                        state["watching"] = True
+            return await on_list_tools(ctx, params)
+
+        super().__init__(
+            name,
+            version=version,
+            lifespan=self._lifetime,
+            on_list_tools=listing,
+            on_call_tool=on_call_tool,
+            on_subscriptions_listen=self.listen,
+        )
+
+    def create_initialization_options(
+        self,
+        notification_options: NotificationOptions | None = None,
+        experimental_capabilities: dict[str, dict[str, Any]] | None = None,
+        extensions: dict[str, dict[str, Any]] | None = None,
+    ) -> InitializationOptions:
+        return super().create_initialization_options(
+            notification_options or NotificationOptions(tools_changed=True),
+            experimental_capabilities,
+            extensions,
+        )
+
+    @asynccontextmanager
+    async def _lifetime(
+        self, server: Server[dict[str, Any]]
+    ) -> AsyncIterator[dict[str, Any]]:
+        async with anyio.create_task_group() as tasks:
+            try:
+                yield {"tasks": tasks, "lock": asyncio.Lock()}
+            finally:
+                tasks.cancel_scope.cancel()
+
+    async def _legacy(
+        self,
+        ctx: ServerRequestContext,
+        *,
+        task_status: anyio.abc.TaskStatus[None],
+    ) -> None:
+        async with self._watch() as changes:
+            task_status.started()
+            async for _ in changes:
+                await ctx.session.send_tool_list_changed()
+
+    async def listen(
+        self,
+        ctx: ServerRequestContext,
+        params: SubscriptionsListenRequestParams,
+    ) -> SubscriptionsListenResult:
+        """Subscribe before acknowledging so no change is lost during setup.
+
+        Args:
+            ctx (ServerRequestContext): The subscribe request's stream.
+            params (SubscriptionsListenRequestParams): The events requested.
+        """
+        bus = InMemorySubscriptionBus()
+        handler = ListenHandler(bus)
+        if not params.notifications.tools_list_changed:
+            return await handler(ctx, params)
+        async with (
+            self._watch() as changes,
+            anyio.create_task_group() as tasks,
+        ):
+
+            async def forward() -> None:
+                try:
+                    async for change in changes:
+                        await bus.publish(change)
+                finally:
+                    handler.close()
+
+            tasks.start_soon(forward)
+            try:
+                result = await handler(ctx, params)
+            finally:
+                tasks.cancel_scope.cancel()
+        return result
+
+
 class MirageMcpServer:
     """Serves one workspace's tools over the MCP protocol.
 
     The handlers are bound methods handed to the SDK's constructor, so
-    the tool table stays readable and nothing nests. The server runs
-    with no lifespan, so its context is the default one's empty dict.
+    the tool table stays readable and nothing nests.
     With ``all_calls`` it also serves each ``session.vfs`` call as a
     ``vfs_<call>`` tool, and ``shell`` and every ``vfs_<call>`` take
     ``explain``, as the HTTP routes do.
@@ -489,12 +624,44 @@ class MirageMcpServer:
             self._ops = McpToolOperations(
                 workspace, session_id, stale_write_protection
             )
-        self.server: Server[dict[str, Any]] = Server(
+        self.server = ToolNotifications(
             name,
             version=version,
             on_list_tools=self.list_tools,
             on_call_tool=self.call_tool,
+            watch=self._watch,
         )
+
+    @asynccontextmanager
+    async def _watch(self) -> AsyncIterator[AsyncIterator[ServerEvent]]:
+        loop = asyncio.get_running_loop()
+        changed = asyncio.Event()
+
+        def wake() -> None:
+            loop.call_soon_threadsafe(changed.set)
+
+        async def events() -> AsyncIterator[ServerEvent]:
+            previous = initial
+            while True:
+                await changed.wait()
+                changed.clear()
+                if self._workspace._shutting_down or not any(
+                    session is current
+                    for current in self._workspace.list_sessions()
+                ):
+                    return
+                tools = await listed_tools(self._ops)
+                if tools != previous:
+                    previous = tools
+                    yield ToolsListChanged()
+
+        unsubscribe = self._workspace.on_tools_changed(wake)
+        try:
+            initial = await listed_tools(self._ops)
+            session = self._session.state
+            yield events()
+        finally:
+            unsubscribe()
 
     async def hop(self, work: Coroutine[Any, Any, T]) -> T:
         """Run a Session call where the workspace lives.

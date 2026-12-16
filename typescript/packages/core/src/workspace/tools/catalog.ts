@@ -72,7 +72,10 @@ export function toolCatalog(
 
   for (const [name, fn] of visible('mcp')) {
     const entry = entries.get(fn.words)
-    if (entry) entry.mcp = name
+    if (entry) {
+      entry.mcp = name
+      entry.fn = fn
+    }
   }
   if (runtimes.includes('monty')) {
     for (const [name, fn] of pythonFunctions(visible('code'))) {

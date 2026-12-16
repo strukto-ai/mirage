@@ -27,6 +27,8 @@ from mcp.types import (
     CallToolResult,
     ListToolsResult,
     PaginatedRequestParams,
+    SubscriptionsListenRequestParams,
+    SubscriptionsListenResult,
 )
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -300,6 +302,7 @@ class McpEndpoint:
             version=__version__,
             on_list_tools=self.list_tools,
             on_call_tool=self.call_tool,
+            on_subscriptions_listen=self._listen,
         )
         self._manager = StreamableHTTPSessionManager(
             app=self.server, stateless=True
@@ -314,9 +317,8 @@ class McpEndpoint:
     ) -> None:
         """Serve one MCP request over streamable HTTP.
 
-        The endpoint is stateless, so it has no stream for the server to
-        push on: ``GET`` answers 405, as ``DELETE`` does, the same on
-        both hosts.
+        Clients subscribe with a ``subscriptions/listen`` POST. Legacy
+        standalone GET streams and DELETE are unavailable.
 
         Args:
             scope (Scope): the ASGI scope.
@@ -626,6 +628,14 @@ class McpEndpoint:
         """
         target = await self._context_target(ctx)
         return await target.list_tools(ctx, params)
+
+    async def _listen(
+        self,
+        ctx: ServerRequestContext[dict[str, Any]],
+        params: SubscriptionsListenRequestParams,
+    ) -> SubscriptionsListenResult:
+        target = await self._context_target(ctx)
+        return await target.server.listen(ctx, params)
 
     async def call_tool(
         self,

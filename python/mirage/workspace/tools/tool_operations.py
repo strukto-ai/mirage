@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from typing import Any, Concatenate, Literal, ParamSpec, Protocol, TypeVar
 
 from mirage.context import strongest_under_session
+from mirage.core.render.json import compact_json_text
 from mirage.errors.types import StaleWriteError
 from mirage.io.types import IOResult
 from mirage.policy.decisions import Decisions
@@ -680,15 +681,22 @@ class MirageToolOperations:
         a sandbox. For a stored session await offered() first.
         """
         return {
-            name: MCPTool(
-                fn.description,
-                dict(fn.input_schema),
-                functools.partial(self._invoke_mcp, name, fn.owner),
-                name,
-                fn.definition,
-            )
+            name: self._mcp_tool(fn)
             for name, fn in self._session.cli_functions("mcp").items()
         }
+
+    def _mcp_tool(self, fn: CLIFunction) -> MCPTool:
+        return MCPTool(
+            fn.description,
+            dict(fn.input_schema),
+            functools.partial(self._invoke_mcp, fn.name, fn.owner),
+            fn.name,
+            fn.definition,
+        )
+
+    def deferred(self) -> "DeferredTools":
+        """Start an independent set of tools for one agent conversation."""
+        return DeferredTools(self._session, self._mcp_tool)
 
     async def _invoke_mcp(
         self, name: str, owner: Activity | None, arguments: Mapping[str, Any]
@@ -990,6 +998,99 @@ class MirageToolOperations:
         """List installed sources visible to this session, one per source."""
         await self._session._loaded()
         return sources(self._session._tool_catalog())
+
+
+class DeferredTools:
+    """Tools for one model conversation. Read the list before each model turn.
+
+    Args:
+        session (SessionLike): session that controls visibility and execution.
+        bind (Callable[[CLIFunction], MCPTool]): bind a visible operation.
+    """
+
+    def __init__(
+        self, session: SessionLike, bind: Callable[[CLIFunction], MCPTool]
+    ) -> None:
+        self._session = session
+        self._bind = bind
+        self._selected: dict[str, tuple[Activity | None, MCPTool]] = {}
+        self._search = MCPTool(
+            name="tools_search",
+            description=(
+                "Find tools by name or keyword. Matching tools become "
+                "available on your next turn."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "pattern": r"\S",
+                        "maxLength": 256,
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100,
+                        "default": 8,
+                    },
+                },
+                "required": ["query"],
+                "additionalProperties": False,
+            },
+            execute=self._load,
+        )
+
+    async def _load(self, args: Mapping[str, Any]) -> ToolResult:
+        if not isinstance(args, Mapping) or args.keys() - {"query", "limit"}:
+            return ToolResult("Expected query and optional limit", True)
+        await self._session._loaded()
+        entries = self._session._tool_catalog()
+        try:
+            matches = search_tools(
+                entries,
+                args.get("query", ""),
+                cli=False,
+                mcp=True,
+                code_mode=False,
+                limit=args.get("limit", 8),
+            )
+        except ValueError as exc:
+            return ToolResult(str(exc), True)
+        visible = {entry.mcp: entry.fn for entry in entries if entry.mcp}
+        names = [match["mcp"] for match in matches if "mcp" in match]
+        for name in names:
+            fn = visible[name]
+            self._selected[name] = (fn.owner, self._bind(fn))
+        return ToolResult(
+            compact_json_text({"items": [{"mcp": name} for name in names]})
+        )
+
+    async def list(self) -> list[MCPTool]:
+        """Return search and the matching tools that are still available."""
+        if not self._selected:
+            return [self._search]
+        await self._session._loaded()
+        visible = self._session.cli_functions("mcp")
+        for name, (owner, _) in tuple(self._selected.items()):
+            if name not in visible or visible[name].owner is not owner:
+                del self._selected[name]
+        return [self._search, *(tool for _, tool in self._selected.values())]
+
+    async def call(
+        self, name: str, arguments: Mapping[str, Any]
+    ) -> ToolResult:
+        """Invoke an operation loaded in this conversation.
+
+        Args:
+            name (str): tool name from the model.
+            arguments (Mapping[str, Any]): JSON arguments from the model.
+        """
+        if name == self._search.name:
+            return await self._search.execute(arguments)
+        if name not in self._selected:
+            return ToolResult(f"{name}: tool unavailable", True)
+        return await self._selected[name][1].execute(arguments)
 
 
 class ToolHost(Protocol):

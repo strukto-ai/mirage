@@ -28,6 +28,23 @@ call them and save results between turns, use [code mode](#code-mode).
 uv add 'mirage-ai[openai]'
 ```
 
+## Load tools on demand
+
+For individual MCP tools, give each conversation its own provider.
+The runner starts with `tools_search` and sends the matching definitions
+on the next model turn. This works without a Code Mode runtime.
+
+```python
+from agents import Agent
+from mirage.agents.openai_agents import deferred_tools
+
+agent = Agent(name="Orders", mcp_servers=[deferred_tools(session)])
+```
+
+Use a workspace in place of `session` for its default session.
+[Register sources](/home/configuration/workspace#tools) with `expose.mcp`
+enabled. Removing a source revokes its loaded tools.
+
 ## Code mode
 
 Register your MCP servers, CLIs or OpenAPI operations once. For a
@@ -190,6 +207,7 @@ result = await MirageRunner(ws).run_with_attachments(
 | <code style={{ whiteSpace: 'nowrap' }}>MirageSandboxSession</code> | One SDK sandbox session, backed by its own Mirage shell session. |
 | <code style={{ whiteSpace: 'nowrap' }}>MirageShellExecutor</code> | ShellTool executor backed by a Mirage Workspace. |
 | <code style={{ whiteSpace: 'nowrap' }}>code_mode</code> | Give an OpenAI agent one tool for running code in a Mirage session. |
+| <code style={{ whiteSpace: 'nowrap' }}>deferred_tools</code> | Pass one instance per conversation to Agent(mcp_servers=[...]). |
 | <code style={{ whiteSpace: 'nowrap' }}>MIRAGE_SYSTEM_PROMPT</code> | The default system prompt: how the Mirage filesystem differs from a plain one. |
 | <code style={{ whiteSpace: 'nowrap' }}>build_system_prompt</code> | Build a system prompt with optional mount info and extra instructions. |
 {/* generated: exports openai_agents end */}

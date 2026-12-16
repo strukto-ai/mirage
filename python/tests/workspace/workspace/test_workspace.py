@@ -17,6 +17,7 @@ import contextlib
 import inspect
 import io
 import itertools
+import logging
 import re
 import subprocess
 import sys
@@ -30,6 +31,7 @@ from mirage.cache.file.config import CacheConfig
 from mirage.cache.index import IndexConfig
 from mirage.cache.index.config import LookupStatus
 from mirage.commands.cli.builtin.gws import GWS
+from mirage.commands.cli.functions import functions_cli
 from mirage.context import reset_caller, set_current_session
 from mirage.execution.job import JobState
 from mirage.execution.line.types import Line, LineState
@@ -324,6 +326,91 @@ async def test_a_handle_forwards_per_call_options():
             reset_caller(token)
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_tool_listeners_see_only_committed_changes():
+    async with served_mcp() as server:
+        ws = Workspace({})
+        block = {
+            "source": {"mcp": server.url},
+            "config": {"auth": server.bearer_config()["auth"]},
+        }
+        changes = []
+
+        def record():
+            changes.append(sorted(ws.clis()))
+
+        stop = ws.on_tools_changed(record)
+        try:
+            await ws.add_tools(
+                {
+                    "fruit": {**block, "expose": {"cli": "market"}},
+                    "veg": {**block, "expose": {"cli": "stall"}},
+                }
+            )
+            with pytest.raises(ValueError, match="already installed"):
+                await ws.add_tools({"spare": block, "fruit": block})
+            with pytest.raises(KeyError):
+                await ws.unregister_cli("missing")
+            await ws.remove_tool("fruit")
+            await ws.unregister_mcp("veg")
+            await ws.register_mcp("fruit", server.bearer_config())
+            await ws.unregister_mcp("fruit")
+            await ws.register_mcp("veg", server.bearer_config(), cli="shop")
+            stop()
+            stop()
+            await ws.unregister_cli("shop")
+        finally:
+            await ws.close()
+        assert changes == [
+            ["market", "stall"],
+            ["stall"],
+            [],
+            [],
+            [],
+            ["shop"],
+        ]
+
+
+@pytest.mark.asyncio
+async def test_tool_listener_failure_does_not_block_other_listeners(caplog):
+    ws = Workspace({})
+    changes = []
+
+    def fail_once():
+        stop()
+        raise RuntimeError("private diagnostic")
+
+    def record():
+        changes.append(ws._shutting_down)
+
+    stop = ws.on_tools_changed(fail_once)
+    ws.on_tools_changed(record)
+    ws.on_tools_changed(record)
+    with caplog.at_level(
+        logging.DEBUG, logger="mirage.workspace.workspace.workspace"
+    ):
+        try:
+            ws.register_cli(
+                "docs",
+                functions_cli(
+                    'def name():\n    """Show name."""\n    return "docs"\n'
+                ),
+            )
+            await ws.unregister_cli("docs")
+        finally:
+            await ws.close()
+        await ws.close()
+    assert changes == [False, False, True]
+    assert [
+        r.levelno
+        for r in caplog.records
+        if r.message == "tool change listener failed"
+    ] == [logging.DEBUG]
+    assert "private diagnostic" not in caplog.text
+    with pytest.raises(RuntimeError, match="closed"):
+        ws.on_tools_changed(record)
 
 
 @pytest.mark.asyncio

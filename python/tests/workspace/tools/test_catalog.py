@@ -99,6 +99,53 @@ async def test_search_returns_callable_names_and_schemas() -> None:
 
 
 @pytest.mark.asyncio
+async def test_deferred_tools_are_local_to_a_conversation() -> None:
+    ws = Workspace({})
+    try:
+        agent = await ws.session("agent")
+        tools = agent.tools.deferred()
+        other = agent.tools.deferred()
+        search = "tools_search"
+        (find,) = await tools.list()
+        assert find.name == search
+        repo = {"repo": {"source": {"cli": "git"}, "expose": {"mcp": True}}}
+        await ws.add_tools(repo)
+        name = "mcp__repo__version"
+        query = {"query": name, "limit": 1}
+        for bad in (
+            {"query": " "},
+            {"query": name, "cli": True},
+            {"query": name, "limit": 0},
+        ):
+            assert (await tools.call(search, bad)).is_error
+        assert (await tools.call(name, {})).is_error
+        assert (
+            await find.execute(query)
+        ).text == '{"items":[{"mcp":"mcp__repo__version"}]}'
+        await tools.call(search, query)
+        await tools.call(search, {"query": "mcp__repo__status", "limit": 1})
+        assert [tool.name for tool in await tools.list()] == [
+            search,
+            name,
+            "mcp__repo__status",
+        ]
+        assert [tool.name for tool in await other.list()] == [search]
+        assert (await other.call(name, {})).is_error
+        await ws.remove_tool("repo")
+        await ws.add_tools(repo)
+        assert (await tools.call(name, {})).is_error
+        assert [tool.name for tool in await tools.list()] == [search]
+        await tools.call(search, query)
+        assert "git version" in (await tools.call(name, {})).text
+        await ws.set_session_profile("agent", {"commands": {"repo": "deny"}})
+        assert (await tools.call(name, {})).is_error
+        assert (await tools.call(search, query)).text == '{"items":[]}'
+        assert [tool.name for tool in await tools.list()] == [search]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_search_uses_the_active_profile_and_interpreters() -> None:
     ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
     try:

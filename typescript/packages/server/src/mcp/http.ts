@@ -35,7 +35,7 @@ import {
 } from '../routers/workspaces.ts'
 import type { RouteApp, RouteReply, RouteRequest } from '../routes.ts'
 import { McpToolOperations, collectExecution, type OutputProgress } from './progress.ts'
-import { createMirageMcpServer } from './server.ts'
+import { createMirageMcpServer, ToolNotifications } from './server.ts'
 
 const MCP_PATH = '/v1/workspaces/:workspaceId/mcp'
 const CALLS: Readonly<Record<string, boolean>> = { tools: false, all: true }
@@ -177,6 +177,10 @@ export class McpEndpoint {
     const calls: string[] = []
     for (const message of rpcMessages(parsedBody)) {
       const params = message.params as { requestId?: JsonValue } | undefined
+      if (message.method === 'subscriptions/listen' && this.deps.registry.draining) {
+        refused('shutting_down')
+        throw new HttpError('shutting_down', 'server is shutting down')
+      }
       if (message.method === 'notifications/cancelled') {
         this.inflight.cancel(InFlight.key(workspaceId, sessionId, params?.requestId))
       } else if (message.method === 'tools/call' && 'id' in message) {
@@ -241,7 +245,7 @@ export class McpEndpoint {
     return reply.send(await this.fetch(request, req.body, req.account))
   }
 
-  /** Close every handler; the app's `onClose` awaits it. */
+  /** End subscription streams before Fastify waits for HTTP connections to close. */
   async close(): Promise<void> {
     const handlers = [...this.served.values()].flatMap((s) => [...s.handlers.values()])
     this.served.clear()
@@ -290,17 +294,29 @@ export class McpEndpoint {
     const key = JSON.stringify([allCalls, manage, account])
     let handler = served.handlers.get(key)
     if (!handler) {
-      handler = createMcpHandler(() =>
-        createMirageMcpServer(served.entry.runner.ws, {
-          operations: served.operations,
-          sessionId,
-          allCalls,
-          manageTools: manage && {
-            addTools: (tools) => addWorkspaceTools(this.deps, workspaceId, account, { tools }),
-            removeTool: (name) => removeWorkspaceTool(this.deps, workspaceId, account, name),
-          },
-        }),
+      const workspace = served.entry.runner.ws
+      const bus = new ToolNotifications(
+        workspace,
+        served.operations,
+        () => endpoint.close(),
+        () =>
+          this.deps.registry.visible(workspaceId, account) === served.entry &&
+          workspace.listSessions().includes(served.session),
       )
+      const endpoint: McpHttpHandler = createMcpHandler(
+        () =>
+          createMirageMcpServer(workspace, {
+            operations: served.operations,
+            sessionId,
+            allCalls,
+            manageTools: manage && {
+              addTools: (tools) => addWorkspaceTools(this.deps, workspaceId, account, { tools }),
+              removeTool: (name) => removeWorkspaceTool(this.deps, workspaceId, account, name),
+            },
+          }),
+        { bus },
+      )
+      handler = endpoint
       served.handlers.set(key, handler)
     }
     return { handler, workspaceId, sessionId }

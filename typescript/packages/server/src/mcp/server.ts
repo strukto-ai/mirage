@@ -20,11 +20,13 @@ import { VERSION } from '@struktoai/mirage-core/version'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import {
   fromJsonSchema,
+  InMemoryServerEventBus,
   McpServer,
   type CallToolResult,
   ProtocolError,
   ProtocolErrorCode,
   type JsonSchemaType,
+  type ServerEvent,
   type ToolAnnotations,
   type Tool,
 } from '@modelcontextprotocol/server'
@@ -404,6 +406,52 @@ export interface MirageMcpServerOptions extends MirageToolOperationsOptions {
   manageTools?: boolean | Pick<Workspace, 'addTools' | 'removeTool'>
 }
 
+/** Watch a session's visible definitions only while clients are listening. */
+export class ToolNotifications extends InMemoryServerEventBus {
+  private unsubscribe?: () => void
+
+  constructor(
+    private readonly workspace: Workspace,
+    private readonly operations: MirageToolOperations,
+    private readonly close: () => Promise<void>,
+    private readonly active: () => boolean = () => true,
+  ) {
+    super()
+  }
+
+  private signature(): string {
+    const names = this.operations.names()
+    return JSON.stringify([
+      names,
+      names.includes('code_execute') && this.operations.codeTool(),
+      ...this.operations.mcp.values(),
+    ])
+  }
+
+  override subscribe(listener: (event: ServerEvent) => void): () => void {
+    if (this.listenerCount === 0) {
+      let previous = this.signature()
+      this.unsubscribe = this.workspace.onToolsChanged(() => {
+        if (this.workspace.isShuttingDown() || !this.active()) {
+          void this.close().catch(() => {
+            getLogger('mirage.server.mcp.server').debug?.('tool subscription close failed')
+          })
+          return
+        }
+        const next = this.signature()
+        if (next === previous) return
+        previous = next
+        this.publish({ kind: 'tools_list_changed' })
+      })
+    }
+    const remove = super.subscribe(listener)
+    return () => {
+      remove()
+      if (this.listenerCount === 0) this.unsubscribe?.()
+    }
+  }
+}
+
 export function createMirageMcpServer(
   workspace: Workspace,
   options: MirageMcpServerOptions = {},
@@ -428,9 +476,34 @@ export function createMirageMcpServer(
   // what a call refuses and miss what a widened profile allows. A tool
   // the session is not offered is "not found", as Python's server says.
   server.server.registerCapabilities({ tools: { listChanged: true } })
-  server.server.setRequestHandler('tools/list', async () => ({
-    tools: await listedTools(operations, options.allCalls, catalog),
-  }))
+  let watching = false
+  server.server.setRequestHandler('tools/list', async (_, ctx) => {
+    const tools = await listedTools(operations, options.allCalls, catalog)
+    if (!ctx.http && !watching && server.isConnected()) {
+      const state = session.state
+      const bus = new ToolNotifications(
+        workspace,
+        operations,
+        () => server.close(),
+        () => workspace.listSessions().includes(state),
+      )
+      const unsubscribe = bus.subscribe(() => {
+        void server.server.sendToolListChanged().catch(() => {
+          getLogger('mirage.server.mcp.server').debug?.('tool list notification failed')
+        })
+      })
+      watching = true
+      const closed = server.server.onclose
+      server.server.onclose = () => {
+        unsubscribe()
+        watching = false
+        if (closed) server.server.onclose = closed
+        else delete server.server.onclose
+        closed?.()
+      }
+    }
+    return { tools }
+  })
   server.server.setRequestHandler('tools/call', (request, ctx) =>
     context.with(
       propagation.extract(context.active(), ctx.mcpReq._meta ?? {}),

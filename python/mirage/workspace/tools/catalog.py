@@ -90,6 +90,7 @@ def tool_catalog(
 
     for name, fn in visible("mcp").items():
         entries[fn.words].mcp = name
+        entries[fn.words].fn = fn
     if "monty" in runtimes:
         for name, fn in python_functions(visible("code")).items():
             entries[fn.words].code_mode["monty"] = name

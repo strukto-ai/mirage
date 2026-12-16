@@ -19,6 +19,8 @@ import { setCurrentSession } from '../../context/session_context.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import { MachineHandle } from '../../machine/handle.ts'
 import { MontyRuntime } from '../../runtime/python/monty/index.ts'
+import { functionsCli } from '../../commands/cli/functions/index.ts'
+import { onLog } from '../../test-utils.ts'
 import type { RunResult } from '../../runtime/types.ts'
 import { RAMExecutionStore } from '../../execution/ram.ts'
 import type { Process } from '../../execution/process/types.ts'
@@ -272,6 +274,65 @@ describe('session tools', () => {
     await ws.shell('echo one > /a.txt')
     return ws
   }
+
+  it('notifies listeners only about committed tool changes', async () => {
+    const server = await servedMcp()
+    const ws = new Workspace({})
+    const block = { source: { mcp: server.url }, config: { auth: bearerConfig(server).auth } }
+    const changes: string[][] = []
+    const stop = ws.onToolsChanged(() => {
+      changes.push([...ws.clis().keys()].sort())
+    })
+    try {
+      await ws.addTools({
+        fruit: { ...block, expose: { cli: 'market' } },
+        veg: { ...block, expose: { cli: 'stall' } },
+      })
+      await expect(ws.addTools({ spare: block, fruit: block })).rejects.toThrow(/already installed/)
+      await expect(ws.unregisterCli('missing')).rejects.toThrow(/not installed/)
+      await ws.removeTool('fruit')
+      await ws.unregisterMcp('veg')
+      await ws.registerMcp('fruit', bearerConfig(server))
+      await ws.unregisterMcp('fruit')
+      await ws.registerMcp('veg', bearerConfig(server), { cli: 'shop' })
+      stop()
+      stop()
+      await ws.unregisterCli('shop')
+    } finally {
+      await ws.close()
+      await server.close()
+    }
+    expect(changes).toEqual([['market', 'stall'], ['stall'], [], [], [], ['shop']])
+  })
+
+  it('keeps notifying listeners after a callback fails and invalidates once at close', async () => {
+    const ws = new Workspace({})
+    const changes: boolean[] = []
+    const debug = vi.fn()
+    const stopLog = onLog('mirage.workspace.workspace.workspace', 'debug', debug)
+    const stop = ws.onToolsChanged(() => {
+      stop()
+      throw new Error('private diagnostic')
+    })
+    const record = () => {
+      changes.push(ws.isShuttingDown())
+    }
+    ws.onToolsChanged(record)
+    ws.onToolsChanged(record)
+    try {
+      ws.registerCli('docs', functionsCli('def name():\n    """Show name."""\n    return "docs"\n'))
+      await ws.unregisterCli('docs')
+    } finally {
+      await ws.close()
+      stopLog()
+    }
+    await ws.close()
+    expect(changes).toEqual([false, false, true])
+    expect(debug).toHaveBeenCalledOnce()
+    expect(debug.mock.calls[0]?.[0]).toBe('tool change listener failed')
+    expect(JSON.stringify(debug.mock.calls)).not.toContain('private diagnostic')
+    expect(() => ws.onToolsChanged(record)).toThrow(/closed/)
+  })
 
   it('registers a batch for existing and future sessions, rolling back a duplicate', async () => {
     const server = await servedMcp()

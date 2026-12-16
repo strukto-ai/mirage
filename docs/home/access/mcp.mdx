@@ -167,10 +167,49 @@ For example, use MCP `tools/call` with these names and arguments in order.
 | `tools_remove` | `{"name":"repo"}` |
 
 Search accepts `cli`, `mcp` and `code_mode` filters. Use the returned
-`mcp` name to call an operation. Refresh `tools/list` after a change.
+`mcp` name to call an operation.
 Adding or removing a source affects **all sessions** until the workspace
 stops. Edit [workspace YAML](/home/configuration/workspace#tools) to keep
 the change across restarts.
+
+### Keep the tool list current
+
+When a source, mount or profile change affects the session's visible tools,
+Mirage sends `notifications/tools/list_changed`. On receipt, fetch
+`tools/list` again. With Streamable HTTP, subscribe through
+`subscriptions/listen` with `toolsListChanged: true`. Older HTTP clients
+can refresh manually. The `mirage mcp` stdio relay forwards changes.
+
+### Load tools on demand
+
+MCP clients can keep using their own tool search. The server always
+lists the full set of operations exposed to the session. Searching
+leaves other clients' tool lists alone.
+
+For an agent loop in your application, create one `deferred()` instance
+per conversation. Send the model the definitions from `list()` before
+each turn and dispatch its calls through `call()`. The first turn sees
+only `tools_search`. A search returns names and adds their schemas to the
+next turn. Only operations with `expose.mcp` enabled are eligible.
+
+<CodeGroup>
+```python Python
+tools = session.tools.deferred()
+await tools.call("tools_search", {"query": "vcs version", "limit": 1})
+print([tool.name for tool in await tools.list()])
+# ['tools_search', 'mcp__repo__version']
+```
+```ts TypeScript
+const tools = session.tools.deferred()
+await tools.call('tools_search', { query: 'vcs version', limit: 1 })
+console.log((await tools.list()).map(tool => tool.name))
+// ['tools_search', 'mcp__repo__version']
+```
+</CodeGroup>
+
+The OpenAI Agents SDK adapters handle this loop for you in
+[Python](/python/agents/openai-agents#load-tools-on-demand) and
+[TypeScript](/typescript/agents/openai-agents#load-tools-on-demand).
 
 ### Individual tools
 

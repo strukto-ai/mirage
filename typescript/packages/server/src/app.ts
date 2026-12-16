@@ -527,6 +527,7 @@ export function buildApp(options: BuildAppOptions = {}) {
     registry.draining = true
     try {
       if (gracefulTimeout > 0) await registry.drain(gracefulTimeout)
+      await mcp.close()
     } finally {
       try {
         await companion?.sandboxes.close()
@@ -538,7 +539,6 @@ export function buildApp(options: BuildAppOptions = {}) {
   app.addHook('onClose', async () => {
     if (ssh.listener !== null) await ssh.listener.close()
     try {
-      await mcp.close()
       await jobs.close()
     } finally {
       try {

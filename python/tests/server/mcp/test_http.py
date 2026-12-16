@@ -11,6 +11,7 @@ import uvicorn
 from fastapi import FastAPI
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
+from mcp.server.subscriptions import ToolsListChanged
 from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE
 from mcp.shared.exceptions import MCPError
 from mcp.types import INVALID_PARAMS, CallToolResult
@@ -217,11 +218,41 @@ async def test_manage_tools_is_opt_in_and_scoped_to_the_connection(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_disconnecting_listener_releases_workspace(
+    tmp_path, monkeypatch
+):
+    async with daemon(tmp_path) as (base, app):
+        workspace_id = await create_workspace(base)
+        ws = app.state.registry.get(workspace_id).runner.ws
+        subscribe = ws.on_tools_changed
+        released = asyncio.Event()
+
+        def track(callback):
+            unsubscribe = subscribe(callback)
+
+            def release():
+                unsubscribe()
+                released.set()
+
+            return release
+
+        monkeypatch.setattr(ws, "on_tools_changed", track)
+        url = f"{base}/v1/workspaces/{workspace_id}/mcp"
+        async with asyncio.timeout(10), Client(url) as client:
+            async with client.listen(tools_list_changed=True) as changes:
+                assert changes.honored.tools_list_changed
+            await released.wait()
+            assert (await client.list_tools()).tools
+
+
+@pytest.mark.asyncio
 async def test_an_existing_mcp_session_sees_live_registrations(tmp_path):
     async with daemon(tmp_path) as (base, _):
         root = f"/v1/workspaces/{await create_workspace(base)}"
         async with (
+            asyncio.timeout(10),
             Client(f"{base}{root}/mcp") as client,
+            client.listen(tools_list_changed=True) as changes,
             httpx.AsyncClient(base_url=base) as http,
         ):
             name = "mcp__repo__version"
@@ -236,11 +267,13 @@ async def test_an_existing_mcp_session_sees_live_registrations(tmp_path):
                 f"{root}/tools", json={"tools": {"repo": block}}
             )
             assert r.status_code == 204, r.text
+            assert isinstance(await anext(changes), ToolsListChanged)
             assert name in [t.name for t in (await client.list_tools()).tools]
             result = await client.call_tool(name, {})
             assert result.content[0].text.startswith("git version ")
             removed = await http.delete(f"{root}/tools/repo")
             assert removed.status_code == 204
+            assert isinstance(await anext(changes), ToolsListChanged)
             assert name not in [
                 t.name for t in (await client.list_tools()).tools
             ]

@@ -15,12 +15,93 @@
 import json
 from typing import Any
 
-from agents import CustomTool, FunctionTool, ModelBehaviorError
+from agents import (
+    AgentBase,
+    CustomTool,
+    FunctionTool,
+    ModelBehaviorError,
+    RunContextWrapper,
+)
+from agents.mcp import MCPServer
 from agents.tool_context import ToolContext
+from mcp.types import (
+    CallToolResult,
+    GetPromptResult,
+    ListPromptsResult,
+    TextContent,
+    Tool,
+)
 
 from mirage.runtime.types import CodeRuntime
 from mirage.workspace.tools.tool_operations import code_mode as bind_code_mode
 from mirage.workspace.workspace import Session, Workspace
+
+
+class _DeferredServer(MCPServer):
+    """In-process tool provider refreshed by the runner on each turn."""
+
+    def __init__(self, session: Session | Workspace) -> None:
+        super().__init__(use_structured_content=True)
+        self._tools = session.tools.deferred()
+
+    @property
+    def name(self) -> str:
+        return "mirage"
+
+    async def connect(self) -> None:
+        """The session already owns the connections."""
+
+    async def cleanup(self) -> None:
+        """Leave the caller's workspace open."""
+
+    async def list_tools(
+        self,
+        run_context: RunContextWrapper[Any] | None = None,
+        agent: AgentBase[Any] | None = None,
+    ) -> list[Tool]:
+        _ = run_context, agent
+        return [
+            Tool.model_validate(tool.definition)
+            if tool.definition
+            else Tool(
+                name=tool.name,
+                description=tool.description,
+                input_schema=tool.input_schema,
+            )
+            for tool in await self._tools.list()
+        ]
+
+    async def call_tool(
+        self,
+        tool_name: str,
+        arguments: dict[str, Any] | None,
+        meta: dict[str, Any] | None = None,
+    ) -> CallToolResult:
+        result = await self._tools.call(tool_name, arguments or {})
+        if result.mcp is not None:
+            return CallToolResult.model_validate(result.mcp)
+        return CallToolResult(
+            content=[TextContent(type="text", text=result.text)],
+            is_error=result.is_error,
+        )
+
+    async def list_prompts(self) -> ListPromptsResult:
+        return ListPromptsResult(prompts=[])
+
+    async def get_prompt(
+        self, name: str, arguments: dict[str, Any] | None = None
+    ) -> GetPromptResult:
+        raise ValueError("Mirage does not serve prompts")
+
+
+def deferred_tools(session: Session | Workspace) -> MCPServer:
+    """Pass one instance per conversation to Agent(mcp_servers=[...]).
+
+    Args:
+        session (Session | Workspace): session whose individual MCP tools the
+            agent can discover, or a workspace for its default session.
+    """
+    return _DeferredServer(session)
 
 
 def code_mode(

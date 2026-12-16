@@ -3,6 +3,7 @@ import json
 
 import pytest
 from mcp import Client
+from mcp.server.subscriptions import ToolsListChanged
 from mcp.shared.exceptions import MCPError
 from mcp.types import INVALID_PARAMS, CallToolResult, Tool
 
@@ -50,6 +51,56 @@ async def test_lists_the_tools(server):
         "tools_search",
         "write",
     ]
+
+
+@pytest.mark.asyncio
+async def test_tool_changes_notify_current_subscribers(server, workspace):
+    async with (
+        asyncio.timeout(10),
+        Client(server.server) as client,
+        client.listen(tools_list_changed=True) as changes,
+    ):
+        assert client.server_capabilities.tools.list_changed
+        await workspace.add_tools(
+            {"repo": {"source": {"cli": "git"}, "expose": {"mcp": True}}}
+        )
+        assert isinstance(await anext(changes), ToolsListChanged)
+        assert "mcp__repo__version" in {
+            t.name for t in (await client.list_tools()).tools
+        }
+        await workspace.set_session_profile(
+            workspace.default_session_id, {"commands": {"repo": "deny"}}
+        )
+        assert isinstance(await anext(changes), ToolsListChanged)
+        assert "mcp__repo__version" not in {
+            t.name for t in (await client.list_tools()).tools
+        }
+        await workspace.set_session_profile(workspace.default_session_id, {})
+        assert isinstance(await anext(changes), ToolsListChanged)
+        await workspace.remove_tool("repo")
+        assert isinstance(await anext(changes), ToolsListChanged)
+        await workspace.close()
+        assert await anext(changes, None) is None
+
+
+@pytest.mark.asyncio
+async def test_tool_changes_ignore_hidden_sources(workspace):
+    workspace.create_session("reader", profile={"commands": {"repo": "deny"}})
+    server = MirageMcpServer(workspace, session_id="reader")
+    async with (
+        asyncio.timeout(10),
+        Client(server.server) as client,
+        client.listen(tools_list_changed=True) as changes,
+    ):
+        await workspace.add_tools(
+            {"repo": {"source": {"cli": "git"}, "expose": {"mcp": True}}}
+        )
+        assert not any(
+            t.name.startswith("mcp__repo__")
+            for t in (await client.list_tools()).tools
+        )
+        await workspace.close()
+        assert await anext(changes, None) is None
 
 
 @pytest.mark.asyncio

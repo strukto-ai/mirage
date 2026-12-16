@@ -84,6 +84,8 @@ async def test_the_transport_runs_a_low_level_server_in_process():
         "ls",
         "grep",
         "glob",
+        "tools_list",
+        "tools_search",
     }
     assert read.content[0].text == "     1\thi\n"
 

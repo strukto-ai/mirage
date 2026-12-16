@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { tool } from '@openai/agents'
+import type { CallToolResult, MCPCallToolOptions, MCPServer } from '@openai/agents-core'
 import type { CodeRuntime } from '@struktoai/mirage-core/runtime/types'
 import {
   EDIT_DESCRIPTION,
@@ -32,10 +33,64 @@ import {
 } from '@struktoai/mirage-core/workspace/tools/tool_descriptions'
 import {
   codeMode as bindCodeMode,
+  type DeferredTools,
   MirageToolOperations,
   type MirageToolOperationsOptions,
 } from '@struktoai/mirage-core/workspace/tools/tool_operations'
 import { Session, type Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
+
+class DeferredServer implements MCPServer {
+  readonly name = 'mirage'
+  readonly cacheToolsList = false
+  readonly useStructuredContent = true
+  private readonly tools: DeferredTools
+
+  constructor(session: Session | Workspace) {
+    this.tools = session.tools.deferred()
+  }
+
+  connect(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  close(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  invalidateToolsCache(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  async listTools(): ReturnType<MCPServer['listTools']> {
+    const current = await this.tools.list()
+    return current.map(({ name, description, inputSchema, definition }) => ({
+      ...definition,
+      name,
+      description,
+      inputSchema,
+    })) as Awaited<ReturnType<MCPServer['listTools']>>
+  }
+
+  async callToolResult(
+    name: string,
+    args: Record<string, unknown> | null,
+    _meta?: Record<string, unknown> | null,
+    options?: MCPCallToolOptions,
+  ): Promise<CallToolResult> {
+    const result = await this.tools.call(name, args ?? {}, options?.signal)
+    return result.mcp ? (result.mcp as CallToolResult) : result
+  }
+
+  async callTool(...args: Parameters<MCPServer['callTool']>) {
+    const { content, ...metadata } = await this.callToolResult(...args)
+    return Object.assign([...content], metadata)
+  }
+}
+
+/** Pass one instance per conversation to an Agent's mcpServers array. */
+export function deferredTools(session: Session | Workspace): MCPServer {
+  return new DeferredServer(session)
+}
 
 /**
  * Pass `tools: [codeMode(session)]` to an OpenAI agent to offer only

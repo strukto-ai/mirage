@@ -365,6 +365,7 @@ export class Workspace {
   private readonly reads = new Map<string, FileVersionTracker>()
   private readonly diffPool = new DiffPool()
   private readonly shellExecutions = new Set<ShellExecution>()
+  private readonly toolListeners = new Set<() => void>()
   private closed = false
   readonly documents: Documents
   private readonly lineLock = new KeyLock()
@@ -403,7 +404,7 @@ export class Workspace {
    * teardown finishes; their public entry points do not. A method keeps TypeScript
    * from treating a pre-await check as proof that the state is still open.
    */
-  private isShuttingDown(): boolean {
+  isShuttingDown(): boolean {
     return this.closing !== null || this.closed
   }
   private readonly eventManager: EventManager
@@ -1252,6 +1253,25 @@ export class Workspace {
     return undefined
   }
 
+  /** Subscribe to tool, mount and profile changes and a final invalidation at close. */
+  onToolsChanged(callback: () => void): () => void {
+    if (this.isShuttingDown()) throw new Error('Workspace is closed')
+    this.toolListeners.add(callback)
+    return () => {
+      this.toolListeners.delete(callback)
+    }
+  }
+
+  private toolsChanged(): void {
+    for (const callback of [...this.toolListeners]) {
+      try {
+        callback()
+      } catch {
+        logger.debug?.('tool change listener failed')
+      }
+    }
+  }
+
   /** Add a workspace document's tools map to existing and future sessions. */
   async addTools(
     tools: Readonly<Record<string, ToolBlock>>,
@@ -1269,6 +1289,7 @@ export class Workspace {
     await this.registry.clis.extend(entries, () => {
       this.treesChanged()
     })
+    this.toolsChanged()
   }
 
   /** Remove a source by its tools key, including every exposed interface. */
@@ -1276,7 +1297,7 @@ export class Workspace {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
     const install = this.registry.clis.bySource(name)
     if (!install) throw new ToolNotFoundError(`tool '${name}' is not installed`)
-    await this.registry.clis.uninstall(install.name)
+    await this.unregisterCli(install.name)
   }
 
   /**
@@ -1307,6 +1328,7 @@ export class Workspace {
       options.shell,
     )
     this.restateTrees(grammars)
+    this.toolsChanged()
     return install
   }
 
@@ -1334,6 +1356,7 @@ export class Workspace {
     this.checkTrees(grammars)
     const install = this.registry.clis.installMcp(name, source, config, codeMode, mcp)
     this.restateTrees(grammars)
+    this.toolsChanged()
     return install
   }
 
@@ -1349,7 +1372,12 @@ export class Workspace {
    * resolving (127). */
   async unregisterCli(name: string): Promise<void> {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
-    await this.registry.clis.uninstall(name)
+    const install = this.registry.clis.registration(name)
+    try {
+      await this.registry.clis.uninstall(name)
+    } finally {
+      if (install && this.registry.clis.registration(name) !== install) this.toolsChanged()
+    }
   }
 
   /** Snapshot of the installed CLIs keyed by head word. */
@@ -2048,6 +2076,7 @@ export class Workspace {
     const session = await this.sessionManager.setProfile(sessionId, compiled)
     this.processTable.revokeSession(sessionId)
     this.registry.changes.note('/')
+    this.toolsChanged()
     return session
   }
 
@@ -2263,6 +2292,7 @@ export class Workspace {
       await this.sessionManager.close(sessionId)
     } finally {
       if (wasOpen && !this.sessionManager.has(sessionId)) {
+        this.toolsChanged()
         this.toolTables.delete(sessionId)
         this.reads.delete(sessionId)
         this.registry.stored.delete(sessionId)
@@ -2620,6 +2650,7 @@ export class Workspace {
       this.treesChanged()
     }
     if (handed.length > 0) this.restateTrees(this.grammars())
+    this.toolsChanged()
     return m
   }
 
@@ -2630,6 +2661,7 @@ export class Workspace {
     const entry = this.registry.mountForPrefix(prefix)
     entry.mode = parsed
     this.registry.changes.note(entry.prefix)
+    this.toolsChanged()
   }
 
   /**
@@ -2643,6 +2675,7 @@ export class Workspace {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
     await unmountPrefix(this.registry, prefix, () => this.isShuttingDown(), this.sharedMounts)
     this.documents.views.delete(rstripSlash(prefix) || '/')
+    this.toolsChanged()
   }
 
   /**
@@ -3664,6 +3697,8 @@ export class Workspace {
     const executionResults = await Promise.allSettled(
       executions.map((execution) => execution.close()),
     )
+    this.toolsChanged()
+    this.toolListeners.clear()
     const executionErrors: unknown[] = []
     for (const result of executionResults)
       if (result.status === 'rejected') {
