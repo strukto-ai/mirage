@@ -85,15 +85,18 @@ def _encoded(text: str) -> str:
 
 
 def token_request(
-    oauth: OAuthConfig, refresh_token: str | None
+    oauth: OAuthConfig, refresh_token: str | None, resource: str | None = None
 ) -> tuple[dict[str, str], bytes]:
     """The headers and form body of one token request: the refresh-token
     grant while a refresh token is held, else client credentials; a
     client secret goes as basic auth, a public client's id in the body.
+    An MCP server's URL goes as the ``resource`` the token is for (RFC
+    8707), as the MCP authorization spec asks.
 
     Args:
         oauth (OAuthConfig): the credentials.
         refresh_token (str | None): the refresh token held, if any.
+        resource (str | None): the MCP server the token is for, if any.
     """
     pairs: list[tuple[str, str]] = (
         [("grant_type", "refresh_token"), ("refresh_token", refresh_token)]
@@ -102,6 +105,8 @@ def token_request(
     )
     if oauth.scope:
         pairs.append(("scope", oauth.scope))
+    if resource is not None:
+        pairs.append(("resource", resource))
     headers = {
         "Content-Type": "application/x-www-form-urlencoded",
         "Accept": "application/json",
@@ -225,16 +230,31 @@ def issuer_of(body: bytes) -> str:
     return first
 
 
-def token_endpoint_of(body: bytes) -> str:
-    """The token endpoint an authorization server's metadata names.
+def token_endpoint_of(body: bytes, issuer: str | None = None) -> str:
+    """The token endpoint an authorization server's metadata names; with
+    ``issuer``, only from metadata that names that issuer, or none, as RFC
+    8414 asks, a trailing slash aside: Google's resource metadata names
+    ``https://accounts.google.com/``, its own the issuer without it.
 
     Args:
         body (bytes): the authorization server metadata.
+        issuer (str | None): the issuer the resource named.
 
     Raises:
-        OAuthGrantError: it names none.
+        OAuthGrantError: it names no endpoint, or another issuer.
     """
-    endpoint = _object_of(body, "server metadata").get("token_endpoint")
+    document = _object_of(body, "server metadata")
+    named = document.get("issuer")
+    if (
+        issuer is not None
+        and isinstance(named, str)
+        and named.rstrip("/") != issuer.rstrip("/")
+    ):
+        raise OAuthGrantError(
+            f"the authorization server metadata names issuer {named}, "
+            f"not {issuer}"
+        )
+    endpoint = document.get("token_endpoint")
     if not isinstance(endpoint, str) or not endpoint:
         raise OAuthGrantError(
             "the authorization server names no token endpoint"
@@ -320,7 +340,7 @@ class GrantTokenManager(TokenManager):
             )
             found = await self._first(
                 server_metadata_urls(issuer),
-                token_endpoint_of,
+                lambda body: token_endpoint_of(body, issuer),
                 "authorization server metadata",
             )
             if not carries_credentials(found):
@@ -332,11 +352,13 @@ class GrantTokenManager(TokenManager):
         return self.token_url
 
     def _secrets(self) -> list[str]:
+        """Every credential the grant sends, as held and as the form
+        encodes it, so an error that echoes either form is masked."""
         held = [self.refresh_token or ""]
         for secret in (self.oauth.client_secret, self.oauth.refresh_token):
             if secret is not None:
                 held.append(secret.get_secret_value())
-        return held
+        return [form for text in held for form in (text, _encoded(text))]
 
     async def refresh_pair(self) -> tuple[str, float]:
         """A new access token and its life. A redirect is refused, not
@@ -348,7 +370,9 @@ class GrantTokenManager(TokenManager):
                 or answered without a token.
         """
         url = await self.endpoint()
-        headers, body = token_request(self.oauth, self.refresh_token)
+        headers, body = token_request(
+            self.oauth, self.refresh_token, self.resource
+        )
         try:
             answer: ApiResponse = await api_request(
                 "POST",

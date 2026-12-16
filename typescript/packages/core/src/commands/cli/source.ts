@@ -95,6 +95,42 @@ export function inputsNote(strings: readonly string[] = []): string {
  * kept over the target's; null for a ref outside the schema, to nothing, or
  * around a cycle.
  */
+/**
+ * A ref's target with the keys written beside the ref: their `properties` and
+ * `required` joined with the target's (a property both declare kept as
+ * `allOf` of the two), any other key kept over the target's.
+ */
+function beside(
+  target: Readonly<Record<string, JsonValue>>,
+  own: Readonly<Record<string, JsonValue>>,
+): Record<string, JsonValue> {
+  const merged: Record<string, JsonValue> = { ...target, ...own }
+  const theirs = target.properties
+  const ours = own.properties
+  if (isRecord(theirs) && isRecord(ours)) {
+    const properties = Object.assign(Object.create(null) as Record<string, JsonValue>, theirs)
+    for (const [name, prop] of Object.entries(ours)) {
+      const before = properties[name]
+      properties[name] =
+        before !== undefined && JSON.stringify(before) !== JSON.stringify(prop)
+          ? { allOf: [before, prop] }
+          : prop
+    }
+    merged.properties = { ...properties }
+  }
+  const needed = target.required
+  const wanted = own.required
+  if (Array.isArray(needed) && Array.isArray(wanted)) {
+    merged.required = [...needed, ...wanted.filter((key) => !needed.includes(key))]
+  }
+  return merged
+}
+
+/**
+ * A schema with its local `$ref` chain followed, the keys beside the ref
+ * merged with the target's (`beside`); null for a ref outside the schema, to
+ * nothing, or around a cycle.
+ */
 function pointed(
   root: Readonly<Record<string, JsonValue>>,
   start: JsonValue | undefined,
@@ -113,7 +149,7 @@ function pointed(
     }
     if (!isRecord(target)) return null
     const own = Object.fromEntries(Object.entries(node).filter(([key]) => key !== '$ref'))
-    node = { ...target, ...own }
+    node = beside(target, own)
   }
   return isRecord(node) ? node : null
 }
@@ -381,7 +417,8 @@ export function flagLeaf(
   entries.forEach(([key, prop], index) => {
     const option = options[index] ?? ''
     if (files.has(key)) {
-      const many = isRecord(prop) && prop.type === 'array'
+      const kind = isRecord(prop) ? prop.type : undefined
+      const many = kind === 'array' || (Array.isArray(kind) && kind.includes('array'))
       args.push(
         new Argument(option, {
           type: 'path',

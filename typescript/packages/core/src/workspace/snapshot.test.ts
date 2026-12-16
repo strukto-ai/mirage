@@ -1531,6 +1531,7 @@ describe('an OpenAPI CLI snapshot', () => {
         'create-item',
         'replace-item',
         'upload',
+        'set-avatar',
         'put-blob',
         'list-pages',
       ])

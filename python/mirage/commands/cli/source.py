@@ -109,12 +109,39 @@ def inputs_note(strings: Sequence[str] = ()) -> str:
     )
 
 
+def _beside(
+    target: Mapping[str, JsonValue], own: Mapping[str, JsonValue]
+) -> dict[str, JsonValue]:
+    """A ref's target with the keys written beside the ref: their
+    ``properties`` and ``required`` joined with the target's (a property
+    both declare kept as ``allOf`` of the two), any other key kept over
+    the target's."""
+    merged = {**target, **own}
+    theirs, ours = target.get("properties"), own.get("properties")
+    if isinstance(theirs, dict) and isinstance(ours, dict):
+        properties = dict(theirs)
+        for name, prop in ours.items():
+            properties[name] = (
+                {"allOf": [properties[name], prop]}
+                if name in properties and properties[name] != prop
+                else prop
+            )
+        merged["properties"] = properties
+    needed, wanted = target.get("required"), own.get("required")
+    if isinstance(needed, list) and isinstance(wanted, list):
+        merged["required"] = [
+            *needed,
+            *(key for key in wanted if key not in needed),
+        ]
+    return merged
+
+
 def _pointed(
     root: Mapping[str, JsonValue], node: JsonValue
 ) -> dict[str, JsonValue] | None:
-    """A schema with its local ``$ref`` chain followed, its own keys
-    beside the ref kept over the target's; None for a ref outside the
-    schema, to nothing, or around a cycle."""
+    """A schema with its local ``$ref`` chain followed, the keys beside
+    the ref merged with the target's (``_beside``); None for a ref
+    outside the schema, to nothing, or around a cycle."""
     seen: set[str] = set()
     while isinstance(node, dict) and "$ref" in node:
         ref = node["$ref"]
@@ -129,7 +156,7 @@ def _pointed(
             target = target[key]
         if not isinstance(target, dict):
             return None
-        node = {**target, **{k: v for k, v in node.items() if k != "$ref"}}
+        node = _beside(target, {k: v for k, v in node.items() if k != "$ref"})
     return node if isinstance(node, dict) else None
 
 
@@ -448,7 +475,10 @@ def flag_leaf(
     shown: dict[str, JsonValue] = {}
     for (key, prop), option in zip(properties.items(), options):
         if key in files:
-            many = isinstance(prop, dict) and prop.get("type") == "array"
+            kind = prop.get("type") if isinstance(prop, dict) else None
+            many = kind == "array" or (
+                isinstance(kind, list) and "array" in kind
+            )
             help_text = _flag_help(prop)
             arguments.append(
                 Argument(

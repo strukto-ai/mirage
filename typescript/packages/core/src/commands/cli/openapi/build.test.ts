@@ -88,6 +88,42 @@ describe('buildCli', () => {
     )
   })
 
+  it('takes a nullable file list option again for each file', () => {
+    const files = { type: 'array', nullable: true, items: { type: 'string', format: 'binary' } }
+    const paths = {
+      '/mail': {
+        post: {
+          operationId: 'send',
+          description: 's',
+          requestBody: {
+            content: {
+              'multipart/form-data': {
+                schema: { type: 'object', properties: { attachments: files } },
+              },
+            },
+          },
+        },
+      },
+    }
+    const leaf = buildCli(buildSource({ openapi: '3.0.0', paths })).spec.subcommands[0]
+    expect(leaf?.arguments.map((a) => [a.names, a.action])).toEqual([[['--attachments'], 'append']])
+  })
+
+  it('refuses to build an input with no option name', async () => {
+    const paths = {
+      '/search': {
+        get: {
+          operationId: 'searchItems',
+          description: 's',
+          parameters: [{ name: 'help', in: 'query', schema: { type: 'string' } }],
+        },
+      },
+    }
+    expect(
+      await refusal(() => Promise.resolve(buildCli(buildSource({ openapi: '3.0.0', paths })))),
+    ).toBe("operation 'search-items': property 'help' has no option name of its own")
+  })
+
   it('names operations without an id by method and path', async () => {
     const paths = Object.fromEntries(
       ['/a-b', '/a/b'].map((p) => [p, { get: { description: 's' } }]),

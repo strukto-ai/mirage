@@ -338,7 +338,9 @@ describe('MCPAccessor with oauth', () => {
       await accessor.close()
       await fake.close()
     }
-    expect(fake.grants).toEqual(['grant_type=client_credentials'])
+    expect(fake.grants).toEqual([
+      `grant_type=client_credentials&resource=${encodeURIComponent(fake.url)}`,
+    ])
     expect(new Set(fake.requests.map((r) => r.authorization))).toEqual(
       new Set(['Bearer fixture-token']),
     )

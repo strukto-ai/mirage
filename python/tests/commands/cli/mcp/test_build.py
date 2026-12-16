@@ -108,6 +108,27 @@ def test_a_ref_and_all_of_merge_into_flags_and_a_ref_enum_keeps_choices():
     )
 
 
+def test_a_ref_keeps_its_properties_beside_the_ones_written_with_it():
+    schema = {
+        "$defs": {
+            "Base": {
+                "type": "object",
+                "properties": {"x": {"type": "string"}},
+                "required": ["x"],
+            }
+        },
+        "$ref": "#/$defs/Base",
+        "properties": {"y": {"type": "string"}},
+        "required": ["y"],
+    }
+    tool = MCPTool("pair", "Pair.", schema, {})
+    leaf = build_cli(MCPSource("Items", (tool,))).spec.subcommands[0]
+    assert [(a.names, a.required) for a in leaf.arguments] == [
+        (("--x",), True),
+        (("--y",), True),
+    ]
+
+
 @pytest.mark.parametrize(
     "branch",
     [

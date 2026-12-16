@@ -79,6 +79,55 @@ def test_operations_without_an_id_are_named_by_method_and_path():
     )
 
 
+def test_a_nullable_file_list_takes_its_option_again_for_each_file():
+    files = {
+        "type": "array",
+        "nullable": True,
+        "items": {"type": "string", "format": "binary"},
+    }
+    body = {"type": "object", "properties": {"attachments": files}}
+    paths = {
+        "/mail": {
+            "post": {
+                "operationId": "send",
+                "description": "s",
+                "requestBody": {
+                    "content": {"multipart/form-data": {"schema": body}}
+                },
+            }
+        }
+    }
+    cli = build_cli(build_source({"openapi": "3.0.0", "paths": paths}))
+    leaf = cli.spec.subcommands[0]
+    assert [(a.names, a.action) for a in leaf.arguments] == [
+        (("--attachments",), "append")
+    ]
+
+
+def test_building_an_input_with_no_option_name_is_refused():
+    paths = {
+        "/search": {
+            "get": {
+                "operationId": "searchItems",
+                "description": "s",
+                "parameters": [
+                    {
+                        "name": "help",
+                        "in": "query",
+                        "schema": {"type": "string"},
+                    }
+                ],
+            }
+        }
+    }
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_cli(build_source({"openapi": "3.0.0", "paths": paths}))
+    assert str(caught.value) == (
+        "operation 'search-items': property 'help' has no option name of "
+        "its own"
+    )
+
+
 @pytest.mark.asyncio
 async def test_the_spec_is_read_from_its_url():
     async with served_openapi() as fake:

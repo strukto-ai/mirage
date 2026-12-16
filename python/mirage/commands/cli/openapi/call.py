@@ -31,7 +31,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.core.openapi.constants import MAX_REPLY
 from mirage.core.openapi.errors import OpenAPIHTTPError
 from mirage.core.openapi.media import body_kind
-from mirage.core.openapi.page import next_page, records_of
+from mirage.core.openapi.page import arguments_at, next_page, records_of
 from mirage.core.openapi.request import request_of
 from mirage.core.openapi.types import (
     OpenAPIAnswer,
@@ -131,12 +131,14 @@ async def _every_page(
 ) -> tuple[bytes | None, IOResult]:
     """Print the first page and each one after it, at most ``limit``, as
     one compact JSON line a page; a page that is not JSON, or repeats the
-    one before, ends the run. A page a URL names is sent the first
-    request's header params; past ``MAX_REPLY`` bytes printed, the run
-    stops and exits 1, as one reply that size would."""
+    one before, or a URL followed before, ends the run. A page a URL
+    names is sent the first request's header params and moves the
+    arguments to where that URL stands; past ``MAX_REPLY`` bytes printed,
+    the run stops and exits 1, as one reply that size would."""
     url = accessor.config.base_url.rstrip("/") + first.path
     out = bytearray()
     seen: bytes | None = None
+    followed: set[str] = set()
     for count in range(limit):
         if answer.body == seen:
             break
@@ -163,6 +165,10 @@ async def _every_page(
         try:
             if following.url is not None:
                 url = urljoin(url, following.url)
+                if url in followed:
+                    break
+                followed.add(url)
+                arguments = arguments_at(operation, arguments, url)
                 answer = await accessor.follow(url, first.headers)
             else:
                 arguments = following.arguments or {}

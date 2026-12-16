@@ -405,6 +405,15 @@ async def test_page_all_stops_at_a_repeat_a_failure_or_a_page_not_json(
     )
 
 
+@pytest.mark.asyncio
+async def test_page_all_stops_at_a_next_url_it_followed_before():
+    code, out, err = await _run(
+        "items list-pages --page-all --linked 1 --fault repeat"
+    )
+    assert (code, err) == (0, "")
+    assert [json.loads(line)["served"] for line in out.splitlines()] == [1, 2]
+
+
 @pytest.mark.parametrize(
     "path, body", [("nul", b"a\x00b"), ("latin1", b"caf\xe9")]
 )

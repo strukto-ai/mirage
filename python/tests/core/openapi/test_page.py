@@ -14,7 +14,12 @@
 
 import pytest
 
-from mirage.core.openapi.page import NextPage, next_page, records_of
+from mirage.core.openapi.page import (
+    NextPage,
+    arguments_at,
+    next_page,
+    records_of,
+)
 from mirage.core.openapi.spec import build_source
 
 
@@ -68,6 +73,9 @@ def test_a_link_header_without_next_or_with_no_results_ends():
         ({"data": [1], "links": {"next": "/x?p=2"}}, "/x?p=2"),
         ({"value": [1], "@odata.nextLink": "/x?$skip=2"}, "/x?$skip=2"),
         ({"items": [1], "next": {"href": "/x?p=2"}}, "/x?p=2"),
+        ({"data": [1], "next": "?page=2"}, "?page=2"),
+        ({"data": [1], "next": "./page2"}, "./page2"),
+        ({"data": [1], "next": "../page2"}, "../page2"),
     ],
 )
 def test_a_next_page_url_in_the_body_is_followed(page, url):
@@ -92,6 +100,12 @@ def test_a_next_page_url_in_the_body_is_followed(page, url):
         ),
         (("cursor",), {"data": [1], "next": "opaque"}, "cursor", "opaque"),
         ((("page", INT),), {"data": [1], "next_page": 4}, "page", 4),
+        (
+            ("cursor",),
+            {"data": [1], "cursor": "c1", "next_cursor": "c2"},
+            "cursor",
+            "c2",
+        ),
     ],
 )
 def test_a_next_value_in_the_body_feeds_the_param_it_names(
@@ -101,6 +115,13 @@ def test_a_next_value_in_the_body_feeds_the_param_it_names(
     assert next_page(op, {"x": 1}, page, {}) == NextPage(
         arguments={"x": 1, key: value}
     )
+
+
+def test_a_followed_url_moves_the_arguments_it_carries():
+    op = _list(("offset", INT), ("limit", INT), "q")
+    assert arguments_at(
+        op, {"offset": 0, "limit": 2, "q": "a"}, "https://h/x?offset=2&q=b&z=1"
+    ) == {"offset": 2, "limit": 2, "q": "b"}
 
 
 def test_a_null_or_repeated_cursor_ends():

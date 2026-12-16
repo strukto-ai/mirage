@@ -155,7 +155,7 @@ export const RECORDS = ['r1', 'r2', 'r3', 'r4', 'r5']
  * One page of `RECORDS` after `cursor`: its next cursor in the body, or with
  * `linked` a relative Link header. Answers the body and its headers.
  */
-function pageOf(query: URLSearchParams): [number, string, Record<string, string>] {
+function pageOf(query: URLSearchParams, served = 0): [number, string, Record<string, string>] {
   const start = Number(query.get('cursor') ?? '0')
   const end = start + 2
   const more = end < RECORDS.length
@@ -168,7 +168,10 @@ function pageOf(query: URLSearchParams): [number, string, Record<string, string>
   if (query.has('pad')) body.pad = 'x'.repeat(Number(query.get('pad')))
   const headers: Record<string, string> = { 'content-type': 'application/json' }
   if (query.has('linked')) {
-    if (more) headers.link = `</pages?linked=1&cursor=${String(end)}>; rel="next"`
+    if (fault === 'repeat') {
+      body.served = served
+      headers.link = `</pages?linked=1&fault=repeat&cursor=${String(start)}>; rel="next"`
+    } else if (more) headers.link = `</pages?linked=1&cursor=${String(end)}>; rel="next"`
   } else {
     body.next_cursor = fault === 'repeat' ? String(start) : more ? String(end) : null
   }
@@ -258,7 +261,10 @@ export async function servedOpenapi(): Promise<FakeAPI> {
       }
       fake.requests.push(seen)
       if (path === '/pages') {
-        const [status, page, pageHeaders] = pageOf(new URLSearchParams(seen.query))
+        const [status, page, pageHeaders] = pageOf(
+          new URLSearchParams(seen.query),
+          fake.requests.length,
+        )
         res.writeHead(status, pageHeaders).end(page)
         return
       }

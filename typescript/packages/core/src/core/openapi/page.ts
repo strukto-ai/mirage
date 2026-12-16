@@ -138,6 +138,29 @@ function* scalars(page: JsonValue, depth = 0): Generator<[string, JsonValue]> {
   for (const value of nested) yield* scalars(value, depth + 1)
 }
 
+/**
+ * The arguments a followed page URL stands at: each scalar query param it
+ * carries in place of the run's, a whole number where the param is numeric,
+ * so a later page the arguments advance continues from that page rather
+ * than from the first.
+ */
+export function argumentsAt(
+  operation: OpenAPIOperation,
+  args: Readonly<Record<string, JsonValue>>,
+  url: string,
+): Record<string, JsonValue> {
+  const carried = new URL(url).searchParams
+  const moved: Record<string, JsonValue> = { ...args }
+  for (const binding of operation.bindings) {
+    const text = carried.get(binding.name)
+    if (binding.location !== 'query' || text === null) continue
+    const schema = schemaOf(operation, binding.key)
+    if (schema.type === 'array' || schema.type === 'object') continue
+    moved[binding.key] = numeric(schema) && /^-?\d+$/.test(text) ? Number(text) : text
+  }
+  return moved
+}
+
 /** Whether a page says it is the last: `has_more: false` or alike. */
 function noMore(page: JsonValue): boolean {
   for (const [key, value] of scalars(page)) {
@@ -146,10 +169,11 @@ function noMore(page: JsonValue): boolean {
   return false
 }
 
+/** Whether a value is a URL, absolute or relative to the page's own (`/x`, `?page=2`, `./x`, `../x`), rather than a cursor. */
 function isUrl(value: JsonValue | undefined): value is string {
   return (
     typeof value === 'string' &&
-    (value.startsWith('http://') || value.startsWith('https://') || value.startsWith('/'))
+    ['http://', 'https://', '/', '?', './', '../'].some((start) => value.startsWith(start))
   )
 }
 
@@ -197,16 +221,21 @@ function matches(key: string, param: string): boolean {
 /**
  * The query parameter a next value in the body feeds, and that value: a key
  * matched to a parameter by name, else the one cursor-like key and the one
- * cursor-like parameter. A null value says there is no next page.
+ * cursor-like parameter. A key naming the next value (`next_cursor`) wins
+ * over one that may echo the current (`cursor`). A null value says there is
+ * no next page.
  */
 function cursor(
   page: JsonValue,
   query: readonly OpenAPIBinding[],
 ): [OpenAPIBinding, JsonValue] | null {
-  const found = [...scalars(page)].filter(
-    ([key, value]) =>
-      cursorLike(key) && (value === null || typeof value === 'string' || typeof value === 'number'),
-  )
+  const found = [...scalars(page)]
+    .filter(
+      ([key, value]) =>
+        cursorLike(key) &&
+        (value === null || typeof value === 'string' || typeof value === 'number'),
+    )
+    .sort(([a], [b]) => Number(!norm(a).startsWith('next')) - Number(!norm(b).startsWith('next')))
   for (const [key, value] of found) {
     for (const binding of query) {
       if (matches(key, binding.name)) return [binding, value]

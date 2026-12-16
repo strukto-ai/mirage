@@ -77,6 +77,7 @@ const encoded = (text: string): string =>
 export function tokenRequest(
   oauth: z.infer<typeof OAuthConfig>,
   refreshToken: string | null,
+  resource: string | null = null,
 ): [Record<string, string>, Uint8Array] {
   const pairs: [string, string][] =
     refreshToken !== null
@@ -88,6 +89,7 @@ export function tokenRequest(
   if (oauth.scope !== undefined && oauth.scope !== null && oauth.scope !== '') {
     pairs.push(['scope', oauth.scope])
   }
+  if (resource !== null) pairs.push(['resource', resource])
   const headers: Record<string, string> = {
     'Content-Type': 'application/x-www-form-urlencoded',
     Accept: 'application/json',
@@ -175,9 +177,25 @@ export function issuerOf(body: Uint8Array): string {
   return first
 }
 
-/** The token endpoint an authorization server's metadata names. */
-export function tokenEndpointOf(body: Uint8Array): string {
-  const endpoint = objectOf(body, 'server metadata').token_endpoint
+/**
+ * The token endpoint an authorization server's metadata names; with `issuer`,
+ * only from metadata that names that issuer, or none, as RFC 8414 asks, a
+ * trailing slash aside: Google's resource metadata names
+ * `https://accounts.google.com/`, its own the issuer without it.
+ */
+export function tokenEndpointOf(body: Uint8Array, issuer: string | null = null): string {
+  const document = objectOf(body, 'server metadata')
+  const named = document.issuer
+  if (
+    issuer !== null &&
+    typeof named === 'string' &&
+    named.replace(/\/+$/, '') !== issuer.replace(/\/+$/, '')
+  ) {
+    throw new OAuthGrantError(
+      `the authorization server metadata names issuer ${named}, not ${issuer}`,
+    )
+  }
+  const endpoint = document.token_endpoint
   if (typeof endpoint !== 'string' || endpoint === '') {
     throw new OAuthGrantError('the authorization server names no token endpoint')
   }
@@ -251,7 +269,7 @@ export class GrantTokenManager extends TokenManager {
       )
       const found = await this.first(
         serverMetadataUrls(issuer),
-        tokenEndpointOf,
+        (body) => tokenEndpointOf(body, issuer),
         'authorization server metadata',
       )
       if (!carriesCredentials(found)) {
@@ -264,8 +282,14 @@ export class GrantTokenManager extends TokenManager {
     return this.tokenUrl
   }
 
+  /** Every credential the grant sends, as held and as the form encodes it, so an error that echoes either form is masked. */
   private secrets(): string[] {
-    return [this.refreshToken ?? '', this.oauth.client_secret ?? '', this.oauth.refresh_token ?? '']
+    const held = [
+      this.refreshToken ?? '',
+      this.oauth.client_secret ?? '',
+      this.oauth.refresh_token ?? '',
+    ]
+    return held.flatMap((text) => [text, encoded(text)])
   }
 
   /**
@@ -275,7 +299,7 @@ export class GrantTokenManager extends TokenManager {
    */
   protected async refreshPair(): Promise<[string, number]> {
     const url = await this.endpoint()
-    const [headers, body] = tokenRequest(this.oauth, this.refreshToken)
+    const [headers, body] = tokenRequest(this.oauth, this.refreshToken, this.resource)
     let answer: ApiResponse
     try {
       answer = (await apiRequest('POST', url, {

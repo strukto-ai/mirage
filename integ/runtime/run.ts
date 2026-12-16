@@ -2266,6 +2266,13 @@ async function runCase(suite: string, testCase: Case): Promise<string[]> {
   return problems
 }
 
+/** What the runtimes a case's world machines name need, as the same runtime in a `runtimes` matrix would. */
+function machineRequires(testCase: Case): string[] {
+  return Object.values(testCase.world?.machines ?? {}).flatMap(
+    (machine) => RUNTIME_REQUIRES[String(machine.runtime)] ?? [],
+  )
+}
+
 /**
  * Every suite by name, `<folder>/<name>`, and its file: those under
  * integ/runtime, then those in integ/tools' runtime folders.
@@ -2315,7 +2322,9 @@ async function main(): Promise<number> {
       if (!hosts.includes(HOST)) continue
       for (const testCase of variants(listed)) {
         if (!claim(name, place, testCase)) continue
-        const unmetCase = (testCase.requires ?? []).filter((r) => !requirementMet(r))
+        const unmetCase = [...(testCase.requires ?? []), ...machineRequires(testCase)].filter(
+          (r) => !requirementMet(r),
+        )
         if (unmetCase.length > 0) {
           if (strict && testCase.optional !== true) {
             failures.push(

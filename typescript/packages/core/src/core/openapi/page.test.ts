@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import type { JsonValue } from '../../types.ts'
-import { nextPage, recordsOf } from './page.ts'
+import { argumentsAt, nextPage, recordsOf } from './page.ts'
 import { buildSource } from './spec.ts'
 import type { OpenAPIOperation } from './types.ts'
 
@@ -62,6 +62,9 @@ describe('nextPage', () => {
     [{ data: [1], links: { next: '/x?p=2' } }, '/x?p=2'],
     [{ value: [1], '@odata.nextLink': '/x?$skip=2' }, '/x?$skip=2'],
     [{ items: [1], next: { href: '/x?p=2' } }, '/x?p=2'],
+    [{ data: [1], next: '?page=2' }, '?page=2'],
+    [{ data: [1], next: './page2' }, './page2'],
+    [{ data: [1], next: '../page2' }, '../page2'],
   ])('follows a next-page URL in the body %j', (page, target) => {
     expect(nextPage(list(), {}, page, {})).toEqual(url(target))
   })
@@ -77,6 +80,7 @@ describe('nextPage', () => {
     ],
     [['cursor'], { data: [1], next: 'opaque' }, 'cursor', 'opaque'],
     [[['page', INT]], { data: [1], next_page: 4 }, 'page', 4],
+    [['cursor'], { data: [1], cursor: 'c1', next_cursor: 'c2' }, 'cursor', 'c2'],
   ])('feeds a next value in the body to the param it names %#', (params, page, key, value) => {
     expect(nextPage(list(...params), { x: 1 }, page, {})).toEqual(args({ x: 1, [key]: value }))
   })
@@ -107,6 +111,13 @@ describe('nextPage', () => {
     const page = { items: [1], totalPages: 2 }
     expect(nextPage(op, {}, page, {})).toEqual(args({ page: 1 }))
     expect(nextPage(op, { page: 1 }, page, {})).toBeNull()
+  })
+
+  it('moves the arguments a followed URL carries', () => {
+    const op = list(['offset', INT], ['limit', INT], 'q')
+    expect(
+      argumentsAt(op, { offset: 0, limit: 2, q: 'a' }, 'https://h/x?offset=2&q=b&z=1'),
+    ).toEqual({ offset: 2, limit: 2, q: 'b' })
   })
 
   it('reads a last page as the final page number, not a count', () => {

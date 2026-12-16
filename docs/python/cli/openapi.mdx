@@ -112,12 +112,12 @@ heading says where.
 | Part of a spec | Supported |
 | --- | --- |
 | Versions | OpenAPI 3.0 and 3.1; convert a Swagger 2.0 spec first |
-| Request bodies | JSON (`application/json`, any `+json` type) and `application/x-www-form-urlencoded`, each field in its `encoding` (by default a list repeats its key; `deepObject` writes brackets), sent with the `Content-Type` the spec declares, as written; not multipart, binary, XML or plain text |
-| Parameters | path, query and header; query styles `form`, `deepObject`, `spaceDelimited` and `pipeDelimited`; path and header style `simple`; not cookie parameters, `content` parameters, or the `label` and `matrix` styles |
+| Request bodies | JSON (`application/json`, any `+json` type) and `application/x-www-form-urlencoded`, each field in its `encoding` (by default a list repeats its key; `deepObject` writes brackets), sent with the `Content-Type` the spec declares, as written; `multipart/form-data`, a file field read from a workspace file and sent as the type its `encoding` names; any other type (binary, XML, plain text) read from standard input as is |
+| Parameters | path, query, header and cookie; query styles `form`, `deepObject`, `spaceDelimited` and `pipeDelimited`; path and header style `simple`; a `content` parameter sent as JSON text; not the `label` and `matrix` styles |
 | `$ref` | inside the document only, path items included; a cycle is cut |
-| Auth | bearer, a header, a query parameter or basic; not OAuth2 flows |
+| Auth | bearer, a header, a query parameter or basic, or an OAuth 2 client-credentials or refresh-token grant in `oauth`; a spec's own OAuth flows are not read |
 | Servers | not read: every call goes to `base_url`; an operation that names servers of its own, none of them the same URL as `base_url`, is skipped |
-| Responses | printed as received, one call per command; pagination is not followed |
+| Responses | printed as received, one call per command; on a GET, `--page-all` reads the pages after it |
 
 An operation that uses something outside this list is skipped by default;
 the rest of the spec installs.
@@ -341,23 +341,31 @@ next page in this order:
 1. a `Link` header's `rel="next"` target; a Link with `results="false"`,
    as Sentry sends on its last page, ends the run;
 2. a URL in the body under a key holding `next` (`next`, `links.next`,
-   `@odata.nextLink`, `next.href`);
+   `@odata.nextLink`, `next.href`), absolute or relative to the page
+   (`/x?page=2`, `?page=2`, `./x`, `../x`);
 3. a value in the body under a key holding `next`, `cursor`, `after`,
    `token`, `marker` or `continuation` that names one of the operation's
    query parameters (`next_cursor` for `cursor`, `nextPageToken` for
    `pageToken`), or else the one such value and the one such parameter
-   (`meta.page.after` for `page[cursor]`);
+   (`meta.page.after` for `page[cursor]`); a key that names the next value
+   (`next_cursor`) wins over one that may echo the current (`cursor`);
 4. a page-number parameter (`page`, `page[number]`), stepping until the
-   body's page count (`totalPages`, `total_pages`, `pages`);
+   body's page count (`totalPages`, `total_pages`, `pages`) or its last page
+   number (`last_page`);
 5. an integer offset parameter (`offset`, `skip`, `start`), moved forward
    by the page's records, until a shorter page than the limit asked for or
    the body's total;
 6. a `starting_after` parameter, set to the last record's `id`.
 
+A page a URL names is sent the first page's header and cookie parameters,
+and the parameters in that URL's query become where the run stands, so a
+page found by a later value continues from it.
+
 The run ends at an empty page, at `has_more: false`, at a missing, empty or
-repeated next value, at a page that is not JSON (printed as it came) or
-repeats the one before, or at `--max-pages`. A page that fails prints the
-pages before it and exits 1.
+repeated next value, at a next URL it followed before, at a page that is not
+JSON (printed as it came) or repeats the one before, or at `--max-pages`. A
+page that fails prints the pages before it and exits 1, and so does a run
+whose pages pass 16 MiB, as one reply that size would.
 
 ## Profiles
 

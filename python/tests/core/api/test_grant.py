@@ -91,6 +91,41 @@ def test_client_credentials_send_the_secret_as_basic_auth():
     assert headers["Content-Type"] == "application/x-www-form-urlencoded"
 
 
+def test_an_mcp_token_request_names_its_resource():
+    oauth = OAuthConfig(client_id="c", client_secret="s")
+    _, body = token_request(oauth, None, "https://h.example/mcp")
+    assert body == (
+        b"grant_type=client_credentials&resource=https%3A%2F%2Fh.example%2Fmcp"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_echoing_the_encoded_token_is_masked():
+    routes: dict[str, tuple[int, JsonValue]] = {
+        "/token": (
+            400,
+            {
+                "error": "invalid_grant",
+                "error_description": "refresh r%2Bsecret expired",
+            },
+        )
+    }
+    async with served(routes) as origin:
+        grant = GrantTokenManager(
+            OAuthConfig(
+                client_id="c",
+                refresh_token="r+secret",
+                token_url=f"{origin}/token",
+            )
+        )
+        try:
+            with pytest.raises(OAuthGrantError) as caught:
+                await grant.get_token()
+        finally:
+            await grant.close()
+    assert "secret" not in str(caught.value)
+
+
 def test_a_refresh_token_uses_its_grant_and_a_public_client_names_itself():
     oauth = OAuthConfig(client_id="c", refresh_token="r")
     headers, body = token_request(oauth, "r2")
@@ -198,6 +233,42 @@ async def test_discovery_falls_back_to_the_origin_and_openid_metadata():
         )
         try:
             assert await grant.endpoint() == f"{origin}/token"
+        finally:
+            await grant.close()
+
+
+@pytest.mark.parametrize(
+    "named, issuer, found",
+    [
+        ("{origin}/", "{origin}", True),
+        ("{origin}", "https://elsewhere.example", False),
+    ],
+)
+@pytest.mark.asyncio
+async def test_metadata_counts_only_for_the_issuer_the_resource_named(
+    named, issuer, found
+):
+    routes: dict[str, tuple[int, JsonValue]] = {
+        "/.well-known/oauth-protected-resource": (
+            200,
+            {"authorization_servers": [named]},
+        ),
+        "/.well-known/oauth-authorization-server": (
+            200,
+            {"issuer": issuer, "token_endpoint": "{origin}/token"},
+        ),
+    }
+    async with served(routes) as origin:
+        grant = GrantTokenManager(
+            OAuthConfig(client_id="c", client_secret="s"),
+            resource=f"{origin}/mcp",
+        )
+        try:
+            if found:
+                assert await grant.endpoint() == f"{origin}/token"
+            else:
+                with pytest.raises(OAuthGrantError):
+                    await grant.endpoint()
         finally:
             await grant.close()
 

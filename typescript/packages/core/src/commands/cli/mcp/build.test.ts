@@ -114,6 +114,27 @@ describe('buildCli', () => {
     )
   })
 
+  it('keeps the properties of a $ref beside the ones written with it', () => {
+    const pair: MCPTool = {
+      name: 'pair',
+      description: 'Pair.',
+      inputSchema: {
+        $defs: {
+          Base: { type: 'object', properties: { x: { type: 'string' } }, required: ['x'] },
+        },
+        $ref: '#/$defs/Base',
+        properties: { y: { type: 'string' } },
+        required: ['y'],
+      },
+      annotations: {},
+    }
+    const leaf = buildCli({ title: 'Items', tools: [pair] }).spec.subcommands[0]
+    expect(leaf?.arguments.map((a) => [a.names, a.required])).toEqual([
+      [['--x'], true],
+      [['--y'], true],
+    ])
+  })
+
   it.each([
     [{ additionalProperties: { type: 'string' } }],
     [{ patternProperties: { '^x-': { type: 'string' } } }],

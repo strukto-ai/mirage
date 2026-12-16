@@ -17,6 +17,7 @@ import pytest
 from mirage.commands.cli.source import (
     command_clash,
     flag_leaf,
+    flattened,
     json_leaf,
     takes_flags,
 )
@@ -41,6 +42,53 @@ def test_json_leaf_of_one_line_starts_at_the_schema():
     assert json_leaf("x", "One line.", {}, "h").epilog == (
         "JSON arguments (schema):\n{}"
     )
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        pytest.param(
+            {"$ref": "https://x.example/s.json"}, id="a ref outside the schema"
+        ),
+        pytest.param(
+            {"$ref": "#/$defs/Nope", "$defs": {}}, id="a ref to nothing"
+        ),
+        pytest.param(
+            {"$ref": "#/$defs/A", "$defs": {"A": {"$ref": "#/$defs/A"}}},
+            id="a ref cycle",
+        ),
+        pytest.param(
+            {"$ref": "#/$defs/N", "$defs": {"N": 3}},
+            id="a ref to a non-object",
+        ),
+        pytest.param(
+            {"allOf": [{"anyOf": [{"type": "object"}]}]},
+            id="a composed branch",
+        ),
+        pytest.param(
+            {"allOf": [{"type": "string"}]},
+            id="a branch that is not an object",
+        ),
+    ],
+)
+def test_flattened_leaves_a_schema_it_cannot_merge_as_it_was(schema):
+    assert flattened(schema) is schema
+
+
+def test_flattened_reads_a_property_allof_of_one_in_place():
+    schema = {
+        "type": "object",
+        "$defs": {"Color": {"type": "string", "enum": ["red"]}},
+        "properties": {
+            "c": {"allOf": [{"$ref": "#/$defs/Color"}], "description": "Hue."},
+            "d": {"allOf": [{"$ref": "#/$defs/Nope"}]},
+        },
+    }
+    properties = flattened(schema)["properties"]
+    assert properties == {
+        "c": {"type": "string", "enum": ["red"], "description": "Hue."},
+        "d": {"allOf": [{"$ref": "#/$defs/Nope"}]},
+    }
 
 
 def test_command_clash_names_an_option_lookalike():

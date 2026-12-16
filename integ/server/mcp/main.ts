@@ -330,7 +330,9 @@ async function body(req: IncomingMessage): Promise<unknown> {
 const OAUTH_CLIENT = 'integ-client:integ-secret'
 
 // Answer the OAuth paths: the resource's metadata, the authorization server's
-// metadata and a client-credentials token endpoint; false for any other path.
+// metadata and a client-credentials token endpoint, which issues a token only
+// for this server's own endpoint as the request's RFC 8707 resource; false for
+// any other path.
 // Each metadata document lives only where a client finds it last: the
 // resource's at the origin, not under its path, and the authorization server
 // (an issuer with a path) only by OpenID Connect discovery, as Microsoft
@@ -350,10 +352,15 @@ async function oauth(req: IncomingMessage, res: ServerResponse): Promise<boolean
     return true
   }
   if (path !== '/token') return false
-  for await (const chunk of req) void chunk
+  let form = ''
+  for await (const chunk of req) form += String(chunk)
   const basic = (req.headers.authorization ?? '').replace(/^Basic /, '')
   if (Buffer.from(basic, 'base64').toString() !== OAUTH_CLIENT) {
     json(401, { error: 'invalid_client', error_description: 'The OAuth client was not found.' })
+    return true
+  }
+  if (new URLSearchParams(form).get('resource') !== `${origin}/mcp`) {
+    json(400, { error: 'invalid_target', error_description: 'A token is only for this server.' })
     return true
   }
   json(200, { access_token: TOKEN, token_type: 'bearer', expires_in: 3600 })

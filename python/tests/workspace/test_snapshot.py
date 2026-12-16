@@ -1024,6 +1024,7 @@ async def test_an_openapi_cli_loads_offline_with_its_token_redacted(tmp_path):
             "create-item",
             "replace-item",
             "upload",
+            "set-avatar",
             "put-blob",
             "list-pages",
         ]

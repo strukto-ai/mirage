@@ -1113,6 +1113,7 @@ def test_an_openapi_operation_is_a_function_named_as_the_operation() -> None:
         ("mcp__items__create_item", ("items", "create-item")),
         ("mcp__items__replace_item", ("items", "replace-item")),
         ("mcp__items__upload", ("items", "upload")),
+        ("mcp__items__set_avatar", ("items", "set-avatar")),
         ("mcp__items__put_blob", ("items", "put-blob")),
         ("mcp__items__list_pages", ("items", "list-pages")),
     ]

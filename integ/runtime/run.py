@@ -2348,6 +2348,19 @@ async def _run_case(suite: str, case: dict[str, Any]) -> list[str]:
     return problems
 
 
+def _machine_requires(case: dict[str, Any]) -> list[str]:
+    """What the runtimes a case's world machines name need, as the same
+    runtime in a ``runtimes`` matrix would."""
+    machines = (case.get("world") or {}).get("machines") or {}
+    return [
+        requirement
+        for machine in machines.values()
+        for requirement in RUNTIME_REQUIRES.get(
+            str(machine.get("runtime")), []
+        )
+    ]
+
+
 def suite_paths() -> list[tuple[str, Path]]:
     """Every suite by name, ``<folder>/<name>``, and its file: those under
     integ/runtime, then those in integ/tools' runtime folders."""
@@ -2401,7 +2414,7 @@ async def main() -> int:
                     continue
                 unmet = [
                     r
-                    for r in case.get("requires", [])
+                    for r in case.get("requires", []) + _machine_requires(case)
                     if not _requirement_met(r)
                 ]
                 if unmet:

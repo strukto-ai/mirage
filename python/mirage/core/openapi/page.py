@@ -16,6 +16,7 @@ import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import TypeGuard
+from urllib.parse import parse_qsl, urlsplit
 
 from mirage.core.openapi.constants import (
     CURSOR_WORDS,
@@ -169,6 +170,38 @@ def _scalars(
         yield from _scalars(value, depth + 1)
 
 
+def arguments_at(
+    operation: OpenAPIOperation,
+    arguments: Mapping[str, JsonValue],
+    url: str,
+) -> dict[str, JsonValue]:
+    """The arguments a followed page URL stands at: each scalar query
+    param it carries in place of the run's, a whole number where the
+    param is numeric, so a later page the arguments advance continues
+    from that page rather than from the first.
+
+    Args:
+        operation (OpenAPIOperation): the operation.
+        arguments (Mapping[str, JsonValue]): the run's arguments.
+        url (str): the page's URL.
+    """
+    carried = dict(parse_qsl(urlsplit(url).query, keep_blank_values=True))
+    moved = dict(arguments)
+    for binding in operation.bindings:
+        if binding.location != "query" or binding.name not in carried:
+            continue
+        schema = _schema_of(operation, binding.key)
+        if schema.get("type") in ("array", "object"):
+            continue
+        text = carried[binding.name]
+        moved[binding.key] = (
+            int(text)
+            if _numeric(schema) and re.fullmatch(r"-?\d+", text)
+            else text
+        )
+    return moved
+
+
 def _no_more(page: JsonValue) -> bool:
     """Whether a page says it is the last: ``has_more: false`` or alike."""
     return any(
@@ -178,8 +211,10 @@ def _no_more(page: JsonValue) -> bool:
 
 
 def _is_url(value: JsonValue) -> bool:
-    return isinstance(value, str) and (
-        value.startswith(("http://", "https://")) or value.startswith("/")
+    """Whether a value is a URL, absolute or relative to the page's own
+    (``/x``, ``?page=2``, ``./x``, ``../x``), rather than a cursor."""
+    return isinstance(value, str) and value.startswith(
+        ("http://", "https://", "/", "?", "./", "../")
     )
 
 
@@ -231,15 +266,19 @@ def _cursor(
 ) -> tuple[OpenAPIBinding, JsonValue] | None:
     """The query parameter a next value in the body feeds, and that
     value: a key matched to a parameter by name, else the one cursor-like
-    key and the one cursor-like parameter. A null value says there is no
-    next page."""
-    found = [
-        (key, value)
-        for key, value in _scalars(page)
-        if _cursor_like(key)
-        and not isinstance(value, bool)
-        and (value is None or isinstance(value, (str, int, float)))
-    ]
+    key and the one cursor-like parameter. A key naming the next value
+    (``next_cursor``) wins over one that may echo the current
+    (``cursor``). A null value says there is no next page."""
+    found = sorted(
+        (
+            (key, value)
+            for key, value in _scalars(page)
+            if _cursor_like(key)
+            and not isinstance(value, bool)
+            and (value is None or isinstance(value, (str, int, float)))
+        ),
+        key=lambda pair: not _norm(pair[0]).startswith("next"),
+    )
     for key, value in found:
         for binding in query:
             if _matches(key, binding.name):

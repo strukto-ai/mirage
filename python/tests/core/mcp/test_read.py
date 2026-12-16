@@ -57,3 +57,18 @@ async def test_a_path_no_resource_answers_refuses(path, error):
     async with opened() as accessor:
         with pytest.raises(error):
             await read(accessor, PathSpec.from_str_path(path))
+
+
+@pytest.mark.asyncio
+async def test_a_failure_the_server_never_answered_is_not_a_missing_file():
+    async with served_mcp(catalog=True) as fake:
+        config = MCPConfig.model_validate(fake.bearer_config())
+    accessor = MCPAccessor(config)
+    try:
+        with pytest.raises(ExceptionGroup):
+            await read(
+                accessor,
+                PathSpec.from_str_path("/resources/items/catalog/apple.txt"),
+            )
+    finally:
+        await accessor.close()

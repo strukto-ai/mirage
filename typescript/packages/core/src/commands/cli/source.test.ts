@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { commandClash, flagLeaf, jsonLeaf, takesFlags } from './source.ts'
+import { commandClash, flagLeaf, flattened, jsonLeaf, takesFlags } from './source.ts'
 
 describe('jsonLeaf', () => {
   it('puts the rest and the schema in the epilog', () => {
@@ -26,6 +26,34 @@ describe('jsonLeaf', () => {
 
   it('starts a one-line description at the schema', () => {
     expect(jsonLeaf('x', 'One line.', {}, 'h').epilog).toBe('JSON arguments (schema):\n{}')
+  })
+})
+
+describe('flattened', () => {
+  it.each([
+    ['a ref outside the schema', { $ref: 'https://x.example/s.json' }],
+    ['a ref to nothing', { $ref: '#/$defs/Nope', $defs: {} }],
+    ['a ref cycle', { $ref: '#/$defs/A', $defs: { A: { $ref: '#/$defs/A' } } }],
+    ['a ref to a non-object', { $ref: '#/$defs/N', $defs: { N: 3 } }],
+    ['a composed branch', { allOf: [{ anyOf: [{ type: 'object' }] }] }],
+    ['a branch that is not an object', { allOf: [{ type: 'string' }] }],
+  ])('leaves %s as it was', (_, schema) => {
+    expect(flattened(schema)).toBe(schema)
+  })
+
+  it('reads a property allOf of one in place', () => {
+    const schema = {
+      type: 'object',
+      $defs: { Color: { type: 'string', enum: ['red'] } },
+      properties: {
+        c: { allOf: [{ $ref: '#/$defs/Color' }], description: 'Hue.' },
+        d: { allOf: [{ $ref: '#/$defs/Nope' }] },
+      },
+    }
+    expect(flattened(schema).properties).toEqual({
+      c: { type: 'string', enum: ['red'], description: 'Hue.' },
+      d: { allOf: [{ $ref: '#/$defs/Nope' }] },
+    })
   })
 })
 

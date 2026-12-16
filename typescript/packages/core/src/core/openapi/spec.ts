@@ -604,7 +604,11 @@ function operation(
   }
   if (openapi30) {
     const json = media !== null && !isForm(media[0])
-    for (const [, location, , schema] of entries) {
+    for (const [, location, own, schema] of entries) {
+      if (styles.get(`${location} ${own}`)?.[0] === 'file') {
+        if (isDoc(schema)) delete schema.nullable
+        continue
+      }
       normalizeV30(schema, json && (location === 'body' || location === 'body_whole'))
     }
   }

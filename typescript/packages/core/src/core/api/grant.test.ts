@@ -78,6 +78,15 @@ describe('tokenRequest', () => {
     expect(headers['Content-Type']).toBe('application/x-www-form-urlencoded')
   })
 
+  it('names the resource of an MCP token request', () => {
+    const [, body] = tokenRequest(
+      { client_id: 'c', client_secret: 's' },
+      null,
+      'https://h.example/mcp',
+    )
+    expect(text(body)).toBe('grant_type=client_credentials&resource=https%3A%2F%2Fh.example%2Fmcp')
+  })
+
   it('uses a refresh token grant and names a public client', () => {
     const [headers, body] = tokenRequest({ client_id: 'c', refresh_token: 'r' }, 'r2')
     expect(text(body)).toBe('grant_type=refresh_token&refresh_token=r2&client_id=c')
@@ -148,6 +157,27 @@ describe('metadata', () => {
       expect(await grant.endpoint()).toBe(`${origin}/token`)
     })
   })
+
+  it.each([
+    ['{origin}/', '{origin}', true],
+    ['{origin}', 'https://elsewhere.example', false],
+  ])(
+    'counts metadata only for the issuer the resource named (%s, %s)',
+    async (named, issuer, found) => {
+      const routes: Record<string, [number, unknown]> = {
+        '/.well-known/oauth-protected-resource': [200, { authorization_servers: [named] }],
+        '/.well-known/oauth-authorization-server': [
+          200,
+          { issuer, token_endpoint: '{origin}/token' },
+        ],
+      }
+      await served(routes, async (origin) => {
+        const grant = new GrantTokenManager({ client_id: 'c', client_secret: 's' }, `${origin}/mcp`)
+        if (found) expect(await grant.endpoint()).toBe(`${origin}/token`)
+        else await expect(grant.endpoint()).rejects.toThrow(OAuthGrantError)
+      })
+    },
+  )
 
   it('sends no credentials to a discovered endpoint over plain http', async () => {
     const routes: Record<string, [number, unknown]> = {
@@ -282,6 +312,24 @@ describe('a refusal', () => {
     ['<html>', ''],
   ])('of %s says its OAuth error', (body, said) => {
     expect(described(body)).toBe(said)
+  })
+
+  it('masks a refusal that echoes the encoded token', async () => {
+    const routes: Record<string, [number, unknown]> = {
+      '/token': [400, { error: 'invalid_grant', error_description: 'refresh r%2Bsecret expired' }],
+    }
+    await served(routes, async (origin) => {
+      const grant = new GrantTokenManager({
+        client_id: 'c',
+        refresh_token: 'r+secret',
+        token_url: `${origin}/token`,
+      })
+      const error = await grant.getToken().then(
+        () => null,
+        (caught: unknown) => caught as Error,
+      )
+      expect(error?.message).not.toContain('secret')
+    })
   })
 
   it('quotes its error and masks the secrets', async () => {

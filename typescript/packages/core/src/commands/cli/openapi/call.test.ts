@@ -330,6 +330,17 @@ describe('an OpenAPI body or page beyond JSON', () => {
     expect(await run(`items list-pages --page-all --fault ${fault}`)).toEqual([code, out, err])
   })
 
+  it('stops at a next URL it followed before', async () => {
+    const [code, out, err] = await run('items list-pages --page-all --linked 1 --fault repeat')
+    expect([code, err]).toEqual([0, ''])
+    expect(
+      out
+        .trimEnd()
+        .split('\n')
+        .map((line) => (JSON.parse(line) as { served: number }).served),
+    ).toEqual([1, 2])
+  })
+
   it.each([
     ['nul', [0x61, 0x00, 0x62]],
     ['latin1', [0x63, 0x61, 0x66, 0xe9]],

@@ -15,7 +15,7 @@
 import type { OpenAPIAccessor } from '../../../accessor/openapi.ts'
 import { OpenAPIHTTPError } from '../../../core/openapi/errors.ts'
 import { bodyKind } from '../../../core/openapi/media.ts'
-import { nextPage, recordsOf } from '../../../core/openapi/page.ts'
+import { argumentsAt, nextPage, recordsOf } from '../../../core/openapi/page.ts'
 import { requestOf } from '../../../core/openapi/request.ts'
 import { MAX_REPLY } from '../../../core/openapi/constants.ts'
 import type {
@@ -157,8 +157,9 @@ export async function callOperation(
 /**
  * Print the first page and each one after it, at most `limit`, as one
  * compact JSON line a page; a page that is not JSON, or repeats the one
- * before, ends the run. A page a URL names is sent the first request's header
- * params; past `MAX_REPLY` bytes printed, the run stops and exits 1, as one
+ * before, or a URL followed before, ends the run. A page a URL names is sent
+ * the first request's header params and moves the arguments to where that URL
+ * stands; past `MAX_REPLY` bytes printed, the run stops and exits 1, as one
  * reply that size would.
  */
 async function everyPage(
@@ -174,6 +175,7 @@ async function everyPage(
   let answer = firstAnswer
   let url = accessor.config.baseUrl.replace(/\/+$/, '') + firstRequest.path
   const chunks: Uint8Array[] = []
+  const followed = new Set<string>()
   let printed = 0
   let seen: Uint8Array | null = null
   for (let count = 0; count < limit; count += 1) {
@@ -204,6 +206,9 @@ async function everyPage(
     try {
       if (following.url !== null) {
         url = new URL(following.url, url).toString()
+        if (followed.has(url)) break
+        followed.add(url)
+        args = argumentsAt(operation, args, url)
         answer = await accessor.follow(url, ctx.signal, firstRequest.headers)
       } else {
         args = following.arguments ?? {}

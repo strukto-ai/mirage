@@ -49,11 +49,16 @@ function part(text: string): string {
 export function segmentsOf(uri: string): string[] | null {
   const found = URI.exec(uri)
   if (found === null) return null
-  const scheme = found[1] ?? ''
-  const slashes = found[2]
-  const authority = found[3] ?? ''
-  const path = found[4] ?? ''
-  const suffix = found[5] ?? ''
+  // The scheme and the path always match, perhaps empty; the `//`, the
+  // authority after it and a query or fragment only when the URI has them.
+  const [, scheme, slashes, authority = '', path, suffix = ''] = found as unknown as [
+    string,
+    string,
+    string | undefined,
+    string | undefined,
+    string,
+    string | undefined,
+  ]
   const skill =
     slashes !== undefined && scheme === SKILL_SCHEME && authority !== '' && path.startsWith('/')
   let named: string[]
@@ -94,21 +99,17 @@ export function uriOf(segments: readonly string[]): string | null {
 
 function spelled(parts: string[]): string | null {
   if (parts.length < 2) return null
-  const [top, ...named] = parts
-  let suffix = ''
-  const last = named[named.length - 1] ?? ''
+  const [top, ...rest] = parts as [string, string, ...string[]]
+  const [last, ...earlier] = [...rest].reverse() as [string, ...string[]]
   const cut = last.indexOf(SUFFIX)
-  if (cut !== -1) {
-    named[named.length - 1] = last.slice(0, cut)
-    suffix = text(last.slice(cut + SUFFIX.length))
-  }
+  const named = [...earlier.reverse(), cut === -1 ? last : last.slice(0, cut)]
+  const suffix = cut === -1 ? '' : text(last.slice(cut + SUFFIX.length))
   if (top === SKILLS_DIR) {
-    const path = named.slice(1).map(text).join('/')
-    return `${SKILL_SCHEME}://${text(named[0] ?? '')}/${path}${suffix}`
+    const [skill, ...files] = named as [string, ...string[]]
+    return `${SKILL_SCHEME}://${text(skill)}/${files.map(text).join('/')}${suffix}`
   }
   if (top !== RESOURCES_DIR || named.length < 2) return null
-  const [scheme, authority, ...rest] = named
-  if (authority === OPAQUE) return `${text(scheme ?? '')}:${rest.map(text).join('/')}${suffix}`
-  const path = rest.map((name) => `/${text(name)}`).join('')
-  return `${text(scheme ?? '')}://${text(authority ?? '')}${path}${suffix}`
+  const [scheme, authority, ...path] = named as [string, string, ...string[]]
+  if (authority === OPAQUE) return `${text(scheme)}:${path.map(text).join('/')}${suffix}`
+  return `${text(scheme)}://${text(authority)}${path.map((name) => `/${text(name)}`).join('')}${suffix}`
 }

@@ -16,6 +16,7 @@ import asyncio
 import gzip
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from urllib.parse import quote
 
 import httpx2
 import pytest
@@ -407,7 +408,9 @@ async def test_oauth_discovers_the_token_endpoint_and_sends_its_token():
         finally:
             await accessor.close()
     assert tools
-    assert fake.grants == ["grant_type=client_credentials"]
+    assert fake.grants == [
+        f"grant_type=client_credentials&resource={quote(fake.url, safe='')}"
+    ]
     assert {r["authorization"] for r in fake.requests} == {
         "Bearer fixture-token"
     }

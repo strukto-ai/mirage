@@ -685,7 +685,10 @@ def _operation(
         else:
             entries.append(("body", "body_whole", "body", schema, needed))
     if openapi_30:
-        for _, location, _, prop, _ in entries:
+        for _, location, own, prop, _ in entries:
+            if styles.get((location, own), (None, False))[0] == "file":
+                prop.pop("nullable", None)
+                continue
             _normalize_v30(
                 prop, location in ("body", "body_whole") and not is_form(kind)
             )

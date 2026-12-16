@@ -45,6 +45,19 @@ describe('read', () => {
     expect(new TextDecoder().decode(got)).toBe('apple!\n')
   })
 
+  it('lets through a failure the server never answered, not as a missing file', async () => {
+    const fake = await servedMcp(TOOLS, true)
+    const made = new MCPAccessor(parseConfigWithSchema(MCPConfig, bearerConfig(fake)))
+    await fake.close()
+    const error = await read(made, PathSpec.fromStrPath('/resources/items/catalog/apple.txt')).then(
+      () => null,
+      (caught: unknown) => caught as { code?: string },
+    )
+    await made.close()
+    expect(error).not.toBeNull()
+    expect(error?.code).not.toBe('ENOENT')
+  })
+
   it.each([
     ['/resources', 'EISDIR'],
     ['/resources/items/catalog/%61pple.txt', 'ENOENT'],

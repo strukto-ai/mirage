@@ -213,12 +213,13 @@ SPEC: dict[str, Any] = {
 RECORDS = ["r1", "r2", "r3", "r4", "r5"]
 
 
-def page_of(query: dict[str, str]) -> web.Response:
+def page_of(query: dict[str, str], served: int = 0) -> web.Response:
     """One page of ``RECORDS`` after ``cursor``: its next cursor in the
     body, or with ``linked`` a relative Link header; ``pad`` adds that many
     bytes to the page. ``fault`` names this page again as the next
-    (``repeat``), answers a page after the first 503 (``broken``), or
-    answers text (``text``)."""
+    (``repeat``; with ``linked``, its own URL, each answer counting the
+    ``served`` requests so no two match), answers a page after the first
+    503 (``broken``), or answers text (``text``)."""
     start = int(query.get("cursor", "0"))
     end = start + 2
     more = end < len(RECORDS)
@@ -236,7 +237,12 @@ def page_of(query: dict[str, str]) -> web.Response:
         body["pad"] = "x" * int(query["pad"])
     headers: dict[str, str] = {}
     if "linked" in query:
-        if more:
+        if fault == "repeat":
+            body["served"] = served
+            headers["Link"] = (
+                f'</pages?linked=1&fault=repeat&cursor={start}>; rel="next"'
+            )
+        elif more:
             headers["Link"] = f'</pages?linked=1&cursor={end}>; rel="next"'
     else:
         body["next_cursor"] = (
@@ -312,7 +318,7 @@ async def served_openapi() -> AsyncIterator[FakeAPI]:
         if bearer.startswith("Bearer stale"):
             return web.Response(status=401, text='{"error":"stale"}')
         if seen["path"] == "/pages":
-            return page_of(dict(request.rel_url.query))
+            return page_of(dict(request.rel_url.query), len(fake.requests))
         if seen["path"].endswith("/octets"):
             return web.Response(
                 body=b"\x00\x01", content_type="application/octet-stream"
