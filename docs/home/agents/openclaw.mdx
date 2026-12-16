@@ -69,7 +69,7 @@ openclaw mcp probe mirage
 openclaw gateway start
 ```
 
-For this workspace the probe prints `mirage: 7 tools`. A session with a supported sandbox and execute permission also gets [`code_execute`](/home/setup/cli/code-mode). Restart a foreground Gateway with `openclaw gateway run` instead of `start`. Sessions on the `coding` and `messaging` tool profiles then get the tools; the `minimal` profile and a `tools.deny` of `bundle-mcp` hide them.
+For this workspace the probe prints `mirage: 7 tools`. A session with a supported sandbox and execute permission also gets [`code_execute`](/home/tools/code-mode). Restart a foreground Gateway with `openclaw gateway run` instead of `start`. Sessions on the `coding` and `messaging` tool profiles then get the tools; the `minimal` profile and a `tools.deny` of `bundle-mcp` hide them.
 
 `mirage mcp` sends your saved [login](/home/access/cli#log-in) or the local token file. OpenClaw starts it with only `HOME`, `PATH`, `USER` and `LOGNAME`, so a `MIRAGE_TOKEN` in the Gateway's environment does not reach it. If the Gateway runs as a service, set `command` to the path `command -v mirage` prints.
 

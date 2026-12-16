@@ -139,7 +139,7 @@ A session sees only the tools its [session profile](/home/policy/explain#which-t
 allows: `shell` needs a command its `commands` lets run, `ls` and `grep` need
 those commands, and `write` and `edit` need a mount the session may write.
 `code_execute` requires execute permission and an available
-[sandbox](/home/setup/cli/code-mode#the-code_execute-tool). The session must
+[sandbox](/home/tools/code-mode#the-code_execute-tool). The session must
 be able to run `python3` on Monty or `node` on QuickJS. A tool outside the
 list answers `not found`.
 
@@ -180,77 +180,13 @@ visible tools, Mirage sends `notifications/tools/list_changed`. On receipt, fetc
 `subscriptions/listen` with `toolsListChanged: true`. Older HTTP clients
 can refresh manually. The `mirage mcp` stdio relay forwards changes.
 
-### Load tools on demand
+### Registered tools
 
-MCP clients can keep using their own tool search. The server always
-lists the full set of operations exposed to the session. Searching
-leaves other clients' tool lists alone.
-
-For an agent loop in your application, create one `deferred()` instance
-per conversation. Send the model the definitions from `list()` before
-each turn and dispatch its calls through `call()`. The first turn sees
-only `tools_search`. A search returns names and adds their schemas to the
-next turn. Only operations with `expose.mcp` enabled are eligible.
-
-<CodeGroup>
-```python Python
-tools = session.tools.deferred()
-await tools.call("tools_search", {"query": "vcs version", "limit": 1})
-print([tool.name for tool in await tools.list()])
-# ['tools_search', 'mcp__repo__version']
-```
-```ts TypeScript
-const tools = session.tools.deferred()
-await tools.call('tools_search', { query: 'vcs version', limit: 1 })
-console.log((await tools.list()).map(tool => tool.name))
-// ['tools_search', 'mcp__repo__version']
-```
-</CodeGroup>
-
-The OpenAI Agents SDK adapters handle this loop for you in
-[Python](/python/agents/openai-agents#load-tools-on-demand) and
-[TypeScript](/typescript/agents/openai-agents#load-tools-on-demand).
-
-### Individual tools
-
-Register an upstream [MCP server](/home/setup/cli/mcp) in `workspace.yaml`.
-Its tools are available individually and in Code Mode. The optional
-`expose.cli` adds a shell command.
-
-```yaml
-tools:
-  travel:
-    source: {mcp: https://travel.example.com/mcp}
-    expose: {cli: trip}
-```
-
-If the server provides `search_flights`, an agent can call it directly
-over MCP, run `trip search-flights` in the shell or call it in
-[Code Mode](/home/setup/cli/code-mode). Mirage preserves the tool’s
-schemas, annotations and structured results. A name collision can add a
-server prefix.
-
-Use standard MCP `tools/list` to discover the exact names this session can
-pass to `tools/call`. Each operation has its own entry. Set `expose.mcp`
-to `false` to hide those entries, or `expose.code_mode` to `false` to exclude
-them from programs. Direct calls work without a Code Mode runtime.
-
-### Individual CLI tools
-
-To expose each operation of a CLI, OpenAPI spec, script or
-[functions file](/home/setup/cli/new#function-files) as a separate tool,
-enable `mcp` under `expose`.
-
-```yaml
-tools:
-  orders:
-    source: {functions: ./orders.py}
-    expose: {mcp: true}
-```
-
-With the [example functions file](/home/setup/cli/new#function-files)
-and a Python runtime, `orders quote --weight 2` becomes the tool
-`mcp__orders__quote` with input `{"weight": 2}`.
+Beside the built-in tools, `tools/list` holds each operation a
+[tool entry](/home/tools/overview) exposes: an MCP server's tools by
+default, and those of other sources with `expose: {mcp: true}`.
+[MCP tools](/home/tools/mcp-tools) explains them and how to load them on
+demand.
 
 ### shell
 
@@ -356,9 +292,9 @@ names the limit.
 
 ### code_execute
 
-Run Python or JavaScript in the session. Programs can [find tools](/home/setup/cli/code-mode#find-tools-inside-a-program)
+Run Python or JavaScript in the session. Programs can [find tools](/home/tools/code-mode#find-tools-inside-a-program)
 with `tool_search`, call MCP tools and CLI operations, and keep intermediate
-results [in the Mirage session’s memory](/home/setup/cli/code-mode#keep-a-value-for-a-later-program)
+results [in the Mirage session’s memory](/home/tools/code-mode#keep-a-value-for-a-later-program)
 with `store` and `load`. Clients using the same session share its keys.
 
 <ParamField body="code" type="string" required>The program. If the session offers one language, this is the only field.</ParamField>

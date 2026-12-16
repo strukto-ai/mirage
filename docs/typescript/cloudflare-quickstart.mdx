@@ -213,8 +213,8 @@ Worker's `env` bindings in your code and pass them into the source's config.
 
 The [supported VFS](/home/setup/vfs#supported-vfs) and [supported CLIs](/home/setup/clis#supported-clis) tables show which run on Cloudflare. On Workers, object store VFS run without
 `proxy` and Redis uses Cloudflare's `connect()`. Workers also support
-`search`, [MCP servers](/home/setup/cli/mcp) and OpenAPI JSON specs. A
-YAML spec needs [a YAML reader](/typescript/cli/openapi#yaml-specs-on-cloudflare).
+`search`, [MCP servers](/home/tools/mcp) and OpenAPI JSON specs. A
+YAML spec needs [a YAML reader](/home/tools/openapi#what-is-skipped).
 
 A Worker carries a CLI only when it imports its entry, so its 64 MiB holds
 only the CLIs it runs. `ast-grep`, `gh`, `pdfinfo` and `pdftotext` each carry

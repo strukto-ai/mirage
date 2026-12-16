@@ -267,64 +267,83 @@
                   "home/core/data",
                   "home/core/network"
                 ]
+              }
+            ]
+          },
+          {
+            "group": "Tools",
+            "pages": [
+              "home/tools/overview",
+              {
+                "group": "Sources",
+                "icon": "plug",
+                "pages": [
+                  "home/tools/mcp",
+                  "home/tools/openapi",
+                  {
+                    "group": "CLIs",
+                    "icon": "wrench",
+                    "pages": [
+                      "home/setup/clis",
+                      {
+                        "group": "Files",
+                        "icon": "folder-open",
+                        "pages": [
+                          "home/setup/cli/officecli",
+                          "home/setup/cli/pdftotext",
+                          "home/setup/cli/pdfinfo"
+                        ]
+                      },
+                      {
+                        "group": "Developer",
+                        "icon": "code",
+                        "pages": [
+                          "home/setup/cli/ast-grep",
+                          "home/setup/cli/gh",
+                          "home/setup/cli/git",
+                          "home/setup/cli/hf"
+                        ]
+                      },
+                      {
+                        "group": "Chat",
+                        "icon": "comments",
+                        "pages": [
+                          "home/setup/cli/slack",
+                          "home/setup/cli/discord",
+                          "home/setup/cli/himalaya"
+                        ]
+                      },
+                      {
+                        "group": "Productivity",
+                        "icon": "list-check",
+                        "pages": [
+                          "home/setup/cli/gws",
+                          "home/setup/cli/ntn",
+                          "home/setup/cli/linear",
+                          "home/setup/cli/trello",
+                          "home/setup/cli/airtable",
+                          "home/setup/cli/hubspot"
+                        ]
+                      },
+                      {
+                        "group": "Web",
+                        "icon": "globe",
+                        "pages": [
+                          "home/setup/cli/tvly"
+                        ]
+                      }
+                    ]
+                  },
+                  "home/tools/custom"
+                ]
               },
               {
-                "group": "CLIs",
-                "icon": "wrench",
+                "group": "Interfaces",
+                "icon": "arrow-right-arrow-left",
                 "pages": [
-                  "home/setup/clis",
-                  {
-                    "group": "Files",
-                    "icon": "folder-open",
-                    "pages": [
-                      "home/setup/cli/officecli",
-                      "home/setup/cli/pdftotext",
-                      "home/setup/cli/pdfinfo"
-                    ]
-                  },
-                  {
-                    "group": "Developer",
-                    "icon": "code",
-                    "pages": [
-                      "home/setup/cli/ast-grep",
-                      "home/setup/cli/gh",
-                      "home/setup/cli/git",
-                      "home/setup/cli/hf"
-                    ]
-                  },
-                  {
-                    "group": "Chat",
-                    "icon": "comments",
-                    "pages": [
-                      "home/setup/cli/slack",
-                      "home/setup/cli/discord",
-                      "home/setup/cli/himalaya"
-                    ]
-                  },
-                  {
-                    "group": "Productivity",
-                    "icon": "list-check",
-                    "pages": [
-                      "home/setup/cli/gws",
-                      "home/setup/cli/ntn",
-                      "home/setup/cli/linear",
-                      "home/setup/cli/trello",
-                      "home/setup/cli/airtable",
-                      "home/setup/cli/hubspot"
-                    ]
-                  },
-                  {
-                    "group": "Web",
-                    "icon": "globe",
-                    "pages": [
-                      "home/setup/cli/tvly"
-                    ]
-                  },
-                  "home/setup/cli/new",
-                  "home/setup/cli/mcp",
-                  "home/setup/cli/openapi",
-                  "home/setup/cli/code-mode",
-                  "home/setup/cli/skill-md"
+                  "home/tools/shell",
+                  "home/tools/mcp-tools",
+                  "home/tools/code-mode"
                 ]
               }
             ]
@@ -651,7 +670,7 @@
             ]
           },
           {
-            "group": "CLIs",
+            "group": "Tools",
             "pages": [
               "python/cli/index",
               {
@@ -702,9 +721,7 @@
                 ]
               },
               "python/cli/new",
-              "python/cli/new-reference",
-              "python/cli/mcp",
-              "python/cli/openapi"
+              "python/cli/new-reference"
             ]
           },
           {
@@ -935,7 +952,7 @@
             ]
           },
           {
-            "group": "CLIs",
+            "group": "Tools",
             "pages": [
               "typescript/cli/index",
               {
@@ -986,9 +1003,7 @@
                 ]
               },
               "typescript/cli/new",
-              "typescript/cli/new-reference",
-              "typescript/cli/mcp",
-              "typescript/cli/openapi"
+              "typescript/cli/new-reference"
             ]
           },
           {
@@ -1291,7 +1306,7 @@
     },
     {
       "source": "/home/setup/cli/custom",
-      "destination": "/home/setup/cli/new"
+      "destination": "/home/tools/custom"
     },
     {
       "source": "/python/cli/custom",
@@ -1759,7 +1774,7 @@
     },
     {
       "source": "/home/mcp",
-      "destination": "/home/setup/cli/mcp"
+      "destination": "/home/tools/mcp"
     },
     {
       "source": "/home/observer",
@@ -2875,7 +2890,7 @@
     },
     {
       "source": "/api/operations/workspaces/install-an-mcp-cli",
-      "destination": "/home/setup/cli/mcp"
+      "destination": "/home/tools/mcp"
     },
     {
       "source": "/api/operations/workspaces/kill-a-workspaces-jobs",
@@ -2891,7 +2906,7 @@
     },
     {
       "source": "/api/operations/workspaces/remove-an-mcp-cli",
-      "destination": "/home/setup/cli/mcp"
+      "destination": "/home/tools/mcp"
     },
     {
       "source": "/api/operations/workspaces/set-a-profile",
@@ -2940,6 +2955,42 @@
     {
       "source": "/api/operations/saved-clis/delete-cli",
       "destination": "/api/operations/saved-tools/delete-tool"
+    },
+    {
+      "source": "/home/setup/cli/mcp",
+      "destination": "/home/tools/mcp"
+    },
+    {
+      "source": "/home/setup/cli/openapi",
+      "destination": "/home/tools/openapi"
+    },
+    {
+      "source": "/home/setup/cli/code-mode",
+      "destination": "/home/tools/code-mode"
+    },
+    {
+      "source": "/home/setup/cli/skill-md",
+      "destination": "/home/tools/shell"
+    },
+    {
+      "source": "/home/setup/cli/new",
+      "destination": "/home/tools/custom"
+    },
+    {
+      "source": "/python/cli/mcp",
+      "destination": "/home/tools/mcp"
+    },
+    {
+      "source": "/typescript/cli/mcp",
+      "destination": "/home/tools/mcp"
+    },
+    {
+      "source": "/python/cli/openapi",
+      "destination": "/home/tools/openapi"
+    },
+    {
+      "source": "/typescript/cli/openapi",
+      "destination": "/home/tools/openapi"
     }
   ],
   "navbar": {

@@ -1,0 +1,271 @@
+---
+title: "Connect an MCP Server"
+sidebarTitle: "MCP servers"
+description: "Register a Streamable HTTP MCP server once. Its tools become MCP tools, Code Mode functions and, optionally, a shell command, with bearer, header or OAuth auth."
+icon: /images/mcp-icon.svg
+---
+
+An MCP server is a source of tools. Give Mirage its Streamable HTTP URL
+under [`tools`](/home/configuration/workspace#tools); Mirage lists the
+server's tools when the entry is added, and keeps their arguments,
+annotations and results as the server defines them.
+
+```yaml workspace.yaml
+mounts: {}
+tools:
+  deepwiki:
+    source: {mcp: https://mcp.deepwiki.com/mcp}
+```
+
+```bash
+mirage workspace create workspace.yaml -w demo
+```
+
+An [MCP client](/home/access/mcp) that launches `mirage mcp -w demo` can
+now call `read_wiki_structure`. To combine calls in one program, add a
+[Code Mode](/home/tools/code-mode#try-it) runtime.
+
+## Add it from code
+
+The SDKs take the same map. Here `tracker` names the server and `issues`
+is its shell command:
+
+<Tabs>
+  <Tab title="Python" icon="/images/python-logo.svg">
+    ```python
+    import os
+
+    from mirage import Workspace
+
+    url = "https://mcp.example.com/mcp"
+    auth = {"type": "bearer", "token": os.environ["ISSUES_TOKEN"]}
+    ws = Workspace({})
+    await ws.add_tools({
+        "tracker": {
+            "source": {"mcp": url},
+            "config": {"auth": auth},
+            "expose": {"cli": "issues"},
+        },
+    })
+    matches = await ws.tools.search("search_issues", mcp=True)
+    result = await ws.tools.call(matches[0]["mcp"], {"query": "login bug"})
+    print(result.mcp)
+    ```
+
+    `await ws.remove_tool("tracker")` disconnects the server. Adding it
+    again refreshes its tool list.
+  </Tab>
+  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+    ```typescript
+    import { Workspace } from '@struktoai/mirage-node'
+
+    const url = 'https://mcp.example.com/mcp'
+    const auth = { type: 'bearer', token: process.env.ISSUES_TOKEN! }
+    const ws = new Workspace({})
+    await ws.addTools({
+      tracker: {
+        source: { mcp: url },
+        config: { auth },
+        expose: { cli: 'issues' },
+      },
+    })
+    const matches = await ws.tools.search('search_issues', { mcp: true })
+    const name = matches[0]?.mcp
+    if (name) console.log((await ws.tools.call(name, { query: 'login bug' })).mcp)
+    ```
+
+    `await ws.removeTool('tracker')` disconnects the server. Adding it
+    again refreshes its tool list.
+  </Tab>
+</Tabs>
+
+A result's `mcp` field holds the server's whole answer.
+
+## Authentication
+
+`config.auth` sets the one header every request carries. Leave it out for
+a server that needs none.
+
+| `auth` | Header sent |
+| --- | --- |
+| `{type: bearer, token: T}` | `Authorization: Bearer T` |
+| `{type: header, name: N, token: T}` | `N: T` |
+
+```yaml
+tools:
+  tracker:
+    source: {mcp: https://mcp.example.com/mcp}
+    config:
+      auth:
+        type: bearer
+        token: {from: env, key: ISSUES_TOKEN}
+```
+
+- A token can come from the environment or a
+  [credential pointer](/home/service-credentials). It must be printable
+  ASCII with no space at either end.
+- A server that wants more headers, such as an API key and an
+  application key, takes them under `config.headers`. `auth` wins over a
+  header of the same name.
+- Snapshots redact the token and the headers. The URL is saved as
+  written, so keep credentials out of it.
+- A workspace created over HTTP reads no environment variables: send the
+  token itself or a [credential pointer](/home/service-credentials).
+
+### OAuth
+
+A server that signs requests with OAuth 2 takes `config.oauth` in place
+of `auth`. Mirage trades the client's credentials for an access token,
+sends it as `Authorization: Bearer`, and gets a new one before it expires
+or when the server answers 401, then sends the request once more. No
+browser takes part.
+
+```yaml
+tools:
+  tracker:
+    source: {mcp: https://mcp.example.com/mcp}
+    config:
+      oauth:
+        client_id: mirage-agent
+        client_secret: {from: env, key: TRACKER_CLIENT_SECRET}
+        scope: issues:read
+```
+
+| Key | What it is |
+| --- | --- |
+| `client_id` | The OAuth client's id. Required. |
+| `client_secret` | The client's secret. With it and no refresh token, Mirage uses the client-credentials grant. |
+| `refresh_token` | A refresh token issued to the client. With it, Mirage uses the refresh-token grant; a public client needs no secret. A rotated refresh token replaces it for the life of the process. |
+| `token_url` | The token endpoint, https or http on this machine (`localhost`, `127.0.0.1`, `::1`). When unset, Mirage finds it the way MCP clients do, from the server's `/.well-known/oauth-protected-resource` metadata and the authorization server it names. Set it for a server not trusted to say where the credentials go. |
+| `scope` | The scopes to ask for, separated by spaces. |
+
+Set `auth` or `oauth`, not both. Each token request names the server's
+URL as its `resource`. A token endpoint that refuses the credentials
+stops the registration with its OAuth error, such as
+`OAuthGrantError: the token endpoint answered 401: invalid_client`.
+Snapshots redact the secret and the refresh token.
+
+## Shell command
+
+`expose.cli` adds a shell command. `cli: true` names it after the entry,
+and a string names it something else:
+
+```yaml
+tools:
+  deepwiki:
+    source: {mcp: https://mcp.deepwiki.com/mcp}
+    expose: {cli: wiki}
+```
+
+```bash
+mirage shell -w demo -c 'wiki --help'
+mirage shell -w demo -c 'wiki read-wiki-structure --repo-name openai/openai-agents-python'
+```
+
+Each tool is a subcommand, its name in lower-case words joined by dashes,
+and each property of its input schema a flag;
+[Shell commands](/home/tools/shell#how-arguments-become-flags) shows how
+each schema type reads. The MCP tool keeps its own name.
+
+| Call | Result |
+| --- | --- |
+| `wiki read-wiki-structure --repo-name x` | the tool's answer on stdout, exit 0 |
+| the tool reports an error | its text on stderr, exit 1 |
+| the server cannot be reached | `read-wiki-structure: MCP server failed: <reason>`, exit 1 |
+| no answer within 5 minutes | `read-wiki-structure: MCP server timed out`, exit 1 |
+| an answer larger than 16 MiB | `read-wiki-structure: MCP server reply exceeds 16777216 bytes`, exit 1 |
+| a flag the command refuses, or an operand | a usage error, exit 2, nothing sent |
+
+Text prints as text. An answer that is one image, audio clip or file
+prints its bytes, so a redirect such as `> logo.png` saves it. Beside other
+content, each such block prints as one line, such as
+`[image: image/png, 8 bytes]`. A failed call is not retried, and
+cancelling the line cancels the call.
+
+### Resources and prompts
+
+A server that lists resources or prompts gets four more subcommands. A
+tool of the same name keeps the name.
+
+| Subcommand | What it prints |
+| --- | --- |
+| `list-resources` | Each resource and resource template, one JSON object a line. |
+| `read-resource URI` | One resource's contents: its text, or a file's bytes. |
+| `list-prompts` | Each prompt and its arguments, one JSON object a line. |
+| `get-prompt NAME --arg KEY=VALUE` | The prompt filled in, one line a message, `role: text`. |
+
+```bash
+mirage shell -w demo -c 'items read-resource items://catalog/apple.txt'
+mirage shell -w demo -c 'items get-prompt summarize --arg item=pear --arg tone=briefly'
+```
+
+## Read resources as files
+
+An `mcp` mount shows a server's resources as read-only files, so `ls`,
+`cat`, `grep` and `find` work on them. It takes the same `url`,
+`headers`, `auth` and `oauth` as a tool entry.
+
+```yaml
+mounts:
+  /mcp:
+    vfs: mcp
+    config:
+      url: https://mcp.example.com/mcp
+      auth:
+        type: bearer
+        token: {from: env, key: ISSUES_TOKEN}
+```
+
+```bash
+mirage shell -w demo -c 'find /mcp -type f'
+```
+
+```text
+/mcp/resources/items/catalog/apple.txt
+/mcp/resources/items/logo.png
+/mcp/skills/triage/SKILL.md
+```
+
+Each resource sits under `resources/` at a path made from its URI:
+`items://catalog/apple.txt` is `/mcp/resources/items/catalog/apple.txt`.
+A skill the server shares (a `skill://` resource) sits under `skills/`
+with its `SKILL.md` and, when the server declares the MCP skills
+extension, its other files. A resource template has no files; read one
+of its URIs with `read-resource`. `view: skills` shows only the skills,
+each skill's folder at the mount's root.
+
+## Control access
+
+- `expose: {mcp: false}` hides the tools from MCP clients and keeps them
+  in Code Mode; `expose: {code_mode: false}` keeps them out of programs.
+- A [profile](/home/configuration/session) refuses single tools. Without
+  a shell command, a rule names the entry and the tool's own name
+  (`tracker` and `delete_issue`); with `expose: {cli: issues}`, the shell
+  names (`issues delete-issue`), for every way of calling it.
+- A tool the server marks `readOnlyHint` runs as a read; every other tool
+  counts as a write.
+- A `pre_network` policy or a `network:` setting that leaves out the
+  server's host refuses the call before anything is sent.
+
+```yaml
+profiles:
+  triage:
+    commands:
+      issues:
+        delete-issue: {decision: deny, reason: triage never deletes}
+```
+
+## Snapshots
+
+A snapshot keeps the tool list and the shell command, and loading it
+restores both without contacting the server. The token is redacted, so
+pass the config again under the entry's name:
+
+<CodeGroup>
+```python Python
+ws = await Workspace.load("snap.tar", tools={"tracker": {"url": url, "auth": auth}})
+```
+```typescript TypeScript
+const ws = await Workspace.load('snap.tar', {}, {}, { tracker: { url, auth } })
+```
+</CodeGroup>

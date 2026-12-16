@@ -58,7 +58,7 @@ const { text } = await generateText({
 console.log(text)
 ```
 
-When the session can run Python on Monty or JavaScript on QuickJS, the same `tools` object includes [`code_execute`](/home/setup/cli/code-mode). To keep values across calls in one conversation, pass `mirageTools(ws, { sessionId })` with the same Mirage session ID on each turn.
+When the session can run Python on Monty or JavaScript on QuickJS, the same `tools` object includes [`code_execute`](/home/tools/code-mode). To keep values across calls in one conversation, pass `mirageTools(ws, { sessionId })` with the same Mirage session ID on each turn.
 
 ## Exports
 
