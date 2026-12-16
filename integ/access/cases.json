@@ -666,7 +666,7 @@
   "context_delete": "*local",
   "policy_round_trip": "pass 0",
   "vfs_round_trip": "r2 token 0",
-  "entries_refuse_unknown": "cli:002222 machine:002222",
+  "entries_refuse_unknown": "tool:002222 machine:002222",
   "api_sends_fields": "api\n",
   "api_keeps_the_route_query": "1",
   "api_takes_only_a_route": "2",

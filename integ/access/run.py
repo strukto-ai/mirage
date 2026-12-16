@@ -1482,7 +1482,7 @@ async def lifecycle(
         f"{len(json.loads(out)['items'])}"
     )
     refused = []
-    for kind in ("cli", "machine"):
+    for kind in ("tool", "machine"):
         codes = [
             (await cli(kind, "types"))[0],
             (await cli(kind, "list"))[0],
