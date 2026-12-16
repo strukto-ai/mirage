@@ -41,8 +41,7 @@ assert.ok(specs.length > 0, 'No bundled CLI specs were loaded')
 const pages = readdirSync(DOCS)
   .filter(
     (name) =>
-      name.endsWith('.mdx') &&
-      !['index.mdx', 'new.mdx', 'new-reference.mdx'].includes(name),
+      name.endsWith('.mdx') && !['index.mdx', 'new.mdx', 'new-reference.mdx'].includes(name),
   )
   .map((name) => name.slice(0, -4))
 assert.deepEqual(
