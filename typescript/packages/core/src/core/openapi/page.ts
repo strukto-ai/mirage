@@ -165,8 +165,10 @@ export function argumentsAt(
     const raws = pairs.filter(([name]) => name === binding.name).map(([, raw]) => raw)
     const last = raws.at(-1)
     if (binding.location !== 'query' || last === undefined) continue
-    const value = carried(binding, schemaOf(operation, binding.key), raws, last)
-    if (value !== undefined) moved[binding.key] = value
+    const schema = schemaOf(operation, binding.key)
+    const kinds = Array.isArray(schema.type) ? schema.type : [schema.type]
+    if (binding.style !== 'json' && kinds.includes('object')) continue
+    moved[binding.key] = carried(binding, schema, raws, last)
   }
   return moved
 }
@@ -178,17 +180,17 @@ function decoded(raw: string): string {
 
 /**
  * The value a query param's raw texts stand for: JSON for one written as
- * `content`; for a list, each repeated value, or the one value split where
- * its style joins it before each item is decoded, so an encoded separator
- * inside an item stays; else the last text, a whole number where the param is
- * numeric. Undefined for an object.
+ * `content`, a JSON null included; for a list, each repeated value, or the
+ * one value split where its style joins it before each item is decoded, so an
+ * encoded separator inside an item stays; else the last text, a whole number
+ * where the param is numeric.
  */
 function carried(
   binding: OpenAPIBinding,
   schema: Readonly<Record<string, JsonValue>>,
   raws: string[],
   lastRaw: string,
-): JsonValue | undefined {
+): JsonValue {
   const texts = raws.map(decoded)
   const last = decoded(lastRaw)
   if (binding.style === 'json') {
@@ -200,7 +202,6 @@ function carried(
     }
   }
   const kinds = Array.isArray(schema.type) ? schema.type : [schema.type]
-  if (kinds.includes('object')) return undefined
   if (!kinds.includes('array')) return numberOrText(schema, last)
   const joined =
     binding.style === 'spaceDelimited'

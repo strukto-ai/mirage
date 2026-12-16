@@ -146,6 +146,18 @@ describe('nextPage', () => {
     })
   })
 
+  it('carries a JSON null', () => {
+    const flag = { 'application/json': { schema: { type: ['boolean', 'null'] } } }
+    const op = buildSource({
+      openapi: '3.1.0',
+      paths: {
+        '/x': { get: { summary: 's', parameters: [{ name: 'f', in: 'query', content: flag }] } },
+      },
+    }).operations[0]
+    if (op === undefined) throw new Error('no operation')
+    expect(argumentsAt(op, { f: true }, 'https://h/x?f=null')).toEqual({ f: null })
+  })
+
   it('numbers pages from zero for a zero default with no minimum', () => {
     const op = list(['page', { type: 'integer', default: 0 }])
     expect(nextPage(op, {}, { items: [1], page: 1, total_pages: 2 }, {})).toBeNull()

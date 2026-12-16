@@ -149,6 +149,17 @@ def test_a_followed_url_moves_lists_and_json_as_requests_write_them():
     }
 
 
+def test_a_followed_url_carries_a_json_null():
+    flag = {"application/json": {"schema": {"type": ["boolean", "null"]}}}
+    parameters = [{"name": "f", "in": "query", "content": flag}]
+    document = {
+        "openapi": "3.1.0",
+        "paths": {"/x": {"get": {"summary": "s", "parameters": parameters}}},
+    }
+    op = build_source(document).operations[0]
+    assert arguments_at(op, {"f": True}, "https://h/x?f=null") == {"f": None}
+
+
 def test_a_zero_default_with_no_minimum_numbers_pages_from_zero():
     op = _list(("page", {"type": "integer", "default": 0}))
     assert (

@@ -202,9 +202,12 @@ def arguments_at(
         raws = [raw for name, raw in pairs if name == binding.name]
         if binding.location != "query" or not raws:
             continue
-        value = _carried(binding, _schema_of(operation, binding.key), raws)
-        if value is not None:
-            moved[binding.key] = value
+        schema = _schema_of(operation, binding.key)
+        kind = schema.get("type")
+        kinds = kind if isinstance(kind, list) else [kind]
+        if binding.style != "json" and "object" in kinds:
+            continue
+        moved[binding.key] = _carried(binding, schema, raws)
     return moved
 
 
@@ -222,12 +225,12 @@ def _carried(
     binding: OpenAPIBinding,
     schema: Mapping[str, JsonValue],
     raws: list[str],
-) -> "JsonValue | None":
+) -> JsonValue:
     """The value a query param's raw texts stand for: JSON for one written
-    as ``content``; for a list, each repeated value, or the one value
-    split where its style joins it before each item is decoded, so an
-    encoded separator inside an item stays; else the last text, a whole
-    number where the param is numeric. None for an object."""
+    as ``content``, a JSON null included; for a list, each repeated value,
+    or the one value split where its style joins it before each item is
+    decoded, so an encoded separator inside an item stays; else the last
+    text, a whole number where the param is numeric."""
     texts = [_decoded(raw) for raw in raws]
     if binding.style == "json":
         try:
@@ -238,8 +241,6 @@ def _carried(
         return decoded
     kind = schema.get("type")
     kinds = kind if isinstance(kind, list) else [kind]
-    if "object" in kinds:
-        return None
     if "array" not in kinds:
         return _number_or_text(schema, texts[-1])
     if binding.style == "form" and binding.explode:
