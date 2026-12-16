@@ -163,3 +163,20 @@ def test_definitions_answers_each_match_as_its_mcp_definition() -> None:
             }
         ]
     }
+
+
+def _tool(name: str, description: str) -> ToolFunction:
+    return ToolFunction(
+        name, (name,), description, {"type": "object"}, json_words
+    )
+
+
+def test_rank_matches_a_singular_query_against_a_plural_name() -> None:
+    functions = {
+        "list_items": _tool("list_items", "List everything."),
+        "get_status": _tool("get_status", "Report the status."),
+        "fetch_stories": _tool("fetch_stories", "Read the newest posts."),
+    }
+    assert [hit.name for hit in rank(functions, "item")] == ["list_items"]
+    assert [hit.name for hit in rank(functions, "story")] == ["fetch_stories"]
+    assert [hit.name for hit in rank(functions, "statu")] == []

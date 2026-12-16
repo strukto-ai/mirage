@@ -53,8 +53,27 @@ def catalog(functions: Mapping[str, Operation]) -> list[JsonValue]:
     return entries
 
 
+def _stem(word: str) -> str:
+    """A word's plural folded to its singular, by Harman's S-stemmer, so
+    a search for ``item`` finds ``list_items``: ``ies`` to ``y``, ``es``
+    to ``e`` and a final ``s`` dropped, each where its rule allows.
+
+    Args:
+        word (str): one lowercase word.
+    """
+    if len(word) <= 3:
+        return word
+    if word.endswith("ies") and not word.endswith(("eies", "aies")):
+        return word[:-3] + "y"
+    if word.endswith("es") and not word.endswith(("aes", "ees", "oes")):
+        return word[:-1]
+    if word.endswith("s") and not word.endswith(("us", "ss")):
+        return word[:-1]
+    return word
+
+
 def _terms(text: str) -> list[str]:
-    return re.findall(r"\w+", text.lower())
+    return [_stem(word) for word in re.findall(r"\w+", text.lower())]
 
 
 def _schema_terms(
@@ -84,6 +103,9 @@ def _schema_terms(
 def _document_terms(fn: Operation) -> Counter[str]:
     name = fn.name.removeprefix("mcp__")
     terms = _terms(name.replace("__", " ") + " " + name.replace("_", " "))
+    source = _terms(fn.words[0]) if fn.words else []
+    if not set(source) <= set(terms):
+        terms.extend(source)
     terms.extend(_terms(fn.description))
     terms.extend(_schema_terms(fn.input_schema))
     return Counter(terms)
@@ -91,8 +113,9 @@ def _document_terms(fn: Operation) -> Counter[str]:
 
 def rank(functions: Mapping[str, Operation], query: str) -> list[Operation]:
     """Rank session-visible tools with BM25 over the text Codex's tool
-    search reads (each name, the name with spaces, its description and its
-    schema's property names and descriptions), an exact name first.
+    search reads (each name, the name with spaces, the source it belongs to,
+    its description and its schema's property names and descriptions),
+    plurals folded, an exact name first.
 
     Args:
         functions (Mapping[str, Operation]): tools by name.

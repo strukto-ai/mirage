@@ -25,6 +25,8 @@ export interface Operation {
   readonly description: string
   readonly inputSchema: Readonly<Record<string, JsonValue>>
   readonly definition: Readonly<Record<string, JsonValue>> | undefined
+  /** The command words that run it, the first naming the source it belongs to. */
+  readonly words: readonly string[]
 }
 
 function literal(value: unknown): string {

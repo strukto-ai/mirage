@@ -12,7 +12,7 @@
       "command": "python3 -c 'print(sorted(t[\"name\"] for t in (await tool_search(query=\"item\"))[\"tools\"]))'",
       "expect": {
         "exit": 0,
-        "stdout": "['add_item', 'describe_logo', 'echo_args', 'echo_query', 'fail_always', 'list_items', 'paint', 'repeat_x']\n",
+        "stdout": "['add_item', 'describe_logo', 'echo_args', 'fail_always', 'list_items', 'paint', 'repeat_x', 'snapshot']\n",
         "stderr": ""
       }
     },

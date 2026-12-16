@@ -125,6 +125,7 @@ it('reads the schema of each anyOf branch', () => {
           },
         },
         definition: undefined,
+        words: ['ship'],
       },
     ],
   ])
@@ -137,8 +138,27 @@ it('answers MCP definitions for a program that is not Codex JavaScript', () => {
     description: 'Send a parcel.',
     inputSchema: { type: 'object' },
     definition: undefined,
+    words: ['ship'],
   }
   expect(definitions(new Map([['ship', tool]]), { query: 'parcel' })).toEqual({
     tools: [{ name: 'ship', description: 'Send a parcel.', inputSchema: { type: 'object' } }],
   })
+})
+
+it('matches a singular query against a plural name', () => {
+  const tool = (name: string, description: string) => ({
+    name,
+    description,
+    inputSchema: { type: 'object' },
+    definition: undefined,
+    words: [name],
+  })
+  const functions = new Map([
+    ['list_items', tool('list_items', 'List everything.')],
+    ['get_status', tool('get_status', 'Report the status.')],
+    ['fetch_stories', tool('fetch_stories', 'Read the newest posts.')],
+  ])
+  expect(rank(functions, 'item').map((fn) => fn.name)).toEqual(['list_items'])
+  expect(rank(functions, 'story').map((fn) => fn.name)).toEqual(['fetch_stories'])
+  expect(rank(functions, 'statu').map((fn) => fn.name)).toEqual([])
 })

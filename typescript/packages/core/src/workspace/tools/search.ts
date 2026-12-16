@@ -46,8 +46,23 @@ export function catalog(functions: ReadonlyMap<string, Operation>): JsonValue[] 
   return entries
 }
 
+/**
+ * A word's plural folded to its singular, by Harman's S-stemmer, so a search
+ * for `item` finds `list_items`: `ies` to `y`, `es` to `e` and a final `s`
+ * dropped, each where its rule allows.
+ */
+function stem(word: string): string {
+  if (Array.from(word).length <= 3) return word
+  if (word.endsWith('ies') && !word.endsWith('eies') && !word.endsWith('aies'))
+    return word.slice(0, -3) + 'y'
+  if (word.endsWith('es') && !['aes', 'ees', 'oes'].some((end) => word.endsWith(end)))
+    return word.slice(0, -1)
+  if (word.endsWith('s') && !word.endsWith('us') && !word.endsWith('ss')) return word.slice(0, -1)
+  return word
+}
+
 function terms(text: string): string[] {
-  return text.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []
+  return (text.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []).map(stem)
 }
 
 function schemaTerms(schema: Readonly<Record<string, JsonValue>>, depth = 0): string[] {
@@ -76,8 +91,12 @@ function schemaTerms(schema: Readonly<Record<string, JsonValue>>, depth = 0): st
 
 function documentTerms(fn: Operation): Map<string, number> {
   const name = fn.name.replace(/^mcp__/, '')
+  const named = terms(name.replaceAll('__', ' ') + ' ' + name.replaceAll('_', ' '))
+  const head = fn.words[0]
+  const source = head === undefined ? [] : terms(head)
   const words = [
-    ...terms(name.replaceAll('__', ' ') + ' ' + name.replaceAll('_', ' ')),
+    ...named,
+    ...(source.every((word) => named.includes(word)) ? [] : source),
     ...terms(fn.description),
     ...schemaTerms(fn.inputSchema),
   ]
@@ -88,8 +107,8 @@ function documentTerms(fn: Operation): Map<string, number> {
 
 /**
  * BM25 over the text Codex's tool search reads (each name, the name with
- * spaces, its description and its schema's property names and descriptions),
- * an exact name first.
+ * spaces, the source it belongs to, its description and its schema's property
+ * names and descriptions), plurals folded, an exact name first.
  */
 export function rank(functions: ReadonlyMap<string, Operation>, query: string): Operation[] {
   const exact = functions.get(query)

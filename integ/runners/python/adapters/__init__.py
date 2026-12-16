@@ -1965,7 +1965,7 @@ class MCPService:
                 )
             )
             kwargs = config.to_workspace_kwargs(await discover_tools(config))
-            return cls(kwargs["clis"])
+            return cls(kwargs["tools"])
         install: dict[str, JsonValue] = {
             "url": url,
             "auth": {"type": "bearer", "token": "integ-token"},
@@ -2050,7 +2050,7 @@ class OpenAPIService:
                 )
             )
             kwargs = config.to_workspace_kwargs(await discover_tools(config))
-            return cls(kwargs["clis"])
+            return cls(kwargs["tools"])
         install: dict[str, JsonValue] = {
             "spec": spec,
             "base_url": url,

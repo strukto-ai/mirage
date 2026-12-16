@@ -141,7 +141,14 @@ export function searchTools(
     const key = [entry.source, ...new Set(names)].join('\n')
     rows.set(key, row)
     if (names.includes(term)) exact.push(row)
-    else documents.set(key, { name: key, description, inputSchema, definition: undefined })
+    else
+      documents.set(key, {
+        name: key,
+        description,
+        inputSchema,
+        definition: undefined,
+        words: entry.fn.words,
+      })
   }
   const ranked = rank(documents, term)
   for (const fn of ranked) {
