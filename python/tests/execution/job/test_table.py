@@ -1149,11 +1149,11 @@ async def test_a_job_stopped_while_the_store_answers_ends_as_the_stop_says():
         table.submit("sleep 30", _run_forever, "/", session_id="s")
     )
     await store.parked.wait()
-    (process,) = [
+    (process,) = (
         handle
         for handle in table.processes.live()
         if handle.record.command == "sleep 30"
-    ]
+    )
     process.terminate(15)
     launch.cancel()
     await asyncio.sleep(0)
