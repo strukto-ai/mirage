@@ -148,7 +148,7 @@ const ws = new Workspace(
   { '/work': new SqlVFS(driver) },
   {
     workspaceId: 'w1',
-    store: new SqlWorkspaceStateStore(driver),
+    store: new SqlWorkspaceStateStore(driver, { leaseSeconds: null }),
     ownsStore: true,
     daemonId: this.ctx.id.toString(),
   },
@@ -156,9 +156,12 @@ const ws = new Workspace(
 ```
 
 `daemonId` set to the Durable Object's id lets a woken Durable Object take its
-workspace back at once. A Durable Object per workspace gives each workspace
-its own database, but not its own memory: Cloudflare may run several of one
-class in one isolate, sharing its 128 MB.
+workspace back at once. `leaseSeconds: null` holds the workspace without a
+renewal timer, so an idle Durable Object hibernates and stops being billed for
+its time. What is in memory goes then, a `RAMVFS` mount included. A Durable
+Object per workspace gives each workspace its own database, but not its own
+memory: Cloudflare may run several of one class in one isolate, sharing its
+128 MB.
 
 ## Secrets
 

@@ -216,6 +216,7 @@ class JobTable:
         self._lease: asyncio.Task[None] | None = None
         self._checking: asyncio.Task[None] | None = None
         self._publishing: asyncio.Task[None] | None = None
+        self._publish_tick: asyncio.Event | None = None
         self._stopping_runs: set[asyncio.Task[None]] = set()
         # Lapsed owners this table already set about stopping, so a listing
         # that finds one again does not stop its runs again; and whether
@@ -1126,6 +1127,24 @@ class JobTable:
             return
         self._publishing = asyncio.ensure_future(self._publish())
 
+    def process_ended(self) -> None:
+        """Publish at once that nothing runs, now that a process ended,
+        where no other daemon reads the store, so nothing is left pending
+        on an idle host. A shared store waits its round out, so quick
+        lines share its writes."""
+        if not self._idle_alone() or self._publish_tick is None:
+            return
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._publish_tick.set()
+
+    def _idle_alone(self) -> bool:
+        """Whether nothing runs, on a store whose lease never lapses to
+        another daemon."""
+        return self.store.lease_seconds is None and not self.processes.live()
+
     async def remote_processes(self) -> dict[str, dict[str, RecordFields]]:
         """The processes other daemons on the store run in this
         workspace, daemon to PID to process, as each last published them.
@@ -1672,7 +1691,17 @@ class JobTable:
             if published == {} and not self._records():
                 return
             rounds += 1
-            await asyncio.sleep(PUBLISH_SECONDS)
+            # The last process ended while this round was written.
+            written = published == records
+            if written and self._idle_alone() and self._records() != published:
+                continue
+            self._publish_tick = asyncio.Event()
+            try:
+                async with asyncio.timeout(PUBLISH_SECONDS):
+                    await self._publish_tick.wait()
+            except TimeoutError:
+                logger.debug("process publish round due")
+            self._publish_tick = None
 
     async def _stop_asked(self, pid: int, signal: int) -> None:
         """Stop one of this workspace's processes another daemon asked

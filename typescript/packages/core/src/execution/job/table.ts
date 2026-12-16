@@ -1082,6 +1082,23 @@ export class JobTable {
   }
 
   /**
+   * Publish at once that nothing runs, now that a process ended, where no
+   * other daemon reads the store: the timer to the next round would keep a
+   * Durable Object from hibernating. A shared store waits that round out, so
+   * quick lines share its writes.
+   */
+  processEnded(): void {
+    if (!this.idleAlone() || this.publishTick === null) return
+    clearTimeout(this.publishTick.timer)
+    this.publishTick.wake()
+  }
+
+  /** Whether nothing runs, on a store whose lease never lapses to another daemon. */
+  private idleAlone(): boolean {
+    return this.store.leaseSeconds === null && this.processes.live().length === 0
+  }
+
+  /**
    * The processes other daemons on the store run in this workspace, daemon
    * to PID to process, as each last published them. A daemon that lost the
    * lease is left out: whatever it ran was lost with it, and the native runs
@@ -1559,6 +1576,9 @@ export class JobTable {
         return
       }
       rounds += 1
+      // The last process ended while this round was written.
+      const written = published === text
+      if (written && this.idleAlone() && JSON.stringify(this.records()) !== published) continue
       await new Promise<void>((wake) => {
         const timer = setTimeout(wake, PUBLISH_SECONDS * 1000)
         ;(timer as { unref?: () => void }).unref?.()

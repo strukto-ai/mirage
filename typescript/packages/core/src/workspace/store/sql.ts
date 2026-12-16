@@ -30,6 +30,14 @@ export interface SqlWorkspaceStateStoreOptions extends WorkspaceStateStoreOverri
   scope?: string
   /** Whether closing the store closes its driver; a passed driver is borrowed by default. */
   ownsDriver?: boolean
+  /**
+   * How long the workspace's lease lasts past its last renewal, 30 seconds by
+   * default, renewed on a timer while the workspace is open. Null holds it
+   * until the workspace closes, with no timer: for a database only one host
+   * reaches, such as a Durable Object's own, which a pending timer would keep
+   * from hibernating.
+   */
+  leaseSeconds?: number | null
 }
 
 /**
@@ -56,6 +64,7 @@ export interface SqlWorkspaceStateStoreOptions extends WorkspaceStateStoreOverri
 export class SqlWorkspaceStateStore extends WorkspaceStateStore {
   private readonly scope: string
   private readonly ownsDriver: boolean
+  private readonly leaseSeconds: number | null | undefined
   private readonly meta: SqlRecordClient
   private readonly memory = new RAMWorkspaceStateStore()
   private readonly tables = new Map<string, RecordNamespaceStore>()
@@ -68,6 +77,7 @@ export class SqlWorkspaceStateStore extends WorkspaceStateStore {
     super(options)
     this.scope = options.scope ?? ''
     this.ownsDriver = options.ownsDriver ?? false
+    this.leaseSeconds = options.leaseSeconds
     this.meta = new SqlRecordClient(driver, `${this.scope}workspaces/`)
   }
 
@@ -96,7 +106,7 @@ export class SqlWorkspaceStateStore extends WorkspaceStateStore {
   protected makeExecution(workspaceId: string): ExecutionStore {
     let store = this.executions.get(workspaceId)
     if (store === undefined) {
-      store = new SqlExecutionStore(this.driver, `${this.scope}${workspaceId}/`)
+      store = new SqlExecutionStore(this.driver, `${this.scope}${workspaceId}/`, this.leaseSeconds)
       this.executions.set(workspaceId, store)
     }
     return store
