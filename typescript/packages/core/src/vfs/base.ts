@@ -525,7 +525,12 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * @param options `texts` (readonly string[]) gives alternative literals.
    *   With `ignoreCase`, include all Unicode simple case variants (including
    *   ſ for s and K for k) or decline. `wholeWord` requests word matches. `inlineBytes`
-   *   (number) bounds the sum of all complete file bodies returned.
+   *   (number) bounds the sum of all complete file bodies returned. An
+   *   override reading `admits` may leave out an entry the command's walk
+   *   never searches: one whose key (`a/b.txt`) and folder flag it answers
+   *   false for, with everything below such a folder. Keep `.git`,
+   *   `.gitignore`, `.ignore` and `.rgignore` whatever it answers: rg reads
+   *   them to decide what it searches.
    */
   @vfsCall({ effect: Effect.READ, target: Target.DIR, subtree: true })
   searchFiles(
@@ -535,8 +540,10 @@ export class BaseVFS<A extends Accessor = Accessor> {
       wholeWord: boolean
       ignoreCase: boolean
       inlineBytes: number
+      admits?: (key: string, isDir: boolean) => boolean
     },
     _handed?: Handed,
+    _signal?: AbortSignal,
   ): BatchStream<FileEntry> {
     return null
   }

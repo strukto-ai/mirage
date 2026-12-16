@@ -19,7 +19,7 @@ from functools import partial
 from itertools import batched, product
 
 from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
-from mirage.commands.builtin.generic.rg import is_implicit_cwd
+from mirage.commands.builtin.generic.rg import is_implicit_cwd, walk_filter
 from mirage.commands.builtin.generic_bind.files import (
     CommandFiles,
     dispatched_call,
@@ -32,6 +32,8 @@ from mirage.commands.builtin.grep_pushdown import (
     SearchInputs,
     SearchLookup,
 )
+from mirage.commands.builtin.grep_select import dir_admitted, file_admitted
+from mirage.commands.builtin.rg_glob import walk_candidate
 from mirage.commands.builtin.rg_search import RgFlags
 from mirage.commands.builtin.types import SearchTerms
 from mirage.commands.builtin.utils.links import (
@@ -63,7 +65,12 @@ from mirage.types import (
 from mirage.utils.encoding import bom_of
 from mirage.utils.filetype import BINARY_EXTENSIONS, get_extension
 from mirage.utils.key_prefix import mount_key
-from mirage.utils.path import CycleError, glob_prefix_match, parent
+from mirage.utils.path import (
+    CycleError,
+    glob_prefix_match,
+    parent,
+    respell_one,
+)
 from mirage.view.types import LinkView, MountView
 from mirage.workspace.dispatcher.read_batch import READ_AHEAD_BYTES
 from mirage.workspace.dispatcher.search_batch import FileBatch
@@ -511,6 +518,77 @@ def _index_covers(
     )
 
 
+def _walk_admits(
+    f: GrepFlags | RgFlags,
+    paths: list[PathSpec],
+    cwd: str,
+    scope: PathSpec,
+) -> Callable[[str, bool], bool]:
+    """What the walks of the line's operands may search below ``scope``,
+    as a test of an entry's path from ``scope`` and whether it is a
+    folder. It is false only for an entry no walk reaching it searches
+    or enters, whatever else the walk reads: grep's --include, --exclude,
+    --exclude-dir and binary-extension skip, and rg's ``-g`` globs, types,
+    binary-extension skip and --max-depth, each matched against the entry
+    as the walk of each operand above it spells and counts it. A folder
+    holding an operand is always entered, as that operand's walk starts
+    inside it.
+
+    Args:
+        f (GrepFlags | RgFlags): the parsed flags.
+        paths (list[PathSpec]): the line's operands.
+        cwd (str): the session's working directory, which rg's globs
+            are matched from.
+        scope (PathSpec): the folder searched.
+    """
+    root = scope.virtual.rstrip("/")
+    inside = [
+        p.virtual.rstrip("/")
+        for p in paths
+        if p.virtual.startswith(root + "/")
+    ]
+
+    def holds_operand(child: str) -> bool:
+        return any(
+            below == child or below.startswith(child + "/") for below in inside
+        )
+
+    if isinstance(f, GrepFlags):
+        filters = f.filters
+
+        def admits_grep(key: str, is_dir: bool) -> bool:
+            if is_dir:
+                return dir_admitted(key, filters) or holds_operand(
+                    f"{root}/{key}"
+                )
+            return file_admitted(key, filters) and (
+                filters.text or get_extension(key) not in BINARY_EXTENSIONS
+            )
+
+        return admits_grep
+    walk = walk_filter(f)
+    depth = f.max_depth
+    bases = [
+        (p.virtual.rstrip("/") + "/", p.virtual, p.raw_path) for p in paths
+    ]
+
+    def admits_rg(key: str, is_dir: bool) -> bool:
+        child = f"{root}/{key}"
+        name = key.rsplit("/", 1)[-1]
+        return (is_dir and holds_operand(child)) or any(
+            (depth is None or child.count("/", len(above)) + is_dir < depth)
+            and walk.may_admit(
+                walk_candidate(respell_one(child, base, shown), cwd),
+                name,
+                is_dir,
+            )
+            for above, base, shown in bases
+            if child.startswith(above)
+        )
+
+    return admits_rg
+
+
 async def _search_batches(
     files: CommandFiles,
     dirs: list[PathSpec],
@@ -519,8 +597,10 @@ async def _search_batches(
     *,
     prune_scopes: set[str],
     redirected: bool,
+    admits: Callable[[PathSpec], Callable[[str, bool], bool]],
 ) -> dict[str, FileBatch]:
-    """Ask once per distinct scope, sharing one allowance across operands."""
+    """Ask once per distinct scope, sharing one allowance across operands,
+    with what the walk may search below each (``_walk_admits``)."""
     scopes = {d.virtual: d for d in dirs if _search_scope(d, links)}
     if not scopes:
         return {}
@@ -536,6 +616,7 @@ async def _search_batches(
             ignore_case=terms.ignore_case,
             inline_bytes=allowance,
             prune=scope.virtual in prune_scopes and not terms.reads_binary,
+            admits=admits(scope),
         )
         if batch is not None:
             batches[scope.virtual] = batch
@@ -785,9 +866,12 @@ async def search_inputs(
     )
     root = dirs[0] if len(paths) == 1 and dirs else None
     redirected = current_caller().output_file is not None
+    # rg prunes only through a grouped answer, which the dispatcher refuses
+    # for a scope its output lands under; grep's legacy tree has no such
+    # check, so a redirected grep walks every file.
     prune_scopes = (
         _independent_scopes(dirs, links, rg=grep is None)
-        if not redirected and (grep is None or grep_tree)
+        if grep is None or (grep_tree and not redirected)
         else set()
     )
     batches = (
@@ -798,6 +882,7 @@ async def search_inputs(
             terms,
             prune_scopes=prune_scopes,
             redirected=redirected,
+            admits=partial(_walk_admits, f, paths, ctx.cwd.virtual),
         )
         if grouped and terms is not None
         else {}

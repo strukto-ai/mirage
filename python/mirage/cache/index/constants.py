@@ -34,9 +34,9 @@ DEFAULT_KEY_PREFIX = "mirage:index:"
 # listing under `read: fresh`. One FUSE `ls -l` is a burst of such reads.
 LISTING_TRUST_WINDOW = 1.0
 
-# How many remembered probe answers a mount keeps before it drops those of
-# commands other than the running one. Only the probing command is ever
-# served an answer, so a dropped entry costs at most one backend stat.
+# How many remembered probe answers a mount keeps, the newest. Only the
+# probing command is ever served an answer, so a dropped entry costs at most
+# one backend stat.
 PROBED_LIMIT = 4096
 
 # How many remembered listing version checks a mount keeps before it drops

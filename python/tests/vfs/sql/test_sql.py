@@ -527,7 +527,11 @@ async def test_grouped_sql_search_bounded_inline_bytes() -> None:
             assert hit.stat == await vfs.stat(hit.path)
             names.append(hit.path.virtual)
         assert sorted(names) == ["/a", "/b"]
-        assert await search(200, ("second",)) is None
+        single = await search(200, ("second",))
+        assert single is not None
+        assert [(r.path.virtual, r.content) async for r in single] == [
+            ("/b", b"second")
+        ]
         assert await search(200, ("other", "é")) is None
         assert await search(200, tuple(str(i) for i in range(20))) is None
         await vfs.batch_write(
@@ -565,6 +569,7 @@ async def test_recursive_grep_walks_after_one_declined_candidate_query(
     try:
         await vfs.write(at("/file"), "needle\nneedleſ\n".encode())
         candidates = AsyncMock(return_value=None)
+        monkeypatch.setattr(vfs, "search_files", AsyncMock(return_value=None))
         monkeypatch.setattr(vfs, "files_containing", candidates)
         result = await ws.shell("grep -rlF needle /work")
         assert (result.stdout, result.exit_code) == (b"/work/file\n", 0)

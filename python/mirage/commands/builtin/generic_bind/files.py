@@ -1414,6 +1414,7 @@ def command_files(
         ignore_case: bool,
         inline_bytes: int,
         prune: bool,
+        admits: Callable[[str, bool], bool] | None = None,
     ) -> FileBatch | None:
         nonlocal search_answered, search_budget
         if search_budget is None:
@@ -1429,6 +1430,7 @@ def command_files(
                 ignore_case=ignore_case,
                 inline_bytes=inline_bytes,
                 prune=prune,
+                **({} if admits is None else {"admits": admits}),
             ),
         )
         search_answered |= batch is not None

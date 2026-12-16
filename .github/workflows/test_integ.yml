@@ -629,7 +629,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:16
+        image: mirror.gcr.io/library/postgres:16
         env:
           POSTGRES_USER: mirage
           POSTGRES_PASSWORD: mirage
@@ -644,15 +644,15 @@ jobs:
           --health-timeout 5s
           --health-retries 10
       chroma:
-        image: chromadb/chroma:1.5.9
+        image: mirror.gcr.io/chromadb/chroma:1.5.9
         ports:
           - 8000:8000
       qdrant:
-        image: qdrant/qdrant:v1.19.0
+        image: mirror.gcr.io/qdrant/qdrant:v1.19.0
         ports:
           - 6333:6333
       redis:
-        image: redis:7
+        image: mirror.gcr.io/library/redis:7
         ports:
           - 6379:6379
         # Every service here probes each second until it first answers, then
@@ -681,7 +681,7 @@ jobs:
         run: |
           trap 'docker inspect mongo; docker logs --tail 100 mongo' ERR
           # MongoDB 8 refuses to start on the runners' kernel 6.19+ (SERVER-121912).
-          docker run -d --name mongo -p 27017:27017 mongo:7.0 \
+          docker run -d --name mongo -p 27017:27017 mirror.gcr.io/library/mongo:7.0 \
             mongod --replSet rs0 --bind_ip_all
           for i in $(seq 1 60); do
             if docker exec mongo bash -c 'true > /dev/tcp/127.0.0.1/27017' >/dev/null 2>&1; then
@@ -907,7 +907,7 @@ jobs:
     timeout-minutes: 45
     services:
       redis:
-        image: redis:7
+        image: mirror.gcr.io/library/redis:7
         ports:
           - 6379:6379
         options: >-
@@ -918,7 +918,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       nextcloud:
-        image: nextcloud:30-apache
+        image: mirror.gcr.io/library/nextcloud:30-apache
         ports:
           - 8080:80
         # The SQLite database and the files live in the data dir, and every
@@ -1180,7 +1180,7 @@ jobs:
         shard: [0, 1, 2]
     services:
       redis:
-        image: redis:7
+        image: mirror.gcr.io/library/redis:7
         ports:
           - 6379:6379
         options: >-
@@ -1192,7 +1192,7 @@ jobs:
           --health-retries 5
       mongodb:
         # MongoDB 8 refuses to start on the runners' kernel 6.19+ (SERVER-121912).
-        image: mongo:7.0
+        image: mirror.gcr.io/library/mongo:7.0
         ports:
           - 27017:27017
         options: >-
@@ -1287,7 +1287,7 @@ jobs:
         shard: [0, 1]
     services:
       redis:
-        image: redis:7
+        image: mirror.gcr.io/library/redis:7
         ports:
           - 6379:6379
         options: >-
@@ -1299,7 +1299,7 @@ jobs:
           --health-retries 5
       mongodb:
         # MongoDB 8 refuses to start on the runners' kernel 6.19+ (SERVER-121912).
-        image: mongo:7.0
+        image: mirror.gcr.io/library/mongo:7.0
         ports:
           - 27017:27017
         options: >-
@@ -1406,7 +1406,7 @@ jobs:
     timeout-minutes: 30
     services:
       nextcloud:
-        image: nextcloud:30-apache
+        image: mirror.gcr.io/library/nextcloud:30-apache
         ports:
           - 8080:80
         # The SQLite database and the files live in the data dir, and every
@@ -1465,11 +1465,11 @@ jobs:
     timeout-minutes: 30
     services:
       tidb:
-        image: pingcap/tidb:v8.5.6
+        image: mirror.gcr.io/pingcap/tidb:v8.5.6
         ports:
           - 4000:4000
       nextcloud:
-        image: nextcloud:30-apache
+        image: mirror.gcr.io/library/nextcloud:30-apache
         ports:
           - 8080:80
         # The SQLite database and the files live in the data dir, and every
@@ -1941,7 +1941,7 @@ jobs:
         leg: [a, b, c, d, e, g, h]
     services:
       redis:
-        image: redis:7
+        image: mirror.gcr.io/library/redis:7
         ports:
           - 6379:6379
         options: >-
@@ -1956,7 +1956,7 @@ jobs:
         # Only the last leg takes the one suite that mounts MongoDB, so only it
         # starts the service; an empty image skips it on the other six,
         # and the resolver below refuses a MongoDB suite on any other leg.
-        image: ${{ matrix.leg == 'h' && 'mongo:7.0' || '' }}
+        image: ${{ matrix.leg == 'h' && 'mirror.gcr.io/library/mongo:7.0' || '' }}
         ports:
           - 27017:27017
         options: >-
@@ -2286,7 +2286,7 @@ jobs:
         if: env.NEEDS_SANDBOX_IMAGE == '1'
         run: |
           for i in $(seq 1 5); do
-            docker pull debian:trixie-slim && break
+            docker pull mirror.gcr.io/library/debian:trixie-slim && break
             echo "docker pull failed (attempt $i), retrying"; sleep 10
           done
 
@@ -2303,7 +2303,7 @@ jobs:
           # file's extended attributes.
           docker run -d --name "$MIRAGE_INTEG_DOCKER_CONTAINER" \
             --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor:unconfined \
-            debian:trixie-slim sleep infinity
+            mirror.gcr.io/library/debian:trixie-slim sleep infinity
           docker exec "$MIRAGE_INTEG_DOCKER_CONTAINER" sh -c \
             'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq sshfs attr >/dev/null &&
              mkdir -p /boxdata && mount -t tmpfs tmpfs /boxdata && echo box > /boxdata/own.txt'
@@ -2316,13 +2316,13 @@ jobs:
           docker run -d --name "$MIRAGE_INTEG_DOCKER_SECOND_CONTAINER" \
             --cap-add SYS_ADMIN --security-opt systempaths=unconfined \
             --security-opt apparmor:unconfined \
-            debian:trixie-slim sleep infinity
+            mirror.gcr.io/library/debian:trixie-slim sleep infinity
 
       - name: Start the ssh sandbox host (user-provisioned)
         if: env.NEEDS_SSH == '1'
         run: |
           ssh-keygen -t ed25519 -N '' -f "$MIRAGE_INTEG_SSH_KEY"
-          docker run -d --name mirage-integ-ssh-box -p 2222:22 debian:trixie-slim sleep infinity
+          docker run -d --name mirage-integ-ssh-box -p 2222:22 mirror.gcr.io/library/debian:trixie-slim sleep infinity
           docker exec mirage-integ-ssh-box sh -c \
             'apt-get update -qq && apt-get install -y -qq openssh-server >/dev/null && mkdir -p /run/sshd /root/.ssh'
           # docker cp keeps the host uid on the file; sshd's StrictModes
@@ -2480,7 +2480,7 @@ jobs:
             terminationGracePeriodSeconds: 0
             containers:
               - name: main
-                image: debian:trixie-slim
+                image: mirror.gcr.io/library/debian:trixie-slim
                 command: ["sleep", "infinity"]
                 securityContext:
                   privileged: true
@@ -2656,7 +2656,7 @@ jobs:
         run: |
           docker run -d --name mirage-jaeger \
             -p 16686:16686 -p 4317:4317 -p 4318:4318 \
-            jaegertracing/jaeger:2.20.0
+            mirror.gcr.io/jaegertracing/jaeger:2.20.0
           ./python/.venv/bin/python integ/server/jaeger_seed.py \
             --host http://localhost:16686 --otlp http://localhost:4318
 

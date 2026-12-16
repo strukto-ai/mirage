@@ -79,6 +79,18 @@ export class WalkFilter {
     )
   }
 
+  // Whether the walk can keep an entry, whatever the ignore files,
+  // --ignore-file's rules, the dot rule and --max-filesize say of it: false
+  // only for an entry a `-g` glob drops, a file whose types leave it out, or
+  // a binary-extension file the walk skips.
+  mayAdmit(candidate: string, name: string, isDir: boolean): boolean {
+    const verdict = this.overrides.verdict(candidate, isDir)
+    if (verdict === Verdict.IGNORE) return false
+    if (isDir) return true
+    if (verdict === Verdict.NONE && this.types.verdict(name, false) === Verdict.IGNORE) return false
+    return this.binary || !BINARY_EXTENSIONS.has(getExtension(name) ?? '')
+  }
+
   // Whether a walked file is searched, its stat read when the walk has one.
   admitsFile(
     candidate: string,

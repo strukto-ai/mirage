@@ -137,7 +137,7 @@ jobs:
             examples: true
     services:
       redis:
-        image: redis:7
+        image: mirror.gcr.io/library/redis:7
         ports:
           - 6379:6379
         # Both services probe each second until they first answer, then every
@@ -153,7 +153,7 @@ jobs:
       postgres:
         # Only the node package's SQL tests use Postgres. Keep POSTGRES_URL
         # on every leg so moving a test without its service fails loudly.
-        image: ${{ matrix.leg == 'rest' && 'postgres:16' || '' }}
+        image: ${{ matrix.leg == 'rest' && 'mirror.gcr.io/library/postgres:16' || '' }}
         env:
           POSTGRES_USER: mirage
           POSTGRES_PASSWORD: mirage

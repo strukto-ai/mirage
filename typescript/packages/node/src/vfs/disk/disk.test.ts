@@ -25,7 +25,10 @@ import {
   PathSpec,
   VFSName,
 } from '@struktoai/mirage-core/types'
+import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
+import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
 import { VFSConfigError } from '@struktoai/mirage-core/vfs/errors'
+import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { SharedStorageError } from '@struktoai/mirage-core/workspace/mount/errors'
 import { ops, onLog } from '@struktoai/mirage-core/test-utils'
 import { MountCore } from '@struktoai/mirage-core/mount/core'
@@ -756,5 +759,148 @@ describe('DiskVFS capacity', () => {
     expect(
       (await new DiskVFS({ root: tmpRoot().root, capacity: 10 }).getState()).config?.capacity,
     ).toBe(10)
+  })
+})
+
+const SEARCHES = [
+  'grep -rn needle .',
+  'grep -rl needle .',
+  'grep -rli NEEDLE .',
+  'grep -rlw needle .',
+  'grep -rc needle .',
+  'grep -rL needle .',
+  "grep -rn 'nee[d]le' .",
+  'grep -rn absent .; echo status=$?',
+  'rg -n needle',
+  'rg -l needle .',
+  'rg -il NEEDLE .',
+  'rg -l --hidden needle .',
+  'rg -n absent .; echo status=$?',
+  "grep -rl --include='*.txt' needle .",
+  "grep -rc --exclude='a*' needle .",
+  'grep -rl --exclude-dir=d needle . d',
+  'grep -rl -a needle .',
+  "rg -l -g '*.txt' needle",
+  "rg -l -g '!d/' needle . d",
+  "rg -l -t txt -g '!b*' needle .",
+  "rg -c --iglob '!D' needle .",
+  'rg -l -a needle .',
+  "cd d && rg -l -g '/c.txt' needle . ..",
+  "cd d && rg -li -g '!/c.txt' needle . ..",
+  'grep -rli --exclude-dir=d needle . d/.',
+  "rg -li -g '!d' needle . d/.",
+]
+
+// A repository and a plain folder on `vfs`, each with a binary-extension file,
+// and what each search answers in them: with no rule, with one that seals a
+// file, and with one that seals a folder. The disk scan reads the plain folder
+// and leaves the repository, with its marker, ignore file and hidden file, to
+// the walk.
+async function searched(vfs: BaseVFS): Promise<[Workspace, [string, string, string, number][]]> {
+  const ws = new Workspace({ '/': new RAMVFS(), '/w': vfs }, { mode: MountMode.WRITE })
+  for (const top of ['repo', 'docs']) {
+    const seeded = await ws.shell(
+      `mkdir -p /w/${top}/d && cd /w/${top} && printf 'alpha needle\\n' > a.txt && printf 'beta\\n' > b.txt && printf 'x\\nNeedle two\\n' > d/c.txt && printf 'needle\\n' > d/e.npy`,
+    )
+    expect([seeded.stderrText, seeded.exitCode]).toEqual(['', 0])
+  }
+  const seeded = await ws.shell(
+    "mkdir /w/repo/.git && cd /w/repo && printf 'needle hidden\\n' > .hidden && printf 'needle ignored\\n' > ignored.txt && printf 'ignored.txt\\n' > .gitignore",
+  )
+  expect([seeded.stderrText, seeded.exitCode]).toEqual(['', 0])
+  for (const [session, sealed] of [
+    ['sealed', 'b.txt'],
+    ['walled', 'd'],
+  ] as const) {
+    ws.createSession(session, {
+      profile: SessionProfile({
+        commands: {
+          '*': [
+            'allow',
+            {
+              decision: 'deny',
+              reason: session,
+              paths: ['repo', 'docs'].map((top) => `/w/${top}/${sealed}`),
+            },
+          ],
+        },
+      }),
+    })
+  }
+  const answers: [string, string, string, number][] = []
+  for (const session of [undefined, 'sealed', 'walled']) {
+    for (const top of ['repo', 'docs']) {
+      for (const line of SEARCHES) {
+        const ran = await ws.shell(
+          `cd /w/${top} && ${line}`,
+          session === undefined ? {} : { sessionId: session },
+        )
+        answers.push([line, ran.stdoutText, ran.stderrText, ran.exitCode])
+      }
+    }
+  }
+  return [ws, answers]
+}
+
+describe('searches narrowed by the disk scan', () => {
+  it('answer as a full read does', async () => {
+    const [ram, readAll] = await searched(new RAMVFS())
+    const [disk, narrowed] = await searched(new DiskVFS({ root }))
+    try {
+      expect(narrowed).toEqual(readAll)
+    } finally {
+      await ram.close()
+      await disk.close()
+    }
+  })
+
+  it.each(['grep -rl needle .', 'rg -l needle .'])(
+    'read only the files the scan names: %s',
+    async (line) => {
+      const vfs = new DiskVFS({ root })
+      const [ws] = await searched(vfs)
+      try {
+        const read = vi.spyOn(vfs, 'read')
+        const batch = vi.spyOn(vfs, 'batchRead')
+        const ran = await ws.shell(`cd /w/docs && ${line}`)
+        expect([ran.stderrText, ran.exitCode]).toEqual(['', 0])
+        expect(ran.stdoutText).toContain('a.txt')
+        const opened = new Set([
+          ...read.mock.calls.map(([path]) => path.virtual),
+          ...batch.mock.calls.flatMap(([paths]) => paths.map((path) => path.virtual)),
+        ])
+        expect(opened.has('/w/docs/b.txt')).toBe(false)
+      } finally {
+        await ws.close()
+      }
+    },
+  )
+})
+
+describe('rg under a max depth', () => {
+  it('scans no deeper than the walk goes', async () => {
+    const vfs = new DiskVFS({ root })
+    const ws = new Workspace({ '/': new RAMVFS(), '/w': vfs }, { mode: MountMode.WRITE })
+    try {
+      const seeded = await ws.shell(
+        "mkdir -p /w/d/deep && printf 'needle\\n' > /w/d/a.txt && printf 'needle\\n' > /w/d/deep/b.txt",
+      )
+      expect([seeded.stderrText, seeded.exitCode]).toEqual(['', 0])
+      const search = vi.spyOn(vfs, 'searchFiles')
+      const shallow = await ws.shell('cd /w/d && rg -d 1 -l needle .')
+      expect([shallow.stdoutText, shallow.exitCode]).toEqual(['./a.txt\n', 0])
+      const deeper = await ws.shell('cd /w/d && rg -d 2 -l needle . | sort')
+      expect(deeper.stdoutText).toBe('./a.txt\n./deep/b.txt\n')
+      const [one, two] = search.mock.calls.map(([, options]) => options.admits)
+      if (one === undefined || two === undefined) throw new Error('no admits handed')
+      expect([one('a.txt', false), one('deep', true), one('deep/b.txt', false)]).toEqual([
+        true,
+        false,
+        false,
+      ])
+      expect([two('deep', true), two('deep/b.txt', false)]).toEqual([true, true])
+    } finally {
+      await ws.close()
+    }
   })
 })

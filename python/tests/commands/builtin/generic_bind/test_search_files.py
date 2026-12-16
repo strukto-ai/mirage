@@ -14,7 +14,7 @@
 
 import json
 import sqlite3
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
@@ -664,3 +664,75 @@ async def test_search_hits_stay_within_each_operand(operands: str) -> None:
             0,
         )
         assert db.yielded == ["child/b"]
+
+
+class AdmittingSQLiteVFS(IndexedSQLiteVFS):
+    def __init__(self) -> None:
+        super().__init__()
+        self.admitted: list[Callable[[str, bool], bool]] = []
+
+    async def search_files(
+        self,
+        scope: PathSpec,
+        *,
+        texts: tuple[str, ...],
+        ignore_case: bool,
+        whole_word: bool,
+        inline_bytes: int,
+        admits: Callable[[str, bool], bool],
+    ) -> AsyncIterator[FileEntry] | None:
+        self.admitted.append(admits)
+        return await super().search_files(
+            scope,
+            texts=texts,
+            ignore_case=ignore_case,
+            whole_word=whole_word,
+            inline_bytes=inline_bytes,
+        )
+
+
+class AnyKeywordSQLiteVFS(IndexedSQLiteVFS):
+    def __init__(self) -> None:
+        super().__init__()
+        self.handed: list[str] = []
+
+    async def search_files(
+        self, scope: PathSpec, **kwargs
+    ) -> AsyncIterator[FileEntry] | None:
+        self.handed = sorted(kwargs)
+        return await super().search_files(scope, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("command", "kept", "dropped"),
+    [
+        (
+            "grep -rl --include=b --exclude-dir=skip transcript /db",
+            [("child/b", False), ("child", True)],
+            [("a", False), ("skip", True)],
+        ),
+        (
+            "rg -l -g '!child/' -g '!*.gguf' transcript /db",
+            [("a", False), ("other", True)],
+            [("child", True), ("m.gguf", False)],
+        ),
+    ],
+)
+async def test_a_search_naming_admits_is_handed_what_the_walk_searches(
+    command: str,
+    kept: list[tuple[str, bool]],
+    dropped: list[tuple[str, bool]],
+) -> None:
+    db = AdmittingSQLiteVFS()
+    assert await _shell(db, command) == await _shell(SQLiteVFS(), command)
+    [admits] = db.admitted
+    assert all(admits(key, is_dir) for key, is_dir in kept)
+    assert not any(admits(key, is_dir) for key, is_dir in dropped)
+    other = AnyKeywordSQLiteVFS()
+    assert await _shell(other, command) == await _shell(SQLiteVFS(), command)
+    assert other.handed == [
+        "ignore_case",
+        "inline_bytes",
+        "texts",
+        "whole_word",
+    ]

@@ -545,7 +545,13 @@ class BaseVFS:
         Return None before streaming to decline. An empty stream means
         no candidates. Include every possible match even when the byte
         allowance runs out. Extra candidates are checked by the command.
-        Raise on failure instead of silently truncating the stream.
+        Raise on failure instead of silently truncating the stream. An
+        override accepting ``admits: Callable[[str, bool], bool]`` may
+        leave out an entry the command's walk never searches: one whose
+        key (``a/b.txt``) and folder flag it answers False for, with
+        everything below such a folder. Keep ``.git``, ``.gitignore``,
+        ``.ignore`` and ``.rgignore`` whatever it answers: rg reads them
+        to decide what it searches.
 
         Args:
             scope (PathSpec): directory on this mount. Name each file

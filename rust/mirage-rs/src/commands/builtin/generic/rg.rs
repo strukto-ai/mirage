@@ -2552,7 +2552,11 @@ impl Input {
         }
         self.finalized = true;
         if let Some(offset) = self.tally.nul {
-            self.tally.searched = offset;
+            self.tally.searched = if self.tally.skipped && !config.multiline {
+                0
+            } else {
+                offset
+            };
         }
         if config.max_count == Some(0) || self.tally.skipped || self.tally.error.is_some() {
             return;
@@ -2921,7 +2925,7 @@ impl Input {
                 self.schedule(record.share(), true, config);
                 None
             }
-        } else if config.passthru {
+        } else if config.passthru && !config.summary() {
             if !selecting {
                 self.done = true;
                 return Some(record);

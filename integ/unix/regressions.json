@@ -209,8 +209,7 @@
       "seq": 9901906,
       "targets": [
         "ram",
-        "opfs",
-        "disk"
+        "opfs"
       ],
       "command": "grep -rq absent /data/grep-stop",
       "expect": {
@@ -218,6 +217,24 @@
         "stdout": "",
         "stderr": "",
         "check": "[\"/data/grep-stop/a/deep/first\",\"/data/grep-stop/a/deep/later\",\"/data/grep-stop/a/later\",\"/data/grep-stop/z\"]\n"
+      },
+      "clear_cache": true,
+      "check": {
+        "read_paths": true
+      }
+    },
+    {
+      "id": "recursive_grep_quiet_no_match_disk_search_reads_none",
+      "seq": 9901906,
+      "targets": [
+        "disk"
+      ],
+      "command": "grep -rq absent /data/grep-stop",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "",
+        "check": "[]\n"
       },
       "clear_cache": true,
       "check": {

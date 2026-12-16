@@ -20,7 +20,7 @@ import { YieldBudget } from '../../../io/yield_budget.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { bomOf } from '../../../utils/encoding.ts'
 import { BINARY_EXTENSIONS, getExtension } from '../../../utils/filetype.ts'
-import { CycleError, globPrefixMatch, parent } from '../../../utils/path.ts'
+import { CycleError, globPrefixMatch, parent, respellOne } from '../../../utils/path.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
@@ -38,7 +38,9 @@ import { readerOf } from '../../../workspace/files.ts'
 import { OPERAND_CONCURRENCY } from '../constants.ts'
 import type { GrepFlags } from '../grep_binary.ts'
 import { UsageError } from '../../errors.ts'
-import { isImplicitCwd, type RgFlags } from '../generic/rg.ts'
+import { isImplicitCwd, walkFilter, type RgFlags } from '../generic/rg.ts'
+import { dirAdmitted, fileAdmitted } from '../grep_select.ts'
+import { walkCandidate } from '../rg_glob.ts'
 import type {
   CompiledHints,
   SearchHints,
@@ -428,13 +430,69 @@ function indexCovers(
   )
 }
 
-/** Ask once per distinct scope, sharing one allowance across operands. */
+/**
+ * What the walks of the line's operands may search below `scope`, as a test
+ * of an entry's path from `scope` and whether it is a folder. It is false
+ * only for an entry no walk reaching it searches or enters, whatever else the
+ * walk reads: grep's --include, --exclude, --exclude-dir and binary-extension
+ * skip, and rg's `-g` globs, types, binary-extension skip and --max-depth,
+ * each matched against the entry as the walk of each operand above it spells
+ * and counts it. A folder holding an operand is always entered, as that
+ * operand's walk starts inside it. Mirrors Python's `_walk_admits`.
+ */
+function walkAdmits(
+  f: GrepFlags | RgFlags,
+  paths: readonly PathSpec[],
+  cwd: string,
+  scope: PathSpec,
+): (key: string, isDir: boolean) => boolean {
+  const root = rstripSlash(scope.virtual)
+  const inside = paths
+    .filter((p) => p.virtual.startsWith(`${root}/`))
+    .map((p) => rstripSlash(p.virtual))
+  const holdsOperand = (child: string): boolean =>
+    inside.some((below) => below === child || below.startsWith(`${child}/`))
+  if ('recursive' in f) {
+    const filters = f.filters
+    return (key, isDir) =>
+      isDir
+        ? dirAdmitted(key, filters) || holdsOperand(`${root}/${key}`)
+        : fileAdmitted(key, filters) &&
+          (filters.text || !BINARY_EXTENSIONS.has(getExtension(key) ?? ''))
+  }
+  const walk = walkFilter(f)
+  const depth = f.maxDepth
+  const bases = paths.map((p) => [`${rstripSlash(p.virtual)}/`, p.virtual, p.rawPath] as const)
+  return (key, isDir) => {
+    const child = `${root}/${key}`
+    const name = key.slice(key.lastIndexOf('/') + 1)
+    return (
+      (isDir && holdsOperand(child)) ||
+      bases.some(
+        ([above, base, shown]) =>
+          child.startsWith(above) &&
+          (depth === null ||
+            child.slice(above.length).split('/').length - 1 + Number(isDir) < depth) &&
+          walk.mayAdmit(walkCandidate(respellOne(child, base, shown), cwd), name, isDir),
+      )
+    )
+  }
+}
+
+/**
+ * Ask once per distinct scope, sharing one allowance across operands, with
+ * what the walk may search below each (`walkAdmits`).
+ */
 async function searchBatches(
   files: CommandFiles,
   dirs: readonly PathSpec[],
   links: LinkView | undefined,
   terms: SearchTerms,
-  options: { pruneScopes: ReadonlySet<string>; redirected: boolean },
+  options: {
+    pruneScopes: ReadonlySet<string>
+    redirected: boolean
+    admits: (scope: PathSpec) => (key: string, isDir: boolean) => boolean
+  },
 ): Promise<Map<string, FileBatch>> {
   const scopes = new Map(dirs.filter((d) => searchScope(d, links)).map((d) => [d.virtual, d]))
   const batches = new Map<string, FileBatch>()
@@ -448,6 +506,7 @@ async function searchBatches(
       ignore_case: terms.ignoreCase,
       inline_bytes: allowance,
       prune: options.pruneScopes.has(scope.virtual) && !terms.readsBinary,
+      admits: options.admits(scope),
     })
     if (batch !== null) batches.set(scope.virtual, batch)
   }
@@ -646,13 +705,20 @@ async function searchInputs(
     probeDirs && walked && (grouped || narrows) ? await directories(files, paths, missing) : []
   const root = paths.length === 1 ? dirs[0] : undefined
   const redirected = currentCaller().outputFile !== null
+  // rg prunes only through a grouped answer, which the dispatcher refuses for
+  // a scope its output lands under; grep's legacy tree has no such check, so a
+  // redirected grep walks every file.
   const pruneScopes =
-    !redirected && (grep === null || grepTree)
+    grep === null || (grepTree && !redirected)
       ? independentScopes(dirs, links, grep === null)
       : new Set<string>()
   const batches =
     grouped && terms !== null
-      ? await searchBatches(files, dirs, links, terms, { pruneScopes, redirected })
+      ? await searchBatches(files, dirs, links, terms, {
+          pruneScopes,
+          redirected,
+          admits: (scope) => walkAdmits(f, paths, ctx.cwd.virtual, scope),
+        })
       : new Map<string, FileBatch>()
 
   const treeBatch = root === undefined ? undefined : batches.get(root.virtual)

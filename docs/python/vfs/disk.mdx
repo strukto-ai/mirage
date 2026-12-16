@@ -84,7 +84,7 @@ those of a `write` mount.
 
     | Path | Description |
     | --- | --- |
-    | `/<path>` | `<mode>` |
+    | `/<path>` | `disk`, `<mode>` |
 
     **Supported Unix Commands for VFS**
 
@@ -92,7 +92,7 @@ those of a `write` mount.
 
     | Path | Supported |
     | --- | --- |
-    | `/<path>` | Almost all Unix commands. |
+    | `/<path>` | Almost all Unix commands. `grep -r` and `rg` ask `disk` which files may match. |
 
     **Limitations of Unix Commands for VFS**
 
@@ -115,7 +115,7 @@ those of a `write` mount.
 
     | Path | Description |
     | --- | --- |
-    | `/<path>` | `<mode>` |
+    | `/<path>` | `disk`, `<mode>` |
 
     ## Supported Unix Commands for VFS
 
@@ -123,7 +123,7 @@ those of a `write` mount.
 
     | Path | Supported |
     | --- | --- |
-    | `/<path>` | Almost all Unix commands. |
+    | `/<path>` | Almost all Unix commands. `grep -r` and `rg` ask `disk` which files may match. |
 
     ## Limitations of Unix Commands for VFS
 

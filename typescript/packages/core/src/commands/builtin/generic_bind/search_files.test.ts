@@ -618,3 +618,52 @@ describe('grouped search through Workspace.shell', () => {
     },
   )
 })
+
+class AdmittingSQLiteVFS extends IndexedSQLiteVFS {
+  readonly admitted: ((key: string, isDir: boolean) => boolean)[] = []
+
+  override searchFiles(
+    scope: PathSpec,
+    options: Parameters<BaseVFS['searchFiles']>[1],
+  ): Promise<AsyncIterable<FileEntry> | null> {
+    if (options.admits !== undefined) this.admitted.push(options.admits)
+    return super.searchFiles(scope, options)
+  }
+}
+
+// What the walk searches reaches a search that reads `admits`. Mirrors
+// test_search_files.py's test_a_search_naming_admits_is_handed_what_the_walk_searches.
+describe('a search reading admits', () => {
+  it.each([
+    [
+      'grep -rl --include=b --exclude-dir=skip transcript /db',
+      [
+        ['child/b', false],
+        ['child', true],
+      ],
+      [
+        ['a', false],
+        ['skip', true],
+      ],
+    ],
+    [
+      "rg -l -g '!child/' -g '!*.gguf' transcript /db",
+      [
+        ['a', false],
+        ['other', true],
+      ],
+      [
+        ['child', true],
+        ['m.gguf', false],
+      ],
+    ],
+  ] as const)('is handed what the walk of %s searches', async (command, kept, dropped) => {
+    const db = new AdmittingSQLiteVFS()
+    expect(await shell(db, command)).toEqual(await shell(new SQLiteVFS(), command))
+    expect(db.admitted).toHaveLength(1)
+    const admits = db.admitted[0]
+    if (admits === undefined) throw new Error('no admits handed')
+    expect(kept.every(([key, isDir]) => admits(key, isDir))).toBe(true)
+    expect(dropped.some(([key, isDir]) => admits(key, isDir))).toBe(false)
+  })
+})

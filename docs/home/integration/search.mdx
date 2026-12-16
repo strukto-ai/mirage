@@ -148,6 +148,15 @@ Include `stat` or complete `content` bytes to save a request. After
   - `ignore_case` (`ignoreCase`, `-i`) includes Unicode variants such as `ſ`
     and `K`. Include text `rg` can decode, such as UTF-16 with a byte-order
     mark, or decline.
+  - Optionally take `admits` to skip what the command never searches:
+    `admits("a/b.txt", False)` is false for a file the walk leaves out
+    (`--include`, `--exclude`, `-g`, `--iglob`, `-t`, `-T`, `--max-depth`, or a
+    binary extension such as `.npy` without `-a`), and `admits("a", True)` for
+    a folder it never enters (`--exclude-dir`, `-g`, `--max-depth`). Keys are
+    relative to `scope`. Keep `.git`, `.gitignore`, `.ignore` and `.rgignore`
+    whatever it answers: `rg` reads them. Python passes `admits` only to a
+    `search_files` whose signature names it; in TypeScript it is an optional
+    field of the options.
   - Mirage combines patterns from `-e` and `-f` before searching. An empty pattern file adds no patterns.
   - Mirage skips the index for `grep -rv`, `rg --stats` and patterns
     without a safe literal.

@@ -114,7 +114,7 @@ jobs:
       - name: Install the wheel in Alpine and run every stream
         if: ${{ matrix.alpine }}
         run: >-
-          docker run --rm -v "$PWD:/w" -w /w python:3.12-alpine
+          docker run --rm -v "$PWD:/w" -w /w mirror.gcr.io/library/python:3.12-alpine
           sh -c "apk add --no-cache build-base
           && pip install --prefer-binary dist/*.whl
           && python scripts/check_mirage_rs_wheel.py

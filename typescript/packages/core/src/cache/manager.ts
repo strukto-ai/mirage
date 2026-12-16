@@ -82,7 +82,6 @@ export class CacheManager {
   // Cache key to what the freshness probe got from the backend: its command
   // identity, the read generation then, and the stat.
   private readonly probed = new Map<string, [number, number, FileStat]>()
-  private probeBound = PROBED_LIMIT
   // What a listing version check covers (the mount root or a folder) to the
   // version the backend answered, the tick taken just before it was sent and
   // the monotonic millisecond it was sent at.
@@ -173,7 +172,6 @@ export class CacheManager {
   retire(): void {
     this.readGeneration += 1
     this.probed.clear()
-    this.probeBound = PROBED_LIMIT
   }
 
   // A re-list found children gone: the backend changed under the command, so
@@ -364,25 +362,20 @@ export class CacheManager {
    * otherwise walk again. A stat served from an index row -- which may carry
    * no content token -- never lands here. A path the backend reports gone
    * records nothing: the probe asks the backend only when no answer is
-   * servable, so there is nothing left to take back.
+   * servable, so there is nothing left to take back. The newest
+   * `PROBED_LIMIT` answers are kept: a command asks about a path soon after it
+   * probed it, so a walk of any size holds no more than that, before or after
+   * it ends.
    */
   noteProbed(path: PathSpec, stat: FileStat): void {
     const started = commandStarted()
     if (started === null) return
-    if (this.probed.size >= this.probeBound) {
-      this.pruneProbes(started)
-      // What is left is all the running command's; the next prune waits for
-      // the map to double, so one large walk stays linear.
-      this.probeBound = Math.max(PROBED_LIMIT, 2 * this.probed.size)
-    }
-    this.probed.set(this.cacheKey(path), [started, this.readGeneration, stat])
-  }
-
-  // Only the probing command is ever served an answer, so the other commands'
-  // entries are dead weight here.
-  private pruneProbes(started: number): void {
-    for (const [key, [stamp]] of this.probed) {
-      if (stamp !== started) this.probed.delete(key)
+    const key = this.cacheKey(path)
+    this.probed.delete(key)
+    this.probed.set(key, [started, this.readGeneration, stat])
+    if (this.probed.size > PROBED_LIMIT) {
+      const oldest = this.probed.keys().next().value
+      if (oldest !== undefined) this.probed.delete(oldest)
     }
   }
 

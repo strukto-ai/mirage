@@ -794,29 +794,35 @@ describe('what a probe saw this command', () => {
     })
   }
 
-  // Only the probing command is ever served an answer, so once the map is
-  // full the other commands' entries are dead weight; dropping one costs at
-  // most a backend stat, never a wrong answer.
-  // Past the bound, a prune that frees nothing (every entry is the running
-  // command's) must not run again on the next insert, or a large walk turns
-  // quadratic: the next prune waits until the map has doubled.
-  it('does not rescan one large command on every insert', async () => {
+  // A walk probes each file just before it reads it, so the newest answers are
+  // the ones it asks for; the map stays at the bound however large the walk,
+  // during it and after it.
+  it('keeps only the newest probes of one large command', async () => {
     const index = new RAMIndexCacheStore({ ttl: 600 })
     const manager = new CacheManager(new RAMFileCacheStore(), index, '/data/', true)
-    const spy = vi.spyOn(manager as unknown as { pruneProbes: () => void }, 'pruneProbes')
+    const held = (manager as unknown as { probed: Map<string, unknown> }).probed
+    const last = PROBED_LIMIT * 4 - 1
     await commandScope(() => {
-      for (let n = 0; n < PROBED_LIMIT * 4; n++) {
+      for (let n = 0; n <= last; n++) {
         manager.noteProbed(PathSpec.fromStrPath(`/data/f${String(n)}`), probed())
       }
+      expect(held.size).toBe(PROBED_LIMIT)
+      expect(manager.probedStat(PathSpec.fromStrPath(`/data/f${String(last)}`))).not.toBeNull()
+      expect(manager.probedStat(PathSpec.fromStrPath('/data/f0'))).toBeNull()
+      const again = `/data/f${String(last - 1)}`
+      manager.noteProbed(PathSpec.fromStrPath(again), probed())
+      expect([...held.keys()].at(-1)).toBe(again)
       return Promise.resolve()
     })
-    expect(spy.mock.calls.length).toBeLessThanOrEqual(3)
+    expect(held.size).toBe(PROBED_LIMIT)
   })
 
-  it('drops finished commands past the bound', async () => {
+  // Only the probing command is ever served an answer, so the oldest entries
+  // go first; dropping one costs at most a backend stat, never a wrong answer.
+  it('ages out finished commands past the bound', async () => {
     const index = new RAMIndexCacheStore({ ttl: 600 })
     const manager = new CacheManager(new RAMFileCacheStore(), index, '/data/', true)
-    for (let n = 0; n < PROBED_LIMIT; n++) {
+    for (let n = 0; n < PROBED_LIMIT + 2; n++) {
       await commandScope(() => {
         manager.noteProbed(PathSpec.fromStrPath(`/data/old${String(n)}`), probed())
         return Promise.resolve()
@@ -826,7 +832,10 @@ describe('what a probe saw this command', () => {
       const mine = PathSpec.fromStrPath('/data/mine')
       manager.noteProbed(mine, probed())
       expect(manager.probedStat(mine)).not.toBeNull()
-      expect((manager as unknown as { probed: Map<string, unknown> }).probed.size).toBe(1)
+      const held = (manager as unknown as { probed: Map<string, unknown> }).probed
+      expect(held.size).toBe(PROBED_LIMIT)
+      expect(held.has('/data/old2')).toBe(false)
+      expect(held.has('/data/old3')).toBe(true)
       return Promise.resolve()
     })
   })

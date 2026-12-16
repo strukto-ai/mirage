@@ -32,7 +32,7 @@ jobs:
         host: [python, typescript]
     services:
       nextcloud:
-        image: nextcloud:30-apache
+        image: mirror.gcr.io/library/nextcloud:30-apache
         ports:
           - 8080:80
         options: --tmpfs /var/www/html/data:rw,uid=33,gid=33,mode=0770

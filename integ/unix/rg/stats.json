@@ -113,6 +113,41 @@
         "m",
         "j"
       ]
+    },
+    {
+      "id": "rg_stats_counts_no_bytes_of_a_walked_binary_file",
+      "seq": 14490260,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "mkdir -p /data/rgbin; printf 'foo one\\n' > /data/rgbin/a.txt; printf 'abc\\0foo\\n' > /data/rgbin/b.txt; rg -j1 --stats foo /data/rgbin | grep -v seconds; rg -j1 --stats foo /data/rgbin/b.txt | grep -v seconds; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/rgbin/a.txt:foo one\n\n1 matches\n1 matched lines\n1 files contained matches\n2 files searched\n26 bytes printed\n8 bytes searched\nbinary file matches (found \"\\0\" byte around offset 3)\n\n1 matches\n1 matched lines\n1 files contained matches\n1 files searched\n54 bytes printed\n3 bytes searched\nrc=0\n",
+        "stderr": ""
+      },
+      "flags": [
+        "stats",
+        "j"
+      ]
     }
   ]
 }

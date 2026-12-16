@@ -15,6 +15,7 @@
 import os
 import shutil
 import stat
+from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager
 from functools import partial
 from pathlib import Path
@@ -35,6 +36,7 @@ from mirage.core.disk.readdir import readdir as _readdir
 from mirage.core.disk.rename import rename as _rename
 from mirage.core.disk.rm import rm_r as _rm_r
 from mirage.core.disk.rmdir import rmdir as _rmdir
+from mirage.core.disk.search import search_files as _search_files
 from mirage.core.disk.set_attrs import set_attrs as _set_attrs
 from mirage.core.disk.stat import stat as _stat
 from mirage.core.disk.stream import read_stream as _read_stream
@@ -52,6 +54,7 @@ from mirage.types import (
     CapacityResult,
     CapacityState,
     DirListing,
+    FileEntry,
     FileStat,
     ListingVersion,
     PathSpec,
@@ -79,6 +82,11 @@ class DiskVFS(BaseVFS):
     reads_ranges: bool = True
     local: bool = True
     walk_limit: int = LOCAL_WALK_LIMIT
+    # The search reads every file below its folder (core.disk.search), so
+    # a folder holding more than walk_limit files is left to the walk. It
+    # answers search_files alone: a files_containing asked after a declined
+    # search_files would read the same files to decline again.
+    search_covers_tree: bool = True
 
     def __init__(
         self,
@@ -141,6 +149,26 @@ class DiskVFS(BaseVFS):
 
     async def exists(self, path: PathSpec) -> bool:
         return await _exists(self.accessor, path)
+
+    async def search_files(
+        self,
+        scope: PathSpec,
+        *,
+        texts: tuple[str, ...],
+        whole_word: bool,
+        ignore_case: bool,
+        inline_bytes: int,
+        admits: Callable[[str, bool], bool] | None = None,
+    ) -> AsyncIterator[FileEntry] | None:
+        return await _search_files(
+            self.accessor,
+            scope,
+            texts,
+            ignore_case,
+            inline_bytes,
+            self.walk_limit,
+            admits,
+        )
 
     async def write(
         self, path: PathSpec, data: ByteSource, *, atomic: bool = False
