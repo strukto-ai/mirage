@@ -120,11 +120,13 @@ fn decode(raw: &str) -> Vec<u8> {
     path
 }
 
-fn fenced(line: &str, fence: &mut Option<(char, usize)>) -> bool {
+/// Indented code cannot interrupt an open paragraph. A fence can.
+fn code_line(line: &str, fence: &mut Option<(char, usize)>, paragraph: bool) -> bool {
     let text = line.trim_start_matches(' ');
-    if line.len() - text.len() <= 3
-        && let Some(marker @ ('~' | '`')) = text.chars().next()
-    {
+    if line.len() - text.len() > 3 || text.starts_with('\t') {
+        return fence.is_some() || !paragraph;
+    }
+    if let Some(marker @ ('~' | '`')) = text.chars().next() {
         let rest = text.trim_start_matches(marker);
         let width = text.len() - rest.len();
         match *fence {
@@ -152,44 +154,114 @@ fn whitespace(s: &str) -> &str {
         .map_or(s, |rest| rest.trim_start_matches([' ', '\t']))
 }
 
-/// Byte span of the destination relative to the opening '(' or ':'.
-fn destination(tail: &str) -> Option<Range<usize>> {
-    let part = whitespace(tail.get(1..)?);
-    let (raw, remaining) = if let Some(inner) = part.strip_prefix('<') {
-        let end = inner.find(['>', '\r', '\n'])?;
-        (&inner[..end], inner[end..].strip_prefix('>')?)
-    } else {
-        let mut depth = 0;
-        let mut escaped = false;
-        let end = part.find(|ch: char| {
-            if escaped {
-                escaped = false;
-                return false;
-            }
+/// Index balanced groups within bare destinations. A failed outer link
+/// must not rescan every nested candidate in the rest of the paragraph.
+fn parenthesis_pairs(text: &str) -> HashMap<usize, usize> {
+    let mut stack = Vec::new();
+    let mut pairs = HashMap::new();
+    let mut escaped = false;
+    for (i, ch) in text.bytes().enumerate() {
+        if ch.is_ascii_whitespace() || ch.is_ascii_control() {
+            stack.clear();
+        } else if !escaped {
             match ch {
-                '\\' => escaped = true,
-                '(' => depth += 1,
-                ')' if depth > 0 => depth -= 1,
-                ')' => return true,
-                _ => return ch.is_whitespace(),
+                b'(' => stack.push(i),
+                b')' => {
+                    if let Some(open) = stack.pop() {
+                        pairs.insert(open, i + 1);
+                    }
+                }
+                _ => {}
             }
-            false
-        });
-        if depth != 0 {
-            return None;
         }
-        part.split_at(end.unwrap_or(part.len()))
-    };
-    if tail.starts_with('(') {
-        let suffix = whitespace(remaining);
-        if !suffix.starts_with(')')
-            && (suffix == remaining || !suffix.starts_with(['"', '\'', '(']))
-        {
-            return None;
+        escaped = !escaped && ch == b'\\';
+    }
+    pairs
+}
+
+fn bare_end(text: &str, mut i: usize, pairs: &HashMap<usize, usize>) -> Option<usize> {
+    let bytes = text.as_bytes();
+    while let Some(&ch) = bytes.get(i) {
+        match ch {
+            b')' => break,
+            b'(' => i = *pairs.get(&i)?,
+            b'\\' if bytes.get(i + 1).is_some_and(u8::is_ascii_punctuation) => i += 2,
+            _ if ch.is_ascii_control() || ch.is_ascii_whitespace() => break,
+            _ => i += 1,
         }
     }
-    let start = tail.len() - part.len() + usize::from(part.starts_with('<'));
-    Some(start..start + raw.len())
+    Some(i)
+}
+
+/// Return the suffix after an angle-bracket destination or a complete title.
+fn delimited(text: &str) -> Option<&str> {
+    let open = *text.as_bytes().first()?;
+    let close = match open {
+        b'<' => b'>',
+        b'(' => b')',
+        b'"' | b'\'' => open,
+        _ => return None,
+    };
+    let mut escaped = false;
+    for (i, ch) in text.bytes().enumerate().skip(1) {
+        if open == b'<' && matches!(ch, b'\r' | b'\n') {
+            return None;
+        }
+        if !escaped {
+            if ch == close {
+                return Some(&text[i + 1..]);
+            }
+            if ch == open {
+                return None;
+            }
+        }
+        escaped = !escaped && ch == b'\\';
+    }
+    None
+}
+
+fn definition_end(text: &str) -> Option<&str> {
+    let rest = text.trim_start_matches([' ', '\t']);
+    (rest.is_empty() || rest.starts_with(['\r', '\n'])).then_some(rest)
+}
+
+fn link_end(rest: &str, inline: bool) -> Option<&str> {
+    let suffix = whitespace(rest);
+    let title = suffix.len() < rest.len() && suffix.starts_with(['"', '\'', '(']);
+    if inline {
+        let after = if title {
+            whitespace(delimited(suffix)?)
+        } else {
+            suffix
+        };
+        after.strip_prefix(')')
+    } else if title && let Some(after) = delimited(suffix).and_then(definition_end) {
+        Some(after)
+    } else {
+        definition_end(rest)
+    }
+}
+
+fn destination(
+    text: &str,
+    marker: usize,
+    pairs: &HashMap<usize, usize>,
+) -> Option<(Range<usize>, usize)> {
+    let inline = text.as_bytes()[marker] == b'(';
+    let part = whitespace(&text[marker + 1..]);
+    let start = text.len() - part.len();
+    let (range, rest) = if part.starts_with('<') {
+        let rest = delimited(part)?;
+        (start + 1..text.len() - rest.len() - 1, rest)
+    } else {
+        let end = bare_end(text, start, pairs)?;
+        if end == start && !inline {
+            return None;
+        }
+        (start..end, &text[end..])
+    };
+    let after = link_end(rest, inline)?;
+    Some((range, text.len() - after.len()))
 }
 
 /// Pre-index run lengths so an unmatched backtick stays literal without
@@ -206,7 +278,11 @@ fn last_ticks(mut text: &str) -> HashMap<usize, usize> {
 }
 
 fn destinations(text: &str, mut found: impl FnMut(Range<usize>)) {
+    if !text.contains(']') {
+        return;
+    }
     let last = last_ticks(text);
+    let pairs = parenthesis_pairs(text);
     let mut code = None;
     let mut brackets = Vec::new();
     let mut through = 0;
@@ -238,14 +314,15 @@ fn destinations(text: &str, mut found: impl FnMut(Range<usize>)) {
                     if !tail.starts_with(':') || open + 1 == i {
                         continue;
                     }
-                    let prefix = text[..open].rsplit('\n').next().unwrap_or("");
-                    if prefix.len() > 3 || !prefix.trim_matches(' ').is_empty() {
+                    let prefix = &text.as_bytes()[open.saturating_sub(4)..open];
+                    let indent = prefix.rsplit(|&ch| ch == b'\n').next().unwrap_or_default();
+                    if indent.len() > 3 || !indent.iter().all(|&ch| ch == b' ') {
                         continue;
                     }
                 }
-                if let Some(span) = destination(tail) {
-                    through = i + 1 + span.end;
-                    found(i + 1 + span.start..through);
+                if let Some((span, end)) = destination(text, i + 1, &pairs) {
+                    through = end;
+                    found(span);
                 }
             }
             _ => {}
@@ -269,8 +346,29 @@ fn links(
     let mut offset = 0;
     let mut start = 0;
     let mut fence = None;
+    let mut quotes = 0;
     for line in doc.body.split_inclusive('\n').chain([""]) {
-        if fenced(line, &mut fence) || line.trim().is_empty() {
+        let mut content = line;
+        let mut depth = 0;
+        while fence.is_none() || depth < quotes {
+            let text = content.trim_start_matches(' ');
+            if content.len() - text.len() > 3 {
+                break;
+            }
+            let Some(rest) = text.strip_prefix('>') else {
+                break;
+            };
+            content = rest.strip_prefix([' ', '\t']).unwrap_or(rest);
+            depth += 1;
+        }
+        if depth < quotes {
+            fence = None;
+        }
+        let entering = depth > quotes;
+        quotes = depth;
+        let skip = content.trim().is_empty()
+            || code_line(content, &mut fence, !entering && start < offset);
+        if skip || entering {
             let block = &doc.body[start..offset];
             destinations(block, |span| {
                 let raw = &block[span.clone()];
@@ -287,7 +385,7 @@ fn links(
                     refs.push((at..at + path.len(), index));
                 }
             });
-            start = offset + line.len();
+            start = if skip { offset + line.len() } else { offset };
         }
         offset += line.len();
     }
@@ -426,6 +524,46 @@ mod tests {
     }
 
     #[test]
+    fn only_complete_links_and_definitions_are_rewritten() {
+        for sample in [
+            r#"[A](a.png "unterminated"#,
+            r#"[A](a.png "title" garbage)"#,
+            "[A](a.png 'missing close'",
+            "[A](a.png (unfinished)",
+            "[ref]: a.png bad title",
+            "[ref]: a.png 'title' extra",
+        ] {
+            assert_eq!(rewrite(sample), sample);
+        }
+        assert_eq!(
+            rewrite(r#"[A](a.png "a \"title\"") [B](<a.png> 'ok') [C](a.png (ok))"#),
+            r#"[A](URL "a \"title\"") [B](<URL> 'ok') [C](URL (ok))"#
+        );
+    }
+
+    #[test]
+    fn titles_are_literal_in_links_and_reference_definitions() {
+        let examples = "[outer](https://example.com \"[A](a.png)\")\n[ref]: a.png '[B](a.png)'\n[ref2]: <a.png>\n  \"[C](a.png)\"\n[D](a.png)";
+        assert_eq!(
+            rewrite(examples),
+            "[outer](https://example.com \"[A](a.png)\")\n[ref]: URL '[B](a.png)'\n[ref2]: <URL>\n  \"[C](a.png)\"\n[D](URL)"
+        );
+    }
+
+    #[test]
+    fn malformed_nested_candidates_leave_later_links_intact() {
+        let prefix = "[a](".repeat(25_000);
+        assert_eq!(
+            rewrite(&format!("{prefix}[A](a.png)")),
+            format!("{prefix}[A](URL)")
+        );
+        assert_eq!(
+            rewrite(r"[A](a.png?path=(one(two)\))) [B](a.png)"),
+            r"[A](URL?path=(one(two)\))) [B](URL)"
+        );
+    }
+
+    #[test]
     fn keep_queries_and_fragments_but_decode_escaped_hashes_in_names() {
         assert_eq!(
             rewrite("![A](chart.svg#panel) ![B](<img%231.png?v=2#preview>)\n[ref]: a.png?t=01:30"),
@@ -487,5 +625,30 @@ mod tests {
         assert_eq!(text, "# Demo\n\n![View](URL)\n\nMOV");
         assert!(Media::parse("video.mp4#invalid").is_err());
         assert!(Media::parse("data.txt").is_err());
+    }
+
+    #[test]
+    fn indented_examples_start_at_block_boundaries() {
+        assert_eq!(rewrite("    [A](a.png)"), "    [A](a.png)");
+        assert_eq!(
+            rewrite("[A](a.png)\n    [B](a.png)\n\n\t[C](a.png)\n\n    [D](a.png)\n[E](a.png)"),
+            "[A](URL)\n    [B](URL)\n\n\t[C](a.png)\n\n    [D](a.png)\n[E](URL)"
+        );
+        assert_eq!(
+            rewrite("> start\n>     [B](a.png)\n>\n>     [C](a.png)\n> [D](a.png)"),
+            "> start\n>     [B](URL)\n>\n>     [C](a.png)\n> [D](URL)"
+        );
+    }
+
+    #[test]
+    fn quoted_fences_end_with_their_delimiter_or_container() {
+        assert_eq!(
+            rewrite("[A](a.png)\n> ```md\n> > ```\n> [B](a.png)\n> ```\n> [C](a.png)"),
+            "[A](URL)\n> ```md\n> > ```\n> [B](a.png)\n> ```\n> [C](URL)"
+        );
+        assert_eq!(
+            rewrite("  > > ~~~\n  > > [A](a.png)\n> [B](a.png)\n[C](a.png)"),
+            "  > > ~~~\n  > > [A](a.png)\n> [B](URL)\n[C](URL)"
+        );
     }
 }
