@@ -162,7 +162,7 @@ function ranked(
   let query: string
   let limit: number
   try {
-    ;[query, limit] = checked(args.query, args.limit ?? SEARCH_LIMIT)
+    ;[query, limit] = checked(args.query, args.limit === undefined ? SEARCH_LIMIT : args.limit)
   } catch (error) {
     throw new FunctionError('tool_search', `tool_search: ${(error as Error).message}`)
   }

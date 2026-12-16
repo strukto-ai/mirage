@@ -99,6 +99,7 @@ it.each<[Record<string, JsonValue>, string]>([
   [{ query: '  ' }, 'query must contain 1 to 256 characters'],
   [{ query: 'a'.repeat(257) }, 'query must contain 1 to 256 characters'],
   [{ query: 'a', limit: true }, 'limit must be an integer from 1 to 100'],
+  [{ query: 'a', limit: null }, 'limit must be an integer from 1 to 100'],
   [{ query: 'a', limit: 1.5 }, 'limit must be an integer from 1 to 100'],
   [{ query: 'a', limit: 0 }, 'limit must be an integer from 1 to 100'],
   [{ query: 'a', limit: 101 }, 'limit must be an integer from 1 to 100'],

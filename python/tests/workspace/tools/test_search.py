@@ -118,6 +118,7 @@ def test_search_defaults_to_eight_and_can_return_more_than_twenty() -> None:
         ({"query": "  "}, _QUERY),
         ({"query": "a" * 257}, _QUERY),
         ({"query": "a", "limit": True}, _LIMIT),
+        ({"query": "a", "limit": None}, _LIMIT),
         ({"query": "a", "limit": 1.5}, _LIMIT),
         ({"query": "a", "limit": 0}, _LIMIT),
         ({"query": "a", "limit": 101}, _LIMIT),
