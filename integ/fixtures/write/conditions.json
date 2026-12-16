@@ -81,6 +81,7 @@
     "langfuse": [],
     "linear": [],
     "machine": [],
+    "mcp": [],
     "mem0": [],
     "minio": [
       "put"
@@ -269,6 +270,7 @@
       "langfuse": {},
       "linear": {},
       "machine": {},
+      "mcp": {},
       "mem0": {},
       "minio": {
         "put": [

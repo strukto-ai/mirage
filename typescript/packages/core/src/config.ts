@@ -768,13 +768,13 @@ export function checkTools(tools: unknown, machines: ReadonlySet<string>): void 
       )
     if ('mcp' in source) {
       for (const field of Object.keys(config)) {
-        if (field !== 'auth' && field !== 'flags')
+        if (!['auth', 'headers', 'oauth'].includes(field))
           throw new Error(`${at}: unknown MCP config key '${field}'`)
       }
-      if (config.flags !== undefined && typeof config.flags !== 'boolean')
-        throw new Error(`${at}: flags must be a boolean`)
-      if (config.auth != null && !isPlainObject(config.auth))
-        throw new Error(`${at}: auth must be a mapping`)
+      for (const field of ['auth', 'headers', 'oauth']) {
+        if (config[field] != null && !isPlainObject(config[field]))
+          throw new Error(`${at}: ${field} must be a mapping`)
+      }
     }
     if ('openapi' in source && 'spec' in config)
       throw new Error(`${at}: set the spec once in source.openapi`)

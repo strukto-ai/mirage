@@ -15,6 +15,7 @@
 import * as z from 'zod'
 import type { ConfigOf } from '../../vfs/secrets.ts'
 import { parseConfigWithSchema, secretStr } from '../../vfs/secrets.ts'
+import { checkHeaders, OAuthConfig } from '../api/config.ts'
 import { HEADER_NAME, HEADER_VALUE } from '../api/constants.ts'
 
 /**
@@ -104,39 +105,24 @@ export const OpenAPIConfig = z
     tags: z.array(z.string()).readonly().nullish(),
     operations: z.array(z.string()).readonly().nullish(),
     /** Headers every call and the spec fetch carry, such as a User-Agent; auth wins over one of the same name. */
-    headers: z
-      .record(z.string(), secretStr())
-      .superRefine((headers, ctx) => {
-        for (const [name, value] of Object.entries(headers)) {
-          if (!HEADER_NAME.test(name)) {
-            ctx.addIssue({
-              code: 'custom',
-              path: [name],
-              message: `'${name}' is not a header name`,
-            })
-          } else if (!HEADER_VALUE.test(value)) {
-            ctx.addIssue({
-              code: 'custom',
-              path: [name],
-              message: `header '${name}' holds a character no header carries`,
-            })
-          }
-        }
-      })
-      .nullish(),
+    headers: z.record(z.string(), secretStr()).superRefine(checkHeaders).nullish(),
     auth: OpenAPIAuth.nullish(),
-    /** Each subcommand takes one option per argument; false takes one JSON object instead. */
-    flags: z.boolean().default(true),
+    /** OAuth 2 credentials traded for the bearer token every call carries; exclusive with `auth`. */
+    oauth: OAuthConfig.nullish(),
     /** What a selected operation that cannot become a command does: `skip` leaves it out, `refuse` refuses the whole spec. */
     unsupported: z.enum(['skip', 'refuse']).default('skip'),
   })
   .superRefine((config, ctx) => {
+    if ((config.auth ?? null) !== null && (config.oauth ?? null) !== null) {
+      ctx.addIssue({ code: 'custom', message: 'set auth or oauth, not both' })
+    }
     if (!URL.canParse(config.baseUrl)) return
     const url = new URL(config.baseUrl)
     const host = url.hostname.replace(/^\[|\]$/g, '')
     const local = ['localhost', '127.0.0.1', '::1'].includes(host) || host.endsWith('.localhost')
     const sends =
       (config.auth !== undefined && config.auth !== null) ||
+      (config.oauth !== undefined && config.oauth !== null) ||
       Object.keys(config.headers ?? {}).length > 0
     if (url.protocol === 'http:' && !local && sends) {
       ctx.addIssue({

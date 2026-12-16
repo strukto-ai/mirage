@@ -17,3 +17,10 @@ export const NAME = 'openapi'
 export const HELP_LIMIT = 16384
 /** Methods that change nothing on the service. */
 export const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
+/**
+ * The options a GET operation gains to read every page, and the pages
+ * --page-all reads when --max-pages is not given.
+ */
+export const PAGE_ALL = '--page-all'
+export const MAX_PAGES_OPTION = '--max-pages'
+export const MAX_PAGES = 10

@@ -451,3 +451,224 @@ def test_names_an_object_inherits_in_javascript_are_names_like_any_other():
     left = request_of(op, {})
     assert (left.query, left.json_body) == ((), {})
     assert request_of(op, {"__proto__": 1}).json_body == {"__proto__": 1}
+
+
+def _one(paths):
+    return build_source({"openapi": "3.1.0", "paths": paths}).operations[0]
+
+
+def test_an_undeclared_path_placeholder_becomes_a_required_string():
+    op = _one({"/repos/{owner}/{repo}": {"get": {"summary": "s"}}})
+    assert op.input_schema["required"] == ["owner", "repo"]
+    assert op.input_schema["properties"]["owner"]["type"] == "string"
+    request = request_of(op, {"owner": "a b", "repo": "r"})
+    assert request.path == "/repos/a%20b/r"
+
+
+def test_cookie_params_share_one_cookie_header_each_value_encoded():
+    op = _one(
+        {
+            "/x": {
+                "get": {
+                    "summary": "s",
+                    "parameters": [
+                        {"name": "session", "in": "cookie", "schema": {}},
+                        {
+                            "name": "ids",
+                            "in": "cookie",
+                            "schema": {"type": "array"},
+                        },
+                    ],
+                }
+            }
+        }
+    )
+    request = request_of(op, {"session": "a;b c", "ids": ["1", "2"]})
+    assert request.headers == {"Cookie": "session=a%3Bb%20c; ids=1; ids=2"}
+
+
+@pytest.mark.parametrize(
+    "explode, cookie",
+    [
+        (True, "ids=1; ids=2; r=100; g=2%2C0"),
+        (False, "ids=1,2; rgb=r,100,g,2%2C0"),
+    ],
+)
+def test_a_cookie_list_or_object_follows_its_explode(explode, cookie):
+    op = _one(
+        {
+            "/x": {
+                "get": {
+                    "summary": "s",
+                    "parameters": [
+                        {
+                            "name": name,
+                            "in": "cookie",
+                            "explode": explode,
+                            "schema": {"type": kind},
+                        }
+                        for name, kind in (("ids", "array"), ("rgb", "object"))
+                    ],
+                }
+            }
+        }
+    )
+    request = request_of(
+        op, {"ids": ["1", "2"], "rgb": {"r": 100, "g": "2,0"}}
+    )
+    assert request.headers == {"Cookie": cookie}
+
+
+def test_a_param_written_as_json_content_sends_json_text():
+    content = {"application/json": {"schema": {"type": "object"}}}
+    op = _one(
+        {
+            "/x/{f}": {
+                "get": {
+                    "summary": "s",
+                    "parameters": [
+                        {"name": "q", "in": "query", "content": content},
+                        {"name": "f", "in": "path", "content": content},
+                        {"name": "H", "in": "header", "content": content},
+                    ],
+                }
+            }
+        }
+    )
+    assert op.input_schema["properties"]["q"] == {"type": "object"}
+    request = request_of(op, {"q": {"a": 1}, "f": {"b": "c"}, "H": [1]})
+    assert request.query == (("q", "%7B%22a%22%3A1%7D"),)
+    assert request.path == "/x/%7B%22b%22%3A%22c%22%7D"
+    assert request.headers == {"H": "[1]"}
+
+
+def test_a_param_written_as_text_content_takes_a_string():
+    op = _one(
+        {
+            "/x": {
+                "get": {
+                    "summary": "s",
+                    "parameters": [
+                        {
+                            "name": "q",
+                            "in": "query",
+                            "content": {"text/plain": {"schema": {}}},
+                        }
+                    ],
+                }
+            }
+        }
+    )
+    assert op.input_schema["properties"]["q"] == {"type": "string"}
+    assert request_of(op, {"q": "a b"}).query == (("q", "a%20b"),)
+
+
+_UPLOAD = {
+    "/upload": {
+        "post": {
+            "summary": "s",
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "multipart/form-data": {
+                        "schema": {
+                            "type": "object",
+                            "required": ["file"],
+                            "properties": {
+                                "file": {"type": "string", "format": "binary"},
+                                "images": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string",
+                                        "contentMediaType": "image/png",
+                                    },
+                                },
+                                "scans": {
+                                    "type": ["array", "null"],
+                                    "items": {
+                                        "type": "string",
+                                        "contentMediaType": "image/jpeg",
+                                    },
+                                },
+                                "title": {"type": "string"},
+                                "tags": {
+                                    "type": "array",
+                                    "items": {"type": "string"},
+                                },
+                                "meta": {"type": "object"},
+                            },
+                        }
+                    }
+                },
+            },
+        }
+    }
+}
+
+
+def test_a_multipart_body_sends_files_and_fields_as_parts():
+    op = _one(_UPLOAD)
+    assert {b.key: b.style for b in op.bindings} == {
+        "file": "file",
+        "images": "file",
+        "scans": "file",
+        "title": None,
+        "tags": None,
+        "meta": None,
+    }
+    request = request_of(
+        op,
+        {"file": "/a.txt", "title": "T", "tags": ["x", "y"], "meta": {"k": 1}},
+        {
+            "file": [("a.txt", b"A")],
+            "images": [("p.png", b"P")],
+            "scans": [("s.jpg", b"S")],
+        },
+    )
+    assert request.parts is not None
+    assert [
+        (p.name, p.data, p.filename, p.content_type) for p in request.parts
+    ] == [
+        ("file", b"A", "a.txt", "application/octet-stream"),
+        ("images", b"P", "p.png", "image/png"),
+        ("scans", b"S", "s.jpg", "image/jpeg"),
+        ("title", b"T", None, None),
+        ("tags", b"x", None, None),
+        ("tags", b"y", None, None),
+        ("meta", b'{"k":1}', None, "application/json"),
+    ]
+    assert (request.json_body, request.form, request.raw) == (None, None, None)
+
+
+def test_a_body_of_another_type_sends_the_raw_bytes_given():
+    op = _one(
+        {
+            "/blob": {
+                "put": {
+                    "summary": "s",
+                    "requestBody": {"content": {"image/*": {}}},
+                }
+            }
+        }
+    )
+    assert (op.body, op.bindings) == ("image/*", ())
+    assert request_of(op, {}, raw=b"\x89PNG").raw == b"\x89PNG"
+    assert request_of(op, {}).raw is None
+
+
+def test_json_is_preferred_over_multipart_and_multipart_over_raw():
+    body = {
+        "content": {
+            "text/plain": {},
+            "multipart/form-data": {
+                "schema": {"type": "object", "properties": {"a": {}}}
+            },
+            "application/json": {"schema": {"type": "object"}},
+        }
+    }
+    paths = {"/x": {"post": {"summary": "s", "requestBody": body}}}
+    assert _one(paths).body == "application/json"
+    del body["content"]["application/json"]
+    assert _one(paths).body == "multipart/form-data"
+    del body["content"]["multipart/form-data"]
+    assert _one(paths).body == "text/plain"

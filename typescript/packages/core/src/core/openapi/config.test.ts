@@ -18,12 +18,6 @@ import { parseOpenAPIConfig } from './config.ts'
 const BASE = { spec: 'https://x/openapi.json', base_url: 'https://x' }
 
 describe('OpenAPIConfig', () => {
-  it('keeps flags on unless set, and takes only a boolean', () => {
-    expect(parseOpenAPIConfig(BASE).flags).toBe(true)
-    expect(parseOpenAPIConfig({ ...BASE, flags: false }).flags).toBe(false)
-    expect(() => parseOpenAPIConfig({ ...BASE, flags: 'maybe' })).toThrow()
-  })
-
   it('takes selection and auth as optional', () => {
     const config = parseOpenAPIConfig(BASE)
     expect([config.tags ?? null, config.operations ?? null, config.auth ?? null]).toEqual([

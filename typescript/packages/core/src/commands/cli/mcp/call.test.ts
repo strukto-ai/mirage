@@ -20,10 +20,12 @@ import {
   servedMcp,
   TOKEN,
 } from '../../../../tests/fixtures/mcp_server.ts'
+import type { CallToolResult } from '@modelcontextprotocol/client'
 import type * as constants from '../../../core/mcp/constants.ts'
 import { MAX_REPLY } from '../../../core/mcp/constants.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
+import { buildCli, mcpSource } from './build.ts'
 import { causes, render } from './call.ts'
 import { mcpCli } from './index.ts'
 
@@ -41,11 +43,17 @@ vi.mock('../../../core/mcp/constants.ts', async (importOriginal) => {
 
 const opened: { ws: Workspace; fake: FakeMCP }[] = []
 
-async function installed(flags = false): Promise<{ ws: Workspace; fake: FakeMCP }> {
+const FREE_FORM = { type: 'object', additionalProperties: true }
+
+async function installed(): Promise<{ ws: Workspace; fake: FakeMCP }> {
   const fake = await servedMcp()
-  const config = { ...bearerConfig(fake), flags }
+  const config = bearerConfig(fake)
+  const source = await mcpSource(config)
+  const tools = source.tools.map((tool) =>
+    ['echo_args', 'fail_always'].includes(tool.name) ? { ...tool, inputSchema: FREE_FORM } : tool,
+  )
   const ws = new Workspace({ '/data': new RAMVFS() })
-  ws.registerCli('fx', await mcpCli(config), config)
+  ws.registerCli('fx', buildCli({ ...source, tools }), config)
   opened.push({ ws, fake })
   return { ws, fake }
 }
@@ -192,34 +200,54 @@ describe('causes', () => {
 
 describe('render', () => {
   const text = (value: string) => ({ type: 'text' as const, text: value })
-  it.each([
-    [[], undefined, ''],
-    [[text('a\n')], undefined, 'a\n'],
-    [[text('a'), text('b')], undefined, 'a\nb\n'],
-    [[text('a')], { n: 1 }, 'a\n'],
-    [[], { n: 1 }, '{"n":1}\n'],
+  const image = { type: 'image' as const, data: 'AAE=', mimeType: 'image/png' }
+  const blob = (uri: string, data: string, mimeType?: string) => ({
+    type: 'resource' as const,
+    resource: { uri, blob: data, ...(mimeType === undefined ? {} : { mimeType }) },
+  })
+  const bytes = (value: string) => [...new TextEncoder().encode(value)]
+  it.each<[CallToolResult['content'], Record<string, unknown> | undefined, number[]]>([
+    [[], undefined, []],
+    [[text('a\n')], undefined, bytes('a\n')],
+    [[text('a'), text('b')], undefined, bytes('a\nb\n')],
+    [[text('a')], { n: 1 }, bytes('a\n')],
+    [[], { n: 1 }, bytes('{"n":1}\n')],
+    [[image], undefined, [0, 1]],
+    [[text('see'), image], undefined, bytes('see\n[image: image/png, 2 bytes]\n')],
+    [[blob('file:///a.pdf', 'AAE', 'application/pdf')], undefined, [0, 1]],
     [
-      [{ type: 'image' as const, data: 'AA==', mimeType: 'image/png' }],
+      [
+        text('x'),
+        blob('file:///a.pdf', 'AAE='),
+        { type: 'resource' as const, resource: { uri: 'file:///a.md', text: '# A' } },
+      ],
       undefined,
-      '{"type":"image","data":"AA==","mimeType":"image/png"}\n',
+      bytes('x\n[resource: file:///a.pdf, 2 bytes]\n# A\n'),
+    ],
+    [
+      [{ type: 'image' as const, data: '*', mimeType: 'image/png' }],
+      undefined,
+      bytes('{"type":"image","data":"*","mimeType":"image/png"}\n'),
     ],
   ])('renders %j with structured %j', (content, structuredContent, out) => {
-    expect(render({ content, ...(structuredContent ? { structuredContent } : {}) })).toBe(out)
+    expect([...render({ content, ...(structuredContent ? { structuredContent } : {}) })]).toEqual(
+      out,
+    )
   })
 })
 
 describe('a flag-mode MCP tool call', () => {
   it('sends its options as the arguments', async () => {
-    const { ws, fake } = await installed(true)
+    const { ws, fake } = await installed()
     const added = await ws.shell('fx add-item --name pear')
     const missing = await ws.shell('fx add-item')
-    const stray = await ws.shell('fx echo-args extra')
+    const stray = await ws.shell('fx list-items extra')
     expect([added.exitCode, added.stdoutText]).toEqual([0, 'added pear\n'])
     expect(missing.exitCode).toBe(2)
     expect(missing.stderrText).toContain("option '--name' is required")
     expect([stray.exitCode, stray.stderrText]).toEqual([
       2,
-      'echo-args: unrecognized arguments: extra\n',
+      'list-items: unrecognized arguments: extra\n',
     ])
     expect(fake.requests.filter((r) => r.rpc === 'tools/call')).toHaveLength(1)
   })

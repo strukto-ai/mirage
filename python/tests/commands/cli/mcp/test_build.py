@@ -52,11 +52,6 @@ def _tool(name: str, read_only: bool = False) -> MCPTool:
 SOURCE = MCPSource(
     title="Items", tools=(_tool("list_items", True), _tool("add_item"))
 )
-JSON_SOURCE = MCPSource(
-    title="Items",
-    tools=(_tool("list_items", True), _tool("add_item")),
-    flags=False,
-)
 
 
 def test_one_subcommand_per_tool_with_dashes_for_underscores():
@@ -66,24 +61,86 @@ def test_one_subcommand_per_tool_with_dashes_for_underscores():
     assert cli.spec.description == "Items"
 
 
-def test_without_flags_a_subcommand_takes_one_optional_json_operand():
-    cli = build_cli(JSON_SOURCE)
-    (argument,) = cli.spec.subcommands[1].arguments
-    assert (argument.names, argument.nargs) == (("JSON",), "?")
-    assert cli.spec.epilog == (
-        "Each subcommand takes its arguments as a single JSON string; "
-        "its --help shows the schema."
-    )
-
-
-def test_without_flags_the_help_carries_the_schema_and_long_description():
-    leaf = build_cli(JSON_SOURCE).spec.subcommands[1]
+def test_a_composed_schema_help_carries_the_schema_and_long_description():
+    other = {"type": "object", "properties": {"id": {"type": "string"}}}
+    composed = {"type": "object", "anyOf": [SCHEMA, other]}
+    tool = MCPTool("add_item", "Add an item.\nIt lands last.", composed, {})
+    leaf = build_cli(MCPSource("Items", (tool,))).spec.subcommands[0]
     assert leaf.description == "Add an item."
     assert leaf.epilog.startswith("It lands last.\n\n")
     assert (
-        '{"type":"object","properties":{"name":{"type":"string"}},'
-        '"required":["name"]}' in leaf.epilog
+        '{"type":"object","anyOf":[{"type":"object","properties":'
+        '{"name":{"type":"string"}},"required":["name"]}' in leaf.epilog
     )
+
+
+def test_a_ref_and_all_of_merge_into_flags_and_a_ref_enum_keeps_choices():
+    schema = {
+        "$defs": {
+            "Base": {
+                "type": "object",
+                "properties": {"name": {"type": "string"}},
+                "required": ["name"],
+            },
+            "Color": {"type": "string", "enum": ["red", "blue"]},
+        },
+        "allOf": [
+            {"$ref": "#/$defs/Base"},
+            {
+                "type": "object",
+                "properties": {
+                    "color": {"$ref": "#/$defs/Color", "description": "Hue."}
+                },
+            },
+        ],
+    }
+    tool = MCPTool("paint", "Paint.", schema, {})
+    cli = build_cli(MCPSource("Items", (tool,)))
+    leaf = cli.spec.subcommands[0]
+    assert [
+        (a.names, a.required, a.choices, a.help) for a in leaf.arguments
+    ] == [
+        (("--name",), True, (), None),
+        (("--color",), False, ("red", "blue"), "Hue."),
+    ]
+    assert cli.spec.epilog == (
+        "Each subcommand takes its arguments as flags; its --help lists them."
+    )
+
+
+def test_a_ref_keeps_its_properties_beside_the_ones_written_with_it():
+    schema = {
+        "$defs": {
+            "Base": {
+                "type": "object",
+                "properties": {"x": {"type": "string"}},
+                "required": ["x"],
+            }
+        },
+        "$ref": "#/$defs/Base",
+        "properties": {"y": {"type": "string"}},
+        "required": ["y"],
+    }
+    tool = MCPTool("pair", "Pair.", schema, {})
+    leaf = build_cli(MCPSource("Items", (tool,))).spec.subcommands[0]
+    assert [(a.names, a.required) for a in leaf.arguments] == [
+        (("--x",), True),
+        (("--y",), True),
+    ]
+
+
+@pytest.mark.parametrize(
+    "branch",
+    [
+        {"additionalProperties": {"type": "string"}},
+        {"patternProperties": {"^x-": {"type": "string"}}},
+    ],
+)
+def test_an_all_of_taking_free_form_keys_keeps_its_json_string(branch):
+    schema = {"type": "object", "allOf": [branch]}
+    tool = MCPTool("tag", "Tag.", schema, {})
+    leaf = build_cli(MCPSource("Items", (tool,))).spec.subcommands[0]
+    assert [a.names for a in leaf.arguments] == [("JSON",)]
 
 
 def test_write_follows_the_read_only_hint():
@@ -302,20 +359,13 @@ def test_each_subcommand_takes_one_option_per_argument_by_default():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("setting", "line"),
-    [
-        ({}, "items add-item --name 'login bug'"),
-        ({"flags": False}, """items add-item '{"name": "login bug"}'"""),
-    ],
-)
-async def test_mcp_cli_takes_flags_unless_its_config_says_false(setting, line):
+async def test_mcp_cli_takes_flags():
     async with served_mcp() as fake:
-        config = {**fake.bearer_config(), **setting}
+        config = fake.bearer_config()
         ws = Workspace({})
         ws.register_cli("items", await mcp_cli(config), config)
         try:
-            result = await ws.shell(line)
+            result = await ws.shell("items add-item --name 'login bug'")
         finally:
             await ws.close()
     assert (result.exit_code, result.stdout) == (0, b"added login bug\n")
@@ -327,7 +377,10 @@ def test_flags_keep_the_json_string_for_a_composed_schema():
         description="Search.",
         input_schema={
             "type": "object",
-            "allOf": [{"properties": {"query": {"type": "string"}}}],
+            "oneOf": [
+                {"properties": {"query": {"type": "string"}}},
+                {"properties": {"id": {"type": "string"}}},
+            ],
         },
         annotations={},
     )
@@ -352,19 +405,12 @@ def test_flags_refuse_an_argument_with_no_option_name():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("flags", "entry"),
-    [
-        (False, "\nitems add-item [JSON]\n"),
-        (True, "\nitems add-item --name str\n  Add an item.\n"),
-    ],
-)
-async def test_skill_md_writes_each_tool_as_one_entry(flags, entry):
-    config = {"url": "http://127.0.0.1:9/mcp", "flags": flags}
+async def test_skill_md_writes_each_tool_as_one_entry():
+    config = {"url": "http://127.0.0.1:9/mcp"}
     ws = Workspace({})
     ws.register_cli(
-        "items",
-        build_cli(MCPSource("Items", (_tool("add_item"),), flags=flags)),
-        config,
+        "items", build_cli(MCPSource("Items", (_tool("add_item"),))), config
     )
-    assert entry in await ws.skill_md()
+    assert "\nitems add-item --name str\n  Add an item.\n" in (
+        await ws.skill_md()
+    )

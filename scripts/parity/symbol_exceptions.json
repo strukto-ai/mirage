@@ -890,7 +890,12 @@
   },
   "accessor/mcp": {
    "python_only": {
-    "CappedStream": "An httpx2 response hook can replace response.stream only with an AsyncByteStream, so Python's reply cap is a class; TypeScript pipes the fetch body through a TransformStream built inline in replyCap."
+    "CappedStream": "An httpx2 response hook can replace response.stream only with an AsyncByteStream, so Python's reply cap is a class; TypeScript pipes the fetch body through a TransformStream built inline in replyCap.",
+    "GrantAuth": "httpx2 takes per-request auth only as an Auth class with an async flow, so Python carries a grant's token through GrantAuth; TypeScript wraps the transport's fetch in withGrant.",
+    "_every": "The Python SDK lists one page per call, so its accessor walks the pages under MAX_PAGES itself; the TypeScript SDK walks every page within listMaxPages."
+   },
+   "typescript_only": {
+    "withGrant": "The streamable-HTTP transport takes a fetch, so TypeScript carries a grant's token by wrapping it; Python passes httpx2 the GrantAuth class."
    }
   },
   "commands/cli/operand": {

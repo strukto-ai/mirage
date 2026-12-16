@@ -30,6 +30,9 @@ PY_CLI="${1:?python mirage cli command}"
 TS_CLI="${2:?typescript mirage cli command}"
 ONLY_SUITES=("${@:3}")
 SUITE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+INTEG_DIR="$(dirname "$SUITE_DIR")"
+# The integ/tools folders that hold runtime suites (integ/tools/README.md).
+TOOL_SUITES=(code_mode functions script)
 STRICT="${INTEG_RUNTIME_STRICT:-0}"
 
 pass=0
@@ -508,7 +511,8 @@ run_host() {
 
   local file suite suite_json requires unmet only claim granted
   while IFS= read -r file <&3; do
-    suite="${file%.json}"
+    suite="${file#*/}"
+    suite="${suite%.json}"
     if [ "${#ONLY_SUITES[@]}" -gt 0 ]; then
       local picked=0
       for only in "${ONLY_SUITES[@]}"; do
@@ -534,7 +538,7 @@ run_host() {
       fi
       continue
     fi
-    suite_json=$(cat "$SUITE_DIR/$file")
+    suite_json=$(cat "$INTEG_DIR/$file")
     requires=$(jq -r --arg h "$host" \
       '(.requires // []) | if type == "array" then . else (.[$h] // []) end | .[]' \
       <<<"$suite_json")
@@ -617,7 +621,7 @@ run_host() {
       trap - EXIT
     fi
     echo "suite $host/$suite $((SECONDS - suite_t0))s"
-  done 3< <(cd "$SUITE_DIR" && find . -name '*.json' | sed 's|^\./||' | sort)
+  done 3< <(cd "$INTEG_DIR" && find runtime "${TOOL_SUITES[@]/#/tools/}" -name '*.json' | sort)
 
   $cli daemon stop >/dev/null 2>&1 </dev/null || true
   sleep 1

@@ -51,18 +51,23 @@ and runs conformance after.
   `linear:conformance` against the pinned real CLI; the shared battery
   exercises the remaining Linear and Trello commands.
 - `server/`: the servers that are not vendor fakes. `server/mcp/main.ts` is a stateless
-  streamable-HTTP MCP server for the `cli-mcp` target (built in code) and
-  `cli-mcp-yaml` (built through the YAML loader), shared by both hosts. `server/openapi/main.ts`
-  serves a spec and answers each call with what it received, for `cli-openapi` and
-  `cli-openapi-yaml` the same way. Those four install with `flags: false`, each
-  subcommand taking one JSON object; `cli-mcp-flags` (in code) and
-  `cli-openapi-flags` (through the YAML loader) install the same servers with
-  the default config, each subcommand taking one option per argument.
+  streamable-HTTP MCP server with tools, resources, prompts and the skills extension's
+  `skills/list` for the `cli-mcp` target (built in code), `cli-mcp-yaml` (built through
+  the YAML loader), `cli-mcp-oauth` (the YAML loader with OAuth client credentials, its
+  token endpoint discovered through the fallbacks: resource metadata at the origin, the
+  issuer's OpenID Connect document), the `mcp-mount` target, which mounts its resources
+  and skills (`tools/mcp/mount.json`), and `mcp-mount-skills`, the same mount with
+  `view: skills` (`tools/mcp/skills.json`); shared by both hosts. `server/openapi/main.ts`
+  serves a spec and answers each call with what it received, plus paged lists, a
+  multipart echo and a token endpoint, for `cli-openapi`, `cli-openapi-yaml` and
+  `cli-openapi-oauth` the same way; `cli-openapi-oauth` also installs `denied`, a CLI
+  whose client secret the token endpoint refuses (`oauth_refused`).
 - `access/`: every way into a workspace (in-app, HTTP, the CLI, MCP over
   HTTP and `mirage mcp`, RPC over HTTP and `mirage rpc`, SSH) under every
   deployment (`dev`, the CLI's own daemon; `token` and `jwt`, the server as a
   service runs it, with a mock Clerk-shaped issuer), on both hosts.
-  `cases.json` holds the suites and the ops table (which access has which
+  `cases.json` holds the suites (the tool sources suite sits with the other
+  tool cases, in `tools/sources/access.json`) and the ops table (which access has which
   operation, the matrix on `docs/home/access/overview.mdx`); every case pins
   the in-app answer, and every other access must give it. `run.py` also
   checks auth per deployment, the CLI's daemon lifecycle and config, and
@@ -87,6 +92,11 @@ and runs conformance after.
   sends a line with its own cwd that marks `up` and then waits for `go`,
   which only the case's own line writes, so the case passes only on an
   access that runs its line beside the held one rather than behind it.
+- `tools/`: every case for the tools a workspace installs, a folder per source
+  or surface: `mcp/` and `openapi/` for the battery (a command, Code Mode and
+  the MCP mount), `script/`, `functions/` and `code_mode/` for the runtime
+  suite, and `sources/` for the access suite. `tools/README.md` charts what
+  each file pins.
 - `interrupt/`: cancellation through real FastAPI and Fastify servers. One
   `cases.json` covers both hosts; `python/.venv/bin/python integ/interrupt/run.py`
   launches isolated servers and an external watchdog. It checks CPU work,
@@ -576,9 +586,10 @@ and the agent adapter packages select no job. The batteries load neither
 `mirage.server` nor `mirage.cli`, which no library module imports, nor the
 `server`, `cli` and `cloudflare` packages, which `core`, `node` and `browser`
 do not depend on; a change there runs only the jobs that start a server, the
-CLI or a worker. A directory of `integ/` that one job owns (`runtime`,
-`cloudflare`, `hosting`, `interrupt`, `fuse`, `browser`, and `access` with
-`cross.sh`, which the CLI workflow runs) selects only that job. The shared
+CLI or a worker. A directory of `integ/` that one job owns (`runtime` with
+`tools/{code_mode,functions,script}`, `cloudflare`, `hosting`, `interrupt`,
+`fuse`, `browser`, and `access` with `tools/sources` and `cross.sh`, which the
+CLI workflow runs) selects only that job. The shared
 shards run both hosts whenever either is selected, since their parity diff
 needs both outputs.
 
@@ -598,7 +609,7 @@ flowchart LR
     FS["fuse and mount core modules,<br/>workspace fuse and nfs wiring<br/>integ/fuse, check_json.py"] --> fuse
     FP["shared Rust policy and glob,<br/>native and Wasm bindings,<br/>rs/policy, rs/approvals, hidden, path and session context adapters"] --> fuse
     CA["store capacity,<br/>the RAM mutators<br/>and store"] --> fuse
-    RT["python/** and typescript/**<br/>minus the runtime drop list<br/>integ/runtime, integ/fixtures/runtime,<br/>integ/server/monty_remote"] --> runtime
+    RT["python/** and typescript/**<br/>minus the runtime drop list<br/>integ/runtime, integ/fixtures/runtime,<br/>integ/tools/{code_mode,functions,script},<br/>integ/server/monty_remote"] --> runtime
     ts --> J2["integ-ts"]
     battery --> J3["integ-shared-py (3) · integ-shared-ts (2)<br/>integ-shared-parity · integ-shell-coverage"]
     battery & runtime --> SELF["integ-selftests and integ-facets with wandb<br/>one job: the self-tests, then the facets<br/>and the turbofan facets"]
@@ -671,7 +682,7 @@ The Cloudflare filter includes the Wasm build scripts in both the core and Cloud
 | Changed                                                                                                                                                                     | Also sets                                           |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
 | python or typescript source, except the runtime drop list below                                                                                                             | runtime                                             |
-| `integ/runtime/`, `integ/fixtures/runtime/`, `integ/server/monty_remote/`, `integ/tsconfig.json`                                                                            | runtime                                             |
+| `integ/runtime/`, `integ/tools/{code_mode,functions,script}/`, `integ/fixtures/runtime/`, `integ/server/monty_remote/`, `integ/tsconfig.json`                               | runtime                                             |
 | Google Workspace fake and the shared server engine (`world/typescript/src/{engine,launcher,sims/gws}/`, `world/python/`), `integ/fixtures/gws/`                             | runtime                                             |
 | `integ/package.json`                                                                                                                                                        | runtime, fuse                                       |
 | the python mongodb, postgres, chroma and qdrant layers and the `search` CLI; their `integ/vfs/` cases                                                                       | database                                            |

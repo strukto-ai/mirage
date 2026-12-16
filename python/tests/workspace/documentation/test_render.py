@@ -823,7 +823,6 @@ def _flags_cli(tools: int) -> CLI:
         MCPSource(
             title="Issues",
             tools=tuple(_issue_tool(i) for i in range(tools)),
-            flags=True,
         )
     )
 

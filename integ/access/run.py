@@ -16,7 +16,8 @@
 Run from the repository root after building the TypeScript packages:
     ./python/.venv/bin/python integ/access/run.py
 
-The corpus (cases.json) runs in-app first on each host; every case pins
+The corpus (cases.json, and the tool sources suite in
+integ/tools/sources/access.json) runs in-app first on each host; every case pins
 the in-app answer. Then each deployment starts on each host (``dev``,
 the CLI's own daemon; ``token`` and ``jwt``, the server as a service
 runs it) and every access that has a suite's operation runs the suite
@@ -107,6 +108,9 @@ from mirage.server.app import build_app
 from mirage.server.errors import ErrorCode
 
 CASES = json.loads(Path(__file__).with_name("cases.json").read_text())
+CASES["suites"] += json.loads(
+    (INTEG / "tools" / "sources" / "access.json").read_text()
+)["suites"]
 OVERVIEW = ROOT / "docs" / "home" / "access" / "overview.mdx"
 COLUMNS = {
     "In-app": ("inapp",),

@@ -244,6 +244,7 @@ export {
   type EmailConfigInput,
 } from '@struktoai/mirage-core/vfs/email/index'
 export { JaegerVFS } from '@struktoai/mirage-core/vfs/direct/jaeger'
+export { MCPVFS } from '@struktoai/mirage-core/vfs/direct/mcp'
 export { buildVfs, knownVfsNames, registerVfs, type VFSFactory } from './vfs/registry.ts'
 
 // The authoring surface: what a host reaches for to bring its own

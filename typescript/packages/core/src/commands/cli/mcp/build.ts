@@ -18,20 +18,23 @@ import { MCPConfig, parseMCPConfig } from '../../../core/mcp/config.ts'
 import { MAX_TOOLS } from '../../../core/mcp/constants.ts'
 import type { JsonValue } from '../../../types.ts'
 import { CommandSpec } from '../../spec/types.ts'
-import { commandClash, flagLeaf, inputsNote, jsonLeaf, takesFlags } from '../source.ts'
+import { commandClash, flagLeaf, flattened, inputsNote, jsonLeaf, takesFlags } from '../source.ts'
 import { CLI, CLIHandler, type CLIVerbFn, type FlagInput } from '../types.ts'
 import { callTool, causes, commandName } from './call.ts'
 import { NAME } from './constants.ts'
 import { MCPToolsError } from './errors.ts'
+import { getPrompt, listPrompts, promptLeaves } from './prompts.ts'
+import { listResources, readResource, resourceLeaves } from './resources.ts'
 import type { MCPSource, MCPTool } from './types.ts'
 
 /**
- * Refuse a tool list no CLI can be made from: no tools, more than
- * `MAX_TOOLS`, a name that reads as an option, or two names that become the
- * same subcommand.
+ * Refuse a tool list no CLI can be made from: no tools and nothing else
+ * (`others` says the server also serves resources or prompts, which make a
+ * CLI without any tool), more than `MAX_TOOLS`, a name that reads as an
+ * option, or two names that become the same subcommand.
  */
-export function checkNames(tools: readonly MCPTool[]): void {
-  if (tools.length === 0) throw new MCPToolsError('the server lists no tools')
+export function checkNames(tools: readonly MCPTool[], others = false): void {
+  if (tools.length === 0 && !others) throw new MCPToolsError('the server lists no tools')
   if (tools.length > MAX_TOOLS) {
     throw new MCPToolsError(`the server lists more than ${String(MAX_TOOLS)} tools`)
   }
@@ -44,20 +47,22 @@ export function checkNames(tools: readonly MCPTool[]): void {
 
 /**
  * One tool's subcommand: its first line, the rest and its compact schema,
- * taking one option per argument unless its schema is composed, or without
- * `flags` one JSON object; and its options, null for the JSON object. Throws
+ * taking one option per argument unless its schema, flattened, is still
+ * composed, when it takes one JSON object; and its options, null for the JSON
+ * object. Throws
  * MCPToolsError when an argument has no usable option name.
  */
-export function leaf(tool: MCPTool, flags = true): [CommandSpec, FlagInput[] | null] {
+export function leaf(tool: MCPTool): [CommandSpec, FlagInput[] | null] {
   const name = commandName(tool.name)
-  if (!flags || !takesFlags(tool.inputSchema)) {
+  const schema = flattened(tool.inputSchema)
+  if (!takesFlags(schema)) {
     return [
       jsonLeaf(name, tool.description, tool.inputSchema, "the tool's arguments as one object"),
       null,
     ]
   }
   try {
-    return flagLeaf(name, tool.description, tool.inputSchema)
+    return flagLeaf(name, tool.description, schema)
   } catch (error) {
     throw new MCPToolsError(`tool '${tool.name}': ${(error as Error).message}`)
   }
@@ -65,29 +70,38 @@ export function leaf(tool: MCPTool, flags = true): [CommandSpec, FlagInput[] | n
 
 /** The CLI an MCP server's tool list becomes, one subcommand a tool. Throws MCPToolsError. */
 export function buildCli(source: MCPSource): CLI {
-  checkNames(source.tools)
-  const leaves = source.tools.map((tool) => leaf(tool, source.flags !== false))
+  checkNames(source.tools, source.resources === true || source.prompts === true)
+  const leaves = source.tools.map((tool) => leaf(tool))
+  const handlers: Record<string, CLIHandler> = Object.fromEntries(
+    source.tools.map((tool, index) => {
+      const inputs = leaves[index]?.[1] ?? null
+      const fn: CLIVerbFn<MCPAccessor> = (accessor, paths, texts, ctx) =>
+        callTool(tool.name, inputs, accessor, paths, texts, ctx)
+      return [
+        commandName(tool.name),
+        new CLIHandler({ fn, write: tool.annotations.readOnlyHint !== true }),
+      ]
+    }),
+  )
+  const offered: [boolean, CommandSpec[], CLIVerbFn<MCPAccessor>[]][] = [
+    [source.resources === true, resourceLeaves(), [listResources, readResource]],
+    [source.prompts === true, promptLeaves(), [listPrompts, getPrompt]],
+  ]
+  const served: [CommandSpec, CLIVerbFn<MCPAccessor>][] = offered.flatMap(([wanted, specs, fns]) =>
+    specs.flatMap((spec, index): [CommandSpec, CLIVerbFn<MCPAccessor>][] => {
+      const fn = fns[index]
+      return wanted && fn !== undefined && !Object.hasOwn(handlers, spec.name) ? [[spec, fn]] : []
+    }),
+  )
+  for (const [spec, fn] of served) handlers[spec.name] = new CLIHandler({ fn, write: false })
   return new CLI({
     spec: new CommandSpec({
       name: NAME,
       description: source.title,
-      epilog: inputsNote(
-        source.flags !== false,
-        leaves.filter(([, inputs]) => inputs === null).map(([spec]) => spec.name),
-      ),
-      subcommands: leaves.map(([spec]) => spec),
+      epilog: inputsNote(leaves.filter(([, inputs]) => inputs === null).map(([spec]) => spec.name)),
+      subcommands: [...leaves.map(([spec]) => spec), ...served.map(([spec]) => spec)],
     }),
-    handlers: Object.fromEntries(
-      source.tools.map((tool, index) => {
-        const inputs = leaves[index]?.[1] ?? null
-        const fn: CLIVerbFn<MCPAccessor> = (accessor, paths, texts, ctx) =>
-          callTool(tool.name, inputs, accessor, paths, texts, ctx)
-        return [
-          commandName(tool.name),
-          new CLIHandler({ fn, write: tool.annotations.readOnlyHint !== true }),
-        ]
-      }),
-    ),
+    handlers,
     configModel: MCPConfig,
     accessor: (config) => new MCPAccessor(config as MCPConfig),
     mcp: source,
@@ -97,16 +111,19 @@ export function buildCli(source: MCPSource): CLI {
 /** Read the server's tool definitions before any CLI conversion. */
 export async function mcpSource(config: MCPConfig | Record<string, unknown>): Promise<MCPSource> {
   const validated = parseMCPConfig(config as Record<string, unknown>)
-  let listed: [string, Tool[]]
+  const accessor = new MCPAccessor(validated)
+  let listed: [string, Tool[], ReadonlySet<string>]
   try {
-    listed = await new MCPAccessor(validated).listTools()
+    listed = await accessor.listTools()
   } catch (error) {
     const reason =
       refusal(error) ??
       ((await timedOut(error)) ? 'MCP server timed out' : causes(error).join('; '))
     throw new MCPToolsError(`cannot list the server's tools: ${reason}`, { cause: error })
+  } finally {
+    await accessor.close()
   }
-  const [title, tools] = listed
+  const [title, tools, offers] = listed
   return {
     title,
     tools: tools.map((tool) => ({
@@ -116,7 +133,8 @@ export async function mcpSource(config: MCPConfig | Record<string, unknown>): Pr
       annotations: (tool.annotations ?? {}) as Record<string, JsonValue>,
       definition: tool as Record<string, JsonValue>,
     })),
-    flags: validated.flags,
+    resources: offers.has('resources'),
+    prompts: offers.has('prompts'),
   }
 }
 

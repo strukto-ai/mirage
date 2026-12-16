@@ -103,6 +103,9 @@ BACKEND_READS: weakref.WeakKeyDictionary[BaseVFS, list[str]] = (
 
 HOST = "python"
 SUITE_DIR = Path(__file__).parent
+TOOLS_DIR = SUITE_DIR.parent / "tools"
+# The integ/tools folders that hold runtime suites (integ/tools/README.md).
+TOOL_SUITES = ("code_mode", "functions", "script")
 DB = "mirage_integ_runtime"
 BUCKET = "mirage-integ-runtime"
 # CI runs several drivers over one list of suites (parallel.sh). They share
@@ -2345,13 +2348,39 @@ async def _run_case(suite: str, case: dict[str, Any]) -> list[str]:
     return problems
 
 
+def _machine_requires(case: dict[str, Any]) -> list[str]:
+    """What the runtimes a case's world machines name need, as the same
+    runtime in a ``runtimes`` matrix would."""
+    machines = (case.get("world") or {}).get("machines") or {}
+    return [
+        requirement
+        for machine in machines.values()
+        for requirement in RUNTIME_REQUIRES.get(
+            str(machine.get("runtime")), []
+        )
+    ]
+
+
+def suite_paths() -> list[tuple[str, Path]]:
+    """Every suite by name, ``<folder>/<name>``, and its file: those under
+    integ/runtime, then those in integ/tools' runtime folders."""
+    paths = [(path, SUITE_DIR) for path in SUITE_DIR.rglob("*.json")]
+    for folder in TOOL_SUITES:
+        paths += [
+            (path, TOOLS_DIR) for path in (TOOLS_DIR / folder).rglob("*.json")
+        ]
+    return sorted(
+        (path.relative_to(base).with_suffix("").as_posix(), path)
+        for path, base in paths
+    )
+
+
 async def main() -> int:
     only = set(sys.argv[1:])
     strict = os.environ.get("INTEG_RUNTIME_STRICT") == "1"
     passed = failed = skipped = 0
     failures: list[str] = []
-    for path in sorted(SUITE_DIR.rglob("*.json")):
-        name = path.relative_to(SUITE_DIR).with_suffix("").as_posix()
+    for name, path in suite_paths():
         if only and not any(
             name == o or name.startswith(f"{o}/") for o in only
         ):
@@ -2385,7 +2414,7 @@ async def main() -> int:
                     continue
                 unmet = [
                     r
-                    for r in case.get("requires", [])
+                    for r in case.get("requires", []) + _machine_requires(case)
                     if not _requirement_met(r)
                 ]
                 if unmet:

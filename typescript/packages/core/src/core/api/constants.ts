@@ -16,6 +16,10 @@
 // reads of its response, when its mount or account names no `timeout`.
 export const DEFAULT_TIMEOUT = 30
 
+// Seconds before an OAuth access token expires that a grant renews it, so a
+// token never expires mid-request.
+export const OAUTH_EARLY = 60
+
 // A refusal a client may answer for a change that went through: one that
 // retries a 503 (Graph's) answers with what its retry met, a 404 once the
 // first attempt moved the item.
@@ -23,5 +27,8 @@ export const RETRIED_ANSWERS: ReadonlySet<number> = new Set([404])
 
 // A header field name (RFC 9110 token) and a value with no control or
 // non-ASCII byte and no edge whitespace: what a configured header may carry.
+// The hosts a token endpoint may be reached at over plain http: this
+// machine, where no network carries the credentials.
+export const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '::1'])
 export const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 export const HEADER_VALUE = /^[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?$/

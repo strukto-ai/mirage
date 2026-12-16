@@ -622,7 +622,8 @@
                   "python/vfs/linear",
                   "python/vfs/wandb",
                   "python/vfs/langfuse",
-                  "python/vfs/jaeger"
+                  "python/vfs/jaeger",
+                  "python/vfs/mcp"
                 ]
               },
               {
@@ -905,7 +906,8 @@
                   "typescript/vfs/linear",
                   "typescript/vfs/wandb",
                   "typescript/vfs/langfuse",
-                  "typescript/vfs/jaeger"
+                  "typescript/vfs/jaeger",
+                  "typescript/vfs/mcp"
                 ]
               },
               {

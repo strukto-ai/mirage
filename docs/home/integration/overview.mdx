@@ -1,7 +1,7 @@
 ---
 title: VFS command support by service
 sidebarTitle: Overview
-description: Compare grep, rg and find across 60 services. If a service can’t handle a flag, Mirage lists folders and reads files within your [walk limit](/home/integration/search#walk_limit).
+description: Compare grep, rg and find across 61 services. If a service can’t handle a flag, Mirage lists folders and reads files within your [walk limit](/home/integration/search#walk_limit).
 mode: wide
 icon: plug
 ---
@@ -413,6 +413,17 @@ Reads local files directly. Mirage can fetch several files at once.
 </Accordion>
 <a href="/python/vfs/machine#integration" title="Machine Files in Python"><img noZoom src="/images/python-logo.svg" alt="Machine Files in Python" /></a>
 <a href="/typescript/vfs/machine#integration" title="Machine Files in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Machine Files in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="MCP resources" id="mcp" icon="/images/mcp-icon.svg">
+
+- <span>`grep -r` `rg`</span> Reads every resource and skill file; an MCP server has no search.
+- <span>`find` `ls -R` `tree`</span> Lists from the server's resource and skill lists, kept in the index for 10 minutes.
+
+</Accordion>
+<a href="/python/vfs/mcp#behavior" title="MCP resources in Python"><img noZoom src="/images/python-logo.svg" alt="MCP resources in Python" /></a>
+<a href="/typescript/vfs/mcp#behavior" title="MCP resources in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="MCP resources in TypeScript" /></a>
 </section>
 
 <section className="vfs-service">

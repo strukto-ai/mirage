@@ -161,6 +161,12 @@ class TokenManager:
         self._access_token = token
         self._expires_at = expires_at
 
+    def expire(self) -> None:
+        """Drop the held token, so the next ``get_token`` fetches a
+        fresh one: the service answered 401 to it."""
+        self._access_token = None
+        self._expires_at = 0
+
     async def get_token(self) -> str:
         async with self._lock:
             if self._access_token and self.clock.now() < self._expires_at:

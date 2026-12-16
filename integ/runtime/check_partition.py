@@ -9,6 +9,12 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+TOOLS = ROOT / "integ/tools"
+# The integ/tools folders that hold runtime suites, as run.py, run.ts,
+# cli.sh and the workflow list them, and the ones other runners own: the
+# battery's MCP and OpenAPI cases and the access suite's tool sources.
+TOOL_SUITES = ("code_mode", "functions", "script")
+OTHER_TOOLS = ("mcp", "openapi", "sources")
 
 
 def select(names: list[str], entries: str) -> list[str]:
@@ -84,10 +90,19 @@ def workflow() -> tuple[str, list[str], dict[str, str], str]:
 
 def check() -> tuple[list[str], dict[str, str], dict[str, list[str]], str]:
     """Prove each suite occurs once across the workflow's legs."""
+    folders = {path.name for path in TOOLS.iterdir() if path.is_dir()}
+    if folders != set(TOOL_SUITES) | set(OTHER_TOOLS):
+        raise ValueError(
+            "integ/tools folders no runner claims or that are gone: "
+            f"{sorted(folders ^ (set(TOOL_SUITES) | set(OTHER_TOOLS)))}"
+        )
     root = ROOT / "integ/runtime"
+    paths = [(path, root) for path in root.rglob("*.json")]
+    for folder in TOOL_SUITES:
+        paths += [(path, TOOLS) for path in (TOOLS / folder).rglob("*.json")]
     names = []
-    for path in root.rglob("*.json"):
-        name = path.relative_to(root).with_suffix("").as_posix()
+    for path, base in paths:
+        name = path.relative_to(base).with_suffix("").as_posix()
         names.append(name)
         seen: set[str] = set()
         for case in json.loads(path.read_text())["cases"]:
@@ -98,6 +113,8 @@ def check() -> tuple[list[str], dict[str, str], dict[str, list[str]], str]:
                 )
             seen.add(key)
     names.sort()
+    if len(names) != len(set(names)):
+        raise ValueError("a runtime suite name occurs twice")
     if any(
         re.fullmatch(r"[a-z0-9_+]+/[a-z0-9_+]+", name) is None
         for name in names

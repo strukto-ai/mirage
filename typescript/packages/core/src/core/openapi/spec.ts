@@ -15,8 +15,7 @@
 import type { JsonValue } from '../../types.ts'
 import { slug } from '../../utils/naming.ts'
 import {
-  FORM_MEDIA,
-  JSON_MEDIA,
+  COOKIE_NAME,
   LITERAL_KEYS,
   MAP_KEYS,
   MAX_SCHEMA_DEPTH,
@@ -30,6 +29,7 @@ import {
 } from './constants.ts'
 import { OpenAPISpecError } from './errors.ts'
 import { isForm } from './form.ts'
+import { baseOf, bodyKind } from './media.ts'
 import type { Location, OpenAPIOperation, OpenAPISource } from './types.ts'
 import { getLogger } from '../../utils/log.ts'
 
@@ -235,7 +235,7 @@ function commandOf(
   const text = [textOf(op.summary).trim(), textOf(op.description).trim()]
     .filter((part) => part !== '')
     .join('\n')
-  if (textOf(op.description).trim() === '') return 'no description'
+  if (text === '') return 'no description'
   if (ownServers(document, item, op, baseUrl)) return 'names its own servers'
   let params: Doc[]
   let body: Doc
@@ -246,6 +246,7 @@ function commandOf(
     if (!(error instanceof TooLarge)) throw error
     return error.message
   }
+  params.push(...undeclared(path, params))
   const verb = method.toUpperCase()
   const content =
     (verb === 'GET' || verb === 'HEAD') &&
@@ -371,19 +372,78 @@ function paramsOf(document: Doc, item: Doc, op: Doc, budget: { left: number }): 
   )
 }
 
+/**
+ * A required string path parameter for each placeholder the spec's path holds
+ * but no parameter declares, as LangSmith's `{owner}`: the call cannot be made
+ * without a value for it.
+ */
+function undeclared(path: string, params: Doc[]): Doc[] {
+  const declared = new Set(params.filter((p) => p.in === 'path').map((p) => textOf(p.name)))
+  const placeholders = new Set<string>()
+  for (const [, placeholder] of path.matchAll(/\{([^}]+)\}/g)) {
+    if (placeholder !== undefined && !declared.has(placeholder)) placeholders.add(placeholder)
+  }
+  return [...placeholders].map((placeholder) => ({
+    name: placeholder,
+    in: 'path',
+    required: true,
+    schema: { type: 'string' },
+    description: `The {${placeholder}} part of the path.`,
+  }))
+}
+
+/**
+ * The body media type the CLI sends: JSON or a form first, then multipart,
+ * then the first of any other type, whose bytes come from standard input.
+ */
 function mediaOf(content: Doc): [string, Doc] | null {
-  for (const [media, value] of Object.entries(content)) {
-    const base = (media.split(';')[0] ?? '').trim().toLowerCase()
-    if (
-      base === JSON_MEDIA ||
-      base === 'text/json' ||
-      base === FORM_MEDIA ||
-      base.endsWith('+json')
-    ) {
-      return [media, docOf(value)]
+  for (const wanted of [['json', 'form'], ['multipart'], ['raw']]) {
+    for (const [media, value] of Object.entries(content)) {
+      if (wanted.includes(bodyKind(media) ?? '')) return [media, docOf(value)]
     }
   }
   return null
+}
+
+/** A parameter written as `content`: its one media type and that type's entry; null for one written with a schema. */
+function paramContent(param: Doc): [string, Doc] | null {
+  if (!isDoc(param.content)) return null
+  const entries = Object.entries(param.content)
+  const entry = entries[0]
+  if (entries.length !== 1 || entry === undefined) return null
+  const [media, value] = entry
+  return [media, docOf(value)]
+}
+
+/**
+ * The first concrete media type a multipart field's `encoding` names
+ * (`contentType` may list several, or a range such as `image/*`), if any.
+ */
+function partType(encoding: unknown): string | null {
+  const listed = docOf(encoding).contentType
+  for (const media of (typeof listed === 'string' ? listed : '').split(',')) {
+    const type = media.trim()
+    if (type !== '' && !type.includes('*')) return type
+  }
+  return null
+}
+
+/**
+ * Whether a multipart property is a file: a binary string (`format: binary`,
+ * or 3.1's `contentMediaType` with no `contentEncoding`), or a list of them;
+ * a 3.1 type list that also allows `null` reads as its one other type.
+ */
+function isFile(schema: unknown): boolean {
+  if (!isDoc(schema)) return false
+  const type: unknown = schema.type
+  const others = Array.isArray(type) ? (type as unknown[]).filter((item) => item !== 'null') : null
+  const kind: unknown =
+    others === null ? (type ?? 'string') : others.length === 1 ? others[0] : null
+  if (kind === 'array') return isFile(schema.items)
+  return (
+    kind === 'string' &&
+    (schema.format === 'binary' || ('contentMediaType' in schema && !('contentEncoding' in schema)))
+  )
 }
 
 /**
@@ -404,28 +464,33 @@ function unsendable(method: string, path: string, params: Doc[], content: Doc): 
     if (!['path', 'query', 'header', 'cookie'].includes(textOf(param.in))) {
       return `parameter '${name}' is not in path, query, header or cookie`
     }
-    if (param.in === 'cookie') return `cookie parameter '${name}'`
-    if ('content' in param)
-      return `parameter '${name}' in ${textOf(param.in)} is written as content`
+    if (param.in === 'cookie' && !COOKIE_NAME.test(name)) {
+      return `cookie parameter '${name}' is not a cookie name`
+    }
+    if ('content' in param) {
+      const written = paramContent(param)
+      if (written === null) {
+        return `parameter '${name}' in ${textOf(param.in)} is written as content of other than one media type`
+      }
+      if (bodyKind(written[0]) !== 'json' && !baseOf(written[0]).startsWith('text/')) {
+        return `parameter '${name}' in ${textOf(param.in)} is written as ${written[0]}`
+      }
+      continue
+    }
     const [style] = styleOf(param)
     if (STYLES[textOf(param.in)]?.has(style) !== true) {
       return `parameter '${name}' in ${textOf(param.in)} uses style '${style}'`
     }
   }
-  const named = new Set(params.filter((p) => p.in === 'path').map((p) => textOf(p.name)))
-  for (const [, placeholder] of path.matchAll(/\{([^}]+)\}/g)) {
-    if (placeholder !== undefined && !named.has(placeholder)) {
-      return `path placeholder '${placeholder}' has no path parameter`
-    }
-  }
-  const medias = Object.keys(content)
   const media = mediaOf(content)
-  if (medias.length > 0 && media === null) return `${medias[0] ?? ''} body`
   if (media !== null && (verb === 'GET' || verb === 'HEAD')) {
     const schema = docOf(media[1].schema)
     const empty =
       Object.keys(docOf(schema.properties)).length === 0 && schema.additionalProperties === false
     if (!(isForm(media[0]) && flattens(schema) && empty)) return `body on ${verb}`
+  }
+  if (media !== null && bodyKind(media[0]) === 'multipart' && !flattens(docOf(media[1].schema))) {
+    return 'multipart body that is not an object of named fields'
   }
   if (
     media !== null &&
@@ -464,8 +529,12 @@ function flattens(schema: Doc): boolean {
   )
 }
 
+/** How a parameter's value is written, and whether a list or object spreads; `json` for one written as JSON `content`. */
 function styleOf(param: Doc): [string, boolean] {
-  const style = textOf(param.style) || (param.in === 'query' ? 'form' : 'simple')
+  const written = paramContent(param)
+  if (written !== null && bodyKind(written[0]) === 'json') return ['json', false]
+  const style =
+    textOf(param.style) || (param.in === 'query' || param.in === 'cookie' ? 'form' : 'simple')
   return [style, typeof param.explode === 'boolean' ? param.explode : style === 'form']
 }
 
@@ -484,7 +553,9 @@ function operation(
     params.map((param) => [`${textOf(param.in)} ${textOf(param.name)}`, styleOf(param)]),
   )
   let entries: Entry[] = params.map((param) => {
-    const schema: Doc = { ...docOf(param.schema) }
+    const written = paramContent(param)
+    let schema: Doc = { ...docOf(written === null ? param.schema : written[1].schema) }
+    if (written !== null && bodyKind(written[0]) !== 'json') schema = { type: 'string' }
     if (textOf(param.description) !== '') schema.description = param.description
     return [
       textOf(param.name),
@@ -500,7 +571,16 @@ function operation(
       styles.set(`body ${prop}`, styleOf({ in: 'query', ...docOf(encoding) }))
     }
   }
-  if (media !== null) {
+  const partTypes = new Map<string, string>()
+  if (media !== null && bodyKind(media[0]) === 'multipart') {
+    const encodings = docOf(media[1].encoding)
+    for (const [prop, value] of Object.entries(docOf(docOf(media[1].schema).properties))) {
+      if (isFile(value)) styles.set(`body ${prop}`, ['file', false])
+      const type = partType(encodings[prop])
+      if (type !== null) partTypes.set(prop, type)
+    }
+  }
+  if (media !== null && bodyKind(media[0]) !== 'raw') {
     const schema = docOf(media[1].schema)
     const needed = body.required === true
     if (flattens(schema)) {
@@ -514,7 +594,11 @@ function operation(
   }
   if (openapi30) {
     const json = media !== null && !isForm(media[0])
-    for (const [, location, , schema] of entries) {
+    for (const [, location, own, schema] of entries) {
+      if (styles.get(`${location} ${own}`)?.[0] === 'file') {
+        if (isDoc(schema)) delete schema.nullable
+        continue
+      }
       normalizeV30(schema, json && (location === 'body' || location === 'body_whole'))
     }
   }
@@ -548,7 +632,15 @@ function operation(
           ? ['form', true]
           : [null, false]
       const [style, explode] = styles.get(`${location} ${own}`) ?? fallback
-      return { key, location, name: own, style, explode }
+      const contentType = location === 'body' ? partTypes.get(own) : undefined
+      return {
+        key,
+        location,
+        name: own,
+        style,
+        explode,
+        ...(contentType === undefined ? {} : { contentType }),
+      }
     }),
     body: media === null ? null : media[0],
   }

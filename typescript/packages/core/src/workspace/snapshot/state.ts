@@ -327,7 +327,8 @@ function cliSpecFromEntry(entry: CLISnapshot): string | CLI | MCPSource {
         annotations: tool[MCPKey.ANNOTATIONS],
         ...(tool[MCPKey.DEFINITION] === undefined ? {} : { definition: tool[MCPKey.DEFINITION] }),
       })),
-      flags: source[MCPKey.FLAGS] !== false,
+      resources: source[MCPKey.RESOURCES] === true,
+      prompts: source[MCPKey.PROMPTS] === true,
     }
     return entry.mcp_only === true ? server : buildMcpCli(server)
   }
@@ -343,16 +344,18 @@ function cliSpecFromEntry(entry: CLISnapshot): string | CLI | MCPSource {
         method: op[OpenAPIKey.METHOD],
         path: op[OpenAPIKey.PATH],
         inputSchema: op[OpenAPIKey.INPUT_SCHEMA],
-        bindings: op[OpenAPIKey.BINDINGS].map(([key, location, name, style, explode]) => ({
-          key,
-          location: location as Location,
-          name,
-          style,
-          explode,
-        })),
+        bindings: op[OpenAPIKey.BINDINGS].map(
+          ([key, location, name, style, explode, contentType]) => ({
+            key,
+            location: location as Location,
+            name,
+            style,
+            explode,
+            ...(contentType === undefined || contentType === null ? {} : { contentType }),
+          }),
+        ),
         body: op[OpenAPIKey.BODY],
       })),
-      flags: described[OpenAPIKey.FLAGS] !== false,
     })
   }
   if (entry.program !== undefined) {
@@ -419,7 +422,8 @@ function cliSnapshot(install: CLIInstall | MCPInstall): CLISnapshot {
         [MCPKey.ANNOTATIONS]: { ...tool.annotations },
         ...(tool.definition === undefined ? {} : { [MCPKey.DEFINITION]: { ...tool.definition } }),
       })),
-      [MCPKey.FLAGS]: source.flags !== false,
+      [MCPKey.RESOURCES]: source.resources === true,
+      [MCPKey.PROMPTS]: source.prompts === true,
     }
   }
   if ('source' in install) return entry
@@ -452,17 +456,17 @@ function cliSnapshot(install: CLIInstall | MCPInstall): CLISnapshot {
         [OpenAPIKey.PATH]: op.path,
         [OpenAPIKey.INPUT_SCHEMA]: { ...op.inputSchema },
         [OpenAPIKey.BINDINGS]: op.bindings.map(
-          (b): [string, string, string, string | null, boolean] => [
+          (b): [string, string, string, string | null, boolean, string | null] => [
             b.key,
             b.location,
             b.name,
             b.style,
             b.explode,
+            b.contentType ?? null,
           ],
         ),
         [OpenAPIKey.BODY]: op.body,
       })),
-      [OpenAPIKey.FLAGS]: described.flags !== false,
     }
   }
   if (install.cli.functions !== null) entry[CLIKey.FUNCTIONS] = install.cli.functions.source

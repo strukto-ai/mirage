@@ -27,6 +27,7 @@ import {
   opens,
   servedMcp,
 } from '../../tests/fixtures/mcp_server.ts'
+import { buildCli, mcpSource } from '../commands/cli/mcp/build.ts'
 import { mcpCli } from '../commands/cli/mcp/index.ts'
 import { MCPConfig } from '../core/mcp/config.ts'
 import { parseConfigWithSchema } from '../vfs/secrets.ts'
@@ -35,15 +36,18 @@ import { Workspace } from '../workspace/workspace/workspace.ts'
 import { MAX_REPLY, REPLY_ENCODING, REPLY_TOO_LARGE, TIMEOUT } from '../core/mcp/constants.ts'
 import { answered, MCPAccessor, refusal, replyCap } from './mcp.ts'
 
-async function kept(
-  use: (ws: Workspace, fake: FakeMCP) => Promise<void>,
-  flags = true,
-): Promise<FakeMCP> {
+async function kept(use: (ws: Workspace, fake: FakeMCP) => Promise<void>): Promise<FakeMCP> {
   const fake = await servedMcp()
-  const config = { ...bearerConfig(fake), flags }
+  const config = bearerConfig(fake)
   const ws = new Workspace({ '/data': new RAMVFS() })
   try {
-    ws.registerCli('fx', await mcpCli(config), config)
+    const source = await mcpSource(config)
+    const tools = source.tools.map((tool) =>
+      tool.name === 'echo_args'
+        ? { ...tool, inputSchema: { type: 'object', additionalProperties: true } }
+        : tool,
+    )
+    ws.registerCli('fx', buildCli({ ...source, tools }), config)
     fake.requests.length = 0
     await use(ws, fake)
   } finally {
@@ -64,6 +68,18 @@ describe('MCPAccessor', () => {
       ...(auth === undefined ? {} : { auth }),
     })
     expect(new MCPAccessor(config).headers()).toEqual(headers)
+  })
+
+  it('puts configured headers first and lets auth replace one in any case', () => {
+    const config = parseConfigWithSchema(MCPConfig, {
+      url: 'http://x/mcp',
+      headers: { 'DD-API-KEY': 'a', authorization: 'stale' },
+      auth: { type: 'bearer', token: 't' },
+    })
+    expect(new MCPAccessor(config).headers()).toEqual({
+      'DD-API-KEY': 'a',
+      Authorization: 'Bearer t',
+    })
   })
 
   it('carries the header on list and call', async () => {
@@ -251,7 +267,7 @@ describe('MCPAccessor', () => {
       fake.stalling = true
       expect((await line).exitCode).toBe(0)
       fake.stalling = false
-    }, false)
+    })
   })
 
   it('keeps the client open when a call is cancelled', async () => {
@@ -269,6 +285,19 @@ describe('MCPAccessor', () => {
     })
     expect(opens(fake)).toBe(1)
     expect(fake.cancelled).toEqual(['wait_forever'])
+  })
+})
+
+describe('MCPAccessor listings', () => {
+  it('lists no resource templates from a server that serves none', async () => {
+    const fake = await servedMcp()
+    const accessor = new MCPAccessor(parseConfigWithSchema(MCPConfig, bearerConfig(fake)))
+    try {
+      expect(await accessor.listResourceTemplates()).toEqual([])
+    } finally {
+      await accessor.close()
+      await fake.close()
+    }
   })
 })
 
@@ -293,5 +322,57 @@ describe('replyCap', () => {
 
   it('refuses the first byte past the cap', async () => {
     await expect(read(MAX_REPLY + 1)).rejects.toThrow(REPLY_TOO_LARGE)
+  })
+})
+
+describe('MCPAccessor with oauth', () => {
+  const oauth = { client_id: 'fixture-client', client_secret: 'fixture-secret' }
+
+  it('discovers the token endpoint and sends its token', async () => {
+    const fake = await servedMcp()
+    const accessor = new MCPAccessor(parseConfigWithSchema(MCPConfig, { url: fake.url, oauth }))
+    try {
+      const [, tools] = await accessor.listTools()
+      expect(tools.length).toBeGreaterThan(0)
+    } finally {
+      await accessor.close()
+      await fake.close()
+    }
+    expect(fake.grants).toEqual([
+      `grant_type=client_credentials&resource=${encodeURIComponent(fake.url)}`,
+    ])
+    expect(new Set(fake.requests.map((r) => r.authorization))).toEqual(
+      new Set(['Bearer fixture-token']),
+    )
+  })
+
+  it('renews a refused token and sends the request again', async () => {
+    const fake = await servedMcp()
+    fake.issue.push('stale-token')
+    const config = parseConfigWithSchema(MCPConfig, {
+      url: fake.url,
+      oauth: { ...oauth, token_url: fake.url.replace(/\/mcp$/, '/token') },
+    })
+    const accessor = new MCPAccessor(config)
+    try {
+      await accessor.listTools()
+    } finally {
+      await accessor.close()
+      await fake.close()
+    }
+    expect(fake.grants.length).toBe(2)
+    expect(fake.requests[0]?.authorization).toBe('Bearer stale-token')
+    expect(fake.requests[fake.requests.length - 1]?.authorization).toBe('Bearer fixture-token')
+  })
+
+  it('fails to list with a wrong secret', async () => {
+    const fake = await servedMcp()
+    try {
+      await expect(
+        mcpCli({ url: fake.url, oauth: { ...oauth, client_secret: 'nope' } }),
+      ).rejects.toThrow("cannot list the server's tools")
+    } finally {
+      await fake.close()
+    }
   })
 })

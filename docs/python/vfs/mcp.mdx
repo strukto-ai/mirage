@@ -1,0 +1,206 @@
+---
+title: "MCP Resources for AI Agents in Python"
+sidebarTitle: "MCP resources"
+icon: /images/mcp-icon.svg
+description: "Mount an MCP server's resources from Python as read-only files AI agents use with ls, cat, grep and other shell commands."
+---
+
+`MCPVFS` mounts the resources an MCP server lists as read-only files. Each
+resource sits under `resources/` at a path made from its URI, and each
+skill the server shares (a `skill://` resource) under `skills/`, with every
+file a server that declares the MCP skills extension lists for it. With
+`view: skills` the mount shows the skills alone. The same server's tools
+are a CLI: see [MCP](/python/cli/mcp).
+
+## Install
+
+```bash
+pip install mirage-ai
+```
+
+## Configure
+
+```python
+from mirage import MountMode, Workspace
+from mirage.vfs.mcp import MCPMountConfig, MCPVFS
+
+config = MCPMountConfig(
+    url="https://mcp.example.com/mcp",
+    auth={"type": "bearer", "token": "..."},
+)
+ws = Workspace({"/mcp": MCPVFS(config)}, mode=MountMode.READ)
+
+result = await ws.shell("find /mcp -type f")
+print(await result.stdout_str())
+await ws.close()
+```
+
+`url` is the server's Streamable HTTP endpoint. `auth`, `oauth` and
+`headers` authenticate as they do for an [MCP CLI](/python/cli/mcp#authentication).
+
+### Fields
+
+{/* generated: config-table mcp start */}
+<ResponseField name="url" type={"str"} required>
+  The server's Streamable HTTP endpoint.
+</ResponseField>
+<ResponseField name="headers" type={"dict"} post={["secret"]}>
+  Headers every request carries, such as a second key; `auth` wins over one of the same name.
+</ResponseField>
+<ResponseField name="auth" type={"object"}>
+  The one header that authenticates every request: `bearer` with a `token`, or `header` with a `name` and a `token`.
+</ResponseField>
+<ResponseField name="oauth" type={"object"}>
+  OAuth 2 credentials traded for the bearer token every request carries: `client_id`, and `client_secret`, `refresh_token` or both.
+</ResponseField>
+<ResponseField name="view" type={"'all' | 'skills'"} default={"'all'"}>
+  What the mount shows: `all`, the `resources/` and `skills/` directories; `skills`, only the skills, each at the mount's root.
+</ResponseField>
+
+Fields marked secret are redacted in snapshots.
+{/* generated: config-table mcp end */}
+
+## Paths
+
+| Resource URI | Path under the mount |
+| --- | --- |
+| `items://catalog/apple.txt` | `resources/items/catalog/apple.txt` |
+| `file:///a/b.txt` | `resources/file/~empty/a/b.txt` |
+| `urn:x:y` | `resources/urn/~opaque/x:y` |
+| `foo://a/b?x=1` | `resources/foo/a/b~suffix?x=1` |
+| `skill://triage/SKILL.md` | `skills/triage/SKILL.md` |
+| `skill://acme/billing/refunds/SKILL.md` | `skills/acme/billing/refunds/SKILL.md` |
+
+A part the URI leaves empty reads `~empty`, a URI with no `//` keeps the rest
+under `~opaque`, and a query or fragment stays on the last part after
+`~suffix`. A slash, percent, tilde or control character inside a part is
+percent-encoded, as are `.` and `..`. A resource that is also the directory
+of others, such as `foo://a/b` beside `foo://a/b/c`, keeps its bytes in
+`~value` inside that directory. Every path names its URI back, so a read
+asks for that one URI.
+
+## Skills only
+
+`view: skills` lays out the skills alone, each skill's directory at the
+mount's root, the way a folder of skills is laid out; `view: all`, the
+default, shows both `resources/` and `skills/`.
+
+| Resource URI | Path under a `view: skills` mount |
+| --- | --- |
+| `skill://triage/SKILL.md` | `triage/SKILL.md` |
+| `skill://triage/references/colors.md` | `triage/references/colors.md` |
+| `skill://acme/billing/refunds/SKILL.md` | `acme/billing/refunds/SKILL.md` |
+
+## Behavior
+
+- **Read only:** the mount has no write operations.
+- **Listings:** a listing stays in the workspace index for 10 minutes,
+  as on other remote mounts, so a resource the server adds shows once it
+  expires; with `read: fresh` every listing asks the server again.
+- **Reads:** a text resource reads as UTF-8 and a blob as its decoded
+  bytes; several contents read one after another.
+- **Missing paths:** a path no resource lies at or under is reported as
+  missing, one under a resource as not a directory, and a URI the server
+  refuses as missing.
+- **Sizes:** a file's size is the one the server's listing gives, and
+  unknown when it gives none.
+- **Templates:** a resource template has no files; read one of its URIs
+  with the CLI's `read-resource`.
+- **Skills:** a server that declares the skills extension
+  (`io.modelcontextprotocol/skills`) is asked for `skills/list` beside its
+  resources. Every file a skill's manifest names shows, sized as the
+  manifest says; a skill whose manifest is `dynamic` shows its `SKILL.md`.
+  A skill served under a scheme other than `skill://` stays under
+  `resources/`.
+
+## VFS.md
+
+The [VFS.md](/home/setup/vfs-md) an agent reads with an MCP server mounted at `/<path>`.
+
+{/* generated: vfs-md mcp start */}
+<div className="rounded-xl border border-gray-200 dark:border-gray-800 px-5 my-4">
+<Tabs>
+  <Tab title="Rendered">
+    **Virtual Filesystem**
+
+    | Path | Description |
+    | --- | --- |
+    | `/<path>` | `mcp`, read |
+
+    **VFS Layout**
+
+    **`/<path>`**
+
+    ```text
+    /<path>
+      resources/
+        <scheme>/<authority>/<path>
+      skills/
+        <skill>/SKILL.md
+    ```
+
+    **Supported Unix Commands for VFS**
+
+    Unix commands work on each path as on a local filesystem, as far as the path supports them:
+
+    | Path | Supported |
+    | --- | --- |
+    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest). |
+
+    **Limitations of Unix Commands for VFS**
+
+    Where a path differs from a local filesystem:
+
+    | Path | Limitations |
+    | --- | --- |
+    | `/<path>` | Read only: no command changes files. `grep -r`, `find` and `du` stop after 1000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
+
+    Run `man <cmd>` or `<cmd> --help` for one command's usage.
+  </Tab>
+  <Tab title="Raw">
+    ````markdown
+    ---
+    name: workspace-filesystem
+    description: The virtual filesystem layout of this workspace.
+    ---
+
+    # Virtual Filesystem
+
+    | Path | Description |
+    | --- | --- |
+    | `/<path>` | `mcp`, read |
+
+    ## VFS Layout
+
+    ### `/<path>`
+
+    ```text
+    /<path>
+      resources/
+        <scheme>/<authority>/<path>
+      skills/
+        <skill>/SKILL.md
+    ```
+
+    ## Supported Unix Commands for VFS
+
+    Unix commands work on each path as on a local filesystem, as far as the path supports them:
+
+    | Path | Supported |
+    | --- | --- |
+    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest). |
+
+    ## Limitations of Unix Commands for VFS
+
+    Where a path differs from a local filesystem:
+
+    | Path | Limitations |
+    | --- | --- |
+    | `/<path>` | Read only: no command changes files. `grep -r`, `find` and `du` stop after 1000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
+
+    Run `man <cmd>` or `<cmd> --help` for one command's usage.
+    ````
+  </Tab>
+</Tabs>
+</div>
+{/* generated: vfs-md mcp end */}

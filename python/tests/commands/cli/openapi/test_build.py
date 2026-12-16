@@ -13,7 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import copy
-from dataclasses import replace
 
 import pytest
 
@@ -28,7 +27,15 @@ def test_each_operation_becomes_a_leaf_taking_its_options():
     assert cli.spec.name == "openapi"
     assert cli.spec.description == TITLE
     leaves = {leaf.name: leaf for leaf in cli.spec.subcommands}
-    assert list(leaves) == ["list-items", "create-item", "replace-item"]
+    assert list(leaves) == [
+        "list-items",
+        "create-item",
+        "replace-item",
+        "upload",
+        "set-avatar",
+        "put-blob",
+        "list-pages",
+    ]
     assert leaves["create-item"].description == "Create an item."
     assert all(
         argument.names[0].startswith("--")
@@ -40,23 +47,16 @@ def test_each_operation_becomes_a_leaf_taking_its_options():
     )
 
 
-def test_without_flags_each_leaf_takes_one_json_object_with_its_schema():
-    cli = build_cli(replace(build_source(SPEC), flags=False))
-    leaves = {leaf.name: leaf for leaf in cli.spec.subcommands}
-    assert leaves["create-item"].epilog.startswith(
-        "Stores it.\n\nJSON arguments (schema):\n"
-    )
-    assert leaves["list-items"].arguments[0].help == (
-        "the operation's arguments as one object"
-    )
-
-
 def test_only_a_reading_method_is_not_a_write():
     cli = build_cli(build_source(SPEC))
     assert {name: h.write for name, h in cli.handlers.items()} == {
         "list-items": False,
         "create-item": True,
         "replace-item": True,
+        "upload": True,
+        "set-avatar": True,
+        "put-blob": True,
+        "list-pages": False,
     }
 
 
@@ -79,6 +79,78 @@ def test_operations_without_an_id_are_named_by_method_and_path():
     )
 
 
+def test_a_nullable_file_list_takes_its_option_again_for_each_file():
+    files = {
+        "type": "array",
+        "nullable": True,
+        "items": {"type": "string", "format": "binary"},
+    }
+    body = {"type": "object", "properties": {"attachments": files}}
+    paths = {
+        "/mail": {
+            "post": {
+                "operationId": "send",
+                "description": "s",
+                "requestBody": {
+                    "content": {"multipart/form-data": {"schema": body}}
+                },
+            }
+        }
+    }
+    cli = build_cli(build_source({"openapi": "3.0.0", "paths": paths}))
+    leaf = cli.spec.subcommands[0]
+    assert [(a.names, a.action) for a in leaf.arguments] == [
+        (("--attachments",), "append")
+    ]
+
+
+def test_a_nullable_31_file_is_still_a_file():
+    one = {"type": ["string", "null"], "format": "binary"}
+    many = {"type": ["array", "null"], "items": one}
+    body = {"type": "object", "properties": {"one": one, "many": many}}
+    paths = {
+        "/mail": {
+            "post": {
+                "operationId": "send",
+                "description": "s",
+                "requestBody": {
+                    "content": {"multipart/form-data": {"schema": body}}
+                },
+            }
+        }
+    }
+    cli = build_cli(build_source({"openapi": "3.1.0", "paths": paths}))
+    leaf = cli.spec.subcommands[0]
+    assert [(a.names, a.type, a.action) for a in leaf.arguments] == [
+        (("--one",), "path", "store"),
+        (("--many",), "path", "append"),
+    ]
+
+
+def test_building_an_input_with_no_option_name_is_refused():
+    paths = {
+        "/search": {
+            "get": {
+                "operationId": "searchItems",
+                "description": "s",
+                "parameters": [
+                    {
+                        "name": "help",
+                        "in": "query",
+                        "schema": {"type": "string"},
+                    }
+                ],
+            }
+        }
+    }
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_cli(build_source({"openapi": "3.0.0", "paths": paths}))
+    assert str(caught.value) == (
+        "operation 'search-items': property 'help' has no option name of "
+        "its own"
+    )
+
+
 @pytest.mark.asyncio
 async def test_the_spec_is_read_from_its_url():
     async with served_openapi() as fake:
@@ -90,6 +162,10 @@ async def test_the_spec_is_read_from_its_url():
         "list-items",
         "create-item",
         "replace-item",
+        "upload",
+        "set-avatar",
+        "put-blob",
+        "list-pages",
     ]
 
 
@@ -141,7 +217,6 @@ async def test_openapi_cli_passes_base_url_and_unsupported(
     "setting, outcome",
     [
         ({}, ["list-items"]),
-        ({"flags": False}, ["list-items", "search-items"]),
         (
             {"unsupported": "refuse"},
             "operations that cannot become commands: search-items "
@@ -149,9 +224,7 @@ async def test_openapi_cli_passes_base_url_and_unsupported(
         ),
     ],
 )
-async def test_an_input_with_no_option_name_is_unsupported_under_flags(
-    setting, outcome
-):
+async def test_an_input_with_no_option_name_is_unsupported(setting, outcome):
     help_query = {"name": "help", "in": "query", "schema": {"type": "string"}}
     paths = {
         "/items": {"get": {"operationId": "listItems", "description": "l"}},
@@ -205,16 +278,16 @@ async def test_a_spec_past_the_cap_is_refused():
 
 def test_a_large_schema_is_cut_in_help():
     spec = copy.deepcopy(SPEC)
-    body = spec["paths"]["/items"]["post"]["requestBody"]["content"]
-    body["application/json"]["schema"]["properties"]["name"]["description"] = (
-        "n" * 20000
-    )
+    form = spec["paths"]["/items/{id}"]["put"]["requestBody"]["content"][
+        "application/x-www-form-urlencoded"
+    ]
+    form["schema"]["properties"]["metadata"]["properties"] = {
+        "note": {"type": "string", "description": "n" * 20000}
+    }
     leaf = next(
         leaf
-        for leaf in build_cli(
-            replace(build_source(spec), flags=False)
-        ).spec.subcommands
-        if leaf.name == "create-item"
+        for leaf in build_cli(build_source(spec)).spec.subcommands
+        if leaf.name == "replace-item"
     )
-    assert "JSON arguments (schema, cut at 16384 of " in leaf.epilog
+    assert "JSON options (schema, cut at 16384 of " in leaf.epilog
     assert len(leaf.epilog) < 16384 + 200

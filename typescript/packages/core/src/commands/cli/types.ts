@@ -103,8 +103,11 @@ export class OptionalCommandRoot extends GroupedCommand {
   }
 }
 
-/** How a flag-mode option's text becomes a JSON value. */
-export type FlagKind = 'str' | 'int' | 'float' | 'bool' | 'json'
+/**
+ * How a flag-mode option's text becomes a JSON value; `file` names a
+ * workspace file whose bytes the leaf sends, set as the file's absolute path.
+ */
+export type FlagKind = 'str' | 'int' | 'float' | 'bool' | 'json' | 'file'
 
 /**
  * One option of a flag-mode leaf and the property of the argument object it

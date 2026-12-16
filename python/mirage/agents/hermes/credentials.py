@@ -353,6 +353,8 @@ def _mount_refusal(prefix: str, vfs: str, config: Mapping[str, Any]) -> str:
         return f"{label}: `aws_profile` reads ~/.aws"
     if vfs in OAUTH_VFS and any(config.get(f) for f in REFRESH_FIELDS):
         return f"{label}: Mirage would refresh the OAuth token itself"
+    if config.get("oauth"):
+        return f"{label}: Mirage would fetch the OAuth token itself"
     if vfs == "postgres":
         dsn = urlsplit(str(config.get("dsn", "")))
         if dsn.password is None and "password" not in parse_qs(dsn.query):
@@ -427,6 +429,12 @@ def ambient_refusals(config: WorkspaceConfig) -> list[str]:
         ):
             found.append(
                 f"tools.{name} ({ref}): Mirage would refresh the OAuth "
+                "token itself"
+            )
+        elif cli.config.get("oauth"):
+            kind = next(iter(cli.source), "")
+            found.append(
+                f"tools.{name} ({kind}): Mirage would fetch the OAuth "
                 "token itself"
             )
     store = config.store

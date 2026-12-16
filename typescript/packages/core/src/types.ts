@@ -663,6 +663,7 @@ export const VFSName = Object.freeze({
   NOTION: 'notion',
   LANGFUSE: 'langfuse',
   JAEGER: 'jaeger',
+  MCP: 'mcp',
   SSH: 'ssh',
   MACHINE: 'machine',
   REDIS: 'redis',

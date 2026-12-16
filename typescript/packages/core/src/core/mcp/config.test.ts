@@ -18,14 +18,13 @@ import { parseConfigWithSchema, REDACTED_SECRET, redactedConfigDump } from '../.
 import { MCPAuth, MCPConfig } from './config.ts'
 
 describe('MCPConfig', () => {
-  it('keeps flags on unless set, and takes only a boolean', () => {
-    expect(parseConfigWithSchema(MCPConfig, { url: 'http://x/mcp' }).flags).toBe(true)
-    expect(parseConfigWithSchema(MCPConfig, { url: 'http://x/mcp', flags: false }).flags).toBe(
-      false,
+  it.each([
+    [{ 'bad name': 'v' }, "'bad name' is not a header name"],
+    [{ 'X-Key': 'a\nb' }, "header 'X-Key' holds a character no header carries"],
+  ])('refuses a header no request can carry (%j)', (headers, message) => {
+    expect(() => parseConfigWithSchema(MCPConfig, { url: 'http://x/mcp', headers })).toThrow(
+      message,
     )
-    expect(() =>
-      parseConfigWithSchema(MCPConfig, { url: 'http://x/mcp', flags: 'maybe' }),
-    ).toThrow()
   })
 
   it('takes no auth', () => {
@@ -76,11 +75,15 @@ describe('MCPConfig', () => {
   it('stays objects the redaction walk reaches', () => {
     expect(MCPConfig).toBeInstanceOf(z.ZodObject)
     expect(MCPAuth).toBeInstanceOf(z.ZodObject)
-    const config = { url: 'http://x/mcp', auth: { type: 'header', name: 'x-api-key', token: 's' } }
+    const config = {
+      url: 'http://x/mcp',
+      headers: { 'DD-API-KEY': 'k' },
+      auth: { type: 'header', name: 'x-api-key', token: 's' },
+    }
     expect(redactedConfigDump(MCPConfig, config)).toEqual({
       url: 'http://x/mcp',
+      headers: REDACTED_SECRET,
       auth: { type: 'header', name: 'x-api-key', token: REDACTED_SECRET },
-      flags: true,
     })
   })
 })

@@ -167,6 +167,7 @@ REGISTRY: dict[str, VFSEntry] = {
     "jaeger": VFSEntry(
         "mirage.vfs.jaeger:JaegerVFS", "mirage.vfs.jaeger:JaegerConfig"
     ),
+    "mcp": VFSEntry("mirage.vfs.mcp:MCPVFS", "mirage.vfs.mcp:MCPMountConfig"),
     "ssh": VFSEntry("mirage.vfs.ssh:SSHVFS", "mirage.vfs.ssh:SSHConfig"),
     "machine": VFSEntry(
         "mirage.vfs.machine:MachineVFS",

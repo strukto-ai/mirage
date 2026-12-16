@@ -13,7 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { commandClash, flagLeaf, jsonLeaf, takesFlags } from './source.ts'
+import type { JsonValue } from '../../types.ts'
+import { commandClash, flagLeaf, flattened, jsonLeaf, takesFlags } from './source.ts'
+
+/** An object schema that requires one string property, `name`. */
+function needs(name: string): Record<string, JsonValue> {
+  return { type: 'object', properties: { [name]: { type: 'string' } }, required: [name] }
+}
 
 describe('jsonLeaf', () => {
   it('puts the rest and the schema in the epilog', () => {
@@ -29,12 +35,64 @@ describe('jsonLeaf', () => {
   })
 })
 
-describe('jsonLeaf with a limit', () => {
-  it('cuts a schema past its limit', () => {
-    const text = `{"a":"${'y'.repeat(50)}"}`
-    expect(jsonLeaf('x', 'd', { a: 'y'.repeat(50) }, 'h', 20).epilog).toBe(
-      `JSON arguments (schema, cut at 20 of ${String(text.length)} characters):\n${text.slice(0, 20)}`,
-    )
+describe('flattened', () => {
+  it.each([
+    ['a ref outside the schema', { $ref: 'https://x.example/s.json' }],
+    ['a ref to nothing', { $ref: '#/$defs/Nope', $defs: {} }],
+    ['a ref cycle', { $ref: '#/$defs/A', $defs: { A: { $ref: '#/$defs/A' } } }],
+    ['a ref to a non-object', { $ref: '#/$defs/N', $defs: { N: 3 } }],
+    ['a composed branch', { allOf: [{ anyOf: [{ type: 'object' }] }] }],
+    ['a branch that is not an object', { allOf: [{ type: 'string' }] }],
+  ])('leaves %s as it was', (_, schema) => {
+    expect(flattened(schema)).toBe(schema)
+  })
+
+  it('joins the allOf lists on both sides of a $ref', () => {
+    const out = flattened({
+      $defs: { Base: { type: 'object', allOf: [needs('x')] } },
+      $ref: '#/$defs/Base',
+      allOf: [needs('y')],
+    })
+    expect([Object.keys(out.properties as object), out.required]).toEqual([
+      ['x', 'y'],
+      ['x', 'y'],
+    ])
+  })
+
+  it('keeps both sides of a property allOf of one', () => {
+    const out = flattened({
+      type: 'object',
+      $defs: {
+        Base: { type: 'object', properties: { x: { type: 'string' } }, required: ['x'] },
+      },
+      properties: {
+        p: {
+          allOf: [{ $ref: '#/$defs/Base' }],
+          properties: { y: { type: 'string' } },
+          required: ['y'],
+        },
+      },
+    })
+    const p = (out.properties as Record<string, Record<string, unknown>>).p
+    expect([Object.keys(p?.properties as object), p?.required]).toEqual([
+      ['x', 'y'],
+      ['x', 'y'],
+    ])
+  })
+
+  it('reads a property allOf of one in place', () => {
+    const schema = {
+      type: 'object',
+      $defs: { Color: { type: 'string', enum: ['red'] } },
+      properties: {
+        c: { allOf: [{ $ref: '#/$defs/Color' }], description: 'Hue.' },
+        d: { allOf: [{ $ref: '#/$defs/Nope' }] },
+      },
+    }
+    expect(flattened(schema).properties).toEqual({
+      c: { type: 'string', enum: ['red'], description: 'Hue.' },
+      d: { allOf: [{ $ref: '#/$defs/Nope' }] },
+    })
   })
 })
 

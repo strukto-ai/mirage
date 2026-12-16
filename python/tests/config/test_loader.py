@@ -1034,6 +1034,8 @@ def test_sandbox_program_requires_explicit_code_mode():
         {"source": {"cli": "mcp"}},
         {"source": {"mcp": {"from": "env", "key": "SECRET"}}},
         {"source": {"mcp": "http://example.test"}, "config": {"url": "x"}},
+        {"source": {"mcp": "http://example.test"}, "config": {"flags": True}},
+        {"source": {"mcp": "http://example.test"}, "config": {"headers": "x"}},
         {"source": {"openapi": "api.yaml"}, "config": {"spec": "x"}},
         {"source": {"cli": "git"}, "expose": {"cli": "bad name"}},
         {"source": {"unknown": "x"}},

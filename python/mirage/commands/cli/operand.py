@@ -159,6 +159,13 @@ def flag_object(
     arguments: dict[str, JsonValue] = {}
     for flag in inputs:
         dest = flag_kwarg_name(flag.option)
+        if flag.kind == "file":
+            paths: list[JsonValue] = [
+                path.virtual for path in flags.as_paths(dest)
+            ]
+            if paths:
+                arguments[flag.key] = paths if flag.many else paths[-1]
+            continue
         if flag.negation is not None and not flag.many:
             typed = flags.occurrences(dest, flag_kwarg_name(flag.negation))
             if typed:

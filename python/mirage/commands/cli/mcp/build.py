@@ -19,10 +19,21 @@ from mirage.accessor.mcp import MCPAccessor, refusal, timed_out
 from mirage.commands.cli.mcp.call import call_tool, causes, command_name
 from mirage.commands.cli.mcp.constants import NAME
 from mirage.commands.cli.mcp.errors import MCPToolsError
+from mirage.commands.cli.mcp.prompts import (
+    get_prompt,
+    list_prompts,
+    prompt_leaves,
+)
+from mirage.commands.cli.mcp.resources import (
+    list_resources,
+    read_resource,
+    resource_leaves,
+)
 from mirage.commands.cli.mcp.types import MCPSource, MCPTool
 from mirage.commands.cli.source import (
     command_clash,
     flag_leaf,
+    flattened,
     inputs_note,
     json_leaf,
     takes_flags,
@@ -34,18 +45,20 @@ from mirage.core.mcp.constants import MAX_TOOLS
 from mirage.types import JsonValue
 
 
-def check_names(tools: Sequence[MCPTool]) -> None:
+def check_names(tools: Sequence[MCPTool], others: bool = False) -> None:
     """Refuse a tool list no CLI can be made from.
 
     Args:
         tools (Sequence[MCPTool]): the server's tools.
+        others (bool): whether the server also serves resources or
+            prompts, which make a CLI without any tool.
 
     Raises:
-        MCPToolsError: no tools, more than ``MAX_TOOLS``, a name that
-            reads as an option, or two names that become the same
-            subcommand.
+        MCPToolsError: no tools and nothing else, more than
+            ``MAX_TOOLS``, a name that reads as an option, or two names
+            that become the same subcommand.
     """
-    if not tools:
+    if not tools and not others:
         raise MCPToolsError("the server lists no tools")
     if len(tools) > MAX_TOOLS:
         raise MCPToolsError(f"the server lists more than {MAX_TOOLS} tools")
@@ -56,23 +69,21 @@ def check_names(tools: Sequence[MCPTool]) -> None:
         raise MCPToolsError(clash)
 
 
-def leaf(
-    tool: MCPTool, flags: bool = True
-) -> tuple[CommandSpec, tuple[FlagInput, ...] | None]:
+def leaf(tool: MCPTool) -> tuple[CommandSpec, tuple[FlagInput, ...] | None]:
     """One tool's subcommand: its first line, the rest and its schema,
-    taking one option per argument unless its schema is composed, or
-    without ``flags`` one JSON object; and its options, None for the JSON
-    object.
+    taking one option per argument unless its schema, flattened, is still
+    composed, when it takes one JSON object; and its options, None for
+    the JSON object.
 
     Args:
         tool (MCPTool): the tool.
-        flags (bool): take options; false takes one JSON object.
 
     Raises:
         MCPToolsError: an argument has no usable option name.
     """
     name = command_name(tool.name)
-    if not flags or not takes_flags(tool.input_schema):
+    schema = flattened(tool.input_schema)
+    if not takes_flags(schema):
         spec = json_leaf(
             name,
             tool.description,
@@ -81,7 +92,7 @@ def leaf(
         )
         return spec, None
     try:
-        return flag_leaf(name, tool.description, tool.input_schema)
+        return flag_leaf(name, tool.description, schema)
     except ValueError as error:
         raise MCPToolsError(f"tool {tool.name!r}: {error}") from None
 
@@ -95,25 +106,44 @@ def build_cli(source: MCPSource) -> CLI:
     Raises:
         MCPToolsError: the tool list cannot be made into a CLI.
     """
-    check_names(source.tools)
-    leaves = [leaf(tool, source.flags) for tool in source.tools]
+    check_names(source.tools, source.resources or source.prompts)
+    leaves = [leaf(tool) for tool in source.tools]
+    handlers = {
+        command_name(tool.name): CLIHandler(
+            fn=functools.partial(call_tool, tool.name, inputs),
+            write=tool.annotations.get("readOnlyHint") is not True,
+        )
+        for tool, (_, inputs) in zip(source.tools, leaves)
+    }
+    served = [
+        (spec, fn)
+        for wanted, specs, fns in (
+            (
+                source.resources,
+                resource_leaves(),
+                (list_resources, read_resource),
+            ),
+            (source.prompts, prompt_leaves(), (list_prompts, get_prompt)),
+        )
+        if wanted
+        for spec, fn in zip(specs, fns)
+        if spec.name not in handlers
+    ]
+    for spec, fn in served:
+        handlers[spec.name] = CLIHandler(fn=fn, write=False)
     return CLI(
         spec=CommandSpec(
             name=NAME,
             description=source.title,
             epilog=inputs_note(
-                source.flags,
                 [spec.name for spec, inputs in leaves if inputs is None],
             ),
-            subcommands=tuple(spec for spec, _ in leaves),
+            subcommands=(
+                *(spec for spec, _ in leaves),
+                *(spec for spec, _ in served),
+            ),
         ),
-        handlers={
-            command_name(tool.name): CLIHandler(
-                fn=functools.partial(call_tool, tool.name, inputs),
-                write=tool.annotations.get("readOnlyHint") is not True,
-            )
-            for tool, (_, inputs) in zip(source.tools, leaves)
-        },
+        handlers=handlers,
         config_model=MCPConfig,
         accessor=MCPAccessor,
         mcp=source,
@@ -134,8 +164,9 @@ async def mcp_source(
         MCPToolsError: the server could not be listed.
     """
     validated = MCPConfig.model_validate(config)
+    accessor = MCPAccessor(validated)
     try:
-        title, tools = await MCPAccessor(validated).list_tools()
+        title, tools, offers = await accessor.list_tools()
     except Exception as error:
         reason = refusal(error) or (
             "MCP server timed out"
@@ -145,6 +176,8 @@ async def mcp_source(
         raise MCPToolsError(
             f"cannot list the server's tools: {reason}"
         ) from error
+    finally:
+        await accessor.close()
     return MCPSource(
         title=title,
         tools=tuple(
@@ -165,7 +198,8 @@ async def mcp_source(
             )
             for tool in tools
         ),
-        flags=validated.flags,
+        resources="resources" in offers,
+        prompts="prompts" in offers,
     )
 
 

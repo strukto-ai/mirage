@@ -1,0 +1,48 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import { MCPAccessor } from '../../accessor/mcp.ts'
+import { MCPMountConfig } from '../../core/mcp/config.ts'
+import { SKILLS_DIR } from '../../core/mcp/constants.ts'
+import { VFSName } from '../../types.ts'
+import { MCPVFS as CoreMCPVFS, SKILLS_VFS_MD, VFS_MD } from '../mcp/mcp.ts'
+import type { RedactedSchema } from '../secrets.ts'
+import type { ConfigState } from '../types.ts'
+
+export class MCPVFS extends CoreMCPVFS {
+  override readonly name: string = VFSName.MCP
+  override vfsMd: string = VFS_MD
+  readonly config: MCPMountConfig
+  override readonly accessor: MCPAccessor
+
+  constructor(config: Omit<MCPMountConfig, 'view'> & { view?: MCPMountConfig['view'] }) {
+    super()
+    this.config = { ...config, view: config.view ?? 'all' }
+    this.accessor = new MCPAccessor(config)
+    if (config.view === 'skills') {
+      this.base = [SKILLS_DIR]
+      this.vfsMd = SKILLS_VFS_MD
+    }
+  }
+
+  override getState(): Promise<ConfigState<RedactedSchema<typeof MCPMountConfig>>> {
+    return Promise.resolve(this.configState(MCPMountConfig, this.config))
+  }
+
+  /** Close the kept MCP client and any dropped one, then the driver. */
+  override async close(): Promise<void> {
+    await this.accessor.close()
+    await super.close()
+  }
+}

@@ -1,0 +1,76 @@
+{
+  "cases": [
+    {
+      "id": "openapi_code_mode_finds_the_operations",
+      "seq": 577000,
+      "note": "In Code Mode an OpenAPI operation is mcp__<name>__<operation>.",
+      "targets": [
+        "cli-openapi",
+        "cli-openapi-yaml"
+      ],
+      "command": "python3 -c 'print(sorted(t[\"name\"] for t in (await tool_search(query=\"item\"))[\"tools\"]))'",
+      "expect": {
+        "exit": 0,
+        "stdout": "['mcp__items__create_item', 'mcp__items__delete_item', 'mcp__items__get_health', 'mcp__items__get_repo', 'mcp__items__list_after', 'mcp__items__list_by_cursor', 'mcp__items__list_by_link', 'mcp__items__list_by_nested_cursor']\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_code_mode_calls_an_operation_with_a_query",
+      "seq": 577001,
+      "targets": [
+        "cli-openapi",
+        "cli-openapi-yaml",
+        "cli-openapi-oauth"
+      ],
+      "command": "python3 -c 'r = await mcp__items__list_items(limit=2)\nprint(r[\"isError\"], r[\"content\"][0][\"text\"])'",
+      "expect": {
+        "exit": 0,
+        "stdout": "False {\"method\":\"GET\",\"path\":\"/items\",\"query\":\"limit=2\",\"trace\":null,\"type\":\"\",\"body\":\"\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_code_mode_sends_a_body",
+      "seq": 577002,
+      "targets": [
+        "cli-openapi",
+        "cli-openapi-yaml",
+        "cli-openapi-oauth"
+      ],
+      "command": "python3 -c 'r = await mcp__items__create_item(name=\"kiwi\")\nprint(r[\"isError\"], r[\"content\"][0][\"text\"])'",
+      "expect": {
+        "exit": 0,
+        "stdout": "False {\"method\":\"POST\",\"path\":\"/items\",\"query\":\"\",\"trace\":null,\"type\":\"application/json\",\"body\":\"{\\\"name\\\":\\\"kiwi\\\"}\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_code_mode_answers_an_http_error_without_raising",
+      "seq": 577003,
+      "targets": [
+        "cli-openapi",
+        "cli-openapi-yaml"
+      ],
+      "command": "python3 -c 'r = await mcp__items__delete_item(name=\"missing\")\nprint(r[\"isError\"], r[\"content\"][0][\"text\"])'",
+      "expect": {
+        "exit": 0,
+        "stdout": "True delete-item: HTTP 404: {\"error\":\"no such item\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_code_mode_reports_a_refused_grant",
+      "seq": 577004,
+      "targets": [
+        "cli-openapi-oauth"
+      ],
+      "command": "python3 -c 'r = await mcp__denied__list_items()\nprint(r[\"isError\"], r[\"content\"][0][\"text\"])'",
+      "expect": {
+        "exit": 0,
+        "stdout": "True list-items: request failed: OAuthGrantError: the token endpoint answered 401: invalid_client (The OAuth client was not found.)\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

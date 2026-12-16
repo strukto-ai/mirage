@@ -115,7 +115,6 @@ function flagsCli(tools: number): CLI {
   return buildCli({
     title: 'Issues',
     tools: Array.from({ length: tools }, (_, i) => issueTool(i)),
-    flags: true,
   })
 }
 

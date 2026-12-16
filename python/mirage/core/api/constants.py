@@ -18,6 +18,10 @@ import re
 # reads of its response, when its mount or account names no `timeout`.
 DEFAULT_TIMEOUT = 30
 
+# Seconds before an OAuth access token expires that a grant renews it, so a
+# token never expires mid-request.
+OAUTH_EARLY = 60.0
+
 # A refusal a client may answer for a change that went through: one that
 # retries a 503 (Graph's) answers with what its retry met, a 404 once the
 # first attempt moved the item.
@@ -25,5 +29,8 @@ RETRIED_ANSWERS = frozenset({404})
 
 # A header field name (RFC 9110 token) and a value with no control or
 # non-ASCII byte and no edge whitespace: what a configured header may carry.
+# The hosts a token endpoint may be reached at over plain http: this
+# machine, where no network carries the credentials.
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 HEADER_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
 HEADER_VALUE = re.compile(r"[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?")

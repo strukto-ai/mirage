@@ -362,16 +362,13 @@ class ToolBlock(BaseModel):
             )
         if "mcp" in source:
             for key in self.config:
-                if key not in ("auth", "flags"):
+                if key not in ("auth", "headers", "oauth"):
                     raise ValueError(f"unknown MCP config key {key!r}")
-            if "flags" in self.config and not isinstance(
-                self.config["flags"], bool
-            ):
-                raise ValueError("flags must be a boolean")
-            if self.config.get("auth") is not None and not isinstance(
-                self.config["auth"], dict
-            ):
-                raise ValueError("auth must be a mapping")
+            for key in ("auth", "headers", "oauth"):
+                if self.config.get(key) is not None and not isinstance(
+                    self.config[key], dict
+                ):
+                    raise ValueError(f"{key} must be a mapping")
         if "openapi" in source and "spec" in self.config:
             raise ValueError("set the spec once in source.openapi")
         return self

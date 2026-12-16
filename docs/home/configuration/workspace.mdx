@@ -199,10 +199,11 @@ Enable at least one interface per source. Omitted settings use the defaults abov
   in `mirage mcp`, HTTP and `session.tools.mcp`.
 - `expose.code_mode` controls availability in programs and their tool search.
   The workspace’s top-level `code_mode` chooses the result format.
-- `config` holds source-specific options such as `auth` and `flags` for an
-  MCP server or `base_url` and `tags` for OpenAPI. Snapshots keep URLs and
-  spec paths. Put [credentials](/home/service-credentials) in `config.auth`
-  or OpenAPI headers. Scripts read secrets from their environment.
+- `config` holds source-specific options such as `auth`, `oauth` and
+  `headers` for an MCP server or `base_url` and `tags` for OpenAPI.
+  Snapshots keep URLs and spec paths. Put [credentials](/home/service-credentials)
+  in `config.auth`, `config.oauth` or `config.headers`. Scripts read
+  secrets from their environment.
 
 ### Where a tool runs
 
@@ -241,10 +242,11 @@ each affected source under `override.tools` with its original key,
 `source` and full `config`. For example, use `deepwiki`. The snapshot
 already includes the `wiki` shell alias.
 
-Snapshot format v9 stores the source key, command alias and shell visibility
-separately. This keeps command policies in effect even for hidden aliases.
-If you have a v8 snapshot, regenerate it from the original workspace with
-`mirage workspace snapshot` before restoring.
+Snapshot format v10 stores the source key, command alias and shell visibility
+separately, which keeps command policies in effect even for hidden aliases,
+and records whether a saved MCP server serves resources and prompts, so a
+restored install keeps those subcommands. Regenerate an older snapshot from
+the original workspace with `mirage workspace snapshot` before restoring.
 
 Snapshots omit machines and runtimes. Workspaces cloned or loaded over
 HTTP cannot run Code Mode, scripts, Python functions or machine programs.

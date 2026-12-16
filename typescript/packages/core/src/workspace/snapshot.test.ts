@@ -1451,7 +1451,6 @@ describe('an MCP CLI snapshot', () => {
       expect(entry?.config).toEqual({
         url: fake.url,
         auth: { ...auth, token: REDACTED_SECRET },
-        flags: true,
       })
       expect(entry?.mcp?.server).toBe('fruit')
       expect(entry?.mcp?.title).toBe(MCP_TITLE)
@@ -1531,6 +1530,10 @@ describe('an OpenAPI CLI snapshot', () => {
         'list-items',
         'create-item',
         'replace-item',
+        'upload',
+        'set-avatar',
+        'put-blob',
+        'list-pages',
       ])
       const fetched = fake.specAuth.length
       const restored = await Workspace.load(path, {}, {}, { items: config })
@@ -1563,42 +1566,7 @@ describe('an OpenAPI CLI snapshot', () => {
   })
 })
 
-describe('a JSON-mode CLI snapshot', () => {
-  it('loads back taking one object', async () => {
-    const path = join(tempDir, 'json.tar')
-    const mcpFake = await servedMcp()
-    const apiFake = await servedOpenapi()
-    const mcpConfig = { url: mcpFake.url, auth: { type: 'bearer', token: MCP_TOKEN } }
-    const apiConfig = { spec: apiFake.specUrl, base_url: apiFake.url }
-    try {
-      const ws = new Workspace({ '/data': new RAMVFS() })
-      ws.registerCli('fx', await mcpCli({ ...mcpConfig, flags: false }), mcpConfig)
-      ws.registerCli('items', await openapiCli({ ...apiConfig, flags: false }), apiConfig)
-      await ws.snapshot(path)
-      await ws.close()
-      const state = (await readSnapshotTar(new Uint8Array(readFileSync(path)))) as {
-        clis: CLISnapshot[]
-      }
-      const saved = Object.fromEntries(state.clis.map((entry) => [entry.name, entry]))
-      expect([saved.fx?.mcp?.flags, saved.items?.openapi?.flags]).toEqual([false, false])
-      const restored = await Workspace.load(path, {}, {}, { fx: mcpConfig, items: apiConfig })
-      try {
-        const added = await restored.shell(`fx add-item '{"name": "pear"}'`)
-        const called = await restored.shell(`items replace-item '{"id__path": "a", "id": "x"}'`)
-        expect([added.exitCode, added.stdoutText]).toEqual([0, 'added pear\n'])
-        expect(called.exitCode).toBe(0)
-        expect((JSON.parse(called.stdoutText) as { body: string }).body).toBe('id=x')
-      } finally {
-        await restored.close()
-      }
-    } finally {
-      await mcpFake.close()
-      await apiFake.close()
-    }
-  })
-})
-
-describe('a CLI snapshot saved without flags', () => {
+describe('a source CLI snapshot', () => {
   it('loads back taking flags', async () => {
     const mcpFake = await servedMcp()
     const apiFake = await servedOpenapi()
@@ -1610,10 +1578,6 @@ describe('a CLI snapshot saved without flags', () => {
       ws.registerCli('items', await openapiCli(apiConfig), apiConfig)
       const state = await toStateDict(ws)
       await ws.close()
-      for (const entry of state.clis ?? []) {
-        delete entry.mcp?.flags
-        delete entry.openapi?.flags
-      }
       const [manifest, blobs] = splitManifestAndBlobs(state as unknown as Record<string, unknown>)
       const tar = await writeSnapshotTar(manifest, blobs)
       const restored = await Workspace.load(tar, {}, {}, { fx: mcpConfig, items: apiConfig })

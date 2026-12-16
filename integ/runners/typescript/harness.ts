@@ -41,6 +41,8 @@ const CASE_DIRS = [
   'console',
   'secrets',
   'turbofan',
+  'tools/mcp',
+  'tools/openapi',
 ]
 const ENC = new TextEncoder()
 const DEC = new TextDecoder('utf-8', { ignoreBOM: true })
@@ -171,13 +173,13 @@ export interface Target {
   // token. Only the github opener consults it.
   auth?: 'app'
   clis?: string[]
-  // 'yaml' builds the target's MCP CLIs through the workspace config
-  // loader, header auth; else in code, bearer. Only the mcp opener consults it.
-  cli_door?: 'yaml'
-  // The `flags` setting the target's MCP or OpenAPI CLIs install with; false
-  // takes one JSON object, and without it they take the default, one option
-  // per argument. Only the mcp and openapi openers consult it.
-  cli_flags?: boolean
+  // 'yaml' builds the target's MCP or OpenAPI CLIs through the workspace
+  // config loader, header auth; 'oauth' the same with the fakes' OAuth
+  // client; else in code, bearer.
+  cli_door?: 'yaml' | 'oauth'
+  // The CLIs a `cli_door: oauth` target installs with a wrong client
+  // secret, so a call shows the token endpoint's refusal.
+  oauth_refused?: string[]
   // Scope an installed account CLI to this mount's folder, so the CLI and
   // the mount are pointed at the same place.
   cli_scope?: string

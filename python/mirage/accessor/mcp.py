@@ -17,8 +17,15 @@ import contextvars
 import logging
 import zlib
 from collections import Counter
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Sequence,
+)
 from contextlib import asynccontextmanager
+from typing import TypeVar
 
 import httpx2
 from mcp import Client, types
@@ -27,6 +34,7 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
 
 from mirage.accessor.base import Accessor
+from mirage.core.api.grant import GrantTokenManager
 from mirage.core.mcp.config import MCPConfig
 from mirage.core.mcp.constants import (
     CONNECT_TIMEOUT,
@@ -36,13 +44,89 @@ from mirage.core.mcp.constants import (
     MAX_REPLY,
     REPLY_ENCODING,
     REPLY_TOO_LARGE,
+    SKILLS_EXTENSION,
     TIMEOUT,
 )
+from mirage.core.mcp.types import ListSkillsRequest, ListSkillsResult, Skill
 from mirage.io.gateway import live_egress
 from mirage.io.network import NetworkRule, network_bound, run_with_network
 from mirage.types import JsonValue
 
 logger = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
+_Page = TypeVar("_Page", bound=types.PaginatedResult)
+
+
+async def _every(
+    fetch: Callable[[str | None], Awaitable[_Page]],
+    items: Callable[[_Page], Sequence[_T]],
+    noun: str,
+) -> list[_T]:
+    """Every item of a paged list, ending where a page names no next
+    cursor, or repeats the page before it.
+
+    Args:
+        fetch (Callable[[str | None], Awaitable[_Page]]): one page, from
+            a cursor; None for the first.
+        items (Callable[[_Page], Sequence[_T]]): a page's items.
+        noun (str): what the list holds, for the error.
+
+    Raises:
+        ValueError: the list did not end within ``MAX_PAGES`` pages.
+    """
+    page = await fetch(None)
+    found = list(items(page))
+    pages = 1
+    while page.next_cursor:
+        if pages == MAX_PAGES:
+            raise ValueError(
+                f"the {noun} list did not end within {MAX_PAGES} pages"
+            )
+        cursor = page.next_cursor
+        previous, page = page, await fetch(cursor)
+        if page.next_cursor == cursor and items(page) == items(previous):
+            break
+        found += items(page)
+        pages += 1
+    return found
+
+
+async def _resource_templates(client: Client) -> list[types.ResourceTemplate]:
+    """Every resource template a connected client's server lists, page by
+    page; none from a server that does not implement the listing."""
+    try:
+        return await _every(
+            lambda cursor: client.list_resource_templates(cursor=cursor),
+            lambda page: page.resource_templates,
+            "resource template",
+        )
+    except MCPError as error:
+        if error.code != types.METHOD_NOT_FOUND:
+            raise
+        logger.debug("the server lists no resource templates")
+        return []
+
+
+async def _skills(client: Client) -> list[Skill]:
+    """Every skill a connected client's server lists with the skills
+    extension, page by page; none from a server that does not declare
+    it."""
+    declared = client.server_capabilities
+    if declared is None or SKILLS_EXTENSION not in (declared.extensions or {}):
+        return []
+    return await _every(
+        lambda cursor: client.session.send_request(
+            ListSkillsRequest(
+                params=None
+                if cursor is None
+                else types.PaginatedRequestParams(cursor=cursor)
+            ),
+            ListSkillsResult,
+        ),
+        lambda page: page.skills,
+        "skill",
+    )
 
 
 def answered(error: Exception) -> bool:
@@ -95,6 +179,32 @@ def refusal(error: BaseException) -> str | None:
         ),
         None,
     )
+
+
+class GrantAuth(httpx2.Auth):
+    """A grant's access token on every request to the server, renewed and
+    sent once more when the server answers 401.
+
+    Args:
+        grant (GrantTokenManager): where the tokens come from.
+    """
+
+    def __init__(self, grant: GrantTokenManager) -> None:
+        self.grant = grant
+
+    async def async_auth_flow(
+        self, request: httpx2.Request
+    ) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
+        request.headers["Authorization"] = (
+            f"Bearer {await self.grant.get_token()}"
+        )
+        response = yield request
+        if response.status_code == 401:
+            self.grant.expire()
+            request.headers["Authorization"] = (
+                f"Bearer {await self.grant.get_token()}"
+            )
+            yield request
 
 
 class CappedStream(httpx2.AsyncByteStream):
@@ -209,6 +319,11 @@ class MCPAccessor(Accessor):
         config (MCPConfig): the server's URL and auth.
         """
         self.config = config
+        self.grant = (
+            GrantTokenManager(config.oauth, resource=config.url)
+            if config.oauth is not None
+            else None
+        )
         self._owner: asyncio.Task[None] | None = None
         self._opened: asyncio.Future[Client] | None = None
         self._stop = asyncio.Event()
@@ -218,14 +333,23 @@ class MCPAccessor(Accessor):
         self._dropped: set[asyncio.Event] = set()
 
     def headers(self) -> dict[str, str]:
-        """The one header `auth` asks for; none without auth."""
+        """The configured headers, then the one `auth` asks for, which
+        replaces a configured header of the same name in any case."""
+        headers = {
+            name: value.get_secret_value()
+            for name, value in (self.config.headers or {}).items()
+        }
         auth = self.config.auth
         if auth is None:
-            return {}
+            return headers
         token = auth.token.get_secret_value()
-        if auth.type == "bearer":
-            return {"Authorization": f"Bearer {token}"}
-        return {str(auth.name): token}
+        name, value = (
+            ("Authorization", f"Bearer {token}")
+            if auth.type == "bearer"
+            else (str(auth.name), token)
+        )
+        kept = {k: v for k, v in headers.items() if k.lower() != name.lower()}
+        return {**kept, name: value}
 
     @asynccontextmanager
     async def session(
@@ -255,6 +379,7 @@ class MCPAccessor(Accessor):
             hooks["request"] = [bounded]
         async with httpx2.AsyncClient(
             headers={"Accept-Encoding": "identity", **self.headers()},
+            auth=None if self.grant is None else GrantAuth(self.grant),
             event_hooks=hooks,
             # Outlasts discover plus a request, so a stall ends as the SDK's timeout.
             timeout=httpx2.Timeout(
@@ -271,32 +396,88 @@ class MCPAccessor(Accessor):
             ) as client:
                 yield client
 
-    async def list_tools(self) -> tuple[str, list[types.Tool]]:
-        """The server's title and every tool it lists, page by page,
-        all its pages held to one reply cap and one ``TIMEOUT``, which
-        also bounds ending the session."""
+    async def list_tools(
+        self,
+    ) -> tuple[str, list[types.Tool], frozenset[str]]:
+        """The server's title, every tool it lists, page by page, and the
+        capabilities it declares among ``tools``, ``resources`` and
+        ``prompts``; a server that declares resources or prompts but no
+        tools lists none. All its
+        pages are held to one reply cap and one ``TIMEOUT``, which also
+        bounds ending the session."""
         deadline = asyncio.get_running_loop().time() + TIMEOUT
         async with (
             asyncio.timeout_at(deadline),
             self.session(shared=True, deadline=deadline) as client,
         ):
-            page = await client.list_tools()
-            tools = list(page.tools)
-            pages = 1
-            while page.next_cursor:
-                if pages == MAX_PAGES:
-                    raise ValueError(
-                        f"the tool list did not end within {MAX_PAGES} pages"
-                    )
-                cursor = page.next_cursor
-                previous, page = page, await client.list_tools(cursor=cursor)
-                if page.next_cursor == cursor and page.tools == previous.tools:
-                    break
-                tools += page.tools
-                pages += 1
+            declared = client.server_capabilities
+            offers = frozenset(
+                name
+                for name in ("tools", "resources", "prompts")
+                if getattr(declared, name, None) is not None
+            )
+            tools: list[types.Tool] = []
+            if "tools" in offers or not offers:
+                tools = await _every(
+                    lambda cursor: client.list_tools(cursor=cursor),
+                    lambda page: page.tools,
+                    "tool",
+                )
             info = client.server_info
             title = (info.title or info.name) if info is not None else ""
-            return title, tools
+            return title, tools, offers
+
+    async def list_resources(self) -> list[types.Resource]:
+        """Every resource the server lists, page by page."""
+        return await self._use(
+            lambda client: _every(
+                lambda cursor: client.list_resources(cursor=cursor),
+                lambda page: page.resources,
+                "resource",
+            )
+        )
+
+    async def list_resource_templates(self) -> list[types.ResourceTemplate]:
+        """Every resource template the server lists, page by page; none
+        from a server that does not implement the listing."""
+        return await self._use(_resource_templates)
+
+    async def list_skills(self) -> list[Skill]:
+        """Every skill the server lists with the skills extension
+        (SEP-2640), page by page; none from a server that does not
+        declare it."""
+        return await self._use(_skills)
+
+    async def read_resource(self, uri: str) -> types.ReadResourceResult:
+        """Read one resource by its URI.
+
+        Args:
+            uri (str): the resource's URI.
+        """
+        return await self._use(lambda client: client.read_resource(uri))
+
+    async def list_prompts(self) -> list[types.Prompt]:
+        """Every prompt the server lists, page by page."""
+        return await self._use(
+            lambda client: _every(
+                lambda cursor: client.list_prompts(cursor=cursor),
+                lambda page: page.prompts,
+                "prompt",
+            )
+        )
+
+    async def get_prompt(
+        self, name: str, arguments: dict[str, str]
+    ) -> types.GetPromptResult:
+        """Fill one prompt with its arguments.
+
+        Args:
+            name (str): the prompt's name.
+            arguments (dict[str, str]): its arguments, each a string.
+        """
+        return await self._use(
+            lambda client: client.get_prompt(name, arguments)
+        )
 
     async def _own(
         self, opened: "asyncio.Future[Client]", stop: asyncio.Event
@@ -349,17 +530,25 @@ class MCPAccessor(Accessor):
             name (str): the tool's MCP name.
             arguments (dict[str, JsonValue]): its arguments object.
         """
+        return await self._use(
+            lambda client: client.call_tool(name, arguments)
+        )
+
+    async def _use(self, use: Callable[[Client], Awaitable[_T]]) -> _T:
+        """Run ``use`` on the kept client, unless a network policy listens
+        to the calling session or it is held to another rule, when on a
+        session of its own."""
         opened = None
         if not any(egress.hooked for egress in live_egress()):
             opened = self._kept(network_bound())
         if opened is None:
             async with self.session() as client:
-                return await client.call_tool(name, arguments)
+                return await use(client)
         stop = self._stop
         self._calls[stop] += 1
         try:
             client = await asyncio.shield(opened)
-            return await client.call_tool(name, arguments)
+            return await use(client)
         except Exception as error:
             if not answered(error):
                 self._dropped.add(stop)
@@ -374,8 +563,10 @@ class MCPAccessor(Accessor):
 
     async def close(self) -> None:
         """Close the kept client and any dropped one, waiting for their
-        owners to let go."""
+        owners to let go, then the grant's pool."""
         for stop in (self._stop, *self._dropped):
             stop.set()
         self._dropped.clear()
         await asyncio.gather(*self._owners)
+        if self.grant is not None:
+            await self.grant.close()

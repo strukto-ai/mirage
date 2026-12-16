@@ -28,3 +28,17 @@ INFLATED = frozenset({"gzip", "x-gzip", "deflate"})
 # Bytes inflated from a reply at a time.
 INFLATE_CHUNK = 64 * 1024
 REPLY_ENCODING = "MCP server reply uses an encoding the client cannot read"
+# The mount's two top directories: every resource but a skill's by its URI,
+# and each skill (a `skill://` resource) by its name.
+RESOURCES_DIR = "resources"
+SKILLS_DIR = "skills"
+SKILL_SCHEME = "skill"
+# The capability a server declares to answer `skills/list` (SEP-2640).
+SKILLS_EXTENSION = "io.modelcontextprotocol/skills"
+# Names a URI part takes that it cannot keep as written: an empty part, the
+# part of a URI that is not a path, a resource that is also a directory's
+# own bytes, and the query and fragment, kept on the last part.
+EMPTY = "~empty"
+OPAQUE = "~opaque"
+VALUE = "~value"
+SUFFIX = "~suffix"

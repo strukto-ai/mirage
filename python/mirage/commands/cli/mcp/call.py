@@ -12,18 +12,24 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import base64
+import binascii
+import logging
+import re
 from collections.abc import Iterator
 
 from mcp import types
 
-from mirage.accessor.mcp import MCPAccessor, refusal, timed_out
+from mirage.accessor.mcp import MCPAccessor, answered, refusal, timed_out
 from mirage.commands.cli.operand import flag_object, json_object
 from mirage.commands.cli.types import FlagInput
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.render.json import compact_json_text
 from mirage.io.types import IOResult
-from mirage.types import PathSpec
+from mirage.types import JsonValue, PathSpec
+
+logger = logging.getLogger(__name__)
 
 
 def causes(error: BaseException) -> Iterator[str]:
@@ -48,28 +54,117 @@ def command_name(tool_name: str) -> str:
     return tool_name.replace("_", "-")
 
 
-def render(result: types.CallToolResult) -> str:
-    """A tool's answer as text: text blocks as they are, others as JSON.
+def _decoded(data: str) -> bytes | None:
+    """Base64 text as bytes, ASCII whitespace and missing padding allowed;
+    None for text that is not base64."""
+    plain = re.sub(r"[\t\n\f\r ]", "", data)
+    try:
+        return base64.b64decode(plain + "=" * (-len(plain) % 4), validate=True)
+    except (binascii.Error, ValueError):
+        logger.debug("a block's data is not base64; shown as JSON")
+        return None
+
+
+def _binary(block: types.ContentBlock) -> bytes | None:
+    """An image, audio or embedded blob block's bytes; None for any other."""
+    if isinstance(block, (types.ImageContent, types.AudioContent)):
+        return _decoded(block.data)
+    if isinstance(block, types.EmbeddedResource) and isinstance(
+        block.resource, types.BlobResourceContents
+    ):
+        return _decoded(block.resource.blob)
+    return None
+
+
+def shown(block: types.ContentBlock) -> str:
+    """One block of a result read with others: text as it is, an embedded
+    text resource as its text, a binary block as a note of its kind, type
+    and size, anything else as compact JSON.
+
+    Args:
+        block (types.ContentBlock): the block.
+    """
+    if isinstance(block, types.TextContent):
+        return block.text
+    if isinstance(block, types.EmbeddedResource) and isinstance(
+        block.resource, types.TextResourceContents
+    ):
+        return block.resource.text
+    data = _binary(block)
+    if data is None:
+        return compact_json_text(
+            block.model_dump(mode="json", by_alias=True, exclude_none=True)
+        )
+    if isinstance(block, types.EmbeddedResource):
+        about = [block.type, str(block.resource.uri), block.resource.mime_type]
+    else:
+        about = [block.type, block.mime_type]
+    named = ", ".join(part for part in about[1:] if part)
+    return f"[{about[0]}: {named}, {len(data)} bytes]"
+
+
+def render(result: types.CallToolResult) -> bytes:
+    """A tool's answer as bytes: one image, audio or blob block alone as
+    its decoded bytes, so a redirect saves the file; else each block on
+    its own line (text as it is, an embedded text resource as its text, a
+    binary block as a one-line note of its type and size, anything else as
+    compact JSON), and the structured content when there is no block.
 
     Args:
         result (types.CallToolResult): what the tool returned.
     """
-    parts = [
-        block.text
-        if block.type == "text"
-        else compact_json_text(
-            block.model_dump(mode="json", by_alias=True, exclude_none=True)
-        )
-        for block in result.content
-    ]
+    if len(result.content) == 1:
+        data = _binary(result.content[0])
+        if data is not None:
+            return data
+    parts = [shown(block) for block in result.content]
     if not parts and result.structured_content is not None:
         parts.append(compact_json_text(result.structured_content))
     text = "\n".join(parts)
-    return text if not text or text.endswith("\n") else text + "\n"
+    return (text if not text or text.endswith("\n") else text + "\n").encode()
 
 
 def _refuse(message: str, code: int) -> tuple[None, IOResult]:
     return None, IOResult(exit_code=code, stderr=f"{message}\n".encode())
+
+
+def _sorted(value: JsonValue) -> JsonValue:
+    if isinstance(value, dict):
+        return {key: _sorted(value[key]) for key in sorted(value)}
+    if isinstance(value, list):
+        return [_sorted(item) for item in value]
+    return value
+
+
+def listed(items: list[JsonValue]) -> bytes:
+    """Listed items as one compact JSON object a line, keys sorted at
+    every level, so a line reads the same whichever order a server or SDK
+    keeps them in.
+
+    Args:
+        items (list[JsonValue]): the items, each as JSON.
+    """
+    return "".join(
+        f"{compact_json_text(_sorted(item))}\n" for item in items
+    ).encode()
+
+
+def failed(command: str, error: Exception) -> tuple[None, IOResult]:
+    """Exit 1 for a request the server did not answer: it timed out, its
+    reply was refused, or the server failed it, each cause named; a
+    refusal the server answered in its own words.
+
+    Args:
+        command (str): the subcommand, which the message opens with.
+        error (Exception): what the request raised.
+    """
+    if timed_out(error):
+        return _refuse(f"{command}: MCP server timed out", 1)
+    refused = refusal(error)
+    if refused is not None:
+        return _refuse(f"{command}: {refused}", 1)
+    reason = str(error) if answered(error) else "; ".join(causes(error))
+    return _refuse(f"{command}: MCP server failed: {reason}", 1)
 
 
 async def call_tool(
@@ -104,14 +199,8 @@ async def call_tool(
     try:
         result = await accessor.call_tool(tool, arguments)
     except Exception as error:
-        if timed_out(error):
-            return _refuse(f"{command}: MCP server timed out", 1)
-        refused = refusal(error)
-        if refused is not None:
-            return _refuse(f"{command}: {refused}", 1)
-        reason = "; ".join(causes(error))
-        return _refuse(f"{command}: MCP server failed: {reason}", 1)
-    out = render(result).encode()
+        return failed(command, error)
+    out = render(result)
     if result.is_error:
         stderr = out or f"{command}: the tool reported an error\n".encode()
         return None, IOResult(exit_code=1, stderr=stderr)

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { randomUUID } from 'node:crypto'
-import { createServer, type ServerResponse } from 'node:http'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { gzipSync } from 'node:zlib'
 import {
@@ -23,7 +23,8 @@ import {
   type Tool,
   WebStandardStreamableHTTPServerTransport,
 } from '@modelcontextprotocol/server'
-import { MAX_REPLY } from '../../src/core/mcp/constants.ts'
+import * as z from 'zod'
+import { MAX_REPLY, SKILLS_EXTENSION } from '../../src/core/mcp/constants.ts'
 
 export const TOKEN = 'fixture-token'
 export const API_KEY = 'fixture-key'
@@ -82,6 +83,10 @@ export interface FakeMCP {
   oversized: Record<string, string>
   /** `tools/call` is answered with the text `inflated`, gzip-compressed and labelled with this content encoding. */
   encoding: string | null
+  /** Access tokens `/token` hands out first, in order, before `TOKEN`; one that is not `TOKEN` is refused. */
+  issue: string[]
+  /** Each token request's form body, as sent. */
+  grants: string[]
   /** Bytes of `_meta` padding in that answer, which no rendering prints. */
   padding: number
   close: () => Promise<void>
@@ -121,9 +126,111 @@ function sortedJson(value: unknown): string {
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}: ${sortedJson(v)}`).join(', ')}}`
 }
 
-function mcpServer(fake: FakeMCP, tools: Tool[]): McpServer {
+/** The PNG blob `items://logo.png` serves, and the image `summarize` answers with. */
+export const LOGO = 'iVBORw=='
+
+/**
+ * What a server served with `skills` answers to `skills/list` (SEP-2640), and
+ * reads: one skill with a supporting file that no resource listing names,
+ * one at a nested path whose files the server does not list. Mirrors
+ * Python's `SKILL_TEXTS` and `SKILLS`.
+ */
+export const SKILL_TEXTS: Record<string, string> = {
+  'skill://triage/SKILL.md': '# triage\n',
+  'skill://triage/notes/labels.md': 'bug\n',
+  'skill://acme/billing/refunds/SKILL.md': '# refunds\n',
+}
+
+export const SKILLS = [
+  {
+    uri: 'skill://triage/SKILL.md',
+    resources: ['skill://triage/SKILL.md', 'skill://triage/notes/labels.md'].map((uri) => ({
+      uri,
+      size: (SKILL_TEXTS[uri] ?? '').length,
+    })),
+  },
+  { uri: 'skill://acme/billing/refunds/SKILL.md', resources: 'dynamic' },
+]
+
+/**
+ * Serve two resources (one text, one a PNG blob), a template and one prompt
+ * beside the tools. Mirrors Python's `served_mcp(catalog=True)`.
+ */
+function catalog(server: McpServer): void {
+  server.server.registerCapabilities({ resources: {}, prompts: {} })
+  server.server.setRequestHandler('resources/list', () => ({
+    resources: [
+      { uri: 'items://catalog/apple.txt', name: 'apple', mimeType: 'text/plain', size: 6 },
+      { uri: 'items://logo.png', name: 'logo', mimeType: 'image/png' },
+    ],
+  }))
+  server.server.setRequestHandler('resources/templates/list', () => ({
+    resourceTemplates: [{ uriTemplate: 'items://catalog/{name}.txt', name: 'item' }],
+  }))
+  server.server.setRequestHandler('resources/read', (request) => {
+    const uri = request.params.uri
+    if (uri === 'items://logo.png') {
+      return { contents: [{ uri, mimeType: 'image/png', blob: LOGO }] }
+    }
+    const skill = SKILL_TEXTS[uri]
+    if (skill !== undefined) return { contents: [{ uri, mimeType: 'text/markdown', text: skill }] }
+    if (uri.startsWith('items://catalog/')) {
+      const name = uri.slice('items://catalog/'.length).replace(/\.txt$/, '')
+      return { contents: [{ uri, mimeType: 'text/plain', text: `${name}!\n` }] }
+    }
+    throw new ProtocolError(ProtocolErrorCode.InvalidParams, `no resource ${uri}`)
+  })
+  server.server.setRequestHandler('prompts/list', () => ({
+    prompts: [
+      {
+        name: 'summarize',
+        description: 'Summarize an item.',
+        arguments: [{ name: 'item', required: true }, { name: 'tone' }],
+      },
+    ],
+  }))
+  server.server.setRequestHandler('prompts/get', (request) => {
+    const given = request.params.arguments ?? {}
+    if (request.params.name !== 'summarize' || given.item === undefined) {
+      throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'summarize takes an item')
+    }
+    return {
+      messages: [
+        {
+          role: 'user' as const,
+          content: {
+            type: 'text' as const,
+            text: `Summarize ${given.item}, ${given.tone ?? 'plain'}.`,
+          },
+        },
+        {
+          role: 'assistant' as const,
+          content: { type: 'image' as const, data: LOGO, mimeType: 'image/png' },
+        },
+      ],
+    }
+  })
+}
+
+function mcpServer(fake: FakeMCP, tools: Tool[], served = false, skills = false): McpServer {
   const server = new McpServer({ name: 'fixture', title: TITLE, version: '1.0.0' })
   server.server.registerCapabilities({ tools: {} })
+  if (served || skills) catalog(server)
+  if (skills) {
+    server.server.registerCapabilities({ extensions: { [SKILLS_EXTENSION]: {} } })
+    // One skill a page, so a listing reads every page.
+    server.server.setRequestHandler(
+      'skills/list',
+      { params: z.looseObject({ cursor: z.string().optional() }) },
+      (params) => {
+        const start = Number(params.cursor ?? '0')
+        return {
+          skills: SKILLS.slice(start, start + 1),
+          ...(start + 1 < SKILLS.length ? { nextCursor: String(start + 1) } : {}),
+        }
+      },
+    )
+  }
   server.server.setRequestHandler('tools/list', async (request) => {
     await new Promise((resolve) => setTimeout(resolve, fake.pageDelay))
     const cursor = request.params?.cursor
@@ -191,6 +298,48 @@ function flood(res: ServerResponse, contentType: string): void {
   more()
 }
 
+/** The OAuth client the fixture's token endpoint takes, as basic auth. */
+export const OAUTH_CLIENT = 'fixture-client:fixture-secret'
+
+/**
+ * Answer the OAuth paths: the server's resource metadata, the authorization
+ * server's metadata, and a client-credentials token endpoint; false for any
+ * other path. Mirrors Python's `_oauth`.
+ */
+function oauthRoute(
+  fake: FakeMCP,
+  req: IncomingMessage,
+  res: ServerResponse,
+  header: (name: string) => string,
+): boolean {
+  const origin = `http://${header('host')}`
+  const path = (req.url ?? '/').split('?')[0]
+  const json = (status: number, value: unknown): void => {
+    res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value))
+  }
+  if (path === '/.well-known/oauth-protected-resource/mcp') {
+    json(200, { resource: `${origin}/mcp`, authorization_servers: [origin] })
+    return true
+  }
+  if (path === '/.well-known/oauth-authorization-server') {
+    json(200, { issuer: origin, token_endpoint: `${origin}/token` })
+    return true
+  }
+  if (path !== '/token') return false
+  const chunks: Buffer[] = []
+  req.on('data', (chunk: Buffer) => chunks.push(chunk))
+  req.on('end', () => {
+    fake.grants.push(Buffer.concat(chunks).toString())
+    const basic = header('authorization').replace(/^Basic /, '')
+    if (Buffer.from(basic, 'base64').toString() !== OAUTH_CLIENT) {
+      json(401, { error: 'invalid_client' })
+      return
+    }
+    json(200, { access_token: fake.issue.shift() ?? TOKEN, token_type: 'bearer', expires_in: 3600 })
+  })
+  return true
+}
+
 /**
  * Serve the fixture MCP server over streamable HTTP on a free port.
  *
@@ -199,7 +348,11 @@ function flood(res: ServerResponse, contentType: string): void {
  * 2025 handshake with an MCP session per client, as hosted servers do.
  * Mirrors Python's `tests/fixtures/mcp_server.py` with `legacy=True`.
  */
-export async function servedMcp(tools: Tool[] = TOOLS): Promise<FakeMCP> {
+export async function servedMcp(
+  tools: Tool[] = TOOLS,
+  served = false,
+  skills = false,
+): Promise<FakeMCP> {
   const fake: FakeMCP = {
     url: '',
     requests: [],
@@ -213,6 +366,8 @@ export async function servedMcp(tools: Tool[] = TOOLS): Promise<FakeMCP> {
     down: false,
     oversized: {},
     encoding: null,
+    issue: [],
+    grants: [],
     padding: 0,
     close: () => Promise.resolve(),
   }
@@ -230,7 +385,7 @@ export async function servedMcp(tools: Tool[] = TOOLS): Promise<FakeMCP> {
             sessions.delete(id)
           },
         })
-      await mcpServer(fake, tools).connect(opened)
+      await mcpServer(fake, tools, served, skills).connect(opened)
       transport = opened
     }
     return transport.handleRequest(request)
@@ -240,6 +395,7 @@ export async function servedMcp(tools: Tool[] = TOOLS): Promise<FakeMCP> {
       const value = req.headers[name]
       return Array.isArray(value) ? value.join(', ') : (value ?? '')
     }
+    if (oauthRoute(fake, req, res, header)) return
     const session = header('mcp-session-id')
     const entry = {
       method: req.method ?? '',

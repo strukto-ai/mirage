@@ -135,7 +135,8 @@ export interface CLISnapshot {
       annotations: Record<string, JsonValue>
       definition?: Record<string, JsonValue>
     }[]
-    flags?: boolean
+    resources?: boolean
+    prompts?: boolean
   }
   /** The operations an OpenAPI install was built from, so a load rebuilds it without the spec. */
   openapi?: {
@@ -147,10 +148,9 @@ export interface CLISnapshot {
       method: string
       path: string
       input_schema: Record<string, JsonValue>
-      bindings: [string, string, string, string | null, boolean][]
+      bindings: [string, string, string, string | null, boolean, (string | null)?][]
       body: string | null
     }[]
-    flags?: boolean
   }
   /** The text of the file a functions install was built from, so a load rebuilds it without the file. */
   functions?: string

@@ -22,8 +22,7 @@ from urllib.parse import unquote
 import yaml
 
 from mirage.core.openapi.constants import (
-    FORM_MEDIA,
-    JSON_MEDIA,
+    COOKIE_NAME,
     LITERAL_KEYS,
     MAP_KEYS,
     MAX_OPERATIONS,
@@ -37,6 +36,7 @@ from mirage.core.openapi.constants import (
 )
 from mirage.core.openapi.errors import OpenAPISpecError
 from mirage.core.openapi.form import is_form
+from mirage.core.openapi.media import base_of, body_kind
 from mirage.core.openapi.types import (
     Location,
     OpenAPIBinding,
@@ -247,7 +247,7 @@ def _command_of(
         )
         if part
     )
-    if not str(op.get("description") or "").strip():
+    if not text:
         return "no description"
     if _own_servers(document, item, op, base_url):
         return "names its own servers"
@@ -256,6 +256,7 @@ def _command_of(
         body = _expand(document, op.get("requestBody") or {}, (), budget)
     except _TooLarge as error:
         return str(error)
+    params += _undeclared(path, params)
     content = body.get("content") or {}
     if (
         method.upper() in ("GET", "HEAD")
@@ -420,14 +421,81 @@ def _params_of(
     ]
 
 
+def _undeclared(
+    path: str, params: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """A required string path parameter for each placeholder the spec's
+    path holds but no parameter declares, as LangSmith's ``{owner}``:
+    the call cannot be made without a value for it.
+
+    Args:
+        path (str): the path template.
+        params (list[dict[str, Any]]): the declared parameters.
+    """
+    declared = {str(p.get("name")) for p in params if p.get("in") == "path"}
+    return [
+        {
+            "name": placeholder,
+            "in": "path",
+            "required": True,
+            "schema": {"type": "string"},
+            "description": f"The {{{placeholder}}} part of the path.",
+        }
+        for placeholder in dict.fromkeys(re.findall(r"\{([^}]+)\}", path))
+        if placeholder not in declared
+    ]
+
+
 def _media_of(content: Mapping[str, Any]) -> tuple[str, Any] | None:
-    for media, value in content.items():
-        base = media.split(";")[0].strip().lower()
-        if base in (JSON_MEDIA, "text/json", FORM_MEDIA) or base.endswith(
-            "+json"
-        ):
-            return media, value
+    """The body media type the CLI sends: JSON or a form first, then
+    multipart, then the first of any other type, whose bytes come from
+    standard input."""
+    for wanted in (("json", "form"), ("multipart",), ("raw",)):
+        for media, value in content.items():
+            if body_kind(media) in wanted:
+                return media, value
     return None
+
+
+def _param_content(param: Mapping[str, Any]) -> tuple[str, Any] | None:
+    """A parameter written as ``content``: its one media type and that
+    type's entry; None for one written with a schema."""
+    content = param.get("content")
+    if not isinstance(content, Mapping) or len(content) != 1:
+        return None
+    media, value = next(iter(content.items()))
+    return str(media), value
+
+
+def _part_type(encoding: Any) -> str | None:
+    """The first concrete media type a multipart field's ``encoding``
+    names (``contentType`` may list several, or a range such as
+    ``image/*``), if any."""
+    listed = _doc_of(encoding).get("contentType")
+    for media in str(listed or "").split(","):
+        media = media.strip()
+        if media and "*" not in media:
+            return media
+    return None
+
+
+def _is_file(schema: Any) -> bool:
+    """Whether a multipart property is a file: a binary string
+    (``format: binary``, or 3.1's ``contentMediaType`` with no
+    ``contentEncoding``), or a list of them; a 3.1 type list that also
+    allows ``null`` reads as its one other type."""
+    if not isinstance(schema, Mapping):
+        return False
+    kind = schema.get("type", "string")
+    if isinstance(kind, list):
+        others = [item for item in kind if item != "null"]
+        kind = others[0] if len(others) == 1 else None
+    if kind == "array":
+        return _is_file(schema.get("items"))
+    return kind == "string" and (
+        schema.get("format") == "binary"
+        or ("contentMediaType" in schema and "contentEncoding" not in schema)
+    )
 
 
 def _unsendable(
@@ -455,20 +523,27 @@ def _unsendable(
             return (
                 f"parameter {name!r} is not in path, query, header or cookie"
             )
-        if param.get("in") == "cookie":
-            return f"cookie parameter {name!r}"
+        if param.get("in") == "cookie" and not re.fullmatch(COOKIE_NAME, name):
+            return f"cookie parameter {name!r} is not a cookie name"
         if "content" in param:
-            return f"parameter {name!r} in {param['in']} is written as content"
+            written = _param_content(param)
+            if written is None:
+                return (
+                    f"parameter {name!r} in {param['in']} is written as "
+                    "content of other than one media type"
+                )
+            if body_kind(written[0]) != "json" and not base_of(
+                written[0]
+            ).startswith("text/"):
+                return (
+                    f"parameter {name!r} in {param['in']} is written as "
+                    f"{written[0]}"
+                )
+            continue
         style, _ = _style_of(param)
         if style not in STYLES[param["in"]]:
             return f"parameter {name!r} in {param['in']} uses style {style!r}"
-    named = {p["name"] for p in params if p["in"] == "path"}
-    for placeholder in re.findall(r"\{([^}]+)\}", path):
-        if placeholder not in named:
-            return f"path placeholder {placeholder!r} has no path parameter"
     media = _media_of(content)
-    if content and media is None:
-        return f"{next(iter(content))} body"
     if media is not None and method.upper() in ("GET", "HEAD"):
         schema = _doc_of((media[1] or {}).get("schema"))
         if not (
@@ -478,6 +553,9 @@ def _unsendable(
             and schema.get("additionalProperties") is False
         ):
             return f"body on {method.upper()}"
+    if media is not None and body_kind(media[0]) == "multipart":
+        if not _flattens(_doc_of((media[1] or {}).get("schema"))):
+            return "multipart body that is not an object of named fields"
     if media is not None and is_form(media[0]):
         schema = _doc_of((media[1] or {}).get("schema"))
         if schema.get("type", "object") != "object":
@@ -518,8 +596,14 @@ def _flattens(schema: Mapping[str, Any]) -> bool:
 
 
 def _style_of(param: Mapping[str, Any]) -> tuple[str, bool]:
+    """How a parameter's value is written, and whether a list or object
+    spreads; ``json`` for one written as JSON ``content``."""
+    written = _param_content(param)
+    if written is not None and body_kind(written[0]) == "json":
+        return "json", False
     style = str(
-        param.get("style") or ("form" if param["in"] == "query" else "simple")
+        param.get("style")
+        or ("form" if param["in"] in ("query", "cookie") else "simple")
     )
     return style, bool(param.get("explode", style == "form"))
 
@@ -540,7 +624,14 @@ def _operation(
     }
     entries: list[_Entry] = []
     for param in params:
-        schema = _doc_of(param.get("schema"))
+        written = _param_content(param)
+        schema = _doc_of(
+            param.get("schema")
+            if written is None
+            else (written[1] or {}).get("schema")
+        )
+        if written is not None and body_kind(written[0]) != "json":
+            schema = {"type": "string"}
         if param.get("description"):
             schema["description"] = param["description"]
         entries.append(
@@ -557,7 +648,17 @@ def _operation(
     if media is not None and is_form(media[0]):
         for prop, encoding in ((media[1] or {}).get("encoding") or {}).items():
             styles[("body", prop)] = _style_of({"in": "query", **encoding})
-    if media is not None:
+    part_types: dict[str, str] = {}
+    if media is not None and body_kind(media[0]) == "multipart":
+        schema = _doc_of((media[1] or {}).get("schema"))
+        encodings = _doc_of((media[1] or {}).get("encoding"))
+        for prop, value in schema["properties"].items():
+            if _is_file(value):
+                styles[("body", prop)] = ("file", False)
+            part_type = _part_type(encodings.get(prop))
+            if part_type is not None:
+                part_types[prop] = part_type
+    if media is not None and body_kind(media[0]) != "raw":
         schema = _doc_of((media[1] or {}).get("schema"))
         needed = bool(body.get("required"))
         if _flattens(schema):
@@ -569,7 +670,10 @@ def _operation(
         else:
             entries.append(("body", "body_whole", "body", schema, needed))
     if openapi_30:
-        for _, location, _, prop, _ in entries:
+        for _, location, own, prop, _ in entries:
+            if styles.get((location, own), (None, False))[0] == "file":
+                prop.pop("nullable", None)
+                continue
             _normalize_v30(
                 prop, location in ("body", "body_whole") and not is_form(kind)
             )
@@ -597,6 +701,18 @@ def _operation(
     ]
     if required_keys:
         input_schema["required"] = required_keys
+    bindings: list[OpenAPIBinding] = []
+    for key, location, own, _, _ in entries:
+        style, explode = styles.get(
+            (location, own),
+            ("form", True)
+            if location == "body" and is_form(kind)
+            else (None, False),
+        )
+        content_type = part_types.get(own) if location == "body" else None
+        bindings.append(
+            OpenAPIBinding(key, location, own, style, explode, content_type)
+        )
     return OpenAPIOperation(
         name=name,
         operation_id=operation_id,
@@ -604,20 +720,7 @@ def _operation(
         method=method.upper(),
         path=path,
         input_schema=input_schema,
-        bindings=tuple(
-            OpenAPIBinding(
-                key,
-                location,
-                own,
-                *styles.get(
-                    (location, own),
-                    ("form", True)
-                    if location == "body" and is_form(kind)
-                    else (None, False),
-                ),
-            )
-            for key, location, own, _, _ in entries
-        ),
+        bindings=tuple(bindings),
         body=kind,
     )
 

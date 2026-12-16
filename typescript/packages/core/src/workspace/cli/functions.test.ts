@@ -981,6 +981,10 @@ print((await mcp__west__list_items())["content"][0]["text"])
       ['mcp__items__list_items', ['items', 'list-items']],
       ['mcp__items__create_item', ['items', 'create-item']],
       ['mcp__items__replace_item', ['items', 'replace-item']],
+      ['mcp__items__upload', ['items', 'upload']],
+      ['mcp__items__set_avatar', ['items', 'set-avatar']],
+      ['mcp__items__put_blob', ['items', 'put-blob']],
+      ['mcp__items__list_pages', ['items', 'list-pages']],
     ])
     expect(functions[1]?.line({ name: 'pear', tags: ['a'] })).toBe(
       'items create-item --name=pear --tags=a',

@@ -1,0 +1,800 @@
+{
+  "cases": [
+    {
+      "id": "mcp_help",
+      "seq": 571000,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items --help",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: items [-h] {list-items,add-item,fail-always,echo-args,repeat-x,echo-query,paint,snapshot,describe-logo,list-resources,read-resource,list-prompts,get-prompt} ...\n\nInteg Items\n\ncommands:\n  list-items      List the items.\n  add-item        Add an item.\n  fail-always     Always fails.\n  echo-args       Echo the arguments back.\n  repeat-x        Answer with x repeated count times.\n  echo-query      Echo one query or several back.\n  paint           Paint an item; its schema is a $ref and an allOf, as Pydantic writes them.\n  snapshot        Answer with a PNG image alone.\n  describe-logo   Answer with text, the logo image and an embedded text resource.\n  list-resources  List the server's resources and resource templates, one JSON object a line.\n  read-resource   Read one resource by its URI: a listed one, or a template filled in.\n  list-prompts    List the server's prompts and the arguments each takes, one JSON object a line.\n  get-prompt      Fill one prompt and print its messages.\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as flags, except echo-args, which takes a single JSON string; a subcommand's --help shows its usage.\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_read_tool",
+      "seq": 571002,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items list-items",
+      "expect": {
+        "exit": 0,
+        "stdout": "apple\nbanana\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_no_operand_sends_an_empty_object",
+      "seq": 571004,
+      "targets": [
+        "cli-mcp"
+      ],
+      "command": "items echo-args",
+      "expect": {
+        "exit": 0,
+        "stdout": "{}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_arguments_pass_verbatim",
+      "seq": 571005,
+      "targets": [
+        "cli-mcp"
+      ],
+      "command": "items echo-args '{\"b\": [1, 2], \"a\": \"x\"}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"a\":\"x\",\"b\":[1,2]}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_bad_json_exits_2",
+      "seq": 571006,
+      "targets": [
+        "cli-mcp"
+      ],
+      "command": "items echo-args '{nope'",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "echo-args: invalid JSON\n"
+      }
+    },
+    {
+      "id": "mcp_non_finite_json_exits_2",
+      "seq": 571013,
+      "targets": [
+        "cli-mcp"
+      ],
+      "command": "items echo-args '{\"n\": NaN}'",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "echo-args: invalid JSON\n"
+      }
+    },
+    {
+      "id": "mcp_overflowing_number_exits_2",
+      "seq": 571014,
+      "targets": [
+        "cli-mcp"
+      ],
+      "command": "items echo-args '{\"n\": 1e999}'",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "echo-args: invalid JSON\n"
+      }
+    },
+    {
+      "id": "mcp_overflowing_integer_exits_2",
+      "seq": 571015,
+      "targets": [
+        "cli-mcp"
+      ],
+      "command": "items echo-args '{\"n\": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000}'",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "echo-args: invalid JSON\n"
+      }
+    },
+    {
+      "id": "mcp_a_float_passes_through",
+      "seq": 571016,
+      "targets": [
+        "cli-mcp"
+      ],
+      "command": "items echo-args '{\"n\": 1.5}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"n\":1.5}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_non_object_json_exits_2",
+      "seq": 571007,
+      "targets": [
+        "cli-mcp"
+      ],
+      "command": "items echo-args '[1]'",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "echo-args: JSON must be an object\n"
+      }
+    },
+    {
+      "id": "mcp_two_operands_exit_2",
+      "seq": 571008,
+      "targets": [
+        "cli-mcp"
+      ],
+      "command": "items echo-args '{}' '{}'",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "echo-args: takes one JSON object\n"
+      }
+    },
+    {
+      "id": "mcp_tool_error_exits_1",
+      "seq": 571009,
+      "targets": [
+        "cli-mcp"
+      ],
+      "command": "items fail-always",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "boom\n"
+      }
+    },
+    {
+      "id": "mcp_unknown_tool",
+      "seq": 571010,
+      "targets": [
+        "cli-mcp"
+      ],
+      "command": "items nope",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "items: 'nope' is not a items command. See 'items --help'.\n"
+      }
+    },
+    {
+      "id": "mcp_profile_denies_a_tool_by_name",
+      "seq": 571011,
+      "targets": [
+        "cli-mcp"
+      ],
+      "session": "guarded",
+      "command": "items add-item --name x",
+      "expect": {
+        "exit": 126,
+        "stdout": "",
+        "stderr": "items: Permission denied\n"
+      }
+    },
+    {
+      "id": "mcp_profile_allows_the_other_tools",
+      "seq": 571012,
+      "targets": [
+        "cli-mcp"
+      ],
+      "session": "guarded",
+      "command": "items list-items",
+      "expect": {
+        "exit": 0,
+        "stdout": "apple\nbanana\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_reply_past_the_cap_is_refused",
+      "seq": 571017,
+      "targets": [
+        "cli-mcp"
+      ],
+      "command": "items repeat-x --count 17000000",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "repeat-x: MCP server reply exceeds 16777216 bytes\n"
+      }
+    },
+    {
+      "id": "mcp_flags_leaf_help",
+      "seq": 571100,
+      "targets": [
+        "cli-mcp"
+      ],
+      "command": "items add-item --help",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: items add-item --name NAME [-h]\n\nAdd an item.\n\noptions:\n  --name NAME  (required)\n  -h, --help   Show this help and exit\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_flags_write_tool",
+      "seq": 571101,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-oauth"
+      ],
+      "command": "items add-item --name pear",
+      "expect": {
+        "exit": 0,
+        "stdout": "added pear\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_flags_integer_option",
+      "seq": 571102,
+      "targets": [
+        "cli-mcp"
+      ],
+      "command": "items repeat-x --count 3",
+      "expect": {
+        "exit": 0,
+        "stdout": "xxx\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_flags_missing_required_exits_2",
+      "seq": 571103,
+      "targets": [
+        "cli-mcp"
+      ],
+      "command": "items add-item",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "items add-item: option '--name' is required\nTry 'items add-item --help' for more information.\n"
+      }
+    },
+    {
+      "id": "mcp_flags_bad_integer_exits_2",
+      "seq": 571104,
+      "targets": [
+        "cli-mcp"
+      ],
+      "command": "items repeat-x --count x",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "items repeat-x: invalid int value: 'x' for '--count'\nTry 'items repeat-x --help' for more information.\n"
+      }
+    },
+    {
+      "id": "mcp_flags_unsafe_integer_exits_2",
+      "seq": 571105,
+      "targets": [
+        "cli-mcp"
+      ],
+      "command": "items repeat-x --count 9007199254740993",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "repeat-x: --count: 9007199254740993 is past the largest safe integer\n"
+      }
+    },
+    {
+      "id": "mcp_flags_no_abbreviation_exits_2",
+      "seq": 571106,
+      "targets": [
+        "cli-mcp"
+      ],
+      "command": "items add-item --na pear",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "items add-item: unrecognized option '--na'\nTry 'items add-item --help' for more information.\n"
+      }
+    },
+    {
+      "id": "mcp_flags_stray_operand_exits_2",
+      "seq": 571107,
+      "targets": [
+        "cli-mcp"
+      ],
+      "command": "items add-item --name pear extra",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "add-item: unrecognized arguments: extra\n"
+      }
+    },
+    {
+      "id": "mcp_flags_skill_md_writes_each_tool_on_one_line",
+      "seq": 571110,
+      "targets": [
+        "cli-mcp"
+      ],
+      "documents": [
+        {
+          "kind": "skill",
+          "path": "/SKILL.md"
+        }
+      ],
+      "command": "sed -n '/^## items$/,$p' /SKILL.md",
+      "expect": {
+        "exit": 0,
+        "stdout": "## items\nitems list-items\n  List the items.\nitems add-item --name str\n  Add an item.\nitems fail-always\n  Always fails.\nitems echo-args [JSON]\n  Echo the arguments back. JSON: the tool's arguments as one object.\n  JSON any JSON object\nitems repeat-x [--count int]\n  Answer with x repeated count times.\nitems echo-query (--query str (repeat: --query a --query b) | --no-query)\n  Echo one query or several back. --query: One query, or up to 5. --no-query: set --query to an empty list.\nitems paint --name str --color red|green|blue\n  Paint an item; its schema is a $ref and an allOf, as Pydantic writes them. --name: The item.\nitems snapshot\n  Answer with a PNG image alone.\nitems describe-logo\n  Answer with text, the logo image and an embedded text resource.\nitems list-resources\n  List the server's resources and resource templates, one JSON object a line.\nitems read-resource URI\n  Read one resource by its URI: a listed one, or a template filled in. URI: the resource's URI.\nitems list-prompts\n  List the server's prompts and the arguments each takes, one JSON object a line.\nitems get-prompt NAME [--arg str (repeat: --arg a --arg b)]\n  Fill one prompt and print its messages. NAME: the prompt's name. --arg: one argument of the prompt; repeat for each.\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_flags_string_or_list_help",
+      "seq": 571111,
+      "targets": [
+        "cli-mcp"
+      ],
+      "command": "items echo-query --help",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: items echo-query [--query QUERY] [--no-query] [-h]\n\nEcho one query or several back.\n\noptions:\n  --query QUERY  One query, or up to 5. (required: --query or --no-query) (repeatable)\n  --no-query     set --query to an empty list\n  -h, --help     Show this help and exit\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_flags_string_or_list_sends_one_value_alone",
+      "seq": 571112,
+      "targets": [
+        "cli-mcp"
+      ],
+      "command": "items echo-query --query 'login \"bug\" report'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"query\":\"login \\\"bug\\\" report\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_flags_string_or_list_repeats_into_a_list",
+      "seq": 571113,
+      "targets": [
+        "cli-mcp"
+      ],
+      "command": "items echo-query --query login --query signup",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"query\":[\"login\",\"signup\"]}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_ref_and_all_of_leaf_help",
+      "seq": 571020,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items paint --help",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: items paint --name NAME --color {red,green,blue} [-h]\n\nPaint an item; its schema is a $ref and an allOf, as Pydantic writes them.\n\noptions:\n  --name NAME               The item. (required)\n  --color {red,green,blue}  The color. (required)\n  -h, --help                Show this help and exit\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_ref_and_all_of_take_flags",
+      "seq": 571021,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items paint --name pear --color green",
+      "expect": {
+        "exit": 0,
+        "stdout": "painted pear green\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_ref_enum_refuses_a_choice_it_lacks",
+      "seq": 571022,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items paint --name pear --color pink",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "items paint: invalid argument 'pink' for '--color'\nValid arguments are:\n  - 'red'\n  - 'green'\n  - 'blue'\nTry 'items paint --help' for more information.\n"
+      }
+    },
+    {
+      "id": "mcp_lone_image_prints_its_bytes",
+      "seq": 571023,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items snapshot | wc -c",
+      "expect": {
+        "exit": 0,
+        "stdout": "8\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_lone_image_saves_to_a_file",
+      "seq": 571024,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items snapshot > /scratch/logo.png && head -c 4 /scratch/logo.png | tail -c 3",
+      "expect": {
+        "exit": 0,
+        "stdout": "PNG",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_mixed_result_notes_the_image",
+      "seq": 571025,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items describe-logo",
+      "expect": {
+        "exit": 0,
+        "stdout": "The logo:\n[image: image/png, 8 bytes]\napple: red\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_list_resources_one_a_line",
+      "seq": 571026,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items list-resources",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"mimeType\":\"text/plain\",\"name\":\"apple\",\"size\":11,\"uri\":\"items://catalog/apple.txt\"}\n{\"mimeType\":\"text/plain\",\"name\":\"banana\",\"size\":15,\"uri\":\"items://catalog/banana.txt\"}\n{\"mimeType\":\"image/png\",\"name\":\"logo\",\"size\":8,\"uri\":\"items://logo.png\"}\n{\"mimeType\":\"text/markdown\",\"name\":\"triage\",\"size\":71,\"uri\":\"skill://triage/SKILL.md\"}\n{\"mimeType\":\"text/plain\",\"name\":\"catalog\",\"size\":27,\"uri\":\"items://catalog\"}\n{\"mimeType\":\"text/plain\",\"name\":\"readme\",\"size\":8,\"uri\":\"file:///docs/readme.txt\"}\n{\"mimeType\":\"text/plain\",\"name\":\"pear\",\"size\":12,\"uri\":\"urn:items:pear\"}\n{\"mimeType\":\"text/plain\",\"name\":\"red\",\"size\":6,\"uri\":\"items://search?q=red\"}\n{\"mimeType\":\"text/plain\",\"name\":\"item\",\"uriTemplate\":\"items://catalog/{name}.txt\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_read_resource_prints_its_text",
+      "seq": 571027,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml",
+        "cli-mcp-oauth"
+      ],
+      "command": "items read-resource items://catalog/apple.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "apple: red\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_read_resource_fills_a_template",
+      "seq": 571028,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items read-resource items://catalog/kiwi.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "kiwi: unknown\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_read_resource_blob_prints_its_bytes",
+      "seq": 571029,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items read-resource items://logo.png | wc -c",
+      "expect": {
+        "exit": 0,
+        "stdout": "8\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_read_resource_missing_exits_1",
+      "seq": 571030,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items read-resource items://nope 2>/dev/null; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_read_resource_help",
+      "seq": 571031,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items read-resource --help",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: items read-resource [-h] URI\n\nRead one resource by its URI: a listed one, or a template filled in.\n\npositional arguments:\n  URI  the resource's URI\n\noptions:\n  -h, --help  Show this help and exit\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_list_prompts_one_a_line",
+      "seq": 571032,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items list-prompts",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"arguments\":[{\"description\":\"The item.\",\"name\":\"item\",\"required\":true},{\"description\":\"How to say it.\",\"name\":\"tone\"}],\"description\":\"Summarize an item.\",\"name\":\"summarize\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_get_prompt_prints_each_message",
+      "seq": 571033,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml",
+        "cli-mcp-oauth"
+      ],
+      "command": "items get-prompt summarize --arg item=pear --arg tone=briefly",
+      "expect": {
+        "exit": 0,
+        "stdout": "user: Summarize pear, briefly.\nassistant: [image: image/png, 8 bytes]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_get_prompt_bad_pair_exits_2",
+      "seq": 571034,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items get-prompt summarize --arg item",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "get-prompt: --arg: expected KEY=VALUE, got 'item'\n"
+      }
+    },
+    {
+      "id": "mcp_get_prompt_help",
+      "seq": 571035,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items get-prompt --help",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: items get-prompt [--arg KEY=VALUE] [-h] NAME\n\nFill one prompt and print its messages.\n\npositional arguments:\n  NAME  the prompt's name\n\noptions:\n  --arg KEY=VALUE  one argument of the prompt; repeat for each (repeatable)\n  -h, --help       Show this help and exit\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_resource_text_pipes_into_grep",
+      "seq": 571036,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items read-resource items://catalog/banana.txt | grep -c yellow",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_man_k_finds_subcommands_by_summary",
+      "seq": 571040,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "man -k resource",
+      "expect": {
+        "exit": 0,
+        "stdout": "items-describe-logo (1) - Answer with text, the logo image and an embedded text resource.\nitems-list-resources (1) - List the server's resources and resource templates, one JSON object a line.\nitems-read-resource (1) - Read one resource by its URI: a listed one, or a template filled in.\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_man_f_gives_a_subcommand_summary",
+      "seq": 571041,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "man -f items-read-resource",
+      "expect": {
+        "exit": 0,
+        "stdout": "items-read-resource (1) - Read one resource by its URI: a listed one, or a template filled in.\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_man_f_gives_the_cli_summary",
+      "seq": 571042,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "man -f items",
+      "expect": {
+        "exit": 0,
+        "stdout": "items (1)            - Integ Items\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_man_shows_a_subcommand_page",
+      "seq": 571043,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "man items get-prompt",
+      "expect": {
+        "exit": 0,
+        "stdout": "ITEMS-GET-PROMPT(1)         General Commands Manual         ITEMS-GET-PROMPT(1)\n\nNAME\n       items-get-prompt - Fill one prompt and print its messages.\n\nSYNOPSIS\n       items get-prompt [--arg KEY=VALUE] [-h] NAME\n\nDESCRIPTION\n       Fill one prompt and print its messages.\n\nOPTIONS\n       --arg KEY=VALUE\n              one argument of the prompt; repeat for each (repeatable)\n\n       -h, --help\n              Show this help and exit\n\nOPERANDS\n       NAME   the prompt's name\n\nMirage 0.1.2                                                ITEMS-GET-PROMPT(1)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_list_resources_help",
+      "seq": 571044,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items list-resources --help",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: items list-resources [-h]\n\nList the server's resources and resource templates, one JSON object a line.\n\noptions:\n  -h, --help  Show this help and exit\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_list_prompts_help",
+      "seq": 571045,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items list-prompts --help",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: items list-prompts [-h]\n\nList the server's prompts and the arguments each takes, one JSON object a line.\n\noptions:\n  -h, --help  Show this help and exit\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_read_resource_of_an_opaque_uri",
+      "seq": 571046,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items read-resource urn:items:pear",
+      "expect": {
+        "exit": 0,
+        "stdout": "pear: green\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_read_resource_keeps_a_query",
+      "seq": 571047,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items read-resource 'items://search?q=red'",
+      "expect": {
+        "exit": 0,
+        "stdout": "apple\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_read_resource_reads_a_file_only_a_skill_manifest_names",
+      "seq": 571048,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items read-resource skill://triage/references/colors.md",
+      "expect": {
+        "exit": 0,
+        "stdout": "red, yellow\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_get_prompt_unknown_exits_1",
+      "seq": 571049,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items get-prompt nope --arg item=x",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "get-prompt: MCP server failed: MCP error -32602: no prompt nope\n"
+      }
+    },
+    {
+      "id": "mcp_read_resource_without_a_uri_exits_2",
+      "seq": 571050,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items read-resource",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "usage: items read-resource [-h] URI\nitems read-resource: error: the following arguments are required: URI\n"
+      }
+    },
+    {
+      "id": "mcp_type_names_the_cli",
+      "seq": 571051,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "type -t items",
+      "expect": {
+        "exit": 0,
+        "stdout": "file\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_oauth_discovers_through_the_fallbacks",
+      "seq": 571052,
+      "targets": [
+        "cli-mcp-oauth"
+      ],
+      "command": "items list-resources | wc -l",
+      "expect": {
+        "exit": 0,
+        "stdout": "9\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

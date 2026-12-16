@@ -19,19 +19,19 @@ from mirage.accessor.openapi import OpenAPIAccessor
 from mirage.commands.cli.openapi.call import call_operation
 from mirage.commands.cli.openapi.constants import (
     HELP_LIMIT,
+    MAX_PAGES,
+    MAX_PAGES_OPTION,
     NAME,
+    PAGE_ALL,
     READ_METHODS,
 )
-from mirage.commands.cli.source import (
-    command_clash,
-    flag_leaf,
-    inputs_note,
-    json_leaf,
-)
+from mirage.commands.cli.source import command_clash, flag_leaf, inputs_note
 from mirage.commands.cli.types import CLI, CLIHandler, FlagInput
-from mirage.commands.spec.types import CommandSpec
+from mirage.commands.spec.constants import flag_kwarg_name
+from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.core.openapi.config import OpenAPIConfig
 from mirage.core.openapi.errors import OpenAPISpecError
+from mirage.core.openapi.media import body_kind
 from mirage.core.openapi.spec import build_source, load_document
 from mirage.core.openapi.types import OpenAPIOperation, OpenAPISource
 from mirage.types import JsonValue
@@ -44,51 +44,98 @@ def _no_option_name(operation: OpenAPIOperation) -> str | None:
         operation (OpenAPIOperation): the operation.
     """
     try:
-        flag_leaf(
-            operation.name,
-            operation.description,
-            operation.input_schema,
-            HELP_LIMIT,
-        )
+        _operation_leaf(operation)
     except ValueError as error:
         return str(error)
     return None
 
 
-def leaf(
-    operation: OpenAPIOperation, flags: bool = True
-) -> tuple[CommandSpec, tuple[FlagInput, ...] | None]:
-    """One operation's subcommand, taking one option per argument, or
-    without ``flags`` one JSON object; and its options, None for the JSON
-    object.
+def _operation_leaf(
+    operation: OpenAPIOperation,
+) -> tuple[CommandSpec, tuple[FlagInput, ...]]:
+    """An operation's flag leaf: a multipart file field takes a workspace
+    path, and a body of any other type says it comes from stdin."""
+    description = operation.description
+    if body_kind(operation.body) == "raw":
+        description = (
+            f"{description}\n\nThe request body ({operation.body}) is read "
+            "from standard input."
+        )
+    return flag_leaf(
+        operation.name,
+        description,
+        operation.input_schema,
+        HELP_LIMIT,
+        frozenset(b.key for b in operation.bindings if b.style == "file"),
+    )
+
+
+def paged(operation: OpenAPIOperation, spec: CommandSpec) -> bool:
+    """Whether a leaf reads every page on ``--page-all``: a GET whose own
+    options leave ``--page-all`` and ``--max-pages`` free.
 
     Args:
         operation (OpenAPIOperation): the operation.
-        flags (bool): take options; false takes one JSON object.
+        spec (CommandSpec): its leaf, before the paging options.
+    """
+    taken = {
+        flag_kwarg_name(name)
+        for argument in spec.arguments
+        for name in argument.names
+    }
+    return (
+        operation.method == "GET"
+        and not {
+            flag_kwarg_name(PAGE_ALL),
+            flag_kwarg_name(MAX_PAGES_OPTION),
+        }
+        & taken
+    )
+
+
+def leaf(
+    operation: OpenAPIOperation,
+) -> tuple[CommandSpec, tuple[FlagInput, ...], bool]:
+    """One operation's subcommand, taking one option per argument, its
+    options, and whether it reads every page: a GET also takes
+    ``--page-all`` and ``--max-pages``, unless an argument of its own
+    already takes either name.
+
+    Args:
+        operation (OpenAPIOperation): the operation.
 
     Raises:
         OpenAPISpecError: an argument has no usable option name.
     """
-    if not flags:
-        spec = json_leaf(
-            operation.name,
-            operation.description,
-            operation.input_schema,
-            "the operation's arguments as one object",
-            HELP_LIMIT,
-        )
-        return spec, None
     try:
-        return flag_leaf(
-            operation.name,
-            operation.description,
-            operation.input_schema,
-            HELP_LIMIT,
-        )
+        spec, inputs = _operation_leaf(operation)
     except ValueError as error:
         raise OpenAPISpecError(
             f"operation {operation.name!r}: {error}"
         ) from None
+    if not paged(operation, spec):
+        return spec, inputs, False
+    return (
+        replace(
+            spec,
+            arguments=(
+                *spec.arguments,
+                Argument(
+                    PAGE_ALL,
+                    action="store_true",
+                    help="read every page, each page's JSON on its own line",
+                ),
+                Argument(
+                    MAX_PAGES_OPTION,
+                    type="int",
+                    metavar="N",
+                    help=f"stop after N pages (default: {MAX_PAGES})",
+                ),
+            ),
+        ),
+        inputs,
+        True,
+    )
 
 
 def build_cli(source: OpenAPISource) -> CLI:
@@ -110,20 +157,20 @@ def build_cli(source: OpenAPISource) -> CLI:
     )
     if clash is not None:
         raise OpenAPISpecError(clash)
-    leaves = [leaf(op, source.flags) for op in source.operations]
+    leaves = [leaf(op) for op in source.operations]
     return CLI(
         spec=CommandSpec(
             name=NAME,
             description=source.title,
-            epilog=inputs_note(source.flags),
-            subcommands=tuple(spec for spec, _ in leaves),
+            epilog=inputs_note(),
+            subcommands=tuple(spec for spec, _, _ in leaves),
         ),
         handlers={
             op.name: CLIHandler(
-                fn=functools.partial(call_operation, op, inputs),
+                fn=functools.partial(call_operation, op, inputs, pages),
                 write=op.method not in READ_METHODS,
             )
-            for op, (_, inputs) in zip(source.operations, leaves)
+            for op, (_, inputs, pages) in zip(source.operations, leaves)
         },
         config_model=OpenAPIConfig,
         accessor=OpenAPIAccessor,
@@ -171,6 +218,6 @@ async def openapi_cli(
         validated.operations,
         validated.base_url,
         validated.unsupported,
-        _no_option_name if validated.flags else None,
+        _no_option_name,
     )
-    return build_cli(replace(source, flags=validated.flags))
+    return build_cli(source)

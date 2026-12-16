@@ -62,7 +62,109 @@ export const STYLES: Readonly<Record<string, ReadonlySet<string>>> = {
   path: new Set(['simple']),
   query: new Set(['form', 'spaceDelimited', 'pipeDelimited', 'deepObject']),
   header: new Set(['simple']),
+  cookie: new Set(['form']),
 }
 /** The body media types the CLI sends. */
 export const JSON_MEDIA = 'application/json'
 export const FORM_MEDIA = 'application/x-www-form-urlencoded'
+export const MULTIPART_MEDIA = 'multipart/form-data'
+/** What a raw body whose media type is a range (any type, or `image/` with any subtype) is sent as. */
+export const OCTET_MEDIA = 'application/octet-stream'
+/**
+ * How --page-all reads a page, every name compared in lower case with only
+ * its letters and digits: words in a key or parameter that carries the next
+ * page's position, and in one that carries an earlier page's.
+ */
+export const CURSOR_WORDS = ['next', 'cursor', 'after', 'token', 'marker', 'continuation'] as const
+export const PREVIOUS_WORDS = ['prev', 'before', 'self', 'first'] as const
+/** Body keys whose false value says the page is the last. */
+export const MORE_KEYS: ReadonlySet<string> = new Set([
+  'hasmore',
+  'more',
+  'hasnext',
+  'hasnextpage',
+  'moreresults',
+  'hasmoreresults',
+])
+/** Body keys whose list holds a page's records, and keys that never do. */
+export const RECORD_KEYS: ReadonlySet<string> = new Set([
+  'data',
+  'items',
+  'results',
+  'entries',
+  'records',
+  'rows',
+  'entities',
+  'payload',
+  'content',
+  'objects',
+  'values',
+  'hits',
+])
+export const NON_RECORD_KEYS: ReadonlySet<string> = new Set([
+  'meta',
+  'metadata',
+  'pagination',
+  'links',
+  'extras',
+  'headers',
+  'errors',
+])
+/**
+ * Query parameters for a page number, an offset, a page size and the last
+ * record's id; body keys for the current page, the page count and the record
+ * count.
+ */
+export const PAGE_PARAMS: ReadonlySet<string> = new Set([
+  'page',
+  'pagenumber',
+  'pageno',
+  'pagenum',
+  'pageindex',
+])
+export const OFFSET_PARAMS: ReadonlySet<string> = new Set([
+  'offset',
+  'skip',
+  'start',
+  'startindex',
+  'pageoffset',
+])
+export const SIZE_PARAMS: ReadonlySet<string> = new Set([
+  'limit',
+  'pagesize',
+  'perpage',
+  'size',
+  'pagelimit',
+  'maxresults',
+])
+export const START_AFTER_PARAMS: ReadonlySet<string> = new Set([
+  'startingafter',
+  'startafter',
+  'after',
+  'afterid',
+  'sinceid',
+])
+export const PAGE_KEYS: ReadonlySet<string> = new Set([
+  'page',
+  'currentpage',
+  'pagenumber',
+  'pageindex',
+])
+export const TOTAL_PAGE_KEYS: ReadonlySet<string> = new Set([
+  'totalpages',
+  'pages',
+  'pagecount',
+  'numpages',
+])
+// A body key naming the final page's own number, counted from the first
+// page's number rather than from one.
+export const LAST_PAGE_KEYS: ReadonlySet<string> = new Set(['lastpage'])
+export const TOTAL_KEYS: ReadonlySet<string> = new Set([
+  'total',
+  'totalcount',
+  'totalitems',
+  'totalresults',
+  'totalrecords',
+])
+/** A cookie's name: an RFC 6265 token. */
+export const COOKIE_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/

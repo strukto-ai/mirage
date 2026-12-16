@@ -49,7 +49,6 @@ The whole GitHub spec has more than 1024 operations and is refused; see
 | `tags`, `operations` | select the operations with any of these tags, and those named here (operationId or command name); without either, every operation |
 | `headers` | headers every call carries, such as a `User-Agent`; values may be credential pointers |
 | `auth` | how requests authenticate; leave it out for a public API |
-| `flags` | `true` (the default) gives each subcommand one flag per input; `false` takes them as [one JSON object](#one-json-string-instead) |
 | `unsupported` | `skip` (the default) leaves out an operation that cannot become a command; `refuse` refuses the whole spec over it |
 
 To build from a spec already in memory, pass it as `document`:
@@ -113,28 +112,28 @@ heading says where.
 | Part of a spec | Supported |
 | --- | --- |
 | Versions | OpenAPI 3.0 and 3.1; convert a Swagger 2.0 spec first |
-| Request bodies | JSON (`application/json`, any `+json` type) and `application/x-www-form-urlencoded`, each field in its `encoding` (by default a list repeats its key; `deepObject` writes brackets), sent with the `Content-Type` the spec declares, as written; not multipart, binary, XML or plain text |
-| Parameters | path, query and header; query styles `form`, `deepObject`, `spaceDelimited` and `pipeDelimited`; path and header style `simple`; not cookie parameters, `content` parameters, or the `label` and `matrix` styles |
+| Request bodies | JSON (`application/json`, any `+json` type) and `application/x-www-form-urlencoded`, each field in its `encoding` (by default a list repeats its key; `deepObject` writes brackets), sent with the `Content-Type` the spec declares, as written; `multipart/form-data`, a file field read from a workspace file and sent as the type its `encoding` names; any other type (binary, XML, plain text) read from standard input as is |
+| Parameters | path, query, header and cookie; query styles `form`, `deepObject`, `spaceDelimited` and `pipeDelimited`; path and header style `simple`; a `content` parameter sent as JSON text; not the `label` and `matrix` styles |
 | `$ref` | inside the document only, path items included; a cycle is cut |
-| Auth | bearer, a header, a query parameter or basic; not OAuth2 flows |
+| Auth | bearer, a header, a query parameter or basic, or an OAuth 2 client-credentials or refresh-token grant in `oauth`; a spec's own OAuth flows are not read |
 | Servers | not read: every call goes to `base_url`; an operation that names servers of its own, none of them the same URL as `base_url`, is skipped |
-| Responses | printed as received, one call per command; pagination is not followed |
+| Responses | printed as received, one call per command; on a GET, `--page-all` reads the pages after it |
 
 An operation that uses something outside this list is skipped by default;
 the rest of the spec installs.
 
 ## What is skipped, what is refused
 
-An agent learns what a command does from its description, so a selected
-operation without one cannot become a command; a summary alone is not
-enough. `unsupported` decides what happens to such an operation:
+An agent learns what a command does from its summary and description, so
+a selected operation with neither cannot become a command. `unsupported`
+decides what happens to such an operation:
 
 | `unsupported` | Effect |
 | --- | --- |
 | `skip` (default) | the operation is left out and the rest of the spec installs; `--help` lists only the installed commands, and each operation left out is logged at debug level with why |
 | `refuse` | the whole spec is refused, with `OpenAPISpecError` naming every operation at fault |
 
-Twilio's main spec has 47 operations without a description. By default the
+Twilio's main spec has 47 operations with neither. By default the
 other 150 install; with `unsupported: refuse` the spec is refused:
 
 ```
@@ -144,9 +143,11 @@ description), create-address (no description), ...
 
 An operation cannot become a command when it:
 
-- has no description;
-- sends a body other than JSON or `application/x-www-form-urlencoded`, or
-  takes a cookie parameter;
+- has neither a summary nor a description;
+- sends a multipart body that is not an object of named fields, or takes
+  a cookie parameter whose name is not a cookie name;
+- takes a parameter written as `content` of more than one media type, or
+  of one that is neither JSON nor text;
 - has a path that does not start with `/`;
 - is a `TRACE`, or sends a body on `GET` or `HEAD`, which fetch cannot
   send (an optional body with no schema counts as none);
@@ -157,8 +158,8 @@ An operation cannot become a command when it:
 - has a parameter without a name, or one not in the path, query, header or
   cookie, or in a style the CLI cannot write;
 - has schemas past the size limit, or two inputs that become one key;
-- with `flags` on, has an input with no option name of its own, such as
-  one named `help` (`flags: false` takes it in the JSON object).
+- has an input with no option name of its own, such as one named
+  `help`.
 
 Under either setting the spec is refused when an operation named in
 `operations` is one of these
@@ -173,8 +174,8 @@ operations whose schemas together expand past 1,000,000 nodes (a string
 counts one more per 64 characters), has a path item or operation that is
 not a mapping, or has two operations that become one command. A `$ref` outside the document or to nothing refuses it too: on a path
 item always, since path items are read before the selection; in an
-operation's parameters or request body when the operation has a description
-and is not skipped for its servers. Narrow the selection with `tags` or
+operation's parameters or request body when the operation has a summary or
+description and is not skipped for its servers. Narrow the selection with `tags` or
 `operations` to leave out such an operation.
 
 ## Authentication
@@ -186,11 +187,26 @@ and is not skipped for its servers. Narrow the selection with `tags` or
 | `{"type": "query", "name": N, "token": T}` | query parameter `N=T` |
 | `{"type": "basic", "username": U, "token": T}` | basic auth `U:T` |
 
+`oauth` replaces `auth` for an API that takes OAuth 2 tokens:
+`{"token_url": U, "client_id": C, "client_secret": S}`. Mirage trades the
+credentials at `token_url` for an access token, sends it as
+`Authorization: Bearer`, gets a new one before it expires, and when the
+API answers 401 gets a new one and sends the call once more.
+`client_secret` alone uses the client-credentials grant; `refresh_token`
+uses the refresh-token grant. `token_url` must be https, or http on this
+machine (`localhost`, `127.0.0.1`, `::1`). `scope` names the scopes, space
+separated. `auth` and `oauth` together are refused; the secret and the refresh token
+are redacted in snapshots. A token endpoint that refuses the credentials
+fails the call with exit 1, quoting its OAuth error and description, such
+as `list-items: request failed: OAuthGrantError: the token endpoint
+answered 401: invalid_client (The OAuth client was not found.)`; a secret
+it echoes back reads `***`.
+
 Credentials go only to `base_url`: a call whose URL would leave its origin
 is refused, and a redirect from the API is never followed. The spec is
 fetched without them, following redirects unless it carries `headers`.
 `base_url` must be an http(s) URL with a host and no query, fragment or
-credentials, and https whenever `auth` or `headers` are set, unless the
+credentials, and https whenever `auth`, `oauth` or `headers` are set, unless the
 host is local (`localhost`, `127.0.0.1`, `::1`). A basic `username` cannot
 hold `:`. The token is redacted in snapshots.
 
@@ -299,23 +315,59 @@ abbreviated. An option left out is not sent, and a plain option cannot send
 one left out, a value outside its choices or not a number) and any operand
 exit 2 with nothing sent.
 
-## One JSON string instead
+## Inputs beyond JSON
 
-With `flags: false` in its config, every subcommand takes its inputs as one
-flat JSON object, keyed by the names above (`id__path`, `body`), and its
-`--help` prints that object's schema:
-
-```
-$ github licenses-get '{"license": "mit"}' | jq -c '{key, name}'
-{"key":"mit","name":"MIT License"}
-```
-
-| Call | Result |
+| In the spec | The command |
 | --- | --- |
-| the operand is not one JSON object | `invalid JSON`, `JSON must be an object` or `takes one JSON object`, exit 2, nothing sent |
-| a key no parameter or property takes, or a required key left out | `unknown argument 'k'` or `missing 'k'`, exit 2, nothing sent |
+| a cookie parameter | takes a flag; every cookie goes in one `Cookie` header, each value percent-encoded; with `explode`, the default, a list sends a pair an item and an object a pair a key, and without it one pair, its items joined by commas |
+| a parameter written as `content` with a JSON media type | takes the value as its flag, sent as compact JSON text (percent-encoded in the path and query) |
+| a parameter written as `content` with a text media type | takes a string flag |
+| a path placeholder no parameter declares, such as LangSmith's `{owner}` | takes a required string flag of that name |
+| a `multipart/form-data` body | takes one flag per field; a file field (`format: binary`, or `contentMediaType` without `contentEncoding`) takes a workspace path, repeating for a list, and sends the file's bytes under its name; a list of scalars sends one part an item, an object one JSON part |
+| a body of any other type | reads its bytes from standard input, sent with the spec's media type (`application/octet-stream` for a range such as `*/*`); `--help` says so, and with nothing piped no body is sent |
 
-`{"body": null}` sends a `null` body. A snapshot keeps the setting.
+A spec that offers JSON beside multipart or another type is sent as JSON.
+A file that is not there exits 2 with `upload-file: read /scratch/a.txt: No
+such file or directory`, nothing sent.
+
+## Every page of a list
+
+A `GET` operation also takes `--page-all` and `--max-pages N`, unless its
+own inputs already use those names. With `--page-all` the command reads
+page after page, printing each page's JSON compact on its own line, up to
+`--max-pages` pages (10 by default; fewer than 1 exits 2). It looks for the
+next page in this order:
+
+1. a `Link` header's `rel="next"` target; a Link with `results="false"`,
+   as Sentry sends on its last page, ends the run;
+2. a URL in the body under a key holding `next` (`next`, `links.next`,
+   `@odata.nextLink`, `next.href`), absolute or relative to the page
+   (`/x?page=2`, `?page=2`, `./x`, `../x`);
+3. a value in the body under a key holding `next`, `cursor`, `after`,
+   `token`, `marker` or `continuation` that names one of the operation's
+   query parameters (`next_cursor` for `cursor`, `nextPageToken` for
+   `pageToken`), or else the one such value and the one such parameter
+   (`meta.page.after` for `page[cursor]`); a key that names the next value
+   (`next_cursor`) wins over one that may echo the current (`cursor`);
+4. a page-number parameter (`page`, `page[number]`), stepping until the
+   body's page count (`totalPages`, `total_pages`, `pages`) or its last page
+   number (`last_page`);
+5. an integer offset parameter (`offset`, `skip`, `start`), moved forward
+   by the page's records, until a shorter page than the limit asked for or
+   the body's total;
+6. a `starting_after` parameter, set to the last record's `id`.
+
+A page a URL names is sent the first page's header and cookie parameters,
+and the parameters in that URL's query become where the run stands, read
+back the way a request writes them (a list's repeated or joined values, a
+`content` parameter's JSON), so a page found by a later value continues from
+it; an object parameter keeps its value.
+
+The run ends at an empty page, at `has_more: false`, at a missing, empty or
+repeated next value, at a next URL it followed before, at a page that is not
+JSON (printed as it came) or repeats the one before, or at `--max-pages`. A
+page that fails prints the pages before it and exits 1, and so does a run
+whose pages pass 16 MiB, as one reply that size would.
 
 ## Profiles
 

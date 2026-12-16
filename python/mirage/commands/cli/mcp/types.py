@@ -42,17 +42,21 @@ class MCPTool:
 
 @dataclass(frozen=True)
 class MCPSource:
-    """What a CLI is built from: the server's title and its tools.
+    """What a CLI is built from: the server's title, its tools, and
+    whether it serves resources and prompts.
 
     Args:
         title (str): the server's title, the root's description.
         tools (tuple[MCPTool, ...]): every tool, in the server's order.
-        flags (bool): each subcommand takes one option per argument;
-            false takes one JSON object instead.
         server (str | None): MCP server name when a CLI alias is installed.
+        resources (bool): whether the server declares resources, which
+            ``list-resources`` and ``read-resource`` reach.
+        prompts (bool): whether it declares prompts, which
+            ``list-prompts`` and ``get-prompt`` reach.
     """
 
     title: str
     tools: tuple[MCPTool, ...]
-    flags: bool = True
     server: str | None = None
+    resources: bool = False
+    prompts: bool = False

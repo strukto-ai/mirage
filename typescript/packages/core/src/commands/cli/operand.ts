@@ -96,6 +96,11 @@ export function flagObject(
   const args = Object.create(null) as Record<string, JsonValue>
   for (const flag of inputs) {
     const dest = flagKwargName(flag.option)
+    if (flag.kind === 'file') {
+      const paths = flags.asPaths(dest).map((path) => path.virtual)
+      if (paths.length > 0) args[flag.key] = flag.many ? paths : (paths[paths.length - 1] ?? '')
+      continue
+    }
     if (flag.negation !== null && !flag.many) {
       const typed = flags.occurrences(dest, flagKwargName(flag.negation))
       const last = typed[typed.length - 1]

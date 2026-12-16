@@ -413,7 +413,7 @@ REVALIDATABLE = {
     "box",
 }
 
-FRESH_BY_LISTING = {"disk", "chroma", "qdrant", "airtable", "wandb"}
+FRESH_BY_LISTING = {"disk", "chroma", "qdrant", "airtable", "wandb", "mcp"}
 
 
 def _stub(name: str) -> BaseVFS | None:

@@ -149,6 +149,16 @@ REFUSED = {
         "  /g: {vfs: gdrive, config: {refresh_token: '${TOKEN}'}}\n",
         "refresh the OAuth token",
     ),
+    "an mcp mount with oauth": (
+        "  /m: {vfs: mcp, config: {url: 'https://h/mcp', oauth: "
+        "{client_id: c, client_secret: '${SECRET}'}}}\n",
+        "fetch the OAuth token",
+    ),
+    "an mcp tool with oauth": (
+        "tools:\n  api: {source: {mcp: 'https://h/mcp'}, config: "
+        "{oauth: {client_id: c, client_secret: '${SECRET}'}}}\n",
+        "fetch the OAuth token",
+    ),
     "postgres with no password": (
         "  /p: {vfs: postgres, config: {dsn: 'postgresql://u@h/d'}}\n",
         "pgpass",
@@ -266,6 +276,8 @@ ALLOWED = {
     "host: h, private_key: '${KEY}', ssh_config: false}\n",
     "a dropbox access token": "  /d: {vfs: dropbox, config: "
     "{access_token: '${TOKEN}'}}\n",
+    "an mcp mount with a bearer token": "  /m: {vfs: mcp, config: "
+    "{url: 'https://h/mcp', auth: {type: bearer, token: '${TOKEN}'}}}\n",
     "a kubernetes machine with a token": "machines:\n  k: {provider: "
     "kubernetes, pod: p, server: 'https://k', token: '${TOKEN}'}\n",
 }
@@ -324,7 +336,7 @@ UNJUDGED = (
 
 @NEEDS_S3
 def test_every_backend_has_been_judged():
-    judged = {*OAUTH_VFS, *MONGO_VFS, "ssh", "postgres", "lancedb"}
+    judged = {*OAUTH_VFS, *MONGO_VFS, "ssh", "postgres", "lancedb", "mcp"}
     judged |= {name for name in REGISTRY if _s3_shaped(name)}
     assert set(REGISTRY) - judged == UNCHECKED_VFS, UNJUDGED
 

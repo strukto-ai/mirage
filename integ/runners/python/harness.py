@@ -30,7 +30,9 @@ from mirage.policy.match import Outcome
 from mirage.types import FileStat, PathSpec
 
 # integ/runtime holds the runtime suite (its own schema and runners,
-# integ/runtime/run.{py,ts} + cli.sh), not battery cases; keep it out.
+# integ/runtime/run.{py,ts} + cli.sh), not battery cases; keep it out. Of
+# integ/tools only the battery's folders are listed; the others hold runtime
+# and access suites (integ/tools/README.md).
 CASE_DIRS = (
     "unix",
     "bash",
@@ -41,6 +43,8 @@ CASE_DIRS = (
     "console",
     "secrets",
     "turbofan",
+    "tools/mcp",
+    "tools/openapi",
 )
 
 # A service entry names the env vars each host needs, and may declare

@@ -132,7 +132,8 @@ class MCPKey(StrEnum):
     INPUT_SCHEMA = "input_schema"
     ANNOTATIONS = "annotations"
     DEFINITION = "definition"
-    FLAGS = "flags"
+    RESOURCES = "resources"
+    PROMPTS = "prompts"
 
 
 class OpenAPIKey(StrEnum):
@@ -146,7 +147,6 @@ class OpenAPIKey(StrEnum):
     INPUT_SCHEMA = "input_schema"
     BINDINGS = "bindings"
     BODY = "body"
-    FLAGS = "flags"
 
 
 class ScriptKey(StrEnum):
