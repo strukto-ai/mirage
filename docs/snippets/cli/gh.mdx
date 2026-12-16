@@ -194,9 +194,13 @@ gh pr-artifact delete 17 1 --yes
   version of each report regardless of commit. `view` uses an artifact number
   or URL and shows the latest version unless you select one.
 - `edit` and `delete` accept your own artifact's name or an artifact number.
-  Restoring a version records its content and any associated commit as a
-  new version. A restore by name requires a token that can read `GET /user`.
-  Use a number with installation tokens. Deletion requires `--yes`.
+  Restoring a version records its content and commit as a new version.
+  GitHub edits cannot clear a commit association, so Mirage refuses to
+  restore an unassociated version over a commit-pinned report. A restore
+  by name requires a token that can read `GET /user`. Use a number with
+  installation tokens. Deletion requires `--yes`. Mirage checks for duplicate
+  targets before deleting. If a selected number has a selected name, this
+  check also needs `GET /user`.
 - `publish` and `edit` print tab-separated status, number, name, source file
   and reason. Check the exit code and reason for partial upload failures.
   Mirage runs without a browser or interactive prompts.

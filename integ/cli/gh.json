@@ -3717,6 +3717,58 @@
         "stdout": "created\t4\tcafe.md\t/scratch/cafe.md\t\ncreated\t5\tcafe\u0301.md\t/scratch/cafe\u0301.md\t\naccented\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "gh_pr_artifact_delete_resolves_names_before_any_write",
+      "seq": 19127957,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh pr-artifact delete 14 5 4 cafe.md --yes 2>&1 | head -1; gh pr-artifact delete 14 cafe.md 4 --yes 2>&1 | head -1; gh pr-artifact list 14 --commit all --json number --jq 'map(.number) | sort'",
+      "expect": {
+        "exit": 0,
+        "stdout": "duplicate artifact number: 4\nduplicate artifact number: 4\n[4,5]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_pr_artifact_rejects_overflow_before_an_edit",
+      "seq": 19127958,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh pr-artifact list 14 --limit 9223372036854775808 2>&1 | head -1; gh pr-artifact view 14 4 --version 170141183460469231731687303715884105729 2>&1 | head -1; gh pr-artifact edit 14 4 --restore-version 9223372036854775808 --body changed 2>&1 | head -1; gh pr-artifact view 14 4 --json body,versions --jq '[.body, (.versions | length)]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "invalid argument \"9223372036854775808\" for \"-L, --limit\" flag: strconv.ParseInt: parsing \"9223372036854775808\": value out of range\ninvalid argument \"170141183460469231731687303715884105729\" for \"--version\" flag: strconv.ParseInt: parsing \"170141183460469231731687303715884105729\": value out of range\ninvalid argument \"9223372036854775808\" for \"--restore-version\" flag: strconv.ParseInt: parsing \"9223372036854775808\": value out of range\n[\"plain\",1]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_pr_artifact_restore_refuses_to_drop_a_commit",
+      "seq": 19127959,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh pr-artifact publish 14 --name Loose --body original --commit '' && gh pr-artifact edit 14 6 --restore-version 1 && gh pr-artifact publish 14 --name Loose --body original && gh pr-artifact edit 14 6 --restore-version 1 2>&1 | head -1; gh pr-artifact edit 14 6 --body revised && gh pr-artifact edit 14 6 --restore-version 1 2>&1 | head -1; gh pr-artifact view 14 6 --json body,commitOid,versions --jq '[.body, (.commitOid != null), (.versions | length)]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "created\t6\tLoose\t\t\nskipped\t6\tLoose\t\talready matches version 1\nupdated\t6\tLoose\t\t\ncannot restore version 1: the API can't remove a commit association\nupdated\t6\tLoose\t\t\ncannot restore version 1: the API can't remove a commit association\n[\"revised\",true,3]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_pr_artifact_view_help_discloses_browser_limit",
+      "seq": 19127960,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh pr-artifact view --help | grep -q 'unsupported in Mirage' && gh pr-artifact view 14 4 --web",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "no browser found\n"
+      }
     }
   ]
 }

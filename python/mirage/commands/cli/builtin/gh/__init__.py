@@ -991,7 +991,7 @@ def _pr_artifact() -> CommandSpec:
                     _flag(
                         short="-w",
                         long="--web",
-                        description="Open the artifact's page on GitHub",
+                        description="Open in a browser (unsupported in Mirage)",
                     ),
                     Argument(
                         "--version",

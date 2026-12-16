@@ -658,7 +658,11 @@ function prArtifact(): CommandSpec {
         description: 'View a pull request artifact (preview)',
         arguments: [
           REPO,
-          flag({ short: '-w', long: '--web', description: "Open the artifact's page on GitHub" }),
+          flag({
+            short: '-w',
+            long: '--web',
+            description: 'Open in a browser (unsupported in Mirage)',
+          }),
           new Argument('--version', {
             type: 'int',
             metavar: 'number',

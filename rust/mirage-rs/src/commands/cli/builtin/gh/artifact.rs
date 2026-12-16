@@ -5,10 +5,11 @@ use std::fmt::Write;
 
 use self::media::Document;
 use super::accessor::{
-    Flags, Out, camel, check_host, export_out, json_fields, limit_or_refuse, one_line,
-    read_cli_file, repo_for, select, web_host,
+    Flags, Out, camel, check_host, export_out, json_fields, one_line, read_cli_file, repo_for,
+    select, web_host,
 };
 use super::api::next_path;
+use super::constants::INVALID_LIMIT;
 use crate::core::github::client::{
     Account, Failure, Result, github_request, github_request_response, quote, usage, value,
 };
@@ -191,11 +192,30 @@ fn kind(flags: &Flags) -> Result<Option<&str>> {
     }
 }
 
-fn version(flags: &Flags, key: &str) -> Result<Option<i64>> {
-    match flags.as_int(key) {
-        Some(n) if n < 1 => usage(format!("invalid version: {n}")),
-        other => Ok(other),
+fn positive_int(flags: &Flags, key: &str) -> Result<Option<i64>> {
+    let Some(raw) = flags.raw(key) else {
+        return Ok(None);
+    };
+    let Some(n) = flags.as_int(key) else {
+        let label = match key {
+            "limit" => "-L, --limit",
+            "restore_version" => "--restore-version",
+            _ => "--version",
+        };
+        let arg = quoted(&raw.show());
+        return usage(format!(
+            "invalid argument {arg} for \"{label}\" flag: strconv.ParseInt: parsing {arg}: value out of range"
+        ));
+    };
+    if n < 1 {
+        let reason = if key == "limit" {
+            INVALID_LIMIT
+        } else {
+            "invalid version"
+        };
+        return usage(format!("{reason}: {n}"));
     }
+    Ok(Some(n))
 }
 
 async fn matching(
@@ -238,7 +258,7 @@ async fn matching(
 
 pub(super) async fn list(account: &Account, flags: &Flags, texts: &[String]) -> Result<Out> {
     let fields = json_fields(flags, &FIELDS[..FIELDS.len() - 1])?;
-    let limit = limit_or_refuse(flags, i64::MAX)?;
+    let limit = positive_int(flags, "limit")?.unwrap_or(i64::MAX);
     let kind = kind(flags)?;
     let commit = flags.as_nonempty("commit").unwrap_or("current");
     if !matches!(commit, "all" | "current") && !oid(commit) {
@@ -330,7 +350,7 @@ async fn detail(account: &Account, pr: &Pull, id: &str, history: bool) -> Result
 
 pub(super) async fn view(account: &Account, flags: &Flags, texts: &[String]) -> Result<Out> {
     let fields = json_fields(flags, FIELDS)?;
-    let version = version(flags, "version")?;
+    let version = positive_int(flags, "version")?;
     if version.is_some() && fields.is_some() {
         return usage("specify only one of `--version` or `--json`");
     }
@@ -408,11 +428,50 @@ fn reason(err: &Failure) -> String {
     }
 }
 
+fn created_by(row: &Json, user: &Json) -> bool {
+    let actor = row.get("creator");
+    match user.get("id").as_int() {
+        Some(uid) => actor.get("id").as_int() == Some(uid),
+        None => !user.get("login").text().is_empty() && user.get("login") == actor.get("login"),
+    }
+}
+
+/// A name addresses only the caller's artifact. Ask for the caller's
+/// identity only if a selected number also has a selected name.
+async fn check_delete_aliases(account: &Account, pr: &Pull, ids: &[String]) -> Result<()> {
+    let numbers: HashSet<_> = ids
+        .iter()
+        .filter_map(|id| number(id).map(i128::from))
+        .collect();
+    if numbers.is_empty() || numbers.len() == ids.len() {
+        return Ok(());
+    }
+    let names: HashSet<_> = ids.iter().map(String::as_str).collect();
+    let matches = matching(account, pr, "all", i64::MAX, |row| {
+        row.get("number")
+            .as_int()
+            .is_some_and(|n| numbers.contains(&n))
+            && names.contains(row.get("name").text())
+    })
+    .await?;
+    if !matches.is_empty() {
+        let user = github_request(account, "GET", "/user", None).await?;
+        if let Some(row) = matches.iter().find(|row| created_by(row, &user)) {
+            return usage(format!(
+                "duplicate artifact number: {}",
+                row.get("number").show()
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(super) async fn delete(account: &Account, flags: &Flags, texts: &[String]) -> Result<Out> {
     let (pr, ids) = targets(account, flags, texts, true, true)?;
     if !flags.gh_bool("yes") {
         return usage("--yes required when not running interactively");
     }
+    check_delete_aliases(account, &pr, &ids).await?;
     let mut errors = String::new();
     for id in ids {
         if let Err(err) = github_request(account, "DELETE", &pr.artifact(&id), None).await {
@@ -671,14 +730,7 @@ async fn own_number(account: &Account, pr: &Pull, id: &str) -> Result<String> {
     }
     let user = github_request(account, "GET", "/user", None).await?;
     let matches = matching(account, pr, "all", i64::MAX, |row| {
-        let actor = row.get("creator");
-        row.get("name").text() == id
-            && match user.get("id").as_int() {
-                Some(uid) => actor.get("id").as_int() == Some(uid),
-                None => {
-                    !user.get("login").text().is_empty() && user.get("login") == actor.get("login")
-                }
-            }
+        row.get("name").text() == id && created_by(row, &user)
     })
     .await?;
     match matches.as_slice() {
@@ -694,7 +746,7 @@ async fn own_number(account: &Account, pr: &Pull, id: &str) -> Result<String> {
 pub(super) async fn edit(account: &Account, flags: &Flags, texts: &[String]) -> Result<Out> {
     let (pr, ids) = targets(account, flags, texts, true, false)?;
     let mut id = ids[0].clone();
-    let restore = version(flags, "restore_version")?;
+    let restore = positive_int(flags, "restore_version")?;
     let attachments = flags.as_list("attach");
     let file = body_file(flags)?;
     let change = flags.raw("body").is_some()
@@ -745,9 +797,12 @@ pub(super) async fn edit(account: &Account, flags: &Flags, texts: &[String]) -> 
         if let Some(n) = restore {
             let previous = data.version(n)?;
             let sha = previous.get("commitOid");
-            if previous.get("body") == row.get("body")
-                && (sha.is_null() || sha == row.get("commitOid"))
-            {
+            if sha.is_null() && !row.get("commitOid").is_null() {
+                return value(format!(
+                    "cannot restore version {n}: the API can't remove a commit association"
+                ));
+            }
+            if previous.get("body") == row.get("body") && sha == row.get("commitOid") {
                 return Ok(result_line(
                     "skipped",
                     &id,
@@ -814,6 +869,28 @@ pub(super) async fn edit(account: &Account, flags: &Flags, texts: &[String]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numeric_flags_default_only_when_absent() {
+        for key in ["limit", "version", "restore_version"] {
+            let mut flags = Flags(Obj::new());
+            assert!(matches!(positive_int(&flags, key), Ok(None)));
+            flags.0.set(key, i64::MAX.to_string());
+            assert!(matches!(positive_int(&flags, key), Ok(Some(i64::MAX))));
+            for raw in [
+                "0",
+                "-1",
+                "9223372036854775808",
+                "170141183460469231731687303715884105729",
+            ] {
+                flags.0.set(key, raw);
+                assert!(matches!(
+                    positive_int(&flags, key),
+                    Err(Failure::Usage(_, 1))
+                ));
+            }
+        }
+    }
 
     #[test]
     fn only_the_url_path_selects_an_artifact() {

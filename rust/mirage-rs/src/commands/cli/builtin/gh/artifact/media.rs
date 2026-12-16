@@ -120,6 +120,139 @@ fn decode(raw: &str) -> Vec<u8> {
     path
 }
 
+fn fenced(line: &str, fence: &mut Option<(char, usize)>) -> bool {
+    let text = line.trim_start_matches(' ');
+    if line.len() - text.len() <= 3
+        && let Some(marker @ ('~' | '`')) = text.chars().next()
+    {
+        let rest = text.trim_start_matches(marker);
+        let width = text.len() - rest.len();
+        match *fence {
+            Some((open, min))
+                if marker == open
+                    && width >= min
+                    && rest.trim_matches([' ', '\t', '\r', '\n']).is_empty() =>
+            {
+                *fence = None;
+                return true;
+            }
+            None if width >= 3 && (marker != '`' || !rest.contains('`')) => {
+                *fence = Some((marker, width));
+            }
+            _ => {}
+        }
+    }
+    fence.is_some()
+}
+
+fn whitespace(s: &str) -> &str {
+    let s = s.trim_start_matches([' ', '\t']);
+    s.strip_prefix("\r\n")
+        .or_else(|| s.strip_prefix('\n'))
+        .map_or(s, |rest| rest.trim_start_matches([' ', '\t']))
+}
+
+/// Byte span of the destination relative to the opening '(' or ':'.
+fn destination(tail: &str) -> Option<Range<usize>> {
+    let part = whitespace(tail.get(1..)?);
+    let (raw, remaining) = if let Some(inner) = part.strip_prefix('<') {
+        let end = inner.find(['>', '\r', '\n'])?;
+        (&inner[..end], inner[end..].strip_prefix('>')?)
+    } else {
+        let mut depth = 0;
+        let mut escaped = false;
+        let end = part.find(|ch: char| {
+            if escaped {
+                escaped = false;
+                return false;
+            }
+            match ch {
+                '\\' => escaped = true,
+                '(' => depth += 1,
+                ')' if depth > 0 => depth -= 1,
+                ')' => return true,
+                _ => return ch.is_whitespace(),
+            }
+            false
+        });
+        if depth != 0 {
+            return None;
+        }
+        part.split_at(end.unwrap_or(part.len()))
+    };
+    if tail.starts_with('(') {
+        let suffix = whitespace(remaining);
+        if !suffix.starts_with(')')
+            && (suffix == remaining || !suffix.starts_with(['"', '\'', '(']))
+        {
+            return None;
+        }
+    }
+    let start = tail.len() - part.len() + usize::from(part.starts_with('<'));
+    Some(start..start + raw.len())
+}
+
+/// Pre-index run lengths so an unmatched backtick stays literal without
+/// searching the rest of the paragraph repeatedly.
+fn last_ticks(mut text: &str) -> HashMap<usize, usize> {
+    let mut last = HashMap::new();
+    let len = text.len();
+    while let Some(i) = text.find('`') {
+        let run = &text[i..];
+        text = run.trim_start_matches('`');
+        last.insert(run.len() - text.len(), len - run.len());
+    }
+    last
+}
+
+fn destinations(text: &str, mut found: impl FnMut(Range<usize>)) {
+    let last = last_ticks(text);
+    let mut code = None;
+    let mut brackets = Vec::new();
+    let mut through = 0;
+    for (i, ch) in text.char_indices() {
+        if i < through {
+            continue;
+        }
+        if ch == '`' {
+            let tail = &text[i..];
+            let width = tail.len() - tail.trim_start_matches('`').len();
+            through = i + width;
+            if code == Some(width) {
+                code = None;
+            } else if code.is_none() && last.get(&width).is_some_and(|&end| end > i) {
+                code = Some(width);
+            }
+            continue;
+        }
+        if code.is_some() {
+            continue;
+        }
+        match ch {
+            '\\' => through = i + 2,
+            '[' => brackets.push(i),
+            ']' => {
+                let Some(open) = brackets.pop() else { continue };
+                let tail = &text[i + 1..];
+                if !tail.starts_with('(') {
+                    if !tail.starts_with(':') || open + 1 == i {
+                        continue;
+                    }
+                    let prefix = text[..open].rsplit('\n').next().unwrap_or("");
+                    if prefix.len() > 3 || !prefix.trim_matches(' ').is_empty() {
+                        continue;
+                    }
+                }
+                if let Some(span) = destination(tail) {
+                    through = i + 1 + span.end;
+                    found(i + 1 + span.start..through);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Match only local Markdown destinations, preferring an explicit attachment
 /// relative to the document over one relative to the shell.
 fn links(
@@ -134,77 +267,29 @@ fn links(
     };
     let mut refs = Vec::new();
     let mut offset = 0;
+    let mut start = 0;
     let mut fence = None;
-    for line in doc.body.split_inclusive('\n') {
-        let at = offset;
+    for line in doc.body.split_inclusive('\n').chain([""]) {
+        if fenced(line, &mut fence) || line.trim().is_empty() {
+            let block = &doc.body[start..offset];
+            destinations(block, |span| {
+                let raw = &block[span.clone()];
+                let path = raw.split(['?', '#']).next().unwrap_or("");
+                if path.is_empty() || path.contains(':') || path.starts_with("//") {
+                    return;
+                }
+                let local = decode(path);
+                if let Some(&index) = paths
+                    .get(&resolve_path(&local, &dir))
+                    .or_else(|| paths.get(&resolve_path(&local, cwd)))
+                {
+                    let at = start + span.start;
+                    refs.push((at..at + path.len(), index));
+                }
+            });
+            start = offset + line.len();
+        }
         offset += line.len();
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            let first = trimmed.as_bytes()[0];
-            if fence.is_none() {
-                fence = Some(first);
-            } else if fence == Some(first) {
-                fence = None;
-            }
-            continue;
-        }
-        if fence.is_some() {
-            continue;
-        }
-        let mut code = false;
-        let mut through = 0;
-        for (i, c) in line.char_indices() {
-            if i < through {
-                continue;
-            }
-            if c == '`' {
-                code = !code;
-            }
-            if code || c != ']' {
-                continue;
-            }
-            let tail = &line[i + 1..];
-            let Some(part) = tail.strip_prefix('(').or_else(|| tail.strip_prefix(':')) else {
-                continue;
-            };
-            let part = part.trim_start();
-            let (part, end) = if let Some(raw) = part.strip_prefix('<') {
-                (raw, raw.find('>'))
-            } else {
-                let mut depth = 0;
-                let mut escaped = false;
-                let end = part.find(|ch: char| {
-                    if escaped {
-                        escaped = false;
-                        return false;
-                    }
-                    match ch {
-                        '\\' => escaped = true,
-                        '(' => depth += 1,
-                        ')' if depth > 0 => depth -= 1,
-                        ')' => return true,
-                        _ => return ch.is_whitespace(),
-                    }
-                    false
-                });
-                (part, end.or(Some(part.len())))
-            };
-            let Some(raw) = end.and_then(|n| part.get(..n)) else {
-                continue;
-            };
-            if raw.is_empty() || raw.contains(':') || raw.starts_with("//") {
-                continue;
-            }
-            let local = decode(raw);
-            if let Some(&index) = paths
-                .get(&resolve_path(&local, &dir))
-                .or_else(|| paths.get(&resolve_path(&local, cwd)))
-            {
-                let start = line.len() - part.len();
-                through = start + raw.len();
-                refs.push((at + start..at + through, index));
-            }
-        }
     }
     refs
 }
@@ -319,6 +404,77 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("./a%20b.png", 1), ("demo (1).png", 3), ("demo.png", 4)]
         );
+    }
+
+    fn rewrite(body: &str) -> String {
+        let mut doc = Document {
+            source: "report.md".to_owned(),
+            body: body.to_owned(),
+            kind: "generic".to_owned(),
+            name: String::new(),
+            warning: String::new(),
+        };
+        let paths = HashMap::from([
+            (b"/w/a.png".to_vec(), 1),
+            (b"/w/chart.svg".to_vec(), 2),
+            (b"/w/img#1.png".to_vec(), 3),
+        ]);
+        for (span, _) in links(&doc, b"/w", &paths).into_iter().rev() {
+            doc.body.replace_range(span, "URL");
+        }
+        doc.body
+    }
+
+    #[test]
+    fn keep_queries_and_fragments_but_decode_escaped_hashes_in_names() {
+        assert_eq!(
+            rewrite("![A](chart.svg#panel) ![B](<img%231.png?v=2#preview>)\n[ref]: a.png?t=01:30"),
+            "![A](URL#panel) ![B](<URL?v=2#preview>)\n[ref]: URL?t=01:30"
+        );
+    }
+
+    #[test]
+    fn destinations_after_a_line_break_keep_their_byte_offsets() {
+        assert_eq!(
+            rewrite("![π](\n  a.png \"image\")\n\n[ref]: \r\n\t<a.png>\n[A](a.png\n)"),
+            "![π](\n  URL \"image\")\n\n[ref]: \r\n\t<URL>\n[A](URL\n)"
+        );
+        assert_eq!(rewrite("[A](\n\na.png)"), "[A](\n\na.png)");
+    }
+
+    #[test]
+    fn fences_require_the_same_marker_sufficient_width_and_a_clean_end() {
+        for (opening, closing) in [("````md", " `````\t"), ("~~~~", "~~~~")] {
+            let example = format!(
+                "{opening}\n```\n~~~\n````extra\n~~~~extra\n    {closing}\n[A](a.png)\n{closing}\n"
+            );
+            assert_eq!(
+                rewrite(&format!("{example}[B](a.png)")),
+                format!("{example}[B](URL)")
+            );
+        }
+    }
+
+    #[test]
+    fn inline_code_closes_only_with_a_matching_run_even_across_lines() {
+        assert_eq!(
+            rewrite("```x``` [A](a.png) ```\n\n`````\n"),
+            "```x``` [A](URL) ```\n\n`````\n"
+        );
+        assert_eq!(
+            rewrite("``x `[A](a.png)\n[B](a.png)`` `[C](a.png)` [D](a.png)"),
+            "``x `[A](a.png)\n[B](a.png)`` `[C](a.png)` [D](URL)"
+        );
+        assert_eq!(rewrite("unpaired ` [A](a.png)"), "unpaired ` [A](URL)");
+    }
+
+    #[test]
+    fn escaped_or_missing_brackets_are_not_links() {
+        assert_eq!(
+            rewrite(r"\[A](a.png) x](a.png) [C\](a.png) \\[D](a.png) [E](a.png"),
+            r"\[A](a.png) x](a.png) [C\](a.png) \\[D](URL) [E](a.png"
+        );
+        assert_eq!(rewrite(r"\[a]: a.png"), r"\[a]: a.png");
     }
 
     #[test]
