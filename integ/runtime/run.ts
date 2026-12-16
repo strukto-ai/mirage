@@ -90,6 +90,9 @@ const BACKEND_READS = new WeakMap<BaseVFS, string[]>()
 
 const HOST = 'typescript'
 const SUITE_DIR = dirname(fileURLToPath(import.meta.url))
+const TOOLS_DIR = join(SUITE_DIR, '..', 'tools')
+// The integ/tools folders that hold runtime suites (integ/tools/README.md).
+const TOOL_SUITES = ['code_mode', 'functions', 'script']
 const DB = 'mirage_integ_runtime'
 const BUCKET = 'mirage-integ-runtime-ts'
 // CI runs several drivers over one list of suites (parallel.sh). They share
@@ -2263,6 +2266,25 @@ async function runCase(suite: string, testCase: Case): Promise<string[]> {
   return problems
 }
 
+/**
+ * Every suite by name, `<folder>/<name>`, and its file: those under
+ * integ/runtime, then those in integ/tools' runtime folders.
+ */
+function suitePaths(): [string, string][] {
+  const listed = (base: string, dir: string): [string, string][] =>
+    readdirSync(join(base, dir), { recursive: true, encoding: 'utf8' })
+      .filter((f) => f.endsWith('.json'))
+      .map((f) => {
+        const rel = join(dir, f).split(sep).join('/')
+        return [rel.slice(0, -'.json'.length), join(base, dir, f)]
+      })
+  const paths = [
+    ...listed(SUITE_DIR, ''),
+    ...TOOL_SUITES.flatMap((folder) => listed(TOOLS_DIR, folder)),
+  ]
+  return paths.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+}
+
 async function main(): Promise<number> {
   const only = new Set(process.argv.slice(2))
   const strict = process.env.INTEG_RUNTIME_STRICT === '1'
@@ -2270,14 +2292,9 @@ async function main(): Promise<number> {
   let failed = 0
   let skipped = 0
   const failures: string[] = []
-  const files = readdirSync(SUITE_DIR, { recursive: true, encoding: 'utf8' })
-    .filter((f) => f.endsWith('.json'))
-    .map((f) => f.split(sep).join('/'))
-    .sort()
-  for (const file of files) {
-    const name = file.slice(0, -'.json'.length)
+  for (const [name, path] of suitePaths()) {
     if (only.size > 0 && ![...only].some((o) => name === o || name.startsWith(`${o}/`))) continue
-    const suite = JSON.parse(readFileSync(join(SUITE_DIR, file), 'utf8')) as Suite
+    const suite = JSON.parse(readFileSync(path, 'utf8')) as Suite
     const requires = suite.requires ?? {}
     const hostRequires = Array.isArray(requires) ? requires : (requires[HOST] ?? [])
     const unmet = hostRequires.filter((r) => !requirementMet(r))

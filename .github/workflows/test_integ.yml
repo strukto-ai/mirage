@@ -174,6 +174,7 @@ jobs:
               - '!typescript/packages/{cli,cloudflare,claude-agent-sdk,claude-managed-agents,dsh,langchain,mastra,openai-agents,opencode,pi,pi-durable,vercel}/**'
               - '!rust/python/**'
               - '!integ/{runtime,cloudflare,hosting,interrupt,fuse,access,wandb}/**'
+              - '!integ/tools/{code_mode,functions,script,sources}/**'
               - '!integ/cross.sh'
               - '!integ/server/monty_remote/**'
             # The shared shards, their parity diff, the gate and fake
@@ -204,6 +205,7 @@ jobs:
               - '!python/mirage/{server,cli,agents}/**'
               - '!typescript/packages/{server,cli,cloudflare,claude-agent-sdk,claude-managed-agents,dsh,langchain,mastra,openai-agents,opencode,pi,pi-durable,vercel}/**'
               - '!integ/{runtime,cloudflare,hosting,interrupt,fuse,access,browser}/**'
+              - '!integ/tools/{code_mode,functions,script,sources}/**'
               - '!integ/cross.sh'
               - '!integ/server/monty_remote/**'
             # The real FastAPI and Fastify listeners, plus the python-host
@@ -232,6 +234,7 @@ jobs:
               - '!python/mirage/{cli,agents}/**'
               - '!typescript/packages/{cli,cloudflare,claude-agent-sdk,claude-managed-agents,dsh,langchain,mastra,openai-agents,opencode,pi,pi-durable,vercel}/**'
               - '!integ/{runtime,cloudflare,fuse,access,wandb,browser}/**'
+              - '!integ/tools/{code_mode,functions,script,sources}/**'
               - '!integ/cross.sh'
               - '!integ/server/monty_remote/**'
             # The Worker uses the Wasm build scripts in both core and cloudflare.
@@ -258,6 +261,7 @@ jobs:
               - '!typescript/packages/{cli,claude-agent-sdk,claude-managed-agents,dsh,langchain,mastra,openai-agents,opencode,pi,pi-durable,vercel}/**'
               - '!rust/python/**'
               - '!integ/{runtime,hosting,interrupt,fuse,access,wandb,browser}/**'
+              - '!integ/tools/{code_mode,functions,script,sources}/**'
               - '!integ/cross.sh'
               - '!integ/server/monty_remote/**'
             database:
@@ -379,6 +383,7 @@ jobs:
             # mounting a dropped backend takes that name off the list.
             runtime:
               - 'integ/runtime/**'
+              - 'integ/tools/{code_mode,functions,script}/**'
               - 'integ/fixtures/runtime/**'
               - 'integ/server/monty_remote/**'
               - 'world/typescript/src/{engine,launcher,sims/gws}/**'
@@ -2018,8 +2023,9 @@ jobs:
           set -euo pipefail
           # Collation for sort/comm, and for the name pattern below.
           export LC_ALL=C
-          # A suite is named by its path under integ/runtime, without
-          # `.json`; a leg takes top-level folders or suites. A name outside the
+          # A suite is named by its path under integ/runtime, or under
+          # integ/tools for the runtime folders there (integ/tools/README.md),
+          # without `.json`; a leg takes top-level folders or suites. A name outside the
           # pattern is refused rather than dropped: a dropped name reaches
           # neither leg, so all three drivers would skip its cases and CI
           # would pass without running them.
@@ -2033,6 +2039,7 @@ jobs:
           relay_suites=()
           while IFS= read -r f; do
             n="${f#integ/runtime/}"
+            n="${n#integ/tools/}"
             n="${n%.json}"
             case "$n" in
               */*/*|*[!a-z0-9_/+]*|/*|*/)
@@ -2072,7 +2079,7 @@ jobs:
             if jq -e 'any(.cases[]?; any((.world.mounts // {})[]; .vfs == "mongodb"))' "$f" >/dev/null; then
               mongo_suites+=("$n")
             fi
-          done < <(find integ/runtime -name '*.json' | sort)
+          done < <(find integ/runtime integ/tools/code_mode integ/tools/functions integ/tools/script -name '*.json' | sort)
           all=$(printf '%s\n' "${names[@]}" | sort -u)
           folders=$(printf '%s\n' "${names[@]}" | cut -d/ -f1 | sort -u)
           # A leg's entry is a folder, every suite in it, or one suite. They

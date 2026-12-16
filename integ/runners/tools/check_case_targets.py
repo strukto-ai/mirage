@@ -23,10 +23,11 @@ CASE_ROOT = ROOT / "integ"
 EXCEPTIONS = CASE_ROOT / "target_exceptions.json"
 
 # Directories whose files are one scenario each rather than one command
-# family, so the modal set across them means nothing: integ/cli holds a
-# separate program per file and integ/vfs holds a separate backend
-# per file, and in both a file naming fewer targets is the point.
-UNRELATED_DIRS = ("integ/cli", "integ/vfs", "integ/runtime")
+# family, so the modal set across them means nothing: integ/cli and
+# integ/tools hold a separate program or tool surface per file and integ/vfs
+# holds a separate backend per file, and in each a file naming fewer targets
+# is the point.
+UNRELATED_DIRS = ("integ/cli", "integ/vfs", "integ/runtime", "integ/tools")
 
 
 def case_files() -> list[Path]:

@@ -41,6 +41,8 @@ const CASE_DIRS = [
   'console',
   'secrets',
   'turbofan',
+  'tools/mcp',
+  'tools/openapi',
 ]
 const ENC = new TextEncoder()
 const DEC = new TextDecoder('utf-8', { ignoreBOM: true })

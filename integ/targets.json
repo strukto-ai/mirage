@@ -2745,7 +2745,8 @@
         {
           "path": "/scratch",
           "vfs": "ram",
-          "backend": "memory"
+          "backend": "memory",
+          "mode": "exec"
         }
       ],
       "profiles": {
@@ -2780,7 +2781,8 @@
         {
           "path": "/scratch",
           "vfs": "ram",
-          "backend": "memory"
+          "backend": "memory",
+          "mode": "exec"
         }
       ]
     },
@@ -2800,7 +2802,8 @@
         {
           "path": "/scratch",
           "vfs": "ram",
-          "backend": "memory"
+          "backend": "memory",
+          "mode": "exec"
         }
       ]
     },
@@ -2864,7 +2867,8 @@
         {
           "path": "/scratch",
           "vfs": "ram",
-          "backend": "memory"
+          "backend": "memory",
+          "mode": "exec"
         }
       ],
       "profiles": {
@@ -2899,7 +2903,8 @@
         {
           "path": "/scratch",
           "vfs": "ram",
-          "backend": "memory"
+          "backend": "memory",
+          "mode": "exec"
         }
       ]
     },
@@ -2923,7 +2928,8 @@
         {
           "path": "/scratch",
           "vfs": "ram",
-          "backend": "memory"
+          "backend": "memory",
+          "mode": "exec"
         }
       ]
     },

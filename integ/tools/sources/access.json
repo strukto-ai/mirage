@@ -1,0 +1,23 @@
+{
+ "description": "The tool sources suite of the access corpus (integ/access/cases.json): adding, listing, searching, calling and removing a workspace's tools, which every access that manages tools must answer as in-app does. integ/access/run.py runs it with the rest.",
+ "suites": [
+  {
+   "id": "tool_sources",
+   "op": "tool_sources",
+   "cases": [
+    {"id": "creates", "accesses": ["inapp", "http", "cli"], "input": {"step": "create", "id": "w1"}, "expect": {"text": "w1"}},
+    {"id": "management_is_opt_in", "accesses": ["mcp", "mcp_stdio"], "input": {"step": "mcp_catalog"}, "expect": {"names": ["tools_add", "tools_list", "tools_remove", "tools_search"]}},
+    {"id": "before_add", "input": {"step": "list_tools", "id": "w1"}, "expect": {"items": []}},
+    {"id": "adds_tools", "input": {"step": "add_tools", "id": "w1", "tools": {"repo": {"source": {"cli": "git"}, "expose": {"cli": "vcs", "mcp": true, "code_mode": false}}}}, "expect": {"text": "added"}},
+    {"id": "lists_tool_sources", "input": {"step": "list_tools", "id": "w1"}, "expect": {"items": [{"name": "repo", "kind": "cli", "cli": "vcs", "mcp": true, "code_mode": false}]}},
+    {"id": "uses_the_new_alias", "input": {"step": "shell", "id": "w1", "command": "vcs --help >/dev/null && echo ready"}, "expect": {"text": "ready\n", "is_error": false}},
+    {"id": "finds_the_mcp_name", "input": {"step": "search_tools", "id": "w1", "query": "version"}, "expect": {"items": [{"source": "repo", "mcp": "mcp__repo__version", "input_type": "object"}]}},
+    {"id": "calls_the_tool", "input": {"step": "call_tool", "id": "w1", "name": "mcp__repo__version", "prefix": "git version "}, "expect": {"starts_with": true, "is_error": false}},
+    {"id": "removes_the_source", "input": {"step": "remove_tool", "id": "w1", "name": "repo"}, "expect": {"text": "removed"}},
+    {"id": "alias_is_gone", "input": {"step": "shell", "id": "w1", "command": "vcs version 2>/dev/null || echo $?"}, "expect": {"text": "127\n", "is_error": false}},
+    {"id": "operation_is_gone", "input": {"step": "search_tools", "id": "w1", "query": "version"}, "expect": {"items": []}},
+    {"id": "deletes", "accesses": ["inapp", "http", "cli"], "input": {"step": "delete", "id": "w1"}, "expect": {"text": "deleted"}}
+   ]
+  }
+ ]
+}

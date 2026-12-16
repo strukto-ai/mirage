@@ -17,7 +17,10 @@ topic or backend:
 - A **runtime folder** holds what only that runtime has.
 
 Each folder's README lists what its files cover and where a runtime
-differs.
+differs. The suites for installed tools (script CLIs, functions files and
+Code Mode) live with the other tool cases in
+[`integ/tools/`](../tools/README.md), in `script/`, `functions/` and
+`code_mode/`; the runners take them as suites of the same name.
 
 | Folder                                 | Kind    | Covers                                                                                            |
 | -------------------------------------- | ------- | ------------------------------------------------------------------------------------------------- |
@@ -31,7 +34,6 @@ differs.
 | [`routing/`](routing/)                 | topic   | how a line reaches a runtime                                                                      |
 | [`policy/`](policy/)                   | topic   | route policy, hooks and output limits                                                             |
 | [`config/`](config/)                   | topic   | runtime names, config fields and captures that are refused                                        |
-| [`cli/`](cli/)                         | topic   | script CLIs in Python and JavaScript                                                              |
 | [`backend/`](backend/)                 | topic   | guest reads and writes on real redis, S3 and MongoDB                                              |
 | [`facade/`](facade/)                   | topic   | the SDK file API (`ws.vfs`)                                                                       |
 | [`monty/`](monty/)                     | runtime | Monty's invocation, argv, streams, policy and Python surface                                      |

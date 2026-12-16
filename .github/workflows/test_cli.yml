@@ -22,6 +22,7 @@ permissions:
       - integ/lifecycle/cases.json
       - integ/parity.sh
       - integ/access/**
+      - integ/tools/sources/**
       - integ/fuse/cli_fuse.sh
       - integ/cli_env.sh
       - integ/cli_ref.sh
@@ -90,6 +91,7 @@ jobs:
               - 'integ/lifecycle/cases.json'
               - 'integ/parity.sh'
               - 'integ/access/**'
+              - 'integ/tools/sources/**'
               - 'integ/fuse/cli_fuse.sh'
               - 'integ/cli_env.sh'
               - 'integ/cli_ref.sh'
