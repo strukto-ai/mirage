@@ -219,10 +219,9 @@
     ]
   },
   "python/mirage/server/workers/worker.py": {
-    "reason": "uvicorn Server flags its serve loop polls to stop.",
+    "reason": "Uvicorn polls force_exit to stop its server loop.",
     "names": [
-      "force_exit",
-      "should_exit"
+      "force_exit"
     ]
   },
   "python/mirage/utils/timezone.py": {
