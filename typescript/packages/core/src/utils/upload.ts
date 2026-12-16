@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { FileStat } from '../types.ts'
-import { getLogger } from './log.ts'
+import { getLogger } from '../utils/log.ts'
 
 const logger = getLogger('mirage.utils.upload')
 
