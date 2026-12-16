@@ -141,6 +141,18 @@ for (const backend of ['ram', 'redis']) {
         }
       })
 
+      it('refuses a refill that lists as a file a child a path was observed under', async () => {
+        const peer = backend === 'ram' ? store : build()
+        try {
+          const ticket = await store.refillToken()
+          await peer.invalidateMissing(['/d', '/d/new'])
+          expect(await store.refillDir('/', [['d', entry('d')]], ticket)).toBe(null)
+          expect(await store.refillDir('/', [['d', folder('d')]], ticket)).toEqual([])
+        } finally {
+          if (peer !== store) await peer.close()
+        }
+      })
+
       it.each(['partial', 'window'])('fences refills from a %s listing', async (kind) => {
         if (kind === 'partial') await store.setPartialDir('/dir', [['a', entry()]])
         else await store.setDir('/dir', [['a', entry()]], null, { window: true })

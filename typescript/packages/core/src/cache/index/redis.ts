@@ -508,9 +508,9 @@ const OBSERVED_PATHS = 4096
 // holds the epoch too, at 0 (a path starts with a slash, an epoch never does).
 // Losing either key, as Redis may evict one, starts a new
 // epoch that no earlier token carries. A refill token is the epoch and the
-// count when its listing was fetched; the listing is kept unless a child
-// observed in its folder since is not among its children. Mirrors Python's
-// `_OBSERVATIONS`.
+// count when its listing was fetched; the listing is kept unless a path
+// observed below its folder since then sits under a child it leaves out, or
+// below a child it lists as a file. Mirrors Python's `_OBSERVATIONS`.
 const OBSERVATIONS = `
 local function observations(state, log, fresh)
   local epoch = redis.call('HGET', state, 'epoch')
@@ -521,26 +521,33 @@ local function observations(state, log, fresh)
   redis.call('ZADD', log, 0, fresh)
   return fresh
 end
-local function refill_holds(generation, token, folder, argv, first)
+local function refill_holds(generation, token, folder, listing)
   local state, log = generation .. '-observations', generation .. '-observed'
   local epoch, count = string.match(token, '^(.*):(%d+)$')
   if not epoch or observations(state, log, nil) ~= epoch then return false end
   count = tonumber(count)
   local held = redis.call('HMGET', state, 'count', 'below')
   if count > tonumber(held[1]) or count < tonumber(held[2]) then return false end
-  local named = nil
-  for _, child in ipairs(redis.call('ZRANGEBYSCORE', log, '(' .. count, '+inf')) do
-    local parent = string.match(child, '^(.*)/[^/]+$')
-    if parent == '' then parent = '/' end
-    if parent == folder then
-      if not named then
-        named = {}
-        for i = first, #argv, 2 do named[argv[i]] = true end
-      end
-      if not named[child] then return false end
+  local base = folder == '/' and '/' or folder .. '/'
+  local wanted, left = {}, 0
+  for _, path in ipairs(redis.call('ZRANGEBYSCORE', log, '(' .. count, '+inf')) do
+    if #path > #base and string.sub(path, 1, #base) == base then
+      local slash = string.find(path, '/', #base + 1, true)
+      local child = slash and string.sub(path, 1, slash - 1) or path
+      if wanted[child] == nil then left = left + 1 end
+      wanted[child] = wanted[child] or slash ~= nil
     end
   end
-  return true
+  for i, child in ipairs(listing.entries) do
+    if left == 0 then return true end
+    local deeper = wanted[child]
+    if deeper ~= nil then
+      if deeper and listing.folders[i] ~= 1 then return false end
+      wanted[child] = nil
+      left = left - 1
+    end
+  end
+  return left == 0
 end
 `
 
@@ -555,12 +562,11 @@ const WRITE_LISTING =
   LISTING_HISTORY +
   OBSERVATIONS +
   `
-if ARGV[8] ~= '' and not refill_holds(
-    KEYS[4], ARGV[8], string.sub(KEYS[1], #ARGV[3] + 1), ARGV, 9) then
-  return nil
-end
 local next = cjson.decode(ARGV[1])
 local path = string.sub(KEYS[1], #ARGV[3] + 1)
+if ARGV[8] ~= '' and not refill_holds(KEYS[4], ARGV[8], path, next) then
+  return nil
+end
 track(KEYS[3], {ARGV[2], ARGV[3], ARGV[4], ARGV[5]}, {path})
 if next.partial then
   bury_listing(ARGV[3], KEYS[2], path)
@@ -587,8 +593,9 @@ const SWAP_LISTING =
   LISTING_HISTORY +
   OBSERVATIONS +
   `
+local fetched = cjson.decode(ARGV[1])
 if ARGV[8] ~= '' and not refill_holds(
-    KEYS[4], ARGV[8], string.sub(KEYS[1], #ARGV[3] + 1), ARGV, 9) then
+    KEYS[4], ARGV[8], string.sub(KEYS[1], #ARGV[3] + 1), fetched) then
   return nil
 end
 if not redis.call('ZSCORE', KEYS[3], '') then
@@ -665,7 +672,7 @@ for i = 9, #ARGV, 2 do
   redis.call('ZADD', KEYS[3], 0, ARGV[i])
 end
 publish_listing(
-  ARGV[3], path, cjson.decode(ARGV[1]), ARGV[1], KEYS[4], KEYS[5], ARGV[7])
+  ARGV[3], path, fetched, ARGV[1], KEYS[4], KEYS[5], ARGV[7])
 remember_directory(ARGV[3], ARGV[4], path)
 return {gone, flags}
 `

@@ -477,31 +477,54 @@ impl Observed {
     }
 
     /// Whether a listing of `folder` fetched after `token` was taken holds
-    /// every child observed in that folder since, `named` saying which of
-    /// its children it holds.
-    fn admits<'a>(&self, token: u64, folder: &[u8], named: impl Iterator<Item = &'a [u8]>) -> bool {
+    /// every child a path observed below the folder since then sits at or
+    /// under, each as a directory where the path lies deeper; `named` gives
+    /// each child the listing holds and whether it is a directory.
+    fn admits<'a>(
+        &self,
+        token: u64,
+        folder: &[u8],
+        named: impl Iterator<Item = (&'a [u8], bool)>,
+    ) -> bool {
         if token < self.refused_below {
             return false;
         }
-        let mut wanted: Set<&[u8]> = Set::default();
+        let mut wanted: Map<&[u8], bool> = Map::default();
         for path in self
             .order
             .range((Bound::Excluded(token), Bound::Unbounded))
             .map(|(_, path)| path)
         {
-            let (parent, name) = split(path);
-            if parent == folder && !name.is_empty() {
-                wanted.insert(name);
+            if let Some((child, deeper)) = child_below(folder, path) {
+                *wanted.entry(child).or_default() |= deeper;
             }
         }
-        for name in named {
+        for (name, dir) in named {
             if wanted.is_empty() {
                 break;
             }
-            wanted.remove(name);
+            if wanted.remove(name).is_some_and(|deeper| deeper && !dir) {
+                return false;
+            }
         }
         wanted.is_empty()
     }
+}
+
+/// The child of `folder` that `path` sits at or under, and whether `path`
+/// lies deeper than it; None when `path` is not below `folder`.
+fn child_below<'p>(folder: &[u8], path: &'p [u8]) -> Option<(&'p [u8], bool)> {
+    let rest = match folder {
+        b"/" => path.strip_prefix(b"/")?,
+        _ => path.strip_prefix(folder)?.strip_prefix(b"/")?,
+    };
+    if rest.is_empty() {
+        return None;
+    }
+    Some(match rest.iter().position(|c| *c == SLASH) {
+        Some(at) => (&rest[..at], true),
+        None => (rest, false),
+    })
 }
 
 /// The in-memory index: each path's row, each folder's listing and the
@@ -1026,9 +1049,11 @@ impl<R> RAMIndex<R> {
             return false;
         };
         token <= self.observation
-            && self
-                .observed
-                .admits(token, folder, entries.iter().map(|(name, _, _)| *name))
+            && self.observed.admits(
+                token,
+                folder,
+                entries.iter().map(|(name, _, dir)| (*name, *dir)),
+            )
     }
 
     /// Note each path seen to exist, for the refills in flight, and expire
@@ -1437,7 +1462,10 @@ mod tests {
         let rows = names
             .iter()
             .enumerate()
-            .map(|(at, name)| (name.as_bytes(), at as u32, false))
+            .map(|(at, name)| match name.strip_suffix('/') {
+                Some(dir) => (dir.as_bytes(), at as u32, true),
+                None => (name.as_bytes(), at as u32, false),
+            })
             .collect();
         store.set_dir(
             path.as_bytes(),
@@ -1459,8 +1487,21 @@ mod tests {
         store.invalidate_missing(&[b"/", b"/d", b"/d/a", b"/e", b"/e/x"], 1.0);
         assert!(refill(&mut store, "/d", &["a", "b"], token, 1.0).is_some());
         assert_eq!(entries(&store.list_dir(b"/d", None, 1.0)), ["/d/a", "/d/b"]);
-        assert!(refill(&mut store, "/", &["e"], token, 1.0).is_none());
-        assert!(refill(&mut store, "/", &["d", "e"], token, 1.0).is_some());
+        assert!(refill(&mut store, "/", &["e/"], token, 1.0).is_none());
+        assert!(refill(&mut store, "/", &["d/", "e/"], token, 1.0).is_some());
+    }
+
+    #[test]
+    fn a_path_observed_below_a_child_needs_it_listed_as_a_folder() {
+        let mut store = RAMIndex::new(10.0);
+        let token = store.refill_token();
+        store.invalidate_missing(&[b"/d", b"/d/new"], 1.0);
+        assert!(refill(&mut store, "/", &["d"], token, 1.0).is_none());
+        assert!(refill(&mut store, "/", &["d/"], token, 1.0).is_some());
+        let later = store.refill_token();
+        store.invalidate_missing(&[b"/e/f/deep"], 1.0);
+        assert!(refill(&mut store, "/", &["d/", "e"], later, 1.0).is_none());
+        assert!(refill(&mut store, "/", &["d/", "e/"], later, 1.0).is_some());
     }
 
     #[test]

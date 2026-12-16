@@ -1253,6 +1253,20 @@ async def test_point_observation_keeps_a_refill_that_names_the_path(
 
 
 @pytest.mark.asyncio
+async def test_a_path_observed_below_a_child_needs_it_listed_as_a_folder(
+    store_factory,
+):
+    """A path observed below a child shows the child is a directory, so a
+    refill fetched before then that lists it as a file is refused."""
+    store = store_factory()
+    peer = store_factory()
+    ticket = await store.refill_token()
+    await peer.invalidate_missing(["/d", "/d/new"])
+    assert await store.refill_dir("/", [("d", entry("d"))], ticket) is None
+    assert await store.refill_dir("/", [("d", folder("d"))], ticket) == []
+
+
+@pytest.mark.asyncio
 async def test_point_observation_refill_ticket_does_not_survive_clear(store):
     token = await store.refill_token()
     await store.clear()
