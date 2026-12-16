@@ -28,7 +28,7 @@ export const StateKey = Object.freeze({
   FINGERPRINTS: 'fingerprints',
   LIVE_ONLY_MOUNTS: 'live_only_mounts',
   NODES: 'nodes',
-  CLIS: 'clis',
+  TOOLS: 'tools',
   WRITE: 'write',
   PROFILES: 'profiles',
   PROFILE: 'profile',
@@ -130,7 +130,7 @@ export const FingerprintKey = Object.freeze({
   REVISION: 'revision',
 } as const)
 
-export const CLIKey = Object.freeze({
+export const ToolKey = Object.freeze({
   NAME: 'name',
   CODE_MODE: 'code_mode',
   MCP_ENABLED: 'mcp_enabled',

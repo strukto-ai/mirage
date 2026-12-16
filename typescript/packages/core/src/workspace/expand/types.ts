@@ -14,7 +14,7 @@
 
 import type { ShellVars } from '../../rs/session.ts'
 import type { EvaluationContext } from '../evaluation.ts'
-import type { CLIInvocation } from '../cli/types.ts'
+import type { CLIInvocation } from '../tools/types.ts'
 import type { SessionState } from '../session/session.ts'
 import type { LineHandle } from '../../execution/line/handle.ts'
 import type { ByteSource, IOResult } from '../../io/types.ts'

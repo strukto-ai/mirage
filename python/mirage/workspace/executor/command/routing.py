@@ -473,7 +473,7 @@ def command_tree(
         argv (Sequence[str] | None): actual words select the invocation;
             None discovers the first registered grammar.
     """
-    install = registry.clis.get(name)
+    install = registry.tools.get(name)
     if install is not None:
         return install.cli
     if not registry.serves_tree(name):

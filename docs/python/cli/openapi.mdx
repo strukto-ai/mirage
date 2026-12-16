@@ -381,7 +381,7 @@ A snapshot keeps the selected operations, so loading one rebuilds the CLI
 without the spec. The token is redacted, so pass the config again:
 
 ```python
-ws = await Workspace.load("snap.tar", clis={"github": config})
+ws = await Workspace.load("snap.tar", tools={"github": config})
 ```
 
 ## Example

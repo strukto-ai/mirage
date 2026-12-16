@@ -33,18 +33,21 @@ from mirage.types import MOUNT_MODE_RANK, JsonValue, MountMode
 from mirage.utils.activity import Activity
 from mirage.utils.hidden import path_visible
 from mirage.utils.path import gnu_dirname
-from mirage.workspace.cli.functions import (
-    CLIFunction,
-    invoke_function,
-    mcp_text,
-)
-from mirage.workspace.cli.types import CLIInvocation
 from mirage.workspace.files import Files
 from mirage.workspace.mount.registry import DEV_PREFIX, MountEntry
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.tools.catalog import ToolEntry, search_tools, sources
-from mirage.workspace.tools.constants import INTERPRETERS, TOOL_NAMES
+from mirage.workspace.tools.constants import (
+    INTERPRETERS,
+    SEARCH_LIMIT,
+    TOOL_NAMES,
+)
 from mirage.workspace.tools.file_version import FileVersionTracker
+from mirage.workspace.tools.functions import (
+    ToolFunction,
+    invoke_function,
+    mcp_text,
+)
 from mirage.workspace.tools.io_text import (
     decode,
     error_text,
@@ -55,7 +58,11 @@ from mirage.workspace.tools.tool_descriptions import (
     code_execute_description,
     code_execute_input,
 )
-from mirage.workspace.tools.types import ToolMatch, ToolSourceSummary
+from mirage.workspace.tools.types import (
+    CLIInvocation,
+    ToolMatch,
+    ToolSourceSummary,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -98,12 +105,12 @@ class SessionLike(Protocol):
     ) -> IOResult: ...
 
     async def _call_mcp(
-        self, function: CLIFunction, arguments: Mapping[str, JsonValue]
+        self, function: ToolFunction, arguments: Mapping[str, JsonValue]
     ) -> dict[str, JsonValue]: ...
 
     def cli_functions(
         self, target: Literal["code", "mcp"]
-    ) -> Mapping[str, CLIFunction]: ...
+    ) -> Mapping[str, ToolFunction]: ...
 
     def code_machine(self, runtime: CodeRuntime) -> str: ...
 
@@ -685,7 +692,7 @@ class MirageToolOperations:
             for name, fn in self._session.cli_functions("mcp").items()
         }
 
-    def _mcp_tool(self, fn: CLIFunction) -> MCPTool:
+    def _mcp_tool(self, fn: ToolFunction) -> MCPTool:
         return MCPTool(
             fn.description,
             dict(fn.input_schema),
@@ -708,7 +715,7 @@ class MirageToolOperations:
         return await self._execute_mcp(fn, arguments)
 
     async def _execute_mcp(
-        self, fn: CLIFunction, arguments: Mapping[str, Any]
+        self, fn: ToolFunction, arguments: Mapping[str, Any]
     ) -> ToolResult:
         if not isinstance(arguments, Mapping):
             return ToolResult(f"{fn.name}: expected an object", True)
@@ -973,7 +980,7 @@ class MirageToolOperations:
         cli: bool = False,
         mcp: bool = False,
         code_mode: bool = False,
-        limit: int = 8,
+        limit: int = SEARCH_LIMIT,
     ) -> list[ToolMatch]:
         """Find visible operations and their names on the selected interfaces.
 
@@ -1005,11 +1012,11 @@ class DeferredTools:
 
     Args:
         session (SessionLike): session that controls visibility and execution.
-        bind (Callable[[CLIFunction], MCPTool]): bind a visible operation.
+        bind (Callable[[ToolFunction], MCPTool]): bind a visible operation.
     """
 
     def __init__(
-        self, session: SessionLike, bind: Callable[[CLIFunction], MCPTool]
+        self, session: SessionLike, bind: Callable[[ToolFunction], MCPTool]
     ) -> None:
         self._session = session
         self._bind = bind

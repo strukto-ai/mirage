@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { vfsStateRequiresOverride } from '@struktoai/mirage-core/vfs/secrets'
-import { reusableClis, toStateDict } from '@struktoai/mirage-core/workspace/snapshot/state'
-import type { CLIOverrides } from '@struktoai/mirage-core/workspace/snapshot/state'
+import { reusableTools, toStateDict } from '@struktoai/mirage-core/workspace/snapshot/state'
+import type { ToolOverrides } from '@struktoai/mirage-core/workspace/snapshot/state'
 import type { WorkspaceStateDict } from '@struktoai/mirage-core/workspace/snapshot/types'
 import { normDir } from '@struktoai/mirage-core/utils/path'
 import { isPlainObject } from '@struktoai/mirage-core/utils/records'
@@ -54,7 +54,7 @@ export interface OverrideShape {
 }
 
 /** Restore redacted tool settings by source name, preserving saved handlers. */
-export function overrideClis(override: OverrideShape | null | undefined): CLIOverrides {
+export function overrideTools(override: OverrideShape | null | undefined): ToolOverrides {
   const tools: unknown = override?.tools
   if (tools == null) return {}
   if (!isPlainObject(tools)) throw new Error('override tools must be a mapping')
@@ -183,10 +183,10 @@ async function clone(
   // The clone reinstalls the source's CLIs live, as a copy does, so a
   // config saved with its secrets redacted keeps them; an override naming
   // a CLI's config replaces that config on the same spec.
-  const clis = reusableClis(src)
-  for (const [name, config] of Object.entries(overrideClis(override))) {
-    const live = clis[name]
-    clis[name] = Array.isArray(live) ? [live[0], config as Record<string, unknown>] : config
+  const tools = reusableTools(src)
+  for (const [name, config] of Object.entries(overrideTools(override))) {
+    const live = tools[name]
+    tools[name] = Array.isArray(live) ? [live[0], config as Record<string, unknown>] : config
   }
   return host.Workspace.fromState(
     state,
@@ -197,6 +197,6 @@ async function clone(
       ...(systemTime !== undefined ? { systemTime } : {}),
     },
     merged,
-    clis,
+    tools,
   )
 }

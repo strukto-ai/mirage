@@ -58,14 +58,14 @@ describe.each([2, FORMAT_VERSION])('splitManifestAndBlobs (version %i)', (versio
 
   it('keeps every known key at its captured value', () => {
     const state = makeState(version)
-    state[StateKey.CLIS] = [{ name: 'pager', spec: 'pager', config: null }]
+    state[StateKey.TOOLS] = [{ name: 'pager', spec: 'pager', config: null }]
     state[StateKey.NODES] = { '/a': { target: '/b' } }
     state[StateKey.FINGERPRINTS] = [{ path: '/a', mount_prefix: '/' }]
     state[StateKey.LIVE_ONLY_MOUNTS] = ['/gmail']
 
     const [manifest] = splitManifestAndBlobs(state)
 
-    expect(manifest[StateKey.CLIS]).toEqual(state[StateKey.CLIS])
+    expect(manifest[StateKey.TOOLS]).toEqual(state[StateKey.TOOLS])
     expect(manifest[StateKey.NODES]).toEqual(state[StateKey.NODES])
     expect(manifest[StateKey.FINGERPRINTS]).toEqual(state[StateKey.FINGERPRINTS])
     expect(manifest[StateKey.LIVE_ONLY_MOUNTS]).toEqual(['/gmail'])

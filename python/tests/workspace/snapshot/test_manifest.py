@@ -58,14 +58,16 @@ def test_a_key_the_splitter_never_heard_of_rides_through(state):
 
 def test_known_keys_keep_their_captured_values(state):
     version = state[StateKey.VERSION]
-    state[StateKey.CLIS] = [{"name": "pager", "spec": "pager", "config": None}]
+    state[StateKey.TOOLS] = [
+        {"name": "pager", "spec": "pager", "config": None}
+    ]
     state[StateKey.NODES] = {"/a": {"target": "/b"}}
     state[StateKey.FINGERPRINTS] = [{"path": "/a", "mount_prefix": "/"}]
     state[StateKey.LIVE_ONLY_MOUNTS] = ["/gmail"]
 
     manifest, _ = split_manifest_and_blobs(state)
 
-    assert manifest[StateKey.CLIS] == state[StateKey.CLIS]
+    assert manifest[StateKey.TOOLS] == state[StateKey.TOOLS]
     assert manifest[StateKey.NODES] == state[StateKey.NODES]
     assert manifest[StateKey.FINGERPRINTS] == state[StateKey.FINGERPRINTS]
     assert manifest[StateKey.LIVE_ONLY_MOUNTS] == ["/gmail"]

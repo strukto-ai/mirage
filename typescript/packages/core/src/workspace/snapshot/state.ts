@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { CLIKey, ScriptKey } from './keys.ts'
+import { ToolKey, ScriptKey } from './keys.ts'
 import * as z from 'zod'
 import { CacheEntry } from '../../cache/file/entry.ts'
 import type { FileCacheMixin } from '../../cache/file/mixin.ts'
@@ -91,8 +91,8 @@ import {
   vfsStateRequiresOverride,
 } from '../../vfs/secrets.ts'
 import type { VFSStateBase } from '../../vfs/types.ts'
-import { toolName } from '../cli/registry.ts'
-import type { CLIEntry, CLIInstall, MCPInstall } from '../cli/types.ts'
+import { toolName } from '../tools/registry.ts'
+import type { ToolRegistration, CLIInstall, MCPInstall } from '../tools/types.ts'
 import type { Documents } from '../documentation/documents.ts'
 import { WritePolicyError } from '../mount/errors.ts'
 import type { MountEntry } from '../mount/mount.ts'
@@ -137,7 +137,7 @@ const logger = getLogger('mirage.workspace.snapshot.state')
  * [spec, config] tuple carries a live spec too, which is how copy()
  * shares directly installed programs.
  */
-export type CLIOverrides = Record<
+export type ToolOverrides = Record<
   string,
   Record<string, unknown> | [CLI, Record<string, unknown> | null]
 >
@@ -251,7 +251,7 @@ export async function toStateDict(ws: WorkspaceLike): Promise<WorkspaceStateDict
   const processRecords = (await ws.processes())
     .filter((process) => process.state === 'exited')
     .map((process) => processToFields(process))
-  const clisState = [...ws.registry.clis.registrations().values()].map(cliSnapshot)
+  const toolsState = [...ws.registry.tools.registrations().values()].map(cliSnapshot)
   const historyEvents = (await ws.observer.events()).filter(
     (e) =>
       e.type === EVENT_COMMAND ||
@@ -288,7 +288,7 @@ export async function toStateDict(ws: WorkspaceLike): Promise<WorkspaceStateDict
     fingerprints,
     live_only_mounts: liveOnly,
     nodes,
-    clis: clisState,
+    tools: toolsState,
     // The profile table and the limits are what every session here
     // runs under: a load built without them ran each one unconfined.
     profiles: Object.fromEntries(
@@ -396,23 +396,23 @@ function cliConfigDump(install: CLIInstall | MCPInstall): Record<string, unknown
 /** One installed CLI or MCP server as snapshot state. */
 function cliSnapshot(install: CLIInstall | MCPInstall): CLISnapshot {
   const entry: CLISnapshot = {
-    [CLIKey.NAME]: toolName(install),
-    [CLIKey.SPEC]: 'source' in install ? MCP_NAME : install.cli.spec.name,
-    [CLIKey.CONFIG]: cliConfigDump(install),
+    [ToolKey.NAME]: toolName(install),
+    [ToolKey.SPEC]: 'source' in install ? MCP_NAME : install.cli.spec.name,
+    [ToolKey.CONFIG]: cliConfigDump(install),
   }
-  if ('cli' in install && install.shellEnabled === false) entry[CLIKey.SHELL_ENABLED] = false
-  if ('cli' in install && install.sourceName !== undefined) entry[CLIKey.ALIAS] = install.name
+  if ('cli' in install && install.shellEnabled === false) entry[ToolKey.SHELL_ENABLED] = false
+  if ('cli' in install && install.sourceName !== undefined) entry[ToolKey.ALIAS] = install.name
   if (install.codeMode === false || ('cli' in install && install.cli.program !== null)) {
-    entry[CLIKey.CODE_MODE] = install.codeMode === true
+    entry[ToolKey.CODE_MODE] = install.codeMode === true
   }
   if ('source' in install) {
-    entry[CLIKey.MCP_ONLY] = true
-    entry[CLIKey.MCP_ENABLED] = install.mcp
-  } else if (install.mcp === true) entry[CLIKey.MCP_ENABLED] = true
+    entry[ToolKey.MCP_ONLY] = true
+    entry[ToolKey.MCP_ENABLED] = install.mcp
+  } else if (install.mcp === true) entry[ToolKey.MCP_ENABLED] = true
   // An MCP install's tool list rides along, so load rebuilds it with no request.
   const source = 'source' in install ? install.source : install.cli.mcp
   if (source !== null) {
-    entry[CLIKey.MCP] = {
+    entry[ToolKey.MCP] = {
       [MCPKey.TITLE]: source.title,
       ...(source.server === undefined ? {} : { [MCPKey.SERVER]: source.server }),
       [MCPKey.TOOLS]: source.tools.map((tool) => ({
@@ -431,22 +431,22 @@ function cliSnapshot(install: CLIInstall | MCPInstall): CLISnapshot {
   // from a yaml `script:`), so its embedded program rides along and
   // load rebuilds the spec from it.
   if (install.cli.program !== null) {
-    entry[CLIKey.PROGRAM] = install.cli.program
-    entry[CLIKey.MACHINE] = install.cli.machine
+    entry[ToolKey.PROGRAM] = install.cli.program
+    entry[ToolKey.MACHINE] = install.cli.machine
   }
   const script = install.cli.script
   if (script !== null) {
-    entry[CLIKey.SCRIPT] = {
+    entry[ToolKey.SCRIPT] = {
       [ScriptKey.SOURCE]: script.source,
       [ScriptKey.LANGUAGE]: script.language,
       [ScriptKey.MODULE]: script.module,
     }
-    entry[CLIKey.MACHINE] = install.cli.machine
-    entry[CLIKey.RUNTIME] = install.cli.runtime
+    entry[ToolKey.MACHINE] = install.cli.machine
+    entry[ToolKey.RUNTIME] = install.cli.runtime
   }
   const described = install.cli.openapi
   if (described !== null) {
-    entry[CLIKey.OPENAPI] = {
+    entry[ToolKey.OPENAPI] = {
       [OpenAPIKey.TITLE]: described.title,
       [OpenAPIKey.OPERATIONS]: described.operations.map((op) => ({
         [OpenAPIKey.NAME]: op.name,
@@ -469,7 +469,7 @@ function cliSnapshot(install: CLIInstall | MCPInstall): CLISnapshot {
       })),
     }
   }
-  if (install.cli.functions !== null) entry[CLIKey.FUNCTIONS] = install.cli.functions.source
+  if (install.cli.functions !== null) entry[ToolKey.FUNCTIONS] = install.cli.functions.source
   return entry
 }
 
@@ -513,7 +513,7 @@ function requiresVfsOverride(mount: MountSnapshot): boolean {
 
 /**
  * The CLI overrides a restore takes, each config's pointers read as a
- * config's `clis` are: against the declarations the restored workspace runs
+ * config's `tools` are: against the declarations the restored workspace runs
  * with, which are built only when a config names a pointer.
  *
  * An override names a CLI the snapshot holds; any other name would be
@@ -525,22 +525,22 @@ function requiresVfsOverride(mount: MountSnapshot): boolean {
  * from the spec the snapshot's entry restores. Mirrors Python's
  * `resolve_cli_overrides`.
  */
-export async function resolveCliOverrides(
+export async function resolveToolOverrides(
   state: WorkspaceStateDict,
-  clis: CLIOverrides,
+  tools: ToolOverrides,
   declared: unknown,
-): Promise<CLIOverrides> {
-  const entries = new Map((state.clis ?? []).map((entry) => [entry.name, entry]))
-  const unknown = Object.keys(clis)
+): Promise<ToolOverrides> {
+  const entries = new Map((state.tools ?? []).map((entry) => [entry.name, entry]))
+  const unknown = Object.keys(tools)
     .filter((name) => !entries.has(name))
     .sort(compareCodePoints)
   if (unknown.length > 0) {
     throw new Error(
-      `Workspace.load: clis= names CLIs the snapshot does not hold: ${unknown.join(', ')}`,
+      `Workspace.load: tools= names CLIs the snapshot does not hold: ${unknown.join(', ')}`,
     )
   }
   const holding: [string, Record<string, unknown>][] = []
-  for (const [name, override] of Object.entries(clis)) {
+  for (const [name, override] of Object.entries(tools)) {
     const [spec, config] = Array.isArray(override) ? override : [null, override]
     if (config === null || !configHoldsPointer(config)) continue
     const entry = entries.get(name)
@@ -555,21 +555,21 @@ export async function resolveCliOverrides(
     if (cli instanceof CLI && !(cli.configModel instanceof z.ZodObject)) {
       const opaque = cli.script !== null ? "a script's config" : 'a config no model declares'
       throw new Error(
-        `clis entry '${name}': ${opaque} is opaque and a pointer in it would be ` +
+        `tools entry '${name}': ${opaque} is opaque and a pointer in it would be ` +
           'written into every snapshot; read the credential from a managed env var instead',
       )
     }
     holding.push([name, config])
   }
-  if (holding.length === 0) return clis
+  if (holding.length === 0) return tools
   const sources = await resolveSourcesFor(
     declared,
     holding.map(([, config]) => config),
   )
-  const pairs: [string, CLIOverrides[string]][] = Object.entries(clis)
+  const pairs: [string, ToolOverrides[string]][] = Object.entries(tools)
   for (const [name, config] of holding) {
-    const read = await resolveConfigSecrets(config, sources, `clis.${name}.config`)
-    const override = clis[name]
+    const read = await resolveConfigSecrets(config, sources, `tools.${name}.config`)
+    const override = tools[name]
     const at = pairs.findIndex(([key]) => key === name)
     pairs[at] = [name, Array.isArray(override) ? [override[0], read] : read]
   }
@@ -579,7 +579,7 @@ export async function resolveCliOverrides(
 export function buildMountArgs(
   state: WorkspaceStateDict,
   overrides: Record<string, BaseVFS | Mount> = {},
-  cliOverrides: CLIOverrides = {},
+  toolOverrides: ToolOverrides = {},
   userOverrides?: ReadonlySet<string>,
 ): MountArgs {
   checkFormatVersion(state)
@@ -719,19 +719,19 @@ export function buildMountArgs(
       ...(sync === undefined ? {} : { sync }),
     })
   }
-  const cliEntries = state.clis ?? []
+  const cliEntries = state.tools ?? []
   const missingClis = cliEntries
-    .filter((e) => hasRedactedSecret(e.config) && !Object.hasOwn(cliOverrides, e.name))
+    .filter((e) => hasRedactedSecret(e.config) && !Object.hasOwn(toolOverrides, e.name))
     .map((e) => e.name)
   if (missingClis.length > 0) {
     throw new Error(
-      `Workspace.load: clis= must include fresh configs for: ${missingClis.join(', ')}. ` +
+      `Workspace.load: tools= must include fresh configs for: ${missingClis.join(', ')}. ` +
         `These CLIs were saved with redacted config secrets.`,
     )
   }
-  const cliArgs = Object.create(null) as Record<string, CLIEntry>
+  const cliArgs = Object.create(null) as Record<string, ToolRegistration>
   for (const e of cliEntries) {
-    const override = Object.hasOwn(cliOverrides, e.name) ? cliOverrides[e.name] : undefined
+    const override = Object.hasOwn(toolOverrides, e.name) ? toolOverrides[e.name] : undefined
     // copy() shares the live spec alongside the revealed config, so a
     // directly installed (never registry-named) spec survives the
     // round trip like a shared live VFS.
@@ -770,7 +770,7 @@ export function buildMountArgs(
     mountArgs,
     defaultSessionId: state.default_session_id,
     writeDefault: coerceWritePolicy(savedName(savedDefault)),
-    ...(cliEntries.length > 0 ? { clis: cliArgs } : {}),
+    ...(cliEntries.length > 0 ? { tools: cliArgs } : {}),
     ...(anchored ? { anchored } : {}),
     io:
       state.io === undefined
@@ -1266,9 +1266,9 @@ export function reusableMounts(
  * mounts, so a directly installed spec and a redacted secret both survive
  * without a registry lookup.
  */
-export function reusableClis(ws: WorkspaceLike): CLIOverrides {
-  const overrides = Object.create(null) as CLIOverrides
-  for (const install of ws.registry.clis.registrations().values()) {
+export function reusableTools(ws: WorkspaceLike): ToolOverrides {
+  const overrides = Object.create(null) as ToolOverrides
+  for (const install of ws.registry.tools.registrations().values()) {
     overrides[toolName(install)] =
       'source' in install
         ? install.config

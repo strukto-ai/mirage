@@ -905,7 +905,7 @@ describe('workspaces router', () => {
 
   it('POST /v1/workspaces installs the config tools section', async () => {
     // The route used to enumerate Workspace options by hand and omit
-    // `clis`, so a YAML tools block parsed, validated, and installed
+    // `tools`, so a YAML tools block parsed, validated, and installed
     // nothing: the head word answered "command not found".
     const dir = mkdtempSync(join(tmpdir(), 'mirage-cli-ws-'))
     const script = join(dir, 'pager.py')

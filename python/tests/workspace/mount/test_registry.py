@@ -140,7 +140,7 @@ def test_installed_cli_head_wins_over_multiword_mount_command(registry):
     # subcommand words belong to the tree walk, so an installed CLI
     # must not be swallowed by a same-head multiword mount command.
     _register_cmd(registry.mount_for("/data"), "gws docs documents get")
-    registry.clis.install(
+    registry.tools.install(
         "gws",
         CLI(
             spec=CommandSpec(

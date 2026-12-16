@@ -224,7 +224,7 @@
     "vfs/wandb": 81.8,
     "view": 90.5,
     "workspace": 92.5,
-    "workspace/cli": 94.5,
+    "workspace/tools": 94.5,
     "workspace/dispatcher": 92.1,
     "workspace/executor": 85.6,
     "workspace/expand": 88.4,

@@ -24,7 +24,7 @@ import { registerSecrets } from '@struktoai/mirage-core/secrets/registry'
 import {
   buildOverrideMounts,
   cloneWorkspaceWithOverride,
-  overrideClis,
+  overrideTools,
   overrideSystemTime,
 } from './clone.ts'
 import type { OverrideShape } from './clone.ts'
@@ -139,7 +139,7 @@ describe('cloneWorkspaceWithOverride', () => {
     'refuses override tools of %j',
     (value) => {
       expect(() =>
-        overrideClis({ tools: value as unknown as NonNullable<OverrideShape['tools']> }),
+        overrideTools({ tools: value as unknown as NonNullable<OverrideShape['tools']> }),
       ).toThrow()
     },
   )
@@ -150,12 +150,12 @@ describe('cloneWorkspaceWithOverride', () => {
       wiki: { config: { account: 'other' } },
       api: { source: { openapi: './spec.yaml' }, config: { base_url: 'https://example.test' } },
     }
-    expect(overrideClis({ tools })).toEqual({
+    expect(overrideTools({ tools })).toEqual({
       deepwiki: { url: 'https://example.test' },
       wiki: { account: 'other' },
       api: { spec: './spec.yaml', base_url: 'https://example.test' },
     })
-    expect(overrideClis({ tools: { deepwiki: { config: { token: 'new' } } } })).toEqual({
+    expect(overrideTools({ tools: { deepwiki: { config: { token: 'new' } } } })).toEqual({
       deepwiki: { token: 'new' },
     })
   })

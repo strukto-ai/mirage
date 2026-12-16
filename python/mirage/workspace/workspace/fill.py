@@ -241,7 +241,7 @@ def cli_env_names(
         for head, args in command_invocations(node):
             if head is None:
                 continue
-            install = registry.clis.get(head)
+            install = registry.tools.get(head)
             if install is None:
                 continue
             if lookup(head, session, registry) is not Consumer.CLI:

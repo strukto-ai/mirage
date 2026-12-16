@@ -101,7 +101,7 @@ async def spec_for_command(
         shell_globs (bool): all path globs need shell expansion.
         access (SessionAccess | None): owner of the command selection.
     """
-    install = registry.clis.get(name)
+    install = registry.tools.get(name)
     if install is not None:
         return CommandGrammar(install.cli.spec)
     literal = None if argv is None else [unmark_globs(word) for word in argv]

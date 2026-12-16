@@ -117,8 +117,6 @@ from mirage.vfs.history.history import HISTORY_PREFIX
 from mirage.vfs.machine.constants import MACHINE_MARK
 from mirage.vfs.registry import build_vfs
 from mirage.vfs.s3.config import S3Config
-from mirage.workspace.cli.registry import check_exposure, check_source_name
-from mirage.workspace.cli.types import CLIEntry
 from mirage.workspace.mount.read_policy import (
     coerce_read_policy,
     coerce_read_ttl,
@@ -133,6 +131,8 @@ from mirage.workspace.store import (
     RAMWorkspaceStateStore,
     WorkspaceStateStore,
 )
+from mirage.workspace.tools.registry import check_exposure, check_source_name
+from mirage.workspace.tools.types import ToolRegistration
 
 
 def _coerce_mount_mode(value: Any) -> Any:
@@ -787,8 +787,8 @@ def _tool_exposure(block: ToolBlock) -> tuple[str | bool, bool, bool]:
 def _build_cli_entries(
     blocks: Mapping[str, ToolBlock],
     built: Mapping[str, CLI | MCPSource],
-) -> dict[str, CLIEntry]:
-    entries: dict[str, CLIEntry] = {}
+) -> dict[str, ToolRegistration]:
+    entries: dict[str, ToolRegistration] = {}
     for name, block in blocks.items():
         shell, code, individual = _tool_exposure(block)
         key = shell if isinstance(shell, str) else name
@@ -1229,7 +1229,7 @@ class WorkspaceConfig(BaseModel):
             kwargs["secrets"] = self.secrets
 
         if self.tools is not None:
-            kwargs["clis"] = _build_cli_entries(self.tools, source_clis or {})
+            kwargs["tools"] = _build_cli_entries(self.tools, source_clis or {})
         return kwargs
 
     def kernel_mounts(self) -> dict[str, tuple[MountBackend, str | None]]:
@@ -1437,7 +1437,7 @@ async def build_tool_entries(
     machines: Set[str],
     secrets: Mapping[str, SecretSource],
     network: NetworkSetting,
-) -> dict[str, CLIEntry]:
+) -> dict[str, ToolRegistration]:
     """Build a live workspace's tools using the YAML registration rules.
 
     Args:

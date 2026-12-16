@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { CLIFunction } from '../cli/functions.ts'
+import { ToolFunction } from './functions.ts'
 import {
   CODE_EXECUTE_DESCRIPTION,
   FUNCTION_LIST_LIMIT,
@@ -21,13 +21,13 @@ import {
   signature,
 } from './tool_descriptions.ts'
 
-function functionOf(name: string, description = ''): CLIFunction {
+function functionOf(name: string, description = ''): ToolFunction {
   const schema = {
     type: 'object',
     properties: { weight: {}, service: {} },
     required: ['weight'],
   }
-  return new CLIFunction(name, [name], description, schema, () => [])
+  return new ToolFunction(name, [name], description, schema, () => [])
 }
 
 describe('signature', () => {
@@ -72,7 +72,7 @@ describe('codeExecuteDescription', () => {
   it('defers Codex JavaScript declarations to the live catalog', () => {
     const quote = functionOf('quote', 'A long description. '.repeat(100))
     const makeTool = (name: string) =>
-      new CLIFunction(
+      new ToolFunction(
         name,
         ['orders', name],
         quote.description,
@@ -117,7 +117,7 @@ describe('codeExecuteDescription', () => {
     expect(claude).toContain('log(...)')
     expect(claude).not.toContain('isError')
 
-    const many = new Map<string, CLIFunction>()
+    const many = new Map<string, ToolFunction>()
     for (let i = 0; i < 100; i++) {
       const name = 'q' + String(i)
       many.set(name, makeTool(name))
@@ -135,7 +135,7 @@ describe('codeExecuteDescription', () => {
 
   it('ends a long function list with a count of the rest', () => {
     const many = new Map(
-      Array.from({ length: 100 }, (_, index): [string, CLIFunction] => {
+      Array.from({ length: 100 }, (_, index): [string, ToolFunction] => {
         const name = `f${String(index)}`
         return [name, functionOf(name, 'x'.repeat(100))]
       }),

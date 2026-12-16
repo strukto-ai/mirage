@@ -548,7 +548,7 @@ def companions(
         mount (MountEntry): the mount whose layout the notes join.
         prefix (str): the path the layout describes.
     """
-    installed = sorted(registry.clis.items().items())
+    installed = sorted(registry.tools.items().items())
     notes: list[str] = []
     for program, note in mount.vfs.cli_md.items():
         head = next(
@@ -764,7 +764,7 @@ def skill_md(registry: MountRegistry, session: SessionState) -> str:
     names: list[str] = []
     sections: list[str] = []
     entries = False
-    for head, install in sorted(registry.clis.items().items()):
+    for head, install in sorted(registry.tools.items().items()):
         spec = install.cli.spec
         if expressible(install.cli):
             found = cli_entries(head, spec, session, registry)

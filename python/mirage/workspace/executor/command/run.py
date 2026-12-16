@@ -64,8 +64,6 @@ from mirage.shell.voice import shell_voice
 from mirage.types import Limit, PathSpec
 from mirage.utils.abort import MirageAbortError
 from mirage.view.types import FollowOperands
-from mirage.workspace.cli.functions import bound_functions
-from mirage.workspace.cli.types import CLIInvocation, CLIShell
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.command.flags import parse_flags
 from mirage.workspace.expand.types import ExecuteFn
@@ -82,6 +80,8 @@ from mirage.workspace.session import (
     env_snapshot,
     session_view,
 )
+from mirage.workspace.tools.functions import bound_functions
+from mirage.workspace.tools.types import CLIInvocation, CLIShell
 from mirage.workspace.types import ExecutionNode
 
 logger = logging.getLogger(__name__)

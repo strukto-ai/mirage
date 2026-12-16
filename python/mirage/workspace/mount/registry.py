@@ -84,7 +84,6 @@ from mirage.vfs.bin import BinViewVFS
 from mirage.vfs.dev import DevVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.view.types import SessionAccess
-from mirage.workspace.cli import CLIRegistry
 from mirage.workspace.lookup.constants import line_facts
 from mirage.workspace.mount.backends import backend_commands
 from mirage.workspace.mount.errors import (
@@ -94,6 +93,7 @@ from mirage.workspace.mount.errors import (
 from mirage.workspace.mount.mount import MountEntry
 from mirage.workspace.mount.write_policy import keeps_versions
 from mirage.workspace.session.session import SessionState
+from mirage.workspace.tools.registry import ToolRegistry
 from mirage.workspace.types import MountRow
 
 DEV_PREFIX = "/dev/"
@@ -262,7 +262,7 @@ class MountRegistry:
         # storage was mounted). The registry object is just the vehicle
         # that already reaches every dispatch site, same as the
         # runtime fields above.
-        self.clis = CLIRegistry(
+        self.tools = ToolRegistry(
             lambda: [m.vfs.accessor for m in self._mounts], self.clock
         )
         # Whose code mode a program's functions answer as; the workspace
@@ -691,7 +691,7 @@ class MountRegistry:
         try:
             for m in self._mounts:
                 m.vfs.accessor.bind_clock(self.clock, self)
-            self.clis.bind_clocks()
+            self.tools.bind_clocks()
         except BaseException:
             self.release_clocks()
             raise
@@ -713,7 +713,7 @@ class MountRegistry:
         self._clocks_bound = False
         for m in self._mounts:
             m.vfs.accessor.release_clock(self)
-        self.clis.release_clocks()
+        self.tools.release_clocks()
 
     def unmount(self, prefix: str) -> MountEntry:
         """Remove a mount by exact prefix and return it.
@@ -1001,7 +1001,7 @@ class MountRegistry:
         # under the same first word (`himalaya message send`): dispatch
         # is by name and the subcommand words belong to the tree walk,
         # so the head alone is the command name.
-        if self.clis.get(words[0]) is not None:
+        if self.tools.get(words[0]) is not None:
             return 1
         best = 1
         candidates = list(self._mounts)

@@ -822,7 +822,7 @@ export const SHELL_NAMES: ReadonlySet<string> = new Set([
 ])
 
 /**
- * Head words no CLI is installed under (`CLIRegistry.checkName`): a
+ * Head words no CLI is installed under (`ToolRegistry.checkName`): a
  * builtin, a keyword or a namespace command answers first.
  */
 export const NOT_INSTALLABLE: ReadonlySet<string> = new Set([

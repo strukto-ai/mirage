@@ -199,7 +199,7 @@ def test_installed_cli_routes_cli():
     assert lookup("prog", session, ws._registry) is Consumer.CLI
     target = resolve_target("prog", (), session, ws.registry)
     assert isinstance(target, CliTarget)
-    assert target.install is ws.registry.clis.get("prog")
+    assert target.install is ws.registry.tools.get("prog")
 
 
 @pytest.mark.parametrize("stale", [False, True])

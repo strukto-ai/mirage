@@ -25,7 +25,7 @@ import { rekey } from './key_prefix.ts'
 import { rstripSlash } from './slash.ts'
 import { compareCodePoints } from './sort.ts'
 import { rstripChars } from './text.ts'
-import { getLogger } from '../utils/log.ts'
+import { getLogger } from './log.ts'
 
 const logger = getLogger('mirage.utils.glob_walk')
 

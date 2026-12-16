@@ -16,15 +16,18 @@ import pytest
 
 from mirage.runtime.errors import FunctionError
 from mirage.types import JsonValue
-from mirage.workspace.cli.declarations import declaration
-from mirage.workspace.cli.discovery import catalog, search
-from mirage.workspace.cli.functions import CLIFunction, json_words
+from mirage.workspace.tools.declarations import declaration
+from mirage.workspace.tools.functions import ToolFunction, json_words
+from mirage.workspace.tools.search import catalog, definitions, rank, search
+
+_QUERY = "query must contain 1 to 256 characters"
+_LIMIT = "limit must be an integer from 1 to 100"
 
 
 def _order(
     verb: str, schema: dict[str, JsonValue] | None = None
-) -> CLIFunction:
-    return CLIFunction(
+) -> ToolFunction:
+    return ToolFunction(
         f"mcp__orders__{verb}",
         ("orders", verb),
         "Manage a shipment.",
@@ -110,18 +113,53 @@ def test_search_defaults_to_eight_and_can_return_more_than_twenty() -> None:
 @pytest.mark.parametrize(
     ("args", "message"),
     [
-        ({}, "query must not be empty"),
-        ({"query": 1}, "query must not be empty"),
-        ({"query": "  "}, "query must not be empty"),
-        ({"query": "a", "limit": True}, "limit must be greater than zero"),
-        ({"query": "a", "limit": 1.5}, "limit must be greater than zero"),
-        ({"query": "a", "limit": 0}, "limit must be greater than zero"),
+        ({}, _QUERY),
+        ({"query": 1}, _QUERY),
+        ({"query": "  "}, _QUERY),
+        ({"query": "a" * 257}, _QUERY),
+        ({"query": "a", "limit": True}, _LIMIT),
+        ({"query": "a", "limit": 1.5}, _LIMIT),
+        ({"query": "a", "limit": 0}, _LIMIT),
+        ({"query": "a", "limit": 101}, _LIMIT),
         ({"query": "a", "extra": True}, "unexpected argument"),
     ],
 )
+@pytest.mark.parametrize("find", [search, definitions])
 def test_search_rejects_invalid_arguments(
-    args: dict[str, JsonValue], message: str
+    args: dict[str, JsonValue], message: str, find
 ) -> None:
-    with pytest.raises(FunctionError, match=message) as error:
-        search({}, args)
+    with pytest.raises(FunctionError) as error:
+        find({}, args)
+    assert str(error.value) == f"tool_search: {message}"
     assert error.value.tool == "tool_search"
+
+
+def test_rank_reads_the_schema_of_each_anyof_branch() -> None:
+    schema: dict[str, JsonValue] = {
+        "type": "object",
+        "properties": {
+            "to": {
+                "anyOf": [
+                    {"type": "string", "description": "warehouse code"},
+                    {"type": "null"},
+                ]
+            }
+        },
+    }
+    fn = ToolFunction("ship", ("ship",), "Send a parcel.", schema, json_words)
+    assert [hit.name for hit in rank({"ship": fn}, "warehouse")] == ["ship"]
+
+
+def test_definitions_answers_each_match_as_its_mcp_definition() -> None:
+    fn = ToolFunction(
+        "ship", ("ship",), "Send a parcel.", {"type": "object"}, json_words
+    )
+    assert definitions({"ship": fn}, {"query": "parcel"}) == {
+        "tools": [
+            {
+                "name": "ship",
+                "description": "Send a parcel.",
+                "inputSchema": {"type": "object"},
+            }
+        ]
+    }

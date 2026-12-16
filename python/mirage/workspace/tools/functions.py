@@ -57,14 +57,6 @@ from mirage.runtime.types import CodeMode, FunctionCall
 from mirage.shell.join import shell_join
 from mirage.types import JsonValue, Limit, Producer, under_ceiling
 from mirage.utils.activity import Activity
-from mirage.workspace.cli.discovery import catalog, search
-from mirage.workspace.cli.registry import tool_name
-from mirage.workspace.cli.types import (
-    CLIInstall,
-    CLIInvocation,
-    CLIShell,
-    MCPInstall,
-)
 from mirage.workspace.documentation.entry import entry_node, leaves
 from mirage.workspace.documentation.render import allowed
 from mirage.workspace.executor.command.reading import context_words, read_line
@@ -72,6 +64,14 @@ from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.node.admission import resolved
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.tools.constants import MCP_TOOL_NAMES, TOOL_NAMES
+from mirage.workspace.tools.registry import tool_name
+from mirage.workspace.tools.search import catalog, definitions, search
+from mirage.workspace.tools.types import (
+    CLIInstall,
+    CLIInvocation,
+    CLIShell,
+    MCPInstall,
+)
 from mirage.workspace.types import ExecutionNode
 
 logger = logging.getLogger(__name__)
@@ -108,7 +108,7 @@ _SCALARS: dict[FlagKind, str] = {
 
 
 @dataclass(frozen=True)
-class CLIFunction:
+class ToolFunction:
     """One subcommand of an installed CLI as a function a program calls.
 
     Args:
@@ -385,7 +385,7 @@ def spec_function(
     words: tuple[str, ...],
     spec: CommandSpec,
     parents: Sequence[CommandSpec] = (),
-) -> CLIFunction:
+) -> ToolFunction:
     """A subcommand that parses its line through its spec, as a function:
     one property per option, named as its long spelling reads with
     underscores, and one per operand, named in lower case. A boolean
@@ -472,7 +472,7 @@ def spec_function(
             owned[key] = index
             if isinstance(wanted, list) and key in wanted:
                 required.append(key)
-    return CLIFunction(
+    return ToolFunction(
         name,
         words,
         spec.description or "",
@@ -492,7 +492,7 @@ def spec_function(
     )
 
 
-def _options_of(parent: CommandSpec) -> CLIFunction | None:
+def _options_of(parent: CommandSpec) -> ToolFunction | None:
     own = replace(
         parent,
         subcommands=(),
@@ -517,7 +517,7 @@ def _unowned(
 
 def _opened(
     words: tuple[str, ...],
-    levels: tuple[CLIFunction | None, ...],
+    levels: tuple[ToolFunction | None, ...],
     owned: Mapping[str, int],
     arguments: Mapping[str, JsonValue],
 ) -> list[str]:
@@ -540,7 +540,7 @@ def _sourced(
     flags: bool,
     *,
     python_containers: bool = False,
-) -> CLIFunction:
+) -> ToolFunction:
     """A subcommand built from a schema (an MCP tool, an OpenAPI operation,
     a script's function), which takes that schema's object: as one option
     per property under ``flags``, as its build made them, else as one
@@ -559,7 +559,7 @@ def _sourced(
         if flags
         else json_words
     )
-    return CLIFunction(
+    return ToolFunction(
         name,
         words,
         description,
@@ -582,7 +582,7 @@ def _flag_schema(
     return (flat, True) if takes_flags(flat) else (schema, False)
 
 
-def functions_of(install: CLIInstall | MCPInstall) -> list[CLIFunction]:
+def functions_of(install: CLIInstall | MCPInstall) -> list[ToolFunction]:
     """The native tools or generated functions of one registration.
 
     Args:
@@ -592,7 +592,7 @@ def functions_of(install: CLIInstall | MCPInstall) -> list[CLIFunction]:
     key = tool_name(install)
     if isinstance(install, MCPInstall):
         return [
-            CLIFunction(
+            ToolFunction(
                 tool.name,
                 (head, tool.name),
                 tool.description,
@@ -641,13 +641,13 @@ def functions_of(install: CLIInstall | MCPInstall) -> list[CLIFunction]:
             )
             for function in cli.functions.functions
         ]
-    found: list[CLIFunction] = []
+    found: list[ToolFunction] = []
     for path, leaf in leaves(cli.spec):
         name = identifier(PREFIX, key, "_".join(path) if path else key)
         words = (head, *path)
         if owns_argv(cli) or not takes_properties(leaf):
             found.append(
-                CLIFunction(
+                ToolFunction(
                     name,
                     words,
                     leaf.description or "",
@@ -674,7 +674,7 @@ def _parents_of(root: CommandSpec, path: tuple[str, ...]) -> list[CommandSpec]:
 def installed_functions(
     installs: Mapping[str, CLIInstall | MCPInstall],
     target: Literal["code", "mcp", "codex"] = "code",
-) -> dict[str, CLIFunction]:
+) -> dict[str, ToolFunction]:
     """The operations available to programs or individual MCP clients.
 
     Resolve name collisions before filtering. An alias must never call
@@ -689,7 +689,7 @@ def installed_functions(
 
 def operations_of(
     installs: Mapping[str, CLIInstall | MCPInstall],
-) -> list[tuple[CLIInstall | MCPInstall, CLIFunction]]:
+) -> list[tuple[CLIInstall | MCPInstall, ToolFunction]]:
     operations = [
         (install, fn)
         for _, install in sorted(installs.items())
@@ -711,10 +711,10 @@ def operations_of(
 
 
 def resolve_functions(
-    operations: Sequence[tuple[CLIInstall | MCPInstall, CLIFunction]],
+    operations: Sequence[tuple[CLIInstall | MCPInstall, ToolFunction]],
     target: Literal["code", "mcp", "codex"],
-) -> dict[str, CLIFunction]:
-    table: dict[str, CLIFunction] = {}
+) -> dict[str, ToolFunction]:
+    table: dict[str, ToolFunction] = {}
     taken = {
         *TOOL_NAMES,
         "tool_search",
@@ -759,7 +759,7 @@ _PYTHON_RESERVED = frozenset(
 )
 
 
-def _qualified(fn: CLIFunction, taken: set[str]) -> CLIFunction:
+def _qualified(fn: ToolFunction, taken: set[str]) -> ToolFunction:
     base = (
         identifier(PREFIX, fn.source_name or fn.words[0], fn.name)
         if fn.tool is not None
@@ -773,12 +773,12 @@ def _qualified(fn: CLIFunction, taken: set[str]) -> CLIFunction:
 
 
 def python_functions(
-    functions: Mapping[str, CLIFunction],
-) -> dict[str, CLIFunction]:
+    functions: Mapping[str, ToolFunction],
+) -> dict[str, ToolFunction]:
     """Give tools that shadow builtins or lack a Python identifier a callable name.
 
     Args:
-        functions (Mapping[str, CLIFunction]): the visible catalog.
+        functions (Mapping[str, ToolFunction]): the visible catalog.
     """
     taken = set(functions)
     result = {}
@@ -813,7 +813,7 @@ def _no_constant(name: str) -> JsonValue:
 
 
 async def call_function(
-    function: CLIFunction,
+    function: ToolFunction,
     arguments: Mapping[str, JsonValue],
     shell: CLIShell,
     mode: CodeMode,
@@ -830,7 +830,7 @@ async def call_function(
     a line that fails too.
 
     Args:
-        function (CLIFunction): the function.
+        function (ToolFunction): the function.
         arguments (Mapping[str, JsonValue]): the call's one object.
         shell (CLIShell): runs a line in the calling session.
         mode (CodeMode): whose answer to give.
@@ -862,7 +862,7 @@ def _allow_set_duplicates(schema: JsonValue) -> None:
 
 
 def _validate_arguments(
-    function: CLIFunction, arguments: Mapping[str, JsonValue]
+    function: ToolFunction, arguments: Mapping[str, JsonValue]
 ) -> None:
     """Validate structured inputs before dispatch or conversion to flags."""
     if function.lower is typed_words:
@@ -891,14 +891,14 @@ def _validate_arguments(
 
 
 async def invoke_function(
-    function: CLIFunction,
+    function: ToolFunction,
     arguments: Mapping[str, JsonValue],
     shell: CLIShell,
 ) -> tuple[str, bool]:
     """Run one operation and return its text and failure flag.
 
     Args:
-        function (CLIFunction): the installed operation.
+        function (ToolFunction): the installed operation.
         arguments (Mapping[str, JsonValue]): the call's input.
         shell (Callable): the caller's session or a program's child.
     """
@@ -943,13 +943,13 @@ def _failure(message: str) -> dict[str, JsonValue]:
 
 
 def _mcp_words(
-    function: CLIFunction, arguments: Mapping[str, JsonValue]
+    function: ToolFunction, arguments: Mapping[str, JsonValue]
 ) -> list[str]:
     """Read declared arguments as the CLI would, keeping native-only
     properties together as a JSON operand.
 
     Args:
-        function (CLIFunction): the original MCP tool and its CLI mapping.
+        function (ToolFunction): the original MCP tool and its CLI mapping.
         arguments (Mapping[str, JsonValue]): the native MCP arguments.
     """
     if function.lower is json_words:
@@ -964,7 +964,7 @@ def _mcp_words(
 async def direct_mcp(
     registry: MountRegistry,
     session: SessionState,
-    function: CLIFunction,
+    function: ToolFunction,
     arguments: Mapping[str, JsonValue],
 ) -> dict[str, JsonValue]:
     """Apply the line deadline to a direct call. A program already has one.
@@ -972,7 +972,7 @@ async def direct_mcp(
     Args:
         registry (MountRegistry): workspace registrations and limits.
         session (SessionState): the caller.
-        function (CLIFunction): tool from the visible catalog.
+        function (ToolFunction): tool from the visible catalog.
         arguments (Mapping[str, JsonValue]): native MCP arguments.
     """
     seconds = under_ceiling(
@@ -992,7 +992,7 @@ async def direct_mcp(
 async def call_mcp(
     registry: MountRegistry,
     session: SessionState,
-    function: CLIFunction,
+    function: ToolFunction,
     arguments: Mapping[str, JsonValue],
 ) -> dict[str, JsonValue]:
     """Check the CLI's policy facts and send the original MCP arguments.
@@ -1000,11 +1000,11 @@ async def call_mcp(
     Args:
         registry (MountRegistry): workspace registrations and policies.
         session (SessionState): the caller.
-        function (CLIFunction): tool from the visible catalog.
+        function (ToolFunction): tool from the visible catalog.
         arguments (Mapping[str, JsonValue]): native MCP arguments.
     """
     name, tool = function.words[0], function.tool
-    install = registry.clis.registration(name)
+    install = registry.tools.registration(name)
     if (
         install is None
         or install.activity is not function.owner
@@ -1047,7 +1047,7 @@ async def call_mcp(
             grammar = registry
             if not install.shell_enabled:
                 grammar = copy.copy(registry)
-                grammar.clis = registry.clis.for_call(install)
+                grammar.tools = registry.tools.for_call(install)
             reading = read_line(grammar, name, argv, argv, session.cwd)
             if reading.read is None or reading.program != function.words:
                 return denied
@@ -1166,79 +1166,19 @@ async def call_mcp(
 def visible_functions(
     registry: MountRegistry,
     session: SessionState,
-    functions: Mapping[str, CLIFunction],
-) -> dict[str, CLIFunction]:
+    functions: Mapping[str, ToolFunction],
+) -> dict[str, ToolFunction]:
     """Filter the catalog by the same command paths as SKILL.md.
 
     Args:
         registry (MountRegistry): the workspace's live mounts and CLIs.
         session (SessionState): the calling session.
-        functions (Mapping[str, CLIFunction]): installed functions.
+        functions (Mapping[str, ToolFunction]): installed functions.
     """
     return {
         name: fn
         for name, fn in functions.items()
         if allowed(session, registry, session.cwd, fn.words, node=True)
-    }
-
-
-def _score(fn: CLIFunction, query: str, terms: list[str]) -> int:
-    name = fn.name.lower()
-    if name == query:
-        return 1 + 4 * len(terms)
-    name += " " + fn.words[0].lower()
-    description = fn.description.lower()
-    properties = fn.input_schema.get("properties")
-    keys = " ".join(properties).lower() if isinstance(properties, dict) else ""
-    return sum(
-        4 if term in name else 2 if term in description else int(term in keys)
-        for term in terms
-    )
-
-
-async def _tool_search(
-    registry: MountRegistry,
-    session: SessionState,
-    functions: Mapping[str, CLIFunction],
-    arguments: Mapping[str, JsonValue],
-) -> JsonValue:
-    query = arguments.get("query")
-    limit = arguments.get("limit", 8)
-    if arguments.keys() - {"query", "limit"}:
-        raise FunctionError("tool_search", "tool_search: unexpected argument")
-    if not isinstance(query, str) or len(query) > 256:
-        raise FunctionError(
-            "tool_search",
-            "tool_search: query must be a string of at most 256 characters",
-        )
-    if (
-        isinstance(limit, bool)
-        or not isinstance(limit, int)
-        or not 1 <= limit <= 20
-    ):
-        raise FunctionError(
-            "tool_search", "tool_search: limit must be an integer from 1 to 20"
-        )
-    query = query.strip().lower()
-    terms = list(
-        dict.fromkeys(re.findall(r"[^\W_]+", query.removeprefix("mcp__")))
-    )
-    ranked = [
-        (score, fn)
-        for fn in visible_functions(registry, session, functions).values()
-        if (score := _score(fn, query, terms)) or not query
-    ]
-    ranked.sort(key=lambda pair: (-pair[0], pair[1].name))
-    return {
-        "tools": [
-            fn.definition
-            or {
-                "name": fn.name,
-                "description": fn.description,
-                "inputSchema": dict(fn.input_schema),
-            }
-            for _, fn in ranked[:limit]
-        ]
     }
 
 
@@ -1262,7 +1202,7 @@ def bound_functions(
         registry,
         session,
         installed_functions(
-            registry.clis.registrations(), "codex" if codex else "code"
+            registry.tools.registrations(), "codex" if codex else "code"
         ),
     )
     if python:
@@ -1277,25 +1217,20 @@ def bound_functions(
         )
         for name, function in functions.items()
     }
-    if codex:
 
-        def visible() -> dict[str, CLIFunction]:
-            return visible_functions(registry, session, functions)
+    def visible() -> dict[str, ToolFunction]:
+        return visible_functions(registry, session, functions)
 
-        async def find(arguments: Mapping[str, JsonValue]) -> JsonValue:
-            return search(visible(), arguments)
+    async def find(arguments: Mapping[str, JsonValue]) -> JsonValue:
+        return (search if codex else definitions)(visible(), arguments)
 
-        calls["tool_search"] = find
-        return calls, lambda: catalog(visible())
-    calls["tool_search"] = functools.partial(
-        _tool_search, registry, session, functions
-    )
-    return calls, None
+    calls["tool_search"] = find
+    return calls, (lambda: catalog(visible())) if codex else None
 
 
 async def _bound(
     arguments: Mapping[str, JsonValue],
-    function: CLIFunction,
+    function: ToolFunction,
     shell: CLIShell,
     registry: MountRegistry,
     session: SessionState,

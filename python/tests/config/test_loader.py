@@ -746,9 +746,9 @@ tools:
 """)
     cfg = load_config(cfg_file)
     kwargs = cfg.to_workspace_kwargs()
-    pager, _ = kwargs["clis"]["pager"]
+    pager, _ = kwargs["tools"]["pager"]
     assert pager.script == ScriptSource("null", language="js")
-    modpager, _ = kwargs["clis"]["modpager"]
+    modpager, _ = kwargs["tools"]["modpager"]
     assert modpager.script == ScriptSource("null", language="js", module=True)
 
 
@@ -937,7 +937,7 @@ async def test_tools_section_parses_and_maps_to_kwargs():
         }
     )
     kwargs = cfg.to_workspace_kwargs()
-    assert kwargs["clis"] == {
+    assert kwargs["tools"] == {
         "sl": ("slack", {"token": "x"}),
         "bare": ("gws", {}),
     }
@@ -1005,7 +1005,7 @@ def test_sandbox_program_requires_explicit_code_mode():
             },
         }
     )
-    entries = config.to_workspace_kwargs()["clis"]
+    entries = config.to_workspace_kwargs()["tools"]
     for name in ("reports", "enabled"):
         cli, settings, code = entries[name]
         assert (cli.program, cli.machine, settings) == (
@@ -1150,7 +1150,7 @@ tools:
 """)
     cfg = load_config(cfg_file)
     kwargs = cfg.to_workspace_kwargs()
-    spec, config = kwargs["clis"]["pager"]
+    spec, config = kwargs["tools"]["pager"]
     assert spec.spec.name == "pager"
     assert spec.script == ScriptSource("print('page')")
     assert spec.machine == "in_process"
@@ -1173,7 +1173,7 @@ tools:
 """)
     cfg = load_config(cfg_file)
     kwargs = cfg.to_workspace_kwargs()
-    spec, _ = kwargs["clis"]["pager"]
+    spec, _ = kwargs["tools"]["pager"]
     # .mjs also stamps module: the path is gone once the source is
     # embedded, so the engine could not otherwise know to run it as an
     # ES module and `import` would fail.
@@ -1195,7 +1195,7 @@ tools:
     source: {script: pager.js}
     machine: in_process
 """)
-    spec, _ = load_config(cfg_file).to_workspace_kwargs()["clis"]["pager"]
+    spec, _ = load_config(cfg_file).to_workspace_kwargs()["tools"]["pager"]
     assert spec.script.language == "js"
     assert spec.script.module is False
 
@@ -1230,7 +1230,7 @@ tools:
     monkeypatch.chdir(tmp_path.parent)
     cfg = load_config(cfg_file)
     kwargs = cfg.to_workspace_kwargs()
-    spec, _ = kwargs["clis"]["tool"]
+    spec, _ = kwargs["tools"]["tool"]
     assert isinstance(spec, CLI)
     assert spec.spec.name == "tool"
     ws = Workspace(**kwargs)
@@ -1394,7 +1394,7 @@ tools:
     machine: in_process
 """)
     cfg = load_config(cfg_file)
-    spec, _ = cfg.to_workspace_kwargs()["clis"]["tool"]
+    spec, _ = cfg.to_workspace_kwargs()["tools"]["tool"]
     assert spec is importlib.import_module("mypkg.clis").TREE
 
 
@@ -1449,7 +1449,7 @@ tools:
     machine: in_process
 """)
     cfg = load_config(cfg_file)
-    ref, _ = cfg.to_workspace_kwargs()["clis"]["sl"]
+    ref, _ = cfg.to_workspace_kwargs()["tools"]["sl"]
     assert ref == "slack"
 
 
@@ -1488,7 +1488,7 @@ def test_tools_functions_file_becomes_the_cli_its_functions_make(tmp_path):
             },
         }
     )
-    built, config = cfg.to_workspace_kwargs()["clis"]["orders"]
+    built, config = cfg.to_workspace_kwargs()["tools"]["orders"]
     assert isinstance(built, CLI)
     assert [node.name for node in built.spec.subcommands] == ["quote"]
     assert built.functions is not None
@@ -1513,7 +1513,7 @@ def test_tools_functions_path_rebases_on_the_config_dir(tmp_path, monkeypatch):
     )
     monkeypatch.chdir(tmp_path)
     cfg = load_config(project / "workspace.yaml")
-    built, _ = cfg.to_workspace_kwargs()["clis"]["orders"]
+    built, _ = cfg.to_workspace_kwargs()["tools"]["orders"]
     assert [node.name for node in built.spec.subcommands] == ["quote"]
 
 

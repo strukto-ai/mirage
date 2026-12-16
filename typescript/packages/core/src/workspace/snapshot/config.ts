@@ -14,7 +14,7 @@
 
 import type { CacheConfig } from '../../cache/file/config.ts'
 import { IndexType, type IndexConfig, type RedisIndexConfig } from '../../cache/index/config.ts'
-import type { CLIEntry } from '../cli/types.ts'
+import type { ToolRegistration } from '../tools/types.ts'
 import type { IOConfig } from '../../io/config.ts'
 import type { NetworkSetting } from '../../io/network.ts'
 import type { SessionProfile } from '../../policy/profile.ts'
@@ -25,7 +25,7 @@ import { hasRedactedSecret, REDACTED_SECRET } from '../../vfs/secrets.ts'
 import type { Mount } from '../mount/spec.ts'
 
 export interface MountArgs {
-  clis?: Record<string, CLIEntry>
+  tools?: Record<string, ToolRegistration>
   mountArgs: Record<string, Mount>
   defaultSessionId: string | undefined
   writeDefault: WritePolicy

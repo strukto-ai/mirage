@@ -28,7 +28,7 @@ from mirage.commands.spec.types import CommandSpec
 from mirage.core.google.config import GoogleConfig
 from mirage.io import IOResult
 from mirage.utils.clock import ManualClock
-from mirage.workspace.cli.registry import CLIRegistry
+from mirage.workspace.tools.registry import ToolRegistry
 
 
 class TokenConfig(BaseModel):
@@ -64,7 +64,7 @@ def tree(config_model=None, accessor=NOOPAccessor) -> CLI:
 
 
 def test_install_and_get_and_items():
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     install = reg.install("prog", tree())
     assert install.code_mode is True
     assert install.mcp is False
@@ -74,7 +74,7 @@ def test_install_and_get_and_items():
 
 
 def test_invalid_mcp_config_keeps_credentials_out_of_errors() -> None:
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     source = MCPSource("Orders", ())
     with pytest.raises(ValueError, match="MCP server 'orders'"):
         reg.install_mcp("orders", source, None)
@@ -89,7 +89,7 @@ def test_invalid_mcp_config_keeps_credentials_out_of_errors() -> None:
 
 
 def test_registering_a_cli_or_server_needs_a_visible_interface():
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     with pytest.raises(ValueError, match="expose at least one"):
         reg.install("prog", tree(), code_mode=False, shell_enabled=False)
     with pytest.raises(ValueError, match="expose at least one"):
@@ -100,7 +100,7 @@ def test_registering_a_cli_or_server_needs_a_visible_interface():
 
 
 def test_visibility_flags_require_booleans_before_install():
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     with pytest.raises(ValueError, match="mcp must be a boolean"):
         reg.install("prog", tree(), mcp="false")
     with pytest.raises(ValueError, match="code_mode must be a boolean"):
@@ -109,7 +109,7 @@ def test_visibility_flags_require_booleans_before_install():
 
 
 def test_two_installs_of_one_spec_hold_their_own_configs():
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     spec = tree(TokenConfig)
     eng = reg.install("prog", spec, {"token": "eng"})
     sup = reg.install("prog-sup", spec, {"token": "sup"})
@@ -118,7 +118,7 @@ def test_two_installs_of_one_spec_hold_their_own_configs():
 
 
 def test_name_must_be_a_single_word():
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     with pytest.raises(ValueError, match="single word"):
         reg.install("two words", tree())
     with pytest.raises(ValueError, match="single word"):
@@ -127,7 +127,7 @@ def test_name_must_be_a_single_word():
 
 @pytest.mark.parametrize("key", ["", ".", "..", "a/b", "two words"])
 def test_source_key_is_checked_independently_of_the_command(key: str) -> None:
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     with pytest.raises(ValueError, match="invalid tool source name"):
         reg.install("wiki", tree(), source_name=key)
     with pytest.raises(ValueError, match="invalid tool source name"):
@@ -136,20 +136,20 @@ def test_source_key_is_checked_independently_of_the_command(key: str) -> None:
 
 
 def test_source_key_can_be_a_shell_builtin_if_the_alias_is_not() -> None:
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     install = reg.install("wiki", tree(), source_name="cd")
     assert reg.by_source("cd") is install
 
 
 def test_duplicate_name_is_refused():
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     reg.install("prog", tree())
     with pytest.raises(ValueError, match="already installed"):
         reg.install("prog", tree())
 
 
 def test_shell_builtin_collision_is_refused():
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     with pytest.raises(ValueError, match="shell builtin"):
         reg.install("cd", tree())
     with pytest.raises(ValueError, match="shell builtin"):
@@ -159,7 +159,7 @@ def test_shell_builtin_collision_is_refused():
 def test_shell_keyword_is_refused():
     # The parser consumes a reserved word, so the install would never be
     # reachable from a line.
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     with pytest.raises(ValueError, match="shell keyword"):
         reg.install("if", tree())
     with pytest.raises(ValueError, match="shell keyword"):
@@ -167,7 +167,7 @@ def test_shell_keyword_is_refused():
 
 
 def test_general_command_collision_is_refused():
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     with pytest.raises(ValueError, match="general command"):
         reg.install("grep", tree())
     with pytest.raises(ValueError, match="general command"):
@@ -175,7 +175,7 @@ def test_general_command_collision_is_refused():
 
 
 def test_config_validates_through_the_model_fail_loud():
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     with pytest.raises(ValueError, match="CLI 'prog': token: missing"):
         reg.install("prog", tree(TokenConfig), {})
     with pytest.raises(ValueError, match="unknown config keys: extra"):
@@ -193,7 +193,7 @@ def test_a_refused_config_value_is_not_in_the_error():
     the value it refused in `input_value`, so an unparseable secret
     came back to a caller whose only way to name it was a pointer."""
     secret = "sk-live-notanumber"
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     with pytest.raises(ValueError) as caught:
         reg.install("prog", tree(PortConfig), {"host": "h", "port": secret})
     message = str(caught.value)
@@ -204,7 +204,7 @@ def test_a_refused_config_value_is_not_in_the_error():
 
 
 def test_an_instance_of_the_model_installs_as_it_is():
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     config = TokenConfig(token="eng")
     assert reg.install("prog", tree(TokenConfig), config).config is config
 
@@ -214,7 +214,7 @@ class ScopedTokenConfig(TokenConfig):
 
 
 def test_an_instance_of_a_subclass_is_narrowed_to_the_model():
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     config = ScopedTokenConfig(token="eng")
     stored = reg.install("prog", tree(TokenConfig), config).config
     assert type(stored) is TokenConfig
@@ -230,7 +230,7 @@ class ScopedAliasedTokenConfig(AliasedTokenConfig):
 
 
 def test_a_subclass_instance_of_an_aliased_model_installs():
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     config = ScopedAliasedTokenConfig(api_token="eng")
     stored = reg.install("prog", tree(AliasedTokenConfig), config).config
     assert type(stored) is AliasedTokenConfig
@@ -245,7 +245,7 @@ def test_a_subclass_instance_of_an_aliased_model_installs():
     ],
 )
 def test_a_subclass_field_the_caller_set_is_refused(config):
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     with pytest.raises(ValueError, match="unknown config keys: scope"):
         reg.install("prog", tree(TokenConfig), config)
 
@@ -268,14 +268,14 @@ def test_a_subclass_field_the_caller_set_is_refused(config):
     ],
 )
 def test_a_config_that_is_neither_is_refused_by_type(config, message):
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     with pytest.raises(ValueError) as caught:
         reg.install("prog", tree(TokenConfig), config)
     assert str(caught.value) == message
 
 
 def test_a_model_instance_for_a_spec_without_a_model_is_refused():
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     with pytest.raises(
         ValueError, match="config must be a mapping, got TokenConfig"
     ):
@@ -283,19 +283,19 @@ def test_a_model_instance_for_a_spec_without_a_model_is_refused():
 
 
 def test_config_without_model_is_refused():
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     with pytest.raises(ValueError, match="declares no config_model"):
         reg.install("prog", tree(), {"token": "x"})
 
 
 def test_no_config_no_model_installs_with_none():
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     assert reg.install("prog", tree()).config is None
 
 
 @pytest.mark.asyncio
 async def test_uninstall_removes_and_unknown_raises():
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     reg.install("prog", tree())
     await reg.uninstall("prog")
     assert reg.get("prog") is None
@@ -305,7 +305,7 @@ async def test_uninstall_removes_and_unknown_raises():
 
 @pytest.mark.asyncio
 async def test_close_closes_every_accessor_past_a_failed_one():
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     spec = tree(TokenConfig, ClosingAccessor)
     failing = reg.install("one", spec, {"token": "bad"})
     other = reg.install("two", spec, {"token": "ok"})
@@ -318,7 +318,7 @@ async def test_close_closes_every_accessor_past_a_failed_one():
 
 @pytest.mark.asyncio
 async def test_close_lets_a_running_line_finish_before_its_accessor_goes():
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     install = reg.install(
         "prog", tree(TokenConfig, ClosingAccessor), {"token": "ok"}
     )
@@ -333,7 +333,7 @@ async def test_close_lets_a_running_line_finish_before_its_accessor_goes():
 
 @pytest.mark.asyncio
 async def test_close_does_not_wait_out_a_line_that_never_ends():
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     install = reg.install(
         "prog", tree(TokenConfig, ClosingAccessor), {"token": "ok"}
     )
@@ -345,7 +345,7 @@ async def test_close_does_not_wait_out_a_line_that_never_ends():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("token", ["ok", "bad"])
 async def test_close_gives_a_pending_removal_the_shutdown_grace(token):
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     install = reg.install(
         "prog", tree(TokenConfig, ClosingAccessor), {"token": token}
     )
@@ -371,7 +371,7 @@ async def test_close_gives_a_pending_removal_the_shutdown_grace(token):
 
 @pytest.mark.asyncio
 async def test_a_cancelled_close_still_closes_and_a_retry_waits_for_it():
-    reg = CLIRegistry()
+    reg = ToolRegistry()
     install = reg.install(
         "prog", tree(TokenConfig, ClosingAccessor), {"token": "ok"}
     )
@@ -395,7 +395,7 @@ def test_account_clis_refuse_a_mount_time_scope(name, spec):
     with pytest.raises(
         ValueError, match="unknown config keys: end_time, start_time"
     ):
-        CLIRegistry().install(
+        ToolRegistry().install(
             name,
             spec,
             {
@@ -407,7 +407,7 @@ def test_account_clis_refuse_a_mount_time_scope(name, spec):
 
 
 def test_releasing_clocks_lets_every_install_go():
-    registry = CLIRegistry(clock=ManualClock())
+    registry = ToolRegistry(clock=ManualClock())
     install = registry.install(
         "gws", GWS, {"client_id": "c", "refresh_token": "r"}
     )
@@ -426,7 +426,7 @@ async def test_each_install_holds_its_client_on_its_own():
         GoogleConfig(client_id="c", refresh_token="r")
     )
     spec = dataclasses.replace(GWS, accessor=lambda _config: shared)
-    registry = CLIRegistry(clock=ManualClock())
+    registry = ToolRegistry(clock=ManualClock())
     registry.install("a", spec, {"client_id": "c", "refresh_token": "r"})
     registry.install("b", spec, {"client_id": "c", "refresh_token": "r"})
     registry.bind_clocks()

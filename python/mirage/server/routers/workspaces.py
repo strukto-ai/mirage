@@ -48,8 +48,8 @@ from mirage.secrets.errors import SecretsError
 from mirage.server.clone import (
     build_override_mounts,
     clone_workspace_with_override,
-    override_clis,
     override_system_time,
+    override_tools,
 )
 from mirage.server.constants import MAX_SNAPSHOT_BYTES, SERVER_FULL_FIX
 from mirage.server.errors import (
@@ -1256,7 +1256,7 @@ async def load_workspace(request: Request) -> WorkspaceDetail:
                 rule, build_override_mounts(req.override, secrets)
             )
             system_time = override_system_time(req.override)
-            clis = override_clis(req.override)
+            tools = override_tools(req.override)
         except (KeyError, TypeError, ValueError, SecretsError) as e:
             # An override naming a VFS the daemon cannot build (an
             # unknown name, an unloadable ref, a ref that is not a VFS,
@@ -1284,7 +1284,7 @@ async def load_workspace(request: Request) -> WorkspaceDetail:
                         policies=policies,
                         ceilings=registry.ceilings,
                         system_time=system_time,
-                        clis=clis or None,
+                        tools=tools or None,
                     ),
                 )
             past = _past_session_cap(ws, registry.max_sessions, "the snapshot")

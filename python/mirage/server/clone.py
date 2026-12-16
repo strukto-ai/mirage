@@ -27,7 +27,7 @@ from mirage.vfs.registry import build_vfs
 from mirage.workspace.mount.spec import Mount
 from mirage.workspace.mount.write_policy import coerce_write_policy
 from mirage.workspace.snapshot import requires_vfs_override, to_state_dict
-from mirage.workspace.snapshot.state import reusable_clis
+from mirage.workspace.snapshot.state import reusable_tools
 
 
 def override_system_time(override: dict[str, Any] | None) -> str | None:
@@ -53,7 +53,7 @@ def override_system_time(override: dict[str, Any] | None) -> str | None:
     return value
 
 
-def override_clis(override: dict[str, Any] | None) -> dict[str, Any]:
+def override_tools(override: dict[str, Any] | None) -> dict[str, Any]:
     """Restore redacted tool settings by source name, preserving saved handlers.
 
     Args:
@@ -222,16 +222,16 @@ async def clone(
     # The clone reinstalls the source's CLIs live, as a copy does, so a
     # config saved with its secrets redacted keeps them; an override
     # naming a CLI's config replaces that config on the same spec.
-    clis = reusable_clis(src_ws)
-    for name, config in override_clis(override).items():
-        live = clis.get(name)
-        clis[name] = (live[0], config) if isinstance(live, tuple) else config
+    tools = reusable_tools(src_ws)
+    for name, config in override_tools(override).items():
+        live = tools.get(name)
+        tools[name] = (live[0], config) if isinstance(live, tuple) else config
     # The clone shares the source's remote mounts, whose clients run on
     # the source's clock, so it runs on that clock too.
     return await Workspace._from_state(
         state,
         mounts=merged,
-        clis=clis,
+        tools=tools,
         secrets=secrets,
         ceilings=src_ws.registry.ceilings,
         clock=src_ws.clock,

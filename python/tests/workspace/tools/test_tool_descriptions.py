@@ -2,8 +2,8 @@ from dataclasses import replace
 
 from mirage.commands.cli.mcp.types import MCPTool
 from mirage.types import JsonValue
-from mirage.workspace.cli.functions import CLIFunction
 from mirage.workspace.tools import tool_descriptions as shared
+from mirage.workspace.tools.functions import ToolFunction
 
 TOOLS = [
     "SHELL",
@@ -37,13 +37,13 @@ def test_edit_description_documents_the_stale_check() -> None:
     assert "replace_all=true" in shared.EDIT_DESCRIPTION
 
 
-def _function(name: str, description: str = "") -> CLIFunction:
+def _function(name: str, description: str = "") -> ToolFunction:
     schema: dict[str, JsonValue] = {
         "type": "object",
         "properties": {"weight": {}, "service": {}},
         "required": ["weight"],
     }
-    return CLIFunction(name, (name,), description, schema, list)
+    return ToolFunction(name, (name,), description, schema, list)
 
 
 def test_a_function_is_listed_by_its_name_its_keys_and_its_first_line() -> (

@@ -195,7 +195,7 @@ export interface WorkspaceStateDict {
    * Installed CLIs (name, spec registry key, config with schema-declared
    * secrets redacted). Optional for snapshots that predate the registry.
    */
-  clis?: CLISnapshot[]
+  tools?: CLISnapshot[]
   /**
    * The workspace env template (`varsToFields` shape): the vars a
    * created session starts from, constructor state a rebuilt workspace

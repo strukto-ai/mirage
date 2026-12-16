@@ -15,11 +15,11 @@
 import { describe, expect, it } from 'vitest'
 import type { JsonValue } from '../../types.ts'
 import { declaration } from './declarations.ts'
-import { CLIFunction, jsonWords } from './functions.ts'
+import { ToolFunction, jsonWords } from './functions.ts'
 
 function cli(schema: Record<string, JsonValue>): string {
   return declaration(
-    new CLIFunction('mcp__orders__list', ['orders', 'list'], '', schema, jsonWords),
+    new ToolFunction('mcp__orders__list', ['orders', 'list'], '', schema, jsonWords),
   )
 }
 
@@ -42,7 +42,7 @@ describe('declaration', () => {
         },
       },
     }
-    const weather = new CLIFunction(
+    const weather = new ToolFunction(
       'mcp__weather__get_weather',
       ['weather', tool.name],
       tool.description,
@@ -89,7 +89,7 @@ describe('declaration', () => {
         },
       },
     }
-    const read = new CLIFunction(
+    const read = new ToolFunction(
       'mcp__atlas__read_file',
       ['atlas', tool.name],
       tool.description,

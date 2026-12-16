@@ -16,7 +16,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { CallStack } from '../../../../shell/call_stack.ts'
 import { IOResult, materialize } from '../../../../io/types.ts'
 import type { ByteSource } from '../../../../io/types.ts'
-import { CLIRegistry } from '../../../cli/registry.ts'
+import { ToolRegistry } from '../../../tools/registry.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
 import { SessionState } from '../../../session/session.ts'
 import { handleCommandBuiltin } from './command.ts'
@@ -33,7 +33,7 @@ function makeRegistry(): MountRegistry {
     runtimeEntries: [],
     runtimeBindings: {},
     mountForCommand: (name: string): unknown => (MOUNT_COMMANDS.has(name) ? {} : null),
-    clis: new CLIRegistry(),
+    tools: new ToolRegistry(),
   } as unknown as MountRegistry
 }
 

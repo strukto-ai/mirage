@@ -52,7 +52,7 @@ import { createHash } from 'node:crypto'
 import {
   buildOverrideMounts,
   cloneWorkspaceWithOverride,
-  overrideClis,
+  overrideTools,
   overrideSystemTime,
 } from '../clone.ts'
 import { MAX_SNAPSHOT_BYTES, SERVER_FULL_FIX } from '../constants.ts'
@@ -74,7 +74,7 @@ import {
 } from '../schemas.ts'
 import { HttpError, INTERNAL_MESSAGE, loaderError, validationError } from '../errors.ts'
 import type { OverrideShape } from '../clone.ts'
-import type { CLIOverrides } from '@struktoai/mirage-core/workspace/snapshot/state'
+import type { ToolOverrides } from '@struktoai/mirage-core/workspace/snapshot/state'
 import { withPolicies } from '../resources/policies.ts'
 import { openEntries, withEntries } from '../resources/strukto.ts'
 import { makeBrief, makeDetail, makeStoppedBrief, makeStoppedDetail } from '../summary.ts'
@@ -622,8 +622,8 @@ function openWorkspace<T>(
       let ws: Workspace
       try {
         // Every option the config produced rides through: enumerating
-        // them by hand silently dropped `clis` and `guards`, so a yaml
-        // clis block parsed, validated, and then installed nothing.
+        // them by hand silently dropped `tools` and `guards`, so a yaml
+        // tools block parsed, validated, and then installed nothing.
         // Only identity and the store default are the daemon's to
         // decide.
         ws = new deps.host.Workspace(vfsMap, {
@@ -832,7 +832,7 @@ async function loadWorkspace(deps: WorkspaceRoutesDeps, req: RouteRequest, reply
   return building(deps, req, reply, wid, async () => {
     let overrides: Record<string, BaseVFS | Mount>
     let systemTime: string | undefined
-    let clis: CLIOverrides
+    let tools: ToolOverrides
     try {
       // An override mount's credential may be a pointer at one of
       // these declarations; a container the constructor will reject
@@ -843,7 +843,7 @@ async function loadWorkspace(deps: WorkspaceRoutesDeps, req: RouteRequest, reply
         ),
       )
       systemTime = overrideSystemTime(override)
-      clis = overrideClis(override)
+      tools = overrideTools(override)
     } catch (e) {
       throw refusedBuild(e, 'override could not be built')
     }
@@ -867,7 +867,7 @@ async function loadWorkspace(deps: WorkspaceRoutesDeps, req: RouteRequest, reply
               ceilings: deps.registry.ceilings,
             },
             overrides,
-            clis,
+            tools,
           ),
         )
       })

@@ -1182,7 +1182,7 @@ describe('tools section', () => {
       },
     })
     const args = await configToWorkspaceArgs(cfg)
-    expect(args.options.clis).toEqual({
+    expect(args.options.tools).toEqual({
       sl: ['slack', { token: 'x' }],
       bare: ['gws', {}],
     })
@@ -1238,7 +1238,7 @@ describe('tools section', () => {
     })
     const { options } = await configToWorkspaceArgs(cfg)
     for (const name of ['reports', 'enabled']) {
-      const [cli, settings, code] = options.clis?.[name] ?? []
+      const [cli, settings, code] = options.tools?.[name] ?? []
       expect(cli).toMatchObject({ program: '/opt/bin/reports', machine: 'box' })
       expect(settings).toEqual({})
       expect(code).toBe(name === 'enabled')
@@ -1335,7 +1335,7 @@ describe('tools section', () => {
     )
     const cfg = loadWorkspaceConfigFile(join(dir, 'ws.yaml'))
     const args = await configToWorkspaceArgs(cfg)
-    const [spec, config] = args.options.clis?.pager ?? []
+    const [spec, config] = args.options.tools?.pager ?? []
     expect(spec).toBeInstanceOf(CLI)
     expect((spec as CLI).spec.name).toBe('pager')
     expect((spec as CLI).script).toEqual(new ScriptSource("print('page')"))
@@ -1354,7 +1354,7 @@ describe('tools section', () => {
     )
     const cfg = loadWorkspaceConfigFile(join(dir, 'ws.yaml'))
     const args = await configToWorkspaceArgs(cfg)
-    const [spec] = args.options.clis?.pager ?? []
+    const [spec] = args.options.tools?.pager ?? []
     // The module bit rides on the spec because the path is gone once
     // the source is embedded, and an ES module needs the engine's
     // module mode or `import` fails.
@@ -1371,7 +1371,7 @@ describe('tools section', () => {
     )
     const cfg = loadWorkspaceConfigFile(join(dir, 'ws.yaml'))
     const args = await configToWorkspaceArgs(cfg)
-    const [spec] = args.options.clis?.pager ?? []
+    const [spec] = args.options.tools?.pager ?? []
     expect((spec as CLI).script?.language).toBe('js')
     expect((spec as CLI).script?.module).toBe(false)
     rmSync(dir, { recursive: true, force: true })
@@ -1387,7 +1387,7 @@ describe('tools section', () => {
       tools: { orders: { source: { functions: join(dir, 'orders.py') }, machine: 'in_process' } },
     })
     const args = await configToWorkspaceArgs(cfg)
-    const [built, config] = args.options.clis?.orders ?? []
+    const [built, config] = args.options.tools?.orders ?? []
     expect((built as CLI).spec.subcommands.map((node) => node.name)).toEqual(['quote'])
     expect((built as CLI).functions?.source).toBe(source)
     expect(config ?? {}).toEqual({})
@@ -1407,7 +1407,7 @@ describe('tools section', () => {
     )
     const cfg = loadWorkspaceConfigFile(join(dir, 'ws.yaml'))
     const args = await configToWorkspaceArgs(cfg)
-    const [built] = args.options.clis?.orders ?? []
+    const [built] = args.options.tools?.orders ?? []
     expect((built as CLI).spec.subcommands.map((node) => node.name)).toEqual(['quote'])
     rmSync(dir, { recursive: true, force: true })
   })
@@ -1467,7 +1467,7 @@ describe('tools section', () => {
           tools: { p: { source: { cli: 'foreignpager' }, machine: 'in_process' } },
         }),
       )
-      expect(options.clis?.p?.[0]).toBe('foreignpager')
+      expect(options.tools?.p?.[0]).toBe('foreignpager')
     } finally {
       unregisterCliSpec('foreignpager')
     }
@@ -1728,7 +1728,7 @@ describe('tools CLI reference', () => {
     )
     const cfg = loadWorkspaceConfigFile(join(dir, 'ws.yaml'))
     const args = await configToWorkspaceArgs(cfg)
-    const [spec, config] = args.options.clis?.tally ?? []
+    const [spec, config] = args.options.tools?.tally ?? []
     expect(spec).toBeInstanceOf(CLI)
     expect((spec as CLI).spec.name).toBe('tally')
     expect(config).toEqual({ unit: 'kg' })
@@ -1753,7 +1753,7 @@ describe('tools CLI reference', () => {
       },
     })
     const args = await configToWorkspaceArgs(cfg)
-    const [cli, config] = args.options.clis?.tally ?? []
+    const [cli, config] = args.options.tools?.tally ?? []
     expect(cli).toBeInstanceOf(CLI)
     if (!(cli instanceof CLI)) throw new Error('missing reconstructed CLI')
     expect(cli.spec.name).toBe('tally')
@@ -1797,7 +1797,7 @@ describe('tools CLI reference', () => {
       tools: { sl: { source: { cli: 'slack' }, machine: 'in_process' } },
     })
     const args = await configToWorkspaceArgs(cfg)
-    expect(args.options.clis?.sl?.[0]).toBe('slack')
+    expect(args.options.tools?.sl?.[0]).toBe('slack')
   })
 
   it('refuses a ref that resolves to something other than a CLI', async () => {
@@ -2272,7 +2272,7 @@ describe('a mount or CLI credential from the secrets plane', () => {
         secrets: { ambient: { source: 'env' } },
       }),
     )
-    expect(args.options.clis?.sl).toEqual(['slack', { token: 'xoxb-for-the-cli' }])
+    expect(args.options.tools?.sl).toEqual(['slack', { token: 'xoxb-for-the-cli' }])
   })
 
   it('resolves a pointer with no secrets block at all', async () => {
@@ -2289,7 +2289,7 @@ describe('a mount or CLI credential from the secrets plane', () => {
         },
       }),
     )
-    expect(args.options.clis?.sl).toEqual(['slack', { token: 'xoxb-ambient' }])
+    expect(args.options.tools?.sl).toEqual(['slack', { token: 'xoxb-ambient' }])
   })
 })
 

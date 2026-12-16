@@ -16,11 +16,11 @@ import { expect, it } from 'vitest'
 import { FunctionError } from '../../runtime/errors.ts'
 import type { JsonValue } from '../../types.ts'
 import { declaration } from './declarations.ts'
-import { catalog, search } from './discovery.ts'
-import { CLIFunction, jsonWords } from './functions.ts'
+import { catalog, definitions, rank, search } from './search.ts'
+import { ToolFunction, jsonWords } from './functions.ts'
 
-function order(verb: string, schema: Record<string, JsonValue> = { type: 'object' }): CLIFunction {
-  return new CLIFunction(
+function order(verb: string, schema: Record<string, JsonValue> = { type: 'object' }): ToolFunction {
+  return new ToolFunction(
     `mcp__orders__${verb}`,
     ['orders', verb],
     'Manage a shipment.',
@@ -94,13 +94,51 @@ it('defaults to eight matches and can return more than twenty', () => {
 })
 
 it.each<[Record<string, JsonValue>, string]>([
-  [{}, 'query must not be empty'],
-  [{ query: 1 }, 'query must not be empty'],
-  [{ query: '  ' }, 'query must not be empty'],
-  [{ query: 'a', limit: true }, 'limit must be greater than zero'],
-  [{ query: 'a', limit: 1.5 }, 'limit must be greater than zero'],
-  [{ query: 'a', limit: 0 }, 'limit must be greater than zero'],
+  [{}, 'query must contain 1 to 256 characters'],
+  [{ query: 1 }, 'query must contain 1 to 256 characters'],
+  [{ query: '  ' }, 'query must contain 1 to 256 characters'],
+  [{ query: 'a'.repeat(257) }, 'query must contain 1 to 256 characters'],
+  [{ query: 'a', limit: true }, 'limit must be an integer from 1 to 100'],
+  [{ query: 'a', limit: 1.5 }, 'limit must be an integer from 1 to 100'],
+  [{ query: 'a', limit: 0 }, 'limit must be an integer from 1 to 100'],
+  [{ query: 'a', limit: 101 }, 'limit must be an integer from 1 to 100'],
   [{ query: 'a', extra: true }, 'unexpected argument'],
 ])('rejects invalid search arguments %j', (args, message) => {
-  expect(() => search(new Map(), args)).toThrow(new FunctionError('tool_search', message))
+  for (const find of [search, definitions]) {
+    expect(() => find(new Map(), args)).toThrow(
+      new FunctionError('tool_search', `tool_search: ${message}`),
+    )
+  }
+})
+
+it('reads the schema of each anyOf branch', () => {
+  const functions = new Map([
+    [
+      'ship',
+      {
+        name: 'ship',
+        description: 'Send a parcel.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            to: { anyOf: [{ type: 'string', description: 'warehouse code' }, { type: 'null' }] },
+          },
+        },
+        definition: undefined,
+      },
+    ],
+  ])
+  expect(rank(functions, 'warehouse').map((fn) => fn.name)).toEqual(['ship'])
+})
+
+it('answers MCP definitions for a program that is not Codex JavaScript', () => {
+  const tool = {
+    name: 'ship',
+    description: 'Send a parcel.',
+    inputSchema: { type: 'object' },
+    definition: undefined,
+  }
+  expect(definitions(new Map([['ship', tool]]), { query: 'parcel' })).toEqual({
+    tools: [{ name: 'ship', description: 'Send a parcel.', inputSchema: { type: 'object' } }],
+  })
 })

@@ -19,7 +19,7 @@ import { Command } from '../../../../commands/config.ts'
 import { Argument, CommandSpec, UsageStyle } from '../../../../commands/spec/types.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { VERSION } from '../../../../version.ts'
-import { CLIRegistry } from '../../../cli/registry.ts'
+import { ToolRegistry } from '../../../tools/registry.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
 import { SessionState } from '../../../session/session.ts'
 import { seedVar } from '../../../session/state.ts'
@@ -44,12 +44,12 @@ function mkMount(prefix: string, cmds: Record<string, Command> = {}): FakeMount 
 }
 
 function mkRegistry(mounts: readonly FakeMount[] = []): MountRegistry {
-  return { clis: new CLIRegistry(), allMounts: () => mounts } as unknown as MountRegistry
+  return { tools: new ToolRegistry(), allMounts: () => mounts } as unknown as MountRegistry
 }
 
 function cliRegistry(mounts: readonly FakeMount[] = []): MountRegistry {
   const reg = mkRegistry(mounts)
-  reg.clis.install(
+  reg.tools.install(
     'linear',
     new CLI({
       spec: new CommandSpec({
@@ -360,7 +360,7 @@ describe('man', () => {
 
   it("puts a CLI's head before another CLI's subcommand", async () => {
     const reg = cliRegistry()
-    reg.clis.install(
+    reg.tools.install(
       'linear-team',
       new CLI({
         spec: new CommandSpec({ name: 'linear-team', description: 'Own head' }),

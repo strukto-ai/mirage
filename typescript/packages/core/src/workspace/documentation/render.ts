@@ -417,7 +417,7 @@ function limitations(
  * head, so it never takes a builtin's note.
  */
 function companions(registry: MountRegistry, mount: MountEntry, prefix: string): string[] {
-  const installed = [...registry.clis.items()].sort(([a], [b]) => compareCodePoints(a, b))
+  const installed = [...registry.tools.items()].sort(([a], [b]) => compareCodePoints(a, b))
   const notes: string[] = []
   for (const [program, note] of Object.entries(mount.vfs.cliMd)) {
     const found = installed.find(([, install]) => install.cli.spec.name === program)
@@ -575,7 +575,7 @@ export function skillMd(registry: MountRegistry, session: SessionState): string 
   const names: string[] = []
   const sections: string[] = []
   let entries = false
-  for (const [head, install] of [...registry.clis.items()].sort(([a], [b]) =>
+  for (const [head, install] of [...registry.tools.items()].sort(([a], [b]) =>
     compareCodePoints(a, b),
   )) {
     const spec = install.cli.spec

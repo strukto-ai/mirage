@@ -44,7 +44,7 @@ from mirage.vfs.secrets import REDACTED_SECRET
 from mirage.workspace import Workspace
 from mirage.workspace.mount import Mount
 from mirage.workspace.snapshot import to_state_dict
-from mirage.workspace.snapshot.keys import CLIKey, ScriptKey, StateKey
+from mirage.workspace.snapshot.keys import ScriptKey, StateKey, ToolKey
 from mirage.workspace.snapshot.utils import FORMAT_VERSION
 from tests.fixtures.mcp_server import API_KEY, TITLE, TOKEN, served_mcp
 from tests.fixtures.openapi_server import TITLE as OPENAPI_TITLE
@@ -614,19 +614,19 @@ async def test_cli_registry_snapshots_with_redacted_config():
             "snapcli", _CLI_SPEC, config={"token": "sek", "channel": "eng"}
         )
         state = await to_state_dict(ws)
-        entry = state[StateKey.CLIS][0]
-        assert entry[CLIKey.NAME] == "snapcli"
-        assert entry[CLIKey.SPEC] == "snapcli"
-        assert entry[CLIKey.CONFIG] == {
+        entry = state[StateKey.TOOLS][0]
+        assert entry[ToolKey.NAME] == "snapcli"
+        assert entry[ToolKey.SPEC] == "snapcli"
+        assert entry[ToolKey.CONFIG] == {
             "token": REDACTED_SECRET,
             "channel": "eng",
         }
 
-        with pytest.raises(ValueError, match="clis= must include"):
+        with pytest.raises(ValueError, match="tools= must include"):
             await Workspace.from_state(state)
 
         ws2 = await Workspace.from_state(
-            state, clis={"snapcli": {"token": "sek2", "channel": "eng"}}
+            state, tools={"snapcli": {"token": "sek2", "channel": "eng"}}
         )
         io = await ws2.shell("snapcli run")
         assert io.exit_code == 0
@@ -680,7 +680,7 @@ async def test_a_subclass_config_instance_survives_snapshot_and_copy():
     ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
     ws.register_cli("snapcli", _CLI_SPEC, _MountCliCfg(token="sek"))
     state = await to_state_dict(ws)
-    assert state[StateKey.CLIS][0][CLIKey.CONFIG] == {
+    assert state[StateKey.TOOLS][0][ToolKey.CONFIG] == {
         "token": REDACTED_SECRET,
         "channel": "general",
     }
@@ -701,7 +701,7 @@ async def test_gws_installed_with_a_gdocs_config_copies():
         GDocsConfig(client_id="id", client_secret="sec", refresh_token="tok"),
     )
     clone = await ws.copy()
-    config = clone.registry.clis.get("gws").config
+    config = clone.registry.tools.get("gws").config
     assert type(config) is GoogleConfig
     assert config.client_secret.get_secret_value() == "sec"
     assert config.refresh_token.get_secret_value() == "tok"
@@ -740,9 +740,9 @@ async def test_nested_cli_secrets_redact_and_demand_an_override():
             "nestcli", _NESTED_SPEC, config={"auth": {"token": "sek"}}
         )
         state = await to_state_dict(ws)
-        entry = state[StateKey.CLIS][0]
-        assert entry[CLIKey.CONFIG] == {"auth": {"token": REDACTED_SECRET}}
-        with pytest.raises(ValueError, match="clis= must include"):
+        entry = state[StateKey.TOOLS][0]
+        assert entry[ToolKey.CONFIG] == {"auth": {"token": REDACTED_SECRET}}
+        with pytest.raises(ValueError, match="tools= must include"):
             await Workspace.from_state(state)
         clone = await ws.copy()
         io = await clone.shell("nestcli run")
@@ -758,7 +758,7 @@ async def test_nested_cli_secrets_redact_and_demand_an_override():
 async def test_script_cli_survives_a_tar_snapshot(tmp_path):
     # A script install resolves under no registry name, so the embedded
     # program rides in the snapshot and load rebuilds the spec from it.
-    # The install also proves the manifest carries the clis key at all.
+    # The install also proves the manifest carries the tools key at all.
     ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
     spec = CLI(
         spec=CommandSpec(name="pager"),
@@ -772,10 +772,10 @@ async def test_script_cli_survives_a_tar_snapshot(tmp_path):
     await ws.snapshot(str(path))
     with tarfile.open(path) as tf:
         manifest = json.loads(tf.extractfile("manifest.json").read())
-    entry = manifest[StateKey.CLIS][0]
-    assert entry[CLIKey.SPEC] == "pager"
-    assert entry[CLIKey.SCRIPT][ScriptKey.LANGUAGE] == "python"
-    assert entry[CLIKey.SCRIPT][ScriptKey.MODULE] is False
+    entry = manifest[StateKey.TOOLS][0]
+    assert entry[ToolKey.SPEC] == "pager"
+    assert entry[ToolKey.SCRIPT][ScriptKey.LANGUAGE] == "python"
+    assert entry[ToolKey.SCRIPT][ScriptKey.MODULE] is False
 
     restored = await Workspace.load(str(path), machines=[MontyRuntime()])
     io = await restored.shell("pager b.txt")
@@ -802,7 +802,7 @@ async def test_script_cli_config_captures_verbatim_without_a_schema():
     )
     ws.register_cli("pager", spec, config={"width": 80})
     state = await to_state_dict(ws)
-    assert state[StateKey.CLIS][0][CLIKey.CONFIG] == {"width": 80}
+    assert state[StateKey.TOOLS][0][ToolKey.CONFIG] == {"width": 80}
     # copy() reveals secrets through the same helper, so it must not
     # crash on a mapping config either.
     clone = await ws.copy()
@@ -822,10 +822,10 @@ async def test_script_cli_machine_runtime_and_module_bit_round_trip():
     )
     ws.register_cli("pager", spec, config=None)
     state = await to_state_dict(ws)
-    entry = state[StateKey.CLIS][0]
-    assert entry[CLIKey.MACHINE] == "in_process"
-    assert entry[CLIKey.RUNTIME] == "quickjs"
-    assert entry[CLIKey.SCRIPT][ScriptKey.MODULE] is True
+    entry = state[StateKey.TOOLS][0]
+    assert entry[ToolKey.MACHINE] == "in_process"
+    assert entry[ToolKey.RUNTIME] == "quickjs"
+    assert entry[ToolKey.SCRIPT][ScriptKey.MODULE] is True
     restored = await Workspace.from_state(state)
     install = restored.clis()["pager"]
     assert install.cli.machine == "in_process"
@@ -885,10 +885,10 @@ async def test_an_mcp_cli_loads_offline_with_its_token_redacted(
         assert auth["token"].encode() not in raw
         with tarfile.open(path) as tf:
             entry = json.loads(tf.extractfile("manifest.json").read())[
-                StateKey.CLIS
+                StateKey.TOOLS
             ][0]
         saved_auth = {k: v for k, v in auth.items() if k != "token"}
-        assert entry[CLIKey.CONFIG] == {
+        assert entry[ToolKey.CONFIG] == {
             "url": config["url"],
             "headers": None,
             "auth": {
@@ -898,19 +898,19 @@ async def test_an_mcp_cli_loads_offline_with_its_token_redacted(
             },
             "oauth": None,
         }
-        assert entry[CLIKey.MCP]["title"] == TITLE
-        assert entry[CLIKey.MCP]["server"] == "fruit"
-        assert entry[CLIKey.MCP]["tools"][0]["input_schema"] == {
+        assert entry[ToolKey.MCP]["title"] == TITLE
+        assert entry[ToolKey.MCP]["server"] == "fruit"
+        assert entry[ToolKey.MCP]["tools"][0]["input_schema"] == {
             "type": "object",
             "properties": {},
         }
-        definition = entry[CLIKey.MCP]["tools"][0]["definition"]
+        definition = entry[ToolKey.MCP]["tools"][0]["definition"]
         assert definition["name"] == "list_items"
         assert definition["annotations"] == {"readOnlyHint": True}
-        with pytest.raises(ValueError, match="clis= must include"):
+        with pytest.raises(ValueError, match="tools= must include"):
             await Workspace.load(str(path))
         fake.requests.clear()
-        restored = await Workspace.load(str(path), clis={"fruit": config})
+        restored = await Workspace.load(str(path), tools={"fruit": config})
         try:
             help_io = await restored.shell("fx --help")
             offline = list(fake.requests)
@@ -1014,10 +1014,10 @@ async def test_an_openapi_cli_loads_offline_with_its_token_redacted(tmp_path):
         assert b"s3cr3t-tenant" not in path.read_bytes()
         with tarfile.open(path) as tf:
             entry = json.loads(tf.extractfile("manifest.json").read())[
-                StateKey.CLIS
+                StateKey.TOOLS
             ][0]
-        assert entry[CLIKey.CONFIG]["auth"]["token"] == REDACTED_SECRET
-        saved = entry[CLIKey.OPENAPI]
+        assert entry[ToolKey.CONFIG]["auth"]["token"] == REDACTED_SECRET
+        saved = entry[ToolKey.OPENAPI]
         assert saved["title"] == OPENAPI_TITLE
         assert [op["name"] for op in saved["operations"]] == [
             "list-items",
@@ -1029,7 +1029,7 @@ async def test_an_openapi_cli_loads_offline_with_its_token_redacted(tmp_path):
             "list-pages",
         ]
         fetched = len(fake.spec_auth)
-        restored = await Workspace.load(str(path), clis={"items": config})
+        restored = await Workspace.load(str(path), tools={"items": config})
         try:
             help_io = await restored.shell("items --help")
             handlers = restored.clis()["items"].cli.handlers
@@ -1065,7 +1065,7 @@ async def test_a_source_cli_loads_back_taking_flags(tmp_path):
         await ws.snapshot(str(path))
         await ws.close()
         restored = await Workspace.load(
-            str(path), clis={"fx": mcp_config, "items": api_config}
+            str(path), tools={"fx": mcp_config, "items": api_config}
         )
         try:
             added = await restored.shell("fx add-item --name pear")

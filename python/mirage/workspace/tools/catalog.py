@@ -18,26 +18,30 @@ from typing import Literal
 
 from mirage.runtime.types import CodeRuntime
 from mirage.shell.join import shell_join
-from mirage.workspace.cli.discovery import rank
-from mirage.workspace.cli.functions import (
-    CLIFunction,
+from mirage.workspace.documentation.render import allowed
+from mirage.workspace.mount.registry import MountRegistry
+from mirage.workspace.session.session import SessionState
+from mirage.workspace.tools.functions import (
+    ToolFunction,
     operations_of,
     python_functions,
     resolve_functions,
 )
-from mirage.workspace.cli.registry import tool_name
-from mirage.workspace.cli.types import CLIInstall, MCPInstall
-from mirage.workspace.documentation.render import allowed
-from mirage.workspace.mount.registry import MountRegistry
-from mirage.workspace.session.session import SessionState
-from mirage.workspace.tools.types import ToolMatch, ToolSourceSummary
+from mirage.workspace.tools.registry import tool_name
+from mirage.workspace.tools.search import checked, rank
+from mirage.workspace.tools.types import (
+    CLIInstall,
+    MCPInstall,
+    ToolMatch,
+    ToolSourceSummary,
+)
 
 
 @dataclass(slots=True)
 class ToolEntry:
     source: str
     kind: str
-    fn: CLIFunction
+    fn: ToolFunction
     cli: str | None = None
     mcp: str | None = None
     code_mode: dict[str, str] = field(default_factory=dict)
@@ -70,7 +74,7 @@ def tool_catalog(
         session (SessionState): the loaded session.
         runtimes (Sequence[CodeRuntime]): interpreters this session can use.
     """
-    operations = operations_of(registry.clis.registrations())
+    operations = operations_of(registry.tools.registrations())
     entries = {}
     for install, fn in operations:
         if allowed(session, registry, session.cwd, fn.words, node=True):
@@ -81,7 +85,7 @@ def tool_catalog(
 
     def visible(
         target: Literal["mcp", "code", "codex"],
-    ) -> dict[str, CLIFunction]:
+    ) -> dict[str, ToolFunction]:
         return {
             name: fn
             for name, fn in resolve_functions(operations, target).items()
@@ -134,17 +138,9 @@ def search_tools(
     code_mode: bool,
     limit: int,
 ) -> list[ToolMatch]:
-    if not isinstance(query, str) or not query.strip() or len(query) > 256:
-        raise ValueError("query must contain 1 to 256 characters")
-    if (
-        isinstance(limit, bool)
-        or not isinstance(limit, int)
-        or not 1 <= limit <= 100
-    ):
-        raise ValueError("limit must be an integer between 1 and 100")
+    query, limit = checked(query, limit)
     if not all(isinstance(flag, bool) for flag in (cli, mcp, code_mode)):
         raise ValueError("cli, mcp and code_mode must be booleans")
-    query = query.strip()
     if not (cli or mcp or code_mode):
         cli = mcp = code_mode = True
     rows: dict[str, ToolMatch] = {}

@@ -341,7 +341,7 @@ describe('bound command execution', () => {
         run: new CLIHandler({ fn: () => [new TextEncoder().encode('selected'), new IOResult()] }),
       },
     })
-    const install = other.clis.install('tool', cli)
+    const install = other.tools.install('tool', cli)
     const [out, io] = await handleCommand(
       buildDeps(registry),
       NEVER_EXECUTE,

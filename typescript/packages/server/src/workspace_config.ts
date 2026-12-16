@@ -82,7 +82,7 @@ export async function buildWorkspaceFromConfig(
   const mounts: Record<string, MountSpec> = { ...args.mounts }
   // Every option the config produced rides through, so a new config
   // knob needs no edit here (the hand-written list is what dropped
-  // `clis` on the daemon's own create route).
+  // `tools` on the daemon's own create route).
   const workspace = new Workspace(mounts, {
     ...args.options,
     workspaceId: args.options.workspaceId ?? newWorkspaceId(),

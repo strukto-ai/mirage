@@ -56,7 +56,6 @@ from mirage.shell.constants import NOT_FOUND_STATUS
 from mirage.types import FileType, Limit, PathSpec, Producer, word_text
 from mirage.utils.ids import IdSource, SystemIdSource
 from mirage.view.types import FollowOperands, SessionView
-from mirage.workspace.cli.types import CLIInstall
 from mirage.workspace.executor.command.external import execute_program
 from mirage.workspace.executor.command.flags import option_error, parse_flags
 from mirage.workspace.executor.command.handler import (
@@ -70,6 +69,7 @@ from mirage.workspace.files import Files
 from mirage.workspace.mount import MountEntry
 from mirage.workspace.mount.namespace.probe import miss_condition, path_stat
 from mirage.workspace.session import SessionState, env_snapshot
+from mirage.workspace.tools.types import CLIInstall
 from mirage.workspace.types import ExecutionNode
 
 

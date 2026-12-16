@@ -76,19 +76,19 @@ from mirage.vfs.secrets import REDACTED_SECRET
 from mirage.vfs.slack import SlackConfig, SlackVFS
 from mirage.workspace.snapshot.keys import (
     CacheKey,
-    CLIKey,
     JobKey,
     MCPKey,
     MountKey,
     OpenAPIKey,
     StateKey,
+    ToolKey,
     VFSStateKey,
 )
 from mirage.workspace.snapshot.state import (
     apply_state_dict,
     build_mount_args,
     requires_vfs_override,
-    resolve_cli_overrides,
+    resolve_tool_overrides,
     to_state_dict,
 )
 from mirage.workspace.store import RAMWorkspaceStateStore
@@ -200,7 +200,7 @@ async def _echo(config, paths, texts, ctx):
 
 @pytest.mark.asyncio
 async def test_a_cli_override_reads_its_pointer():
-    """A restored CLI's override config is read as a config's clis are:
+    """A restored CLI's override config is read as a config's tools are:
     unread, the pointer met the CLI's config model as a mapping in place
     of the string credential it takes."""
     register_secrets("fake", FakeConfig, _fetch)
@@ -211,9 +211,9 @@ async def test_a_cli_override_reads_its_pointer():
             config_model=FxConfig,
         )
     )
-    state = {StateKey.CLIS: [{CLIKey.NAME: "fx", CLIKey.SPEC: "fx-model"}]}
+    state = {StateKey.TOOLS: [{ToolKey.NAME: "fx", ToolKey.SPEC: "fx-model"}]}
     try:
-        clis = await resolve_cli_overrides(
+        clis = await resolve_tool_overrides(
             state, {"fx": {"token": POINTER, "team": "ops"}}, None
         )
     finally:
@@ -225,18 +225,18 @@ async def test_a_cli_override_reads_its_pointer():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("key", ["url", "spec", "base_url"])
 async def test_an_override_cannot_save_a_secret_as_a_tool_endpoint(key):
-    entry = {CLIKey.NAME: "api"}
+    entry = {ToolKey.NAME: "api"}
     if key == "url":
-        entry[CLIKey.MCP] = {MCPKey.TITLE: "API", MCPKey.TOOLS: []}
-        entry[CLIKey.MCP_ONLY] = True
+        entry[ToolKey.MCP] = {MCPKey.TITLE: "API", MCPKey.TOOLS: []}
+        entry[ToolKey.MCP_ONLY] = True
     else:
-        entry[CLIKey.OPENAPI] = {
+        entry[ToolKey.OPENAPI] = {
             OpenAPIKey.TITLE: "API",
             OpenAPIKey.OPERATIONS: [],
         }
     with pytest.raises(ValueError, match="public"):
-        await resolve_cli_overrides(
-            {StateKey.CLIS: [entry]}, {"api": {key: POINTER}}, None
+        await resolve_tool_overrides(
+            {StateKey.TOOLS: [entry]}, {"api": {key: POINTER}}, None
         )
 
 
@@ -249,10 +249,10 @@ async def test_a_modelless_cli_override_refuses_a_pointer():
     plain = CLI(
         spec=CommandSpec(name="plain"), handlers={"": CLIHandler(fn=_echo)}
     )
-    state = {StateKey.CLIS: [{CLIKey.NAME: "plain"}]}
+    state = {StateKey.TOOLS: [{ToolKey.NAME: "plain"}]}
 
     with pytest.raises(ValueError, match="no model declares is opaque"):
-        await resolve_cli_overrides(
+        await resolve_tool_overrides(
             state, {"plain": (plain, {"token": POINTER})}, None
         )
 
@@ -293,18 +293,18 @@ async def test_a_functions_cli_and_its_visibility_round_trip(
         state = await to_state_dict(ws)
     finally:
         await ws.close()
-    (saved,) = state[StateKey.CLIS]
-    assert saved[CLIKey.FUNCTIONS] == source
-    assert saved.get(CLIKey.CODE_MODE, True) is code_mode
-    assert saved.get(CLIKey.MCP_ENABLED, False) is mcp
-    assert saved.get(CLIKey.SHELL_ENABLED, True) is shell
-    assert CLIKey.MCP not in saved
+    (saved,) = state[StateKey.TOOLS]
+    assert saved[ToolKey.FUNCTIONS] == source
+    assert saved.get(ToolKey.CODE_MODE, True) is code_mode
+    assert saved.get(ToolKey.MCP_ENABLED, False) is mcp
+    assert saved.get(ToolKey.SHELL_ENABLED, True) is shell
+    assert ToolKey.MCP not in saved
     assert state[StateKey.CODE_MODE] == "claude_code"
     restored = await Workspace._from_state(state)
     try:
         assert restored.code_mode == "claude_code"
         assert ("orders" in restored.clis()) is shell
-        install = restored.registry.clis.registration("orders")
+        install = restored.registry.tools.registration("orders")
         assert install.code_mode is code_mode
         assert install.mcp is mcp
         cli = install.cli
@@ -354,20 +354,20 @@ async def test_a_cli_override_names_a_saved_cli():
     """The restore installs the snapshot's CLIs only, so an override for
     any other name (a typo of one) would be dropped and the saved config
     kept; it is refused instead."""
-    state = {StateKey.CLIS: [{CLIKey.NAME: "tok"}]}
+    state = {StateKey.TOOLS: [{ToolKey.NAME: "tok"}]}
 
     with pytest.raises(ValueError, match=r"does not hold: \['tko'\]"):
-        await resolve_cli_overrides(state, {"tko": {"token": "t"}}, None)
+        await resolve_tool_overrides(state, {"tko": {"token": "t"}}, None)
 
 
 @pytest.mark.asyncio
 async def test_a_restore_checks_the_format_before_the_cli_entries():
     """An unsupported snapshot is refused for its format, not for the
     shape of a CLI entry the override was checked against."""
-    state = {StateKey.VERSION: -1, StateKey.MOUNTS: [], StateKey.CLIS: ["x"]}
+    state = {StateKey.VERSION: -1, StateKey.MOUNTS: [], StateKey.TOOLS: ["x"]}
 
     with pytest.raises(ValueError, match="snapshot format v-1 not supported"):
-        await Workspace._from_state(state, clis={"x": {"token": "t"}})
+        await Workspace._from_state(state, tools={"x": {"token": "t"}})
 
 
 @pytest.mark.asyncio
@@ -377,13 +377,19 @@ async def test_a_script_cli_override_refuses_a_pointer():
     register_secrets("fake", FakeConfig, _fetch)
     script = {"source": "print(1)", "language": "python", "module": "m"}
     state = {
-        StateKey.CLIS: [
-            {CLIKey.NAME: "pager", CLIKey.SPEC: "pager", CLIKey.SCRIPT: script}
+        StateKey.TOOLS: [
+            {
+                ToolKey.NAME: "pager",
+                ToolKey.SPEC: "pager",
+                ToolKey.SCRIPT: script,
+            }
         ]
     }
 
     with pytest.raises(ValueError, match="script's config is opaque"):
-        await resolve_cli_overrides(state, {"pager": {"token": POINTER}}, None)
+        await resolve_tool_overrides(
+            state, {"pager": {"token": POINTER}}, None
+        )
 
 
 @pytest.mark.asyncio

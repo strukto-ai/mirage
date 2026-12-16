@@ -27,7 +27,7 @@ import { IOResult } from '../../io/types.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import { registerSecrets } from '../../secrets/registry.ts'
 import { JobKey, StateKey } from './keys.ts'
-import { resolveCliOverrides, toStateDict } from './state.ts'
+import { resolveToolOverrides, toStateDict } from './state.ts'
 import type { WorkspaceStateDict } from './types.ts'
 
 describe('toStateDict', () => {
@@ -137,17 +137,17 @@ describe('a functions CLI and the code mode', () => {
     } finally {
       await src.close()
     }
-    expect(state.clis?.[0]?.functions).toBe(source)
-    expect(state.clis?.[0]?.code_mode ?? true).toBe(codeMode)
-    expect(state.clis?.[0]?.mcp_enabled ?? false).toBe(mcp)
-    expect(state.clis?.[0]?.shell_enabled ?? true).toBe(shell)
-    expect(state.clis?.[0]?.mcp).toBeUndefined()
+    expect(state.tools?.[0]?.functions).toBe(source)
+    expect(state.tools?.[0]?.code_mode ?? true).toBe(codeMode)
+    expect(state.tools?.[0]?.mcp_enabled ?? false).toBe(mcp)
+    expect(state.tools?.[0]?.shell_enabled ?? true).toBe(shell)
+    expect(state.tools?.[0]?.mcp).toBeUndefined()
     expect(state.code_mode).toBe('claude_code')
     const restored = await Workspace.fromState(state)
     try {
       expect(restored.codeMode).toBe('claude_code')
       expect(restored.clis().has('orders')).toBe(shell)
-      const install = restored.registry.clis.registration('orders')
+      const install = restored.registry.tools.registration('orders')
       if (!install || !('cli' in install)) throw new Error('missing orders CLI')
       expect(install.codeMode).toBe(codeMode)
       expect(install.mcp).toBe(mcp)
@@ -160,7 +160,7 @@ describe('a functions CLI and the code mode', () => {
   })
 })
 
-describe('resolveCliOverrides', () => {
+describe('resolveToolOverrides', () => {
   const pointer = { from: 'fake-cli', ref: 'r', key: 'TOKEN' }
 
   it.each(['url', 'spec', 'base_url'])('refuses a secret tool endpoint through %s', async (key) => {
@@ -168,9 +168,9 @@ describe('resolveCliOverrides', () => {
       key === 'url'
         ? { mcp: { title: 'API', tools: [] }, mcp_only: true }
         : { openapi: { title: 'API', operations: [] } }
-    const state = { clis: [{ name: 'api', ...source }] } as unknown as WorkspaceStateDict
+    const state = { tools: [{ name: 'api', ...source }] } as unknown as WorkspaceStateDict
     await expect(
-      resolveCliOverrides(state, { api: { [key]: pointer } }, undefined),
+      resolveToolOverrides(state, { api: { [key]: pointer } }, undefined),
     ).rejects.toThrow(/public/)
   })
 
@@ -186,12 +186,12 @@ describe('resolveCliOverrides', () => {
       }),
     )
     const state = {
-      clis: [{ name: 'fx', spec: 'fx-model', config: null }],
+      tools: [{ name: 'fx', spec: 'fx-model', config: null }],
     } as unknown as WorkspaceStateDict
 
     let clis
     try {
-      clis = await resolveCliOverrides(state, { fx: { token: pointer, team: 'ops' } }, undefined)
+      clis = await resolveToolOverrides(state, { fx: { token: pointer, team: 'ops' } }, undefined)
     } finally {
       unregisterCliSpec('fx-model')
     }
@@ -210,11 +210,11 @@ describe('resolveCliOverrides', () => {
       configModel: (input: Record<string, unknown>) => input,
     })
     const state = {
-      clis: [{ name: 'plain', spec: 'plain', config: null }],
+      tools: [{ name: 'plain', spec: 'plain', config: null }],
     } as unknown as WorkspaceStateDict
 
     await expect(
-      resolveCliOverrides(state, { plain: [plain, { token: pointer }] }, undefined),
+      resolveToolOverrides(state, { plain: [plain, { token: pointer }] }, undefined),
     ).rejects.toThrow('no model declares is opaque')
   })
 
@@ -222,10 +222,10 @@ describe('resolveCliOverrides', () => {
     // The restore installs the snapshot's CLIs only, so an override for any
     // other name (a typo of one) would be dropped and the saved config kept.
     const state = {
-      clis: [{ name: 'tok', spec: 'tok', config: null }],
+      tools: [{ name: 'tok', spec: 'tok', config: null }],
     } as unknown as WorkspaceStateDict
 
-    await expect(resolveCliOverrides(state, { tko: { token: 't' } }, undefined)).rejects.toThrow(
+    await expect(resolveToolOverrides(state, { tko: { token: 't' } }, undefined)).rejects.toThrow(
       'does not hold: tko',
     )
   })
@@ -233,7 +233,7 @@ describe('resolveCliOverrides', () => {
   it('checks the format before the CLI entries', async () => {
     // An unsupported snapshot is refused for its format, not for the shape of
     // a CLI entry the override was checked against.
-    const state = { version: -1, mounts: [], clis: ['x'] } as unknown as WorkspaceStateDict
+    const state = { version: -1, mounts: [], tools: ['x'] } as unknown as WorkspaceStateDict
 
     await expect(Workspace.fromState(state, {}, {}, { x: { token: 't' } })).rejects.toThrow(
       'snapshot format v-1 not supported',
@@ -246,11 +246,11 @@ describe('resolveCliOverrides', () => {
     register()
     const script = { source: 'print(1)', language: 'python', module: false }
     const state = {
-      clis: [{ name: 'pager', spec: 'pager', config: null, script }],
+      tools: [{ name: 'pager', spec: 'pager', config: null, script }],
     } as unknown as WorkspaceStateDict
 
     await expect(
-      resolveCliOverrides(state, { pager: { token: pointer } }, undefined),
+      resolveToolOverrides(state, { pager: { token: pointer } }, undefined),
     ).rejects.toThrow("a script's config is opaque")
   })
 })

@@ -70,7 +70,7 @@ export function specForCommand(
   reader?: NamespaceReader,
   expanded?: ReadonlyMap<number, readonly PathSpec[]>,
 ): CommandGrammar {
-  const install = registry.clis.get(name)
+  const install = registry.tools.get(name)
   if (install !== null) return { kind: 'ordinary', spec: install.cli.spec }
   const literal = argv?.map(unmarkGlobs)
   const mount =

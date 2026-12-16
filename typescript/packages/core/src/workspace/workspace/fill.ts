@@ -218,7 +218,7 @@ export function cliEnvNames(
   for (const node of nodes) {
     for (const [head, args] of commandInvocations(node)) {
       if (head === null) continue
-      const install = registry.clis.get(head)
+      const install = registry.tools.get(head)
       if (install === null) continue
       if (lookup(head, session, registry) !== Consumer.CLI) continue
       if (args.includes(null)) {

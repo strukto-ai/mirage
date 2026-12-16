@@ -254,5 +254,5 @@ source name because the snapshot redacts the token.
 
 ```python
 config = {"url": url, "auth": auth}
-ws = await Workspace.load("snap.tar", clis={"tracker": config})
+ws = await Workspace.load("snap.tar", tools={"tracker": config})
 ```

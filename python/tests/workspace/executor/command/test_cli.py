@@ -44,8 +44,6 @@ from mirage.types import MountMode, PathSpec
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
-from mirage.workspace.cli.registry import CLIRegistry
-from mirage.workspace.cli.types import CLIInstall
 from mirage.workspace.executor.command.cli import (
     CLIContext,
     handle_cli,
@@ -55,6 +53,8 @@ from mirage.workspace.mount.mount import MountEntry
 from mirage.workspace.node import command_dispatch
 from mirage.workspace.session import SessionState
 from mirage.workspace.session.state import seed_var, set_attr
+from mirage.workspace.tools.registry import ToolRegistry
+from mirage.workspace.tools.types import CLIInstall
 from tests.fixtures.machine import ScriptedMachine, failed, ok, on
 
 
@@ -530,7 +530,7 @@ async def test_program_snapshot_preserves_the_exact_machine() -> None:
     ws = Workspace(
         {"/": RAMVFS()},
         mode=MountMode.EXEC,
-        clis={"reports": (cli, None), "yearly": (cli, None, True)},
+        tools={"reports": (cli, None), "yearly": (cli, None, True)},
     )
     tar = BytesIO()
     try:
@@ -732,7 +732,7 @@ async def test_script_help_renders_when_the_spec_declares_a_grammar():
 @pytest.mark.asyncio
 async def test_script_undeclared_flag_reaches_the_program():
     # The program is the parser, so a flag it accepts must not be
-    # refused on its behalf: a yaml clis entry declares no grammar at
+    # refused on its behalf: a yaml tools entry declares no grammar at
     # all, which would leave the tier operand-only.
     py = FakePyRuntime()
     _, io, _ = await drained(
@@ -1598,7 +1598,7 @@ async def test_selected_cli_retirement(monkeypatch, fail_preparation):
         )
         assert events == [(event, install.accessor) for event in expected]
         assert install.accessor.closed
-        assert not ws.registry.clis.get("demo").accessor.closed
+        assert not ws.registry.tools.get("demo").accessor.closed
     finally:
         await ws.close()
 
@@ -1617,7 +1617,7 @@ async def test_removal_closes_the_accessor_after_the_leaf_and_its_output():
         await finish.wait()
         return _done_output(), IOResult()
 
-    registry = CLIRegistry()
+    registry = ToolRegistry()
     install = registry.install(
         "prog",
         CLI(

@@ -29,8 +29,8 @@ from mirage.secrets.types import ResolvedSecret
 from mirage.server.clone import (
     build_override_mounts,
     clone_workspace_with_override,
-    override_clis,
     override_system_time,
+    override_tools,
 )
 from mirage.types import Limit
 from mirage.utils.clock import ManualClock
@@ -401,7 +401,7 @@ async def test_a_clone_keeps_a_cli_whose_secret_was_redacted():
 )
 def test_override_tools_require_a_config_or_source(value):
     with pytest.raises(ValueError):
-        override_clis({"tools": value})
+        override_tools({"tools": value})
 
 
 def test_override_tools_use_source_names_with_or_without_cli_aliases():
@@ -416,12 +416,12 @@ def test_override_tools_use_source_names_with_or_without_cli_aliases():
             "config": {"base_url": "https://example.test"},
         },
     }
-    assert override_clis({"tools": tools}) == {
+    assert override_tools({"tools": tools}) == {
         "deepwiki": {"url": "https://example.test"},
         "wiki": {"account": "other"},
         "api": {"spec": "./spec.yaml", "base_url": "https://example.test"},
     }
-    assert override_clis(
+    assert override_tools(
         {"tools": {"deepwiki": {"config": {"token": "new"}}}}
     ) == {"deepwiki": {"token": "new"}}
 

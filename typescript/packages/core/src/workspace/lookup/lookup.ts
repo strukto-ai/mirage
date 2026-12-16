@@ -23,7 +23,7 @@ import { NESTED_SHELLS } from '../../shell/constants.ts'
 import { isLineExecutor, isProcessExecutor } from '../../runtime/mixin.ts'
 import type { RouteDecision } from '../../runtime/types.ts'
 import type { NamespaceLinks } from '../../view/types.ts'
-import type { CLIInstall } from '../cli/types.ts'
+import type { CLIInstall } from '../tools/types.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
 import {
@@ -415,8 +415,8 @@ function* layers(
   const bound = Object.hasOwn(bindings, name) ? bindings[name] : undefined
   const native = isNative(bound, name)
   const refused = runtimeRefused(name, session, registry, routing)
-  const install = registry.clis.get(name)
-  if (registry.clis.invokedName === name) {
+  const install = registry.tools.get(name)
+  if (registry.tools.invokedName === name) {
     if (install !== null) yield { kind: Consumer.CLI, install }
     return
   }
@@ -501,7 +501,7 @@ function firstTarget(
  *     FUNCTION   deploy() {..}        session.functions    shell-expanded
  *     SESSION    cd, echo, export     name in SHELL_NAMES  shell-expanded
  *     NAMESPACE  ln -s, readlink      NAMESPACE_COMMANDS   shell-expanded
- *     CLI        slack message send   registry.clis        shell-expanded
+ *     CLI        slack message send   registry.tools        shell-expanded
  *     MOUNT      grep, cat, du        operand paths        pushdown
  *     UNKNOWN    bogus                nobody               untouched, 127
  *
@@ -657,7 +657,7 @@ export function programs(session: SessionState, registry: MountRegistry): string
     ...ROUTED_COMMANDS,
     ...EXEC_WRAPPERS.keys(),
     ...RUNNERS,
-    ...registry.clis.names(),
+    ...registry.tools.names(),
   ])
   for (const capture of Object.keys(registry.runtimeBindings)) {
     if (capture !== EXTERNAL_COMMANDS) names.add(capture)

@@ -31,7 +31,7 @@ class StateKey(StrEnum):
     FINGERPRINTS = "fingerprints"
     LIVE_ONLY_MOUNTS = "live_only_mounts"
     NODES = "nodes"
-    CLIS = "clis"
+    TOOLS = "tools"
     WRITE = "write"
     PROFILES = "profiles"
     PROFILE = "profile"
@@ -105,7 +105,7 @@ class FingerprintKey(StrEnum):
     REVISION = "revision"
 
 
-class CLIKey(StrEnum):
+class ToolKey(StrEnum):
     NAME = "name"
     ALIAS = "alias"
     CODE_MODE = "code_mode"

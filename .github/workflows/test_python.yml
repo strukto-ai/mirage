@@ -448,7 +448,7 @@ jobs:
           test -f "$MIRAGE_WASI_HOME/python.wasm"
           test -f "$MIRAGE_QUICKJS_HOME/qjs-wasi.wasm"
           uv run pytest tests/runtime/python/wasi/ tests/runtime/js/ \
-            tests/workspace/cli/test_functions.py \
+            tests/workspace/tools/test_functions.py \
             tests/runtime/test_conformance.py tests/runtime/test_binding.py \
             -m runtime_assets -v --no-cov
 

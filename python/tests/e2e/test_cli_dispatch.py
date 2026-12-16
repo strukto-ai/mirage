@@ -634,7 +634,7 @@ async def test_script_cli_js_runs_on_quickjs(ws):
 
 @pytest.mark.asyncio
 async def test_script_cli_receives_its_own_flags(ws):
-    # A yaml clis entry declares no grammar, so mirage must not refuse
+    # A yaml tools entry declares no grammar, so mirage must not refuse
     # flags on the program's behalf; the program is the parser.
     ws.register_cli("pager", pager_spec("print('paged', argv[1:])"))
     code, out, err = await run(ws, "pager --width 80 -n report.txt")

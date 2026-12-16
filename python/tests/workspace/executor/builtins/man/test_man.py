@@ -20,7 +20,6 @@ from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.config import Command
 from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
 from mirage.version import __version__
-from mirage.workspace.cli.registry import CLIRegistry
 from mirage.workspace.executor.builtins.man import (
     ManPage,
     find_page,
@@ -30,6 +29,7 @@ from mirage.workspace.executor.builtins.man import (
 from mirage.workspace.executor.builtins.man.man import cli_page
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.session.state import seed_var
+from mirage.workspace.tools.registry import ToolRegistry
 
 
 def _mk_cmd(name, spec, filetype=None, vfs="ram"):
@@ -79,7 +79,7 @@ def _mk_mount(prefix, kind, cmds=None, general=None):
 
 def _mk_registry(mounts):
     reg = MagicMock()
-    reg.clis = CLIRegistry()
+    reg.tools = ToolRegistry()
     reg.mounts = MagicMock(return_value=mounts)
     return reg
 
@@ -110,7 +110,7 @@ def _cli_tree() -> CLI:
 
 def _cli_registry(mounts=None):
     reg = _mk_registry(mounts or [])
-    reg.clis.install("linear", _cli_tree())
+    reg.tools.install("linear", _cli_tree())
     return reg
 
 
@@ -413,7 +413,7 @@ def test_the_width_stops_at_the_widest_page():
 
 def test_a_head_wins_over_another_clis_subcommand():
     reg = _cli_registry()
-    reg.clis.install(
+    reg.tools.install(
         "linear-team",
         CLI(
             spec=CommandSpec(name="linear-team", description="Own head"),

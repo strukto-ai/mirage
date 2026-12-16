@@ -14,8 +14,8 @@
 
 from mirage.commands.cli.mcp.types import MCPTool
 from mirage.types import JsonValue
-from mirage.workspace.cli.declarations import declaration
-from mirage.workspace.cli.functions import CLIFunction, json_words
+from mirage.workspace.tools.declarations import declaration
+from mirage.workspace.tools.functions import ToolFunction, json_words
 
 
 def test_weather_declaration() -> None:
@@ -38,7 +38,7 @@ def test_weather_declaration() -> None:
             }
         },
     )
-    weather = CLIFunction(
+    weather = ToolFunction(
         "mcp__weather__get_weather",
         ("weather", tool.name),
         tool.description,
@@ -86,7 +86,7 @@ def test_atlas_declaration() -> None:
             }
         },
     )
-    read = CLIFunction(
+    read = ToolFunction(
         "mcp__atlas__read_file",
         ("atlas", tool.name),
         tool.description,
@@ -110,7 +110,7 @@ def test_atlas_declaration() -> None:
 
 def _cli(schema: dict[str, JsonValue]) -> str:
     return declaration(
-        CLIFunction(
+        ToolFunction(
             "mcp__orders__list", ("orders", "list"), "", schema, json_words
         )
     )

@@ -79,7 +79,6 @@ from mirage.types import PathSpec, PolicyDecision, under_ceiling
 from mirage.utils.abort import MirageAbortError
 from mirage.utils.clock import run_with_system_clock
 from mirage.workspace.abort import line_status_writer
-from mirage.workspace.cli.types import CLIInstall, CLIInvocation
 from mirage.workspace.dispatcher.dispatcher import Dispatcher
 from mirage.workspace.evaluation import EvaluationContext, child_context
 from mirage.workspace.executor.background import start_shell
@@ -128,6 +127,7 @@ from mirage.workspace.session.state import (
 )
 from mirage.workspace.snapshot import ContentDriftError
 from mirage.workspace.snapshot.drift import DriftQueue
+from mirage.workspace.tools.types import CLIInstall, CLIInvocation
 from mirage.workspace.types import StatusWriter
 from mirage.workspace.workspace.failure import (
     failure_result,
@@ -1331,14 +1331,14 @@ async def run_prepared_line(
     if cli_call is not None:
         # A queued tool may have been removed while waiting for this session.
         argv = cli_call.argv
-        install = ws.registry.clis.registration(argv[0])
+        install = ws.registry.tools.registration(argv[0])
         if (
             not isinstance(install, CLIInstall)
             or install.activity is not cli_call.activity
         ):
             return IOResult(exit_code=127, stderr=b"tool unavailable\n")
         ws.registry = copy.copy(ws.registry)
-        ws.registry.clis = ws.registry.clis.for_call(install)
+        ws.registry.tools = ws.registry.tools.for_call(install)
     session_id = session.session_id
     job_table = job_table or session.job_table
     cache_facts = ws.dispatcher.capture_cache_facts()

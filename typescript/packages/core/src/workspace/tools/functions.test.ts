@@ -54,7 +54,7 @@ import { Activity } from '../../utils/activity.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import {
-  CLIFunction,
+  ToolFunction,
   WORDS_KEY,
   boundFunctions,
   callFunction,
@@ -645,7 +645,7 @@ except RuntimeError as error:
       const fruit = await mcpCli(config)
       ws.registerCli('market', fruit, config)
       const pager = ws.registerCli('pager', PAGER)
-      const view = ws.registry.clis.forCall(pager)
+      const view = ws.registry.tools.forCall(pager)
       const session = await ws.session('agent')
       const { functions } = boundFunctions(
         ws.registry,
@@ -815,7 +815,7 @@ except RuntimeError as error:
         }),
       },
     })
-    const ws = new Workspace({}, { clis: { probe: [cli, null, false, true, false] } })
+    const ws = new Workspace({}, { tools: { probe: [cli, null, false, true, false] } })
     try {
       const direct = ws.tools.mcp.get('mcp__probe__probe')
       if (!direct) throw new Error('missing mcp__probe__probe')
@@ -1112,7 +1112,7 @@ describe('callFunction', () => {
 
   it('does not fetch remote references in a generated input schema', async () => {
     if (ack === undefined) throw new Error('no function')
-    const remote = new CLIFunction(
+    const remote = new ToolFunction(
       ack.name,
       ack.words,
       ack.description,
