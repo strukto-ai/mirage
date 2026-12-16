@@ -784,7 +784,7 @@ def _tool_exposure(block: ToolBlock) -> tuple[str | bool, bool, bool]:
     )
 
 
-def _build_cli_entries(
+def _registrations(
     blocks: Mapping[str, ToolBlock],
     built: Mapping[str, CLI | MCPSource],
 ) -> dict[str, ToolRegistration]:
@@ -798,7 +798,7 @@ def _build_cli_entries(
             if name not in built:
                 raise ValueError(
                     f"tools entry {name!r} needs discovery: "
-                    "pass source_clis=await build_source_clis(config)"
+                    "pass discovered=await discover_tools(config)"
                 )
             spec = built[name]
         else:
@@ -1120,7 +1120,7 @@ class WorkspaceConfig(BaseModel):
             validate_sync_profile(name, profile, roots)
 
     def to_workspace_kwargs(
-        self, source_clis: Mapping[str, CLI | MCPSource] | None = None
+        self, discovered: Mapping[str, CLI | MCPSource] | None = None
     ) -> dict[str, Any]:
         """Produce kwargs ready to splat into ``Workspace(**kwargs)``.
 
@@ -1132,8 +1132,8 @@ class WorkspaceConfig(BaseModel):
         the TypeScript ``configToWorkspaceArgs``, which is async.
 
         Args:
-            source_clis (Mapping[str, CLI | MCPSource] | None): the discovered
-                servers and generated CLIs from :func:`build_source_clis`.
+            discovered (Mapping[str, CLI | MCPSource] | None): the discovered
+                servers and generated CLIs from :func:`discover_tools`.
 
         Raises:
             ValueError: an MCP server or OpenAPI entry needs discovery.
@@ -1229,7 +1229,7 @@ class WorkspaceConfig(BaseModel):
             kwargs["secrets"] = self.secrets
 
         if self.tools is not None:
-            kwargs["tools"] = _build_cli_entries(self.tools, source_clis or {})
+            kwargs["tools"] = _registrations(self.tools, discovered or {})
         return kwargs
 
     def kernel_mounts(self) -> dict[str, tuple[MountBackend, str | None]]:
@@ -1409,7 +1409,7 @@ async def resolve_secrets(config: "WorkspaceConfig") -> "WorkspaceConfig":
     return resolved
 
 
-async def build_source_clis(
+async def discover_tools(
     config: "WorkspaceConfig",
 ) -> dict[str, CLI | MCPSource]:
     """Discover native MCP tools and build any requested command trees.
@@ -1428,7 +1428,7 @@ async def build_source_clis(
         OpenAPISpecError: a spec could not be read, its network refused
             it, or it cannot be made into a CLI.
     """
-    return await _discover_tools(config.tools or {}, config.network)
+    return await _discover(config.tools or {}, config.network)
 
 
 async def build_tool_entries(
@@ -1459,12 +1459,10 @@ async def build_tool_entries(
         name: await block.resolved(name, sources)
         for name, block in blocks.items()
     }
-    return _build_cli_entries(
-        resolved, await _discover_tools(resolved, network)
-    )
+    return _registrations(resolved, await _discover(resolved, network))
 
 
-async def _discover_tools(
+async def _discover(
     tools: Mapping[str, ToolBlock], network: NetworkSetting
 ) -> dict[str, CLI | MCPSource]:
     blocks = {

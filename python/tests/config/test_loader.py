@@ -34,8 +34,8 @@ from mirage.config import (
     S3StoreBlock,
     WorkspaceConfig,
     _build_machines,
-    build_source_clis,
     build_tool_entries,
+    discover_tools,
     load_config,
     resolve_secrets,
 )
@@ -2293,7 +2293,7 @@ def test_an_mcp_entry_needs_its_cli_built_first():
             "tools": {"fx": {"source": {"mcp": "http://x/mcp"}}},
         }
     )
-    with pytest.raises(ValueError, match="build_source_clis"):
+    with pytest.raises(ValueError, match="discover_tools"):
         cfg.to_workspace_kwargs()
 
 
@@ -2320,9 +2320,7 @@ async def test_an_mcp_entry_builds_from_its_server_with_an_env_token(
                 }
             )
         )
-        kwargs = cfg.to_workspace_kwargs(
-            source_clis=await build_source_clis(cfg)
-        )
+        kwargs = cfg.to_workspace_kwargs(discovered=await discover_tools(cfg))
         ws = Workspace(**kwargs)
         try:
             assert not ws.clis()["fx"].mcp
@@ -2345,12 +2343,10 @@ async def test_mcp_source_discovers_native_tools_without_a_shell_command(
             "config": {"auth": {"type": "bearer", "token": token}},
         }
         cfg = load_config({"mounts": {}, "tools": {"fruit": server}})
-        with pytest.raises(ValueError, match="build_source_clis"):
+        with pytest.raises(ValueError, match="discover_tools"):
             cfg.to_workspace_kwargs()
         cfg = await resolve_secrets(cfg)
-        kwargs = cfg.to_workspace_kwargs(
-            source_clis=await build_source_clis(cfg)
-        )
+        kwargs = cfg.to_workspace_kwargs(discovered=await discover_tools(cfg))
         ws = Workspace(**kwargs)
         try:
             session = await ws.session("agent")
@@ -2383,9 +2379,7 @@ async def test_mcp_source_can_add_a_cli_and_limit_each_source():
                 },
             }
         )
-        kwargs = cfg.to_workspace_kwargs(
-            source_clis=await build_source_clis(cfg)
-        )
+        kwargs = cfg.to_workspace_kwargs(discovered=await discover_tools(cfg))
         ws = Workspace(**kwargs)
         try:
             session = await ws.session("agent")
@@ -2470,7 +2464,7 @@ async def test_mcp_source_obeys_the_workspace_network_during_discovery():
             }
         )
         with pytest.raises(MCPToolsError):
-            await build_source_clis(cfg)
+            await discover_tools(cfg)
         assert fake.requests == []
 
 
@@ -2490,7 +2484,7 @@ async def test_an_mcp_entry_is_listed_only_where_its_network_lets_it():
             }
         )
         with pytest.raises(MCPToolsError):
-            await build_source_clis(cfg)
+            await discover_tools(cfg)
     assert fake.requests == []
 
 
@@ -2573,7 +2567,7 @@ def test_an_openapi_entry_needs_its_built_cli():
     cfg = load_config(
         _openapi_block({"spec": "http://x/o.json", "base_url": "http://x"})
     )
-    with pytest.raises(ValueError, match="build_source_clis"):
+    with pytest.raises(ValueError, match="discover_tools"):
         cfg.to_workspace_kwargs()
 
 
@@ -2584,7 +2578,7 @@ async def test_an_openapi_entry_builds_from_its_url():
             _openapi_block({"spec": fake.spec_url, "base_url": fake.url})
         )
         ws = Workspace(
-            **cfg.to_workspace_kwargs(source_clis=await build_source_clis(cfg))
+            **cfg.to_workspace_kwargs(discovered=await discover_tools(cfg))
         )
         try:
             result = await ws.shell("items list-items --limit 1")
@@ -2604,7 +2598,7 @@ async def test_an_openapi_entry_reads_a_spec_path(tmp_path):
             _openapi_block({"spec": str(spec), "base_url": fake.url})
         )
         ws = Workspace(
-            **cfg.to_workspace_kwargs(source_clis=await build_source_clis(cfg))
+            **cfg.to_workspace_kwargs(discovered=await discover_tools(cfg))
         )
         try:
             result = await ws.shell("items list-items")
@@ -2624,7 +2618,7 @@ async def test_an_openapi_spec_path_that_cannot_be_read_is_refused(tmp_path):
         )
     )
     with pytest.raises(OpenAPISpecError, match="^cannot read the spec: "):
-        await build_source_clis(cfg)
+        await discover_tools(cfg)
 
 
 @pytest.mark.asyncio
@@ -2633,5 +2627,5 @@ async def test_an_openapi_spec_is_read_only_where_its_network_lets_it():
         block = _openapi_block({"spec": fake.spec_url, "base_url": fake.url})
         cfg = load_config({**block, "network": False})
         with pytest.raises(OpenAPISpecError, match="cannot read the spec"):
-            await build_source_clis(cfg)
+            await discover_tools(cfg)
     assert fake.spec_auth == []

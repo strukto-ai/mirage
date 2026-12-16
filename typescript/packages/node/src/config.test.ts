@@ -2256,7 +2256,7 @@ describe('a mount or CLI credential from the secrets plane', () => {
   })
 
   it('resolves a CLI pointer against the same instances', async () => {
-    // The sources reached mount construction and not `buildCliEntries`,
+    // The sources reached mount construction and not `registrations`,
     // so the CLI's config model was handed the pointer itself.
     process.env.CONFIG_LOADER_CLI_PROBE = 'xoxb-for-the-cli'
     const args = await configToWorkspaceArgs(

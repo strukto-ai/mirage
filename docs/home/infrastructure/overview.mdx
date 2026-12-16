@@ -163,14 +163,14 @@ argument, as each store's page shows.
     import asyncio
 
     from mirage import Workspace
-    from mirage.config import build_source_clis, load_config, resolve_secrets
+    from mirage.config import discover_tools, load_config, resolve_secrets
 
 
     async def main():
         # resolve_secrets fetches credential pointers, such as `from: env`.
         # Discover MCP servers and load OpenAPI operations.
         config = await resolve_secrets(load_config("workspace.yaml"))
-        ws = Workspace(**config.to_workspace_kwargs(source_clis=await build_source_clis(config)))
+        ws = Workspace(**config.to_workspace_kwargs(discovered=await discover_tools(config)))
 
 
     asyncio.run(main())

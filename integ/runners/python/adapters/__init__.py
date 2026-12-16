@@ -59,7 +59,7 @@ from mirage.commands.cli.mcp import mcp_cli
 from mirage.commands.cli.openapi import openapi_cli
 from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.types import CLI
-from mirage.config import build_source_clis, load_config, resolve_secrets
+from mirage.config import discover_tools, load_config, resolve_secrets
 from mirage.core.databricks_volume.client import create_directory
 from mirage.core.databricks_volume.path import configured_root
 from mirage.core.email.config import EmailConfig
@@ -1964,9 +1964,7 @@ class MCPService:
                     }
                 )
             )
-            kwargs = config.to_workspace_kwargs(
-                await build_source_clis(config)
-            )
+            kwargs = config.to_workspace_kwargs(await discover_tools(config))
             return cls(kwargs["clis"])
         install: dict[str, JsonValue] = {
             "url": url,
@@ -2051,9 +2049,7 @@ class OpenAPIService:
                     }
                 )
             )
-            kwargs = config.to_workspace_kwargs(
-                await build_source_clis(config)
-            )
+            kwargs = config.to_workspace_kwargs(await discover_tools(config))
             return cls(kwargs["clis"])
         install: dict[str, JsonValue] = {
             "spec": spec,

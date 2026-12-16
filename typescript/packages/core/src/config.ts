@@ -1046,7 +1046,7 @@ export async function configToWorkspaceArgs(
   const index = buildIndexConfig(cfg.index)
   const stateStore = host.buildStateStore(cfg.store)
   const cliEntries =
-    cfg.tools == null ? undefined : await discoverTools(tools, sources, cfg.network ?? true, host)
+    cfg.tools == null ? undefined : await discover(tools, sources, cfg.network ?? true, host)
   let machines: Awaited<ReturnType<typeof buildMachines>> | undefined
   if (cfg.machines != null) {
     try {
@@ -1210,10 +1210,10 @@ export async function buildToolEntries(
   const blocks = Object.values(tools)
   if (!blocks.length) throw new Error('tools must be a nonempty mapping')
   const sources = await resolveSourcesFor(secrets, blocks.map(toolSettings))
-  return discoverTools(tools, sources, network, host)
+  return discover(tools, sources, network, host)
 }
 
-async function discoverTools(
+async function discover(
   tools: Readonly<Record<string, ToolBlock>>,
   sources: Readonly<Record<string, ResolvedSource>> | undefined,
   network: NetworkSetting,
@@ -1226,14 +1226,14 @@ async function discoverTools(
   const rule = discovery ? narrowed(bound, network) : bound
   if (rule !== null) host?.watchNetwork()
   try {
-    return await runWithNetwork(rule, () => buildCliEntries(tools, sources, host))
+    return await runWithNetwork(rule, () => registrations(tools, sources, host))
   } finally {
     if (rule !== null && rule !== bound) await host?.releaseNetwork(rule)
   }
 }
 
 /** Build one set of entries for all three interfaces. */
-async function buildCliEntries(
+async function registrations(
   tools: Readonly<Record<string, ToolBlock>>,
   sources: Readonly<Record<string, ResolvedSource>> | undefined,
   host?: ConfigHost,
