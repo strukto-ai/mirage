@@ -498,6 +498,10 @@ describe('requestOf beyond JSON and forms', () => {
                       type: 'array',
                       items: { type: 'string', contentMediaType: 'image/png' },
                     },
+                    scans: {
+                      type: ['array', 'null'],
+                      items: { type: 'string', contentMediaType: 'image/jpeg' },
+                    },
                     title: { type: 'string' },
                     tags: { type: 'array', items: { type: 'string' } },
                     meta: { type: 'object' },
@@ -512,6 +516,7 @@ describe('requestOf beyond JSON and forms', () => {
     expect(Object.fromEntries(op.bindings.map((b) => [b.key, b.style]))).toEqual({
       file: 'file',
       images: 'file',
+      scans: 'file',
       title: null,
       tags: null,
       meta: null,
@@ -519,7 +524,11 @@ describe('requestOf beyond JSON and forms', () => {
     const request = requestOf(
       op,
       { file: '/a.txt', title: 'T', tags: ['x', 'y'], meta: { k: 1 } },
-      { file: [['a.txt', bytes('A')]], images: [['p.png', bytes('P')]] },
+      {
+        file: [['a.txt', bytes('A')]],
+        images: [['p.png', bytes('P')]],
+        scans: [['s.jpg', bytes('S')]],
+      },
     )
     expect(
       (request.parts ?? []).map((p) => [
@@ -531,6 +540,7 @@ describe('requestOf beyond JSON and forms', () => {
     ).toEqual([
       ['file', 'A', 'a.txt', 'application/octet-stream'],
       ['images', 'P', 'p.png', 'image/png'],
+      ['scans', 'S', 's.jpg', 'image/jpeg'],
       ['title', 'T', null, null],
       ['tags', 'x', null, null],
       ['tags', 'y', null, null],

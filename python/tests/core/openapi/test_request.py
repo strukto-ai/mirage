@@ -583,6 +583,13 @@ _UPLOAD = {
                                         "contentMediaType": "image/png",
                                     },
                                 },
+                                "scans": {
+                                    "type": ["array", "null"],
+                                    "items": {
+                                        "type": "string",
+                                        "contentMediaType": "image/jpeg",
+                                    },
+                                },
                                 "title": {"type": "string"},
                                 "tags": {
                                     "type": "array",
@@ -604,6 +611,7 @@ def test_a_multipart_body_sends_files_and_fields_as_parts():
     assert {b.key: b.style for b in op.bindings} == {
         "file": "file",
         "images": "file",
+        "scans": "file",
         "title": None,
         "tags": None,
         "meta": None,
@@ -611,7 +619,11 @@ def test_a_multipart_body_sends_files_and_fields_as_parts():
     request = request_of(
         op,
         {"file": "/a.txt", "title": "T", "tags": ["x", "y"], "meta": {"k": 1}},
-        {"file": [("a.txt", b"A")], "images": [("p.png", b"P")]},
+        {
+            "file": [("a.txt", b"A")],
+            "images": [("p.png", b"P")],
+            "scans": [("s.jpg", b"S")],
+        },
     )
     assert request.parts is not None
     assert [
@@ -619,6 +631,7 @@ def test_a_multipart_body_sends_files_and_fields_as_parts():
     ] == [
         ("file", b"A", "a.txt", "application/octet-stream"),
         ("images", b"P", "p.png", "image/png"),
+        ("scans", b"S", "s.jpg", "image/jpeg"),
         ("title", b"T", None, None),
         ("tags", b"x", None, None),
         ("tags", b"y", None, None),

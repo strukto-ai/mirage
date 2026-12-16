@@ -245,10 +245,10 @@ describe('metadata', () => {
     }
   })
 
-  /** A token endpoint at `/token` that rotates `<prefix>-1` on each use and refuses a token it retired, after `delay` ms; at `/fixed` one that answers only `<prefix>-1`. */
+  /** A token endpoint at `/token` that rotates `<prefix>-1` on each use and refuses a token it retired once `refusal` settles; at `/fixed` one that answers only `<prefix>-1`. */
   async function rotating<T>(
     prefix: string,
-    delay: number,
+    refusal: Promise<void>,
     use: (origin: string) => Promise<T>,
   ): Promise<T> {
     const held = [`${prefix}-1`]
@@ -267,9 +267,9 @@ describe('metadata', () => {
           return
         }
         if (sent !== held.at(-1)) {
-          setTimeout(() => {
+          void refusal.then(() => {
             reply(400, { error: 'invalid_grant' })
-          }, delay)
+          })
           return
         }
         held.push(`${prefix}-${String(held.length + 1)}`)
@@ -293,18 +293,23 @@ describe('metadata', () => {
   }
 
   it('gives both of two grants refreshing at once a token', async () => {
-    await rotating('racing-ts', 200, async (origin) => {
+    let release = (): void => undefined
+    const refusal = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    await rotating('racing-ts', refusal, async (origin) => {
       const oauth = { client_id: 'c', refresh_token: 'racing-ts-1', token_url: `${origin}/token` }
-      const tokens = await Promise.all([
+      const runs = [
         new GrantTokenManager(oauth).getToken(),
         new GrantTokenManager(oauth).getToken(),
-      ])
-      expect(tokens.sort()).toEqual(['access-2', 'access-3'])
+      ]
+      await Promise.race(runs).finally(release)
+      expect((await Promise.all(runs)).sort()).toEqual(['access-2', 'access-3'])
     })
   })
 
   it('keeps the rotations of registrations that share a token apart', async () => {
-    await rotating('shared-ts', 0, async (origin) => {
+    await rotating('shared-ts', Promise.resolve(), async (origin) => {
       const rotates = new GrantTokenManager({
         client_id: 'c',
         refresh_token: 'shared-ts-1',

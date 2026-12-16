@@ -166,8 +166,7 @@ export function argumentsAt(
     const last = raws.at(-1)
     if (binding.location !== 'query' || last === undefined) continue
     const schema = schemaOf(operation, binding.key)
-    const kinds = Array.isArray(schema.type) ? schema.type : [schema.type]
-    if (binding.style !== 'json' && kinds.includes('object')) continue
+    if (binding.style !== 'json' && typed(schema, ['object']) !== null) continue
     moved[binding.key] = carried(binding, schema, raws, last)
   }
   return moved
@@ -182,8 +181,9 @@ function decoded(raw: string): string {
  * The value a query param's raw texts stand for: JSON for one written as
  * `content`, a JSON null included; for a list, each repeated value, or the
  * one value split where its style joins it before each item is decoded, so an
- * encoded separator inside an item stays; else the last text, a whole number
- * where the param is numeric.
+ * encoded separator inside an item stays (a list written as an `anyOf` or
+ * `oneOf` branch too, beside `null` or one item); else the last text, a whole
+ * number where the param is numeric.
  */
 function carried(
   binding: OpenAPIBinding,
@@ -201,8 +201,8 @@ function carried(
       return last
     }
   }
-  const kinds = Array.isArray(schema.type) ? schema.type : [schema.type]
-  if (!kinds.includes('array')) return numberOrText(schema, last)
+  const listed = typed(schema, ['array'])
+  if (listed === null) return numberOrText(schema, last)
   const joined =
     binding.style === 'spaceDelimited'
       ? /%20|\+/
@@ -215,7 +215,7 @@ function carried(
       : lastRaw === ''
         ? []
         : lastRaw.split(joined).map(decoded)
-  const item = schema.items
+  const item = listed.items
   const itemSchema = item !== null && typeof item === 'object' && !Array.isArray(item) ? item : {}
   return items.map((text) => numberOrText(itemSchema, text))
 }
@@ -320,8 +320,22 @@ function schemaOf(operation: OpenAPIOperation, key: string): Readonly<Record<str
 }
 
 function numeric(schema: Readonly<Record<string, JsonValue>>): boolean {
-  const kinds = Array.isArray(schema.type) ? schema.type : [schema.type]
-  return kinds.some((kind) => kind === 'integer' || kind === 'number')
+  return typed(schema, ['integer', 'number']) !== null
+}
+
+/** The schema, else its first `anyOf` or `oneOf` branch, whose `type` allows one of `kinds`; null where none does. */
+function typed(
+  schema: Readonly<Record<string, JsonValue>>,
+  kinds: readonly string[],
+): Readonly<Record<string, JsonValue>> | null {
+  const branches = schema.anyOf ?? schema.oneOf
+  for (const option of [schema, ...(Array.isArray(branches) ? branches : [])]) {
+    if (!isObject(option)) continue
+    const kind = option.type
+    const allowed = Array.isArray(kind) ? kind : [kind]
+    if (allowed.some((item) => typeof item === 'string' && kinds.includes(item))) return option
+  }
+  return null
 }
 
 function numberOf(value: JsonValue | undefined): number | null {

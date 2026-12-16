@@ -149,6 +149,39 @@ def test_a_followed_url_moves_lists_and_json_as_requests_write_them():
     }
 
 
+def test_a_followed_url_reads_a_list_written_as_a_branch_as_a_list():
+    ints = {"type": "array", "items": {"type": "integer"}}
+    one_or_many = [
+        {"type": "string"},
+        {"type": "array", "items": {"type": "string"}},
+    ]
+    parameters = [
+        {
+            "name": "ids",
+            "in": "query",
+            "schema": {"anyOf": [ints, {"type": "null"}]},
+        },
+        {"name": "tags", "in": "query", "schema": {"oneOf": one_or_many}},
+        {
+            "name": "o",
+            "in": "query",
+            "schema": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+        },
+    ]
+    document = {
+        "openapi": "3.1.0",
+        "paths": {"/x": {"get": {"summary": "s", "parameters": parameters}}},
+    }
+    op = build_source(document).operations[0]
+    before = {"ids": [1], "tags": "old", "o": {"a": "1"}}
+    url = "https://h/x?ids=3&ids=4&tags=a&tags=b&o=z"
+    assert arguments_at(op, before, url) == {
+        "ids": [3, 4],
+        "tags": ["a", "b"],
+        "o": {"a": "1"},
+    }
+
+
 def test_a_followed_url_carries_a_json_null():
     flag = {"application/json": {"schema": {"type": ["boolean", "null"]}}}
     parameters = [{"name": "f", "in": "query", "content": flag}]

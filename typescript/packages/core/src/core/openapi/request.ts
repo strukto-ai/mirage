@@ -193,10 +193,15 @@ function partsOf(
   return parts
 }
 
-/** The media type a file part is sent as: the schema's `contentMediaType`, or `application/octet-stream`. */
+/**
+ * The media type a file part is sent as: the schema's `contentMediaType`, or
+ * `application/octet-stream`; a list's, one that also allows `null` included,
+ * is its items'.
+ */
 function fileType(schema: JsonValue): string {
   if (schema === null || typeof schema !== 'object' || Array.isArray(schema)) return OCTET_MEDIA
-  if (schema.type === 'array') return fileType(schema.items ?? null)
+  const kinds = Array.isArray(schema.type) ? schema.type : [schema.type]
+  if (kinds.includes('array')) return fileType(schema.items ?? null)
   const media = schema.contentMediaType
   return typeof media === 'string' && !media.includes('*') ? media : OCTET_MEDIA
 }

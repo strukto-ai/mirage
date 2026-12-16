@@ -13,7 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
+import type { JsonValue } from '../../types.ts'
 import { commandClash, flagLeaf, flattened, jsonLeaf, takesFlags } from './source.ts'
+
+/** An object schema that requires one string property, `name`. */
+function needs(name: string): Record<string, JsonValue> {
+  return { type: 'object', properties: { [name]: { type: 'string' } }, required: [name] }
+}
 
 describe('jsonLeaf', () => {
   it('puts the rest and the schema in the epilog', () => {
@@ -42,11 +48,6 @@ describe('flattened', () => {
   })
 
   it('joins the allOf lists on both sides of a $ref', () => {
-    const needs = (name: string) => ({
-      type: 'object',
-      properties: { [name]: { type: 'string' } },
-      required: [name],
-    })
     const out = flattened({
       $defs: { Base: { type: 'object', allOf: [needs('x')] } },
       $ref: '#/$defs/Base',

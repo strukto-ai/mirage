@@ -146,6 +146,27 @@ describe('nextPage', () => {
     })
   })
 
+  it('reads a list written as an anyOf or oneOf branch as a list', () => {
+    const ints = { type: 'array', items: { type: 'integer' } }
+    const oneOrMany = [{ type: 'string' }, { type: 'array', items: { type: 'string' } }]
+    const parameters = [
+      { name: 'ids', in: 'query', schema: { anyOf: [ints, { type: 'null' }] } },
+      { name: 'tags', in: 'query', schema: { oneOf: oneOrMany } },
+      { name: 'o', in: 'query', schema: { anyOf: [{ type: 'object' }, { type: 'null' }] } },
+    ]
+    const op = buildSource({
+      openapi: '3.1.0',
+      paths: { '/x': { get: { summary: 's', parameters } } },
+    }).operations[0]
+    if (op === undefined) throw new Error('no operation')
+    const before = { ids: [1], tags: 'old', o: { a: '1' } }
+    expect(argumentsAt(op, before, 'https://h/x?ids=3&ids=4&tags=a&tags=b&o=z')).toEqual({
+      ids: [3, 4],
+      tags: ['a', 'b'],
+      o: { a: '1' },
+    })
+  })
+
   it('carries a JSON null', () => {
     const flag = { 'application/json': { schema: { type: ['boolean', 'null'] } } }
     const op = buildSource({

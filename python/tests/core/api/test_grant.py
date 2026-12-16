@@ -358,18 +358,19 @@ async def test_a_later_grant_from_the_config_starts_from_the_rotated_token():
 
 @asynccontextmanager
 async def rotating(
-    prefix: str, refusal_delay: float = 0.0
+    prefix: str, refusal: asyncio.Event | None = None
 ) -> AsyncIterator[str]:
     """A token endpoint at ``/token`` that rotates ``<prefix>-1`` on each use
-    and refuses a token it retired, after ``refusal_delay`` seconds; at
-    ``/fixed`` one that answers only ``<prefix>-1``, and never rotates.
-    Yields the origin."""
+    and refuses a token it retired once ``refusal`` is set (at once with
+    none); at ``/fixed`` one that answers only ``<prefix>-1``, and never
+    rotates. Yields the origin."""
     held = [f"{prefix}-1"]
 
     async def token(request: web.Request) -> web.Response:
         form = await request.post()
         if form.get("refresh_token") != held[-1]:
-            await asyncio.sleep(refusal_delay)
+            if refusal is not None:
+                await refusal.wait()
             return web.json_response({"error": "invalid_grant"}, status=400)
         held.append(f"{prefix}-{len(held) + 1}")
         return web.json_response(
@@ -401,7 +402,8 @@ async def rotating(
 
 @pytest.mark.asyncio
 async def test_two_grants_refreshing_at_once_both_get_a_token():
-    async with rotating("racing", refusal_delay=0.2) as origin:
+    refusal = asyncio.Event()
+    async with rotating("racing", refusal) as origin:
         oauth = OAuthConfig(
             client_id="c",
             refresh_token="racing-1",
@@ -409,10 +411,15 @@ async def test_two_grants_refreshing_at_once_both_get_a_token():
         )
         first, second = GrantTokenManager(oauth), GrantTokenManager(oauth)
         try:
-            tokens = await asyncio.gather(
-                first.get_token(), second.get_token()
-            )
+            runs = [
+                asyncio.ensure_future(grant.get_token())
+                for grant in (first, second)
+            ]
+            await asyncio.wait(runs, return_when=asyncio.FIRST_COMPLETED)
+            refusal.set()
+            tokens = await asyncio.gather(*runs)
         finally:
+            refusal.set()
             await first.close()
             await second.close()
     assert sorted(tokens) == ["access-2", "access-3"]

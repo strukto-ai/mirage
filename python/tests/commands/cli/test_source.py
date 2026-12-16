@@ -75,18 +75,20 @@ def test_flattened_leaves_a_schema_it_cannot_merge_as_it_was(schema):
     assert flattened(schema) is schema
 
 
-def test_flattened_joins_the_allof_lists_on_both_sides_of_a_ref():
-    def needs(name):
-        return {
-            "type": "object",
-            "properties": {name: {"type": "string"}},
-            "required": [name],
-        }
+def _needs(name):
+    """An object schema that requires one string property, ``name``."""
+    return {
+        "type": "object",
+        "properties": {name: {"type": "string"}},
+        "required": [name],
+    }
 
+
+def test_flattened_joins_the_allof_lists_on_both_sides_of_a_ref():
     schema = {
-        "$defs": {"Base": {"type": "object", "allOf": [needs("x")]}},
+        "$defs": {"Base": {"type": "object", "allOf": [_needs("x")]}},
         "$ref": "#/$defs/Base",
-        "allOf": [needs("y")],
+        "allOf": [_needs("y")],
     }
     out = flattened(schema)
     assert (list(out["properties"]), out["required"]) == (

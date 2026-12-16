@@ -236,10 +236,12 @@ def _parts_of(
 
 def _file_type(schema: JsonValue) -> str:
     """The media type a file part is sent as: the schema's
-    ``contentMediaType``, or ``application/octet-stream``."""
+    ``contentMediaType``, or ``application/octet-stream``; a list's,
+    one that also allows ``null`` included, is its items'."""
     if not isinstance(schema, dict):
         return OCTET_MEDIA
-    if schema.get("type") == "array":
+    kind = schema.get("type")
+    if "array" in (kind if isinstance(kind, list) else [kind]):
         return _file_type(schema.get("items"))
     media = schema.get("contentMediaType")
     return (

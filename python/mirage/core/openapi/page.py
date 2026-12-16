@@ -203,9 +203,7 @@ def arguments_at(
         if binding.location != "query" or not raws:
             continue
         schema = _schema_of(operation, binding.key)
-        kind = schema.get("type")
-        kinds = kind if isinstance(kind, list) else [kind]
-        if binding.style != "json" and "object" in kinds:
+        if binding.style != "json" and _typed(schema, ("object",)):
             continue
         moved[binding.key] = _carried(binding, schema, raws)
     return moved
@@ -229,8 +227,9 @@ def _carried(
     """The value a query param's raw texts stand for: JSON for one written
     as ``content``, a JSON null included; for a list, each repeated value,
     or the one value split where its style joins it before each item is
-    decoded, so an encoded separator inside an item stays; else the last
-    text, a whole number where the param is numeric."""
+    decoded, so an encoded separator inside an item stays (a list written
+    as an ``anyOf`` or ``oneOf`` branch too, beside ``null`` or one item);
+    else the last text, a whole number where the param is numeric."""
     texts = [_decoded(raw) for raw in raws]
     if binding.style == "json":
         try:
@@ -239,9 +238,8 @@ def _carried(
             logger.debug("%s: a carried value is not JSON", binding.name)
             return texts[-1]
         return decoded
-    kind = schema.get("type")
-    kinds = kind if isinstance(kind, list) else [kind]
-    if "array" not in kinds:
+    listed = _typed(schema, ("array",))
+    if listed is None:
         return _number_or_text(schema, texts[-1])
     if binding.style == "form" and binding.explode:
         items = texts
@@ -253,7 +251,7 @@ def _carried(
             if raws[-1]
             else []
         )
-    item = schema.get("items")
+    item = listed.get("items")
     return [
         _number_or_text(item if isinstance(item, dict) else {}, text)
         for text in items
@@ -364,9 +362,30 @@ def _schema_of(
 
 
 def _numeric(schema: Mapping[str, JsonValue]) -> bool:
-    kind = schema.get("type")
-    kinds = kind if isinstance(kind, list) else [kind]
-    return any(item in ("integer", "number") for item in kinds)
+    return _typed(schema, ("integer", "number")) is not None
+
+
+def _typed(
+    schema: Mapping[str, JsonValue], kinds: tuple[str, ...]
+) -> Mapping[str, JsonValue] | None:
+    """The schema, else its first ``anyOf`` or ``oneOf`` branch, whose
+    ``type`` allows one of ``kinds``; None where none does.
+
+    Args:
+        schema (Mapping[str, JsonValue]): a param's schema.
+        kinds (tuple[str, ...]): the JSON types sought.
+    """
+    branches = schema.get("anyOf", schema.get("oneOf"))
+    for option in [schema, *(branches if isinstance(branches, list) else [])]:
+        if not isinstance(option, Mapping):
+            continue
+        kind = option.get("type")
+        if any(
+            item in kinds
+            for item in (kind if isinstance(kind, list) else [kind])
+        ):
+            return option
+    return None
 
 
 def _number_of(value: JsonValue) -> int | None:
