@@ -48,4 +48,22 @@ describe('segmentsOf and uriOf', () => {
       expect(uriOf(segments)).toBeNull()
     },
   )
+
+  it.each([
+    [['resources', 'items', 'catalog', '%61pple.txt']],
+    [['resources', 'items', 'catalog', '%2e']],
+    [['resources', 'items', 'catalog', '%FF']],
+    [['resources', 'items', 'catalog', 'a%2']],
+    [['resources', '%69tems', 'catalog']],
+    [['skills', '%72eview', 'SKILL.md']],
+    [['resources', 'items', 'search~suffix%3Fq=red']],
+  ])('names no URI for a second spelling, %j', (segments) => {
+    expect(uriOf(segments)).toBeNull()
+  })
+
+  it('reads back an escape the names write', () => {
+    const segments = ['resources', 'items', 'catalog', 'a%25b~suffix?q']
+    expect(uriOf(segments)).toBe('items://catalog/a%b?q')
+    expect(segmentsOf('items://catalog/a%b?q')).toEqual(segments)
+  })
 })

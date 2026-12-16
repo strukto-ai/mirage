@@ -108,6 +108,23 @@ export const SPEC = {
         },
       },
     },
+    '/avatars': {
+      post: {
+        operationId: 'setAvatar',
+        summary: 'Set an avatar.',
+        requestBody: {
+          content: {
+            'multipart/form-data': {
+              schema: {
+                type: 'object',
+                properties: { constructor: { type: 'string', format: 'binary' } },
+              },
+              encoding: { constructor: { contentType: 'image/*, image/png' } },
+            },
+          },
+        },
+      },
+    },
     '/blobs': {
       put: {
         operationId: 'putBlob',
@@ -122,31 +139,40 @@ export const SPEC = {
         parameters: [
           { name: 'cursor', in: 'query', schema: {} },
           { name: 'linked', in: 'query', schema: {} },
+          { name: 'X-Tenant', in: 'header', schema: { type: 'string' } },
+          { name: 'pad', in: 'query', schema: { type: 'integer' } },
+          { name: 'fault', in: 'query', schema: { type: 'string' } },
         ],
       },
     },
   },
 }
 
-/** The records /pages serves, two a page. */
+/** The records /pages serves, two a page; `pad` adds that many bytes to each page. */
 export const RECORDS = ['r1', 'r2', 'r3', 'r4', 'r5']
 
 /**
  * One page of `RECORDS` after `cursor`: its next cursor in the body, or with
  * `linked` a relative Link header. Answers the body and its headers.
  */
-function pageOf(query: URLSearchParams): [string, Record<string, string>] {
+function pageOf(query: URLSearchParams): [number, string, Record<string, string>] {
   const start = Number(query.get('cursor') ?? '0')
   const end = start + 2
   const more = end < RECORDS.length
+  const fault = query.get('fault')
+  if (fault === 'text') return [200, 'not json', { 'content-type': 'text/plain' }]
+  if (fault === 'broken' && start > 0) {
+    return [503, '{"error":"broken"}', { 'content-type': 'application/json' }]
+  }
   const body: Record<string, unknown> = { data: RECORDS.slice(start, end) }
+  if (query.has('pad')) body.pad = 'x'.repeat(Number(query.get('pad')))
   const headers: Record<string, string> = { 'content-type': 'application/json' }
   if (query.has('linked')) {
     if (more) headers.link = `</pages?linked=1&cursor=${String(end)}>; rel="next"`
   } else {
-    body.next_cursor = more ? String(end) : null
+    body.next_cursor = fault === 'repeat' ? String(start) : more ? String(end) : null
   }
-  return [JSON.stringify(body), headers]
+  return [200, JSON.stringify(body), headers]
 }
 
 export interface Seen {
@@ -232,8 +258,8 @@ export async function servedOpenapi(): Promise<FakeAPI> {
       }
       fake.requests.push(seen)
       if (path === '/pages') {
-        const [page, pageHeaders] = pageOf(new URLSearchParams(seen.query))
-        res.writeHead(200, pageHeaders).end(page)
+        const [status, page, pageHeaders] = pageOf(new URLSearchParams(seen.query))
+        res.writeHead(status, pageHeaders).end(page)
         return
       }
       if (path.endsWith('/octets')) {
@@ -280,6 +306,16 @@ export async function servedOpenapi(): Promise<FakeAPI> {
       }
       if (path.endsWith('/binary')) {
         res.writeHead(200).end(Buffer.from(BINARY))
+        return
+      }
+      if (path.endsWith('/nul')) {
+        res.writeHead(200, { 'content-type': 'text/plain' }).end(Buffer.from('a\0b'))
+        return
+      }
+      if (path.endsWith('/latin1')) {
+        res
+          .writeHead(200, { 'content-type': 'text/plain' })
+          .end(Buffer.from([0x63, 0x61, 0x66, 0xe9]))
         return
       }
       if (path.endsWith('/huge')) {

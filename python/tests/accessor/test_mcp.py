@@ -438,3 +438,13 @@ async def test_oauth_with_a_wrong_secret_fails_to_list():
         oauth = {"client_id": "fixture-client", "client_secret": "nope"}
         with pytest.raises(MCPToolsError, match="cannot list the server's"):
             await mcp_cli({"url": fake.url, "oauth": oauth})
+
+
+@pytest.mark.asyncio
+async def test_a_server_serving_no_templates_lists_none():
+    async with served_mcp() as fake:
+        accessor = MCPAccessor(MCPConfig.model_validate(fake.bearer_config()))
+        try:
+            assert await accessor.list_resource_templates() == []
+        finally:
+            await accessor.close()

@@ -32,6 +32,7 @@ def test_each_operation_becomes_a_leaf_taking_its_options():
         "create-item",
         "replace-item",
         "upload",
+        "set-avatar",
         "put-blob",
         "list-pages",
     ]
@@ -53,6 +54,7 @@ def test_only_a_reading_method_is_not_a_write():
         "create-item": True,
         "replace-item": True,
         "upload": True,
+        "set-avatar": True,
         "put-blob": True,
         "list-pages": False,
     }
@@ -89,6 +91,7 @@ async def test_the_spec_is_read_from_its_url():
         "create-item",
         "replace-item",
         "upload",
+        "set-avatar",
         "put-blob",
         "list-pages",
     ]

@@ -299,6 +299,23 @@ async def test_a_multipart_file_field_sends_a_workspace_file():
 
 
 @pytest.mark.asyncio
+async def test_a_file_part_takes_the_type_its_encoding_names():
+    async with installed() as (ws, fake):
+        await ws.shell("printf 'png' > /data/me.png")
+        result = await ws.shell("items set-avatar --constructor /data/me.png")
+        sent = fake.requests[-1]
+    assert (result.exit_code, result.stderr) == (0, None)
+    boundary = sent["headers"]["content-type"].split("boundary=")[1]
+    assert sent["body"] == (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="constructor"; '
+        'filename="me.png"\r\n'
+        "Content-Type: image/png\r\n\r\npng\r\n"
+        f"--{boundary}--\r\n"
+    )
+
+
+@pytest.mark.asyncio
 async def test_a_missing_file_exits_2_without_a_request():
     async with installed() as (ws, fake):
         result = await ws.shell("items upload --file /data/none.txt")
@@ -336,6 +353,68 @@ async def test_page_all_reads_every_page_one_line_each(extra):
     ]
 
 
+@pytest.mark.parametrize("extra", ["", " --linked 1"])
+@pytest.mark.asyncio
+async def test_page_all_sends_every_page_the_header_params(extra):
+    async with installed() as (ws, fake):
+        result = await ws.shell(
+            f"items list-pages --page-all --x-tenant acme{extra}"
+        )
+        tenants = [
+            sent["headers"].get("x-tenant")
+            for sent in fake.requests
+            if sent["path"] == "/pages"
+        ]
+    assert (result.exit_code, tenants) == (0, ["acme", "acme", "acme"])
+
+
+@pytest.mark.asyncio
+async def test_page_all_stops_once_its_pages_pass_the_reply_cap():
+    code, out, err = await _run("items list-pages --page-all --pad 9000000")
+    assert (code, err) == (
+        1,
+        "list-pages: the pages passed 16777216 bytes; lower --max-pages\n",
+    )
+    assert [json.loads(line)["data"] for line in out.splitlines()] == [
+        ["r1", "r2"],
+        ["r3", "r4"],
+    ]
+
+
+@pytest.mark.parametrize(
+    "fault, code, out, err",
+    [
+        ("repeat", 0, '{"data":["r1","r2"],"next_cursor":"0"}\n', ""),
+        (
+            "broken",
+            1,
+            '{"data":["r1","r2"],"next_cursor":"2"}\n',
+            'list-pages: HTTP 503: {"error":"broken"}\n',
+        ),
+        ("text", 0, "not json", ""),
+    ],
+)
+@pytest.mark.asyncio
+async def test_page_all_stops_at_a_repeat_a_failure_or_a_page_not_json(
+    fault, code, out, err
+):
+    assert await _run(f"items list-pages --page-all --fault {fault}") == (
+        code,
+        out,
+        err,
+    )
+
+
+@pytest.mark.parametrize(
+    "path, body", [("nul", b"a\x00b"), ("latin1", b"caf\xe9")]
+)
+@pytest.mark.asyncio
+async def test_a_text_answer_that_is_not_utf8_gets_no_newline(path, body):
+    async with installed() as (ws, _):
+        result = await ws.shell(f"items replace-item --id-path {path}")
+    assert (result.exit_code, result.stdout) == (0, body)
+
+
 @pytest.mark.asyncio
 async def test_max_pages_stops_early_and_one_page_is_the_default():
     code, out, _ = await _run("items list-pages --page-all --max-pages 2")
@@ -344,6 +423,40 @@ async def test_max_pages_stops_early_and_one_page_is_the_default():
     assert (code, json.loads(out)["next_cursor"]) == (0, "2")
     code, _, err = await _run("items list-pages --page-all --max-pages 0")
     assert (code, err) == (2, "list-pages: --max-pages must be at least 1\n")
+
+
+@pytest.mark.asyncio
+async def test_an_operations_own_page_all_input_is_sent_not_paged():
+    document = {
+        "openapi": "3.1.0",
+        "info": {"title": "Search", "version": "1"},
+        "paths": {
+            "/search": {
+                "get": {
+                    "operationId": "search",
+                    "summary": "Search.",
+                    "parameters": [
+                        {
+                            "name": "page_all",
+                            "in": "query",
+                            "schema": {"type": "boolean"},
+                        }
+                    ],
+                }
+            }
+        },
+    }
+    async with served_openapi() as fake:
+        config = {"spec": fake.spec_url, "base_url": fake.url}
+        ws = Workspace({"/data": RAMVFS()})
+        ws.register_cli("api", await openapi_cli(config, document), config)
+        try:
+            result = await ws.shell("api search --page-all")
+            sent = fake.requests[-1]
+        finally:
+            await ws.close()
+    assert (result.exit_code, result.stderr) == (0, None)
+    assert (sent["path"], sent["query"]) == ("/search", "page_all=true")
 
 
 @pytest.mark.asyncio

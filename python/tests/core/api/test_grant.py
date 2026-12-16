@@ -20,7 +20,7 @@ from contextlib import asynccontextmanager
 import pytest
 from aiohttp import web
 
-from mirage.core.api.config import OAuthConfig
+from mirage.core.api.config import OAuthConfig, carries_credentials
 from mirage.core.api.grant import (
     GrantTokenManager,
     OAuthGrantError,
@@ -38,18 +38,32 @@ from mirage.types import JsonValue
 @asynccontextmanager
 async def served(
     routes: Mapping[str, tuple[int, JsonValue]],
+    located: Mapping[str, str] | None = None,
 ) -> AsyncIterator[str]:
     """Serve each path's status and JSON body on a free port; 404 for
-    any other path. Yields the origin; ``{origin}`` in a body names it."""
+    any other path. Yields the origin; ``{origin}`` in a body names it,
+    and in ``located``, each path's ``Location`` header.
+
+    Args:
+        routes (Mapping[str, tuple[int, JsonValue]]): status and body by
+            path.
+        located (Mapping[str, str] | None): a ``Location`` by path.
+    """
     origin = ""
 
     async def answer(request: web.Request) -> web.Response:
         status, body = routes.get(request.path, (404, {"error": "nope"}))
         text = web.json_response(body).text or ""
+        where = (located or {}).get(request.path)
         return web.Response(
             status=status,
             text=text.replace("{origin}", origin),
             content_type="application/json",
+            headers=(
+                {}
+                if where is None
+                else {"Location": where.replace("{origin}", origin)}
+            ),
         )
 
     app = web.Application()
@@ -186,6 +200,120 @@ async def test_discovery_falls_back_to_the_origin_and_openid_metadata():
             assert await grant.endpoint() == f"{origin}/token"
         finally:
             await grant.close()
+
+
+@pytest.mark.asyncio
+async def test_a_discovered_endpoint_over_plain_http_gets_no_credentials():
+    routes: dict[str, tuple[int, JsonValue]] = {
+        "/.well-known/oauth-protected-resource": (
+            200,
+            {"authorization_servers": ["{origin}"]},
+        ),
+        "/.well-known/oauth-authorization-server": (
+            200,
+            {"token_endpoint": "http://auth.example/token"},
+        ),
+    }
+    async with served(routes) as origin:
+        grant = GrantTokenManager(
+            OAuthConfig(client_id="c", client_secret="s"),
+            resource=f"{origin}/mcp",
+        )
+        try:
+            with pytest.raises(OAuthGrantError) as caught:
+                await grant.endpoint()
+        finally:
+            await grant.close()
+    assert str(caught.value) == (
+        "the token endpoint http://auth.example/token is not https; "
+        "no credentials go to it"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_later_grant_from_the_config_starts_from_the_rotated_token():
+    held = ["rotating-1"]
+
+    async def token(request: web.Request) -> web.Response:
+        form = await request.post()
+        if form.get("refresh_token") != held[-1]:
+            return web.json_response({"error": "invalid_grant"}, status=400)
+        held.append(f"rotating-{len(held) + 1}")
+        return web.json_response(
+            {
+                "access_token": f"access-{len(held)}",
+                "expires_in": 3600,
+                "refresh_token": held[-1],
+            }
+        )
+
+    app = web.Application()
+    app.router.add_post("/token", token)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    oauth = OAuthConfig(
+        client_id="c",
+        refresh_token="rotating-1",
+        token_url=f"http://127.0.0.1:{runner.addresses[0][1]}/token",
+    )
+    try:
+        first = GrantTokenManager(oauth)
+        try:
+            assert await first.get_token() == "access-2"
+        finally:
+            await first.close()
+        later = GrantTokenManager(oauth)
+        try:
+            assert await later.get_token() == "access-3"
+        finally:
+            await later.close()
+    finally:
+        await runner.cleanup()
+
+
+@pytest.mark.parametrize("status", [307, 308])
+@pytest.mark.asyncio
+async def test_a_token_endpoint_redirect_is_refused_not_followed(status):
+    routes: dict[str, tuple[int, JsonValue]] = {
+        "/token": (status, {}),
+        "/elsewhere": (200, {"access_token": "a", "expires_in": 60}),
+    }
+    located = {"/token": "{origin}/elsewhere"}
+    async with served(routes, located) as origin:
+        grant = GrantTokenManager(
+            OAuthConfig(
+                client_id="c",
+                client_secret="s",
+                refresh_token="r",
+                token_url=f"{origin}/token",
+            )
+        )
+        try:
+            with pytest.raises(OAuthGrantError) as caught:
+                await grant.get_token()
+        finally:
+            await grant.close()
+    assert str(caught.value) == (
+        f"the token endpoint answered {status}: redirect not followed"
+    )
+
+
+@pytest.mark.parametrize(
+    "url, carried",
+    [
+        ("https://auth.example/token", True),
+        ("http://127.0.0.1:9/token", True),
+        ("http://[::1]:9/token", True),
+        ("http://localhost/token", True),
+        ("http://auth.example/token", False),
+        ("ftp://auth.example/token", False),
+        ("not a url", False),
+    ],
+)
+def test_credentials_go_over_https_or_to_this_machine(url, carried):
+    assert carries_credentials(url) is carried
 
 
 @pytest.mark.asyncio

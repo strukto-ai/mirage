@@ -283,7 +283,12 @@ def _catalog() -> dict[str, Any]:
 async def _list_skills(
     ctx: ServerRequestContext[Any], params: types.PaginatedRequestParams
 ) -> ListSkillsResult:
-    return ListSkillsResult(skills=SKILLS)
+    """``SKILLS`` one a page, so a listing reads every page."""
+    start = int(params.cursor or "0") if params is not None else 0
+    return ListSkillsResult(
+        skills=SKILLS[start : start + 1],
+        next_cursor=str(start + 1) if start + 1 < len(SKILLS) else None,
+    )
 
 
 def _server(

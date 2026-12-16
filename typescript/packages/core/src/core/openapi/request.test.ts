@@ -422,7 +422,27 @@ describe('requestOf beyond JSON and forms', () => {
       },
     })
     expect(requestOf(op, { session: 'a;b c', ids: ['1', '2'] }).headers).toEqual({
-      Cookie: 'session=a%3Bb%20c; ids=1,2',
+      Cookie: 'session=a%3Bb%20c; ids=1; ids=2',
+    })
+  })
+
+  it.each([
+    [true, 'ids=1; ids=2; r=100; g=2%2C0'],
+    [false, 'ids=1,2; rgb=r,100,g,2%2C0'],
+  ])('writes a cookie list or object as its explode (%s) says', (explode, cookie) => {
+    const op = one({
+      '/x': {
+        get: {
+          summary: 's',
+          parameters: [
+            { name: 'ids', in: 'cookie', explode, schema: { type: 'array' } },
+            { name: 'rgb', in: 'cookie', explode, schema: { type: 'object' } },
+          ],
+        },
+      },
+    })
+    expect(requestOf(op, { ids: ['1', '2'], rgb: { r: 100, g: '2,0' } }).headers).toEqual({
+      Cookie: cookie,
     })
   })
 

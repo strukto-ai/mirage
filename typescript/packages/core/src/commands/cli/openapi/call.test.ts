@@ -242,6 +242,22 @@ describe('an OpenAPI body or page beyond JSON', () => {
     )
   })
 
+  it('sends a file part as the type its encoding names, under any field name', async () => {
+    const { ws, fake } = await installed()
+    await ws.shell("printf 'png' > /data/me.png")
+    const result = await ws.shell('items set-avatar --constructor /data/me.png')
+    const sent = fake.requests.at(-1)
+    if (sent === undefined) throw new Error('no request')
+    expect([result.exitCode, result.stderrText]).toEqual([0, ''])
+    const boundary = (sent.headers['content-type'] ?? '').split('boundary=')[1] ?? ''
+    expect(sent.body).toBe(
+      `--${boundary}\r\n` +
+        'Content-Disposition: form-data; name="constructor"; filename="me.png"\r\n' +
+        'Content-Type: image/png\r\n\r\npng\r\n' +
+        `--${boundary}--\r\n`,
+    )
+  })
+
   it('exits 2 without a request for a missing file', async () => {
     const { ws, fake } = await installed()
     const result = await ws.shell('items upload --file /data/none.txt')
@@ -275,6 +291,54 @@ describe('an OpenAPI body or page beyond JSON', () => {
     ).toEqual([['r1', 'r2'], ['r3', 'r4'], ['r5']])
   })
 
+  it.each(['', ' --linked 1'])('sends every page the header params%s', async (extra) => {
+    const { ws, fake } = await installed()
+    const result = await ws.shell(`items list-pages --page-all --x-tenant acme${extra}`)
+    const tenants = fake.requests
+      .filter((sent) => sent.path === '/pages')
+      .map((sent) => sent.headers['x-tenant'])
+    expect([result.exitCode, tenants]).toEqual([0, ['acme', 'acme', 'acme']])
+  })
+
+  it('stops once its pages pass the reply cap', async () => {
+    const [code, out, err] = await run('items list-pages --page-all --pad 9000000')
+    expect([code, err]).toEqual([
+      1,
+      'list-pages: the pages passed 16777216 bytes; lower --max-pages\n',
+    ])
+    expect(
+      out
+        .trimEnd()
+        .split('\n')
+        .map((line) => (JSON.parse(line) as { data: string[] }).data),
+    ).toEqual([
+      ['r1', 'r2'],
+      ['r3', 'r4'],
+    ])
+  })
+
+  it.each([
+    ['repeat', 0, '{"data":["r1","r2"],"next_cursor":"0"}\n', ''],
+    [
+      'broken',
+      1,
+      '{"data":["r1","r2"],"next_cursor":"2"}\n',
+      'list-pages: HTTP 503: {"error":"broken"}\n',
+    ],
+    ['text', 0, 'not json', ''],
+  ])('stops at a repeat, a failure or a page not JSON (%s)', async (fault, code, out, err) => {
+    expect(await run(`items list-pages --page-all --fault ${fault}`)).toEqual([code, out, err])
+  })
+
+  it.each([
+    ['nul', [0x61, 0x00, 0x62]],
+    ['latin1', [0x63, 0x61, 0x66, 0xe9]],
+  ])('adds no newline to a text answer that is not UTF-8 (%s)', async (path, body) => {
+    const { ws } = await installed()
+    const result = await ws.shell(`items replace-item --id-path ${path}`)
+    expect([result.exitCode, [...result.stdout]]).toEqual([0, body])
+  })
+
   it('stops at --max-pages and reads one page by default', async () => {
     let [code, out] = await run('items list-pages --page-all --max-pages 2')
     expect([code, out.trimEnd().split('\n').length]).toEqual([0, 2])
@@ -282,6 +346,31 @@ describe('an OpenAPI body or page beyond JSON', () => {
     expect([code, (JSON.parse(out) as { next_cursor: string }).next_cursor]).toEqual([0, '2'])
     const [limitCode, , err] = await run('items list-pages --page-all --max-pages 0')
     expect([limitCode, err]).toEqual([2, 'list-pages: --max-pages must be at least 1\n'])
+  })
+
+  it("sends an operation's own page_all input rather than page", async () => {
+    const fake = await servedOpenapi()
+    const config = { spec: fake.specUrl, base_url: fake.url }
+    const document = {
+      openapi: '3.1.0',
+      info: { title: 'Search', version: '1' },
+      paths: {
+        '/search': {
+          get: {
+            operationId: 'search',
+            summary: 'Search.',
+            parameters: [{ name: 'page_all', in: 'query', schema: { type: 'boolean' } }],
+          },
+        },
+      },
+    }
+    const ws = new Workspace({ '/data': new RAMVFS() })
+    ws.registerCli('api', await openapiCli(config, document), config)
+    opened.push({ ws, fake })
+    const result = await ws.shell('api search --page-all')
+    const sent = fake.requests.at(-1)
+    expect([result.exitCode, result.stderrText]).toEqual([0, ''])
+    expect([sent?.path, sent?.query]).toEqual(['/search', 'page_all=true'])
   })
 
   it('gives --page-all to a GET only', async () => {

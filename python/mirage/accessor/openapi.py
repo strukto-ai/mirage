@@ -136,12 +136,17 @@ class OpenAPIAccessor(SessionAccessor):
             data,
         )
 
-    async def follow(self, url: str) -> OpenAPIAnswer:
-        """GET the next page at a URL an answer named, with the same
-        headers and auth; only on ``base_url``'s origin.
+    async def follow(
+        self, url: str, headers: Mapping[str, str] | None = None
+    ) -> OpenAPIAnswer:
+        """GET the next page at a URL an answer named, with the first
+        page's header params and the same auth; only on ``base_url``'s
+        origin.
 
         Args:
             url (str): the absolute URL.
+            headers (Mapping[str, str] | None): the header params the
+                first page was sent with, cookies among them.
 
         Raises:
             OpenAPIHTTPError: the service answered an error status or a
@@ -156,7 +161,11 @@ class OpenAPIAccessor(SessionAccessor):
                 name, _, value = pair.partition("=")
                 query.append((name, value))
         return await self._call(
-            "GET", target.with_query(None).with_fragment(None), query, {}, None
+            "GET",
+            target.with_query(None).with_fragment(None),
+            query,
+            headers or {},
+            None,
         )
 
     async def close(self) -> None:

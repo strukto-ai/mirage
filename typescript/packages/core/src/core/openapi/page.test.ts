@@ -109,6 +109,16 @@ describe('nextPage', () => {
     expect(nextPage(op, { page: 1 }, page, {})).toBeNull()
   })
 
+  it('reads a last page as the final page number, not a count', () => {
+    const op = list(['page', { type: 'integer', minimum: 0 }])
+    const page = { items: [1], last_page: 2 }
+    expect(nextPage(op, { page: 1 }, page, {})).toEqual(args({ page: 2 }))
+    expect(nextPage(op, { page: 2 }, page, {})).toBeNull()
+    const oneBased = list(['page', INT])
+    expect(nextPage(oneBased, { page: 2 }, { last_page: 3 }, {})).toEqual(args({ page: 3 }))
+    expect(nextPage(oneBased, { page: 3 }, { last_page: 3 }, {})).toBeNull()
+  })
+
   it('advances an offset by the records until a short page', () => {
     const op = list(['offset', INT], ['limit', INT])
     expect(nextPage(op, { limit: 2 }, [{ id: 1 }, { id: 2 }], {})).toEqual(

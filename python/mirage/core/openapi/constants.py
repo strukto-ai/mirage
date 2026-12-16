@@ -107,9 +107,10 @@ START_AFTER_PARAMS = frozenset(
     {"startingafter", "startafter", "after", "afterid", "sinceid"}
 )
 PAGE_KEYS = frozenset({"page", "currentpage", "pagenumber", "pageindex"})
-TOTAL_PAGE_KEYS = frozenset(
-    {"totalpages", "pages", "pagecount", "numpages", "lastpage"}
-)
+TOTAL_PAGE_KEYS = frozenset({"totalpages", "pages", "pagecount", "numpages"})
+# A body key naming the final page's own number, counted from the first
+# page's number rather than from one.
+LAST_PAGE_KEYS = frozenset({"lastpage"})
 TOTAL_KEYS = frozenset(
     {"total", "totalcount", "totalitems", "totalresults", "totalrecords"}
 )

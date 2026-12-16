@@ -17,7 +17,7 @@ import { encodeBase64 } from '../../utils/base64.ts'
 import { getLogger } from '../../utils/log.ts'
 import { type ApiResponse, apiRequest } from './client.ts'
 import type * as z from 'zod'
-import type { OAuthConfig } from './config.ts'
+import { carriesCredentials, type OAuthConfig } from './config.ts'
 import { OAUTH_EARLY } from './constants.ts'
 import { ApiError } from './errors.ts'
 import { TokenManager } from './oauth.ts'
@@ -184,15 +184,23 @@ export function tokenEndpointOf(body: Uint8Array): string {
   return endpoint
 }
 
+// The refresh token each configured one has rotated to, for the process's
+// life: a manager made later from the same config, as an installed CLI is
+// after the one that listed its tools, starts from the newest rather than
+// from one the provider has already retired.
+const ROTATED = new Map<string, string>()
+
 /**
  * Access tokens from an OAuth 2 grant: client credentials, or a refresh token
  * while one is held, at the configured token endpoint or the one `resource`'s
  * metadata names (RFC 9728, then RFC 8414). A rotated refresh token replaces
- * the configured one for the manager's life.
+ * the configured one for the process's life, in every manager made from that
+ * config.
  */
 export class GrantTokenManager extends TokenManager {
   readonly oauth: z.infer<typeof OAuthConfig>
   readonly resource: string | null
+  readonly configured: string | null
   tokenUrl: string | null
   refreshToken: string | null
 
@@ -201,7 +209,9 @@ export class GrantTokenManager extends TokenManager {
     this.oauth = oauth
     this.resource = resource
     this.tokenUrl = oauth.token_url ?? null
-    this.refreshToken = oauth.refresh_token ?? null
+    this.configured = oauth.refresh_token ?? null
+    this.refreshToken =
+      this.configured === null ? null : (ROTATED.get(this.configured) ?? this.configured)
   }
 
   /**
@@ -239,11 +249,17 @@ export class GrantTokenManager extends TokenManager {
         issuerOf,
         'resource metadata',
       )
-      this.tokenUrl = await this.first(
+      const found = await this.first(
         serverMetadataUrls(issuer),
         tokenEndpointOf,
         'authorization server metadata',
       )
+      if (!carriesCredentials(found)) {
+        throw new OAuthGrantError(
+          `the token endpoint ${found} is not https; no credentials go to it`,
+        )
+      }
+      this.tokenUrl = found
     }
     return this.tokenUrl
   }
@@ -252,6 +268,11 @@ export class GrantTokenManager extends TokenManager {
     return [this.refreshToken ?? '', this.oauth.client_secret ?? '', this.oauth.refresh_token ?? '']
   }
 
+  /**
+   * A new access token and its life. A redirect is refused, not followed: a
+   * 307 or 308 would send the body, and the refresh token in it, to wherever
+   * it points. A browser hands a redirect back as status 0.
+   */
   protected async refreshPair(): Promise<[string, number]> {
     const url = await this.endpoint()
     const [headers, body] = tokenRequest(this.oauth, this.refreshToken)
@@ -262,13 +283,23 @@ export class GrantTokenManager extends TokenManager {
         headers,
         body: body as unknown as BodyInit,
         read: 'bytes_response',
+        redirect: 'manual',
       })) as ApiResponse
     } catch (error) {
       if (!(error instanceof OAuthGrantError)) throw error
       throw new OAuthGrantError(maskValues(error.message, this.secrets()), error.status)
     }
+    if (answer.status === 0 || (answer.status >= 300 && answer.status < 400)) {
+      throw new OAuthGrantError(
+        `the token endpoint answered ${String(answer.status)}: redirect not followed`,
+        answer.status,
+      )
+    }
     const [access, lives, rotated] = tokenAnswer(answer.data as Uint8Array)
-    if (rotated !== null) this.refreshToken = rotated
+    if (rotated !== null) {
+      this.refreshToken = rotated
+      if (this.configured !== null) ROTATED.set(this.configured, rotated)
+    }
     return [access, lives]
   }
 }

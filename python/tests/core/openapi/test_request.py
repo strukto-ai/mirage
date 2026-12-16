@@ -484,7 +484,39 @@ def test_cookie_params_share_one_cookie_header_each_value_encoded():
         }
     )
     request = request_of(op, {"session": "a;b c", "ids": ["1", "2"]})
-    assert request.headers == {"Cookie": "session=a%3Bb%20c; ids=1,2"}
+    assert request.headers == {"Cookie": "session=a%3Bb%20c; ids=1; ids=2"}
+
+
+@pytest.mark.parametrize(
+    "explode, cookie",
+    [
+        (True, "ids=1; ids=2; r=100; g=2%2C0"),
+        (False, "ids=1,2; rgb=r,100,g,2%2C0"),
+    ],
+)
+def test_a_cookie_list_or_object_follows_its_explode(explode, cookie):
+    op = _one(
+        {
+            "/x": {
+                "get": {
+                    "summary": "s",
+                    "parameters": [
+                        {
+                            "name": name,
+                            "in": "cookie",
+                            "explode": explode,
+                            "schema": {"type": kind},
+                        }
+                        for name, kind in (("ids", "array"), ("rgb", "object"))
+                    ],
+                }
+            }
+        }
+    )
+    request = request_of(
+        op, {"ids": ["1", "2"], "rgb": {"r": 100, "g": "2,0"}}
+    )
+    assert request.headers == {"Cookie": cookie}
 
 
 def test_a_param_written_as_json_content_sends_json_text():

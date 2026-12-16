@@ -149,6 +149,32 @@ SPEC: dict[str, Any] = {
                 },
             }
         },
+        "/avatars": {
+            "post": {
+                "operationId": "setAvatar",
+                "summary": "Set an avatar.",
+                "requestBody": {
+                    "content": {
+                        "multipart/form-data": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "constructor": {
+                                        "type": "string",
+                                        "format": "binary",
+                                    }
+                                },
+                            },
+                            "encoding": {
+                                "constructor": {
+                                    "contentType": "image/*, image/png"
+                                }
+                            },
+                        }
+                    }
+                },
+            }
+        },
         "/blobs": {
             "put": {
                 "operationId": "putBlob",
@@ -163,6 +189,21 @@ SPEC: dict[str, Any] = {
                 "parameters": [
                     {"name": "cursor", "in": "query", "schema": {}},
                     {"name": "linked", "in": "query", "schema": {}},
+                    {
+                        "name": "X-Tenant",
+                        "in": "header",
+                        "schema": {"type": "string"},
+                    },
+                    {
+                        "name": "pad",
+                        "in": "query",
+                        "schema": {"type": "integer"},
+                    },
+                    {
+                        "name": "fault",
+                        "in": "query",
+                        "schema": {"type": "string"},
+                    },
                 ],
             }
         },
@@ -174,17 +215,33 @@ RECORDS = ["r1", "r2", "r3", "r4", "r5"]
 
 def page_of(query: dict[str, str]) -> web.Response:
     """One page of ``RECORDS`` after ``cursor``: its next cursor in the
-    body, or with ``linked`` a relative Link header."""
+    body, or with ``linked`` a relative Link header; ``pad`` adds that many
+    bytes to the page. ``fault`` names this page again as the next
+    (``repeat``), answers a page after the first 503 (``broken``), or
+    answers text (``text``)."""
     start = int(query.get("cursor", "0"))
     end = start + 2
     more = end < len(RECORDS)
+    fault = query.get("fault")
+    if fault == "text":
+        return web.Response(text="not json", content_type="text/plain")
+    if fault == "broken" and start > 0:
+        return web.Response(
+            status=503,
+            text='{"error":"broken"}',
+            content_type="application/json",
+        )
     body: dict[str, Any] = {"data": RECORDS[start:end]}
+    if "pad" in query:
+        body["pad"] = "x" * int(query["pad"])
     headers: dict[str, str] = {}
     if "linked" in query:
         if more:
             headers["Link"] = f'</pages?linked=1&cursor={end}>; rel="next"'
     else:
-        body["next_cursor"] = str(end) if more else None
+        body["next_cursor"] = (
+            str(start) if fault == "repeat" else str(end) if more else None
+        )
     return web.json_response(body, headers=headers)
 
 
@@ -262,6 +319,10 @@ async def served_openapi() -> AsyncIterator[FakeAPI]:
             )
         if seen["path"].endswith("/binary"):
             return web.Response(body=BINARY)
+        if seen["path"].endswith("/nul"):
+            return web.Response(body=b"a\x00b", content_type="text/plain")
+        if seen["path"].endswith("/latin1"):
+            return web.Response(body=b"caf\xe9", content_type="text/plain")
         if seen["path"].endswith("/drop"):
             assert request.transport is not None
             request.transport.close()

@@ -85,13 +85,22 @@ def _text(name: str) -> str:
 def uri_of(segments: tuple[str, ...]) -> str | None:
     """The URI a path under the mount names, the inverse of
     ``segments_of``; a trailing ``~value`` names the bytes of a resource
-    that is also a directory. None for a path no URI takes.
+    that is also a directory. None for a path no URI takes, and for a
+    second spelling of one that does (``%61pple.txt`` for ``apple.txt``),
+    which would reach a file past a check made on its listed path.
 
     Args:
         segments (tuple[str, ...]): the path's parts under the mount.
     """
     if segments and segments[-1] == VALUE:
         segments = segments[:-1]
+    uri = _spelled(segments)
+    if uri is None or segments_of(uri) != tuple(segments):
+        return None
+    return uri
+
+
+def _spelled(segments: tuple[str, ...]) -> str | None:
     if len(segments) < 2:
         return None
     top, *named = segments

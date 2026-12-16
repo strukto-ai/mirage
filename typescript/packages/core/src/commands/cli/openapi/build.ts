@@ -71,11 +71,12 @@ export function paged(operation: OpenAPIOperation, spec: CommandSpec): boolean {
 }
 
 /**
- * One operation's subcommand, taking one option per argument, and its
- * options; a GET also takes `--page-all` and `--max-pages`. Throws
- * OpenAPISpecError when an argument has no usable option name.
+ * One operation's subcommand, taking one option per argument, its options,
+ * and whether it reads every page: a GET also takes `--page-all` and
+ * `--max-pages`, unless an argument of its own already takes either name.
+ * Throws OpenAPISpecError when an argument has no usable option name.
  */
-export function leaf(operation: OpenAPIOperation): [CommandSpec, FlagInput[]] {
+export function leaf(operation: OpenAPIOperation): [CommandSpec, FlagInput[], boolean] {
   let made: [CommandSpec, FlagInput[]]
   try {
     made = operationLeaf(operation)
@@ -83,7 +84,7 @@ export function leaf(operation: OpenAPIOperation): [CommandSpec, FlagInput[]] {
     throw new OpenAPISpecError(`operation '${operation.name}': ${(error as Error).message}`)
   }
   const [spec, inputs] = made
-  if (!paged(operation, spec)) return made
+  if (!paged(operation, spec)) return [spec, inputs, false]
   return [
     new CommandSpec({
       name: spec.name,
@@ -104,6 +105,7 @@ export function leaf(operation: OpenAPIOperation): [CommandSpec, FlagInput[]] {
       ],
     }),
     inputs,
+    true,
   ]
 }
 
@@ -129,9 +131,7 @@ export function buildCli(source: OpenAPISource): CLI {
     handlers: Object.fromEntries(
       source.operations.map((op, index) => {
         const inputs = leaves[index]?.[1] ?? []
-        const pages =
-          leaves[index]?.[0].arguments.some((argument) => argument.names.includes(PAGE_ALL)) ??
-          false
+        const pages = leaves[index]?.[2] ?? false
         const fn: CLIVerbFn<OpenAPIAccessor> = (accessor, paths, texts, ctx) =>
           callOperation(op, inputs, pages, accessor, paths, texts, ctx)
         return [op.name, new CLIHandler({ fn, write: !READ_METHODS.has(op.method) })]

@@ -140,6 +140,20 @@ def test_a_zero_based_page_number_stops_one_earlier():
     assert next_page(op, {"page": 1}, page, {}) is None
 
 
+def test_a_last_page_is_the_final_page_number_not_a_count():
+    op = _list(("page", {"type": "integer", "minimum": 0}))
+    page = {"items": [1], "last_page": 2}
+    assert next_page(op, {"page": 1}, page, {}) == NextPage(
+        arguments={"page": 2}
+    )
+    assert next_page(op, {"page": 2}, page, {}) is None
+    one_based = _list(("page", INT))
+    assert next_page(one_based, {"page": 2}, {"last_page": 3}, {}) == NextPage(
+        arguments={"page": 3}
+    )
+    assert next_page(one_based, {"page": 3}, {"last_page": 3}, {}) is None
+
+
 def test_an_offset_advances_by_the_records_until_a_short_page():
     op = _list(("offset", INT), ("limit", INT))
     assert next_page(op, {"limit": 2}, [{"id": 1}, {"id": 2}], {}) == NextPage(

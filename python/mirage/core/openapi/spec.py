@@ -467,6 +467,30 @@ def _param_content(param: Mapping[str, Any]) -> tuple[str, Any] | None:
     return str(media), value
 
 
+def _part_type(encoding: Any) -> str | None:
+    """The first concrete media type a multipart field's ``encoding``
+    names (``contentType`` may list several, or a range such as
+    ``image/*``), if any."""
+    listed = _doc_of(encoding).get("contentType")
+    for media in str(listed or "").split(","):
+        media = media.strip()
+        if media and "*" not in media:
+            return media
+    return None
+
+
+def _typed_file(schema: Any, media: str) -> dict[str, Any]:
+    """A file property's schema with the part type its encoding names as
+    its ``contentMediaType``, which the request sends the part as; a list
+    of files takes it on its items."""
+    typed = _doc_of(schema)
+    if typed.get("type") == "array":
+        typed["items"] = _typed_file(typed.get("items"), media)
+    else:
+        typed["contentMediaType"] = media
+    return typed
+
+
 def _is_file(schema: Any) -> bool:
     """Whether a multipart property is a file: a binary string
     (``format: binary``, or 3.1's ``contentMediaType`` with no
@@ -631,18 +655,31 @@ def _operation(
     if media is not None and is_form(media[0]):
         for prop, encoding in ((media[1] or {}).get("encoding") or {}).items():
             styles[("body", prop)] = _style_of({"in": "query", **encoding})
+    part_types: dict[str, str] = {}
     if media is not None and body_kind(media[0]) == "multipart":
         schema = _doc_of((media[1] or {}).get("schema"))
+        encodings = _doc_of((media[1] or {}).get("encoding"))
         for prop, value in schema["properties"].items():
             if _is_file(value):
                 styles[("body", prop)] = ("file", False)
+                part_type = _part_type(encodings.get(prop))
+                if part_type is not None:
+                    part_types[prop] = part_type
     if media is not None and body_kind(media[0]) != "raw":
         schema = _doc_of((media[1] or {}).get("schema"))
         needed = bool(body.get("required"))
         if _flattens(schema):
             wanted = set(schema.get("required") or ()) if needed else set()
             entries += [
-                (prop, "body", prop, value, prop in wanted)
+                (
+                    prop,
+                    "body",
+                    prop,
+                    _typed_file(value, part_types[prop])
+                    if prop in part_types
+                    else value,
+                    prop in wanted,
+                )
                 for prop, value in schema["properties"].items()
             ]
         else:

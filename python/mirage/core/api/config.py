@@ -12,13 +12,29 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from urllib.parse import urlsplit
+
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from mirage.core.api.constants import (
     DEFAULT_TIMEOUT,
     HEADER_NAME,
     HEADER_VALUE,
+    LOOPBACK_HOSTS,
 )
+
+
+def carries_credentials(url: str) -> bool:
+    """Whether a token endpoint may be sent a client secret or a refresh
+    token: over https, or over http to this machine only.
+
+    Args:
+        url (str): the endpoint.
+    """
+    parts = urlsplit(url)
+    return parts.scheme == "https" or (
+        parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS
+    )
 
 
 def check_headers(
@@ -76,10 +92,12 @@ class OAuthConfig(BaseModel):
             raise ValueError(
                 "oauth needs a client_secret, a refresh_token, or both"
             )
-        if self.token_url is not None and not self.token_url.startswith(
-            ("https://", "http://")
+        if self.token_url is not None and not carries_credentials(
+            self.token_url
         ):
-            raise ValueError("token_url must be an http(s) URL")
+            raise ValueError(
+                "token_url must be an https URL, or http on this machine"
+            )
         return self
 
 

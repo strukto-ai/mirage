@@ -416,6 +416,31 @@ function paramContent(param: Doc): [string, Doc] | null {
 }
 
 /**
+ * The first concrete media type a multipart field's `encoding` names
+ * (`contentType` may list several, or a range such as `image/*`), if any.
+ */
+function partType(encoding: unknown): string | null {
+  const listed = docOf(encoding).contentType
+  for (const media of (typeof listed === 'string' ? listed : '').split(',')) {
+    const type = media.trim()
+    if (type !== '' && !type.includes('*')) return type
+  }
+  return null
+}
+
+/**
+ * A file property's schema with the part type its encoding names as its
+ * `contentMediaType`, which the request sends the part as; a list of files
+ * takes it on its items.
+ */
+function typedFile(schema: unknown, media: string): Record<string, unknown> {
+  const typed = { ...docOf(schema) }
+  if (typed.type === 'array') typed.items = typedFile(typed.items, media)
+  else typed.contentMediaType = media
+  return typed
+}
+
+/**
  * Whether a multipart property is a file: a binary string (`format: binary`,
  * or 3.1's `contentMediaType` with no `contentEncoding`), or a list of them.
  */
@@ -553,9 +578,14 @@ function operation(
       styles.set(`body ${prop}`, styleOf({ in: 'query', ...docOf(encoding) }))
     }
   }
+  const partTypes = new Map<string, string>()
   if (media !== null && bodyKind(media[0]) === 'multipart') {
+    const encodings = docOf(media[1].encoding)
     for (const [prop, value] of Object.entries(docOf(docOf(media[1].schema).properties))) {
-      if (isFile(value)) styles.set(`body ${prop}`, ['file', false])
+      if (!isFile(value)) continue
+      styles.set(`body ${prop}`, ['file', false])
+      const type = partType(encodings[prop])
+      if (type !== null) partTypes.set(prop, type)
     }
   }
   if (media !== null && bodyKind(media[0]) !== 'raw') {
@@ -564,7 +594,9 @@ function operation(
     if (flattens(schema)) {
       const wanted = new Set(needed ? listOf(schema.required).map(textOf) : [])
       for (const [prop, value] of Object.entries(docOf(schema.properties))) {
-        entries.push([prop, 'body', prop, value as JsonValue, wanted.has(prop)])
+        const type = partTypes.get(prop)
+        const typed = type === undefined ? value : typedFile(value, type)
+        entries.push([prop, 'body', prop, typed as JsonValue, wanted.has(prop)])
       }
     } else {
       entries.push(['body', 'body_whole', 'body', schema as JsonValue, needed])

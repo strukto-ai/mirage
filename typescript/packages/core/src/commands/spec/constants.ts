@@ -253,7 +253,7 @@ const AMBIGUOUS_NAMES: Readonly<Record<string, string>> = Object.freeze({
  */
 export function flagKwargName(flag: string): string {
   const clean = flag.replace(/^-+/, '').replaceAll('-', '_')
-  return AMBIGUOUS_NAMES[clean] ?? clean
+  return Object.hasOwn(AMBIGUOUS_NAMES, clean) ? (AMBIGUOUS_NAMES[clean] ?? clean) : clean
 }
 
 export const NUMERIC_SHORT = /^-\d+$/

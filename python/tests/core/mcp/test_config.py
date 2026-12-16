@@ -81,7 +81,15 @@ def test_a_snapshot_redacts_the_oauth_secrets():
         ),
         (
             {"client_id": "c", "client_secret": "s", "token_url": "ftp://x"},
-            "token_url must be an http(s) URL",
+            "token_url must be an https URL, or http on this machine",
+        ),
+        (
+            {
+                "client_id": "c",
+                "client_secret": "s",
+                "token_url": "http://auth.example/token",
+            },
+            "token_url must be an https URL, or http on this machine",
         ),
     ],
 )

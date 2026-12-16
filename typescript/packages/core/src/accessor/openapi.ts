@@ -107,10 +107,15 @@ export class OpenAPIAccessor extends Accessor {
   }
 
   /**
-   * GET the next page at an absolute URL an answer named, with the same
-   * headers and auth; only on `baseUrl`'s origin.
+   * GET the next page at an absolute URL an answer named, with the first
+   * page's header params (`headers`, cookies among them) and the same auth;
+   * only on `baseUrl`'s origin.
    */
-  async follow(url: string, signal?: AbortSignal): Promise<OpenAPIAnswer> {
+  async follow(
+    url: string,
+    signal?: AbortSignal,
+    headers: Readonly<Record<string, string>> = {},
+  ): Promise<OpenAPIAnswer> {
     const target = new URL(url)
     const query = target.search
       .slice(1)
@@ -122,7 +127,7 @@ export class OpenAPIAccessor extends Accessor {
       })
     target.search = ''
     target.hash = ''
-    return this.call('GET', target.toString(), query, {}, null, signal)
+    return this.call('GET', target.toString(), query, headers, null, signal)
   }
 
   /**

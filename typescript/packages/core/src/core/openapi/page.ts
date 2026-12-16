@@ -24,6 +24,7 @@ import {
   RECORD_KEYS,
   SIZE_PARAMS,
   START_AFTER_PARAMS,
+  LAST_PAGE_KEYS,
   TOTAL_KEYS,
   TOTAL_PAGE_KEYS,
 } from './constants.ts'
@@ -262,8 +263,9 @@ function pageNumber(
   const start = numberOf(schema.default) ?? (numberOf(schema.minimum) === 0 ? 0 : 1)
   const current = first(page, PAGE_KEYS) ?? numberOf(args[binding.key]) ?? start
   const total = first(page, TOTAL_PAGE_KEYS)
-  if (total !== null && current + 1 > total - 1 + start) return null
-  if (total === null && records === null) return null
+  const last = first(page, LAST_PAGE_KEYS) ?? (total === null ? null : total - 1 + start)
+  if (last !== null && current + 1 > last) return null
+  if (last === null && records === null) return null
   return { url: null, arguments: { ...args, [binding.key]: current + 1 } }
 }
 

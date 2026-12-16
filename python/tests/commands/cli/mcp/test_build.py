@@ -108,6 +108,20 @@ def test_a_ref_and_all_of_merge_into_flags_and_a_ref_enum_keeps_choices():
     )
 
 
+@pytest.mark.parametrize(
+    "branch",
+    [
+        {"additionalProperties": {"type": "string"}},
+        {"patternProperties": {"^x-": {"type": "string"}}},
+    ],
+)
+def test_an_all_of_taking_free_form_keys_keeps_its_json_string(branch):
+    schema = {"type": "object", "allOf": [branch]}
+    tool = MCPTool("tag", "Tag.", schema, {})
+    leaf = build_cli(MCPSource("Items", (tool,))).spec.subcommands[0]
+    assert [a.names for a in leaf.arguments] == [("JSON",)]
+
+
 def test_write_follows_the_read_only_hint():
     cli = build_cli(SOURCE)
     assert cli.handlers["list-items"].write is False

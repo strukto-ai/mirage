@@ -140,8 +140,8 @@ def flattened(schema: Mapping[str, JsonValue]) -> Mapping[str, JsonValue]:
     declare kept as ``allOf`` of both), and a property's own ``$ref``, or
     an ``allOf`` of one schema, read in place, so an enum a server keeps
     in ``$defs`` still lists its choices. A schema that cannot merge (a
-    branch that is not an object, or a ref that points nowhere) comes
-    back as it was.
+    branch that is not an object, takes free-form keys or is a ref that
+    points nowhere) comes back as it was, and keeps its JSON string.
 
     Args:
         schema (Mapping[str, JsonValue]): the JSON schema of the object.
@@ -165,6 +165,8 @@ def flattened(schema: Mapping[str, JsonValue]) -> Mapping[str, JsonValue]:
             part is None
             or {"anyOf", "oneOf", "not", "allOf"} & part.keys()
             or part.get("type", "object") != "object"
+            or part.get("additionalProperties", False) is not False
+            or "patternProperties" in part
         ):
             return schema
         listed = part.get("properties")

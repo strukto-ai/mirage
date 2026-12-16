@@ -50,6 +50,7 @@ describe('buildCli', () => {
       'create-item',
       'replace-item',
       'upload',
+      'set-avatar',
       'put-blob',
       'list-pages',
     ])
@@ -73,6 +74,7 @@ describe('buildCli', () => {
       'create-item': true,
       'replace-item': true,
       upload: true,
+      'set-avatar': true,
       'put-blob': true,
       'list-pages': false,
     })
@@ -106,6 +108,7 @@ describe('openapiCli', () => {
       'create-item',
       'replace-item',
       'upload',
+      'set-avatar',
       'put-blob',
       'list-pages',
     ])

@@ -94,11 +94,7 @@ export function requestOf(
     } else if (binding.location === 'query') {
       query.push(...queryPairs(binding, value))
     } else if (binding.location === 'cookie') {
-      const text =
-        binding.style === 'json'
-          ? percentEncoded(compactJsonText(value))
-          : flat(value, ',', false, percentEncoded)
-      cookies.push(`${binding.name}=${text}`)
+      cookies.push(...cookiePairs(binding, value))
     } else {
       const header = written(binding, value, ',')
       if (/[\r\n\0]/.test(header))
@@ -217,6 +213,25 @@ function flat(
 }
 
 /** A query param's pairs in its style, percent-encoded. */
+/**
+ * A cookie param's `name=value` pairs, each value percent-encoded: JSON text
+ * for one written as `content`; with `explode`, a list one pair an item under
+ * its name and an object one pair a key, as OpenAPI 3.2's `cookie` style
+ * writes them; else one pair, its items joined by commas.
+ */
+function cookiePairs(binding: OpenAPIBinding, value: JsonValue): string[] {
+  if (binding.style === 'json') return [`${binding.name}=${percentEncoded(compactJsonText(value))}`]
+  if (binding.explode && Array.isArray(value)) {
+    return value.map((item) => `${binding.name}=${percentEncoded(scalar(item))}`)
+  }
+  if (binding.explode && value !== null && typeof value === 'object' && !Array.isArray(value)) {
+    return Object.entries(value).map(
+      ([key, item]) => `${percentEncoded(key)}=${percentEncoded(scalar(item))}`,
+    )
+  }
+  return [`${binding.name}=${flat(value, ',', false, percentEncoded)}`]
+}
+
 function queryPairs(binding: OpenAPIBinding, value: JsonValue): [string, string][] {
   if (binding.style === 'json') {
     return [[percentEncoded(binding.name), percentEncoded(compactJsonText(value))]]

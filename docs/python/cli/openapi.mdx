@@ -193,8 +193,9 @@ credentials at `token_url` for an access token, sends it as
 `Authorization: Bearer`, gets a new one before it expires, and when the
 API answers 401 gets a new one and sends the call once more.
 `client_secret` alone uses the client-credentials grant; `refresh_token`
-uses the refresh-token grant. `scope` names the scopes, space separated.
-`auth` and `oauth` together are refused; the secret and the refresh token
+uses the refresh-token grant. `token_url` must be https, or http on this
+machine (`localhost`, `127.0.0.1`, `::1`). `scope` names the scopes, space
+separated. `auth` and `oauth` together are refused; the secret and the refresh token
 are redacted in snapshots. A token endpoint that refuses the credentials
 fails the call with exit 1, quoting its OAuth error and description, such
 as `list-items: request failed: OAuthGrantError: the token endpoint
@@ -318,7 +319,7 @@ exit 2 with nothing sent.
 
 | In the spec | The command |
 | --- | --- |
-| a cookie parameter | takes a flag; every cookie goes in one `Cookie` header, each value percent-encoded |
+| a cookie parameter | takes a flag; every cookie goes in one `Cookie` header, each value percent-encoded; with `explode`, the default, a list sends a pair an item and an object a pair a key, and without it one pair, its items joined by commas |
 | a parameter written as `content` with a JSON media type | takes the value as its flag, sent as compact JSON text (percent-encoded in the path and query) |
 | a parameter written as `content` with a text media type | takes a string flag |
 | a path placeholder no parameter declares, such as LangSmith's `{owner}` | takes a required string flag of that name |

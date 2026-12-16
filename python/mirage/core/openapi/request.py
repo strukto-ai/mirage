@@ -106,12 +106,7 @@ def request_of(
         elif binding.location == "query":
             query.extend(_query_pairs(binding, value))
         elif binding.location == "cookie":
-            text = (
-                percent_encoded(compact_json_text(value))
-                if binding.style == "json"
-                else _flat(value, ",", False, percent_encoded)
-            )
-            cookies.append(f"{binding.name}={text}")
+            cookies += _cookie_pairs(binding, value)
         else:
             header = _written(binding, value, ",")
             if any(char in header for char in "\r\n\x00"):
@@ -258,6 +253,26 @@ def _flat(
             encode(part) for k, v in value.items() for part in (k, scalar(v))
         )
     return encode(scalar(value))
+
+
+def _cookie_pairs(binding: OpenAPIBinding, value: JsonValue) -> list[str]:
+    """A cookie param's ``name=value`` pairs, each value percent-encoded:
+    JSON text for one written as ``content``; with ``explode``, a list one
+    pair an item under its name and an object one pair a key, as OpenAPI
+    3.2's ``cookie`` style writes them; else one pair, its items joined by
+    commas."""
+    if binding.style == "json":
+        return [f"{binding.name}={percent_encoded(compact_json_text(value))}"]
+    if binding.explode and isinstance(value, list):
+        return [
+            f"{binding.name}={percent_encoded(scalar(item))}" for item in value
+        ]
+    if binding.explode and isinstance(value, dict):
+        return [
+            f"{percent_encoded(key)}={percent_encoded(scalar(item))}"
+            for key, item in value.items()
+        ]
+    return [f"{binding.name}={_flat(value, ',', False, percent_encoded)}"]
 
 
 def _query_pairs(

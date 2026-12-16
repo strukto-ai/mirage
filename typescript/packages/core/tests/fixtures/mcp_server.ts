@@ -218,10 +218,17 @@ function mcpServer(fake: FakeMCP, tools: Tool[], served = false, skills = false)
   if (served || skills) catalog(server)
   if (skills) {
     server.server.registerCapabilities({ extensions: { [SKILLS_EXTENSION]: {} } })
+    // One skill a page, so a listing reads every page.
     server.server.setRequestHandler(
       'skills/list',
       { params: z.looseObject({ cursor: z.string().optional() }) },
-      () => ({ skills: SKILLS }),
+      (params) => {
+        const start = Number(params.cursor ?? '0')
+        return {
+          skills: SKILLS.slice(start, start + 1),
+          ...(start + 1 < SKILLS.length ? { nextCursor: String(start + 1) } : {}),
+        }
+      },
     )
   }
   server.server.setRequestHandler('tools/list', async (request) => {

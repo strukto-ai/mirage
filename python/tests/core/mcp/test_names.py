@@ -56,3 +56,25 @@ def test_a_value_name_reads_as_the_directory_it_sits_in():
 )
 def test_a_path_too_short_or_outside_names_no_uri(segments):
     assert uri_of(segments) is None
+
+
+@pytest.mark.parametrize(
+    "segments",
+    [
+        ("resources", "items", "catalog", "%61pple.txt"),
+        ("resources", "items", "catalog", "%2e"),
+        ("resources", "items", "catalog", "%FF"),
+        ("resources", "items", "catalog", "a%2"),
+        ("resources", "%69tems", "catalog"),
+        ("skills", "%72eview", "SKILL.md"),
+        ("resources", "items", "search~suffix%3Fq=red"),
+    ],
+)
+def test_a_second_spelling_of_a_name_names_no_uri(segments):
+    assert uri_of(segments) is None
+
+
+def test_an_escape_the_names_write_reads_back():
+    segments = ("resources", "items", "catalog", "a%25b~suffix?q")
+    assert uri_of(segments) == "items://catalog/a%b?q"
+    assert segments_of("items://catalog/a%b?q") == segments

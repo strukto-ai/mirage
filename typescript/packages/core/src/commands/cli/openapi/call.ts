@@ -17,7 +17,12 @@ import { OpenAPIHTTPError } from '../../../core/openapi/errors.ts'
 import { bodyKind } from '../../../core/openapi/media.ts'
 import { nextPage, recordsOf } from '../../../core/openapi/page.ts'
 import { requestOf } from '../../../core/openapi/request.ts'
-import type { OpenAPIAnswer, OpenAPIOperation } from '../../../core/openapi/types.ts'
+import { MAX_REPLY } from '../../../core/openapi/constants.ts'
+import type {
+  OpenAPIAnswer,
+  OpenAPIOperation,
+  OpenAPIRequest,
+} from '../../../core/openapi/types.ts'
 import { compactJsonText } from '../../../core/render/json.ts'
 import { IOResult, materialize, type CommandOutput } from '../../../io/types.ts'
 import type { JsonValue, PathSpec } from '../../../types.ts'
@@ -78,7 +83,7 @@ async function filesOf(
   flags: FlagView,
   ctx: Context,
 ): Promise<Record<string, [string, Uint8Array][]>> {
-  const files: Record<string, [string, Uint8Array][]> = {}
+  const files = Object.create(null) as Record<string, [string, Uint8Array][]>
   for (const flag of inputs) {
     if (flag.kind !== 'file') continue
     for (const path of flags.asPaths(flagKwargName(flag.option))) {
@@ -146,27 +151,30 @@ export async function callOperation(
     }
     return [body, new IOResult()]
   }
-  return everyPage(operation, args, accessor, answer, request.path, limit, ctx)
+  return everyPage(operation, args, accessor, answer, request, limit, ctx)
 }
 
 /**
  * Print the first page and each one after it, at most `limit`, as one
  * compact JSON line a page; a page that is not JSON, or repeats the one
- * before, ends the run.
+ * before, ends the run. A page a URL names is sent the first request's header
+ * params; past `MAX_REPLY` bytes printed, the run stops and exits 1, as one
+ * reply that size would.
  */
 async function everyPage(
   operation: OpenAPIOperation,
   first: Record<string, JsonValue>,
   accessor: OpenAPIAccessor,
   firstAnswer: OpenAPIAnswer,
-  path: string,
+  firstRequest: OpenAPIRequest,
   limit: number,
   ctx: Context,
 ): Promise<CommandOutput> {
   let args = first
   let answer = firstAnswer
-  let url = accessor.config.baseUrl.replace(/\/+$/, '') + path
+  let url = accessor.config.baseUrl.replace(/\/+$/, '') + firstRequest.path
   const chunks: Uint8Array[] = []
+  let printed = 0
   let seen: Uint8Array | null = null
   for (let count = 0; count < limit; count += 1) {
     if (seen !== null && seen.length === answer.body.length && startsWith(answer.body, seen)) break
@@ -181,13 +189,22 @@ async function everyPage(
     }
     const records = recordsOf(page)
     if (count > 0 && records !== null && records.length === 0) break
-    chunks.push(ENCODER.encode(`${compactJsonText(page)}\n`))
+    const line = ENCODER.encode(`${compactJsonText(page)}\n`)
+    chunks.push(line)
+    printed += line.length
+    if (printed > MAX_REPLY) {
+      const [, result] = refuse(
+        `${operation.name}: the pages passed ${String(MAX_REPLY)} bytes; lower ${MAX_PAGES_OPTION}`,
+        1,
+      )
+      return [concat(chunks), result]
+    }
     const following = nextPage(operation, args, page, answer.headers)
     if (following === null || count + 1 === limit) break
     try {
       if (following.url !== null) {
         url = new URL(following.url, url).toString()
-        answer = await accessor.follow(url, ctx.signal)
+        answer = await accessor.follow(url, ctx.signal, firstRequest.headers)
       } else {
         args = following.arguments ?? {}
         const request = requestOf(operation, args)

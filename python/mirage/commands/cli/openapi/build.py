@@ -95,9 +95,11 @@ def paged(operation: OpenAPIOperation, spec: CommandSpec) -> bool:
 
 def leaf(
     operation: OpenAPIOperation,
-) -> tuple[CommandSpec, tuple[FlagInput, ...]]:
-    """One operation's subcommand, taking one option per argument, and
-    its options; a GET also takes ``--page-all`` and ``--max-pages``.
+) -> tuple[CommandSpec, tuple[FlagInput, ...], bool]:
+    """One operation's subcommand, taking one option per argument, its
+    options, and whether it reads every page: a GET also takes
+    ``--page-all`` and ``--max-pages``, unless an argument of its own
+    already takes either name.
 
     Args:
         operation (OpenAPIOperation): the operation.
@@ -112,7 +114,7 @@ def leaf(
             f"operation {operation.name!r}: {error}"
         ) from None
     if not paged(operation, spec):
-        return spec, inputs
+        return spec, inputs, False
     return (
         replace(
             spec,
@@ -132,6 +134,7 @@ def leaf(
             ),
         ),
         inputs,
+        True,
     )
 
 
@@ -160,19 +163,14 @@ def build_cli(source: OpenAPISource) -> CLI:
             name=NAME,
             description=source.title,
             epilog=inputs_note(),
-            subcommands=tuple(spec for spec, _ in leaves),
+            subcommands=tuple(spec for spec, _, _ in leaves),
         ),
         handlers={
             op.name: CLIHandler(
-                fn=functools.partial(
-                    call_operation,
-                    op,
-                    inputs,
-                    any(PAGE_ALL in a.names for a in spec.arguments),
-                ),
+                fn=functools.partial(call_operation, op, inputs, pages),
                 write=op.method not in READ_METHODS,
             )
-            for op, (spec, inputs) in zip(source.operations, leaves)
+            for op, (_, inputs, pages) in zip(source.operations, leaves)
         },
         config_model=OpenAPIConfig,
         accessor=OpenAPIAccessor,

@@ -126,7 +126,7 @@ tools:
 | `client_id` | The OAuth client's id. Required. |
 | `client_secret` | The client's secret, sent as basic auth. With it and no refresh token, Mirage uses the client-credentials grant. |
 | `refresh_token` | A refresh token issued to the client. With it, Mirage uses the refresh-token grant; a public client needs no secret. |
-| `token_url` | The token endpoint. When unset, Mirage reads it from the server's OAuth metadata: the protected-resource document (`/.well-known/oauth-protected-resource`) names the authorization server, whose OAuth or OpenID Connect discovery document names the endpoint. |
+| `token_url` | The token endpoint. When unset, Mirage reads it from the server's OAuth metadata: the protected-resource document (`/.well-known/oauth-protected-resource`) names the authorization server, whose OAuth or OpenID Connect discovery document names the endpoint. It must be https, or http on this machine (`localhost`, `127.0.0.1`, `::1`). |
 | `scope` | The scopes to ask for, separated by spaces. |
 
 Set `auth` or `oauth`, not both.

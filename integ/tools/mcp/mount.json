@@ -302,6 +302,17 @@
         "stdout": "banana: yellow\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "mcp_mount_second_spelling_of_a_name_is_enoent",
+      "seq": 574030,
+      "note": "A file answers only to the name its listing gives it, so a percent escape of that name reaches nothing a hide or a path rule would miss.",
+      "command": "cat /mcp/resources/file/~empty/docs/%72eadme.txt",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "cat: /mcp/resources/file/~empty/docs/%72eadme.txt: No such file or directory\n"
+      }
     }
   ]
 }

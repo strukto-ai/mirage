@@ -19,6 +19,7 @@ from typing import TypeGuard
 
 from mirage.core.openapi.constants import (
     CURSOR_WORDS,
+    LAST_PAGE_KEYS,
     MORE_KEYS,
     NON_RECORD_KEYS,
     OFFSET_PARAMS,
@@ -289,9 +290,9 @@ def _page_number(
     records: list[JsonValue] | None,
     query: list[OpenAPIBinding],
 ) -> NextPage | None:
-    """The next page number, while the body's page count, if any, has
-    more: from the page the body says it is, else the argument, else the
-    parameter's default, else its minimum, else 1."""
+    """The next page number, while the body's last page, or its page
+    count, if any, has more: from the page the body says it is, else the
+    argument, else the parameter's default, else its minimum, else 1."""
     binding = next((b for b in query if _norm(b.name) in PAGE_PARAMS), None)
     if binding is None:
         return None
@@ -304,10 +305,13 @@ def _page_number(
         current = _number_of(arguments.get(binding.key))
     if current is None:
         current = start
+    last = _first(page, LAST_PAGE_KEYS)
     total = _first(page, TOTAL_PAGE_KEYS)
-    if total is not None and current + 1 > total - 1 + start:
+    if last is None and total is not None:
+        last = total - 1 + start
+    if last is not None and current + 1 > last:
         return None
-    if total is None and records is None:
+    if last is None and records is None:
         return None
     return NextPage(arguments={**arguments, binding.key: current + 1})
 

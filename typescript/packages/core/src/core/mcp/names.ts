@@ -68,22 +68,31 @@ export function segmentsOf(uri: string): string[] | null {
   return [skill ? SKILLS_DIR : RESOURCES_DIR, ...named]
 }
 
+/** The text a name spells: each `%XX` escape as its character, the way `part` writes one. */
 function text(name: string): string {
   if (name === EMPTY) return ''
-  try {
-    return decodeURIComponent(name)
-  } catch {
-    return name
-  }
+  return name.replace(/%([0-9A-Fa-f]{2})/g, (_, hex: string) =>
+    String.fromCharCode(Number.parseInt(hex, 16)),
+  )
 }
 
 /**
  * The URI a path under the mount names, the inverse of `segmentsOf`; a
  * trailing `~value` names the bytes of a resource that is also a directory.
- * Null for a path no URI takes.
+ * Null for a path no URI takes, and for a second spelling of one that does
+ * (`%61pple.txt` for `apple.txt`), which would reach a file past a check made
+ * on its listed path.
  */
 export function uriOf(segments: readonly string[]): string | null {
   const parts = segments[segments.length - 1] === VALUE ? segments.slice(0, -1) : [...segments]
+  const uri = spelled(parts)
+  if (uri === null) return null
+  const back = segmentsOf(uri)
+  if (back?.length !== parts.length || back.some((name, at) => name !== parts[at])) return null
+  return uri
+}
+
+function spelled(parts: string[]): string | null {
   if (parts.length < 2) return null
   const [top, ...named] = parts
   let suffix = ''

@@ -288,6 +288,19 @@ describe('MCPAccessor', () => {
   })
 })
 
+describe('MCPAccessor listings', () => {
+  it('lists no resource templates from a server that serves none', async () => {
+    const fake = await servedMcp()
+    const accessor = new MCPAccessor(parseConfigWithSchema(MCPConfig, bearerConfig(fake)))
+    try {
+      expect(await accessor.listResourceTemplates()).toEqual([])
+    } finally {
+      await accessor.close()
+      await fake.close()
+    }
+  })
+})
+
 describe('replyCap', () => {
   afterEach(() => {
     vi.unstubAllGlobals()

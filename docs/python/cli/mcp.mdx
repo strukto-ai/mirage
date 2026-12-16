@@ -66,7 +66,8 @@ the endpoint's path after it, then at the origin), which names the
 authorization server, then that server's OAuth metadata
 (`/.well-known/oauth-authorization-server`) or its OpenID Connect discovery
 document (`/.well-known/openid-configuration`), as Google and Microsoft
-Entra ID serve it. `scope` names the scopes, space separated. `auth` and
+Entra ID serve it. The token endpoint must be https, or http on this machine
+(`localhost`, `127.0.0.1`, `::1`); Mirage sends no credentials to any other. `scope` names the scopes, space separated. `auth` and
 `oauth` together are refused, and snapshots redact the secret and the
 refresh token.
 

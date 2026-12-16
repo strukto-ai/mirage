@@ -28,11 +28,16 @@ from mirage.commands.cli.types import FlagInput
 from mirage.commands.config import Context
 from mirage.commands.spec.constants import flag_kwarg_name
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.openapi.constants import MAX_REPLY
 from mirage.core.openapi.errors import OpenAPIHTTPError
 from mirage.core.openapi.media import body_kind
 from mirage.core.openapi.page import next_page, records_of
 from mirage.core.openapi.request import request_of
-from mirage.core.openapi.types import OpenAPIAnswer, OpenAPIOperation
+from mirage.core.openapi.types import (
+    OpenAPIAnswer,
+    OpenAPIOperation,
+    OpenAPIRequest,
+)
 from mirage.core.render.json import compact_json_text
 from mirage.io.types import IOResult, materialize
 from mirage.types import JsonValue, PathSpec
@@ -112,7 +117,7 @@ async def call_operation(
             body += b"\n"
         return body, IOResult()
     return await _every_page(
-        operation, arguments, accessor, answer, request.path, limit
+        operation, arguments, accessor, answer, request, limit
     )
 
 
@@ -121,13 +126,15 @@ async def _every_page(
     arguments: dict[str, JsonValue],
     accessor: OpenAPIAccessor,
     answer: OpenAPIAnswer,
-    path: str,
+    first: OpenAPIRequest,
     limit: int,
 ) -> tuple[bytes | None, IOResult]:
     """Print the first page and each one after it, at most ``limit``, as
     one compact JSON line a page; a page that is not JSON, or repeats the
-    one before, ends the run."""
-    url = accessor.config.base_url.rstrip("/") + path
+    one before, ends the run. A page a URL names is sent the first
+    request's header params; past ``MAX_REPLY`` bytes printed, the run
+    stops and exits 1, as one reply that size would."""
+    url = accessor.config.base_url.rstrip("/") + first.path
     out = bytearray()
     seen: bytes | None = None
     for count in range(limit):
@@ -143,13 +150,20 @@ async def _every_page(
         if count > 0 and records_of(page) == []:
             break
         out += f"{compact_json_text(page)}\n".encode()
+        if len(out) > MAX_REPLY:
+            _, result = _refuse(
+                f"{operation.name}: the pages passed {MAX_REPLY} bytes; "
+                f"lower {MAX_PAGES_OPTION}",
+                1,
+            )
+            return bytes(out), result
         following = next_page(operation, arguments, page, answer.headers)
         if following is None or count + 1 == limit:
             break
         try:
             if following.url is not None:
                 url = urljoin(url, following.url)
-                answer = await accessor.follow(url)
+                answer = await accessor.follow(url, first.headers)
             else:
                 arguments = following.arguments or {}
                 request = request_of(operation, arguments)

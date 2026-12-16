@@ -142,10 +142,68 @@ export function withGrant(inner: FetchLike, grant: GrantTokenManager): FetchLike
     headers.set('Authorization', `Bearer ${await grant.getToken(init?.signal ?? undefined)}`)
     const response = await inner(url, { ...init, headers })
     if (response.status !== 401) return response
+    await response.body?.cancel()
     grant.expire()
     headers.set('Authorization', `Bearer ${await grant.getToken(init?.signal ?? undefined)}`)
     return inner(url, { ...init, headers })
   }
+}
+
+/**
+ * Every resource template a connected client's server lists; none from a
+ * server that does not implement the listing.
+ */
+async function resourceTemplates(
+  client: Client,
+  options: { timeout: number; signal?: AbortSignal },
+): Promise<ResourceTemplateType[]> {
+  try {
+    return (await client.listResourceTemplates({}, options)).resourceTemplates
+  } catch (error) {
+    const { METHOD_NOT_FOUND, ProtocolError } = await import('@modelcontextprotocol/client')
+    if (!(error instanceof ProtocolError) || error.code !== METHOD_NOT_FOUND) throw error
+    logger.debug?.('the server lists no resource templates')
+    return []
+  }
+}
+
+/**
+ * Every skill a connected client's server lists with the skills extension,
+ * page by page; none from a server that does not declare it.
+ */
+async function skills(
+  client: Client,
+  options: { timeout: number; signal?: AbortSignal },
+): Promise<Skill[]> {
+  const declared = client.getServerCapabilities()?.extensions ?? {}
+  if (!(SKILLS_EXTENSION in declared)) return []
+  const page = (cursor: string | null) => {
+    const request: ListSkillsRequest = {
+      method: 'skills/list',
+      ...(cursor === null ? {} : { params: { cursor } }),
+    }
+    return client.request(request, ListSkillsResult, options)
+  }
+  let current = await page(null)
+  const found = [...current.skills]
+  let pages = 1
+  while (current.nextCursor) {
+    if (pages === MAX_PAGES) {
+      throw new Error(`the skill list did not end within ${String(MAX_PAGES)} pages`)
+    }
+    const cursor = current.nextCursor
+    const previous = current
+    current = await page(cursor)
+    if (
+      current.nextCursor === cursor &&
+      JSON.stringify(current.skills) === JSON.stringify(previous.skills)
+    ) {
+      break
+    }
+    found.push(...current.skills)
+    pages += 1
+  }
+  return found
 }
 
 /**
@@ -341,16 +399,7 @@ export class MCPAccessor extends Accessor {
 
   /** Every resource template the server lists; none from a server that does not implement the listing. */
   async listResourceTemplates(signal?: AbortSignal): Promise<ResourceTemplateType[]> {
-    return this.use(async (client, options) => {
-      try {
-        return (await client.listResourceTemplates({}, options)).resourceTemplates
-      } catch (error) {
-        const { METHOD_NOT_FOUND, ProtocolError } = await import('@modelcontextprotocol/client')
-        if (!(error instanceof ProtocolError) || error.code !== METHOD_NOT_FOUND) throw error
-        logger.debug?.('the server lists no resource templates')
-        return []
-      }
-    }, signal)
+    return this.use(resourceTemplates, signal)
   }
 
   /**
@@ -359,37 +408,7 @@ export class MCPAccessor extends Accessor {
    * before it; none from a server that does not declare it.
    */
   async listSkills(signal?: AbortSignal): Promise<Skill[]> {
-    return this.use(async (client, options) => {
-      const declared = client.getServerCapabilities()?.extensions ?? {}
-      if (!(SKILLS_EXTENSION in declared)) return []
-      const page = (cursor: string | null) => {
-        const request: ListSkillsRequest = {
-          method: 'skills/list',
-          ...(cursor === null ? {} : { params: { cursor } }),
-        }
-        return client.request(request, ListSkillsResult, options)
-      }
-      let current = await page(null)
-      const found = [...current.skills]
-      let pages = 1
-      while (current.nextCursor) {
-        if (pages === MAX_PAGES) {
-          throw new Error(`the skill list did not end within ${String(MAX_PAGES)} pages`)
-        }
-        const cursor = current.nextCursor
-        const previous = current
-        current = await page(cursor)
-        if (
-          current.nextCursor === cursor &&
-          JSON.stringify(current.skills) === JSON.stringify(previous.skills)
-        ) {
-          break
-        }
-        found.push(...current.skills)
-        pages += 1
-      }
-      return found
-    }, signal)
+    return this.use(skills, signal)
   }
 
   /** Read one resource by its URI. */

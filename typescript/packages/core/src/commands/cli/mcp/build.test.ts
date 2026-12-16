@@ -114,6 +114,20 @@ describe('buildCli', () => {
     )
   })
 
+  it.each([
+    [{ additionalProperties: { type: 'string' } }],
+    [{ patternProperties: { '^x-': { type: 'string' } } }],
+  ])('keeps the JSON string of an allOf taking free-form keys (%j)', (branch) => {
+    const tag: MCPTool = {
+      name: 'tag',
+      description: 'Tag.',
+      inputSchema: { type: 'object', allOf: [branch] },
+      annotations: {},
+    }
+    const leaf = buildCli({ title: 'Items', tools: [tag] }).spec.subcommands[0]
+    expect(leaf?.arguments.map((a) => a.names)).toEqual([['JSON']])
+  })
+
   it('follows the read-only hint for write', () => {
     const cli = buildCli(SOURCE)
     expect(cli.handlers['list-items']?.write).toBe(false)

@@ -141,8 +141,8 @@ function inlined(root: Readonly<Record<string, JsonValue>>, prop: JsonValue): Js
  * keys together, a property two of them declare kept as `allOf` of both),
  * and a property's own `$ref`, or an `allOf` of one schema, read in place, so
  * an enum a server keeps in `$defs` still lists its choices. A schema that
- * cannot merge (a branch that is not an object, or a ref that points
- * nowhere) comes back as it was.
+ * cannot merge (a branch that is not an object, takes free-form keys or is a
+ * ref that points nowhere) comes back as it was, and keeps its JSON string.
  */
 export function flattened(
   schema: Readonly<Record<string, JsonValue>>,
@@ -160,7 +160,7 @@ export function flattened(
   const root = pointed(schema, schema as JsonValue)
   const every = root === null ? null : (root.allOf ?? [])
   if (root === null || !Array.isArray(every)) return schema
-  const properties: Record<string, JsonValue> = {}
+  const properties = Object.create(null) as Record<string, JsonValue>
   const required: JsonValue[] = []
   const head = Object.fromEntries(Object.entries(root).filter(([key]) => key !== 'allOf'))
   for (const branch of [head, ...every]) {
@@ -168,7 +168,9 @@ export function flattened(
     if (
       part === null ||
       ['anyOf', 'oneOf', 'not', 'allOf'].some((key) => key in part) ||
-      (part.type ?? 'object') !== 'object'
+      (part.type ?? 'object') !== 'object' ||
+      (part.additionalProperties ?? false) !== false ||
+      'patternProperties' in part
     ) {
       return schema
     }

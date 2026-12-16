@@ -240,7 +240,7 @@
       "command": "items read-cookies --session 'a b' --ids 1 --ids 2",
       "expect": {
         "exit": 0,
-        "stdout": "{\"cookie\":\"session=a%20b; ids=1,2\"}\n",
+        "stdout": "{\"cookie\":\"session=a%20b; ids=1; ids=2\"}\n",
         "stderr": ""
       }
     },

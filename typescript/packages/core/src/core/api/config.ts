@@ -15,7 +15,18 @@
 import * as z from 'zod'
 import type { ConfigOf } from '../../vfs/secrets.ts'
 import { secretStr } from '../../vfs/secrets.ts'
-import { DEFAULT_TIMEOUT, HEADER_NAME, HEADER_VALUE } from './constants.ts'
+import { DEFAULT_TIMEOUT, HEADER_NAME, HEADER_VALUE, LOOPBACK_HOSTS } from './constants.ts'
+
+/**
+ * Whether a token endpoint may be sent a client secret or a refresh token:
+ * over https, or over http to this machine only.
+ */
+export function carriesCredentials(url: string): boolean {
+  if (!URL.canParse(url)) return false
+  const parsed = new URL(url)
+  const host = parsed.hostname.replace(/^\[|\]$/g, '')
+  return parsed.protocol === 'https:' || (parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(host))
+}
 
 /** Headers a config sends on every request: an issue for a name or a value no header can carry. */
 export function checkHeaders(headers: Record<string, string>, ctx: z.RefinementCtx): void {
@@ -69,11 +80,11 @@ export const OAuthConfig = z
         message: 'oauth needs a client_secret, a refresh_token, or both',
       })
     }
-    if (!none(oauth.token_url) && !/^https?:\/\//.test(oauth.token_url ?? '')) {
+    if (!none(oauth.token_url) && !carriesCredentials(oauth.token_url ?? '')) {
       ctx.addIssue({
         code: 'custom',
         path: ['token_url'],
-        message: 'token_url must be an http(s) URL',
+        message: 'token_url must be an https URL, or http on this machine',
       })
     }
   })

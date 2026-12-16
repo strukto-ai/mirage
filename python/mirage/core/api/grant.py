@@ -22,7 +22,7 @@ from urllib.parse import quote, urlsplit
 import aiohttp
 
 from mirage.core.api.client import ApiResponse, api_request
-from mirage.core.api.config import OAuthConfig
+from mirage.core.api.config import OAuthConfig, carries_credentials
 from mirage.core.api.constants import OAUTH_EARLY
 from mirage.core.api.errors import ApiError
 from mirage.core.api.oauth import TokenManager
@@ -30,6 +30,12 @@ from mirage.secrets.summary import mask_values
 from mirage.types import JsonValue
 
 logger = logging.getLogger(__name__)
+
+# The refresh token each configured one has rotated to, for the process's
+# life: a manager made later from the same config, as an installed CLI is
+# after the one that listed its tools, starts from the newest rather than
+# from one the provider has already retired.
+_ROTATED: dict[str, str] = {}
 
 
 class OAuthGrantError(ApiError):
@@ -240,8 +246,8 @@ class GrantTokenManager(TokenManager):
     """Access tokens from an OAuth 2 grant: client credentials, or a
     refresh token while one is held, at the configured token endpoint or
     the one ``resource``'s metadata names (RFC 9728, then RFC 8414). A
-    rotated refresh token replaces the configured one for the manager's
-    life.
+    rotated refresh token replaces the configured one for the process's
+    life, in every manager made from that config.
 
     Args:
         oauth (OAuthConfig): the credentials.
@@ -261,8 +267,11 @@ class GrantTokenManager(TokenManager):
         self.resource = resource
         self.token_url = oauth.token_url
         secret = oauth.refresh_token
+        self.configured = None if secret is None else secret.get_secret_value()
         self.refresh_token = (
-            None if secret is None else secret.get_secret_value()
+            None
+            if self.configured is None
+            else _ROTATED.get(self.configured, self.configured)
         )
 
     async def _first(
@@ -309,11 +318,17 @@ class GrantTokenManager(TokenManager):
                 issuer_of,
                 "resource metadata",
             )
-            self.token_url = await self._first(
+            found = await self._first(
                 server_metadata_urls(issuer),
                 token_endpoint_of,
                 "authorization server metadata",
             )
+            if not carries_credentials(found):
+                raise OAuthGrantError(
+                    f"the token endpoint {found} is not https; "
+                    "no credentials go to it"
+                )
+            self.token_url = found
         return self.token_url
 
     def _secrets(self) -> list[str]:
@@ -324,6 +339,14 @@ class GrantTokenManager(TokenManager):
         return held
 
     async def refresh_pair(self) -> tuple[str, float]:
+        """A new access token and its life. A redirect is refused, not
+        followed: a 307 or 308 would send the body, and the refresh token
+        in it, to wherever it points.
+
+        Raises:
+            OAuthGrantError: the endpoint refused the grant, redirected,
+                or answered without a token.
+        """
         url = await self.endpoint()
         headers, body = token_request(self.oauth, self.refresh_token)
         try:
@@ -335,12 +358,21 @@ class GrantTokenManager(TokenManager):
                 data=body,
                 read="bytes_response",
                 session=self.pool,
+                allow_redirects=False,
             )
         except OAuthGrantError as error:
             raise OAuthGrantError(
                 mask_values(str(error), self._secrets()), error.status
             ) from None
+        if 300 <= answer.status < 400:
+            raise OAuthGrantError(
+                f"the token endpoint answered {answer.status}: "
+                "redirect not followed",
+                answer.status,
+            )
         access, lives, rotated = token_answer(bytes(answer.data))
         if rotated is not None:
             self.refresh_token = rotated
+            if self.configured is not None:
+                _ROTATED[self.configured] = rotated
         return access, lives

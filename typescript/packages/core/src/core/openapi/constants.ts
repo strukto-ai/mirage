@@ -155,8 +155,10 @@ export const TOTAL_PAGE_KEYS: ReadonlySet<string> = new Set([
   'pages',
   'pagecount',
   'numpages',
-  'lastpage',
 ])
+// A body key naming the final page's own number, counted from the first
+// page's number rather than from one.
+export const LAST_PAGE_KEYS: ReadonlySet<string> = new Set(['lastpage'])
 export const TOTAL_KEYS: ReadonlySet<string> = new Set([
   'total',
   'totalcount',

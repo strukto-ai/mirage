@@ -16,6 +16,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, expect, it } from 'vitest'
 import { decodeBase64 } from '../../utils/base64.ts'
+import { carriesCredentials } from './config.ts'
 import {
   described,
   GrantTokenManager,
@@ -38,12 +39,17 @@ const bytes = (value: string): Uint8Array => new TextEncoder().encode(value)
 async function served<T>(
   routes: Record<string, [number, unknown]>,
   use: (origin: string) => Promise<T>,
+  located: Record<string, string> = {},
 ): Promise<T> {
   let origin = ''
   const server = createServer((request, response) => {
     const path = new URL(request.url ?? '/', 'http://x').pathname
     const [status, body] = routes[path] ?? [404, { error: 'nope' }]
-    response.writeHead(status, { 'content-type': 'application/json' })
+    const where = located[path]
+    response.writeHead(status, {
+      'content-type': 'application/json',
+      ...(where === undefined ? {} : { location: where.replaceAll('{origin}', origin) }),
+    })
     response.end(JSON.stringify(body).replaceAll('{origin}', origin))
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -141,6 +147,106 @@ describe('metadata', () => {
       const grant = new GrantTokenManager({ client_id: 'c', client_secret: 's' }, `${origin}/mcp`)
       expect(await grant.endpoint()).toBe(`${origin}/token`)
     })
+  })
+
+  it('sends no credentials to a discovered endpoint over plain http', async () => {
+    const routes: Record<string, [number, unknown]> = {
+      '/.well-known/oauth-protected-resource': [200, { authorization_servers: ['{origin}'] }],
+      '/.well-known/oauth-authorization-server': [
+        200,
+        { token_endpoint: 'http://auth.example/token' },
+      ],
+    }
+    await served(routes, async (origin) => {
+      const grant = new GrantTokenManager({ client_id: 'c', client_secret: 's' }, `${origin}/mcp`)
+      await expect(grant.endpoint()).rejects.toThrow(
+        new OAuthGrantError(
+          'the token endpoint http://auth.example/token is not https; no credentials go to it',
+        ),
+      )
+    })
+  })
+
+  it('starts a later grant from the config at the rotated refresh token', async () => {
+    const held = ['rotating-ts-1']
+    const server = createServer((request, response) => {
+      let body = ''
+      request.on('data', (chunk: Buffer) => (body += chunk.toString()))
+      request.on('end', () => {
+        const sent = new URLSearchParams(body).get('refresh_token')
+        if (sent !== held.at(-1)) {
+          response.writeHead(400, { 'content-type': 'application/json' })
+          response.end(JSON.stringify({ error: 'invalid_grant' }))
+          return
+        }
+        held.push(`rotating-ts-${String(held.length + 1)}`)
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end(
+          JSON.stringify({
+            access_token: `access-${String(held.length)}`,
+            expires_in: 3600,
+            refresh_token: held.at(-1),
+          }),
+        )
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const port = (server.address() as AddressInfo).port
+    const oauth = {
+      client_id: 'c',
+      refresh_token: 'rotating-ts-1',
+      token_url: `http://127.0.0.1:${String(port)}/token`,
+    }
+    try {
+      expect(await new GrantTokenManager(oauth).getToken()).toBe('access-2')
+      expect(await new GrantTokenManager(oauth).getToken()).toBe('access-3')
+    } finally {
+      await new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve()
+        })
+      })
+    }
+  })
+
+  it.each([307, 308])(
+    'refuses a %i from the token endpoint rather than follow it',
+    async (status) => {
+      const routes: Record<string, [number, unknown]> = {
+        '/token': [status, {}],
+        '/elsewhere': [200, { access_token: 'a', expires_in: 60 }],
+      }
+      await served(
+        routes,
+        async (origin) => {
+          const grant = new GrantTokenManager({
+            client_id: 'c',
+            client_secret: 's',
+            refresh_token: 'r',
+            token_url: `${origin}/token`,
+          })
+          await expect(grant.getToken()).rejects.toThrow(
+            new OAuthGrantError(
+              `the token endpoint answered ${String(status)}: redirect not followed`,
+              status,
+            ),
+          )
+        },
+        { '/token': '{origin}/elsewhere' },
+      )
+    },
+  )
+
+  it.each([
+    ['https://auth.example/token', true],
+    ['http://127.0.0.1:9/token', true],
+    ['http://[::1]:9/token', true],
+    ['http://localhost/token', true],
+    ['http://auth.example/token', false],
+    ['ftp://auth.example/token', false],
+    ['not a url', false],
+  ])('sends credentials to %s: %s', (url, carried) => {
+    expect(carriesCredentials(url)).toBe(carried)
   })
 
   it('names every place it looked when none answers', async () => {
