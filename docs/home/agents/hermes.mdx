@@ -312,5 +312,6 @@ These do not work:
 | --- | --- |
 | A `lancedb` uri on another cloud, such as `gs://` or `az://` | It signs in with that cloud's own login. |
 | A Google, Box or Dropbox mount, or the `gws` CLI, with a `refresh_token` or `client_secret` | Mirage would renew the token itself, which a Hermes plugin may not. A short-lived `access_token` works until it expires. |
+| An `mcp` mount, or an MCP or OpenAPI tool, with an `oauth` block | Mirage would fetch the token from the token endpoint itself. A bearer or header token in `auth` works. |
 | A `secrets:` block, or `from: dotenv`, `1password` or `aws-sm` in any `env:` block, a session profile's included | It is a key store other than Hermes. |
 | A backend, CLI or runtime outside Mirage's own list, or one named by a `module:Class` reference | The backend cannot vouch for what that code reads. |

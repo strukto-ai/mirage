@@ -361,7 +361,11 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
         ? { type: 'header', name: 'X-Api-Key', token: 'integ-token' }
         : { type: 'bearer', token: 'integ-token' }
     return Promise.resolve({
-      mounts: mounts(target, () => ({})),
+      mounts: mounts(target, (m) => ({
+        url,
+        auth: { type: 'bearer', token: 'integ-token' },
+        ...m.config,
+      })),
       tools: Object.fromEntries(
         (target.clis ?? []).map((name) => [
           name,

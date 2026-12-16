@@ -134,6 +134,7 @@ describe('VFSName', () => {
       'langfuse',
       'linear',
       'machine',
+      'mcp',
       'mem0',
       'minio',
       'mongodb',

@@ -92,6 +92,43 @@ async def _every(
     return found
 
 
+async def _resource_templates(client: Client) -> list[types.ResourceTemplate]:
+    """Every resource template a connected client's server lists, page by
+    page; none from a server that does not implement the listing."""
+    try:
+        return await _every(
+            lambda cursor: client.list_resource_templates(cursor=cursor),
+            lambda page: page.resource_templates,
+            "resource template",
+        )
+    except MCPError as error:
+        if error.code != types.METHOD_NOT_FOUND:
+            raise
+        logger.debug("the server lists no resource templates")
+        return []
+
+
+async def _skills(client: Client) -> list[Skill]:
+    """Every skill a connected client's server lists with the skills
+    extension, page by page; none from a server that does not declare
+    it."""
+    declared = client.server_capabilities
+    if declared is None or SKILLS_EXTENSION not in (declared.extensions or {}):
+        return []
+    return await _every(
+        lambda cursor: client.session.send_request(
+            ListSkillsRequest(
+                params=None
+                if cursor is None
+                else types.PaginatedRequestParams(cursor=cursor)
+            ),
+            ListSkillsResult,
+        ),
+        lambda page: page.skills,
+        "skill",
+    )
+
+
 def answered(error: Exception) -> bool:
     """Whether the server read the request and refused it, which says
     nothing against the connection: a JSON-RPC error outside the codes
@@ -403,49 +440,13 @@ class MCPAccessor(Accessor):
     async def list_resource_templates(self) -> list[types.ResourceTemplate]:
         """Every resource template the server lists, page by page; none
         from a server that does not implement the listing."""
-
-        async def every(client: Client) -> list[types.ResourceTemplate]:
-            try:
-                return await _every(
-                    lambda cursor: client.list_resource_templates(
-                        cursor=cursor
-                    ),
-                    lambda page: page.resource_templates,
-                    "resource template",
-                )
-            except MCPError as error:
-                if error.code != types.METHOD_NOT_FOUND:
-                    raise
-                logger.debug("the server lists no resource templates")
-                return []
-
-        return await self._use(every)
+        return await self._use(_resource_templates)
 
     async def list_skills(self) -> list[Skill]:
         """Every skill the server lists with the skills extension
         (SEP-2640), page by page; none from a server that does not
         declare it."""
-
-        async def every(client: Client) -> list[Skill]:
-            declared = client.server_capabilities
-            if declared is None or SKILLS_EXTENSION not in (
-                declared.extensions or {}
-            ):
-                return []
-            return await _every(
-                lambda cursor: client.session.send_request(
-                    ListSkillsRequest(
-                        params=None
-                        if cursor is None
-                        else types.PaginatedRequestParams(cursor=cursor)
-                    ),
-                    ListSkillsResult,
-                ),
-                lambda page: page.skills,
-                "skill",
-            )
-
-        return await self._use(every)
+        return await self._use(_skills)
 
     async def read_resource(self, uri: str) -> types.ReadResourceResult:
         """Read one resource by its URI.

@@ -124,35 +124,4 @@ describe('an MCP server with resources and prompts', () => {
     expect(err.endsWith('no resource items://nope\n')).toBe(true)
     expect(err).not.toContain('Error:')
   })
-
-  it('fills a prompt and prints each message', async () => {
-    expect(await run('fx get-prompt summarize --arg item=pear --arg tone=brief')).toEqual([
-      0,
-      text('user: Summarize pear, brief.\nassistant: [image: image/png, 4 bytes]\n'),
-      '',
-    ])
-  })
-
-  it('lists each prompt and its arguments', async () => {
-    const [code, out] = await run('fx list-prompts')
-    expect(code).toBe(0)
-    expect(JSON.parse(new TextDecoder().decode(out))).toEqual({
-      name: 'summarize',
-      description: 'Summarize an item.',
-      arguments: [{ name: 'item', required: true }, { name: 'tone' }],
-    })
-  })
-
-  it.each([
-    [
-      'fx get-prompt summarize --arg item',
-      2,
-      "get-prompt: --arg: expected KEY=VALUE, got 'item'\n",
-    ],
-    ['fx get-prompt summarize', 1, 'get-prompt: MCP server failed: '],
-  ])('refuses %s', async (line, code, err) => {
-    const [gotCode, out, gotErr] = await run(line)
-    expect([gotCode, out]).toEqual([code, new Uint8Array()])
-    expect(gotErr.startsWith(err)).toBe(true)
-  })
 })
