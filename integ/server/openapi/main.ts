@@ -325,7 +325,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     return
   }
   if (path === '/uploads') {
-    const type = seen.type.replace(/;.*$/, '')
+    const type = seen.type.split(';')[0]
     res
       .writeHead(200, { 'content-type': 'application/json' })
       .end(JSON.stringify({ type, parts: partsOf(seen.type, seen.body) }))

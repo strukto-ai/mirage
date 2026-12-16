@@ -190,13 +190,13 @@ def server_metadata_urls(issuer: str) -> list[str]:
         issuer (str): the authorization server's issuer URL.
     """
     origin, path = _origin_and_path(issuer)
-    oauth = f"{origin}/.well-known/oauth-authorization-server"
-    oidc = f"{origin}/.well-known/openid-configuration"
+    server = f"{origin}/.well-known/oauth-authorization-server"
+    provider = f"{origin}/.well-known/openid-configuration"
     if not path:
-        return [oauth, oidc]
+        return [server, provider]
     return [
-        f"{oauth}{path}",
-        f"{oidc}{path}",
+        f"{server}{path}",
+        f"{provider}{path}",
         f"{origin}{path}/.well-known/openid-configuration",
     ]
 

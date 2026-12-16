@@ -155,10 +155,14 @@ export function resourceMetadataUrls(url: string): string[] {
  */
 export function serverMetadataUrls(issuer: string): string[] {
   const [origin, path] = originAndPath(issuer)
-  const oauth = `${origin}/.well-known/oauth-authorization-server`
-  const oidc = `${origin}/.well-known/openid-configuration`
-  if (path === '') return [oauth, oidc]
-  return [`${oauth}${path}`, `${oidc}${path}`, `${origin}${path}/.well-known/openid-configuration`]
+  const server = `${origin}/.well-known/oauth-authorization-server`
+  const provider = `${origin}/.well-known/openid-configuration`
+  if (path === '') return [server, provider]
+  return [
+    `${server}${path}`,
+    `${provider}${path}`,
+    `${origin}${path}/.well-known/openid-configuration`,
+  ]
 }
 
 /** The first authorization server a protected resource names. */

@@ -114,9 +114,7 @@ describe('metadata', () => {
     ['http://h.example:8080/mcp', 'http://h.example:8080'],
     ['http://[::1]:9/mcp', 'http://[::1]:9'],
   ])('names the origin of %s without credentials', (url, origin) => {
-    expect(resourceMetadataUrls(url).at(-1)).toBe(
-      `${origin}/.well-known/oauth-protected-resource`,
-    )
+    expect(resourceMetadataUrls(url).at(-1)).toBe(`${origin}/.well-known/oauth-protected-resource`)
   })
 
   it('is tried as OAuth, then OpenID Connect', () => {
