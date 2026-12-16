@@ -239,7 +239,10 @@ async function over(
  * Every regular file but those `walk` leaves unread, those with a binary
  * extension, which the walk reads only under -a, and those `admits` answers
  * false for is read, `width` at once, and each read keeps its
- * folder's path naming the folder proven, as a batch read does. A file
+ * folder's path naming the folder proven, as a batch read does. A read sets
+ * aside room for its file's bytes before it starts, so the reads at once hold
+ * no more than `keep` together, and a file the room left cannot hold is read
+ * only to its first match. A file
  * `admits` answers false for is left out, with every file below a folder it
  * answers false for. A file left unread, a host link the mount shows, and an
  * entry that is neither a regular file nor a folder, is a candidate unread,
@@ -306,28 +309,36 @@ async function scan(
     let info: BigIntStats
     let hit: boolean
     let data: Uint8Array | null
+    let share = 0
+    let kept = 0
     try {
-      info = await described()
-      if (!info.isFile()) throw new Error(`${file} changed during the search`)
-      ;[hit, data] = await holds(fd, Number(info.size), needles, ignoreCase, room, signal)
-      if (hit || marker) info = await described()
-    } finally {
-      await new Promise<void>((resolve, reject) => {
-        fsClose(fd, (err) => {
-          if (err) reject(err)
-          else resolve()
+      try {
+        info = await described()
+        if (!info.isFile()) throw new Error(`${file} changed during the search`)
+        const size = Number(info.size)
+        share = size <= room ? size : 0
+        room -= share
+        ;[hit, data] = await holds(fd, size, needles, ignoreCase, share, signal)
+        if (hit || marker) info = await described()
+      } finally {
+        await new Promise<void>((resolve, reject) => {
+          fsClose(fd, (err) => {
+            if (err) reject(err)
+            else resolve()
+          })
         })
-      })
+      }
+      const parent = await stat(dir, { bigint: true })
+      if (parent.dev !== proven.dev || parent.ino !== proven.ino) {
+        throw new Error(`${dir} moved during the search`)
+      }
+      if (!hit && !marker) return
+      const row = await statOf(name, info, nowNs, accessor.folderVersions, file)
+      kept = data?.byteLength ?? 0
+      found.push([rel, row, data])
+    } finally {
+      room += share - kept
     }
-    const parent = await stat(dir, { bigint: true })
-    if (parent.dev !== proven.dev || parent.ino !== proven.ino) {
-      throw new Error(`${dir} moved during the search`)
-    }
-    if (!hit && !marker) return
-    if (data !== null && data.byteLength <= room) room -= data.byteLength
-    else data = null
-    const row = await statOf(name, info, nowNs, accessor.folderVersions, file)
-    found.push([rel, row, data])
   }
   try {
     const host = insidePath(root, spec.mountPath)

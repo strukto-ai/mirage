@@ -264,6 +264,61 @@ def test_a_scan_told_to_stop_answers_nothing(tmp_path):
     )
 
 
+def test_only_files_that_fit_the_room_left_keep_their_bytes(
+    tmp_path, monkeypatch
+):
+    (tmp_path / "src").mkdir()
+    for name in ("f0", "f1"):
+        (tmp_path / "src" / name).write_bytes(b"NEEDLE" + b"." * (2 * CHUNK))
+    handed: list[int] = []
+    holds = disk_search._holds
+
+    def recording(
+        fd: int,
+        size: int,
+        literals: list[bytes],
+        ignore_case: bool,
+        keep: int,
+        stop: threading.Event,
+    ) -> tuple[bool, bytes | None]:
+        handed.append(keep)
+        return holds(fd, size, literals, ignore_case, keep, stop)
+
+    monkeypatch.setattr(disk_search, "_holds", recording)
+    found = disk_search._scan(
+        DiskAccessor(tmp_path),
+        PathSpec.from_str_path("/src"),
+        [b"NEEDLE"],
+        False,
+        -1,
+        3 * CHUNK,
+        None,
+        threading.Event(),
+    )
+    assert found is not None
+    assert handed == [2 * CHUNK + 6, 0]
+    assert [rel for rel, _, data in found if data is not None] == ["f0"]
+
+
+def test_a_file_that_does_not_match_leaves_its_room_to_the_next(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a").write_bytes(b"x" * 100)
+    (tmp_path / "src" / "b").write_bytes(b"NEEDLE" + b"x" * 94)
+    (tmp_path / "src" / "c").write_bytes(b"NEEDLE" + b"x" * 94)
+    found = disk_search._scan(
+        DiskAccessor(tmp_path),
+        PathSpec.from_str_path("/src"),
+        [b"NEEDLE"],
+        False,
+        -1,
+        100,
+        None,
+        threading.Event(),
+    )
+    assert found is not None
+    assert [rel for rel, _, data in found if data is not None] == ["b"]
+
+
 @pytest.mark.parametrize("limit", [-1, 10])
 def test_a_scan_told_to_stop_mid_walk_enters_no_further_folder(
     tmp_path, monkeypatch, limit

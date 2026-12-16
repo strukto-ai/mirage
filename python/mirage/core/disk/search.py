@@ -258,7 +258,8 @@ def _scan(
     leaves it out. rg's ignore files and repository markers are
     candidates whatever they hold, and each regular candidate it reads
     carries its stat and, while the bytes kept fit in ``keep``, its
-    bytes. None when
+    bytes; a file the room left cannot hold is read only to its first
+    match. None when
     ``spec`` is no folder, a folder or file cannot be opened or read (the
     walk then meets it and reports it), the folder holds more than
     ``limit`` entries that are no folder, more than ``MAX_CANDIDATES``
@@ -332,7 +333,7 @@ def _scan(
                         st.st_size,
                         literals,
                         ignore_case,
-                        room,
+                        st.st_size if st.st_size <= room else 0,
                         stop,
                     )
                     if hit or marker:

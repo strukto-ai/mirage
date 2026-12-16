@@ -17,7 +17,7 @@ import { lstatSync, renameSync, symlinkSync } from 'node:fs'
 import { chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import type * as Fs from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
-import { join, relative } from 'node:path'
+import { basename, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FileEntry } from '@struktoai/mirage-core/types'
 import { DiskAccessor } from '../../accessor/disk.ts'
@@ -492,6 +492,81 @@ describe('core/disk/search', () => {
     expect(small.get('/src/a.txt')?.content).toEqual(new TextEncoder().encode('one NEEDLE here'))
     expect(small.get('/src/edge')?.content).toBeUndefined()
     expect((await search(100, ['NEEDLE', 'other'])).has('/src/miss')).toBe(true)
+  })
+
+  it('leaves the room a file that does not match took to the next', async () => {
+    await mkdir(join(root, 'src'))
+    await writeFile(join(root, 'src', 'a'), 'x'.repeat(100))
+    await writeFile(join(root, 'src', 'b'), 'NEEDLE' + 'x'.repeat(94))
+    await writeFile(join(root, 'src', 'c'), 'NEEDLE' + 'x'.repeat(94))
+    const found = await searchFiles(accessor, spec('/src'), ['NEEDLE'], false, 100, -1, 1)
+    if (found === null) throw new Error('the grouped search declined')
+    const kept: string[] = []
+    for await (const entry of found) {
+      if (entry.content !== undefined) kept.push(entry.path.virtual)
+    }
+    expect(kept).toEqual(['/src/b'])
+  })
+
+  it('reads past a match only the files that fit the room left', async () => {
+    await mkdir(join(root, 'src'))
+    for (let i = 0; i < 4; i++) {
+      await writeFile(join(root, 'src', `f${String(i)}`), 'NEEDLE' + '.'.repeat(2 * CHUNK))
+    }
+    const named = new Map<number, string>()
+    const deep = new Set<string>()
+    vi.resetModules()
+    vi.doMock('node:fs', async (importOriginal) => {
+      const real = await importOriginal<typeof Fs>()
+      const naming = (
+        file: Fs.PathLike,
+        flags: Fs.OpenMode,
+        done: (err: NodeJS.ErrnoException | null, fd: number) => void,
+      ): void => {
+        real.open(file, flags, (err, fd) => {
+          if (err === null) named.set(fd, basename(String(file)))
+          done(err, fd)
+        })
+      }
+      const reading = (
+        fd: number,
+        buffer: Buffer,
+        offset: number,
+        length: number,
+        position: number,
+        done: (err: NodeJS.ErrnoException | null, n: number, buf: Buffer) => void,
+      ): void => {
+        if (position > 0) deep.add(named.get(fd) ?? '')
+        real.read(fd, buffer, offset, length, position, done)
+      }
+      return {
+        ...real,
+        open: naming as unknown as typeof real.open,
+        read: reading as unknown as typeof real.read,
+      }
+    })
+    try {
+      const fresh = await import('./search.ts')
+      const found = await fresh.searchFiles(
+        accessor,
+        spec('/src'),
+        ['NEEDLE'],
+        false,
+        3 * CHUNK,
+        -1,
+        4,
+      )
+      if (found === null) throw new Error('the grouped search declined')
+      const kept: string[] = []
+      for await (const entry of found) {
+        if (entry.content !== undefined) kept.push(basename(entry.path.virtual))
+      }
+      expect(kept).toHaveLength(1)
+      expect([...deep]).toEqual(kept)
+    } finally {
+      vi.doUnmock('node:fs')
+      vi.resetModules()
+    }
   })
 
   it('reads width files at once and answers as one at a time would', async () => {
