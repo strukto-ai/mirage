@@ -618,11 +618,11 @@
       "targets": [
         "ast-grep-sql"
       ],
-      "command": "cd /repo && ast-grep run -p x -l Go src; echo \"exit=$?\"; ast-grep scan --inline-rules '{id: x, language: golang, rule: {pattern: a}}' src; echo \"exit=$?\"; printf 'x' > tool.sh && ast-grep run -p x tool.sh; echo \"exit=$?\"; rm tool.sh",
+      "command": "cd /repo && ast-grep run -p x -l Kotlin src; echo \"exit=$?\"; ast-grep scan --inline-rules '{id: x, language: kt, rule: {pattern: a}}' src; echo \"exit=$?\"; printf 'x' > tool.sh && ast-grep run -p x tool.sh; echo \"exit=$?\"; rm tool.sh",
       "expect": {
         "exit": 0,
         "stdout": "exit=2\nexit=2\nexit=2\n",
-        "stderr": "ast-grep: unsupported language: Go\nast-grep: unsupported language: golang\nast-grep: unsupported language: sh\n"
+        "stderr": "ast-grep: unsupported language: Kotlin\nast-grep: unsupported language: kt\nast-grep: unsupported language: sh\n"
       }
     },
     {
@@ -909,6 +909,58 @@
         "exit": 2,
         "stdout": "",
         "stderr": "error: the following required arguments were not provided:\n  --lang <LANG>\n  --pattern <PATTERN>\n  --rewrite <FIX>\n\nUsage: ast-grep run --lang <LANG> --update-all --debug-query[=<format>] --rewrite <FIX> <--pattern <PATTERN>|--selector <KIND>|--strictness <STRICTNESS>|--kind <KIND>> <PATHS>...\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ast_grep_java_go_outline_files",
+      "seq": 568828,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && mkdir -p polyglot && printf 'public class Counter {\\n    private int value;\\n    public Counter(int value) { this.value = value; }\\n    public int read() {\\n        return value;\\n    }\\n}\\ninterface Reader {}\\n' > polyglot/Counter.java && printf 'package demo\\n\\ntype Meter struct {\\n    value int\\n}\\n\\ntype Reader interface {\\n    Value() int\\n}\\n\\nfunc (m Meter) Value() int { return m.value }\\nfunc Report() { println(7) }\\n' > polyglot/meter.go && cp src/a.ts polyglot/sample.ts && ast-grep outline polyglot/Counter.java polyglot/meter.go",
+      "expect": {
+        "exit": 0,
+        "stdout": "polyglot/Counter.java\n1: public class Counter {\n     method: read\n     constructor: Counter\n     field: value\n8: interface Reader {}\n\npolyglot/meter.go\n 3: type Meter struct {\n      field: value\n 7: type Reader interface {\n      method: Value\n11: func (m Meter) Value() int { return m.value }\n12: func Report() { println(7) }\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ast_grep_java_go_outline_folder",
+      "seq": 568829,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep outline polyglot",
+      "expect": {
+        "exit": 0,
+        "stdout": "polyglot/Counter.java\nclass: Counter\n\npolyglot/meter.go\nstruct: Meter\ninterface: Reader\nfunction: Report\nmethod: Value\n\npolyglot/sample.ts\nfunction: main\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ast_grep_java_go_run",
+      "seq": 568830,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep run --lang java -p 'return $VALUE;' polyglot/Counter.java && ast-grep run --lang go -p 'println($VALUE)' polyglot && ast-grep run --lang golang -p 'println($VALUE)' -r 'print($VALUE)' -U polyglot/meter.go && tail -n 1 polyglot/meter.go",
+      "expect": {
+        "exit": 0,
+        "stdout": "polyglot/Counter.java:5:        return value;\npolyglot/meter.go:12:func Report() { println(7) }\nfunc Report() { print(7) }\n",
+        "stderr": "Applied 1 changes\n"
+      }
+    },
+    {
+      "id": "ast_grep_java_scan",
+      "seq": 568831,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && printf '%s\\n' '{id: returns, language: Java, severity: warning, message: found, rule: {pattern: \"return $VALUE;\"}}' > rules/returns.yml && ast-grep scan -r rules/returns.yml --report-style short polyglot",
+      "expect": {
+        "exit": 0,
+        "stdout": "polyglot/Counter.java:5:9: warning[returns]: found\n",
+        "stderr": ""
       }
     }
   ]

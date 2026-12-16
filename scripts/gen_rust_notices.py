@@ -35,6 +35,7 @@ ADAPTED = [
 # The grammars ast-grep compiles in, whose crates ship no license file, so
 # cargo about prints only the MIT template for them.
 GRAMMARS = [
+    ROOT / "licenses/third_party/tree-sitter-java.txt",
     ROOT / "licenses/third_party/tree-sitter-markdown.txt",
     ROOT / "licenses/third_party/tree-sitter-typescript.txt",
 ]

@@ -66,6 +66,9 @@ const logger = getLogger('mirage.commands.cli.builtin.ast_grep')
 // A fixed token a mount's search is asked for: printable ASCII on one line.
 const PLAIN = /^[\x20-\x7e]+$/
 const LANGUAGES = new Map([
+  ['go', 'Go'],
+  ['golang', 'Go'],
+  ['java', 'Java'],
   ['js', 'JavaScript'],
   ['jsx', 'JavaScript'],
   ['javascript', 'JavaScript'],
@@ -80,6 +83,8 @@ const LANGUAGES = new Map([
   ['tsx', 'Tsx'],
 ])
 const EXTENSIONS = new Map([
+  ['go', 'Go'],
+  ['java', 'Java'],
   ['js', 'JavaScript'],
   ['jsx', 'JavaScript'],
   ['mjs', 'JavaScript'],
@@ -110,8 +115,6 @@ const UNBUNDLED_EXTENSIONS = new Set([
   'cu',
   'ino',
   'cs',
-  'go',
-  'java',
   'kt',
   'ktm',
   'kts',
@@ -175,13 +178,10 @@ const UNBUNDLED_LANGUAGES = new Set([
   'dart',
   'ex',
   'elixir',
-  'go',
-  'golang',
   'hs',
   'haskell',
   'hcl',
   'html',
-  'java',
   'json',
   'kotlin',
   'kt',
@@ -412,7 +412,7 @@ const PATHS = new Argument('paths', {
 })
 const LANG = new Argument(['-l', '--lang'], {
   metavar: 'LANG',
-  help: 'JavaScript, Markdown, Python, Rust, TypeScript or TSX',
+  help: 'Go, Java, JavaScript, Markdown, Python, Rust, TypeScript or TSX',
 })
 const DEBUG_FORMATS = ['pattern', 'ast', 'cst', 'sexp']
 const CONFIG = new Argument(['-c', '--config'], {

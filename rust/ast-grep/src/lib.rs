@@ -424,9 +424,9 @@ fn apply_edits(source: &str, mut edits: Vec<Edit<String>>) -> Result<(String, us
 /// The names, matched without case, of the languages ast-grep 0.51.3 knows
 /// (ast-grep-language's registry) that this build has no grammar for.
 const UNBUNDLED: &[&str] = &[
-    "bash", "c", "cc", "c++", "cpp", "cxx", "cs", "csharp", "css", "dart", "ex", "elixir", "go",
-    "golang", "hs", "haskell", "hcl", "html", "java", "json", "kotlin", "kt", "lua", "nix", "php",
-    "rb", "ruby", "scala", "sol", "solidity", "swift", "yaml", "yml", "zig",
+    "bash", "c", "cc", "c++", "cpp", "cxx", "cs", "csharp", "css", "dart", "ex", "elixir", "hs",
+    "haskell", "hcl", "html", "json", "kotlin", "kt", "lua", "nix", "php", "rb", "ruby", "scala",
+    "sol", "solidity", "swift", "yaml", "yml", "zig",
 ];
 
 /// The rules a YAML stream holds, parsed as ast-grep's CLI parses a rule

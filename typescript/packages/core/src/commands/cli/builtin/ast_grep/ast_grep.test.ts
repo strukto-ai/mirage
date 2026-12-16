@@ -172,6 +172,74 @@ it("outlines each language's structure", async () => {
   )
 })
 
+it.each([
+  [
+    'outline files',
+    'ast-grep outline polyglot/Counter.java polyglot/meter.go',
+    'polyglot/Counter.java\n' +
+      '1: public class Counter {\n' +
+      '     method: read\n     constructor: Counter\n     field: value\n' +
+      '8: interface Reader {}\n\n' +
+      'polyglot/meter.go\n' +
+      ' 3: type Meter struct {\n      field: value\n' +
+      ' 7: type Reader interface {\n      method: Value\n' +
+      '11: func (m Meter) Value() int { return m.value }\n' +
+      '12: func Report() { println(7) }\n',
+    '',
+  ],
+  [
+    'outline folder',
+    'ast-grep outline polyglot',
+    'polyglot/Counter.java\nclass: Counter\n\n' +
+      'polyglot/meter.go\nstruct: Meter\ninterface: Reader\nfunction: Report\nmethod: Value\n\n' +
+      'polyglot/sample.ts\nfunction: main\n',
+    '',
+  ],
+  [
+    'java',
+    "ast-grep run --lang java -p 'return $VALUE;' polyglot/Counter.java",
+    'polyglot/Counter.java:5:        return value;\n',
+    '',
+  ],
+  [
+    'go',
+    "ast-grep run --lang go -p 'println($VALUE)' polyglot",
+    'polyglot/meter.go:12:func Report() { println(7) }\n',
+    '',
+  ],
+  [
+    'golang rewrite',
+    "ast-grep run --lang golang -p 'println($VALUE)' -r 'print($VALUE)' " +
+      '-U polyglot/meter.go && tail -n 1 polyglot/meter.go',
+    'func Report() { print(7) }\n',
+    'Applied 1 changes\n',
+  ],
+  [
+    'scan',
+    'ast-grep scan -r rules/returns.yml --report-style short polyglot',
+    'polyglot/Counter.java:5:9: warning[returns]: found\n',
+    '',
+  ],
+])('supports Java and Go: %s', async (_name, line, stdout, stderr) => {
+  expect(
+    await shell(
+      'mkdir -p polyglot && ' +
+        "printf 'public class Counter {\\n    private int value;\\n" +
+        '    public Counter(int value) { this.value = value; }\\n' +
+        '    public int read() {\\n        return value;\\n    }\\n}\\n' +
+        "interface Reader {}\\n' > polyglot/Counter.java && " +
+        "printf 'package demo\\n\\ntype Meter struct {\\n    value int\\n}\\n\\n" +
+        'type Reader interface {\\n    Value() int\\n}\\n\\n' +
+        'func (m Meter) Value() int { return m.value }\\n' +
+        "func Report() { println(7) }\\n' > polyglot/meter.go && " +
+        'cp src/a.ts polyglot/sample.ts && ' +
+        "printf '%s\\n' '{id: returns, language: Java, severity: warning, " +
+        'message: found, rule: {pattern: "return $VALUE;"}}\' > rules/returns.yml',
+    ),
+  ).toEqual([0, '', ''])
+  expect(await shell(line)).toEqual([0, stdout, stderr])
+})
+
 it('hides what an ignore file names until --no-ignore', async () => {
   const [code, out, err] = await shell(
     "mkdir -p ignored && echo 'skip.ts' > ignored/.ignore && echo 'emit(99)' > ignored/skip.ts && " +
@@ -464,11 +532,11 @@ it.each([
 // ast-grep 0.51.3 knows these languages; this build has no grammar for them,
 // so it refuses rather than find nothing.
 it.each([
-  ['lang', 'ast-grep run -p x -l Go src', 'ast-grep: unsupported language: Go\n'],
+  ['lang', 'ast-grep run -p x -l Kotlin src', 'ast-grep: unsupported language: Kotlin\n'],
   [
     'rule',
-    "ast-grep scan --inline-rules '{id: x, language: golang, rule: {pattern: a}}' src",
-    'ast-grep: unsupported language: golang\n',
+    "ast-grep scan --inline-rules '{id: x, language: kt, rule: {pattern: a}}' src",
+    'ast-grep: unsupported language: kt\n',
   ],
   [
     'file',
