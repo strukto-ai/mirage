@@ -418,7 +418,7 @@ async def test_delete_refuses_an_entry_a_workspace_names_unless_forced(
         r = await client.post("/v1/workspaces/demo/start")
         assert (r.status_code, r.json()["error"]["message"]) == (
             400,
-            "box is not saved as a VFS, CLI or machine",
+            "box is not saved as a VFS, tool or machine",
         )
         await store.create_entry("vfs", box)
         r = await client.post("/v1/workspaces/demo/start")

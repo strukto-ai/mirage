@@ -367,7 +367,7 @@ describe('deleting an entry a workspace names', () => {
     const start = await call(app, 'POST', '/v1/workspaces/demo/start')
     expect([start.status, start.body.error.message]).toEqual([
       400,
-      'box is not saved as a VFS, CLI or machine',
+      'box is not saved as a VFS, tool or machine',
     ])
     await store.createEntry('vfs', box)
     expect((await call(app, 'POST', '/v1/workspaces/demo/start')).status).toBe(200)

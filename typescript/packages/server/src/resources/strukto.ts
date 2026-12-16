@@ -96,7 +96,7 @@ export async function openEntries(
   for (const ref of refs) {
     const target = saved.get(ref)
     if (target === undefined) {
-      throw new ResourceError('invalid', `${ref} is not saved as a VFS, CLI or machine`)
+      throw new ResourceError('invalid', `${ref} is not saved as a VFS, tool or machine`)
     }
     const entry = await store.revealEntry(target.kind, target.name)
     plain.set(ref, entry.fields)
