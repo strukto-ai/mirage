@@ -690,7 +690,10 @@ async def test_native_transport_failure_keeps_the_tool_usable() -> None:
 
 
 @pytest.mark.asyncio
-async def test_queued_tool_call_cannot_run_a_replacement_cli() -> None:
+@pytest.mark.parametrize("phase", ["queued", "replaced", "admitting"])
+async def test_removed_tool_cannot_fall_through_to_a_mounted_cli(
+    phase: str,
+) -> None:
     started = asyncio.Event()
     release = asyncio.Event()
 
@@ -699,25 +702,38 @@ async def test_queued_tool_call_cannot_run_a_replacement_cli() -> None:
             started.set()
             await release.wait()
 
-    ws = Workspace({}, policies=[Hold()])
+    ws = Workspace({"/": RAMVFS()}, policies=[Hold()])
+    ws.mount("/").register_commands([PAGER])
     ws.register_cli("pager", PAGER, mcp=True)
-    hold = asyncio.ensure_future(ws.shell("echo first"))
+    hold = (
+        None
+        if phase == "admitting"
+        else asyncio.ensure_future(ws.shell("echo first"))
+    )
     try:
         async with asyncio.timeout(5):
-            await started.wait()
+            if hold is not None:
+                await started.wait()
             pending = asyncio.ensure_future(
                 ws.tools.mcp["mcp__pager__list"].execute({})
             )
-            while not await ws.lines(state=LineState.WAITING):
-                await asyncio.sleep(0)
+            if hold is None:
+                await started.wait()
+            else:
+                while not await ws.lines(state=LineState.WAITING):
+                    await asyncio.sleep(0)
             await ws.unregister_cli("pager")
-            ws.register_cli("pager", PAGER)
+            if phase == "replaced":
+                ws.register_cli("pager", PAGER)
             release.set()
-            assert (await pending).is_error
+            result = await pending
+            assert result.is_error and "tool unavailable" in result.text
+            assert not await ws.lines(state=LineState.WAITING)
             assert (await ws.shell("pager list")).exit_code == 0
     finally:
         release.set()
-        await hold
+        if hold is not None:
+            await hold
         await ws.close()
 
 

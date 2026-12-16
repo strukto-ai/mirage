@@ -887,6 +887,18 @@ async function runPreparedLine(
   frame: LineFrame,
   argv?: readonly string[],
 ): Promise<ExecuteResult> {
+  const call = options.cliCall
+  if (call) {
+    // A queued tool may have been removed while waiting for this session.
+    argv = call.argv
+    const install = env.registry.clis.registration(argv[0] ?? '')
+    if (!install || !('cli' in install) || install.activity !== call.activity)
+      return new ExecuteResult(new Uint8Array(), encodeText('tool unavailable\n'), 127)
+    const registry = Object.create(env.registry, {
+      clis: { value: env.registry.clis.forCall(install) },
+    }) as MountRegistry
+    env = { ...env, registry }
+  }
   if (options.jobTable === undefined && targetSession.jobTable !== null) {
     options = { ...options, jobTable: targetSession.jobTable }
   }

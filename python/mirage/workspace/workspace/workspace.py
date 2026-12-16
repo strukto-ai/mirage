@@ -13,7 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-import copy
 import dataclasses
 import errno
 import logging
@@ -1569,14 +1568,18 @@ class Workspace:
     async def unmount(self, prefix: str) -> None:
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
+
+        def unmounted(normalized: str) -> None:
+            self._documents.views.pop(normalized.rstrip("/"), None)
+            self._tools_changed()
+
         await unmount_prefix(
             self._registry,
             prefix,
             lambda: self._shutting_down,
             self._shared_mounts,
+            unmounted,
         )
-        self._documents.views.pop(prefix.rstrip("/") or "/", None)
-        self._tools_changed()
 
     def set_mount_mode(self, prefix: str, mode: MountMode) -> None:
         """Change an exact mount's ceiling, retaining data and session caps.
@@ -1634,7 +1637,7 @@ class Workspace:
     def on_tools_changed(
         self, callback: Callable[[], None]
     ) -> Callable[[], None]:
-        """Subscribe to tool, mount and profile changes and workspace closure.
+        """Track changes to tools, mounts, machines and profiles, plus closure.
 
         Args:
             callback (Callable[[], None]): synchronous listener called on the
@@ -1825,15 +1828,7 @@ class Workspace:
         """
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
-        install = self._registry.clis.registration(name)
-        try:
-            await self._registry.clis.uninstall(name)
-        finally:
-            if (
-                install is not None
-                and self._registry.clis.registration(name) is not install
-            ):
-                self._tools_changed()
+        await self._registry.clis.uninstall(name, self._tools_changed)
 
     def clis(self) -> dict[str, CLIInstall]:
         """Snapshot of the installed CLIs keyed by head word."""
@@ -2186,7 +2181,9 @@ class Workspace:
         """
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
-        return self._runtimes.add(name, spec)
+        runtime = self._runtimes.add(name, spec)
+        self._tools_changed()
+        return runtime
 
     async def remove_machine(self, name: str) -> None:
         """Remove a machine, closing its engine once its runs finish.
@@ -2196,7 +2193,7 @@ class Workspace:
         """
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
-        await self._runtimes.remove(name)
+        await self._runtimes.remove(name, self._tools_changed)
 
     @property
     def _cwd(self) -> str:
@@ -4773,27 +4770,9 @@ class Workspace:
                 else set_current_session(session, self._session_mgr)
             )
             try:
-                execution = self._execute_env()
-                if cli_call is not None:
-                    # Only this literal line gets the install. A nested
-                    # shell re-enters with the workspace's normal registry.
-                    install = self._registry.clis.registration(
-                        cli_call.argv[0]
-                    )
-                    if (
-                        not isinstance(install, CLIInstall)
-                        or install.activity is not cli_call.activity
-                    ):
-                        return IOResult(
-                            exit_code=127, stderr=b"tool unavailable\n"
-                        )
-                    execution.registry = copy.copy(self._registry)
-                    execution.registry.clis = self._registry.clis.for_call(
-                        install
-                    )
                 run = partial(
                     execute_line,
-                    execution,
+                    self._execute_env(),
                     command,
                     session_id,
                     stdin,
@@ -4804,7 +4783,7 @@ class Workspace:
                     routing_decision,
                     handed,
                     frame,
-                    argv=cli_call.argv if cli_call is not None else None,
+                    cli_call=cli_call,
                     sink=sink,
                     call_stack=call_stack,
                     line_handle=line_handle,

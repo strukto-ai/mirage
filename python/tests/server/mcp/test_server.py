@@ -77,8 +77,17 @@ async def test_tool_changes_notify_current_subscribers(server, workspace):
         }
         await workspace.set_session_profile(workspace.default_session_id, {})
         assert isinstance(await anext(changes), ToolsListChanged)
-        await workspace.remove_tool("repo")
-        assert isinstance(await anext(changes), ToolsListChanged)
+        release = workspace.clis()["repo"].activity.acquire()
+        removing = asyncio.create_task(workspace.remove_tool("repo"))
+        try:
+            assert isinstance(await anext(changes), ToolsListChanged)
+            assert not removing.done()
+            assert "mcp__repo__version" not in {
+                t.name for t in (await client.list_tools()).tools
+            }
+        finally:
+            release()
+            await removing
         await workspace.close()
         assert await anext(changes, None) is None
 

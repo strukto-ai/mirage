@@ -19,6 +19,7 @@ import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { Workspace } from '@struktoai/mirage-node'
 import { describe, expect, it, vi } from 'vitest'
 import * as ioSerde from '../io_serde.ts'
+import * as mcp from '../mcp/server.ts'
 import { MirageRpcServer } from './server.ts'
 
 function server(): MirageRpcServer {
@@ -180,6 +181,32 @@ describe('MirageRpcServer', () => {
     expect(written.result).toEqual({ text: 'Written: /n.txt', is_error: false })
     const bad = await call(rpc, 'tools/call', { name: 'read', arguments: {} })
     expect((bad.error as { code: number }).code).toBe(-32602)
+  })
+
+  it('does not send a validated call to a reinstalled source', async () => {
+    const ws = new Workspace({})
+    const rpc = new MirageRpcServer(ws)
+    const tools = { repo: { source: { cli: 'git' }, expose: { mcp: true } } }
+    const validate = mcp.toolInputError
+    const swap = vi.spyOn(mcp, 'toolInputError').mockImplementationOnce(async (tool, given) => {
+      const issue = await validate(tool, given)
+      await ws.removeTool('repo')
+      await ws.addTools(tools)
+      return issue
+    })
+    const request = { name: 'mcp__repo__version', arguments: {} }
+    try {
+      await ws.addTools(tools)
+      expect((await call(rpc, 'tools/call', request)).result).toEqual({
+        text: 'mcp__repo__version: tool unavailable',
+        is_error: true,
+      })
+      const fresh = (await call(rpc, 'tools/call', request)).result as { text: string }
+      expect(fresh.text).toMatch(/^git version /)
+    } finally {
+      swap.mockRestore()
+      await ws.close()
+    }
   })
 
   it('errors carry codes and the errno', async () => {

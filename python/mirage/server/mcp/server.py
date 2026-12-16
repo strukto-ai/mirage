@@ -21,7 +21,11 @@ from collections.abc import (
     Coroutine,
     Mapping,
 )
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import (
+    AbstractAsyncContextManager,
+    AsyncExitStack,
+    asynccontextmanager,
+)
 from typing import Any, TypeVar
 
 import anyio
@@ -547,30 +551,41 @@ class ToolNotifications(Server[dict[str, Any]]):
         self,
         ctx: ServerRequestContext,
         params: SubscriptionsListenRequestParams,
+        *,
+        stopping: asyncio.Event | None = None,
     ) -> SubscriptionsListenResult:
         """Subscribe before acknowledging so no change is lost during setup.
 
         Args:
             ctx (ServerRequestContext): The subscribe request's stream.
             params (SubscriptionsListenRequestParams): The events requested.
+            stopping (asyncio.Event | None): Ends HTTP streams before the
+                server waits for connections to close.
         """
         bus = InMemorySubscriptionBus()
         handler = ListenHandler(bus)
-        if not params.notifications.tools_list_changed:
-            return await handler(ctx, params)
         async with (
-            self._watch() as changes,
+            AsyncExitStack() as stack,
             anyio.create_task_group() as tasks,
         ):
+            if params.notifications.tools_list_changed:
+                changes = await stack.enter_async_context(self._watch())
 
-            async def forward() -> None:
-                try:
-                    async for change in changes:
-                        await bus.publish(change)
-                finally:
+                async def forward() -> None:
+                    try:
+                        async for change in changes:
+                            await bus.publish(change)
+                    finally:
+                        handler.close()
+
+                tasks.start_soon(forward)
+            if stopping is not None:
+
+                async def close_on_shutdown() -> None:
+                    await stopping.wait()
                     handler.close()
 
-            tasks.start_soon(forward)
+                tasks.start_soon(close_on_shutdown)
             try:
                 result = await handler(ctx, params)
             finally:

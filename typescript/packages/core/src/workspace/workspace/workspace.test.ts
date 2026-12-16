@@ -18,6 +18,7 @@ import { stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.t
 import { setCurrentSession } from '../../context/session_context.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import { MachineHandle } from '../../machine/handle.ts'
+import { QuickJsRuntime } from '../../runtime/js/quickjs/runtime.ts'
 import { MontyRuntime } from '../../runtime/python/monty/index.ts'
 import { functionsCli } from '../../commands/cli/functions/index.ts'
 import { onLog } from '../../test-utils.ts'
@@ -304,6 +305,68 @@ describe('session tools', () => {
     }
     expect(changes).toEqual([['market', 'stall'], ['stall'], [], [], [], ['shop']])
   })
+
+  it('notifies tools before an unmount drains open calls', async () => {
+    const ws = new Workspace({ '/': new RAMVFS(), '/work': [new RAMVFS(), MountMode.WRITE] })
+    open.push(ws)
+    expect(await ws.tools.offered()).toContain('write')
+    const changes: (readonly string[])[] = []
+    ws.onToolsChanged(() => {
+      changes.push(ws.tools.names())
+    })
+    const release = ws.mount('/work').activity.acquire()
+    const unmounting = ws.unmount('/work')
+    try {
+      await vi.waitFor(() => {
+        expect(ws.mounts().some((m) => m.prefix === '/work/')).toBe(false)
+      })
+      expect(changes).toHaveLength(1)
+      expect(changes[0]).not.toContain('write')
+      expect(changes[0]).not.toContain('edit')
+    } finally {
+      release()
+      await unmounting
+    }
+    expect(changes).toHaveLength(1)
+  })
+
+  it('notifies tools even when unmount cleanup fails', async () => {
+    const vfs = new RAMVFS()
+    const ws = new Workspace({ '/': new RAMVFS(), '/work': [vfs, MountMode.WRITE] })
+    open.push(ws)
+    const changes: boolean[] = []
+    ws.onToolsChanged(() => {
+      changes.push(ws.tools.names().includes('write'))
+    })
+    await expect(ws.unmount('/missing')).rejects.toThrow(/no mount/)
+    vi.spyOn(vfs, 'close').mockRejectedValueOnce(new Error('failed'))
+    await expect(ws.unmount('/work')).rejects.toThrow('failed')
+    expect(changes).toEqual([false])
+  })
+
+  it.each([false, true])(
+    'notifies when machines change code_execute (fail close = %s)',
+    async (failClose) => {
+      const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.EXEC })
+      open.push(ws)
+      const changes: boolean[] = []
+      expect(await ws.tools.offered()).not.toContain('code_execute')
+      ws.onToolsChanged(() => {
+        changes.push(ws.tools.names().includes('code_execute'))
+      })
+      const js = ws.addMachine('js', new QuickJsRuntime())
+      expect(() => ws.addMachine('js', new QuickJsRuntime())).toThrow(/duplicate machine/)
+      await expect(ws.removeMachine('missing')).rejects.toThrow(/no machine/)
+      expect(changes).toEqual([true])
+      if (failClose) {
+        vi.spyOn(js, 'close').mockRejectedValueOnce(new Error('failed'))
+        await expect(ws.removeMachine('js')).rejects.toThrow('failed')
+      } else {
+        await ws.removeMachine('js')
+      }
+      expect(changes).toEqual([true, false])
+    },
+  )
 
   it('keeps notifying listeners after a callback fails and invalidates once at close', async () => {
     const ws = new Workspace({})

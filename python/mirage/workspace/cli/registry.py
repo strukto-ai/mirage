@@ -411,13 +411,17 @@ class CLIRegistry:
         for install in self._installs.values():
             install.accessor.release_clock(id(install))
 
-    async def uninstall(self, name: str) -> None:
+    async def uninstall(
+        self, name: str, changed: Callable[[], None] | None = None
+    ) -> None:
         """Remove an installed CLI now and close its accessor once the
         lines running on it and their output streams are done; its head
         word stops resolving (127) at once.
 
         Args:
             name (str): installed head word.
+            changed (Callable[[], None] | None): announce removal before
+                waiting for active calls and output streams.
         """
         install = self._installs.pop(name, None)
         if install is None:
@@ -426,6 +430,8 @@ class CLIRegistry:
         closing = asyncio.create_task(_retire(install, self._shutdown))
         self._retiring[identity] = closing
         try:
+            if changed is not None:
+                changed()
             await asyncio.shield(closing)
         finally:
             if closing.done():
@@ -477,6 +483,11 @@ class CLIRegistry:
         view = copy.copy(self)
         view._invoked = install
         return view
+
+    @property
+    def invoked_name(self) -> str | None:
+        """The head reserved for this tool call, even after removal."""
+        return self._invoked.name if self._invoked is not None else None
 
     def get(self, name: str) -> CLIInstall | None:
         """Look up an installation by head word.

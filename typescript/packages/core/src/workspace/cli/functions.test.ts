@@ -585,45 +585,57 @@ except RuntimeError as error:
     }
   })
 
-  it('prevents a queued tool call from running a replacement CLI', async () => {
-    let release = (): void => undefined
-    const gate = new Promise<void>((done) => {
-      release = done
-    })
-    const ws = new Workspace(
-      {},
-      {
-        policies: [
-          {
-            async preExecute() {
-              await gate
-              return null
+  it.each(['queued', 'replaced', 'admitting'])(
+    'prevents a removed tool from falling through to a mounted CLI when %s',
+    async (phase) => {
+      let release = (): void => undefined
+      const gate = new Promise<void>((done) => {
+        release = done
+      })
+      let started = (): void => undefined
+      const entered = new Promise<void>((done) => {
+        started = done
+      })
+      const ws = new Workspace(
+        { '/': new RAMVFS() },
+        {
+          policies: [
+            {
+              async preExecute() {
+                started()
+                await gate
+                return null
+              },
             },
-          },
-        ],
-      },
-    )
-    ws.registerCli('pager', PAGER, null, { mcp: true })
-    const hold = ws.shell('echo first')
-    try {
-      await vi.waitFor(async () => {
-        expect(await ws.lines({ state: 'running' })).toHaveLength(1)
-      })
-      const pending = ws.tools.mcp.get('mcp__pager__list')?.execute({})
-      await vi.waitFor(async () => {
-        expect(await ws.lines({ state: 'waiting' })).toHaveLength(1)
-      })
-      await ws.unregisterCli('pager')
-      ws.registerCli('pager', PAGER)
-      release()
-      expect((await pending)?.isError).toBe(true)
-      expect((await ws.shell('pager list')).exitCode).toBe(0)
-    } finally {
-      release()
-      await hold
-      await ws.close()
-    }
-  })
+          ],
+        },
+      )
+      ws.mount('/').registerCommands([PAGER])
+      ws.registerCli('pager', PAGER, null, { mcp: true })
+      const hold = phase === 'admitting' ? undefined : ws.shell('echo first')
+      try {
+        if (hold !== undefined) await entered
+        const pending = ws.tools.mcp.get('mcp__pager__list')?.execute({})
+        if (hold === undefined) await entered
+        else
+          await vi.waitFor(async () => {
+            expect(await ws.lines({ state: 'waiting' })).toHaveLength(1)
+          })
+        await ws.unregisterCli('pager')
+        if (phase === 'replaced') ws.registerCli('pager', PAGER)
+        release()
+        const result = await pending
+        expect(result?.isError).toBe(true)
+        expect(result?.content[0]?.text).toContain('tool unavailable')
+        expect(await ws.lines({ state: 'waiting' })).toHaveLength(0)
+        expect((await ws.shell('pager list')).exitCode).toBe(0)
+      } finally {
+        release()
+        await hold
+        await ws.close()
+      }
+    },
+  )
 
   it('prevents code callbacks from rebinding reused specs', async () => {
     const mcp = await servedMcp()

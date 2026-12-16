@@ -174,8 +174,8 @@ the change across restarts.
 
 ### Keep the tool list current
 
-When a source, mount or profile change affects the session's visible tools,
-Mirage sends `notifications/tools/list_changed`. On receipt, fetch
+When a change to a source, mount, machine or profile affects the session's
+visible tools, Mirage sends `notifications/tools/list_changed`. On receipt, fetch
 `tools/list` again. With Streamable HTTP, subscribe through
 `subscriptions/listen` with `toolsListChanged: true`. Older HTTP clients
 can refresh manually. The `mirage mcp` stdio relay forwards changes.

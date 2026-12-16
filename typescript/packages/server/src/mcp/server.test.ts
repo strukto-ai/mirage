@@ -51,6 +51,38 @@ function firstText(content: unknown): string {
 }
 
 describe('createMirageMcpServer', () => {
+  it('observes a registration that completes during the first list request', async () => {
+    const ws = mkWs()
+    const operations = ws.tools
+    const initial = operations.mcp
+    vi.spyOn(operations, 'mcp', 'get').mockImplementationOnce(() => {
+      queueMicrotask(() => ws.registerCli('orders', functionsCli(ORDERS), null, { mcp: true }))
+      return initial
+    })
+    const server = createMirageMcpServer(ws, { operations })
+    const client = new Client({ name: 'mirage-test', version: '1.0.0' })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    try {
+      await server.connect(serverTransport)
+      await client.connect(clientTransport)
+      const update = vi.fn()
+      client.setNotificationHandler('notifications/tools/list_changed', update)
+      const first = await client.listTools()
+      if (!first.tools.some((tool) => tool.name === 'mcp__orders__quote')) {
+        await vi.waitFor(() => {
+          expect(update).toHaveBeenCalledOnce()
+        })
+      }
+      expect((await client.listTools()).tools.map((tool) => tool.name)).toContain(
+        'mcp__orders__quote',
+      )
+    } finally {
+      await client.close()
+      await server.close()
+      await ws.close()
+    }
+  })
+
   it('notifies a connected client only when its visible definitions change', async () => {
     const ws = mkWs()
     const server = createMirageMcpServer(ws)
@@ -82,10 +114,21 @@ describe('createMirageMcpServer', () => {
         'mcp__repo__version',
       )
       expect(update).toHaveBeenCalledTimes(3)
-      await ws.removeTool('repo')
-      expect((await client.listTools()).tools.map((tool) => tool.name)).not.toContain(
-        'mcp__repo__version',
-      )
+      const repo = ws.clis().get('repo')
+      if (!repo) throw new Error('missing repo installation')
+      const release = repo.activity.acquire()
+      const removing = ws.removeTool('repo')
+      try {
+        await vi.waitFor(() => {
+          expect(update).toHaveBeenCalledTimes(4)
+        })
+        expect((await client.listTools()).tools.map((tool) => tool.name)).not.toContain(
+          'mcp__repo__version',
+        )
+      } finally {
+        release()
+        await removing
+      }
       expect(update).toHaveBeenCalledTimes(4)
     } finally {
       await client.close()

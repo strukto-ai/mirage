@@ -14,6 +14,7 @@
 
 import asyncio
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from mirage.execution.machine.table import MachineTable
@@ -151,11 +152,13 @@ class Runtimes:
         self._install(candidate, bindings)
         return entry
 
-    async def remove(self, name: str) -> None:
+    async def remove(self, name: str, on_remove: Callable[[], None]) -> None:
         """Unbind an entry's commands now and close it once it is idle.
 
         Args:
             name (str): the machine's name.
+            on_remove (Callable[[], None]): publish the updated bindings
+                before waiting for running programs to finish.
 
         Raises:
             ValueError: no machine has the name.
@@ -176,6 +179,7 @@ class Runtimes:
         closing = asyncio.create_task(_retire(entry))
         self._retiring[identity] = closing
         try:
+            on_remove()
             await asyncio.shield(closing)
         finally:
             if closing.done():

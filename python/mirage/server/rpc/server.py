@@ -52,7 +52,11 @@ from mirage.server.rpc.constants import (
 )
 from mirage.server.vfs_calls import VFS_CALLS, VfsCall
 from mirage.types import JsonValue
-from mirage.workspace.tools.tool_operations import MirageToolOperations
+from mirage.workspace.tools.tool_operations import (
+    MCPTool,
+    MirageToolOperations,
+    ToolResult,
+)
 from mirage.workspace.workspace import Workspace
 from mirage.workspace.workspace.workspace import Session
 
@@ -481,4 +485,10 @@ class MirageRpcServer:
         issue = tool_input_error(tool, arguments)
         if issue is not None:
             raise RpcError(RPC_INVALID_PARAMS, issue[0])
+        if isinstance(tool, MCPTool):
+
+            async def execute() -> ToolResult:
+                return await tool.execute(arguments)
+
+            return tool_response(await self.hop(execute()))
         return tool_response(await self._ops.call(name, arguments))

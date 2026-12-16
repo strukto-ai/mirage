@@ -354,13 +354,15 @@ export class CLIRegistry {
    * on it and their output streams are done; its head word stops resolving
    * (127) at once.
    */
-  async uninstall(name: string): Promise<void> {
+  async uninstall(name: string, changed?: () => void): Promise<void> {
     const install = this.installs.get(name)
     if (install === undefined) {
       throw new Error(`CLI name '${name}' is not installed`)
     }
     this.installs.delete(name)
-    await this.track(install, retire(install, this.shutdown.signal))
+    const closing = this.track(install, retire(install, this.shutdown.signal))
+    changed?.()
+    await closing
   }
 
   /**
@@ -401,6 +403,11 @@ export class CLIRegistry {
     const view = Object.create(this) as CLIRegistry
     view.invoked = install
     return view
+  }
+
+  /** The head reserved for this tool call, even after removal. */
+  get invokedName(): string | undefined {
+    return this.invoked?.name
   }
 
   /** Look up an installation by head word. */

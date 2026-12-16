@@ -266,7 +266,7 @@ import { Router } from './routing.ts'
 import { Runtimes } from './runtimes.ts'
 import {
   type ExecuteOptions,
-  ExecuteResult,
+  type ExecuteResult,
   type MountSpec,
   type SessionExecuteOptions,
   type WorkspaceOptions,
@@ -1239,13 +1239,17 @@ export class Workspace {
   /** Add a machine to the workspace's ordered set; `Runtimes.add` places it. */
   addMachine(name: string, spec: MachineSpec): Runtime {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
-    return this.runtimeWorld.add(name, spec)
+    const runtime = this.runtimeWorld.add(name, spec)
+    this.toolsChanged()
+    return runtime
   }
 
   /** Remove a machine, closing its runtime once its runs finish; `workspace` is permanent. */
   async removeMachine(name: string): Promise<void> {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
-    await this.runtimeWorld.remove(name)
+    await this.runtimeWorld.remove(name, () => {
+      this.toolsChanged()
+    })
   }
 
   /** Host support for loading local tool files and module references. */
@@ -1253,7 +1257,7 @@ export class Workspace {
     return undefined
   }
 
-  /** Subscribe to tool, mount and profile changes and a final invalidation at close. */
+  /** Track changes to tools, mounts, machines and profiles, plus closure. */
   onToolsChanged(callback: () => void): () => void {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
     this.toolListeners.add(callback)
@@ -1373,12 +1377,9 @@ export class Workspace {
    * resolving (127). */
   async unregisterCli(name: string): Promise<void> {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
-    const install = this.registry.clis.registration(name)
-    try {
-      await this.registry.clis.uninstall(name)
-    } finally {
-      if (install && this.registry.clis.registration(name) !== install) this.toolsChanged()
-    }
+    await this.registry.clis.uninstall(name, () => {
+      this.toolsChanged()
+    })
   }
 
   /** Snapshot of the installed CLIs keyed by head word. */
@@ -2674,9 +2675,16 @@ export class Workspace {
    */
   async unmount(prefix: string): Promise<void> {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
-    await unmountPrefix(this.registry, prefix, () => this.isShuttingDown(), this.sharedMounts)
-    this.documents.views.delete(rstripSlash(prefix) || '/')
-    this.toolsChanged()
+    await unmountPrefix(
+      this.registry,
+      prefix,
+      () => this.isShuttingDown(),
+      this.sharedMounts,
+      (normalized) => {
+        this.documents.views.delete(rstripSlash(normalized))
+        this.toolsChanged()
+      },
+    )
   }
 
   /**
@@ -3229,27 +3237,7 @@ export class Workspace {
     return this.serializeLine(
       options.sessionId,
       options.signal,
-      () => {
-        const env = this.executeEnv()
-        const call = options.cliCall
-        if (call) {
-          // A nested shell re-enters with the workspace's normal registry.
-          const install = this.registry.clis.registration(call.argv[0] ?? '')
-          if (!install || !('cli' in install) || install.activity !== call.activity)
-            return Promise.resolve(
-              new ExecuteResult(
-                new Uint8Array(),
-                new TextEncoder().encode('tool unavailable\n'),
-                127,
-              ),
-            )
-          const registry = Object.create(this.registry, {
-            clis: { value: this.registry.clis.forCall(install) },
-          }) as MountRegistry
-          return executeLine({ ...env, registry }, command, options, call.argv)
-        }
-        return executeLine(env, command, options)
-      },
+      () => executeLine(this.executeEnv(), command, options),
       options.session,
       options.lineHandle,
     )

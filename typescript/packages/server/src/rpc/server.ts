@@ -365,6 +365,10 @@ export class MirageRpcServer {
     const given = args as Record<string, unknown>
     const issue = await toolInputError(tool, given)
     if (issue !== undefined) throw new RpcError(RPC_INVALID_PARAMS, issue[0])
-    return toolResponse(await this.operations.call(name, given, signal))
+    const result =
+      'execute' in tool
+        ? await tool.execute(given, signal)
+        : await this.operations.call(name, given, signal)
+    return toolResponse(result)
   }
 }

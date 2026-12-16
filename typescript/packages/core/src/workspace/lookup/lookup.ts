@@ -416,6 +416,10 @@ function* layers(
   const native = isNative(bound, name)
   const refused = runtimeRefused(name, session, registry, routing)
   const install = registry.clis.get(name)
+  if (registry.clis.invokedName === name) {
+    if (install !== null) yield { kind: Consumer.CLI, install }
+    return
+  }
   const body =
     install?.shellEnabled !== false && Object.hasOwn(session.functions, name)
       ? session.functions[name]

@@ -7,6 +7,7 @@ import pytest
 
 from mirage import MountMode, Workspace
 from mirage.runtime.python.monty import MontyRuntime
+from mirage.server.rpc import server as rpc_server
 from mirage.server.rpc.server import MirageRpcServer
 from mirage.vfs.ram import RAMVFS
 
@@ -123,6 +124,37 @@ async def test_tools_are_the_mcp_tools():
     assert written["result"] == {"text": "Written: /n.txt", "is_error": False}
     bad = await call(rpc, "tools/call", {"name": "read", "arguments": {}})
     assert bad["error"]["code"] == -32602
+
+
+@pytest.mark.asyncio
+async def test_rpc_does_not_send_a_resolved_call_to_a_reinstalled_source(
+    monkeypatch,
+):
+    ws = Workspace({})
+    try:
+        rpc = MirageRpcServer(ws)
+        tools = {"repo": {"source": {"cli": "git"}, "expose": {"mcp": True}}}
+        await ws.add_tools(tools)
+        resolve = rpc_server.resolve_tool
+
+        async def replace_after_resolution(operations, name):
+            tool = await resolve(operations, name)
+            await ws.remove_tool("repo")
+            await ws.add_tools(tools)
+            return tool
+
+        request = {"name": "mcp__repo__version", "arguments": {}}
+        with monkeypatch.context() as patch:
+            patch.setattr(rpc_server, "resolve_tool", replace_after_resolution)
+            stale = await call(rpc, "tools/call", request)
+        assert stale["result"] == {
+            "text": "mcp__repo__version: tool unavailable",
+            "is_error": True,
+        }
+        fresh = await call(rpc, "tools/call", request)
+        assert fresh["result"]["text"].startswith("git version ")
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio

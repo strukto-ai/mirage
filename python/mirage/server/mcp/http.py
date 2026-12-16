@@ -341,7 +341,7 @@ class McpEndpoint:
             send (Send): the ASGI send channel.
         """
         if scope["method"] == "GET":
-            refused = JSONResponse(
+            response = JSONResponse(
                 {
                     "jsonrpc": "2.0",
                     "error": {
@@ -352,7 +352,7 @@ class McpEndpoint:
                 },
                 status_code=405,
             )
-            await refused(scope, receive, send)
+            await response(scope, receive, send)
             return
         request = Request(scope, receive)
         workspace_id = request.path_params["workspace_id"]
@@ -366,12 +366,12 @@ class McpEndpoint:
             await response(scope, receive, send)
             return
         if request.query_params.get("calls", "tools") not in CALLS:
-            refused = HttpError(
+            response = HttpError(
                 ErrorCode.INVALID_VALUE,
                 "calls must be one of tools, all",
                 param="calls",
             ).response()
-            await refused(scope, receive, send)
+            await response(scope, receive, send)
             return
         try:
             served = await self._served_for(
@@ -401,6 +401,14 @@ class McpEndpoint:
         calls = []
         for message in rpc_messages(body):
             params = message.get("params")
+            if (
+                message.get("method") == "subscriptions/listen"
+                and self._jobs.draining
+            ):
+                refused("shutting_down")
+                raise HttpError(
+                    ErrorCode.SHUTTING_DOWN, "server is shutting down"
+                )
             if message.get("method") == "notifications/cancelled":
                 if isinstance(params, dict):
                     self.inflight.cancel(
@@ -650,7 +658,9 @@ class McpEndpoint:
         params: SubscriptionsListenRequestParams,
     ) -> SubscriptionsListenResult:
         target = await self._context_target(ctx)
-        return await target.server.listen(ctx, params)
+        return await target.server.listen(
+            ctx, params, stopping=self._jobs.shutdown_event
+        )
 
     async def call_tool(
         self,

@@ -236,6 +236,7 @@ export async function unmountPrefix(
   prefix: string,
   isShuttingDown: () => boolean,
   sharedMounts: Set<BaseVFS>,
+  onUnmount: (prefix: string) => void,
 ): Promise<void> {
   const norm = normDir(prefix)
   if (norm === '/') {
@@ -269,6 +270,7 @@ export async function unmountPrefix(
   const closing = closeVfs(registry, entry, sharedMounts.has(vfs))
   registry.retiringMounts.set(vfs, closing)
   try {
+    onUnmount(norm)
     await closing
   } finally {
     registry.retiringMounts.delete(vfs)

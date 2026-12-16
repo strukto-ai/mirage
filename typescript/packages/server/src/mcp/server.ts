@@ -478,7 +478,7 @@ export function createMirageMcpServer(
   server.server.registerCapabilities({ tools: { listChanged: true } })
   let watching = false
   server.server.setRequestHandler('tools/list', async (_, ctx) => {
-    const tools = await listedTools(operations, options.allCalls, catalog)
+    if (!ctx.http && !watching) await session.loaded()
     if (!ctx.http && !watching && server.isConnected()) {
       const state = session.state
       const bus = new ToolNotifications(
@@ -502,7 +502,7 @@ export function createMirageMcpServer(
         closed?.()
       }
     }
-    return { tools }
+    return { tools: await listedTools(operations, options.allCalls, catalog) }
   })
   server.server.setRequestHandler('tools/call', (request, ctx) =>
     context.with(

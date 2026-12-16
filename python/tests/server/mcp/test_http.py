@@ -1,5 +1,8 @@
 import asyncio
 import json
+import os
+import socket
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from unittest import mock
@@ -19,6 +22,12 @@ from mcp.types import INVALID_PARAMS, CallToolResult
 from mirage.policy.types import Deny
 from mirage.server import build_app
 from mirage.server.auth import AuthConfig, AuthMode
+from mirage.server.env import (
+    ENV_GRACEFUL_TIMEOUT,
+    ENV_HOME,
+    ENV_WORKER_TYPE,
+    ENV_WORKERS,
+)
 
 CONFIG = {"config": {"mounts": {"/": {"vfs": "ram", "mode": "WRITE"}}}}
 
@@ -243,6 +252,82 @@ async def test_disconnecting_listener_releases_workspace(
                 assert changes.honored.tools_list_changed
             await released.wait()
             assert (await client.list_tools()).tools
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "endpoint, workers", [(True, 1), (False, 1), (True, 2)]
+)
+async def test_daemon_ends_subscriptions_before_waiting_for_http(
+    tmp_path, endpoint, workers
+):
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        base = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        server = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            "uvicorn",
+            "mirage.server.daemon:app",
+            "--fd",
+            str(listener.fileno()),
+            "--log-level",
+            "warning",
+            pass_fds=(listener.fileno(),),
+            env={
+                **os.environ,
+                ENV_HOME: str(tmp_path),
+                ENV_GRACEFUL_TIMEOUT: "5" if endpoint else "0",
+                ENV_WORKERS: str(workers),
+                ENV_WORKER_TYPE: "thread",
+            },
+        )
+    try:
+        async with (
+            asyncio.timeout(20),
+            httpx.AsyncClient(base_url=base, timeout=15) as http,
+        ):
+            created = await http.post("/v1/workspaces", json=CONFIG)
+            assert created.status_code == 201, created.text
+            url = f"{base}/v1/workspaces/{created.json()['id']}/mcp"
+            async with (
+                Client(url) as client,
+                client.listen(tools_list_changed=True) as changes,
+                client.listen(prompts_list_changed=True) as other,
+            ):
+                if endpoint:
+                    result = await http.post("/v1/daemon/shutdown")
+                    assert result.json()["pid"] == server.pid
+                else:
+                    server.terminate()
+                assert await anext(changes, None) is None
+                assert await anext(other, None) is None
+                await server.wait()
+                assert not (tmp_path / "daemon.pid").exists()
+    finally:
+        if server.returncode is None:
+            server.kill()
+            await server.wait()
+
+
+@pytest.mark.asyncio
+async def test_draining_refuses_new_subscriptions(tmp_path):
+    async with daemon(tmp_path) as (base, app):
+        url = f"{base}/v1/workspaces/{await create_workspace(base)}/mcp"
+        app.state.registry.draining = True
+        async with httpx.AsyncClient() as http:
+            response = await http.post(
+                url,
+                json={
+                    "jsonrpc": "2.0",
+                    "method": "subscriptions/listen",
+                    "id": 1,
+                    "params": {"notifications": {"toolsListChanged": True}},
+                },
+            )
+        assert response.status_code == 503
+        assert response.json()["error"]["code"] == "shutting_down"
 
 
 @pytest.mark.asyncio

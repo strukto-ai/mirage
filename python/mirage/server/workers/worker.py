@@ -15,6 +15,7 @@
 import asyncio
 import logging
 import os
+import socket
 import sys
 import threading
 import time
@@ -201,7 +202,17 @@ class ThreadWorker(Worker):
             forwarded_allow_ips=["*"],
             e2b_port=False,
         )
-        self._server = uvicorn.Server(
+
+        class ThreadServer(uvicorn.Server):
+            """A thread receives should_exit directly, without a signal."""
+
+            async def shutdown(
+                self, sockets: list[socket.socket] | None = None
+            ) -> None:
+                app.state.registry.draining = True
+                await super().shutdown(sockets)
+
+        self._server = ThreadServer(
             uvicorn.Config(app, uds=self.socket, log_level="warning")
         )
         self._loop = asyncio.get_running_loop()

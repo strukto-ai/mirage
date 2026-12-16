@@ -1823,6 +1823,17 @@ async function bindCommand(
   const { session } = context
   const { registry } = deps
   const routing = context.frame.routing
+  const invoked = registry.clis.invokedName
+  if (invoked !== undefined) {
+    const install = registry.clis.get(invoked)
+    if (install === null || invoked !== name)
+      return {
+        argv,
+        target: { kind: 'result', result: scriptError(invoked, 'tool unavailable', 127) },
+      }
+    retainCli(install)
+    return { argv, target: { kind: Consumer.CLI, install } }
+  }
   const found = argv.found !== null && argv.found !== OffPath.MISSING ? argv.found : null
   if (name.includes('/') || found !== null) {
     const [held] = await heldMachine(argv, deps, context, stdin)

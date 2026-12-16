@@ -24,6 +24,7 @@ import sys
 import uuid
 from datetime import datetime, timezone
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -40,6 +41,7 @@ from mirage.execution.ram import RAMExecutionStore
 from mirage.execution.types import LineId, MachineName, MachinePid, ProcessId
 from mirage.machine import MachineHandle
 from mirage.policy.errors import PolicyError
+from mirage.runtime.js.quickjs.runtime import QuickJsRuntime
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.types import (
     FileChangeKind,
@@ -371,6 +373,82 @@ async def test_tool_listeners_see_only_committed_changes():
             [],
             ["shop"],
         ]
+
+
+@pytest.mark.asyncio
+async def test_unmount_notifies_tools_before_draining_open_calls():
+    ws = Workspace({"/": RAMVFS(), "/work": (RAMVFS(), MountMode.WRITE)})
+    changes = []
+    try:
+        assert "write" in await ws.tools.offered()
+        ws.on_tools_changed(lambda: changes.append(ws.tools.names()))
+        release = ws.mount("/work").activity.acquire()
+        unmounting = asyncio.create_task(ws.unmount("/work"))
+        try:
+            async with asyncio.timeout(5):
+                while any(m.prefix == "/work/" for m in ws.mounts()):
+                    await asyncio.sleep(0)
+            assert not unmounting.done()
+            assert len(changes) == 1
+            assert "write" not in changes[0] and "edit" not in changes[0]
+        finally:
+            release()
+            await unmounting
+        assert len(changes) == 1
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_unmount_notifies_tools_even_when_close_fails(monkeypatch):
+    vfs = RAMVFS()
+    ws = Workspace({"/": RAMVFS(), "/work": (vfs, MountMode.WRITE)})
+    changes = []
+    try:
+        ws.on_tools_changed(
+            lambda: changes.append("write" in ws.tools.names())
+        )
+        with pytest.raises(ValueError, match="no mount"):
+            await ws.unmount("/missing")
+        monkeypatch.setattr(
+            vfs, "close", AsyncMock(side_effect=OSError("failed"))
+        )
+        with pytest.raises(OSError, match="failed"):
+            await ws.unmount("/work")
+        assert changes == [False]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fail_close", [False, True])
+async def test_machines_notify_when_code_execute_changes(
+    monkeypatch, fail_close
+):
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.EXEC)
+    changes = []
+    try:
+        assert "code_execute" not in await ws.tools.offered()
+        ws.on_tools_changed(
+            lambda: changes.append("code_execute" in ws.tools.names())
+        )
+        js = ws.add_machine("js", QuickJsRuntime())
+        with pytest.raises(ValueError, match="duplicate machine"):
+            ws.add_machine("js", QuickJsRuntime())
+        with pytest.raises(ValueError, match="no machine"):
+            await ws.remove_machine("missing")
+        assert changes == [True]
+        if fail_close:
+            monkeypatch.setattr(
+                js, "close", AsyncMock(side_effect=OSError("failed"))
+            )
+            with pytest.raises(OSError, match="failed"):
+                await ws.remove_machine("js")
+        else:
+            await ws.remove_machine("js")
+        assert changes == [True, False]
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio
