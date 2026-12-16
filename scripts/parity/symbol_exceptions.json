@@ -1822,7 +1822,8 @@
   "execution/job/table": {
    "python_only": {
     "_hold_cancels": "A cancel of the launching shell's task, which Python holds until the job it started is registered. A TypeScript await cannot be cancelled, so its submit has no cancel to hold.",
-    "_take_cancel": "A cancel of the launching shell's task, which Python holds until the job it started is registered. A TypeScript await cannot be cancelled, so its submit has no cancel to hold."
+    "_take_cancel": "A cancel of the launching shell's task, which Python holds until the job it started is registered. A TypeScript await cannot be cancelled, so its submit has no cancel to hold.",
+    "_raise_held": "A cancel of the launching shell's task, which Python holds until the job it started is registered. A TypeScript await cannot be cancelled, so its submit has no cancel to hold."
    }
   },
   "machine/cloudflare_container/constants": {

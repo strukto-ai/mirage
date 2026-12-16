@@ -153,6 +153,21 @@ def _take_cancel(held: bool) -> None:
         current.cancel()
 
 
+def _raise_held(held: bool) -> None:
+    """End a failed launch with the cancel ``_hold_cancels`` held, now
+    rather than at the next wait, so the caller's cleanup of the launch
+    runs to its end before the cancel goes on.
+
+    Args:
+        held (bool): whether one was held.
+
+    Raises:
+        asyncio.CancelledError: when one was held.
+    """
+    if held:
+        raise asyncio.CancelledError
+
+
 class JobTable:
     """The shell's job table: bash's per-shell job list, one list per session.
 
@@ -523,7 +538,7 @@ class JobTable:
             process.terminate()
             ready.set()
             await self._remove(session_id, {name}, give_back=True)
-            _take_cancel(held)
+            _raise_held(held)
             raise
         try:
             console = JobConsole(self.store.console(name))
@@ -548,7 +563,7 @@ class JobTable:
             process.terminate()
             ready.set()
             await self._remove(session_id, {name}, give_back=True)
-            _take_cancel(held)
+            _raise_held(held)
             raise
         job.process = process
         self._jobs.setdefault(session_id, {})[job_id] = job
@@ -566,6 +581,14 @@ class JobTable:
             lambda _: plane._job_tables.pop(pid, None)
         )
         self._keep_checking()
+        if process.task.done():
+            # A stop the launching shell passed to its children while the
+            # job registered (TERM, KILL) ended the runner before it
+            # began, so the job ends as that stop says, as `kill` ends a
+            # job that has not begun.
+            await job.stop(process.signal or 9)
+            await self._record_ending(job)
+            self._drop_checking()
         _take_cancel(held)
         return job
 
