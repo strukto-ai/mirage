@@ -1819,6 +1819,12 @@
     "NEVER_TAKEN": "Only Pyodide programs take signals through their runner (onSignal), and Pyodide runs on the TypeScript host alone."
    }
   },
+  "execution/job/table": {
+   "python_only": {
+    "_hold_cancels": "A cancel of the launching shell's task, which Python holds until the job it started is registered. A TypeScript await cannot be cancelled, so its submit has no cancel to hold.",
+    "_take_cancel": "A cancel of the launching shell's task, which Python holds until the job it started is registered. A TypeScript await cannot be cancelled, so its submit has no cancel to hold."
+   }
+  },
   "machine/cloudflare_container/constants": {
    "typescript_only": {
     "NO_WEBSOCKET": "TypeScript reaches a relay through the runtime's own WebSocket, which core alone on Node 20 lacks; Python's client always has aiohttp.",
