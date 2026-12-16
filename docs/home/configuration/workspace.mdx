@@ -33,7 +33,7 @@ saved on the server takes the same document.
 | `tools` | [Add tools](#tools) once and choose which appear in the shell, over MCP or in Code Mode. |
 | `machines` | The [machines](/home/setup/machine/overview) programs run on. |
 | `route_policy` | Which [machine](/home/policy/route-machine) a line runs on. |
-| `code_mode` | How programs receive results. Defaults to `codex`. See [Code Mode](/home/setup/cli/code-mode#what-a-call-returns) for `claude_code`. |
+| `code_mode` | How programs receive results. Defaults to `codex`. See [Code Mode](/home/tools/code-mode#what-a-call-returns) for `claude_code`. |
 | `profiles`, `profile` | [Session profiles](/home/configuration/session) and the default one. |
 | `processes` | Whose processes a session lists and stops, and how many it runs: `128` by default. |
 | `command_limits` | [Output and execution limits](/home/limits#command-output). |
@@ -150,9 +150,9 @@ tools:
     expose: {mcp: true}
 ```
 
-Here `wiki` is the shell command for DeepWiki. The [orders file](/home/setup/cli/new#function-files)
+Here `wiki` is the shell command for DeepWiki. The [orders file](/home/tools/custom#function-files)
 creates an `orders` command and one MCP tool per function. A program can
-call both registrations through [Code Mode](/home/setup/cli/code-mode).
+call both registrations through [Code Mode](/home/tools/code-mode).
 
 **Add or remove tools in a running workspace**
 
@@ -164,8 +164,8 @@ Skip the add step for tools already in `workspace.yaml`.
 | Interface | Add tools | Remove a source |
 | --- | --- | --- |
 | [CLI](/home/access/cli#add-tools) | `mirage workspace tools add -f tools.yaml -w demo` | `mirage workspace tools remove deepwiki -w demo` |
-| [Python](/python/access/in-app#add-tools) | `await ws.add_tools(tools)` | `await ws.remove_tool("deepwiki")` |
-| [TypeScript](/typescript/access/in-app#add-tools) | `await ws.addTools(tools)` | `await ws.removeTool('deepwiki')` |
+| [Python](/python/cli/index#add-tools) | `await ws.add_tools(tools)` | `await ws.remove_tool("deepwiki")` |
+| [TypeScript](/typescript/cli/index#add-tools) | `await ws.addTools(tools)` | `await ws.removeTool('deepwiki')` |
 | [HTTP](/home/access/http#add-tools) | `POST /v1/workspaces/demo/tools` | `DELETE /v1/workspaces/demo/tools/deepwiki` |
 | [MCP with management enabled](/home/access/mcp#manage-workspace-tools) | `tools_add` with `{"tools": {...}}` | `tools_remove` with `{"name":"deepwiki"}` |
 
@@ -182,20 +182,17 @@ Migrating an existing workspace? Move entries from `clis` and `mcp_servers`
 into `tools`. Put the provider under `source` and move the visibility
 settings into `expose`. For an MCP server, put its URL in `source.mcp`.
 
-| `source` | Shell by default | Individual MCP tools | Code Mode |
-| --- | --- | --- | --- |
-| [`mcp: https://mcp.deepwiki.com/mcp`](/home/setup/cli/mcp) | Off | On | On |
-| [`cli: gh`](/home/setup/clis) | On | Off | On |
-| [`openapi: ./spec.yaml`](/home/setup/cli/openapi) | On | Off | On |
-| [`functions: ./orders.py`](/home/setup/cli/new#function-files) | On | Off | On |
-| [`script: ./hello.py`](/home/setup/cli/new#script-clis) | On | Off | On |
-| `program: /usr/bin/reports` | On | Off | Off |
-
-Enable at least one interface per source. Omitted settings use the defaults above.
+Without `expose`, an [MCP server](/home/tools/mcp)'s tools become MCP
+tools and Code Mode functions. A [CLI](/home/setup/clis), an
+[OpenAPI spec](/home/tools/openapi), a
+[functions file](/home/tools/custom#function-files) or a
+[script](/home/tools/custom#script-clis) becomes a shell command and Code
+Mode functions, and a `program` a shell command. `expose` adds a way with
+`true` and removes one with `false`; keep at least one.
 
 - `expose.cli` accepts `true` for the registration name, a string for a
   different command name, or `false` to hide the command from the shell.
-- `expose.mcp` controls [individual tools](/home/access/mcp#individual-tools)
+- `expose.mcp` controls [individual tools](/home/tools/mcp-tools)
   in `mirage mcp`, HTTP and `session.tools.mcp`.
 - `expose.code_mode` controls availability in programs and their tool search.
   The workspace’s top-level `code_mode` chooses the result format.

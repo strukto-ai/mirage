@@ -1,16 +1,111 @@
 ---
-title: "Virtual CLIs in TypeScript"
+title: "Tools in TypeScript"
 sidebarTitle: Overview
-description: "Register Mirage's virtual CLIs in a TypeScript workspace; hf and himalaya come from the Node package."
+description: "Add MCP servers, OpenAPI specs, CLIs and custom tools to a TypeScript workspace, find and call their operations, and give an agent Code Mode."
 icon: wrench
 ---
 
+A TypeScript workspace takes the same [tool entries](/home/tools/overview)
+as `workspace.yaml`: MCP servers, OpenAPI specs, CLIs and custom
+tools. This page shows the calls; the Home pages explain each
+[source](/home/tools/overview).
+
+## Add tools
+
+Pass the map under [`tools`](/home/configuration/workspace#tools) to
+`await ws.addTools(tools)` on an open workspace. The map keeps
+the YAML field names, including `expose.code_mode`. Keep only the entries
+needed. For example, `deepwiki` alone adds native MCP tools and a
+`wiki` command. With [Code Mode](/home/tools/code-mode) enabled,
+programs can call the same tools.
+
+```ts
+const tools = {
+  deepwiki: {
+    source: { mcp: 'https://mcp.deepwiki.com/mcp' },
+    expose: { cli: 'wiki' },
+  },
+  git: { source: { cli: 'git' }, expose: { code_mode: false } },
+  catalog: {
+    source: { openapi: './spec.yaml' },
+    config: { base_url: 'https://api.example.com' },
+  },
+  orders: { source: { functions: './orders.py' }, expose: { mcp: true } },
+  hello: { source: { script: './hello.py' }, config: { greeting: 'hi' } },
+  reports: { source: { program: '/usr/bin/reports' }, machine: 'sandbox' },
+}
+await ws.addTools(tools)
+console.log(await ws.tools.list())
+```
+
+Use `await ws.removeTool('deepwiki')` to remove that source from all
+sessions. The `wiki` shell alias and the source’s MCP and Code Mode
+operations disappear together.
+
+This Node.js example reads local files. [`orders.py`](/home/tools/custom#function-files)
+and [`hello.py`](/home/tools/custom#script-clis)
+use a Python runtime. `reports` runs on a [machine named `sandbox`](/home/configuration/workspace#where-a-tool-runs).
+For a CLI already built in TypeScript, use [`ws.registerCli`](/typescript/cli/new#install-it).
+
+## Load workspace.yaml
+
+`mirage workspace create workspace.yaml` builds the tools on the server.
+A program that loads the file itself gets them from
+`configToWorkspaceArgs`, which lists each MCP server's tools and reads
+each spec as it loads the file.
+
+## Find and call a tool
+
+`await ws.tools.list()` shows one row per installed source in the default
+session. Use `session.tools` to see what a particular agent can use.
+Search by name, command, description or parameter. Each match includes
+`inputSchema` and the names available to that session.
+
+```ts
+const matches = await session.tools.search('quote', { mcp: true })
+for (const match of matches) console.log(match.mcp, match.inputSchema)
+
+const quote = matches.find(match => match.source === 'orders')
+if (quote?.mcp) {
+  const answer = await session.tools.call(quote.mcp, { weight: 2 })
+  console.log(answer.content[0]?.text)
+}
+```
+
+Omit filters to see all interfaces. Combine `cli: true`, `mcp: true` and
+`code_mode: true` to include any of them. Pass an `mcp` name to `call`, or use
+`session.tools.mcp.get(name)` to get the SDK handler. Use `cli` in the shell
+and `code_mode` names inside the corresponding interpreter.
+
+## Code Mode
+
+Use `codeMode(ws)` to give an agent one `code_execute` tool on the default
+session. For a separate conversation, bind it to a named session. With
+the [Monty workspace](/home/tools/code-mode#try-it), this prints `42`.
+
+```ts
+import { codeMode } from '@struktoai/mirage-node'
+
+const session = await ws.session('orders')
+const tool = codeMode(session)
+const result = await tool.execute({ code: 'print(6 * 7)' })
+console.log(result.content[0]?.text)
+```
+
+Give [an agent harness](/home/tools/code-mode#use-it-in-an-agent-harness) the tool's
+`name`, `description`, `inputSchema` and async `execute` handler. To select
+one runtime, pass `codeMode(session, 'monty')` or `codeMode(session, 'quickjs')`.
+If unavailable, `codeMode` throws. Use `session.tools.codeTool()` to get
+`undefined` in that case.
+
+## Built-in CLIs
+
 These are programs, such as `gh`, `slack` and `git`, that an agent runs inside
 a workspace shell. Mirage implements them itself; no binary is installed. The
-`mirage` command you run on your own machine is a different thing: see the
+`mirage` command on the host is a different program; see the
 [host `mirage` CLI](/home/access/cli).
 
-## Supported CLIs
+### Supported CLIs
 
 {/* BEGIN GENERATED CLI COMMANDS */}
 | Program | Supported operations | Commands | Upstream license |
@@ -39,63 +134,24 @@ a workspace shell. Mirage implements them itself; no binary is installed. The
 limits and its licenses; see
 [compatibility and licenses](/home/setup/clis#compatibility-and-licenses).
 
-## Register a CLI
+### Register a CLI
 
-Use the [same map as YAML](/typescript/access/in-app#add-tools) on a
-running workspace. Account CLIs need credentials and work without a
-service mount.
+Each CLI's page lists its `config`. Account CLIs take credentials and
+work without a service mount; `git`, `officecli`, `pdfinfo` and
+`pdftotext` take no config.
 
-```typescript
-import { Workspace } from '@struktoai/mirage-node'
-
-const ws = new Workspace({})
-await ws.addTools({
-  slack: {
-    source: { cli: 'slack' },
-    config: { token: { from: 'env', key: 'SLACK_TOKEN' } },
-  },
-})
-await ws.shell('slack --help')
-```
-
+- A CLI registered twice under two names serves two accounts.
 - For a typed spec, `ws.registerCli(name, spec, config)` validates the
-  config with the spec's schema. `git`, `officecli`, `pdfinfo` and
-  `pdftotext` take no config.
-- Register the same CLI twice under different names for two accounts.
-- Only your code can register a CLI. An agent cannot install one from the
-  shell.
+  config with the spec's schema.
+- Only code registers a CLI; an agent cannot install one from the shell.
 
-The equivalent YAML entry uses the same credential pointer.
+### Discover functionality
 
-```yaml
-tools:
-  slack:
-    source: {cli: slack}
-    config:
-      token: {from: env, key: SLACK_TOKEN}
-```
+`slack --help`, `slack send-message --help`, `man slack send-message` and
+`which slack` work as for any program; [Shell commands](/home/tools/shell)
+explains them. Each CLI's reference lists its own errors and exit codes.
 
-The CLI runs inside Mirage by default. Both SDKs read snake_case YAML
-fields. See [tools](/home/configuration/workspace#tools) to change the
-shell name, enable individual MCP tools or opt out of Code Mode.
-
-## Discover functionality
-
-```bash
-slack --help
-slack send-message --help
-man slack send-message
-which slack
-```
-
-`man` and `--help` render the registered spec. Unknown commands are refused; wording and exit codes follow the program's declared style. Use each
-reference for command-specific errors rather than assuming one exit code for
-all CLIs.
-
-`which slack` prints `/usr/bin/slack`. Running that path is the same as
-running `slack`. Changing `PATH` does not change which programs Mirage finds.
-
-## CLIs and mounts
+### CLIs and mounts
 
 A CLI and a mount are separate: neither installs nor finds the other, even
 when they share a token.
@@ -114,7 +170,7 @@ when they share a token.
   command [policy](/home/policy/overview). The service's own permissions still
   apply.
 
-## Add a custom CLI
+## Custom tools
 
 Use [the authoring guide](/typescript/cli/new) to define a typed command tree,
 register multiple accounts, work with VFS paths, or run a script CLI. It also

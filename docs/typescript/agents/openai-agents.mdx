@@ -64,7 +64,7 @@ await run(agent, "Create /hello.txt with 'hi from mirage' and cat it.")
 
 ## Function tools
 
-For Chat Completions or Responses, import `mirageTools` from `@struktoai/mirage-openai-agents` and pass `tools: mirageTools(ws)` to `Agent`. When the session can run Python on Monty or JavaScript on QuickJS, this array includes [`code_execute`](/home/setup/cli/code-mode) as a strict function tool.
+For Chat Completions or Responses, import `mirageTools` from `@struktoai/mirage-openai-agents` and pass `tools: mirageTools(ws)` to `Agent`. When the session can run Python on Monty or JavaScript on QuickJS, this array includes [`code_execute`](/home/tools/code-mode) as a strict function tool.
 
 ## Load tools on demand
 
@@ -85,7 +85,7 @@ enabled. Removing a source revokes its loaded tools.
 
 ## Code mode
 
-For a single tool, configure [Monty or QuickJS](/home/setup/cli/code-mode#try-it)
+For a single tool, configure [Monty or QuickJS](/home/tools/code-mode#try-it)
 and register your CLIs, MCP servers or OpenAPI specs on `ws`. Give each
 conversation its own Mirage session and reuse it across turns.
 
@@ -99,7 +99,7 @@ const agent = new Agent({ name: 'Orders', tools: [codeMode(session)] })
 
 The TypeScript SDK receives one `code_execute` function with a JSON `code` field.
 In the default JavaScript mode, `ALL_TOOLS` lists the session’s typed declarations. A program can
-[search for functions](/home/setup/cli/code-mode#find-tools-inside-a-program),
+[search for functions](/home/tools/code-mode#find-tools-inside-a-program),
 then use `store` and `load` to share JSON across calls. Pass
 `codeMode(session, 'quickjs')` to select JavaScript or
 `codeMode(session, 'monty')` for Python. An unavailable runtime throws.

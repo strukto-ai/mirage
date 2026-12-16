@@ -1,15 +1,162 @@
 ---
-title: Adding a New CLI
+title: "Custom Tools: Functions, Scripts and Typed CLIs"
+sidebarTitle: "Custom tools"
 icon: plus
-description: Give an agent your own command-line tools, with parsed flags, generated help and access to workspace files.
+description: "Turn a Python file of functions, a script or a typed command tree into a tool an agent calls from the shell, over MCP or in Code Mode."
 ---
 
-A custom CLI gives an agent your own command: a client for your service, a
-tool over workspace files, or a script. For a typed CLI, Mirage parses each
-line, refuses a bad one and generates `--help` and `man`, with the same parser
-its built-in commands use. A script CLI is a program that reads its own
-arguments. A [functions file](#function-files) is the shortest of the three:
-a Python file whose functions become the subcommands.
+A custom tool is a source written for one workspace: a client for an
+in-house service, a helper over workspace files, or a script. Like any
+source, it becomes a shell command, a Code Mode function and, with
+`expose: {mcp: true}`, an MCP tool. There are three kinds:
+
+- A [functions file](#function-files), the shortest: a Python file whose
+  functions become the operations.
+- A [script](#script-clis): a program that reads its own arguments.
+- A [typed CLI](#write-a-typed-cli): a command tree in code, which Mirage
+  parses, checks and documents with the parser its own commands use.
+
+## Function files
+
+A functions file is a Python file. Each function at its top level becomes a
+subcommand that takes one option per parameter, with `--help` made from the
+docstring. Set `source.functions` to the file path and configure a
+machine that runs Python.
+
+```yaml workspace.yaml
+mounts:
+  /:
+    vfs: ram
+    mode: exec
+machines:
+  py:
+    provider: in_process
+    runtime: monty
+tools:
+  orders:
+    source: {functions: ./orders.py}
+```
+
+```python orders.py
+import json
+
+RATES = {"standard": 5, "express": 15}
+
+
+def quote(weight: float, service: str = "standard") -> dict:
+    """Price a shipment.
+
+    Args:
+        weight: Kilograms.
+        service: standard or express.
+    """
+    return {"service": service, "price": round(weight * RATES[service], 2)}
+
+
+async def cheapest(weights: list[float]) -> str:
+    """Name the cheapest of several shipments, priced as standard."""
+    prices = []
+    for weight in weights:
+        said = await mcp__orders__quote(weight=weight)
+        prices.append(json.loads(said["content"][0]["text"])["price"])
+    return f"cheapest is {min(prices)}"
+```
+
+`orders quote --help` prints:
+
+```text
+usage: orders quote --weight WEIGHT [--service SERVICE] [-h]
+
+Price a shipment.
+
+options:
+  --weight WEIGHT    Kilograms. (required)
+  --service SERVICE  standard or express. (default: "standard")
+  -h, --help         Show this help and exit
+```
+
+`orders quote --weight 2.5` prints `{"service": "standard", "price": 12.5}`,
+and `orders cheapest --weights 3 --weights 1.5` prints `cheapest is 7.5`.
+
+| In the file | Becomes |
+| --- | --- |
+| A `def` or `async def` at the top level | A subcommand, underscores as dashes. A name that starts with `_` is skipped. |
+| A parameter | An option. One without a default is required; a default written as a literal shows in `--help`. |
+| Its annotation | The option's type, the one the MCP Python SDK gives the same parameter. `str`, `int`, `float` and `bool` are typed; `list[...]` repeats the option and its `--no-` spelling sends an empty list; `Literal[...]` takes one of its values; `... \| None` and `Optional[...]` also take `null`; `dict` and any other type take JSON. |
+| The docstring | Required. The subcommand's description, and each entry of its `Args:` section (`Arguments:` and `Parameters:` too) the help of its option. |
+| The return value | What the subcommand prints: a string as it is, anything else as JSON. `None` prints nothing. |
+
+- Mirage reads the file with Python's own grammar and does not run it to
+  read it. A name in an annotation means what the file imports it as, and
+  a name it does not import means the builtin or `typing` name it spells,
+  so `Optional[int]` reads the same with or without the import.
+- The whole file runs on each call, on the machine's `python3`, so it can
+  use what that interpreter can: on [Monty](/home/setup/runtime/monty), a
+  Python subset with no imports from PyPI.
+- An `async def` can call the workspace's other functions, as `cheapest`
+  calls `mcp__orders__quote`. [Code mode](/home/tools/code-mode)
+  explains them. It runs to its end with `asyncio.run`, which works on
+  Monty and the host's own Python but not on
+  [Pyodide](/home/setup/runtime/pyodide#notes).
+- Each function needs a docstring: its first line is the description an
+  agent reads in `--help` and in `code_execute`'s list of functions.
+- A function takes named parameters only. `*args`, `**kwargs`, a
+  positional-only parameter and one whose name starts with `_` are refused
+  when the workspace is built, and so is an `Args:` line for a parameter
+  the function does not take.
+- A decorated function is refused, since a decorator can change what it
+  takes, and so is a file that defines or imports `print` at its top
+  level, which a call prints its answer with.
+- In code, `functions_cli(source)` (`functionsCli`) builds the same CLI
+  from the file's text, to pass to `register_cli`.
+
+## Script CLIs
+
+A script reads its own arguments and needs no Mirage imports. Name it in the
+workspace config, with a machine that runs its language:
+
+```yaml workspace.yaml
+mounts:
+  /:
+    vfs: ram
+machines:
+  monty:
+    provider: in_process
+    runtime: monty
+tools:
+  hello:
+    source: {script: ./hello.py}
+    config:
+      greeting: hi
+```
+
+```python hello.py
+import json
+import os
+
+config = json.loads(os.environ["MIRAGE_CLI_CONFIG"])
+print(config["greeting"], *argv[1:])
+```
+
+`hello sam` prints `hi sam`.
+
+- Words after the command name arrive as argv, from index 1. Every option
+  reaches the script unchanged, `--help` included.
+- Piped input arrives on stdin, and the entry's `config` as JSON in
+  `MIRAGE_CLI_CONFIG`.
+- Its stdout, stderr and exit status become the command's.
+- Without a `machines` entry for its language, it exits 127.
+
+| Runs on | Arguments | Standard input |
+| --- | --- | --- |
+| Monty | `argv` global | `stdin` global |
+| WASI (Python), Pyodide (TypeScript), `host` machine | `sys.argv` | `sys.stdin` |
+| QuickJS | `scriptArgs` | `std.in` |
+
+Monty, WASI and QuickJS read and write workspace files but have no network
+and no extra packages. Pyodide loads packages, and in a browser its worker
+keeps `fetch`; see its [containment](/typescript/runtime/pyodide#containment).
+`machine: host` runs the host's own interpreter when the script needs more.
 
 ## Write a typed CLI
 
@@ -167,148 +314,6 @@ Try 'pager-eng ack --help' for more information.
   cached mount listings after it runs.
 - Descriptions on the spec, its options and operands become `--help` and
   `man` at every level.
-
-## Script CLIs
-
-A script reads its own arguments and needs no Mirage imports. Name it in the
-workspace config, with a machine that runs its language:
-
-```yaml workspace.yaml
-mounts:
-  /:
-    vfs: ram
-machines:
-  monty:
-    provider: in_process
-    runtime: monty
-tools:
-  hello:
-    source: {script: ./hello.py}
-    config:
-      greeting: hi
-```
-
-```python hello.py
-import json
-import os
-
-config = json.loads(os.environ["MIRAGE_CLI_CONFIG"])
-print(config["greeting"], *argv[1:])
-```
-
-`hello sam` prints `hi sam`.
-
-- Words after the command name arrive as argv, from index 1. Every option
-  reaches the script unchanged, `--help` included.
-- Piped input arrives on stdin, and the entry's `config` as JSON in
-  `MIRAGE_CLI_CONFIG`.
-- Its stdout, stderr and exit status become the command's.
-- Without a `machines` entry for its language, it exits 127.
-
-| Runs on | Arguments | Standard input |
-| --- | --- | --- |
-| Monty | `argv` global | `stdin` global |
-| WASI (Python), Pyodide (TypeScript), `host` machine | `sys.argv` | `sys.stdin` |
-| QuickJS | `scriptArgs` | `std.in` |
-
-Monty, WASI and QuickJS read and write workspace files but have no network
-and no extra packages. Pyodide loads packages, and in a browser its worker
-keeps `fetch`; see its [containment](/typescript/runtime/pyodide#containment).
-`machine: host` runs the host's own interpreter when the script needs more.
-
-## Function files
-
-A functions file is a Python file. Each function at its top level becomes a
-subcommand that takes one option per parameter, with `--help` made from the
-docstring. Set `source.functions` to the file path and configure a
-machine that runs Python.
-
-```yaml workspace.yaml
-mounts:
-  /:
-    vfs: ram
-    mode: exec
-machines:
-  py:
-    provider: in_process
-    runtime: monty
-tools:
-  orders:
-    source: {functions: ./orders.py}
-```
-
-```python orders.py
-import json
-
-RATES = {"standard": 5, "express": 15}
-
-
-def quote(weight: float, service: str = "standard") -> dict:
-    """Price a shipment.
-
-    Args:
-        weight: Kilograms.
-        service: standard or express.
-    """
-    return {"service": service, "price": round(weight * RATES[service], 2)}
-
-
-async def cheapest(weights: list[float]) -> str:
-    """Name the cheapest of several shipments, priced as standard."""
-    prices = []
-    for weight in weights:
-        said = await mcp__orders__quote(weight=weight)
-        prices.append(json.loads(said["content"][0]["text"])["price"])
-    return f"cheapest is {min(prices)}"
-```
-
-`orders quote --help` prints:
-
-```text
-usage: orders quote --weight WEIGHT [--service SERVICE] [-h]
-
-Price a shipment.
-
-options:
-  --weight WEIGHT    Kilograms. (required)
-  --service SERVICE  standard or express. (default: "standard")
-  -h, --help         Show this help and exit
-```
-
-`orders quote --weight 2.5` prints `{"service": "standard", "price": 12.5}`,
-and `orders cheapest --weights 3 --weights 1.5` prints `cheapest is 7.5`.
-
-| In the file | Becomes |
-| --- | --- |
-| A `def` or `async def` at the top level | A subcommand, underscores as dashes. A name that starts with `_` is skipped. |
-| A parameter | An option. One without a default is required; a default written as a literal shows in `--help`. |
-| Its annotation | The option's type, the one the MCP Python SDK gives the same parameter. `str`, `int`, `float` and `bool` are typed; `list[...]` repeats the option and its `--no-` spelling sends an empty list; `Literal[...]` takes one of its values; `... \| None` and `Optional[...]` also take `null`; `dict` and any other type take JSON. |
-| The docstring | Required. The subcommand's description, and each entry of its `Args:` section (`Arguments:` and `Parameters:` too) the help of its option. |
-| The return value | What the subcommand prints: a string as it is, anything else as JSON. `None` prints nothing. |
-
-- Mirage reads the file with Python's own grammar and does not run it to
-  read it. A name in an annotation means what the file imports it as, and
-  a name it does not import means the builtin or `typing` name it spells,
-  so `Optional[int]` reads the same with or without the import.
-- The whole file runs on each call, on the machine's `python3`, so it can
-  use what that interpreter can: on [Monty](/home/setup/runtime/monty), a
-  Python subset with no imports from PyPI.
-- An `async def` can call the workspace's other functions, as `cheapest`
-  calls `mcp__orders__quote`. [Code mode](/home/setup/cli/code-mode)
-  explains them. It runs to its end with `asyncio.run`, which works on
-  Monty and the host's own Python but not on
-  [Pyodide](/home/setup/runtime/pyodide#notes).
-- Each function needs a docstring: its first line is the description an
-  agent reads in `--help` and in `code_execute`'s list of functions.
-- A function takes named parameters only. `*args`, `**kwargs`, a
-  positional-only parameter and one whose name starts with `_` are refused
-  when the workspace is built, and so is an `Args:` line for a parameter
-  the function does not take.
-- A decorated function is refused, since a decorator can change what it
-  takes, and so is a file that defines or imports `print` at its top
-  level, which a call prints its answer with.
-- In code, `functions_cli(source)` (`functionsCli`) builds the same CLI
-  from the file's text, to pass to `register_cli`.
 
 ## Install it
 

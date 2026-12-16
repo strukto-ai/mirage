@@ -1,16 +1,120 @@
 ---
-title: "Virtual CLIs in Python"
+title: "Tools in Python"
 sidebarTitle: Overview
-description: "Register Mirage's virtual CLIs, such as gh, slack and git, in a Python workspace, and discover them with --help and man."
+description: "Add MCP servers, OpenAPI specs, CLIs and custom tools to a Python workspace, find and call their operations, and give an agent Code Mode."
 icon: wrench
 ---
 
+A Python workspace takes the same [tool entries](/home/tools/overview)
+as `workspace.yaml`: MCP servers, OpenAPI specs, CLIs and custom
+tools. This page shows the calls; the Home pages explain each
+[source](/home/tools/overview).
+
+## Add tools
+
+Pass the map under [`tools`](/home/configuration/workspace#tools) to
+`await ws.add_tools(tools)` on an open workspace. Keep only the entries
+needed. For example, `deepwiki` alone adds native MCP tools and
+a `wiki` command. With [Code Mode](/home/tools/code-mode) enabled,
+programs can call the same tools.
+
+```python
+tools = {
+    "deepwiki": {
+        "source": {"mcp": "https://mcp.deepwiki.com/mcp"},
+        "expose": {"cli": "wiki"},
+    },
+    "git": {"source": {"cli": "git"}, "expose": {"code_mode": False}},
+    "catalog": {
+        "source": {"openapi": "./spec.yaml"},
+        "config": {"base_url": "https://api.example.com"},
+    },
+    "orders": {"source": {"functions": "./orders.py"}, "expose": {"mcp": True}},
+    "hello": {"source": {"script": "./hello.py"}, "config": {"greeting": "hi"}},
+    "reports": {"source": {"program": "/usr/bin/reports"}, "machine": "sandbox"},
+}
+await ws.add_tools(tools)
+print(await ws.tools.list())
+```
+
+Use `await ws.remove_tool("deepwiki")` to remove that source from all
+sessions. The `wiki` shell alias and the source’s MCP and Code Mode
+operations disappear together.
+
+The file entries need local files. [`orders.py`](/home/tools/custom#function-files)
+and [`hello.py`](/home/tools/custom#script-clis)
+use a Python runtime. `reports` runs on a [machine named `sandbox`](/home/configuration/workspace#where-a-tool-runs).
+For a CLI already built in Python, use [`ws.register_cli`](/python/cli/new#install-it).
+
+## Load workspace.yaml
+
+`mirage workspace create workspace.yaml` builds the tools on the server.
+A program that loads the file itself discovers its tools first: each
+MCP server's tool list and each spec's operations. `to_workspace_kwargs`
+raises `ValueError` without them.
+
+```python
+from mirage import Workspace
+from mirage.config import discover_tools, load_config, resolve_secrets
+
+config = await resolve_secrets(load_config("workspace.yaml"))
+ws = Workspace(
+    **config.to_workspace_kwargs(discovered=await discover_tools(config))
+)
+```
+
+## Find and call a tool
+
+`await ws.tools.list()` shows one row per installed source in the default
+session. Use `session.tools` to see what a particular agent can use.
+Search by name, command, description or parameter. Each match includes
+`inputSchema` and the names available to that session.
+
+```python
+matches = await session.tools.search("quote", mcp=True)
+for match in matches:
+    print(match["mcp"], match["inputSchema"])
+
+# With the orders example above, quote is the only match from orders.
+(quote,) = [m for m in matches if m["source"] == "orders"]
+answer = await session.tools.call(quote["mcp"], {"weight": 2})
+print(answer.text)
+```
+
+Omit filters to see all interfaces. Combine `cli=True`, `mcp=True` and
+`code_mode=True` to include any of them. Pass an `mcp` name to `call`, or use
+`session.tools.mcp[name]` to get the SDK handler. Use `cli` in the shell and
+`code_mode` names inside the corresponding interpreter.
+
+## Code Mode
+
+Use `code_mode(ws)` to give an agent one `code_execute` tool on the default
+session. For a separate conversation, bind it to a named session. With
+the [Monty workspace](/home/tools/code-mode#try-it), this prints `42`.
+
+```python
+from mirage import code_mode
+
+session = await ws.session("orders")
+tool = code_mode(session)
+result = await tool.execute({"code": "print(6 * 7)"})
+print(result.text, end="")
+```
+
+Give [an agent harness](/home/tools/code-mode#use-it-in-an-agent-harness) the tool's
+`name`, `description`, `input_schema` and async `execute` handler. To select
+one runtime, pass `code_mode(session, "monty")` or `code_mode(session, "quickjs")`.
+If unavailable, `code_mode` raises `ValueError`. Use `session.tools.code_tool()`
+to get `None` in that case.
+
+## Built-in CLIs
+
 These are programs, such as `gh`, `slack` and `git`, that an agent runs inside
 a workspace shell. Mirage implements them itself; no binary is installed. The
-`mirage` command you run on your own computer is a different thing: see the
+`mirage` command on the host is a different program; see the
 [host `mirage` CLI](/home/access/cli).
 
-## Supported CLIs
+### Supported CLIs
 
 {/* BEGIN GENERATED CLI COMMANDS */}
 | Program | Supported operations | Commands | Upstream license |
@@ -37,63 +141,24 @@ a workspace shell. Mirage implements them itself; no binary is installed. The
 Each page lists the subset Mirage implements, its limits and its licenses; see
 [compatibility and licenses](/home/setup/clis#compatibility-and-licenses).
 
-## Register a CLI
+### Register a CLI
 
-Use the [same map as YAML](/python/access/in-app#add-tools) on a
-running workspace. Account CLIs need credentials and work without a
-service mount.
+Each CLI's page lists its `config`. Account CLIs take credentials and
+work without a service mount; `git`, `officecli`, `pdfinfo` and
+`pdftotext` take no config.
 
-```python
-from mirage import Workspace
-
-ws = Workspace({})
-await ws.add_tools({
-    "slack": {
-        "source": {"cli": "slack"},
-        "config": {"token": {"from": "env", "key": "SLACK_TOKEN"}},
-    }
-})
-await ws.shell("slack --help")
-```
-
+- A CLI registered twice under two names serves two accounts.
 - For a typed spec, `ws.register_cli(name, spec, config)` takes a dict or
-  an instance of the CLI's config model. `git`, `officecli`, `pdfinfo` and
-  `pdftotext` take no config.
-- Register the same CLI twice under different names for two accounts.
-- Only your code can register a CLI. An agent cannot install one from the
-  shell.
+  an instance of the CLI's config model.
+- Only code registers a CLI; an agent cannot install one from the shell.
 
-The equivalent YAML entry uses the same credential pointer.
+### Discover functionality
 
-```yaml
-tools:
-  slack:
-    source: {cli: slack}
-    config:
-      token: {from: env, key: SLACK_TOKEN}
-```
+`slack --help`, `slack send-message --help`, `man slack send-message` and
+`which slack` work as for any program; [Shell commands](/home/tools/shell)
+explains them. Each CLI's reference lists its own errors and exit codes.
 
-The CLI runs inside Mirage by default. Both SDKs read snake_case YAML
-fields. See [tools](/home/configuration/workspace#tools) to change the
-shell name, enable individual MCP tools or opt out of Code Mode.
-
-## Discover functionality
-
-```bash
-slack --help
-slack send-message --help
-man slack send-message
-which slack
-```
-
-`man` and `--help` render the registered spec. Unknown commands are refused; wording and exit codes follow the program's declared style. Use each
-reference for command-specific errors rather than assuming one exit code for
-all CLIs.
-
-`which slack` prints `/usr/bin/slack`. Running that path is the same as
-running `slack`. Changing `PATH` does not change which programs Mirage finds.
-
-## CLIs and mounts
+### CLIs and mounts
 
 A CLI and a mount are separate: neither installs nor finds the other, even
 when they share a token.
@@ -112,7 +177,7 @@ when they share a token.
   command [policy](/home/policy/overview). The service's own permissions still
   apply.
 
-## Add a custom CLI
+## Custom tools
 
 Use [the authoring guide](/python/cli/new) to define a typed command tree,
 register multiple accounts, work with VFS paths, or run a script CLI. It also

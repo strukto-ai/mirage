@@ -48,7 +48,7 @@ enabled. Removing a source revokes its loaded tools.
 ## Code mode
 
 Register your MCP servers, CLIs or OpenAPI operations once. For a
-JavaScript agent, enable [QuickJS](/home/setup/cli/code-mode#run-javascript)
+JavaScript agent, enable [QuickJS](/home/tools/code-mode#run-javascript)
 on the workspace and give each conversation its own session.
 
 ```python
@@ -61,7 +61,7 @@ agent = Agent(name="Orders", tools=[code_mode(session, "quickjs")])
 
 With the default Codex mode and the Responses API, the model gets one
 custom tool named `exec`. It accepts raw JavaScript. The agent can
-[discover tools](/home/setup/cli/code-mode#find-tools-inside-a-program)
+[discover tools](/home/tools/code-mode#find-tools-inside-a-program)
 without a tool list in its task prompt.
 [Try the local weather example](/home/examples/code-mode) to compare
 this setup with a direct MCP call.

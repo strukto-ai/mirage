@@ -116,39 +116,9 @@ ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
 
 ## Add tools
 
-Pass the map under [`tools`](/home/configuration/workspace#tools) to
-`await ws.add_tools(tools)` on an open workspace. Keep just the
-entries you need. For example, `deepwiki` alone adds native MCP tools and
-a `wiki` command. With [Code Mode](/home/setup/cli/code-mode) enabled,
-programs can call the same tools.
-
-```python
-tools = {
-    "deepwiki": {
-        "source": {"mcp": "https://mcp.deepwiki.com/mcp"},
-        "expose": {"cli": "wiki"},
-    },
-    "git": {"source": {"cli": "git"}, "expose": {"code_mode": False}},
-    "catalog": {
-        "source": {"openapi": "./spec.yaml"},
-        "config": {"base_url": "https://api.example.com"},
-    },
-    "orders": {"source": {"functions": "./orders.py"}, "expose": {"mcp": True}},
-    "hello": {"source": {"script": "./hello.py"}, "config": {"greeting": "hi"}},
-    "reports": {"source": {"program": "/usr/bin/reports"}, "machine": "sandbox"},
-}
-await ws.add_tools(tools)
-print(await ws.tools.list())
-```
-
-Use `await ws.remove_tool("deepwiki")` to remove that source from all
-sessions. The `wiki` shell alias and the source’s MCP and Code Mode
-operations disappear together.
-
-The file entries need local files. [`orders.py`](/home/setup/cli/new#function-files)
-and [`hello.py`](/home/setup/cli/new#script-clis)
-use a Python runtime. `reports` runs on a [machine named `sandbox`](/home/configuration/workspace#where-a-tool-runs).
-For a CLI you already built in Python, use [`ws.register_cli`](/python/cli/new#install-it).
+`await ws.add_tools(tools)` adds MCP servers, OpenAPI specs, CLIs and custom tools to an open
+workspace. [Tools in Python](/python/cli/index) shows each
+source, search, calls and Code Mode.
 
 ## Workspace methods
 
@@ -537,46 +507,5 @@ result = await session.tools.call("edit", {
 print(result.text, result.is_error)
 ```
 
-### Code mode and individual tools
-
-Use `code_mode(ws)` to give an agent one `code_execute` tool on the default
-session. For a separate conversation, bind it to a named session. With
-the [Monty workspace](/home/setup/cli/code-mode#try-it), this prints `42`.
-
-```python
-from mirage import code_mode
-
-session = await ws.session("orders")
-tool = code_mode(session)
-result = await tool.execute({"code": "print(6 * 7)"})
-print(result.text, end="")
-```
-
-Give [your agent harness](/home/setup/cli/code-mode#use-your-own-agent-harness) the tool's
-`name`, `description`, `input_schema` and async `execute` handler. To select
-one runtime, pass `code_mode(session, "monty")` or `code_mode(session, "quickjs")`.
-If unavailable, `code_mode` raises `ValueError`. Use `session.tools.code_tool()`
-to get `None` in that case.
-
-### Find and call a tool
-
-`await ws.tools.list()` shows one row per installed source in the default
-session. Use `session.tools` to see what a particular agent can use.
-Search by name, command, description or parameter. Each match includes
-`inputSchema` and the names available to that session.
-
-```python
-matches = await session.tools.search("quote", mcp=True)
-for match in matches:
-    print(match["mcp"], match["inputSchema"])
-
-# With the orders example above, quote is the only match from orders.
-(quote,) = [m for m in matches if m["source"] == "orders"]
-answer = await session.tools.call(quote["mcp"], {"weight": 2})
-print(answer.text)
-```
-
-Omit filters to see all interfaces. Combine `cli=True`, `mcp=True` and
-`code_mode=True` to include any of them. Pass an `mcp` name to `call`, or use
-`session.tools.mcp[name]` to get the SDK handler. Use `cli` in the shell and
-`code_mode` names inside the corresponding interpreter.
+[Tools in Python](/python/cli/index#find-and-call-a-tool) shows
+how to search, call a tool and give an agent Code Mode.

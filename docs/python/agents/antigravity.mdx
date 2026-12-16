@@ -60,7 +60,7 @@ asyncio.run(main())
 
 ## Tools
 
-`build_config` and `mirage_tools` expose the [session tools](/python/access/in-app#session-tools) the profile permits. They include [`code_execute`](/home/setup/cli/code-mode) when the session can run Python on Monty or JavaScript on QuickJS. A failed program comes back to the model as a tool error.
+`build_config` and `mirage_tools` expose the [session tools](/python/access/in-app#session-tools) the profile permits. They include [`code_execute`](/home/tools/code-mode) when the session can run Python on Monty or JavaScript on QuickJS. A failed program comes back to the model as a tool error.
 
 Of the harness's own tools only `finish` stays, so the agent can still return structured output. Subagents are off, since a subagent would get the harness's file and shell tools back.
 

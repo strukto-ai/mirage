@@ -80,7 +80,7 @@ The next `reset_async()` starts from a new copy of `base`, so `answer.txt` is go
 
 ## Actions and observations
 
-`MirageAction(tool=..., arguments=...)` names one of Mirage's tools, `shell`, `read`, `write`, `edit`, `ls`, `grep`, `glob` or [`code_execute`](/home/setup/cli/code-mode), with that tool's MCP input. The arguments are checked against the tool's schema when the action is built, so an OpenEnv server answers a malformed action with a validation error.
+`MirageAction(tool=..., arguments=...)` names one of Mirage's tools, `shell`, `read`, `write`, `edit`, `ls`, `grep`, `glob` or [`code_execute`](/home/tools/code-mode), with that tool's MCP input. The arguments are checked against the tool's schema when the action is built, so an OpenEnv server answers a malformed action with a validation error.
 
 `MirageObservation` reports:
 

@@ -1,0 +1,141 @@
+---
+title: "Tools as Shell Commands"
+sidebarTitle: "Shell"
+description: "Each tool becomes a program in the workspace shell, with flags from its input schema, generated --help and man pages, and a SKILL.md that lists every command an agent may run."
+icon: terminal
+---
+
+A tool entry with a shell command (`expose.cli`, on by default for every
+source but an MCP server) is a program in the workspace shell. The agent
+runs it by name, pipes and redirects its output like any command's, and
+learns it from `--help`, `man` and SKILL.md. Mirage implements the
+program itself; nothing is installed on a machine.
+
+```bash
+wiki --help
+wiki read-wiki-structure --help
+man wiki read-wiki-structure
+which wiki
+```
+
+`--help` and `man` are generated from the same spec that parses the
+line, so they always match what the command accepts. `which wiki` prints
+`/usr/bin/wiki`, and running that path is the same as running `wiki`.
+Only code registers a command; the shell has no way to install or
+remove one.
+
+## How arguments become flags
+
+An MCP tool's input schema, or an API operation's parameters and body,
+become one flag per property:
+
+| In the schema | The flag |
+| --- | --- |
+| a property | `--` and its name in lower-case words joined by dashes: `pull_number` and `pullNumber` read `--pull-number`. Where two would read as one flag, each keeps its own name (`--linodeId`, `--linode_id`) |
+| a string, integer or number | `--x VALUE`; an integer or number is checked before anything is sent |
+| an enum of strings | `--x {a,b}`, its choices checked |
+| a type or `null` (`type: [T, "null"]`, or `anyOf`/`oneOf` of `T` and `null`) | the flag of `T`. A plain flag cannot send `null`; a JSON one can |
+| a boolean | `--x` sends `true`, `--no-x` sends `false`, and the last one typed wins |
+| a list of strings or numbers | a repeated flag: `--tags a --tags b`; `--no-tags` sends an empty list |
+| a value that may also come as a list of it | a repeated flag: two `--tags` send a list, one sends the value alone |
+| anything else: an object, a list of objects, another union | `--x JSON`, one JSON value, `null` included |
+| a required property | a required flag |
+
+- `--help` lists each flag with the first line of its description and its
+  default, and ends with the schema of the JSON flags.
+- A flag left out is not sent. A long flag is never abbreviated.
+- An unknown flag, a missing value, a required flag left out, a value
+  outside its choices and any operand exit 2, and nothing is sent.
+- A `$ref` at the top of a schema is followed and an `allOf` of objects
+  merged first, as Pydantic and FastMCP write schemas, so such a tool
+  still takes flags, and an enum kept under `$defs` still lists its
+  choices.
+
+### A tool that takes one JSON string
+
+A tool whose arguments are composed at the top (`anyOf`, `oneOf`, `not`,
+or a `$ref` outside the schema) or free-form (`additionalProperties` and
+no `properties`) takes them as one JSON object, and its `--help` prints
+their schema:
+
+```bash
+issues search-issues '{"query": "login bug"}'
+```
+
+An operand that is not one JSON object exits 2 with `invalid JSON`,
+`JSON must be an object` or `takes one JSON object`, and nothing is sent.
+
+## SKILL.md
+
+SKILL.md is one Markdown file that lists every command in the workspace
+and how to call each subcommand, so an agent can run one without reading
+its `--help` first. Mirage builds it from the live workspace and follows
+the session's [profile](/home/policy/overview): a command or subcommand
+the profile denies is never mentioned. Each CLI's reference shows its
+section, such as [Slack's](/python/cli/slack#skill-md); the mounted paths
+are in [VFS.md](/home/setup/vfs-md).
+
+<Tabs>
+  <Tab title="Python" icon="/images/python-logo.svg">
+    ```python
+    skill_md = await ws.skill_md()
+    agent = await ws.skill_md(session_id="agent")
+    preview = await ws.skill_md(profile="reader")
+    await ws.skill_md("/SKILL.md")
+    ```
+  </Tab>
+  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+    ```typescript
+    const skillMd = await ws.skillMd()
+    const agent = await ws.skillMd(undefined, { sessionId: 'agent' })
+    const preview = await ws.skillMd(undefined, { profile: 'reader' })
+    await ws.skillMd('/SKILL.md')
+    ```
+  </Tab>
+  <Tab title="HTTP" icon="globe">
+    ```bash
+    curl http://127.0.0.1:8765/v1/workspaces/demo/skill-md \
+      -H "Authorization: Bearer $MIRAGE_AUTH_TOKEN"
+
+    curl http://127.0.0.1:8765/v1/workspaces/demo/sessions/agent/skill-md \
+      -H "Authorization: Bearer $MIRAGE_AUTH_TOKEN"
+
+    curl -X PUT http://127.0.0.1:8765/v1/workspaces/demo/skill-md \
+      -H "Authorization: Bearer $MIRAGE_AUTH_TOKEN" \
+      -H 'Content-Type: application/json' \
+      -d '{"path":"/SKILL.md"}'
+    ```
+  </Tab>
+  <Tab title="CLI" icon="terminal">
+    ```bash
+    mirage workspace skill-md demo
+    mirage workspace skill-md demo --session agent
+    mirage workspace skill-md demo --path /SKILL.md
+    ```
+  </Tab>
+</Tabs>
+
+- **No session or profile**: what the workspace's default profile allows.
+- **A session**: what that session's agent sees.
+- **A profile**: a preview of what a session with that profile would see.
+- **A path**: the file appears in the workspace, read-only and always
+  current, so the agent runs `cat /SKILL.md`.
+
+A command appears in one of two forms. When one line per subcommand can
+state its whole grammar, each line gives every flag with its value type
+(`str`, `int`, `num`, `path`, `json` or its choices), its default and
+whether it repeats, followed by the subcommand's description and the
+first sentence of each flag's help. A key at the top of the file explains
+the notation.
+
+```text
+notion API-post-search [--query str] [--sort json] [--page-size num=100]
+  Search by title. --query: The text that the API compares page and database titles against.
+  --sort {direction, timestamp}
+```
+
+Any other command, such as one that parses its own arguments or whose
+section would run past 8,000 characters, appears as its top-level
+`--help`, cut down to what the profile allows. A script with no spec
+shows only its description. Shell commands such as `ls` and `grep` are
+in VFS.md, not here.
