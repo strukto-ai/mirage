@@ -29,6 +29,7 @@ from mirage.commands.builtin.utils.paths import (
     resolve_path_stat,
     walk_spelling,
 )
+from mirage.errors.fs import confirm_missing
 from mirage.io import IOResult
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.path import CycleError
@@ -115,6 +116,39 @@ async def test_absence_takes_both_channels_coming_back_empty():
     """
     dispatch = _Dispatch(FileNotFoundError("/data/nope"), [])
     assert await resolve_path_stat(dispatch, _spec("/data/nope")) is None
+
+
+@pytest.mark.asyncio
+async def test_a_confirmed_miss_needs_no_listing():
+    """A miss the dispatcher confirmed is absence on its own: the store
+    said the key holds no directory either, so the listing a plain miss
+    needs is not asked."""
+    path = _spec("/data/nope")
+    dispatch = _Dispatch(
+        confirm_missing(path, lambda: True),
+        AssertionError("readdir must not be reached"),
+    )
+    assert await resolve_path_stat(dispatch, path) is None
+    assert dispatch.ops == ["stat"]
+
+
+@pytest.mark.asyncio
+async def test_a_confirmed_probe_miss_ends_the_read_probe():
+    """A read probe whose stat the dispatcher confirmed missing lists no
+    parent: the listing could only find a directory that is not there."""
+    path = _spec("/data/d/f")
+    listed: list[str] = []
+
+    async def stat(probed: PathSpec) -> FileStat:
+        raise confirm_missing(probed, lambda: True)
+
+    async def readdir(parent: PathSpec) -> list[str]:
+        listed.append(parent.virtual)
+        return [path.virtual]
+
+    missed = FileNotFoundError(path.virtual)
+    assert await read_hit_a_dir(stat, readdir, path, missed) is False
+    assert listed == []
 
 
 @pytest.mark.asyncio

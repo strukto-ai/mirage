@@ -12,95 +12,156 @@ use crate::{config::ConfiguredHIR, error::Error};
 const LOOKUP_CLASS_LIMIT: usize = 10;
 const LOOKUP_TERM_LIMIT: usize = 16;
 
-/// Prefixes for a backend's literal lookup, with whole-word and ASCII-fold
-/// flags. The lookup HIR is never used to match the regex itself.
-pub(crate) fn lookup_prefixes(hir: &Hir, word: bool) -> Option<(Vec<String>, bool, bool)> {
-    let extract = |hir: &Hir, fold: bool| {
-        let prefixes = hir::literal::Extractor::new()
+/// Lookup texts with whole-word and ASCII-fold flags.
+pub(crate) type LiteralTexts = (Vec<String>, bool, bool);
+
+/// Texts one of which every match contains, for a backend's literal lookup:
+/// the pattern's prefixes, else the fragments it ends with or must contain
+/// on a line. The lookup HIR is never used to match the regex itself.
+pub(crate) fn lookup_terms(hir: &Hir, word: bool, lines: bool) -> Option<LiteralTexts> {
+    let folded = fold_lookup_classes(hir);
+    let edges = |hir: &Hir, kind| {
+        hir::literal::Extractor::new()
+            .kind(kind)
             .limit_class(LOOKUP_CLASS_LIMIT)
-            .extract(hir);
-        let literals = prefixes.literals()?;
-        let mut whole_word = word && literals.iter().all(|literal| literal.is_exact());
-        let mut texts: Vec<String> = literals
+            .extract(hir)
+    };
+    let prefix = lookup_with_folds(hir, folded.as_ref(), |hir, fold| {
+        lookup_literals(
+            &edges(hir, hir::literal::ExtractKind::Prefix),
+            word,
+            fold,
+            Some(hir),
+        )
+    });
+    if let Some(prefix) =
+        prefix.filter(|(texts, _, _)| texts.iter().all(|text| !text.contains('\n')))
+    {
+        return Some(prefix);
+    }
+    let suffix = lookup_with_folds(hir, folded.as_ref(), |hir, fold| {
+        lookup_literals(
+            &edges(hir, hir::literal::ExtractKind::Suffix),
+            false,
+            fold,
+            None,
+        )
+    });
+    let inner = if lines {
+        lookup_with_folds(hir, folded.as_ref(), |hir, fold| {
+            lookup_literals(&InnerLiterals::required(hir), false, fold, None)
+        })
+    } else {
+        None
+    };
+    let shortest = |(texts, _, _): &LiteralTexts| texts.iter().map(String::len).min();
+    if inner.as_ref().and_then(shortest) > suffix.as_ref().and_then(shortest) {
+        inner
+    } else {
+        suffix
+    }
+}
+
+fn lookup_with_folds(
+    hir: &Hir,
+    folded: Option<&Hir>,
+    extract: impl Fn(&Hir, bool) -> Option<LiteralTexts>,
+) -> Option<LiteralTexts> {
+    folded
+        .and_then(|folded| extract(folded, true))
+        .or_else(|| extract(hir, false))
+}
+
+// `prefix_of` holds the HIR whose prefixes `seq` lists, None for suffix or
+// inner fragments.
+fn lookup_literals(
+    seq: &Seq,
+    word: bool,
+    fold: bool,
+    prefix_of: Option<&Hir>,
+) -> Option<LiteralTexts> {
+    let literals = seq.literals()?;
+    let mut whole_word = word && literals.iter().all(|literal| literal.is_exact());
+    let mut texts: Vec<String> = literals
+        .iter()
+        .map(|literal| {
+            std::str::from_utf8(literal.as_bytes())
+                .ok()
+                .map(str::to_owned)
+        })
+        .collect::<Option<_>>()?;
+    let ascii = texts.iter().all(|text| text.is_ascii());
+    let min_len = if whole_word { 1 } else { 3 };
+    if texts.is_empty() || texts.iter().any(|text| text.len() < min_len) || (fold && !ascii) {
+        return None;
+    }
+    let mut ignore_case = fold;
+    if fold {
+        let lowered: Vec<String> = texts.iter().map(|text| text.to_ascii_lowercase()).collect();
+        let pieces: Vec<&str> = lowered
             .iter()
-            .map(|literal| {
-                std::str::from_utf8(literal.as_bytes())
-                    .ok()
-                    .map(str::to_owned)
-            })
-            .collect::<Option<_>>()?;
-        let ascii = texts.iter().all(|text| text.is_ascii());
-        let min_len = if whole_word { 1 } else { 3 };
-        if texts.is_empty() || texts.iter().any(|text| text.len() < min_len) || (fold && !ascii) {
-            return None;
+            .map(|text| caseless_lookup_piece(text))
+            .collect();
+        // A piece of a text is not a whole word, so every text is then
+        // searched as a substring.
+        let cut = |piece: &str, text: &String| piece.len() < text.len();
+        if pieces
+            .iter()
+            .zip(&lowered)
+            .any(|(piece, text)| cut(piece, text))
+        {
+            whole_word = false;
         }
-        let mut ignore_case = fold;
-        if fold {
-            let lowered: Vec<String> = texts.iter().map(|text| text.to_ascii_lowercase()).collect();
-            let pieces: Vec<&str> = lowered
-                .iter()
-                .map(|text| caseless_lookup_piece(text))
-                .collect();
-            // A piece of a text is not a whole word, so every text is then
-            // searched as a substring.
-            let cut = |piece: &str, text: &String| piece.len() < text.len();
-            if pieces
-                .iter()
-                .zip(&lowered)
-                .any(|(piece, text)| cut(piece, text))
-            {
+        texts = Vec::new();
+        for (piece, text) in pieces.into_iter().zip(&lowered) {
+            let min_len = if cut(piece, text) {
+                2
+            } else if whole_word {
+                1
+            } else {
+                3
+            };
+            if piece.len() < min_len {
+                return None;
+            }
+            if !texts.iter().any(|kept| kept == piece) {
+                texts.push(piece.to_owned());
+            }
+        }
+        // Classes that the case fold freed from the budget spell out one
+        // term per member; their shared prefix asks once. Whole words
+        // that fit the term limit stay whole, since a word search can
+        // answer them.
+        if !whole_word || texts.len() > LOOKUP_TERM_LIMIT {
+            if let Some(prefix) = shared_lookup_prefix(&texts) {
+                texts = vec![prefix];
                 whole_word = false;
             }
-            texts = Vec::new();
-            for (piece, text) in pieces.into_iter().zip(&lowered) {
-                let min_len = if cut(piece, text) {
-                    2
-                } else if whole_word {
-                    1
-                } else {
-                    3
-                };
-                if piece.len() < min_len {
-                    return None;
-                }
-                if !texts.iter().any(|kept| kept == piece) {
-                    texts.push(piece.to_owned());
-                }
-            }
-            // Classes that the case fold freed from the budget spell out one
-            // term per member; their shared prefix asks once. Whole words
-            // that fit the term limit stay whole, since a word search can
-            // answer them.
-            if !whole_word || texts.len() > LOOKUP_TERM_LIMIT {
-                if let Some(prefix) = shared_lookup_prefix(&texts) {
-                    texts = vec![prefix];
-                    whole_word = false;
-                }
-            }
-        } else if ascii {
-            let mut folded = Vec::new();
-            for text in &texts {
-                let text = text.to_ascii_lowercase();
-                if !folded.contains(&text) {
-                    folded.push(text);
-                }
-            }
-            if folded.len() < texts.len() {
-                texts = folded;
-                ignore_case = true;
+        }
+    } else if ascii {
+        let mut folded = Vec::new();
+        for text in &texts {
+            let text = text.to_ascii_lowercase();
+            if !folded.contains(&text) {
+                folded.push(text);
             }
         }
+        if folded.len() < texts.len() {
+            texts = folded;
+            ignore_case = true;
+        }
+    }
+    if let Some(hir) = prefix_of {
         if !whole_word && texts.len() > 1 {
             let shortest = texts.iter().map(String::len).min()?;
             if let Some(term) = shared_required_literal(hir, shortest) {
                 return Some((vec![term], false, ignore_case));
             }
         }
-        (texts.len() <= LOOKUP_TERM_LIMIT).then_some((texts, whole_word, ignore_case))
-    };
-    fold_lookup_classes(hir)
-        .and_then(|folded| extract(&folded, true))
-        .or_else(|| extract(hir, false))
+    }
+    (texts.len() <= LOOKUP_TERM_LIMIT
+        && (prefix_of.is_some() || texts.iter().all(|text| !text.contains(['\n', '\0']))))
+    .then_some((texts, whole_word, ignore_case))
 }
 
 // Only direct literals are required. Do not descend into optional groups,

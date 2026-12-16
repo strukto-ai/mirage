@@ -534,6 +534,7 @@ async def jq_generic(
     texts: list[str],
     ctx: Context,
     stream: ReadStreamFn,
+    read_many: Callable[[list[PathSpec]], Awaitable[None]] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Run one jq invocation; mirrors jqGeneric's (paths, texts, ctx).
 
@@ -549,6 +550,8 @@ async def jq_generic(
             gave it.
         ctx (Context): the invocation's context.
         stream (ReadStreamFn): chunk reader for one path.
+        read_many (Callable | None): offers the input files together once
+            the program compiles, unless -n leaves them to its program.
     """
     env, dispatch = ctx.env, dispatch_of(ctx)
     fl = FlagView(ctx.flags, spec=SPECS["jq"])
@@ -638,6 +641,8 @@ async def jq_generic(
     )
     # Each input opens when the loop first reads it, as jq opens its files
     # one after another, so -n never opens one its program does not read.
+    if read_many is not None and paths and not options.get("null_input"):
+        await read_many(paths)
     inputs = JqInputs([read_input(path) for path in operands])
     io = IOResult()
     return run_outputs(config, inputs, io), io

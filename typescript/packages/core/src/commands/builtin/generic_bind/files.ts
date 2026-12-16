@@ -14,7 +14,15 @@
 
 import type { WalkDeclinedError } from '../../../errors/types.ts'
 import { callsAs, currentCaller, sessionVisibility } from '../../../context/session_context.ts'
-import { eacces, eisdir, enoent, isDotWalkError, isEnoent, isFsError } from '../../../errors/fs.ts'
+import {
+  eacces,
+  eisdir,
+  enoent,
+  isConfirmedMissing,
+  isDotWalkError,
+  isEnoent,
+  isFsError,
+} from '../../../errors/fs.ts'
 import { ensureStream } from '../../../io/stream.ts'
 import { type ByteSource, IOResult } from '../../../io/types.ts'
 import { revisionFor } from '../../../observe/context.ts'
@@ -86,6 +94,12 @@ export interface CommandFiles {
    * fetches neither the copy nor anything from the backend.
    */
   readonly isWarm: (path: PathSpec) => Promise<boolean>
+  /**
+   * The stat the command's batch read took from the backend for a path, null
+   * for one it holds none of; ENOENT for a path it found missing. It sends
+   * nothing.
+   */
+  readonly batchStat: (path: PathSpec) => Promise<FileStat | null>
   readonly write: (path: PathSpec, data: ByteSource) => Promise<void>
   readonly append: (path: PathSpec, data: ByteSource) => Promise<void>
   readonly pwrite: (path: PathSpec, data: ByteSource, offset: number) => Promise<void>
@@ -104,7 +118,10 @@ export interface CommandFiles {
   ) => Promise<Record<string, number | string>>
   /** The first `n` lines; null when the file is to be read, as it is when the read cache holds it. */
   readonly firstLines: (path: PathSpec, n: number) => Promise<Uint8Array | null>
-  /** Offer resolved operands together before their individual opens. */
+  /**
+   * Offer resolved operands together before their individual opens, optionally
+   * for a line window alone, or for each file's stat alone (`firstLines: 0`).
+   */
   readonly readMany: (
     paths: readonly PathSpec[],
     options?: { firstLines?: number; lastLines?: number },
@@ -776,8 +793,9 @@ async function statRefusingDirs(files: CommandFiles, ctx: Context, p: PathSpec):
   try {
     st = await files.stat(p)
   } catch (e) {
-    if ((e as { code?: string }).code !== 'ENOENT' || isDotWalkError(e)) throw e
-    if (await isImplicitDir(files.readdir, p)) st = await landedOrDir(files, p)
+    if ((e as { code?: string }).code !== 'ENOENT' || isDotWalkError(e) || isConfirmedMissing(e, p))
+      throw e
+    if (await isImplicitDir(files.readdir, p, e)) st = await landedOrDir(files, p)
     else if (isNamespaceDir(ctx, p)) throw eisdir(p)
     else throw e
   }
@@ -844,7 +862,9 @@ export function statSize(files: CommandFiles): (p: PathSpec) => Promise<number |
  * old, so the size is checked against a stat that asks the backend now
  * (`fresh`), and a file whose size moved since the listing is read: whether
  * that read serves the listed version (a GitHub blob the listing named) or the
- * current one, it is what the command counts. Mirrors Python's `file_size`.
+ * current one, it is what the command counts. A stat the command's batch read
+ * took from the backend (`batchStat`) is that check already. Mirrors Python's
+ * `file_size`.
  */
 export function fileSize(
   files: CommandFiles,
@@ -855,14 +875,15 @@ export function fileSize(
     if (READINGS.get(ctx)?.stream != null || (opened && crossesMounts(ctx))) return null
     if (revisionFor(p.virtual) !== null) return null
     if (await files.isWarm(p)) return null
-    const st = await statRefusingDirs(files, ctx, p)
+    const held = await files.batchStat(p)
+    const st = held ?? (await statRefusingDirs(files, ctx, p))
     if (
       st.type !== FileType.FILE ||
       st.size === null ||
       (st.mode !== null && (!opened || st.size === 0))
     )
       return null
-    if (ctx.vfs === undefined) return st.size
+    if (held !== null || ctx.vfs === undefined) return st.size
     const [now] = await ctx.vfs.dispatch('stat', p, [], { fresh: true })
     return now instanceof FileStat && now.size === st.size ? st.size : null
   }
@@ -1024,9 +1045,18 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
   // size from its stat, warm or not.
   const isWarm = async (path: PathSpec): Promise<boolean> => {
     if (crossing) return false
-    if (offered?.paths.has(path.virtual) === true && offered.candidatesCurrent(path)) return true
+    if (
+      offered !== null &&
+      prefix === undefined &&
+      suffix === undefined &&
+      offered.paths.has(path.virtual) &&
+      offered.candidatesCurrent(path)
+    )
+      return true
     return (await call('read', path, [], { filetype: null, warm: true })) === true
   }
+  const batchStat = async (path: PathSpec): Promise<FileStat | null> =>
+    offered === null ? null : offered.stat(path)
   const answers = (name: string): boolean =>
     (name === 'read_range' || name === 'search_files' || name === 'read_many') &&
     reading?.stream != null
@@ -1053,6 +1083,7 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
     readdir,
     read,
     isWarm: guard(isWarm),
+    batchStat: guard(batchStat),
     write: guard(async (path: PathSpec, data: ByteSource) => {
       await call('write', path, [data])
     }),
@@ -1103,7 +1134,7 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
           first_lines: options?.firstLines,
           last_lines: options?.lastLines,
         })) as FileBatch | null
-        if (batch !== null && batch.paths.size > 0) {
+        if (batch !== null) {
           offered = batch
           prefix = options?.firstLines
           suffix = options?.lastLines

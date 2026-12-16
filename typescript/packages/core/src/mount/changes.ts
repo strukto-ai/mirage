@@ -24,6 +24,10 @@ import { rstripSlash } from '../utils/slash.ts'
  */
 export const SERVED_BY = createAsyncContext<string>()
 
+const EXPIRED_PATHS = 128
+const EXPIRED_PATH_BYTES = 64 * 1024
+const ENC = new TextEncoder()
+
 /**
  * Whether a change at `path` reaches what is under `prefix`: it is the prefix,
  * under it, or above it.
@@ -34,20 +38,35 @@ function overlaps(path: string, prefix: string): boolean {
   return a === b || b.startsWith(`${a}/`) || a.startsWith(`${b}/`)
 }
 
+/** The deepest directory at or above both paths, '' when only the root is shared. */
+function sharedDir(a: string, b: string): string {
+  const left = a.split('/')
+  const right = b.split('/')
+  let shared = 0
+  while (shared < left.length && shared < right.length && left[shared] === right[shared]) {
+    shared += 1
+  }
+  return left.slice(0, shared).join('/')
+}
+
 /**
  * The file changes of the last `window` seconds, each with the machine whose
  * served mount made it, so a machine whose kernel keeps what its mounts
  * answered that long starts a program only once nothing another made there
  * may still be held. Each change is numbered as it is noted, so a reader that
  * took `count` before reading files asks `reachedSince` whether one has
- * reached them since. Mirrors Python's `RecentChanges`.
+ * reached them since. A bounded path history keeps older changes for
+ * readers beyond that window. Every retained change predates all
+ * changes still in the window. Mirrors Python's `RecentChanges`.
  */
 export class RecentChanges {
-  // Oldest first; those before `head` are past the window, dropped in one
-  // slice once they make up half the list, so a write never shifts the rest.
-  private changes: [number, string | null, string, number][] = []
+  // Oldest first; slots before `head` are emptied as changes expire and
+  // dropped in one slice once they make up half the list.
+  private changes: ([number, string | null, string, number] | undefined)[] = []
   private head = 0
   private noted = 0
+  private readonly expired = new Map<string, [number, number]>()
+  private expiredBytes = 0
   private forgotten = 0
   private readonly watchers = new Set<(path: string, by: string | null) => void>()
 
@@ -74,7 +93,7 @@ export class RecentChanges {
    */
   note(path: string): void {
     const now = this.clock.monotonic()
-    this.forget(now)
+    this.expire(now)
     const by = asyncContextIsolatesTasks ? (SERVED_BY.getStore() ?? null) : null
     this.noted += 1
     this.changes.push([now, by, path, this.noted])
@@ -83,21 +102,26 @@ export class RecentChanges {
 
   /**
    * Whether a change noted after the first `count` reached one of `paths`: it
-   * is the path, a directory above it or a file below it. Also true once such
-   * a change has been forgotten, which leaves nothing to tell that it did not.
+   * is the path, a directory above it or a file below it. Expired changes keep
+   * their newest sequence per path. Past the bound, the oldest merges into the
+   * deepest directory it shares with another, and one that shares only the
+   * root counts against every path.
    *
    * @param count `count` as the reader took it.
    * @param paths the virtual paths read.
    */
   reachedSince(count: number, paths: readonly string[]): boolean {
     if (this.noted === count) return false
-    this.forget(this.clock.monotonic())
+    this.expire(this.clock.monotonic())
     if (this.forgotten > count) return true
     for (let i = this.changes.length - 1; i >= this.head; i -= 1) {
       const change = this.changes[i]
       if (change === undefined || change[3] <= count) return false
       const path = change[2]
       if (paths.some((p) => overlaps(path, p))) return true
+    }
+    for (const [path, [number]] of this.expired) {
+      if (number > count && paths.some((p) => overlaps(path, p))) return true
     }
     return false
   }
@@ -137,9 +161,12 @@ export class RecentChanges {
     signal?: AbortSignal,
   ): Promise<void> {
     const now = this.clock.monotonic()
-    this.forget(now)
+    this.expire(now)
     let last: number | null = null
-    for (const [at, by, path] of this.changes.slice(this.head)) {
+    for (let i = this.head; i < this.changes.length; i += 1) {
+      const change = this.changes[i]
+      if (change === undefined) continue
+      const [at, by, path] = change
       if (by === machine) continue
       for (const [prefix, since] of served) {
         if (at >= since && overlaps(path, prefix)) {
@@ -153,15 +180,74 @@ export class RecentChanges {
     await abortable(this.clock.sleep(last + this.window - now), signal)
   }
 
-  private forget(now: number): void {
+  private expire(now: number): void {
     let first = this.changes[this.head]
     while (first !== undefined && first[0] <= now - this.window) {
-      this.forgotten = first[3]
+      this.retainExpired(rstripSlash(first[2]), first[3])
+      this.changes[this.head] = undefined
       this.head += 1
       first = this.changes[this.head]
     }
     if (this.head * 2 < this.changes.length) return
     this.changes = this.changes.slice(this.head)
     this.head = 0
+  }
+
+  private retainExpired(path: string, number: number): void {
+    if (path === '' || path.length > EXPIRED_PATH_BYTES) {
+      this.forgotten = Math.max(this.forgotten, number)
+      return
+    }
+    const size = ENC.encode(path).byteLength
+    if (size > EXPIRED_PATH_BYTES) {
+      this.forgotten = Math.max(this.forgotten, number)
+      return
+    }
+    this.keepExpired(path, number, size)
+    while (this.expired.size > EXPIRED_PATHS || this.expiredBytes > EXPIRED_PATH_BYTES) {
+      this.foldOldest()
+    }
+  }
+
+  private keepExpired(path: string, number: number, size: number): void {
+    const previous = this.expired.get(path)
+    let kept = number
+    if (previous !== undefined) {
+      this.expiredBytes -= previous[1]
+      this.expired.delete(path)
+      kept = Math.max(number, previous[0])
+    }
+    this.expired.set(path, [kept, size])
+    this.expiredBytes += size
+  }
+
+  /**
+   * Merge the oldest retained path with the one it shares the deepest
+   * directory with, into that directory, which a later change under either
+   * still reaches; one that shares only the root is forgotten.
+   */
+  private foldOldest(): void {
+    const first = this.expired.entries().next()
+    if (first.done === true) return
+    const [oldest, [number, size]] = first.value
+    this.expired.delete(oldest)
+    this.expiredBytes -= size
+    let partner: string | null = null
+    let shared = ''
+    for (const other of this.expired.keys()) {
+      const common = sharedDir(oldest, other)
+      if (common.length > shared.length) {
+        partner = other
+        shared = common
+      }
+    }
+    const merged = partner === null ? undefined : this.expired.get(partner)
+    if (partner === null || merged === undefined) {
+      this.forgotten = Math.max(this.forgotten, number)
+      return
+    }
+    this.expired.delete(partner)
+    this.expiredBytes -= merged[1]
+    this.keepExpired(shared, Math.max(number, merged[0]), ENC.encode(shared).byteLength)
   }
 }

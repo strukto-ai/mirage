@@ -1035,10 +1035,15 @@ def test_the_two_inline_lua_copies_are_byte_identical():
     ).read_text()
     copies = {}
     for match in re.finditer(
-        r"const ([A-Z_]+)\s*=\s*(?:([A-Z_]+)\s*\+\s*)?`([^`]*)`", source
+        r"const ([A-Z_]+)\s*=\s*((?:[A-Z_]+\s*\+\s*)*)`([^`]*)`", source
     ):
-        name, parent, body = match.groups()
-        copies[name] = (copies[parent] if parent else "") + body
+        name, parents, body = match.groups()
+        copies[name] = (
+            "".join(
+                copies[parent] for parent in re.findall(r"[A-Z_]+", parents)
+            )
+            + body
+        )
     originals = {
         name[1:]: value
         for name, value in vars(redis_index).items()
@@ -1606,11 +1611,8 @@ async def test_generation_tokens_are_drawn_from_the_id_source():
     try:
         await store.invalidate()
         expected = SeededIdSource(5)
-        assert (
-            await client.get(f"ids:{GENERATION_KEY}-observation")
-            == expected.uuid7()
-        )
         assert await client.get(f"ids:{GENERATION_KEY}") == expected.uuid7()
+        assert await store.refill_token() == f"{expected.uuid7()}:0"
     finally:
         await client.aclose()
 

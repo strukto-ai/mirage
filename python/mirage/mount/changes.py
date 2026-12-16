@@ -23,6 +23,9 @@ from mirage.utils.clock import Clock
 # requests changed.
 SERVED_BY: ContextVar[str | None] = ContextVar("served_by", default=None)
 
+EXPIRED_PATHS = 128
+EXPIRED_PATH_BYTES = 64 * 1024
+
 
 def _overlaps(path: str, prefix: str) -> bool:
     """Whether a change at ``path`` reaches what is under ``prefix``: it
@@ -36,13 +39,31 @@ def _overlaps(path: str, prefix: str) -> bool:
     return a == b or b.startswith(a + "/") or a.startswith(b + "/")
 
 
+def _shared_dir(a: str, b: str) -> str:
+    """The deepest directory at or above both paths, "" when only the
+    root is shared.
+
+    Args:
+        a (str): a path without a trailing slash.
+        b (str): another path without a trailing slash.
+    """
+    shared: list[str] = []
+    for left, right in zip(a.split("/"), b.split("/"), strict=False):
+        if left != right:
+            break
+        shared.append(left)
+    return "/".join(shared)
+
+
 class RecentChanges:
     """The file changes of the last ``window`` seconds, each with the
     machine whose served mount made it, so a machine whose kernel keeps
     what its mounts answered that long starts a program only once nothing
     another made there may still be held. Each change is numbered as it
     is noted, so a reader that took ``count`` before reading files asks
-    ``reached_since`` whether one has reached them since.
+    ``reached_since`` whether one has reached them since. A bounded
+    path history keeps older changes for readers beyond that window.
+    Every retained change predates all changes still in the window.
 
     Args:
         clock (Clock): the workspace's clock.
@@ -55,6 +76,8 @@ class RecentChanges:
         self._changes: deque[tuple[float, str | None, str, int]] = deque()
         self._watchers: set[Callable[[str, str | None], None]] = set()
         self._count = 0
+        self._expired: dict[str, tuple[int, int]] = {}
+        self._expired_bytes = 0
         self._forgotten = 0
 
     @property
@@ -69,7 +92,7 @@ class RecentChanges:
             path (str): the virtual path changed; ``/`` for every mount.
         """
         now = self._clock.monotonic()
-        self._forget(now)
+        self._expire(now)
         by = SERVED_BY.get()
         self._count += 1
         self._changes.append((now, by, path, self._count))
@@ -79,8 +102,10 @@ class RecentChanges:
     def reached_since(self, count: int, paths: Iterable[str]) -> bool:
         """Whether a change noted after the first ``count`` reached one of
         ``paths``: it is the path, a directory above it or a file below
-        it. Also True once such a change has been forgotten, which leaves
-        nothing to tell that it did not.
+        it. Expired changes keep their newest sequence per path. Past
+        the bound, the oldest merges into the deepest directory it shares
+        with another, and one that shares only the root counts against
+        every path.
 
         Args:
             count (int): ``count`` as the reader took it.
@@ -88,7 +113,7 @@ class RecentChanges:
         """
         if self._count == count:
             return False
-        self._forget(self._clock.monotonic())
+        self._expire(self._clock.monotonic())
         if self._forgotten > count:
             return True
         wanted = tuple(paths)
@@ -97,7 +122,10 @@ class RecentChanges:
                 return False
             if any(_overlaps(path, p) for p in wanted):
                 return True
-        return False
+        return any(
+            number > count and any(_overlaps(path, p) for p in wanted)
+            for path, (number, _) in self._expired.items()
+        )
 
     def watch(
         self, listener: Callable[[str, str | None], None]
@@ -138,7 +166,7 @@ class RecentChanges:
             machine (str): the machine, whose own changes do not count.
         """
         now = self._clock.monotonic()
-        self._forget(now)
+        self._expire(now)
         last = max(
             (
                 at
@@ -154,6 +182,54 @@ class RecentChanges:
         if last is not None:
             await self._clock.sleep(last + self._window - now)
 
-    def _forget(self, now: float) -> None:
+    def _expire(self, now: float) -> None:
         while self._changes and self._changes[0][0] <= now - self._window:
-            self._forgotten = self._changes.popleft()[3]
+            _, _, path, number = self._changes.popleft()
+            self._retain_expired(path.rstrip("/"), number)
+
+    def _retain_expired(self, path: str, number: int) -> None:
+        if not path or len(path) > EXPIRED_PATH_BYTES:
+            self._forgotten = max(self._forgotten, number)
+            return
+        size = len(path.encode("utf-8", "surrogatepass"))
+        if size > EXPIRED_PATH_BYTES:
+            self._forgotten = max(self._forgotten, number)
+            return
+        self._keep_expired(path, number, size)
+        while (
+            len(self._expired) > EXPIRED_PATHS
+            or self._expired_bytes > EXPIRED_PATH_BYTES
+        ):
+            self._fold_oldest()
+
+    def _keep_expired(self, path: str, number: int, size: int) -> None:
+        previous = self._expired.pop(path, None)
+        if previous is not None:
+            self._expired_bytes -= previous[1]
+            number = max(number, previous[0])
+        self._expired[path] = (number, size)
+        self._expired_bytes += size
+
+    def _fold_oldest(self) -> None:
+        """Merge the oldest retained path with the one it shares the
+        deepest directory with, into that directory, which a later change
+        under either still reaches; one that shares only the root is
+        forgotten."""
+        oldest = next(iter(self._expired))
+        number, size = self._expired.pop(oldest)
+        self._expired_bytes -= size
+        partner, shared = None, ""
+        for other in self._expired:
+            common = _shared_dir(oldest, other)
+            if len(common) > len(shared):
+                partner, shared = other, common
+        if partner is None:
+            self._forgotten = max(self._forgotten, number)
+            return
+        merged, merged_size = self._expired.pop(partner)
+        self._expired_bytes -= merged_size
+        self._keep_expired(
+            shared,
+            max(number, merged),
+            len(shared.encode("utf-8", "surrogatepass")),
+        )

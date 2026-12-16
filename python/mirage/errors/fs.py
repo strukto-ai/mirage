@@ -103,6 +103,51 @@ def enoent(path: str | PathSpec) -> FileNotFoundError:
     return _stamped(FileNotFoundError, FsCondition.ENOENT, path)
 
 
+class MissingPathError(FileNotFoundError):
+    """The requested backend key holds no file or explicit or implicit directory.
+
+    ``read`` and ``stat`` raise it, and ``read_many`` yields it as the row
+    of a requested path.
+
+    Args:
+        path (PathSpec): the scoped path passed to read, stat or read_many.
+    """
+
+    def __init__(self, path: PathSpec) -> None:
+        super().__init__(
+            posix_errno(FsCondition.ENOENT),
+            posix_phrase(FsCondition.ENOENT),
+            path.virtual,
+        )
+        self.path = path
+
+
+class _ConfirmedMissing(FileNotFoundError):
+    current: Callable[[], bool]
+
+
+def confirm_missing(
+    path: PathSpec, current: Callable[[], bool]
+) -> FileNotFoundError:
+    """Carry a dispatcher-validated absence as ENOENT."""
+    exc = _stamped(_ConfirmedMissing, FsCondition.ENOENT, path)
+    exc.current = current
+    return exc
+
+
+def is_confirmed_missing(exc: BaseException | None, path: PathSpec) -> bool:
+    """Whether the dispatcher's proof still applies to this exact operand."""
+    return (
+        isinstance(exc, _ConfirmedMissing)
+        and exc.filename == path.virtual
+        and path.resolved
+        and path.walk_error is None
+        and path.dotted is None
+        and not path.raw_path.endswith("/")
+        and exc.current()
+    )
+
+
 def ebadf(path: str | PathSpec, unopened: bool = False) -> BadDescriptorError:
     """EBADF: a read from a descriptor that is closed or write-only.
 

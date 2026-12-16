@@ -77,7 +77,7 @@ from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagBag, FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.errors.constants import FS_ERRORS, WALK_ERRORS
-from mirage.errors.fs import walk_refusal
+from mirage.errors.fs import is_confirmed_missing, walk_refusal
 from mirage.errors.types import WalkLimitError
 from mirage.io.errors import PipeClosed
 from mirage.io.stream import OutputStream, close_quietly, yield_bytes
@@ -966,6 +966,8 @@ async def _search_single(
         try:
             s = await st(p.virtual)
         except WALK_ERRORS as exc:
+            if is_confirmed_missing(exc, p):
+                return _refused(walk_error_line(p.raw_path, exc), f)
             try:
                 await rd(p.virtual)
                 return None
@@ -1353,6 +1355,9 @@ async def _looked_up(
     try:
         s = await st(p.virtual)
     except WALK_ERRORS as exc:
+        if is_confirmed_missing(exc, p):
+            warnings.append(walk_error_line(p.raw_path, exc, several))
+            return None
         try:
             # A directory that exists only because mounts sit under it
             # answers readdir but not stat.

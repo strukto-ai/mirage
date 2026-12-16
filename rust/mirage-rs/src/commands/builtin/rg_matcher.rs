@@ -2748,6 +2748,73 @@ mod tests {
     }
 
     #[test]
+    fn every_match_contains_a_lookup_fragment() {
+        let default = rg_matcher::Options::default();
+        let caseless = rg_matcher::Options {
+            ignore_case: true,
+            ..default
+        };
+        for (pattern, input, options, count) in [
+            ("no.show|needle.xy", "noXshow needleXxy", default, 2),
+            ("no.show|needle.xy", "NoXſhow NEEDLEYxy", caseless, 2),
+            ("(no.)?show", "show noXshow", default, 2),
+            ("(?i:alphaΣ)", "ALPHAσ alphaς", default, 2),
+            ("no.kitten", "noXKitten", caseless, 1),
+            (
+                "no.show|needle",
+                "noXshow needle pre-noXshowbad",
+                rg_matcher::Options {
+                    whole_word: true,
+                    ..default
+                },
+                2,
+            ),
+            (
+                "no.show|needle",
+                "noXshow\nneedle\nxnoYshow\n",
+                rg_matcher::Options {
+                    line_regexp: true,
+                    ..default
+                },
+                2,
+            ),
+            (
+                "no.show|needle",
+                "noXshow\nneedle",
+                rg_matcher::Options {
+                    multiline: true,
+                    ..default
+                },
+                2,
+            ),
+        ] {
+            let program =
+                rg_matcher::Program::with_options(&[pattern.to_owned()], options).unwrap();
+            let hints = program.required_terms.clone().expect("fragment terms");
+            assert!(!hints.whole_word);
+            let mut search = program.start(input.as_bytes().to_vec(), true);
+            while !search.step(&program, &mut 1) {}
+            assert_eq!(search.matches().len(), count, "{pattern}: {input:?}");
+            for found in search.matches() {
+                let text = &search.haystack()[found.start..found.end];
+                assert!(
+                    hints.texts.iter().any(|term| {
+                        text.windows(term.len()).any(|piece| {
+                            if hints.ignore_case {
+                                piece.eq_ignore_ascii_case(term.as_bytes())
+                            } else {
+                                piece == term.as_bytes()
+                            }
+                        })
+                    }),
+                    "{pattern}: no fragment in {:?}",
+                    String::from_utf8_lossy(text)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn caseless_backend_hints_cut_at_s_and_k() {
         let options = rg_matcher::Options {
             ignore_case: true,
@@ -2921,9 +2988,16 @@ mod tests {
                 Some((vec!["f00"], false)),
             ),
             ("(?i:alpha|.*)", rg_matcher::Options::default(), None),
-            ("(?i:alphaΣ)", rg_matcher::Options::default(), None),
-            (r"(?i-u:alpha\xFF)", rg_matcher::Options::default(), None),
-            ("[ab]{5}", rg_matcher::Options::default(), None),
+            (
+                "(?i:alphaΣ)",
+                rg_matcher::Options::default(),
+                Some((vec!["alpha"], false)),
+            ),
+            (
+                r"(?i-u:alpha\xFF)",
+                rg_matcher::Options::default(),
+                Some((vec!["alph"], false)),
+            ),
             ("(?i:s{5})", rg_matcher::Options::default(), None),
             (
                 "(?i:needleds{5})",
@@ -2953,6 +3027,13 @@ mod tests {
         assert!(!hints.whole_word);
         assert!(hints.ignore_case);
         assert!(hints.texts.iter().all(|text| text.len() < 101));
+        // Past the term limit, the prefixes give way to the fragments that fit.
+        let program =
+            rg_matcher::Program::with_options(&["[ab]{5}".to_owned()], Default::default()).unwrap();
+        let hints = program.required_terms.unwrap();
+        assert_eq!(hints.texts.len(), 16);
+        assert!(hints.texts.iter().all(|text| text.len() == 4));
+        assert!(!hints.whole_word && !hints.ignore_case);
     }
 
     #[test]

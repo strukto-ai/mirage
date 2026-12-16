@@ -12,12 +12,15 @@ Return files in any order. Mirage handles ordering and headers.
 
 | Command | Bytes to return for each path |
 | --- | --- |
-| `cat a b`, `wc -w a b` | The whole file |
+| `cat a b`, `wc -w a b`, `jq . a b` | The whole file |
 | `head -n 3 a b` | First three lines (`first_lines=3`) |
 | `tail -n 5 a b` | Last five lines (`last_lines=5`) |
+| `wc -c a b`, `stat a b`, `ls a b` | No bytes (`first_lines=0`) |
 
 Yield `FileRead(path, data)` for each regular file. Optional `stat`
-describes the whole file, even for previews.
+describes the whole file, even for previews. With `first_lines=0`, only
+`stat` is used, so a row without one counts as omitted. A path whose stat
+the workspace already holds from a listing is left out of that request.
 
 <Accordion title="Run the example">
   This RAM mount serves two UTF-8 notes in one batch.
@@ -111,8 +114,41 @@ describes the whole file, even for previews.
   ```
 </Accordion>
 
-Omit a path for normal reads and errors. Use empty bytes for an empty
-file. Return `None` (`null`) before streaming to decline the batch.
+Omit any path to leave it to ordinary reads and errors. Use empty bytes for
+an empty file. To decline the batch, return `None` (`null`) instead of an
+iterator. An async generator can omit all rows by returning early.
+
+### Confirm a missing path
+
+A database can confirm that `notes/a` is missing when it finds neither an
+exact entry at `notes/a` nor any keys under `notes/a/`. Build
+`MissingPathError` from the `PathSpec` the call received. The workspace
+checks its own namespace and policy before skipping further probes. The
+shell reports the usual missing-file error.
+
+<Tabs>
+  <Tab title="Python" icon="/images/python-logo.svg">
+    ```python
+    from mirage import MissingPathError
+    ```
+
+    In `read_many`, use `yield MissingPathError(path)` and continue the
+    batch. In `read` or `stat`, use `raise MissingPathError(path)`.
+  </Tab>
+  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+    ```typescript
+    import { MissingPathError } from '@struktoai/mirage-node'
+    ```
+
+    In `readMany`, declare the return type as
+    `AsyncIterable<FileRead | MissingPathError>` and use
+    `yield new MissingPathError(path)` to continue the batch. In `read` or
+    `stat`, use `throw new MissingPathError(path)`.
+  </Tab>
+</Tabs>
+
+If the database checked only the exact key, omit the batch row or raise
+the ordinary missing-file error so the workspace can check for a directory.
 
 ## One file
 
@@ -129,8 +165,10 @@ Preserve line endings. `head` and `tail` count a final unterminated line.
 <Accordion title="Which flags change the read?">
   - `head` and `tail` default to 10 lines. Byte counts (`-c`), NUL delimiters
     (`-z`), `head -n -N` and `tail -n +N` skip line previews.
-  - `wc -c` asks for sizes. `wc -l` prefers `line_count`. Standard input
-    and `wc --files0-from` skip `read_many`.
+  - `wc -c` asks for sizes, in one `first_lines=0` request for several
+    files. `wc -l` prefers `line_count`. Standard input and
+    `wc --files0-from` skip `read_many`.
+  - `jq -n` skips `read_many`, since its program may not read the files.
   - `follow(path, n, interval)` streams the last `n` lines, then new lines.
     `-n 0` skips old lines. Poll every `interval` seconds (default 1).
     If the stream ends, `tail -f` exits 1.

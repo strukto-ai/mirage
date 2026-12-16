@@ -790,7 +790,7 @@ async def test_rejected_warm_still_resolves_a_backend_id():
 
     async def retire_refill(path, entry=None):
         rows = await original(path, entry)
-        await index.invalidate_missing(["/unrelated/new"])
+        await index.invalidate_missing(["/f/new"])
         return rows
 
     folders.readdir = retire_refill
@@ -811,7 +811,7 @@ async def test_a_rejected_complete_listing_answers_a_miss_without_relisting():
 
     async def retire_refill(path, entry=None):
         rows = await original(path, entry)
-        await index.invalidate_missing(["/unrelated/new"])
+        await index.invalidate_missing(["/f/new"])
         return rows
 
     folders.readdir = retire_refill

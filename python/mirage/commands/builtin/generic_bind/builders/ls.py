@@ -16,13 +16,16 @@
 from functools import partial
 
 from mirage.accessor.base import Accessor
-from mirage.commands.builtin.generic.ls import facts, ls_generic, ls_options
+from mirage.commands.builtin.generic.ls import (
+    facts,
+    ls_generic,
+    parse_program_flags,
+    stat_needed,
+)
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.builtin.utils.tree import tree_walk
 from mirage.commands.config import CommandFn, Context
-from mirage.commands.spec import SPECS
-from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -34,7 +37,7 @@ def _listing(program: str) -> CommandFn:
         texts: list[str],
         ctx: Context,
     ) -> tuple[ByteSource | None, IOResult]:
-        options = ls_options(ctx.flags, ctx.env, program)
+        flags = parse_program_flags(ctx.flags, ctx.env, program)
         files = command_files(ctx, paths)
         if not paths:
             paths = [
@@ -46,16 +49,23 @@ def _listing(program: str) -> CommandFn:
                 )
             ]
         resolved = await files.resolve_glob(paths)
-        # Only -R reads whole subtrees; a plain listing reads one level.
+        if len(resolved) > 1:
+            await files.read_many(resolved, first_lines=0)
         readdir, stat = tree_walk(
-            files.read_tree,
+            files.read_tree if stat_needed(flags) else None,
             files.readdir,
             files.stat,
-            FlagView(ctx.flags, spec=SPECS["ls"]).as_bool("recursive")
-            and files.answers("read_tree"),
+            flags.recursive and files.answers("read_tree"),
         )
         return await ls_generic(
-            resolved, list(texts), ctx, readdir, stat, options, program
+            resolved,
+            list(texts),
+            ctx,
+            readdir,
+            stat,
+            flags.keyword_args(),
+            program,
+            files.batch_stat,
         )
 
     return listing

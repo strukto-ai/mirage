@@ -20,7 +20,7 @@ import { commandFiles, resolveOrEmpty } from '../files.ts'
 const stat: CommandFn = async (_accessor, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
-  return statGeneric(resolved, ctx, files.stat)
+  return statGeneric(resolved, ctx, files.stat, files.readMany)
 }
 
 export const BUILDER: GenericCommand = {

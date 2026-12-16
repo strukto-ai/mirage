@@ -93,22 +93,34 @@ describe.skipIf(skip)('RedisIndexCacheStore', () => {
     return (store as unknown as { client: () => Promise<RedisClientLike> }).client()
   }
 
-  it.each([false, true])(
-    'eviction cannot revive an observation token (repeat=%s)',
-    async (repeat) => {
-      const client = await redis()
-      const key = `${prefix}${GENERATION_KEY}-observation`
-      await client.del(key)
+  // A refill naming every child observed since its ticket is kept until
+  // either observation key is evicted, which no later observation revives.
+  it.each([
+    [false, null],
+    [true, null],
+    [false, '-observations'],
+    [true, '-observations'],
+    [false, '-observed'],
+    [true, '-observed'],
+  ] as const)(
+    'eviction cannot revive an observation token (repeat=%s, evicted %s)',
+    async (repeat, evicted) => {
       await store.setDir('/dir', [])
       if (repeat) await store.invalidateMissing(['/dir/first'])
       const ticket = await store.refillToken()
       await store.invalidateMissing(['/dir/new'])
-      await client.del(key)
+      if (evicted !== null) await (await redis()).del(`${prefix}${GENERATION_KEY}${evicted}`)
       if (repeat) await store.invalidateMissing(['/dir/another'])
-      expect(await store.refillDir('/dir', [], ticket)).toBe(null)
+      const names = repeat ? ['another', 'new'] : ['new']
+      const listed = names.map((name): [string, FileStat] => [name, entry(name, name)])
+      if (evicted === null) {
+        expect(await store.refillDir('/dir', listed, ticket)).toEqual([])
+        return
+      }
+      expect(await store.refillDir('/dir', listed, ticket)).toBe(null)
       const fresh = await store.refillToken()
       expect(fresh).not.toBe(ticket)
-      expect(await store.refillDir('/dir', [], fresh)).toEqual([])
+      expect(await store.refillDir('/dir', listed, fresh)).toEqual([])
     },
   )
 
@@ -1381,8 +1393,13 @@ describe('Redis client protocol', () => {
     })
     await store.invalidate()
     const expected = new SeededIdSource(5)
-    expect(value.set).toHaveBeenCalledWith(`ids:${GENERATION_KEY}-observation`, expected.uuid7())
+    expect(value.del).toHaveBeenCalledWith([
+      `ids:${GENERATION_KEY}-observations`,
+      `ids:${GENERATION_KEY}-observed`,
+    ])
     expect(value.set).toHaveBeenCalledWith(`ids:${GENERATION_KEY}`, expected.uuid7())
+    await store.refillToken()
+    expect(vi.mocked(value.eval).mock.calls.at(-1)?.[1].arguments).toEqual([expected.uuid7()])
   })
 
   it.each([0, 1])('conditional replacement passes exact wire bytes to CAS: %s', async (result) => {

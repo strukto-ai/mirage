@@ -26,7 +26,13 @@ import {
   type ReaddirFn,
   type ReadStreamFn,
 } from '../../../types.ts'
-import { enoent, isFsError, isWalkError, walkRefusal } from '../../../errors/fs.ts'
+import {
+  enoent,
+  isConfirmedMissing,
+  isFsError,
+  isWalkError,
+  walkRefusal,
+} from '../../../errors/fs.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import { WalkLimitError } from '../../../errors/types.ts'
 import { specOf } from '../../spec/builtins.ts'
@@ -758,6 +764,7 @@ async function searchSingle(
       s = await st(p.virtual)
     } catch (err) {
       if (!isWalkError(err)) throw err
+      if (isConfirmedMissing(err, p)) return refused(walkErrorLine(p.rawPath, err), f)
       try {
         await rd(p.virtual)
         return null
@@ -1050,6 +1057,10 @@ async function lookedUp(
     s = await st(p.virtual)
   } catch (err) {
     if (!isWalkError(err)) throw err
+    if (isConfirmedMissing(err, p)) {
+      warnings.push(walkErrorLine(p.rawPath, err, several))
+      return null
+    }
     try {
       // A directory that exists only because mounts sit under it answers
       // readdir but not stat.

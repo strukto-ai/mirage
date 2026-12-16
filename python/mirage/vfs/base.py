@@ -26,7 +26,7 @@ from pydantic import BaseModel
 
 from mirage.accessor.base import Accessor
 from mirage.cache.types import ConditionSupport, ReplaceRequest
-from mirage.errors.fs import enotsup
+from mirage.errors.fs import MissingPathError, enotsup
 from mirage.events.base import DeltaHook
 from mirage.io.stream import close_quietly
 from mirage.io.types import ByteSource, CommandOutput
@@ -372,6 +372,8 @@ class BaseVFS:
         sets ``reads_ranges`` also takes ``offset`` (the window's first
         byte) and ``size`` (its length, None through the end) keywords;
         the caller reads every other file whole and slices it.
+        Raise MissingPathError(path) only if the key also rules out a
+        directory, including one implied by deeper keys.
 
         Args:
             path (PathSpec): the file.
@@ -380,7 +382,10 @@ class BaseVFS:
 
     @vfs_call(effect=Effect.METADATA)
     async def stat(self, path: PathSpec) -> FileStat:
-        """Describe a path; raises FileNotFoundError when nothing is there.
+        """Describe a path or raise FileNotFoundError.
+
+        Raise MissingPathError(path) only if no file or directory exists,
+        including a directory implied by deeper keys.
 
         Args:
             path (PathSpec): the path.
@@ -560,12 +565,16 @@ class BaseVFS:
         *,
         first_lines: int | None = None,
         last_lines: int | None = None,
-    ) -> BatchStream[FileRead]:
+    ) -> BatchStream[FileRead | MissingPathError]:
         """Read regular files together, in any order.
 
-        Return None to decline. Omit individual paths to let ordinary reads
-        report their errors. Only return a line window when requested.
+        Return None to decline. Omit uncertain paths so ordinary reads
+        can report their errors. Yield MissingPathError(path) for a key
+        that holds no file or explicit or implicit directory. Only return
+        a line window when requested.
         Preserve line endings and count a final unterminated line.
+        ``first_lines=0`` asks for each file's stat alone: a row without
+        a stat answers nothing.
 
         Args:
             paths (Sequence[PathSpec]): requested files on this mount.

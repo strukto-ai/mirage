@@ -13,11 +13,14 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections.abc import AsyncIterator, Sequence
+from typing import Any
 
 import pytest
 
+from mirage import MissingPathError
 from mirage.errors.fs import enoent
-from mirage.types import FileRead, FileStat, FileType, PathSpec
+from mirage.policy import Policy, VfsContext, VfsResultContext
+from mirage.types import FileRead, FileStat, FileType, MountMode, PathSpec
 from mirage.vfs.base import BaseVFS
 from mirage.workspace import Workspace
 
@@ -34,6 +37,7 @@ class GroupedVFS(BaseVFS):
         self.issue = issue
         self.reads: list[str] = []
         self.stats: list[str] = []
+        self.listings: list[str] = []
         self.groups: list[tuple[list[str], int | None, int | None]] = []
         self.closed = 0
 
@@ -47,6 +51,7 @@ class GroupedVFS(BaseVFS):
         return FileStat(name=key, type=FileType.FILE, size=len(FILES[key]))
 
     async def readdir(self, path: PathSpec) -> list[FileStat]:
+        self.listings.append(path.vfs_path)
         if path.vfs_path:
             raise enoent(path)
         return [
@@ -66,18 +71,30 @@ class GroupedVFS(BaseVFS):
         *,
         first_lines: int | None = None,
         last_lines: int | None = None,
-    ) -> AsyncIterator[FileRead] | None:
+    ) -> AsyncIterator[FileRead | MissingPathError] | None:
         self.groups.append(
             ([p.vfs_path for p in paths], first_lines, last_lines)
         )
         if self.issue == "decline":
             return None
 
-        async def rows() -> AsyncIterator[FileRead]:
+        async def rows() -> AsyncIterator[FileRead | MissingPathError]:
             try:
                 for path in reversed(paths):
                     key = path.vfs_path
                     if key not in FILES:
+                        if self.issue == "missing":
+                            yield MissingPathError(path)
+                        elif self.issue == "duplicate_missing":
+                            yield MissingPathError(path)
+                            yield FileRead(path, b"")
+                        elif self.issue == "wrong_missing":
+                            yield MissingPathError(
+                                PathSpec.from_str_path(path.virtual, "wrong")
+                            )
+                        elif self.issue == "partial_missing":
+                            yield MissingPathError(path)
+                            raise enoent(path)
                         continue
                     data = FILES[key]
                     lines = data.splitlines(keepends=True)
@@ -85,6 +102,18 @@ class GroupedVFS(BaseVFS):
                         data = b"".join(lines[:first_lines])
                     if last_lines is not None:
                         data = b"".join(lines[-last_lines:])
+                    if self.issue == "bulky":
+                        yield FileRead(
+                            path,
+                            data,
+                            FileStat(
+                                name=key,
+                                type=FileType.FILE,
+                                size=len(FILES[key]),
+                                fingerprint="f" * (64 * 1024),
+                            ),
+                        )
+                        continue
                     if key == "b":
                         if self.issue == "omit":
                             continue
@@ -152,6 +181,32 @@ async def test_dropped_rows_fall_back(issue: str) -> None:
     assert vfs.closed == int(issue != "decline")
 
 
+@pytest.mark.parametrize(
+    ("line", "output"),
+    [
+        ("cat /db/a /db/b", "one\ntwo\nthree\nfour"),
+        ("wc -c /db/a /db/b", " 8 /db/a\n10 /db/b\n18 total\n"),
+    ],
+)
+async def test_a_batch_past_max_memory_falls_back(
+    line: str, output: str
+) -> None:
+    """A batch whose rows do not fit in what the workspace has left is
+    declined, so each file is read on its own as without one."""
+    vfs = GroupedVFS("bulky")
+    workspace = Workspace({"/db": vfs}, max_memory=32 * 1024)
+    try:
+        result = await workspace.shell(line)
+        assert (
+            await result.stdout_str(),
+            await result.stderr_str(),
+            result.exit_code,
+        ) == (output, "", 0)
+    finally:
+        await workspace.close()
+    assert len(vfs.groups) == 1 and vfs.closed == 1
+
+
 async def test_missing_path_and_declined_window() -> None:
     vfs = GroupedVFS("omit")
     result = await _run(vfs, "head -qn 1 /db/a /db/missing /db/b")
@@ -191,3 +246,208 @@ async def test_wc_uses_no_file_bodies(
     result = await _run(vfs, command)
     assert (result[0], result[2]) == (output, code)
     assert not vfs.groups and not vfs.reads
+
+
+@pytest.mark.parametrize("with_file", [True, False])
+async def test_missing_batch_needs_no_followup(with_file: bool) -> None:
+    vfs = GroupedVFS("missing")
+    operands = "/db/a /db/missing /db/missing" if with_file else "/db/missing"
+    stdout, stderr, status = await _run(vfs, f"cat {operands}")
+    assert stdout == ("one\ntwo\n" if with_file else "")
+    assert stderr == "cat: /db/missing: No such file or directory\n" * (
+        2 if with_file else 1
+    )
+    assert status == 1
+    keys = ["a", "missing"] if with_file else ["missing"]
+    assert vfs.groups == [(keys, None, None)]
+    assert not vfs.reads and not vfs.stats and not vfs.listings
+
+
+@pytest.mark.parametrize(
+    "issue", ["duplicate_missing", "wrong_missing", "partial_missing"]
+)
+async def test_ambiguous_missing_batch_falls_back(issue: str) -> None:
+    vfs = GroupedVFS(issue)
+    assert await _run(vfs, "cat /db/missing") == (
+        "",
+        "cat: /db/missing: No such file or directory\n",
+        1,
+    )
+    assert vfs.stats == ["missing"]
+    assert vfs.listings == [""]
+
+
+class ConfirmedVFS(GroupedVFS):
+    async def stat(self, path: PathSpec) -> FileStat:
+        try:
+            return await super().stat(path)
+        except FileNotFoundError:
+            raise MissingPathError(path) from None
+
+    async def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> bytes:
+        if path.vfs_path in FILES:
+            return await super().read(path, offset, size)
+        self.reads.append(path.vfs_path)
+        if path.vfs_path == "value":
+            return b"1\n"
+        raise MissingPathError(path)
+
+    async def search_files(self, scope: PathSpec, **kwargs: Any) -> None:
+        pytest.fail(f"unexpected search of {scope}")
+
+
+async def test_unconfirmed_miss_preserves_the_link_target() -> None:
+    ws = Workspace({"/db": (ConfirmedVFS(), MountMode.WRITE)})
+    try:
+        await ws.vfs.symlink("/db/link", "/db/missing")
+        with pytest.raises(FileNotFoundError) as error:
+            await ws.stat("/db/link")
+        assert error.value.filename == "/db/missing"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.parametrize(
+    ("issue", "stats"), [("missing", []), ("", ["p/a", "q/b", "r/c"])]
+)
+async def test_wc_uses_definitive_stat_without_listing_parents(
+    issue: str, stats: list[str]
+) -> None:
+    vfs = ConfirmedVFS(issue)
+    names = ["p/a", "q/b", "r/c"]
+    paths = " ".join(f"/db/{n}" for n in names)
+    out = await _run(vfs, f"wc -c {paths}")
+    assert out == (
+        "0 total\n",
+        "".join(f"wc: /db/{n}: No such file or directory\n" for n in names),
+        1,
+    )
+    assert vfs.groups == [(names, 0, None)]
+    assert vfs.stats == stats
+    assert not vfs.reads and not vfs.listings
+
+
+async def test_wc_takes_sizes_from_the_stat_batch() -> None:
+    vfs = GroupedVFS()
+    result = await _run(vfs, "wc -c /db/a /db/b /db/empty")
+    assert result == (
+        " 8 /db/a\n10 /db/b\n 0 /db/empty\n18 total\n",
+        "",
+        0,
+    )
+    assert vfs.groups == [(["a", "b", "empty"], 0, None)]
+    assert vfs.stats == ["b", "b"]
+    assert not vfs.reads and not vfs.listings
+
+
+@pytest.mark.parametrize(
+    ("command", "output", "error", "code"),
+    [
+        (
+            "stat -c '%n %s' /db/a /db/missing /db/empty",
+            "/db/a 8\n/db/empty 0\n",
+            "stat: cannot statx '/db/missing': No such file or directory\n",
+            1,
+        ),
+        (
+            "ls /db/a /db/missing /db/empty",
+            "/db/a\n/db/empty\n",
+            "ls: cannot access '/db/missing': No such file or directory\n",
+            2,
+        ),
+        (
+            "ls -d /db/a /db/missing /db/empty",
+            "/db/a\n/db/empty\n",
+            "ls: cannot access '/db/missing': No such file or directory\n",
+            2,
+        ),
+    ],
+)
+async def test_several_operands_share_one_stat_batch(
+    command: str, output: str, error: str, code: int
+) -> None:
+    vfs = ConfirmedVFS("missing")
+    assert await _run(vfs, command) == (output, error, code)
+    assert vfs.groups == [(["a", "missing", "empty"], 0, None)]
+    assert not vfs.stats and not vfs.listings and not vfs.reads
+
+
+async def test_stat_batch_leaves_out_listed_paths() -> None:
+    vfs = GroupedVFS()
+    result = await _run(vfs, "ls /db >/dev/null; stat -c %s /db/a /db/empty")
+    assert result == ("8\n0\n", "", 0)
+    assert vfs.listings == [""]
+    assert not vfs.groups and not vfs.stats
+
+
+@pytest.mark.parametrize(
+    ("issue", "command", "reads", "batched"),
+    [
+        ("", "jq . /db/p/a /db/q/b /db/r/c", ["p/a", "q/b", "r/c"], True),
+        ("missing", "jq . /db/p/a /db/q/b /db/r/c", [], True),
+        ("missing", "jq -n 1 /db/missing", [], False),
+        ("", "jq -n 'first(inputs)' /db/value /db/missing", ["value"], False),
+    ],
+)
+async def test_jq_learns_absence_only_from_demanded_reads(
+    issue: str, command: str, reads: list[str], batched: bool
+) -> None:
+    vfs = ConfirmedVFS(issue)
+    out = await _run(vfs, command)
+    if command.startswith("jq . "):
+        assert out[0] == "" and out[2] == 2
+        assert out[1] == "".join(
+            f"jq: error: Could not open file /db/{n}: No such file or directory\n"
+            for n in ["p/a", "q/b", "r/c"]
+        )
+    else:
+        assert out == ("1\n", "", 0)
+    assert vfs.reads == reads
+    assert bool(vfs.groups) == batched
+    assert not vfs.stats and not vfs.listings
+
+
+async def test_file_test_uses_definitive_stat() -> None:
+    vfs = ConfirmedVFS()
+    assert await _run(vfs, "test -e /db/missing; echo $?") == ("1\n", "", 0)
+    assert vfs.stats == ["missing"]
+    assert not vfs.listings and not vfs.reads and not vfs.groups
+
+
+@pytest.mark.parametrize("command", ["rg needle", "grep -r needle"])
+async def test_search_reuses_definitive_stat(command: str) -> None:
+    vfs = ConfirmedVFS()
+    stdout, stderr, code = await _run(vfs, f"{command} /db/missing")
+    assert stdout == ""
+    assert "/db/missing: No such file or directory" in stderr
+    assert code == 2
+    assert vfs.stats == ["missing"]
+    assert not vfs.reads and not vfs.groups and not vfs.listings
+
+
+async def _observe_vfs(
+    self: Policy, ctx: VfsContext | VfsResultContext
+) -> None:
+    return None
+
+
+@pytest.mark.parametrize("hook", ["pre_vfs", "post_vfs"])
+async def test_missing_batch_defers_to_live_vfs_policy(hook: str) -> None:
+    vfs = ConfirmedVFS("missing")
+    policy = type("ObservingPolicy", (Policy,), {hook: _observe_vfs})
+    ws = Workspace({"/db": vfs})
+    ws.policies.add(policy())
+    try:
+        result = await ws.shell("cat /db/missing")
+        assert (
+            await result.stderr_str()
+            == "cat: /db/missing: No such file or directory\n"
+        )
+        assert result.exit_code == 1
+        assert not vfs.groups
+        assert vfs.stats == ["missing"]
+        assert vfs.listings == [""]
+    finally:
+        await ws.close()

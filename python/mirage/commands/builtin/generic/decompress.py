@@ -411,9 +411,9 @@ async def _is_directory(
     """
     try:
         return (await stat(path)).type is FileType.DIRECTORY
-    except FileNotFoundError:
+    except FileNotFoundError as miss:
         try:
-            return await is_implicit_dir(readdir, path)
+            return await is_implicit_dir(readdir, path, miss)
         except FS_ERRORS as exc:
             logger.debug("gzip: no listing for %s: %s", path.virtual, exc)
             return False

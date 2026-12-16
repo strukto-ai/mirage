@@ -483,20 +483,27 @@ async def test_peer_unknown_observation_keeps_an_unrelated_memo(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("repeat", [False, True])
+@pytest.mark.parametrize("evicted", [None, "-observations", "-observed"])
 async def test_observation_token_eviction_cannot_revive_an_old_refill(
-    store, repeat
+    store, repeat, evicted
 ):
-    key = store._generation_key + "-observation"
-    await store._client.delete(key)
+    """A refill naming every child observed since its ticket is kept until
+    either observation key is evicted, which no later observation revives."""
     await store.set_dir("/dir", [])
     if repeat:
         await store.invalidate_missing(["/dir/first"])
     ticket = await store.refill_token()
     await store.invalidate_missing(["/dir/new"])
-    await store._client.delete(key)
+    if evicted is not None:
+        await store._client.delete(store._generation_key + evicted)
     if repeat:
         await store.invalidate_missing(["/dir/another"])
-    assert await store.refill_dir("/dir", [], ticket) is None
+    names = ["another", "new"] if repeat else ["new"]
+    listed = [(name, _row(name)) for name in names]
+    if evicted is None:
+        assert await store.refill_dir("/dir", listed, ticket) == []
+        return
+    assert await store.refill_dir("/dir", listed, ticket) is None
     fresh = await store.refill_token()
     assert fresh != ticket
-    assert await store.refill_dir("/dir", [], fresh) == []
+    assert await store.refill_dir("/dir", listed, fresh) == []

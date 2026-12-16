@@ -15,8 +15,10 @@
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from typing import cast
 
 from mirage.cache.index.config import row_json
+from mirage.errors.fs import MissingPathError
 from mirage.io.memory import check_memory, memory_budget, memory_room
 from mirage.io.stream import close_quietly
 from mirage.io.yield_budget import YieldBudget
@@ -61,35 +63,53 @@ class BatchCollector:
             stream (AsyncIterator[FileEntry]): the backend's search result.
             allowance (int): maximum bytes to retain across all candidates.
         """
-        return await self._collect(stream, allowance, _candidate)
+        return cast(
+            list[FileEntry], await self._collect(stream, allowance, _candidate)
+        )
 
     async def reads(
         self,
-        stream: AsyncIterator[FileRead],
+        stream: AsyncIterator[FileRead | MissingPathError],
         scopes: Mapping[str, PathSpec],
         limit: int,
         whole: bool,
-    ) -> list[FileEntry]:
+        rows_only: bool,
+    ) -> list[FileEntry | MissingPathError]:
         """Keep only unambiguous answers for the requested files.
 
         Args:
-            stream (AsyncIterator[FileRead]): the backend's read result.
+            stream (AsyncIterator[FileRead | MissingPathError]): the
+                backend's read result.
             scopes (Mapping[str, PathSpec]): requested files by virtual path.
             limit (int): maximum bytes to retain.
             whole (bool): whether the answer must cover the whole file.
+            rows_only (bool): the request asked for no lines, so a file
+                answers with the stat the backend gave and no bytes.
         """
         seen: set[str] = set()
         duplicates: set[str] = set()
+        malformed = False
 
-        def requested(answer: FileRead, left: int) -> FileEntry | None:
+        def requested(
+            answer: FileRead | MissingPathError, left: int
+        ) -> FileEntry | MissingPathError | None:
+            nonlocal malformed
             virtual = answer.path.virtual
             path = scopes.get(virtual)
             if path is None or path.vfs_path != answer.path.vfs_path:
+                malformed = True
                 return None
             if virtual in seen:
                 duplicates.add(virtual)
                 return None
             seen.add(virtual)
+            if isinstance(answer, MissingPathError):
+                return MissingPathError(path)
+            if rows_only:
+                row = answer.stat
+                if row is None or row.type is not FileType.FILE:
+                    return None
+                return FileEntry(path, stat=row)
             size = len(answer.data)
             stat = answer.stat or FileStat(
                 name=virtual.rsplit("/", 1)[-1],
@@ -108,16 +128,21 @@ class BatchCollector:
         room = memory_room()
         allowance = limit if room is None else min(limit, room)
         entries = await self._collect(stream, allowance, requested)
-        if not duplicates:
+        if not duplicates and not malformed:
             return entries
-        return [e for e in entries if e.path.virtual not in duplicates]
+        return [
+            entry
+            for entry in entries
+            if entry.path.virtual not in duplicates
+            and not (malformed and isinstance(entry, MissingPathError))
+        ]
 
     async def _collect[T](
         self,
         stream: AsyncIterator[T],
         allowance: int,
-        prepare: Callable[[T, int], FileEntry | None],
-    ) -> list[FileEntry]:
+        prepare: Callable[[T, int], FileEntry | MissingPathError | None],
+    ) -> list[FileEntry | MissingPathError]:
         """Drain and close the cursor while the mount and caller are bound.
 
         Args:
@@ -125,31 +150,40 @@ class BatchCollector:
             allowance (int): remaining inline bytes.
             prepare (Callable): validate a row against the remaining space.
         """
-        entries: list[FileEntry] = []
+        entries: list[FileEntry | MissingPathError] = []
         budget = YieldBudget()
         try:
             async for row in stream:
                 await budget.run()
                 entry = prepare(row, allowance)
                 if entry is not None:
-                    if entry.content is not None:
+                    if (
+                        isinstance(entry, FileEntry)
+                        and entry.content is not None
+                    ):
                         allowance -= len(entry.content)
                     entries.append(self._retain(entry))
         finally:
             await close_quietly(stream)
         return entries
 
-    def _retain(self, entry: FileEntry) -> FileEntry:
+    def _retain(
+        self, entry: FileEntry | MissingPathError
+    ) -> FileEntry | MissingPathError:
         """Charge the path, index wire row and any retained bytes.
 
         Args:
-            entry (FileEntry): candidate after the inline limit is applied.
+            entry (FileEntry | MissingPathError): candidate after the
+                inline limit.
         """
         if memory_budget() is None:
             return entry
         self._held += byte_length(entry.path.virtual) + byte_length(
             entry.path.vfs_path
         )
+        if isinstance(entry, MissingPathError):
+            check_memory(self._held)
+            return entry
         if entry.stat is not None:
             try:
                 self._held += byte_length(row_json(entry.stat))

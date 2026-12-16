@@ -30,8 +30,9 @@ async def stat(
 ) -> tuple[ByteSource | None, IOResult]:
     files = command_files(ctx, paths)
     resolved = await files.resolve_glob(paths)
-    stat_fn = files.stat
-    return await stat_generic(resolved, list(texts), ctx, stat_fn)
+    return await stat_generic(
+        resolved, list(texts), ctx, files.stat, files.read_many
+    )
 
 
 BUILDER = GenericCommand("stat", stat, facts=facts)

@@ -52,6 +52,7 @@ import {
   sessionVisibility,
 } from '../../context/session_context.ts'
 import {
+  confirmMissing,
   dotWalkError,
   eacces,
   ebusy,
@@ -67,12 +68,14 @@ import {
   erofs,
   exdev,
   staleWrite,
+  isConfirmedMissing,
   isEnoent,
   isEnotdir,
   isFsError,
   isMissError,
   isMissingOp,
   isMissingPath,
+  MissingPathError,
   noMount,
   noXattr,
   walkDeclined,
@@ -96,6 +99,7 @@ import {
   WalkRefusal,
 } from '../../rs/namespace.ts'
 import { visibilityConfig } from '../../rs/policy.ts'
+import { MemoryExhausted } from '../../io/errors.ts'
 import { type Egress, liveEgress, runWithEgress } from '../../io/gateway.ts'
 import { ResponseTooLargeError } from '../../core/api/errors.ts'
 import { runWithMemory } from '../../io/memory.ts'
@@ -1780,7 +1784,7 @@ export class Dispatcher {
         true,
       )
     } catch (err) {
-      if (!isFsError(err)) throw err
+      if (!isFsError(err) && !(err instanceof MemoryExhausted)) throw err
       logger.debug?.('read-ahead on ' + mount.prefix + ' dropped', err)
       return null
     }
@@ -1802,6 +1806,36 @@ export class Dispatcher {
     )
   }
 
+  /** Whether a stored-key miss would be the namespace's answer too. */
+  private canConfirmMissing(call: Call, mount: MountEntry): boolean {
+    const path = call.typed
+    const virtual = call.path.virtual
+    const caller = currentCaller()
+    const owner = `${String(this.storeId(mount.vfs))}:`
+    const key = '/' + mountKey(virtual, rstripSlash(mount.prefix))
+    const overlaps = (held: string): boolean => {
+      if (!held.startsWith(owner)) return false
+      const other = '/' + held.slice(owner.length)
+      return underPath(key, other) || underPath(other, key)
+    }
+    return (
+      virtual === path.virtual &&
+      !path.rawPath.endsWith('/') &&
+      path.walkError === null &&
+      path.dotted === null &&
+      path.resolved &&
+      normDir(virtual) !== mount.prefix &&
+      !mount.retiring &&
+      this.namespace.tryMountFor(virtual) === mount &&
+      caller.session === (call.caller ?? caller).session &&
+      sessionVisibility(this.access) === call.vis &&
+      this.namespace.namespaceStat(virtual, call.vis) === null &&
+      this.batchReadable(virtual, mount, caller) &&
+      !this.state.writers.anyHeld(overlaps) &&
+      !(call.name === 'read' && this.rendersRead(call, mount))
+    )
+  }
+
   /** Capture freshness before running a grouped search or read. */
   private async fileBatch(
     call: Call,
@@ -1817,10 +1851,10 @@ export class Dispatcher {
     const count = changes.count
     const links = this.namespace.symlinkTargets()
     const searcher = (call.caller ?? currentCaller()).session
-    const result = (await collect()) as FileEntry[] | null
+    const result = (await collect()) as (FileEntry | MissingPathError)[] | null
     if (result === null || this.namespace.tryMountFor(scope) !== mount) return null
 
-    const held = new Map<string, FileEntry | null>()
+    const held = new Map<string, FileEntry | MissingPathError | null>()
     let complete = true
     for (const entry of result) {
       const key = entry.path.vfsPath
@@ -1844,6 +1878,19 @@ export class Dispatcher {
       held.set(virtual, !held.has(virtual) && consistent ? entry : null)
     }
 
+    let scopeCheckedAt = count
+    let scopeClean = true
+    const unchangedWithinScope = (virtual: string): boolean => {
+      const currentCount = changes.count
+      if (scopeClean && currentCount !== scopeCheckedAt) {
+        scopeClean = !changes.reachedSince(scopeCheckedAt, [scope])
+        scopeCheckedAt = currentCount
+      }
+      // The caller has confined the path to this scope. A dirty subtree
+      // still permits individual files that no write reached.
+      return scopeClean || (virtual !== scope && !changes.reachedSince(count, [virtual]))
+    }
+
     const candidatesCurrent = (path?: PathSpec): boolean => {
       const virtual = path?.virtual ?? scope
       // Hits go through live admission. Omissions skip it.
@@ -1863,7 +1910,7 @@ export class Dispatcher {
         this.namespace.tryMountFor(virtual) === mount &&
         !mount.retiring &&
         this.namespace.symlinkTargets() === links &&
-        !changes.reachedSince(count, [virtual]) &&
+        unchangedWithinScope(virtual) &&
         (path === undefined
           ? stage?.open !== true || stage.under(virtual).length === 0
           : this.batchReadable(virtual, mount, caller))
@@ -1887,19 +1934,26 @@ export class Dispatcher {
 
     const read = async (path: PathSpec): Promise<Uint8Array | null> => {
       const entry = held.get(path.virtual)
-      if (entry?.content === undefined) return null
+      if (entry == null || (!(entry instanceof MissingPathError) && entry.content === undefined))
+        return null
       const answer = await this.batchHit('read', path, entry, mount, candidatesCurrent)
       return answer instanceof Uint8Array ? answer : null
     }
 
     const stat = async (path: PathSpec): Promise<FileStat | null> => {
       const entry = held.get(path.virtual)
-      if (entry?.stat === undefined) return null
+      if (entry == null || (!(entry instanceof MissingPathError) && entry.stat === undefined))
+        return null
       const answer = await this.batchHit('stat', path, entry, mount, candidatesCurrent)
       return answer instanceof FileStat ? answer : null
     }
 
-    return new FileBatch(new Set(held.keys()), candidatesCurrent, read, stat, canPrune)
+    if (explicit && held.size === 0) return null
+    const paths = new Set<string>()
+    for (const [virtual, entry] of held) {
+      if (!(entry instanceof MissingPathError)) paths.add(virtual)
+    }
+    return new FileBatch(paths, candidatesCurrent, read, stat, canPrune)
   }
 
   /** Whether a search hit names the backend path its read reaches. */
@@ -1924,7 +1978,7 @@ export class Dispatcher {
   private async batchHit(
     name: 'read' | 'stat',
     path: PathSpec,
-    entry: FileEntry,
+    entry: FileEntry | MissingPathError,
     mount: MountEntry,
     current: (path?: PathSpec) => boolean,
   ): Promise<unknown> {
@@ -1952,6 +2006,16 @@ export class Dispatcher {
           probed(call, mount) !== null))
     )
       return null
+
+    if (entry instanceof MissingPathError) {
+      const mark = declared(mount.vfs.constructor, name) ?? CALLS.get(name)
+      if (mark === undefined || !mount.vfs.supports(name) || !this.canConfirmMissing(call, mount))
+        return null
+      await this.admit(call, this.boundary(mount), mark)
+      const stillCurrent = (): boolean => current(path) && this.canConfirmMissing(call, mount)
+      if (stillCurrent()) throw confirmMissing(path, stillCurrent)
+      return null
+    }
 
     const answer = name === 'stat' ? entry.stat : entry.content
     if (answer === undefined) return null
@@ -1999,6 +2063,11 @@ export class Dispatcher {
       name === 'mkdir' && call.kwargs?.parents === true
         ? await madeAbove(dispatchStat(this.dispatch), mount.prefix, call.path)
         : []
+    const changes = this.namespace.registry.changes
+    const absenceSnapshot =
+      name === 'read' || name === 'stat'
+        ? ([changes.count, this.policies.generation, this.namespace.symlinkTargets()] as const)
+        : null
     let ran: Awaited<ReturnType<typeof this.callBackend>>
     try {
       const [answer, records] = await commandRecords(
@@ -2028,6 +2097,27 @@ export class Dispatcher {
         await this.dateMade(made, true)
       } catch (cleanup) {
         logger.debug?.(`timing after a failed ${name}: ${String(cleanup)}`)
+      }
+      // An error from another copy of this package fails instanceof.
+      if (err instanceof Error && err.name === 'MissingPathError' && absenceSnapshot !== null) {
+        const missing = err as MissingPathError
+        const [count, generation, links] = absenceSnapshot
+        const virtual = call.path.virtual
+        const current = (): boolean =>
+          this.policies.generation === generation &&
+          this.namespace.symlinkTargets() === links &&
+          !changes.reachedSince(count, [virtual]) &&
+          this.canConfirmMissing(call, mount)
+        if (
+          missing.path.virtual === virtual &&
+          missing.path.vfsPath === scope.vfsPath &&
+          !(name === 'read' && this.filler(call, mount) !== null) &&
+          !(await this.policies.wantsFor('preVfs', this.sessionId())) &&
+          !(await this.policies.wantsFor('postVfs', this.sessionId())) &&
+          current()
+        ) {
+          throw confirmMissing(call.typed, current)
+        }
       }
       throw err
     }
@@ -2177,7 +2267,12 @@ export class Dispatcher {
    * Dispatcher._read_hit_a_dir.
    */
   private async readHitADir(path: PathSpec, err: unknown): Promise<boolean> {
-    if (this.explaining() !== null || err instanceof PolicyDenied || err instanceof PolicyError) {
+    if (
+      this.explaining() !== null ||
+      err instanceof PolicyDenied ||
+      err instanceof PolicyError ||
+      isConfirmedMissing(err, path)
+    ) {
       return false
     }
     // A name the caller cannot see, or one whose walk crosses hidden space,

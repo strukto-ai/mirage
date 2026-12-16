@@ -25,6 +25,7 @@ import pytest
 from mirage.errors.fs import enoent
 from mirage.rs.stream import OpenStream
 from mirage.types import FileEntry, FileStat, FileType, Limit, PathSpec
+from mirage.utils.clock import ManualClock
 from mirage.utils.key_prefix import mounted_path, normalize
 from mirage.vfs.base import BaseVFS
 from mirage.workspace import Workspace
@@ -321,6 +322,42 @@ async def test_grouped_search_matches_the_shell_with_one_select(
         )
 
 
+@pytest.mark.parametrize("overflow", [False, True])
+async def test_search_keeps_aged_unrelated_writes_precise(
+    overflow: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = ManualClock()
+    db = IndexedSQLiteVFS()
+    with closing(db.db):
+        workspace = Workspace({"/db": db}, clock=clock)
+        original = db.search_files
+
+        async def search(scope: PathSpec, **options):
+            redirect = await workspace.shell("echo discarded > /dev/null")
+            assert redirect.exit_code == 0
+            if overflow:
+                for index in range(128):
+                    workspace.registry.changes.note(f"/elsewhere{index}")
+            clock.advance(1)
+            return await original(scope, **options)
+
+        monkeypatch.setattr(db, "search_files", search)
+        try:
+            result = await workspace.shell(CASES["rg"])
+            assert (
+                await result.stdout_str(),
+                await result.stderr_str(),
+                result.exit_code,
+            ) == await _shell(SQLiteVFS(), CASES["rg"])
+            assert len(db.searches) == 1
+            assert bool(db.listings) is overflow
+            assert set(db.reads) == (
+                set(FIXTURE["documents"]) if overflow else set()
+            )
+        finally:
+            await workspace.close()
+
+
 @pytest.mark.parametrize("override", [True, False])
 async def test_search_limit_keeps_explicit_walk_bounds(override: bool) -> None:
     db = IndexedSQLiteVFS()
@@ -349,6 +386,59 @@ async def test_grouped_rg_uses_complete_literals(
     assert db.searches == [("/db", tuple(texts), True, False)]
     assert db.selects == [FIXTURE["rankSql"]]
     assert not db.legacy and not db.listings and not db.reads
+
+
+def _seed_regex_documents(vfs: SQLiteVFS) -> None:
+    documents = FIXTURE["regexDocuments"]
+    vfs.db.executemany(
+        "INSERT INTO documents VALUES (?, ?)", documents.items()
+    )
+    vfs.db.execute(FIXTURE["indexSql"])
+
+
+@pytest.mark.parametrize(
+    "command,texts,ignore_case,stdout,code,reads", FIXTURE["regexCases"]
+)
+async def test_grouped_regex_fragments_match_the_same_scan(
+    command: str,
+    texts: list[str] | None,
+    ignore_case: bool,
+    stdout: str,
+    code: int,
+    reads: list[str],
+) -> None:
+    indexed = IndexedSQLiteVFS()
+    ordinary = SQLiteVFS()
+    _seed_regex_documents(indexed)
+    _seed_regex_documents(ordinary)
+    result = await _shell(indexed, command)
+    assert result == await _shell(ordinary, command)
+    assert result == (stdout, "", code)
+    assert not indexed.legacy
+    if texts is None:
+        assert not indexed.searches and indexed.listings
+    else:
+        assert indexed.searches == [("/db", tuple(texts), ignore_case, False)]
+        assert indexed.selects.count(FIXTURE["rankSql"]) == 1
+        assert not indexed.listings
+        assert indexed.reads == reads
+
+
+async def test_declined_regex_search_narrows_through_legacy_index() -> None:
+    db = IndexedSQLiteVFS(decline=True)
+    _seed_regex_documents(db)
+    command, texts, _, stdout, code, _ = FIXTURE["regexCases"][0]
+    assert await _shell(db, command) == (stdout, "", code)
+    assert db.searches == [("/db", tuple(texts), False, False)]
+    assert db.legacy == texts
+    assert sorted(db.reads) == [
+        "other",
+        "regex-a",
+        "regex-b",
+        "regex-both",
+        "regex-decoy",
+        "regex-fold",
+    ]
 
 
 @pytest.mark.parametrize("pattern", ["NEEDLE", "(NEEDLE)"])

@@ -55,7 +55,7 @@ describe('RecentChanges', () => {
     expect(clock.monotonic()).toBe(waited ? 1 : 0)
   })
 
-  it('forgets a change older than the window', async () => {
+  it('does not wait out a change older than the window', async () => {
     const clock = new ManualClock()
     const changes = new RecentChanges(clock, 1)
     changes.note('/data/f')
@@ -101,11 +101,15 @@ describe('RecentChanges', () => {
     ['/data/g', false],
     ['/data/f2', false],
   ])('counts a change at %s since the count as reaching /data/f: %s', (path, reached) => {
-    const changes = new RecentChanges(new ManualClock(), 1)
-    changes.note('/elsewhere')
-    const count = changes.count
-    changes.note(path)
-    expect(changes.reachedSince(count, ['/data/f'])).toBe(reached)
+    for (const age of [0, 1]) {
+      const clock = new ManualClock()
+      const changes = new RecentChanges(clock, 1)
+      changes.note('/elsewhere')
+      const count = changes.count
+      changes.note(path)
+      clock.advance(age)
+      expect(changes.reachedSince(count, ['/data/f'])).toBe(reached)
+    }
   })
 
   // Twin of test_a_change_before_the_count_reaches_nothing_read_after_it.
@@ -118,26 +122,77 @@ describe('RecentChanges', () => {
     expect(changes.reachedSince(count, ['/data/f'])).toBe(false)
   })
 
-  // Twin of test_either_spelling_of_a_read_file_is_reached: a file read
-  // through a link is reached by a change to the name typed and to the one the
-  // link leads to.
-  it('reaches either spelling of a file read', () => {
-    const changes = new RecentChanges(new ManualClock(), 1)
-    const count = changes.count
-    changes.note('/data/real')
-    expect(changes.reachedSince(count, ['/data/link', '/data/real'])).toBe(true)
-  })
-
-  // Twin of test_a_forgotten_change_counts_as_reaching_every_file: past the
-  // window nothing is left to tell where a change landed.
-  it('counts a forgotten change as reaching every file', () => {
+  it.each(['/data/link', '/other/real'])('reaches both spellings %s', (spelling) => {
     const clock = new ManualClock()
     const changes = new RecentChanges(clock, 1)
-    const count = changes.count
-    changes.note('/data/g')
+    changes.note(spelling)
+    expect(changes.reachedSince(0, ['/data/link', '/other/real'])).toBe(true)
     clock.advance(1)
-    changes.note('/data/h')
-    expect(changes.reachedSince(count, ['/data/f'])).toBe(true)
-    expect(changes.reachedSince(changes.count, ['/data/f'])).toBe(false)
+    expect(changes.reachedSince(0, ['/data/link', '/other/real'])).toBe(true)
+  })
+
+  it('moves an expired path to the newest position on repeat', () => {
+    const clock = new ManualClock()
+    const changes = new RecentChanges(clock, 1)
+    changes.note('/data/hot/')
+    for (let index = 0; index < 127; index++) changes.note(`/other${String(index)}`)
+    changes.note('/data/hot')
+    clock.advance(1)
+    expect(changes.reachedSince(0, ['/untouched'])).toBe(false)
+
+    changes.note('/other-new')
+    clock.advance(1)
+    expect(changes.reachedSince(1, ['/untouched'])).toBe(true)
+    expect(changes.reachedSince(2, ['/untouched'])).toBe(false)
+    expect(changes.reachedSince(2, ['/data/hot'])).toBe(true)
+  })
+
+  it('folds expired siblings into their directory', () => {
+    const clock = new ManualClock()
+    const changes = new RecentChanges(clock, 1)
+    for (let index = 0; index < 200; index++) changes.note(`/w/f${String(index)}`)
+    clock.advance(1)
+    expect(changes.reachedSince(0, ['/m'])).toBe(false)
+    expect(changes.reachedSince(0, ['/w/f0'])).toBe(true)
+    expect(changes.reachedSince(199, ['/w/f199'])).toBe(true)
+    expect(changes.reachedSince(200, ['/w'])).toBe(false)
+  })
+
+  it('forgets expired paths that share only the root', () => {
+    const clock = new ManualClock()
+    const changes = new RecentChanges(clock, 1)
+    for (let index = 0; index < 129; index++) changes.note(`/top${String(index)}`)
+    clock.advance(1)
+    expect(changes.reachedSince(0, ['/untouched'])).toBe(true)
+    expect(changes.reachedSince(1, ['/untouched'])).toBe(false)
+    expect(changes.reachedSince(1, ['/top1'])).toBe(true)
+  })
+
+  it('bounds the expired paths by UTF-8 bytes', () => {
+    const clock = new ManualClock()
+    const changes = new RecentChanges(clock, 1)
+    changes.note('/one/' + 'é'.repeat(16 * 1024))
+    const newest = '/two/' + 'é'.repeat(16 * 1024)
+    changes.note(newest)
+    clock.advance(1)
+    expect(changes.reachedSince(0, ['/untouched'])).toBe(true)
+    expect(changes.reachedSince(1, ['/untouched'])).toBe(false)
+    expect(changes.reachedSince(1, [newest])).toBe(true)
+  })
+
+  it('keeps later evictions conservative after an unretainable path', () => {
+    const clock = new ManualClock()
+    const changes = new RecentChanges(clock, 1)
+    changes.note('/old')
+    changes.note('/' + 'é'.repeat(32 * 1024))
+    clock.advance(1)
+    expect(changes.reachedSince(1, ['/untouched'])).toBe(true)
+    expect(changes.reachedSince(2, ['/untouched'])).toBe(false)
+
+    for (let index = 0; index < 128; index++) changes.note(`/other/${String(index)}`)
+    clock.advance(1)
+    expect(changes.reachedSince(1, ['/untouched'])).toBe(true)
+    expect(changes.reachedSince(2, ['/untouched'])).toBe(false)
+    expect(changes.reachedSince(2, ['/other/0'])).toBe(true)
   })
 })

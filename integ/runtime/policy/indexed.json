@@ -1965,7 +1965,8 @@
             "exit": 0,
             "stdout": " 9 /db/a\n 8 /db/b\n17 total\n",
             "stderr": "",
-            "backend_counts": {"read_many": 0, "batch_files": 0, "read": 0}
+            "native_calls": ["read_many first_lines=0 /db/a /db/b"],
+            "backend_counts": {"read_many": 1, "batch_files": 2, "read": 0, "stat": 0}
           }
         },
         {

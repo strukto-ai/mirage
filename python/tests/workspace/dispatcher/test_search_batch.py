@@ -15,6 +15,7 @@
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -27,6 +28,7 @@ from mirage.context import (
     reset_caller,
     set_current_session,
 )
+from mirage.errors.fs import MissingPathError
 from mirage.observe.context import RecordingScope
 from mirage.policy import Policy, VfsResultContext
 from mirage.shell.descriptors import FileDescription
@@ -42,6 +44,7 @@ from mirage.types import (
     PathSpec,
     Visibility,
 )
+from mirage.utils.clock import ManualClock
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.dispatcher.search_batch import FileBatch
@@ -99,7 +102,11 @@ async def search(ws: Workspace, scope: str) -> FileBatch:
 
 
 @pytest.mark.asyncio
-async def test_search_batch_accepts_only_admitted_fresh_entries() -> None:
+@pytest.mark.parametrize("age", [0, 1])
+async def test_search_batch_accepts_only_admitted_fresh_entries(
+    age: int,
+) -> None:
+    clock = ManualClock()
     mount = IndexedRAM(
         [
             hit("/scope/a", "scope/a", revision="v1"),
@@ -107,7 +114,7 @@ async def test_search_batch_accepts_only_admitted_fresh_entries() -> None:
             hit("/db/scope/c", "scope/c"),
         ]
     )
-    ws = Workspace({"/db": (mount, MountMode.WRITE)})
+    ws = Workspace({"/db": (mount, MountMode.WRITE)}, clock=clock)
     token = set_current_session(SessionState(session_id="search"))
     try:
         await ws.vfs.mkdir(PathSpec.from_str_path("/db/scope"))
@@ -125,6 +132,7 @@ async def test_search_batch_accepts_only_admitted_fresh_entries() -> None:
             assert stat is not None and stat.size == 5
             assert stat.dev == (await ws.vfs.stat(a)).dev
             await ws.vfs.write(b, b"apple NEW")
+            clock.advance(age)
             assert not batch.covers_tree
             assert not batch.candidates_current(b)
             assert batch.candidates_current(c)
@@ -140,6 +148,66 @@ async def test_search_batch_accepts_only_admitted_fresh_entries() -> None:
         ]
         assert all(rec.mount_id for rec in reads)
         assert [rec.revision for rec in reads] == ["v1", None]
+    finally:
+        reset_caller(token)
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_reuses_a_clean_scope_at_the_same_sequence() -> None:
+    clock = ManualClock()
+    mount = IndexedRAM([hit("/db/a", "a"), hit("/db/b", "b")])
+    ws = Workspace({"/db": (mount, MountMode.WRITE)}, clock=clock)
+    a = PathSpec.from_str_path("/db/a")
+    b = PathSpec.from_str_path("/db/b")
+    changes = ws.registry.changes
+    token = set_current_session(SessionState(session_id="search"))
+    try:
+        before = changes.count
+        batch = await search(ws, "/db")
+        for index in range(129):
+            changes.note(f"/elsewhere{index}")
+        with patch.object(
+            changes, "reached_since", wraps=changes.reached_since
+        ) as reached:
+            assert batch.covers_tree
+            clock.advance(1)
+            assert changes.reached_since(before, ("/db",))
+            reached.reset_mock()
+
+            assert batch.covers_tree
+            assert await batch.read(a) == b"apple"
+            assert await batch.stat(b) is not None
+            reached.assert_not_called()
+
+            changes.note("/elsewhere/later")
+            assert batch.covers_tree
+            assert await batch.read(a) == b"apple"
+
+            await ws.vfs.write(a, b"changed")
+            assert not batch.covers_tree
+            assert await batch.read(a) is None
+    finally:
+        reset_caller(token)
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_clean_scope_does_not_allow_a_followed_path_outside_it() -> None:
+    mount = IndexedRAM([hit("/db/scope/link", "scope/link")])
+    ws = Workspace({"/db": (mount, MountMode.WRITE)})
+    link = PathSpec.from_str_path("/db/scope/link")
+    token = set_current_session(SessionState(session_id="search"))
+    try:
+        await ws.vfs.mkdir(PathSpec.from_str_path("/db/scope"))
+        await ws.vfs.write(PathSpec.from_str_path("/db/outside"), b"outside")
+        batch = await search(ws, "/db/scope")
+        assert batch.covers_tree
+        assert await batch.read(link) == b"apple"
+
+        await ws.vfs.symlink(link.virtual, "/db/outside")
+        assert await batch.read(link) is None
+        assert await ws.vfs.read(link) == b"outside"
     finally:
         reset_caller(token)
         await ws.close()
@@ -569,6 +637,41 @@ async def test_root_batch_skips_staged_files_before_backend_io() -> None:
         assert mount.groups == [[b.virtual]]
         assert await batch.read(a) is None
         assert await batch.read(b) == b"apple"
+    finally:
+        reset_caller(token)
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_missing_batch_rechecks_namespace_and_changes() -> None:
+    class MissingRAM(RAMVFS):
+        async def read_many(
+            self, paths: Sequence[PathSpec], **kwargs: Any
+        ) -> AsyncIterator[MissingPathError]:
+            for path in paths:
+                yield MissingPathError(path)
+
+    ws = Workspace(
+        {"/db": (MissingRAM(), MountMode.WRITE), "/db/virtual/child": RAMVFS()}
+    )
+    token = set_current_session(SessionState(session_id="read"))
+    virtual = PathSpec.from_str_path("/db/virtual")
+    missing = PathSpec.from_str_path("/db/missing")
+    try:
+        batch, _ = await ws.dispatch("read_many", virtual, paths=[missing])
+        assert isinstance(batch, FileBatch)
+        assert await batch.stat(virtual) is None
+        assert await batch.read(virtual) is None
+        with pytest.raises(FileNotFoundError):
+            await batch.stat(missing)
+        with pytest.raises(FileNotFoundError):
+            await batch.read(missing)
+        out = await ws.shell("cat /db/virtual")
+        assert await out.stderr_str() == "cat: /db/virtual: Is a directory\n"
+        assert out.exit_code == 1
+        await ws.vfs.write(missing, b"landed")
+        assert await batch.stat(missing) is None
+        assert await batch.read(missing) is None
     finally:
         reset_caller(token)
         await ws.close()

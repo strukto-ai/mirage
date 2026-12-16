@@ -24,7 +24,7 @@ import { CycleError, globPrefixMatch, parent } from '../../../utils/path.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
-import { isFsError } from '../../../errors/fs.ts'
+import { isConfirmedMissing, isFsError } from '../../../errors/fs.ts'
 import { revisionFor } from '../../../observe/context.ts'
 import { PolicyDenied } from '../../../policy/errors.ts'
 import { FileType, type FileStat, type PathSpec, type ReadStreamFn } from '../../../types.ts'
@@ -202,7 +202,11 @@ async function holdsLine(found: ByteSource): Promise<boolean> {
 }
 
 // The operands that stat as directories, the scopes a walk covers.
-async function directories(files: CommandFiles, paths: readonly PathSpec[]): Promise<PathSpec[]> {
+async function directories(
+  files: CommandFiles,
+  paths: readonly PathSpec[],
+  missing: Map<string, unknown>,
+): Promise<PathSpec[]> {
   const found: PathSpec[] = []
   for (const path of paths) {
     let info: FileStat
@@ -210,6 +214,7 @@ async function directories(files: CommandFiles, paths: readonly PathSpec[]): Pro
       info = await files.stat(path)
     } catch (err) {
       if (!isFsError(err)) throw err
+      if (isConfirmedMissing(err, path)) missing.set(path.virtual, err)
       logger.debug?.(`search scope ${path.virtual}: ${String(err)}`)
       continue
     }
@@ -579,6 +584,7 @@ async function searchInputs(
     room !== null && room <= 32 * 1024 * 1024
       ? Math.max(1, Math.min(1024, Math.floor(room / 4096)))
       : undefined
+  const missing = new Map<string, unknown>()
   function inputs(
     read: ReadStreamFn,
     retained?: (path: PathSpec) => Promise<FileStat | null>,
@@ -597,7 +603,14 @@ async function searchInputs(
     return {
       read,
       readdir,
-      stat: retained === undefined ? stat : async (path) => (await retained(path)) ?? stat(path),
+      stat:
+        retained === undefined && missing.size === 0
+          ? stat
+          : async (path) => {
+              const absent = missing.get(path.virtual)
+              if (isConfirmedMissing(absent, path)) throw absent
+              return (await retained?.(path)) ?? stat(path)
+            },
       refusedOperands: refused,
     }
   }
@@ -629,7 +642,8 @@ async function searchInputs(
   if (terms === null && !fixedTree && indexOnly.size === 0) return inputs(stream)
   // Without a query the operand walk can classify directories itself.
   const probeDirs = terms !== null || fixedTree || paths.length === 1
-  const dirs = probeDirs && walked && (grouped || narrows) ? await directories(files, paths) : []
+  const dirs =
+    probeDirs && walked && (grouped || narrows) ? await directories(files, paths, missing) : []
   const root = paths.length === 1 ? dirs[0] : undefined
   const redirected = currentCaller().outputFile !== null
   const pruneScopes =

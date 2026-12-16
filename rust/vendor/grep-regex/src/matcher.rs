@@ -14,7 +14,7 @@ use {
 use crate::{
     config::Config,
     error::Error,
-    literal::{lookup_prefixes, InnerLiterals},
+    literal::{lookup_terms, InnerLiterals, LiteralTexts},
 };
 
 /// Normalized compilation shared by resumable execution and literal rejection.
@@ -26,9 +26,9 @@ pub struct CompiledNfa {
     pub reverse: Option<regex_automata::nfa::thompson::NFA>,
     /// Bytes that cannot occur inside a match.
     pub non_matching_bytes: ByteSet,
-    /// Conservative UTF-8 prefixes for backend lookup, with whole-word and
-    /// ASCII-fold flags.
-    pub lookup_terms: Option<(Vec<String>, bool, bool)>,
+    /// Conservative UTF-8 texts one of which every match contains, for
+    /// backend lookup, with whole-word and ASCII-fold flags.
+    pub lookup_terms: Option<LiteralTexts>,
     /// Optional acceleration derived from the exact matcher's normalized HIR.
     pub literal_filters: LiteralFilters,
 }
@@ -232,7 +232,12 @@ impl RegexMatcherBuilder {
         } else if chir.config().word {
             chir = chir.into_word();
         }
-        let lookup_terms = lookup_prefixes(chir.hir(), whole_word);
+        // Inner terms are only needed for LF-delimited text. NUL-delimited
+        // searches keep the bounded suffix lookup without using the line heuristic.
+        let lines = chir
+            .line_terminator()
+            .is_some_and(|term| term.as_byte() == b'\n');
+        let lookup_terms = lookup_terms(chir.hir(), whole_word, lines);
         let mut look_matcher = regex_automata::util::look::LookMatcher::new();
         look_matcher.set_line_terminator(b'\n');
         let config = regex_automata::nfa::thompson::Config::new()

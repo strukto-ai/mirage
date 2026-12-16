@@ -55,6 +55,14 @@ export class KeyLock {
     return this.queues.has(key)
   }
 
+  /** Whether any held key matches the caller's scope. */
+  anyHeld(matches: (key: string) => boolean): boolean {
+    for (const key of this.queues.keys()) {
+      if (matches(key)) return true
+    }
+    return false
+  }
+
   discard(key: string): void {
     this.queues.delete(key)
   }

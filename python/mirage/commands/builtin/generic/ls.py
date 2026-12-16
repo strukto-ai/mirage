@@ -8,6 +8,7 @@ from collections import deque
 from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
+    Awaitable,
     Callable,
     Mapping,
     Sequence,
@@ -111,6 +112,10 @@ class LsFlags:
     notices: tuple[str, ...] = ()
     zero: bool = False
     dired: bool = False
+
+    def keyword_args(self) -> dict[str, Any]:
+        """Pass the options through to ``ls``, keeping nested columns whole."""
+        return {item.name: getattr(self, item.name) for item in fields(self)}
 
 
 # The three spellings of a command-line link policy; the last one wins.
@@ -560,8 +565,7 @@ def ls_options(
             ``QUOTING_STYLE`` and ``COLUMNS``.
         program (str): the name the listing was run under.
     """
-    parsed = parse_program_flags(flags, env, program)
-    return {f.name: getattr(parsed, f.name) for f in fields(parsed)}
+    return parse_program_flags(flags, env, program).keyword_args()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1200,6 +1204,7 @@ async def probe_operand(
     budget: WalkBudget | None = None,
     ignore: Sequence[str] = (),
     stdin: ByteSource | None = None,
+    batch_stat: Callable[[PathSpec], Awaitable[FileStat | None]] | None = None,
 ) -> tuple[Operand, list[LsWarning]]:
     """List one directory and report whether it turned out to be one.
 
@@ -1237,6 +1242,10 @@ async def probe_operand(
             by.
         stdin (ByteSource | None): standard input, which the links
             naming it lead to.
+        batch_stat (Callable | None): the stat the command's batch read
+            holds for a path, asked before its listing: a file there
+            needs none, and a path the batch found missing fails as the
+            listing would.
     """
     # The operand is quoted as typed; a directory below it as the operand
     # spelled it.
@@ -1257,6 +1266,9 @@ async def probe_operand(
             return Operand(path, link_row, []), warnings
     limit = None if budget is None else budget.listing_limit(path.virtual)
     try:
+        held = None if batch_stat is None else await batch_stat(path)
+        if held is not None:
+            return Operand(path, _as_operand(held, path), []), warnings
         names = await (
             readdir(path) if limit is None else readdir(path, limit=limit)
         )
@@ -1544,16 +1556,7 @@ def _decorated_names(
     return out
 
 
-def stat_needed(
-    *,
-    long: bool,
-    sort_by: LsSortBy,
-    columns: formatting.LsColumns,
-    hyperlink: bool,
-    recursive: bool,
-    indicator: LsIndicator,
-    group_dirs_first: bool,
-) -> bool:
+def stat_needed(flags: LsFlags) -> bool:
     """Stat entries only when the listing needs metadata.
 
     A plain listing prints the names from readdir. This also decides
@@ -1564,26 +1567,18 @@ def stat_needed(
     Mirrors TS ``statNeeded``.
 
     Args:
-        long (bool): the long format (``-l``, ``-g``, ``-o``, ``-n``).
-        sort_by (LsSortBy): the active sort key.
-        columns (formatting.LsColumns): ``-i``, ``-s`` and ``-Z`` ride
-            here.
-        hyperlink (bool): ``--hyperlink``.
-        recursive (bool): ``-R``.
-        indicator (LsIndicator): the indicator style, which reads the
-            type whatever the style.
-        group_dirs_first (bool): ``--group-directories-first``.
+        flags (LsFlags): the parsed listing options.
     """
     return (
-        long
-        or sort_by in (LsSortBy.TIME, LsSortBy.SIZE)
-        or columns.inode
-        or columns.blocks
-        or columns.context
-        or hyperlink
-        or recursive
-        or indicator is not LsIndicator.NONE
-        or group_dirs_first
+        flags.layout is LsFormat.VERBOSE
+        or flags.sort_by in (LsSortBy.TIME, LsSortBy.SIZE)
+        or flags.columns.inode
+        or flags.columns.blocks
+        or flags.columns.context
+        or flags.hyperlink
+        or flags.recursive
+        or flags.indicator is not LsIndicator.NONE
+        or flags.group_dirs_first
     )
 
 
@@ -1791,6 +1786,7 @@ async def ls(
     zero: bool = False,
     dired: bool = False,
     stdin: ByteSource | None = None,
+    batch_stat: Callable[[PathSpec], Awaitable[FileStat | None]] | None = None,
 ) -> tuple[ByteSource, IOResult]:
     results: list[str] = []
     warnings: list[LsWarning] = []
@@ -1860,13 +1856,15 @@ async def ls(
         )
 
     needed = stat_needed(
-        long=long,
-        sort_by=sort_by,
-        columns=columns,
-        hyperlink=hyperlink,
-        recursive=recursive,
-        indicator=indicator,
-        group_dirs_first=group_dirs_first,
+        LsFlags(
+            layout=layout,
+            sort_by=sort_by,
+            columns=columns,
+            hyperlink=hyperlink,
+            recursive=recursive,
+            indicator=indicator,
+            group_dirs_first=group_dirs_first,
+        )
     )
     probe = functools.partial(
         probe_operand,
@@ -1886,6 +1884,7 @@ async def ls(
         quote=quote,
         ignore=ignore,
         stdin=stdin,
+        batch_stat=batch_stat,
     )
     operands: list[Operand] = []
     budgets: dict[int, WalkBudget] = {}
@@ -2189,6 +2188,7 @@ async def ls_generic(
     stat: StatFn,
     options: Mapping[str, Any] | None = None,
     program: str = "ls",
+    batch_stat: Callable[[PathSpec], Awaitable[FileStat | None]] | None = None,
 ) -> tuple[ByteSource, IOResult]:
     """Run ls over resolved operands, GNU semantics; mirrors lsGeneric.
 
@@ -2211,6 +2211,8 @@ async def ls_generic(
         options (Mapping[str, Any] | None): ``ls_options`` the caller read
             before it resolved the operands; None reads them here.
         program (str): the name it was run under (``dir``, ``vdir``).
+        batch_stat (Callable | None): the stat the command's batch read
+            holds for an operand, asked before its listing.
     """
     return await ls(
         paths,
@@ -2227,6 +2229,7 @@ async def ls_generic(
         identity=identity_of(ctx),
         program=program,
         stdin=ctx.stdin,
+        batch_stat=batch_stat,
         **(ls_options(ctx.flags, ctx.env) if options is None else options),
     )
 

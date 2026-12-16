@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { facts, lsGeneric, parseProgramFlags } from '../../generic/ls.ts'
+import { facts, lsGeneric, parseProgramFlags, statNeeded } from '../../generic/ls.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { treeWalk } from '../../utils/tree.ts'
@@ -28,16 +28,15 @@ const listing =
     const flags = parseProgramFlags(fl, ctx.env ?? {}, program)
     const files = commandFiles(ctx, paths)
     const resolved = await resolveOrEmpty(files, paths)
-    // Only -R reads whole subtrees; a plain listing reads one level.
-    const recursive = fl.asBool('recursive')
+    if (resolved.length > 1) await files.readMany(resolved, { firstLines: 0 })
     const [readdir, stat] = treeWalk<string[], FileStat>(
-      files.readTree,
+      statNeeded(flags) ? files.readTree : undefined,
       files.readdir,
       files.stat,
-      recursive && files.answers('read_tree'),
+      flags.recursive && files.answers('read_tree'),
       files.signal,
     )
-    return lsGeneric(resolved, ctx, readdir, stat, undefined, flags, program)
+    return lsGeneric(resolved, ctx, readdir, stat, undefined, flags, program, files.batchStat)
   }
 
 export const BUILDER: GenericCommand = {

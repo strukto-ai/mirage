@@ -18,6 +18,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { StreamModule } from '../../../rs/stream.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { type FileEntry, FileStat, FileType, Limit, type PathSpec } from '../../../types.ts'
+import { ManualClock } from '../../../utils/clock.ts'
 import { mountedPath, normalize } from '../../../utils/key_prefix.ts'
 import { BaseVFS } from '../../../vfs/base.ts'
 import type { Handed } from '../../../vfs/types.ts'
@@ -28,6 +29,8 @@ interface Fixture {
   unrelated: number
   decoy: string
   literals: [string, string[]][]
+  regexDocuments: Record<string, string>
+  regexCases: [string, string[] | null, boolean, string, number, string[]][]
   setupSql: string[]
   indexSql: string
   rankSql: string
@@ -234,6 +237,12 @@ async function shell(vfs: SQLiteVFS, command: string): Promise<[string, string, 
   }
 }
 
+function seedRegexDocuments(vfs: SQLiteVFS): void {
+  const insert = vfs.db.prepare('INSERT INTO documents VALUES (?, ?)')
+  for (const [key, body] of Object.entries(FIXTURE.regexDocuments)) insert.run(key, body)
+  vfs.db.exec(FIXTURE.indexSql)
+}
+
 describe('grouped search through Workspace.shell', () => {
   it('bounds candidate metadata across scopes', async () => {
     const db = new IndexedSQLiteVFS({ inlineCap: 0 })
@@ -313,6 +322,41 @@ describe('grouped search through Workspace.shell', () => {
     }
   })
 
+  it.each([false, true])(
+    'preserves aged unrelated writes precisely (overflow=%s)',
+    async (overflow) => {
+      const clock = new ManualClock()
+      const db = new IndexedSQLiteVFS()
+      const workspace = new Workspace({ '/db': db }, { clock })
+      const original = db.searchFiles.bind(db)
+      vi.spyOn(db, 'searchFiles').mockImplementation(async (scope, options) => {
+        const redirect = await workspace.shell('echo discarded > /dev/null')
+        expect(redirect.exitCode).toBe(0)
+        if (overflow) {
+          for (let index = 0; index < 128; index++)
+            workspace.registry.changes.note(`/elsewhere${String(index)}`)
+        }
+        clock.advance(1)
+        return original(scope, options)
+      })
+      try {
+        const result = await workspace.shell(CASES.rg)
+        const decoder = new TextDecoder()
+        expect([
+          decoder.decode(result.stdout),
+          decoder.decode(result.stderr),
+          result.exitCode,
+        ]).toEqual(await shell(new SQLiteVFS(), CASES.rg))
+        expect(db.searches).toHaveLength(1)
+        expect(db.listings.length > 0).toBe(overflow)
+        expect(new Set(db.reads)).toEqual(new Set(overflow ? Object.keys(FIXTURE.documents) : []))
+      } finally {
+        await workspace.close()
+        db.db.close()
+      }
+    },
+  )
+
   it.each([true, false])(
     'keeps explicit walk bounds with searchLimit (override %s)',
     async (override) => {
@@ -342,6 +386,48 @@ describe('grouped search through Workspace.shell', () => {
     expect(db.searches).toEqual([['/db', texts, true, false]])
     expect(db.selects).toEqual([FIXTURE.rankSql])
     expect([db.legacy, db.listings, db.reads]).toEqual([[], [], []])
+  })
+
+  it.each(FIXTURE.regexCases)(
+    'matches the same scan with grouped regex fragments for %s',
+    async (command, texts, ignoreCase, stdout, code, reads) => {
+      const indexed = new IndexedSQLiteVFS()
+      const ordinary = new SQLiteVFS()
+      seedRegexDocuments(indexed)
+      seedRegexDocuments(ordinary)
+      const result = await shell(indexed, command)
+      expect(result).toEqual(await shell(ordinary, command))
+      expect(result).toEqual([stdout, '', code])
+      expect(indexed.legacy).toEqual([])
+      if (texts === null) {
+        expect(indexed.searches).toEqual([])
+        expect(indexed.listings.length).toBeGreaterThan(0)
+      } else {
+        expect(indexed.searches).toEqual([['/db', texts, ignoreCase, false]])
+        expect(indexed.selects.filter((sql) => sql === FIXTURE.rankSql)).toHaveLength(1)
+        expect(indexed.listings).toEqual([])
+        expect(indexed.reads).toEqual(reads)
+      }
+    },
+  )
+
+  it('narrows a declined regex search through the legacy index', async () => {
+    const db = new IndexedSQLiteVFS({ decline: true })
+    seedRegexDocuments(db)
+    const [example] = FIXTURE.regexCases
+    if (example === undefined) throw new Error('Missing grouped regex example')
+    const [command, texts, , stdout, code] = example
+    expect(await shell(db, command)).toEqual([stdout, '', code])
+    expect(db.searches).toEqual([['/db', texts, false, false]])
+    expect(db.legacy).toEqual(texts)
+    expect([...db.reads].sort()).toEqual([
+      'other',
+      'regex-a',
+      'regex-b',
+      'regex-both',
+      'regex-decoy',
+      'regex-fold',
+    ])
   })
 
   it.each(['NEEDLE', '(NEEDLE)'])(

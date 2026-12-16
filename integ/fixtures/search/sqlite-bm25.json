@@ -19,6 +19,31 @@
     ["rg -i -e transcript -e reconciliation -e transcript /db", ["transcript", "reconciliation"]],
     ["rg -iF 'next|release' /db", ["next|release"]]
   ],
+  "regexDocuments": {
+    "regex-a": "noXshow\nunnoXshowing\nshow only\n",
+    "regex-b": "needle.xy\njust needle\n",
+    "regex-both": "no.show\nneedle.xy\nnoXshoW\n",
+    "regex-decoy": "show standalone\n",
+    "regex-fold": "noXſhow\nnoXKitten\nnoX東京都\nno\nXshow\n",
+    ".regex-patterns": "no.show\nneedle.xy\n"
+  },
+  "regexCases": [
+    ["rg --sort path -c 'no.show|needle' /db", ["show", "needle"], false, "/db/regex-a:2\n/db/regex-b:2\n/db/regex-both:2\n", 0, []],
+    ["rg --sort path -c 'no.show|needle.xy' /db", ["show", "needle"], false, "/db/regex-a:2\n/db/regex-b:1\n/db/regex-both:2\n", 0, []],
+    ["rg --sort path -c '(no.)?show' /db", ["show"], false, "/db/regex-a:3\n/db/regex-both:1\n/db/regex-decoy:1\n/db/regex-fold:1\n", 0, []],
+    ["rg --sort path -cw 'no.show' /db", ["show"], false, "/db/regex-a:1\n/db/regex-both:1\n", 0, []],
+    ["rg --sort path -ci 'no.show|needle.xy' /db", ["how", "eedle"], true, "/db/regex-a:2\n/db/regex-b:1\n/db/regex-both:3\n/db/regex-fold:1\n", 0, []],
+    ["rg --sort path -il 'no.kitten' /db", ["itten"], true, "/db/regex-fold\n", 0, []],
+    ["rg --sort path -l 'no.東京都' /db", ["東京都"], false, "/db/regex-fold\n", 0, []],
+    ["rg --sort path -c 'no.absent|unavailable' /db", ["absent", "unavailable"], false, "", 1, []],
+    ["rg --sort path -Pc 'no.show|needle.xy' /db", ["show", "needle"], false, "/db/regex-a:2\n/db/regex-b:1\n/db/regex-both:2\n", 0, []],
+    ["rg --sort path -Uc 'no.show|needle' /db", ["show", "needle"], false, "/db/regex-a:2\n/db/regex-b:2\n/db/regex-both:2\n", 0, []],
+    ["rg --sort path -Ul 'no\\n.show|needle.xy' /db", null, false, "/db/regex-b\n/db/regex-both\n/db/regex-fold\n", 0, []],
+    ["rg --sort path -l 'needle|no' /db", null, false, "/db/a\n/db/regex-a\n/db/regex-b\n/db/regex-both\n/db/regex-fold\n", 0, []],
+    ["rg --sort path -l 'no.show|' /db", null, false, "/db/a\n/db/child/b\n/db/other\n/db/regex-a\n/db/regex-b\n/db/regex-both\n/db/regex-decoy\n/db/regex-fold\n", 0, []],
+    ["rg --sort path -vl 'no.show|needle.xy' /db", null, false, "/db/a\n/db/child/b\n/db/other\n/db/regex-a\n/db/regex-b\n/db/regex-both\n/db/regex-decoy\n/db/regex-fold\n", 0, []],
+    ["rg --sort path -c -f /db/.regex-patterns /db", ["show", "needle"], false, "/db/regex-a:2\n/db/regex-b:1\n/db/regex-both:2\n", 0, [".regex-patterns"]]
+  ],
   "commands": {
     "rg": "rg -i 'transcript|reconciliation' /db",
     "grep": "grep -rin transcript /db",

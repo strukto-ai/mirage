@@ -114,7 +114,7 @@ from mirage.core.generic.rewrite import (
     refuse_taken,
     truncate_by_rewrite,
 )
-from mirage.errors.fs import ebusy, enotdir, enotsup
+from mirage.errors.fs import MissingPathError, ebusy, enotdir, enotsup
 from mirage.io.gateway import with_egress
 from mirage.io.memory import check_memory, memory_room
 from mirage.io.spool import MEMORY_LIMIT, ByteSpool
@@ -3208,8 +3208,12 @@ class MountEntry:
         limit: int,
         first_lines: int | None,
         last_lines: int | None,
-    ) -> list[FileEntry] | None:
+    ) -> list[FileEntry | MissingPathError] | None:
         """Collect only requested answers while the mount is held.
+
+        A request for no lines asks for each file's stat alone, so it
+        leaves out a path whose stat the stored listings answer, and is
+        not sent when they answer every one.
 
         Args:
             paths (list[str]): admitted virtual files.
@@ -3219,8 +3223,9 @@ class MountEntry:
         """
         scopes = {path: self._scope(path) for path in paths}
         whole = first_lines is None and last_lines is None
+        rows_only = first_lines == 0
 
-        async def collect() -> list[FileEntry] | None:
+        async def collect() -> list[FileEntry | MissingPathError] | None:
             answer = self.vfs.read_many(
                 list(scopes.values()),
                 first_lines=first_lines,
@@ -3229,10 +3234,32 @@ class MountEntry:
             stream = await answer if inspect.isawaitable(answer) else answer
             if stream is None:
                 return None
-            return await BatchCollector().reads(stream, scopes, limit, whole)
+            return await BatchCollector().reads(
+                stream, scopes, limit, whole, rows_only
+            )
 
         async with self.use():
+            if rows_only:
+                for path, scope in list(scopes.items()):
+                    if await self._indexed(scope):
+                        del scopes[path]
+                if not scopes:
+                    return None
             return await self._framed(collect)
+
+    async def _indexed(self, scope: PathSpec) -> bool:
+        """Whether the stored listings answer a stat of ``scope``: with a
+        row, or with a miss they prove.
+
+        Args:
+            scope (PathSpec): the path, keyed below the mount.
+        """
+        if not self._lists:
+            return False
+        try:
+            return await self._stored("stat", scope, self.index) is not None
+        except FileNotFoundError:
+            return True
 
     async def batch_read(
         self, paths: list[str], limit: int, held_bytes: int = 0

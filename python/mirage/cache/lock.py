@@ -105,6 +105,14 @@ class KeyLock:
         """
         return self._users.get(key, 0) > self._let_go.get(key, 0)
 
+    def any_held(self, matches: Callable[[str], bool]) -> bool:
+        """Whether any held key matches the caller's scope.
+
+        Args:
+            matches (Callable[[str], bool]): which held keys matter.
+        """
+        return any(matches(key) and self.held(key) for key in self._users)
+
     def _count_let_go(self, key: str, change: int) -> None:
         count = self._let_go.get(key, 0) + change
         if count:

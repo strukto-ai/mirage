@@ -21,7 +21,13 @@ from functools import partial
 from mirage.commands.spec.flag_view import FlagBag
 from mirage.commands.spec.types import FlagValue
 from mirage.errors.constants import MISS_ERRORS
-from mirage.errors.fs import dot_walk_error, eexist, eloop, enoent
+from mirage.errors.fs import (
+    dot_walk_error,
+    eexist,
+    eloop,
+    enoent,
+    is_confirmed_missing,
+)
 from mirage.errors.render import operand_spelling
 from mirage.errors.types import DotWalkError, DotWalkLoop, FsCondition
 from mirage.runtime.types import DispatchFn
@@ -118,7 +124,9 @@ async def resolve_path_stat(
 
     A link loop in the path is absence too: the walk reaches nothing
     there, which is the question this answers, and a diagnostic that has
-    to name the errno asks ``miss_condition``.
+    to name the errno asks ``miss_condition``. A miss the dispatcher
+    confirmed needs no listing: the store said the key holds no
+    directory either.
 
     Args:
         dispatch (DispatchFn): op dispatcher.
@@ -129,7 +137,9 @@ async def resolve_path_stat(
     absent = MISS_ERRORS if preserve_loop else _ABSENT
     try:
         stat, _ = await dispatch("stat", path)
-    except absent:
+    except absent as exc:
+        if is_confirmed_missing(exc, path):
+            return None
         stat = None
     if stat is not None:
         return stat
@@ -315,7 +325,9 @@ async def nearest_ancestor(stat: StatFn, path: PathSpec) -> tuple[str, bool]:
     return "/", True
 
 
-async def is_implicit_dir(readdir: ReaddirFn, path: PathSpec) -> bool:
+async def is_implicit_dir(
+    readdir: ReaddirFn, path: PathSpec, miss: BaseException
+) -> bool:
     """Whether a path that failed stat with ENOENT is an implicit directory.
 
     Keyed backends (RAM/Redis/S3) have no directory entries: stat of a
@@ -328,12 +340,16 @@ async def is_implicit_dir(readdir: ReaddirFn, path: PathSpec) -> bool:
     the mount root there is no parent to list, so its own readdir decides
     (root listings are real in every backend). A listing that misses is a
     negative probe (the original ENOENT stands); any other failure
-    propagates.
+    propagates. A miss the dispatcher confirmed lists nothing: the store
+    said the key holds no directory either.
 
     Args:
         readdir (ReaddirFn): the caller's listing.
         path (PathSpec): The operand whose stat raised ENOENT.
+        miss (BaseException): that stat's failure.
     """
+    if is_confirmed_missing(miss, path):
+        return False
     target = norm(path.virtual)
     key = path.vfs_path.strip("/")
     if not key:
@@ -402,7 +418,7 @@ async def read_hit_a_dir(
         # directory; its parent may well list the name it simplifies to.
         return False
     try:
-        st: FileStat | None = await stat(path)
+        st = await stat(path)
     except Exception as probe:
         logger.debug("read probe: stat %s failed: %s", path.virtual, probe)
         # Only a stat that finds nothing leaves room for a directory of
@@ -411,11 +427,11 @@ async def read_hit_a_dir(
         # backend failed.
         if not isinstance(probe, MISS_ERRORS):
             return False
-        st = None
-    if st is not None:
+        missed = probe
+    else:
         return st.type == FileType.DIRECTORY
     try:
-        if await is_implicit_dir(readdir, path):
+        if await is_implicit_dir(readdir, path, missed):
             return True
     except Exception as probe:
         logger.debug("read probe: listing %s failed: %s", path.virtual, probe)

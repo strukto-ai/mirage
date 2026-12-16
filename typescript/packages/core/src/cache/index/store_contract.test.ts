@@ -116,6 +116,43 @@ for (const backend of ['ram', 'redis']) {
         }
       })
 
+      // An observation retires only a listing of its folder that leaves it
+      // out, so a search hit does not send an unrelated listing back.
+      it('keeps a refill that names every path observed in its folder', async () => {
+        const peer = backend === 'ram' ? store : build()
+        try {
+          const ticket = await store.refillToken()
+          await peer.invalidateMissing(['/dir', '/dir/a', '/other', '/other/x'])
+          expect(await store.refillDir('/dir', [['a', entry('a')]], ticket)).toEqual([])
+          expect((await store.listDir('/dir')).entries).toEqual(['/dir/a'])
+          expect(await store.refillDir('/', [['other', folder('other')]], ticket)).toBe(null)
+          expect(
+            await store.refillDir(
+              '/',
+              [
+                ['dir', folder('dir')],
+                ['other', folder('other')],
+              ],
+              ticket,
+            ),
+          ).toEqual([])
+        } finally {
+          if (peer !== store) await peer.close()
+        }
+      })
+
+      it('refuses a refill that lists as a file a child a path was observed under', async () => {
+        const peer = backend === 'ram' ? store : build()
+        try {
+          const ticket = await store.refillToken()
+          await peer.invalidateMissing(['/d', '/d/new'])
+          expect(await store.refillDir('/', [['d', entry('d')]], ticket)).toBe(null)
+          expect(await store.refillDir('/', [['d', folder('d')]], ticket)).toEqual([])
+        } finally {
+          if (peer !== store) await peer.close()
+        }
+      })
+
       it.each(['partial', 'window'])('fences refills from a %s listing', async (kind) => {
         if (kind === 'partial') await store.setPartialDir('/dir', [['a', entry()]])
         else await store.setDir('/dir', [['a', entry()]], null, { window: true })

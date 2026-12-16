@@ -15,7 +15,7 @@
 import type { z } from 'zod'
 import { type Accessor, NOOPAccessor } from '../accessor/base.ts'
 import type { ConditionSupport, ReplaceRequest } from '../cache/types.ts'
-import { enotsup } from '../errors/fs.ts'
+import { enotsup, type MissingPathError } from '../errors/fs.ts'
 import type { DeltaHook } from '../events/base.ts'
 import { closeQuietly } from '../io/stream.ts'
 import type { ByteSource } from '../io/types.ts'
@@ -381,6 +381,8 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * caller that needs the bytes whole and hands bytes to a streaming caller
    * as one chunk. A window reaches this only when `readsRanges` is set: the
    * caller otherwise reads the whole file and slices it.
+   * Throw MissingPathError only if the key also rules out a directory,
+   * including one implied by deeper keys.
    */
   @vfsCall({ effect: Effect.READ, target: Target.FILE })
   read(
@@ -393,7 +395,10 @@ export class BaseVFS<A extends Accessor = Accessor> {
     return Promise.reject(enotsup(this.name, 'read', path))
   }
 
-  /** Describe a path; rejects with ENOENT when nothing is there. */
+  /**
+   * Describe a path or reject with ENOENT. Throw MissingPathError only if
+   * no file or directory exists, including one implied by deeper keys.
+   */
   @vfsCall({ effect: Effect.METADATA })
   stat(path: PathSpec, _handed?: Handed): Promise<FileStat> {
     return Promise.reject(enotsup(this.name, 'stat', path))
@@ -538,14 +543,17 @@ export class BaseVFS<A extends Accessor = Accessor> {
 
   /**
    * Read regular files together, in any order. Return null to decline.
-   * Omit individual paths for ordinary reads to report their errors.
+   * Omit uncertain paths so ordinary reads can report their errors. Yield
+   * `new MissingPathError(path)` for a key that holds no file or explicit or
+   * implicit directory.
    * firstLines or lastLines requests just that many lines, preserving
-   * line endings and counting a final unterminated line.
+   * line endings and counting a final unterminated line. `firstLines: 0`
+   * asks for each file's stat alone: a row without a stat answers nothing.
    */
   readMany(
     _paths: readonly PathSpec[],
     _options: { firstLines?: number; lastLines?: number },
-  ): BatchStream<FileRead> {
+  ): BatchStream<FileRead | MissingPathError> {
     return null
   }
 
