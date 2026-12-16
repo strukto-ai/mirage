@@ -18,7 +18,7 @@ import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import TypeGuard
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import unquote_plus, urlsplit
 
 from mirage.core.openapi.constants import (
     CURSOR_WORDS,
@@ -189,27 +189,46 @@ def arguments_at(
         arguments (Mapping[str, JsonValue]): the run's arguments.
         url (str): the page's URL.
     """
-    pairs = parse_qsl(urlsplit(url).query, keep_blank_values=True)
+    pairs = [
+        (_decoded(name), raw)
+        for name, _, raw in (
+            pair.partition("=")
+            for pair in urlsplit(url).query.split("&")
+            if pair
+        )
+    ]
     moved = dict(arguments)
     for binding in operation.bindings:
-        texts = [text for name, text in pairs if name == binding.name]
-        if binding.location != "query" or not texts:
+        raws = [raw for name, raw in pairs if name == binding.name]
+        if binding.location != "query" or not raws:
             continue
-        value = _carried(binding, _schema_of(operation, binding.key), texts)
+        value = _carried(binding, _schema_of(operation, binding.key), raws)
         if value is not None:
             moved[binding.key] = value
     return moved
 
 
+def _decoded(raw: str) -> str:
+    """A query text decoded as a form decodes it: ``+`` a space, ``%XX``
+    its byte.
+
+    Args:
+        raw (str): the text as the URL carries it.
+    """
+    return unquote_plus(raw)
+
+
 def _carried(
     binding: OpenAPIBinding,
     schema: Mapping[str, JsonValue],
-    texts: list[str],
+    raws: list[str],
 ) -> "JsonValue | None":
-    """The value a query param's texts stand for: JSON for one written as
-    ``content``; for a list, each repeated value, or the one value split
-    as its style joins it; else the last text, a whole number where the
-    param is numeric. None for an object."""
+    """The value a query param's raw texts stand for: JSON for one written
+    as ``content``; for a list, each repeated value, or the one value
+    split where its style joins it before each item is decoded, so an
+    encoded separator inside an item stays; else the last text, a whole
+    number where the param is numeric. None for an object."""
+    texts = [_decoded(raw) for raw in raws]
     if binding.style == "json":
         try:
             decoded: JsonValue = json.loads(texts[-1])
@@ -226,10 +245,13 @@ def _carried(
     if binding.style == "form" and binding.explode:
         items = texts
     else:
-        sep = {"spaceDelimited": " ", "pipeDelimited": "|"}.get(
-            str(binding.style), ","
+        joins = {"spaceDelimited": r"%20|\+", "pipeDelimited": r"%7[Cc]|\|"}
+        joined = joins.get(str(binding.style), ",")
+        items = (
+            [_decoded(part) for part in re.split(joined, raws[-1])]
+            if raws[-1]
+            else []
         )
-        items = texts[-1].split(sep) if texts[-1] else []
     item = schema.get("items")
     return [
         _number_or_text(item if isinstance(item, dict) else {}, text)
@@ -375,17 +397,21 @@ def _page_number(
     """The next page number, while the body's last page, or its page
     count, if any, has more: from the page the body says it is, else the
     argument, else the parameter's default, else its first page (0 when
-    its minimum is 0, else 1), from which a count is numbered."""
+    its minimum, or with none its default, is 0, else 1), from which a
+    count is numbered."""
     binding = next((b for b in query if _norm(b.name) in PAGE_PARAMS), None)
     if binding is None:
         return None
     schema = _schema_of(operation, binding.key)
-    origin = 0 if _number_of(schema.get("minimum")) == 0 else 1
+    minimum = _number_of(schema.get("minimum"))
+    default = _number_of(schema.get("default"))
+    zero = minimum == 0 if minimum is not None else default == 0
+    origin = 0 if zero else 1
     current = _first(page, PAGE_KEYS)
     if current is None:
         current = _number_of(arguments.get(binding.key))
     if current is None:
-        current = _number_of(schema.get("default"))
+        current = default
     if current is None:
         current = origin
     last = _first(page, LAST_PAGE_KEYS)

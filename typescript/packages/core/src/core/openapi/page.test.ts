@@ -138,12 +138,17 @@ describe('nextPage', () => {
     }).operations[0]
     if (op === undefined) throw new Error('no operation')
     const before = { ids: [1], tags: ['old'], f: true, o: { a: '1' } }
-    expect(argumentsAt(op, before, 'https://h/x?ids=3&ids=4&tags=a,b&f=false&o=z')).toEqual({
+    expect(argumentsAt(op, before, 'https://h/x?ids=3&ids=4&tags=a%2Cb,c&f=false&o=z')).toEqual({
       ids: [3, 4],
-      tags: ['a', 'b'],
+      tags: ['a,b', 'c'],
       f: false,
       o: { a: '1' },
     })
+  })
+
+  it('numbers pages from zero for a zero default with no minimum', () => {
+    const op = list(['page', { type: 'integer', default: 0 }])
+    expect(nextPage(op, {}, { items: [1], page: 1, total_pages: 2 }, {})).toBeNull()
   })
 
   it('numbers a page count from the first page, not the default', () => {

@@ -41,8 +41,8 @@ export function described(text: string): string {
   let answer: unknown
   try {
     answer = JSON.parse(text)
-  } catch (error) {
-    logger.debug?.("the token endpoint's refusal is not JSON", error)
+  } catch {
+    logger.debug?.("the token endpoint's refusal is not JSON")
     return ''
   }
   if (typeof answer !== 'object' || answer === null || Array.isArray(answer)) return ''
@@ -199,10 +199,11 @@ export function tokenEndpointOf(body: Uint8Array, issuer: string | null = null):
   return endpoint
 }
 
-// The refresh token each configured one has rotated to, for the process's
-// life: a manager made later from the same config, as an installed CLI is
-// after the one that listed its tools, starts from the newest rather than
-// from one the provider has already retired.
+// The refresh token each registration's configured one has rotated to, for
+// the process's life, by client, endpoint (or resource) and that token: a
+// manager made later from the same config, as an installed CLI is after the
+// one that listed its tools, starts from the newest rather than from one the
+// provider has already retired.
 const ROTATED = new Map<string, string>()
 
 /**
@@ -216,7 +217,7 @@ const ROTATED = new Map<string, string>()
 export class GrantTokenManager extends TokenManager {
   readonly oauth: z.infer<typeof OAuthConfig>
   readonly resource: string | null
-  readonly configured: string | null
+  readonly rotation: string | null
   tokenUrl: string | null
   refreshToken: string | null
 
@@ -225,15 +226,19 @@ export class GrantTokenManager extends TokenManager {
     this.oauth = oauth
     this.resource = resource
     this.tokenUrl = oauth.token_url ?? null
-    this.configured = oauth.refresh_token ?? null
-    this.refreshToken =
-      this.configured === null ? null : (ROTATED.get(this.configured) ?? this.configured)
+    const configured = oauth.refresh_token ?? null
+    this.rotation =
+      configured === null
+        ? null
+        : JSON.stringify([oauth.client_id, oauth.token_url ?? resource ?? '', configured])
+    this.refreshToken = this.rotation === null ? null : (ROTATED.get(this.rotation) ?? configured)
   }
 
   /**
    * What `read` finds in the first of `urls` that answers with it; a URL that
-   * refuses, or answers without it, passes to the next. Throws
-   * OAuthGrantError when none answers with it.
+   * refuses, answers without it, redirects or is not https (or http on this
+   * machine) passes to the next, since its answer decides where the
+   * credentials go. Throws OAuthGrantError when none answers with it.
    */
   private async first(
     urls: readonly string[],
@@ -242,11 +247,19 @@ export class GrantTokenManager extends TokenManager {
   ): Promise<string> {
     for (const url of urls) {
       try {
+        if (!carriesCredentials(url)) throw new OAuthGrantError(`${url} is not https`)
         const answer = (await apiRequest('GET', url, {
           errorOf: metadataErrorOf,
           headers: { Accept: 'application/json' },
           read: 'bytes_response',
+          redirect: 'manual',
         })) as ApiResponse
+        if (answer.status === 0 || (answer.status >= 300 && answer.status < 400)) {
+          throw new OAuthGrantError(
+            `${url} answered ${String(answer.status)}: redirect not followed`,
+            answer.status,
+          )
+        }
         return read(answer.data as Uint8Array)
       } catch (error) {
         if (!(error instanceof OAuthGrantError)) throw error
@@ -299,15 +312,32 @@ export class GrantTokenManager extends TokenManager {
   }
 
   /**
-   * A new access token and its life. A redirect is refused, not followed: a
-   * 307 or 308 would send the body, and the refresh token in it, to wherever
-   * it points. A browser hands a redirect back as status 0.
+   * A new access token and its life, from the newest refresh token any
+   * manager of this registration holds; a refusal of a token that another
+   * manager rotated meanwhile is tried once more with the replacement.
    */
   protected async refreshPair(): Promise<[string, number]> {
     const url = await this.endpoint()
-    if (this.configured !== null) {
-      this.refreshToken = ROTATED.get(this.configured) ?? this.refreshToken
+    if (this.rotation !== null) {
+      this.refreshToken = ROTATED.get(this.rotation) ?? this.refreshToken
     }
+    const sent = this.refreshToken
+    try {
+      return await this.exchange(url)
+    } catch (error) {
+      const newer = this.rotation === null ? undefined : ROTATED.get(this.rotation)
+      if (!(error instanceof OAuthGrantError) || newer === undefined || newer === sent) throw error
+      this.refreshToken = newer
+      return this.exchange(url)
+    }
+  }
+
+  /**
+   * One token request with the refresh token held. A redirect is refused, not
+   * followed: a 307 or 308 would send the body, and the refresh token in it,
+   * to wherever it points. A browser hands a redirect back as status 0.
+   */
+  private async exchange(url: string): Promise<[string, number]> {
     const [headers, body] = tokenRequest(this.oauth, this.refreshToken, this.resource)
     let answer: ApiResponse
     try {
@@ -331,7 +361,7 @@ export class GrantTokenManager extends TokenManager {
     const [access, lives, rotated] = tokenAnswer(answer.data as Uint8Array)
     if (rotated !== null) {
       this.refreshToken = rotated
-      if (this.configured !== null) ROTATED.set(this.configured, rotated)
+      if (this.rotation !== null) ROTATED.set(this.rotation, rotated)
     }
     return [access, lives]
   }

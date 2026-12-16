@@ -32,11 +32,12 @@ from mirage.types import JsonValue
 
 logger = logging.getLogger(__name__)
 
-# The refresh token each configured one has rotated to, for the process's
-# life: a manager made later from the same config, as an installed CLI is
-# after the one that listed its tools, starts from the newest rather than
-# from one the provider has already retired.
-_ROTATED: dict[str, str] = {}
+# The refresh token each registration's configured one has rotated to, for
+# the process's life, by client, endpoint (or resource) and that token: a
+# manager made later from the same config, as an installed CLI is after the
+# one that listed its tools, starts from the newest rather than from one the
+# provider has already retired.
+_ROTATED: dict[tuple[str, str, str], str] = {}
 
 
 class OAuthGrantError(ApiError):
@@ -286,18 +287,29 @@ class GrantTokenManager(TokenManager):
         self.resource = resource
         self.token_url = oauth.token_url
         secret = oauth.refresh_token
-        self.configured = None if secret is None else secret.get_secret_value()
+        configured = None if secret is None else secret.get_secret_value()
+        self.rotation = (
+            None
+            if configured is None
+            else (
+                oauth.client_id,
+                oauth.token_url or resource or "",
+                configured,
+            )
+        )
         self.refresh_token = (
             None
-            if self.configured is None
-            else _ROTATED.get(self.configured, self.configured)
+            if self.rotation is None
+            else _ROTATED.get(self.rotation, configured)
         )
 
     async def _first(
         self, urls: list[str], read: Callable[[bytes], str], what: str
     ) -> str:
         """What ``read`` finds in the first of ``urls`` that answers with
-        it; a URL that refuses, or answers without it, passes to the next.
+        it; a URL that refuses, answers without it, redirects or is not
+        https (or http on this machine) passes to the next, since its
+        answer decides where the credentials go.
 
         Args:
             urls (list[str]): where the metadata may live, in order.
@@ -309,6 +321,8 @@ class GrantTokenManager(TokenManager):
         """
         for url in urls:
             try:
+                if not carries_credentials(url):
+                    raise OAuthGrantError(f"{url} is not https")
                 answer: ApiResponse = await api_request(
                     "GET",
                     url,
@@ -316,7 +330,13 @@ class GrantTokenManager(TokenManager):
                     headers={"Accept": "application/json"},
                     read="bytes_response",
                     session=self.pool,
+                    allow_redirects=False,
                 )
+                if 300 <= answer.status < 400:
+                    raise OAuthGrantError(
+                        f"{url} answered {answer.status}: redirect not followed",
+                        answer.status,
+                    )
                 return read(bytes(answer.data))
             except OAuthGrantError as error:
                 logger.debug("no %s at %s: %s", what, url, error)
@@ -373,19 +393,40 @@ class GrantTokenManager(TokenManager):
         ]
 
     async def refresh_pair(self) -> tuple[str, float]:
-        """A new access token and its life. A redirect is refused, not
-        followed: a 307 or 308 would send the body, and the refresh token
-        in it, to wherever it points.
+        """A new access token and its life, from the newest refresh token
+        any manager of this registration holds; a refusal of a token that
+        another manager rotated meanwhile is tried once more with the
+        replacement.
 
         Raises:
             OAuthGrantError: the endpoint refused the grant, redirected,
                 or answered without a token.
         """
         url = await self.endpoint()
-        if self.configured is not None:
+        if self.rotation is not None:
             self.refresh_token = _ROTATED.get(
-                self.configured, self.refresh_token
+                self.rotation, self.refresh_token
             )
+        sent = self.refresh_token
+        try:
+            return await self._exchange(url)
+        except OAuthGrantError:
+            newer = (
+                None if self.rotation is None else _ROTATED.get(self.rotation)
+            )
+            if newer is None or newer == sent:
+                raise
+            self.refresh_token = newer
+            return await self._exchange(url)
+
+    async def _exchange(self, url: str) -> tuple[str, float]:
+        """One token request with the refresh token held. A redirect is
+        refused, not followed: a 307 or 308 would send the body, and the
+        refresh token in it, to wherever it points.
+
+        Args:
+            url (str): the token endpoint.
+        """
         headers, body = token_request(
             self.oauth, self.refresh_token, self.resource
         )
@@ -413,6 +454,6 @@ class GrantTokenManager(TokenManager):
         access, lives, rotated = token_answer(bytes(answer.data))
         if rotated is not None:
             self.refresh_token = rotated
-            if self.configured is not None:
-                _ROTATED[self.configured] = rotated
+            if self.rotation is not None:
+                _ROTATED[self.rotation] = rotated
         return access, lives

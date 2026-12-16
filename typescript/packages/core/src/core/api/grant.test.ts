@@ -245,6 +245,102 @@ describe('metadata', () => {
     }
   })
 
+  /** A token endpoint at `/token` that rotates `<prefix>-1` on each use and refuses a token it retired, after `delay` ms; at `/fixed` one that answers only `<prefix>-1`. */
+  async function rotating<T>(
+    prefix: string,
+    delay: number,
+    use: (origin: string) => Promise<T>,
+  ): Promise<T> {
+    const held = [`${prefix}-1`]
+    const server = createServer((request, response) => {
+      let body = ''
+      request.on('data', (chunk: Buffer) => (body += chunk.toString()))
+      request.on('end', () => {
+        const sent = new URLSearchParams(body).get('refresh_token')
+        const reply = (status: number, value: unknown): void => {
+          response.writeHead(status, { 'content-type': 'application/json' })
+          response.end(JSON.stringify(value))
+        }
+        if ((request.url ?? '') === '/fixed') {
+          if (sent === `${prefix}-1`) reply(200, { access_token: 'fixed', expires_in: 3600 })
+          else reply(400, { error: 'invalid_grant' })
+          return
+        }
+        if (sent !== held.at(-1)) {
+          setTimeout(() => {
+            reply(400, { error: 'invalid_grant' })
+          }, delay)
+          return
+        }
+        held.push(`${prefix}-${String(held.length + 1)}`)
+        reply(200, {
+          access_token: `access-${String(held.length)}`,
+          expires_in: 3600,
+          refresh_token: held.at(-1),
+        })
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      return await use(`http://127.0.0.1:${String((server.address() as AddressInfo).port)}`)
+    } finally {
+      await new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve()
+        })
+      })
+    }
+  }
+
+  it('gives both of two grants refreshing at once a token', async () => {
+    await rotating('racing-ts', 200, async (origin) => {
+      const oauth = { client_id: 'c', refresh_token: 'racing-ts-1', token_url: `${origin}/token` }
+      const tokens = await Promise.all([
+        new GrantTokenManager(oauth).getToken(),
+        new GrantTokenManager(oauth).getToken(),
+      ])
+      expect(tokens.sort()).toEqual(['access-2', 'access-3'])
+    })
+  })
+
+  it('keeps the rotations of registrations that share a token apart', async () => {
+    await rotating('shared-ts', 0, async (origin) => {
+      const rotates = new GrantTokenManager({
+        client_id: 'c',
+        refresh_token: 'shared-ts-1',
+        token_url: `${origin}/token`,
+      })
+      const stays = new GrantTokenManager({
+        client_id: 'c',
+        refresh_token: 'shared-ts-1',
+        token_url: `${origin}/fixed`,
+      })
+      expect(await rotates.getToken()).toBe('access-2')
+      expect(await stays.getToken()).toBe('fixed')
+    })
+  })
+
+  it.each<[string | null, Record<string, [number, unknown]>, Record<string, string>]>([
+    ['http://h.example/mcp', {}, {}],
+    [
+      null,
+      { '/.well-known/oauth-protected-resource': [302, {}] },
+      { '/.well-known/oauth-protected-resource': '{origin}/elsewhere' },
+    ],
+  ])('skips plain-http and redirected discovery (%s)', async (resource, routes, located) => {
+    await served(
+      routes,
+      async (origin) => {
+        const grant = new GrantTokenManager(
+          { client_id: 'c', client_secret: 's' },
+          resource ?? `${origin}/mcp`,
+        )
+        await expect(grant.endpoint()).rejects.toThrow(/no resource metadata/)
+      },
+      located,
+    )
+  })
+
   it.each([307, 308])(
     'refuses a %i from the token endpoint rather than follow it',
     async (status) => {

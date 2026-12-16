@@ -164,6 +164,7 @@ SPEC: dict[str, Any] = {
                                         "format": "binary",
                                     },
                                     "notes": {"type": "string"},
+                                    "label": {"type": "string"},
                                 },
                             },
                             "encoding": {
@@ -171,6 +172,7 @@ SPEC: dict[str, Any] = {
                                     "contentType": "image/*, image/png"
                                 },
                                 "notes": {"contentType": "text/csv"},
+                                "label": {"contentType": "application/json"},
                             },
                         }
                     }

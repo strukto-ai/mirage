@@ -152,45 +152,68 @@ export function argumentsAt(
   args: Readonly<Record<string, JsonValue>>,
   url: string,
 ): Record<string, JsonValue> {
-  const query = new URL(url).searchParams
+  const pairs = new URL(url).search
+    .slice(1)
+    .split('&')
+    .filter((pair) => pair !== '')
+    .map((pair): [string, string] => {
+      const cut = pair.indexOf('=')
+      return cut === -1 ? [decoded(pair), ''] : [decoded(pair.slice(0, cut)), pair.slice(cut + 1)]
+    })
   const moved: Record<string, JsonValue> = { ...args }
   for (const binding of operation.bindings) {
-    const texts = query.getAll(binding.name)
-    const last = texts.at(-1)
+    const raws = pairs.filter(([name]) => name === binding.name).map(([, raw]) => raw)
+    const last = raws.at(-1)
     if (binding.location !== 'query' || last === undefined) continue
-    const value = carried(binding, schemaOf(operation, binding.key), texts, last)
+    const value = carried(binding, schemaOf(operation, binding.key), raws, last)
     if (value !== undefined) moved[binding.key] = value
   }
   return moved
 }
 
+/** A query text decoded as a form decodes it (`+` a space, `%XX` its byte), never failing on a stray `%`. */
+function decoded(raw: string): string {
+  return new URLSearchParams(`v=${raw}`).get('v') ?? raw
+}
+
 /**
- * The value a query param's texts stand for: JSON for one written as
- * `content`; for a list, each repeated value, or the one value split as its
- * style joins it; else the last text, a whole number where the param is
+ * The value a query param's raw texts stand for: JSON for one written as
+ * `content`; for a list, each repeated value, or the one value split where
+ * its style joins it before each item is decoded, so an encoded separator
+ * inside an item stays; else the last text, a whole number where the param is
  * numeric. Undefined for an object.
  */
 function carried(
   binding: OpenAPIBinding,
   schema: Readonly<Record<string, JsonValue>>,
-  texts: string[],
-  last: string,
+  raws: string[],
+  lastRaw: string,
 ): JsonValue | undefined {
+  const texts = raws.map(decoded)
+  const last = decoded(lastRaw)
   if (binding.style === 'json') {
     try {
       return JSON.parse(last) as JsonValue
-    } catch (error) {
-      logger.debug?.(`${binding.name}: a carried value is not JSON`, error)
+    } catch {
+      logger.debug?.(`${binding.name}: a carried value is not JSON`)
       return last
     }
   }
   const kinds = Array.isArray(schema.type) ? schema.type : [schema.type]
   if (kinds.includes('object')) return undefined
   if (!kinds.includes('array')) return numberOrText(schema, last)
-  const separator =
-    binding.style === 'spaceDelimited' ? ' ' : binding.style === 'pipeDelimited' ? '|' : ','
+  const joined =
+    binding.style === 'spaceDelimited'
+      ? /%20|\+/
+      : binding.style === 'pipeDelimited'
+        ? /%7[Cc]|\|/
+        : ','
   const items =
-    binding.style === 'form' && binding.explode ? texts : last === '' ? [] : last.split(separator)
+    binding.style === 'form' && binding.explode
+      ? texts
+      : lastRaw === ''
+        ? []
+        : lastRaw.split(joined).map(decoded)
   const item = schema.items
   const itemSchema = item !== null && typeof item === 'object' && !Array.isArray(item) ? item : {}
   return items.map((text) => numberOrText(itemSchema, text))
@@ -316,8 +339,8 @@ function first(page: JsonValue, keys: ReadonlySet<string>): number | null {
 /**
  * The next page number, while the body's last page, or its page count, if
  * any, has more: from the page the body says it is, else the argument, else
- * the parameter's default, else its first page (0 when its minimum is 0, else
- * 1), from which a count is numbered.
+ * the parameter's default, else its first page (0 when its minimum, or with
+ * none its default, is 0, else 1), from which a count is numbered.
  */
 function pageNumber(
   operation: OpenAPIOperation,
@@ -329,9 +352,10 @@ function pageNumber(
   const binding = query.find((b) => PAGE_PARAMS.has(norm(b.name)))
   if (binding === undefined) return null
   const schema = schemaOf(operation, binding.key)
-  const origin = numberOf(schema.minimum) === 0 ? 0 : 1
-  const current =
-    first(page, PAGE_KEYS) ?? numberOf(args[binding.key]) ?? numberOf(schema.default) ?? origin
+  const minimum = numberOf(schema.minimum)
+  const fallback = numberOf(schema.default)
+  const origin = (minimum === null ? fallback === 0 : minimum === 0) ? 0 : 1
+  const current = first(page, PAGE_KEYS) ?? numberOf(args[binding.key]) ?? fallback ?? origin
   const total = first(page, TOTAL_PAGE_KEYS)
   const last = first(page, LAST_PAGE_KEYS) ?? (total === null ? null : total - 1 + origin)
   if (last !== null && current + 1 > last) return null

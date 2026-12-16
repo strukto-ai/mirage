@@ -120,11 +120,13 @@ export const SPEC = {
                 properties: {
                   constructor: { type: 'string', format: 'binary' },
                   notes: { type: 'string' },
+                  label: { type: 'string' },
                 },
               },
               encoding: {
                 constructor: { contentType: 'image/*, image/png' },
                 notes: { contentType: 'text/csv' },
+                label: { contentType: 'application/json' },
               },
             },
           },

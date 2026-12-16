@@ -303,7 +303,8 @@ async def test_a_file_part_takes_the_type_its_encoding_names():
     async with installed() as (ws, fake):
         await ws.shell("printf 'png' > /data/me.png")
         result = await ws.shell(
-            "items set-avatar --constructor /data/me.png --notes 'a,b'"
+            "items set-avatar --constructor /data/me.png --notes 'a,b' "
+            "--label abc"
         )
         sent = fake.requests[-1]
     assert (result.exit_code, result.stderr) == (0, None)
@@ -316,6 +317,9 @@ async def test_a_file_part_takes_the_type_its_encoding_names():
         f"--{boundary}\r\n"
         'Content-Disposition: form-data; name="notes"\r\n'
         "Content-Type: text/csv\r\n\r\na,b\r\n"
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="label"\r\n'
+        'Content-Type: application/json\r\n\r\n"abc"\r\n'
         f"--{boundary}--\r\n"
     )
 

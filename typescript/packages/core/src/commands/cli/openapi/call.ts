@@ -185,8 +185,8 @@ async function everyPage(
     let parsed = true
     try {
       page = JSON.parse(new TextDecoder().decode(answer.body)) as JsonValue
-    } catch (error) {
-      logger.debug?.(`${operation.name}: a page is not JSON; stopping: ${String(error)}`)
+    } catch {
+      logger.debug?.(`${operation.name}: a page is not JSON; stopping`)
       parsed = false
     }
     const records = parsed ? recordsOf(page) : null

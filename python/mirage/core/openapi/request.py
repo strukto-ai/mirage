@@ -169,9 +169,10 @@ def _parts_of(
     files: Mapping[str, Sequence[tuple[str, bytes]]],
 ) -> tuple[OpenAPIPart, ...]:
     """A multipart body's parts, in the operation's field order: a file
-    field's files, a list of scalars one part an item, an object or a
-    list of objects one JSON part, any other value its text; a null or
-    absent field sends nothing."""
+    field's files, a field whose encoding names a JSON type one JSON
+    part, a list of scalars one part an item, an object or a list of
+    objects one JSON part, any other value its text; a null or absent
+    field sends nothing."""
     properties = operation.input_schema.get("properties")
     schemas = properties if isinstance(properties, dict) else {}
     parts: list[OpenAPIPart] = []
@@ -189,6 +190,18 @@ def _parts_of(
             continue
         value = fields.get(binding.name)
         if value is None:
+            continue
+        if (
+            binding.content_type is not None
+            and body_kind(binding.content_type) == "json"
+        ):
+            parts.append(
+                OpenAPIPart(
+                    binding.name,
+                    compact_json_text(value).encode(),
+                    content_type=binding.content_type,
+                )
+            )
             continue
         if isinstance(value, list) and not any(
             isinstance(item, (dict, list)) for item in value

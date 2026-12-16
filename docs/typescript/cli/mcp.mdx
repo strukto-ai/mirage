@@ -66,7 +66,8 @@ authorization server, then that server's OAuth metadata
 document (`/.well-known/openid-configuration`), as Google and Microsoft
 Entra ID serve it, counted only when it names the issuer the server named.
 The server's own metadata so decides where the credentials go: for a server
-not trusted with them, set `token_url`. The token endpoint must be https, or
+not trusted with them, set `token_url`. Discovery reads that metadata only
+over https, or http on this machine, and follows no redirect. The token endpoint must be https, or
 http on this machine (`localhost`, `127.0.0.1`, `::1`); Mirage sends no
 credentials to any other. Each token request names the server's URL as its
 `resource` (RFC 8707). `scope` names the scopes, space separated. `auth` and

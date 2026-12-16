@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import base64
 import math
 from collections.abc import AsyncIterator, Mapping
@@ -353,6 +354,120 @@ async def test_a_later_grant_from_the_config_starts_from_the_rotated_token():
             await earlier.close()
     finally:
         await runner.cleanup()
+
+
+@asynccontextmanager
+async def rotating(
+    prefix: str, refusal_delay: float = 0.0
+) -> AsyncIterator[str]:
+    """A token endpoint at ``/token`` that rotates ``<prefix>-1`` on each use
+    and refuses a token it retired, after ``refusal_delay`` seconds; at
+    ``/fixed`` one that answers only ``<prefix>-1``, and never rotates.
+    Yields the origin."""
+    held = [f"{prefix}-1"]
+
+    async def token(request: web.Request) -> web.Response:
+        form = await request.post()
+        if form.get("refresh_token") != held[-1]:
+            await asyncio.sleep(refusal_delay)
+            return web.json_response({"error": "invalid_grant"}, status=400)
+        held.append(f"{prefix}-{len(held) + 1}")
+        return web.json_response(
+            {
+                "access_token": f"access-{len(held)}",
+                "expires_in": 3600,
+                "refresh_token": held[-1],
+            }
+        )
+
+    async def fixed(request: web.Request) -> web.Response:
+        form = await request.post()
+        if form.get("refresh_token") != f"{prefix}-1":
+            return web.json_response({"error": "invalid_grant"}, status=400)
+        return web.json_response({"access_token": "fixed", "expires_in": 3600})
+
+    app = web.Application()
+    app.router.add_post("/token", token)
+    app.router.add_post("/fixed", fixed)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    try:
+        yield f"http://127.0.0.1:{runner.addresses[0][1]}"
+    finally:
+        await runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_two_grants_refreshing_at_once_both_get_a_token():
+    async with rotating("racing", refusal_delay=0.2) as origin:
+        oauth = OAuthConfig(
+            client_id="c",
+            refresh_token="racing-1",
+            token_url=f"{origin}/token",
+        )
+        first, second = GrantTokenManager(oauth), GrantTokenManager(oauth)
+        try:
+            tokens = await asyncio.gather(
+                first.get_token(), second.get_token()
+            )
+        finally:
+            await first.close()
+            await second.close()
+    assert sorted(tokens) == ["access-2", "access-3"]
+
+
+@pytest.mark.asyncio
+async def test_registrations_sharing_a_token_keep_their_own_rotations():
+    async with rotating("shared") as origin:
+        rotates = GrantTokenManager(
+            OAuthConfig(
+                client_id="c",
+                refresh_token="shared-1",
+                token_url=f"{origin}/token",
+            )
+        )
+        stays = GrantTokenManager(
+            OAuthConfig(
+                client_id="c",
+                refresh_token="shared-1",
+                token_url=f"{origin}/fixed",
+            )
+        )
+        try:
+            assert await rotates.get_token() == "access-2"
+            assert await stays.get_token() == "fixed"
+        finally:
+            await rotates.close()
+            await stays.close()
+
+
+@pytest.mark.parametrize(
+    "resource, routes, located",
+    [
+        ("http://h.example/mcp", {}, {}),
+        (
+            None,
+            {"/.well-known/oauth-protected-resource": (302, {})},
+            {"/.well-known/oauth-protected-resource": "{origin}/elsewhere"},
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_discovery_skips_plain_http_and_redirects(
+    resource, routes, located
+):
+    async with served(routes, located) as origin:
+        grant = GrantTokenManager(
+            OAuthConfig(client_id="c", client_secret="s"),
+            resource=resource or f"{origin}/mcp",
+        )
+        try:
+            with pytest.raises(OAuthGrantError, match="no resource metadata"):
+                await grant.endpoint()
+        finally:
+            await grant.close()
 
 
 @pytest.mark.parametrize("status", [307, 308])

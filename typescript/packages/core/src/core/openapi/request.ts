@@ -144,9 +144,9 @@ function written(binding: OpenAPIBinding, value: JsonValue, sep: string): string
 
 /**
  * A multipart body's parts, in the operation's field order: a file field's
- * files, a list of scalars one part an item, an object or a list of objects
- * one JSON part, any other value its text; a null or absent field sends
- * nothing.
+ * files, a field whose encoding names a JSON type one JSON part, a list of
+ * scalars one part an item, an object or a list of objects one JSON part, any
+ * other value its text; a null or absent field sends nothing.
  */
 function partsOf(
   operation: OpenAPIOperation,
@@ -178,6 +178,10 @@ function partsOf(
     const value = fields.get(binding.name) ?? null
     if (value === null) continue
     const own = binding.contentType ?? null
+    if (own !== null && bodyKind(own) === 'json') {
+      parts.push(text(binding.name, compactJsonText(value), own))
+      continue
+    }
     if (Array.isArray(value) && !value.some((item) => item !== null && typeof item === 'object')) {
       for (const item of value) if (item !== null) parts.push(text(binding.name, scalar(item), own))
     } else if (typeof value === 'object') {
