@@ -14,7 +14,7 @@
 
 import type { CacheConfig, RedisCacheConfig } from '../../cache/file/config.ts'
 import type { IndexConfig, RedisIndexConfig } from '../../cache/index/config.ts'
-import type { CLIEntry, CLIInvocation } from '../cli/types.ts'
+import type { ToolRegistration, CLIInvocation } from '../tools/types.ts'
 import type { IOConfig } from '../../io/config.ts'
 import type { NetworkSetting } from '../../io/network.ts'
 import type { ByteSource } from '../../io/types.ts'
@@ -231,7 +231,7 @@ export interface WorkspaceOptions {
    * CLI instance, its config and an optional code mode flag. Every entry
    * installs through the same fail-loud path as registerCli.
    */
-  clis?: Record<string, CLIEntry>
+  tools?: Record<string, ToolRegistration>
   /**
    * Whose code mode a program's functions answer as: `codex`, the default,
    * or `claude_code`.

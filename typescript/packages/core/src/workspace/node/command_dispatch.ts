@@ -80,7 +80,7 @@ import { globPattern, unmarkGlobs } from '../../utils/glob_walk.ts'
 import { CycleError, globPrefixMatch, parent, resolvePath } from '../../utils/path.ts'
 import { stripSlash } from '../../utils/slash.ts'
 import { guardDispatch } from '../abort.ts'
-import type { CLIInstall } from '../cli/types.ts'
+import type { CLIInstall } from '../tools/types.ts'
 import type { EvaluationContext } from '../evaluation.ts'
 import { aliasCommandText, aliasMark, expandingAliases } from '../executor/builtins/alias/index.ts'
 import { divertedFile } from '../executor/builtins/exec/index.ts'
@@ -1823,9 +1823,9 @@ async function bindCommand(
   const { session } = context
   const { registry } = deps
   const routing = context.frame.routing
-  const invoked = registry.clis.invokedName
+  const invoked = registry.tools.invokedName
   if (invoked !== undefined) {
-    const install = registry.clis.get(invoked)
+    const install = registry.tools.get(invoked)
     if (install === null || invoked !== name)
       return {
         argv,

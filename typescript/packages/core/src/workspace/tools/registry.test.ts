@@ -31,9 +31,9 @@ import { NTN } from '../../commands/cli/builtin/ntn/index.ts'
 import { OFFICE } from '../../commands/cli/builtin/office/index.ts'
 import { SLACK } from '../../commands/cli/builtin/slack/index.ts'
 import { TRELLO } from '../../commands/cli/builtin/trello/index.ts'
-import { CLIRegistry } from './registry.ts'
+import { ToolRegistry } from './registry.ts'
 
-// Mirrors python/tests/workspace/cli/test_registry.py.
+// Mirrors python/tests/workspace/tools/test_registry.py.
 
 interface TokenConfig {
   token: string
@@ -77,9 +77,9 @@ function tree(
   })
 }
 
-describe('CLIRegistry', () => {
+describe('ToolRegistry', () => {
   it('installs, gets, and snapshots', () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     const install = reg.install('prog', tree())
     expect(install.codeMode).toBe(true)
     expect(install.mcp).toBe(false)
@@ -89,7 +89,7 @@ describe('CLIRegistry', () => {
   })
 
   it('keeps credentials out of errors when rejecting an MCP config', () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     const source = { title: 'Orders', tools: [] }
     expect(() => reg.installMcp('orders', source, null)).toThrow("MCP server 'orders'")
     const config = {
@@ -103,7 +103,7 @@ describe('CLIRegistry', () => {
   })
 
   it('requires a visible interface for a CLI or MCP server', () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     expect(() => reg.install('prog', tree(), null, false, false, false)).toThrow(
       'expose at least one',
     )
@@ -114,7 +114,7 @@ describe('CLIRegistry', () => {
   })
 
   it('requires boolean visibility flags before installation', () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     expect(() => reg.install('prog', tree(), null, true, 'false' as never)).toThrow(
       'mcp must be a boolean',
     )
@@ -125,7 +125,7 @@ describe('CLIRegistry', () => {
   })
 
   it('two installs of one spec hold their own configs', () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     const spec = tree(tokenConfig)
     const eng = reg.install('prog', spec, { token: 'eng' })
     const sup = reg.install('prog-sup', spec, { token: 'sup' })
@@ -134,7 +134,7 @@ describe('CLIRegistry', () => {
   })
 
   it('requires a single-word name', () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     expect(() => reg.install('two words', tree())).toThrow(/single word/)
     expect(() => reg.install('', tree())).toThrow(/single word/)
   })
@@ -142,7 +142,7 @@ describe('CLIRegistry', () => {
   it.each(['', '.', '..', 'a/b', 'two words'])(
     'checks source key "%s" independently of the command',
     (key) => {
-      const reg = new CLIRegistry()
+      const reg = new ToolRegistry()
       expect(() => reg.install('wiki', tree(), null, true, true, true, key)).toThrow(
         'invalid tool source name',
       )
@@ -154,19 +154,19 @@ describe('CLIRegistry', () => {
   )
 
   it('allows a shell builtin as a source key with a distinct alias', () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     const install = reg.install('wiki', tree(), null, true, true, true, 'cd')
     expect(reg.bySource('cd')).toBe(install)
   })
 
   it('refuses a duplicate name', () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     reg.install('prog', tree())
     expect(() => reg.install('prog', tree())).toThrow(/already installed/)
   })
 
   it('refuses shell builtin collisions', () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     expect(() => reg.install('cd', tree())).toThrow(/shell builtin/)
     expect(() => reg.install('kill', tree())).toThrow(/shell builtin/)
   })
@@ -174,19 +174,19 @@ describe('CLIRegistry', () => {
   it('refuses a shell keyword', () => {
     // The parser consumes a reserved word, so the install would never be
     // reachable from a line.
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     expect(() => reg.install('if', tree())).toThrow(/shell keyword/)
     expect(() => reg.install('select', tree())).toThrow(/shell keyword/)
   })
 
   it('refuses general command collisions', () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     expect(() => reg.install('grep', tree())).toThrow(/general command/)
     expect(() => reg.install('ln', tree())).toThrow(/general command/)
   })
 
   it('validates config through the model, fail loud', () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     expect(() => reg.install('prog', tree(tokenConfig), {})).toThrow(/token is required/)
     expect(() => reg.install('prog', tree(tokenConfig), { token: 'x', extra: 1 })).toThrow(
       /unknown config keys: extra/,
@@ -194,17 +194,17 @@ describe('CLIRegistry', () => {
   })
 
   it('refuses config without a model', () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     expect(() => reg.install('prog', tree(), { token: 'x' })).toThrow(/declares no configModel/)
   })
 
   it('installs with null config when neither is given', () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     expect(reg.install('prog', tree()).config).toBeNull()
   })
 
   it('uninstall removes and unknown throws', async () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     reg.install('prog', tree())
     await reg.uninstall('prog')
     expect(reg.get('prog')).toBeNull()
@@ -212,7 +212,7 @@ describe('CLIRegistry', () => {
   })
 
   it('close closes every accessor past a failed one', async () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     const spec = tree(tokenConfig, (config) => new ClosingAccessor(config as TokenConfig))
     const failing = reg.install('one', spec, { token: 'bad' })
     const other = reg.install('two', spec, { token: 'ok' })
@@ -223,7 +223,7 @@ describe('CLIRegistry', () => {
   })
 
   it('close lets a running line finish before its accessor goes', async () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     const install = reg.install(
       'prog',
       tree(tokenConfig, (config) => new ClosingAccessor(config as TokenConfig)),
@@ -240,7 +240,7 @@ describe('CLIRegistry', () => {
   })
 
   it('close does not wait out a line that never ends', async () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     const install = reg.install(
       'prog',
       tree(tokenConfig, (config) => new ClosingAccessor(config as TokenConfig)),
@@ -252,7 +252,7 @@ describe('CLIRegistry', () => {
   })
 
   it('a second close waits for the clients the first is closing', async () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     const install = reg.install(
       'prog',
       tree(tokenConfig, (config) => new ClosingAccessor(config as TokenConfig)),
@@ -269,7 +269,7 @@ describe('CLIRegistry', () => {
   })
 
   it.each(['ok', 'bad'])('close gives a pending removal its shutdown grace (%s)', async (token) => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     const install = reg.install(
       'prog',
       tree(tokenConfig, (config) => new ClosingAccessor(config as TokenConfig)),
@@ -301,11 +301,11 @@ describe('CLIRegistry', () => {
   })
 })
 
-describe('CLIRegistry zod config schemas', () => {
+describe('ToolRegistry zod config schemas', () => {
   // Twin of the python arm taking an instance of its model as it is: a
   // config the schema already parsed carries the schema's own keys.
   it('installs a config the schema already parsed', () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     const model = z.object({ imapHost: z.string(), imapPort: z.number().default(993) })
     const parsed = model.parse({ imapHost: 'mail.example.com' })
     expect(reg.install('prog', tree(model), parsed).config).toEqual({
@@ -318,7 +318,7 @@ describe('CLIRegistry zod config schemas', () => {
     ['token', 'string'],
     [['token'], 'array'],
   ])('refuses a config that is not an object (%o)', (config, kind) => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     expect(() =>
       reg.install(
         'prog',
@@ -329,7 +329,7 @@ describe('CLIRegistry zod config schemas', () => {
   })
 
   it('rejects unknown keys on a plain object schema', () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     expect(() =>
       reg.install('prog', tree(z.object({ token: z.string() })), { token: 'x', typo: 'y' }),
     ).toThrow(/unknown config keys: typo/)
@@ -339,7 +339,7 @@ describe('CLIRegistry zod config schemas', () => {
   // sides alike (the VFS registries already promise this); the
   // pydantic arm is snake_case-native, so the zod arm normalizes.
   it('accepts python-style snake_case keys for camelCase fields', () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     const model = z.object({ imapHost: z.string(), imapPort: z.number().default(993) })
     const install = reg.install('prog', tree(model), {
       imap_host: 'mail.example.com',
@@ -349,7 +349,7 @@ describe('CLIRegistry zod config schemas', () => {
   })
 
   it('reports an unknown key in the spelling the caller used', () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     const model = z.object({ imapHost: z.string() })
     expect(() => reg.install('prog', tree(model), { imap_host: 'x', imap_hostt: 'y' })).toThrow(
       /unknown config keys: imap_hostt/,
@@ -357,7 +357,7 @@ describe('CLIRegistry zod config schemas', () => {
   })
 
   it('rejects both spellings of one field', () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     const model = z.object({ imapHost: z.string() })
     expect(() => reg.install('prog', tree(model), { imap_host: 'x', imapHost: 'y' })).toThrow(
       /duplicates field 'imapHost'/,
@@ -365,7 +365,7 @@ describe('CLIRegistry zod config schemas', () => {
   })
 
   it('does not read prototype members as declared fields', () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     const model = z.object({ token: z.string() })
     expect(() => reg.install('prog', tree(model), { token: 'x', constructor: 'y' })).toThrow(
       /unknown config keys: constructor/,
@@ -373,7 +373,7 @@ describe('CLIRegistry zod config schemas', () => {
   })
 
   it('keeps undeclared keys verbatim under a loose schema', () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     const install = reg.install('prog', tree(z.looseObject({ imapHost: z.string() })), {
       imap_host: 'x',
       extra_key: 'y',
@@ -382,7 +382,7 @@ describe('CLIRegistry zod config schemas', () => {
   })
 
   it('honors a loose schema that allows extra keys', () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     const install = reg.install('prog', tree(z.looseObject({ token: z.string() })), {
       token: 'x',
       extra: 'y',
@@ -391,14 +391,14 @@ describe('CLIRegistry zod config schemas', () => {
   })
 
   it('lets a strict schema enforce its own unknown-key error', () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     expect(() =>
       reg.install('prog', tree(z.strictObject({ token: z.string() })), { token: 'x', typo: 'y' }),
     ).toThrow(/^CLI 'prog': typo: unrecognized_keys$/)
   })
 
   it('refuses a normalizer that returns a non-object', () => {
-    const reg = new CLIRegistry()
+    const reg = new ToolRegistry()
     expect(() =>
       reg.install(
         'prog',
@@ -452,7 +452,7 @@ describe('builtin CLI configs install from the python spelling', () => {
       for (const field of fields) {
         config[snakeOf(field)] = sampleFor(model.shape[field] as z.ZodType)
       }
-      const install = new CLIRegistry().install(name, spec, config)
+      const install = new ToolRegistry().install(name, spec, config)
       expect(Object.keys(install.config as Record<string, unknown>).sort()).toEqual(fields.sort())
     })
   }
@@ -465,7 +465,7 @@ describe('account CLIs take no mount time scope', () => {
   ] as const) {
     it(`${name} refuses start_time and end_time`, () => {
       expect(() =>
-        new CLIRegistry().install(name, spec, {
+        new ToolRegistry().install(name, spec, {
           token: 'x',
           start_time: '2026-06-01T00:00:00Z',
           end_time: '2026-06-02T00:00:00Z',
@@ -475,9 +475,9 @@ describe('account CLIs take no mount time scope', () => {
   }
 })
 
-describe('CLIRegistry clock release', () => {
+describe('ToolRegistry clock release', () => {
   it('lets every install go', () => {
-    const registry = new CLIRegistry(() => [], new ManualClock())
+    const registry = new ToolRegistry(() => [], new ManualClock())
     const install = registry.install('gws', GWS, { client_id: 'c', refresh_token: 'r' })
     registry.bindClocks()
     const accessor = install.accessor as GoogleApiAccessor
@@ -498,7 +498,7 @@ describe('CLIRegistry clock release', () => {
       configModel: GWS.configModel,
       accessor: () => shared,
     })
-    const registry = new CLIRegistry(() => [], new ManualClock())
+    const registry = new ToolRegistry(() => [], new ManualClock())
     registry.install('a', spec, { client_id: 'c', refresh_token: 'r' })
     registry.install('b', spec, { client_id: 'c', refresh_token: 'r' })
     registry.bindClocks()

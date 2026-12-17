@@ -360,7 +360,7 @@ export function unlistedService(
   session: SessionState,
 ): boolean {
   if (ctx.tool === false || session.visibility.paths === null) return false
-  const install = registry.clis.registration(ctx.command)
+  const install = registry.tools.registration(ctx.command)
   if (!install || ('cli' in install && !reachesService(install.cli))) return false
   const rules = session.commands
   return !rules?.trees.some((scoped) => {
@@ -438,7 +438,7 @@ function writes(
   )
     return true
   if (consumer !== Consumer.CLI && consumer !== Consumer.MOUNT) return false
-  const tree = registry.clis.get(name)?.cli ?? null
+  const tree = registry.tools.get(name)?.cli ?? null
   if (tree !== null) return treeWrites(name, tree, args, reading, session)
   const candidates = registry.invocationCandidates(
     name,
@@ -715,7 +715,7 @@ async function unwatched(
   registry: MountRegistry,
 ): Promise<boolean> {
   if (session.commands !== null || name.includes('/')) return false
-  if (registry.clis.get(name) !== null && session.visibility.paths !== null) return false
+  if (registry.tools.get(name) !== null && session.visibility.paths !== null) return false
   const policies = registry.policies
   const sid = session.sessionId
   return !(

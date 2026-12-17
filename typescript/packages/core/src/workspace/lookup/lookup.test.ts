@@ -188,7 +188,7 @@ describe('lookup', () => {
     ws.registerCli('prog', cliTree())
     expect(lookup('prog', session, ws.registry)).toBe(Consumer.CLI)
     const target = resolveTarget('prog', [], session, ws.registry)
-    expect(target.kind === Consumer.CLI && target.install).toBe(ws.registry.clis.get('prog'))
+    expect(target.kind === Consumer.CLI && target.install).toBe(ws.registry.tools.get('prog'))
   })
 
   it.each([false, true])('function shadows an installed CLI (stale site: %s)', (stale) => {

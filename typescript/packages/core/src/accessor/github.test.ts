@@ -14,7 +14,7 @@
 
 import { expect, it } from 'vitest'
 import { GH } from '../commands/cli/builtin/gh/index.ts'
-import { CLIRegistry } from '../workspace/cli/registry.ts'
+import { ToolRegistry } from '../workspace/tools/registry.ts'
 import { RAW_BASE } from '../core/github/constants.ts'
 import { Accessor } from './base.ts'
 import { GitHubAccessor, GitHubAccount } from './github.ts'
@@ -22,7 +22,7 @@ import { GitHubAccessor, GitHubAccount } from './github.ts'
 it('a gh install rides the github mount transport on one token', () => {
   const account = new GitHubAccount({ token: 't' })
   const mount = new GitHubAccessor({ account, owner: 'o', repo: 'r', ref: 'm', defaultBranch: 'm' })
-  const clis = new CLIRegistry(() => [mount])
+  const clis = new ToolRegistry(() => [mount])
   const same = clis.install('gh', GH, { token: 't' }).accessor as GitHubAccount
   const other = clis.install('w', GH, { token: 'u' }).accessor as GitHubAccount
   expect(same.transport).toBe(account.transport)
@@ -48,7 +48,7 @@ it('an explicit github API base is the default one', () => {
   // that leaves the base unset: both call the same API.
   const account = new GitHubAccount({ token: 't' })
   const mount = new GitHubAccessor({ account, owner: 'o', repo: 'r', ref: 'm', defaultBranch: 'm' })
-  const clis = new CLIRegistry(() => [mount])
+  const clis = new ToolRegistry(() => [mount])
   const gh = clis.install('gh', GH, { token: 't', baseUrl: 'https://api.github.com/' })
     .accessor as GitHubAccount
   expect(gh.reaches(mount)).toBe(true)

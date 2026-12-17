@@ -15,6 +15,7 @@
 import { FunctionError } from '../../runtime/errors.ts'
 import type { JsonValue } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
+import { SEARCH_LIMIT } from './constants.ts'
 import { declaration, type Operation } from './declarations.ts'
 
 export const SEARCH_DESCRIPTION = [
@@ -45,8 +46,23 @@ export function catalog(functions: ReadonlyMap<string, Operation>): JsonValue[] 
   return entries
 }
 
+/**
+ * A word's plural folded to its singular, by Harman's S-stemmer, so a search
+ * for `item` finds `list_items`: `ies` to `y`, `es` to `e` and a final `s`
+ * dropped, each where its rule allows.
+ */
+function stem(word: string): string {
+  if (Array.from(word).length <= 3) return word
+  if (word.endsWith('ies') && !word.endsWith('eies') && !word.endsWith('aies'))
+    return word.slice(0, -3) + 'y'
+  if (word.endsWith('es') && !['aes', 'ees', 'oes'].some((end) => word.endsWith(end)))
+    return word.slice(0, -1)
+  if (word.endsWith('s') && !word.endsWith('us') && !word.endsWith('ss')) return word.slice(0, -1)
+  return word
+}
+
 function terms(text: string): string[] {
-  return text.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []
+  return (text.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []).map(stem)
 }
 
 function schemaTerms(schema: Readonly<Record<string, JsonValue>>, depth = 0): string[] {
@@ -63,13 +79,24 @@ function schemaTerms(schema: Readonly<Record<string, JsonValue>>, depth = 0): st
   const items = schema.items
   if (items && typeof items === 'object' && !Array.isArray(items))
     words.push(...schemaTerms(items, depth + 1))
+  const branches = schema.anyOf
+  if (Array.isArray(branches)) {
+    for (const branch of branches) {
+      if (branch && typeof branch === 'object' && !Array.isArray(branch))
+        words.push(...schemaTerms(branch, depth + 1))
+    }
+  }
   return words
 }
 
 function documentTerms(fn: Operation): Map<string, number> {
   const name = fn.name.replace(/^mcp__/, '')
+  const named = terms(name.replaceAll('__', ' ') + ' ' + name.replaceAll('_', ' '))
+  const head = fn.words[0]
+  const source = head === undefined ? [] : terms(head)
   const words = [
-    ...terms(name.replaceAll('__', ' ') + ' ' + name.replaceAll('_', ' ')),
+    ...named,
+    ...(source.every((word) => named.includes(word)) ? [] : source),
     ...terms(fn.description),
     ...schemaTerms(fn.inputSchema),
   ]
@@ -78,7 +105,11 @@ function documentTerms(fn: Operation): Map<string, number> {
   return counts
 }
 
-/** BM25 over the visible catalog, resolving exact names first. */
+/**
+ * BM25 over the text Codex's tool search reads (each name, the name with
+ * spaces, the source it belongs to, its description and its schema's property
+ * names and descriptions), plurals folded, an exact name first.
+ */
 export function rank(functions: ReadonlyMap<string, Operation>, query: string): Operation[] {
   const exact = functions.get(query)
   if (exact) return [exact]
@@ -109,17 +140,56 @@ export function rank(functions: ReadonlyMap<string, Operation>, query: string): 
     .map((hit) => hit.fn)
 }
 
-/** Search deferred tools using the same declarations as ALL_TOOLS. */
+/**
+ * The query, trimmed, and the limit every tool search takes: a query of 1 to
+ * 256 characters and a whole limit from 1 to 100. Throws an Error naming the
+ * one out of its range.
+ */
+export function checked(query: unknown, limit: unknown): [string, number] {
+  if (typeof query !== 'string' || !query.trim() || Array.from(query).length > 256)
+    throw new Error('query must contain 1 to 256 characters')
+  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 100)
+    throw new Error('limit must be an integer from 1 to 100')
+  return [query.trim(), limit]
+}
+
+function ranked(
+  functions: ReadonlyMap<string, Operation>,
+  args: Readonly<Record<string, JsonValue>>,
+): Operation[] {
+  if (Object.keys(args).some((key) => key !== 'query' && key !== 'limit'))
+    throw new FunctionError('tool_search', 'tool_search: unexpected argument')
+  let query: string
+  let limit: number
+  try {
+    ;[query, limit] = checked(args.query, args.limit === undefined ? SEARCH_LIMIT : args.limit)
+  } catch (error) {
+    throw new FunctionError('tool_search', `tool_search: ${(error as Error).message}`)
+  }
+  return rank(functions, query).slice(0, limit)
+}
+
+/** Find tools for a Codex JavaScript program, each answered as the declaration ALL_TOOLS gives it. */
 export function search(
   functions: ReadonlyMap<string, Operation>,
   args: Readonly<Record<string, JsonValue>>,
 ): JsonValue {
-  const { query, limit = 8 } = args
-  if (Object.keys(args).some((key) => key !== 'query' && key !== 'limit'))
-    throw new FunctionError('tool_search', 'unexpected argument')
-  if (typeof query !== 'string' || !query.trim())
-    throw new FunctionError('tool_search', 'query must not be empty')
-  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit <= 0)
-    throw new FunctionError('tool_search', 'limit must be greater than zero')
-  return { tools: rank(functions, query.trim()).slice(0, limit).map(entry) }
+  return { tools: ranked(functions, args).map(entry) }
+}
+
+/** Find tools for a program, each answered as its MCP definition. */
+export function definitions(
+  functions: ReadonlyMap<string, Operation>,
+  args: Readonly<Record<string, JsonValue>>,
+): JsonValue {
+  return {
+    tools: ranked(functions, args).map(
+      (fn) =>
+        fn.definition ?? {
+          name: fn.name,
+          description: fn.description,
+          inputSchema: fn.inputSchema,
+        },
+    ),
+  }
 }

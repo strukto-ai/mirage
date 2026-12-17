@@ -36,7 +36,7 @@ import { MemoryExhausted } from '../../../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../../../io/memory.ts'
 import { materialize } from '../../../../io/types.ts'
 import type { GoogleConfig } from '../../../../core/google/config.ts'
-import { CLIRegistry } from '../../../../workspace/cli/registry.ts'
+import { ToolRegistry } from '../../../../workspace/tools/registry.ts'
 import { cliSpecFor } from '../../specs.ts'
 import { render } from './format.ts'
 import { fillPath, runGwsMethod } from './api.ts'
@@ -210,7 +210,7 @@ describe('gws tree', () => {
 
   it('accepts and preserves a refreshFn callback at install time', () => {
     const refreshFn = () => Promise.resolve({ accessToken: 'a', expiresIn: 60 })
-    const install = new CLIRegistry().install('gws', GWS, {
+    const install = new ToolRegistry().install('gws', GWS, {
       clientId: 'cid',
       refreshToken: 'rt',
       refreshFn,

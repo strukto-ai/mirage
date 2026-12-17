@@ -7,16 +7,16 @@ from mirage.shell.call_stack import CallStack
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
-from mirage.workspace.cli.registry import CLIRegistry
 from mirage.workspace.executor.builtins.command import handle_command_builtin
 from mirage.workspace.session.session import SessionState
+from mirage.workspace.tools.registry import ToolRegistry
 
 
 class FakeRegistry:
     def __init__(self, commands: set[str]):
         self._commands = commands
         self.runtime_bindings = {}
-        self.clis = CLIRegistry()
+        self.tools = ToolRegistry()
 
     def mount_for_command(self, name: str) -> object | None:
         return object() if name in self._commands else None

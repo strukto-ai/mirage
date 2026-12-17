@@ -84,8 +84,8 @@ import { norm } from './utils/path.ts'
 import { isPlainObject } from './utils/records.ts'
 import { parseLimit } from './utils/size.ts'
 import { compareCodePoints } from './utils/sort.ts'
-import { checkExposure, checkSourceName } from './workspace/cli/registry.ts'
-import type { CLIEntry } from './workspace/cli/types.ts'
+import { checkExposure, checkSourceName } from './workspace/tools/registry.ts'
+import type { ToolRegistration } from './workspace/tools/types.ts'
 import { coerceReadPolicy, resolveReadSpec } from './workspace/mount/read_policy.ts'
 import { Mount } from './workspace/mount/spec.ts'
 import { coerceWritePolicy } from './workspace/mount/write_policy.ts'
@@ -976,7 +976,7 @@ function buildIndexConfig(block: IndexBlock | null | undefined): IndexConfig | u
 /**
  * The mounts and the options `new Workspace` takes, minus the two the loader
  * always resolves. The options are `WorkspaceOptions` itself: spelling the
- * fields out instead is what once dropped `clis` and the deny rules on the
+ * fields out instead is what once dropped `tools` and the deny rules on the
  * way to the daemon, a config knob parsed and validated, then discarded by
  * a list nobody remembered to extend.
  */
@@ -1046,7 +1046,7 @@ export async function configToWorkspaceArgs(
   const index = buildIndexConfig(cfg.index)
   const stateStore = host.buildStateStore(cfg.store)
   const cliEntries =
-    cfg.tools == null ? undefined : await discoverTools(tools, sources, cfg.network ?? true, host)
+    cfg.tools == null ? undefined : await discover(tools, sources, cfg.network ?? true, host)
   let machines: Awaited<ReturnType<typeof buildMachines>> | undefined
   if (cfg.machines != null) {
     try {
@@ -1099,7 +1099,7 @@ export async function configToWorkspaceArgs(
       ...(cfg.processes !== undefined && cfg.processes !== null
         ? { processes: statedProcesses(cfg.processes) }
         : {}),
-      ...(cliEntries !== undefined ? { clis: cliEntries } : {}),
+      ...(cliEntries !== undefined ? { tools: cliEntries } : {}),
       // Passed through as-is: this entry point resolves mounts, and
       // env-plane fetching is async at command time, so no fetching
       // here (the workspace translates and validates sources).
@@ -1205,20 +1205,20 @@ export async function buildToolEntries(
   secrets: Readonly<Record<string, SecretSource>>,
   network: NetworkSetting,
   host?: ConfigHost,
-): Promise<Record<string, CLIEntry>> {
+): Promise<Record<string, ToolRegistration>> {
   checkTools(tools, machines)
   const blocks = Object.values(tools)
   if (!blocks.length) throw new Error('tools must be a nonempty mapping')
   const sources = await resolveSourcesFor(secrets, blocks.map(toolSettings))
-  return discoverTools(tools, sources, network, host)
+  return discover(tools, sources, network, host)
 }
 
-async function discoverTools(
+async function discover(
   tools: Readonly<Record<string, ToolBlock>>,
   sources: Readonly<Record<string, ResolvedSource>> | undefined,
   network: NetworkSetting,
   host?: ConfigHost,
-): Promise<Record<string, CLIEntry>> {
+): Promise<Record<string, ToolRegistration>> {
   const discovery = Object.values(tools).some(
     ({ source }) => source.mcp !== undefined || source.openapi !== undefined,
   )
@@ -1226,19 +1226,22 @@ async function discoverTools(
   const rule = discovery ? narrowed(bound, network) : bound
   if (rule !== null) host?.watchNetwork()
   try {
-    return await runWithNetwork(rule, () => buildCliEntries(tools, sources, host))
+    return await runWithNetwork(rule, () => registrations(tools, sources, host))
   } finally {
     if (rule !== null && rule !== bound) await host?.releaseNetwork(rule)
   }
 }
 
 /** Build one set of entries for all three interfaces. */
-async function buildCliEntries(
+async function registrations(
   tools: Readonly<Record<string, ToolBlock>>,
   sources: Readonly<Record<string, ResolvedSource>> | undefined,
   host?: ConfigHost,
-): Promise<Record<string, CLIEntry>> {
-  const out: Record<string, CLIEntry> = Object.create(null) as Record<string, CLIEntry>
+): Promise<Record<string, ToolRegistration>> {
+  const out: Record<string, ToolRegistration> = Object.create(null) as Record<
+    string,
+    ToolRegistration
+  >
   for (const [name, block] of Object.entries(tools)) {
     const { source, expose = {} } = block
     const { shell, code, individual } = toolExposure(source, expose)

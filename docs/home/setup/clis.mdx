@@ -1,6 +1,6 @@
 ---
 title: "CLIs for AI Agents"
-sidebarTitle: Overview
+sidebarTitle: "CLIs"
 icon: wrench
 description: Run gh, git, Slack, Linear, Office, PDF and other command-line programs inside the Mirage shell.
 ---
@@ -12,16 +12,10 @@ work on the files in the workspace's mounts. The
 [host `mirage` CLI](/home/access/cli) is a different program: it connects to
 a workspace from outside.
 
-Register each CLI, [MCP server](/home/setup/cli/mcp) or
-[OpenAPI spec](/home/setup/cli/openapi) once under
-[`tools`](/home/configuration/workspace#tools). Virtual CLIs also work in
-[Code Mode](/home/setup/cli/code-mode) when a sandbox is available.
-Add `expose: {mcp: true}` to offer the CLI’s operations as
-[individual MCP tools](/home/access/mcp#individual-cli-tools).
-For an MCP server, add `expose: {cli: true}` to create a shell command.
-To add tools to a running workspace, use the
-[host CLI](/home/access/cli#add-tools), [Python](/python/access/in-app#add-tools),
-[TypeScript](/typescript/access/in-app#add-tools) or [HTTP](/home/access/http#add-tools).
+A CLI is one [source of tools](/home/tools/overview): registered under
+`tools`, each of its subcommands is also a [Code Mode](/home/tools/code-mode)
+function and, with `expose: {mcp: true}`, an
+[MCP tool](/home/tools/mcp-tools).
 
 ## Example: gh
 
@@ -150,10 +144,7 @@ environment of the process running Mirage.
 Every command of every CLI is listed in the [Python](/python/cli/index) and
 [TypeScript](/typescript/cli/index) references.
 
-## Add your own
-
-- [Adding a New CLI](/home/setup/cli/new): a typed CLI or a script.
-- [From MCP](/home/setup/cli/mcp): an MCP server's tools as one CLI.
+[Custom tools](/home/tools/custom) adds a command written for one workspace.
 
 ## Compatibility and licenses
 

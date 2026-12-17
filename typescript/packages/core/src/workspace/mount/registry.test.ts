@@ -610,7 +610,7 @@ describe('MountRegistry.matchCommandPrefix', () => {
     // subcommand words belong to the tree walk, so an installed CLI
     // must not be swallowed by a same-head multiword mount command.
     const reg = regWith(['gws docs documents get'])
-    reg.clis.install(
+    reg.tools.install(
       'gws',
       new CLI({
         spec: new CommandSpec({ name: 'gws', subcommands: [new CommandSpec({ name: 'run' })] }),

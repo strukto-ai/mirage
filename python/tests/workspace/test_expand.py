@@ -22,7 +22,6 @@ from mirage.shell.call_stack import CallStack
 from mirage.shell.helpers import get_parts
 from mirage.shell.parse import parse
 from mirage.types import PathSpec
-from mirage.workspace.cli.registry import CLIRegistry
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.expand import (
     classify_parts,
@@ -33,6 +32,7 @@ from mirage.workspace.expand import (
 from mirage.workspace.expand.parts import expand_words
 from mirage.workspace.session import SessionState
 from mirage.workspace.session.session import vars_from_env
+from mirage.workspace.tools.registry import ToolRegistry
 
 
 def _session(env=None, cwd="/"):
@@ -68,7 +68,7 @@ def _mock_registry(prefixes=None):
             If None, matches everything.
     """
     reg = MagicMock()
-    reg.clis = CLIRegistry()
+    reg.tools = ToolRegistry()
 
     def _try_mount_for(path):
         if prefixes is None:

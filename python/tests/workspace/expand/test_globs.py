@@ -25,9 +25,9 @@ from mirage.utils.key_prefix import mount_key
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
-from mirage.workspace.cli.registry import CLIRegistry
 from mirage.workspace.expand.globs import resolve_globs
 from mirage.workspace.mount.mount import MountEntry
+from mirage.workspace.tools.registry import ToolRegistry
 from tests.fixtures.fault_ram import FaultRAM
 from tests.fixtures.vfs_io import override
 
@@ -47,7 +47,7 @@ def _mock_registry(listing=None):
 
     reg = MagicMock()
     reg.file_cache = None
-    reg.clis = CLIRegistry()
+    reg.tools = ToolRegistry()
     reg.dispatch = dispatch
     reg.try_mount_for = MagicMock(return_value=mount)
     reg.mounts = MagicMock(return_value=[mount])

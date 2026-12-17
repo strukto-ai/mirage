@@ -1,6 +1,6 @@
 ---
-title: Adding a New CLI in Python
-sidebarTitle: Adding a New CLI
+title: "Custom Tools in Python"
+sidebarTitle: "Custom tools"
 description: "Write your own CLI in Python, so an agent gets parsed flags, generated help and access to workspace files."
 icon: plus
 ---
@@ -354,7 +354,7 @@ when the script needs more.
 
 `functions_cli(source)` builds a CLI from a Python file's text. Each function
 at the file's top level is a subcommand that takes one option per parameter;
-[Function files](/home/setup/cli/new#function-files) lists what the file may
+[Function files](/home/tools/custom#function-files) lists what the file may
 hold.
 
 ```python
@@ -367,7 +367,7 @@ ws.register_cli("orders", functions_cli(Path("orders.py").read_text()))
 
 - The functions run on the workspace's `python3`, so the workspace needs a
   machine that runs Python.
-- A file the [rules](/home/setup/cli/new#function-files) refuse, such as
+- A file the [rules](/home/tools/custom#function-files) refuse, such as
   one with no function, a function defined twice or one with no docstring,
   raises `FunctionsError`.
 - In YAML set `source: {functions: ./orders.py}` under `tools.orders`.
@@ -420,12 +420,12 @@ See [Tools](/home/configuration/workspace#tools) for the configuration options.
 A snapshot saves a typed CLI install by its spec name, and redacts the
 config fields `config_model` declares as Pydantic secrets.
 
-- Loading the snapshot needs fresh config for that install through `clis=`;
+- Loading the snapshot needs fresh config for that install through `tools=`;
   Mirage refuses to restore a redacted credential as if it were real.
 - The loading process must also resolve the spec name, or pass
-  `(cli, config)` as that install's `clis=` entry.
+  `(cli, config)` as that install's `tools=` entry.
 - `Workspace.copy` carries a CLI installed in code, with its real config.
 
 A script CLI's snapshot embeds the script, and saves its config as it is,
 since there is no config model to mark secrets. Keep credentials in the
-environment, or pass fresh config through `clis=` when loading.
+environment, or pass fresh config through `tools=` when loading.

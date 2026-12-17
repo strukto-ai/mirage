@@ -32,9 +32,9 @@ from mirage.concurrency.limiter import run_blocking
 from mirage.config import (
     WorkspaceConfig,
     _load_profile_policy,
-    build_source_clis,
     check_tools,
     config_state_store,
+    discover_tools,
     resolve_secrets,
 )
 from mirage.io.network import NetworkRule, run_with_network
@@ -48,8 +48,8 @@ from mirage.secrets.errors import SecretsError
 from mirage.server.clone import (
     build_override_mounts,
     clone_workspace_with_override,
-    override_clis,
     override_system_time,
+    override_tools,
 )
 from mirage.server.constants import MAX_SNAPSHOT_BYTES, SERVER_FULL_FIX
 from mirage.server.errors import (
@@ -391,7 +391,7 @@ async def _construct(
         config = config.model_copy(update={"store": None})
     resolved = await run_with_network(rule, resolve_secrets(config))
     kwargs = resolved.to_workspace_kwargs(
-        source_clis=await run_with_network(rule, build_source_clis(resolved))
+        discovered=await run_with_network(rule, discover_tools(resolved))
     )
     kwargs["workspace_id"] = workspace_id
     kwargs["daemon_id"] = daemon_id
@@ -1256,7 +1256,7 @@ async def load_workspace(request: Request) -> WorkspaceDetail:
                 rule, build_override_mounts(req.override, secrets)
             )
             system_time = override_system_time(req.override)
-            clis = override_clis(req.override)
+            tools = override_tools(req.override)
         except (KeyError, TypeError, ValueError, SecretsError) as e:
             # An override naming a VFS the daemon cannot build (an
             # unknown name, an unloadable ref, a ref that is not a VFS,
@@ -1284,7 +1284,7 @@ async def load_workspace(request: Request) -> WorkspaceDetail:
                         policies=policies,
                         ceilings=registry.ceilings,
                         system_time=system_time,
-                        clis=clis or None,
+                        tools=tools or None,
                     ),
                 )
             past = _past_session_cap(ws, registry.max_sessions, "the snapshot")

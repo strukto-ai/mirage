@@ -35,7 +35,6 @@ describe('mirage CLI program', () => {
       [
         'api',
         'codex-exec',
-        'cli',
         'context',
         'daemon',
         'login',
@@ -46,6 +45,7 @@ describe('mirage CLI program', () => {
         'rpc',
         'shell',
         'ssh-proxy',
+        'tool',
         'vfs',
         'whoami',
         'workspace',

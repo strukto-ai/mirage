@@ -228,19 +228,6 @@ from mirage.vfs.history import HISTORY_PREFIX, HistoryViewVFS
 from mirage.vfs.machine.machine import MachineVFS
 from mirage.vfs.s3.config import S3Config
 from mirage.view.types import SessionView
-from mirage.workspace.cli.functions import (
-    CLIFunction,
-    direct_mcp,
-    installed_functions,
-    visible_functions,
-)
-from mirage.workspace.cli.registry import check_exposure, check_source_name
-from mirage.workspace.cli.types import (
-    CLIEntry,
-    CLIInstall,
-    CLIInvocation,
-    MCPInstall,
-)
 from mirage.workspace.dispatcher.dispatcher import Dispatcher
 from mirage.workspace.documentation.documents import Documents
 from mirage.workspace.executor.builtins.alias.alias import expanding_aliases
@@ -301,12 +288,12 @@ from mirage.workspace.snapshot import snapshot as _write_snapshot
 from mirage.workspace.snapshot.config import index_config_dump
 from mirage.workspace.snapshot.keys import StateKey
 from mirage.workspace.snapshot.state import (
-    CLIOverrides,
+    ToolOverrides,
     check_format_version,
     check_restored_sync,
-    resolve_cli_overrides,
-    reusable_clis,
+    resolve_tool_overrides,
     reusable_mounts,
+    reusable_tools,
 )
 from mirage.workspace.snapshot.tar_io import Writable
 from mirage.workspace.snapshot.utils import QUIESCE_SECONDS
@@ -315,7 +302,20 @@ from mirage.workspace.tools.catalog import ToolEntry, tool_catalog
 from mirage.workspace.tools.constants import INTERPRETERS
 from mirage.workspace.tools.errors import ToolNotFoundError
 from mirage.workspace.tools.file_version import FileVersionTracker
+from mirage.workspace.tools.functions import (
+    ToolFunction,
+    direct_mcp,
+    installed_functions,
+    visible_functions,
+)
+from mirage.workspace.tools.registry import check_exposure, check_source_name
 from mirage.workspace.tools.tool_operations import MirageToolOperations
+from mirage.workspace.tools.types import (
+    CLIInstall,
+    CLIInvocation,
+    MCPInstall,
+    ToolRegistration,
+)
 from mirage.workspace.workspace.build import resolve_control_stores
 from mirage.workspace.workspace.cache import build_file_cache
 from mirage.workspace.workspace.events import EventManager
@@ -474,7 +474,7 @@ class Workspace:
         policies: list[Policy] | None = None,
         on_ask: AskHandler | None = None,
         policy_functions: Mapping[str, Callable[..., Any]] | None = None,
-        clis: Mapping[str, CLIEntry] | None = None,
+        tools: Mapping[str, ToolRegistration] | None = None,
         code_mode: CodeMode = CODE_MODE,
         env: Mapping[str, str | EnvVar | Mapping[str, Any]] | None = None,
         secrets: Mapping[str, SecretSource | Mapping[str, Any]] | None = None,
@@ -824,7 +824,7 @@ class Workspace:
         self._runtimes.resolve(entries)
         self._router = Router(self._registry, self._runtimes, self._namespace)
 
-        self._start_installs(clis, specs)
+        self._start_installs(tools, specs)
         self._trees_changed()
         for mounted in self._registry.mounts():
             mounted.trees_changed = self._trees_changed
@@ -1043,13 +1043,13 @@ class Workspace:
 
     def _start_installs(
         self,
-        clis: Mapping[str, CLIEntry] | None,
+        tools: Mapping[str, ToolRegistration] | None,
         specs: list[Any],
     ) -> None:
         """Install the CLIs, bind the clocks and start the kernel mounts.
 
         Args:
-            clis (Mapping[str, CLIEntry] | None): CLI entries by name.
+            tools (Mapping[str, ToolRegistration] | None): tool registrations by name.
             specs (list[Any]): the normalized mount specs.
         """
         # Installed CLIs, fully separate from mounts: the YAML `tools:`
@@ -1057,7 +1057,7 @@ class Workspace:
         # key resolves against the named registry and every entry
         # installs through the same fail-loud path as register_cli.
         try:
-            self._registry.clis.install_entries(clis or {})
+            self._registry.tools.install_entries(tools or {})
             self._registry.bind_clocks()
             for spec in specs:
                 if spec.backend in KERNEL_BACKENDS:
@@ -1706,7 +1706,7 @@ class Workspace:
         )
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
-        await self._registry.clis.extend(entries, self._trees_changed)
+        await self._registry.tools.extend(entries, self._trees_changed)
         self._tools_changed()
 
     async def remove_tool(self, name: str) -> None:
@@ -1717,7 +1717,7 @@ class Workspace:
         """
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
-        install = self._registry.clis.by_source(name)
+        install = self._registry.tools.by_source(name)
         if install is None:
             raise ToolNotFoundError(f"tool {name!r} is not installed")
         await self.unregister_cli(install.name)
@@ -1757,7 +1757,7 @@ class Workspace:
             name: _tree_grammar(spec),
         }
         self._check_trees(grammars)
-        install = self._registry.clis.install(
+        install = self._registry.tools.install(
             name,
             spec,
             config,
@@ -1792,7 +1792,7 @@ class Workspace:
         check_source_name(name)
         check_exposure(name, cli is not None, code_mode, mcp)
         if cli is None:
-            self._registry.clis.check_name(name, "MCP server")
+            self._registry.tools.check_name(name, "MCP server")
         source = await run_with_network(
             self._registry.network, mcp_tools.mcp_source(config)
         )
@@ -1809,7 +1809,7 @@ class Workspace:
         grammars = self._grammars()
         _add_mcp_grammar(grammars, name, source)
         self._check_trees(grammars)
-        install = self._registry.clis.install_mcp(
+        install = self._registry.tools.install_mcp(
             name, source, config, code_mode=code_mode, mcp=mcp
         )
         self._restate_trees(grammars)
@@ -1822,7 +1822,7 @@ class Workspace:
         Args:
             name (str): the original MCP server name.
         """
-        install = self._registry.clis.by_source(name)
+        install = self._registry.tools.by_source(name)
         if install is None or (
             isinstance(install, CLIInstall) and install.cli.mcp is None
         ):
@@ -1838,11 +1838,11 @@ class Workspace:
         """
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
-        await self._registry.clis.uninstall(name, self._tools_changed)
+        await self._registry.tools.uninstall(name, self._tools_changed)
 
     def clis(self) -> dict[str, CLIInstall]:
         """Snapshot of the installed CLIs keyed by head word."""
-        return self._registry.clis.items()
+        return self._registry.tools.items()
 
     def _local_prefixes(self, machine: str) -> list[str]:
         """The prefixes reserved for local replicas or held by the machine
@@ -2623,7 +2623,7 @@ class Workspace:
                 partial(
                     self.machine_table.close, pause=pause, destroy=drop_state
                 ),
-                self._registry.clis.close,
+                self._registry.tools.close,
             ],
             job_table=self.job_table,
             processes=self.process_table,
@@ -2686,7 +2686,7 @@ class Workspace:
         source: str | Path | BinaryIO,
         *,
         mounts: dict[str, Any] | None = None,
-        clis: CLIOverrides | None = None,
+        tools: ToolOverrides | None = None,
         secrets: Mapping[str, SecretSource | Mapping[str, Any]] | None = None,
         drift_policy: DriftPolicy = DriftPolicy.STRICT,
         machines: MachineSpecs | None = None,
@@ -2728,7 +2728,7 @@ class Workspace:
                 file-like object; with ``s3``, the object key.
             mounts: {prefix: VFS} overrides for mounts saved
                 with redacted creds.
-            clis: {name: config} overrides for CLIs saved with
+            tools: {name: config} overrides for tools saved with
                 redacted config secrets; a (spec, config) tuple also
                 carries a live spec (how copy() shares directly
                 installed programs).
@@ -2797,7 +2797,7 @@ class Workspace:
             return await cls.from_state(
                 state,
                 mounts=mounts,
-                clis=clis,
+                tools=tools,
                 secrets=secrets,
                 drift_policy=drift_policy,
                 machines=machines,
@@ -2819,7 +2819,7 @@ class Workspace:
         state: dict[str, Any],
         *,
         mounts: dict[str, Any] | None = None,
-        clis: CLIOverrides | None = None,
+        tools: ToolOverrides | None = None,
         secrets: Mapping[str, SecretSource | Mapping[str, Any]] | None = None,
         drift_policy: DriftPolicy = DriftPolicy.STRICT,
         machines: MachineSpecs | None = None,
@@ -2845,7 +2845,7 @@ class Workspace:
             state: a state dict from ``to_state_dict`` or a version.
             mounts: {prefix: VFS} overrides for mounts saved
                 with redacted creds.
-            clis: {name: config} overrides for CLIs saved with
+            tools: {name: config} overrides for tools saved with
                 redacted config secrets; a (spec, config) tuple also
                 carries a live spec (how copy() shares directly
                 installed programs).
@@ -2890,7 +2890,7 @@ class Workspace:
         ws = await cls._from_state(
             state,
             mounts=mounts,
-            clis=clis,
+            tools=tools,
             secrets=secrets,
             machines=machines,
             policies=policies,
@@ -2958,7 +2958,7 @@ class Workspace:
             state,
             mounts=mounts,
             machines=self._runtimes.specs(),
-            clis=reusable_clis(self),
+            tools=reusable_tools(self),
             secrets=self._declared_sources,
             policy_functions=self._policy_functions,
             shared=frozenset(mounts),
@@ -2973,7 +2973,7 @@ class Workspace:
         state: dict[str, Any],
         *,
         mounts: dict[str, Any] | None = None,
-        clis: CLIOverrides | None = None,
+        tools: ToolOverrides | None = None,
         secrets: Mapping[str, SecretSource | Mapping[str, Any]] | None = None,
         machines: MachineSpecs | None = None,
         policies: list[Policy] | None = None,
@@ -2989,7 +2989,7 @@ class Workspace:
     ) -> "Workspace":
         check_format_version(state)
         args = build_mount_args(
-            state, mounts, await resolve_cli_overrides(state, clis, secrets)
+            state, mounts, await resolve_tool_overrides(state, tools, secrets)
         )
         # A caller's own profile table or default is a document the
         # state did not record, so the restored sessions keep the
@@ -3015,7 +3015,7 @@ class Workspace:
             mode=MountMode.READ,
             write=args.write_default,
             session_id=args.default_session_id,
-            clis=args.clis,
+            tools=args.tools,
             secrets=secrets,
             command_limits=args.command_limits,
             profiles=None if recorded else profiles,
@@ -3245,7 +3245,7 @@ class Workspace:
                 will serve.
         """
         grammars = {**BUILTIN_GRAMMARS, **self._cli_grammars(handed)}
-        for name, install in self._registry.clis.registrations().items():
+        for name, install in self._registry.tools.registrations().items():
             if isinstance(install, MCPInstall):
                 _add_mcp_grammar(grammars, name, install.source)
         return grammars
@@ -3271,7 +3271,7 @@ class Workspace:
                 held = served.setdefault(name, [])
                 if all(cli.spec is not other.spec for other in held):
                     held.append(cli)
-        for name, install in self._registry.clis.registrations().items():
+        for name, install in self._registry.tools.registrations().items():
             if isinstance(install, CLIInstall):
                 served[name] = [install.cli]
         return {
@@ -4891,7 +4891,7 @@ class Session:
         return await self._ws.shell(line, self.session_id, cli_call=call)
 
     async def _call_mcp(
-        self, function: CLIFunction, arguments: Mapping[str, JsonValue]
+        self, function: ToolFunction, arguments: Mapping[str, JsonValue]
     ) -> dict[str, JsonValue]:
         if self._ws._shutting_down:
             raise RuntimeError("Workspace is closed")
@@ -4915,7 +4915,7 @@ class Session:
 
     def cli_functions(
         self, target: Literal["code", "mcp"]
-    ) -> dict[str, CLIFunction]:
+    ) -> dict[str, ToolFunction]:
         """The installed operations this session can discover.
 
         Args:
@@ -4929,7 +4929,7 @@ class Session:
             self._ws.registry,
             session,
             installed_functions(
-                self._ws.registry.clis.registrations(), target
+                self._ws.registry.tools.registrations(), target
             ),
         )
 

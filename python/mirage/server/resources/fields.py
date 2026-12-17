@@ -230,7 +230,7 @@ def vfs_types() -> TypeTable:
     return out
 
 
-def cli_types() -> TypeTable:
+def tool_types() -> TypeTable:
     """Every registered CLI that takes a config, and ``mcp`` and
     ``openapi``, with its fields."""
     out: TypeTable = {
@@ -319,7 +319,7 @@ def machine_types() -> TypeTable:
 
 TYPES = {
     "vfs": vfs_types,
-    "cli": cli_types,
+    "tool": tool_types,
     "machine": machine_types,
 }
 

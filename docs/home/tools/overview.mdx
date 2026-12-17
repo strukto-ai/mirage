@@ -1,0 +1,180 @@
+---
+title: "Tools for AI Agents: MCP Servers, APIs and CLIs"
+sidebarTitle: Overview
+icon: toolbox
+description: "Register an MCP server, an OpenAPI spec, a CLI or a file of functions once. An agent calls each operation as a shell command, an MCP tool or a Code Mode function, and an application through the SDK or HTTP."
+---
+
+A tool gives an agent operations to call: an MCP server's tools, an
+API's endpoints, a CLI's subcommands or the functions in a Python file.
+Each tool is one entry under `tools` in `workspace.yaml`, and its
+`source` says where the operations come from:
+
+| Source | Entry |
+| --- | --- |
+| [MCP server](/home/tools/mcp) | `source: {mcp: https://mcp.deepwiki.com/mcp}` |
+| [OpenAPI spec](/home/tools/openapi) | `source: {openapi: ./spec.yaml}` |
+| [Built-in CLI](/home/setup/clis), such as `gh` or `slack` | `source: {cli: gh}` |
+| [Functions file](/home/tools/custom#function-files) | `source: {functions: ./orders.py}` |
+| [Script](/home/tools/custom#script-clis) | `source: {script: ./hello.py}` |
+| [Program on a machine](/home/configuration/workspace#where-a-tool-runs) | `source: {program: /usr/bin/reports}` |
+
+`config`, beside `source`, holds what the source needs to connect, such
+as `auth` for an MCP server or `base_url` for an API.
+
+## Three ways to call a tool
+
+An agent can reach the same operation in three ways:
+
+| Way | What the agent does |
+| --- | --- |
+| [Shell command](/home/tools/shell) | runs `wiki read-wiki-structure --repo-name openai/openai-agents-python` in the workspace shell |
+| [MCP tool](/home/tools/mcp-tools) | calls `read_wiki_structure` from its MCP client's tool list |
+| [Code Mode function](/home/tools/code-mode) | calls `await read_wiki_structure(repoName="openai/openai-agents-python")` inside a Python or JavaScript program |
+
+Which ways a tool gets depends on its source:
+
+- An MCP server's tools become MCP tools and Code Mode functions.
+- An OpenAPI spec, a CLI, a functions file or a script becomes a shell
+  command and Code Mode functions.
+- A program on a machine becomes a shell command.
+
+`expose` changes that for one entry: `true` adds a way and `false`
+removes it, for each of `cli`, `mcp` and `code_mode`. `cli` also takes a
+name for the command. This gives DeepWiki the shell command `wiki` and
+keeps it out of Code Mode:
+
+```yaml
+tools:
+  deepwiki:
+    source: {mcp: https://mcp.deepwiki.com/mcp}
+    expose: {cli: wiki, code_mode: false}
+```
+
+## Try it
+
+Register [DeepWiki](https://docs.devin.ai/work-with-devin/deepwiki-mcp), a
+public MCP server that needs no key, with all three ways:
+
+```yaml workspace.yaml
+mounts: {}
+mode: exec
+machines:
+  py: {provider: in_process, runtime: monty}
+tools:
+  deepwiki:
+    source: {mcp: https://mcp.deepwiki.com/mcp}
+    expose: {cli: wiki}
+```
+
+```bash
+pip install 'mirage-ai[monty]'
+mirage workspace create workspace.yaml -w demo
+```
+
+`machines` adds [Monty](/home/setup/runtime/monty), the Python runtime
+Code Mode programs run on, and `mode: exec` lets the session run them.
+Each tab reads the same repository outline:
+
+<Tabs>
+  <Tab title="Shell command" icon="terminal">
+    ```bash
+    mirage shell -w demo -c 'wiki read-wiki-structure --repo-name openai/openai-agents-python'
+    ```
+  </Tab>
+  <Tab title="MCP tool" icon="/images/mcp-icon.svg">
+    An [MCP client](/home/access/mcp) that launches `mirage mcp -w demo`
+    sees `read_wiki_structure` in its tool list and calls it:
+
+    ```json
+    {"name": "read_wiki_structure", "arguments": {"repoName": "openai/openai-agents-python"}}
+    ```
+  </Tab>
+  <Tab title="Code Mode" icon="code">
+    ```bash
+    mirage workspace tools code_execute -w demo <<'PY'
+    reply = await read_wiki_structure(repoName="openai/openai-agents-python")
+    print(reply["content"][0]["text"][:200])
+    PY
+    ```
+  </Tab>
+</Tabs>
+
+## Call a tool from code
+
+An application finds an operation by search and calls it by the `mcp`
+name the search returns. Each call passes the same policy checks as a
+call from the agent.
+
+<Tabs>
+  <Tab title="Python" icon="/images/python-logo.svg">
+    ```python
+    matches = await ws.tools.search("wiki structure", mcp=True)
+    result = await ws.tools.call(
+        matches[0]["mcp"], {"repoName": "openai/openai-agents-python"}
+    )
+    print(result.text)
+    ```
+  </Tab>
+  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+    ```typescript
+    const matches = await ws.tools.search('wiki structure', { mcp: true })
+    const name = matches[0]?.mcp
+    if (name) {
+      const result = await ws.tools.call(name, { repoName: 'openai/openai-agents-python' })
+      console.log(result.content[0]?.text)
+    }
+    ```
+  </Tab>
+  <Tab title="CLI" icon="terminal">
+    ```bash
+    mirage workspace tools search 'wiki structure' --mcp -w demo
+    echo '{"repoName":"openai/openai-agents-python"}' | \
+      mirage workspace tools call read_wiki_structure --input - -w demo
+    ```
+  </Tab>
+  <Tab title="HTTP" icon="globe">
+    ```bash
+    curl -X POST http://127.0.0.1:8765/v1/workspaces/demo/tools/call \
+      -H "Authorization: Bearer $MIRAGE_AUTH_TOKEN" \
+      -H 'Content-Type: application/json' \
+      -d '{"name":"read_wiki_structure","arguments":{"repoName":"openai/openai-agents-python"}}'
+    ```
+  </Tab>
+</Tabs>
+
+## Search
+
+Code Mode, Mirage's MCP server, the SDKs, the `mirage` CLI and HTTP all
+share one search. It ranks operations by their names,
+descriptions and parameters, folds plurals (`item` finds `list_items`),
+and returns 8 matches unless asked for 1 to 100. A query that is an
+operation's exact name returns that operation alone.
+
+| Where | Search |
+| --- | --- |
+| Code Mode | `await tool_search(query="wiki")` in Python, `await tools.tool_search({query: "wiki"})` in JavaScript |
+| Mirage's MCP server | the [`tools_search`](/home/access/mcp#manage-workspace-tools) tool |
+| Python, TypeScript | `ws.tools.search("wiki")`, `ws.tools.search('wiki')` |
+| `mirage` CLI, HTTP | `mirage workspace tools search wiki`, `POST /v1/workspaces/{id}/tools/search` |
+
+In the shell, `wiki --help` lists a command's operations and
+[SKILL.md](/home/tools/shell#skill-md) describes every command at once.
+
+## Add tools to a running workspace
+
+`workspace.yaml` registers tools when the workspace is created. To add
+or remove a source later, use the
+[`mirage` CLI](/home/access/cli#add-tools), the
+[Python](/python/cli/index#add-tools) or
+[TypeScript](/typescript/cli/index#add-tools) SDK, or
+[HTTP](/home/access/http#add-tools). The
+[configuration reference](/home/configuration/workspace#tools) shows each
+call side by side.
+
+## Who sees which tools
+
+A session's [profile](/home/configuration/session) decides which
+operations its agent may call. An operation the profile denies is
+refused on every way and left out of search, `tools/list`, Code Mode's
+function list and SKILL.md.

@@ -113,7 +113,7 @@ async def test_an_entry_name_is_one_across_kinds():
     store = RecordResourceStore("t", MemoryRecords(), MemorySealer())
     await store.create_entry("vfs", GITHUB)
     with pytest.raises(ResourceError) as taken:
-        await store.create_entry("cli", EntryInput("github", "gh", {}))
+        await store.create_entry("tool", EntryInput("github", "gh", {}))
     assert taken.value.code == "conflict"
 
 

@@ -90,7 +90,7 @@ ws = Workspace(
         "/gmail": (GmailVFS(GmailConfig(**google_credentials)), MountMode.READ),
     },
     # Install the Slack CLI, run by name and listed by `man` and `which` like any program
-    clis={"slack": (SLACK, {"token": slack_bot_token})},
+    tools={"slack": (SLACK, {"token": slack_bot_token})},
     # the analyst profile hides /s3/secrets and denies posting to Slack and curl
     profiles={
         "analyst": {

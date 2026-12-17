@@ -166,7 +166,7 @@ MACHINE_VIEW = "lscpu"
 
 SHELL_NAMES = frozenset(str(b) for b in ShellBuiltin) | UNSUPPORTED_BUILTINS
 
-# Head words no CLI is installed under (``CLIRegistry.check_name``): a
+# Head words no CLI is installed under (``ToolRegistry.check_name``): a
 # builtin, a keyword or a namespace command answers first.
 NOT_INSTALLABLE = SHELL_NAMES | JOB_BUILTINS | KEYWORDS | NAMESPACE_COMMANDS
 

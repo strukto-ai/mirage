@@ -153,7 +153,7 @@ describe('a workspace checks command trees against its grammars', () => {
         new Workspace(
           { '/data': new RAMVFS() },
           {
-            clis: { prog: [prog(), null] },
+            tools: { prog: [prog(), null] },
             profiles: { unused: SessionProfile({ commands: { prog: { walk: 'deny' } } }) },
           },
         ),

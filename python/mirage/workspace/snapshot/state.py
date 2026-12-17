@@ -123,8 +123,6 @@ from mirage.vfs.secrets import (
     revealed_config_dump,
     vfs_state_requires_override,
 )
-from mirage.workspace.cli.registry import tool_name
-from mirage.workspace.cli.types import CLIEntry, CLIInstall, MCPInstall
 from mirage.workspace.documentation.documents import Documents
 from mirage.workspace.files import WorkspaceFiles
 from mirage.workspace.mount.errors import WritePolicyError
@@ -158,16 +156,22 @@ from mirage.workspace.snapshot.drift import (
 )
 from mirage.workspace.snapshot.keys import (
     CacheKey,
-    CLIKey,
     JobKey,
     MCPKey,
     MountKey,
     OpenAPIKey,
     ScriptKey,
     StateKey,
+    ToolKey,
     VFSStateKey,
 )
 from mirage.workspace.snapshot.utils import FORMAT_VERSION
+from mirage.workspace.tools.registry import tool_name
+from mirage.workspace.tools.types import (
+    CLIInstall,
+    MCPInstall,
+    ToolRegistration,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -226,7 +230,7 @@ class WorkspaceLike(Protocol):
 # fresh config (the spec resolves from the snapshot's registry key); a
 # (spec, config) tuple carries a live spec too, which is how copy()
 # shares directly installed programs.
-CLIOverrides = dict[
+ToolOverrides = dict[
     str, dict[str, Any] | tuple[str | CLI, dict[str, Any] | None]
 ]
 
@@ -276,32 +280,32 @@ def cli_snapshot(install: CLIInstall | MCPInstall) -> dict[str, Any]:
         install (CLIInstall | MCPInstall): the registration being captured.
     """
     entry: dict[str, Any] = {
-        CLIKey.NAME: tool_name(install),
-        CLIKey.SPEC: (
+        ToolKey.NAME: tool_name(install),
+        ToolKey.SPEC: (
             MCP_NAME
             if isinstance(install, MCPInstall)
             else install.cli.spec.name
         ),
-        CLIKey.CONFIG: cli_config_dump(install.config),
+        ToolKey.CONFIG: cli_config_dump(install.config),
     }
     if isinstance(install, CLIInstall) and not install.shell_enabled:
-        entry[CLIKey.SHELL_ENABLED] = False
+        entry[ToolKey.SHELL_ENABLED] = False
     if isinstance(install, CLIInstall) and install.source_name is not None:
-        entry[CLIKey.ALIAS] = install.name
+        entry[ToolKey.ALIAS] = install.name
     if not install.code_mode or (
         isinstance(install, CLIInstall) and install.cli.program is not None
     ):
-        entry[CLIKey.CODE_MODE] = install.code_mode
+        entry[ToolKey.CODE_MODE] = install.code_mode
     if isinstance(install, MCPInstall):
-        entry[CLIKey.MCP_ONLY] = True
-        entry[CLIKey.MCP_ENABLED] = install.mcp
+        entry[ToolKey.MCP_ONLY] = True
+        entry[ToolKey.MCP_ENABLED] = install.mcp
     elif install.mcp:
-        entry[CLIKey.MCP_ENABLED] = True
+        entry[ToolKey.MCP_ENABLED] = True
     source = (
         install.source if isinstance(install, MCPInstall) else install.cli.mcp
     )
     if source is not None:
-        entry[CLIKey.MCP] = {
+        entry[ToolKey.MCP] = {
             MCPKey.TITLE: source.title,
             **(
                 {MCPKey.SERVER: source.server}
@@ -328,20 +332,20 @@ def cli_snapshot(install: CLIInstall | MCPInstall) -> dict[str, Any]:
     if isinstance(install, MCPInstall):
         return entry
     if install.cli.program is not None:
-        entry[CLIKey.PROGRAM] = install.cli.program
-        entry[CLIKey.MACHINE] = install.cli.machine
+        entry[ToolKey.PROGRAM] = install.cli.program
+        entry[ToolKey.MACHINE] = install.cli.machine
     script = install.cli.script
     if script is not None:
-        entry[CLIKey.SCRIPT] = {
+        entry[ToolKey.SCRIPT] = {
             ScriptKey.SOURCE: script.source,
             ScriptKey.LANGUAGE: script.language,
             ScriptKey.MODULE: script.module,
         }
-        entry[CLIKey.MACHINE] = install.cli.machine
-        entry[CLIKey.RUNTIME] = install.cli.runtime
+        entry[ToolKey.MACHINE] = install.cli.machine
+        entry[ToolKey.RUNTIME] = install.cli.runtime
     described = install.cli.openapi
     if described is not None:
-        entry[CLIKey.OPENAPI] = {
+        entry[ToolKey.OPENAPI] = {
             OpenAPIKey.TITLE: described.title,
             OpenAPIKey.OPERATIONS: [
                 {
@@ -368,7 +372,7 @@ def cli_snapshot(install: CLIInstall | MCPInstall) -> dict[str, Any]:
             ],
         }
     if install.cli.functions is not None:
-        entry[CLIKey.FUNCTIONS] = install.cli.functions.source
+        entry[ToolKey.FUNCTIONS] = install.cli.functions.source
     return entry
 
 
@@ -376,7 +380,7 @@ def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI | MCPSource:
     """Restore a registry key, a CLI or a server's tool definitions.
 
     Args:
-        entry (dict[str, Any]): one captured ``clis`` entry.
+        entry (dict[str, Any]): one captured ``tools`` entry.
 
     Raises:
         ValueError: the captured script names a language no runtime can
@@ -384,7 +388,7 @@ def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI | MCPSource:
             rather than carried to the selector, which would report the
             workspace's machines for a language that never existed.
     """
-    source = entry.get(CLIKey.MCP)
+    source = entry.get(ToolKey.MCP)
     if isinstance(source, dict):
         server = MCPSource(
             title=str(source[MCPKey.TITLE]),
@@ -402,8 +406,8 @@ def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI | MCPSource:
                 for tool in source[MCPKey.TOOLS]
             ),
         )
-        return server if entry.get(CLIKey.MCP_ONLY) else mcp.build_cli(server)
-    described = entry.get(CLIKey.OPENAPI)
+        return server if entry.get(ToolKey.MCP_ONLY) else mcp.build_cli(server)
+    described = entry.get(ToolKey.OPENAPI)
     if isinstance(described, dict):
         return openapi.build_cli(
             OpenAPISource(
@@ -426,19 +430,19 @@ def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI | MCPSource:
                 ),
             )
         )
-    functions = entry.get(CLIKey.FUNCTIONS)
+    functions = entry.get(ToolKey.FUNCTIONS)
     if isinstance(functions, str):
         return functions_cli(functions)
-    if CLIKey.PROGRAM in entry:
+    if ToolKey.PROGRAM in entry:
         return CLI(
-            spec=CommandSpec(name=str(entry[CLIKey.SPEC])),
-            program=entry[CLIKey.PROGRAM],
-            machine=entry.get(CLIKey.MACHINE, IN_PROCESS),
+            spec=CommandSpec(name=str(entry[ToolKey.SPEC])),
+            program=entry[ToolKey.PROGRAM],
+            machine=entry.get(ToolKey.MACHINE, IN_PROCESS),
         )
-    script = entry.get(CLIKey.SCRIPT)
+    script = entry.get(ToolKey.SCRIPT)
     if not isinstance(script, dict):
-        return str(entry[CLIKey.SPEC])
-    name = str(entry[CLIKey.SPEC])
+        return str(entry[ToolKey.SPEC])
+    name = str(entry[ToolKey.SPEC])
     language = script.get(ScriptKey.LANGUAGE)
     if language not in get_args(Language):
         raise ValueError(
@@ -451,8 +455,8 @@ def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI | MCPSource:
             language=cast(Language, language),
             module=bool(script.get(ScriptKey.MODULE)),
         ),
-        machine=entry.get(CLIKey.MACHINE, IN_PROCESS),
-        runtime=entry.get(CLIKey.RUNTIME),
+        machine=entry.get(ToolKey.MACHINE, IN_PROCESS),
+        runtime=entry.get(ToolKey.RUNTIME),
     )
 
 
@@ -554,9 +558,9 @@ async def to_state_dict(ws: WorkspaceLike) -> dict[str, Any]:
         in (EVENT_COMMAND, EVENT_RESULT, EVENT_CLEAR, EVENT_DELETE)
     ]
 
-    clis_state = [
+    tools_state = [
         cli_snapshot(install)
-        for install in ws.registry.clis.registrations().values()
+        for install in ws.registry.tools.registrations().values()
     ]
 
     # The lists live in the job store, where other workspaces on it add
@@ -601,7 +605,7 @@ async def to_state_dict(ws: WorkspaceLike) -> dict[str, Any]:
             CacheKey.ENTRIES: cache_entries,
         },
         StateKey.HISTORY: history_events,
-        StateKey.CLIS: clis_state,
+        StateKey.TOOLS: tools_state,
         StateKey.JOBS: finished_jobs,
         StateKey.LINES: finished_lines,
         StateKey.PROCESS_RECORDS: finished_processes,
@@ -674,11 +678,11 @@ def check_format_version(state: dict[str, Any]) -> None:
         )
 
 
-async def resolve_cli_overrides(
+async def resolve_tool_overrides(
     state: dict[str, Any],
-    clis: CLIOverrides | None,
+    tools: ToolOverrides | None,
     declared: Mapping[str, SecretSource | Mapping[str, Any]] | None,
-) -> CLIOverrides | None:
+) -> ToolOverrides | None:
     """The CLI overrides a restore takes, each config's pointers read as a
     config's ``tools`` are: against the declarations the restored workspace
     runs with, which are built only when a config names a pointer.
@@ -693,7 +697,7 @@ async def resolve_cli_overrides(
 
     Args:
         state (dict[str, Any]): the snapshot being restored.
-        clis (CLIOverrides | None): the per-name CLI overrides.
+        tools (ToolOverrides | None): the per-name tool overrides.
         declared (Mapping[str, SecretSource | Mapping[str, Any]] | None):
             the `secrets:` block the restored workspace runs with.
 
@@ -701,27 +705,27 @@ async def resolve_cli_overrides(
         ValueError: an override names a CLI the snapshot does not hold,
             or holds a pointer in a config no model declares.
     """
-    if not clis:
-        return clis
+    if not tools:
+        return tools
     entries = {
-        entry[CLIKey.NAME]: entry for entry in state.get(StateKey.CLIS) or []
+        entry[ToolKey.NAME]: entry for entry in state.get(StateKey.TOOLS) or []
     }
-    unknown = sorted(set(clis) - set(entries))
+    unknown = sorted(set(tools) - set(entries))
     if unknown:
         raise ValueError(
-            "Workspace.load: clis= names CLIs the snapshot does not hold: "
+            "Workspace.load: tools= names CLIs the snapshot does not hold: "
             f"{unknown}"
         )
     holding: dict[str, dict[str, Any]] = {}
-    for name, override in clis.items():
+    for name, override in tools.items():
         spec, config = (
             override if isinstance(override, tuple) else (None, override)
         )
         if config is None or not config_holds_pointer(config):
             continue
         row = entries[name]
-        if (CLIKey.MCP in row and is_config_pointer(config.get("url"))) or (
-            CLIKey.OPENAPI in row
+        if (ToolKey.MCP in row and is_config_pointer(config.get("url"))) or (
+            ToolKey.OPENAPI in row
             and any(
                 is_config_pointer(config.get(key))
                 for key in ("spec", "base_url")
@@ -740,20 +744,20 @@ async def resolve_cli_overrides(
                 else "a config no model declares"
             )
             raise ValueError(
-                f"clis entry {name!r}: {opaque} is opaque and a pointer in "
+                f"tools entry {name!r}: {opaque} is opaque and a pointer in "
                 "it would be written into every snapshot; read the "
                 "credential from a managed env var instead"
             )
         holding[name] = config
     if not holding:
-        return clis
+        return tools
     sources = await resolve_sources_for(declared, list(holding.values()))
-    resolved: CLIOverrides = dict(clis)
+    resolved: ToolOverrides = dict(tools)
     for name, config in holding.items():
         read = await resolve_config_secrets(
-            config, sources, f"clis.{name}.config"
+            config, sources, f"tools.{name}.config"
         )
-        override = clis[name]
+        override = tools[name]
         resolved[name] = (
             (override[0], read) if isinstance(override, tuple) else read
         )
@@ -763,7 +767,7 @@ async def resolve_cli_overrides(
 def build_mount_args(
     state: dict[str, Any],
     mounts: dict[str, Any] | None = None,
-    clis: CLIOverrides | None = None,
+    tools: ToolOverrides | None = None,
 ) -> MountArgs:
     """Translate a state dict into Workspace constructor inputs.
 
@@ -776,7 +780,7 @@ def build_mount_args(
         state (dict[str, Any]): the snapshot state.
         mounts (dict[str, Any] | None): ``{prefix: VFS | Mount}``
             overrides.
-        clis (CLIOverrides | None): per-name CLI overrides.
+        tools (ToolOverrides | None): per-name tool overrides.
 
     Raises:
         ValueError: if any redacted mount or CLI lacks an override, or
@@ -801,17 +805,17 @@ def build_mount_args(
             "class (register_vfs) or pass a live instance."
         )
 
-    cli_overrides = clis or {}
-    cli_entries = state.get(StateKey.CLIS) or []
+    cli_overrides = tools or {}
+    cli_entries = state.get(StateKey.TOOLS) or []
     missing_clis = [
-        e[CLIKey.NAME]
+        e[ToolKey.NAME]
         for e in cli_entries
-        if has_redacted_secret(e[CLIKey.CONFIG])
-        and e[CLIKey.NAME] not in cli_overrides
+        if has_redacted_secret(e[ToolKey.CONFIG])
+        and e[ToolKey.NAME] not in cli_overrides
     ]
     if missing_clis:
         raise ValueError(
-            "Workspace.load: clis= must include fresh configs for: "
+            "Workspace.load: tools= must include fresh configs for: "
             f"{missing_clis}. These CLIs were saved with redacted "
             "config secrets."
         )
@@ -915,9 +919,9 @@ def build_mount_args(
             ),
         )
 
-    cli_args: dict[str, CLIEntry] = {}
+    cli_args: dict[str, ToolRegistration] = {}
     for e in cli_entries:
-        override = cli_overrides.get(e[CLIKey.NAME])
+        override = cli_overrides.get(e[ToolKey.NAME])
         spec: str | CLI | MCPSource
         if isinstance(override, tuple):
             # copy() shares the live spec alongside the revealed config,
@@ -926,29 +930,29 @@ def build_mount_args(
             spec, config = override
         else:
             spec = cli_spec_from_entry(e)
-            config = override if override is not None else e[CLIKey.CONFIG]
+            config = override if override is not None else e[ToolKey.CONFIG]
         if not isinstance(spec, MCPSource) and (
-            CLIKey.SHELL_ENABLED in e or CLIKey.ALIAS in e
+            ToolKey.SHELL_ENABLED in e or ToolKey.ALIAS in e
         ):
-            cli_args[e[CLIKey.NAME]] = (
+            cli_args[e[ToolKey.NAME]] = (
                 spec,
                 config,
-                e.get(CLIKey.CODE_MODE, True),
-                e.get(CLIKey.MCP_ENABLED, False),
-                e.get(CLIKey.SHELL_ENABLED, True),
-                e.get(CLIKey.ALIAS, e[CLIKey.NAME]),
+                e.get(ToolKey.CODE_MODE, True),
+                e.get(ToolKey.MCP_ENABLED, False),
+                e.get(ToolKey.SHELL_ENABLED, True),
+                e.get(ToolKey.ALIAS, e[ToolKey.NAME]),
             )
-        elif isinstance(spec, MCPSource) or CLIKey.MCP_ENABLED in e:
-            cli_args[e[CLIKey.NAME]] = (
+        elif isinstance(spec, MCPSource) or ToolKey.MCP_ENABLED in e:
+            cli_args[e[ToolKey.NAME]] = (
                 spec,
                 config,
-                e.get(CLIKey.CODE_MODE, True),
-                e.get(CLIKey.MCP_ENABLED, True),
+                e.get(ToolKey.CODE_MODE, True),
+                e.get(ToolKey.MCP_ENABLED, True),
             )
-        elif CLIKey.CODE_MODE in e:
-            cli_args[e[CLIKey.NAME]] = (spec, config, e[CLIKey.CODE_MODE])
+        elif ToolKey.CODE_MODE in e:
+            cli_args[e[ToolKey.NAME]] = (spec, config, e[ToolKey.CODE_MODE])
         else:
-            cli_args[e[CLIKey.NAME]] = (spec, config)
+            cli_args[e[ToolKey.NAME]] = (spec, config)
 
     saved_cache = state.get(StateKey.CACHE) or {}
     saved_default = state.get(StateKey.WRITE)
@@ -960,7 +964,7 @@ def build_mount_args(
     return MountArgs(
         mount_args=mount_args,
         default_session_id=state[StateKey.DEFAULT_SESSION_ID],
-        clis=cli_args or None,
+        tools=cli_args or None,
         write_default=coerce_write_policy(str(saved_default)),
         anchored=anchored,
         io=IOConfig.model_validate(state.get(StateKey.IO, {})),
@@ -1545,7 +1549,7 @@ def requires_vfs_override(mount_state: dict[str, Any]) -> bool:
     return cls is None
 
 
-def reusable_clis(ws: WorkspaceLike) -> CLIOverrides:
+def reusable_tools(ws: WorkspaceLike) -> ToolOverrides:
     """Live-install overrides a same-process copy reinstalls from.
 
     Each override carries the live CLI and the revealed config, the
@@ -1556,8 +1560,8 @@ def reusable_clis(ws: WorkspaceLike) -> CLIOverrides:
     Args:
         ws (WorkspaceLike): the origin workspace.
     """
-    overrides: CLIOverrides = {}
-    for install in ws.registry.clis.registrations().values():
+    overrides: ToolOverrides = {}
+    for install in ws.registry.tools.registrations().values():
         name = tool_name(install)
         if isinstance(install, MCPInstall):
             overrides[name] = revealed_config_dump(install.config)

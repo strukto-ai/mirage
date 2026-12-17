@@ -18,7 +18,7 @@ import { describe, expect, it } from 'vitest'
 import { CLI } from '../../../../commands/cli/types.ts'
 import { IOResult, materialize } from '../../../../io/types.ts'
 import type { ByteSource } from '../../../../io/types.ts'
-import { CLIRegistry } from '../../../cli/registry.ts'
+import { ToolRegistry } from '../../../tools/registry.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
 import { SessionState } from '../../../session/session.ts'
 import { handleType, handleWhich } from './lookup.ts'
@@ -42,13 +42,13 @@ const TREE = new CLI({
 })
 
 function makeRegistry(withCli = false): MountRegistry {
-  const clis = new CLIRegistry()
+  const clis = new ToolRegistry()
   if (withCli) clis.install('linear', TREE)
   return {
     runtimeEntries: [],
     runtimeBindings: {},
     mountForCommand: (name: string): unknown => (MOUNT_COMMANDS.has(name) ? {} : null),
-    clis,
+    tools: clis,
   } as unknown as MountRegistry
 }
 

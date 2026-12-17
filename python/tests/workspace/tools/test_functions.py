@@ -53,14 +53,14 @@ from mirage.runtime.types import CodeMode, ScriptSource
 from mirage.types import JsonValue, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
-from mirage.workspace.cli.functions import (
+from mirage.workspace.tools.functions import (
     WORDS_KEY,
     bound_functions,
     call_function,
     functions_of,
     installed_functions,
 )
-from mirage.workspace.cli.types import CLIInstall, CLIInvocation, CLIShell
+from mirage.workspace.tools.types import CLIInstall, CLIInvocation, CLIShell
 from tests.fixtures.mcp_server import TOOLS, served_mcp
 from tests.fixtures.openapi_server import SPEC as OPENAPI_SPEC
 from tests.fixtures.openapi_server import served_openapi
@@ -746,7 +746,7 @@ async def test_code_callbacks_cannot_rebind_reused_specs() -> None:
             fruit = await mcp_cli(config)
             ws.register_cli("market", fruit, config)
             pager = ws.register_cli("pager", PAGER)
-            view = ws.registry.clis.for_call(pager)
+            view = ws.registry.tools.for_call(pager)
             session = await ws.session("agent")
             calls, _ = bound_functions(
                 ws.registry, session.state, session._cli_shell, python=True
@@ -936,7 +936,7 @@ async def test_hidden_cli_is_unavailable_in_a_nested_shell() -> None:
         return str(inner.exit_code).encode(), IOResult()
 
     cli = CLI(spec=CommandSpec(name=name), handlers={"": CLIHandler(fn=probe)})
-    ws = Workspace({}, clis={name: (cli, None, False, True, False)})
+    ws = Workspace({}, tools={name: (cli, None, False, True, False)})
     try:
         direct = ws.tools.mcp["mcp__probe__probe"]
         assert (await direct.execute({})).text == "127"

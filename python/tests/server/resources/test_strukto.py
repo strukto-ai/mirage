@@ -57,7 +57,7 @@ async def test_a_plain_field_keeps_its_type_and_a_sealed_one_is_read():
 async def test_live_tools_only_resolve_exact_saved_names(tmp_path):
     store = files_resource_store(tmp_path)
     await store.create_entry(
-        "cli",
+        "tool",
         EntryInput(
             name="wiki",
             type="mcp",

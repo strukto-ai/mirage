@@ -18,7 +18,7 @@ from pathlib import Path
 from mirage.concurrency.limiter import run_blocking
 from mirage.config import (
     WorkspaceConfig,
-    build_source_clis,
+    discover_tools,
     load_config,
     resolve_secrets,
 )
@@ -114,7 +114,7 @@ async def build_workspace_from_config(
     )
     config = await resolve_secrets(loaded)
     kwargs = config.to_workspace_kwargs(
-        source_clis=await build_source_clis(config)
+        discovered=await discover_tools(config)
     )
     kwargs["workspace_id"] = kwargs.get("workspace_id") or new_workspace_id()
     kwargs["on_ask"] = on_ask

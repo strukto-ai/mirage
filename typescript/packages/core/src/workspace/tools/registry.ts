@@ -26,7 +26,7 @@ import * as z from 'zod'
 import { ABORT_JOIN_MS, abortable } from '../../utils/abort.ts'
 import { Activity } from '../../utils/activity.ts'
 import { SystemClock, type Clock } from '../../utils/clock.ts'
-import type { CLIEntry, CLIInstall, MCPInstall } from './types.ts'
+import type { ToolRegistration, CLIInstall, MCPInstall } from './types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 
 export function toolName(install: CLIInstall | MCPInstall): string {
@@ -69,7 +69,7 @@ export function checkExposure(
  * belongs in the policy layer's `preCommand`, since it is a
  * per-deployment call rather than a property of the registry.
  */
-export class CLIRegistry {
+export class ToolRegistry {
   private invoked?: CLIInstall
   private readonly installs = new Map<string, CLIInstall | MCPInstall>()
   private readonly retiring = new Map<CLIInstall | MCPInstall, Promise<void>>()
@@ -107,7 +107,7 @@ export class CLIRegistry {
   }
 
   /** Install prepared entries synchronously during setup or a live update. */
-  installEntries(entries: Readonly<Record<string, CLIEntry>>): void {
+  installEntries(entries: Readonly<Record<string, ToolRegistration>>): void {
     for (const [cliName, entry] of Object.entries(entries)) {
       const [specOrKey, cliConfig, codeMode, mcp, shell, alias] = entry
       if (typeof specOrKey !== 'string' && 'tools' in specOrKey) {
@@ -120,13 +120,16 @@ export class CLIRegistry {
   }
 
   /** Apply the entire batch and check policies before yielding. */
-  async extend(entries: Readonly<Record<string, CLIEntry>>, changed: () => void): Promise<void> {
+  async extend(
+    entries: Readonly<Record<string, ToolRegistration>>,
+    changed: () => void,
+  ): Promise<void> {
     const before = new Set(this.installs.keys())
     try {
       this.installEntries(entries)
       changed()
     } catch (error) {
-      const failed = new CLIRegistry()
+      const failed = new ToolRegistry()
       for (const [name, install] of this.installs) {
         if (before.has(name)) continue
         failed.installs.set(name, install)
@@ -322,7 +325,7 @@ export class CLIRegistry {
    * Hand every install's accessor the workspace clock, once the workspace is
    * built; an install made later takes it at once. Each install holds on its
    * own, so removing one leaves another that shares its client holding.
-   * Mirrors Python's `CLIRegistry.bind_clocks`.
+   * Mirrors Python's `ToolRegistry.bind_clocks`.
    *
    * @throws Error when another workspace holds a client on another clock;
    *   nothing stays bound.
@@ -342,7 +345,7 @@ export class CLIRegistry {
   /**
    * Let go of the workspace clock on every install's accessor, as the
    * workspace closes or fails to come to be. Mirrors Python's
-   * `CLIRegistry.release_clocks`.
+   * `ToolRegistry.release_clocks`.
    */
   releaseClocks(): void {
     this.clocksBound = false
@@ -399,8 +402,8 @@ export class CLIRegistry {
   }
 
   /** Bind a tool's literal command to its original install, even if hidden. */
-  forCall(install: CLIInstall): CLIRegistry {
-    const view = Object.create(this) as CLIRegistry
+  forCall(install: CLIInstall): ToolRegistry {
+    const view = Object.create(this) as ToolRegistry
     view.invoked = install
     return view
   }

@@ -15,8 +15,8 @@
 import type { CodeMode, CodeRuntime } from '../../runtime/types.ts'
 import type { JsonValue } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
-import { SEARCH_DESCRIPTION } from '../cli/discovery.ts'
-import { type CLIFunction, pythonFunctions } from '../cli/functions.ts'
+import { SEARCH_DESCRIPTION } from './search.ts'
+import { type ToolFunction, pythonFunctions } from './functions.ts'
 
 /**
  * The text a Mirage tool gives the model, shared by the MCP server and every
@@ -368,7 +368,7 @@ const ANSWERS: Readonly<Record<CodeMode, string>> = {
  * takes, each optional one marked `?`, and its description's first line.
  * Mirrors Python's `signature`.
  */
-export function signature(one: CLIFunction, describe = true): string {
+export function signature(one: ToolFunction, describe = true): string {
   const properties = one.inputSchema.properties
   const wanted = one.inputSchema.required
   const required: readonly JsonValue[] = Array.isArray(wanted) ? wanted : []
@@ -396,7 +396,7 @@ export function signature(one: CLIFunction, describe = true): string {
  * @param mode whose code mode the functions answer as.
  */
 export function codeExecuteDescription(
-  functions: ReadonlyMap<string, CLIFunction>,
+  functions: ReadonlyMap<string, ToolFunction>,
   runtimes: readonly CodeRuntime[],
   mode: CodeMode,
 ): string {
@@ -468,7 +468,8 @@ export function codeExecuteDescription(
     count += 1
   }
   let search =
-    'Search returns {tools: [{name, description, inputSchema}]}. Use an empty query to browse.'
+    'Search returns {tools: [{name, description, inputSchema}]}. ' +
+    `Search a ${mcpOnly ? 'server' : 'CLI'} name to list its tools.`
   if (!mcpOnly) search += ' If shell is available, use `COMMAND --help` for full arguments.'
   lines.push(search)
   return lines.join('\n')

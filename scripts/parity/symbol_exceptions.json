@@ -808,7 +808,7 @@
   },
   "config": {
    "python_only": {
-    "build_source_clis": "Python's to_workspace_kwargs is sync, so the MCP servers a config names are listed in this separate async step after resolve_secrets; the TypeScript buildCliEntries is async and awaits mcpCli inline."
+    "discover_tools": "Python's to_workspace_kwargs is sync, so the MCP servers and OpenAPI specs a config names are discovered in this separate async step after resolve_secrets; the TypeScript registrations is async and discovers inline."
    },
    "typescript_only": {
     "validateIndexValues": "Python checks an index block's values through its pydantic models (str url and key_prefix, StrictFloat ttl); the TypeScript loader has no model for the block, so it checks the values by hand at the same entry point.",
@@ -2206,7 +2206,7 @@
     "sameJson": "JSON.stringify writes NaN, infinity and undefined as null instead of failing, so a value is checked before it is kept. Python's json.dumps(allow_nan=False) refuses such a value itself."
    }
   },
-  "workspace/cli/functions": {
+  "workspace/tools/functions": {
    "python_only": {
     "_no_constant": "JSON.parse refuses NaN and Infinity itself; Python's json.loads takes them unless parse_constant refuses, so a CLI's text holding one stays text on both hosts."
    }

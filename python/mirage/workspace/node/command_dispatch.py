@@ -2239,9 +2239,9 @@ async def bind_command(
     placed = context.frame.routing
     name = argv.name
 
-    invoked = registry.clis.invoked_name
+    invoked = registry.tools.invoked_name
     if invoked is not None:
-        install = registry.clis.get(invoked)
+        install = registry.tools.get(invoked)
         if install is None or invoked != name:
             return ResolvedCommand(
                 argv, script_error(invoked, "tool unavailable", 127)

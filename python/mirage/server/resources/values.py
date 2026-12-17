@@ -159,17 +159,17 @@ def check_rules(
             ones included.
     """
     url = config.get("url")
-    if kind == "cli" and type == "mcp" and isinstance(url, str):
+    if kind == "tool" and type == "mcp" and isinstance(url, str):
         parsed = urlparse(url)
         if parsed.scheme != "https" or not parsed.netloc:
             raise invalid("url must be the MCP server's https URL")
     # GitHub authenticates with a token or as an App, never both: no one
     # field is required, so the rule is the pair's. A mount may name
     # neither to read a public repository; gh needs a login.
-    if (kind, type) in (("vfs", "github"), ("cli", "gh")):
+    if (kind, type) in (("vfs", "github"), ("tool", "gh")):
         token = "token" in named
         app = any(name.startswith("app.") for name in named)
-        required = kind == "cli"
+        required = kind == "tool"
         quantity = "exactly" if required else "at most"
         if token and app:
             raise invalid(

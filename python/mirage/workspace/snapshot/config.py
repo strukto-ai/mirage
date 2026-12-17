@@ -26,8 +26,8 @@ from mirage.policy.profile import SessionProfile
 from mirage.runtime.types import CODE_MODE, CodeMode
 from mirage.types import Limit, WritePolicy
 from mirage.vfs.secrets import REDACTED_SECRET, has_redacted_secret
-from mirage.workspace.cli.types import CLIEntry
 from mirage.workspace.session.constants import MAX_ENV
+from mirage.workspace.tools.types import ToolRegistration
 
 
 @dataclass
@@ -40,7 +40,7 @@ class MountArgs:
 
     mount_args: dict[str, Any]
     default_session_id: str
-    clis: dict[str, CLIEntry] | None = None
+    tools: dict[str, ToolRegistration] | None = None
     write_default: WritePolicy = WritePolicy.UNCONDITIONAL
     # The saved scratch root is among the mounts, to be marked once built.
     anchored: bool = False

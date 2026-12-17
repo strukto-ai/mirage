@@ -748,7 +748,7 @@ describe('cli registry snapshot', () => {
       const ws = buildWorkspace()
       ws.registerCli('snapcli', spec, { token: 'sek', channel: 'eng' })
       const state = await toStateDict(ws)
-      expect(state.clis).toEqual([
+      expect(state.tools).toEqual([
         {
           name: 'snapcli',
           spec: 'snapcli',
@@ -756,7 +756,7 @@ describe('cli registry snapshot', () => {
         },
       ])
 
-      await expect(Workspace.fromState(state, {})).rejects.toThrow(/clis= must include/)
+      await expect(Workspace.fromState(state, {})).rejects.toThrow(/tools= must include/)
 
       const ws2 = await Workspace.fromState(
         state,
@@ -816,7 +816,7 @@ describe('cli registry snapshot', () => {
       { width: 80 },
     )
     const state = await toStateDict(ws)
-    const entry = state.clis?.[0]
+    const entry = state.tools?.[0]
     expect(entry?.spec).toBe('pager')
     expect(entry?.script?.source).toBe("print('hi')")
     expect(entry?.script?.language).toBe('python')
@@ -846,9 +846,9 @@ describe('cli registry snapshot', () => {
       null,
     )
     const state = await toStateDict(ws)
-    expect(state.clis?.[0]?.machine).toBe('in_process')
-    expect(state.clis?.[0]?.runtime).toBe('quickjs')
-    expect(state.clis?.[0]?.script?.module).toBe(true)
+    expect(state.tools?.[0]?.machine).toBe('in_process')
+    expect(state.tools?.[0]?.runtime).toBe('quickjs')
+    expect(state.tools?.[0]?.script?.module).toBe(true)
     const restored = await Workspace.fromState(state, {})
     const install = restored.clis().get('pager')
     expect(install?.cli.machine).toBe('in_process')
@@ -874,7 +874,7 @@ describe('cli registry snapshot', () => {
     const [manifest] = splitManifestAndBlobs(
       (await toStateDict(ws)) as unknown as Record<string, unknown>,
     )
-    const clis = manifest.clis as { name: string; script?: { source: string } }[]
+    const clis = manifest.tools as { name: string; script?: { source: string } }[]
     expect(clis).toHaveLength(1)
     expect(clis[0]?.name).toBe('pager')
     expect(clis[0]?.script?.source).toBe("print('hi')")
@@ -1446,8 +1446,8 @@ describe('an MCP CLI snapshot', () => {
       await ws.close()
       const raw = readFileSync(path)
       expect(raw.includes(auth.token)).toBe(false)
-      const state = (await readSnapshotTar(new Uint8Array(raw))) as { clis: CLISnapshot[] }
-      const entry = state.clis[0]
+      const state = (await readSnapshotTar(new Uint8Array(raw))) as { tools: CLISnapshot[] }
+      const entry = state.tools[0]
       expect(entry?.config).toEqual({
         url: fake.url,
         auth: { ...auth, token: REDACTED_SECRET },
@@ -1458,7 +1458,7 @@ describe('an MCP CLI snapshot', () => {
       const definition = entry?.mcp?.tools[0]?.definition
       expect(definition?.name).toBe('list_items')
       expect(definition?.annotations).toEqual({ readOnlyHint: true })
-      await expect(Workspace.load(path)).rejects.toThrow(/clis= must include/)
+      await expect(Workspace.load(path)).rejects.toThrow(/tools= must include/)
       fake.requests.length = 0
       const restored = await Workspace.load(path, {}, {}, { fruit: config })
       try {
@@ -1523,8 +1523,8 @@ describe('an OpenAPI CLI snapshot', () => {
       const raw = readFileSync(path)
       expect(raw.includes('s3cr3t-token')).toBe(false)
       expect(raw.includes('s3cr3t-tenant')).toBe(false)
-      const state = (await readSnapshotTar(new Uint8Array(raw))) as { clis: CLISnapshot[] }
-      const entry = state.clis[0]
+      const state = (await readSnapshotTar(new Uint8Array(raw))) as { tools: CLISnapshot[] }
+      const entry = state.tools[0]
       expect(entry?.openapi?.title).toBe(OPENAPI_TITLE)
       expect(entry?.openapi?.operations.map((op) => op.name)).toEqual([
         'list-items',

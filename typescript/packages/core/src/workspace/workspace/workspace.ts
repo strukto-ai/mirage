@@ -177,13 +177,13 @@ import type { S3Config } from '../../vfs/s3/config.ts'
 import type { OpKwargs, SessionView } from '../../view/types.ts'
 import { runWithLineAbort } from '../abort.ts'
 import {
-  type CLIFunction,
+  type ToolFunction,
   directMcp,
   installedFunctions,
   visibleFunctions,
-} from '../cli/functions.ts'
-import { checkExposure, checkSourceName } from '../cli/registry.ts'
-import type { CLIInstall, MCPInstall } from '../cli/types.ts'
+} from '../tools/functions.ts'
+import { checkExposure, checkSourceName } from '../tools/registry.ts'
+import type { CLIInstall, MCPInstall } from '../tools/types.ts'
 import { Dispatcher } from '../dispatcher/index.ts'
 import { Documents } from '../documentation/documents.ts'
 import { LineHandle } from '../../execution/line/handle.ts'
@@ -229,9 +229,9 @@ import {
   buildMountArgs,
   checkFormatVersion,
   checkRestoredSync,
-  type CLIOverrides,
-  resolveCliOverrides,
-  reusableClis,
+  type ToolOverrides,
+  resolveToolOverrides,
+  reusableTools,
   reusableMounts,
   toStateDict,
   withRebuiltMounts,
@@ -479,7 +479,7 @@ export class Workspace {
       policies: true,
       onAsk: true,
       policyFunctions: true,
-      clis: true,
+      tools: true,
       codeMode: true,
       env: true,
       secrets: true,
@@ -667,7 +667,7 @@ export class Workspace {
     // Installed CLIs, fully separate from mounts: a spec name resolves
     // against the named registry and every entry installs through the
     // same fail-loud path as registerCli.
-    this.registry.clis.installEntries(options.clis ?? {})
+    this.registry.tools.installEntries(options.tools ?? {})
     // What the agent sees as now starts at system_time and ticks with the
     // workspace clock; credentials, ids and timeouts stay on that clock.
     this.systemTimeSetting = options.systemTime ?? null
@@ -827,7 +827,7 @@ export class Workspace {
     this.machineTable.bindMemory(this.meta)
     // A delete removes the machines Mirage started; a close or pause pauses them.
     this.closers.push(() => this.machineTable.close(this.machinesPaused, this.stateDropped))
-    this.closers.push(() => this.registry.clis.close())
+    this.closers.push(() => this.registry.tools.close())
     this.router = new Router(this.registry, this.runtimeWorld, this.namespace)
     this.registry.bindClocks()
     this.treesChanged()
@@ -1291,7 +1291,7 @@ export class Workspace {
       this.toolHost(),
     )
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
-    await this.registry.clis.extend(entries, () => {
+    await this.registry.tools.extend(entries, () => {
       this.treesChanged()
     })
     this.toolsChanged()
@@ -1300,7 +1300,7 @@ export class Workspace {
   /** Remove a source by its tools key, including every exposed interface. */
   async removeTool(name: string): Promise<void> {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
-    const install = this.registry.clis.bySource(name)
+    const install = this.registry.tools.bySource(name)
     if (!install) throw new ToolNotFoundError(`tool '${name}' is not installed`)
     await this.unregisterCli(install.name)
   }
@@ -1324,7 +1324,7 @@ export class Workspace {
     const grammars = new Map(this.grammars())
     grammars.set(name, treeGrammar(spec))
     this.checkTrees(grammars)
-    const install = this.registry.clis.install(
+    const install = this.registry.tools.install(
       name,
       spec,
       config,
@@ -1349,7 +1349,7 @@ export class Workspace {
     const { cli, codeMode = true, mcp = true } = options
     checkSourceName(name)
     checkExposure(name, cli !== undefined, codeMode, mcp)
-    if (cli === undefined) this.registry.clis.checkName(name, 'MCP server')
+    if (cli === undefined) this.registry.tools.checkName(name, 'MCP server')
     const source = await runWithNetwork(this.registry.network, () => mcpSource(config))
     if (cli !== undefined)
       return this.registerCli(cli, buildMcpCli({ ...source, server: name }), config, {
@@ -1360,7 +1360,7 @@ export class Workspace {
     const grammars = new Map(this.grammars())
     addMcpGrammar(grammars, name, source)
     this.checkTrees(grammars)
-    const install = this.registry.clis.installMcp(name, source, config, codeMode, mcp)
+    const install = this.registry.tools.installMcp(name, source, config, codeMode, mcp)
     this.restateTrees(grammars)
     this.toolsChanged()
     return install
@@ -1368,7 +1368,7 @@ export class Workspace {
 
   /** Disconnect an MCP server by its original source name. */
   async unregisterMcp(name: string): Promise<void> {
-    const install = this.registry.clis.bySource(name)
+    const install = this.registry.tools.bySource(name)
     if (!install || ('cli' in install && !install.cli.mcp))
       throw new Error(`MCP server '${name}' is not registered`)
     await this.unregisterCli(install.name)
@@ -1378,14 +1378,14 @@ export class Workspace {
    * resolving (127). */
   async unregisterCli(name: string): Promise<void> {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
-    await this.registry.clis.uninstall(name, () => {
+    await this.registry.tools.uninstall(name, () => {
       this.toolsChanged()
     })
   }
 
   /** Snapshot of the installed CLIs keyed by head word. */
   clis(): Map<string, CLIInstall> {
-    return this.registry.clis.items()
+    return this.registry.tools.items()
   }
 
   /**
@@ -1893,7 +1893,7 @@ export class Workspace {
    */
   private grammars(handed: readonly CLI[] = []): ReadonlyMap<string, Grammar> {
     const grammars = new Map([...BUILTIN_GRAMMARS, ...this.cliGrammars(handed)])
-    for (const [name, install] of this.registry.clis.registrations()) {
+    for (const [name, install] of this.registry.tools.registrations()) {
       if ('source' in install) addMcpGrammar(grammars, name, install.source)
     }
     return grammars
@@ -1919,7 +1919,7 @@ export class Workspace {
         served.set(name, held)
       }
     }
-    for (const [name, install] of this.registry.clis.registrations()) {
+    for (const [name, install] of this.registry.tools.registrations()) {
       if ('cli' in install) served.set(name, [install.cli])
     }
     const out = new Map<string, Grammar>()
@@ -3406,7 +3406,7 @@ export class Workspace {
       maxSnapshotEncodedBytes?: number
     } = {},
     overrides: Record<string, BaseVFS | Mount> = {},
-    cliOverrides: CLIOverrides = {},
+    toolOverrides: ToolOverrides = {},
   ): Promise<InstanceType<T>> {
     const { s3, maxSnapshotBytes, maxSnapshotEncodedBytes, ...rest } = options
     // A tar file's disk mount files are staged on disk, not held in
@@ -3425,7 +3425,7 @@ export class Workspace {
           ...(staging !== null ? { staging } : {}),
         }),
       )) as WorkspaceStateDict
-      return await this.fromState(state, rest, overrides, cliOverrides)
+      return await this.fromState(state, rest, overrides, toolOverrides)
     } finally {
       if (staging !== null) await removeDir(staging)
     }
@@ -3436,9 +3436,9 @@ export class Workspace {
     state: WorkspaceStateDict,
     options: WorkspaceOptions = {},
     overrides: Record<string, BaseVFS | Mount> = {},
-    cliOverrides: CLIOverrides = {},
+    toolOverrides: ToolOverrides = {},
   ): Promise<InstanceType<T>> {
-    const ws = await this._fromState(state, options, overrides, cliOverrides)
+    const ws = await this._fromState(state, options, overrides, toolOverrides)
     try {
       await ws.installFingerprints(state, options.driftPolicy ?? DriftPolicy.STRICT)
     } catch (err) {
@@ -3467,7 +3467,7 @@ export class Workspace {
     state: WorkspaceStateDict,
     options: WorkspaceOptions = {},
     overrides: Record<string, BaseVFS | Mount> = {},
-    cliOverrides: CLIOverrides = {},
+    toolOverrides: ToolOverrides = {},
     shared: ReadonlySet<string> = new Set(),
   ): Promise<InstanceType<T>> {
     checkFormatVersion(state)
@@ -3478,7 +3478,7 @@ export class Workspace {
     const args = buildMountArgs(
       state,
       rebuilt,
-      await resolveCliOverrides(state, cliOverrides, options.secrets),
+      await resolveToolOverrides(state, toolOverrides, options.secrets),
       new Set(Object.keys(overrides).map(normDir)),
     )
     // The Mounts ride through whole; flattening them to [vfs, mode]
@@ -3510,7 +3510,7 @@ export class Workspace {
       codeMode: args.codeMode,
       ...(args.cache !== null ? { cache: args.cache } : {}),
       ...(args.defaultSessionId !== undefined ? { sessionId: args.defaultSessionId } : {}),
-      ...(args.clis !== undefined ? { clis: args.clis } : {}),
+      ...(args.tools !== undefined ? { tools: args.tools } : {}),
       commandLimits: args.commandLimits,
       processes: args.processes,
       ...options,
@@ -3610,13 +3610,13 @@ export class Workspace {
           'a copy under another network cannot share them',
       )
     }
-    const cliOverrides = reusableClis(this)
+    const toolOverrides = reusableTools(this)
     const Ctor = this.constructor as typeof Workspace
     return (await Ctor._fromState(
       state,
       opts,
       overrides,
-      cliOverrides,
+      toolOverrides,
       new Set(Object.keys(overrides)),
     )) as this
   }
@@ -3790,7 +3790,7 @@ export class Session {
 
   /** @internal */
   callMcp(
-    fn: CLIFunction,
+    fn: ToolFunction,
     args: Readonly<Record<string, JsonValue>>,
     signal?: AbortSignal,
   ): Promise<Record<string, JsonValue>> {
@@ -3809,7 +3809,7 @@ export class Session {
   }
 
   /** The functions this session can discover, as in SKILL.md. */
-  cliFunctions(target: 'code' | 'mcp'): ReadonlyMap<string, CLIFunction> {
+  cliFunctions(target: 'code' | 'mcp'): ReadonlyMap<string, ToolFunction> {
     let session: SessionState
     try {
       session = this.state
@@ -3820,7 +3820,7 @@ export class Session {
     return visibleFunctions(
       this.ws.registry,
       session,
-      installedFunctions(this.ws.registry.clis.registrations(), target),
+      installedFunctions(this.ws.registry.tools.registrations(), target),
     )
   }
 

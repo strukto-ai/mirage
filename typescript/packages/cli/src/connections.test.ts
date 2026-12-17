@@ -101,10 +101,10 @@ describe('mirage vfs against a daemon', () => {
   })
 
   it('names the missing required fields without a terminal', async () => {
-    const r = await run(['cli', 'create', 'm', '--type', 'mcp'])
+    const r = await run(['tool', 'create', 'm', '--type', 'mcp'])
     expect(r.code).toBe(2)
     expect(r.err).toContain('missing required fields: url')
-    const gh = await run(['cli', 'create', 'g', '--type', 'gh'])
+    const gh = await run(['tool', 'create', 'g', '--type', 'gh'])
     expect(gh.code).toBe(2)
     expect(gh.err).toContain('missing required fields: token or app')
   })
@@ -236,7 +236,7 @@ describe('mirage vfs against a daemon', () => {
   })
 })
 
-describe('mirage cli and vfs create at a terminal', () => {
+describe('mirage tool and vfs create at a terminal', () => {
   async function typed(args: string[], answers: string): Promise<number> {
     const r = await runCli(
       args,
@@ -247,8 +247,10 @@ describe('mirage cli and vfs create at a terminal', () => {
   }
 
   it('asks again until it is given a credential gh takes', async () => {
-    expect(await typed(['cli', 'create', 'g-term', '--type', 'gh'], 'nope\ntoken\nghp_t\n')).toBe(0)
-    expect((await store.revealEntry('cli', 'g-term')).sealed).toEqual({ token: 'ghp_t' })
+    expect(await typed(['tool', 'create', 'g-term', '--type', 'gh'], 'nope\ntoken\nghp_t\n')).toBe(
+      0,
+    )
+    expect((await store.revealEntry('tool', 'g-term')).sealed).toEqual({ token: 'ghp_t' })
   })
 
   it('leaves a github mount public, or gives it a token', async () => {
@@ -264,11 +266,11 @@ describe('mirage cli and vfs create at a terminal', () => {
     writeFileSync(key, '-----BEGIN RSA PRIVATE KEY-----\nk\n-----END RSA PRIVATE KEY-----\n')
     try {
       expect(
-        await typed(['cli', 'create', 'gh-app', '--type', 'gh'], `app\n7\n@${key}\n42\n`),
+        await typed(['tool', 'create', 'gh-app', '--type', 'gh'], `app\n7\n@${key}\n42\n`),
       ).toBe(0)
-      const got = JSON.parse((await run(['cli', 'get', 'gh-app'])).out) as { config: unknown }
+      const got = JSON.parse((await run(['tool', 'get', 'gh-app'])).out) as { config: unknown }
       expect(got.config).toEqual({ 'app.app_id': '7', 'app.installation_id': 42 })
-      expect((await store.revealEntry('cli', 'gh-app')).sealed).toEqual({
+      expect((await store.revealEntry('tool', 'gh-app')).sealed).toEqual({
         'app.private_key': '-----BEGIN RSA PRIVATE KEY-----\nk\n-----END RSA PRIVATE KEY-----',
       })
     } finally {

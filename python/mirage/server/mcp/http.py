@@ -55,6 +55,7 @@ from mirage.server.routers.workspaces import (
 )
 from mirage.types import JsonValue
 from mirage.workspace.session.session import SessionState
+from mirage.workspace.tools.constants import SEARCH_LIMIT
 from mirage.workspace.tools.io_text import io_to_str
 from mirage.workspace.tools.tool_operations import MCPTool, ToolResult
 from mirage.workspace.tools.types import ToolMatch, ToolSourceSummary
@@ -184,7 +185,7 @@ class DaemonToolOperations(McpToolOperations):
         cli: bool = False,
         mcp: bool = False,
         code_mode: bool = False,
-        limit: int = 8,
+        limit: int = SEARCH_LIMIT,
     ) -> list[ToolMatch]:
         """Search the session's operations on the workspace loop.
 

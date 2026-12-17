@@ -14,25 +14,20 @@
 
 import type { CodeRuntime } from '../../runtime/types.ts'
 import { shellJoin } from '../../shell/join.ts'
-import type { Operation } from '../cli/declarations.ts'
-import { rank } from '../cli/discovery.ts'
-import {
-  type CLIFunction,
-  operationsOf,
-  pythonFunctions,
-  resolveFunctions,
-} from '../cli/functions.ts'
-import { toolName } from '../cli/registry.ts'
-import type { CLIInstall, MCPInstall } from '../cli/types.ts'
+import type { Operation } from './declarations.ts'
+import { SEARCH_LIMIT } from './constants.ts'
+import { checked, rank } from './search.ts'
+import { type ToolFunction, operationsOf, pythonFunctions, resolveFunctions } from './functions.ts'
+import { toolName } from './registry.ts'
+import type { CLIInstall, MCPInstall, ToolMatch, ToolSourceSummary } from './types.ts'
 import { allowed } from '../documentation/render.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
-import type { ToolMatch, ToolSourceSummary } from './types.ts'
 
 export interface ToolEntry {
   source: string
   kind: string
-  fn: CLIFunction
+  fn: ToolFunction
   cli?: string
   mcp?: string
   codeMode: Partial<Record<CodeRuntime, string>>
@@ -54,7 +49,7 @@ export function toolCatalog(
   session: SessionState,
   runtimes: readonly CodeRuntime[],
 ): ToolEntry[] {
-  const operations = operationsOf(registry.clis.registrations())
+  const operations = operationsOf(registry.tools.registrations())
   const entries = new Map<readonly string[], ToolEntry>()
   for (const { install, fn } of operations) {
     if (allowed(session, registry, session.cwd, fn.words, false, true)) {
@@ -115,16 +110,12 @@ export function sources(entries: ToolEntry[]): ToolSourceSummary[] {
 export function searchTools(
   entries: ToolEntry[],
   query: string,
-  options: { cli?: boolean; mcp?: boolean; code_mode?: boolean; limit?: number },
+  options: { cli?: boolean; mcp?: boolean; code_mode?: boolean; limit?: number | null },
 ): ToolMatch[] {
-  if (typeof query !== 'string' || !query.trim() || Array.from(query).length > 256)
-    throw new Error('query must contain 1 to 256 characters')
-  const { cli = false, mcp = false, code_mode: codeMode = false, limit = 8 } = options
-  if (!Number.isInteger(limit) || limit < 1 || limit > 100)
-    throw new Error('limit must be an integer between 1 and 100')
+  const { cli = false, mcp = false, code_mode: codeMode = false } = options
+  const [term, limit] = checked(query, options.limit === undefined ? SEARCH_LIMIT : options.limit)
   if (![cli, mcp, codeMode].every((flag) => typeof flag === 'boolean'))
     throw new Error('cli, mcp and code_mode must be booleans')
-  const term = query.trim()
   const all = !cli && !mcp && !codeMode
   const rows = new Map<string, ToolMatch>()
   const documents = new Map<string, Operation>()
@@ -150,7 +141,14 @@ export function searchTools(
     const key = [entry.source, ...new Set(names)].join('\n')
     rows.set(key, row)
     if (names.includes(term)) exact.push(row)
-    else documents.set(key, { name: key, description, inputSchema, definition: undefined })
+    else
+      documents.set(key, {
+        name: key,
+        description,
+        inputSchema,
+        definition: undefined,
+        words: entry.fn.words,
+      })
   }
   const ranked = rank(documents, term)
   for (const fn of ranked) {

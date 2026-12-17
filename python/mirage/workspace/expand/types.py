@@ -28,9 +28,9 @@ from mirage.runtime.types import RouteDecision, RuntimeIdentity
 from mirage.shell.call_stack import CallStack
 from mirage.shell.console import JobConsole
 from mirage.shell.types import TSNodeLike
-from mirage.workspace.cli.types import CLIInvocation
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.session.session import SessionState
+from mirage.workspace.tools.types import CLIInvocation
 
 
 class ExecuteFn(Protocol):

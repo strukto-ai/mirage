@@ -128,6 +128,7 @@ async def test_deferred_tools_are_local_to_a_conversation() -> None:
             {"query": " "},
             {"query": name, "cli": True},
             {"query": name, "limit": 0},
+            {"query": name, "limit": None},
         ):
             assert (await tools.call(search, bad)).is_error
         assert (await tools.call(name, {})).is_error

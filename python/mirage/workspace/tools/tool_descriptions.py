@@ -16,8 +16,8 @@ from collections.abc import Mapping, Sequence
 
 from mirage.runtime.types import CodeMode, CodeRuntime
 from mirage.types import JsonValue
-from mirage.workspace.cli.discovery import SEARCH_DESCRIPTION
-from mirage.workspace.cli.functions import CLIFunction, python_functions
+from mirage.workspace.tools.functions import ToolFunction, python_functions
+from mirage.workspace.tools.search import SEARCH_DESCRIPTION
 
 SHELL_DESCRIPTION = (
     "Run a shell command line on the Mirage virtual filesystem, in the "
@@ -374,13 +374,13 @@ _ANSWERS: dict[CodeMode, str] = {
 }
 
 
-def signature(function: CLIFunction, *, describe: bool = True) -> str:
+def signature(function: ToolFunction, *, describe: bool = True) -> str:
     """A function as one line of a list: its name, the keys of the object
     it takes, each optional one marked ``?``, and its description's first
     line.
 
     Args:
-        function (CLIFunction): the function.
+        function (ToolFunction): the function.
         describe (bool): include the first line of its description.
     """
     properties = function.input_schema.get("properties")
@@ -398,7 +398,7 @@ def signature(function: CLIFunction, *, describe: bool = True) -> str:
 
 
 def code_execute_description(
-    functions: Mapping[str, CLIFunction],
+    functions: Mapping[str, ToolFunction],
     runtimes: Sequence[CodeRuntime],
     mode: CodeMode,
 ) -> str:
@@ -409,7 +409,7 @@ def code_execute_description(
     on a line, cut past ``FUNCTION_LIST_LIMIT`` characters.
 
     Args:
-        functions (Mapping[str, CLIFunction]): the workspace's functions,
+        functions (Mapping[str, ToolFunction]): the workspace's functions,
             by name.
         runtimes (Sequence[CodeRuntime]): the sandboxes a program may
             run on.
@@ -493,7 +493,7 @@ def code_execute_description(
         lines.append(line)
     search = (
         "Search returns {tools: [{name, description, inputSchema}]}. "
-        "Use an empty query to browse."
+        f"Search a {'server' if mcp_only else 'CLI'} name to list its tools."
     )
     if not mcp_only:
         search += (

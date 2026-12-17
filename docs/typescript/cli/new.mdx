@@ -1,6 +1,6 @@
 ---
-title: Adding a New CLI in TypeScript
-sidebarTitle: Adding a New CLI
+title: "Custom Tools in TypeScript"
+sidebarTitle: "Custom tools"
 description: "Write your own CLI in TypeScript, so an agent gets parsed flags, generated help and access to workspace files."
 icon: plus
 ---
@@ -404,7 +404,7 @@ interpreter when the script needs more.
 
 `functionsCli(source)` builds a CLI from a Python file's text. Each function
 at the file's top level is a subcommand that takes one option per parameter;
-[Function files](/home/setup/cli/new#function-files) lists what the file may
+[Function files](/home/tools/custom#function-files) lists what the file may
 hold. The file is Python in both SDKs.
 
 ```typescript
@@ -416,7 +416,7 @@ ws.registerCli('orders', functionsCli(readFileSync('orders.py', 'utf-8')))
 
 - The functions run on the workspace's `python3`, so the workspace needs a
   machine that runs Python.
-- A file the [rules](/home/setup/cli/new#function-files) refuse, such as
+- A file the [rules](/home/tools/custom#function-files) refuse, such as
   one with no function, a function defined twice or one with no docstring,
   throws `FunctionsError`.
 - In YAML set `source: {functions: ./orders.py}` under `tools.orders`.

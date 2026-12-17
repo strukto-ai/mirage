@@ -19,7 +19,8 @@ from collections.abc import Mapping
 
 from mirage.runtime.errors import FunctionError
 from mirage.types import JsonValue
-from mirage.workspace.cli.declarations import Operation, declaration
+from mirage.workspace.tools.constants import SEARCH_LIMIT
+from mirage.workspace.tools.declarations import Operation, declaration
 
 SEARCH_DESCRIPTION = """Use `await tools.tool_search({query: "..."})` to rank tools.
 Inspect the TypeScript declaration before calling `tools[match.name](args)`.
@@ -52,8 +53,27 @@ def catalog(functions: Mapping[str, Operation]) -> list[JsonValue]:
     return entries
 
 
+def _stem(word: str) -> str:
+    """A word's plural folded to its singular, by Harman's S-stemmer, so
+    a search for ``item`` finds ``list_items``: ``ies`` to ``y``, ``es``
+    to ``e`` and a final ``s`` dropped, each where its rule allows.
+
+    Args:
+        word (str): one lowercase word.
+    """
+    if len(word) <= 3:
+        return word
+    if word.endswith("ies") and not word.endswith(("eies", "aies")):
+        return word[:-3] + "y"
+    if word.endswith("es") and not word.endswith(("aes", "ees", "oes")):
+        return word[:-1]
+    if word.endswith("s") and not word.endswith(("us", "ss")):
+        return word[:-1]
+    return word
+
+
 def _terms(text: str) -> list[str]:
-    return re.findall(r"\w+", text.lower())
+    return [_stem(word) for word in re.findall(r"\w+", text.lower())]
 
 
 def _schema_terms(
@@ -72,19 +92,35 @@ def _schema_terms(
     items = schema.get("items")
     if isinstance(items, dict):
         terms.extend(_schema_terms(items, depth + 1))
+    branches = schema.get("anyOf")
+    if isinstance(branches, list):
+        for branch in branches:
+            if isinstance(branch, dict):
+                terms.extend(_schema_terms(branch, depth + 1))
     return terms
 
 
 def _document_terms(fn: Operation) -> Counter[str]:
     name = fn.name.removeprefix("mcp__")
     terms = _terms(name.replace("__", " ") + " " + name.replace("_", " "))
+    source = _terms(fn.words[0]) if fn.words else []
+    if not set(source) <= set(terms):
+        terms.extend(source)
     terms.extend(_terms(fn.description))
     terms.extend(_schema_terms(fn.input_schema))
     return Counter(terms)
 
 
 def rank(functions: Mapping[str, Operation], query: str) -> list[Operation]:
-    """Rank session-visible tools with BM25, resolving exact names first."""
+    """Rank session-visible tools with BM25 over the text Codex's tool
+    search reads (each name, the name with spaces, the source it belongs to,
+    its description and its schema's property names and descriptions),
+    plurals folded, an exact name first.
+
+    Args:
+        functions (Mapping[str, Operation]): tools by name.
+        query (str): the trimmed query.
+    """
     if query in functions:
         return [functions[query]]
     terms = dict.fromkeys(_terms(query))
@@ -111,22 +147,73 @@ def rank(functions: Mapping[str, Operation], query: str) -> list[Operation]:
     ]
 
 
+def checked(query: JsonValue, limit: JsonValue) -> tuple[str, int]:
+    """The query, trimmed, and the limit every tool search takes: a query
+    of 1 to 256 characters and a whole limit from 1 to 100.
+
+    Args:
+        query (JsonValue): the text to find.
+        limit (JsonValue): the most matches to answer.
+
+    Raises:
+        ValueError: either is out of its range.
+    """
+    if not isinstance(query, str) or not query.strip() or len(query) > 256:
+        raise ValueError("query must contain 1 to 256 characters")
+    if (
+        isinstance(limit, bool)
+        or not isinstance(limit, int)
+        or not 1 <= limit <= 100
+    ):
+        raise ValueError("limit must be an integer from 1 to 100")
+    return query.strip(), limit
+
+
+def _ranked(
+    functions: Mapping[str, Operation], arguments: Mapping[str, JsonValue]
+) -> list[Operation]:
+    if arguments.keys() - {"query", "limit"}:
+        raise FunctionError("tool_search", "tool_search: unexpected argument")
+    try:
+        query, limit = checked(
+            arguments.get("query"), arguments.get("limit", SEARCH_LIMIT)
+        )
+    except ValueError as error:
+        raise FunctionError("tool_search", f"tool_search: {error}") from None
+    return rank(functions, query)[:limit]
+
+
 def search(
     functions: Mapping[str, Operation], arguments: Mapping[str, JsonValue]
 ) -> JsonValue:
-    """Find deferred tools using the same declarations as ALL_TOOLS.
+    """Find tools for a Codex JavaScript program, each answered as the
+    declaration ALL_TOOLS gives it.
 
     Args:
         functions (Mapping[str, Operation]): session-visible tools.
         arguments (Mapping[str, JsonValue]): search query and optional limit.
     """
-    query = arguments.get("query")
-    limit = arguments.get("limit", 8)
-    if arguments.keys() - {"query", "limit"}:
-        raise FunctionError("tool_search", "unexpected argument")
-    if not isinstance(query, str) or not query.strip():
-        raise FunctionError("tool_search", "query must not be empty")
-    if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
-        raise FunctionError("tool_search", "limit must be greater than zero")
-    hits = rank(functions, query.strip())
-    return {"tools": [_entry(fn) for fn in hits[:limit]]}
+    return {"tools": [_entry(fn) for fn in _ranked(functions, arguments)]}
+
+
+def definitions(
+    functions: Mapping[str, Operation], arguments: Mapping[str, JsonValue]
+) -> JsonValue:
+    """Find tools for a program, each answered as its MCP definition.
+
+    Args:
+        functions (Mapping[str, Operation]): session-visible tools.
+        arguments (Mapping[str, JsonValue]): search query and optional limit.
+    """
+    return {
+        "tools": [
+            dict(fn.definition)
+            if fn.definition is not None
+            else {
+                "name": fn.name,
+                "description": fn.description,
+                "inputSchema": dict(fn.input_schema),
+            }
+            for fn in _ranked(functions, arguments)
+        ]
+    }

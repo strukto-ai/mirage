@@ -31,3 +31,6 @@ TOOL_NAMES = (
 
 # Reserve these names for the MCP server even when management is disabled.
 MCP_TOOL_NAMES = ("tools_list", "tools_search", "tools_add", "tools_remove")
+
+# How many matches a tool search answers when no limit is given.
+SEARCH_LIMIT = 8

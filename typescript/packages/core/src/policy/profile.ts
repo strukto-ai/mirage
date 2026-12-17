@@ -134,7 +134,7 @@ export interface SessionProfile {
    * The profile's policy: for each method it answers at (`preExecute`,
    * `preCommand`, `preVfs`, `preNetwork` and their `post` twins;
    * `pre_execute`, ... in the document), a list of programs, each with the runtime it
-   * runs on, the shape a `clis` entry has. A program's function for the
+   * runs on, the shape a `tools` entry has. A program's function for the
    * method takes its context and returns its answer: None for no opinion,
    * a deny, an ask, or at `preExecute` a route. They are asked in order and
    * the first deny wins. The document is optional beside it: a profile

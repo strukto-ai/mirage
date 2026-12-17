@@ -34,3 +34,6 @@ export const TOOL_NAMES = [
 
 /** Reserve these names for the MCP server even when management is disabled. */
 export const MCP_TOOL_NAMES = ['tools_list', 'tools_search', 'tools_add', 'tools_remove'] as const
+
+/** How many matches a tool search answers when no limit is given. */
+export const SEARCH_LIMIT = 8

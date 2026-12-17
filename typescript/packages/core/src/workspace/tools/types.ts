@@ -12,8 +12,77 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { Accessor } from '../../accessor/base.ts'
+import type { MCPAccessor } from '../../accessor/mcp.ts'
+import type { MCPSource } from '../../commands/cli/mcp/types.ts'
+import type { CLI } from '../../commands/cli/types.ts'
+import type { MCPConfig } from '../../core/mcp/config.ts'
+import type { IOResult } from '../../io/types.ts'
 import type { CodeRuntime } from '../../runtime/types.ts'
 import type { JsonValue } from '../../types.ts'
+import type { Activity } from '../../utils/activity.ts'
+
+export type ToolRegistration =
+  | [spec: string | CLI, config: Record<string, unknown> | null, codeMode?: boolean]
+  | [
+      spec: string | CLI | MCPSource,
+      config: Record<string, unknown> | null,
+      codeMode: boolean,
+      mcp: boolean,
+      shell?: boolean,
+      alias?: string,
+    ]
+
+/**
+ * One installed CLI: a head word bound to a program tree.
+ *
+ * The installed name is the dispatch key, not the spec's own name: two
+ * installations of the same spec under different names (two accounts)
+ * are two independent entries whose help and errors attribute to their
+ * installed head. `config` is the installation's validated configModel
+ * output, null when the spec declares none; every leaf fn gets `accessor`.
+ * `activity` counts the lines running on the install and the output streams
+ * they handed back; removal waits for it before closing `accessor`.
+ */
+export interface CLIInstall {
+  readonly name: string
+  readonly cli: CLI
+  readonly config: unknown
+  readonly accessor: Accessor
+  readonly activity: Activity
+  /** Expose functions in Code Mode. Machine programs require opt-in. */
+  readonly codeMode?: boolean
+  /** Expose this install's operations as individual MCP tools. Defaults to false. */
+  readonly mcp?: boolean
+  /** Expose the head word in the virtual shell. Defaults to true. */
+  readonly shellEnabled?: boolean
+  /** Original tool key when the command has a different name. */
+  readonly sourceName?: string
+}
+
+/** A generated tool call bound to the installation that supplied it. */
+export interface CLIInvocation {
+  readonly activity: Activity
+  readonly argv: readonly string[]
+}
+
+/** Run a generated CLI line, optionally bound to an installation. */
+export type CLIShell = (
+  line: string,
+  cliCall?: CLIInvocation,
+  signal?: AbortSignal,
+) => Promise<IOResult>
+
+/** A server whose tools are available independently of the shell. */
+export interface MCPInstall {
+  readonly name: string
+  readonly source: MCPSource
+  readonly config: MCPConfig
+  readonly accessor: MCPAccessor
+  readonly activity: Activity
+  readonly codeMode: boolean
+  readonly mcp: boolean
+}
 
 export interface ToolSourceSummary {
   name: string

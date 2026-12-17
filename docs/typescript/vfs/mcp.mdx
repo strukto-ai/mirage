@@ -10,7 +10,7 @@ resource sits under `resources/` at a path made from its URI, and each
 skill the server shares (a `skill://` resource) under `skills/`, with every
 file a server that declares the MCP skills extension lists for it. With
 `view: skills` the mount shows the skills alone. The same server's tools
-are a CLI: see [MCP](/typescript/cli/mcp).
+are a CLI: see [MCP](/home/tools/mcp).
 
 ## Install
 
@@ -35,7 +35,7 @@ await ws.close()
 ```
 
 `url` is the server's Streamable HTTP endpoint. `auth`, `oauth` and
-`headers` authenticate as they do for an [MCP CLI](/typescript/cli/mcp#authentication).
+`headers` authenticate as they do for an [MCP CLI](/home/tools/mcp#authentication).
 The class ships in `@struktoai/mirage-node`; a YAML config or
 `buildVfs('mcp', ...)` takes the same fields.
 

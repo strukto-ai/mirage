@@ -6,13 +6,13 @@ from mirage.io.types import materialize
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
-from mirage.workspace.cli.registry import CLIRegistry
 from mirage.workspace.executor.builtins.lookup.lookup import (
     handle_type,
     handle_which,
 )
 from mirage.workspace.executor.builtins.lookup.types import OnPath
 from mirage.workspace.session.session import SessionState
+from mirage.workspace.tools.registry import ToolRegistry
 
 TREE = CLI(
     spec=CommandSpec(name="linear", subcommands=(CommandSpec(name="issue"),)),
@@ -24,9 +24,9 @@ class FakeRegistry:
     def __init__(self, commands: set[str], with_cli: bool = False):
         self._commands = commands
         self.runtime_bindings = {}
-        self.clis = CLIRegistry()
+        self.tools = ToolRegistry()
         if with_cli:
-            self.clis.install("linear", TREE)
+            self.tools.install("linear", TREE)
 
     def mount_for_command(self, name: str) -> object | None:
         return object() if name in self._commands else None

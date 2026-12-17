@@ -77,7 +77,7 @@ import { DocumentVFS } from '../../vfs/document/document.ts'
 import { HistoryViewVFS } from '../../vfs/history/history.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import type { SessionAccess } from '../../view/types.ts'
-import { CLIRegistry } from '../cli/registry.ts'
+import { ToolRegistry } from '../tools/registry.ts'
 import { lineFacts } from '../lookup/constants.ts'
 import type { SessionState } from '../session/session.ts'
 import type { MountRow } from '../types.ts'
@@ -221,7 +221,7 @@ export class MountRegistry {
   // mounts (a CLI exists because it was installed, never because
   // storage was mounted). The registry object is just the vehicle that
   // already reaches every dispatch site, same as the runtime fields.
-  readonly clis: CLIRegistry
+  readonly tools: ToolRegistry
   /** Whose code mode a program's functions answer as; the workspace sets it. */
   codeMode: CodeMode = CODE_MODE
   /**
@@ -492,7 +492,7 @@ export class MountRegistry {
     readonly clock: Clock = new SystemClock(),
     readonly ids: IdSource = new SystemIdSource(clock),
   ) {
-    this.clis = new CLIRegistry(() => this.mountList.map((m) => m.vfs.accessor), clock)
+    this.tools = new ToolRegistry(() => this.mountList.map((m) => m.vfs.accessor), clock)
     this.changes = new RecentChanges(clock, KERNEL_CACHE_SECONDS)
     this.indexConfig = placements.index
     this.workspaceId = placements.workspaceId
@@ -700,7 +700,7 @@ export class MountRegistry {
   bindClocks(): void {
     try {
       for (const m of this.mountList) m.vfs.accessor.bindClock?.(this.clock, this)
-      this.clis.bindClocks()
+      this.tools.bindClocks()
     } catch (err) {
       this.releaseClocks()
       throw err
@@ -724,7 +724,7 @@ export class MountRegistry {
   releaseClocks(): void {
     this.clocksBound = false
     for (const m of this.mountList) m.vfs.accessor.releaseClock?.(this)
-    this.clis.releaseClocks()
+    this.tools.releaseClocks()
   }
 
   /**
@@ -1083,7 +1083,7 @@ export class MountRegistry {
     // under the same first word (`himalaya message send`): dispatch is
     // by name and the subcommand words belong to the tree walk, so the
     // head alone is the command name.
-    if (words[0] !== undefined && this.clis.get(words[0]) !== null) return 1
+    if (words[0] !== undefined && this.tools.get(words[0]) !== null) return 1
     let best = 1
     const candidates = [...this.mountList]
     if (this.rootRef !== null) candidates.push(this.rootRef)

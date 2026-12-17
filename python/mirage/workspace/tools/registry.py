@@ -29,12 +29,16 @@ from mirage.secrets.summary import error_summary
 from mirage.types import JsonValue
 from mirage.utils.abort import ABORT_JOIN_SECONDS
 from mirage.utils.clock import Clock, SystemClock
-from mirage.workspace.cli.types import CLIEntry, CLIInstall, MCPInstall
 from mirage.workspace.lookup.constants import (
     JOB_BUILTINS,
     KEYWORDS,
     NAMESPACE_COMMANDS,
     SHELL_NAMES,
+)
+from mirage.workspace.tools.types import (
+    CLIInstall,
+    MCPInstall,
+    ToolRegistration,
 )
 
 
@@ -62,7 +66,7 @@ def check_exposure(
         )
 
 
-class CLIRegistry:
+class ToolRegistry:
     """Installed CLIs and MCP servers sharing one namespace and lifecycle.
 
     Fully separate from the mount registry: a CLI exists because it was
@@ -129,11 +133,12 @@ class CLIRegistry:
                 f"{kind} name {name!r} collides with a general command"
             )
 
-    def install_entries(self, entries: Mapping[str, CLIEntry]) -> None:
+    def install_entries(self, entries: Mapping[str, ToolRegistration]) -> None:
         """Install prepared entries synchronously during setup or a live update.
 
         Args:
-            entries (Mapping[str, CLIEntry]): installs by command or server name.
+            entries (Mapping[str, ToolRegistration]): installs by command
+                or server name.
         """
         for cli_name, entry in entries.items():
             spec_or_key, cli_config = entry[:2]
@@ -167,13 +172,13 @@ class CLIRegistry:
 
     async def extend(
         self,
-        entries: Mapping[str, CLIEntry],
+        entries: Mapping[str, ToolRegistration],
         changed: Callable[[], None],
     ) -> None:
         """Apply the entire batch and check policies before yielding.
 
         Args:
-            entries (Mapping[str, CLIEntry]): resolved registrations.
+            entries (Mapping[str, ToolRegistration]): resolved registrations.
             changed (Callable[[], None]): validate the updated command trees.
         """
         before = set(self._installs)
@@ -181,7 +186,7 @@ class CLIRegistry:
             self.install_entries(entries)
             changed()
         except BaseException:
-            failed = CLIRegistry()
+            failed = ToolRegistry()
             for name in self._installs.keys() - before:
                 failed._installs[name] = self._installs.pop(name)
             await failed.close()
@@ -474,7 +479,7 @@ class CLIRegistry:
                 else BaseExceptionGroup("CLI close failed", failures)
             )
 
-    def for_call(self, install: CLIInstall) -> "CLIRegistry":
+    def for_call(self, install: CLIInstall) -> "ToolRegistry":
         """Bind a tool's literal command to its original install, even if hidden.
 
         Args:

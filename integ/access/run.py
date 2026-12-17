@@ -1057,7 +1057,7 @@ async def server_checks(server: Server, report: Report) -> None:
         report.check(
             f"{server.key} server.policies", codes, want["policies"][d.name]
         )
-        for route in ("/v1/vfs", "/v1/clis", "/v1/machines"):
+        for route in ("/v1/vfs", "/v1/tools", "/v1/machines"):
             entry = f"{route}/{name}"
             unknown = {"name": name, "type": "nope", "fields": {}}
             codes = [
@@ -1482,7 +1482,7 @@ async def lifecycle(
         f"{len(json.loads(out)['items'])}"
     )
     refused = []
-    for kind in ("cli", "machine"):
+    for kind in ("tool", "machine"):
         codes = [
             (await cli(kind, "types"))[0],
             (await cli(kind, "list"))[0],

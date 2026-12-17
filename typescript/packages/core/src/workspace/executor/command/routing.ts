@@ -378,7 +378,7 @@ export function commandTree(
   argv?: readonly string[],
   access?: SessionAccess,
 ): CLI | null {
-  const install = registry.clis.get(name)
+  const install = registry.tools.get(name)
   if (install !== null) return install.cli
   if (!registry.servesTree(name)) return null
   const mount =

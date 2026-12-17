@@ -390,7 +390,7 @@ async def fill_tree_env(
     """
     if (
         registry.fill_env is None
-        or registry.clis.get(name) is not None
+        or registry.tools.get(name) is not None
         or lookup(name, session, registry) is not Consumer.MOUNT
     ):
         return False

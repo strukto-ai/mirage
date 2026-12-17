@@ -110,7 +110,7 @@ async def with_entries(
         refs (list[str]): the entries its pointers name.
 
     Raises:
-        ResourceError: a name is not saved as a VFS, CLI or machine, or
+        ResourceError: a name is not saved as a VFS, tool or machine, or
             a saved value is one its field cannot take.
     """
     inlined, sources = await open_entries(store, written, refs)
@@ -144,7 +144,7 @@ async def open_entries(
         if target is None:
             raise ResourceError(
                 "invalid",
-                f"{ref} is not saved as a VFS, CLI or machine",
+                f"{ref} is not saved as a VFS, tool or machine",
             )
         kind, name = target
         entry = await store.reveal_entry(kind, name)

@@ -329,9 +329,9 @@ Each takes `-w ID`, else `MIRAGE_WORKSPACE`, as `shell` and `vfs` do.
 
 ## Saved connections
 
-`mirage vfs`, `mirage cli` and `mirage machine` keep
+`mirage vfs`, `mirage tool` and `mirage machine` keep
 connections on the server: a type, its settings and its credentials, saved
-once under a name. They are the [`/v1/vfs`, `/v1/clis` and
+once under a name. They are the [`/v1/vfs`, `/v1/tools` and
 `/v1/machines`](/api/reference) routes, and work the same
 against the local daemon and the hosted API. `ID` is an entry's ID or its
 name: a name is unique, so it works as an ID. On the local daemon an entry's
@@ -346,7 +346,7 @@ ID is its name.
 | `mirage vfs update ID [--set K=V] [--secret K] [--unset K] [-f FILE]` | Change an entry. Fields not named keep their values. |
 | `mirage vfs delete ID [--force]` | Delete an entry and wipe its secrets. There is no restore. Refused while a workspace uses it, unless `--force`. |
 
-`mirage cli`, `mirage runtime` and `mirage machine` take the same commands.
+`mirage tool`, `mirage runtime` and `mirage machine` take the same commands.
 
 ```bash
 mirage vfs types github

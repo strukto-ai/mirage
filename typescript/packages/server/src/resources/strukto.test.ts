@@ -54,7 +54,7 @@ it('live tools only resolve exact saved names', async () => {
   try {
     const store = filesResourceStore(root)
     const url = 'https://example.org/mcp'
-    await store.createEntry('cli', { name: 'wiki', type: 'mcp', fields: { url }, sealed: {} })
+    await store.createEntry('tool', { name: 'wiki', type: 'mcp', fields: { url }, sealed: {} })
     const ref = { from: 'strukto', key: 'url', ref: 'wiki' }
     const written = { tools: { docs: { source: { mcp: ref } } } }
     const { inlined } = await openEntries(store, written, ['wiki'])

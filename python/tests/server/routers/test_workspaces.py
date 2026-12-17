@@ -2699,7 +2699,7 @@ async def test_a_saved_mcp_cli_installs_at_create_or_live(tmp_path, live):
         ) as client,
     ):
         await store.create_entry(
-            "cli",
+            "tool",
             EntryInput(
                 name="items",
                 type="mcp",

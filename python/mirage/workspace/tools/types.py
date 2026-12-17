@@ -12,9 +12,109 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from typing import NotRequired, TypedDict
+from dataclasses import dataclass, field
+from typing import Any, NotRequired, Protocol, TypedDict
 
+from pydantic import BaseModel
+
+from mirage.accessor.base import Accessor, NOOPAccessor
+from mirage.commands.cli import mcp
+from mirage.commands.cli.mcp.types import MCPSource
+from mirage.commands.cli.types import CLI
+from mirage.core.mcp.config import MCPConfig
+from mirage.io.types import IOResult
 from mirage.types import JsonValue
+from mirage.utils.activity import Activity
+
+ToolRegistration = (
+    tuple[str | CLI, dict[str, Any] | None]
+    | tuple[str | CLI, dict[str, Any] | None, bool]
+    | tuple[str | CLI | MCPSource, dict[str, Any] | None, bool, bool]
+    | tuple[str | CLI, dict[str, Any] | None, bool, bool, bool]
+    | tuple[str | CLI, dict[str, Any] | None, bool, bool, bool, str]
+)
+
+
+@dataclass(frozen=True)
+class CLIInstall:
+    """One installed CLI: a head word bound to a program tree.
+
+    The installed name is the dispatch key, not the spec's own name:
+    two installations of the same spec under different names (two
+    accounts) are two independent entries whose help and errors
+    attribute to their installed head.
+
+    Args:
+        name (str): installed command name, including any shell alias.
+        source_name (str | None): original tool key if the command has an alias.
+        cli (CLI): the program tree the head dispatches into.
+        config (BaseModel | dict[str, JsonValue] | None): the
+            installation's validated ``config_model`` instance; a script
+            spec has no model, so its mapping passes through as-is (the
+            program consumes it); None without either.
+        accessor (Accessor): what ``cli.accessor`` built from
+            ``config`` at install, handed to every leaf ``fn``; closed
+            when the install goes.
+        activity (Activity): the lines running on this install and
+            the output streams they handed back; removal waits for it
+            before closing ``accessor``.
+        code_mode (bool): expose this install as functions in code mode.
+        mcp (bool): expose this install's operations as individual MCP tools.
+        shell_enabled (bool): expose its head word in the virtual shell.
+    """
+
+    name: str
+    cli: CLI
+    config: "BaseModel | dict[str, JsonValue] | None" = None
+    accessor: Accessor = field(default_factory=NOOPAccessor)
+    activity: Activity = field(
+        default_factory=Activity, compare=False, repr=False
+    )
+    code_mode: bool = True
+    mcp: bool = False
+    shell_enabled: bool = True
+    source_name: str | None = None
+
+
+@dataclass(frozen=True)
+class CLIInvocation:
+    """A generated tool call bound to the installation that supplied it."""
+
+    activity: Activity
+    argv: tuple[str, ...]
+
+
+class CLIShell(Protocol):
+    """Run a generated CLI line, optionally bound to an installation."""
+
+    async def __call__(
+        self, line: str, cli_call: CLIInvocation | None = None, /
+    ) -> IOResult: ...
+
+
+@dataclass(frozen=True)
+class MCPInstall:
+    """A server whose tools are available independently of the shell.
+
+    Args:
+        name (str): the server's registration name.
+        source (MCPSource): the original list of tools.
+        config (MCPConfig): the validated connection settings.
+        accessor (mcp.MCPAccessor): the client shared by the server's tools.
+        activity (Activity): active calls that hold the client open.
+        code_mode (bool): expose tools as functions in code mode.
+        mcp (bool): expose tools individually over MCP.
+    """
+
+    name: str
+    source: MCPSource
+    config: MCPConfig
+    accessor: "mcp.MCPAccessor"
+    activity: Activity = field(
+        default_factory=Activity, compare=False, repr=False
+    )
+    code_mode: bool = True
+    mcp: bool = True
 
 
 class ToolSourceSummary(TypedDict):

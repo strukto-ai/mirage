@@ -78,7 +78,6 @@ from mirage.utils import glob_walk
 from mirage.utils.abort import MirageAbortError
 from mirage.utils.filetype import get_extension
 from mirage.utils.hidden import path_visible
-from mirage.workspace.cli.types import CLIInstall
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.executor.builtins.condition.errors import CondRefused
 from mirage.workspace.executor.builtins.condition.operands import (
@@ -131,6 +130,7 @@ from mirage.workspace.node.inner_lines import (
 )
 from mirage.workspace.node.occurrence import occurrence_of
 from mirage.workspace.session import SessionState, env_snapshot
+from mirage.workspace.tools.types import CLIInstall
 
 # The nodes a redirected statement may wrap whose last command is the
 # one the redirect binds to. A `!` wraps one command, so it is its own
@@ -326,7 +326,7 @@ def unlisted_service(
     """
     if not ctx.tool or session.visibility.paths is None:
         return False
-    install = registry.clis.registration(ctx.command)
+    install = registry.tools.registration(ctx.command)
     if install is None or (
         isinstance(install, CLIInstall) and not reaches_service(install.cli)
     ):
@@ -959,7 +959,7 @@ async def _unwatched(
     if session.commands is not None or "/" in name:
         return False
     if (
-        registry.clis.get(name) is not None
+        registry.tools.get(name) is not None
         and session.visibility.paths is not None
     ):
         return False

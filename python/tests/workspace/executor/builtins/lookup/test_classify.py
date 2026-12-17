@@ -1,6 +1,5 @@
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import CommandSpec
-from mirage.workspace.cli.registry import CLIRegistry
 from mirage.workspace.executor.builtins.lookup.classify import (
     classify,
     classify_all,
@@ -8,6 +7,7 @@ from mirage.workspace.executor.builtins.lookup.classify import (
 )
 from mirage.workspace.executor.builtins.lookup.types import NameKind
 from mirage.workspace.session.session import SessionState
+from mirage.workspace.tools.registry import ToolRegistry
 
 TREE = CLI(
     spec=CommandSpec(name="linear", subcommands=(CommandSpec(name="issue"),)),
@@ -19,9 +19,9 @@ class FakeRegistry:
     def __init__(self, commands: set[str], with_cli: bool = False):
         self._commands = commands
         self.runtime_bindings = {}
-        self.clis = CLIRegistry()
+        self.tools = ToolRegistry()
         if with_cli:
-            self.clis.install("linear", TREE)
+            self.tools.install("linear", TREE)
 
     def mount_for_command(self, name: str) -> object | None:
         return object() if name in self._commands else None

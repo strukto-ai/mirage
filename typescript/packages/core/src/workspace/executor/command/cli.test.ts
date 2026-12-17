@@ -36,8 +36,8 @@ import { MountMode, PathSpec } from '../../../types.ts'
 import { Activity } from '../../../utils/activity.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { varsFromEnv } from '../../session/session.ts'
-import { CLIRegistry } from '../../cli/registry.ts'
-import type { CLIInstall } from '../../cli/types.ts'
+import { ToolRegistry } from '../../tools/registry.ts'
+import type { CLIInstall } from '../../tools/types.ts'
 import * as lookup from '../../lookup/lookup.ts'
 import { MountEntry } from '../../mount/mount.ts'
 import { SessionState } from '../../session/session.ts'
@@ -476,7 +476,7 @@ it('preserves the exact machine of a program CLI across snapshots', async () => 
   })
   const ws = new Workspace(
     { '/': new RAMVFS() },
-    { mode: MountMode.EXEC, clis: { reports: [cli, null], yearly: [cli, null, true] } },
+    { mode: MountMode.EXEC, tools: { reports: [cli, null], yearly: [cli, null, true] } },
   )
   let tar: Uint8Array
   try {
@@ -660,7 +660,7 @@ describe('handleCli script arm', () => {
 
   it('an undeclared flag reaches the program', async () => {
     // The program is the parser, so a flag it accepts must not be
-    // refused on its behalf: a yaml clis entry declares no grammar at
+    // refused on its behalf: a yaml tools entry declares no grammar at
     // all, which would leave the tier operand-only.
     const py = new FakePyRuntime()
     const [, io] = await drained(
@@ -1260,7 +1260,7 @@ describe('handleCli install lifetime', () => {
         expect(events.map(([event]) => event)).toEqual(expected)
         for (const [, used] of events) expect(used).toBe(accessor)
         expect(accessor.closed).toBe(true)
-        expect((ws.registry.clis.get('demo')?.accessor as ClosingAccessor).closed).toBe(false)
+        expect((ws.registry.tools.get('demo')?.accessor as ClosingAccessor).closed).toBe(false)
       } finally {
         vi.restoreAllMocks()
         await ws.close()
@@ -1273,7 +1273,7 @@ describe('handleCli install lifetime', () => {
     const entered = new Promise<void>((resolve) => (enter = resolve))
     let finish!: () => void
     const finished = new Promise<void>((resolve) => (finish = resolve))
-    const registry = new CLIRegistry()
+    const registry = new ToolRegistry()
     const install = registry.install(
       'prog',
       new CLI({

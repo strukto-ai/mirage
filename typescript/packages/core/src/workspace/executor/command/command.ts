@@ -267,7 +267,7 @@ export async function fillTreeEnv(
 ): Promise<boolean> {
   if (
     registry.fillEnv === undefined ||
-    registry.clis.get(name) !== null ||
+    registry.tools.get(name) !== null ||
     lookup(name, session, registry) !== Consumer.MOUNT
   )
     return false

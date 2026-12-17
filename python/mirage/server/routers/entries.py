@@ -35,7 +35,7 @@ from mirage.types import JsonValue
 # Each kind's route.
 ROUTES: dict[EntryKind, str] = {
     "vfs": "/v1/vfs",
-    "cli": "/v1/clis",
+    "tool": "/v1/tools",
     "machine": "/v1/machines",
 }
 

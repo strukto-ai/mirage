@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { strongestUnderSession } from '../../context/session_context.ts'
-import { type CLIFunction, invokeFunction, mcpText } from '../cli/functions.ts'
+import { type ToolFunction, invokeFunction, mcpText } from './functions.ts'
 import { type Files, withCaller } from '../files.ts'
 import type { Decisions } from '../../policy/decisions.ts'
 import { PolicyDenied } from '../../policy/errors.ts'
@@ -81,11 +81,11 @@ export interface SessionLike {
   codeRuntimes(): readonly CodeRuntime[]
   toolCatalog(): ToolEntry[]
   callMcp(
-    fn: CLIFunction,
+    fn: ToolFunction,
     args: Readonly<Record<string, JsonValue>>,
     signal?: AbortSignal,
   ): Promise<Record<string, JsonValue>>
-  cliFunctions(target: 'code' | 'mcp'): ReadonlyMap<string, CLIFunction>
+  cliFunctions(target: 'code' | 'mcp'): ReadonlyMap<string, ToolFunction>
   codeMachine(runtime: CodeRuntime): string
   shell(command: string, options?: SessionExecuteOptions): Promise<ExecuteResult>
   glob(pattern: string): Promise<string[]>
@@ -332,7 +332,7 @@ export class MirageToolOperations {
     return tools
   }
 
-  private mcpTool(fn: CLIFunction): MCPTool {
+  private mcpTool(fn: ToolFunction): MCPTool {
     const { name, owner, description, inputSchema, definition } = fn
     return {
       name,
@@ -354,7 +354,7 @@ export class MirageToolOperations {
   }
 
   private async executeMcp(
-    current: CLIFunction,
+    current: ToolFunction,
     args: Readonly<Record<string, unknown>>,
     signal?: AbortSignal,
   ): Promise<ToolResult> {
@@ -885,7 +885,7 @@ export class MirageToolOperations {
 
 /** Tools for one conversation. Read the list before each model turn. */
 export class DeferredTools {
-  private readonly selected = new Map<string, { owner: CLIFunction['owner']; tool: MCPTool }>()
+  private readonly selected = new Map<string, { owner: ToolFunction['owner']; tool: MCPTool }>()
   private readonly search: MCPTool = {
     name: 'tools_search',
     description:
@@ -904,7 +904,7 @@ export class DeferredTools {
 
   constructor(
     private readonly session: SessionLike,
-    private readonly bind: (fn: CLIFunction) => MCPTool,
+    private readonly bind: (fn: ToolFunction) => MCPTool,
   ) {}
 
   private async load(args: Readonly<Record<string, unknown>>): Promise<ToolResult> {

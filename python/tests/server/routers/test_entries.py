@@ -82,15 +82,15 @@ async def test_a_name_is_taken_once_across_kinds(client):
     assert r.status_code == 409
     assert r.json()["error"]["message"] == "github already exists"
     gh = {"name": "github", "type": "gh", "fields": {"token": "t"}}
-    assert (await client.post("/v1/clis", json=gh)).status_code == 409
+    assert (await client.post("/v1/tools", json=gh)).status_code == 409
 
 
 @pytest.mark.asyncio
 async def test_an_entry_answers_only_under_its_kind(client):
     await client.post("/v1/vfs", json=GITHUB)
-    r = await client.get("/v1/clis/github")
+    r = await client.get("/v1/tools/github")
     assert r.status_code == 404
-    assert r.json()["error"]["message"] == "CLI not found"
+    assert r.json()["error"]["message"] == "tool not found"
 
 
 @pytest.mark.asyncio
@@ -114,7 +114,7 @@ async def test_put_keeps_a_sealed_field_left_out_and_null_removes_it(
     assert r.status_code == 200, r.text
     assert (await client.get("/v1/vfs/github")).json()["sealed"] == []
     await client.post(
-        "/v1/clis",
+        "/v1/tools",
         json={
             "name": "mcp1",
             "type": "mcp",
@@ -126,13 +126,13 @@ async def test_put_keeps_a_sealed_field_left_out_and_null_removes_it(
         },
     )
     r = await client.put(
-        "/v1/clis/mcp1",
+        "/v1/tools/mcp1",
         json={
             "fields": {"url": "https://mcp.example.com", "auth.token": None}
         },
     )
     assert r.status_code == 200, r.text
-    assert (await client.get("/v1/clis/mcp1")).json()["sealed"] == []
+    assert (await client.get("/v1/tools/mcp1")).json()["sealed"] == []
 
 
 @pytest.mark.asyncio
@@ -162,7 +162,7 @@ async def test_fields_are_checked_against_the_type(client):
         assert r.status_code == 400, body
         assert r.json()["error"]["message"].startswith(detail), r.json()
     r = await client.post(
-        "/v1/clis",
+        "/v1/tools",
         json={"name": "m", "type": "mcp", "fields": {"url": "http://a.b"}},
     )
     assert (
@@ -173,7 +173,7 @@ async def test_fields_are_checked_against_the_type(client):
     assert r.status_code == 400
     assert "not look like an id" in r.json()["error"]["message"]
     r = await client.post(
-        "/v1/clis", json={"name": "g", "type": "gh", "fields": {}}
+        "/v1/tools", json={"name": "g", "type": "gh", "fields": {}}
     )
     assert r.status_code == 400
     assert r.json()["error"]["message"] == (
@@ -268,7 +268,7 @@ async def test_types_are_read_off_the_config_schemas(client):
     assert key["secret"] is True
     assert key["required"] is True
     assert "ram" not in vfs
-    clis = (await client.get("/v1/clis/types")).json()
+    clis = (await client.get("/v1/tools/types")).json()
     assert "git" not in clis
     auth = {f["name"]: f for f in clis["mcp"]}["auth.type"]
     assert auth["group"] == "auth"
@@ -418,7 +418,7 @@ async def test_delete_refuses_an_entry_a_workspace_names_unless_forced(
         r = await client.post("/v1/workspaces/demo/start")
         assert (r.status_code, r.json()["error"]["message"]) == (
             400,
-            "box is not saved as a VFS, CLI or machine",
+            "box is not saved as a VFS, tool or machine",
         )
         await store.create_entry("vfs", box)
         r = await client.post("/v1/workspaces/demo/start")

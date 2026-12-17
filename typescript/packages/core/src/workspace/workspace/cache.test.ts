@@ -241,7 +241,7 @@ describe('the workspace clock', () => {
           {
             mode: MountMode.WRITE,
             clock: new ManualClock(),
-            clis: { x: ['no-such-cli', null] },
+            tools: { x: ['no-such-cli', null] },
           },
         ),
     ).toThrow()

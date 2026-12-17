@@ -25,7 +25,6 @@ from mirage.io.types import IOResult, materialize
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
-from mirage.workspace.cli.types import CLIInstall
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.command.command import handle_command
 from mirage.workspace.executor.command.resolved import ResolvedCommand
@@ -35,6 +34,7 @@ from mirage.workspace.lookup.lookup import CliTarget
 from mirage.workspace.lookup.types import Consumer, FunctionTarget
 from mirage.workspace.node.execute_node import execute_node
 from mirage.workspace.session import SessionState
+from mirage.workspace.tools.types import CLIInstall
 
 
 async def _handle_bound(command, session):

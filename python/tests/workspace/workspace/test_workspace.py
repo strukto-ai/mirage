@@ -1145,7 +1145,7 @@ async def test_a_workspace_failing_after_its_mounts_holds_no_clock():
             {"/g": vfs},
             mode=MountMode.WRITE,
             clock=ManualClock(),
-            clis={"x": ("no-such-cli", None)},
+            tools={"x": ("no-such-cli", None)},
         )
     later = ManualClock()
     vfs.accessor.bind_clock(later, "later")

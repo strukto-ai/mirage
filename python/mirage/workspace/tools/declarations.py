@@ -39,6 +39,9 @@ class Operation(Protocol):
     @property
     def definition(self) -> Mapping[str, JsonValue] | None: ...
 
+    @property
+    def words(self) -> tuple[str, ...]: ...
+
 
 def _literal(value: JsonValue) -> str:
     if isinstance(value, (list, dict)):

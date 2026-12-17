@@ -34,8 +34,8 @@ from mirage.config import (
     S3StoreBlock,
     WorkspaceConfig,
     _build_machines,
-    build_source_clis,
     build_tool_entries,
+    discover_tools,
     load_config,
     resolve_secrets,
 )
@@ -746,9 +746,9 @@ tools:
 """)
     cfg = load_config(cfg_file)
     kwargs = cfg.to_workspace_kwargs()
-    pager, _ = kwargs["clis"]["pager"]
+    pager, _ = kwargs["tools"]["pager"]
     assert pager.script == ScriptSource("null", language="js")
-    modpager, _ = kwargs["clis"]["modpager"]
+    modpager, _ = kwargs["tools"]["modpager"]
     assert modpager.script == ScriptSource("null", language="js", module=True)
 
 
@@ -937,7 +937,7 @@ async def test_tools_section_parses_and_maps_to_kwargs():
         }
     )
     kwargs = cfg.to_workspace_kwargs()
-    assert kwargs["clis"] == {
+    assert kwargs["tools"] == {
         "sl": ("slack", {"token": "x"}),
         "bare": ("gws", {}),
     }
@@ -1005,7 +1005,7 @@ def test_sandbox_program_requires_explicit_code_mode():
             },
         }
     )
-    entries = config.to_workspace_kwargs()["clis"]
+    entries = config.to_workspace_kwargs()["tools"]
     for name in ("reports", "enabled"):
         cli, settings, code = entries[name]
         assert (cli.program, cli.machine, settings) == (
@@ -1150,7 +1150,7 @@ tools:
 """)
     cfg = load_config(cfg_file)
     kwargs = cfg.to_workspace_kwargs()
-    spec, config = kwargs["clis"]["pager"]
+    spec, config = kwargs["tools"]["pager"]
     assert spec.spec.name == "pager"
     assert spec.script == ScriptSource("print('page')")
     assert spec.machine == "in_process"
@@ -1173,7 +1173,7 @@ tools:
 """)
     cfg = load_config(cfg_file)
     kwargs = cfg.to_workspace_kwargs()
-    spec, _ = kwargs["clis"]["pager"]
+    spec, _ = kwargs["tools"]["pager"]
     # .mjs also stamps module: the path is gone once the source is
     # embedded, so the engine could not otherwise know to run it as an
     # ES module and `import` would fail.
@@ -1195,7 +1195,7 @@ tools:
     source: {script: pager.js}
     machine: in_process
 """)
-    spec, _ = load_config(cfg_file).to_workspace_kwargs()["clis"]["pager"]
+    spec, _ = load_config(cfg_file).to_workspace_kwargs()["tools"]["pager"]
     assert spec.script.language == "js"
     assert spec.script.module is False
 
@@ -1230,7 +1230,7 @@ tools:
     monkeypatch.chdir(tmp_path.parent)
     cfg = load_config(cfg_file)
     kwargs = cfg.to_workspace_kwargs()
-    spec, _ = kwargs["clis"]["tool"]
+    spec, _ = kwargs["tools"]["tool"]
     assert isinstance(spec, CLI)
     assert spec.spec.name == "tool"
     ws = Workspace(**kwargs)
@@ -1394,7 +1394,7 @@ tools:
     machine: in_process
 """)
     cfg = load_config(cfg_file)
-    spec, _ = cfg.to_workspace_kwargs()["clis"]["tool"]
+    spec, _ = cfg.to_workspace_kwargs()["tools"]["tool"]
     assert spec is importlib.import_module("mypkg.clis").TREE
 
 
@@ -1449,7 +1449,7 @@ tools:
     machine: in_process
 """)
     cfg = load_config(cfg_file)
-    ref, _ = cfg.to_workspace_kwargs()["clis"]["sl"]
+    ref, _ = cfg.to_workspace_kwargs()["tools"]["sl"]
     assert ref == "slack"
 
 
@@ -1488,7 +1488,7 @@ def test_tools_functions_file_becomes_the_cli_its_functions_make(tmp_path):
             },
         }
     )
-    built, config = cfg.to_workspace_kwargs()["clis"]["orders"]
+    built, config = cfg.to_workspace_kwargs()["tools"]["orders"]
     assert isinstance(built, CLI)
     assert [node.name for node in built.spec.subcommands] == ["quote"]
     assert built.functions is not None
@@ -1513,7 +1513,7 @@ def test_tools_functions_path_rebases_on_the_config_dir(tmp_path, monkeypatch):
     )
     monkeypatch.chdir(tmp_path)
     cfg = load_config(project / "workspace.yaml")
-    built, _ = cfg.to_workspace_kwargs()["clis"]["orders"]
+    built, _ = cfg.to_workspace_kwargs()["tools"]["orders"]
     assert [node.name for node in built.spec.subcommands] == ["quote"]
 
 
@@ -2293,7 +2293,7 @@ def test_an_mcp_entry_needs_its_cli_built_first():
             "tools": {"fx": {"source": {"mcp": "http://x/mcp"}}},
         }
     )
-    with pytest.raises(ValueError, match="build_source_clis"):
+    with pytest.raises(ValueError, match="discover_tools"):
         cfg.to_workspace_kwargs()
 
 
@@ -2320,9 +2320,7 @@ async def test_an_mcp_entry_builds_from_its_server_with_an_env_token(
                 }
             )
         )
-        kwargs = cfg.to_workspace_kwargs(
-            source_clis=await build_source_clis(cfg)
-        )
+        kwargs = cfg.to_workspace_kwargs(discovered=await discover_tools(cfg))
         ws = Workspace(**kwargs)
         try:
             assert not ws.clis()["fx"].mcp
@@ -2345,12 +2343,10 @@ async def test_mcp_source_discovers_native_tools_without_a_shell_command(
             "config": {"auth": {"type": "bearer", "token": token}},
         }
         cfg = load_config({"mounts": {}, "tools": {"fruit": server}})
-        with pytest.raises(ValueError, match="build_source_clis"):
+        with pytest.raises(ValueError, match="discover_tools"):
             cfg.to_workspace_kwargs()
         cfg = await resolve_secrets(cfg)
-        kwargs = cfg.to_workspace_kwargs(
-            source_clis=await build_source_clis(cfg)
-        )
+        kwargs = cfg.to_workspace_kwargs(discovered=await discover_tools(cfg))
         ws = Workspace(**kwargs)
         try:
             session = await ws.session("agent")
@@ -2383,9 +2379,7 @@ async def test_mcp_source_can_add_a_cli_and_limit_each_source():
                 },
             }
         )
-        kwargs = cfg.to_workspace_kwargs(
-            source_clis=await build_source_clis(cfg)
-        )
+        kwargs = cfg.to_workspace_kwargs(discovered=await discover_tools(cfg))
         ws = Workspace(**kwargs)
         try:
             session = await ws.session("agent")
@@ -2470,7 +2464,7 @@ async def test_mcp_source_obeys_the_workspace_network_during_discovery():
             }
         )
         with pytest.raises(MCPToolsError):
-            await build_source_clis(cfg)
+            await discover_tools(cfg)
         assert fake.requests == []
 
 
@@ -2490,7 +2484,7 @@ async def test_an_mcp_entry_is_listed_only_where_its_network_lets_it():
             }
         )
         with pytest.raises(MCPToolsError):
-            await build_source_clis(cfg)
+            await discover_tools(cfg)
     assert fake.requests == []
 
 
@@ -2573,7 +2567,7 @@ def test_an_openapi_entry_needs_its_built_cli():
     cfg = load_config(
         _openapi_block({"spec": "http://x/o.json", "base_url": "http://x"})
     )
-    with pytest.raises(ValueError, match="build_source_clis"):
+    with pytest.raises(ValueError, match="discover_tools"):
         cfg.to_workspace_kwargs()
 
 
@@ -2584,7 +2578,7 @@ async def test_an_openapi_entry_builds_from_its_url():
             _openapi_block({"spec": fake.spec_url, "base_url": fake.url})
         )
         ws = Workspace(
-            **cfg.to_workspace_kwargs(source_clis=await build_source_clis(cfg))
+            **cfg.to_workspace_kwargs(discovered=await discover_tools(cfg))
         )
         try:
             result = await ws.shell("items list-items --limit 1")
@@ -2604,7 +2598,7 @@ async def test_an_openapi_entry_reads_a_spec_path(tmp_path):
             _openapi_block({"spec": str(spec), "base_url": fake.url})
         )
         ws = Workspace(
-            **cfg.to_workspace_kwargs(source_clis=await build_source_clis(cfg))
+            **cfg.to_workspace_kwargs(discovered=await discover_tools(cfg))
         )
         try:
             result = await ws.shell("items list-items")
@@ -2624,7 +2618,7 @@ async def test_an_openapi_spec_path_that_cannot_be_read_is_refused(tmp_path):
         )
     )
     with pytest.raises(OpenAPISpecError, match="^cannot read the spec: "):
-        await build_source_clis(cfg)
+        await discover_tools(cfg)
 
 
 @pytest.mark.asyncio
@@ -2633,5 +2627,5 @@ async def test_an_openapi_spec_is_read_only_where_its_network_lets_it():
         block = _openapi_block({"spec": fake.spec_url, "base_url": fake.url})
         cfg = load_config({**block, "network": False})
         with pytest.raises(OpenAPISpecError, match="cannot read the spec"):
-            await build_source_clis(cfg)
+            await discover_tools(cfg)
     assert fake.spec_auth == []

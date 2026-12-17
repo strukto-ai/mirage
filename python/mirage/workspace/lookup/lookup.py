@@ -29,7 +29,6 @@ from mirage.shell.constants import NESTED_SHELLS
 from mirage.utils.path import CycleError, resolve_path
 from mirage.utils.quote import shell_quote
 from mirage.vfs.bin import BinViewVFS
-from mirage.workspace.cli.types import CLIInstall
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.lookup.constants import (
     CAPTURABLE_BUILTINS,
@@ -53,6 +52,7 @@ from mirage.workspace.lookup.types import (
 )
 from mirage.workspace.mount import MountRegistry
 from mirage.workspace.session import SessionState
+from mirage.workspace.tools.types import CLIInstall
 
 logger = logging.getLogger(__name__)
 
@@ -506,8 +506,8 @@ def _layers(
     bound = bindings.get(name)
     native = _is_native(bound, name)
     refused = runtime_refused(name, session, registry, routing)
-    install = registry.clis.get(name)
-    if registry.clis.invoked_name == name:
+    install = registry.tools.get(name)
+    if registry.tools.invoked_name == name:
         if install is not None:
             yield CliTarget(install)
         return
@@ -592,7 +592,7 @@ def lookup(
         FUNCTION   deploy() {..}        session.functions    shell-expanded
         SESSION    cd, echo, export     name in SHELL_NAMES  shell-expanded
         NAMESPACE  ln -s, readlink      NAMESPACE_COMMANDS   shell-expanded
-        CLI        slack message send   registry.clis        shell-expanded
+        CLI        slack message send   registry.tools        shell-expanded
         MOUNT      grep, cat, du        operand paths        pushdown
         UNKNOWN    bogus                nobody               untouched, 127
 
@@ -786,7 +786,7 @@ def programs(session: SessionState, registry: MountRegistry) -> list[str]:
             list).
         registry (MountRegistry): mount registry (command registration).
     """
-    names = set(SHELL_NAMES) | NAMESPACE_COMMANDS | set(registry.clis.names())
+    names = set(SHELL_NAMES) | NAMESPACE_COMMANDS | set(registry.tools.names())
     names |= ROUTED_COMMANDS | set(EXEC_WRAPPERS) | RUNNERS
     names |= {n for n in registry.runtime_bindings if n != EXTERNAL_COMMANDS}
     for mount in registry.mounts():
