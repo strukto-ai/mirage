@@ -24,45 +24,19 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
+from case_selection import SHARED_TARGETS as SHARED_TARGETS
+from case_selection import read_cases
+from case_selection import select_suite as select_suite
 
 from mirage.policy import CommandExplanation, Scope, ShellNode
 from mirage.policy.match import Outcome
 from mirage.types import FileStat, PathSpec
-
-# integ/runtime holds the runtime suite (its own schema and runners,
-# integ/runtime/run.{py,ts} + cli.sh), not battery cases; keep it out. Of
-# integ/tools only the battery's folders are listed; the others hold runtime
-# and access suites (integ/tools/README.md).
-CASE_DIRS = (
-    "unix",
-    "bash",
-    "crossmount",
-    "vfs",
-    "cli",
-    "session",
-    "console",
-    "secrets",
-    "turbofan",
-    "tools/mcp",
-    "tools/openapi",
-)
 
 # A service entry names the env vars each host needs, and may declare
 # ``shared``: the fake behind it holds ONE world rather than a namespace per
 # run, so two targets on it can never be in flight together. Everything else
 # mints a fresh run id per ``open_target`` and is free to overlap.
 SERVICE_KEYS = frozenset({"python", "typescript", "shared"})
-SHARED_TARGETS = frozenset(
-    {
-        "sharepoint",
-        "sharepoint-prefix",
-        "onedrive",
-        "box",
-        "gdrive",
-        "gdrive-folder",
-    }
-)
-
 # What runs one target. The pool takes it as an argument so a gate can pass
 # a recorder and watch what actually overlaps, which no end-to-end run can
 # show: every service-free target finishes in one event-loop tick.
@@ -222,107 +196,10 @@ def missing_env(services: dict, target: dict, host: str) -> list[str]:
     return [v for v in services[service][host] if not os.environ.get(v)]
 
 
-def discover_case_files(root: Path) -> list[Path]:
-    files: list[Path] = []
-    for name in CASE_DIRS:
-        files.extend(sorted((root / name).rglob("*.json")))
-    return files
-
-
 def load_cases(root: Path) -> list[dict]:
-    cases: list[dict] = []
-    for path in discover_case_files(root):
-        data = json.loads(path.read_text())
-        for case in data["cases"]:
-            case = {"targets": data.get("targets", []), **case}
-            case["_source"] = str(path.relative_to(root))
-            cases.append(case)
-    cases.sort(key=lambda c: c.get("seq", 1 << 30))
+    cases = read_cases(root)
     validate_cases(root, cases)
     return cases
-
-
-def select_suite(root: Path, cases: list[dict], name: str) -> list[dict]:
-    """Select an ordered backend contract suite from the shared corpus.
-
-    Args:
-        root (Path): the integ directory.
-        cases (list[dict]): loaded cases, in execution order.
-        name (str): the suite manifest name.
-    """
-    if name not in {"nextcloud", "shared"}:
-        raise ValueError(f"unknown suite: {name}")
-    data = json.loads((root / "ci" / f"{name}.json").read_text())
-    if name == "shared":
-        if not isinstance(data, dict) or set(data) != {"targets", "selectors"}:
-            raise ValueError("suite shared: expected targets and selectors")
-        targets = data["targets"]
-        if (
-            not isinstance(targets, list)
-            or any(not isinstance(target, str) for target in targets)
-            or len(targets) != len(SHARED_TARGETS)
-            or set(targets) != SHARED_TARGETS
-        ):
-            raise ValueError(
-                "suite shared: targets must name the six shared backends"
-            )
-        focused = set(targets)
-        selectors = data["selectors"]
-    else:
-        focused = {name}
-        selectors = data
-    if (
-        not isinstance(selectors, list)
-        or not selectors
-        or any(not isinstance(s, str) or not s for s in selectors)
-        or len(set(selectors)) != len(selectors)
-    ):
-        raise ValueError("suite selectors must be unique nonempty strings")
-    eligible = [
-        case for case in cases if focused.intersection(case["targets"])
-    ]
-    selected: set[str] = set()
-    for selector in selectors:
-        matches = [
-            case["id"]
-            for case in eligible
-            if case["id"] == selector
-            or case["_source"] == selector
-            or selector.endswith("/")
-            and case["_source"].startswith(selector)
-        ]
-        if not matches:
-            raise ValueError(f"suite {name}: unused selector {selector}")
-        selected.update(matches)
-    if name == "nextcloud":
-        return [case for case in eligible if case["id"] in selected]
-    selected.update(
-        case["id"]
-        for case in eligible
-        if not {"ram", "disk"} <= set(case["targets"])
-        or case.get("clear_cache")
-        or "check" in case
-        or case["_source"].startswith(
-            ("vfs/", "crossmount/", "unix/rm/", "unix/rmdir/")
-        )
-    )
-    for target in focused:
-        if not any(
-            target in case["targets"] and case["id"] in selected
-            for case in eligible
-        ):
-            raise ValueError(f"suite shared: no cases selected for {target}")
-    result: list[dict] = []
-    for case in cases:
-        if case["id"] in selected:
-            result.append(case)
-        else:
-            targets = [
-                target for target in case["targets"] if target not in focused
-            ]
-            if targets:
-                result.append({**case, "targets": targets})
-    return result
 
 
 def validate_cases(root: Path, cases: list[dict]) -> None:

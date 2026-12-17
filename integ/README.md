@@ -454,8 +454,8 @@ The regular shared Python and TypeScript shards pass `--suite shared`.
 `sharepoint-prefix`, `onedrive`, `box`, `gdrive` and `gdrive-folder`.
 Every other target, including RAM, disk and specialized Google Drive targets,
 keeps its full eligible corpus. Prefix and folder targets retain their own
-mount configurations and eligibility; each target still executes its cases
-serially in corpus order with the original goldens.
+mount configurations and eligibility. Each slice keeps corpus order and
+the original goldens.
 
 The shared contract keeps the Nextcloud selection plus each target's required
 cases: cases without both RAM and disk coverage, VFS and cross-mount behavior,
@@ -474,14 +474,17 @@ as do dependency/build setup, runner, manifest, fake-service, fixture and
 workflow changes. Storage, state, mutation and retained I/O case families
 also select the full workflow; other generic syntax/formatting-only case
 changes use the regular batteries. Integ's `shared_full` filter is the exact
-trigger inventory and must be updated when moving these modules or cases. On a
-pull request that sets it, the shared shards leave the six targets to the full
-run, whose parity job diffs them over every case, so each runs once.
+trigger inventory and must be updated when moving these modules or cases.
+The same three jobs run the focused contract when the battery runs
+without the full filter. Their parity job checks the selected inventory and
+diffs both hosts in either mode.
 
-The six run as three 30-minute jobs of two targets each, a long one beside
-a short one, with an isolated fake fleet from the existing battery setup:
-the Python and TypeScript batteries of both targets run at once against it,
-one process each, as four processes do in a shared shard. Called from Integ,
+The six run in three target pairs, a long one beside a short one, with an
+isolated fake fleet from the existing battery setup: the Python and
+TypeScript batteries of both targets run at once against it, one process
+each, as four processes do in a shared shard. Focused runs use one slice
+per pair (three jobs); full runs split each pair into two scenario-group
+slices (six jobs) so every leg finishes under ten minutes. Called from Integ,
 the jobs take the bootstrap's built packages; on the schedule each builds its
 own. Both regular and full runs check strict goldens,
 retain emitted output and compare all six targets across hosts, including
@@ -521,12 +524,27 @@ After a change under `rust/` the bootstrap also builds `mirage._rs` once,
 behind the wasm modules it compiles on the same change, so the jobs that wait
 on it restore that build instead of compiling it in each.
 
-The shared shards (three Python, two TypeScript) run every eligible target
-once with four processes per shard. A pull request that runs
-`Shared backends full` leaves its six targets out of the shared shards
-(`shard.py --skip-targets`).
-Otherwise those six run the focused contract. Every other target runs its
-full set of cases.
+The shared shards run five jobs per host with four processes each. They
+leave the six targets above to the backend jobs. `shard.py --slice-targets`
+places each half of a slow target on a different runner. Each process opens a
+fresh target with the usual fixtures and sessions. The scheduler estimates
+half the measured target time per slice until slice timings are available.
+
+Both runners accept `--slice K/N` (default `1/1`). Add `--inventory` to see
+ordered case IDs by target without connecting to services. After suite
+selection, the runners assign whole groups from `ci/scenario_groups.json`
+by descending case count, then name, to the least populated slice (lowest
+index on ties). An entry names a file or a directory ending in `/`. Unlisted
+files stay together. Keep a producer and every consumer in one group,
+including directory listings, shell state and cache checks. For example,
+`crossmount/find/roots.json` needs both the cross-mount seed and earlier
+copies, moves and links under `/data/sub`.
+
+The runner gate compares both hosts' ordered inventories with the original
+corpus and checks group integrity, disjointness and completeness. Saved
+parity rejects duplicate keys across artifacts and missing or extra case IDs
+even if both hosts omit the same case. Per-case golden checks still run in
+each process.
 
 The scheduler uses `ci/shard_seconds.json` to balance the fake server load
 and the worker pool's predicted finish time. After placing targets, it groups
@@ -535,8 +553,13 @@ one process. They share imports and corpus validation. Each keeps its own
 workspace and ordered cases. A batch reports one combined time, and parity
 reads the target name from each result row.
 
-The TiDB job runs both hosts in the background while the event tests use
-their own services. One Simworld process serves the six endpoints in
+Two TypeScript jobs run the Nextcloud contract on separate containers,
+one alongside browser checks and one alongside office and PDF conformance.
+`Nextcloud full` runs the full Nextcloud corpus in three scenario-group
+slices per host, each against its own container, behind `nextcloud-full-gate`.
+Both TiDB jobs run matching Python and TypeScript slices against a dedicated
+TiDB service per job. The first also runs events on their own services.
+One Simworld process serves the six endpoints in
 `ci/events-fakes.json`. The event runner checks independent backends in
 parallel and keeps each backend's mutations and delivery checks in order.
 
@@ -610,14 +633,15 @@ flowchart LR
     FP["shared Rust policy and glob,<br/>native and Wasm bindings,<br/>rs/policy, rs/approvals, hidden, path and session context adapters"] --> fuse
     CA["store capacity,<br/>the RAM mutators<br/>and store"] --> fuse
     RT["python/** and typescript/**<br/>minus the runtime drop list<br/>integ/runtime, integ/fixtures/runtime,<br/>integ/tools/{code_mode,functions,mcp_stdio,script},<br/>integ/server/monty_remote"] --> runtime
-    ts --> J2["integ-ts"]
-    battery --> J3["integ-shared-py (3) · integ-shared-ts (2)<br/>integ-shared-parity · integ-shell-coverage"]
+    ts --> J2["integ-ts (2)"]
+    battery --> J3["integ-shared-py (5) · integ-shared-ts (5)<br/>integ-shared-parity · integ-shell-coverage"]
     battery & runtime --> SELF["integ-selftests and integ-facets with wandb<br/>one job: the self-tests, then the facets<br/>and the turbofan facets"]
     hosting & database --> HOST["integ-hosting<br/>interrupts: CPU · streams · disconnect · cancellation<br/>hosting: FastAPI · Fastify · Monty<br/>RAM · S3 · Redis · Slack<br/>python scenarios: metadata · lancedb · lifecycle · policy<br/>database: mongodb · postgres · chroma · qdrant on both hosts"]
     cloudflare --> CLOUDFLARE["integ-cloudflare<br/>two jobs, two workerd workers each:<br/>Drive with RAM · Drive folder with other targets"]
     NC["Nextcloud tuning and full workflow"] --> ts & battery
     SF["shared execution · backend source · storage cases<br/>runners · manifests · fakes · setup"] --> shared_full --> FULL["shared-full (Shared backends full)<br/>six targets × two hosts in three jobs · goldens · parity<br/>the shared shards skip these six"]
-    battery --> J4["integ-data<br/>integ-tidb-filesystem with the event batteries"]
+    battery -->|focused unless full| FULL
+    battery --> J4["integ-data<br/>integ-tidb-filesystem (2) with the event batteries"]
     observability --> J6["integ-observability"]
     fuse --> J7["integ-fuse · integ-fuse-windows<br/>integ-fskit-macos"]
     runtime --> J8["integ-runtime (7 legs)<br/>integ-sandboxes: e2b · microsandbox · kubernetes"]

@@ -1,0 +1,74 @@
+{
+  "transfers": [
+    "crossmount/",
+    "unix/cp/",
+    "unix/inv/",
+    "unix/ln/",
+    "unix/lnzip/",
+    "unix/mv/",
+    "unix/nl/",
+    "unix/rg/",
+    "unix/touch/",
+    "unix/truncate/",
+    "unix/wc/",
+    "unix/zcmp/",
+    "unix/zip/"
+  ],
+  "shell": [
+    "bash/control/",
+    "bash/heredoc/",
+    "bash/jobs/",
+    "bash/printf/",
+    "bash/procsub/",
+    "bash/test/loop.json",
+    "bash/trap/"
+  ],
+  "text": [
+    "unix/checksum/",
+    "unix/csplit/",
+    "unix/lookup/",
+    "unix/mktemp/",
+    "unix/nf/",
+    "unix/patch/",
+    "unix/pr/",
+    "unix/sleep/"
+  ],
+  "archives": [
+    "unix/arch/",
+    "unix/gunzip/",
+    "unix/gzip/",
+    "unix/tar/",
+    "unix/unzip/",
+    "unix/xz/"
+  ],
+  "expressions": [
+    "bash/array/",
+    "bash/assign/",
+    "bash/brace/",
+    "bash/builtin/",
+    "bash/cmdsub/",
+    "bash/colon/",
+    "bash/errop/",
+    "bash/exit/",
+    "bash/param/",
+    "bash/setopt/",
+    "bash/syntax/",
+    "bash/type/"
+  ],
+  "filters": [
+    "unix/bc/",
+    "unix/cmp/",
+    "unix/date/",
+    "unix/expr/",
+    "unix/numfmt/",
+    "unix/od/",
+    "unix/printf/",
+    "unix/readfail/",
+    "unix/seq/",
+    "unix/shuf/",
+    "unix/split/",
+    "unix/stdin/",
+    "unix/xargs/",
+    "unix/zgrep/"
+  ]
+}

@@ -27,11 +27,13 @@ from unittest.mock import AsyncMock, patch
 
 import check_case_targets as case_targets
 import shard
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 
 import harness
 import main as runner_main
+from suite_slice import parse_slice, select_slice
 
 from mirage.types import (
     DEFAULT_READ_TTL,
@@ -1860,6 +1862,349 @@ def selftest_delete_flag_typescript() -> None:
     )
 
 
+def typescript_inventories(
+    suite: str | None, targets: list[str], slices: tuple[str, ...]
+) -> dict:
+    """Load the corpus once for the requested TypeScript slice plans.
+
+    Args:
+        suite (str | None): selection before slicing.
+        targets (list[str]): targets to inventory.
+        slices (tuple[str, ...]): slice specs to evaluate, starting with 1/1.
+    """
+    script = """
+        const h = await import('./runners/typescript/harness.ts')
+        const s = await import('./runners/typescript/suite_slice.ts')
+        const [suite, targets, slices] = JSON.parse(process.env.PLAN)
+        const root = h.integRoot()
+        const all = h.loadCases(root)
+        const cases = suite ? h.selectSuite(root, all, suite) : all
+        const plans = {}
+        for (const part of slices) {
+            const selected = s.selectSlice(root, cases, ...s.parseSlice(part))
+            const rows = targets.map(t => [t, s.caseIds(selected, t)])
+            plans[part] = Object.fromEntries(rows)
+        }
+        console.log(JSON.stringify(plans))
+    """
+    return json.loads(
+        subprocess.check_output(
+            [str(TSX), "--eval", f"(async () => {{ {script} }})()"],
+            cwd=ROOT,
+            env={
+                **os.environ,
+                "PLAN": json.dumps([suite, targets, list(slices)]),
+            },
+        )
+    )
+
+
+def flag_values(tokens: list[str], flag: str) -> list[str]:
+    """Return every value immediately following `flag` in tokenized argv.
+
+    Args:
+        tokens (list[str]): whitespace-split command tokens.
+        flag (str): CLI flag name to match.
+    """
+    return [tokens[i + 1] for i, tok in enumerate(tokens[:-1]) if tok == flag]
+
+
+def selftest_slices() -> None:
+    """Compare both runners with the corpus before any service opens."""
+    workflow = ROOT.parent / ".github/workflows/test_integ.yml"
+    jobs = yaml.safe_load(workflow.read_text())["jobs"]
+    for job, target, hosts in [
+        ("integ-ts", "nextcloud", 1),
+        ("integ-tidb-filesystem", "tidb-filesystem", 2),
+    ]:
+        battery = jobs[job]
+        steps = [
+            step
+            for step in battery["steps"]
+            if f"--target {target} " in step.get("run", "")
+        ]
+        check(
+            f"{job}: both slices required unconditionally by integ-gate",
+            job in jobs["gate"]["needs"]
+            and battery["strategy"]["matrix"]["slice"] == [1, 2]
+            and battery["env"]["BATTERY_SLICE"] == "${{ matrix.slice }}/2"
+            and len(steps) == hosts
+            and all(
+                "if" not in step and '--slice "$BATTERY_SLICE"' in step["run"]
+                for step in steps
+            ),
+        )
+
+    shared_full_wf = yaml.safe_load(
+        (ROOT.parent / ".github/workflows/test_shared_full.yml").read_text()
+    )["jobs"]
+    sf_job = shared_full_wf["shared-full"]
+    sf_steps = [
+        step
+        for step in sf_job["steps"]
+        if "--slice $BATTERY_SLICE" in step.get("run", "")
+    ]
+    sf_uploads = [
+        step["with"]["name"]
+        for step in sf_job["steps"]
+        if step.get("uses", "").startswith("actions/upload-artifact")
+    ]
+    check(
+        "test_shared_full.yml: slices full mode unconditionally and gates parity",
+        sf_job["strategy"]["matrix"]["slice"]
+        == "${{ fromJSON(inputs.focused && '[1]' || '[1, 2]') }}"
+        and sf_job["env"]["BATTERY_SLICE"]
+        == "${{ matrix.slice }}/${{ inputs.focused && '1' || '2' }}"
+        and len(sf_steps) == 1
+        and "if" not in sf_steps[0]
+        and sf_steps[0]["run"].count("--slice $BATTERY_SLICE") == 2
+        and len(sf_uploads) == 2
+        and all("${{ matrix.slice }}" in name for name in sf_uploads)
+        and "shared-full" in shared_full_wf["shared-full-parity"]["needs"]
+        and set(shared_full_wf["shared-full-gate"]["needs"])
+        == {"shared-full", "shared-full-parity"},
+    )
+
+    nc_full_wf = yaml.safe_load(
+        (ROOT.parent / ".github/workflows/test_nextcloud_full.yml").read_text()
+    )["jobs"]
+    nc_job = nc_full_wf["nextcloud"]
+    nc_steps = [
+        step
+        for step in nc_job["steps"]
+        if "--target nextcloud " in step.get("run", "")
+    ]
+    check(
+        "test_nextcloud_full.yml: unconditional dispatch for all hosts/slices",
+        nc_job["strategy"]["matrix"]["host"] == ["python", "typescript"]
+        and nc_job["strategy"]["matrix"]["slice"] == [1, 2, 3]
+        and nc_job["env"]["BATTERY_SLICE"] == "${{ matrix.slice }}/3"
+        and len(nc_steps) == 1
+        and "if" not in nc_steps[0]
+        and nc_steps[0].get("env", {}).get("HOST") == "${{ matrix.host }}"
+        and nc_full_wf["nextcloud-full-gate"]["needs"] == "nextcloud",
+    )
+    if len(nc_steps) == 1:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "python" / ".venv" / "bin").mkdir(parents=True)
+            (root / "integ").mkdir()
+            (root / "bin").mkdir()
+            log_file = root / "invoked.log"
+            stub = f'#!/bin/sh\nprintf "%s|%s\\n" "$0" "$*" >> "{log_file}"\n'
+            for exe in (
+                root / "python" / ".venv" / "bin" / "python",
+                root / "bin" / "pnpm",
+            ):
+                exe.write_text(stub)
+                exe.chmod(0o755)
+            nc_env = {
+                **os.environ,
+                "PATH": f"{root / 'bin'}:{os.environ.get('PATH', '')}",
+                "TSX_V8_FLAGS": "--v8-flag",
+            }
+            dispatched: list[str] = []
+            for host in nc_job["strategy"]["matrix"]["host"]:
+                for part in nc_job["strategy"]["matrix"]["slice"]:
+                    log_file.unlink(missing_ok=True)
+                    proc = subprocess.run(
+                        ["sh", "-e", "-c", nc_steps[0]["run"]],
+                        cwd=root,
+                        env={
+                            **nc_env,
+                            "HOST": host,
+                            "BATTERY_SLICE": f"{part}/3",
+                        },
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    line = (
+                        log_file.read_text().strip()
+                        if log_file.is_file()
+                        else ""
+                    )
+                    dispatched.append(
+                        f"{host}:{part}:{proc.returncode}:{line}"
+                    )
+            bad_host = subprocess.run(
+                ["sh", "-e", "-c", nc_steps[0]["run"]],
+                cwd=root,
+                env={**nc_env, "HOST": "py", "BATTERY_SLICE": "1/3"},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            expected_dispatch = [
+                f"python:{part}:0:./python/.venv/bin/python|"
+                f"integ/runners/python/main.py --target nextcloud "
+                f"--slice {part}/3 --strict"
+                for part in (1, 2, 3)
+            ] + [
+                f"typescript:{part}:0:{root / 'bin' / 'pnpm'}|"
+                f"exec tsx --v8-flag runners/typescript/main.ts "
+                f"--target nextcloud --slice {part}/3 --strict"
+                for part in (1, 2, 3)
+            ]
+            check(
+                "test_nextcloud_full.yml: every host/slice runs its battery "
+                "and unknown host fails",
+                dispatched == expected_dispatch and bad_host.returncode == 2,
+                repr((dispatched, bad_host.returncode, bad_host.stderr)),
+            )
+
+    shared = set().union(*shard.SLICED_TARGETS.values())
+    parity = jobs["integ-shared-parity"]
+    parity_tokens = parity["steps"][-1]["run"].split()
+    parity_facets = flag_values(parity_tokens, "--require-facet")
+    parity_allow = flag_values(parity_tokens, "--allow-skip")
+    parity_skip = flag_values(parity_tokens, "--skip-targets")
+    check(
+        "shared parity requires all scheduled shard facets",
+        parity_facets == ["core", "http"]
+        and len(parity_allow) == 1
+        and len(parity_skip) == 1
+        and "integ-shared-parity" in jobs["gate"]["needs"],
+    )
+    for name in ("integ-shared-py", "integ-shared-ts"):
+        job = jobs[name]
+        shard_step = next(
+            (
+                step["run"]
+                for step in job["steps"]
+                if "runners/tools/shard.py" in step.get("run", "")
+            ),
+            "",
+        )
+        shard_tokens = shard_step.split()
+        check(
+            f"{name}: five shards feed parity with matching scope",
+            name in parity["needs"]
+            and name in jobs["gate"]["needs"]
+            and job["strategy"]["matrix"]["shard"] == list(range(5))
+            and "--slice-targets" in shard_tokens
+            and flag_values(shard_tokens, "--facet") == parity_facets
+            and flag_values(shard_tokens, "--allow-skip") == parity_allow
+            and flag_values(shard_tokens, "--skip-targets") == parity_skip,
+        )
+    groups = json.loads((ROOT / "ci/scenario_groups.json").read_text())
+    cases = harness.load_cases(ROOT)
+    sources = {Path(c["_source"]).as_posix() for c in cases}
+    owner: dict[str, str] = {}
+    for group, selectors in groups.items():
+        for selector in selectors:
+            matches = {
+                s
+                for s in sources
+                if s == selector
+                or selector.endswith("/")
+                and s.startswith(selector)
+            }
+            check(
+                f"slice selector {selector} owns distinct sources",
+                bool(matches) and not matches.intersection(owner),
+            )
+            owner.update(dict.fromkeys(matches, group))
+
+    # The copy and move populate /data/sub/deep. The link and archive
+    # change the listing that later cross-mount cases read.
+    for chain in [
+        (
+            "unix/cp/",
+            "unix/mv/",
+            "unix/ln/",
+            "unix/lnzip/",
+            "unix/zip/",
+            "unix/inv/",
+            "crossmount/",
+        ),
+        ("unix/disp/", "bash/history/", "bash/bash/"),
+        (
+            "unix/head/",
+            "unix/tail/",
+            "unix/find/",
+            "unix/ls/",
+            "unix/diff/",
+            "unix/du/",
+        ),
+    ]:
+        check(
+            f"single group for {chain}",
+            len({owner.get(s) for s in sources if s.startswith(chain)}) == 1,
+        )
+
+    for suite, targets, slice_count in [
+        ("shared", sorted(shared | {"ram", "disk"}), 2),
+        ("nextcloud", ["nextcloud"], 2),
+        (None, sorted({"tidb-filesystem"} | harness.SHARED_TARGETS), 2),
+        (None, ["nextcloud"], 3),
+    ]:
+        parts = (
+            "1/1",
+            *(f"{i}/{slice_count}" for i in range(1, slice_count + 1)),
+        )
+        selected = harness.select_suite(ROOT, cases, suite) if suite else cases
+        python: dict[str, dict[str, list[str]]] = {}
+        for part in parts:
+            sliced = select_slice(ROOT, selected, *parse_slice(part))
+            python[part] = {}
+            for target in targets:
+                plain, isolated = runner_main.target_cases(sliced, target)
+                python[part][target] = [c["id"] for c in plain + isolated]
+        typescript = typescript_inventories(suite, targets, parts)
+        check(
+            f"slice {suite} (N={slice_count}): "
+            "both hosts agree on order and membership",
+            python == typescript,
+        )
+        for host, inventories in [
+            ("python", python),
+            ("typescript", typescript),
+        ]:
+            for target in targets:
+                whole = inventories["1/1"][target]
+                slices = [
+                    inventories[f"{i}/{slice_count}"][target]
+                    for i in range(1, slice_count + 1)
+                ]
+                expected = {
+                    c["id"]: owner.get(Path(c["_source"]).as_posix(), "")
+                    for c in selected
+                    if target in c["targets"]
+                }
+                counts = " + ".join(str(len(s)) for s in slices)
+                label = (
+                    f"{host} {target} ({suite or 'full'}, N={slice_count}): "
+                    f"{counts} of {len(whole)}"
+                )
+                union = set().union(*slices)
+                check(
+                    f"{label} exact inventory",
+                    all(slices)
+                    and set(whole) == union == expected.keys()
+                    and len(whole)
+                    == len(union)
+                    == sum(len(s) for s in slices),
+                    f"missing {sorted(expected.keys() - union)[:5]}, "
+                    f"extra {sorted(union - expected.keys())[:5]}",
+                )
+                for index, part_ids in enumerate(slices, start=1):
+                    members = {expected[key] for key in part_ids}
+                    check(
+                        f"{label} slice {index} has intact ordered groups",
+                        part_ids
+                        == [key for key in whole if expected[key] in members],
+                    )
+                if "history_last_two" in whole:
+                    history = next(
+                        s for s in slices if "history_last_two" in s
+                    )
+                    check(
+                        f"{label} full history before history_last_two",
+                        history.index("history_last_two") >= 500,
+                    )
+
+
 def selftest_typescript_gates(require: bool) -> None:
     """The same two exits on the typescript host, so the gate is symmetric.
 
@@ -1882,6 +2227,7 @@ def selftest_typescript_gates(require: bool) -> None:
             "skip typescript gates: no tsx (run pnpm install from typescript/)"
         )
         return
+    selftest_slices()
     # Prove the runner starts before reading exit codes as verdicts: an
     # unbuilt mirage package dies on import with a non-zero code, which
     # would make the strict assertion below pass for the wrong reason. An
@@ -1962,11 +2308,15 @@ def selftest_short_batches() -> None:
     }
     measured = {t["id"]: 10 for t in manifest["targets"] if t["id"] != "new"}
     measured.update(long=21, a=20)
-    items = [([name], measured[name]) for name in "abcdef"]
+    items = [shard.WorkItem((name,), measured[name]) for name in "abcdef"]
     batches = shard.batch_short_targets(manifest, items, measured)
     check(
         "shard: bound short batches and sum their weights",
-        batches == [(list("abcd"), 50), (list("ef"), 20)],
+        batches
+        == [
+            shard.WorkItem(tuple("abcd"), 50),
+            shard.WorkItem(tuple("ef"), 20),
+        ],
         repr(batches),
     )
     for names in (
@@ -1978,11 +2328,23 @@ def selftest_short_batches() -> None:
         ["new"],
         ["c", "d"],
     ):
-        items = [(["a"], 20), (names, measured.get(names[0], 1)), (["b"], 10)]
+        items = [
+            shard.WorkItem(("a",), 20),
+            shard.WorkItem(tuple(names), measured.get(names[0], 1)),
+            shard.WorkItem(("b",), 10),
+        ]
         check(
             f"shard: leave {' '.join(names)} in its own process",
             shard.batch_short_targets(manifest, items, measured) == items,
         )
+    slices = [
+        shard.WorkItem(("a",), 10, "1/2"),
+        shard.WorkItem(("a",), 10, "2/2"),
+    ]
+    check(
+        "shard: slices each get their own runner process",
+        shard.batch_short_targets(manifest, slices, measured) == slices,
+    )
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         probe = [
@@ -1993,16 +2355,39 @@ def selftest_short_batches() -> None:
             "sys.exit(1)",
             "--strict",
         ]
-        ids, code, _, _ = shard.run_item(["a", "b"], probe, root, root)
+        batch = shard.WorkItem(("a", "b"), 30)
+        item, code, _, _ = shard.run_item(batch, probe, root, root)
         emit = root / "a.json"
         check(
             "shard: a batch forwards every target, one emit and a failing exit",
-            ids == ["a", "b"]
+            item == batch
             and code == 1
             and emit.is_file()
             and json.loads(emit.read_text())
             == ["--strict", "--target", "a", "--target", "b", "--emit"],
-            repr((ids, code)),
+            repr((item, code)),
+        )
+        logs = [shard.run_item(item, probe, root, root)[3] for item in slices]
+        emits = [
+            json.loads((root / f"a.slice-{index}-of-2.json").read_text())
+            for index in (1, 2)
+        ]
+        check(
+            "shard: slices keep distinct emits and logs when artifacts merge",
+            emits
+            == [
+                [
+                    "--strict",
+                    "--target",
+                    "a",
+                    "--slice",
+                    f"{index}/2",
+                    "--emit",
+                ]
+                for index in (1, 2)
+            ]
+            and len(set(logs)) == len(slices),
+            repr((emits, logs)),
         )
 
 
@@ -2012,7 +2397,7 @@ def selftest_shard() -> None:
     cannot run, or a service another job provisions must not ride it."""
     selftest_short_batches()
     items = [
-        ([str(i)], weight)
+        shard.WorkItem((str(i),), weight)
         for i, weight in enumerate([9, 6, 4, 6, 6, 4, 1, 10, 8, 7, 6, 3])
     ]
     parts = shard.split(items, 3, 2)
@@ -2022,7 +2407,7 @@ def selftest_shard() -> None:
         repr(parts),
     )
     items = [
-        ([str(i)], weight)
+        shard.WorkItem((str(i),), weight)
         for i, weight in enumerate([2, 3, 3, 2, 4, 9, 8, 9, 4, 8, 6, 8])
     ]
     parts = shard.split(items, 3, 2, {"0", "1", "2", "3", "4"})
@@ -2034,7 +2419,13 @@ def selftest_shard() -> None:
     check(
         "shard: finish time honors the worker count and an empty shard",
         [
-            shard.parallel_seconds([(["a"], 9), (["b"], 6), (["c"], 4)], p)
+            shard.parallel_seconds(
+                [
+                    shard.WorkItem((i,), w)
+                    for i, w in zip("abc", (9, 6, 4), strict=True)
+                ],
+                p,
+            )
             for p in (1, 2, 4)
         ]
         == [19, 10, 9]
@@ -2045,12 +2436,21 @@ def selftest_shard() -> None:
     counts = shard.case_counts(ROOT)
     by_id = {target["id"]: target for target in manifest["targets"]}
     skip = {"nextcloud", "notion"}
+    ci_skip = {
+        "chroma",
+        "lancedb",
+        "nextcloud",
+        "notion",
+        "postgres",
+        "qdrant",
+        "tidb_filesystem",
+    }
     for host in ("python", "typescript"):
         seconds = shard.target_seconds(shard.SECONDS, host)
         items = shard.work_items(
             manifest, ["core", "http"], host, skip, counts, seconds
         )
-        ran = [target_id for ids, _ in items for target_id in ids]
+        ran = [target_id for item in items for target_id in item.ids]
         want = sorted(
             target["id"]
             for target in manifest["targets"]
@@ -2076,8 +2476,8 @@ def selftest_shard() -> None:
                     spread = [
                         target_id
                         for part in parts
-                        for ids, _ in part
-                        for target_id in ids
+                        for item in part
+                        for target_id in item.ids
                     ]
                     check(
                         f"shard ({host}): {label} partition the split",
@@ -2092,11 +2492,13 @@ def selftest_shard() -> None:
                     check(
                         f"shard ({host}): {label}, each shard runs largest first",
                         all(
-                            [w for _, w in part]
-                            == sorted((w for _, w in part), reverse=True)
+                            [item.seconds for item in part]
+                            == sorted(
+                                (item.seconds for item in part), reverse=True
+                            )
                             for part in parts
                         ),
-                        f"{[[w for _, w in part] for part in parts]}",
+                        f"{[[item.seconds for item in part] for part in parts]}",
                     )
         check(
             f"shard ({host}): the launcher serves box and sharepoint, not s3",
@@ -2120,10 +2522,12 @@ def selftest_shard() -> None:
             "github still launched",
         )
         fake_load = [
-            sum(weight for ids, weight in part if shared & set(ids))
+            sum(item.seconds for item in part if shared.intersection(item.ids))
             for part in shard.split(items, 3, 4, shared)
         ]
-        heaviest = max(w for ids, w in items if shared & set(ids))
+        heaviest = max(
+            item.seconds for item in items if shared.intersection(item.ids)
+        )
         check(
             f"shard ({host}): launcher load spreads within one target",
             max(fake_load) - min(fake_load) <= heaviest,
@@ -2156,11 +2560,11 @@ def selftest_shard() -> None:
         check(
             f"shard ({host}): a measured target weighs its seconds",
             all(
-                weight == seconds[ids[0]]
-                for ids, weight in items
-                if len(ids) == 1 and ids[0] in seconds
+                item.seconds == seconds[item.ids[0]]
+                for item in items
+                if len(item.ids) == 1 and item.ids[0] in seconds
             ),
-            f"{[(ids, w) for ids, w in items if ids[0] in seconds][:3]}",
+            repr([item for item in items if item.ids[0] in seconds][:3]),
         )
         unmeasured = shard.work_items(
             manifest, ["core", "http"], host, skip, counts, {}
@@ -2168,8 +2572,8 @@ def selftest_shard() -> None:
         check(
             f"shard ({host}): with no seconds a target weighs its cases",
             all(
-                weight == sum(counts[i] for i in ids)
-                for ids, weight in unmeasured
+                item.seconds == sum(counts[i] for i in item.ids)
+                for item in unmeasured
             ),
             f"{unmeasured[:3]}",
         )
@@ -2184,9 +2588,9 @@ def selftest_shard() -> None:
         )
         check(
             f"shard ({host}): a skipped target leaves the split, no other",
-            sorted(i for ids, _ in left for i in ids)
+            sorted(i for item in left for i in item.ids)
             == sorted(set(ran) - harness.SHARED_TARGETS),
-            f"{sorted({i for ids, _ in left for i in ids} ^ set(ran))}",
+            f"{sorted({i for item in left for i in item.ids} ^ set(ran))}",
         )
         for scope, selected in (("focused", items), ("full", left)):
             parts = shard.split(
@@ -2196,19 +2600,64 @@ def selftest_shard() -> None:
                 batches = shard.batch_short_targets(manifest, part, seconds)
                 check(
                     f"shard ({host}, {scope}, {index}): batches preserve target order",
-                    [i for ids, _ in batches for i in ids]
-                    == [i for ids, _ in part for i in ids],
+                    [i for item in batches for i in item.ids]
+                    == [i for item in part for i in item.ids],
                     repr(batches),
                 )
+        sliced = shard.work_items(
+            manifest,
+            ["core", "http"],
+            host,
+            ci_skip,
+            counts,
+            seconds,
+            frozenset(harness.SHARED_TARGETS),
+            shard.SLICED_TARGETS[host],
+        )
+        parts = shard.split(sliced, 5, 4, shared)
+        batched = [
+            item
+            for part in parts
+            for item in shard.batch_short_targets(manifest, part, seconds)
+        ]
+        check(
+            f"shard ({host}): all scheduled slices survive batching",
+            sorted(
+                (target, item.case_slice)
+                for item in batched
+                for target in item.ids
+            )
+            == sorted(
+                (target, item.case_slice)
+                for item in sliced
+                for target in item.ids
+            )
+            and len({item.filename for item in batched}) == len(batched),
+        )
+        for target_id in sorted(shard.SLICED_TARGETS[host]):
+            slices_by_shard = [
+                [item for item in part if target_id in item.ids]
+                for part in parts
+            ]
+            slices = [item for part in slices_by_shard for item in part]
+            check(
+                f"shard ({host}): {target_id} halves run on separate shards",
+                all(len(part) <= 1 for part in slices_by_shard)
+                and [item.ids for item in slices]
+                == [(target_id,), (target_id,)]
+                and {item.case_slice for item in slices} == {"1/2", "2/2"}
+                and sum(item.seconds for item in slices) == seconds[target_id],
+                repr(slices_by_shard),
+            )
     check(
         "shard: a browser-only target is not split onto the python host",
         "opfs"
         not in [
             target_id
-            for ids, _ in shard.work_items(
+            for item in shard.work_items(
                 manifest, ["core"], "python", set(), counts, {}
             )
-            for target_id in ids
+            for target_id in item.ids
         ],
         "opfs scheduled on python",
     )
@@ -2306,28 +2755,66 @@ def selftest_non_root_targets() -> None:
     )
 
 
-def selftest_saved_skips() -> None:
-    """Saved comparisons distinguish explicit skips from missing results."""
-    skip = {"target": "disk-capacity-permissions", "skip": "non_root"}
-    row = {
-        "target": "disk-capacity-permissions",
-        "id": "write",
+def parity_row(target: str, case_id: str) -> dict:
+    return {
+        "target": target,
+        "id": case_id,
         "exit": 0,
         "stdout": "",
         "stderr": "",
         "check": None,
     }
-    ram_row = {**row, "target": "ram"}
+
+
+def run_saved_parity(root: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [
+            sys.executable,
+            "-S",
+            str(ROOT / "runners" / "parity.py"),
+            "--from",
+            str(root),
+            *args,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def selftest_saved_skips() -> None:
+    """Saved comparisons distinguish explicit skips from missing results."""
+    target = "disk-capacity-permissions"
+    skip = {"target": target, "skip": "non_root"}
+    corpus = harness.load_cases(ROOT)
+    disk = [
+        parity_row(target, case["id"])
+        for case in corpus
+        if target in case["targets"]
+    ]
+    other = "ram-history"
+    history = [
+        parity_row(other, case["id"])
+        for case in corpus
+        if other in case["targets"]
+    ]
     cases = [
         ("matching skips", [skip], [skip], 0),
         ("missing outputs", [], [], 2),
         ("missing host", [skip], [], 2),
         ("different reasons", [skip], [{**skip, "skip": "other"}], 1),
-        ("skip versus cases", [skip], [row], 2),
-        ("matching cases", [row], [row], 0),
-        ("skips alongside cases", [skip, ram_row], [skip, ram_row], 0),
-        ("one-sided skip alongside cases", [skip, ram_row], [ram_row], 1),
-        ("missing target alongside cases", [ram_row], [ram_row], 2),
+        ("skip versus cases", [skip], disk, 2),
+        ("matching cases", disk, disk, 0),
+        ("skips alongside cases", [skip, *history], [skip, *history], 0),
+        ("one-sided skip alongside cases", [skip, *history], history, 1),
+        ("missing target alongside cases", history, history, 2),
+        ("skip alongside its own cases", [skip, *disk], [skip, *disk], 1),
+        (
+            "invalid target skip",
+            [skip, {"target": other, "skip": "non_root"}],
+            [skip, {"target": other, "skip": "non_root"}],
+            1,
+        ),
     ]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2336,22 +2823,249 @@ def selftest_saved_skips() -> None:
         for name, py, ts, code in cases:
             (root / "python" / "emit.json").write_text(json.dumps(py))
             (root / "typescript" / "emit.json").write_text(json.dumps(ts))
-            proc = subprocess.run(
-                [
-                    sys.executable,
-                    str(ROOT / "runners" / "parity.py"),
-                    "--from",
-                    str(root),
-                    "disk-capacity-permissions",
-                    *(["ram"] if ram_row in py or ram_row in ts else []),
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
+            proc = run_saved_parity(
+                root,
+                target,
+                *(
+                    [other]
+                    if any(r["target"] == other for r in py + ts)
+                    else []
+                ),
             )
             check(
                 f"saved skips: {name}",
                 proc.returncode == code,
+                proc.stdout + proc.stderr,
+            )
+
+
+def selftest_saved_inventory() -> None:
+    """Check the full or focused corpus across all saved shards."""
+    focused_target = "box"
+    required_target = "disk-capacity-permissions"
+    skip = {"target": required_target, "skip": "non_root"}
+    corpus = harness.load_cases(ROOT)
+    focused = harness.select_suite(ROOT, corpus, "shared")
+    expected = [
+        parity_row(focused_target, case["id"])
+        for case in focused
+        if focused_target in case["targets"]
+    ]
+    selected_ids = {row["id"] for row in expected}
+    outside_suite = next(
+        case
+        for case in corpus
+        if focused_target in case["targets"] and case["id"] not in selected_ids
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        paths = {}
+        for host in ("python", "typescript"):
+            for part in ("first", "second"):
+                path = root / host / part / "emit.json"
+                path.parent.mkdir(parents=True)
+                paths[host, part] = path
+
+        cases = [
+            ("complete focused suite", expected, 0, []),
+            (
+                "same case missing on both hosts",
+                expected[1:],
+                1,
+                [
+                    f"MISSING [{host}, {focused_target}] {expected[0]['id']!r}"
+                    for host in ("python", "typescript")
+                ],
+            ),
+            (
+                "case outside focused suite",
+                [*expected, parity_row(focused_target, outside_suite["id"])],
+                1,
+                [
+                    f"UNEXPECTED [{host}, {focused_target}] {outside_suite['id']!r}"
+                    for host in ("python", "typescript")
+                ],
+            ),
+        ]
+        for name, rows, code, errors in cases:
+            for host in ("python", "typescript"):
+                paths[host, "first"].write_text(json.dumps([skip, *rows[::2]]))
+                paths[host, "second"].write_text(json.dumps(rows[1::2]))
+            proc = run_saved_parity(root, "--suite", "shared", required_target)
+            check(
+                f"saved inventory: {name}",
+                proc.returncode == code
+                and all(error in proc.stderr for error in errors),
+                proc.stdout + proc.stderr,
+            )
+
+        py = paths["python", "first"]
+        ts = paths["typescript", "first"]
+        for host in ("python", "typescript"):
+            paths[host, "second"].write_text("[]")
+        py.write_text(json.dumps([skip, *expected]))
+        ts.write_text(
+            json.dumps(
+                [skip, {**expected[0], "stdout": "different"}, *expected[1:]]
+            )
+        )
+        options = ("--suite", "shared", "--require-target", focused_target)
+        proc = run_saved_parity(root, *options, required_target)
+        check(
+            "saved inventory: require complete coverage without diffing output",
+            proc.returncode == 0,
+            proc.stdout + proc.stderr,
+        )
+        ts.write_text(json.dumps([skip]))
+        proc = run_saved_parity(root, *options, required_target)
+        check(
+            "saved inventory: required target missing on one host",
+            proc.returncode == 1
+            and f"MISSING [typescript, {focused_target}] {expected[0]['id']!r}"
+            in proc.stderr,
+            proc.stdout + proc.stderr,
+        )
+
+        first = paths["typescript", "first"]
+        second = paths["typescript", "second"]
+        duplicate = expected[0]
+        key = ("typescript", focused_target, duplicate["id"])
+        for scope, other in (("within", first), ("across", second)):
+            first.write_text(json.dumps([duplicate]))
+            other.write_text(
+                json.dumps(
+                    [duplicate, duplicate] if other == first else [duplicate]
+                )
+            )
+            proc = run_saved_parity(root, "--suite", "shared", required_target)
+            check(
+                f"saved inventory: duplicate {scope} files",
+                proc.returncode == 2
+                and repr(key) in proc.stderr
+                and f"{first} row 1" in proc.stderr
+                and f"{other} row {2 if other == first else 1}" in proc.stderr,
+                proc.stdout + proc.stderr,
+            )
+
+        manifest = json.loads((ROOT / "targets.json").read_text())
+        ci_allow = (
+            "chroma,lancedb,nextcloud,notion,postgres,qdrant,tidb_filesystem"
+        )
+        ci_skip = (
+            "sharepoint,sharepoint-prefix,onedrive,box,gdrive,gdrive-folder"
+        )
+        allow_set = set(ci_allow.split(","))
+        skip_set = set(ci_skip.split(","))
+        by_target: dict[str, list[dict]] = {}
+        for case in focused:
+            for target_id in case["targets"]:
+                by_target.setdefault(target_id, []).append(
+                    parity_row(target_id, case["id"])
+                )
+        scheduled_rows: dict[str, dict[str, list[dict]]] = {}
+        for host in ("python", "typescript"):
+            host_targets = {
+                t["id"]
+                for t in manifest["targets"]
+                if t.get("facet", "core") in {"core", "http"}
+                and shard.runs_on(t, host)
+                and t.get("service") not in allow_set
+                and t["id"] not in skip_set
+            }
+            scheduled_rows[host] = {
+                target_id: (
+                    [skip]
+                    if target_id == required_target
+                    else by_target[target_id]
+                )
+                for target_id in sorted(host_targets)
+            }
+        facet_args = (
+            "--suite",
+            "shared",
+            "--require-facet",
+            "core",
+            "--require-facet",
+            "http",
+            "--allow-skip",
+            ci_allow,
+            "--skip-targets",
+            ci_skip,
+            "ram",
+            required_target,
+        )
+
+        def write_scheduled(
+            omit_py: set[str], omit_ts: set[str]
+        ) -> subprocess.CompletedProcess:
+            for host, omit in (("python", omit_py), ("typescript", omit_ts)):
+                rows = [
+                    row
+                    for target_id, target_rows in scheduled_rows[host].items()
+                    if target_id not in omit
+                    for row in target_rows
+                ]
+                paths[host, "first"].write_text(json.dumps(rows))
+                paths[host, "second"].write_text("[]")
+            return run_saved_parity(root, *facet_args)
+
+        proc = write_scheduled(set(), set())
+        check(
+            "saved inventory: complete scheduled facets pass",
+            proc.returncode == 0,
+            proc.stdout + proc.stderr,
+        )
+        proc = write_scheduled({"ast-grep-sql"}, set())
+        check(
+            "saved inventory: whole scheduled target missing on one host fails",
+            proc.returncode == 1
+            and "MISSING [python, ast-grep-sql]" in proc.stderr,
+            proc.stdout + proc.stderr,
+        )
+        proc = write_scheduled({"ast-grep-sql"}, {"ast-grep-sql"})
+        check(
+            "saved inventory: whole scheduled target missing on both hosts fails",
+            proc.returncode == 2
+            and "no rows in" in proc.stderr
+            and "ast-grep-sql" in proc.stderr,
+            proc.stdout + proc.stderr,
+        )
+        proc = write_scheduled(set(), {"opfs"})
+        check(
+            "saved inventory: host-only scheduled target missing fails",
+            proc.returncode == 2
+            and "MISSING [typescript, opfs]" in proc.stderr
+            and "opfs" in proc.stderr,
+            proc.stdout + proc.stderr,
+        )
+        for label, bad_args in [
+            ("unknown facet", ("--require-facet", "nosuch", "ram")),
+            (
+                "unknown allow-skip",
+                (
+                    "--require-facet",
+                    "core",
+                    "--allow-skip",
+                    "nosuchsvc",
+                    "ram",
+                ),
+            ),
+            (
+                "unknown skip-targets",
+                (
+                    "--require-facet",
+                    "core",
+                    "--skip-targets",
+                    "nosuchtarget",
+                    "ram",
+                ),
+            ),
+            ("allow-skip without facet", ("--allow-skip", "notion", "ram")),
+        ]:
+            proc = run_saved_parity(root, *bad_args)
+            check(
+                f"saved inventory: rejects {label}",
+                proc.returncode == 2,
                 proc.stdout + proc.stderr,
             )
 
@@ -2601,6 +3315,7 @@ def main() -> None:
     selftest_runtime_helpers()
     selftest_non_root_targets()
     selftest_saved_skips()
+    selftest_saved_inventory()
     selftest_typescript_gates("--require-ts" in sys.argv)
     print()
     if FAILURES:

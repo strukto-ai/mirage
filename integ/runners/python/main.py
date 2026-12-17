@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import adapters
 import harness
+from suite_slice import parse_slice, select_slice
 
 from mirage.concurrency import ConcurrencyLimiter
 from mirage.types import ReadSpec, WritePolicy
@@ -205,6 +206,21 @@ async def run_capacity_case(
         await cleanup()
 
 
+def target_cases(
+    cases: list[dict], target_id: str
+) -> tuple[list[dict], list[dict]]:
+    plain: list[dict] = []
+    isolated: list[dict] = []
+    for case in cases:
+        if target_id not in case["targets"]:
+            continue
+        if "read" in case or "mount_capacity" in case:
+            isolated.append(case)
+        else:
+            plain.append(case)
+    return plain, isolated
+
+
 async def run_target(
     target: dict,
     cases: list[dict],
@@ -212,7 +228,7 @@ async def run_target(
     report: harness.Report | None,
     emit: list[dict] | None,
 ) -> None:
-    selected = [c for c in cases if target["id"] in c["targets"]]
+    plain, isolated = target_cases(cases, target["id"])
     # A manual clock is a gws-only option on both hosts, so a target that
     # declares it elsewhere is refused here as the TypeScript runner does.
     if target.get("clock") is not None and target.get("service") != "gws":
@@ -265,9 +281,7 @@ async def run_target(
                 "sessions": target.get("sessions"),
             }
         )
-        for case in selected:
-            if "read" in case or "mount_capacity" in case:
-                continue
+        for case in plain:
             bound = harness.bind_mount(case, primary)
             ran = await harness.run_case(ws, bound, reasons, faults)
             exit_code, out, err, elapsed, check_out, notes = ran
@@ -285,7 +299,7 @@ async def run_target(
             )
     finally:
         await cleanup()
-    for case in selected:
+    for case in isolated:
         if "read" in case:
             await run_consistency_case(target, case, report, emit)
         elif "mount_capacity" in case:
@@ -494,6 +508,8 @@ async def main() -> None:
     parser.add_argument("--suite", choices=["nextcloud", "shared"])
     parser.add_argument("--strict", action="store_true")
     parser.add_argument("--exclude-case", action="append", default=[])
+    parser.add_argument("--slice", default="1/1", metavar="K/N")
+    parser.add_argument("--inventory", action="store_true")
     # A facet can be split across CI jobs (core's databases and vector
     # stores run in integ-database/integ-data), so a job names the
     # services it knowingly does not provision. Anything skipping outside
@@ -509,6 +525,11 @@ async def main() -> None:
     if args.target_jobs < 1:
         print("--target-jobs takes an integer >= 1", file=sys.stderr)
         sys.exit(2)
+
+    try:
+        slice_index, slice_count = parse_slice(args.slice)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     root = harness.integ_root()
     manifest = harness.load_targets(root)
@@ -543,10 +564,14 @@ async def main() -> None:
         if args.exclude_case:
             parser.error("--suite shared forbids --exclude-case")
         cases = harness.select_suite(root, cases, args.suite)
+    cases = select_slice(root, cases, slice_index, slice_count)
+    if args.suite and not args.inventory:
         count = sum(
             target in case["targets"] for target in selected for case in cases
         )
         print(f"suite {args.suite}: {count} target/case pairs")
+    assigned = {target for case in cases for target in case["targets"]}
+    inventory: dict[str, list[str]] = {}
     report = harness.Report()
     emit: list[dict] | None = [] if args.emit else None
     ran = 0
@@ -557,7 +582,14 @@ async def main() -> None:
     for target_id in selected:
         target = manifest[target_id]
         if HOST not in target["hosts"]:
-            print(f"skip [{target_id}]: not a {HOST} host", file=sys.stderr)
+            if not args.inventory:
+                print(
+                    f"skip [{target_id}]: not a {HOST} host", file=sys.stderr
+                )
+            continue
+        if args.inventory:
+            plain, isolated = target_cases(cases, target_id)
+            inventory[target_id] = [case["id"] for case in plain + isolated]
             continue
         if (
             target.get("non_root")
@@ -584,8 +616,17 @@ async def main() -> None:
             if target.get("service") not in allow_skip:
                 env_skipped.append(f"{target_id} ({', '.join(missing)})")
             continue
-        eligible.append(target)
         ran += 1
+        if slice_count == 1 or target_id in assigned:
+            eligible.append(target)
+
+    if args.inventory:
+        print(json.dumps(inventory))
+        return
+    if slice_count > 1 and not eligible:
+        parser.error(
+            f"slice {args.slice} selects no runnable target/case pairs"
+        )
 
     # Keep a serial batch in selection order and try every target even
     # when an earlier target fails to open or clean up its workspace.

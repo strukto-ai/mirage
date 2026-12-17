@@ -12,12 +12,17 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import argparse
 import json
 import os
 import subprocess
 import sys
 import tempfile
+from collections import defaultdict
+from collections.abc import Iterable
 from pathlib import Path
+
+from python.case_selection import read_cases, select_suite
 
 INTEG = Path(__file__).resolve().parents[1]
 SHARED_TARGETS = [
@@ -39,9 +44,29 @@ GRAPH_TARGETS = ["onedrive", "sharepoint", "sharepoint-prefix"]
 MEMORY_TARGETS = ["mem0"]
 
 
-def load(path: str) -> dict[tuple[str, str], dict]:
-    rows = json.loads(Path(path).read_text())
-    return {(r["target"], "" if "skip" in r else r["id"]): r for r in rows}
+def load(host: str, files: Iterable[Path]) -> dict[tuple[str, str], dict]:
+    """Read one host's emit files, rejecting repeated keys.
+
+    Args:
+        host (str): the language that emitted the rows.
+        files (Iterable[Path]): the emit paths for this host.
+    """
+    rows: dict[tuple[str, str], dict] = {}
+    origins: dict[tuple[str, str], tuple[Path, int]] = {}
+    for path in files:
+        for index, row in enumerate(json.loads(path.read_text()), start=1):
+            target = row["target"]
+            case_id = "" if "skip" in row else row["id"]
+            key = (target, case_id)
+            if key in origins:
+                first_path, first_index = origins[key]
+                raise ValueError(
+                    f"duplicate emit key {(host, target, case_id)!r}: "
+                    f"{first_path} row {first_index} and {path} row {index}"
+                )
+            rows[key] = row
+            origins[key] = (path, index)
+    return rows
 
 
 def emit_python(out: str, target_args: list[str]) -> int:
@@ -90,16 +115,83 @@ def diff_row(a: dict, b: dict) -> list[str]:
     return diffs
 
 
-def load_dir(path: Path) -> dict[tuple[str, str], dict]:
-    """Every emit a battery job left in one host's directory, merged.
+def runs_on(target: dict, host: str) -> bool:
+    """Whether the runner for `host` runs this target at all.
 
     Args:
-        path (Path): a directory of emit files from one host.
+        target (dict): the target manifest entry.
+        host (str): `python` or `typescript`, the runner's language.
     """
-    rows: dict[tuple[str, str], dict] = {}
-    for file in sorted(path.glob("*.json")):
-        rows.update(load(str(file)))
-    return rows
+    return any(h == host or h.startswith(f"{host}-") for h in target["hosts"])
+
+
+def scheduled_targets(
+    manifest: dict,
+    facets: Iterable[str],
+    host: str,
+    allow_skip: set[str],
+    skip_targets: set[str],
+) -> set[str]:
+    """Targets the shard plan schedules on `host` for the given facets.
+
+    Args:
+        manifest (dict): parsed `targets.json`.
+        facets (Iterable[str]): facets selected for the shard jobs.
+        host (str): `python` or `typescript`.
+        allow_skip (set[str]): services provisioned by another job.
+        skip_targets (set[str]): targets run by another job.
+    """
+    facet_set = set(facets)
+    return {
+        target["id"]
+        for target in manifest["targets"]
+        if target.get("facet", "core") in facet_set
+        and runs_on(target, host)
+        and target.get("service") not in allow_skip
+        and target["id"] not in skip_targets
+    }
+
+
+def inventory_diffs(
+    targets_by_host: dict[str, set[str]],
+    by_host: dict[str, dict[tuple[str, str], dict]],
+    suite: str | None,
+    manifest: dict,
+) -> list[str]:
+    """Check the saved rows against the selected cases for each target.
+
+    Args:
+        targets_by_host (dict[str, set[str]]): targets explicitly required
+            on each host.
+        by_host (dict[str, dict[tuple[str, str], dict]]): all saved rows by host.
+        suite (str | None): the battery suite that produced the rows.
+        manifest (dict): parsed `targets.json`.
+    """
+    cases = read_cases(INTEG)
+    if suite:
+        cases = select_suite(INTEG, cases, suite)
+    expected: dict[str, set[str]] = defaultdict(set)
+    for case in cases:
+        for target in case["targets"]:
+            expected[target].add(case["id"])
+    non_root = {t["id"] for t in manifest["targets"] if t.get("non_root")}
+    diffs: list[str] = []
+    for host, rows in by_host.items():
+        actual: dict[str, set[str]] = defaultdict(set)
+        for target, case_id in rows:
+            actual[target].add(case_id)
+        required = targets_by_host[host]
+        checked = required | actual.keys() if suite == "shared" else required
+        for target in sorted(checked):
+            wanted = expected[target]
+            skip = rows.get((target, ""), {}).get("skip")
+            if target in non_root and skip == "non_root":
+                wanted = {""}
+            for case_id in sorted(wanted - actual[target]):
+                diffs.append(f"MISSING [{host}, {target}] {case_id!r}")
+            for case_id in sorted(actual[target] - wanted):
+                diffs.append(f"UNEXPECTED [{host}, {target}] {case_id!r}")
+    return diffs
 
 
 def main() -> None:
@@ -110,52 +202,138 @@ def main() -> None:
         default_targets += SSH_TARGETS
     if os.environ.get("GWS_URL"):
         default_targets += GDRIVE_TARGETS
-    args = sys.argv[1:]
-    # `--from DIR` diffs the emits the battery jobs already wrote, one
-    # subdirectory per host, instead of running both hosts again.
-    source = None
-    if args[:1] == ["--from"] and len(args) >= 2:
-        source = Path(args[1])
-        args = args[2:]
-    targets = args or default_targets
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--from", dest="source", type=Path)
+    parser.add_argument("--suite", choices=["shared"])
+    parser.add_argument(
+        "--require-target",
+        action="append",
+        default=[],
+        help="require this target's saved case inventory on both hosts",
+    )
+    parser.add_argument(
+        "--require-facet",
+        action="append",
+        default=[],
+        help="require every scheduled target in this facet on each host",
+    )
+    parser.add_argument(
+        "--allow-skip",
+        dest="allow_skip",
+        default="",
+        help="comma-separated services excluded from --require-facet",
+    )
+    parser.add_argument(
+        "--skip-targets",
+        dest="skip_targets",
+        default="",
+        help="comma-separated targets excluded from --require-facet",
+    )
+    parser.add_argument("targets", nargs="*")
+    args = parser.parse_args()
+    source = args.source
+    if source is None and (
+        args.require_target
+        or args.require_facet
+        or args.allow_skip
+        or args.skip_targets
+    ):
+        parser.error(
+            "--require-target/--require-facet/--allow-skip/--skip-targets "
+            "need --from"
+        )
+    if (args.allow_skip or args.skip_targets) and not args.require_facet:
+        parser.error("--allow-skip/--skip-targets need --require-facet")
+    manifest = json.loads((INTEG / "targets.json").read_text())
+    known_targets = {target["id"] for target in manifest["targets"]}
+    allow_skip = {name for name in args.allow_skip.split(",") if name}
+    unknown_services = allow_skip - set(manifest.get("services", {}))
+    if unknown_services:
+        parser.error(
+            f"--allow-skip names no service: {', '.join(sorted(unknown_services))}"
+        )
+    skip_targets = {name for name in args.skip_targets.split(",") if name}
+    unknown_skips = skip_targets - known_targets
+    if unknown_skips:
+        parser.error(
+            f"--skip-targets names no target: {', '.join(sorted(unknown_skips))}"
+        )
+    unknown_required = set(args.require_target) - known_targets
+    if unknown_required:
+        parser.error(
+            f"--require-target names no target: "
+            f"{', '.join(sorted(unknown_required))}"
+        )
+    targets = args.targets or default_targets
+    wanted = set(targets)
+    required_by_host: dict[str, set[str]] = {}
+    for host in ("python", "typescript"):
+        host_required = wanted | set(args.require_target)
+        if args.require_facet:
+            for facet in args.require_facet:
+                facet_targets = scheduled_targets(
+                    manifest, [facet], host, allow_skip, skip_targets
+                )
+                if not facet_targets:
+                    parser.error(
+                        f"--require-facet puts no {host} target in the check: "
+                        f"{facet}"
+                    )
+                host_required |= facet_targets
+        required_by_host[host] = host_required
     failed: list[str] = []
+    try:
+        if source is not None:
+            py = load("python", sorted((source / "python").rglob("*.json")))
+            ts = load(
+                "typescript", sorted((source / "typescript").rglob("*.json"))
+            )
+        else:
+            target_args: list[str] = []
+            if args.suite:
+                target_args += ["--suite", args.suite]
+            for target in targets:
+                target_args += ["--target", target]
+            with tempfile.TemporaryDirectory() as tmp:
+                py_out = Path(tmp) / "py.json"
+                ts_out = Path(tmp) / "ts.json"
+                if emit_python(str(py_out), target_args):
+                    failed.append("python")
+                if emit_typescript(str(ts_out), target_args):
+                    failed.append("typescript")
+                # A runner whose target raised wrote no emit and said why.
+                if not (py_out.exists() and ts_out.exists()):
+                    sys.exit(2)
+                py = load("python", [py_out])
+                ts = load("typescript", [ts_out])
+        inventory = (
+            inventory_diffs(
+                required_by_host,
+                {"python": py, "typescript": ts},
+                args.suite,
+                manifest,
+            )
+            if source is not None or args.suite
+            else []
+        )
+    except ValueError as exc:
+        parser.exit(2, f"{exc}\n")
+    for difference in inventory:
+        print(difference, file=sys.stderr)
     if source is not None:
-        wanted = set(targets)
-        py = {
-            k: v
-            for k, v in load_dir(source / "python").items()
-            if k[0] in wanted
-        }
-        ts = {
-            k: v
-            for k, v in load_dir(source / "typescript").items()
-            if k[0] in wanted
-        }
-        # A battery job that never uploaded a target's emit drops it from
-        # both sides at once, which no ONLY-PY/ONLY-TS row would show.
-        missing = sorted(wanted - {k[0] for k in py.keys() | ts.keys()})
+        # A target missing on every host that requires it has no ONLY-PY/ONLY-TS row.
+        all_required = (
+            required_by_host["python"] | required_by_host["typescript"]
+        )
+        missing = sorted(all_required - {k[0] for k in py.keys() | ts.keys()})
         if missing:
             print(
                 f"no rows in {source} for: {', '.join(missing)}",
                 file=sys.stderr,
             )
             sys.exit(2)
-    else:
-        target_args: list[str] = []
-        for t in targets:
-            target_args += ["--target", t]
-        with tempfile.TemporaryDirectory() as tmp:
-            py_out = str(Path(tmp) / "py.json")
-            ts_out = str(Path(tmp) / "ts.json")
-            if emit_python(py_out, target_args):
-                failed.append("python")
-            if emit_typescript(ts_out, target_args):
-                failed.append("typescript")
-            # A runner whose target raised wrote no emit and said why.
-            if not (Path(py_out).exists() and Path(ts_out).exists()):
-                sys.exit(2)
-            py = load(py_out)
-            ts = load(ts_out)
+        py = {k: v for k, v in py.items() if k[0] in wanted}
+        ts = {k: v for k, v in ts.items() if k[0] in wanted}
 
     mismatches = 0
     for key in sorted(py.keys() | ts.keys()):
@@ -193,7 +371,7 @@ def main() -> None:
     # golden the same way on both hosts agrees with itself here.
     if failed:
         print(f"battery failed on: {', '.join(failed)}", file=sys.stderr)
-    if mismatches or failed:
+    if mismatches or failed or inventory:
         sys.exit(1)
 
 

@@ -414,8 +414,8 @@ jobs:
               - '!python/mirage/{accessor,core,vfs,commands/builtin,commands/cli/builtin}/{hf_hub,hf_models,hf_spaces,himalaya,hubspot,jaeger,lancedb,langfuse,linear,mem0,minio,msgraph,nextcloud,notion,ntn}{.py,/**}'
               - '!python/mirage/{accessor,core,vfs,commands/builtin,commands/cli/builtin}/{oci,onedrive,onenote,outlook,postgres,qdrant,qingstor,r2,scaleway,seaweedfs,sharepoint,slack,supabase,tavily,tencent,tidb_filesystem,trello,tvly,wandb,wasabi}{.py,/**}'
             # Shared backends full: the six SaaS targets with every case on
-            # both hosts. A pull request that sets it runs that workflow, and
-            # the shared shards leave those six targets to it.
+            # both hosts. Otherwise the same jobs run the focused contract
+            # when the shared battery is required.
             shared_full:
               # Implementation changes can affect backend I/O through shared execution.
               # The source globs include vfs/google_app, shared by Docs, Sheets and Slides.
@@ -907,6 +907,10 @@ jobs:
     # A cold build of the embedded WASM modules takes about 15 minutes
     # before the Nextcloud battery can start.
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        slice: [1, 2]
     services:
       redis:
         image: mirror.gcr.io/library/redis:7
@@ -933,6 +937,7 @@ jobs:
           NEXTCLOUD_ADMIN_PASSWORD: admin123
           NEXTCLOUD_TRUSTED_DOMAINS: localhost
     env:
+      BATTERY_SLICE: ${{ matrix.slice }}/2
       REDIS_URL: redis://localhost:6379/0
       S3_BUCKET: mirage-integ
       S3_ENDPOINT: http://localhost:9000
@@ -974,16 +979,15 @@ jobs:
           # the reset and the battery cannot disagree about the password.
           admin-password: ${{ env.NEXTCLOUD_PASSWORD }}
 
-      # The nextcloud battery is this job's long pole and holds one PHP worker
-      # and one runner process at a time, so every step after it runs on the
-      # other cores meanwhile; none of them talks to Nextcloud. The step that
-      # collects it ends the job.
+      # Each leg has its own Nextcloud. Run the browser and lifecycle
+      # checks alongside one half and the office and PDF checks with the other.
       - name: Start the declarative battery on Nextcloud (background)
         run: |
           integ/scripts/background.sh start nextcloud \
-            'cd integ && pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts --target nextcloud --suite nextcloud --strict'
+            'cd integ && pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts --target nextcloud --suite nextcloud --slice "$BATTERY_SLICE" --strict'
 
       - name: Start MinIO
+        if: matrix.slice == 1
         run: |
           for i in $(seq 1 5); do
             docker pull cgr.dev/chainguard/minio@sha256:bd014394a80898e68c149f2311fdf8d5a2c2f3bb2c33b9327ae6d02b4b065ae1 && break
@@ -998,6 +1002,7 @@ jobs:
           done
 
       - name: Create MinIO bucket
+        if: matrix.slice == 1
         run: |
           # MinIO archived the open-source server and client: Docker Hub and
           # quay.io no longer serve them and dl.min.io answers 410 for the mc
@@ -1020,18 +1025,22 @@ jobs:
       # check_json.py is stdlib-only, so the runner's preinstalled python3
       # serves it; this job sets up no venv of its own.
       - name: Run metadata snapshot/GC scenarios and check against truth
+        if: matrix.slice == 1
         working-directory: integ
         run: pnpm exec tsx metadata.ts 2>&1 | python3 check_json.py truth_metadata.json
 
       - name: Run cross-mount commands (ram -> ram/s3 via MinIO)
+        if: matrix.slice == 1
         working-directory: integ
         run: pnpm exec tsx cross_commands.ts
 
       - name: Run virtual-root mount switching (ram/disk/yaml)
+        if: matrix.slice == 1
         working-directory: integ
         run: pnpm exec tsx root.ts
 
       - name: Cache the lifecycle policy engine
+        if: matrix.slice == 1
         id: lifecycle-quickjs-cache
         uses: actions/cache@v6
         with:
@@ -1039,7 +1048,7 @@ jobs:
           key: quickjs-wasi-v0.18.0
 
       - name: Download the lifecycle policy engine
-        if: steps.lifecycle-quickjs-cache.outputs.cache-hit != 'true'
+        if: matrix.slice == 1 && steps.lifecycle-quickjs-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -1048,12 +1057,14 @@ jobs:
             -p qjs-wasi.wasm -O /tmp/quickjs/qjs-wasi.wasm
 
       - name: Run workspace lifecycle JSON scenarios (Node and browser wrappers)
+        if: matrix.slice == 1
         working-directory: integ
         env:
           MIRAGE_QUICKJS_HOME: /tmp/quickjs
         run: pnpm exec tsx lifecycle/run.ts
 
       - name: Run the policy corpus (Node and browser wrappers)
+        if: matrix.slice == 1
         working-directory: integ
         env:
           MIRAGE_QUICKJS_HOME: /tmp/quickjs
@@ -1063,12 +1074,14 @@ jobs:
       # task-local async context there, so every session shares the
       # fallback slot that Node never exercises.
       - name: Run shell cases and session concurrency in Chrome
+        if: matrix.slice == 1
         working-directory: integ
         env:
           MIRAGE_QUICKJS_HOME: /tmp/quickjs
         run: pnpm exec tsx browser/run.ts
 
       - name: Start fake Notion API
+        if: matrix.slice == 1
         working-directory: integ
         run: |
           nohup ./node_modules/.bin/tsx ../world/typescript/src/cli.ts serve notion --fixture-root fixtures --port 5091 > /tmp/notionsrv.log 2>&1 &
@@ -1077,12 +1090,14 @@ jobs:
           echo "NOTION_URL=http://127.0.0.1:5091" >> "$GITHUB_ENV"
 
       - name: Run notion integ (TS, mock server, JSON harness)
+        if: matrix.slice == 1
         working-directory: integ
         env:
           NOTION_ENABLED: "1"
         run: pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts --target notion --strict
 
       - name: Run notion MCP/REST parity check (TS)
+        if: matrix.slice == 1
         working-directory: integ
         run: pnpm exec tsx notion_mcp_parity.ts
 
@@ -1091,10 +1106,12 @@ jobs:
       # the fake answers differently is a divergence from live Notion, not a
       # golden to refresh; scripts/gen_notion_atlas.py rebuilds the recordings.
       - name: Replay live Notion recordings (MCP-Atlas) against the fake
+        if: matrix.slice == 1
         working-directory: integ
         run: pnpm run notion:atlas
 
       - name: Check Drive output against the Google Workspace CLI
+        if: matrix.slice == 1
         working-directory: integ
         run: |
           mkdir -p /tmp/gws-real
@@ -1108,6 +1125,7 @@ jobs:
       # fake, so the goldens the battery asserts are by construction what the
       # official binary prints. Pinned by version; the script refuses any other.
       - name: Run ntn CLI conformance against the real binary
+        if: matrix.slice == 1
         working-directory: integ
         run: |
           # Installed outside the pnpm workspace so it cannot disturb
@@ -1120,6 +1138,7 @@ jobs:
       # mail fake, so the goldens are by construction what the upstream program
       # prints. Pinned by version and checksum.
       - name: Run himalaya CLI conformance against the real binary
+        if: matrix.slice == 1
         working-directory: integ
         run: |
           mkdir -p /tmp/himalaya-real
@@ -1133,6 +1152,7 @@ jobs:
       # are by construction what the upstream program prints, but for the
       # divergences each skipped case names. Pinned by version and checksum.
       - name: Run office CLI conformance against the real binary
+        if: matrix.slice == 2
         working-directory: integ
         run: |
           mkdir -p /tmp/officecli-real
@@ -1146,6 +1166,7 @@ jobs:
       # debian:stable-slim pinned by digest), so the goldens are by
       # construction what pdftotext and pdfinfo print.
       - name: Run pdf CLI conformance against the real poppler-utils
+        if: matrix.slice == 2
         working-directory: integ
         run: |
           printf '%s\n' \
@@ -1155,12 +1176,14 @@ jobs:
           POPPLER_IMAGE=mirage-poppler pnpm exec tsx pdf_conformance.ts
 
       - name: Run lancedb integ (TS, embedded, JSON harness)
+        if: matrix.slice == 1
         working-directory: integ
         env:
           LANCEDB_ENABLED: "1"
         run: pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts --target lancedb --strict
 
       - name: Run find arg-error battery (SaaS backends, dummy creds, no server)
+        if: matrix.slice == 1
         working-directory: integ
         run: pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts --facet argerr --strict
 
@@ -1169,8 +1192,8 @@ jobs:
         timeout-minutes: 20
         run: integ/scripts/background.sh wait nextcloud
 
-  # Partition the manifest, not cases: every target keeps its ordered stateful
-  # battery, and new core targets automatically run in exactly one shard.
+  # Split slow targets only at scenario boundaries. Each shard runs
+  # four processes, with a separate backend namespace per slice.
   integ-shared-py:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.battery != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true') }}
@@ -1179,7 +1202,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2]
+        shard: [0, 1, 2, 3, 4]
     services:
       redis:
         image: mirror.gcr.io/library/redis:7
@@ -1250,15 +1273,12 @@ jobs:
         env:
           SHARD_INDEX: ${{ matrix.shard }}
           SHARD_COUNT: ${{ strategy.job-total }}
-          # Shared backends full runs these six with every case in this run,
-          # a superset of the focused cases this battery gives them.
-          SKIP_TARGETS: ${{ needs.changes.outputs.shared_full == 'true' && 'sharepoint,sharepoint-prefix,onedrive,box,gdrive,gdrive-folder' || '' }}
         run: >-
           ./python/.venv/bin/python integ/runners/tools/shard.py
-          --shard "$SHARD_INDEX" --shards "$SHARD_COUNT" --procs 4
+          --shard "$SHARD_INDEX" --shards "$SHARD_COUNT" --procs 4 --slice-targets
           --host python --facet core --facet http
           --allow-skip chroma,lancedb,nextcloud,notion,postgres,qdrant,tidb_filesystem
-          --skip-targets "$SKIP_TARGETS"
+          --skip-targets sharepoint,sharepoint-prefix,onedrive,box,gdrive,gdrive-folder
           --emit-dir "$GITHUB_WORKSPACE/emit/python"
           -- ./python/.venv/bin/python integ/runners/python/main.py --suite shared --strict
       # The battery cannot snapshot a workspace, so the GridFS trash under a
@@ -1286,7 +1306,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1]
+        shard: [0, 1, 2, 3, 4]
     services:
       redis:
         image: mirror.gcr.io/library/redis:7
@@ -1334,15 +1354,12 @@ jobs:
         env:
           SHARD_INDEX: ${{ matrix.shard }}
           SHARD_COUNT: ${{ strategy.job-total }}
-          # Shared backends full runs these six with every case in this run,
-          # a superset of the focused cases this battery gives them.
-          SKIP_TARGETS: ${{ needs.changes.outputs.shared_full == 'true' && 'sharepoint,sharepoint-prefix,onedrive,box,gdrive,gdrive-folder' || '' }}
         run: >-
           ../python/.venv/bin/python runners/tools/shard.py
-          --shard "$SHARD_INDEX" --shards "$SHARD_COUNT" --procs 4
+          --shard "$SHARD_INDEX" --shards "$SHARD_COUNT" --procs 4 --slice-targets
           --host typescript --facet core --facet http
           --allow-skip chroma,lancedb,nextcloud,notion,postgres,qdrant,tidb_filesystem
-          --skip-targets "$SKIP_TARGETS"
+          --skip-targets sharepoint,sharepoint-prefix,onedrive,box,gdrive,gdrive-folder
           --emit-dir "$GITHUB_WORKSPACE/emit/typescript"
           -- pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts --suite shared --strict
       - name: Probe the GridFS trash under a snapshot restore (typescript)
@@ -1362,9 +1379,9 @@ jobs:
   # so a change that breaks the same way in both languages still fails.
   # The battery jobs keep every target's raw outputs, so parity is a diff of
   # those files rather than both hosts running these targets a second time.
-  # The six focused backend targets keep the same selected rows on both hosts;
-  # when the shards leave them to Shared backends full, its parity job diffs
-  # them over every case instead.
+  # The six backends run by shared-full have their own parity job.
+  # Derive every scheduled shared target per host from targets.json so
+  # a dropped target fails parity even if its output is not diffed across hosts.
   # Include nested mounts and the search-only command service so native
   # delegation and dispatcher-backed composition are checked across hosts.
   integ-shared-parity:
@@ -1378,27 +1395,28 @@ jobs:
         with:
           pattern: integ-emit-python-*
           path: emit/python
-          merge-multiple: true
       - uses: actions/download-artifact@v8
         with:
           pattern: integ-emit-typescript-*
           path: emit/typescript
-          merge-multiple: true
       - name: Diff python and typescript battery output
-        env:
-          SAAS: ${{ needs.changes.outputs.shared_full != 'true' && 'sharepoint sharepoint-prefix onedrive box gdrive gdrive-folder' || '' }}
         run: >-
-          python3 integ/runners/parity.py --from emit
+          python3 integ/runners/parity.py --from emit --suite shared
+          --require-facet core --require-facet http
+          --allow-skip chroma,lancedb,nextcloud,notion,postgres,qdrant,tidb_filesystem
+          --skip-targets sharepoint,sharepoint-prefix,onedrive,box,gdrive,gdrive-folder
           ram disk disk-host-links disk-git-links disk-capacity-permissions redis ram-history ram-nested ram-chain command-service
-          $SAAS
 
   # The bootstrap's packages when it built them, so three more jobs do not
   # build them, or the wasm modules after a change under rust/, themselves.
   shared-full:
     needs: [changes, typescript-build]
-    if: ${{ !cancelled() && needs.changes.outputs.shared_full == 'true' }}
+    if: >-
+      ${{ !cancelled() && (needs.changes.outputs.shared_full == 'true' ||
+          (needs.changes.outputs.battery != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true'))) }}
     uses: ./.github/workflows/test_shared_full.yml
     with:
+      focused: ${{ needs.changes.outputs.shared_full != 'true' }}
       typescript-build-artifact: ${{ needs.typescript-build.result == 'success' && 'integ-typescript-dist' || '' }}
 
   integ-data:
@@ -1462,9 +1480,13 @@ jobs:
   integ-tidb-filesystem:
     needs: [changes, typescript-build]
     if: ${{ !cancelled() && needs.changes.outputs.battery != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true') }}
-    name: integ-tidb-filesystem and integ-events
+    name: integ-tidb-filesystem (${{ matrix.slice }}/2)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        slice: [1, 2]
     services:
       tidb:
         image: mirror.gcr.io/pingcap/tidb:v8.5.6
@@ -1484,6 +1506,7 @@ jobs:
           NEXTCLOUD_ADMIN_PASSWORD: admin123
           NEXTCLOUD_TRUSTED_DOMAINS: localhost
     env:
+      BATTERY_SLICE: ${{ matrix.slice }}/2
       DRIVE9_REF: 1f1ff16fcd4a66142b9d315575650cc4e52978c7
       TIDB_FILESYSTEM_HOST: http://127.0.0.1:9009
       NEXTCLOUD_URL: http://localhost:8080/remote.php/dav/files/admin/
@@ -1557,17 +1580,17 @@ jobs:
       - name: Run declarative battery on tidb-filesystem (typescript, background)
         run: |
           integ/scripts/background.sh start tidb-filesystem-ts \
-            'cd integ && pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts --target tidb-filesystem --strict'
+            'cd integ && pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts --target tidb-filesystem --slice "$BATTERY_SLICE" --strict'
 
       - name: Run declarative battery on tidb-filesystem (python, background)
         run: |
           integ/scripts/background.sh start tidb-filesystem-py \
-            './python/.venv/bin/python integ/runners/python/main.py --target tidb-filesystem --strict'
+            './python/.venv/bin/python integ/runners/python/main.py --target tidb-filesystem --slice "$BATTERY_SLICE" --strict'
 
       # Each sim announces its URL after binding its own port. A missing URL
       # would silently skip the corresponding event cases.
       - name: Start the Notion and event servers
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 1 }}
         working-directory: world/typescript
         run: |
           log="$RUNNER_TEMP/events-fakes.log"
@@ -1587,13 +1610,13 @@ jobs:
           done
 
       - name: Run notion integ (mock server, JSON harness)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 1 }}
         env:
           NOTION_ENABLED: "1"
         run: ./python/.venv/bin/python integ/runners/python/main.py --target notion --strict
 
       - name: Wait for Nextcloud and tune it for the battery
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 1 }}
         uses: ./.github/actions/nextcloud-tune
         # A composite step cannot carry timeout-minutes, so the bound goes on
         # the caller, where it covers the whole action.
@@ -1606,7 +1629,7 @@ jobs:
 
       # The cross-host event cache cases read through an S3 mount.
       - name: Start MinIO for the event cache cases
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 1 }}
         run: |
           docker run -d --name minio-events -p 9000:9000 \
             -e MINIO_ROOT_USER=minio -e MINIO_ROOT_PASSWORD=minio123 \
@@ -1625,7 +1648,7 @@ jobs:
             mb --ignore-existing local/mirage-events
 
       - name: Event cache invalidation (both hosts)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 1 }}
         env:
           S3_ENDPOINT: http://localhost:9000
           S3_BUCKET: mirage-events
@@ -1637,13 +1660,13 @@ jobs:
           pnpm -C integ exec tsx events/cache/run.ts
 
       - name: Airtable pings (both hosts)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 1 }}
         run: |
           ./python/.venv/bin/python integ/events/airtable/run.py
           pnpm -C integ exec tsx events/airtable/run.ts
 
       - name: Run events battery
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 1 }}
         env:
           EVENTS_RESULTS_FILE: /tmp/events-battery-results.txt
         run: ./python/.venv/bin/python integ/events/run.py
@@ -1654,7 +1677,7 @@ jobs:
       # artifact is, so the transcript is uploaded here. `always()` is the
       # whole point: the run worth reading is the one that just failed.
       - name: Upload events battery results
-        if: always()
+        if: always() && matrix.slice == 1
         uses: actions/upload-artifact@v7
         with:
           name: events-battery-results
@@ -3258,3 +3281,14 @@ jobs:
           case "$results" in
             *failure*|*cancelled*) exit 1 ;;
           esac
+      - name: Require both TypeScript Nextcloud slices when selected
+        if: ${{ needs.changes.outputs.ts != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.ts == 'true') }}
+        run: test "${{ needs.integ-ts.result }}" = success
+      - name: Require the selected shared and TiDB matrices and parity
+        if: ${{ needs.changes.outputs.battery != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true') }}
+        run: |
+          test "${{ needs.integ-shared-py.result }}" = success
+          test "${{ needs.integ-shared-ts.result }}" = success
+          test "${{ needs.integ-shared-parity.result }}" = success
+          test "${{ needs.shared-full.result }}" = success
+          test "${{ needs.integ-tidb-filesystem.result }}" = success
