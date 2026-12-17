@@ -24,7 +24,7 @@ from mirage.accessor.disk import DiskAccessor
 from mirage.core.disk import search as disk_search
 from mirage.core.disk.search import CHUNK, MAX_CANDIDATES, search_files
 from mirage.core.disk.stat import stat
-from mirage.types import FileEntry, PathSpec
+from mirage.types import FileEntry, PathSpec, SearchFilter
 
 
 def _tree(root: Path) -> None:
@@ -428,6 +428,40 @@ async def test_a_tree_too_deep_to_walk_is_left_to_the_walk(
 
     monkeypatch.setattr(disk_search, "_walk", too_deep)
     assert await _named(tmp_path, "NEEDLE") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limit", [0, 6])
+async def test_size_limit_skips_body_reads_but_keeps_ignore_files(
+    tmp_path, monkeypatch, limit
+):
+    src = tmp_path / "src"
+    (src / "child").mkdir(parents=True)
+    (src / "child" / ".rgignore").write_bytes(b"ignored.txt\n")
+    (src / "equal").write_bytes(b"NEEDLE")
+    (src / "over").write_bytes(b"NEEDLE!")
+    (src / "excluded").write_bytes(b"short")
+    sizes: set[int] = set()
+    holds = disk_search._holds
+
+    def counted(fd, size, *args):
+        sizes.add(size)
+        return holds(fd, size, *args)
+
+    monkeypatch.setattr(disk_search, "_holds", counted)
+    found = await search_files(
+        DiskAccessor(tmp_path),
+        PathSpec.from_str_path("/src"),
+        ("NEEDLE",),
+        False,
+        6,
+        -1,
+        SearchFilter(lambda key, is_dir: key != "excluded", limit),
+    )
+    assert found is not None
+    hits = sorted([entry.path.virtual async for entry in found])
+    assert sizes == ({6} if limit else set())
+    assert hits == ["/src/child/.rgignore"] + (["/src/equal"] if limit else [])
 
 
 @pytest.mark.asyncio

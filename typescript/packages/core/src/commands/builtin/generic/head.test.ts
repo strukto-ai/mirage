@@ -128,6 +128,43 @@ const firstLinesOrFail = (p: PathSpec): Promise<Uint8Array> => {
   return Promise.resolve(ENC.encode('ok\n'))
 }
 
+it.each([
+  [{ lines: '1', bytes: '3' }, 6, 'a\nb', 3],
+  [{ bytes: '3', lines: '1' }, 6, 'a\n', null],
+  [{ bytes: '3' }, null, 'a\nb', null],
+  [{ bytes: '6' }, 6, 'a\nb\nc\n', null],
+  [{ bytes: '-2' }, 6, 'a\nb\n', null],
+  [{ bytes: '2M' }, 3 << 20, 'a\nb\nc\n', null],
+] as const)(
+  'uses a range for a bounded prefix with %j and size %s',
+  async (flags, size, expected, window) => {
+    const data = ENC.encode('a\nb\nc\n')
+    const reads: string[] = []
+    const windows: [string, number, number | null][] = []
+    const result = await headGeneric(
+      [PathSpec.fromStrPath('/t')],
+      [],
+      ctx(flags),
+      (p) => Promise.resolve(new FileStat({ name: p.virtual, type: FileType.FILE, size })),
+      async function* (p) {
+        reads.push(p.virtual)
+        await Promise.resolve()
+        yield data
+      },
+      undefined,
+      async function* (p, offset, length) {
+        windows.push([p.virtual, offset, length])
+        await Promise.resolve()
+        yield data.subarray(offset, offset + (length ?? data.length))
+      },
+    )
+    expect(DEC.decode(await materialize(result?.[0] ?? null))).toBe(expected)
+    expect(result?.[1].exitCode).toBe(0)
+    expect(windows).toEqual(window === null ? [] : [['/t', 0, window]])
+    expect(reads).toEqual(window === null ? ['/t'] : [])
+  },
+)
+
 describe('headGeneric over chunks', () => {
   async function headOf(parts: string[], lines: string, flag = 'lines'): Promise<string[]> {
     async function* source(): AsyncIterable<Uint8Array> {
@@ -334,9 +371,9 @@ describe('head refuses a count before reading any operand', () => {
   })
 
   it('reads -c with its size suffix', () => {
-    const parsed = parseFlags({ bytes: '-2k', lines: '3' })
+    const parsed = parseFlags({ bytes: '-2k' })
     if (parsed instanceof IOResult) throw new Error('head refused a count')
-    expect([parsed.lines, parsed.bytesMode]).toEqual([3, -2048])
+    expect(parsed.bytesMode).toBe(-2048)
   })
 })
 

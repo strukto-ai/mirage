@@ -566,6 +566,65 @@ async def test_find_implicit_directory_start_point_is_walked():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "expression,stdout,trees,levels",
+    [
+        ("-quit", "", [], []),
+        ("-type f -print -quit", "/mnt/a\n", [], ["/mnt"]),
+        ("-name b -print -quit", "/mnt/b\n", [], ["/mnt"]),
+        (
+            "-name c -print -quit",
+            "/mnt/secret/c\n",
+            ["/mnt/secret"],
+            ["/mnt"],
+        ),
+        (
+            "-name secret -prune -o -type f -print",
+            "/mnt/a\n/mnt/b\n",
+            [],
+            ["/mnt"],
+        ),
+        (
+            "-depth -name secret -prune -o -type f -print",
+            "/mnt/a\n/mnt/b\n/mnt/secret/c\n",
+            ["/mnt"],
+            [],
+        ),
+        ("-depth -type f -print -quit", "/mnt/a\n", ["/mnt"], []),
+        ("-name -quit", "", ["/mnt"], []),
+        ("-name b", "/mnt/b\n", ["/mnt"], []),
+    ],
+)
+async def test_find_fetches_only_the_levels_an_early_stop_reaches(
+    expression, stdout, trees, levels
+):
+    recursive = []
+    listed = []
+
+    class RecordingRAM(BatchedRAM):
+        index_ttl = 60
+
+        async def read_tree(self, path, limit=None):
+            recursive.append(path.virtual)
+            return await super().read_tree(path, limit)
+
+        async def readdir(self, path):
+            listed.append(path.virtual)
+            return await super().readdir(path)
+
+    ws = Workspace({"/mnt": RecordingRAM()})
+    try:
+        io = await ws.shell(f"find /mnt {expression}")
+        assert await io.stdout_str() == stdout
+        assert await io.stderr_str() == ""
+        assert io.exit_code == 0
+        assert recursive == trees
+        assert listed == levels
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_find_directory_start_does_not_probe_cached_bytes():
     ws = Workspace({"/mnt": BatchedRAM()})
     try:

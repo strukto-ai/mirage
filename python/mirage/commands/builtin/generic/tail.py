@@ -40,7 +40,7 @@ from mirage.errors.constants import FS_ERRORS, READ_FAILURES
 from mirage.errors.fs import enoent, fs_strerror
 from mirage.execution.process.session import SessionProcesses
 from mirage.io.cooperative import CHUNK_SIZE, chunks
-from mirage.io.memory import check_memory
+from mirage.io.memory import check_memory, memory_room
 from mirage.io.stream import (
     OutputStream,
     async_chain,
@@ -136,6 +136,7 @@ _SCANNED = (
     "max_unchanged_stats",
     "follow",
 )
+MAX_WINDOW = 1 << 20
 # A name is what -F follows, and standard input has none.
 STDIN_BY_NAME = b"tail: cannot follow '-' by name\n"
 # What a waited-for name is announced as when it turns up: a missing file
@@ -516,7 +517,7 @@ async def _tail_file(
     path: PathSpec,
     *,
     read: PolymorphicReadFn,
-    stat: StatFn,
+    size_of: Callable[[PathSpec], Awaitable[int | None]],
     read_range: ReadStreamFn | None,
     last_lines: Callable[[PathSpec, int], Awaitable[bytes | None]] | None,
     counts: TailCounts,
@@ -528,7 +529,7 @@ async def _tail_file(
     Args:
         path (PathSpec): the operand.
         read (PolymorphicReadFn): bound whole-file reader.
-        stat (StatFn): bound stat.
+        size_of (Callable): the size to seek from, or None to stream.
         read_range (ReadStreamFn | None): the backend's byte window.
         last_lines (Callable | None): the mount's ``last_lines``.
         counts (TailCounts): what to print.
@@ -549,13 +550,8 @@ async def _tail_file(
                     yield part
                 return
         if read_range is not None and revision_for(path.virtual) is None:
-            info = await stat(path)
-            if (
-                info.type == FileType.FILE
-                and info.size is not None
-                and info.size > 0
-            ):
-                size = info.size
+            size = await size_of(path)
+            if size is not None and size > 0:
                 if box is not None:
                     box[0] = size
                 if counts.byte_count is not None:
@@ -572,6 +568,7 @@ async def _tail_file(
                     return
                 end = size
                 window = CHUNK_SIZE
+                suffix: list[bytes] | None = []
                 budget = YieldBudget()
                 selector = open_stream(
                     "select",
@@ -586,10 +583,21 @@ async def _tail_file(
                     while end > 0:
                         await budget.run()
                         start = max(0, end - window)
+                        # The suffix and the next window must fit together.
+                        # Once they do not, stream the suffix back instead.
+                        if suffix is not None:
+                            room = memory_room()
+                            if size - start > MAX_WINDOW or (
+                                room is not None and size - start > room
+                            ):
+                                suffix = None
                         data = await materialize(
                             read_range(path, offset=start, size=end - start)
                         )
                         if len(data) != end - start:
+                            # The forward fallback owns the whole answer.
+                            suffix = None
+                            del data
                             break
                         selected: int | None = None
                         for stop in range(len(data), 0, -CHUNK_SIZE):
@@ -606,7 +614,11 @@ async def _tail_file(
                             offset = selected if selected is not None else 0
                             async for part in chunks(data[offset:]):
                                 yield part
-                            if end < size:
+                            if suffix:
+                                for part in reversed(suffix):
+                                    async for chunk in chunks(part):
+                                        yield chunk
+                            elif end < size:
                                 async with aclosing(
                                     ranged_stream(read_range, path, end, size)
                                 ) as source:
@@ -614,9 +626,36 @@ async def _tail_file(
                                         yield part
                             return
                         end = start
-                        window = min(window * 2, 1 << 20)
+                        window = min(window * 2, MAX_WINDOW)
+                        if suffix is not None:
+                            suffix.append(data)
+                        del data
                 finally:
                     await close_stream(selector)
+    elif (
+        counts.from_byte is not None
+        and counts.from_byte > MAX_WINDOW
+        and box is None
+        and read_range is not None
+        and not is_stdin(path)
+        and revision_for(path.virtual) is None
+    ):
+        # +N is one-based. Skip at least a window, and only seek when a
+        # single bounded request can serve everything left in the file.
+        offset = counts.from_byte - 1
+        size = await size_of(path)
+        room = memory_room()
+        if (
+            size is not None
+            and 0 < size - offset <= MAX_WINDOW
+            and (room is None or size - offset <= room)
+        ):
+            async with aclosing(
+                ranged_stream(read_range, path, offset, size)
+            ) as source:
+                async for part in source:
+                    yield part
+            return
     count = counts.byte_count if counts.byte_count is not None else n
     if box is not None and from_end and count == 0:
         # Nothing to print, but the follow starts at the file's end.
@@ -1264,6 +1303,7 @@ async def tail_generic(
         [PathSpec, int, float], Awaitable[AsyncIterator[bytes] | None]
     ]
     | None = None,
+    size_of: Callable[[PathSpec], Awaitable[int | None]] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Run tail over resolved operands, GNU semantics; mirrors tailGeneric.
 
@@ -1294,8 +1334,18 @@ async def tail_generic(
             Awaitable[AsyncIterator[bytes] | None]] | None): the mount's
             ``follow`` called as ``follow(path, n, interval)``; None, or
             an answer of None, polls.
+        size_of (Callable | None): the regular file's verified size for
+            a seek, defaulting to its stat size. Opening an operand does
+            not need a size check.
     """
     stat = stdin_stat(stat)
+
+    async def seek_size(path: PathSpec) -> int | None:
+        if size_of is not None:
+            return await size_of(path)
+        info = await stat(path)
+        return info.size if info.type == FileType.FILE else None
+
     stream = stdin_stream(stream, ctx.stdin)
     counts = parsed.counts
     n = counts.lines if counts.lines is not None else 10
@@ -1400,7 +1450,7 @@ async def tail_generic(
                 first=functools.partial(
                     _tail_file,
                     read=stream,
-                    stat=stat,
+                    size_of=seek_size,
                     read_range=read_range,
                     last_lines=None,
                     counts=counts,
@@ -1426,7 +1476,7 @@ async def tail_generic(
             read=functools.partial(
                 _tail_file,
                 read=stream,
-                stat=stat,
+                size_of=seek_size,
                 read_range=read_range,
                 last_lines=last_lines,
                 counts=counts,

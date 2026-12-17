@@ -48,6 +48,7 @@ async def head(
         dir_aware_stat(files, ctx),
         files.read,
         (files.first_lines if files.answers("first_lines") else None),
+        (files.read if files.answers("read_range") else None),
     )
 
 

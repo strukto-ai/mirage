@@ -21,7 +21,7 @@ import type { CommandFnResult, Context } from '../../config.ts'
 import { CHAR_DEVICE_MAX_BYTES } from '../utils/constants.ts'
 import { asyncChain, closeQuietly } from '../../../io/stream.ts'
 import { CHUNK_SIZE, chunks } from '../../../io/cooperative.ts'
-import { checkMemory } from '../../../io/memory.ts'
+import { checkMemory, memoryRoom } from '../../../io/memory.ts'
 import { SharedInput } from '../../../io/async_line_iterator.ts'
 import { YieldBudget } from '../../../io/yield_budget.ts'
 import { truncateStream } from '../utils/limit.ts'
@@ -31,6 +31,7 @@ import { FlagView } from '../../spec/flag_view.ts'
 import { REFUSED } from '../../spec/constants.ts'
 import { type FlagValue } from '../../spec/types.ts'
 import { specOf } from '../../spec/builtins.ts'
+import { revisionFor } from '../../../observe/context.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { loopRefused, refused, scan } from '../../../rs/scan.ts'
 import { closeStream, openStream } from '../../../rs/stream.ts'
@@ -69,9 +70,10 @@ export function loopRefusal(
 
 export function parseFlags(bag: Record<string, FlagValue>): HeadFlags | IOResult {
   const fl = new FlagView(bag, specOf('head'))
+  const typed = fl.texts('lines', 'bytes')
   let values
   try {
-    values = scan('head', fl.texts('lines', 'bytes'))
+    values = scan('head', typed)
   } catch (err) {
     if (!(err instanceof StreamRefusal)) throw err
     return refused(err)
@@ -83,11 +85,13 @@ export function parseFlags(bag: Record<string, FlagValue>): HeadFlags | IOResult
   ) {
     throw new Error(`head: mirage-rs read -n/-c as ${JSON.stringify(values)}`)
   }
+  // Validate every count, then use the unit specified last.
+  const unit = typed.at(-1)?.[0]
   // The last of -q and -v decides, as in GNU head.
   const headers = fl.typedOrder('quiet', 'silent', 'verbose').at(-1)
   return {
-    lines: lines ?? 10,
-    bytesMode: bytes,
+    lines: unit === 'bytes' ? 10 : (lines ?? 10),
+    bytesMode: unit === 'lines' ? null : bytes,
     quiet: headers === 'quiet' || headers === 'silent',
     verbose: headers === 'verbose',
     zeroTerminated: fl.asBool('zero_terminated'),
@@ -223,6 +227,7 @@ export async function headGeneric(
   stat: StatFn,
   stream: ReadStreamFn,
   firstLines?: (p: PathSpec, n: number) => Promise<Uint8Array | null>,
+  readRange?: ReadStreamFn<[PathSpec, number, number | null]>,
 ): Promise<CommandFnResult> {
   stat = stdinStat(stat)
   stream = stdinStream(stream, ctx.stdin)
@@ -238,9 +243,26 @@ export async function headGeneric(
     const pushed = parsed.bytesMode === null && !parsed.zeroTerminated && parsed.lines > 0
     const sourceFor = async function* (p: PathSpec): AsyncIterable<Uint8Array> {
       try {
-        const source = stream(p)
-        if ((await stat(p)).type === FileType.CHAR_DEVICE && parsed.bytesMode === null) {
-          yield* truncateStream(source, io, new Limit({ maxBytes: CHAR_DEVICE_MAX_BYTES }))
+        const info = await stat(p)
+        const count = parsed.bytesMode
+        // A range may be buffered whole. Keep large requests streaming,
+        // and let whole reads fill the cache.
+        if (
+          readRange !== undefined &&
+          count !== null &&
+          count > 0 &&
+          count <= 1 << 20 &&
+          count <= (memoryRoom() ?? Infinity) &&
+          info.type === FileType.FILE &&
+          info.size !== null &&
+          count < info.size &&
+          revisionFor(p.virtual) === null
+        ) {
+          yield* readRange(p, 0, count)
+          return
+        }
+        if (info.type === FileType.CHAR_DEVICE && count === null) {
+          yield* truncateStream(stream(p), io, new Limit({ maxBytes: CHAR_DEVICE_MAX_BYTES }))
           return
         }
         if (pushed && firstLines !== undefined && !isStdin(p)) {
@@ -250,7 +272,7 @@ export async function headGeneric(
             return
           }
         }
-        yield* source
+        yield* stream(p)
       } catch (err) {
         if (!isFsError(err)) throw err
         // Reported as it happens, so a reader that stops at the header still

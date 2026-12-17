@@ -17,7 +17,7 @@ import { close as fsClose, fstat as fsFstat, open as fsOpen, read as fsRead } fr
 import { constants, lstat, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { DiskAccessor } from '../../accessor/disk.ts'
-import type { FileEntry, FileStat, PathSpec } from '@struktoai/mirage-core/types'
+import type { FileEntry, FileStat, PathSpec, SearchFilter } from '@struktoai/mirage-core/types'
 import { wallNs } from '@struktoai/mirage-core/utils/dates'
 import { BINARY_EXTENSIONS, getExtension } from '@struktoai/mirage-core/utils/filetype'
 import { mountedPath } from '@struktoai/mirage-core/utils/key_prefix'
@@ -240,8 +240,8 @@ async function over(
  * every file there.
  *
  * Every regular file but those `walk` leaves unread, those with a binary
- * extension, which the walk reads only under -a, and those `admits` answers
- * false for is read, `width` at once, and each read keeps its
+ * extension, which the walk reads only under -a, and those `admits` excludes
+ * by name or size is read, `width` at once, and each read keeps its
  * folder's path naming the folder proven, as a batch read does. A read sets
  * aside room for its file's bytes before it starts, so the reads at once hold
  * no more than `keep` together, and a file the room left cannot hold is read
@@ -279,7 +279,7 @@ async function scan(
   limit: number,
   keep: number,
   width: number,
-  admits?: (key: string, isDir: boolean) => boolean,
+  admits?: SearchFilter,
   signal?: AbortSignal,
 ): Promise<[string, FileStat | null, Uint8Array | null][] | null> {
   const root = accessor.root
@@ -310,8 +310,8 @@ async function scan(
         })
       })
     let info: BigIntStats
-    let hit: boolean
-    let data: Uint8Array | null
+    let hit = false
+    let data: Uint8Array | null = null
     let share = 0
     let kept = 0
     try {
@@ -319,10 +319,12 @@ async function scan(
         info = await described()
         if (!info.isFile()) throw new Error(`${file} changed during the search`)
         const size = Number(info.size)
-        share = size <= room ? size : 0
-        room -= share
-        ;[hit, data] = await holds(fd, size, needles, ignoreCase, share, signal)
-        if (hit || marker) info = await described()
+        if (marker || admits?.maxFilesize === undefined || size <= admits.maxFilesize) {
+          share = size <= room ? size : 0
+          room -= share
+          ;[hit, data] = await holds(fd, size, needles, ignoreCase, share, signal)
+          if (hit || marker) info = await described()
+        }
       } finally {
         await new Promise<void>((resolve, reject) => {
           fsClose(fd, (err) => {
@@ -425,7 +427,7 @@ export async function searchFiles(
   inlineBytes: number,
   limit: number,
   width: number,
-  admits?: (key: string, isDir: boolean) => boolean,
+  admits?: SearchFilter,
   signal?: AbortSignal,
 ): Promise<AsyncIterable<FileEntry> | null> {
   const needles = literals(texts, ignoreCase)

@@ -17,8 +17,7 @@ import { parseFlags, tailGeneric } from '../../generic/tail.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
-import { commandFiles, dirAwareStat, dirAwareStream, fileSize, resolveOrEmpty } from '../files.ts'
-import type { FileStat, PathSpec } from '../../../../types.ts'
+import { commandFiles, dirAwareStat, fileSize, resolveOrEmpty } from '../files.ts'
 
 const tail: CommandFn = async (_accessor, paths, texts, ctx) => {
   const parsed = parseFlags(ctx.flags)
@@ -37,22 +36,17 @@ const tail: CommandFn = async (_accessor, paths, texts, ctx) => {
   ) {
     await files.readMany(resolved, { lastLines: n })
   }
-  const backendStat = dirAwareStat(files, ctx)
-  const readSize = fileSize(files, ctx, true)
-  async function stat(path: PathSpec): Promise<FileStat> {
-    const row = await backendStat(path)
-    return row.with({ size: await readSize(path) })
-  }
   return tailGeneric(
     parsed,
     resolved,
     texts,
     ctx,
-    dirAwareStream(files, ctx),
-    stat,
+    files.read,
+    dirAwareStat(files, ctx),
     files.answers('read_range') ? files.read : null,
     files.answers('last_lines') ? files.lastLines : undefined,
     files.answers('follow') ? files.follow : undefined,
+    fileSize(files, ctx, true),
   )
 }
 

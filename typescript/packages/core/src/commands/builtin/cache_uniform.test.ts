@@ -24,6 +24,7 @@ describe('a warm read command reads nothing from the backend', () => {
   it.each([
     'cat /c/a.txt',
     'head -n 1 /c/a.txt',
+    'head -c 3 /c/a.txt',
     'tail -n 1 /c/a.txt',
     'wc -l /c/a.txt',
     'grep alpha /c/a.txt',

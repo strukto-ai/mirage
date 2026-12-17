@@ -724,26 +724,20 @@ async def link_targets(
     entries: list[FileStat],
     virtuals: list[str],
     links: LinkView | None,
-    long: bool,
-    indicator: LsIndicator,
 ) -> list[FileStat | None]:
     """What each link row leads to, when the long format marks it.
 
     Args:
         entries (list[FileStat]): the rows.
         virtuals (list[str]): each row's virtual path.
-        links (LinkView | None): the namespace's symlink facts.
-        long (bool): the long format.
-        indicator (LsIndicator): the indicator style.
+        links (LinkView | None): the namespace's symlink facts, or None
+            when the listing does not mark link targets.
     """
-    wanted = (
-        long
-        and links is not None
-        and indicator in (LsIndicator.FILE_TYPE, LsIndicator.CLASSIFY)
-    )
+    if links is None:
+        return []
     out: list[FileStat | None] = []
     for e, virtual in zip(entries, virtuals):
-        if wanted and links is not None and e.type == FileType.SYMLINK:
+        if e.type == FileType.SYMLINK:
             out.append(await links.target_stat(virtual))
         else:
             out.append(None)
@@ -914,6 +908,8 @@ def sort_stats(
     group_dirs_first: bool = False,
     quote: Quote | None = None,
 ) -> list[FileStat]:
+    if sort_by is LsSortBy.NONE:
+        return entries.copy()
     return [
         entries[i]
         for i in _order_rows(
@@ -1437,7 +1433,7 @@ async def _operand_key(
     """Sort row for one operand, named with the operand's own spelling."""
     if operand.row is not None:
         return operand.row
-    if sort_by is LsSortBy.NAME:
+    if sort_by not in (LsSortBy.TIME, LsSortBy.SIZE):
         return FileStat(name=operand.path.raw_path, type=FileType.DIRECTORY)
     try:
         s = await stat(operand.path)
@@ -1791,6 +1787,11 @@ async def ls(
     results: list[str] = []
     warnings: list[LsWarning] = []
     long = layout is LsFormat.VERBOSE
+    target_links = (
+        links
+        if long and indicator in (LsIndicator.FILE_TYPE, LsIndicator.CLASSIFY)
+        else None
+    )
     quote = (
         None
         if quoting == "literal" and not hide_control
@@ -1826,7 +1827,7 @@ async def ls(
                 continue
             rows.append(row)
             row_hrefs.append(p.virtual)
-        if len(rows) > 1:
+        if len(rows) > 1 and sort_by is not LsSortBy.NONE:
             order = _order_rows(
                 rows,
                 sort_by,
@@ -1844,9 +1845,7 @@ async def ls(
                 if hyperlink
                 else None
             ),
-            targets=await link_targets(
-                rows, row_hrefs, links, long, indicator
-            ),
+            targets=await link_targets(rows, row_hrefs, target_links),
         )
         return _finish(
             lines.written(results) + lines.closing(),
@@ -1866,12 +1865,14 @@ async def ls(
             group_dirs_first=group_dirs_first,
         )
     )
+    # For names-only -a, let with_dots sort all rows together. A recursive
+    # walk needs the original rows sorted for descent.
     probe = functools.partial(
         probe_operand,
         readdir=readdir,
         stat=stat,
         all_files=all_files,
-        sort_by=sort_by,
+        sort_by=LsSortBy.NONE if show_dot_entries and not needed else sort_by,
         reverse=reverse,
         links=links,
         deref=deref,
@@ -1895,7 +1896,7 @@ async def ls(
         if budget is not None:
             budgets[id(operand)] = budget
         operands.append(operand)
-    if len(operands) > 1:
+    if len(operands) > 1 and sort_by is not LsSortBy.NONE:
         operands = await _sort_operands(
             operands,
             sort_by=sort_by,
@@ -2056,9 +2057,7 @@ async def ls(
                 if hyperlink
                 else None
             ),
-            targets=await link_targets(
-                rows, row_paths, links, long, indicator
-            ),
+            targets=await link_targets(rows, row_paths, target_links),
         )
         printed = bool(rows)
         if results:
@@ -2093,9 +2092,11 @@ async def ls(
                     results.append(
                         formatting.ls_total(entries, columns, human)
                     )
-                entry_paths = [
-                    posixpath.join(dir_spec.virtual, e.name) for e in entries
-                ]
+                entry_paths = (
+                    [posixpath.join(dir_spec.virtual, e.name) for e in entries]
+                    if hyperlink or target_links is not None
+                    else []
+                )
                 render(
                     entries,
                     hrefs=(
@@ -2104,7 +2105,7 @@ async def ls(
                         else None
                     ),
                     targets=await link_targets(
-                        entries, entry_paths, links, long, indicator
+                        entries, entry_paths, target_links
                     ),
                 )
                 printed = True

@@ -89,6 +89,40 @@ function optsWith(stat: FileStat | null, flags: Record<string, unknown> = {}): C
 }
 
 describe('generic command find', () => {
+  it.each([
+    ['-quit', '', [], []],
+    ['-type f -print -quit', '/mnt/a\n', [], ['/mnt']],
+    ['-name b -print -quit', '/mnt/b\n', [], ['/mnt']],
+    ['-name c -print -quit', '/mnt/secret/c\n', ['/mnt/secret'], ['/mnt']],
+    ['-name secret -prune -o -type f -print', '/mnt/a\n/mnt/b\n', [], ['/mnt']],
+    [
+      '-depth -name secret -prune -o -type f -print',
+      '/mnt/a\n/mnt/b\n/mnt/secret/c\n',
+      ['/mnt'],
+      [],
+    ],
+    ['-depth -type f -print -quit', '/mnt/a\n', ['/mnt'], []],
+    ['-name -quit', '', ['/mnt'], []],
+    ['-name b', '/mnt/b\n', ['/mnt'], []],
+  ] as const)(
+    'fetches only the levels an early stop reaches: %s',
+    async (expr, stdout, trees, levels) => {
+      const ram = new BatchedRAM()
+      Object.assign(ram, { indexTtl: 60 })
+      const recursive = vi.spyOn(ram, 'readTree')
+      const listed = vi.spyOn(ram, 'readdir')
+      const ws = new Workspace({ '/mnt': ram })
+      try {
+        const io = await ws.shell(`find /mnt ${expr}`)
+        expect([DEC.decode(io.stdout), DEC.decode(io.stderr), io.exitCode]).toEqual([stdout, '', 0])
+        expect(recursive.mock.calls.map(([p]) => p.virtual)).toEqual(trees)
+        expect(listed.mock.calls.map(([p]) => p.virtual)).toEqual(levels)
+      } finally {
+        await ws.close()
+      }
+    },
+  )
+
   it('does not probe cached bytes for a directory start point', async () => {
     const ws = new Workspace({ '/mnt': new BatchedRAM() })
     try {

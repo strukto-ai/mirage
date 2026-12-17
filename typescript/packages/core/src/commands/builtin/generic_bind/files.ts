@@ -51,7 +51,8 @@ import {
 } from '../utils/links.ts'
 import { isImplicitDir } from '../utils/paths.ts'
 import { isStdin } from '../utils/stream.ts'
-import type { ReadTree } from '../utils/tree.ts'
+import { type ReadTree, deferSubtrees } from '../utils/tree.ts'
+import { treeHas } from '../../../core/generic/find_eval.ts'
 import { callerStream } from './dispatch.ts'
 import { getLogger } from '../../../utils/log.ts'
 
@@ -1092,6 +1093,15 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
   const table = linksOf(ctx)
   const links = crossing ? undefined : table
   const access = crossing ? undefined : ctx.session?.access()
+  let readTree = dispatchedReadTree(
+    dispatch,
+    mountView(vfs),
+    table === undefined ? null : (virtual) => linkLocation(table, virtual),
+    crossing,
+  )
+  const expr = ctx.find
+  if (expr?.maxDepth === null && !expr.depthFirst && treeHas(expr.tree, ['quit', 'prune']))
+    readTree = deferSubtrees(readTree)
   return {
     ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
     stat,
@@ -1169,14 +1179,7 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
       async (path: PathSpec, n: number, interval: number) =>
         (await call('follow', path, [n, interval])) as AsyncIterable<Uint8Array> | null,
     ),
-    readTree: guard(
-      dispatchedReadTree(
-        dispatch,
-        mountView(vfs),
-        table === undefined ? null : (virtual) => linkLocation(table, virtual),
-        crossing,
-      ),
-    ),
+    readTree: guard(readTree),
     filesContaining: async (path, text, opts) => {
       if (opts.prune && (crossing || reading?.stream != null)) return null
       if (

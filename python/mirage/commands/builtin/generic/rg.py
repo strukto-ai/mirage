@@ -668,12 +668,12 @@ def sort_haystacks(found: list[Haystack], f: RgFlags) -> list[Haystack]:
 
 
 def can_use_index(f: RgFlags) -> bool:
-    """Only prune when the output needs no non-matches or scan totals
-    and the index sees the same content as the matcher.
+    """In text mode the walk keeps every file and can treat a known miss
+    as empty. Otherwise a NUL can suppress its name or zero count.
     """
     if f.invert or f.passthru:
         return False
-    if not f.quiet and (
+    if not (f.quiet or f.text) and (
         f.files_without_match
         or (f.include_zero and (f.count_only or f.count_matches))
     ):

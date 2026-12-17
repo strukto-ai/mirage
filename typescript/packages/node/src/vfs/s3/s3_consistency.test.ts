@@ -463,6 +463,56 @@ describe('S3 cache consistency (mocked)', () => {
     }
   })
 
+  it.each([
+    ['head -c 3', 'abc', 'bytes=0-2'],
+    ['head -n 1 --bytes=4', 'abc\n', 'bytes=0-3'],
+    ['head -c 3 -n 1 -z', 'abc\ndef\n', undefined],
+    ['head -c -2', 'abc\nde', undefined],
+    ['head -c 8', 'abc\ndef\n', undefined],
+  ] as const)('%s requests only the selected prefix', async (command, expected, range) => {
+    const data = 'abc\ndef\n'
+    mock.store.set(BUCKET, 'log', ENC.encode(data))
+    const ws = new Workspace({ '/s3/': new S3VFS(makeConfig()) }, { mode: MountMode.READ })
+    try {
+      mock.resetCalls()
+      const result = await ws.shell(`${command} /s3/log`)
+      expect([DEC.decode(result.stdout), result.exitCode, DEC.decode(result.stderr)]).toEqual([
+        expected,
+        0,
+        '',
+      ])
+      expect(mock.commandCalls(HeadObjectCommand)).toBe(1)
+      expect(mock.commandCalls(GetObjectCommand)).toBe(1)
+      expect(mock.commandCalls(GetObjectCommand, { Range: range })).toBe(1)
+      // A partial read must never become the file in the read cache.
+      expect(DEC.decode((await ws.shell('cat /s3/log')).stdout)).toBe(data)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it.each([
+    ['tail -n +1', 'hello', 1],
+    ['tail -c +2', 'ello', 1],
+    ['tail -c 3', 'llo', 2],
+    ['tail -z -n 1', 'hello', 2],
+  ] as const)('%s verifies the size only for a seek', async (command, expected, heads) => {
+    mock.store.set(BUCKET, 'log', ENC.encode('hello'))
+    const ws = new Workspace({ '/s3/': new S3VFS(makeConfig()) }, { mode: MountMode.READ })
+    try {
+      mock.resetCalls()
+      const result = await ws.shell(`${command} /s3/log`)
+      expect([DEC.decode(result.stdout), result.exitCode, DEC.decode(result.stderr)]).toEqual([
+        expected,
+        0,
+        '',
+      ])
+      expect(mock.commandCalls(HeadObjectCommand)).toBe(heads)
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('a tokenless entry costs one extra GET, then carries the ETag', async () => {
     // The measured price of storing no token instead of a fabricated md5.
     // On s3 the ETag of a simple unencrypted PUT *is* md5(content), so the

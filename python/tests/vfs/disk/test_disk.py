@@ -21,7 +21,7 @@ import pytest
 
 from mirage import MountMode, Workspace
 from mirage.errors.types import QuotaExceededError
-from mirage.types import PathSpec
+from mirage.types import PathSpec, SearchFilter
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.disk import disk as disk_module
@@ -354,6 +354,9 @@ SEARCHES = [
     "rg -l -g '*.txt' needle",
     "rg -l -g '!d/' needle . d",
     "rg -l -t txt -g '!b*' needle .",
+    "rg -li -d 2 -t txt -g '!b*' --max-filesize 13 needle .",
+    "rg -l --max-filesize 0 needle . a.txt",
+    "rg -l --max-filesize 7 needle .",
     "rg -c --iglob '!D' needle .",
     "rg -l -a needle .",
     "cd d && rg -l -g '/c.txt' needle . ..",
@@ -494,5 +497,23 @@ async def test_rg_under_a_max_depth_scans_no_deeper_than_the_walk(tmp_path):
         assert one("a.txt", False)
         assert not one("deep", True) and not one("deep/b.txt", False)
         assert two("deep", True) and two("deep/b.txt", False)
+        limited = await ws.shell(
+            "cd /w/d && rg -l -d 1 -t txt -g '!b*' --max-filesize 6 needle ."
+        )
+        assert (
+            limited.stdout,
+            await limited.stderr_str(),
+            limited.exit_code,
+        ) == (b"", "", 1)
+        bound = admitted[2]
+        assert isinstance(bound, SearchFilter) and bound.max_filesize == 6
+        assert bound("a.txt", False) and not bound("deep", True)
+        assert not bound("b.txt", False) and not bound("a.js", False)
+        for cmd in ("grep -rm0 needle .", "rg -m0 needle ."):
+            result = await ws.shell(f"cd /w/d && {cmd}")
+            assert (result.stdout, result.exit_code) == (b"", 1)
+            assert admitted[-1]("deep", True)
+            assert not admitted[-1]("a.txt", False)
+        assert len(admitted) == 5
     finally:
         await ws.close()

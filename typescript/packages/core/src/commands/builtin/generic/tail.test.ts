@@ -1375,6 +1375,118 @@ describe('tail asks the mount for the last lines', () => {
 })
 
 it.each([
+  [{ lines: '+2' }, 0],
+  [{ bytes: '+3' }, 0],
+  [{ bytes: '4' }, 1],
+] as const)('checks size only to seek: %j', async (flags, checks) => {
+  const fs = new Growing(new Map([['/d/log', ENC.encode('x\nlast')]]))
+  const sizes: string[] = []
+  const result = await tailGeneric(
+    [spec('/d/log')],
+    [],
+    ctx({ ...flags }),
+    fs.stream,
+    fs.stat,
+    fs.readRange,
+    undefined,
+    undefined,
+    (p) => {
+      sizes.push(p.virtual)
+      return Promise.resolve(6)
+    },
+  )
+  if (result === null) throw new Error('missing command result')
+  const [source, io] = result
+  expect(sizes).toEqual([])
+  expect(DEC.decode(await materialize(source))).toBe('last')
+  expect(io.exitCode).toBe(0)
+  expect(sizes).toEqual(checks ? ['/d/log'] : [])
+  expect(fs.windows).toEqual(checks ? [4] : [])
+})
+
+it.each([
+  [true, 4, true],
+  [false, 4, false],
+  [true, 0, false],
+  [true, (1 << 20) + 1, false],
+] as const)(
+  'skips a large prefix in one range (sized %s, %i remaining)',
+  async (sized, remaining, seek) => {
+    const skip = 1 << 20
+    const data = ENC.encode('x'.repeat(skip) + 'y'.repeat(remaining))
+    const fs = new Growing(new Map([['/d/log', data]]), sized)
+    const result = await tailGeneric(
+      [spec('/d/log')],
+      [],
+      ctx({ bytes: `+${String(skip + 1)}` }),
+      fs.stream,
+      fs.stat,
+      fs.readRange,
+    )
+    if (result === null) throw new Error('missing command result')
+    const [source, io] = result
+    expect(DEC.decode(await materialize(source))).toBe('y'.repeat(remaining))
+    expect(io.exitCode).toBe(0)
+    expect(fs.windows).toEqual(seek ? [remaining] : [])
+    expect(fs.wholeReads).toBe(seek ? 0 : 1)
+  },
+)
+
+it.each([
+  [3 * CHUNK_SIZE + 3, 1 << 20, 0],
+  [3 * CHUNK_SIZE + 3, 2 * CHUNK_SIZE, 3 * CHUNK_SIZE],
+  [1 << 20, 2 << 20, 0],
+  [(1 << 20) + 1, 2 << 20, (1 << 20) - CHUNK_SIZE],
+])('reuses only the windows that fit: %i bytes, %i free', async (size, room, reread) => {
+  const line = 'a' + 'b'.repeat(size - CHUNK_SIZE - 3) + 'c'.repeat(CHUNK_SIZE)
+  const fs = new Growing(new Map([['/d/log', ENC.encode('x\n' + line)]]))
+  const result = await tailGeneric(
+    [spec('/d/log')],
+    [],
+    ctx({ lines: '1' }),
+    fs.stream,
+    fs.stat,
+    fs.readRange,
+  )
+  if (result === null) throw new Error('missing command result')
+  const [source, io] = result
+  let printed = ''
+  await runWithMemory(new MemoryBudget(room, () => 0), async () => {
+    for await (const chunk of source as AsyncIterable<Uint8Array>) printed += DEC.decode(chunk)
+  })
+  expect(printed).toBe(line)
+  expect(io.exitCode).toBe(0)
+  expect(fs.ranged).toBe(size + reread)
+  expect(fs.wholeReads).toBe(0)
+})
+
+it('drops the suffix when a short window forces a restart', async () => {
+  const fs = new Growing(new Map([['/d/log', ENC.encode('x\n' + 'a'.repeat(CHUNK_SIZE + 1))]]))
+  async function* short(p: PathSpec, offset: number, size: number | null) {
+    await Promise.resolve()
+    if (offset === 0) {
+      fs.set(p.virtual, 'x\nnew')
+      yield ENC.encode('x')
+    } else {
+      yield ENC.encode('a'.repeat(size ?? 0))
+    }
+  }
+  const result = await tailGeneric(
+    [spec('/d/log')],
+    [],
+    ctx({ lines: '1' }),
+    fs.stream,
+    fs.stat,
+    short,
+  )
+  if (result === null) throw new Error('missing command result')
+  const [source, io] = result
+  expect(DEC.decode(await materialize(source))).toBe('new')
+  expect(io.exitCode).toBe(0)
+  expect(fs.wholeReads).toBe(1)
+})
+
+it.each([
   [{ lines: '2' }, 16, 16384],
   [{ bytes: '1000' }, 1000, 1000],
   [{ lines: String(2 << 20) }, 16 << 20, 17 << 20],

@@ -454,6 +454,44 @@ describe('grouped search through Workspace.shell', () => {
     expect(db.listings.length).toBeGreaterThan(0)
   })
 
+  it.each([
+    ['-a --files-without-match', true],
+    ['-a -c --include-zero', true],
+    ['--text --count-matches --include-zero', true],
+    ['-a --no-text --files-without-match', false],
+    ['-a --binary -c --include-zero', false],
+    ['-a -v -c --include-zero', false],
+  ] as const)(
+    'keeps rg misses without reading them in text mode for %s',
+    async (flags, useIndex) => {
+      const db = new IndexedSQLiteVFS()
+      const ordinary = new SQLiteVFS()
+      for (const vfs of [db, ordinary]) {
+        const insert = vfs.db.prepare('INSERT INTO documents VALUES (?, ?)')
+        insert.run('nul-hit', 'Transcript\0Transcript\n')
+        insert.run('nul-miss', '\0nothing\n')
+        insert.run('empty', '')
+        vfs.db.exec(FIXTURE.indexSql)
+        // Binary extensions need a real read even when the index omits them.
+        insert.run('payload.bin', 'Transcript')
+      }
+      const command = `rg --sort path ${flags} Transcript /db`
+      const result = await shell(db, command)
+      expect(result).toEqual(await shell(ordinary, command))
+      expect(result.slice(1)).toEqual(['', 0])
+      expect(db.listings).toEqual(['', 'child'])
+      if (useIndex) {
+        expect(db.searches).toEqual([['/db', ['Transcript'], false, false]])
+        // FTS also returns child/b, whose lowercase transcript fails rg.
+        expect([...db.yielded].sort()).toEqual(['a', 'child/b', 'nul-hit'])
+        expect(db.reads).toEqual(['payload.bin'])
+      } else {
+        expect([db.searches, db.legacy]).toEqual([[], []])
+        expect(db.reads).toContain('nul-miss')
+      }
+    },
+  )
+
   it('falls back to legacy on a decline and trusts an empty result', async () => {
     const db = new IndexedSQLiteVFS({ decline: true })
     expect(await shell(db, CASES.rg)).toEqual(await shell(new SQLiteVFS(), CASES.rg))

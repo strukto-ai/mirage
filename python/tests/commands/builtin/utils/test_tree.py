@@ -24,6 +24,7 @@ from mirage.cache.index import NULL_INDEX
 from mirage.commands.builtin.utils.tree import (
     SiblingReads,
     WalkBudget,
+    defer_subtrees,
     tree_walk,
 )
 from mirage.errors.fs import enotdir, enotsup, walk_declined
@@ -71,6 +72,85 @@ class _Mount:
 
 def _walk(mount: _Mount):
     return tree_walk(mount.read_tree, mount.readdir, mount.stat)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limit,bound", [(6, 6), (12, 12)])
+async def test_a_deferred_walk_batches_siblings_under_the_original_limit(
+    limit, bound
+):
+    calls = []
+    leaf = FileStat(name="file", type=FILE, size=2)
+    level_rows = {
+        "a": FileStat(name="a", type=DIR),
+        "b": FileStat(name="b", type=DIR),
+        "file": leaf,
+    }
+
+    async def read_tree(path, *, limit=None, level=False):
+        calls.append((path.virtual, limit, level))
+        if level:
+            return level_rows
+        return {"a/file": leaf, "b/file": leaf, "file": replace(leaf, size=9)}
+
+    mount = _Mount()
+    readdir, stat = tree_walk(
+        defer_subtrees(read_tree),
+        mount.readdir,
+        mount.stat,
+    )
+    assert await readdir(PathSpec.from_str_path("/m"), limit=limit) == [
+        "/m/a",
+        "/m/b",
+        "/m/file",
+    ]
+    assert (await stat(PathSpec.from_str_path("/m/file"))).size == 2
+    assert calls == [("/m", limit, True)]
+    for child in ("a", "b"):
+        assert await readdir(
+            PathSpec.from_str_path(f"/m/{child}"), limit=2
+        ) == [f"/m/{child}/file"]
+    assert (await stat(PathSpec.from_str_path("/m/file"))).size == 2
+    assert calls == [("/m", limit, True), ("/m", bound, False)]
+    assert not mount.calls
+
+
+@pytest.mark.asyncio
+async def test_a_declined_deferred_batch_is_not_retried_for_each_child():
+    calls = []
+    row = FileStat(name="file", type=FILE, size=2)
+
+    async def read_tree(path, *, limit=None, level=False):
+        calls.append((path.virtual, limit, level))
+        if not level:
+            raise walk_declined("ram", "read_tree", path)
+        if path.virtual == "/m":
+            return {name: FileStat(name=name, type=DIR) for name in ("a", "b")}
+        return {"file": row}
+
+    mount = _Mount()
+    readdir, stat = tree_walk(
+        defer_subtrees(read_tree), mount.readdir, mount.stat
+    )
+    assert await readdir(PathSpec.from_str_path("/m"), limit=10) == [
+        "/m/a",
+        "/m/b",
+    ]
+    for child in ("a", "b"):
+        assert await readdir(
+            PathSpec.from_str_path(f"/m/{child}"), limit=3
+        ) == [f"/m/{child}/file"]
+        assert (
+            await stat(PathSpec.from_str_path(f"/m/{child}/file"))
+        ).size == 2
+    assert calls == [
+        ("/m", 10, True),
+        ("/m", 10, False),
+        ("/m/a", 3, True),
+        ("/m/b", 3, False),
+        ("/m/b", 3, True),
+    ]
+    assert not mount.calls
 
 
 @pytest.mark.asyncio

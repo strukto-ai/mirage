@@ -21,7 +21,7 @@ import { FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import type { MountView } from '../../../view/types.ts'
-import { WalkBudget, treeWalk } from './tree.ts'
+import { WalkBudget, deferSubtrees, treeWalk } from './tree.ts'
 
 const FILE = FileType.FILE
 const DIR = FileType.DIRECTORY
@@ -69,6 +69,73 @@ class Mount {
 const at = (p: string): PathSpec => PathSpec.fromStrPath(p)
 
 describe('treeWalk', () => {
+  it.each([
+    [6, 6],
+    [12, 12],
+  ])('batches deferred siblings within the original limit %i', async (limit, bound) => {
+    const calls: [string, number | undefined, boolean][] = []
+    const leaf = new FileStat({ name: 'file', type: FILE, size: 2 })
+    const rows = new Map([
+      ['a', new FileStat({ name: 'a', type: DIR })],
+      ['b', new FileStat({ name: 'b', type: DIR })],
+      ['file', leaf],
+    ])
+    const readTree = (p: PathSpec, cap?: number, level = false) => {
+      calls.push([p.virtual, cap, level])
+      if (level) return Promise.resolve(rows)
+      return Promise.resolve(
+        new Map([
+          ['a/file', leaf],
+          ['b/file', leaf],
+          ['file', leaf.with({ size: 9 })],
+        ]),
+      )
+    }
+    const mount = new Mount()
+    const [readdir, stat] = treeWalk(deferSubtrees(readTree), mount.readdir, mount.stat)
+    expect(await readdir(at('/m'), undefined, limit)).toEqual(['/m/a', '/m/b', '/m/file'])
+    expect((await stat(at('/m/file'))).size).toBe(2)
+    expect(calls).toEqual([['/m', limit, true]])
+    for (const child of ['a', 'b']) {
+      expect(await readdir(at(`/m/${child}`), undefined, 2)).toEqual([`/m/${child}/file`])
+    }
+    expect((await stat(at('/m/file'))).size).toBe(2)
+    expect(calls).toEqual([
+      ['/m', limit, true],
+      ['/m', bound, false],
+    ])
+    expect(mount.calls).toEqual([])
+  })
+
+  it('does not retry a declined deferred batch for each child', async () => {
+    const calls: [string, number | undefined, boolean][] = []
+    const row = new FileStat({ name: 'file', type: FILE, size: 2 })
+    const readTree = (p: PathSpec, limit?: number, level = false) => {
+      calls.push([p.virtual, limit, level])
+      if (!level) return Promise.reject(walkDeclined('ram', 'read_tree', p))
+      if (p.virtual === '/m')
+        return Promise.resolve(
+          new Map(['a', 'b'].map((name) => [name, new FileStat({ name, type: DIR })])),
+        )
+      return Promise.resolve(new Map([['file', row]]))
+    }
+    const mount = new Mount()
+    const [readdir, stat] = treeWalk(deferSubtrees(readTree), mount.readdir, mount.stat)
+    expect(await readdir(at('/m'), undefined, 10)).toEqual(['/m/a', '/m/b'])
+    for (const child of ['a', 'b']) {
+      expect(await readdir(at(`/m/${child}`), undefined, 3)).toEqual([`/m/${child}/file`])
+      expect((await stat(at(`/m/${child}/file`))).size).toBe(2)
+    }
+    expect(calls).toEqual([
+      ['/m', 10, true],
+      ['/m', 10, false],
+      ['/m/a', 3, true],
+      ['/m/b', 3, false],
+      ['/m/b', 3, true],
+    ])
+    expect(mount.calls).toEqual([])
+  })
+
   it('declines an oversized tree and uses a complete child batch', async () => {
     const calls: [string, number | undefined, boolean][] = []
     const leaf = new FileStat({ name: 'leaf', type: FILE, size: 2 })

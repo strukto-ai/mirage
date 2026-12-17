@@ -257,19 +257,13 @@ async function linkTargets(
   stats: readonly FileStat[],
   virtuals: readonly string[],
   links: LinkView | null,
-  render: RenderOpts,
 ): Promise<(FileStat | null)[]> {
-  const wanted =
-    render.long &&
-    links !== null &&
-    (render.indicator === 'file-type' || render.indicator === 'classify')
+  if (links === null) return []
   const out: (FileStat | null)[] = []
   for (const [i, s] of stats.entries()) {
     const virtual = virtuals[i]
     out.push(
-      wanted && virtual !== undefined && s.type === FileType.SYMLINK
-        ? await links.targetStat(virtual)
-        : null,
+      virtual !== undefined && s.type === FileType.SYMLINK ? await links.targetStat(virtual) : null,
     )
   }
   return out
@@ -624,6 +618,7 @@ export async function sortStats(
   groupDirsFirst = false,
   quote: Quote | null = null,
 ): Promise<FileStat[]> {
+  if (sortBy === 'none') return [...stats]
   const order = await orderRows(stats, sortBy, reverse, timeKind, groupDirsFirst, quote)
   return order.flatMap((i) => stats[i] ?? [])
 }
@@ -942,7 +937,7 @@ async function probeOperand(
 // Sort row for one operand, named with the operand's own spelling.
 async function operandKey(operand: Operand, sortBy: LsSortBy, stat: StatFn): Promise<FileStat> {
   if (operand.row !== null) return operand.row
-  if (sortBy === 'name') {
+  if (sortBy !== 'time' && sortBy !== 'size') {
     return new FileStat({ name: operand.path.rawPath, type: FileType.DIRECTORY })
   }
   try {
@@ -1444,6 +1439,7 @@ export async function lsGeneric(
   const links = linksOf(ctx) ?? null
   const identity = identityOf(ctx)
   const long = layout === 'verbose'
+  const targetLinks = long && (indicator === 'file-type' || indicator === 'classify') ? links : null
   const { quoting, hideControl, notices } = flags
   const quote: Quote | null =
     quoting === 'literal' && !hideControl ? null : (name) => quoteName(name, quoting, hideControl)
@@ -1474,18 +1470,18 @@ export async function lsGeneric(
       if (row instanceof FileStat) collected.push({ row, href: p.virtual })
       else warnings.push(row)
     }
-    const order =
-      collected.length > 1
-        ? await orderRows(
-            collected.map((c) => c.row),
-            sortBy,
-            reverse,
-            timeKind,
-            groupDirsFirst,
-            quote,
-          )
-        : collected.map((_, i) => i)
-    const sorted = order.flatMap((i) => collected[i] ?? [])
+    let sorted = collected
+    if (collected.length > 1 && sortBy !== 'none') {
+      const order = await orderRows(
+        collected.map((c) => c.row),
+        sortBy,
+        reverse,
+        timeKind,
+        groupDirsFirst,
+        quote,
+      )
+      sorted = order.flatMap((i) => collected[i] ?? [])
+    }
     const rows = sorted.map((c) => c.row)
     const rowPaths = sorted.map((c) => c.href)
     await renderGroup(
@@ -1493,7 +1489,7 @@ export async function lsGeneric(
       render,
       lines,
       flags.hyperlink ? rowPaths.map((p) => canonical(links, p)) : null,
-      await linkTargets(rows, rowPaths, links, render),
+      await linkTargets(rows, rowPaths, targetLinks),
     )
     return finish(
       concat([render.lines.written(lines), render.lines.closing()]),
@@ -1503,11 +1499,14 @@ export async function lsGeneric(
     )
   }
 
+  // For names-only -a, let withDots sort all rows together. A recursive
+  // walk needs the original rows sorted for descent.
+  const needed = statNeeded(flags)
   const walkOpts: WalkOpts = {
     quote,
     ignore: flags.ignore,
     all,
-    sortBy,
+    sortBy: flags.showDotEntries && !needed ? 'none' : sortBy,
     reverse,
     timeKind,
     groupDirsFirst,
@@ -1518,7 +1517,7 @@ export async function lsGeneric(
     childMounts,
     mounts: mountsOf(ctx) ?? null,
     statPath,
-    statNeeded: statNeeded(flags),
+    statNeeded: needed,
     stdin: ctx.stdin ?? null,
     batchStat,
   }
@@ -1532,7 +1531,9 @@ export async function lsGeneric(
     probed.push(operand)
   }
   const operands =
-    probed.length > 1 ? await sortOperands(probed, sortBy, reverse, stat, timeKind, quote) : probed
+    probed.length > 1 && sortBy !== 'none'
+      ? await sortOperands(probed, sortBy, reverse, stat, timeKind, quote)
+      : probed
 
   type Walked = [PathSpec, FileStat[]] | LsWarning
 
@@ -1656,7 +1657,7 @@ export async function lsGeneric(
       render,
       lines,
       flags.hyperlink ? rowPaths.map((p) => canonical(links, p)) : null,
-      await linkTargets(rows, rowPaths, links, render),
+      await linkTargets(rows, rowPaths, targetLinks),
     )
     let printed = rows.length > 0
     if (lines.length > 0) yield render.lines.written(lines)
@@ -1683,13 +1684,17 @@ export async function lsGeneric(
           )
         }
         if (long || flags.columns.blocks) lines.push(lsTotal(entries, flags.columns, human))
-        const entryPaths = entries.map((e) => `${rstripSlash(dirSpec.virtual)}/${e.name}`)
+        let entryPaths: string[] = []
+        if (flags.hyperlink || targetLinks !== null) {
+          const prefix = rstripSlash(dirSpec.virtual)
+          entryPaths = entries.map((e) => `${prefix}/${e.name}`)
+        }
         await renderGroup(
           entries,
           render,
           lines,
           flags.hyperlink ? entryPaths.map((p) => canonical(links, p)) : null,
-          await linkTargets(entries, entryPaths, links, render),
+          await linkTargets(entries, entryPaths, targetLinks),
         )
         printed = true
         if (lines.length > 0) yield render.lines.written(lines)

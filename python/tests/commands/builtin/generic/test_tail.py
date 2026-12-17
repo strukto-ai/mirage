@@ -1441,6 +1441,121 @@ async def test_a_polled_follow_reads_its_first_print_whole():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    "flags,checks,expected",
+    [
+        ({"lines": "+2"}, 0, b"last"),
+        ({"bytes": "+3"}, 0, b"last"),
+        ({"bytes": "4"}, 1, b"last"),
+    ],
+)
+async def test_tail_checks_size_only_to_seek(flags, checks, expected):
+    fs = _Growing({"/d/log": b"x\nlast"})
+    sizes = []
+
+    async def size_of(path):
+        sizes.append(path.virtual)
+        return 6
+
+    stream, io = await _tail_generic(
+        _paths("/d/log"),
+        [],
+        Context(flags=flags),
+        fs.stat,
+        fs.read,
+        fs.read_range,
+        size_of=size_of,
+    )
+    assert sizes == []
+    assert await _drain(stream) == expected
+    assert io.exit_code == 0
+    assert sizes == ["/d/log"] * checks
+    assert fs.windows == [4] * checks
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "sized,remaining,seek",
+    [
+        (True, 4, True),
+        (False, 4, False),
+        (True, 0, False),
+        (True, (1 << 20) + 1, False),
+    ],
+)
+async def test_tail_skips_a_large_prefix_in_one_range(sized, remaining, seek):
+    skip = 1 << 20
+    data = b"x" * skip + b"y" * remaining
+    fs = _Growing({"/d/log": data}, sized=sized)
+    stream, io = await _tail_generic(
+        _paths("/d/log"),
+        [],
+        Context(flags={"bytes": f"+{skip + 1}"}),
+        fs.stat,
+        fs.read,
+        fs.read_range,
+    )
+    assert await _drain(stream) == data[skip:]
+    assert io.exit_code == 0
+    assert fs.windows == ([remaining] if seek else [])
+    assert fs.whole_reads == (0 if seek else 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "size,room,reread",
+    [
+        (3 * CHUNK_SIZE + 3, 1 << 20, 0),
+        (3 * CHUNK_SIZE + 3, 2 * CHUNK_SIZE, 3 * CHUNK_SIZE),
+        (1 << 20, 2 << 20, 0),
+        ((1 << 20) + 1, 2 << 20, (1 << 20) - CHUNK_SIZE),
+    ],
+)
+async def test_tail_reuses_only_the_windows_that_fit(size, room, reread):
+    line = b"a" + b"b" * (size - CHUNK_SIZE - 3) + b"c" * CHUNK_SIZE
+    fs = _Growing({"/d/log": b"x\n" + line})
+    stream, io = await _tail_generic(
+        _paths("/d/log"),
+        [],
+        Context(flags={"lines": "1"}),
+        fs.stat,
+        fs.read,
+        fs.read_range,
+    )
+    assert (
+        await run_with_memory(MemoryBudget(room, lambda: 0), _drain(stream))
+        == line
+    )
+    assert io.exit_code == 0
+    assert fs.ranged == size + reread
+    assert fs.whole_reads == 0
+
+
+@pytest.mark.asyncio
+async def test_tail_drops_the_suffix_when_a_short_window_forces_a_restart():
+    fs = _Growing({"/d/log": b"x\n" + b"a" * (CHUNK_SIZE + 1)})
+
+    async def short(path, *, offset, size):
+        if offset == 0:
+            fs.data[path.virtual] = b"x\nnew"
+            yield b"x"
+        else:
+            yield b"a" * size
+
+    stream, io = await _tail_generic(
+        _paths("/d/log"),
+        [],
+        Context(flags={"lines": "1"}),
+        fs.stat,
+        fs.read,
+        short,
+    )
+    assert await _drain(stream) == b"new"
+    assert io.exit_code == 0
+    assert fs.whole_reads == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     "flags,expected,maximum",
     [
         ({"lines": "2"}, 16, 16384),

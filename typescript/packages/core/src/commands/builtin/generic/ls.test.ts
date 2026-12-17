@@ -25,6 +25,7 @@ import type { LsIndicator, LsLinkMode } from '../../../types.ts'
 import { type FileEntry, FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
 import { mountedPath, mountKey } from '../../../utils/key_prefix.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
+import * as width from '../../../utils/width.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { MachineVFS } from '../../../vfs/machine/machine.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
@@ -200,6 +201,58 @@ const readdir = (p: PathSpec): Promise<string[]> => {
 }
 
 describe('lsGeneric', () => {
+  it('measures each name once under -1a --sort=width', async () => {
+    const measured = vi.spyOn(width, 'textWidth')
+    try {
+      const [out, io] = await drained(
+        lsGeneric([spec('/')], ctx({ all: true, args_1: true, sort: 'width' }), readdir, stat),
+      )
+      expect(DEC.decode(out)).toBe('.\n..\napple.txt\nBanana.txt\nCHERRY.txt\n')
+      expect([io.exitCode, DEC.decode(await materialize(io.stderr))]).toEqual([LS_OK, ''])
+      expect(measured).toHaveBeenCalledTimes(5)
+    } finally {
+      measured.mockRestore()
+    }
+  })
+
+  it.each([
+    [{ U: true }, [0, 1, 2], false],
+    [{ v: true }, [2, 1, 0], false],
+    [{ X: true }, [0, 2, 1], false],
+    [{ sort: 'width' }, [2, 0, 1], false],
+    [{ t: true }, [1, 0, 2], true],
+    [{ S: true }, [2, 0, 1], true],
+  ] as const)(
+    'stats directory operands only for metadata sorts under %o',
+    async (flags, order, needsStat) => {
+      const paths: [string, string, string] = ['/pkg10.a', '/pkg2.zz', '/a.y']
+      const seen: string[] = []
+      const tracked = (p: PathSpec): Promise<FileStat> => {
+        seen.push(p.virtual)
+        const i = paths.indexOf(p.virtual)
+        return Promise.resolve(
+          new FileStat({
+            name: p.virtual.split('/').pop() ?? '',
+            type: i < 0 ? FileType.FILE : FileType.DIRECTORY,
+            size: [3, 1, 2][i] ?? 1,
+            modified: `2026-01-0${String([2, 3, 1][i] ?? 1)}T00:00:00Z`,
+          }),
+        )
+      }
+      const [out, io] = await drained(
+        lsGeneric(
+          paths.map(spec),
+          ctx(flags),
+          (p) => Promise.resolve([`${p.virtual}/item`]),
+          tracked,
+        ),
+      )
+      expect(DEC.decode(out)).toBe(order.map((i) => `${paths[i]}:\nitem\n`).join('\n'))
+      expect([io.exitCode, DEC.decode(await materialize(io.stderr))]).toEqual([LS_OK, ''])
+      expect(seen.sort()).toEqual(needsStat ? paths.flatMap((p) => [p, `${p}/item`]).sort() : [])
+    },
+  )
+
   // On a mount that keeps no listing index each entry's stat is a
   // backend request; a whole directory's worth at once is a burst.
   it('stats one entry at a time', async () => {

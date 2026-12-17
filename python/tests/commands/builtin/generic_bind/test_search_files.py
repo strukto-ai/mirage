@@ -469,6 +469,51 @@ async def test_search_keeps_files_without_matches_when_needed(
     assert db.listings
 
 
+@pytest.mark.parametrize(
+    "flags, use_index",
+    [
+        ("-a --files-without-match", True),
+        ("-a -c --include-zero", True),
+        ("--text --count-matches --include-zero", True),
+        ("-a --no-text --files-without-match", False),
+        ("-a --binary -c --include-zero", False),
+        ("-a -v -c --include-zero", False),
+    ],
+)
+async def test_rg_text_mode_keeps_misses_without_reading_them(
+    flags: str, use_index: bool
+) -> None:
+    db = IndexedSQLiteVFS()
+    ordinary = SQLiteVFS()
+    for vfs in (db, ordinary):
+        vfs.db.executemany(
+            "INSERT INTO documents VALUES (?, ?)",
+            [
+                ("nul-hit", "Transcript\0Transcript\n"),
+                ("nul-miss", "\0nothing\n"),
+                ("empty", ""),
+            ],
+        )
+        vfs.db.execute(FIXTURE["indexSql"])
+        # Binary extensions need a real read even when the index omits them.
+        vfs.db.execute(
+            "INSERT INTO documents VALUES ('payload.bin', 'Transcript')"
+        )
+    command = f"rg --sort path {flags} Transcript /db"
+    result = await _shell(db, command)
+    assert result == await _shell(ordinary, command)
+    assert result[1:] == ("", 0)
+    assert db.listings == ["", "child"]
+    if use_index:
+        assert db.searches == [("/db", ("Transcript",), False, False)]
+        # FTS also returns child/b, whose lowercase transcript fails rg.
+        assert sorted(db.yielded) == ["a", "child/b", "nul-hit"]
+        assert db.reads == ["payload.bin"]
+    else:
+        assert not db.searches and not db.legacy
+        assert "nul-miss" in db.reads
+
+
 async def test_decline_falls_back_to_legacy_but_empty_results_do_not() -> None:
     db = IndexedSQLiteVFS(decline=True)
     assert await _shell(db, CASES["rg"]) == await _shell(
