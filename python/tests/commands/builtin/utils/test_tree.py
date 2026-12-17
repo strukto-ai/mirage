@@ -12,14 +12,20 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import errno
 import posixpath
+from contextlib import aclosing
 from dataclasses import replace
 
 import pytest
 
 from mirage.cache.index import NULL_INDEX
-from mirage.commands.builtin.utils.tree import WalkBudget, tree_walk
+from mirage.commands.builtin.utils.tree import (
+    SiblingReads,
+    WalkBudget,
+    tree_walk,
+)
 from mirage.errors.fs import enotdir, enotsup, walk_declined
 from mirage.errors.types import WalkLimitError
 from mirage.types import FileStat, FileType, MountMode, PathSpec
@@ -551,3 +557,33 @@ async def test_a_directory_the_mount_cannot_list_is_the_walks_to_report(
             )
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_first_directory_does_not_wait_for_a_stalled_sibling():
+    mount = _Mount()
+    stalled = asyncio.Event()
+    closed = asyncio.Event()
+
+    async def read(path, *, level=False):
+        assert level
+        if path.virtual == "/m":
+            return {name: FileStat(name=name, type=DIR) for name in "ab"}
+        if path.virtual == "/m/b":
+            stalled.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                closed.set()
+        await stalled.wait()
+        return {"leaf": FileStat(name="leaf", type=FILE)}
+
+    async with aclosing(SiblingReads(lambda _: 2)) as reads:
+        listing, _ = tree_walk(
+            read, mount.readdir, mount.stat, False, reads=reads
+        )
+        await listing(PathSpec.from_str_path("/m"))
+        assert await asyncio.wait_for(
+            listing(PathSpec.from_str_path("/m/a")), 1
+        ) == ["/m/a/leaf"]
+    assert closed.is_set()

@@ -22,7 +22,12 @@ from mirage.commands.builtin.utils.paths import (
     stat_or_enoent,
     vfs_stat_path,
 )
-from mirage.commands.builtin.utils.tree import ReadTree, WalkBudget, tree_walk
+from mirage.commands.builtin.utils.tree import (
+    ReadTree,
+    SiblingReads,
+    WalkBudget,
+    tree_walk,
+)
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import OPERAND
@@ -523,6 +528,9 @@ async def find_generic(
 
             budget = WalkBudget(search, mounts)
             reached: dict[str, tuple[int, ...]] = {}
+            reads = SiblingReads(
+                mounts.concurrent_reads if batch and mounts else None
+            )
             list_dir, entry_stat = (
                 shared
                 if shared is not None
@@ -531,9 +539,7 @@ async def find_generic(
                     readdir,
                     stat,
                     False,
-                    concurrent_reads=mounts.concurrent_reads
-                    if mounts
-                    else None,
+                    reads=reads,
                 )
             )
             walked = walk_find(
@@ -555,7 +561,7 @@ async def find_generic(
             # GNU names a directory it may not open in the walk's own
             # order, after the directory's own row, and exits 1 like a
             # start point it could not read.
-            async with aclosing(walked) as runs:
+            async with aclosing(reads), aclosing(walked) as runs:
                 async for keys in runs:
                     rows = [
                         (

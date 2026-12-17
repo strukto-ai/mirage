@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import { describe, expect, it, vi } from 'vitest'
+import { treeWalk } from '../commands/builtin/utils/tree.ts'
 import { CLI, CLIHandler } from '../commands/cli/types.ts'
 import { CommandSpec } from '../commands/spec/types.ts'
 import { searchScope } from '../core/slug_tree/search.ts'
@@ -84,6 +85,52 @@ vi.mock('../utils/async_context.ts', async (importOriginal) => {
     },
   }
 })
+
+it.each([1, 2])(
+  'settles listings on a shared caller stack before leaving a walk of width %i',
+  async (width) => {
+    const [held, release] = gate()
+    const [started, start] = gate()
+    const stop = new AbortController()
+    const before = currentCaller().fileSignal
+    const [list] = treeWalk(
+      async (path) => {
+        if (path.virtual === (width === 1 ? '/m/a' : '/m/b')) {
+          start()
+          await held
+        }
+        const names = path.virtual === '/m' ? ['a', 'b'] : []
+        return new Map(
+          names.map((name) => [name, new FileStat({ name, type: FileType.DIRECTORY })]),
+        )
+      },
+      () => Promise.resolve([]),
+      () => Promise.resolve(null),
+      false,
+      stop.signal,
+      undefined,
+      undefined,
+      () => width,
+    )
+    try {
+      await list(PathSpec.fromStrPath('/m'))
+      const first = list(PathSpec.fromStrPath('/m/a'))
+      await started
+      stop.abort()
+      expect(currentCaller().fileSignal).toBe(before)
+      const pending = new Promise<string>((resolve) =>
+        setTimeout(() => {
+          resolve('pending')
+        }, 0),
+      )
+      expect(await Promise.race([first, pending])).toBe('pending')
+      release()
+      await expect(first).rejects.toThrow()
+    } finally {
+      release()
+    }
+  },
+)
 
 /** A promise released by hand, for holding one run live inside another. */
 function gate(): [Promise<void>, () => void] {

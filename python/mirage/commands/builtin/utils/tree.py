@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import logging
 from collections import deque
 from collections.abc import Awaitable, Callable
@@ -19,7 +20,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from mirage.commands.errors import UsageError
-from mirage.concurrency.limiter import bounded_map
 from mirage.errors.classify import classify
 from mirage.errors.types import (
     FsCondition,
@@ -387,7 +387,24 @@ def _answerable(path: PathSpec) -> bool:
 
 
 DirectoryLevel = tuple[dict[str, FileStat], list[str]] | None
-LevelOutcome = DirectoryLevel | Exception
+LevelOutcome = asyncio.Task[DirectoryLevel]
+
+
+@dataclass
+class SiblingReads:
+    """One walk owns every outstanding sibling, including on early exit."""
+
+    width: Callable[[str], int] | None
+    pending: dict[str, LevelOutcome] = field(default_factory=dict)
+
+    async def aclose(self) -> None:
+        if self.pending:
+            for task in self.pending.values():
+                task.cancel()
+            await asyncio.gather(
+                *self.pending.values(), return_exceptions=True
+            )
+            self.pending.clear()
 
 
 async def _level(
@@ -435,7 +452,7 @@ def tree_walk(
     *,
     subtree_limit: int | None = None,
     listing_for: Callable[[PathSpec], list[str] | None] | None = None,
-    concurrent_reads: Callable[[str], int] | None = None,
+    reads: SiblingReads | None = None,
 ) -> tuple[WalkCall, WalkCall]:
     """A walk's ``readdir`` and ``stat``, answered from the mount's
     ``read_tree``.
@@ -473,7 +490,7 @@ def tree_walk(
             that releases completed subtrees.
         listing_for (Callable | None): supply a listing after completed
             subtrees are released. None requests the ordinary walk.
-        concurrent_reads: sibling window for a depth-limited walk that
+        reads: sibling window for a depth-limited walk that
             visits every directory in name order.
     """
     if read_tree is None and listing_for is None:
@@ -481,7 +498,7 @@ def tree_walk(
     roots: dict[str, tuple[dict[str, FileStat], dict[str, list[str]]]] = {}
     levels: dict[str, DirectoryLevel] = {}
     siblings: dict[str, deque[str]] = {}
-    pending: dict[str, LevelOutcome] = {}
+    concurrent_reads = reads.width if reads else None
     asked: set[str] = set()
     ancestors: list[str] = []
     budget = YieldBudget()
@@ -501,39 +518,26 @@ def tree_walk(
         virtual = path.virtual.rstrip("/") or "/"
         parent = virtual.rpartition("/")[0] or "/"
         left = siblings.get(parent)
-        if concurrent_reads is not None and left and left[0] == virtual:
-            width = min(len(left), concurrent_reads(virtual))
-            if limit is not None:
-                width = min(width, max(1, limit - 1))
-            batch = [left.popleft() for _ in range(max(1, width))]
-            if len(batch) > 1:
-
-                async def load(name: str) -> LevelOutcome:
+        if reads is not None and reads.width is not None:
+            if virtual in reads.pending:
+                return await reads.pending.pop(virtual)
+            if left and left[0] == virtual:
+                left.popleft()
+                # Deeper levels share the same window with outstanding siblings.
+                room = reads.width(virtual) - len(reads.pending) - 1
+                if limit is not None:
+                    room = min(room, limit - 2)
+                for _ in range(min(room, len(left))):
+                    name = left.popleft()
                     spec = PathSpec(
                         virtual=name,
                         directory=name,
                         resolved=False,
                         vfs_path=name.strip("/"),
                     )
-                    try:
-                        return await _level(read, spec, limit)
-                    except Exception as exc:
-                        return exc
-
-                # Charge the walk and report failures only as it enters each
-                # sibling, regardless of which listing finished first.
-                pending.update(
-                    zip(
-                        batch,
-                        await bounded_map(batch, load, width),
-                        strict=True,
+                    reads.pending[name] = asyncio.create_task(
+                        _level(read, spec, limit)
                     )
-                )
-        if virtual in pending:
-            result = pending.pop(virtual)
-            if isinstance(result, Exception):
-                raise result
-            return result
         return await _level(read, path, limit)
 
     async def tree_readdir(
