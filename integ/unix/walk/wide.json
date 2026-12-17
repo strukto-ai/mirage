@@ -1,0 +1,32 @@
+{
+  "cases": [
+    {
+      "id": "walk_past_its_row_window_lists_every_entry",
+      "seq": 16100278,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "sql-folder"
+      ],
+      "session_profiles": {
+        "wide": {
+          "command_limits": {
+            "@all": {
+              "walk_limit": -1
+            }
+          }
+        }
+      },
+      "session": "wide",
+      "command": "(d=/data; [ -d /work ] && d=/work; cd $d && mkdir -p fwide/a fwide/b fwide/c && for x in a b c; do seq 1400 | split -l 1 -a 4 -d - fwide/$x/f; done && find fwide | wc -l && find fwide -type d | wc -l && ls -R fwide | md5sum && du -a fwide | wc -l && grep -rlE '7$' fwide | wc -l && rg -l '7$' fwide | wc -l && tree fwide | tail -n 1 && tar -cf - fwide | tar -tf - | wc -l && find fwide -type f -exec cat {} + | sort | md5sum && find fwide -type f -execdir echo {} + | wc -l && find fwide -type f -print0 | xargs -0 md5sum | sort | md5sum && cp -r fwide fcopy && find fcopy -type f | wc -l && zip -qr fwide.zip fwide && unzip -l fwide.zip | tail -n 1 && chmod -R g+w fwide && find fwide -perm -g+w | wc -l; rm -rf fwide fcopy fwide.zip)",
+      "expect": {
+        "exit": 0,
+        "stdout": "4204\n4\n61ec94be8335d38e2294f5a0493dd314  -\n4204\n420\n420\n4 directories, 4200 files\n4204\nfe28777e5e60cd7729ee7e0e02010ba8  -\n3\n0556083d7ddef5901c2c45f7a6b1cb5c  -\n4200\n    17679                     4204 files\n4204\n",
+        "stderr": ""
+      }
+    }
+  ]
+}
