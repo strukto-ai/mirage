@@ -580,9 +580,9 @@ class BaseVFS:
         a line window when requested.
         Preserve line endings and count a final unterminated line.
         ``first_lines=0`` asks for each file's stat alone: a row without
-        a stat answers nothing. An override accepting
-        ``inline_bytes: int | None`` is told the most bytes the batch
-        keeps; a row past them is dropped and its file read again.
+        a stat answers nothing. An override that accepts
+        ``inline_bytes: int | None`` gets the batch's byte budget; rows
+        past it are dropped and read again.
 
         Args:
             paths (Sequence[PathSpec]): requested files on this mount.

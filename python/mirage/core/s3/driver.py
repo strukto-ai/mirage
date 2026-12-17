@@ -203,13 +203,12 @@ async def _head(conn: S3Conn, key: str) -> ObjectMeta | None:
 
 
 def meta_of(resp: dict[str, Any], size: int) -> ObjectMeta:
-    """What a HEAD or GET response says of its object, as ``stat``
-    reports it.
+    """The object metadata in a HEAD or GET response.
 
     Args:
         resp (dict[str, Any]): the head_object or get_object response.
-        size (int): the object's whole size, which the ``ContentLength``
-            of a ranged GET does not give.
+        size (int): the whole object's size; a ranged GET's
+            ``ContentLength`` covers only the range.
     """
     etag_raw = _etag_of(resp)
     return ObjectMeta(

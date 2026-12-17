@@ -12,6 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-# The bytes a batch read takes from one end of a file for a line window:
-# as many as tail reads from the end of a file at a time.
+# Bytes a batch read fetches from one end of a file for head or tail, the
+# same chunk size tail uses.
 LINE_WINDOW = 16 * 1024

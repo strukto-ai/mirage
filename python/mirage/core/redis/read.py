@@ -99,18 +99,15 @@ async def read_many(
     last_lines: int | None,
     inline_bytes: int | None,
 ) -> AsyncIterator[FileRead]:
-    """Several files' bytes, line windows or stats, as
-    ``BaseVFS.read_many`` asks, in two round trips whatever their number,
-    fetching no byte a row does not keep: their stats (``key_stats``),
-    then, for the files those size within what is left of
-    ``inline_bytes``, either their bytes (``RedisStore.get_files``) or a
-    ``LINE_WINDOW`` slice from the end a line window needs, with the
-    value's length read in the same step (``RedisStore.get_windows``); a
-    file whose length changed since its stat is left out. The second is
-    not sent when nothing fits, and a stat needs only the first. A path
-    that holds no bytes (an empty file, a directory, a missing or
-    misplaced name) is left to the ordinary lookup, which tells them
-    apart.
+    """Read many files for ``BaseVFS.read_many`` in two round trips,
+    fetching only bytes a row keeps.
+
+    The first gets every stat (``key_stats``); a stat request stops
+    there. The second reads the files that fit in ``inline_bytes``:
+    whole values (``RedisStore.get_files``) or a ``LINE_WINDOW`` slice
+    with the value's length (``RedisStore.get_windows``). A file that
+    changed since its stat is skipped. Empty files, directories and
+    missing paths are left to the ordinary read.
 
     Args:
         accessor (RedisAccessor): Redis accessor.

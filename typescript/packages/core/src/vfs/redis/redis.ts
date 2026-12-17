@@ -158,11 +158,11 @@ export class RedisVFS extends BaseVFS {
     paths: readonly PathSpec[],
     options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
   ): BatchStream<FileRead> {
-    // One whole file is read as fast on its own, where a file too large for
-    // the batch costs no round trip for its stat.
-    // A store built before getWindows existed cannot batch line windows.
     const whole = options.firstLines === undefined && options.lastLines === undefined
+    // A single whole file reads as fast alone, and a file too big for the
+    // batch then costs no stat round trip.
     if (whole && paths.length < 2) return null
+    // A custom store without getWindows cannot batch line windows.
     if (!whole && options.firstLines !== 0 && this.store.getWindows === undefined) return null
     return redisReadMany(this.accessor, paths, options)
   }

@@ -94,17 +94,14 @@ export async function batchRead(
 }
 
 /**
- * Several files' bytes, line windows or stats, as `BaseVFS.readMany` asks, in
- * two round trips whatever their number (the Worker store sends one more per
- * 500 keys), fetching no byte a row does not keep: their stats (`keyStats`),
- * then, for the files those size within what is left of `inlineBytes`, either
- * their bytes (`RedisStoreLike.getFiles`) or a `LINE_WINDOW` slice from the end
- * a line window needs, with the value's length read in the same step
- * (`RedisStoreLike.getWindows`); a file whose length changed since its stat is
- * left out. The second is not sent when nothing fits, and a stat needs only the
- * first. A path that holds no bytes (an empty file, a directory, a missing or
- * misplaced name) is left to the ordinary lookup, which tells them apart.
- * Mirrors Python's `read_many`.
+ * Read many files for `BaseVFS.readMany` in two round trips, fetching only
+ * bytes a row keeps. The first gets every stat (`keyStats`); a stat request
+ * stops there. The second reads the files that fit in `inlineBytes`: whole
+ * values (`RedisStoreLike.getFiles`) or a `LINE_WINDOW` slice with the value's
+ * length (`RedisStoreLike.getWindows`). The Worker store adds a round trip per
+ * 500 keys. A file that changed since its stat is skipped. Empty files,
+ * directories and missing paths are left to the ordinary read. Mirrors
+ * Python's `read_many`.
  */
 export async function* readMany(
   accessor: RedisAccessor,

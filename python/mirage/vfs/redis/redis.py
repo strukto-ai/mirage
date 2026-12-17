@@ -132,8 +132,8 @@ class RedisVFS(BaseVFS):
         last_lines: int | None = None,
         inline_bytes: int | None = None,
     ) -> BatchStream[FileRead]:
-        # One whole file is read as fast on its own, where a file too
-        # large for the batch costs no round trip for its stat.
+        # A single whole file reads as fast alone, and a file too big for
+        # the batch then costs no stat round trip.
         if first_lines is None and last_lines is None and len(paths) < 2:
             return None
         return _read_many(

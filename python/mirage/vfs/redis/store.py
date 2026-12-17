@@ -143,15 +143,13 @@ class RedisStore:
     async def get_windows(
         self, paths: list[str], offset: int, size: int
     ) -> list[tuple[int, bytes]]:
-        """Each file's length and the same byte window of it, in one
-        round trip that reads both together (``READ_WINDOWS_SCRIPT``), so
-        the length describes the bytes: ``size`` bytes from ``offset``,
-        which counts back from the end when negative. A missing key
-        answers length 0.
+        """Each file's length and a byte range of it, read together in
+        one round trip so they match. A missing key has length 0.
 
         Args:
             paths (list[str]): mount-relative paths of the files.
-            offset (int): first byte of each window.
+            offset (int): first byte of the range; negative counts from
+                the end.
             size (int): how many bytes, more than zero.
         """
         if not paths:

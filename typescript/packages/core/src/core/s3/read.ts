@@ -109,14 +109,12 @@ export async function read(
 }
 
 /**
- * Several objects' line windows or stats, as `BaseVFS.readMany` asks, at most
- * `BATCH_READS` requests at a time and never more than the mount's
- * `concurrentReads`, fetching no byte a row does not keep. A line window
- * reserves `LINE_WINDOW` bytes of `inlineBytes` before a ranged GET from the
- * end it needs, and gives back what the lines do not keep. A stat is a HEAD. A
- * key no object holds (most are directories), the mount root, a path spelled
- * as a directory, an object a window does not cover and a failed request are
- * left out for the ordinary read, which tells them apart. One of `firstLines`
+ * Read many objects' line windows or stats for `BaseVFS.readMany`, fetching
+ * only bytes a row keeps. A stat is one HEAD. A line window reserves
+ * `LINE_WINDOW` bytes of `inlineBytes`, makes one ranged GET, and returns what
+ * the lines don't use. Up to `BATCH_READS` requests run at once, never more
+ * than `concurrentReads`. Directories, the mount root, objects a window can't
+ * cover and failed requests are left to the ordinary read. One of `firstLines`
  * and `lastLines` is set. Mirrors Python's `read_many`.
  */
 export async function* readMany(
@@ -229,9 +227,9 @@ export async function* readMany(
 }
 
 /**
- * What a failed request's error is called: its code or name when that is a
- * short token (`ERROR_CODE`), else its type, never its message, which a store
- * may fill with the key or a credential. Mirrors Python's `_error_name`.
+ * The name to log for a failed request: its code or name if that is a short
+ * token (`ERROR_CODE`), else its type. Never the message, which may hold a key
+ * or a credential. Mirrors Python's `_error_name`.
  */
 function errorName(err: unknown): string {
   const e = err as { name?: unknown; Code?: unknown } | null
@@ -242,9 +240,9 @@ function errorName(err: unknown): string {
 }
 
 /**
- * The whole object's size from a ranged GET's response: the total its
- * `ContentRange` names, or its length when the store sent the whole object,
- * which it may only when that fits in `LINE_WINDOW`; null otherwise. Mirrors
+ * The whole object's size from a ranged GET's response: the total in
+ * `ContentRange`, or the body length when the store sent the whole object
+ * (only possible if it fits in `LINE_WINDOW`). Null otherwise. Mirrors
  * Python's `_object_size`.
  */
 function objectSize(resp: { ContentRange?: string; ContentLength?: number }): number | null {

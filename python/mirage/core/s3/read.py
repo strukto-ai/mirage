@@ -129,17 +129,15 @@ async def read_many(
     inline_bytes: int | None,
     concurrent_reads: int,
 ) -> AsyncIterator[FileRead]:
-    """Several objects' line windows or stats, as ``BaseVFS.read_many``
-    asks, at most ``BATCH_READS`` requests at a time and never more than
-    the mount's ``concurrent_reads``, fetching no byte a row does not
-    keep.
+    """Read many objects' line windows or stats for
+    ``BaseVFS.read_many``, fetching only bytes a row keeps.
 
-    A line window reserves ``LINE_WINDOW`` bytes of ``inline_bytes``
-    before a ranged GET from the end it needs, and gives back what the
-    lines do not keep. A stat is a HEAD. A key no object holds (most are
-    directories), the mount root, a path spelled as a directory, an
-    object a window does not cover and a failed request are left out for
-    the ordinary read, which tells them apart.
+    A stat is one HEAD. A line window reserves ``LINE_WINDOW`` bytes of
+    ``inline_bytes``, makes one ranged GET, and returns what the lines
+    don't use. Up to ``BATCH_READS`` requests run at once, never more
+    than ``concurrent_reads``. Directories, the mount root, objects a
+    window can't cover and failed requests are left to the ordinary
+    read.
 
     Args:
         accessor (S3Accessor): S3 accessor.
@@ -147,8 +145,8 @@ async def read_many(
         first_lines (int | None): only the first N lines; 0 for the stat.
         last_lines (int | None): only the last N lines. One of
             ``first_lines`` and ``last_lines`` is set.
-        inline_bytes (int | None): the most bytes the rows keep
-            together, None for no bound.
+        inline_bytes (int | None): byte budget for all rows, None for
+            no limit.
         concurrent_reads (int): the most requests the mount sends at
             once.
     """
@@ -271,9 +269,9 @@ async def read_many(
 
 
 def _error_name(exc: BaseException) -> str:
-    """What a failed request's error is called: its code when that is a
-    short token (``ERROR_CODE``), else its type, never its message, which
-    a store may fill with the key or a credential.
+    """The name to log for a failed request: its error code if that is
+    a short token (``ERROR_CODE``), else its type. Never the message,
+    which may hold a key or a credential.
 
     Args:
         exc (BaseException): the error.
@@ -288,9 +286,9 @@ def _error_name(exc: BaseException) -> str:
 
 def _object_size(resp: dict[str, Any]) -> int | None:
     """The whole object's size from a ranged GET's response: the total
-    its ``ContentRange`` names, or its length when the store sent the
-    whole object, which it may only when that fits in ``LINE_WINDOW``;
-    None otherwise.
+    in ``ContentRange``, or the body length when the store sent the
+    whole object (only possible if it fits in ``LINE_WINDOW``). None
+    otherwise.
 
     Args:
         resp (dict[str, Any]): the get_object response.

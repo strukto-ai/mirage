@@ -42,7 +42,7 @@ export async function provesDirectory<A extends Accessor, C>(
   }
 }
 
-/** The stat of the object a point lookup found at `rawPath`. Mirrors Python's `object_stat`. */
+/** Build the stat of the object found at `rawPath`. Mirrors Python's `object_stat`. */
 export function objectStat(rawPath: string, meta: ObjectMeta): FileStat {
   return new FileStat({
     name: gnuBasename(rawPath),

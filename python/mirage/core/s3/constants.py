@@ -52,10 +52,10 @@ MD5_ETAG_STORES = frozenset(
     {"s3", "r2", "gcs", "minio", "ceph", "digitalocean", "wasabi"}
 )
 
-# An S3 error code a debug line may carry: a short token, never free text
-# a gateway could fill with a URL or a credential.
+# An S3 error code safe to log: a short token, not free text that could
+# hold a URL or a credential.
 ERROR_CODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.]{0,63}")
 
-# How many requests a batch read has in flight at once, at most: sixteen
-# line windows reserve a quarter of the bytes one batch keeps.
+# Most requests a batch read sends at once: 16 line windows reserve a
+# quarter of the batch's byte budget.
 BATCH_READS = 16

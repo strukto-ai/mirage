@@ -52,11 +52,11 @@ async def proves_directory(
 
 
 def object_stat(path: str, meta: ObjectMeta) -> FileStat:
-    """The stat of the object a point lookup found at ``path``.
+    """Build the stat of the object found at ``path``.
 
     Args:
         path (str): the object's path below the mount.
-        meta (ObjectMeta): what the lookup answered.
+        meta (ObjectMeta): the object's metadata.
     """
     return FileStat(
         name=path.rstrip("/").rsplit("/", 1)[-1],

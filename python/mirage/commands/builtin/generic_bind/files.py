@@ -376,8 +376,8 @@ class ReadAhead:
                 run.names.append(path.virtual)
 
     def answered(self, names: Iterable[str]) -> None:
-        """Take files a batch read answers out of the operands, so reads
-        ahead of the others fetch none of them again.
+        """Drop files the batch already answered, so read-ahead skips
+        them.
 
         Args:
             names (Iterable[str]): the files' virtual paths.

@@ -556,8 +556,8 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * firstLines or lastLines requests just that many lines, preserving
    * line endings and counting a final unterminated line. `firstLines: 0`
    * asks for each file's stat alone: a row without a stat answers nothing.
-   * `inlineBytes` is the most bytes the batch keeps; a row past them is
-   * dropped and its file read again.
+   * `inlineBytes` is the batch's byte budget; rows past it are dropped and
+   * read again.
    */
   readMany(
     _paths: readonly PathSpec[],

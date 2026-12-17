@@ -3213,10 +3213,9 @@ class MountEntry:
 
         A request for no lines asks for each file's stat alone, so it
         leaves out a path whose stat the stored listings answer, and is
-        not sent when they answer every one. A whole read leaves out a
-        file the stored listings size past what is left of the bytes the
-        batch keeps, which the VFS is told (``inline_bytes``) when its
-        ``read_many`` takes them.
+        not sent when they answer every one. A whole read skips files
+        the stored listings size past the remaining budget; the VFS gets
+        that budget as ``inline_bytes`` if its ``read_many`` accepts it.
 
         Args:
             paths (list[str]): admitted virtual files.
@@ -3270,8 +3269,7 @@ class MountEntry:
             return await self._framed(collect)
 
     async def _listed_size(self, scope: PathSpec) -> int | None:
-        """The size the stored listings give the file at ``scope``, None
-        when they give none.
+        """The file's size from the stored listings, or None.
 
         Args:
             scope (PathSpec): the path, keyed below the mount.

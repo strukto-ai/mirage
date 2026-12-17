@@ -134,9 +134,9 @@ export class S3VFS extends BaseVFS<S3Accessor> {
     paths: readonly PathSpec[],
     options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
   ): BatchStream<FileRead> {
-    // A presigned GET carries no Range. A whole object's size is unknown until
-    // its GET answers, so one too large for the batch would be fetched for
-    // nothing.
+    // A presigned GET carries no Range. Whole reads are declined: the size
+    // comes only with the GET (or an extra HEAD), so a file too big for the
+    // batch would download for nothing.
     if (this.presigned) return null
     if (options.firstLines === undefined && options.lastLines === undefined) return null
     return s3ReadMany(this.accessor, paths, options, this.concurrentReads)

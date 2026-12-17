@@ -2687,8 +2687,8 @@ export class MountEntry {
    * Collect only requested answers while the mount is held. A request for no
    * lines asks for each file's stat alone, so it leaves out a path whose stat
    * the stored listings answer, and is not sent when they answer every one. A
-   * whole read leaves out a file the stored listings size past what is left of
-   * the bytes the batch keeps, which the VFS is told (`inlineBytes`).
+   * whole read skips files the stored listings size past the remaining budget;
+   * the VFS gets that budget as `inlineBytes`.
    */
   async readMany(
     paths: readonly string[],
@@ -2723,10 +2723,7 @@ export class MountEntry {
     })
   }
 
-  /**
-   * The size the stored listings give the file at `scope`, null when they
-   * give none. Mirrors Python's `_listed_size`.
-   */
+  /** The file's size from the stored listings, or null. Mirrors Python's `_listed_size`. */
   private async listedSize(scope: PathSpec): Promise<number | null> {
     if (!this.lists) return null
     try {

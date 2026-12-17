@@ -54,11 +54,9 @@ export interface RedisStoreLike {
     room: number | null,
   ): Promise<(Uint8Array | null)[]>
   /**
-   * Each file's length and the same byte window of it, in one round trip that
-   * reads both together (`READ_WINDOWS_SCRIPT`), so the length describes the
-   * bytes: `size` bytes from `offset`, which counts back from the end when
-   * negative. A missing key answers length 0. Optional: a store without it
-   * gets no batched line windows.
+   * Each file's length and a byte range of it, read together in one round trip
+   * so they match. `offset` counts from the end when negative. A missing key
+   * has length 0. Optional: without it, line windows are not batched.
    */
   getWindows?(
     paths: readonly string[],

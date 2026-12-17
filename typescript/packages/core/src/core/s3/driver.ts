@@ -192,9 +192,9 @@ async function head(conn: S3Conn, key: string): Promise<ObjectMeta | null> {
 }
 
 /**
- * What a HEAD or GET response says of its object, as `stat` reports it; `size`
- * is the whole object's, which the `ContentLength` of a ranged GET does not
- * give. Mirrors Python's `meta_of`.
+ * The object metadata in a HEAD or GET response. `size` is the whole object's;
+ * a ranged GET's `ContentLength` covers only the range. Mirrors Python's
+ * `meta_of`.
  */
 export function metaOf(
   resp: { LastModified?: Date; ETag?: string; VersionId?: string },

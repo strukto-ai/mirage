@@ -46,7 +46,7 @@ from mirage.core.s3.truncate import truncate as _truncate
 from mirage.core.s3.unlink import unlink as _unlink
 from mirage.core.s3.write import replace as _replace
 from mirage.core.s3.write import write as _write
-from mirage.errors.fs import MissingPathError, eisdir, exdev
+from mirage.errors.fs import eisdir, exdev
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileRead, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS
@@ -160,9 +160,10 @@ class S3VFS(BaseVFS):
         first_lines: int | None = None,
         last_lines: int | None = None,
         inline_bytes: int | None = None,
-    ) -> BatchStream[FileRead | MissingPathError]:
-        # A whole object's size is unknown until its GET answers, so one
-        # too large for the batch would be fetched for nothing.
+    ) -> BatchStream[FileRead]:
+        # Whole reads are declined: the size comes only with the GET (or
+        # an extra HEAD), so a file too big for the batch would download
+        # for nothing.
         if first_lines is None and last_lines is None:
             return None
         return _read_many(

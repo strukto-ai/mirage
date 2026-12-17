@@ -16,14 +16,14 @@ NEWLINE = b"\n"
 
 
 def leading_lines(data: bytes, n: int, whole: bool) -> bytes | None:
-    """A file's first ``n`` lines, endings kept, out of its first bytes;
-    None when they run past ``data``.
+    """The first ``n`` lines of ``data``, newlines kept, or None if
+    ``data`` ends before them.
 
     Args:
-        data (bytes): the file's first bytes.
+        data (bytes): the start of a file.
         n (int): how many lines.
-        whole (bool): whether ``data`` is the whole file, so a final
-            line without a newline ends it.
+        whole (bool): ``data`` is the whole file, so a last line without
+            a newline still counts.
     """
     end = 0
     for _ in range(n):
@@ -35,14 +35,13 @@ def leading_lines(data: bytes, n: int, whole: bool) -> bytes | None:
 
 
 def trailing_lines(data: bytes, n: int, whole: bool) -> bytes | None:
-    """A file's last ``n`` lines, endings kept, out of its last bytes;
-    None when they start before ``data``. A final line without a newline
-    counts as a line.
+    """The last ``n`` lines of ``data``, newlines kept, or None if they
+    start before ``data``. A last line without a newline counts.
 
     Args:
-        data (bytes): the file's last bytes.
+        data (bytes): the end of a file.
         n (int): how many lines.
-        whole (bool): whether ``data`` is the whole file.
+        whole (bool): ``data`` is the whole file.
     """
     if n == 0:
         return b""

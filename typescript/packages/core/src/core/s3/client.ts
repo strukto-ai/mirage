@@ -120,10 +120,9 @@ export function isConditionLost(err: unknown): boolean {
 }
 
 /**
- * Stop a GET's body that will not be read, whichever stream the transport
- * gave: Node's `destroy()`, a web stream's `cancel()`, or the browser
- * client's generator `return()`. Releasing it alone would leave the rest of
- * the object downloading.
+ * Cancel a GET body that won't be read, so the rest of the object stops
+ * downloading. Handles Node streams (`destroy()`), web streams (`cancel()`)
+ * and the browser client's generator (`return()`).
  */
 export async function discardBody(body: unknown): Promise<void> {
   const b = body as {

@@ -347,8 +347,7 @@ export class ReadAhead {
   }
 
   /**
-   * Take files a batch read answers out of the operands, so reads ahead of the
-   * others fetch none of them again.
+   * Drop files the batch already answered, so read-ahead skips them.
    *
    * @param names the files' virtual paths.
    */

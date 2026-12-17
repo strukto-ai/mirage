@@ -48,9 +48,9 @@ end
 return out
 """
 
-# Each key's length and one byte window of its value, read together so the
-# length describes the bytes: ARGV[1] and ARGV[2] are the window's first and
-# last byte, counted from the end when negative.
+# Each key's length and a byte range of its value, read in one step so they
+# match. ARGV[1] and ARGV[2] are the first and last byte; negative counts
+# from the end.
 READ_WINDOWS_SCRIPT = """
 local first = tonumber(ARGV[1])
 local last = tonumber(ARGV[2])

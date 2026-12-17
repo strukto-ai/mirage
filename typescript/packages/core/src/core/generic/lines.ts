@@ -15,9 +15,9 @@
 const NEWLINE = 0x0a
 
 /**
- * A file's first `n` lines, endings kept, out of its first bytes; null when
- * they run past `data`. `whole` says `data` is the whole file, so a final line
- * without a newline ends it. Mirrors Python's `leading_lines`.
+ * The first `n` lines of `data`, newlines kept, or null if `data` ends before
+ * them. When `whole`, `data` is the whole file and a last line without a
+ * newline still counts. Mirrors Python's `leading_lines`.
  */
 export function leadingLines(data: Uint8Array, n: number, whole: boolean): Uint8Array | null {
   let end = 0
@@ -30,9 +30,9 @@ export function leadingLines(data: Uint8Array, n: number, whole: boolean): Uint8
 }
 
 /**
- * A file's last `n` lines, endings kept, out of its last bytes; null when
- * they start before `data`. A final line without a newline counts as a line;
- * `whole` says `data` is the whole file. Mirrors Python's `trailing_lines`.
+ * The last `n` lines of `data`, newlines kept, or null if they start before
+ * `data`. A last line without a newline counts; `whole` means `data` is the
+ * whole file. Mirrors Python's `trailing_lines`.
  */
 export function trailingLines(data: Uint8Array, n: number, whole: boolean): Uint8Array | null {
   if (n === 0) return new Uint8Array()
