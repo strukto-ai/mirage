@@ -21,6 +21,8 @@ TS_ROOT = REPO / "typescript"
 ROOT_MANIFEST = TS_ROOT / "package.json"
 PACKAGES = TS_ROOT / "packages"
 LEG_PREFIX = "test:leg:"
+REST_CONFIG = "vitest.rest.config.ts"
+REST_COMMAND = f"vitest run --config {REST_CONFIG}"
 FILTER = re.compile(r"--filter(?:=|\s+)(\S+)")
 MATRIX_REF = re.compile(r"matrix\.([A-Za-z_][A-Za-z0-9_-]*)")
 

@@ -14,7 +14,7 @@
 
 import { MountMode } from '@struktoai/mirage-core/types'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Workspace } from '../../workspace.ts'
 import { serve } from '../../../../core/tests/fixtures/simworld_server.ts'
 import { DropboxAccount, TOKEN } from '../../../tests/vfs/fixtures/dropbox.ts'
@@ -24,6 +24,7 @@ const ENC = new TextEncoder()
 const DEC = new TextDecoder()
 const WRITES = ['upload', 'delete_v2', 'move_v2', 'copy_v2', 'create_folder_v2']
 
+let origin: string
 let dbx: DropboxAccount
 let ws: Workspace
 
@@ -52,8 +53,12 @@ function folded(value: unknown): unknown {
   return typeof value === 'string' && value.startsWith('/') ? value.toLowerCase() : value
 }
 
+beforeAll(async () => {
+  origin = await serve('dropbox')
+})
+
 beforeEach(async () => {
-  dbx = new DropboxAccount(await serve('dropbox'))
+  dbx = new DropboxAccount(origin)
   await dbx.put('/f', ENC.encode('one\n'))
   await dbx.run.recordRequests()
   ws = await workspace()

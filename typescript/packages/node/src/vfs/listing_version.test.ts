@@ -16,7 +16,7 @@ import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type * as UtilsModule from '../core/disk/utils.ts'
 import { ListingCheckStore } from '@struktoai/mirage-core/cache/index/ram'
 import type { FileStat } from '@struktoai/mirage-core/types'
@@ -63,8 +63,11 @@ interface Harness {
   checks?: number
 }
 
+let githubOrigin: string
+let hfHubOrigin: string
+
 async function githubHarness(): Promise<Harness> {
-  const repo = new GitHubRepo(await serve('github'))
+  const repo = new GitHubRepo(githubOrigin)
   await repo.create({ 'docs/sub/a.txt': 'a\n', 'top.txt': 't\n' })
   const vfs = await buildVfs('github', {
     token: TOKEN,
@@ -88,7 +91,7 @@ async function githubHarness(): Promise<Harness> {
 
 function hfHarness(name: string, segment: string): () => Promise<Harness> {
   return async () => {
-    const repo = await madeRepo(await serve('hf-hub'), segment)
+    const repo = await madeRepo(hfHubOrigin, segment)
     await repo.commit({ 'docs/sub/a.txt': 'a\n', 'top.txt': 't\n' })
     await repo.run.recordRequests()
     const vfs = await buildVfs(name, repo.config())
@@ -261,6 +264,11 @@ describe('listing version declarations', () => {
 })
 
 describe('a declarer checks what its fill stored', () => {
+  beforeAll(async () => {
+    githubOrigin = await serve('github')
+    hfHubOrigin = await serve('hf-hub')
+  })
+
   afterEach(() => {
     vi.restoreAllMocks()
     vi.mocked(diskUtils.readEntries).mockReset()

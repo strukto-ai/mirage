@@ -204,7 +204,10 @@ export interface BuildAppOptions {
    * config key, else files under the mirage home.
    */
   resourceStore?: ResourceStore
-  /** Loopback HTTP port for E2B. Undefined reads `MIRAGE_E2B_PORT`. False disables the listener. */
+  /**
+   * Loopback HTTP port for E2B. Zero selects an ephemeral port.
+   * Undefined reads `MIRAGE_E2B_PORT`. False disables the listener.
+   */
   e2bPort?: number | false
 }
 
@@ -375,7 +378,12 @@ export function buildApp(options: BuildAppOptions = {}) {
   const startedAt = Date.now() / 1000
   const authConfig = options.authConfig ?? resolveAuthConfig()
   const check = authenticator(authConfig)
-  const e2bPort = options.e2bPort === false ? undefined : resolveE2bPort(options.e2bPort)
+  const e2bPort =
+    options.e2bPort === false
+      ? undefined
+      : options.e2bPort === 0
+        ? 0
+        : resolveE2bPort(options.e2bPort)
   const stateRoot = stateRootPath(options.stateRoot)
   const host: ServerHost = {
     Workspace,

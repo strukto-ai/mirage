@@ -13,7 +13,7 @@ import { abortable } from '@struktoai/mirage-core/utils/abort'
 import { RAMWorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/ram'
 import { DiskRecordClient, DiskWorkspaceStateStore } from '@struktoai/mirage-node'
 import { SignJWT } from 'jose'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, assert, describe, expect, it, vi } from 'vitest'
 import { buildApp, type BuildAppOptions, type MirageApp } from '../app.ts'
 import { AuthMode, type AuthConfig } from '../auth/config.ts'
 import { SandboxFiles } from '../e2b/files.ts'
@@ -216,13 +216,10 @@ async function reservePort() {
 
 describe('E2B listener', () => {
   it('isolates both live HTTP surfaces while sharing sandbox workspaces', async () => {
-    const { socket, port } = await reservePort()
-    socket.close()
-    await once(socket, 'close')
-    vi.stubEnv('MIRAGE_E2B_PORT', String(port))
     const stateRoot = await mkdtemp(join(tmpdir(), 'mirage-e2b-listener-'))
     stateRoots.push(stateRoot)
     const app = buildApp({
+      e2bPort: 0,
       authConfig: { mode: AuthMode.Token, bearerToken: API_KEY['x-api-key'] },
       resourceStore: memoryResourceStore(),
       stateRoot,
@@ -233,7 +230,10 @@ describe('E2B listener', () => {
     expect(app.e2b?.server.listening).toBe(false)
 
     const native = await app.listen({ host: '127.0.0.1', port: 0 })
-    const e2b = `http://127.0.0.1:${String(port)}`
+    const address = app.e2b?.server.address()
+    assert(address && typeof address !== 'string', 'missing E2B TCP address')
+    expect(address.port).toBeGreaterThan(0)
+    const e2b = `http://127.0.0.1:${String(address.port)}`
     const post = (origin: string, headers: Record<string, string>) =>
       fetch(origin + CREATE, {
         method: 'POST',

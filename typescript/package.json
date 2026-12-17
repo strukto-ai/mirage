@@ -6,10 +6,13 @@
   "scripts": {
     "build": "pnpm -r --filter './packages/*' build",
     "test": "pnpm -r --filter './packages/*' test",
-    "test:leg:core-1": "pnpm -r --fail-if-no-match --filter @struktoai/mirage-core run test --shard=1/2",
-    "test:leg:core-2": "pnpm -r --fail-if-no-match --filter @struktoai/mirage-core run test --shard=2/2",
-    "test:leg:cli": "pnpm -r --fail-if-no-match --filter @struktoai/mirage-cli --filter @struktoai/mirage-server --filter @struktoai/mirage-cloudflare run test",
-    "test:leg:rest": "pnpm -r --fail-if-no-match --filter @struktoai/mirage-node --filter @struktoai/mirage-openai-agents --filter @struktoai/mirage-langchain --filter @struktoai/mirage-pi --filter @struktoai/mirage-pi-durable --filter @struktoai/mirage-vercel --filter @struktoai/mirage-mastra --filter @struktoai/mirage-claude-agent-sdk --filter @struktoai/mirage-claude-managed-agents --filter @struktoai/mirage-browser --filter @struktoai/mirage-dsh --filter @struktoai/mirage-opencode run test",
+    "test:leg:core-1": "pnpm -r --fail-if-no-match --filter @struktoai/mirage-core run test --shard=1/4",
+    "test:leg:core-2": "pnpm -r --fail-if-no-match --filter @struktoai/mirage-core run test --shard=2/4",
+    "test:leg:core-3": "pnpm -r --fail-if-no-match --filter @struktoai/mirage-core run test --shard=3/4",
+    "test:leg:core-4": "pnpm -r --fail-if-no-match --filter @struktoai/mirage-core run test --shard=4/4",
+    "test:leg:cli": "pnpm -r --fail-if-no-match --filter @struktoai/mirage-cli --filter @struktoai/mirage-cloudflare run test",
+    "test:leg:server": "pnpm -r --fail-if-no-match --filter @struktoai/mirage-server run test",
+    "test:leg:rest": "vitest run --config vitest.rest.config.ts",
     "typecheck": "pnpm -r --filter './packages/*' --filter './scripts' typecheck",
     "lint": "pnpm lint:quickjs && eslint .",
     "lint:fix": "pnpm lint:quickjs --fix && eslint . --fix",
@@ -21,6 +24,20 @@
     "release": "pnpm build && changeset publish",
     "mirage": "node packages/cli/dist/bin/mirage.js"
   },
+  "restPackages": [
+    "node",
+    "openai-agents",
+    "langchain",
+    "pi",
+    "pi-durable",
+    "vercel",
+    "mastra",
+    "claude-agent-sdk",
+    "claude-managed-agents",
+    "browser",
+    "dsh",
+    "opencode"
+  ],
   "pnpm": {
     "requiredScripts": [
       "test"
@@ -125,6 +142,7 @@
     "oxfmt": "^0.71.0",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.0.0",
-    "typescript7": "npm:typescript@7.0.2"
+    "typescript7": "npm:typescript@7.0.2",
+    "vitest": "4.1.12"
   }
 }

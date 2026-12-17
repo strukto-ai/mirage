@@ -19,17 +19,14 @@ import { V8_FLAGS } from './tests/fixtures/v8_flags.ts'
 
 export default defineConfig({
   test: {
+    coverage: { include: ['src/**/*.ts'] },
     // A console line lost as a worker ends fails no run.
     onUnhandledError,
     // A pyodide worker thread's wasm wrappers abort no fork (v8_flags.ts).
     execArgv: V8_FLAGS,
-    // Where a test file finds the run's fakes; it starts none itself.
     globalSetup: ['tests/fixtures/simworld_server_setup.ts'],
-    // A file's beforeAll waits for its fake, which `serve`
-    // (tests/fixtures/simworld_server.ts) gives 20 s to start: a cold tsx start under
-    // coverage on a loaded 4-core runner can pass vitest's 10 s default, which
-    // ended the hook before `serve` could start the fake or say why it failed.
-    hookTimeout: 30_000,
+    // The first fake request can wait up to a minute for a cold launcher.
+    hookTimeout: 65_000,
     // vitest's default leaves one CPU to its main process, which only
     // transforms and reports, so on a 4-core runner a quarter of this, the
     // longest test leg, sat idle.

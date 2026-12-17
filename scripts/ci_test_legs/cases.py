@@ -15,14 +15,22 @@
 import dataclasses
 from typing import Any
 
-from audits import audit, audit_gates, audit_invocation, audit_packages
+from audits import (
+    audit,
+    audit_gates,
+    audit_invocation,
+    audit_packages,
+    audit_rest_config,
+    audit_rest_inventory,
+)
+from constants import REST_COMMAND
 
 CORE = "@struktoai/mirage-core"
 NODE = "@struktoai/mirage-node"
 DSH = "@struktoai/mirage-dsh"
 BOTH = {CORE, NODE}
 AB = ["a", "b"]
-MATRIX = {"node-version": ["24"], "leg": ["core", "cli"]}
+MATRIX = {"node-version": ["24"], "leg": ["core", "cli", "server"]}
 LIVE = "pnpm run test:leg:${{ matrix.leg }}"
 
 
@@ -57,6 +65,7 @@ class LegCase(Fixture):
     """
 
     scripts: dict[str, str]
+    rest: tuple[str, ...] = ()
     declared: list[str] = dataclasses.field(default_factory=AB.copy)
     tested: set[str] = dataclasses.field(default_factory=BOTH.copy)
     known: set[str] = dataclasses.field(default_factory=BOTH.copy)
@@ -67,7 +76,9 @@ class LegCase(Fixture):
         Returns:
             Every refusal `audit` produced for this fixture.
         """
-        return audit(self.scripts, self.declared, self.tested, self.known)
+        return audit(
+            self.scripts, self.declared, self.tested, self.known, self.rest
+        )
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -98,14 +109,16 @@ class InvocationCase(Fixture):
         Returns:
             Every refusal `audit_invocation` produced for this fixture.
         """
-        return audit_invocation(self.job)
+        problems, _ = audit_invocation(self.job)
+        return problems
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class PackageCase(Fixture):
     """Workspace members, against whether each declares a `test` script."""
 
-    members: dict[str, bool]
+    members: dict[str, str | None]
+    rest: tuple[str, ...] = ()
 
     def problems(self) -> list[str]:
         """Audit the members for a missing `test` script.
@@ -113,11 +126,91 @@ class PackageCase(Fixture):
         Returns:
             Every refusal `audit_packages` produced for this fixture.
         """
-        return audit_packages(self.members)
+        return audit_packages(self.members, self.rest)
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class ConfigCase(Fixture):
+    """Overrides to a shared Vitest config and one standalone package."""
+
+    shared: dict[str, Any] = dataclasses.field(default_factory=dict)
+    package: dict[str, Any] = dataclasses.field(default_factory=dict)
+
+    def problems(self) -> list[str]:
+        """Check the resolved settings for lost execution requirements.
+
+        Returns:
+            Every refusal from the configuration audit.
+        """
+        base = {
+            "isolate": True,
+            "globalSetup": [],
+            "environment": "node",
+            "testTimeout": 5000,
+            "hookTimeout": 10000,
+        }
+        return audit_rest_config(
+            {
+                **base,
+                "coverage.include": ["packages/node/src/**/*.ts"],
+                "globalSetup": ["simworld.ts"],
+                "testTimeout": 15000,
+                "hookTimeout": 65000,
+                **self.shared,
+            },
+            {"node": {**base, **self.package}},
+        )
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class InventoryCase(Fixture):
+    """Test files collected by package configs and the shared config."""
+
+    standalone: list[str]
+    consolidated: list[str]
+
+    def problems(self) -> list[str]:
+        """Compare the file inventories.
+
+        Returns:
+            Every refusal `audit_rest_inventory` produced for this fixture.
+        """
+        return audit_rest_inventory(self.standalone, self.consolidated)
 
 
 CLEAN = {"a": f"--filter {CORE} run test", "b": f"--filter {NODE} run test"}
+WORKSPACE = {**CLEAN, "b": REST_COMMAND}
 LEG_CASES = (
+    LegCase(name="shared workspace", scripts=WORKSPACE, rest=(NODE,)),
+    LegCase(
+        name="workspace misses a package",
+        scripts=WORKSPACE,
+        expect="claimed by no leg",
+    ),
+    LegCase(
+        name="workspace repeats a package",
+        scripts=WORKSPACE,
+        rest=(NODE, NODE),
+        expect="more than once",
+    ),
+    LegCase(
+        name="workspace overlaps a filtered leg",
+        scripts=WORKSPACE,
+        rest=(CORE, NODE),
+        expect="more than one leg",
+    ),
+    LegCase(
+        name="workspace command narrows the collection",
+        scripts={**CLEAN, "b": f"{REST_COMMAND} --project=shared"},
+        rest=(NODE,),
+        expect="claimed by no leg",
+    ),
+    LegCase(
+        name="rest script filters test names",
+        scripts={**CLEAN, "b": f"{REST_COMMAND} --testNamePattern=none"},
+        rest=(NODE,),
+        expect="restPackages requires exactly",
+    ),
     LegCase(name="clean table", scripts=CLEAN),
     LegCase(
         name="package claimed by no leg",
@@ -187,7 +280,25 @@ SHARDED = {
     "b": f"--filter {CORE} run test --shard=2/2",
     "c": f"--filter {NODE} run test",
 }
+CORE_SHARDS = {
+    f"core-{index}": f"pnpm -r --filter {CORE} run test --shard={index}/4"
+    for index in range(1, 5)
+}
+FOUR_SHARDS = {**CORE_SHARDS, "rest": REST_COMMAND}
 SHARD_CASES = (
+    LegCase(
+        name="four core shards and a consolidated leg",
+        scripts=FOUR_SHARDS,
+        declared=list(FOUR_SHARDS),
+        rest=(NODE,),
+    ),
+    LegCase(
+        name="core's fourth shard is absent",
+        scripts=FOUR_SHARDS,
+        declared=[leg for leg in FOUR_SHARDS if leg != "core-4"],
+        rest=(NODE,),
+        expect="every shard exactly once",
+    ),
     LegCase(
         name="complete shards and an unsharded package",
         scripts=SHARDED,
@@ -275,8 +386,11 @@ SHARD_CASES = (
 GATE_CASES = (
     GateCase(
         name="every gated key is set",
-        include=[{"leg": "cli", "typecheck": True}],
-        gated=TYPECHECK,
+        include=[
+            {"leg": "cli", "typecheck": True},
+            {"leg": "server", "examples": True},
+        ],
+        gated={**TYPECHECK, **EXAMPLES},
     ),
     GateCase(
         name="a gated key no include row sets",
@@ -306,6 +420,65 @@ GATE_CASES = (
 
 DEAD = "no step runs"
 INVOCATION_CASES = (
+    InvocationCase(
+        name="implicit run with coverage arguments",
+        job={
+            "steps": [
+                {
+                    "run": LIVE.replace(" run ", " ")
+                    + " --coverage.enabled --coverage.reporter=json"
+                    " --coverage.include='src/**/*.ts'"
+                }
+            ]
+        },
+    ),
+    *(
+        InvocationCase(
+            name=f"workflow filters the leg: {args}",
+            job={"steps": [{"run": f"{LIVE} --coverage.enabled {args}"}]},
+            expect="only coverage options",
+        )
+        for args in (
+            '-t "one test"',
+            "--testNamePattern=none",
+            "--exclude=src/**",
+            "--changed",
+            "--project=node",
+            "--shard=1/2",
+            "--bail",
+            "src/only.test.ts",
+            "|| true",
+            "--coverage.enabled;true",
+            "--coverage.exclude=ignored# --testNamePattern=none",
+            "# --testNamePattern=none",
+        )
+    ),
+    InvocationCase(
+        name="multiline leg invocation",
+        job={
+            "steps": [
+                {
+                    "run": f"{LIVE} --coverage.enabled \\\n  --testNamePattern=none"
+                }
+            ]
+        },
+        expect="single line",
+    ),
+    InvocationCase(
+        name="bad shell quoting",
+        job={"steps": [{"run": LIVE + " 'oops"}]},
+        expect="invalid leg invocation",
+    ),
+    InvocationCase(
+        name="two leg invocations",
+        job={"steps": [{"run": LIVE}, {"run": LIVE}]},
+        expect="multiple live",
+    ),
+    InvocationCase(
+        name="hardcoded leg with matrix in comment",
+        job={"steps": [{"run": "pnpm run test:leg:rest # " + LIVE}]},
+        expect=DEAD,
+    ),
     InvocationCase(
         name="a step runs the selected leg", job={"steps": [{"run": LIVE}]}
     ),
@@ -353,12 +526,96 @@ INVOCATION_CASES = (
 
 PACKAGE_CASES = (
     PackageCase(
-        name="every package has a test", members={"a": True, "b": True}
+        name="rest bypasses the package generator",
+        members={"a": "node embed.mjs && vitest run"},
+        rest=("a",),
+        expect="requires exactly",
+    ),
+    PackageCase(
+        name="every package has a test",
+        members={"a": "build && vitest run", "b": "vitest run"},
+        rest=("b",),
     ),
     PackageCase(
         name="a package with no test script",
-        members={"a": True, "b": False},
+        members={"a": "vitest run", "b": None},
         expect="declares no `test` script",
+    ),
+)
+
+CONFIG_CASES = (
+    ConfigCase(name="shared lazy setup and longer deadlines"),
+    *(
+        ConfigCase(name=f"rest changes {key}", shared={key: value}, expect=key)
+        for key, value in (
+            ("testNamePattern", "/never/"),
+            ("isolate", False),
+            ("passWithNoTests", True),
+            ("changed", True),
+            ("shard", {"index": 1, "count": 2}),
+            ("projects", ["subset"]),
+            ("related", ["file.ts"]),
+            ("project", ["node"]),
+            ("tagsFilter", ["fast"]),
+            ("standalone", True),
+            ("bail", 1),
+            ("dangerouslyIgnoreUnhandledErrors", True),
+            ("coverage.include", ["packages/browser/src/**/*.ts"]),
+        )
+    ),
+    *(
+        ConfigCase(
+            name=f"rest loses standalone {key}",
+            package={key: value},
+            expect=key,
+        )
+        for key, value in (
+            ("coverage.include", ["src/**/*.ts", "lib/**/*.ts"]),
+            ("coverage.exclude", ["src/skip.ts"]),
+            ("setupFiles", ["setup.ts"]),
+            ("environment", "jsdom"),
+            ("fileParallelism", False),
+            ("env", {"EXTRA": "1"}),
+            ("testNamePattern", "/only/"),
+            ("globalSetup", ["other.ts"]),
+            ("testTimeout", 20000),
+            ("hookTimeout", 70000),
+        )
+    ),
+)
+
+NODE_TEST = "packages/node/src/index.test.ts"
+DSH_TEST = "packages/dsh/src/text.test.ts"
+CORE_TEST = "packages/core/src/types.test.ts"
+INVENTORY_CASES = (
+    InventoryCase(
+        name="same files in a different order",
+        standalone=[NODE_TEST, DSH_TEST],
+        consolidated=[DSH_TEST, NODE_TEST],
+    ),
+    InventoryCase(
+        name="a listed package loses a test",
+        standalone=[NODE_TEST, DSH_TEST],
+        consolidated=[NODE_TEST],
+        expect=f"rest omits {DSH_TEST}",
+    ),
+    InventoryCase(
+        name="the shared config pulls in a file from the core leg",
+        standalone=[NODE_TEST, DSH_TEST],
+        consolidated=[NODE_TEST, DSH_TEST, CORE_TEST],
+        expect=f"rest includes unexpected file {CORE_TEST}",
+    ),
+    InventoryCase(
+        name="two shared projects collect the same test file",
+        standalone=[NODE_TEST, DSH_TEST],
+        consolidated=[NODE_TEST, DSH_TEST, DSH_TEST],
+        expect=f"rest collects {DSH_TEST} 2 times",
+    ),
+    InventoryCase(
+        name="the same duplicate appears in both inventories",
+        standalone=[NODE_TEST, DSH_TEST, DSH_TEST],
+        consolidated=[NODE_TEST, DSH_TEST, DSH_TEST],
+        expect=f"standalone collection collects {DSH_TEST} 2 times",
     ),
 )
 
@@ -368,4 +625,6 @@ GROUPS: tuple[tuple[str, tuple[Fixture, ...]], ...] = (
     ("matrix gates", GATE_CASES),
     ("invocation", INVOCATION_CASES),
     ("packages", PACKAGE_CASES),
+    ("rest config", CONFIG_CASES),
+    ("rest inventory", INVENTORY_CASES),
 )

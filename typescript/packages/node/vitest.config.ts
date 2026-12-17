@@ -27,13 +27,9 @@ export default mergeConfig(
       // Vitest's 5s default is sized for pure computation, and the first Redis
       // test in a file was already marginal under the full 200-file run.
       testTimeout: 15_000,
-      // Where a test file finds the run's fakes; it starts none itself.
       globalSetup: ['../core/tests/fixtures/simworld_server_setup.ts'],
-      // A file's beforeAll waits for its fake, which `serve`
-      // (../core/tests/fixtures/simworld_server.ts) gives 20 s to start: a cold tsx
-      // start on a loaded runner can pass vitest's 10 s default, which ended
-      // the hook before `serve` could start the fake or say why it failed.
-      hookTimeout: 30_000,
+      // The first fake request can wait up to a minute for a cold launcher.
+      hookTimeout: 65_000,
     },
   }),
 )

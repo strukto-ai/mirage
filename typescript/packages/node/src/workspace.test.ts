@@ -16,7 +16,7 @@ import { chmodSync, statSync, writeFileSync } from 'node:fs'
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { MountCore } from '@struktoai/mirage-core/mount/core'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { MountMode, PathSpec, ReadPolicy, WritePolicy } from '@struktoai/mirage-core/types'
@@ -174,11 +174,17 @@ describe('@struktoai/mirage-node Workspace disk metadata', () => {
   })
 })
 
+let githubOrigin: string
+
+beforeAll(async () => {
+  githubOrigin = await serve('github')
+})
+
 // A fresh github mount lists the tree once, then pays one check of the head
 // per command while nothing changes, and one check plus one walk after a
 // change outside mirage.
 it('checks a fresh github mount by its head once per command', async () => {
-  const repo = new GitHubRepo(await serve('github'))
+  const repo = new GitHubRepo(githubOrigin)
   await repo.create({ 'docs/a.txt': 'a\n', 'docs/b.txt': 'b\n' })
   const vfs = await buildVfs('github', {
     token: TOKEN,
