@@ -878,4 +878,24 @@ describe('the tests and actions find gained', () => {
     const expr = parseFind(['-daystart', '-mtime', '0']).bind([], now, { TZ: 'UTC' })
     expect(expr.mtimeMax).toBe(midnight)
   })
+
+  it('stops the reading at a batched command wider than the line', () => {
+    // findutils 4.10 refuses it while it parses: the references and
+    // warnings typed before it are read, the words after it are not.
+    const fit = 'find: cannot fit single argument within argument list size limit'
+    const batch = ['-exec', 'echo', 'aaaa', '{}', '+']
+    expect(parseFind(batch, false, 10).refusal()).toBeNull()
+    expect(parseFind(batch).refusal()).toBeNull()
+    expect(parseFind(['-exec', 'echo', 'aaaa', '{}', ';'], false, 1).refusal()).toBeNull()
+    const parsed = parseFind(
+      ['-newer', 'r', '-printf', '\\q', ...batch, '-newer', 's', '-bogus'],
+      false,
+      9,
+    )
+    expect(parsed.refusal()).toEqual(
+      new UsageError(`find: warning: unrecognized escape \`\\q'\n${fit}`, 1),
+    )
+    expect(parsed.refusal()?.exitCode).toBe(1)
+    expect(parsed.newer).toEqual(['r'])
+  })
 })

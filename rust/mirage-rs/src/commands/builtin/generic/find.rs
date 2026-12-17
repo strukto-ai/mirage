@@ -160,6 +160,11 @@ type Fail = Vec<u8>;
 /// The option that says the line runs under a UTF-8 locale, where a word a
 /// diagnostic quotes goes between `‘` and `’`.
 const UTF8: &str = "utf8";
+/// The option that gives the bytes one command line holds, each word and
+/// its NUL: a batched `-exec` whose own words exceed it is refused where it
+/// is read, as the reference refuses it while it parses.
+const WIDTH: &str = "width";
+const CANNOT_FIT: &str = "find: cannot fit single argument within argument list size limit";
 
 fn say(parts: &[&[u8]]) -> Fail {
     parts.concat()
@@ -223,24 +228,30 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
         .any(|window| window == needle)
 }
 
-/// The words typed, and whether the line runs under a UTF-8 locale.
-fn words(options: &[Typed]) -> Result<(Vec<Vec<u8>>, bool), StreamError> {
+/// The words typed, whether the line runs under a UTF-8 locale, and the
+/// bytes one command line holds, if the host gave them.
+type Words = (Vec<Vec<u8>>, bool, Option<usize>);
+
+fn words(options: &[Typed]) -> Result<Words, StreamError> {
     let mut argv = Vec::new();
     let mut utf8 = false;
+    let mut width = None;
     for (name, raw) in options {
         if name == OPERAND {
             argv.push(raw.clone());
         } else if name == UTF8 {
             utf8 = true;
+        } else if name == WIDTH {
+            width = Some(byte_text(raw).parse().map_err(|_| unknown("find", name))?);
         } else {
             return Err(unknown("find", name));
         }
     }
-    Ok((argv, utf8))
+    Ok((argv, utf8, width))
 }
 
 pub(crate) fn layout(options: &[Typed]) -> Result<Values, StreamError> {
-    let (argv, _) = words(options)?;
+    let (argv, _, _) = words(options)?;
     let mut values = Values::new();
     values.insert("start".to_owned(), json!(start_of(&argv)));
     values.insert("spans".to_owned(), json!(exec_spans(&argv)));
@@ -248,9 +259,9 @@ pub(crate) fn layout(options: &[Typed]) -> Result<Values, StreamError> {
 }
 
 pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
-    let (argv, utf8) = words(options)?;
+    let (argv, utf8, width) = words(options)?;
     let start = start_of(&argv);
-    let parsed = Parser::new(&argv[start..], utf8).run()?;
+    let parsed = Parser::new(&argv[start..], utf8, width).run()?;
     let mut values = parsed.values();
     values.insert("start".to_owned(), json!(start));
     Ok(values)
@@ -655,6 +666,7 @@ struct Parsed {
     reached: usize,
     predicates: Vec<Vec<u8>>,
     warnings: Vec<Vec<u8>>,
+    refused: Option<Vec<u8>>,
 }
 
 impl Parsed {
@@ -723,6 +735,10 @@ impl Parsed {
             "warnings".to_owned(),
             Json::Array(self.warnings.iter().map(|w| json!(byte_text(w))).collect()),
         );
+        values.insert(
+            "refused".to_owned(),
+            json!(self.refused.as_deref().map(byte_text)),
+        );
         values
     }
 }
@@ -730,6 +746,8 @@ impl Parsed {
 struct Parser<'a> {
     tokens: &'a [Vec<u8>],
     utf8: bool,
+    width: Option<usize>,
+    oversized: bool,
     pos: usize,
     depth: usize,
     nested: usize,
@@ -754,10 +772,12 @@ struct Parser<'a> {
 }
 
 impl<'a> Parser<'a> {
-    fn new(tokens: &'a [Vec<u8>], utf8: bool) -> Self {
+    fn new(tokens: &'a [Vec<u8>], utf8: bool, width: Option<usize>) -> Self {
         Parser {
             tokens,
             utf8,
+            width,
+            oversized: false,
             pos: 0,
             depth: 0,
             nested: 0,
@@ -782,26 +802,14 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// The expression read, or the first word refused after the warnings
+    /// before it. An oversized batched command is refused only once the host
+    /// has read the `-newer` and `-samefile` references and the dates typed
+    /// before it, which the reference reads while it parses, so it comes
+    /// back as `refused` with what was read up to it.
     fn run(mut self) -> Result<Parsed, StreamError> {
-        match self.parse() {
-            Ok(tree) => Ok(Parsed {
-                reached: reached(&tree, self.actions.len()),
-                size: size_window(&tree),
-                tree,
-                maxdepth: self.maxdepth,
-                mindepth: self.mindepth,
-                uses_empty: self.uses_empty,
-                actions: self.actions,
-                newer: self.newer,
-                same: self.same,
-                dates: self.dates,
-                depth_first: self.depth_first,
-                follow: self.follow,
-                files0_from: self.files0_from,
-                files0_at: self.files0_at,
-                predicates: self.predicates,
-                warnings: self.warnings,
-            }),
+        let (tree, refused) = match self.parse() {
+            Ok(tree) => (tree, None),
             Err(message) => {
                 let mut shown: Vec<u8> = Vec::new();
                 for warning in &self.warnings {
@@ -809,9 +817,31 @@ impl<'a> Parser<'a> {
                     shown.push(b'\n');
                 }
                 shown.extend_from_slice(&message);
-                Err(StreamError::refusal(&shown, 1))
+                if !self.oversized {
+                    return Err(StreamError::refusal(&shown, 1));
+                }
+                (Node::True, Some(shown))
             }
-        }
+        };
+        Ok(Parsed {
+            reached: reached(&tree, self.actions.len()),
+            size: size_window(&tree),
+            tree,
+            maxdepth: self.maxdepth,
+            mindepth: self.mindepth,
+            uses_empty: self.uses_empty,
+            actions: self.actions,
+            newer: self.newer,
+            same: self.same,
+            dates: self.dates,
+            depth_first: self.depth_first,
+            follow: self.follow,
+            files0_from: self.files0_from,
+            files0_at: self.files0_at,
+            predicates: self.predicates,
+            warnings: self.warnings,
+            refused,
+        })
     }
 
     fn parse(&mut self) -> Result<Node, Fail> {
@@ -1300,6 +1330,15 @@ impl<'a> Parser<'a> {
                     word,
                     b" ... +",
                 ]));
+            }
+            let own: usize = argv
+                .iter()
+                .filter(|arg| *arg != PLACEHOLDER)
+                .map(|arg| arg.len() + 1)
+                .sum();
+            if self.width.is_some_and(|width| own > width) {
+                self.oversized = true;
+                return Err(text(CANNOT_FIT));
             }
         }
         Ok(Action::Exec {
@@ -2536,6 +2575,63 @@ mod tests {
         assert_eq!(
             parse(&["-printf", "%Tq"])["actions"][0]["parts"],
             json!([{"lit": "%q"}])
+        );
+    }
+
+    fn parse_within(tokens: &[&str], width: usize) -> Json {
+        let mut owned = tape(tokens);
+        owned.push((super::WIDTH, width.to_string().into_bytes()));
+        let options: Vec<(&str, &[u8])> = owned.iter().map(|(n, b)| (*n, b.as_slice())).collect();
+        scan("find", &options).expect("parsed")
+    }
+
+    #[test]
+    fn a_batched_command_wider_than_the_line_is_refused_where_it_is_read() {
+        // findutils 4.10 refuses it while it parses: the warnings and the
+        // references typed before it are read, nothing after it is.
+        let fit = "find: cannot fit single argument within argument list size limit";
+        let batch = ["-exec", "echo", "aaaa", "{}", "+"];
+        assert_eq!(parse_within(&batch, 10)["refused"], Json::Null);
+        assert_eq!(parse_within(&batch, 9)["refused"], json!(fit));
+        assert_eq!(parse(&batch)["refused"], Json::Null);
+        assert_eq!(
+            parse_within(&["-exec", "echo", "aaaa", "{}", ";"], 1)["refused"],
+            Json::Null
+        );
+        let read = parse_within(
+            &[
+                "-newer",
+                "r",
+                "-samefile",
+                "s",
+                "-newermt",
+                "nope",
+                "-printf",
+                "\\q",
+                "-execdir",
+                "echo",
+                "aaaa",
+                "{}",
+                "+",
+                "-newer",
+                "t",
+                "-perm",
+                "/000",
+                "-newermt",
+                "bad",
+                "-bogus",
+            ],
+            9,
+        );
+        let warned = "find: warning: unrecognized escape `\\q'";
+        assert_eq!(read["refused"], json!(format!("{warned}\n{fit}")));
+        assert_eq!(read["warnings"], json!([warned]));
+        assert_eq!(read["newer"], json!(["r"]));
+        assert_eq!(read["samefile"], json!([["s", 1]]));
+        assert_eq!(read["dates"], json!([["nope", 1, 1]]));
+        assert_eq!(
+            refuse(&["-exec", "echo", "x{}", "+", "-bogus"]),
+            "find: In '-exec ... {} +' the '{}' must appear by itself, but you specified 'x{}'"
         );
     }
 

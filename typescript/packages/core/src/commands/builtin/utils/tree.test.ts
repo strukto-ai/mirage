@@ -189,6 +189,33 @@ describe('treeWalk', () => {
     expect(mount.calls).toEqual([])
   })
 
+  it('lists a folder wider than WALK_ROWS whole from its level', async () => {
+    // A listing is one list, so the level of a folder wider than the window
+    // is read whole: every name is listed and each stat answered from it.
+    const calls: [string, number | undefined, boolean][] = []
+    const rows = new Map(
+      Array.from({ length: WALK_ROWS + 1 }, (_, i) => [
+        `f${String(i)}`,
+        new FileStat({ name: `f${String(i)}`, type: FILE, size: i }),
+      ]),
+    )
+    const mount = new Mount()
+    const readTree = (path: PathSpec, limit?: number, level = false) => {
+      calls.push([path.virtual, limit, level])
+      return Promise.resolve(level ? rows : null)
+    }
+    const [readdir, stat] = treeWalk(readTree, mount.readdir, mount.stat)
+    expect(await readdir(at('/m'))).toEqual(
+      Array.from({ length: WALK_ROWS + 1 }, (_, i) => `/m/f${String(i)}`),
+    )
+    expect((await stat(at(`/m/f${String(WALK_ROWS)}`))).size).toBe(WALK_ROWS)
+    expect(calls).toEqual([
+      ['/m', WALK_ROWS, false],
+      ['/m', undefined, true],
+    ])
+    expect(mount.calls).toEqual([])
+  })
+
   it('keeps every subtree whole for a walk that reads after it walks', async () => {
     // tar and zip read once the walk has planned the archive, and their
     // read-ahead follows the subtree each file lies in.
@@ -209,8 +236,8 @@ describe('treeWalk', () => {
     expect(calls).toEqual([['/m', undefined, false]])
   })
 
-  // Released with no subtreeLimit too: what a walk holds is bounded however
-  // large the tree.
+  // Released with no subtreeLimit too: what a walk holds grows with the
+  // folders on its path, not with the tree.
   it.each([undefined, 2])(
     'retains ancestor stats and releases completed directories in a depth-first walk (limit %s)',
     async (subtreeLimit) => {

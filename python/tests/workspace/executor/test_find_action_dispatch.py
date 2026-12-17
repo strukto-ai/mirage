@@ -985,6 +985,33 @@ async def test_a_name_with_no_room_in_an_empty_batch_ends_find():
 
 
 @pytest.mark.asyncio
+async def test_a_command_too_wide_for_the_line_is_refused_before_the_walk():
+    # findutils 4.10 refuses it while it parses: no start point is walked,
+    # so a missing one says nothing and a -print before it prints nothing,
+    # and only the references and warnings typed before it are read.
+    ws = _ws_two_mounts()
+    ws.create_session("s")
+    await ws.shell("touch /a/a1", session_id="s")
+    wide = (
+        "-exec sh -c : sh \"$(printf '%070000d' 0)\" "
+        "\"$(printf '%070000d' 0)\" {} +"
+    )
+    for line, stderr in [
+        (f"find /a/missing /a -print {wide}", _CANNOT_FIT),
+        (
+            f"find /a -printf '\\q' {wide} -printf '\\z' -bogus",
+            f"find: warning: unrecognized escape `\\q'\n{_CANNOT_FIT}",
+        ),
+        (
+            f"find /a -newer /a/missing {wide}",
+            "find: '/a/missing': No such file or directory\n",
+        ),
+        (f"find /a {wide} -newer /a/missing", _CANNOT_FIT),
+    ]:
+        assert await _run_line(ws, line) == ("", stderr, 1), line
+
+
+@pytest.mark.asyncio
 async def test_a_row_ls_cannot_list_ends_its_chain():
     # GNU find 4.9: a row -delete removed is `find: 'd/a.txt': No such
     # file or directory` at -ls, exit 1, and -print never runs for it.

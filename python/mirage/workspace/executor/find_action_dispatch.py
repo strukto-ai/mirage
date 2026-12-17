@@ -122,6 +122,24 @@ def exec_words(action: ExecAction, paths: list[str]) -> list[str]:
     return words
 
 
+def exec_width(session: SessionState | None) -> int:
+    """The bytes one batched ``-exec`` command line holds, each word and
+    its NUL, the command's own words included: 128 KiB, or what the
+    session's environment leaves of exec's 2 MiB, as the reference's find
+    fills it.
+
+    Args:
+        session (SessionState | None): the session the commands run under;
+            None counts no environment.
+    """
+    return min(
+        STANDARD_WIDTH,
+        EXEC_BYTES
+        - (0 if session is None else environment_bytes(session))
+        - UNUSED_BYTES,
+    )
+
+
 def _command_bytes(action: ExecAction) -> int:
     """The bytes a batched run's own words take of its command line,
     each with its NUL.
@@ -961,8 +979,9 @@ async def _apply_find_actions(
     command line is full, an ``-execdir`` batch also once a row from
     another directory comes, ahead of that row's actions, and what is left
     after the walk; a match too long for an empty batch ends find there
-    with exit 1, the batches still pending unrun, and a command whose own
-    words fill the line is refused before any row; an
+    with exit 1, the batches still pending unrun (a command whose own
+    words fill the line is refused as the line is parsed, before any
+    walk); an
     ``-ok`` or ``-okdir`` asks on stderr before each run (``ok_prompt``),
     reads the answer off find's own input (``ok_answer``) and runs only
     on a yes, with no standard input of its own, a no being false as a
@@ -1108,22 +1127,9 @@ async def _apply_find_actions(
     kept = bytearray()
     batches: dict[int, tuple[str | None, list[str], int]] = {}
     # A batched -exec runs once its words fill one command line, as the
-    # reference's do: each word and its NUL, within 128 KiB or what the
-    # environment leaves of exec's 2 MiB, the command's own words included.
-    width = min(
-        STANDARD_WIDTH,
-        EXEC_BYTES
-        - (0 if session is None else environment_bytes(session))
-        - UNUSED_BYTES,
-    )
-    if any(
-        isinstance(action, ExecAction)
-        and action.batch
-        and _command_bytes(action) > width
-        for action in expr.actions
-    ):
-        _refuse(io, _CANNOT_FIT)
-        return None
+    # reference's do; one whose own words do not fit was refused as the
+    # line was parsed.
+    width = exec_width(session)
     in_dirs = {
         position
         for position, action in enumerate(actions)

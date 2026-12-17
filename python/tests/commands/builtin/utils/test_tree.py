@@ -203,6 +203,30 @@ async def test_a_walk_holds_no_subtree_past_walk_rows():
 
 
 @pytest.mark.asyncio
+async def test_a_folder_wider_than_walk_rows_is_listed_whole_from_its_level():
+    # A listing is one list, so the level of a folder wider than the window
+    # is read whole: every name is listed and each stat answered from it.
+    calls = []
+    rows = {
+        f"f{i}": FileStat(name=f"f{i}", type=FILE, size=i)
+        for i in range(WALK_ROWS + 1)
+    }
+
+    async def read_tree(path, *, limit=None, level=False):
+        calls.append((path.virtual, limit, level))
+        return rows if level else None
+
+    mount = _Mount()
+    readdir, stat = tree_walk(read_tree, mount.readdir, mount.stat)
+    listed = await readdir(PathSpec.from_str_path("/m"))
+    assert listed == [f"/m/f{i}" for i in range(WALK_ROWS + 1)]
+    last = await stat(PathSpec.from_str_path(f"/m/f{WALK_ROWS}"))
+    assert last.size == WALK_ROWS
+    assert calls == [("/m", WALK_ROWS, False), ("/m", None, True)]
+    assert not mount.calls
+
+
+@pytest.mark.asyncio
 async def test_a_walk_that_reads_after_it_walks_keeps_its_subtrees_whole():
     # tar and zip read once the walk has planned the archive, and their
     # read-ahead follows the subtree each file lies in.
@@ -222,8 +246,8 @@ async def test_a_walk_that_reads_after_it_walks_keeps_its_subtrees_whole():
     assert calls == [("/m", None, False)]
 
 
-# Released with no subtree_limit too: what a walk holds is bounded
-# however large the tree.
+# Released with no subtree_limit too: what a walk holds grows with the
+# folders on its path, not with the tree.
 @pytest.mark.asyncio
 @pytest.mark.parametrize("subtree_limit", [None, 2])
 async def test_a_depth_first_walk_releases_only_completed_directories(

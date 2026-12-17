@@ -159,6 +159,7 @@ from mirage.workspace.executor.fanout import (
 )
 from mirage.workspace.executor.find_action_dispatch import (
     _apply_find_actions,
+    exec_width,
     open_find_files,
     run_listed_find,
 )
@@ -487,10 +488,14 @@ async def _bound_find(
     session = context.session
     try:
         utf8 = utf8_locale(env_snapshot(session))
-        parsed = parse_find(spelled_words(parts[1:]), utf8)
+        parsed = parse_find(
+            spelled_words(parts[1:]), utf8, exec_width(session)
+        )
         # Every -newer and -samefile reference is statted through the
         # dispatcher here, once, before the expression is bound; a date
-        # GNU refuses stops the stats at the references typed before it.
+        # GNU refuses stops the stats at the references typed before it,
+        # and a batched -exec too wide for the line stops the reading of
+        # the words there.
         bad_date = parsed.date_refusal()
         refs = (
             parsed.newer if bad_date is None else parsed.newer[: bad_date[0]]
@@ -537,6 +542,9 @@ async def _bound_find(
             return _failed(cmd_str, 1, missed[1])
         if bad_date is not None:
             raise bad_date[2]
+        too_wide = parsed.refusal()
+        if too_wide is not None:
+            raise too_wide
         # Only -L, the last of the leading options, or -follow has the
         # walk follow the links it meets; any other reads a link's own name.
         leading = [
