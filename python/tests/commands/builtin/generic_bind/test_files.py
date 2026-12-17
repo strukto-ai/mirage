@@ -571,6 +571,25 @@ async def test_subtree_answers_past_walk_rows_go_once_read_into():
 
 
 @pytest.mark.asyncio
+async def test_a_subtree_answer_past_its_limit_is_not_held():
+    # A cached index answers a bounded subtree read whole, which the walk
+    # declines, so the read-ahead holds no more of it than the walk does;
+    # an unbounded read (tar's) is held whatever its size.
+    row = FileStat(name="f", type=FileType.FILE, size=1)
+
+    async def inner(
+        name: str, path: PathSpec, **options: Any
+    ) -> tuple[Any, IOResult]:
+        return {f"f{i}": row for i in range(3)}, IOResult()
+
+    ahead = ReadAhead(inner, [])
+    await ahead.dispatch("read_tree", _path("/r/a"), limit=2)
+    await ahead.dispatch("read_tree", _path("/r/b"), limit=3)
+    await ahead.dispatch("read_tree", _path("/r/c"))
+    assert [tree.root for tree in ahead.trees] == ["/r/b", "/r/c"]
+
+
+@pytest.mark.asyncio
 async def test_an_operands_stat_goes_once_its_read_begins():
     # A batch sizes the files ahead of a read by their stats, so a command
     # naming many operands holds the stats of those it has yet to read.

@@ -570,6 +570,24 @@ it('drops a subtree answer past WALK_ROWS once the reads move into it', async ()
   expect(roots()).toEqual(['/r/b', '/r/c'])
 })
 
+// A cached index answers a bounded subtree read whole, which the walk declines,
+// so the read-ahead holds no more of it than the walk does; an unbounded read
+// (tar's) is held whatever its size.
+it('holds no subtree answer past the limit it was asked with', async () => {
+  const row = new FileStat({ name: 'f', type: FileType.FILE, size: 1 })
+  const inner: DispatchFn = () =>
+    Promise.resolve([
+      new Map(Array.from({ length: 3 }, (_, i) => [`f${String(i)}`, row] as const)),
+      new IOResult(),
+    ])
+  const ahead = new ReadAhead(inner, [])
+  await ahead.dispatch('read_tree', at('/r/a'), [], { limit: 2 })
+  await ahead.dispatch('read_tree', at('/r/b'), [], { limit: 3 })
+  await ahead.dispatch('read_tree', at('/r/c'))
+  const roots = (ahead as unknown as { trees: { root: string }[] }).trees.map((tree) => tree.root)
+  expect(roots).toEqual(['/r/b', '/r/c'])
+})
+
 // A batch sizes the files ahead of a read by their stats, so a command naming
 // many operands holds the stats of those it has yet to read.
 it("drops an operand's stat once its read begins", async () => {

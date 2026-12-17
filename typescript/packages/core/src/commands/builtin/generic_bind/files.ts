@@ -375,6 +375,7 @@ export class ReadAhead {
       warm?: boolean
       filetype?: string | null
       level?: boolean
+      limit?: number
     }
     if (
       name === 'read' &&
@@ -405,7 +406,10 @@ export class ReadAhead {
       const rows = answer[0] as Map<string, FileStat>
       if (asked.level === true) {
         this.keep(folder, listed(folder, rows))
-      } else {
+      } else if (asked.limit === undefined || asked.limit < 0 || rows.size <= asked.limit) {
+        // A store may answer a bounded subtree read whole (a cached index
+        // does); the walk declines an answer past its bound, so holding one
+        // would keep rows nothing reads.
         this.trees.push({ root: folder, rows, run: null })
         if (this.trees.length > LISTINGS) this.trees.shift()
         this.shed()

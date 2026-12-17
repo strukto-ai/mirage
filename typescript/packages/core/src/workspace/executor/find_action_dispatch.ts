@@ -548,6 +548,7 @@ function hasActions(expr: FindExpr): boolean {
 
 // The files -fprint names that are find's own streams, not files.
 const CANNOT_FORK = 'find: cannot fork: Resource temporarily unavailable\n'
+const CANNOT_FIT = 'find: cannot fit single argument within argument list size limit\n'
 const STDOUT = '/dev/stdout'
 const STDERR = '/dev/stderr'
 const NULL = '/dev/null'
@@ -735,8 +736,13 @@ function refuse(io: IOResult, line: Uint8Array): void {
  * `-print0`, `-printf`, `-delete`) sees only the matches every earlier
  * `-exec` accepted (`-exec grep -q x {} ";" -print`), and `-exec echo {}
  * ";" -print -exec echo again {} ";"` alternates the three per match. A
- * batched `-exec ... {} +` collects the match at its position and runs
- * once after the walk; an `-ok` or `-okdir` asks on stderr before each
+ * batched `-exec ... {} +` collects the match at its position and runs its
+ * batch once the command line is full, an `-execdir` batch also once a row
+ * from another directory comes, ahead of that row's actions, and what is
+ * left after the walk; a match too long for an empty batch ends find there
+ * with exit 1, the batches still pending unrun, and a command whose own
+ * words fill the line is refused before any row; an `-ok` or `-okdir` asks
+ * on stderr before each
  * run (`okPrompt`), reads the answer off find's own input (`okAnswer`)
  * and runs only on a yes, with no standard input of its own, a no being
  * false as a failing run is; a failing batch is find's exit 1, as is a row it
@@ -876,13 +882,26 @@ export async function applyFindActions(
   const actions: FindAction[] =
     expr.actions.length > 0 ? expr.actions.slice(0, expr.reached) : [{ kind: 'print' }]
   const caller = currentCaller()
-  const batches = new Map<number, [string | null, string[], number][]>()
+  const batches = new Map<number, [string | null, string[], number]>()
   // A batched -exec runs once its words fill one command line, as the
   // reference's do: each word and its NUL, within 128 KiB or what the
   // environment leaves of exec's 2 MiB, the command's own words included.
   const width = Math.min(
     STANDARD_WIDTH,
     EXEC_BYTES - (session === null ? 0 : environmentBytes(session)) - UNUSED_BYTES,
+  )
+  if (
+    expr.actions.some(
+      (action) => action.kind === 'exec' && action.batch && commandBytes(action) > width,
+    )
+  ) {
+    refuse(io, encodeText(CANNOT_FIT))
+    return null
+  }
+  const inDirs = new Set(
+    [...actions.entries()]
+      .filter(([, action]) => action.kind === 'exec' && action.batch && action.inDir === true)
+      .map(([position]) => position),
   )
   const sinks = new Map<string, Uint8Array[]>((expr.files ?? []).map((file) => [file, []]))
   const held: [Channel, Uint8Array[]][] = []
@@ -942,11 +961,52 @@ export async function applyFindActions(
       put(Channel.STDERR, await materialize(run.stderr))
     }
   }
+  async function* batch(position: number): AsyncGenerator<Uint8Array> {
+    const pending = batches.get(position)
+    const action = actions[position]
+    if (pending === undefined || action?.kind !== 'exec' || executeFn === undefined) return
+    batches.delete(position)
+    signal?.throwIfAborted()
+    const [where, paths] = pending
+    const run = await runExec(
+      executeFn,
+      session,
+      registry,
+      cwd,
+      statPath,
+      links,
+      action,
+      paths,
+      once,
+      where,
+      signal,
+      expr.utf8,
+      options.sink,
+      options.processes ?? null,
+    )
+    try {
+      yield* ran(run)
+    } finally {
+      // A batch the reader cut short died of SIGPIPE, which fails find as
+      // any failing batch does.
+      failed ||= run.exitCode !== 0
+    }
+  }
   async function* walk(): AsyncGenerator<Uint8Array> {
     walked = true
+    let stopped = false
     for (const [match, base, places] of matches) {
       signal?.throwIfAborted()
       const path = match.rawPath || match.virtual
+      if (inDirs.size > 0) {
+        // The reference runs a directory's -execdir batch as its walk leaves
+        // the directory, ahead of the next row's actions.
+        const [here] = execDir(path)
+        for (const position of [...inDirs].sort((a, b) => a - b)) {
+          const pending = batches.get(position)
+          if (pending !== undefined && pending[0] !== here) yield* batch(position)
+        }
+      }
       // A row runs the actions its evaluation reached; one that names none
       // (the implicit print, a row from outside a walk) runs them all. A
       // place below zero is no action: QUIT_PLACE and ELSE_PLACE mark where
@@ -989,15 +1049,29 @@ export async function applyFindActions(
           if (action.batch) {
             // -execdir batches the rows of one directory that arrive
             // together, as the reference's runs end where its walk leaves a
-            // directory, and a batch ends where its command line is full.
-            const groups = batches.get(position) ?? []
-            const last = groups.at(-1)
-            const size = encodeText(arg).byteLength + 1
-            if (last?.[0] === where && last[2] + size <= width) {
-              last[1].push(arg)
-              last[2] += size
-            } else groups.push([where, [arg], commandBytes(action) + size])
-            batches.set(position, groups)
+            // directory, and a batch runs once its command line is full.
+            const word = encodeText(arg).byteLength + 1
+            const pending = batches.get(position)
+            if (pending === undefined) {
+              if (commandBytes(action) + word > width) {
+                // A match too long for an empty batch ends find there, the
+                // batches still pending unrun.
+                put(Channel.STDERR, encodeText(CANNOT_FIT))
+                failed = true
+                stopped = true
+                whole = false
+                break
+              }
+            } else if (pending[0] === where && pending[2] + word <= width) {
+              pending[1].push(arg)
+              pending[2] += word
+              continue
+            } else {
+              // A full batch runs, and the match starts the next one even past
+              // the line, as the reference's does.
+              yield* batch(position)
+            }
+            batches.set(position, [where, [arg], commandBytes(action) + word])
             continue
           }
           if (executeFn === undefined) {
@@ -1072,37 +1146,12 @@ export async function applyFindActions(
           )
         }
       }
+      if (stopped) break
       if (size >= CHUNK_SIZE) yield* flushed()
       if (quits && whole) break
     }
-    for (const [position, action] of actions.entries()) {
-      if (action.kind !== 'exec' || executeFn === undefined) continue
-      for (const [where, paths] of batches.get(position) ?? []) {
-        signal?.throwIfAborted()
-        const run = await runExec(
-          executeFn,
-          session,
-          registry,
-          cwd,
-          statPath,
-          links,
-          action,
-          paths,
-          once,
-          where,
-          signal,
-          expr.utf8,
-          options.sink,
-          options.processes ?? null,
-        )
-        try {
-          yield* ran(run)
-        } finally {
-          // A batch the reader cut short died of SIGPIPE, which fails find
-          // as any failing batch does.
-          failed ||= run.exitCode !== 0
-        }
-      }
+    if (!stopped) {
+      for (const position of [...batches.keys()].sort((a, b) => a - b)) yield* batch(position)
     }
     yield* flushed()
   }

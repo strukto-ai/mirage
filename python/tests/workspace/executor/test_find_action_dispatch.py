@@ -910,6 +910,80 @@ async def test_batched_exec_runs_again_once_its_command_line_is_full():
     assert await _run_line(ws, line) == ("4\n2\n", "", 0)
 
 
+_FULL_AT_FOUR = "-exec sh -c \"echo \\$#; : $(printf '%0131024d' 0)\" sh {} +"
+_CANNOT_FIT = (
+    "find: cannot fit single argument within argument list size limit\n"
+)
+
+
+@pytest.mark.asyncio
+async def test_a_full_batch_runs_before_the_rows_after_it():
+    # findutils 4.10 runs a batch the moment the next name does not fit,
+    # in the middle of the walk: a -print ahead of the -exec shows that
+    # name before the batch's output, one after it shows the name after.
+    ws = _ws_two_mounts()
+    ws.create_session("s")
+    await ws.shell("touch /a/a1 /a/a2 /a/a3 /a/a4 /a/a5 /a/a6", session_id="s")
+    names = [f"/a/a{i}\n" for i in range(1, 7)]
+    printed_first = await _run_line(
+        ws, f"find /a -type f -print {_FULL_AT_FOUR}"
+    )
+    assert printed_first == (
+        "".join(names[:5]) + "4\n" + names[5] + "2\n",
+        "",
+        0,
+    )
+    printed_after = await _run_line(
+        ws, f"find /a -type f {_FULL_AT_FOUR} -print"
+    )
+    assert printed_after == (
+        "".join(names[:4]) + "4\n" + "".join(names[4:]) + "2\n",
+        "",
+        0,
+    )
+
+
+@pytest.mark.asyncio
+async def test_execdir_runs_a_directory_batch_as_the_walk_leaves_it():
+    # findutils 4.10 runs what -execdir gathered in one directory once a
+    # row from another directory comes, ahead of that row's -print.
+    ws = _ws_two_mounts()
+    ws.create_session("s")
+    await ws.shell(
+        "mkdir -p /a/d/B && touch /a/d/a1 /a/d/B/b1 /a/d/z1", session_id="s"
+    )
+    line = "cd /a && find d -print -execdir echo X {} +"
+    assert await _run_line(ws, line) == (
+        "d\nX ./d\nd/B\nX ./B\nd/B/b1\nX ./b1\nd/a1\nd/z1\nX ./a1 ./z1\n",
+        "",
+        0,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_name_with_no_room_in_an_empty_batch_ends_find():
+    # findutils 4.10 refuses a batched command whose own words fill the
+    # line before it walks, so a line with no match fails too. A name too
+    # long for an empty batch ends find there, another -exec's pending
+    # batch unrun; one that overflows a batch starts the next unchecked.
+    ws = _ws_two_mounts()
+    ws.create_session("s")
+    long = "/a/" + "z" * 30
+    await ws.shell(f"touch /a/a1 {long}", session_id="s")
+    words = "\"$(printf '%070000d' 0)\" \"$(printf '%070000d' 0)\""
+    assert await _run_line(
+        ws, f"find /a -name none -exec sh -c : sh {words} {{}} +"
+    ) == ("", _CANNOT_FIT, 1)
+    assert await _run_line(
+        ws, f"find {long} /a/a1 -print -exec echo X {{}} + {_FULL_AT_FOUR}"
+    ) == (f"{long}\n", _CANNOT_FIT, 1)
+    assert await _run_line(ws, f"find /a/a1 {long} {_FULL_AT_FOUR}") == (
+        "1\n1\n",
+        "",
+        0,
+    )
+
+
 @pytest.mark.asyncio
 async def test_a_row_ls_cannot_list_ends_its_chain():
     # GNU find 4.9: a row -delete removed is `find: 'd/a.txt': No such
