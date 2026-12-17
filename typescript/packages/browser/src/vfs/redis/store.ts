@@ -354,14 +354,22 @@ export class UpstashRedisStore implements RedisStoreLike {
     limit: number,
     room: number | null,
   ): Promise<(Uint8Array | null)[]> {
-    if (paths.length === 0) return []
     const keys = paths.map((p) => this.fk(p))
-    const reply = await this.command(
-      ['EVAL', READ_FILES_SCRIPT, keys.length, ...keys, limit, room ?? ''],
-      true,
-    )
-    if (!Array.isArray(reply)) throw new Error('upstash: EVAL did not answer an array')
-    return reply.map((item) => (item === null ? null : decodeBase64(expectString(item, 'EVAL'))))
+    const found: (Uint8Array | null)[] = []
+    let left = room
+    for (const run of this.evalRuns(READ_FILES_SCRIPT, keys, [limit, room ?? ''])) {
+      const reply = await this.command(
+        ['EVAL', READ_FILES_SCRIPT, run.length, ...run, limit, left ?? ''],
+        true,
+      )
+      if (!Array.isArray(reply)) throw new Error('upstash: EVAL did not answer an array')
+      for (const item of reply) {
+        const data = item === null ? null : decodeBase64(expectString(item, 'EVAL'))
+        found.push(data)
+        if (left !== null && data !== null) left -= data.byteLength
+      }
+    }
+    return found
   }
 
   async getWindows(
@@ -369,17 +377,34 @@ export class UpstashRedisStore implements RedisStoreLike {
     offset: number,
     size: number,
   ): Promise<[number, Uint8Array][]> {
-    if (paths.length === 0) return []
     const keys = paths.map((p) => this.fk(p))
-    const reply = await this.command(
-      ['EVAL', READ_WINDOWS_SCRIPT, keys.length, ...keys, offset, offset + size - 1],
-      true,
-    )
-    if (!Array.isArray(reply)) throw new Error('upstash: EVAL did not answer an array')
-    return reply.map((item) => {
-      const [length, data] = Array.isArray(item) ? item : []
-      return [Number(length), decodeBase64(expectString(data ?? null, 'EVAL'))]
-    })
+    const span = [offset, offset + size - 1]
+    const found: [number, Uint8Array][] = []
+    for (const run of this.evalRuns(READ_WINDOWS_SCRIPT, keys, span)) {
+      const reply = await this.command(
+        ['EVAL', READ_WINDOWS_SCRIPT, run.length, ...run, ...span],
+        true,
+      )
+      if (!Array.isArray(reply)) throw new Error('upstash: EVAL did not answer an array')
+      for (const item of reply) {
+        const [length, data] = Array.isArray(item) ? item : []
+        found.push([Number(length), decodeBase64(expectString(data ?? null, 'EVAL'))])
+      }
+    }
+    return found
+  }
+
+  /**
+   * `keys` split into runs, so an `EVAL` of `script` with one run and `args`
+   * stays within `maxRequestBytes` and KEY_BATCH keys.
+   */
+  private evalRuns(
+    script: string,
+    keys: readonly string[],
+    args: readonly (number | string)[],
+  ): string[][] {
+    const fixed = new TextEncoder().encode(JSON.stringify(['EVAL', script, keys.length, ...args]))
+    return packJson(keys, this.maxRequestBytes - fixed.byteLength)
   }
 
   async getFileRange(

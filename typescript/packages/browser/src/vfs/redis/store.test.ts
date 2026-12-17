@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { KEY_BATCH } from '@struktoai/mirage-core/vfs/redis/constants'
+import { KEY_BATCH, READ_FILES_SCRIPT } from '@struktoai/mirage-core/vfs/redis/constants'
 import { describe, expect, it } from 'vitest'
 import { createFakeUpstash } from '../../../tests/test-utils.ts'
 import { RedisVFS } from './redis.ts'
@@ -174,6 +174,32 @@ describe('UpstashRedisStore', () => {
     ])
     expect(await store.getFiles(['/bin'], 255, null)).toEqual([null])
     expect(await store.getFiles([], 8, null)).toEqual([])
+  })
+
+  it("getWindows reads each value's length with its slice", async () => {
+    const { store } = make()
+    await store.setFile('/bin', ALL_BYTES)
+    await store.setFile('/short', ENC.encode('abc'))
+    expect(await store.getWindows(['/bin', '/short', '/gone'], -4, 4)).toEqual([
+      [256, ALL_BYTES.slice(252)],
+      [3, ENC.encode('abc')],
+      [0, new Uint8Array(0)],
+    ])
+    expect(await store.getWindows(['/bin'], 0, 2)).toEqual([[256, ALL_BYTES.slice(0, 2)]])
+    expect(await store.getWindows([], 0, 2)).toEqual([])
+  })
+
+  it('splits a batch read into EVALs that fit maxRequestBytes, in order', async () => {
+    const paths = Array.from({ length: 6 }, (_, i) => `/f${String(i)}`)
+    const fixed = JSON.stringify(['EVAL', READ_FILES_SCRIPT, paths.length, 64, 10]).length
+    const { fake, store } = make({ maxRequestBytes: fixed + 60 })
+    for (const [i, p] of paths.entries()) await store.setFile(p, new Uint8Array(4).fill(i))
+    const start = fake.commands.length
+    const whole = await store.getFiles(paths, 64, 10)
+    expect(whole).toEqual(paths.map((_, i) => (i < 2 ? new Uint8Array(4).fill(i) : null)))
+    expect(fake.commands.slice(start).filter((c) => c === 'EVAL').length).toBeGreaterThan(1)
+    const windows = await store.getWindows(paths, -2, 2)
+    expect(windows).toEqual(paths.map((_, i) => [4, new Uint8Array(2).fill(i)]))
   })
 
   it('no-create leaves a missing file and mtime absent', async () => {
