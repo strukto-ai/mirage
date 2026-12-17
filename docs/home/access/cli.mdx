@@ -329,13 +329,45 @@ Each takes `-w ID`, else `MIRAGE_WORKSPACE`, as `shell` and `vfs` do.
 
 ## Saved connections
 
-`mirage vfs`, `mirage tool` and `mirage machine` keep
-connections on the server: a type, its settings and its credentials, saved
-once under a name. They are the [`/v1/vfs`, `/v1/tools` and
-`/v1/machines`](/api/reference) routes, and work the same
-against the local daemon and the hosted API. `ID` is an entry's ID or its
-name: a name is unique, so it works as an ID. On the local daemon an entry's
-ID is its name.
+Use `mirage connection` on a single-account server to share a credential
+between [tools and mounts](/home/configuration/workspace#managed-connections).
+Enter the token at the hidden prompt.
+
+```bash
+mirage connection create work --type github --secret token
+mirage connection list
+mirage connection get work
+mirage connection update work --secret token
+```
+
+Run `mirage connection types` to see the providers or
+`mirage connection types github` to inspect one. The [HTTP API](/api/reference)
+uses `/v1/connections`. Reads show the names of sealed fields. To change a
+destination or an installation, create another connection. The local
+daemon stores credentials in owner-only files under
+`~/.mirage/resources/.sealed` without encrypting them.
+
+The **USED BY** column in `mirage connection list` counts each workspace
+once, even when both a mount and a tool use the credential. Run
+`mirage connection get work` to see the workspace IDs. The count includes
+stopped workspaces with a saved reference, live tool registrations and
+bindings inherited by a clone. Saving a template alone adds no usage.
+
+Before running `mirage connection delete work`, remove live registrations
+or close the workspaces that use them. A saved reference keeps the
+connection in use until you delete that workspace. Removing a saved tool
+from the running workspace still leaves its reference for the next start.
+
+A forced deletion with `--force` leaves running clients with the credentials
+they loaded. To stop access immediately, revoke the grant at the provider.
+
+### Saved configurations
+
+Use `mirage vfs`, `mirage tool` or `mirage machine` to save settings for a
+specific VFS, tool or machine. These commands use the
+[`/v1/vfs`, `/v1/tools` and `/v1/machines` routes](/api/reference) on the
+local daemon and the hosted API. For `ID`, pass the entry's ID or unique
+name. The local daemon uses the name as the ID.
 
 | Command | Does |
 | --- | --- |
@@ -346,7 +378,7 @@ ID is its name.
 | `mirage vfs update ID [--set K=V] [--secret K] [--unset K] [-f FILE]` | Change an entry. Fields not named keep their values. |
 | `mirage vfs delete ID [--force]` | Delete an entry and wipe its secrets. There is no restore. Refused while a workspace uses it, unless `--force`. |
 
-`mirage tool`, `mirage runtime` and `mirage machine` take the same commands.
+`mirage tool` and `mirage machine` take the same commands.
 
 ```bash
 mirage vfs types github
@@ -405,7 +437,10 @@ one starts again once an entry of the same name is saved.
 
 ### Use a saved connection
 
-A workspace config names a saved field with
+For a managed connection, put `connection: work` on the tool or mount.
+The `strukto` source cannot read its fields.
+
+For a saved VFS, tool or machine configuration, reference an individual field with
 `{from: strukto, ref: NAME, key: FIELD}`, where it would write the value:
 
 ```yaml workspace.yaml

@@ -174,6 +174,31 @@ items list-by-cursor --page-all
 
 ## Authentication
 
+### Managed bearer token
+
+On a single-account daemon, save the spec URL, API base URL and bearer
+token as a [managed connection](/home/configuration/workspace#managed-connections).
+Enter the token at the prompt.
+
+```bash
+mirage connection create orders --type openapi \
+  --set spec=https://api.example.com/openapi.json \
+  --set base_url=https://api.example.com --secret token
+```
+
+```yaml workspace.yaml
+mounts: {}
+tools:
+  orders:
+    source: openapi
+    connection: orders
+```
+
+The tool reads both URLs from the connection. If you also supply an
+explicit URL in `source.openapi`, it must match the saved spec URL exactly.
+
+### Standalone credentials
+
 | `auth` | Sent |
 | --- | --- |
 | `{type: bearer, token: T}` | `Authorization: Bearer T` |

@@ -42,7 +42,7 @@ const logger = getLogger('mirage.cli.workspace')
 
 // Read the file while loading the parsers. Other verbs pay for neither import.
 async function readDocument(path: string, kind?: 'profile' | 'config') {
-  const [text, config, { parse }] = await Promise.all([
+  const [text, config, { parse }, { managedConfigError }] = await Promise.all([
     readFile(path, 'utf8').catch((err: unknown) => {
       if (kind !== undefined && (err as NodeJS.ErrnoException).code === 'ENOENT') {
         fail(`${kind === 'profile' ? 'profile ' : ''}file not found: ${path}`, 2)
@@ -52,8 +52,17 @@ async function readDocument(path: string, kind?: 'profile' | 'config') {
     }),
     import('@struktoai/mirage-node/config'),
     import('yaml'),
+    import('@struktoai/mirage-core/resources/refs'),
   ])
-  return { config, parse: () => parse(text) as JsonValue }
+  return {
+    config,
+    parse: () => {
+      const raw = parse(text) as JsonValue
+      const message = kind !== 'profile' && managedConfigError(raw)
+      if (message) throw new Error(message)
+      return raw
+    },
+  }
 }
 
 // Rebase a partial config as `create` does. Overrides and tool registrations

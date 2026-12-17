@@ -48,12 +48,12 @@ function present(template: Template): TemplateResponse {
 }
 
 /**
- * Refuse templates on a server of many accounts: its one store would let each
+ * Refuse saved resources on a server of many accounts: one store would let each
  * account read and use the others'. Mirrors Python's `require_one_account`.
  */
 export function requireOneAccount(registry: WorkspaceRegistry): void {
   if (registry.accountsRequired) {
-    throw new HttpError('not_supported', 'templates are kept only on a server of one account')
+    throw new HttpError('not_supported', 'saved resources require a single-account server')
   }
 }
 

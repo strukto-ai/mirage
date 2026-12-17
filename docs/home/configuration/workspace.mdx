@@ -27,6 +27,7 @@ saved on the server takes the same document.
 
 | Key | Sets |
 | --- | --- |
+| `connections` | Named accounts for local SDK workspaces. See [Managed connections](#managed-connections). |
 | `mounts` | Virtual prefixes and their VFSs. See [Mount settings](#mount-settings). |
 | `mode` | Default mount access: `read`, `write` or `exec`. YAML defaults to `write`, the `Workspace` constructors to `read`. |
 | `read`, `write` | Default [read and write behavior](/home/setup/vfs#read-and-write-behavior) for every mount. |
@@ -56,7 +57,8 @@ under `machines:`. See [Machine Files](/home/setup/machine/machine_files).
 
 | Key | Sets |
 | --- | --- |
-| `vfs` | Required. A registered VFS, such as `ram` or `s3`. |
+| `vfs` | A registered VFS such as `ram` or `s3`. Omit it when the mount names a connection with a default VFS. |
+| `connection` | Name of a [managed connection](#managed-connections) matching the VFS. |
 | `config` | The VFS's own fields, from its [setup guide](/home/setup/vfs). |
 | `mode`, `read`, `ttl`, `write` | Overrides of the workspace defaults. `read: bounded` needs `ttl` in seconds. |
 | `command_limits`, `index` | Overrides for this mount. |
@@ -127,14 +129,132 @@ A clone or a load starts at the `system_time` its source recorded. Its
 {"override": {"system_time": "2026-07-01T21:58:17Z"}}
 ```
 
+## Managed connections
+
+A connection identifies a provider and holds its credentials. A mount chooses
+which data appears at a path. A tool chooses which operations an agent can
+call. They can share an account while keeping their own settings.
+
+### In a local SDK workspace
+
+Declare the account once in the YAML file passed to
+`build_workspace_from_config` or `buildWorkspaceFromConfig`.
+
+```yaml workspace.yaml
+connections:
+  work:
+    type: github
+    token: ${GITHUB_TOKEN}
+
+mounts:
+  /repo:
+    connection: work
+    config: {owner: strukto-ai, repo: mirage}
+
+tools:
+  gh:
+    source: {cli: gh}
+    connection: work
+```
+
+Mirage infers `vfs: github` from `work`. An explicit `vfs` must match the
+provider. Local mounts and standalone tools can omit `connection`.
+
+You can also write `token: {from: env, key: GITHUB_TOKEN}` or use a
+[secret store](/home/service-credentials) for a credential field.
+The SDK resolves the credential once when building the workspace. Tools
+added later can use the same name. GitHub App mounts and tools share
+installation token renewal. Rebuild the workspace to pick up a new fixed token.
+
+### On a daemon
+
+Save the credential once on a single-account daemon with
+[`mirage connection create`](/home/access/cli#saved-connections).
+Use the same `mounts` and `tools` sections above and omit the entire
+`connections` section. The CLI and HTTP API reject inline account
+declarations so that workspace documents and templates store only the names.
+
+```bash
+mirage connection create work --type github --secret token
+mirage workspace create workspace.yaml -w demo
+```
+
+The daemon reads the credential at startup and again when adding a live
+tool. Restart a saved workspace after rotating a token. Remove and add a
+live tool again to refresh its credential.
+
+### Providers
+
+A provider determines which mounts and tools can use its credential.
+Pass the settings listed below in the mount's or tool's `config`. Omit
+`config` when the table lists no settings for that consumer.
+
+| Type | Saved fields | Mount (`vfs`) and settings | Tool (`source`) and settings |
+| --- | --- | --- | --- |
+| `airtable` | `token` | [`airtable`](/home/setup/airtable) with `base_ids` | [`{cli: airtable}`](/home/setup/cli/airtable) with `base_ids` |
+| `discord` | `token` | [`discord`](/home/setup/discord) with `start_time`, `end_time` | [`{cli: discord}`](/home/setup/cli/discord) |
+| `github` | `token` or a GitHub App installation | [`github`](/home/setup/github) with `owner`, `repo`, `ref` | [`{cli: gh}`](/home/setup/cli/gh) with `repo`, `branch` |
+| `linear` | `api_key` | [`linear`](/home/setup/linear) with `team_ids` | [`{cli: linear}`](/home/setup/cli/linear) with `team_ids` |
+| `notion` | `api_key` | [`notion`](/home/setup/notion) | [`{cli: ntn}`](/home/setup/cli/ntn) |
+| `slack` | `token` | [`slack`](/home/setup/slack) with `start_time`, `end_time` | [`{cli: slack}`](/home/setup/cli/slack) |
+| `mcp` | `url`, bearer `token` | [`mcp`](/home/tools/mcp#read-resources-as-files) with `view` | [`mcp`](/home/tools/mcp) |
+| `openapi` | `spec`, `base_url`, bearer `token` | No mount | [`openapi`](/home/tools/openapi) with `tags`, `operations`, `unsupported` |
+
+For a GitHub App, save `app.app_id`, `app.installation_id` and
+`app.private_key`. Optionally set `app.repositories`.
+
+Built-in account providers use fixed endpoints. For MCP and OpenAPI, save
+HTTPS URLs without embedded credentials, query strings or fragments.
+Use `source: mcp` or `source: openapi` with a matching `connection` to
+read the destination from the saved account. Mirage checks the public
+URL against workspace policy before reading the credential. If you
+provide an explicit source URL, it must match the saved `url` or `spec` exactly.
+
+A script or function cannot bind a connection. Only the host can attach
+one, including when an agent has permission to add tools over MCP.
+
+### Accounts supplied by the host
+
+An application can pass a name-to-credential mapping in memory with a YAML
+file containing just the mounts and tools. Each name must have one definition
+across the supplied map and the file.
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    import os
+    from mirage import Connection
+    from mirage.server.workspace_config import build_workspace_from_config
+
+    connections = {"work": Connection("github", {"token": os.environ["GITHUB_TOKEN"]})}
+    ws = await build_workspace_from_config("workspace.yaml", connections=connections)
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```ts
+    import { buildWorkspaceFromConfig } from '@struktoai/mirage-server'
+
+    const token = process.env.GITHUB_TOKEN
+    if (!token) throw new Error('Set GITHUB_TOKEN')
+    const connections = { work: { type: 'github', fields: { token } } }
+    const ws = await buildWorkspaceFromConfig('workspace.yaml', { connections })
+    ```
+  </Tab>
+</Tabs>
+
+Later calls to `await ws.add_tools(tools)` or `await ws.addTools(tools)`
+can refer to workspace accounts by name. A separate `connections` map
+passed to a registration supplies additional accounts for that call only.
+Closing the workspace releases its accounts. Snapshots omit the credentials.
+
 <div id="cli-entries" className="scroll-mt-32" />
 
 ## Tools
 
 Keep your tools in `workspace.yaml` alongside mounts and machines.
 Mirage registers them when it creates the workspace. Choose one `source`
-per entry, put connection settings in `config` and use `expose` to change
-the defaults.
+per entry. Use `connection` for a managed credential, `config` for provider
+settings and `expose` to change the defaults.
 
 ```yaml workspace.yaml
 mounts: {}
@@ -180,7 +300,7 @@ changes leave the saved configuration unchanged. Put tools in
 
 Migrating an existing workspace? Move entries from `clis` and `mcp_servers`
 into `tools`. Put the provider under `source` and move the visibility
-settings into `expose`. For an MCP server, put its URL in `source.mcp`.
+settings into `expose`. For a standalone MCP server, put its URL in `source.mcp`.
 
 Without `expose`, an [MCP server](/home/tools/mcp)'s tools become MCP
 tools and Code Mode functions. A [CLI](/home/setup/clis), an
@@ -239,7 +359,10 @@ each affected source under `override.tools` with its original key,
 `source` and full `config`. For example, use `deepwiki`. The snapshot
 already includes the `wiki` shell alias.
 
-Snapshot format v10 stores the source key, command alias and shell visibility
+HTTP load and clone overrides reject `connection` on both mounts and tools.
+To reuse a saved connection, create a workspace from the original YAML.
+
+Snapshot format v11 stores the source key, command alias and shell visibility
 separately, which keeps command policies in effect even for hidden aliases,
 and records whether a saved MCP server serves resources and prompts, so a
 restored install keeps those subcommands. Regenerate an older snapshot from

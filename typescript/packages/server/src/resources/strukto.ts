@@ -14,9 +14,10 @@
 
 import type { WorkspaceConfig } from '@struktoai/mirage-core/config'
 import type { ResourceStore } from '@struktoai/mirage-core/resources/base'
-import { ENTRY_KINDS, STRUKTO } from '@struktoai/mirage-core/resources/constants'
+import { ENTRY_KINDS, NAME, STRUKTO } from '@struktoai/mirage-core/resources/constants'
 import { ResourceError } from '@struktoai/mirage-core/resources/errors'
-import type { EntryKind, Fields } from '@struktoai/mirage-core/resources/types'
+import type { Connection } from '@struktoai/mirage-core/connections/types'
+import type { Fields, RevealedEntry } from '@struktoai/mirage-core/resources/types'
 import type { SecretSource } from '@struktoai/mirage-core/secrets/config'
 import { SecretsError } from '@struktoai/mirage-core/secrets/errors'
 import { isConfigPointer } from '@struktoai/mirage-core/secrets/sources'
@@ -63,8 +64,8 @@ function inline(value: unknown, plain: ReadonlyMap<string, Fields>): unknown {
  * field's value, so a list stays a list; one at a sealed field, and a managed
  * `env` entry at any field, reads it from the `strukto` source, declared here
  * with each entry's fields and the sealed ones opened, as mirage reads any
- * secret's. A saved field never points at a store, since a save refuses one. Throws a ResourceError for a name not saved as a VFS, CLI
- * or machine, or a saved value its field cannot take.
+ * secret's. Throws a ResourceError for a name not saved as a VFS, tool or
+ * machine, or a saved value its field cannot take.
  */
 export async function withEntries(
   store: ResourceStore,
@@ -81,24 +82,60 @@ export async function withEntries(
   return { ...cfg, secrets: { ...(cfg.secrets ?? {}), ...sources } }
 }
 
+/** Read host bindings separately from the general-purpose secret source. */
+export async function openConnections(
+  store: ResourceStore,
+  refs: readonly string[],
+  targets: ReadonlyMap<string, Record<string, string>>,
+): Promise<Record<string, Connection>> {
+  const connections: Record<string, Connection> = Object.create(null) as Record<string, Connection>
+  for (const name of refs) {
+    try {
+      const entry = await store.revealEntry('connection', name)
+      const approved = targets.get(name)
+      if (
+        approved &&
+        Object.entries(approved).some(
+          ([key, value]) => (key === 'type' ? entry.type : entry.fields[key]) !== value,
+        )
+      ) {
+        throw new ResourceError('invalid', 'connection destination changed during admission')
+      }
+      connections[name] = { type: entry.type, fields: { ...entry.fields, ...entry.sealed } }
+    } catch (e) {
+      if (!(e instanceof ResourceError) || e.code !== 'not_found') throw e
+      throw new ResourceError('invalid', `unknown connection '${name}'`)
+    }
+  }
+  return connections
+}
+
+/** Open only the entry named by a field pointer. */
+async function savedEntry(store: ResourceStore, ref: string): Promise<RevealedEntry> {
+  if (NAME.test(ref)) {
+    // Preserve the last matching kind if files were created by hand.
+    for (const kind of [...ENTRY_KINDS].reverse()) {
+      if (kind === 'connection') continue
+      try {
+        return await store.revealEntry(kind, ref)
+      } catch (err) {
+        if (!(err instanceof ResourceError) || err.code !== 'not_found') throw err
+      }
+    }
+  }
+  throw new ResourceError('invalid', `${ref} is not saved as a VFS, tool or machine`)
+}
+
 /** Inline plain fields and keep sealed fields in a separate secret source. */
 export async function openEntries(
   store: ResourceStore,
   written: Record<string, JsonValue>,
   refs: readonly string[],
 ): Promise<{ inlined: Record<string, JsonValue>; sources: Record<string, SecretSource> }> {
-  const saved = new Map<string, { kind: EntryKind; name: string }>()
-  for (const kind of ENTRY_KINDS) {
-    for (const { name } of await store.listEntries(kind)) saved.set(name, { kind, name })
-  }
   const plain = new Map<string, Fields>()
   const opened: Record<string, Record<string, string>> = {}
   for (const ref of refs) {
-    const target = saved.get(ref)
-    if (target === undefined) {
-      throw new ResourceError('invalid', `${ref} is not saved as a VFS, tool or machine`)
-    }
-    const entry = await store.revealEntry(target.kind, target.name)
+    const entry = await savedEntry(store, ref)
     plain.set(ref, entry.fields)
     const every = { ...entry.fields, ...entry.sealed }
     opened[ref] = Object.fromEntries(Object.entries(every).map(([k, v]) => [k, flat(v)]))

@@ -27,7 +27,7 @@ from mirage.resources.types import (
 
 
 class ResourceStore(ABC):
-    """One scope's saved configs: vfs, cli, machine and store entries,
+    """One scope's saved configs: entries (including connections),
     policies and templates. Every backend answers the same way: lists
     sort by name, an entry's sealed values leave only through
     ``reveal_entry`` and deleting an entry wipes them. A missing name
@@ -74,6 +74,14 @@ class ResourceStore(ABC):
         Args:
             kind (EntryKind): the entry's kind.
             name (str): its name.
+        """
+
+    @abstractmethod
+    async def connection_target(self, name: str) -> dict[str, str]:
+        """Read the provider type and public URLs without opening the credential.
+
+        Args:
+            name (str): the saved connection name.
         """
 
     @abstractmethod

@@ -17,9 +17,43 @@ import { isConfigPointer } from '../secrets/sources.ts'
 import { isPlainObject } from '../utils/records.ts'
 import { STRUKTO } from './constants.ts'
 
+/** Daemon-bound documents may refer to connections by name only. */
+export function managedConfigError(config: unknown): string | undefined {
+  if (
+    isPlainObject(config) &&
+    Object.hasOwn(config, 'connections') &&
+    (!isPlainObject(config.connections) || Object.keys(config.connections).length > 0)
+  )
+    return 'Inline connections are only supported in local SDK configurations. Use mirage connection create and reference the saved name.'
+  return undefined
+}
+
 /** Whether an `env` block's entry is a managed one, `{from, ref, key?, readonly?, fetch?}`. */
 function managed(entry: Record<string, unknown>): boolean {
   return Object.hasOwn(entry, 'from') && EnvVar.safeParse(entry).success
+}
+
+/** Map each bound mount prefix or tool key to its connection name. */
+export function connectionBindings(blocks: unknown): Map<string, string> {
+  const bindings = new Map<string, string>()
+  if (isPlainObject(blocks)) {
+    for (const [key, block] of Object.entries(blocks)) {
+      if (isPlainObject(block) && typeof block.connection === 'string')
+        bindings.set(key, block.connection)
+    }
+  }
+  return bindings
+}
+
+/** Direct connection bindings on mounts and tools, once each. */
+export function connectionRefs(config: unknown): string[] {
+  if (!isPlainObject(config)) return []
+  return [
+    ...new Set([
+      ...connectionBindings(config.mounts).values(),
+      ...connectionBindings(config.tools).values(),
+    ]),
+  ]
 }
 
 /**

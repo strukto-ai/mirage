@@ -151,6 +151,11 @@ def _rewritten(
             for prefix, block in config.mounts.items()
         }
     }
+    if config.connections:
+        update["connections"] = {
+            name: _rewrite(block, swap)
+            for name, block in config.connections.items()
+        }
     if config.tools is not None:
         update["tools"] = {
             name: tool.model_copy(
@@ -240,8 +245,13 @@ def through_hermes(
         )
     for prefix, block in config.mounts.items():
         refusals += _config_refusals(f"mounts.{prefix}", block.config)
+    for name, account in config.connections.items():
+        refusals += _config_refusals(f"connections.{name}", account)
     for name, cli in (config.tools or {}).items():
-        refusals += _config_refusals(f"tools.{name}", tool_settings(cli))
+        settings = (
+            cli.config if cli.connection is not None else tool_settings(cli)
+        )
+        refusals += _config_refusals(f"tools.{name}", settings)
     for name, machine in (config.machines or {}).items():
         refusals += _config_refusals(f"machines.{name}", machine)
     refused, env = _env_block("env", config.env)
@@ -272,7 +282,11 @@ def through_hermes(
     if refusals:
         raise _refused(refusals)
     configs = [block.config for block in config.mounts.values()]
-    configs += [tool_settings(tool) for tool in (config.tools or {}).values()]
+    configs += list(config.connections.values())
+    configs += [
+        tool.config if tool.connection is not None else tool_settings(tool)
+        for tool in (config.tools or {}).values()
+    ]
     configs += list((config.machines or {}).values())
     keys = [pointer["key"] for one in configs for pointer in _pointers(one)]
     for entries in (env, *profiles.values()):
@@ -414,13 +428,15 @@ def ambient_refusals(config: WorkspaceConfig) -> list[str]:
     found = [
         _mount_refusal(prefix, block.vfs, block.config)
         for prefix, block in config.mounts.items()
+        if block.vfs is not None
     ]
     found += [
         _machine_refusal(name, machine)
         for name, machine in (config.machines or {}).items()
     ]
     for name, cli in (config.tools or {}).items():
-        ref = cli.source.get("cli")
+        source = cli.source
+        ref = None if isinstance(source, str) else source.get("cli")
         named = ref is not None and ref not in BUILTIN_CLIS
         if named or ":" in str(cli.runtime or ""):
             found.append(f"tools.{name} ({ref or cli.runtime}): {OUTSIDE}")
@@ -432,7 +448,9 @@ def ambient_refusals(config: WorkspaceConfig) -> list[str]:
                 "token itself"
             )
         elif cli.config.get("oauth"):
-            kind = next(iter(cli.source), "")
+            kind = (
+                source if isinstance(source, str) else next(iter(source), "")
+            )
             found.append(
                 f"tools.{name} ({kind}): Mirage would fetch the OAuth "
                 "token itself"

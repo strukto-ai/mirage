@@ -1774,7 +1774,7 @@ describe('tools CLI reference', () => {
       'mounts:\n  /data:\n    vfs: ram\ntools:\n  tally:\n    source: {cli: ./tally.mjs:TALLY}\n    machine: in_process\n',
     )
     const cfg = loadWorkspaceConfigFile(join(dir, 'ws.yaml'))
-    expect(cfg.tools?.tally?.source.cli).toBe(`${join(dir, 'tally.mjs')}:TALLY`)
+    expect(cfg.tools?.tally?.source).toEqual({ cli: `${join(dir, 'tally.mjs')}:TALLY` })
     rmSync(dir, { recursive: true, force: true })
   })
 
@@ -1787,7 +1787,7 @@ describe('tools CLI reference', () => {
       'mounts:\n  /data:\n    vfs: ram\ntools:\n  jira:\n    source: {cli: my-clis:JIRA}\n    machine: in_process\n',
     )
     const cfg = loadWorkspaceConfigFile(join(dir, 'ws.yaml'))
-    expect(cfg.tools?.jira?.source.cli).toBe('my-clis:JIRA')
+    expect(cfg.tools?.jira?.source).toEqual({ cli: 'my-clis:JIRA' })
     rmSync(dir, { recursive: true, force: true })
   })
 
@@ -1861,8 +1861,8 @@ describe('tools CLI reference', () => {
         '  b:\n    source: {cli: my-clis/specs:JIRA}\n    machine: in_process\n',
     )
     const cfg = loadWorkspaceConfigFile(join(dir, 'ws.yaml'))
-    expect(cfg.tools?.a?.source.cli).toBe('@scope/my-clis:JIRA')
-    expect(cfg.tools?.b?.source.cli).toBe('my-clis/specs:JIRA')
+    expect(cfg.tools?.a?.source).toEqual({ cli: '@scope/my-clis:JIRA' })
+    expect(cfg.tools?.b?.source).toEqual({ cli: 'my-clis/specs:JIRA' })
     rmSync(dir, { recursive: true, force: true })
   })
 

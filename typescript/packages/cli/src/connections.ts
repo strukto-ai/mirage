@@ -21,7 +21,7 @@ import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import { type DaemonClient, makeClient } from './client.ts'
 import {
   emit,
-  errorMessage,
+  errorOf,
   fail,
   formatTable,
   handleResponse,
@@ -31,7 +31,7 @@ import {
   type Output,
 } from './output.ts'
 
-/** One kind of saved connection: its command, route and noun. */
+/** One kind of saved resource: its command, route and noun. */
 interface Kind {
   name: string
   route: string
@@ -39,6 +39,7 @@ interface Kind {
 }
 
 const KINDS: readonly Kind[] = [
+  { name: 'connection', route: '/v1/connections', noun: 'connection' },
   { name: 'vfs', route: '/v1/vfs', noun: 'VFS' },
   { name: 'tool', route: '/v1/tools', noun: 'tool' },
   { name: 'machine', route: '/v1/machines', noun: 'machine' },
@@ -234,11 +235,24 @@ function isPointer(value: unknown): boolean {
   )
 }
 
-/** Refuse a sealed field given by `--set`: it would sit in the shell's history. A pointer holds no secret. */
-function refuseArgvSecrets(draft: Draft, spec: Spec): void {
+/** Check secret flags before reading any value and type connection fields. */
+function prepareFields(kind: Kind, draft: Draft, spec: Spec): void {
   const secret = new Set(spec.filter((f) => f.secret === true).map((f) => f.name))
   for (const key of [...draft.plain].sort(compareCodePoints)) {
-    if (secret.has(key) && !isPointer(draft.fields[key])) fail(NO_ARGV_SECRET(key), 2)
+    if (secret.has(key) && (kind.name === 'connection' || !isPointer(draft.fields[key]))) {
+      fail(NO_ARGV_SECRET(key), 2)
+    }
+  }
+  if (kind.name === 'connection') {
+    for (const [key] of draft.secrets) {
+      if (!secret.has(key)) fail(`--secret ${key} requires a sealed field`, 2)
+    }
+    for (const field of spec) {
+      const value = draft.fields[field.name]
+      if (draft.plain.has(field.name) && typeof value === 'string') {
+        draft.fields[field.name] = typedAnswer(field, value)
+      }
+    }
   }
 }
 
@@ -269,6 +283,7 @@ async function typeFields(client: DaemonClient, kind: Kind, type: string): Promi
  */
 const ONE_CREDENTIAL: Readonly<Record<string, readonly string[]>> = {
   'tool/gh': ['token', 'app'],
+  'connection/github': ['token', 'app'],
 }
 
 /**
@@ -289,11 +304,11 @@ function credentialGiven(credential: string, given: ReadonlySet<string>): boolea
   return given.has(credential) || [...given].some((key) => key.startsWith(`${credential}.`))
 }
 
-/** A prompted answer as its field types it: a number field's as a number. */
+/** Convert text for a numeric field, leaving IDs typed as strings intact. */
 function typedAnswer(field: Spec[number] | undefined, answer: string): unknown {
   if (field?.type !== 'number') return answer
   const n = Number(answer)
-  return answer.trim() === '' || Number.isNaN(n) ? answer : n
+  return answer.trim() === '' || !Number.isFinite(n) ? answer : n
 }
 
 /**
@@ -356,20 +371,30 @@ function formatEntry(entry: {
   type: string
   config?: Record<string, unknown>
   sealed?: string[]
+  workspaces?: string[]
 }): string {
   return [
     `name: ${entry.name}`,
     `type: ${entry.type}`,
     ...Object.entries(entry.config ?? {}).map(([k, v]) => `${k}: ${text(v)}`),
+    ...(entry.workspaces ? [`workspaces: ${entry.workspaces.join(', ') || '(none)'}`] : []),
     ...(entry.sealed ?? []).map((k) => `${k}: (sealed)`),
   ].join('\n')
 }
 
-function formatEntries(listing: { items?: { name: string; type: string }[] }): string {
-  return formatTable(
-    ['NAME', 'TYPE'],
-    (listing.items ?? []).map((i) => [i.name, i.type]),
-  )
+interface Listing {
+  items: { name: string; type: string; used_by?: number }[]
+}
+
+function formatEntries(listing: Listing, kind: string): string {
+  const headers = ['NAME', 'TYPE']
+  if (kind === 'connection') headers.push('USED BY')
+  const rows = listing.items.map((entry) => {
+    const row = [entry.name, entry.type]
+    if (kind === 'connection') row.push(String(entry.used_by))
+    return row
+  })
+  return formatTable(headers, rows)
 }
 
 function formatFields(spec: Spec): string {
@@ -378,22 +403,23 @@ function formatFields(spec: Spec): string {
     spec.map((f) => [
       f.name,
       f.type,
-      f.required === true ? 'yes' : '',
+      f.required === true ? (f.group === undefined ? 'yes' : `if ${f.group}`) : '',
       f.secret === true ? 'yes' : '',
       f.default !== undefined ? text(f.default) : '',
     ]),
   )
 }
 
-function formatTypes(types: Record<string, Spec>): string {
+function formatTypes(types: Record<string, Spec>, kind: string): string {
   return formatTable(
     ['TYPE', 'REQUIRED', 'SECRET'],
     Object.entries(types).map(([name, spec]) => [
       name,
-      spec
-        .filter((f) => f.required === true)
-        .map((f) => f.name)
-        .join(', '),
+      ONE_CREDENTIAL[`${kind}/${name}`]?.join(' or ') ??
+        spec
+          .filter((f) => f.required === true)
+          .map((f) => f.name)
+          .join(', '),
       spec
         .filter((f) => f.secret === true)
         .map((f) => f.name)
@@ -424,25 +450,27 @@ function editOptions(cmd: Command): Command {
     .option('-f, --file <file>', 'The entry as YAML or JSON; - for stdin.')
 }
 
-/** The commands of one kind of saved connection, one per route. */
+/** The commands of one kind of saved resource, one per route. */
 function registerKindCommands(program: Command, kind: Kind): void {
   const group = program
     .command(kind.name)
     .description(
-      `Saved ${kind.noun} connections: a type, its settings and its credentials, kept by the daemon or the hosted API.`,
+      kind.name === 'connection'
+        ? 'Manage credentials shared by workspace mounts and tools.'
+        : `Manage saved ${kind.noun} configurations.`,
     )
   const entryPath = (name: string): string => `${kind.route}/${encodeURIComponent(name)}`
 
   group
     .command('types')
-    .description('List the types an entry can be; with TYPE, its fields.')
+    .description("List supported types or inspect one type's fields.")
     .argument('[type]', "One type's fields.")
     .action(async (type: string | undefined) => {
       const c = makeClient()
       await c.ensureRunning({ allowSpawn: false })
       if (type === undefined) {
         const types = await handleResponse(await c.request('GET', `${kind.route}/types`))
-        emit(types, formatTypes as (o: unknown) => string)
+        emit(types, (t) => formatTypes(t as Record<string, Spec>, kind.name))
         return
       }
       emit(await typeFields(c, kind, type), formatFields as (o: unknown) => string)
@@ -450,7 +478,7 @@ function registerKindCommands(program: Command, kind: Kind): void {
 
   group
     .command('list')
-    .description('List the saved entries, by name.')
+    .description('List saved entries by name.')
     .option('--type <type>', 'Only TYPE.')
     .option('-q, --query <text>', 'Name has.')
     .action(async (opts: { type?: string; query?: string }) => {
@@ -460,15 +488,14 @@ function registerKindCommands(program: Command, kind: Kind): void {
       const query = params.size > 0 ? `?${params.toString()}` : ''
       const c = makeClient()
       await c.ensureRunning({ allowSpawn: false })
-      emit(
-        await handleResponse(await c.request('GET', `${kind.route}${query}`)),
-        formatEntries as (o: unknown) => string,
+      emit(await handleResponse(await c.request('GET', `${kind.route}${query}`)), (data) =>
+        formatEntries(data as Listing, kind.name),
       )
     })
 
   group
     .command('get')
-    .description('Show an entry; a sealed field shows by name only.')
+    .description('Show an entry with secret values hidden.')
     .argument('<id>', ID_HELP)
     .option('-o, --output <format>', 'yaml: a file create -f and update -f read.', outputOf)
     .action(async (name: string, opts: { output?: Output }) => {
@@ -498,7 +525,7 @@ function registerKindCommands(program: Command, kind: Kind): void {
     const c = makeClient()
     await c.ensureRunning({ allowSpawn: true })
     const spec = await typeFields(c, kind, type)
-    refuseArgvSecrets(draft, spec)
+    prepareFields(kind, draft, spec)
     const key = `${kind.name}/${type}`
     const optional = AT_MOST_ONE_CREDENTIAL[key]
     await fill(draft, entry, spec, ONE_CREDENTIAL[key] ?? optional, optional !== undefined)
@@ -512,7 +539,9 @@ function registerKindCommands(program: Command, kind: Kind): void {
     group
       .command('update')
       .description(
-        'Change an entry. Plain fields not named keep their values, as do sealed ones; --unset removes either.',
+        kind.name === 'connection'
+          ? 'Rotate credentials with --secret. Public settings stay fixed.'
+          : 'Change an entry. Plain fields not named keep their values, as do sealed ones; --unset removes either.',
       )
       .argument('<id>', ID_HELP),
   ).action(async (name: string, opts: EditOptions) => {
@@ -529,7 +558,7 @@ function registerKindCommands(program: Command, kind: Kind): void {
     draft = applyFlags(draft, opts.set, opts.secret, opts.unset)
     for (const key of opts.unset) if (sealed.has(key)) draft.fields[key] = null
     const spec = await typeFields(c, kind, current.type)
-    refuseArgvSecrets(draft, spec)
+    prepareFields(kind, draft, spec)
     const stdin = new StdinLines()
     for (const [key, path] of draft.secrets)
       draft.fields[key] = await readSecret(key, path, name, stdin)
@@ -541,9 +570,7 @@ function registerKindCommands(program: Command, kind: Kind): void {
 
   group
     .command('delete')
-    .description(
-      'Delete an entry and wipe its sealed values; there is no restore. Refused while a kept workspace config names it.',
-    )
+    .description('Permanently delete an entry and its credentials.')
     .argument('<id>', ID_HELP)
     .option('--force', 'Delete it even while a workspace uses it.')
     .action(async (name: string, opts: { force?: boolean }) => {
@@ -551,15 +578,17 @@ function registerKindCommands(program: Command, kind: Kind): void {
       await c.ensureRunning({ allowSpawn: false })
       const path = opts.force === true ? `${entryPath(name)}?force=true` : entryPath(name)
       const r = await c.request('DELETE', path)
-      if (r.status === 409) {
-        fail(`error 409: ${errorMessage(await r.text())}; pass --force to delete it anyway`, 2)
+      if (r.status === 409 && !opts.force) {
+        const error = errorOf(await r.clone().text())
+        if (error?.param === 'force')
+          fail(`error 409: ${error.message}; pass --force to delete it anyway`, 2)
       }
       await handleResponse(r)
       process.stdout.write(`Deleted ${kind.noun} ${name}.\n`)
     })
 }
 
-/** `mirage vfs|cli|machine`, the saved connections, as the HTTP routes name them. */
+/** Register the commands for each kind of saved entry. */
 export function registerConnectionCommands(program: Command): void {
   for (const kind of KINDS) registerKindCommands(program, kind)
 }

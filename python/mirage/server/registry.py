@@ -18,6 +18,7 @@ import logging
 import math
 import os
 import time
+from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from enum import StrEnum
@@ -38,7 +39,11 @@ from mirage.policy.types import (
     ProfileScripts,
     WorkspaceContext,
 )
-from mirage.resources.refs import secret_refs
+from mirage.resources.refs import (
+    connection_bindings,
+    connection_refs,
+    secret_refs,
+)
 from mirage.server.constants import MAX_SESSIONS
 from mirage.server.daemon_config import DaemonConfigError, read_daemon_table
 from mirage.server.env import (
@@ -51,10 +56,12 @@ from mirage.server.env import (
     ENV_MAX_WORKSPACES,
     ENV_POLICY_FILE,
 )
+from mirage.server.errors import ErrorCode, HttpError
 from mirage.server.paths import mirage_home
 from mirage.server.requests import RequestTable
 from mirage.types import Ceilings, JsonValue
 from mirage.utils.ids import new_workspace_id
+from mirage.utils.path import norm_dir
 from mirage.utils.size import parse_limit
 from mirage.workspace.record.disk import DiskRecordClient
 from mirage.workspace.store.base import WorkspaceStateStore
@@ -117,6 +124,49 @@ class WorkspaceEntry:
         # The server's policy file's programs, as this workspace runs
         # them; None when the file names none past pre_workspace.
         self.programs: ScriptPolicy | None = None
+        self.mount_connections: dict[str, str] = {}
+        self.tool_connections: dict[str, str] = {}
+
+    def track_connections(self, config: dict[str, JsonValue]) -> None:
+        """Record only names after a successful create or tool installation.
+
+        Args:
+            config (dict[str, JsonValue]): the workspace or added tools.
+        """
+        mounts = connection_bindings(config.get("mounts"))
+        self.mount_connections.update(
+            (norm_dir(prefix), ref) for prefix, ref in mounts.items()
+        )
+        tools = config.get("tools")
+        if isinstance(tools, dict):
+            kept = {
+                k: ref
+                for k, ref in self.tool_connections.items()
+                if k not in tools
+            }
+            self.tool_connections = {**kept, **connection_bindings(tools)}
+
+    def inherit_connections(
+        self, source: "WorkspaceEntry", override: dict[str, Any] | None
+    ) -> None:
+        """A clone inherits only the credentials its overrides keep.
+
+        Args:
+            source (WorkspaceEntry): live source of the clone.
+            override (dict[str, Any] | None): validated clone overrides.
+        """
+        replaced = {norm_dir(k) for k in (override or {}).get("mounts", {})}
+        tools = (override or {}).get("tools") or {}
+        self.mount_connections = {
+            k: ref
+            for k, ref in source.mount_connections.items()
+            if k not in replaced
+        }
+        self.tool_connections = {
+            k: ref
+            for k, ref in source.tool_connections.items()
+            if k not in tools
+        }
 
 
 def resolve_max_workspaces(max_workspaces: int | None = None) -> int | None:
@@ -390,6 +440,8 @@ class WorkspaceRegistry:
                 may set, which every create, clone and load is held to.
         """
         self._entries: dict[str, WorkspaceEntry] = {}
+        self._binding: Counter[str] = Counter()
+        self._deleting_connections: set[str] = set()
         self.max_workspaces = max_workspaces
         self.max_sessions = max_sessions
         self.ceilings = ceilings or Ceilings()
@@ -761,12 +813,68 @@ class WorkspaceRegistry:
         record, _ = await self._configs.get(workspace_id)
         return None if record is None else record["config"]
 
+    @asynccontextmanager
+    async def changing_connections(
+        self, names: Sequence[str], *, deleting: bool = False
+    ) -> AsyncIterator[None]:
+        """Allow concurrent bindings but isolate deletion until registration finishes.
+
+        Args:
+            names (Sequence[str]): the connections involved.
+            deleting (bool): reserve names for a usage check and deletion.
+        """
+        if self._deleting_connections.intersection(names) or (
+            deleting and any(self._binding[name] for name in names)
+        ):
+            raise HttpError(
+                ErrorCode.CONFLICT, "connection change in progress"
+            )
+        if deleting:
+            self._deleting_connections.update(names)
+        else:
+            self._binding.update(names)
+        try:
+            yield
+        finally:
+            if deleting:
+                self._deleting_connections.difference_update(names)
+            else:
+                for name in names:
+                    self._binding[name] -= 1
+                    if not self._binding[name]:
+                        del self._binding[name]
+
+    async def connection_usage(
+        self, account: str | None
+    ) -> dict[str, Sequence[str]]:
+        """Collect distinct visible workspaces for all connections in one pass.
+
+        Saved bindings apply again at restart. Live bindings also include
+        additions, clones and ephemeral workspaces with no saved document.
+
+        Args:
+            account (str | None): the caller's account.
+        """
+        usage: dict[str, set[str]] = {}
+        if self._configs is not None:
+            for wid in await self._configs.list_names():
+                config = await self.saved_config(wid, account)
+                for ref in connection_refs(config):
+                    usage.setdefault(ref, set()).add(wid)
+        for wid, entry in self._entries.items():
+            if self.visible(wid, account) is None:
+                continue
+            for ref in (
+                *entry.mount_connections.values(),
+                *entry.tool_connections.values(),
+            ):
+                usage.setdefault(ref, set()).add(wid)
+        return {ref: sorted(ids) for ref, ids in usage.items()}
+
     async def ids_naming(
         self, name: str, account: str | None
     ) -> Sequence[str]:
-        """The ids of the workspaces ``account`` may use whose kept config
-        names the saved entry ``name`` with a ``{from: strukto}`` pointer,
-        in order. Each fills the pointer in again when it starts.
+        """Visible workspaces naming an entry through a saved field pointer.
 
         Args:
             name (str): the saved entry.

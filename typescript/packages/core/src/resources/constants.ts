@@ -14,7 +14,7 @@
 
 import type { EntryKind, ResourceKind } from './types.ts'
 
-export const ENTRY_KINDS: readonly EntryKind[] = ['vfs', 'tool', 'machine', 'store']
+export const ENTRY_KINDS: readonly EntryKind[] = ['vfs', 'tool', 'machine', 'store', 'connection']
 
 /** The one scope a local daemon serves; a hosted server keeps one per team. */
 export const DEFAULT_SCOPE = 'local'
@@ -34,6 +34,7 @@ export const NOUN: Readonly<Record<ResourceKind, string>> = {
   tool: 'tool',
   machine: 'machine',
   store: 'secret store',
+  connection: 'connection',
   policy: 'policy',
   template: 'template',
 }

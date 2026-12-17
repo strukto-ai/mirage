@@ -21,7 +21,8 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from mirage.resources.base import ResourceStore
-from mirage.resources.memory import memory_resource_store
+from mirage.resources.memory import MemoryRecords, MemorySealer
+from mirage.resources.store import RecordResourceStore
 from mirage.resources.types import EntryInput, TemplateInput
 from mirage.server import build_app
 
@@ -36,8 +37,13 @@ APP = {"app.app_id": "7", "app.private_key": "k", "app.installation_id": 42}
 
 
 @pytest.fixture
-def store() -> ResourceStore:
-    return memory_resource_store()
+def records() -> MemoryRecords:
+    return MemoryRecords()
+
+
+@pytest.fixture
+def store(records: MemoryRecords) -> ResourceStore:
+    return RecordResourceStore("local", records, MemorySealer())
 
 
 @pytest.fixture
@@ -73,6 +79,175 @@ async def test_an_entry_answers_its_sealed_fields_by_name_only(client, store):
     assert "ghp_x" not in str(listed)
     revealed = await store.reveal_entry("vfs", "github")
     assert revealed.sealed == {"token": "ghp_x"}
+
+
+@pytest.mark.asyncio
+async def test_connection_types_show_destinations_and_write_only_fields(
+    client,
+):
+    types = (await client.get("/v1/connections/types")).json()
+    assert set(types) == {
+        "airtable",
+        "discord",
+        "github",
+        "linear",
+        "mcp",
+        "notion",
+        "openapi",
+        "slack",
+    }
+    github = {f["name"]: f for f in types["github"]}
+    assert github["app.private_key"]["secret"] is True
+    assert github["app.repositories"]["type"] == "list"
+    assert github["token"]["required"] is False
+    assert "base_url" not in github
+    for kind, names in [("mcp", ["url"]), ("openapi", ["spec", "base_url"])]:
+        assert [f["name"] for f in types[kind] if not f["secret"]] == names
+        assert [f["name"] for f in types[kind] if f["secret"]] == ["token"]
+        assert all(f["required"] for f in types[kind])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kind", "settings", "secret"),
+    [
+        ("github", {}, "token"),
+        ("notion", {}, "api_key"),
+        (
+            "github",
+            {
+                "app.app_id": "7",
+                "app.installation_id": 42,
+                "app.repositories": ["mirage"],
+            },
+            "app.private_key",
+        ),
+        ("mcp", {"url": "https://mcp.example.com/tools"}, "token"),
+        (
+            "openapi",
+            {
+                "spec": "https://docs.example.com/api.json",
+                "base_url": "https://api.example.com/v2",
+            },
+            "token",
+        ),
+    ],
+)
+async def test_connections_rotate_only_credentials(
+    client, store, kind, settings, secret
+):
+    route = "/v1/connections/work"
+    body = {
+        "name": "work",
+        "type": kind,
+        "fields": {**settings, secret: "secret-old"},
+    }
+    created = await client.post("/v1/connections", json=body)
+    assert created.status_code == 201, created.text
+    assert created.json()["config"] == settings
+    assert created.json()["kind"] == "connection"
+    assert (await client.get("/v1/tools/work")).status_code == 404
+    listed = await client.get(f"/v1/connections?type={kind}")
+    assert listed.json()["items"] == [created.json()]
+    got = await client.get(route)
+    assert got.json()["sealed"] == [secret]
+    for response in (created, listed, got):
+        assert "secret-old" not in response.text
+    other = "github" if kind != "github" else "mcp"
+    edits = [
+        {"type": other, "fields": settings},
+        {"fields": {**settings, secret: None}},
+    ]
+    changed = {"app.installation_id": 43, "app.repositories": ["other"]}
+    for name in settings:
+        value = changed.get(name, "https://other.example.com")
+        edits.append({"fields": {**settings, name: value}})
+    for edit in edits:
+        refused = await client.put(route, json=edit)
+        assert refused.status_code == 400, edit
+        assert "secret-old" not in refused.text
+    assert (
+        await client.put(route, json={"fields": settings})
+    ).status_code == 200
+    assert (await store.reveal_entry("connection", "work")).sealed == {
+        secret: "secret-old"
+    }
+    rotated = await client.put(
+        route, json={"fields": {**settings, secret: "secret-new"}}
+    )
+    assert rotated.status_code == 200
+    assert "secret-new" not in rotated.text
+    assert (await store.reveal_entry("connection", "work")).sealed == {
+        secret: "secret-new"
+    }
+    assert (await client.delete(route)).status_code == 204
+    assert (await client.get(route)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_force_delete_recovers_a_connection_missing_its_seal(
+    client, records
+):
+    route = "/v1/connections/work"
+    await records.write("connection", "work", {"type": "github", "fields": {}})
+    assert (await client.get("/v1/connections")).status_code == 400
+    assert (await client.delete(route)).status_code == 404
+    assert (await client.delete(f"{route}?force=true")).status_code == 204
+    assert (await client.get("/v1/connections")).json() == {"items": []}
+    assert (await client.delete(f"{route}?force=true")).status_code == 404
+    invalid = await client.delete("/v1/connections/INVALID?force=true")
+    assert invalid.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_connections_refuse_pointers_and_unpinned_destinations(client):
+    https = "https://example.com/mcp"
+    pointer = {"from": "aws", "ref": "box", "key": "token"}
+    cases = [
+        ("github", {}),
+        ("github", {**APP, "token": "secret-x"}),
+        ("github", {**APP, "app.installation_id": -1}),
+        ("github", {**APP, "app.repositories": []}),
+        ("github", {"token": pointer}),
+        ("mcp", {"url": https, "token": "secret-x", "headers": {}}),
+        ("mcp", {"url": https, "token": "secret-x\n"}),
+        ("mcp", {"url": https}),
+        (
+            "openapi",
+            {"spec": "local.json", "base_url": https, "token": "secret-x"},
+        ),
+    ]
+    for url in (
+        "http://example.com",
+        "https://user:secret-x@example.com",
+        "https://example.com:invalid",
+        "https://example.com/\nsecret-x",
+        "https://example.com?key=secret-x",
+        "https://example.com#secret-x",
+        pointer,
+    ):
+        cases.append(("mcp", {"url": url, "token": "secret-x"}))
+    for kind, fields in cases:
+        r = await client.post(
+            "/v1/connections",
+            json={"name": "work", "type": kind, "fields": fields},
+        )
+        assert r.status_code == 400, fields
+        assert "secret-x" not in r.text
+    assert (await client.get("/v1/connections")).json() == {"items": []}
+
+
+@pytest.mark.asyncio
+async def test_connections_require_a_single_account(app, client):
+    app.state.registry.accounts_required = True
+    refused = await client.get("/v1/connections")
+    assert refused.status_code == 501
+    assert refused.json()["error"]["message"] == (
+        "saved resources require a single-account server"
+    )
+    assert (await client.get("/v1/connections/types")).status_code == 501
+    refused = await client.delete("/v1/connections/work?force=true")
+    assert refused.status_code == 501
 
 
 @pytest.mark.asyncio
@@ -411,7 +586,11 @@ async def test_delete_refuses_an_entry_a_workspace_names_unless_forced(
         r = await client.delete("/v1/vfs/box")
         assert (r.status_code, r.json()["error"]) == (
             409,
-            {"code": "conflict", "message": "box is used by workspaces demo"},
+            {
+                "code": "conflict",
+                "message": "box is used by workspaces demo",
+                "param": "force",
+            },
         )
         r = await client.delete("/v1/vfs/box?force=true")
         assert r.status_code == 204

@@ -23,7 +23,7 @@ import type {
 } from './types.ts'
 
 /**
- * One scope's saved configs: vfs, cli, machine and store entries, policies
+ * One scope's saved configs: entries (including connections), policies
  * and templates. Every backend answers the same way: lists sort by name, an
  * entry's sealed values leave only through `revealEntry` and deleting an
  * entry wipes them. A missing name raises `ResourceError('not_found')`.
@@ -39,6 +39,8 @@ export interface ResourceStore {
   updateEntry(kind: EntryKind, input: EntryInput): Promise<Entry>
   /** Delete an entry and wipe its sealed values. */
   deleteEntry(kind: EntryKind, name: string): Promise<void>
+  /** Read the provider type and public URLs without opening the credential. */
+  connectionTarget(name: string): Promise<Record<string, string>>
   revealEntry(kind: EntryKind, name: string): Promise<RevealedEntry>
 
   listPolicies(): Promise<Policy[]>

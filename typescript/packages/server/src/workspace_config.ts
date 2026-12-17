@@ -16,7 +16,7 @@ import { existsSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import type { MountSpec } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { newWorkspaceId } from '@struktoai/mirage-core/utils/ids'
-import type { AskHandler, Workspace } from '@struktoai/mirage-node'
+import type { AskHandler, Connection, Workspace } from '@struktoai/mirage-node'
 
 export const WORKSPACE_CONFIG_CANDIDATES = [
   '.mirage/workspace.yaml',
@@ -70,12 +70,12 @@ export function resolveWorkspaceConfig(
 
 export async function buildWorkspaceFromConfig(
   configPath: string,
-  options: { onAsk?: AskHandler } = {},
+  options: { onAsk?: AskHandler; connections?: Readonly<Record<string, Connection>> } = {},
 ): Promise<Workspace> {
   const { Workspace, configToWorkspaceArgs, loadWorkspaceConfigFile } =
     await import('@struktoai/mirage-node')
   const config = loadWorkspaceConfigFile(configPath)
-  const args = await configToWorkspaceArgs(config)
+  const args = await configToWorkspaceArgs(config, options.connections)
   // The Mounts ride through whole. Flattening them to [vfs, mode] here is
   // what would drop the read policy -- and used to mean re-lifting
   // commandLimits by hand, which core's normalizeMounts now does.

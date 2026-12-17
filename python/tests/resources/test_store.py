@@ -82,6 +82,65 @@ async def test_a_put_keeps_drops_and_replaces_sealed_fields():
 
 
 @pytest.mark.asyncio
+async def test_policy_endpoints_never_read_the_sealer(monkeypatch):
+    records = MemoryRecords()
+    sealer = MemorySealer()
+    store = RecordResourceStore("t", records, sealer)
+    fields = {
+        "spec": "https://service.example/spec",
+        "base_url": "https://service.example",
+    }
+    await store.create_entry(
+        "connection",
+        EntryInput("orders", "openapi", fields, {"token": "hidden"}),
+    )
+    monkeypatch.setattr(sealer, "read", None)
+    assert await store.connection_target("orders") == {
+        "type": "openapi",
+        **fields,
+    }
+    await records.write(
+        "connection",
+        "bad",
+        {"type": "mcp", "fields": {"url": "http://unsafe"}},
+    )
+    with pytest.raises(ResourceError, match="HTTPS"):
+        await store.connection_target("bad")
+
+
+@pytest.mark.asyncio
+async def test_store_guards_connection_credentials_even_without_http():
+    records, sealer = MemoryRecords(), MemorySealer()
+    store = RecordResourceStore("t", records, sealer)
+    fields = {"url": "https://mcp.example.com"}
+    sealed = {"token": "secret-x"}
+    with pytest.raises(ResourceError, match="sealed connection fields"):
+        await store.create_entry(
+            "connection", EntryInput("work", "mcp", {**fields, **sealed})
+        )
+    await store.create_entry(
+        "connection", EntryInput("work", "mcp", fields, sealed)
+    )
+    with pytest.raises(ResourceError, match="already exists"):
+        await store.create_entry("store", EntryInput("work", "vault", {}))
+    for edit in [
+        EntryInput("work", "github", {}),
+        EntryInput("work", "mcp", {"url": "https://elsewhere.example.com"}),
+        EntryInput("work", "mcp", fields, {"token": None}),
+    ]:
+        with pytest.raises(ResourceError):
+            await store.update_entry("connection", edit)
+    assert await sealer.read("connection", "work") == sealed
+    await store.delete_entry("connection", "work")
+    assert await sealer.read("connection", "work") == {}
+    await records.write(
+        "connection", "work", {"type": "github", "fields": sealed}
+    )
+    with pytest.raises(ResourceError, match="sealed connection fields"):
+        await store.list_entries("connection")
+
+
+@pytest.mark.asyncio
 async def test_a_deleted_entry_comes_back_without_its_secret():
     store = RecordResourceStore("t", MemoryRecords(), MemorySealer())
     await store.create_entry("vfs", GITHUB)

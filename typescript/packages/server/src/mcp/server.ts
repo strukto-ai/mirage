@@ -16,6 +16,7 @@ import { stderr } from 'node:process'
 import { format } from 'node:util'
 import { context, propagation } from '@opentelemetry/api'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
+import { connectionRefs } from '@struktoai/mirage-core/resources/refs'
 import { VERSION } from '@struktoai/mirage-core/version'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import {
@@ -182,7 +183,7 @@ const MANAGEMENT_TOOLS: typeof TOOLS = [
   {
     name: 'tools_add',
     description:
-      'Add sources to the running workspace for all sessions. Use the tools map from workspace YAML. Use credential references for secrets.',
+      'Add sources to the running workspace for all sessions. Use the tools map from workspace YAML. Only the host can attach a connection.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -516,6 +517,10 @@ export function createMirageMcpServer(
           throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Tool ${name} not found`)
         }
         const args = request.params.arguments ?? {}
+        if (name === 'tools_add' && connectionRefs(args).length > 0) {
+          const text = 'Only the host can attach a connection.'
+          return { content: [{ type: 'text', text }], isError: true }
+        }
         const issue = await toolInputError(tool, args)
         if (issue !== undefined) {
           const text = `Input validation error: ${issue[0]}`

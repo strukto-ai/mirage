@@ -127,6 +127,8 @@ import {
 import type { CodeMode, CodeRuntime, DispatchFn } from '../../runtime/types.ts'
 import { LanguageRuntime } from '../../runtime/language.ts'
 import { CODE_MODE_RUNTIME, isCodeModeRuntime } from '../../runtime/mixin.ts'
+import { ConnectionRegistry } from '../../connections/registry.ts'
+import type { Connection } from '../../connections/types.ts'
 import { SecretSource } from '../../secrets/config.ts'
 import { SecretsError } from '../../secrets/errors.ts'
 import { sourceFor } from '../../secrets/registry.ts'
@@ -334,6 +336,7 @@ function declaredSources(options: WorkspaceOptions) {
 }
 
 export class Workspace {
+  readonly #connections: ConnectionRegistry
   readonly io: IOConfig
   private readonly runtimeBinding: WorkspaceBinding
   readonly registry: MountRegistry
@@ -483,11 +486,13 @@ export class Workspace {
       codeMode: true,
       env: true,
       secrets: true,
+      connections: true,
     }
     for (const key of Object.keys(options)) {
       if (!Object.hasOwn(known, key)) throw new Error(`Workspace: unknown option \`${key}\``)
     }
     // The workspace-level default a mount overrides, as `mode` is.
+    this.#connections = new ConnectionRegistry(options.connections)
     this.io = new IOConfig(options.io)
     this.readDefault = options.read ?? DEFAULT_READ_SPEC
     this.writeDefault = coerceWritePolicy(options.write)
@@ -1280,7 +1285,10 @@ export class Workspace {
   /** Add a workspace document's tools map to existing and future sessions. */
   async addTools(
     tools: Readonly<Record<string, ToolBlock>>,
-    options: { secrets?: Readonly<Record<string, SecretSource>> } = {},
+    options: {
+      secrets?: Readonly<Record<string, SecretSource>>
+      connections?: Readonly<Record<string, Connection>>
+    } = {},
   ): Promise<void> {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
     const entries = await buildToolEntries(
@@ -1289,6 +1297,7 @@ export class Workspace {
       { ...this.declaredSources, ...options.secrets },
       this.network,
       this.toolHost(),
+      this.#connections.forRegistration(options.connections),
     )
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
     await this.registry.tools.extend(entries, () => {
@@ -3681,6 +3690,7 @@ export class Workspace {
     dropState: boolean,
     pause: ReadonlySet<string> | null = null,
   ): Promise<void> {
+    this.#connections.close()
     this.diffPool.stop()
     const executions = [...this.shellExecutions]
     for (const execution of executions) execution.cancel()

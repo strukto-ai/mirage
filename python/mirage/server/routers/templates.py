@@ -39,7 +39,7 @@ NO_WORKSPACE_ID = (
 
 
 def require_one_account(request: Request) -> None:
-    """Refuse templates on a server of many accounts: its one store would
+    """Refuse saved resources on a server of many accounts: one store would
     let each account read and use the others'.
 
     Args:
@@ -51,7 +51,7 @@ def require_one_account(request: Request) -> None:
     if request.app.state.registry.accounts_required:
         raise HttpError(
             ErrorCode.NOT_SUPPORTED,
-            "templates are kept only on a server of one account",
+            "saved resources require a single-account server",
         )
 
 

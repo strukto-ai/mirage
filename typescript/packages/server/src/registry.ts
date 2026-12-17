@@ -28,13 +28,19 @@ import {
   type WorkspaceContext,
 } from '@struktoai/mirage-core/policy/types'
 import type { Ceilings, JsonValue } from '@struktoai/mirage-core/types'
+import { normDir } from '@struktoai/mirage-core/utils/path'
+import { isPlainObject } from '@struktoai/mirage-core/utils/records'
 import { parseLimit } from '@struktoai/mirage-core/utils/size'
 import { newWorkspaceId } from '@struktoai/mirage-core/utils/ids'
 import { WorkspaceRunner } from '@struktoai/mirage-core/workspace/runner'
 import type { RecordClient } from '@struktoai/mirage-core/workspace/record/types'
 import type { WorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/base'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
-import { secretRefs } from '@struktoai/mirage-core/resources/refs'
+import {
+  connectionBindings,
+  connectionRefs,
+  secretRefs,
+} from '@struktoai/mirage-core/resources/refs'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { resolve } from 'node:path'
 import { DaemonConfigError, readDaemonTable } from './daemon_config.ts'
@@ -49,6 +55,7 @@ import {
   ENV_MAX_WORKSPACES,
   ENV_POLICY_FILE,
 } from './env.ts'
+import { HttpError } from './errors.ts'
 import { RequestTable } from './requests.ts'
 import { mirageHome } from './paths.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
@@ -97,6 +104,30 @@ export class WorkspaceEntry {
    * null when the file names none past preWorkspace.
    */
   programs: ScriptPolicy | null = null
+  readonly mountConnections = new Map<string, string>()
+  readonly toolConnections = new Map<string, string>()
+
+  /** Record only names after a successful create or tool installation. */
+  trackConnections(config: Record<string, JsonValue>): void {
+    for (const [prefix, ref] of connectionBindings(config.mounts))
+      this.mountConnections.set(normDir(prefix), ref)
+    if (isPlainObject(config.tools)) {
+      for (const name of Object.keys(config.tools)) this.toolConnections.delete(name)
+      for (const [key, ref] of connectionBindings(config.tools)) this.toolConnections.set(key, ref)
+    }
+  }
+
+  /** A clone inherits only the credentials its overrides keep. */
+  inheritConnections(
+    source: WorkspaceEntry,
+    override: { mounts?: Record<string, unknown>; tools?: Record<string, unknown> } | null,
+  ): void {
+    const replaced = new Set(Object.keys(override?.mounts ?? {}).map((key) => normDir(key)))
+    for (const [key, ref] of source.mountConnections)
+      if (!replaced.has(key)) this.mountConnections.set(key, ref)
+    for (const [key, ref] of source.toolConnections)
+      if (!Object.hasOwn(override?.tools ?? {}, key)) this.toolConnections.set(key, ref)
+  }
 
   constructor(id: string, runner: WorkspaceRunner, owner: string | null = null, ephemeral = false) {
     this.id = id
@@ -287,6 +318,8 @@ class Programs {
 export class WorkspaceRegistry {
   readonly jobs = new RequestTable()
   private entries = new Map<string, WorkspaceEntry>()
+  private readonly binding = new Map<string, number>()
+  private readonly deletingConnections = new Set<string>()
   private readonly removals = new Map<string, Promise<WorkspaceEntry>>()
   // Stopped workspaces being deleted, whose ids stay reserved meanwhile.
   private readonly forgets = new Set<string>()
@@ -586,11 +619,59 @@ export class WorkspaceRegistry {
     return record === null ? null : (record.config as Record<string, JsonValue>)
   }
 
-  /**
-   * The ids of the workspaces `account` may use whose kept config names
-   * the saved entry `name` with a `{from: strukto}` pointer, in order. Each
-   * fills the pointer in again when it starts.
-   */
+  /** Allow concurrent bindings but isolate deletion until registration finishes. */
+  async changingConnections<T>(
+    names: readonly string[],
+    run: () => Promise<T>,
+    deleting = false,
+  ): Promise<T> {
+    if (
+      names.some(
+        (name) => this.deletingConnections.has(name) || (deleting && this.binding.has(name)),
+      )
+    )
+      throw new HttpError('conflict', 'connection change in progress')
+    for (const name of names) {
+      if (deleting) this.deletingConnections.add(name)
+      else this.binding.set(name, (this.binding.get(name) ?? 0) + 1)
+    }
+    try {
+      return await run()
+    } finally {
+      for (const name of names) {
+        if (deleting) this.deletingConnections.delete(name)
+        else {
+          const remaining = (this.binding.get(name) ?? 1) - 1
+          if (remaining) this.binding.set(name, remaining)
+          else this.binding.delete(name)
+        }
+      }
+    }
+  }
+
+  /** All visible saved and live bindings in one pass, counting each workspace once. */
+  async connectionUsage(account: string | null): Promise<Map<string, string[]>> {
+    const usage = new Map<string, Set<string>>()
+    const add = (id: string, ref: string) => {
+      const ids = usage.get(ref) ?? new Set<string>()
+      ids.add(id)
+      usage.set(ref, ids)
+    }
+    if (this.configs !== null) {
+      for (const id of await this.configs.listNames()) {
+        const config = await this.savedConfig(id, account)
+        for (const ref of connectionRefs(config)) add(id, ref)
+      }
+    }
+    for (const [id, entry] of this.entries) {
+      if (this.visible(id, account) === null) continue
+      for (const ref of entry.mountConnections.values()) add(id, ref)
+      for (const ref of entry.toolConnections.values()) add(id, ref)
+    }
+    return new Map(Array.from(usage, ([name, ids]) => [name, [...ids].sort(compareCodePoints)]))
+  }
+
+  /** Visible workspaces naming an entry through a saved field pointer. */
   async idsNaming(name: string, account: string | null): Promise<string[]> {
     if (this.configs === null) return []
     const ids: string[] = []

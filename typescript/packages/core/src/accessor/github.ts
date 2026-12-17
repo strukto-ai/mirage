@@ -138,6 +138,11 @@ export class GitHubAccessor extends Accessor {
     this.head = opts.head ?? null
   }
 
+  /** Use the connection's shared transport and App token for this repository. */
+  override join(peers: readonly Accessor[]): void {
+    this.account.join(peers)
+  }
+
   get isDefaultBranch(): boolean {
     return this.ref !== null && this.ref === this.defaultBranch
   }

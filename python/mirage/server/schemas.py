@@ -14,9 +14,10 @@
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 from mirage.config import ToolBlock, WorkspaceConfig
+from mirage.resources.refs import managed_config_error
 from mirage.types import MountBackend
 
 
@@ -77,13 +78,23 @@ class WorkspaceDetail(BaseModel):
     internals: WorkspaceInternals | None = None
 
 
+def _managed_config(raw: Any) -> Any:
+    if message := managed_config_error(raw):
+        raise ValueError(message)
+    return raw
+
+
+ManagedConfig = Annotated[WorkspaceConfig, BeforeValidator(_managed_config)]
+ManagedOverride = Annotated[dict[str, Any], BeforeValidator(_managed_config)]
+
+
 class CreateWorkspaceRequest(BaseModel):
     """A workspace to create: from ``config``, or from the saved
     ``template`` of that name, never both."""
 
     model_config = ConfigDict(extra="forbid")
 
-    config: WorkspaceConfig | None = None
+    config: ManagedConfig | None = None
     template: str | None = None
     id: str | None = None
 
@@ -95,9 +106,9 @@ def check_config(written: dict[str, Any]) -> WorkspaceConfig:
         written (dict[str, Any]): the config as written.
 
     Raises:
-        ValidationError: naming what is wrong.
+        ValueError: a local declaration or an invalid workspace config.
     """
-    return WorkspaceConfig.model_validate(written)
+    return WorkspaceConfig.model_validate(_managed_config(written))
 
 
 class CreateTemplateRequest(BaseModel):
@@ -105,7 +116,7 @@ class CreateTemplateRequest(BaseModel):
 
     name: str
     description: str | None = None
-    config: WorkspaceConfig
+    config: ManagedConfig
 
 
 class TemplateResponse(BaseModel):
@@ -128,7 +139,7 @@ class CloneWorkspaceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str | None = None
-    override: dict[str, Any] | None = None
+    override: ManagedOverride | None = None
 
 
 class SnapshotWorkspaceRequest(BaseModel):
@@ -148,7 +159,7 @@ class LoadWorkspaceRequest(BaseModel):
 
     key: str | None = None
     id: str | None = None
-    override: dict[str, Any] | None = None
+    override: ManagedOverride | None = None
 
 
 class StopWorkspaceResponse(BaseModel):

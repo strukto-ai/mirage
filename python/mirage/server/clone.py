@@ -66,6 +66,8 @@ def override_tools(override: dict[str, Any] | None) -> dict[str, Any]:
         raise ValueError("override tools must be a mapping")
     out: dict[str, Any] = {}
     for name, entry in tools.items():
+        if isinstance(entry, dict) and "connection" in entry:
+            raise ValueError("tool overrides cannot bind a connection")
         if (
             not isinstance(entry, dict)
             or not isinstance(entry.get("config", {}), dict)
@@ -113,16 +115,27 @@ async def build_override_mounts(
     """
     if not override or "mounts" not in override:
         return {}
-    blocks = {
-        prefix: (
-            block["vfs"],
+    mounts = override["mounts"]
+    if not isinstance(mounts, dict):
+        raise ValueError("override mounts must be a mapping")
+    blocks = {}
+    for prefix, block in mounts.items():
+        if not isinstance(block, dict):
+            raise ValueError("override mount entries must be mappings")
+        if "connection" in block:
+            raise ValueError("mount overrides cannot bind a connection")
+        vfs = block.get("vfs")
+        if not isinstance(vfs, str) or not vfs.strip():
+            raise ValueError("override mounts need a nonempty vfs name")
+        for key in ("config", "command_limits"):
+            if block.get(key) is not None and not isinstance(block[key], dict):
+                raise ValueError(f"override mount {key} must be a mapping")
+        blocks[prefix] = (
+            vfs,
             block.get("config") or {},
             block.get("write"),
             block.get("command_limits") or {},
         )
-        for prefix, block in override["mounts"].items()
-        if isinstance(block, dict) and block.get("vfs") is not None
-    }
     sources = await resolve_sources_for(
         declared, [config for _, config, _, _ in blocks.values()]
     )

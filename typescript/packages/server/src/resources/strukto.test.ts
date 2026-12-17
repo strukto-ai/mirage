@@ -15,10 +15,15 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { memoryResourceStore } from '@struktoai/mirage-core/resources/memory'
-import { describe, expect, it } from 'vitest'
+import {
+  MemoryRecords,
+  MemorySealer,
+  memoryResourceStore,
+} from '@struktoai/mirage-core/resources/memory'
+import { RecordResourceStore } from '@struktoai/mirage-core/resources/store'
+import { describe, expect, it, vi } from 'vitest'
 import { filesResourceStore } from './files.ts'
-import { openEntries, withEntries } from './strukto.ts'
+import { openConnections, openEntries, withEntries } from './strukto.ts'
 
 describe('withEntries', () => {
   it('keeps a plain field its type and reads a sealed one from the source', async () => {
@@ -64,4 +69,42 @@ it('live tools only resolve exact saved names', async () => {
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+it('opens only the requested saved tool credentials', async () => {
+  const sealer = new MemorySealer()
+  const store = new RecordResourceStore('t', new MemoryRecords(), sealer)
+  await store.createEntry('tool', {
+    name: 'release',
+    type: 'gh',
+    fields: {},
+    sealed: { token: 'tool-secret' },
+  })
+  await store.createEntry('connection', {
+    name: 'work',
+    type: 'github',
+    fields: {},
+    sealed: { token: 'account-secret' },
+  })
+  await store.createEntry('vfs', {
+    name: 'repo',
+    type: 'github',
+    fields: {},
+    sealed: { token: 'repo-secret' },
+  })
+  const read = vi.spyOn(sealer, 'read')
+  const { sources } = await openEntries(store, {}, ['release'])
+  expect(sources.strukto?.config.entries).toEqual({ release: { token: 'tool-secret' } })
+  await expect(openEntries(store, {}, ['work'])).rejects.toThrow('is not saved')
+  await expect(openConnections(store, ['release'], new Map())).rejects.toThrow('unknown connection')
+  expect(read).toHaveBeenCalledExactlyOnceWith('tool', 'release')
+})
+
+it('only lets the requested record block a field lookup', async () => {
+  const records = new MemoryRecords()
+  const store = new RecordResourceStore('t', records, new MemorySealer())
+  await records.write('vfs', 'bad', { type: 'github' })
+  await store.createEntry('tool', { name: 'valid', type: 'gh', fields: {} })
+  await openEntries(store, {}, ['valid'])
+  await expect(openEntries(store, {}, ['bad'])).rejects.toThrow('has no fields')
 })

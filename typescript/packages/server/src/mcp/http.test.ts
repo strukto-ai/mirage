@@ -187,6 +187,12 @@ describe('the MCP endpoint over HTTP', () => {
     for (const request of [add, remove]) {
       await expect(reader.callTool(request)).rejects.toThrow(/not found/)
     }
+    const gh = { source: { cli: 'gh' }, connection: 'work' }
+    const refused = await manager.callTool({ name: 'tools_add', arguments: { tools: { gh } } })
+    expect(refused).toMatchObject({
+      isError: true,
+      content: [{ text: 'Only the host can attach a connection.' }],
+    })
     expect((await manager.callTool(add)).isError).not.toBe(true)
     expect((await manager.callTool(add)).isError).toBe(true)
     const result = await reader.callTool({ name: 'tools_list', arguments: {} })

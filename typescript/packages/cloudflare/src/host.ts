@@ -188,7 +188,7 @@ export function cloudflareHost(): ServerHost {
   const daemon = crypto.randomUUID().replaceAll('-', '')
   return {
     Workspace,
-    workspaceArgs: (cfg) => configToWorkspaceArgs(cfg, CONFIG),
+    workspaceArgs: (cfg, connections) => configToWorkspaceArgs(cfg, CONFIG, connections),
     buildVfs,
     vfsSchemas: CONFIG_SCHEMAS,
     loadProfile: (profile) => loadProfilePolicy(profile, CONFIG),

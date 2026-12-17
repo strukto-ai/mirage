@@ -828,6 +828,7 @@ fn workspace_fields(raw: &Doc, kind: &str, at: &str) -> Answer {
         "workspace" => config_fields(
             raw,
             &[
+                "connections",
                 "mounts",
                 "io",
                 "command_limits",
@@ -860,6 +861,7 @@ fn workspace_fields(raw: &Doc, kind: &str, at: &str) -> Answer {
             raw,
             &[
                 "vfs",
+                "connection",
                 "mode",
                 "config",
                 "command_limits",
@@ -875,7 +877,14 @@ fn workspace_fields(raw: &Doc, kind: &str, at: &str) -> Answer {
         )?,
         "tool" => config_fields(
             raw,
-            &["source", "machine", "runtime", "expose", "config"],
+            &[
+                "source",
+                "machine",
+                "runtime",
+                "expose",
+                "config",
+                "connection",
+            ],
             at,
         )?,
         "tool_source" => config_fields(
@@ -1060,7 +1069,12 @@ mod tests {
     #[test]
     fn workspace_keys_and_store_planes_fail_closed() {
         assert!(
-            workspace_fields(&object(vec![("mounts", Doc::Null)]), "workspace", "config").is_ok()
+            workspace_fields(
+                &object(vec![("connections", Doc::Null), ("mounts", Doc::Null)]),
+                "workspace",
+                "config"
+            )
+            .is_ok()
         );
         assert!(
             workspace_fields(&object(vec![("mount", Doc::Null)]), "workspace", "config")

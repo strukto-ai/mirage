@@ -124,6 +124,23 @@ const ws = new Workspace(
 workspace. [Tools in TypeScript](/typescript/cli/index) shows each
 source, search, calls and Code Mode.
 
+### Share a credential
+
+A tool can use any [connection](/home/configuration/workspace#managed-connections)
+declared when the workspace was built. Pass a separate `connections` map to
+supply a new account for this registration only. Here the workspace has
+no existing connection named `notes`.
+
+```ts
+const apiKey = process.env.NOTION_API_KEY
+if (!apiKey) throw new Error('Set NOTION_API_KEY')
+const connections = { notes: { type: 'notion', fields: { api_key: apiKey } } }
+await ws.addTools(
+  { ntn: { source: { cli: 'ntn' }, connection: 'notes' } },
+  { connections },
+)
+```
+
 ## Workspace methods
 
 | Method | Does |

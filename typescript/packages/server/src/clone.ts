@@ -63,6 +63,8 @@ export function overrideTools(override: OverrideShape | null | undefined): ToolO
     Record<string, unknown>
   >
   for (const [name, entry] of Object.entries(tools)) {
+    if (isPlainObject(entry) && Object.hasOwn(entry, 'connection'))
+      throw new Error('tool overrides cannot bind a connection')
     if (
       !isPlainObject(entry) ||
       (!('config' in entry) && !('source' in entry)) ||
@@ -112,7 +114,19 @@ export async function buildOverrideMounts(
 ): Promise<Record<string, BaseVFS | Mount>> {
   const mounts = override?.mounts
   if (mounts === undefined) return {}
+  if (!isPlainObject(mounts)) throw new Error('override mounts must be a mapping')
   const blocks = Object.entries(mounts)
+  for (const [, block] of blocks) {
+    if (!isPlainObject(block)) throw new Error('override mount entries must be mappings')
+    if (Object.hasOwn(block, 'connection'))
+      throw new Error('mount overrides cannot bind a connection')
+    if (typeof block.vfs !== 'string' || !block.vfs.trim())
+      throw new Error('override mounts need a nonempty vfs name')
+    for (const key of ['config', 'command_limits'] as const) {
+      if (block[key] != null && !isPlainObject(block[key]))
+        throw new Error(`override mount ${key} must be a mapping`)
+    }
+  }
   const sources = await resolveSourcesFor(
     declared,
     blocks.map(([, block]) => block.config ?? {}),

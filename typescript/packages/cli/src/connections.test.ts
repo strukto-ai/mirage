@@ -63,6 +63,15 @@ async function run(
   return { code, out: stdout, err: stderr }
 }
 
+async function tty(args: string[]): Promise<string> {
+  const result = await runCli(
+    args,
+    { MIRAGE_HOME: home, MIRAGE_DAEMON_URL: url, MIRAGE_TOKEN: 'tk' },
+    { tty: true },
+  )
+  return result.stdout
+}
+
 const GH = ['--type', 'github', '--set', 'owner=o', '--set', 'repo=r']
 
 describe('input rules', () => {
@@ -83,6 +92,132 @@ describe('input rules', () => {
     ]
     expect(missingRequired(spec, new Set())).toEqual(['url'])
     expect(missingRequired(spec, new Set(['url', 'auth.type']))).toEqual(['auth.token'])
+  })
+})
+
+describe('mirage connection against a daemon', () => {
+  it('rotates a token without printing it or changing the endpoint', async () => {
+    const types = JSON.parse((await run(['connection', 'types'])).out) as Record<string, unknown>
+    expect(Object.keys(types)).toEqual(expect.arrayContaining(['github', 'mcp', 'openapi']))
+    const endpoint = 'https://example.org/mcp'
+    const create = ['connection', 'create', 'wiki', '--type', 'mcp', '--set', `url=${endpoint}`]
+    const refused = await run([...create, '--set', 'token=private-value'])
+    expect(refused.code).toBe(2)
+    expect(refused.err).not.toContain('private-value')
+    expect(refused.err).toContain('use --secret token')
+    const exposed = await run([...create, '--secret', 'url'])
+    expect(exposed.code).toBe(2)
+    expect(exposed.err).toContain('requires a sealed field')
+    const made = await run([...create, '--secret', 'token'], 'private-value\n')
+    expect(made.code).toBe(0)
+    expect(made.out).not.toContain('private-value')
+    const listed = await run(['connection', 'list', '--type', 'mcp'])
+    expect(JSON.parse(made.out)).toMatchObject({ name: 'wiki', used_by: 0 })
+    expect(JSON.parse(made.out)).not.toHaveProperty('workspaces')
+    expect(JSON.parse(listed.out)).toEqual({ items: [JSON.parse(made.out)] })
+    const updated = await run(['connection', 'update', 'wiki', '--secret', 'token'], 'rotated\n')
+    expect(updated.code).toBe(0)
+    expect(JSON.parse(updated.out)).toEqual(JSON.parse(made.out))
+    expect((await store.revealEntry('connection', 'wiki')).sealed).toEqual({ token: 'rotated' })
+    const result = await run(['connection', 'get', 'wiki'])
+    expect(result.out).not.toContain('rotated')
+    expect(JSON.parse(result.out)).toMatchObject({
+      config: { url: endpoint },
+      sealed: ['token'],
+      used_by: 0,
+      workspaces: [],
+    })
+    expect((await run(['connection', 'delete', 'wiki'])).code).toBe(0)
+    expect(JSON.parse((await run(['connection', 'list', '--type', 'mcp'])).out)).toEqual({
+      items: [],
+    })
+  })
+
+  it('does not suggest forcing deletion while a connection is being registered', async () => {
+    await store.createEntry('connection', {
+      name: 'busy',
+      type: 'github',
+      fields: {},
+      sealed: { token: 'test-token' },
+    })
+    await app.registry.changingConnections(['busy'], async () => {
+      for (const flags of [[], ['--force']]) {
+        const result = await run(['connection', 'delete', 'busy', ...flags])
+        expect(result.code).toBe(2)
+        expect(result.err).toBe('error 409: connection change in progress\n')
+      }
+    })
+    expect((await run(['connection', 'delete', 'busy'])).code).toBe(0)
+  })
+
+  it('counts unique workspaces and shows their IDs on get', async () => {
+    const listing = ['connection', 'list', '-q', 'team']
+    expect(await tty(listing)).toBe('NAME  TYPE  USED BY\n')
+    const made = await run(
+      ['connection', 'create', 'team', '--type', 'github', '--secret', 'token'],
+      'private-value\n',
+    )
+    expect(made.code).toBe(0)
+    expect(await tty(listing)).toBe('NAME  TYPE    USED BY\nteam  github  0\n')
+    expect(await tty(['connection', 'get', 'team'])).toContain('workspaces: (none)')
+    const config = {
+      mounts: {
+        '/repo': { vfs: 'github', connection: 'team', config: { owner: 'acme', repo: 'tools' } },
+      },
+      tools: { gh: { source: { cli: 'gh' }, connection: 'team' } },
+    }
+    const headers = { authorization: 'Bearer tk', 'content-type': 'application/json' }
+    for (const id of ['beta', 'alpha']) {
+      const created = await fetch(`${url}/v1/workspaces`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ id, config }),
+      })
+      expect(created.status).toBe(201)
+    }
+    expect(await tty(listing)).toBe('NAME  TYPE    USED BY\nteam  github  2\n')
+    expect(await tty(['connection', 'get', 'team'])).toBe(
+      'name: team\ntype: github\nworkspaces: alpha, beta\ntoken: (sealed)\n',
+    )
+    for (const id of ['beta', 'alpha']) {
+      const removed = await fetch(`${url}/v1/workspaces/${id}`, {
+        method: 'DELETE',
+        headers: { authorization: 'Bearer tk' },
+      })
+      expect(removed.status).toBe(204)
+    }
+    expect((await run(['connection', 'delete', 'team'])).code).toBe(0)
+  })
+
+  it('requires a credential for a GitHub connection', async () => {
+    const result = await run(['connection', 'create', 'work', '--type', 'github'])
+    expect(result.code).toBe(2)
+    expect(result.err).toContain('missing required fields: token or app')
+  })
+
+  it('reads the GitHub App key from a file and types the installation ID', async () => {
+    const key = join(home, 'app.pem')
+    writeFileSync(key, 'private-key\n')
+    const made = await run([
+      'connection',
+      'create',
+      'work',
+      '--type',
+      'github',
+      '--set',
+      'app.app_id=7',
+      '--set',
+      'app.installation_id=42',
+      '--secret',
+      `app.private_key=@${key}`,
+    ])
+    expect(made.code).toBe(0)
+    expect(JSON.parse(made.out)).toMatchObject({
+      config: { 'app.app_id': '7', 'app.installation_id': 42 },
+    })
+    expect((await store.revealEntry('connection', 'work')).sealed).toEqual({
+      'app.private_key': 'private-key',
+    })
   })
 })
 
@@ -344,15 +479,11 @@ describe('mirage vfs listings', () => {
   })
 
   it('prints types, fields, entries and an entry as a person reads them', async () => {
-    const tty = async (args: string[]): Promise<string> =>
-      (
-        await runCli(
-          args,
-          { MIRAGE_HOME: home, MIRAGE_DAEMON_URL: url, MIRAGE_TOKEN: 'tk' },
-          { tty: true },
-        )
-      ).stdout
     expect(await tty(['vfs', 'types'])).toMatch(/^TYPE +REQUIRED +SECRET\n/)
+    expect(await tty(['connection', 'types'])).toMatch(/github +token or app/)
+    expect(await tty(['connection', 'types', 'github'])).toMatch(
+      /app.installation_id +number +if app/,
+    )
     expect(await tty(['vfs', 'types', 'github'])).toMatch(
       /^FIELD +TYPE +REQUIRED +SECRET +DEFAULT\n(.*\n)*token +string +yes/,
     )

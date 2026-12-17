@@ -17,6 +17,12 @@ import asyncio
 from dataclasses import asdict
 
 from mirage.concurrency.limiter import settle
+from mirage.connections.constants import CONNECTION_SECRETS
+from mirage.connections.errors import InvalidConnection
+from mirage.connections.validation import (
+    provider_endpoints,
+    validate_connection,
+)
 from mirage.resources.base import ResourceStore
 from mirage.resources.constants import ENTRY_KINDS, NAME, NOUN
 from mirage.resources.errors import ResourceError
@@ -84,6 +90,27 @@ def template_of(name: str, record: Fields) -> Template:
     )
 
 
+def validate_saved_connection(
+    kind: str, fields: Fields, sealed: Fields
+) -> None:
+    """Keep connection credentials sealed and public settings in the record.
+
+    Args:
+        kind (str): the provider type.
+        fields (Fields): the public settings.
+        sealed (Fields): the write-only credentials.
+    """
+    if (
+        CONNECTION_SECRETS.intersection(fields)
+        or set(sealed) - CONNECTION_SECRETS
+    ):
+        raise ResourceError("invalid", "invalid sealed connection fields")
+    try:
+        validate_connection(kind, {**fields, **sealed})
+    except InvalidConnection as exc:
+        raise ResourceError("invalid", str(exc)) from exc
+
+
 class RecordResourceStore(ResourceStore):
     """The store's rules over two small backend parts: plain records and
     a sealer. Calls run one at a time, so an edit's read and write see no
@@ -104,13 +131,24 @@ class RecordResourceStore(ResourceStore):
             raise not_found(kind, name)
         return record
 
-    async def _entry_of(self, kind: EntryKind, name: str) -> Entry:
+    async def _opened_entry(self, kind: EntryKind, name: str) -> RevealedEntry:
         record = await self._entry_record(kind, name)
+        type = string_of(kind, name, record, "type")
+        fields = fields_of(kind, name, record, "fields")
+        sealed = await self._sealer.read(kind, name)
+        if kind == "connection":
+            validate_saved_connection(type, fields, sealed)
+        return RevealedEntry(
+            name=name, type=type, fields=fields, sealed=sealed
+        )
+
+    async def _entry_of(self, kind: EntryKind, name: str) -> Entry:
+        opened = await self._opened_entry(kind, name)
         return Entry(
             name=name,
-            type=string_of(kind, name, record, "type"),
-            fields=fields_of(kind, name, record, "fields"),
-            sealed=sorted(await self._sealer.read(kind, name)),
+            type=opened.type,
+            fields=opened.fields,
+            sealed=sorted(opened.sealed),
         )
 
     async def _sorted_names(self, folder: str) -> list[str]:
@@ -166,7 +204,14 @@ class RecordResourceStore(ResourceStore):
 
     async def update_entry(self, kind: EntryKind, input: EntryInput) -> Entry:
         async with self._lock:
-            await self._entry_record(kind, input.name)
+            current = await self._entry_record(kind, input.name)
+            if kind == "connection" and (
+                current.get("type") != input.type
+                or current.get("fields") != input.fields
+            ):
+                raise ResourceError(
+                    "invalid", "only connection credentials can change"
+                )
             return await self._save(kind, input)
 
     async def _save(self, kind: EntryKind, input: EntryInput) -> Entry:
@@ -195,6 +240,8 @@ class RecordResourceStore(ResourceStore):
                 sealed.pop(key, None)
             else:
                 sealed[key] = value
+        if kind == "connection":
+            validate_saved_connection(input.type, input.fields, sealed)
         record: Fields = {
             "name": input.name,
             "type": input.type,
@@ -237,15 +284,21 @@ class RecordResourceStore(ResourceStore):
         await self._sealer.wipe(kind, name)
         await self._records.remove(kind, name)
 
+    async def connection_target(self, name: str) -> dict[str, str]:
+        async with self._lock:
+            record = await self._entry_record("connection", name)
+            try:
+                kind = string_of("connection", name, record, "type")
+                urls = provider_endpoints(
+                    kind, fields_of("connection", name, record, "fields")
+                )
+                return {"type": kind, **urls}
+            except InvalidConnection as exc:
+                raise ResourceError("invalid", str(exc)) from exc
+
     async def reveal_entry(self, kind: EntryKind, name: str) -> RevealedEntry:
         async with self._lock:
-            entry = await self._entry_of(kind, name)
-            return RevealedEntry(
-                name=entry.name,
-                type=entry.type,
-                fields=entry.fields,
-                sealed=await self._sealer.read(kind, name),
-            )
+            return await self._opened_entry(kind, name)
 
     async def _policy_of(self, name: str) -> Policy:
         check_name(POLICY, name)

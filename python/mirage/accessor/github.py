@@ -173,6 +173,14 @@ class GitHubAccessor(Accessor):
         # handed back to its caller but not reseated.
         self.generation = 0
 
+    def join(self, peers: Iterable[Accessor]) -> None:
+        """Use the connection's shared pool and App token for this repository.
+
+        Args:
+            peers (Iterable[Accessor]): the other accessors on this connection.
+        """
+        self.account.join(peers)
+
     async def close(self) -> None:
         await self.account.close()
 

@@ -34,6 +34,7 @@ import {
   type StoreGroupBlock,
   type WorkspaceConfig,
 } from '@struktoai/mirage-core/config'
+import type { Connection } from '@struktoai/mirage-core/connections/types'
 import type { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { snakeToCamel } from '@struktoai/mirage-core/utils/normalize'
 import { isPlainObject } from '@struktoai/mirage-core/utils/records'
@@ -88,8 +89,9 @@ export function loadProfilePolicy(profile: SessionProfile): SessionProfile {
 /** The mounts and options a config names, built on Node. */
 export async function configToWorkspaceArgs(
   cfg: WorkspaceConfig,
+  connections?: Readonly<Record<string, Connection>>,
 ): ReturnType<typeof configToWorkspaceArgsFor> {
-  return configToWorkspaceArgsFor(cfg, HOST)
+  return configToWorkspaceArgsFor(cfg, HOST, connections)
 }
 
 /**

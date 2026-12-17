@@ -62,6 +62,7 @@ from referencing.exceptions import Unresolvable
 from mirage import __version__
 from mirage.core.render.json import compact_json_text
 from mirage.execution.types import MachineName
+from mirage.resources.refs import connection_refs
 from mirage.server.errors import HttpError, fs_error, param_of
 from mirage.server.io_serde import (
     answered,
@@ -232,7 +233,7 @@ MANAGEMENT_TOOLS = [
         name="tools_add",
         description=(
             "Add sources to the running workspace for all sessions. Use the tools "
-            "map from workspace YAML. Use credential references for secrets."
+            "map from workspace YAML. Only the host can attach a connection."
         ),
         input_schema={
             "type": "object",
@@ -769,6 +770,10 @@ class MirageMcpServer:
         if tool is None:
             raise MCPError(INVALID_PARAMS, f"Tool {params.name} not found")
         arguments = params.arguments or {}
+        if params.name == "tools_add" and connection_refs(arguments):
+            return _to_mcp(
+                ToolResult("Only the host can attach a connection.", True)
+            )
         issue = tool_input_error(tool, arguments)
         if issue is not None:
             return _to_mcp(

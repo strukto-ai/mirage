@@ -34,7 +34,9 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic.json_schema import SkipJsonSchema
 
+from mirage.accessor.base import Accessor
 from mirage.cache.file.config import CacheConfig, RedisCacheConfig
 from mirage.cache.index.config import IndexConfig, RedisIndexConfig
 from mirage.commands.cli import mcp, openapi
@@ -44,6 +46,13 @@ from mirage.commands.cli.mcp.types import MCPSource
 from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.types import CLI, placement_error
 from mirage.commands.spec.types import CommandSpec
+from mirage.connections.bindings import bind_mount, bind_tool
+from mirage.connections.config import (
+    check_connection_name,
+    check_connections,
+    resolve_connections,
+)
+from mirage.connections.types import Connection
 from mirage.core.openapi.errors import OpenAPISpecError
 from mirage.core.openapi.spec import load_document
 from mirage.execution.process.config import ProcessPermissions
@@ -319,7 +328,11 @@ class ToolBlock(BaseModel):
 
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
-    source: ToolSource
+    source: ToolSource | Literal["mcp", "openapi"]
+    connection: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    _v_connection = field_validator("connection")(check_connection_name)
     expose: ToolExposure = Field(default_factory=ToolExposure)
     machine: str = IN_PROCESS
     runtime: str | None = None
@@ -328,21 +341,25 @@ class ToolBlock(BaseModel):
     @model_validator(mode="after")
     def _v_source(self) -> "ToolBlock":
         source = self.source
-        ref = next(iter(source.values()), None)
-        if len(source) != 1 or not (
-            isinstance(ref, str)
-            and ref.strip()
-            or isinstance(ref, dict)
-            and is_config_pointer(ref)
-            and ref["from"] == STRUKTO
-            and ref.get("ref")
-        ):
-            raise ValueError(
-                "source takes exactly one nonempty tool reference. "
-                "Keep credentials in config"
-            )
-        if source.get("cli") in SOURCE_CLIS:
-            raise ValueError("use source.mcp or source.openapi directly")
+        if isinstance(source, str):
+            if self.connection is None:
+                raise ValueError("source shorthand requires a connection")
+        else:
+            ref = next(iter(source.values()), None)
+            if len(source) != 1 or not (
+                isinstance(ref, str)
+                and ref.strip()
+                or isinstance(ref, dict)
+                and is_config_pointer(ref)
+                and ref["from"] == STRUKTO
+                and ref.get("ref")
+            ):
+                raise ValueError(
+                    "source takes exactly one nonempty tool reference. "
+                    "Keep credentials in config"
+                )
+            if source.get("cli") in SOURCE_CLIS:
+                raise ValueError("use source.mcp or source.openapi directly")
         if "program" in source:
             if not self.machine.strip() or self.machine in (HOST, IN_PROCESS):
                 raise ValueError("program requires a named sandbox machine")
@@ -392,6 +409,8 @@ def tool_settings(block: ToolBlock) -> dict[str, Any]:
     Args:
         block (ToolBlock): one tool registration.
     """
+    if block.connection is not None or isinstance(block.source, str):
+        raise ValueError("resolve tool connections before use")
     if config_holds_pointer(block.source) or (
         "openapi" in block.source
         and is_config_pointer(block.config.get("base_url"))
@@ -409,7 +428,13 @@ def tool_settings(block: ToolBlock) -> dict[str, Any]:
 class MountBlock(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    vfs: str
+    vfs: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    connection: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    _v_connection = field_validator("connection")(check_connection_name)
     mode: MountMode | None = None
     config: dict[str, Any] = Field(default_factory=dict)
     command_limits: dict[str, Limit] = Field(default_factory=dict)
@@ -474,6 +499,10 @@ class MountBlock(BaseModel):
 
     @model_validator(mode="after")
     def _v_bound(self) -> "MountBlock":
+        if self.vfs is None and self.connection is None:
+            raise ValueError("mount requires vfs or connection")
+        if self.vfs is not None and not self.vfs.strip():
+            raise ValueError("mount requires a nonempty vfs")
         # Two dependent-key rules, refused here rather than in the mount
         # verdict: by the time a ReadSpec exists its ttl has already
         # defaulted, so `bounded` written without a bound is
@@ -751,6 +780,8 @@ def _cli_entry(name: str, block: ToolBlock) -> str | CLI:
         block (ToolBlock): validated registration.
     """
     source = block.source
+    if isinstance(source, str):
+        raise ValueError("resolve tool connections before use")
     if "program" in source:
         return CLI(
             spec=CommandSpec(name=name),
@@ -920,8 +951,18 @@ def check_tools(tools: Mapping[str, ToolBlock], machines: Set[str]) -> None:
 
 
 class WorkspaceConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
+    # Only the SDK accepts declarations. The daemon publishes this model
+    # as its request schema and accepts references to saved accounts.
+    connections: SkipJsonSchema[dict[str, dict[str, Any]]] = Field(
+        default_factory=dict, exclude=True, repr=False
+    )
+    _v_connections = field_validator("connections", mode="before")(
+        check_connections
+    )
+    _connections: dict[str, Connection] = PrivateAttr(default_factory=dict)
+    _mount_connections: dict[str, str] = PrivateAttr(default_factory=dict)
     mounts: dict[str, MountBlock]
     io: IOConfig = Field(default_factory=IOConfig)
     command_limits: dict[str, Limit] | None = None
@@ -1145,10 +1186,21 @@ class WorkspaceConfig(BaseModel):
         """
         # Secret resolution can replace a mount's path or machine mount type.
         self._check_sync_mounts()
+        if self.connections:
+            raise ValueError("resolve workspace connections before use")
         mounts: dict[str, Mount] = {}
+        peers: dict[str, Accessor] = {}
         default_read = resolve_read_spec(self.read, None)
         for prefix, block in self.mounts.items():
+            if block.connection is not None or block.vfs is None:
+                raise ValueError("resolve mount connections before use")
             prov = build_vfs(block.vfs, block.config)
+            connection = self._mount_connections.get(prefix)
+            if connection is not None:
+                if connection in peers:
+                    prov.accessor.join([peers[connection]])
+                else:
+                    peers[connection] = prov.accessor
             if block.sync is not None:
                 validate_mounted_sync(prefix, prov)
             mode = block.mode if block.mode is not None else self.mode
@@ -1184,6 +1236,8 @@ class WorkspaceConfig(BaseModel):
             "write": self.write,
             "session_id": self.default_session_id,
         }
+        if self._connections:
+            kwargs["connections"] = self._connections
         kwargs["max_body_bytes"] = self.max_body_bytes
         if "max_memory" in self.model_fields_set:
             kwargs["max_memory"] = self.max_memory
@@ -1343,12 +1397,49 @@ def _build_state_store(block: StoreBlock) -> WorkspaceStateStore:
     )
 
 
-async def resolve_secrets(config: "WorkspaceConfig") -> "WorkspaceConfig":
+def _bind_mounts(
+    blocks: Mapping[str, MountBlock], connections: Mapping[str, Connection]
+) -> dict[str, MountBlock]:
+    bound = {}
+    for prefix, block in blocks.items():
+        if block.connection is None:
+            bound[prefix] = block
+        else:
+            mount = bind_mount(
+                block.connection, connections, block.vfs, block.config
+            )
+            bound[prefix] = block.model_copy(
+                update={**mount, "connection": None}
+            )
+    return bound
+
+
+def _bind_tools(
+    blocks: Mapping[str, ToolBlock],
+    connections: Mapping[str, Connection] | None,
+) -> dict[str, ToolBlock]:
+    bound = {}
+    for key, block in blocks.items():
+        if block.connection is None:
+            bound[key] = block
+        else:
+            tool = bind_tool(
+                block.connection, connections, block.source, block.config
+            )
+            bound[key] = block.model_copy(update={**tool, "connection": None})
+    return bound
+
+
+async def resolve_secrets(
+    config: "WorkspaceConfig",
+    *,
+    connections: Mapping[str, Connection] | None = None,
+) -> "WorkspaceConfig":
     """A config with every mount, CLI and machine pointer replaced by its secret.
 
     The async half of the YAML loader, and the reason
     :meth:`WorkspaceConfig.to_workspace_kwargs` can stay sync: a
-    `{from, ref, key}` in `mounts.*.config`, `tools.*.config` or a
+    `{from, ref, key}` in `connections.*`, `mounts.*.config`, `tools.*.config` or a
     `machines` entry is fetched here, so `build_vfs` and `build_entry`
     receive the credential itself and no VFS config, engine, machine,
     client or
@@ -1363,6 +1454,7 @@ async def resolve_secrets(config: "WorkspaceConfig") -> "WorkspaceConfig":
 
     Args:
         config (WorkspaceConfig): the validated config.
+        connections (Mapping[str, Connection] | None): host credentials by name.
 
     Returns:
         WorkspaceConfig: the same config, pointers resolved.
@@ -1371,12 +1463,19 @@ async def resolve_secrets(config: "WorkspaceConfig") -> "WorkspaceConfig":
         SecretsError: a source could not answer, or answered without
             the wanted field.
     """
-    configs = [block.config for block in config.mounts.values()]
+    configs = list(config.connections.values())
+    configs += [block.config for block in config.mounts.values()]
     configs += [
-        tool_settings(block) for block in (config.tools or {}).values()
+        block.config if block.connection is not None else tool_settings(block)
+        for block in (config.tools or {}).values()
     ]
     configs += list((config.machines or {}).values())
     sources = await resolve_sources_for(config.secrets, configs)
+    accounts = await resolve_connections(
+        config.connections, connections, sources
+    )
+    tools = _bind_tools(config.tools or {}, accounts)
+    mounts = _bind_mounts(config.mounts, accounts)
     mounts = {
         prefix: block.model_copy(
             update={
@@ -1385,13 +1484,13 @@ async def resolve_secrets(config: "WorkspaceConfig") -> "WorkspaceConfig":
                 )
             }
         )
-        for prefix, block in config.mounts.items()
+        for prefix, block in mounts.items()
     }
-    update: dict[str, Any] = {"mounts": mounts}
+    update: dict[str, Any] = {"mounts": mounts, "connections": {}}
     if config.tools is not None:
         update["tools"] = {
             name: await tool.resolved(name, sources)
-            for name, tool in config.tools.items()
+            for name, tool in tools.items()
         }
     held: dict[str, tuple[str, ...]] = {}
     if config.machines is not None:
@@ -1404,6 +1503,13 @@ async def resolve_secrets(config: "WorkspaceConfig") -> "WorkspaceConfig":
             held[name] = tuple(fetched_values(raw, read))
         update["machines"] = machines
     resolved = config.model_copy(update=update)
+    if accounts:
+        resolved._connections = accounts
+        resolved._mount_connections = {
+            prefix: block.connection
+            for prefix, block in config.mounts.items()
+            if block.connection is not None
+        }
     if any(held.values()):
         resolved._machine_secrets = held
     return resolved
@@ -1437,6 +1543,7 @@ async def build_tool_entries(
     machines: Set[str],
     secrets: Mapping[str, SecretSource],
     network: NetworkSetting,
+    connections: Mapping[str, Connection] | None = None,
 ) -> dict[str, ToolRegistration]:
     """Build a live workspace's tools using the YAML registration rules.
 
@@ -1445,6 +1552,7 @@ async def build_tool_entries(
         machines (Set[str]): machines that run their own programs.
         secrets (Mapping[str, SecretSource]): workspace secret declarations.
         network (NetworkSetting): workspace discovery restrictions.
+        connections (Mapping[str, Connection] | None): host credentials by name.
     """
     blocks = TypeAdapter(
         dict[str, ToolBlock], config=ConfigDict(hide_input_in_errors=True)
@@ -1452,6 +1560,7 @@ async def build_tool_entries(
     if not blocks:
         raise ValueError("tools must be a nonempty mapping")
     check_tools(blocks, machines)
+    blocks = _bind_tools(blocks, connections)
     sources = await resolve_sources_for(
         secrets, [tool_settings(block) for block in blocks.values()]
     )

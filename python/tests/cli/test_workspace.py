@@ -943,6 +943,11 @@ def test_load_refuses_no_file_or_a_missing_one(fake, args, message):
         ("mounts: [\n", "invalid config YAML/JSON at"),
         ("mounts:\n  /d:\n    vfs: ${MIRAGE_UNSET_TOKEN}\n", "MIRAGE_UNSET"),
         ("mounts: {/d: {vfs: ram, colour: red}}\n", "colour"),
+        (
+            "mounts: {}\n"
+            "connections: {work: {type: github, token: inline-test-token}}\n",
+            "mirage connection create",
+        ),
     ],
 )
 def test_create_refuses_a_config_it_cannot_read(
@@ -954,6 +959,7 @@ def test_create_refuses_a_config_it_cannot_read(
     result = _invoke("create", str(path))
     assert result.exit_code == 2
     assert message in result.output
+    assert "inline-test-token" not in result.output
     assert fake.calls == []
 
 

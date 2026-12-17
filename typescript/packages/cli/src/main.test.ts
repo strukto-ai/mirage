@@ -35,6 +35,7 @@ describe('mirage CLI program', () => {
       [
         'api',
         'codex-exec',
+        'connection',
         'context',
         'daemon',
         'login',

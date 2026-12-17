@@ -126,6 +126,14 @@ async def test_catalog_validates_before_changing_the_workspace(workspace):
             ("tools_search", {"query": "git", "limit": 101}),
             ("tools_search", {"query": "git", "mcp": "false"}),
             ("tools_add", {"tools": {}}),
+            (
+                "tools_add",
+                {
+                    "tools": {
+                        "gh": {"source": {"cli": "gh"}, "connection": "work"}
+                    }
+                },
+            ),
             ("tools_remove", {"name": ""}),
         ]:
             assert (await client.call_tool(name, args)).is_error

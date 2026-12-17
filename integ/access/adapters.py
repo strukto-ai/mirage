@@ -55,6 +55,7 @@ CLI_GROUPS = (
     "daemon",
     "context",
     "policy",
+    "connection",
     "vfs",
     "tool",
     "machine",

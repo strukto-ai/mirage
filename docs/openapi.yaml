@@ -20,6 +20,8 @@ tags:
   - name: Snapshots
   - name: Templates
     parent: Configuration
+  - name: Connections
+    parent: Configuration
   - name: Saved VFS
     x-group: VFS
     parent: Configuration
@@ -5492,6 +5494,263 @@ paths:
       tags:
         - Saved VFS
       x-hosts: *id002
+  /v1/connections:
+    get:
+      operationId: list_entries_v1_connections_get
+      summary: List connections
+      description: |
+        List saved connections, public settings and a workspace count in `used_by`.
+        Each visible workspace counts once across its mounts and tools. Saved
+        configurations count even when stopped. Live registrations, ephemeral
+        workspaces and clones count while attached. Templates alone do not count.
+      tags: [Connections]
+      x-hosts: *id002
+      parameters:
+        - in: query
+          name: type
+          schema: {type: string}
+          description: Filter by a type from `GET /v1/connections/types`.
+        - in: query
+          name: q
+          schema: {type: string}
+          description: Filter names by this text, ignoring case.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedConnectionList'
+              example:
+                items:
+                  - &connectionExample
+                    id: wiki
+                    name: wiki
+                    kind: connection
+                    used_by: 0
+                    type: mcp
+                    builtin: false
+                    config:
+                      url: https://example.org/mcp
+                    created_by: null
+                    created_at: null
+                    updated_at: null
+        '400':
+          $ref: '#/components/responses/400'
+        '401':
+          $ref: '#/components/responses/401'
+        '429':
+          $ref: '#/components/responses/429'
+        '501':
+          $ref: '#/components/responses/501'
+    post:
+      operationId: create_entry_v1_connections_post
+      summary: Create connection
+      description: |
+        Save credentials once. Set `connection` to the saved name on each compatible
+        workspace mount or tool. The server omits secret values from responses.
+
+        - `airtable`, `discord` and `slack` take a `token`.
+        - `linear` and `notion` take an `api_key`.
+        - `github` takes a `token` or the three fields `app.app_id`, `app.installation_id` and `app.private_key` for a GitHub App installation. You can limit the installation to a list of repositories with `app.repositories`.
+        - `mcp` takes the server `url` and a bearer `token`.
+        - `openapi` takes the document URL `spec`, API endpoint `base_url` and a bearer `token`.
+
+        Built-in account providers use fixed endpoints. For MCP and OpenAPI,
+        use HTTPS endpoints without credentials, a query string or a fragment.
+        Connections do not accept secret store pointers.
+      tags: [Connections]
+      x-hosts: *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSavedEntryRequest'
+            example:
+              name: wiki
+              type: mcp
+              fields:
+                url: https://example.org/mcp
+                token: <bearer-token>
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedConnection'
+              example: *connectionExample
+        '400':
+          $ref: '#/components/responses/400'
+        '401':
+          $ref: '#/components/responses/401'
+        '409':
+          $ref: '#/components/responses/409'
+        '429':
+          $ref: '#/components/responses/429'
+        '501':
+          $ref: '#/components/responses/501'
+  /v1/connections/types:
+    get:
+      operationId: list_types_v1_connections_types_get
+      summary: List connection types
+      description: Discover each provider's required fields and which values the server seals.
+      tags: [Connections]
+      x-hosts: *id002
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TypeTable'
+              example:
+                airtable:
+                  - {name: token, type: string, secret: true, required: true}
+                discord:
+                  - {name: token, type: string, secret: true, required: true}
+                linear:
+                  - {name: api_key, type: string, secret: true, required: true}
+                notion:
+                  - {name: api_key, type: string, secret: true, required: true}
+                slack:
+                  - {name: token, type: string, secret: true, required: true}
+                github:
+                  - {name: token, type: string, secret: true, required: false}
+                  - {name: app.app_id, type: string, group: app, secret: false, required: true}
+                  - {name: app.private_key, type: string, group: app, secret: true, required: true}
+                  - {name: app.installation_id, type: number, group: app, secret: false, required: true}
+                  - {name: app.repositories, type: list, group: app, secret: false, required: false}
+                mcp:
+                  - {name: url, type: string, secret: false, required: true}
+                  - {name: token, type: string, secret: true, required: true}
+                openapi:
+                  - {name: spec, type: string, secret: false, required: true}
+                  - {name: base_url, type: string, secret: false, required: true}
+                  - {name: token, type: string, secret: true, required: true}
+        '401':
+          $ref: '#/components/responses/401'
+        '429':
+          $ref: '#/components/responses/429'
+        '501':
+          $ref: '#/components/responses/501'
+  /v1/connections/{ref}:
+    get:
+      operationId: get_entry_v1_connections__ref__get
+      summary: Get connection
+      description: |
+        Get public settings, the names of stored credentials in `sealed` and
+        the sorted workspace IDs in `workspaces`. The number of IDs is `used_by`.
+      tags: [Connections]
+      x-hosts: *id002
+      parameters:
+        - &connectionRef
+          in: path
+          name: ref
+          required: true
+          schema: {type: string}
+          description: Saved connection name.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedConnectionDetail'
+              example:
+                id: wiki
+                name: wiki
+                kind: connection
+                type: mcp
+                builtin: false
+                config:
+                  url: https://example.org/mcp
+                created_by: null
+                created_at: null
+                updated_at: null
+                sealed: [token]
+                used_by: 2
+                workspaces: [demo, research]
+        '400':
+          $ref: '#/components/responses/400'
+        '401':
+          $ref: '#/components/responses/401'
+        '404':
+          $ref: '#/components/responses/404'
+        '429':
+          $ref: '#/components/responses/429'
+        '501':
+          $ref: '#/components/responses/501'
+    put:
+      operationId: update_entry_v1_connections__ref__put
+      summary: Update connection
+      description: Rotate credentials. Send the same public settings. To change the
+        destination, create a new connection.
+      tags: [Connections]
+      x-hosts: *id002
+      parameters:
+        - *connectionRef
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSavedEntryRequest'
+            example:
+              fields:
+                url: https://example.org/mcp
+                token: <new-bearer-token>
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedConnection'
+              example: *connectionExample
+        '400':
+          $ref: '#/components/responses/400'
+        '401':
+          $ref: '#/components/responses/401'
+        '404':
+          $ref: '#/components/responses/404'
+        '429':
+          $ref: '#/components/responses/429'
+        '501':
+          $ref: '#/components/responses/501'
+    delete:
+      operationId: delete_entry_v1_connections__ref__delete
+      summary: Delete connection
+      description: |
+        Delete the connection and its stored credentials. A saved reference or
+        a live binding returns `409` unless you set `force=true`. Forced deletion
+        leaves credentials already loaded by running clients in use.
+        Wait for any pending binding to finish before deleting a connection,
+        even with `force=true`.
+      tags: [Connections]
+      x-hosts: *id002
+      parameters:
+        - *connectionRef
+        - in: query
+          name: force
+          schema: {type: boolean, default: false}
+          description: Delete even when a workspace still uses the connection.
+      responses:
+        '204':
+          description: No content
+        '400':
+          $ref: '#/components/responses/400'
+        '401':
+          $ref: '#/components/responses/401'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/409'
+        '429':
+          $ref: '#/components/responses/429'
+        '501':
+          $ref: '#/components/responses/501'
   /v1/tools:
     get:
       operationId: list_entries_v1_tools_get
@@ -6999,9 +7258,36 @@ components:
       additionalProperties: false
       required: [source]
       description: Add a source once and choose how agents can call its operations.
+      examples:
+        - source: mcp
+          connection: wiki
+      if:
+        properties:
+          source: {type: string}
+      then:
+        required: [connection]
+        properties:
+          connection: {type: string}
       properties:
         source:
-          $ref: '#/components/schemas/ToolSource'
+          oneOf:
+            - $ref: '#/components/schemas/ToolSource'
+            - type: string
+              enum: [mcp, openapi]
+              description: Read the destination from the named connection.
+        connection:
+          type: [string, 'null']
+          pattern: '^[a-z0-9][a-z0-9._-]{0,62}$'
+          description: |
+            Name of a saved connection. Keep credentials out of `config`.
+            Use the matching CLI for each account (`gh` for GitHub, `ntn` for
+            Notion, or the provider name for Airtable, Discord, Linear and Slack).
+            Airtable accepts `base_ids`, Linear accepts `team_ids` and `gh` accepts
+            `repo` and `branch`. Omit `config` on `discord`, `ntn` and `slack`.
+            Set `source: mcp` to use the saved URL and omit `config`. For
+            `source: openapi`, Mirage reads the spec and base URL from the
+            connection. You can configure `tags`, `operations` and `unsupported`.
+            An explicit `source.mcp` or `source.openapi` must match the saved URL.
         expose:
           $ref: '#/components/schemas/ToolExposure'
         machine:
@@ -7014,7 +7300,7 @@ components:
         config:
           type: object
           additionalProperties: true
-          description: Provider settings and credentials. Supply the MCP endpoint or OpenAPI spec in source.
+          description: Provider settings. A managed connection supplies credentials.
     ToolSource:
       type: object
       additionalProperties: false
@@ -7040,7 +7326,7 @@ components:
                 from: {const: strukto}
                 ref: {type: string, minLength: 1}
                 key: {type: string}
-          description: OpenAPI document path or URL, or a public field of a saved connection. Put credentials in config.auth.
+          description: OpenAPI document path or URL, or a public field of a saved entry.
         mcp:
           anyOf:
             - type: string
@@ -7050,7 +7336,7 @@ components:
                 from: {const: strukto}
                 ref: {type: string, minLength: 1}
                 key: {type: string}
-          description: Streamable HTTP endpoint, or a public field of a saved connection. Put credentials in config.auth.
+          description: Streamable HTTP endpoint, or a public field of a saved entry.
         program:
           type: string
           description: Executable on the named sandbox machine. Arguments are passed as individual words.
@@ -7094,6 +7380,7 @@ components:
           title: Override
           description: Configuration overrides for the clone, including the mounts to swap, the
             full `tools` entries with fresh credentials and the initial `system_time`.
+            Mount and tool overrides cannot bind a saved `connection`.
       additionalProperties: false
       type: object
       title: CloneWorkspaceRequest
@@ -7491,10 +7778,22 @@ components:
 
         FSKit requires macOS 15.4 or later. FSKit and NFS require known file sizes for correct reads. NFS is read-only. The macFUSE FSKit adapter supports appends and metadata changes, but new-file and truncate-then-write operations can write zero-filled data instead of content. Select the backend explicitly.
     MountBlock:
+      examples:
+        - connection: github-work
+          config: {owner: strukto-ai, repo: mirage}
       properties:
         vfs:
           type: string
           title: Vfs
+        connection:
+          type: [string, 'null']
+          pattern: '^[a-z0-9][a-z0-9._-]{0,62}$'
+          description: Name of a saved connection. Omit `vfs` to infer the provider's
+            default VFS. An explicit VFS must match the provider.
+            In `config`, Airtable accepts `base_ids`, Linear accepts `team_ids`,
+            Discord and Slack accept `start_time` and `end_time`, and GitHub
+            accepts `owner`, `repo` and `ref`. Omit `config` for Notion.
+            An MCP mount uses the saved URL and accepts only `view` in `config`.
         mode:
           anyOf:
             - $ref: '#/components/schemas/MountMode'
@@ -7589,8 +7888,11 @@ components:
                     type: string
       additionalProperties: false
       type: object
-      required:
-        - vfs
+      anyOf:
+        - required: [vfs]
+        - required: [connection]
+          properties:
+            connection: {type: string}
       title: MountBlock
     MountCommandsBlock:
       allOf:
@@ -8477,6 +8779,8 @@ components:
         - created_at
       title: WorkspaceBrief
     WorkspaceConfig:
+      description: Reference saved connections by name in mounts and tools.
+        Top-level connection declarations are for local SDK workspaces only.
       properties:
         mounts:
           additionalProperties:
@@ -8934,7 +9238,8 @@ components:
           type: object
           description: Configuration overrides for the restored workspace, including credentials
             redacted from the snapshot (`secrets` and full `tools` entries) and the
-            `system_time` its clock starts at.
+            `system_time` its clock starts at. Mount and tool overrides cannot bind
+            a saved `connection`.
     Explanation:
       type: object
       description: Policy evaluation for a request without executing it. Returned when `explain=true`.
@@ -9373,12 +9678,13 @@ components:
         kind:
           type: string
           enum:
+            - connection
             - vfs
             - tool
             - machine
         type:
           type: string
-          description: The VFS, tool or machine type, such as s3.
+          description: The connection, VFS, tool or machine type, such as `github`.
         builtin:
           type: boolean
         config:
@@ -9412,7 +9718,7 @@ components:
         - $ref: '#/components/schemas/SavedEntry'
         - type: object
           properties:
-            sealed:
+            sealed: &sealedFields
               type: array
               items:
                 type: string
@@ -9426,6 +9732,44 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SavedEntry'
+      required:
+        - items
+    SavedConnection:
+      allOf:
+        - $ref: '#/components/schemas/SavedEntry'
+        - type: object
+          properties:
+            kind:
+              type: string
+              enum: [connection]
+            used_by:
+              type: integer
+              minimum: 0
+              description: Number of distinct visible workspaces with a live binding or saved reference.
+          required:
+            - used_by
+    SavedConnectionDetail:
+      allOf:
+        - $ref: '#/components/schemas/SavedConnection'
+        - type: object
+          properties:
+            sealed: *sealedFields
+            workspaces:
+              type: array
+              items:
+                type: string
+              uniqueItems: true
+              description: Sorted workspace IDs counted by `used_by`.
+          required:
+            - sealed
+            - workspaces
+    SavedConnectionList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SavedConnection'
       required:
         - items
     CreateSavedEntryRequest:
@@ -9442,8 +9786,8 @@ components:
           type: object
           additionalProperties:
             $ref: '#/components/schemas/FieldValue'
-          description: Settings for the selected type. Secret values are stored securely; string fields
-            can reference a saved secret store.
+          description: Settings for the selected type. The server seals secret values.
+            String fields can reference a saved secret store except for managed connections.
       required:
         - name
         - type
@@ -9822,8 +10166,8 @@ components:
               code: internal
               message: internal server error
     '501':
-      description: The server does not support this call (`not_supported`). Saved configs are kept
-        only on a server of one account.
+      description: The server does not support this call (`not_supported`).
+        Saved resources require a single-account server.
       content:
         application/json:
           schema:
@@ -9831,7 +10175,7 @@ components:
           example:
             error:
               code: not_supported
-              message: templates are kept only on a server of one account
+              message: saved resources require a single-account server
     '503':
       description: The server cannot take the request now. It is at max_workspaces (`server_full`),
         shutting down (`shutting_down`), or no worker can take the request (`unavailable`).

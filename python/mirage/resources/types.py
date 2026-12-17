@@ -18,12 +18,10 @@ from typing import Literal, Protocol, TypeAlias
 
 from mirage.types import JsonValue
 
-EntryKind: TypeAlias = Literal["vfs", "tool", "machine", "store"]
+EntryKind: TypeAlias = Literal["vfs", "tool", "machine", "store", "connection"]
 """A kind whose entries hold a type's fields, some of them sealed."""
 
-ResourceKind: TypeAlias = Literal[
-    "vfs", "tool", "machine", "store", "policy", "template"
-]
+ResourceKind: TypeAlias = Literal[EntryKind, "policy", "template"]
 """Every kind of saved config a store keeps."""
 
 Fields: TypeAlias = dict[str, JsonValue]
@@ -31,7 +29,7 @@ Fields: TypeAlias = dict[str, JsonValue]
 
 @dataclass(frozen=True)
 class Entry:
-    """A vfs, tool, machine or store entry as the API answers it:
+    """A saved entry as the API answers it:
     sealed fields by name only, sorted."""
 
     name: str
@@ -48,7 +46,7 @@ class RevealedEntry:
     name: str
     type: str
     fields: Fields
-    sealed: Fields
+    sealed: Fields = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -61,7 +59,9 @@ class EntryInput:
     name: str
     type: str
     fields: Fields
-    sealed: "dict[str, JsonValue | None]" = field(default_factory=dict)
+    sealed: "dict[str, JsonValue | None]" = field(
+        default_factory=dict, repr=False
+    )
 
 
 @dataclass(frozen=True)

@@ -152,8 +152,10 @@ the sources behind them. Both `tools_list` and `tools_search` return
 To let a trusted agent change the workspace, launch the relay with
 `mirage mcp -w demo --manage-tools` or connect to
 `/v1/workspaces/demo/mcp?manage_tools=true`. The flag controls which
-tools the client sees. The server checks the caller’s existing workspace
-access and applies the same rules as the [HTTP API](/home/access/http#add-tools).
+tools the client sees. The server checks the caller’s workspace access and
+applies workspace policy. Only the host can attach a saved `connection`
+through [workspace YAML](/home/configuration/workspace#tools), an SDK or the
+[HTTP API](/home/access/http#add-tools). MCP `tools_add` rejects that field.
 `--all-calls` alone keeps management disabled.
 
 For example, use MCP `tools/call` with these names and arguments in order.

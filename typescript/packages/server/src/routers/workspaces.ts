@@ -14,13 +14,16 @@
 
 import { MCPToolsError } from '@struktoai/mirage-core/commands/cli/mcp/errors'
 import { OpenAPISpecError } from '@struktoai/mirage-core/core/openapi/errors'
+import { connectionSource, inferVfs } from '@struktoai/mirage-core/connections/bindings'
+import { InvalidConnection } from '@struktoai/mirage-core/connections/errors'
 import { runWithNetwork } from '@struktoai/mirage-core/io/network'
 import type { Policy } from '@struktoai/mirage-core/policy/base'
 import { PolicyDenied } from '@struktoai/mirage-core/policy/errors'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import type { ResourceStore } from '@struktoai/mirage-core/resources/base'
 import { ResourceError } from '@struktoai/mirage-core/resources/errors'
-import { secretRefs } from '@struktoai/mirage-core/resources/refs'
+import { connectionRefs, secretRefs } from '@struktoai/mirage-core/resources/refs'
+import type { Connection } from '@struktoai/mirage-core/connections/types'
 import type { SecretSource } from '@struktoai/mirage-core/secrets/config'
 import { SecretsError } from '@struktoai/mirage-core/secrets/errors'
 import type { JsonValue } from '@struktoai/mirage-core/types'
@@ -35,6 +38,7 @@ import type { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
 import { isSafeBlobPath } from '@struktoai/mirage-core/workspace/snapshot/utils'
 import type { MountSpec } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { ToolNotFoundError } from '@struktoai/mirage-core/workspace/tools/errors'
+import { isPlainObject } from '@struktoai/mirage-core/utils/records'
 import { checkTools, type WorkspaceConfig } from '@struktoai/mirage-core/config'
 import type { WorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/base'
 import { RAMWorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/ram'
@@ -76,7 +80,7 @@ import { HttpError, INTERNAL_MESSAGE, loaderError, validationError } from '../er
 import type { OverrideShape } from '../clone.ts'
 import type { ToolOverrides } from '@struktoai/mirage-core/workspace/snapshot/state'
 import { withPolicies } from '../resources/policies.ts'
-import { openEntries, withEntries } from '../resources/strukto.ts'
+import { openConnections, openEntries, withEntries } from '../resources/strukto.ts'
 import { makeBrief, makeDetail, makeStoppedBrief, makeStoppedDetail } from '../summary.ts'
 import { NO_WORKSPACE_ID, requireOneAccount, storeRefusal } from './templates.ts'
 import * as e2b from '../e2b/constants.ts'
@@ -238,6 +242,7 @@ async function readLoadBody(req: RouteRequest): Promise<[LoadWorkspaceRequest, U
  */
 function refusedBuild(err: unknown, fixed: string): unknown {
   if (
+    err instanceof InvalidConnection ||
     err instanceof SecretsError ||
     err instanceof z.ZodError ||
     err instanceof VFSConfigError ||
@@ -371,6 +376,59 @@ export async function isStopped(
   return (await deps.registry.savedConfig(id, account)) !== null
 }
 
+/** Expand public destinations for policy and stopped workspace details. */
+async function connectionView(
+  deps: WorkspaceRoutesDeps,
+  config: Record<string, JsonValue>,
+  stopped = false,
+) {
+  const targets = new Map<string, Record<string, string>>()
+  const view = { ...config }
+  if (stopped && (deps.registry.accountsRequired || !deps.resources)) return { view, targets }
+  for (const section of stopped ? ['mounts'] : ['mounts', 'tools']) {
+    const blocks = config[section]
+    if (!isPlainObject(blocks)) continue
+    const expanded = Object.create(null) as Record<string, JsonValue>
+    for (const [key, block] of Object.entries(blocks)) {
+      if (!isPlainObject(block)) continue
+      const name = block.connection
+      if (typeof name !== 'string') continue
+      const source = section === 'tools' ? block.source : undefined
+      if (section === 'mounts' && block.vfs != null) continue
+      if (section === 'tools' && source !== 'mcp' && source !== 'openapi') continue
+      requireOneAccount(deps.registry)
+      if (!deps.resources)
+        throw new HttpError('invalid_request', 'this server keeps no saved connections')
+      try {
+        let fields = targets.get(name)
+        if (!fields) {
+          fields = await deps.resources.connectionTarget(name)
+          targets.set(name, fields)
+        }
+        expanded[key] =
+          typeof source === 'string'
+            ? { ...block, source: connectionSource(source, fields) }
+            : { ...block, vfs: inferVfs(fields.type ?? '') }
+      } catch (e) {
+        if (stopped) {
+          logger.debug?.(
+            `mirage: a stopped mount's connection could not be read: ${(e as Error).message}`,
+          )
+          continue
+        }
+        if (e instanceof ResourceError) {
+          if (e.code === 'not_found')
+            throw new HttpError('invalid_request', `unknown connection '${name}'`)
+          throw storeRefusal(e)
+        }
+        throw loaderError(e, [section], config)
+      }
+    }
+    if (Object.keys(expanded).length) view[section] = { ...blocks, ...expanded }
+  }
+  return { view, targets }
+}
+
 /**
  * Refuse a workspace about to be built with policy_refused and the reason
  * when the server's policies refuse it, before any of it is built or any
@@ -380,9 +438,11 @@ async function admit(
   deps: WorkspaceRoutesDeps,
   account: string | null,
   config: unknown,
-): Promise<void> {
-  const deny = await deps.registry.refusal((config ?? {}) as Record<string, JsonValue>, account)
+): Promise<Map<string, Record<string, string>>> {
+  const { view, targets } = await connectionView(deps, (config ?? {}) as Record<string, JsonValue>)
+  const deny = await deps.registry.refusal(view, account)
   if (deny !== null) throw new HttpError('policy_refused', deny.reason)
+  return targets
 }
 
 /**
@@ -541,20 +601,28 @@ async function withSaved(
   deps: WorkspaceRoutesDeps,
   written: Record<string, JsonValue>,
   cfg: WorkspaceConfig,
-): Promise<WorkspaceConfig> {
+  targets: ReadonlyMap<string, Record<string, string>>,
+): Promise<{ saved: WorkspaceConfig; connections: Record<string, Connection> }> {
   const refs = secretRefs(written)
+  const bindings = connectionRefs(written)
   const shared = deps.registry.accountsRequired
   try {
     const named =
       deps.resources !== undefined && !shared
         ? await withPolicies(deps.resources, written)
         : written
-    if (refs.length === 0) return named === written ? cfg : checkConfig(named)
+    if (refs.length === 0 && bindings.length === 0)
+      return { saved: named === written ? cfg : checkConfig(named), connections: {} }
     requireOneAccount(deps.registry)
     if (deps.resources === undefined) {
       throw new HttpError('invalid_request', 'this server keeps no saved connections')
     }
-    return await withEntries(deps.resources, named, refs)
+    const saved = refs.length
+      ? await withEntries(deps.resources, named, refs)
+      : named === written
+        ? cfg
+        : checkConfig(named)
+    return { saved, connections: await openConnections(deps.resources, bindings, targets) }
   } catch (e) {
     if (!(e instanceof ResourceError)) throw e
     throw storeRefusal(e)
@@ -584,7 +652,7 @@ function openWorkspace<T>(
 ): Promise<T> {
   const ephemeral = claim === undefined
   const digest = configDigest(config)
-  return deps.registry.creating(wid, digest, async (admitted) => {
+  const create = async (admitted: boolean): Promise<T> => {
     if (!admitted) {
       throw new HttpError('already_exists', 'workspace id already exists')
     }
@@ -601,8 +669,8 @@ function openWorkspace<T>(
       }
       return finish(held, false)
     }
-    await admit(deps, account, config)
-    const saved = await withSaved(deps, config, cfg)
+    const targets = await admit(deps, account, config)
+    const { saved, connections } = await withSaved(deps, config, cfg, targets)
     const build = async (): Promise<T> => {
       let args: Awaited<ReturnType<ServerHost['workspaceArgs']>>
       try {
@@ -610,13 +678,15 @@ function openWorkspace<T>(
         // config names, go out under the network the workspace will be
         // held to.
         args = await runWithNetwork(deps.registry.ruleFor(cfg.network), () =>
-          deps.host.workspaceArgs(ephemeral ? { ...saved, store: null } : saved),
+          deps.host.workspaceArgs(ephemeral ? { ...saved, store: null } : saved, connections),
         )
       } catch (e) {
         // A `secrets:` block the host cannot resolve is the caller's
         // config, not a backend that would not answer.
         throw refusedBuild(e, 'config could not be built')
       }
+      // Live registrations reopen managed accounts after their own admission.
+      delete args.options.connections
       // The Mounts ride through whole; see workspace_config.ts.
       const vfsMap: Record<string, MountSpec> = { ...args.mounts }
       let ws: Workspace
@@ -682,6 +752,7 @@ function openWorkspace<T>(
           throw shuttingDown()
         }
         entry = deps.registry.add(ws, wid, account, [], ephemeral)
+        entry.trackConnections(config)
         entry.configDigest = digest
       } catch (e) {
         await ws.close()
@@ -693,7 +764,10 @@ function openWorkspace<T>(
     if (claim !== undefined) return claim(build)
     requireBuildRoom(deps.registry)
     return build()
-  })
+  }
+  return deps.registry.creating(wid, digest, (admitted) =>
+    deps.registry.changingConnections(connectionRefs(config), () => create(admitted)),
+  )
 }
 
 function createEphemeralWorkspace(
@@ -755,7 +829,8 @@ async function createWorkspace(
   // The server's policies judge the config as written before any of it
   // is built; explain answers what they say without creating anything.
   if (explain) {
-    return explanationToDict(await deps.registry.explanation(config, req.account))
+    const { view } = await connectionView(deps, config)
+    return explanationToDict(await deps.registry.explanation(view, req.account))
   }
   // The registry id and the state-store scope must be the same identity,
   // so resolve it before construction: explicit REST id, then the
@@ -912,7 +987,8 @@ async function getWorkspace(
   if (entry === null) {
     const k = await kept(deps, req.params.id, req.account)
     if (k === null) throw new HttpError('not_found', 'workspace not found')
-    return makeStoppedDetail(req.params.id, k.config, k.createdAt)
+    const { view } = await connectionView(deps, k.config, true)
+    return makeStoppedDetail(req.params.id, view, k.createdAt)
   }
   // A workspace being deleted keeps its id until the deletion is done,
   // but its runner has stopped answering: it is gone to a reader.
@@ -1059,7 +1135,17 @@ export async function addWorkspaceTools(
 ): Promise<void> {
   const parsed = AddToolsRequest.safeParse(written)
   if (!parsed.success) throw validationError(parsed.error, written)
-  await installWorkspaceTools(deps, id, account, written as Record<string, JsonValue>, parsed.data)
+  const bindings = connectionRefs(written)
+  await deps.registry.changingConnections(bindings, () =>
+    installWorkspaceTools(
+      deps,
+      id,
+      account,
+      written as Record<string, JsonValue>,
+      parsed.data,
+      bindings,
+    ),
+  )
 }
 
 async function installWorkspaceTools(
@@ -1068,6 +1154,7 @@ async function installWorkspaceTools(
   account: string | null,
   written: Record<string, JsonValue>,
   validated: z.infer<typeof AddToolsRequest>,
+  bindings: string[],
 ): Promise<void> {
   const entry = requireEntry(deps.registry, id, account)
   const ws = entry.runner.ws
@@ -1077,18 +1164,22 @@ async function installWorkspaceTools(
   } catch (e) {
     throw loaderError(e, ['tools'], written)
   }
-  await admit(deps, account, written)
+  const targets = await admit(deps, account, written)
   let secrets: Record<string, SecretSource> = {}
   const refs = secretRefs(written)
-  if (refs.length > 0) {
+  let connections: Record<string, Connection> = {}
+  if (refs.length || bindings.length) {
     requireOneAccount(deps.registry)
     if (deps.resources === undefined) {
       throw new HttpError('invalid_request', 'this server keeps no saved connections')
     }
     try {
-      const { inlined, sources } = await openEntries(deps.resources, written, refs)
-      tools = AddToolsRequest.parse(inlined).tools
-      secrets = sources
+      if (refs.length) {
+        const { inlined, sources } = await openEntries(deps.resources, written, refs)
+        tools = AddToolsRequest.parse(inlined).tools
+        secrets = sources
+      }
+      connections = await openConnections(deps.resources, bindings, targets)
     } catch (e) {
       if (e instanceof z.ZodError) throw validationError(e, written)
       if (!(e instanceof ResourceError)) throw e
@@ -1097,7 +1188,8 @@ async function installWorkspaceTools(
   }
   if (!entry.acceptingJobs) throw new HttpError('not_found', 'workspace not found')
   try {
-    await runWithNetwork(ws.registry.network, () => ws.addTools(tools, { secrets }))
+    await runWithNetwork(ws.registry.network, () => ws.addTools(tools, { secrets, connections }))
+    entry.trackConnections(written)
   } catch (e) {
     throw refusedBuild(e, 'tools could not be added')
   }
@@ -1126,6 +1218,7 @@ export async function removeWorkspaceTool(
   const ws = entry.runner.ws
   try {
     await runWithNetwork(ws.registry.network, () => ws.removeTool(name))
+    if (!ws.registry.tools.bySource(name)) entry.toolConnections.delete(name)
   } catch (error) {
     if (error instanceof ToolNotFoundError) {
       throw new HttpError('not_found', 'tool source not found')
@@ -1188,6 +1281,7 @@ async function cloneWorkspace(
     let entry
     try {
       entry = deps.registry.add(newWs, wid, req.account)
+      entry.inheritConnections(source, override)
     } catch (e) {
       await newWs.close()
       throw new HttpError('conflict', (e as Error).message)

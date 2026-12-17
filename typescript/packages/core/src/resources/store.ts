@@ -12,8 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { compareCodePoints } from '../utils/sort.ts'
+import { compareCodePoints, sortedJson } from '../utils/sort.ts'
 import type { ResourceStore } from './base.ts'
+import { CONNECTION_SECRETS } from '../connections/constants.ts'
+import { InvalidConnection } from '../connections/errors.ts'
+import { providerEndpoints, validateConnection } from '../connections/validation.ts'
 import { ENTRY_KINDS, NAME, NOUN } from './constants.ts'
 import { ResourceError } from './errors.ts'
 import type {
@@ -32,6 +35,21 @@ import type {
 
 const POLICY = 'policy'
 const TEMPLATE = 'template'
+
+function validateSavedConnection(kind: string, fields: Fields, sealed: Fields): void {
+  if (
+    Object.keys(fields).some((key) => CONNECTION_SECRETS.has(key)) ||
+    Object.keys(sealed).some((key) => !CONNECTION_SECRETS.has(key))
+  ) {
+    throw new ResourceError('invalid', 'invalid sealed connection fields')
+  }
+  try {
+    validateConnection(kind, { ...fields, ...sealed })
+  } catch (err) {
+    if (err instanceof InvalidConnection) throw new ResourceError('invalid', err.message)
+    throw err
+  }
+}
 
 function checkName(kind: ResourceKind, name: string): void {
   if (!NAME.test(name)) {
@@ -106,14 +124,18 @@ export class RecordResourceStore implements ResourceStore {
     return record
   }
 
-  private async entryOf(kind: EntryKind, name: string): Promise<Entry> {
+  private async openedEntry(kind: EntryKind, name: string): Promise<RevealedEntry> {
     const record = await this.entryRecord(kind, name)
-    return {
-      name,
-      type: stringOf(kind, name, record, 'type'),
-      fields: fieldsOf(kind, name, record, 'fields'),
-      sealed: Object.keys(await this.sealer.read(kind, name)).sort(compareCodePoints),
-    }
+    const type = stringOf(kind, name, record, 'type')
+    const fields = fieldsOf(kind, name, record, 'fields')
+    const sealed = await this.sealer.read(kind, name)
+    if (kind === 'connection') validateSavedConnection(type, fields, sealed)
+    return { name, type, fields, sealed }
+  }
+
+  private async entryOf(kind: EntryKind, name: string): Promise<Entry> {
+    const { type, fields, sealed } = await this.openedEntry(kind, name)
+    return { name, type, fields, sealed: Object.keys(sealed).sort(compareCodePoints) }
   }
 
   private async sortedNames(folder: string): Promise<string[]> {
@@ -125,6 +147,20 @@ export class RecordResourceStore implements ResourceStore {
       const out: Entry[] = []
       for (const name of await this.sortedNames(kind)) out.push(await this.entryOf(kind, name))
       return out
+    })
+  }
+
+  connectionTarget(name: string): Promise<Record<string, string>> {
+    return this.serial(async () => {
+      const record = await this.entryRecord('connection', name)
+      try {
+        const type = stringOf('connection', name, record, 'type')
+        const urls = providerEndpoints(type, fieldsOf('connection', name, record, 'fields'))
+        return { type, ...urls }
+      } catch (err) {
+        if (err instanceof InvalidConnection) throw new ResourceError('invalid', err.message)
+        throw err
+      }
     })
   }
 
@@ -146,7 +182,13 @@ export class RecordResourceStore implements ResourceStore {
 
   updateEntry(kind: EntryKind, input: EntryInput): Promise<Entry> {
     return this.serial(async () => {
-      await this.entryRecord(kind, input.name)
+      const current = await this.entryRecord(kind, input.name)
+      if (
+        kind === 'connection' &&
+        (current.type !== input.type || sortedJson(current.fields) !== sortedJson(input.fields))
+      ) {
+        throw new ResourceError('invalid', 'only connection credentials can change')
+      }
       return this.save(kind, input)
     })
   }
@@ -169,6 +211,7 @@ export class RecordResourceStore implements ResourceStore {
       else values.set(key, value)
     }
     const sealed: Fields = Object.fromEntries(values)
+    if (kind === 'connection') validateSavedConnection(input.type, input.fields, sealed)
     await this.sealer.write(kind, input.name, sealed)
     try {
       await this.records.write(kind, input.name, {
@@ -197,10 +240,7 @@ export class RecordResourceStore implements ResourceStore {
   }
 
   revealEntry(kind: EntryKind, name: string): Promise<RevealedEntry> {
-    return this.serial(async () => {
-      const entry = await this.entryOf(kind, name)
-      return { ...entry, sealed: await this.sealer.read(kind, name) }
-    })
+    return this.serial(() => this.openedEntry(kind, name))
   }
 
   private async policyOf(name: string): Promise<Policy> {

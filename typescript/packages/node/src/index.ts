@@ -202,6 +202,7 @@ export { GSlidesVFS } from '@struktoai/mirage-core/vfs/gslides/gslides'
 export type { LangfuseConfig } from '@struktoai/mirage-core/vfs/langfuse/config'
 export { LangfuseVFS } from '@struktoai/mirage-core/vfs/langfuse/langfuse'
 export type { Mem0Config } from '@struktoai/mirage-core/vfs/mem0/config'
+export type { Connection } from '@struktoai/mirage-core/connections/types'
 export { EmailAccessor } from '@struktoai/mirage-core/accessor/email'
 export {
   absolutizeScripts,

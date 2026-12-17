@@ -24,6 +24,7 @@ from mirage.resources.constants import NAME, NOUN
 from mirage.resources.errors import ResourceError
 from mirage.resources.types import Entry, EntryInput, EntryKind, Fields
 from mirage.server.errors import ErrorCode, HttpError
+from mirage.server.registry import WorkspaceRegistry
 from mirage.server.resources.fields import types_of
 from mirage.server.resources.values import check_values, stores_of
 from mirage.server.routers.templates import (
@@ -37,6 +38,7 @@ ROUTES: dict[EntryKind, str] = {
     "vfs": "/v1/vfs",
     "tool": "/v1/tools",
     "machine": "/v1/machines",
+    "connection": "/v1/connections",
 }
 
 # The route that lists a kind's types, which no entry can be named.
@@ -46,13 +48,21 @@ TYPES_ROUTE = "types"
 ID_PREFIX = re.compile(r"(ws|sec|pol|key|tpl|team|usr)_")
 
 
-def present(kind: EntryKind, entry: Entry) -> dict[str, Any]:
+def present(
+    kind: EntryKind,
+    entry: Entry,
+    usage: dict[str, Sequence[str]],
+    *,
+    detail: bool = False,
+) -> dict[str, Any]:
     """An entry as a route answers it. The daemon keeps no id, creator
     or times, so the id is the name and the rest are null.
 
     Args:
         kind (EntryKind): the entry's kind.
         entry (Entry): the entry.
+        usage (dict[str, Sequence[str]]): visible workspace IDs by connection.
+        detail (bool): include sealed field names and workspace IDs.
     """
     out: dict[str, Any] = {
         "id": entry.name,
@@ -63,6 +73,13 @@ def present(kind: EntryKind, entry: Entry) -> dict[str, Any]:
         "config": entry.fields,
     }
     out.update(created_by=None, created_at=None, updated_at=None)
+    if detail:
+        out["sealed"] = entry.sealed
+    if kind == "connection":
+        ids = usage.get(entry.name, [])
+        out["used_by"] = len(ids)
+        if detail:
+            out["workspaces"] = ids
     return out
 
 
@@ -77,6 +94,7 @@ def in_use(name: str, ids: Sequence[str]) -> HttpError:
     return HttpError(
         ErrorCode.CONFLICT,
         f"{name} is used by workspaces {', '.join(ids)}",
+        param="force",
     )
 
 
@@ -149,8 +167,11 @@ async def require_stores(store: ResourceStore, config: Fields) -> None:
         store (ResourceStore): the saved configs.
         config (Fields): the entry's plain fields.
     """
+    stores = stores_of(config)
+    if not stores:
+        return
     saved = {e.name for e in await store.list_entries("store")}
-    missing = [s for s in stores_of(config) if s not in saved]
+    missing = [s for s in stores if s not in saved]
     if missing:
         raise HttpError(
             ErrorCode.INVALID_REQUEST,
@@ -184,6 +205,12 @@ def entry_router(kind: EntryKind) -> APIRouter:
         prefix=ROUTES[kind], dependencies=[Depends(require_one_account)]
     )
 
+    async def usage(request: Request) -> dict[str, Sequence[str]]:
+        if kind != "connection":
+            return {}
+        registry: WorkspaceRegistry = request.app.state.registry
+        return await registry.connection_usage(request.state.account)
+
     @router.get("", response_model=None)
     async def list_entries(
         request: Request, type: str | None = None, q: str | None = None
@@ -194,9 +221,10 @@ def entry_router(kind: EntryKind) -> APIRouter:
         except ResourceError as e:
             raise store_refusal(e) from e
         text = (q or "").strip().lower()
+        used = await usage(request) if entries else {}
         return {
             "items": [
-                present(kind, e)
+                present(kind, e, used)
                 for e in entries
                 if (not type or e.type == type)
                 and (not text or text in e.name.lower())
@@ -218,6 +246,7 @@ def entry_router(kind: EntryKind) -> APIRouter:
             )
             name = check_name(kind, required_string(body, "name"))
             await require_stores(store, checked.config)
+            used = await usage(request)
             saved = await store.create_entry(
                 kind,
                 EntryInput(
@@ -229,7 +258,7 @@ def entry_router(kind: EntryKind) -> APIRouter:
             )
         except ResourceError as e:
             raise store_refusal(e) from e
-        return present(kind, saved)
+        return present(kind, saved, used)
 
     @router.get("/{ref}", response_model=None)
     async def get_entry(
@@ -240,7 +269,7 @@ def entry_router(kind: EntryKind) -> APIRouter:
             entry = await entry_named(store, kind, ref)
         except ResourceError as e:
             raise store_refusal(e) from e
-        return {**present(kind, entry), "sealed": entry.sealed}
+        return present(kind, entry, await usage(request), detail=True)
 
     @router.put("/{ref}", response_model=None)
     async def update_entry(
@@ -250,6 +279,11 @@ def entry_router(kind: EntryKind) -> APIRouter:
         try:
             body = await json_body(request)
             current = await entry_named(store, kind, ref)
+            if (
+                kind == "connection"
+                and body.get("type", current.type) != current.type
+            ):
+                raise ResourceError("invalid", "connection type cannot change")
             given = body.get("fields")
             removed = removed_by(given)
             kept = frozenset(current.sealed) - removed
@@ -259,6 +293,7 @@ def entry_router(kind: EntryKind) -> APIRouter:
             await require_stores(store, checked.config)
             sealed: dict[str, JsonValue | None] = {k: None for k in removed}
             sealed.update(checked.sealed)
+            used = await usage(request)
             saved = await store.update_entry(
                 kind,
                 EntryInput(
@@ -270,7 +305,7 @@ def entry_router(kind: EntryKind) -> APIRouter:
             )
         except ResourceError as e:
             raise store_refusal(e) from e
-        return present(kind, saved)
+        return present(kind, saved, used)
 
     @router.delete("/{ref}", status_code=204, response_model=None)
     async def delete_entry(
@@ -278,14 +313,26 @@ def entry_router(kind: EntryKind) -> APIRouter:
     ) -> Response:
         store: ResourceStore = request.app.state.resources
         try:
-            current = await entry_named(store, kind, ref)
-            if not force:
-                ids = await request.app.state.registry.ids_naming(
-                    current.name, request.state.account
-                )
-                if ids:
-                    raise in_use(current.name, ids)
-            await store.delete_entry(kind, current.name)
+            # A failed delete can leave a connection without its sealed
+            # credential. A forced retry must not need to open it.
+            if force and kind == "connection":
+                name = check_name(kind, ref)
+            else:
+                name = (await entry_named(store, kind, ref)).name
+            registry: WorkspaceRegistry = request.app.state.registry
+            names = [name] if kind == "connection" else []
+            async with registry.changing_connections(names, deleting=True):
+                if not force:
+                    ids = (
+                        (await usage(request)).get(name, [])
+                        if kind == "connection"
+                        else await registry.ids_naming(
+                            name, request.state.account
+                        )
+                    )
+                    if ids:
+                        raise in_use(name, ids)
+                await store.delete_entry(kind, name)
         except ResourceError as e:
             raise store_refusal(e) from e
         return Response(status_code=204)
