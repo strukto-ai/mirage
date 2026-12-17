@@ -817,6 +817,34 @@ async def test_an_inline_grant_is_claimed_before_the_decisions_yield():
 
 
 @pytest.mark.asyncio
+async def test_holders_ending_together_spend_the_grant_they_share():
+    """A line and the job it launched can end at once, as when the line
+    kills the job before the job runs. Each holder lets go of its claims
+    in the step that reads what it alone still holds, so the later of
+    the two finds the other gone and spends the grant they share. It
+    used to let go only after the store's flush, so each found the other
+    still holding, neither spent it, and the next line ran on it."""
+    store = _YieldingStore()
+    decisions = Decisions(store)
+    ask = Ask("sign-off", rule=RULE)
+    line = HandOff()
+    for index in (0, 1):
+        waiting = await decisions.resolve(_ctx(), ask)
+        assert isinstance(waiting, Pending)
+        await decisions.answer(waiting.id, Outcome.ALLOW)
+        assert (
+            await decisions.resolve(_ctx(), ask, None, _at(line, index))
+            is None
+        )
+    job = decisions.split("s", line, Occurrence(None, "line", 1, 2))
+    await asyncio.gather(
+        decisions.revoke("s", line), decisions.revoke("s", job)
+    )
+    assert decisions.list("s") == ()
+    assert isinstance(decisions.held(_ctx(), ask), Pending)
+
+
+@pytest.mark.asyncio
 async def test_every_job_launched_from_one_place_runs_on_its_grant():
     """A loop launching the same job twice hands each job a copy of the
     grant claimed for the one place they share; the grant stays hidden

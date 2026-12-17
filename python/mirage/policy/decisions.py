@@ -508,10 +508,10 @@ class Decisions(DecisionOwner):
             return
         snapshot = ApprovalSnapshot((), self._live.get(session_id, ()), handed)
         keys = snapshot.query("revoke", holder=snapshot.holder_key(handed))
+        self.release(session_id, handed)
         await self._spend(
             session_id, tuple(snapshot.record_objects[key] for key in keys)
         )
-        self.release(session_id, handed)
 
     def release(self, session_id: str, handed: HandOff) -> None:
         handed.claimed.clear()

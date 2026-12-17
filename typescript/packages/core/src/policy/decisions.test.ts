@@ -487,6 +487,27 @@ describe('decisions', () => {
     expect(decisions.list('s')).toEqual([])
   })
 
+  it('spends the grant its holders share when they end together', async () => {
+    // A line and the job it launched can end at once, as when the line
+    // kills the job before the job runs. Each holder lets go of its claims
+    // in the step that reads what it alone still holds, so the later of
+    // the two finds the other gone and spends the grant they share. It
+    // used to let go only after awaiting the spend, so each found the
+    // other still holding, neither spent it, and the next line ran on it.
+    const decisions = new Decisions()
+    const line = fresh()
+    for (const index of [0, 1]) {
+      const waiting = await decisions.resolve(ctx(), ASK)
+      if (waiting?.kind !== 'pending') throw new Error('unreachable')
+      await decisions.answer(waiting.id, Outcome.ALLOW)
+      expect(await decisions.resolve(ctx(), ASK, undefined, at(line, index))).toBeNull()
+    }
+    const job = decisions.split('s', line, { parent: null, source: 'line', start: 1, end: 2 })
+    await Promise.all([decisions.revoke('s', line), decisions.revoke('s', job)])
+    expect(decisions.list('s')).toEqual([])
+    expect((await decisions.held(ctx(), ASK))?.kind).toBe('pending')
+  })
+
   it("binds a gate's own answer to its place on the line", async () => {
     // A question a gate raises itself, on a line no pass read for it, is
     // answered for the line the same way: the grant is claimed for the
