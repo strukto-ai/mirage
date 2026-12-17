@@ -883,16 +883,18 @@ class BaseVFS:
     ) -> list[PathSpec] | None:
         """Files under ``path`` whose content may contain ``text``.
 
-        grep and rg still walk, filter, order and label every file, and
-        of the files ``searchable`` names read only the ones answered
-        here, matched on ``vfs_path`` without case, so an extra file
-        costs a read and a missing one is a wrong answer. A search that
-        holds only keys names each one with
-        ``mounted_path(path, "/" + key)``. Return None when the answer
-        may be incomplete (an error, a truncated result, an index that
-        lags writes), and every file is read; raise to refuse the
-        command, and the error's message is what it prints. The
-        dispatcher drops every file the session hides from the answer.
+        During a walk, grep and rg compare candidates by ``vfs_path``
+        without case and read files outside ``searchable`` as usual. With
+        ``search_covers_tree``, a search can replace the walk. Return the
+        exact virtual spelling of every candidate in that case. Use
+        ``mounted_path(path, "/" + key)`` for a mount-relative key.
+
+        Extra candidates cost reads. Missing candidates change results.
+        Include files that may match after decoding, such as UTF-16 files
+        with a byte order mark. Return None to scan when the index cannot
+        guarantee complete results, for example after a recent write.
+        Raise to refuse the command. The dispatcher drops files hidden
+        from the session.
 
         Args:
             path (PathSpec): a directory walked: one of grep's directory
