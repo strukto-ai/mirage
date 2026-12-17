@@ -146,11 +146,22 @@ def audit_rest_config(
         for key in ("testTimeout", "hookTimeout"):
             if config[key] > shared[key]:
                 problems.append(f"rest shortens {folder}'s {key}")
+        shared_workers = shared.get("maxWorkers")
+        package_workers = config.get("maxWorkers")
+        if package_workers is not None and package_workers != shared_workers:
+            problems.append(f"rest differs from {folder} on maxWorkers")
+        elif shared_workers is not None and (
+            isinstance(shared_workers, bool)
+            or not isinstance(shared_workers, int)
+            or shared_workers < 1
+        ):
+            problems.append("rest: maxWorkers must be a positive integer")
         for key in sorted(config.keys() | shared.keys()):
             if key in (
                 "globalSetup",
                 "testTimeout",
                 "hookTimeout",
+                "maxWorkers",
                 "coverage.include",
             ):
                 continue

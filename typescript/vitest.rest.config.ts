@@ -30,6 +30,8 @@ export default mergeConfig(
       globalSetup: ['packages/core/tests/fixtures/simworld_server_setup.ts'],
       testTimeout: 15_000,
       hookTimeout: 65_000,
+      // Use every runner core instead of leaving one idle for Vitest's main process.
+      maxWorkers: '100%',
       coverage: { include: restPackages.map((pkg) => `packages/${pkg}/src/**/*.ts`) },
     },
   }),

@@ -283,6 +283,31 @@ describe('E2B listener', () => {
       await once(socket, 'close')
     }
   })
+
+  it('binds the exact port configured via MIRAGE_E2B_PORT', async () => {
+    const { socket, port } = await reservePort()
+    try {
+      vi.stubEnv('MIRAGE_E2B_PORT', String(port))
+      const stateRoot = await mkdtemp(join(tmpdir(), 'mirage-e2b-env-port-'))
+      stateRoots.push(stateRoot)
+      const app = buildApp({
+        authConfig: { mode: AuthMode.Token, bearerToken: API_KEY['x-api-key'] },
+        resourceStore: memoryResourceStore(),
+        stateRoot,
+        rateLimits: [],
+      })
+      applications.push(app)
+      await expect(app.listen({ host: '127.0.0.1', port: 0 })).rejects.toMatchObject({
+        code: 'EADDRINUSE',
+      })
+      expect(app.server.listening).toBe(false)
+      expect(app.e2b?.server.listening).toBe(false)
+      expect(socket.listening).toBe(true)
+    } finally {
+      socket.close()
+      await once(socket, 'close')
+    }
+  })
 })
 
 describe('E2B lifecycle', () => {

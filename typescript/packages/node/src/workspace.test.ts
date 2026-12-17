@@ -174,43 +174,45 @@ describe('@struktoai/mirage-node Workspace disk metadata', () => {
   })
 })
 
-let githubOrigin: string
+describe('fresh github mount', () => {
+  let githubOrigin: string
 
-beforeAll(async () => {
-  githubOrigin = await serve('github')
-})
+  beforeAll(async () => {
+    githubOrigin = await serve('github')
+  })
 
-// A fresh github mount lists the tree once, then pays one check of the head
-// per command while nothing changes, and one check plus one walk after a
-// change outside mirage.
-it('checks a fresh github mount by its head once per command', async () => {
-  const repo = new GitHubRepo(githubOrigin)
-  await repo.create({ 'docs/a.txt': 'a\n', 'docs/b.txt': 'b\n' })
-  const vfs = await buildVfs('github', {
-    token: TOKEN,
-    owner: repo.owner,
-    repo: repo.name,
-    ref: 'main',
-    base_url: repo.run.url,
+  // A fresh github mount lists the tree once, then pays one check of the head
+  // per command while nothing changes, and one check plus one walk after a
+  // change outside mirage.
+  it('checks a fresh github mount by its head once per command', async () => {
+    const repo = new GitHubRepo(githubOrigin)
+    await repo.create({ 'docs/a.txt': 'a\n', 'docs/b.txt': 'b\n' })
+    const vfs = await buildVfs('github', {
+      token: TOKEN,
+      owner: repo.owner,
+      repo: repo.name,
+      ref: 'main',
+      base_url: repo.run.url,
+    })
+    const ws = new Workspace({
+      '/gh': new Mount(vfs, { mode: MountMode.READ, read: { policy: ReadPolicy.FRESH, ttl: 600 } }),
+    })
+    const ls = async (): Promise<[string, number[]]> => {
+      await repo.run.recordRequests()
+      const result = await ws.shell('ls /gh/docs')
+      expect([result.exitCode, new TextDecoder().decode(result.stderr)]).toEqual([0, ''])
+      return [new TextDecoder().decode(result.stdout), await repo.counts()]
+    }
+    try {
+      expect(await ls()).toEqual(['a.txt\nb.txt\n', [0, 1, 0]])
+      expect(await ls()).toEqual(['a.txt\nb.txt\n', [1, 0, 0]])
+      await repo.commit({ 'docs/c.txt': 'c\n' })
+      expect(await ls()).toEqual(['a.txt\nb.txt\nc.txt\n', [1, 1, 0]])
+    } finally {
+      await ws.close()
+      await repo.run.close()
+    }
   })
-  const ws = new Workspace({
-    '/gh': new Mount(vfs, { mode: MountMode.READ, read: { policy: ReadPolicy.FRESH, ttl: 600 } }),
-  })
-  const ls = async (): Promise<[string, number[]]> => {
-    await repo.run.recordRequests()
-    const result = await ws.shell('ls /gh/docs')
-    expect([result.exitCode, new TextDecoder().decode(result.stderr)]).toEqual([0, ''])
-    return [new TextDecoder().decode(result.stdout), await repo.counts()]
-  }
-  try {
-    expect(await ls()).toEqual(['a.txt\nb.txt\n', [0, 1, 0]])
-    expect(await ls()).toEqual(['a.txt\nb.txt\n', [1, 0, 0]])
-    await repo.commit({ 'docs/c.txt': 'c\n' })
-    expect(await ls()).toEqual(['a.txt\nb.txt\nc.txt\n', [1, 1, 0]])
-  } finally {
-    await ws.close()
-    await repo.run.close()
-  }
 })
 
 describe('a host folder removal reported by the disk watcher', () => {

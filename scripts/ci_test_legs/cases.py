@@ -545,6 +545,21 @@ PACKAGE_CASES = (
 
 CONFIG_CASES = (
     ConfigCase(name="shared lazy setup and longer deadlines"),
+    ConfigCase(
+        name="shared uses all runner cores when packages leave maxWorkers unset",
+        shared={"maxWorkers": 4},
+    ),
+    ConfigCase(
+        name="rest sets invalid maxWorkers",
+        shared={"maxWorkers": 0},
+        expect="maxWorkers",
+    ),
+    ConfigCase(
+        name="rest overrides explicit standalone maxWorkers",
+        shared={"maxWorkers": 4},
+        package={"maxWorkers": 1},
+        expect="maxWorkers",
+    ),
     *(
         ConfigCase(name=f"rest changes {key}", shared={key: value}, expect=key)
         for key, value in (
