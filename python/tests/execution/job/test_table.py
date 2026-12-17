@@ -1168,6 +1168,107 @@ async def test_a_job_stopped_while_the_store_answers_ends_as_the_stop_says():
     assert (entry["state"], entry["exit"]) == ("exited", 143)
 
 
+class _StoppedAsListWriteAnswers(_ParkedListWrite):
+    """A job store whose parked list write runs ``answered`` as it
+    answers, as a stop that reaches the job's process in that turn."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.answered: Callable[[], bool] | None = None
+
+    async def cas_set(
+        self, session_id: str, fields: RecordFields, expected_generation: int
+    ) -> bool:
+        written = await super().cas_set(
+            session_id, fields, expected_generation
+        )
+        answered, self.answered = self.answered, None
+        if answered is not None:
+            answered()
+        return written
+
+
+# A stop that reaches the job's process once the job is in place, before
+# its runner wakes, cancels the runner before it enters the job; the job
+# still ends as the stop says.
+@pytest.mark.asyncio
+async def test_a_job_stopped_as_the_store_answers_ends_as_the_stop_says():
+    store = _StoppedAsListWriteAnswers()
+    table = JobTable(store)
+    launch = asyncio.ensure_future(
+        table.submit("sleep 30", _run_forever, "/", session_id="s")
+    )
+    await store.parked.wait()
+    (process,) = (
+        handle
+        for handle in table.processes.live()
+        if handle.record.command == "sleep 30"
+    )
+    store.answered = partial(process.terminate, 15)
+    store.gate.set()
+    job = await launch
+    await process.join()
+    assert (job.state, job.exit_code, job.signal) == (JobState.EXITED, 143, 15)
+    stored = await store.load("s")
+    assert stored is not None
+    entry = stored["jobs"][str(job.id)]
+    assert (entry["state"], entry["exit"]) == ("exited", 143)
+
+
+class _TwiceParkedListWrite(_ParkedListWrite):
+    """A job store whose second list write parks too, until the test
+    opens ``later``."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.later_parked = asyncio.Event()
+        self.later = asyncio.Event()
+        self.writes = 0
+
+    async def cas_set(
+        self, session_id: str, fields: RecordFields, expected_generation: int
+    ) -> bool:
+        self.writes += 1
+        if self.writes == 2:
+            self.later_parked.set()
+            await self.later.wait()
+        return await super().cas_set(session_id, fields, expected_generation)
+
+
+# A second cancel of the launching shell while the job its stop ended
+# writes its ending waits for that write, as the first waited for the
+# job's number.
+@pytest.mark.asyncio
+async def test_a_cancel_while_a_stopped_job_ends_waits_for_its_ending():
+    store = _TwiceParkedListWrite()
+    table = JobTable(store)
+    launch = asyncio.ensure_future(
+        table.submit("sleep 30", _run_forever, "/", session_id="s")
+    )
+    await store.parked.wait()
+    (process,) = (
+        handle
+        for handle in table.processes.live()
+        if handle.record.command == "sleep 30"
+    )
+    process.terminate(15)
+    launch.cancel()
+    await asyncio.sleep(0)
+    store.gate.set()
+    await store.later_parked.wait()
+    launch.cancel()
+    await asyncio.sleep(0)
+    store.later.set()
+    with pytest.raises(asyncio.CancelledError):
+        await launch
+    (job,) = table.list_jobs("s")
+    assert (job.state, job.exit_code, job.signal) == (JobState.EXITED, 143, 15)
+    stored = await store.load("s")
+    assert stored is not None
+    entry = stored["jobs"][str(job.id)]
+    assert (entry["state"], entry["exit"]) == ("exited", 143)
+
+
 class _FailedListWrite(_ParkedListWrite):
     """A job store whose list write parks, then fails."""
 
