@@ -1028,7 +1028,9 @@ def _local(root: JsonValue, ref: str) -> JsonValue:
 def _validate_arguments(
     function: ToolFunction, arguments: Mapping[str, JsonValue]
 ) -> None:
-    """Validate structured inputs before dispatch or conversion to flags."""
+    """Validate structured inputs before dispatch or conversion to flags,
+    against the server's own schema for an MCP tool, whose command may
+    read a flattened one."""
     if function.lower is typed_words:
         return
     properties = function.input_schema.get("properties")
@@ -1037,7 +1039,11 @@ def _validate_arguments(
         if unknown:
             raise ValueError(f"unknown argument: {', '.join(unknown)}")
     try:
-        schema = _optional_defaults(function.input_schema)
+        schema = _optional_defaults(
+            function.input_schema
+            if function.tool is None
+            else function.tool.input_schema
+        )
         if function.python_containers:
             converted = copy.deepcopy(dict(schema))
             _allow_set_duplicates(converted)

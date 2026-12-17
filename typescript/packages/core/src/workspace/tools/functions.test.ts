@@ -1277,6 +1277,39 @@ describe('callFunction', () => {
     })
   })
 
+  it("checks a shell command tool's call against the server's schema", async () => {
+    // A tool with a shell command reads a flattened schema for its flags, but
+    // its call is checked against the server's own, so a branch's
+    // minProperties still holds.
+    const cli = buildCli({
+      title: 'Paged',
+      tools: [
+        {
+          name: 'bounded',
+          description: 'Read a bounded page.',
+          inputSchema: {
+            type: 'object',
+            allOf: [
+              {
+                type: 'object',
+                properties: { limit: { type: 'integer', default: 50 } },
+                required: ['limit'],
+                minProperties: 2,
+              },
+            ],
+          },
+          annotations: {},
+        },
+      ],
+    })
+    const [bounded] = functionsOf(installOf('paged', cli))
+    if (bounded === undefined) throw new Error('no function')
+    expect(await callFunction(bounded, { limit: 5 }, shellOf(0, 'read\n', ''), 'codex')).toEqual({
+      content: [{ type: 'text', text: 'paged bounded: arguments do not match the input schema' }],
+      isError: true,
+    })
+  })
+
   it('reads an object printed after whitespace, as Codex does', async () => {
     if (ack === undefined) throw new Error('no function')
     const given = { incident_id: 'INC-1', by: 'sam' }
