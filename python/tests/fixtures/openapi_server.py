@@ -220,10 +220,10 @@ RECORDS = ["r1", "r2", "r3", "r4", "r5"]
 def page_of(query: dict[str, str], served: int = 0) -> web.Response:
     """One page of ``RECORDS`` after ``cursor``: its next cursor in the
     body, or with ``linked`` a relative Link header; ``pad`` adds that many
-    bytes to the page. ``fault`` names this page again as the next
-    (``repeat``; with ``linked``, its own URL, each answer counting the
-    ``served`` requests so no two match), answers a page after the first
-    503 (``broken``), or answers text (``text``)."""
+    bytes to the page, up to ``MAX_REPLY``. ``fault`` names this page again
+    as the next (``repeat``; with ``linked``, its own URL, each answer
+    counting the ``served`` requests so no two match), answers a page after
+    the first 503 (``broken``), or answers text (``text``)."""
     start = int(query.get("cursor", "0"))
     end = start + 2
     more = end < len(RECORDS)
@@ -238,7 +238,14 @@ def page_of(query: dict[str, str], served: int = 0) -> web.Response:
         )
     body: dict[str, Any] = {"data": RECORDS[start:end]}
     if "pad" in query:
-        body["pad"] = "x" * int(query["pad"])
+        pad = int(query["pad"])
+        if pad > MAX_REPLY:
+            return web.Response(
+                status=400,
+                text='{"error":"pad"}',
+                content_type="application/json",
+            )
+        body["pad"] = "x" * pad
     headers: dict[str, str] = {}
     if "linked" in query:
         if fault == "repeat":
