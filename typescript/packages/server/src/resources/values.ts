@@ -76,12 +76,13 @@ function textOf(value: JsonValue): string {
 }
 
 /**
- * Check one field against its type. A VFS, tool or machine can use a
- * secret store pointer for a string field. Connections and stores require
- * values.
+ * Check one field against its type. A connection can reference a host
+ * secret only for a credential, never for its destination.
  */
 export function valueOf(kind: EntryKind, field: Field, raw: unknown, at: string): JsonValue {
   const bad = (what: string) => invalid(`${at} must be ${what}`)
+  if (kind === 'connection' && field.secret && field.type === 'string' && isPointer(raw))
+    return { ...raw }
   if (isPointer(raw) && kind !== 'store' && kind !== 'connection' && field.type === 'string') {
     if (raw.from === STRUKTO) throw bad('a value or a secret store')
     if (field.options !== undefined) throw bad(`one of ${field.options.join(', ')}`)
@@ -168,7 +169,7 @@ export function checkValues(
       )
     }
     const value = valueOf(kind, field, raw, name)
-    if (field.secret && !isPointer(value)) sealed[name] = value
+    if (field.secret && (kind === 'connection' || !isPointer(value))) sealed[name] = value
     else config[name] = value
   }
   const given = new Set([...Object.keys(config), ...Object.keys(sealed), ...kept])

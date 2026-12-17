@@ -72,7 +72,13 @@ function present(
     config: entry.fields,
     ...(detail ? { sealed: [...entry.sealed] } : {}),
     ...(kind === 'connection'
-      ? { used_by: ids.length, ...(detail ? { workspaces: ids } : {}) }
+      ? {
+          used_by: ids.length,
+          ...(detail ? { workspaces: ids } : {}),
+          ...(detail && entry.credentialSources
+            ? { credential_sources: entry.credentialSources }
+            : {}),
+        }
       : {}),
     created_by: null,
     created_at: null,

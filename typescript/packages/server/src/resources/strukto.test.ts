@@ -21,6 +21,9 @@ import {
   memoryResourceStore,
 } from '@struktoai/mirage-core/resources/memory'
 import { RecordResourceStore } from '@struktoai/mirage-core/resources/store'
+import { registerSecrets } from '@struktoai/mirage-core/secrets/registry'
+import * as z from '@struktoai/mirage-core/zod'
+import '@struktoai/mirage-node/secrets/constants'
 import { describe, expect, it, vi } from 'vitest'
 import { filesResourceStore } from './files.ts'
 import { openConnections, openEntries, withEntries } from './strukto.ts'
@@ -98,6 +101,49 @@ it('opens only the requested saved tool credentials', async () => {
   await expect(openEntries(store, {}, ['work'])).rejects.toThrow('is not saved')
   await expect(openConnections(store, ['release'], new Map())).rejects.toThrow('unknown connection')
   expect(read).toHaveBeenCalledExactlyOnceWith('tool', 'release')
+})
+
+it.each([
+  ['aws-sm', 'mirage/github'],
+  ['1password', 'op://Engineering/GitHub/token'],
+])('resolves a saved %s credential only after admission', async (source, ref) => {
+  const fetch = vi.fn().mockResolvedValue({ fields: { token: 'first' } })
+  registerSecrets(source, z.strictObject({}), fetch)
+  const store = memoryResourceStore()
+  const sealed = { token: { from: source, ref, key: 'token' } }
+  await store.createEntry('connection', { name: 'work', type: 'github', fields: {}, sealed })
+  const changed = new Map([['work', { type: 'slack' }]])
+  await expect(openConnections(store, ['work'], changed)).rejects.toThrow('destination changed')
+  expect(fetch).not.toHaveBeenCalled()
+  const opened = await openConnections(store, ['work'], new Map())
+  expect(opened.work?.fields).toEqual({ token: 'first' })
+  expect(fetch).toHaveBeenCalledExactlyOnceWith({}, ref)
+  fetch.mockResolvedValue({ fields: { token: 'rotated' } })
+  const reopened = await openConnections(store, ['work'], new Map())
+  expect(reopened.work?.fields).toEqual({ token: 'rotated' })
+  expect((await store.revealEntry('connection', 'work')).sealed).toEqual(sealed)
+})
+
+it('refuses missing or invalid saved credentials without exposing them', async () => {
+  const store = memoryResourceStore()
+  const key = 'MIRAGE_TEST_SAVED_TOKEN'
+  await store.createEntry('connection', {
+    name: 'work',
+    type: 'github',
+    fields: {},
+    sealed: { token: { from: 'env', key } },
+  })
+  try {
+    for (const token of [undefined, 'private-value\n']) {
+      vi.stubEnv(key, token)
+      await expect(openConnections(store, ['work'], new Map())).rejects.toMatchObject({
+        code: 'invalid',
+        message: 'cannot resolve saved connection credentials',
+      })
+    }
+  } finally {
+    vi.unstubAllEnvs()
+  }
 })
 
 it('only lets the requested record block a field lookup', async () => {

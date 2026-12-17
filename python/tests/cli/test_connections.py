@@ -203,6 +203,105 @@ def test_github_connection_requires_a_credential(daemon):
     assert "missing required fields: token or app" in result.output
 
 
+def test_connection_secret_references_are_saved_without_reading_them(
+    daemon: Daemon, store: ResourceStore, tmp_path: Path, terminal: None
+) -> None:
+    create = ("connection", "create", "work", "--type", "github")
+    update = ("connection", "update", "work")
+    op = "op://Engineering/GitHub/token"
+    result = run(*create, "--secret", f"token={op}")
+    assert result.exit_code == 0, result.output
+    assert op not in result.output
+    assert sealed(store, "connection", "work") == {
+        "token": {"from": "1password", "ref": op, "key": "token"}
+    }
+    got = run("connection", "get", "work").output
+    assert op not in got
+    assert json.loads(got)["credential_sources"] == {"token": "1password"}
+    assert "token: (1password)" in connections.format_entry(json.loads(got))
+
+    result = run(*update, "--secret", "token=aws-sm://mirage/github#token")
+    assert result.exit_code == 0, result.output
+    assert sealed(store, "connection", "work") == {
+        "token": {"from": "aws-sm", "ref": "mirage/github", "key": "token"}
+    }
+    result = run(*update, "--secret", "token=env://GITHUB_TOKEN")
+    assert result.exit_code == 0, result.output
+    assert sealed(store, "connection", "work") == {
+        "token": {"from": "env", "key": "GITHUB_TOKEN"}
+    }
+    file = tmp_path / "fields.yaml"
+    file.write_text("fields:\n  token: {from: env, key: NEW_TOKEN}\n")
+    result = run(*update, "-f", str(file))
+    assert result.exit_code == 0, result.output
+    assert sealed(store, "connection", "work") == {
+        "token": {"from": "env", "key": "NEW_TOKEN"}
+    }
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "private-value",
+        "env://private-value/key",
+        "op://vault/private-value",
+        "aws-sm://private-value",
+        "other://private-value",
+    ],
+)
+def test_connection_refuses_invalid_references_without_echoing(
+    daemon: Daemon, bad: str
+) -> None:
+    result = run(
+        "connection",
+        "create",
+        "work",
+        "--type",
+        "github",
+        "--secret",
+        f"token={bad}",
+    )
+    assert result.exit_code == 2
+    assert "private-value" not in result.output
+    assert "use --secret token" in result.output
+    assert not daemon.calls
+
+
+def test_connection_parse_errors_hide_input(daemon: Daemon) -> None:
+    create = ("connection", "create", "work", "--type", "github")
+    for result in (
+        run(*create, "--secret", "private-value"),
+        run(*create, "--set", "token={private-value"),
+        run(*create, "-f", "-", stdin="fields: {token: private-value\n"),
+    ):
+        assert result.exit_code == 2
+        assert "private-value" not in result.output
+
+
+def test_connection_prompts_only_when_requested(
+    daemon: Daemon, store: ResourceStore, terminal: None
+) -> None:
+    create = ("connection", "create", "work", "--type", "github")
+    update = ("connection", "update", "work", "--secret", "token")
+    missing = run(*create, stdin="token\nunexpected\n")
+    assert missing.exit_code == 2
+    assert "missing required fields: token or app" in missing.output
+    refused = run(*create, "--secret", "token", stdin="unexpected\n")
+    assert refused.exit_code == 2
+    assert "--interactive" in refused.output
+    assert run(*create, "--secret", "token=@-").exit_code == 2
+    assert run(*create, "--file", "-").exit_code == 2
+    result = run(*create, "--interactive", stdin="token\nfirst\n")
+    assert result.exit_code == 0, result.output
+    assert "first" not in result.output
+    assert run(*update, stdin="unexpected\n").exit_code == 2
+    assert sealed(store, "connection", "work") == {"token": "first"}
+    result = run(*update, "--interactive", stdin="rotated\n")
+    assert result.exit_code == 0, result.output
+    assert "rotated" not in result.output
+    assert sealed(store, "connection", "work") == {"token": "rotated"}
+
+
 def test_github_connection_reads_the_app_key_from_a_file(
     daemon, store, tmp_path
 ):
@@ -534,7 +633,7 @@ def test_delete_refuses_an_entry_a_workspace_uses_unless_forced(
         ),
         (("--set", "=v"), None, None, "--set =v: a field is key=value"),
         (("--set", "k={bad"), None, None, "--set k is not valid JSON"),
-        (("--secret", "=@f"), None, None, "--secret =@f: name a field"),
+        (("--secret", "=@f"), None, None, "--secret: name a field"),
         (("-f", "missing.yaml"), None, None, "cannot read missing.yaml"),
         (("-f", "@FILE"), "a: [\n", None, "is not YAML or JSON"),
         (("-f", "@FILE"), "- a\n", None, "must hold a mapping"),

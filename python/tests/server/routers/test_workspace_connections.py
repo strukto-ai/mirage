@@ -90,6 +90,46 @@ def _assert_bound(app: FastAPI, token: str) -> None:
 
 
 @pytest.mark.asyncio
+async def test_saved_reference_resolves_at_start_and_live_install(
+    app, client, monkeypatch
+):
+    key = "MIRAGE_TEST_HOST_GH_TOKEN"
+    monkeypatch.delenv(key, raising=False)
+    fields = {"token": {"from": "env", "key": key}}
+    changed = await client.put(CONNECTION, json={"fields": fields})
+    assert changed.status_code == 200, changed.text
+    detail = await client.get(CONNECTION)
+    assert detail.json()["credential_sources"] == {"token": "env"}
+    assert key not in detail.text
+    config = {"mounts": {"/repo": REPO}, "tools": {"gh": GH}}
+    body = {"id": "demo", "config": config}
+    missing = await client.post("/v1/workspaces", json=body)
+    assert missing.status_code == 400
+    assert key not in missing.text
+    await _assert_usage(client)
+
+    monkeypatch.setenv(key, TOKEN)
+    made = await client.post("/v1/workspaces", json=body)
+    assert made.status_code == 201, made.text
+    _assert_bound(app, TOKEN)
+    assert await app.state.registry.saved_config("demo", None) == config
+    monkeypatch.setenv(key, "ghp_rotated")
+    added = await client.post(
+        f"{WORKSPACE}/tools", json={"tools": {"reviews": REVIEWS}}
+    )
+    assert added.status_code == 204, added.text
+    _assert_bound(app, TOKEN)
+    ws = app.state.registry.get("demo").runner.ws
+    assert ws.clis()["pulls"].config.token.get_secret_value() == "ghp_rotated"
+    assert (await client.post(f"{WORKSPACE}/stop")).status_code == 200
+    assert (await client.post(f"{WORKSPACE}/start")).status_code == 200
+    _assert_bound(app, "ghp_rotated")
+    saved = await app.state.resources.reveal_entry("connection", "work")
+    assert saved.sealed == fields
+    await _assert_usage(client, "demo")
+
+
+@pytest.mark.asyncio
 async def test_restart_reopens_one_connection_for_a_mount_and_a_tool(
     app, client
 ):

@@ -46,8 +46,9 @@ const KINDS: readonly Kind[] = [
 ]
 
 const NO_ARGV_SECRET = (key: string): string =>
-  `a secret never comes from the command line: use --secret ${key} to be prompted ` +
-  `(or to read stdin), or --secret ${key}=@FILE`
+  `a secret never comes from the command line: use --secret ${key} to read stdin, or --secret ${key}=@FILE`
+
+type SecretSource = string | Record<string, string> | null
 
 type Spec = {
   name: string
@@ -63,7 +64,7 @@ interface Draft {
   name?: string
   type?: string
   fields: Record<string, unknown>
-  secrets: [string, string | null][]
+  secrets: [string, SecretSource][]
   plain: Set<string>
 }
 
@@ -78,25 +79,38 @@ export function setValue(word: string): [string, unknown] {
   if (raw.startsWith('{') || raw.startsWith('[')) {
     try {
       return [key, JSON.parse(raw) as unknown]
-    } catch (err) {
-      fail(`--set ${key} is not valid JSON: ${String(err)}`, 2)
+    } catch {
+      fail(`--set ${key} is not valid JSON`, 2)
     }
   }
   return [key, raw]
 }
 
-/**
- * A `--secret key` or `--secret key=@FILE`: the key and the file to read, or
- * null to prompt or read stdin. A value written on the command line is refused.
- */
-export function secretSource(word: string): [string, string | null] {
+/** Parse a field and a reference, file path or stdin request. */
+export function secretSource(word: string): [string, SecretSource] {
   const at = word.indexOf('=')
   const key = at < 0 ? word : word.slice(0, at)
-  if (key === '') fail(`--secret ${word}: name a field`, 2)
+  if (key === '') fail('--secret: name a field', 2)
   if (at < 0) return [key, null]
   const raw = word.slice(at + 1)
-  if (!raw.startsWith('@') || raw === '@') fail(NO_ARGV_SECRET(key), 2)
-  return [key, raw.slice(1)]
+  if (raw.startsWith('@') && raw.length > 1) return [key, raw.slice(1)]
+  if (/^env:\/\/[A-Za-z_][A-Za-z0-9_]*$/.test(raw)) {
+    return [key, { from: 'env', key: raw.slice('env://'.length) }]
+  }
+  if (raw.startsWith('op://')) {
+    const parts = raw.slice('op://'.length).split('/')
+    const field = parts.at(-1)
+    if (field && parts.length >= 3 && parts.every((p) => p.trim() !== '')) {
+      return [key, { from: '1password', ref: raw, key: field }]
+    }
+  }
+  if (raw.startsWith('aws-sm://')) {
+    const [ref, field, extra] = raw.slice('aws-sm://'.length).split('#')
+    if (ref?.trim() && field?.trim() && extra === undefined) {
+      return [key, { from: 'aws-sm', ref, key: field }]
+    }
+  }
+  fail(NO_ARGV_SECRET(key), 2)
 }
 
 /** A secret as read: without the one line ending a file or a pipe puts after it. */
@@ -107,6 +121,7 @@ export function oneLine(text: string): string {
 
 /** A file's text, or stdin's for `-`, read as api and vfs read it. */
 async function readFile(path: string): Promise<string> {
+  if (path === '-' && process.stdin.isTTY) fail('pipe input to read from -', 2)
   try {
     if (path === '-') return (await buffer(process.stdin)).toString('utf8')
     return await readText(path, 'utf8')
@@ -156,15 +171,21 @@ class StdinLines {
   }
 }
 
-/** One sealed value: from its file, a hidden prompt in a terminal, else the next line of stdin. */
+/** Pass a reference through to the daemon or read one sealed value. */
 async function readSecret(
   key: string,
-  path: string | null,
+  source: SecretSource,
   name: string,
   stdin: StdinLines,
-): Promise<string> {
-  if (path !== null) return oneLine(await readFile(path))
-  if (process.stdin.isTTY) return prompt(label(key, name), true)
+  interactive: boolean,
+): Promise<string | Record<string, string>> {
+  if (typeof source === 'string') return oneLine(await readFile(source))
+  if (source !== null) return source
+  if (process.stdin.isTTY) {
+    if (!interactive)
+      fail(`--secret ${key} needs a reference, @FILE, piped stdin or --interactive`, 2)
+    return prompt(label(key, name), true)
+  }
   return stdin.next(key)
 }
 
@@ -180,8 +201,8 @@ async function loadDraft(path: string, readSealed = true): Promise<Draft> {
   let data: unknown
   try {
     data = parse(raw) as unknown
-  } catch (err) {
-    fail(`${path} is not YAML or JSON: ${String(err)}`, 2)
+  } catch {
+    fail(`${path} is not YAML or JSON`, 2)
   }
   if (data === null || typeof data !== 'object' || Array.isArray(data)) {
     fail(`${path} must hold a mapping`, 2)
@@ -243,10 +264,15 @@ function prepareFields(kind: Kind, draft: Draft, spec: Spec): void {
       fail(NO_ARGV_SECRET(key), 2)
     }
   }
-  if (kind.name === 'connection') {
-    for (const [key] of draft.secrets) {
-      if (!secret.has(key)) fail(`--secret ${key} requires a sealed field`, 2)
+  for (const [key, source] of draft.secrets) {
+    if (kind.name === 'connection' && !secret.has(key)) {
+      fail('--secret requires a sealed field', 2)
     }
+    if (source !== null && typeof source === 'object' && kind.name !== 'connection') {
+      fail('--secret references require a connection', 2)
+    }
+  }
+  if (kind.name === 'connection') {
     for (const field of spec) {
       const value = draft.fields[field.name]
       if (draft.plain.has(field.name) && typeof value === 'string') {
@@ -313,19 +339,20 @@ function typedAnswer(field: Spec[number] | undefined, answer: string): unknown {
 
 /**
  * Read the sealed values, then the required fields still missing: prompted
- * for in a terminal, else refused, all named at once. An entry that takes one
+ * for in interactive mode, else refused, all named at once. An entry that takes one
  * of several credentials and names none is asked which one first.
  */
 async function fill(
   draft: Draft,
   name: string,
   spec: Spec,
+  interactive: boolean,
   credentials: readonly string[] = [],
   optional = false,
 ): Promise<void> {
   const stdin = new StdinLines()
-  for (const [key, path] of draft.secrets)
-    draft.fields[key] = await readSecret(key, path, name, stdin)
+  for (const [key, source] of draft.secrets)
+    draft.fields[key] = await readSecret(key, source, name, stdin, interactive)
   const given = new Set(
     Object.entries(draft.fields)
       .filter(([, v]) => v !== null && v !== undefined && v !== '')
@@ -333,9 +360,10 @@ async function fill(
   )
   const unchosen = credentials.length > 0 && !credentials.some((c) => credentialGiven(c, given))
   const missing = missingRequired(spec, given)
-  const ask = unchosen && (!optional || process.stdin.isTTY)
+  const canPrompt = interactive && process.stdin.isTTY
+  const ask = unchosen && (!optional || canPrompt)
   if (!ask && missing.length === 0) return
-  if (!process.stdin.isTTY) {
+  if (!canPrompt) {
     const named = ask ? [credentials.join(' or '), ...missing] : missing
     fail(`missing required fields: ${named.join(', ')}`, 2)
   }
@@ -371,6 +399,7 @@ function formatEntry(entry: {
   type: string
   config?: Record<string, unknown>
   sealed?: string[]
+  credential_sources?: Record<string, string>
   workspaces?: string[]
 }): string {
   return [
@@ -378,7 +407,7 @@ function formatEntry(entry: {
     `type: ${entry.type}`,
     ...Object.entries(entry.config ?? {}).map(([k, v]) => `${k}: ${text(v)}`),
     ...(entry.workspaces ? [`workspaces: ${entry.workspaces.join(', ') || '(none)'}`] : []),
-    ...(entry.sealed ?? []).map((k) => `${k}: (sealed)`),
+    ...(entry.sealed ?? []).map((k) => `${k}: (${entry.credential_sources?.[k] ?? 'sealed'})`),
   ].join('\n')
 }
 
@@ -435,14 +464,19 @@ interface EditOptions {
   secret: string[]
   unset: string[]
   file?: string
+  interactive?: boolean
 }
 
-function editOptions(cmd: Command): Command {
+function editOptions(cmd: Command, connection: boolean): Command {
+  if (connection)
+    cmd.option('--interactive', 'Allow terminal prompts for missing fields and secrets.')
   return cmd
     .option('--set <key=value>', 'A field; a value starting with { or [ is JSON.', collect, [])
     .option(
       '--secret <key>',
-      'A sealed field: prompted for, read from stdin, or KEY=@FILE.',
+      connection
+        ? 'KEY=env://VAR, KEY=op://vault/item/field, KEY=aws-sm://name#field, KEY=@FILE, or KEY for stdin.'
+        : 'A sealed field: prompted for, read from stdin, or KEY=@FILE.',
       collect,
       [],
     )
@@ -508,12 +542,14 @@ function registerKindCommands(program: Command, kind: Kind): void {
       )
     })
 
+  const connection = kind.name === 'connection'
   editOptions(
     group
       .command('create')
       .description('Save a new entry.')
       .argument('[name]', "The entry's name.")
       .option('--type <type>', 'Its type.'),
+    connection,
   ).action(async (name: string | undefined, opts: EditOptions & { type?: string }) => {
     let draft = opts.file !== undefined ? await loadDraft(opts.file) : emptyDraft()
     draft = applyFlags(draft, opts.set, opts.secret, opts.unset)
@@ -528,7 +564,14 @@ function registerKindCommands(program: Command, kind: Kind): void {
     prepareFields(kind, draft, spec)
     const key = `${kind.name}/${type}`
     const optional = AT_MOST_ONE_CREDENTIAL[key]
-    await fill(draft, entry, spec, ONE_CREDENTIAL[key] ?? optional, optional !== undefined)
+    await fill(
+      draft,
+      entry,
+      spec,
+      opts.interactive === true || !connection,
+      ONE_CREDENTIAL[key] ?? optional,
+      optional !== undefined,
+    )
     const r = await c.request('POST', kind.route, {
       body: JSON.stringify({ name: entry, type, fields: draft.fields }),
     })
@@ -544,6 +587,7 @@ function registerKindCommands(program: Command, kind: Kind): void {
           : 'Change an entry. Plain fields not named keep their values, as do sealed ones; --unset removes either.',
       )
       .argument('<id>', ID_HELP),
+    connection,
   ).action(async (name: string, opts: EditOptions) => {
     const c = makeClient()
     await c.ensureRunning({ allowSpawn: false })
@@ -560,8 +604,14 @@ function registerKindCommands(program: Command, kind: Kind): void {
     const spec = await typeFields(c, kind, current.type)
     prepareFields(kind, draft, spec)
     const stdin = new StdinLines()
-    for (const [key, path] of draft.secrets)
-      draft.fields[key] = await readSecret(key, path, name, stdin)
+    for (const [key, source] of draft.secrets)
+      draft.fields[key] = await readSecret(
+        key,
+        source,
+        name,
+        stdin,
+        opts.interactive === true || !connection,
+      )
     const r = await c.request('PUT', entryPath(name), {
       body: JSON.stringify({ fields: draft.fields }),
     })

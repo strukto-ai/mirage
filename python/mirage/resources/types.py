@@ -37,6 +37,7 @@ class Entry:
     fields: Fields
     sealed: list[str]
     revision: str | None = None
+    credential_sources: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

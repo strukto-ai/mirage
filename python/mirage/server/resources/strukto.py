@@ -18,6 +18,8 @@ from typing import Any
 from pydantic import BaseModel
 
 from mirage.config import WorkspaceConfig
+from mirage.connections.config import resolve_connections
+from mirage.connections.errors import InvalidConnection
 from mirage.connections.types import Connection
 from mirage.resources.base import ResourceStore
 from mirage.resources.constants import ENTRY_KINDS, NAME, STRUKTO
@@ -125,14 +127,16 @@ async def with_entries(
 async def open_connections(
     store: ResourceStore, refs: list[str], targets: dict[str, dict[str, str]]
 ) -> dict[str, Connection]:
-    """Read host bindings separately from the general-purpose secret source.
+    """Check every destination before fetching credentials from host sources.
+
+    Workspace declarations must never override a saved credential's source.
 
     Args:
         store (ResourceStore): where the credentials are saved.
         refs (list[str]): connection names on tool and mount blocks.
         targets (dict[str, dict[str, str]]): provider and URLs seen during admission.
     """
-    connections: dict[str, Connection] = {}
+    declared: dict[str, dict[str, Any]] = {}
     for name in refs:
         try:
             entry = await store.reveal_entry("connection", name)
@@ -150,10 +154,13 @@ async def open_connections(
             raise ResourceError(
                 "invalid", "connection destination changed during admission"
             )
-        connections[name] = Connection(
-            entry.type, {**entry.fields, **entry.sealed}
-        )
-    return connections
+        declared[name] = {**entry.fields, **entry.sealed, "type": entry.type}
+    try:
+        return await resolve_connections(declared, None, None)
+    except (SecretsError, InvalidConnection):
+        raise ResourceError(
+            "invalid", "cannot resolve saved connection credentials"
+        ) from None
 
 
 async def _saved_entry(store: ResourceStore, ref: str) -> RevealedEntry:

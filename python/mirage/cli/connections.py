@@ -15,6 +15,7 @@
 
 import json
 import math
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -58,8 +59,9 @@ KINDS: tuple[Kind, ...] = (
 
 NO_ARGV_SECRET = (
     "a secret never comes from the command line: use --secret {key} to "
-    "be prompted (or to read stdin), or --secret {key}=@FILE"
+    "read stdin, or --secret {key}=@FILE"
 )
+SecretSource = str | dict[str, str] | None
 
 
 @dataclass
@@ -69,7 +71,7 @@ class Draft:
     name: str | None = None
     type: str | None = None
     fields: dict[str, Any] = field(default_factory=dict)
-    secrets: list[tuple[str, str | None]] = field(default_factory=list)
+    secrets: list[tuple[str, SecretSource]] = field(default_factory=list)
     plain: set[str] = field(default_factory=set)
 
 
@@ -86,27 +88,36 @@ def set_value(word: str) -> tuple[str, Any]:
     if raw.startswith(("{", "[")):
         try:
             return key, json.loads(raw)
-        except json.JSONDecodeError as err:
-            fail(f"--set {key} is not valid JSON: {err}", exit_code=2)
+        except json.JSONDecodeError:
+            fail(f"--set {key} is not valid JSON", exit_code=2)
     return key, raw
 
 
-def secret_source(word: str) -> tuple[str, str | None]:
-    """A ``--secret key`` or ``--secret key=@FILE``: the key and the
-    file to read, or None to prompt or read stdin. A value written on
-    the command line is refused.
+def secret_source(word: str) -> tuple[str, SecretSource]:
+    """Parse a field and a reference, file path or stdin request.
 
     Args:
         word (str): the flag's value.
     """
     key, eq, raw = word.partition("=")
     if not key:
-        fail(f"--secret {word}: name a field", exit_code=2)
+        fail("--secret: name a field", exit_code=2)
     if not eq:
         return key, None
-    if not raw.startswith("@") or raw == "@":
-        fail(NO_ARGV_SECRET.format(key=key), exit_code=2)
-    return key, raw[1:]
+    if raw.startswith("@") and len(raw) > 1:
+        return key, raw[1:]
+    scheme, _, address = raw.partition("://")
+    if scheme == "env" and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", address):
+        return key, {"from": "env", "key": address}
+    if scheme == "op":
+        parts = address.split("/")
+        if len(parts) >= 3 and all(p.strip() for p in parts):
+            return key, {"from": "1password", "ref": raw, "key": parts[-1]}
+    if scheme == "aws-sm":
+        ref, _, field = address.partition("#")
+        if ref.strip() and field.strip() and "#" not in field:
+            return key, {"from": "aws-sm", "ref": ref, "key": field}
+    fail(NO_ARGV_SECRET.format(key=key), exit_code=2)
 
 
 def one_line(text: str) -> str:
@@ -122,6 +133,8 @@ def one_line(text: str) -> str:
 
 
 def read_file(path: str) -> str:
+    if path == "-" and sys.stdin.isatty():
+        fail("pipe input to read from -", exit_code=2)
     try:
         if path == "-":
             return sys.stdin.read()
@@ -134,18 +147,28 @@ def label(key: str, name: str) -> str:
     return f"{key[:1].upper()}{key[1:]} for {name}"
 
 
-def read_secret(key: str, path: str | None, name: str) -> str:
-    """One sealed value: from its file, a hidden prompt in a terminal,
-    else the next line of stdin.
+def read_secret(
+    key: str, source: SecretSource, name: str, interactive: bool
+) -> str | dict[str, str]:
+    """Pass a reference through to the daemon or read one sealed value.
 
     Args:
         key (str): the field.
-        path (str | None): the file, or None.
+        source (SecretSource): a reference, file, or None for stdin.
         name (str): the entry, for the prompt.
+        interactive (bool): whether the user allows prompts.
     """
-    if path is not None:
-        return one_line(read_file(path))
+    if isinstance(source, dict):
+        return source
+    if source is not None:
+        return one_line(read_file(source))
     if sys.stdin.isatty():
+        if not interactive:
+            fail(
+                f"--secret {key} needs a reference, @FILE, piped stdin "
+                "or --interactive",
+                exit_code=2,
+            )
         return str(typer.prompt(label(key, name), hide_input=True))
     line = sys.stdin.readline()
     if line == "":
@@ -165,8 +188,8 @@ def load_draft(path: str, read_sealed: bool = True) -> Draft:
     """
     try:
         data = parse_yaml(read_file(path))
-    except yaml.YAMLError as err:
-        fail(f"{path} is not YAML or JSON: {err}", exit_code=2)
+    except yaml.YAMLError:
+        fail(f"{path} is not YAML or JSON", exit_code=2)
     if not isinstance(data, dict):
         fail(f"{path} must hold a mapping", exit_code=2)
     fields = data.get("fields", data.get("config", {}))
@@ -234,10 +257,12 @@ def prepare_fields(
     for key in sorted(draft.plain & secret):
         if kind.name == "connection" or not is_pointer(draft.fields.get(key)):
             fail(NO_ARGV_SECRET.format(key=key), exit_code=2)
+    for key, source in draft.secrets:
+        if kind.name == "connection" and key not in secret:
+            fail("--secret requires a sealed field", exit_code=2)
+        if isinstance(source, dict) and kind.name != "connection":
+            fail("--secret references require a connection", exit_code=2)
     if kind.name == "connection":
-        for key, _ in draft.secrets:
-            if key not in secret:
-                fail(f"--secret {key} requires a sealed field", exit_code=2)
         for field_spec in spec:
             key = field_spec["name"]
             value = draft.fields.get(key)
@@ -327,11 +352,12 @@ def fill(
     draft: Draft,
     name: str,
     spec: list[dict[str, Any]],
+    interactive: bool,
     credentials: tuple[str, ...] = (),
     optional: bool = False,
 ) -> None:
     """Read the sealed values, then the required fields still missing:
-    prompted for in a terminal, else refused, all named at once. An entry
+    prompted for in interactive mode, else refused, all named at once. An entry
     that takes one of several credentials and names none is asked which
     one first; an optional one is asked only in a terminal, where an empty
     answer is none.
@@ -340,21 +366,23 @@ def fill(
         draft (Draft): the entry.
         name (str): its name, for the prompts.
         spec (list[dict[str, Any]]): the type's fields.
+        interactive (bool): whether the user allows prompts.
         credentials (tuple[str, ...]): the credentials it takes one of,
             if any.
         optional (bool): whether it may take none of them.
     """
-    for key, path in draft.secrets:
-        draft.fields[key] = read_secret(key, path, name)
+    for key, source in draft.secrets:
+        draft.fields[key] = read_secret(key, source, name, interactive)
     given = {k for k, v in draft.fields.items() if v not in (None, "")}
     unchosen = bool(credentials) and not any(
         credential_given(c, given) for c in credentials
     )
     missing = missing_required(spec, given)
-    ask = unchosen and (not optional or sys.stdin.isatty())
+    prompt = interactive and sys.stdin.isatty()
+    ask = unchosen and (not optional or prompt)
     if not ask and not missing:
         return
-    if not sys.stdin.isatty():
+    if not prompt:
         named = [" or ".join(credentials), *missing] if ask else missing
         fail(f"missing required fields: {', '.join(named)}", exit_code=2)
     if ask:
@@ -402,7 +430,10 @@ def format_entry(entry: dict[str, Any]) -> str:
         lines.append(
             "workspaces: " + (", ".join(entry["workspaces"]) or "(none)")
         )
-    lines += [f"{k}: (sealed)" for k in entry.get("sealed", [])]
+    sources = entry.get("credential_sources", {})
+    lines += [
+        f"{k}: ({sources.get(k, 'sealed')})" for k in entry.get("sealed", [])
+    ]
     return "\n".join(lines)
 
 
@@ -527,12 +558,33 @@ def kind_app(kind: Kind) -> typer.Typer:
             r = client.request("GET", entry_path(name))
         show(handle_response(r), output, format_entry)
 
+    connection = kind.name == "connection"
+    secret_option = (
+        typer.Option(
+            [],
+            "--secret",
+            help=(
+                "KEY=env://VAR, KEY=op://vault/item/field, "
+                "KEY=aws-sm://name#field, KEY=@FILE, or KEY for stdin."
+            ),
+        )
+        if connection
+        else SECRETS
+    )
+    interactive_option = typer.Option(
+        False,
+        "--interactive",
+        hidden=not connection,
+        help="Allow terminal prompts for missing fields and secrets.",
+    )
+
     @app.command("create")
     def create_cmd(
         name: str | None = typer.Argument(None, help="The entry's name."),
         type: str | None = typer.Option(None, "--type", help="Its type."),
         sets: list[str] = SETS,
-        secrets: list[str] = SECRETS,
+        secrets: list[str] = secret_option,
+        interactive: bool = interactive_option,
         unsets: list[str] = UNSETS,
         file: str | None = FILE,
     ) -> None:
@@ -557,6 +609,7 @@ def kind_app(kind: Kind) -> typer.Typer:
                 draft,
                 draft.name,
                 spec,
+                interactive or not connection,
                 ONE_CREDENTIAL.get(key) or optional or (),
                 optional=optional is not None,
             )
@@ -585,7 +638,8 @@ def kind_app(kind: Kind) -> typer.Typer:
     def update_cmd(
         name: str = typer.Argument(..., metavar="ID", help=ID_HELP),
         sets: list[str] = SETS,
-        secrets: list[str] = SECRETS,
+        secrets: list[str] = secret_option,
+        interactive: bool = interactive_option,
         unsets: list[str] = UNSETS,
         file: str | None = FILE,
     ) -> None:
@@ -609,8 +663,10 @@ def kind_app(kind: Kind) -> typer.Typer:
                     draft.fields[key] = None
             spec = type_fields(client, kind, str(current["type"]))
             prepare_fields(kind, draft, spec)
-            for key, path in draft.secrets:
-                draft.fields[key] = read_secret(key, path, name)
+            for key, source in draft.secrets:
+                draft.fields[key] = read_secret(
+                    key, source, name, interactive or not connection
+                )
             r = client.request(
                 "PUT", entry_path(name), json={"fields": draft.fields}
             )

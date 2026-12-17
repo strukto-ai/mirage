@@ -773,8 +773,12 @@ async def open_workspace(
             return held
         view, targets = await _connection_view(request, written)
         await _admit(request, view)
-        built, connections = await _with_saved(
-            request, config, written, targets
+        try:
+            rule = registry.rule_for(config.network)
+        except ValueError as exc:
+            raise refused_build(exc, "config could not be built") from exc
+        built, connections = await run_with_network(
+            rule, _with_saved(request, config, written, targets)
         )
         async with _claimed(request, wid, ephemeral=ephemeral):
             try:
@@ -782,7 +786,7 @@ async def open_workspace(
                 runner = await WorkspaceRunner.build(
                     _construct(
                         built,
-                        registry.rule_for(config.network),
+                        rule,
                         wid,
                         str(state_root),
                         (
@@ -1179,7 +1183,10 @@ async def _install_workspace_tools(
                 if refs:
                     inlined, secrets = await open_entries(store, written, refs)
                     tools = AddToolsRequest.model_validate(inlined).tools
-                connections = await open_connections(store, bindings, targets)
+                connections = await run_with_network(
+                    ws.registry.network,
+                    open_connections(store, bindings, targets),
+                )
             except ValidationError as exc:
                 raise loader_error(exc) from exc
             except ResourceError as exc:

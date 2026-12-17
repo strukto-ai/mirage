@@ -273,7 +273,7 @@ async def test_delete_cannot_remove_a_changed_connection(
 
 
 @pytest.mark.asyncio
-async def test_connections_refuse_pointers_and_unpinned_destinations(client):
+async def test_connections_refuse_invalid_references_and_destinations(client):
     https = "https://example.com/mcp"
     pointer = {"from": "aws", "ref": "box", "key": "token"}
     cases = [
@@ -282,6 +282,16 @@ async def test_connections_refuse_pointers_and_unpinned_destinations(client):
         ("github", {**APP, "app.installation_id": -1}),
         ("github", {**APP, "app.repositories": []}),
         ("github", {"token": pointer}),
+        ("github", {"token": {**pointer, "from": "strukto"}}),
+        ("github", {"token": {**pointer, "from": "dotenv"}}),
+        ("github", {"token": {**pointer, "from": "env"}}),
+        ("github", {"token": {"from": "env", "key": "bad key"}}),
+        ("github", {"token": {"from": "aws-sm", "key": "secret-x"}}),
+        ("github", {"token": {**pointer, "from": "1password"}}),
+        (
+            "github",
+            {"token": {"from": "1password", "ref": "op://a/b/x", "key": "y"}},
+        ),
         ("mcp", {"url": https, "token": "secret-x", "headers": {}}),
         ("mcp", {"url": https, "token": "secret-x\n"}),
         ("mcp", {"url": https}),
@@ -298,6 +308,7 @@ async def test_connections_refuse_pointers_and_unpinned_destinations(client):
         "https://example.com?key=secret-x",
         "https://example.com#secret-x",
         pointer,
+        {"from": "env", "key": "HOST_URL"},
     ):
         cases.append(("mcp", {"url": url, "token": "secret-x"}))
     for kind, fields in cases:

@@ -31,6 +31,8 @@ export interface Entry {
   readonly sealed: readonly string[]
   /** Internal connection revision, omitted from API answers. */
   readonly revision?: string
+  /** Only the provider name for each referenced credential. */
+  readonly credentialSources?: Readonly<Record<string, string>>
 }
 
 /** An entry with its sealed values in the clear, for building a workspace, never for an answer. */

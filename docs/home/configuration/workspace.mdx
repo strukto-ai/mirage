@@ -131,7 +131,7 @@ A clone or a load starts at the `system_time` its source recorded. Its
 
 ## Managed connections
 
-A connection identifies a provider and holds its credentials. A mount chooses
+A connection identifies a provider and supplies its credentials. A mount chooses
 which data appears at a path. A tool chooses which operations an agent can
 call. They can share an account while keeping their own settings.
 
@@ -168,20 +168,25 @@ installation token renewal. Rebuild the workspace to pick up a new fixed token.
 
 ### On a daemon
 
-Save the credential once on a single-account daemon with
-[`mirage connection create`](/home/access/cli#saved-connections).
-Use the same `mounts` and `tools` sections above and omit the entire
-`connections` section. The CLI and HTTP API reject inline account
-declarations so that workspace documents and templates store only the names.
+On a single-account daemon, have a trusted operator save a
+[credential reference](/home/access/cli#saved-connections) once. For example,
+if the daemon has access to AWS Secrets Manager, use the `token` field in
+the secret named `mirage/github`.
 
 ```bash
-mirage connection create work --type github --secret token
-mirage workspace create workspace.yaml -w demo
+mirage connection create work --type github --secret 'token=aws-sm://mirage/github#token'
 ```
 
-The daemon reads the credential at startup and again when adding a live
-tool. Restart a saved workspace after rotating a token. Remove and add a
-live tool again to refresh its credential.
+Give the agent a `bindings.yaml` containing just the `mounts` and `tools`
+sections above. The CLI and HTTP API reject inline `connections` declarations.
+
+```bash
+mirage workspace create bindings.yaml -w demo
+```
+
+The daemon resolves `work` when the workspace starts and when adding a
+live tool. After rotating the token, restart the saved workspace. Remove
+and re-add a live tool to refresh its credential.
 
 ### Providers
 

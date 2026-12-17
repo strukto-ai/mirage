@@ -52,8 +52,9 @@ export NOTION_API_KEY=ntn_...
 
 ## Connect
 
-To share an integration token with the `ntn` CLI, run
-`mirage connection create notes --type notion --secret api_key`.
+To share the token with the `ntn` CLI, set `NOTION_API_KEY` in the daemon's
+environment before starting it. Then run
+`mirage connection create notes --type notion --secret api_key=env://NOTION_API_KEY`.
 Use `connection: notes` on the mount and tool and omit `config`.
 See [managed connections](/home/configuration/workspace#managed-connections).
 

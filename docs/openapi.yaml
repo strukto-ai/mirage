@@ -5558,7 +5558,12 @@ paths:
 
         Built-in account providers use fixed endpoints. For MCP and OpenAPI,
         use HTTPS endpoints without credentials, a query string or a fragment.
-        Connections do not accept secret store pointers.
+        A credential field accepts a literal or a reference to the daemon's
+        environment (`{from: env, key: GITHUB_TOKEN}`), 1Password
+        (`{from: 1password, ref: op://Engineering/GitHub/token, key: token}`)
+        or AWS Secrets Manager (`{from: aws-sm, ref: mirage/github, key: token}`).
+        The daemon saves the reference and reads the value when a workspace
+        starts or a live tool is added. Public settings must be literal values.
       tags: [Connections]
       x-hosts: *id002
       requestBody:
@@ -5572,7 +5577,7 @@ paths:
               type: mcp
               fields:
                 url: https://example.org/mcp
-                token: <bearer-token>
+                token: {from: aws-sm, ref: mirage/wiki, key: token}
       responses:
         '201':
           description: Created
@@ -5642,6 +5647,8 @@ paths:
       description: |
         Get public settings, the names of stored credentials in `sealed` and
         the sorted workspace IDs in `workspaces`. The number of IDs is `used_by`.
+        For references, `credential_sources` lists each field's source.
+        The server omits the reference, key and secret value.
         If a failed deletion left the connection without credentials, `sealed`
         is empty. Supply new credentials before using it, or retry the deletion.
       tags: [Connections]
@@ -5672,6 +5679,7 @@ paths:
                 created_at: null
                 updated_at: null
                 sealed: [token]
+                credential_sources: {token: aws-sm}
                 used_by: 2
                 workspaces: [demo, research]
         '400':
@@ -5688,7 +5696,8 @@ paths:
       operationId: update_entry_v1_connections__ref__put
       summary: Update connection
       description: |
-        Rotate credentials. Send the same public settings. To change the
+        Rotate credentials by sending new values or references.
+        Send the same public settings. To change the
         destination, create a new connection. If another request updates or
         replaces the connection during rotation, the server returns `409`.
         Check the current connection before retrying.
@@ -5705,7 +5714,7 @@ paths:
             example:
               fields:
                 url: https://example.org/mcp
-                token: <new-bearer-token>
+                token: {from: env, key: WIKI_TOKEN}
       responses:
         '200':
           description: OK
@@ -9609,7 +9618,7 @@ components:
       properties:
         from:
           type: string
-          description: The saved store holding the secret.
+          description: The saved store, or `aws-sm` or `1password` for a connection.
         ref:
           type: string
           description: The secret in that store.
@@ -9631,6 +9640,17 @@ components:
             type: string
             minLength: 1
         - $ref: '#/components/schemas/SecretPointer'
+        - type: object
+          description: A connection credential in the daemon environment.
+          additionalProperties: false
+          properties:
+            from:
+              type: string
+              enum: [env]
+            key:
+              type: string
+              pattern: '^[A-Za-z_][A-Za-z0-9_]*$'
+          required: [from, key]
     TypeField:
       type: object
       properties:
@@ -9763,6 +9783,12 @@ components:
         - type: object
           properties:
             sealed: *sealedFields
+            credential_sources:
+              type: object
+              description: Source names for credential fields backed by references.
+              additionalProperties:
+                type: string
+                enum: [env, aws-sm, 1password]
             workspaces:
               type: array
               items:
@@ -9796,7 +9822,8 @@ components:
           additionalProperties:
             $ref: '#/components/schemas/FieldValue'
           description: Settings for the selected type. The server seals secret values.
-            String fields can reference a saved secret store except for managed connections.
+            Connections accept host secret references only on credential fields.
+            Other entries can reference saved secret stores in string fields.
       required:
         - name
         - type

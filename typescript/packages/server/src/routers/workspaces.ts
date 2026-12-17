@@ -688,14 +688,22 @@ function openWorkspace<T>(
     }
     const { view, targets } = await connectionView(deps, config)
     await admit(deps, account, view)
-    const { saved, connections } = await withSaved(deps, config, cfg, targets)
+    let rule
+    try {
+      rule = deps.registry.ruleFor(cfg.network)
+    } catch (e) {
+      throw refusedBuild(e, 'config could not be built')
+    }
+    const { saved, connections } = await runWithNetwork(rule, () =>
+      withSaved(deps, config, cfg, targets),
+    )
     const build = async (): Promise<T> => {
       let args: Awaited<ReturnType<ServerHost['workspaceArgs']>>
       try {
         // Mounts that answer as they are built, and the secrets the
         // config names, go out under the network the workspace will be
         // held to.
-        args = await runWithNetwork(deps.registry.ruleFor(cfg.network), () =>
+        args = await runWithNetwork(rule, () =>
           deps.host.workspaceArgs(ephemeral ? { ...saved, store: null } : saved, connections),
         )
       } catch (e) {
@@ -1198,7 +1206,10 @@ async function installWorkspaceTools(
         tools = AddToolsRequest.parse(inlined).tools
         secrets = sources
       }
-      connections = await openConnections(deps.resources, bindings, targets)
+      const store = deps.resources
+      connections = await runWithNetwork(ws.registry.network, () =>
+        openConnections(store, bindings, targets),
+      )
     } catch (e) {
       if (e instanceof z.ZodError) throw validationError(e, written)
       if (!(e instanceof ResourceError)) throw e

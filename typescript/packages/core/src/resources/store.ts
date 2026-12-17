@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { uuid7 } from '../utils/ids.ts'
+import { isPlainObject } from '../utils/records.ts'
 import { compareCodePoints, sortedJson } from '../utils/sort.ts'
 import type { ResourceStore } from './base.ts'
 import { CONNECTION_SECRETS } from '../connections/constants.ts'
@@ -52,6 +53,33 @@ function checkRevision(
   }
 }
 
+/** Limit saved references to the daemon's built-in credential sources. */
+function validSource(pointer: Readonly<Record<string, unknown>>): boolean {
+  const { from, key, ref = '' } = pointer
+  if (typeof key !== 'string' || !key.trim() || typeof ref !== 'string') return false
+  if (from === 'env') return !ref && /^[A-Za-z_][A-Za-z0-9_]*$/.test(key)
+  if (from === 'aws-sm') return !!ref.trim()
+  if (from === '1password' && ref.startsWith('op://')) {
+    const parts = ref.slice(5).split('/')
+    return (
+      parts.length >= 2 &&
+      parts.every((part) => part.trim()) &&
+      (parts.length === 2 || parts.at(-1) === key)
+    )
+  }
+  return false
+}
+
+/** Expose only the validated source names of a connection's credentials. */
+function credentialSources(kind: EntryKind, sealed: Fields): Pick<Entry, 'credentialSources'> {
+  if (kind !== 'connection') return {}
+  const sources: Record<string, string> = {}
+  for (const [name, value] of Object.entries(sealed)) {
+    if (isPlainObject(value) && typeof value.from === 'string') sources[name] = value.from
+  }
+  return Object.keys(sources).length ? { credentialSources: sources } : {}
+}
+
 function validateSavedConnection(
   kind: string,
   fields: Fields,
@@ -66,7 +94,16 @@ function validateSavedConnection(
   }
   try {
     if (metadata && !Object.keys(sealed).length) validatePublicConnection(kind, fields)
-    else validateConnection(kind, { ...fields, ...sealed })
+    else {
+      validateConnection(kind, { ...fields, ...sealed }, true)
+      for (const value of Object.values(sealed)) {
+        if (isPlainObject(value) && !validSource(value)) {
+          throw new InvalidConnection(
+            'invalid credential reference, expected env, aws-sm or 1password',
+          )
+        }
+      }
+    }
   } catch (err) {
     if (err instanceof InvalidConnection) throw new ResourceError('invalid', err.message)
     throw err
@@ -167,6 +204,7 @@ export class RecordResourceStore implements ResourceStore {
       type,
       fields,
       sealed: Object.keys(sealed).sort(compareCodePoints),
+      ...credentialSources(kind, sealed),
       ...(kind === 'connection' && Object.hasOwn(record, 'revision')
         ? { revision: stringOf(kind, name, record, 'revision') }
         : {}),
@@ -267,6 +305,7 @@ export class RecordResourceStore implements ResourceStore {
       type: input.type,
       fields: input.fields,
       sealed: Object.keys(sealed).sort(compareCodePoints),
+      ...credentialSources(kind, sealed),
     }
   }
 

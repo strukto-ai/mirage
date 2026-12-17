@@ -13,10 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { WorkspaceConfig } from '@struktoai/mirage-core/config'
+import { resolveConnections } from '@struktoai/mirage-core/connections/config'
+import { InvalidConnection } from '@struktoai/mirage-core/connections/errors'
+import type { Connection } from '@struktoai/mirage-core/connections/types'
 import type { ResourceStore } from '@struktoai/mirage-core/resources/base'
 import { ENTRY_KINDS, NAME, STRUKTO } from '@struktoai/mirage-core/resources/constants'
 import { ResourceError } from '@struktoai/mirage-core/resources/errors'
-import type { Connection } from '@struktoai/mirage-core/connections/types'
 import type { Fields, RevealedEntry } from '@struktoai/mirage-core/resources/types'
 import type { SecretSource } from '@struktoai/mirage-core/secrets/config'
 import { SecretsError } from '@struktoai/mirage-core/secrets/errors'
@@ -82,13 +84,16 @@ export async function withEntries(
   return { ...cfg, secrets: { ...(cfg.secrets ?? {}), ...sources } }
 }
 
-/** Read host bindings separately from the general-purpose secret source. */
+/**
+ * Check every destination before fetching credentials from host sources.
+ * Workspace declarations must never override a saved credential's source.
+ */
 export async function openConnections(
   store: ResourceStore,
   refs: readonly string[],
   targets: ReadonlyMap<string, Record<string, string>>,
 ): Promise<Record<string, Connection>> {
-  const connections: Record<string, Connection> = Object.create(null) as Record<string, Connection>
+  const declared: Record<string, Fields & { type: string }> = {}
   for (const name of refs) {
     try {
       const entry = await store.revealEntry('connection', name)
@@ -101,13 +106,18 @@ export async function openConnections(
       ) {
         throw new ResourceError('invalid', 'connection destination changed during admission')
       }
-      connections[name] = { type: entry.type, fields: { ...entry.fields, ...entry.sealed } }
+      declared[name] = { ...entry.fields, ...entry.sealed, type: entry.type }
     } catch (e) {
       if (!(e instanceof ResourceError) || e.code !== 'not_found') throw e
       throw new ResourceError('invalid', `unknown connection '${name}'`)
     }
   }
-  return connections
+  try {
+    return await resolveConnections(declared, undefined, undefined)
+  } catch (e) {
+    if (!(e instanceof SecretsError || e instanceof InvalidConnection)) throw e
+    throw new ResourceError('invalid', 'cannot resolve saved connection credentials')
+  }
 }
 
 /** Open only the entry named by a field pointer. */

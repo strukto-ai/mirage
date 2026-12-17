@@ -119,9 +119,8 @@ def pointer_of(field: Field, raw: dict[str, JsonValue], at: str) -> Fields:
 def value_of(
     kind: EntryKind, field: Field, raw: JsonValue, at: str
 ) -> JsonValue:
-    """Check one field against its type. A VFS, tool or machine can
-    use a secret store pointer for a string field. Connections and
-    stores require values.
+    """Check one field against its type. A connection can reference
+    a host secret only for a credential, never for its destination.
 
     Args:
         kind (EntryKind): the entry's kind.
@@ -129,12 +128,11 @@ def value_of(
         raw (JsonValue): the value given.
         at (str): the field's name, for the error.
     """
-    if (
-        is_pointer(raw)
-        and kind not in ("store", "connection")
-        and field["type"] == "string"
-    ):
-        return pointer_of(field, raw, at)
+    if is_pointer(raw) and field["type"] == "string":
+        if kind == "connection" and field["secret"]:
+            return raw
+        if kind not in ("store", "connection"):
+            return pointer_of(field, raw, at)
     if field["type"] == "list":
         if not isinstance(raw, list) or not all(
             isinstance(v, str) and v != "" for v in raw
@@ -221,7 +219,7 @@ def check_values(
             names = ", ".join(f["name"] for f in fields)
             raise invalid(f"{type} has no field {name}; it takes {names}")
         value = value_of(kind, field, raw, name)
-        if field["secret"] and not is_pointer(value):
+        if field["secret"] and (kind == "connection" or not is_pointer(value)):
             sealed[name] = value
         else:
             config[name] = value

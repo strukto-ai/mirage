@@ -52,6 +52,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  vi.unstubAllEnvs()
   await app.close()
   rmSync(root, { recursive: true, force: true })
 })
@@ -93,6 +94,44 @@ async function addLiveReviews(): Promise<void> {
 }
 
 describe('workspace connections', () => {
+  it('resolves a saved reference at start and live install', async () => {
+    const key = 'MIRAGE_TEST_HOST_GH_TOKEN'
+    vi.stubEnv(key, undefined)
+    const fields = { token: { from: 'env', key } }
+    const changed = await app.inject({ method: 'PUT', url: CONNECTION, payload: { fields } })
+    expect(changed.statusCode, changed.body).toBe(200)
+    const detail = await app.inject({ method: 'GET', url: CONNECTION })
+    expect(detail.json()).toMatchObject({ credential_sources: { token: 'env' } })
+    expect(detail.body).not.toContain(key)
+    const config = { mounts: { '/repo': REPO }, tools: { gh: GH } }
+    const payload = { id: 'demo', config }
+    const missing = await app.inject({ method: 'POST', url: '/v1/workspaces', payload })
+    expect(missing.statusCode).toBe(400)
+    expect(missing.body).not.toContain(key)
+    await expectUsage()
+
+    vi.stubEnv(key, TOKEN)
+    const made = await app.inject({ method: 'POST', url: '/v1/workspaces', payload })
+    expect(made.statusCode, made.body).toBe(201)
+    assertBound(TOKEN)
+    expect(await app.registry.savedConfig('demo', null)).toEqual(config)
+    vi.stubEnv(key, 'ghp_rotated')
+    const added = await app.inject({
+      method: 'POST',
+      url: WORKSPACE + '/tools',
+      payload: { tools: { reviews: REVIEWS } },
+    })
+    expect(added.statusCode, added.body).toBe(204)
+    assertBound(TOKEN)
+    const ws = app.registry.get('demo').runner.ws
+    expect(ws.clis().get('pulls')?.config).toHaveProperty('token', 'ghp_rotated')
+    expect((await app.inject({ method: 'POST', url: WORKSPACE + '/stop' })).statusCode).toBe(200)
+    expect((await app.inject({ method: 'POST', url: WORKSPACE + '/start' })).statusCode).toBe(200)
+    assertBound('ghp_rotated')
+    expect((await store.revealEntry('connection', 'work')).sealed).toEqual(fields)
+    await expectUsage('demo')
+  })
+
   it('rejects inline credentials before policy or storage', async () => {
     const refusal = vi.spyOn(app.registry, 'refusal')
     const explain = vi.spyOn(app.registry, 'explanation')

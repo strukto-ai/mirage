@@ -80,6 +80,8 @@ def present(
         out["used_by"] = len(ids)
         if detail:
             out["workspaces"] = ids
+            if entry.credential_sources:
+                out["credential_sources"] = entry.credential_sources
     return out
 
 

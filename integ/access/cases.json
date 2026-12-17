@@ -687,6 +687,7 @@
   "context_once": "0 *local spare",
   "context_delete": "*local",
   "policy_round_trip": "pass 0",
+  "connection_reference": "0 env demo True",
   "connection_round_trip": "0 github token 0 0",
   "vfs_round_trip": "r2 token 0",
   "entries_refuse_unknown": "tool:002222 machine:002222",

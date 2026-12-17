@@ -1234,6 +1234,7 @@ async def lifecycle(
         "MIRAGE_DAEMON_URL": url,
         "MIRAGE_DAEMON_PORT": str(port),
         "MIRAGE_IDLE_GRACE_SECONDS": "600",
+        "MIRAGE_TEST_GH_TOKEN": "ghp_test_host_value",
         "MIRAGE_SSH_PORT": str(ssh_port),
         "MIRAGE_SSH_HOST_KEY_FILE": str(root / "host_key"),
         "MIRAGE_SSH_AUTHORIZED_KEYS": str(root / "authorized_keys"),
@@ -1542,9 +1543,28 @@ async def lifecycle(
         "--type",
         "github",
         "--secret",
-        "token",
-        stdin=b"first-token\n",
+        "token=env://MIRAGE_TEST_GH_TOKEN",
     )
+    bindings = root / "bindings.yaml"
+    bindings.write_text(
+        "mounts:\n"
+        "  /repo:\n"
+        "    connection: work\n"
+        "    config: {owner: acme, repo: tools}\n"
+        "tools:\n"
+        "  gh: {source: {cli: gh}, connection: work}\n"
+    )
+    code, _, _ = await cli("workspace", "create", str(bindings), "-w", "demo")
+    _, out, _ = await cli("connection", "get", "work")
+    detail = json.loads(out)
+    private = (
+        "MIRAGE_TEST_GH_TOKEN" not in out and "ghp_test_host_value" not in out
+    )
+    got["connection_reference"] = (
+        f"{code} {detail['credential_sources']['token']} "
+        f"{','.join(detail['workspaces'])} {private}"
+    )
+    await cli("workspace", "delete", "demo")
     code, _, _ = await cli(
         "connection",
         "update",

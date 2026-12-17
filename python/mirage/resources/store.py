@@ -14,6 +14,7 @@
 
 
 import asyncio
+import re
 from dataclasses import asdict
 
 from mirage.concurrency.limiter import settle
@@ -105,6 +106,48 @@ def check_revision(
         )
 
 
+def valid_source(pointer: Fields) -> bool:
+    """Limit saved references to the daemon's built-in credential sources.
+
+    Args:
+        pointer (Fields): a credential already checked as a SecretRef.
+    """
+    source, key, ref = pointer["from"], pointer["key"], pointer.get("ref", "")
+    if not isinstance(key, str) or not key.strip() or not isinstance(ref, str):
+        return False
+    if source == "env":
+        return (
+            not ref
+            and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key) is not None
+        )
+    if source == "aws-sm":
+        return bool(ref.strip())
+    if source == "1password" and ref.startswith("op://"):
+        parts = ref[5:].split("/")
+        return (
+            len(parts) >= 2
+            and all(part.strip() for part in parts)
+            and (len(parts) == 2 or parts[-1] == key)
+        )
+    return False
+
+
+def credential_sources(kind: EntryKind, sealed: Fields) -> dict[str, str]:
+    """Expose only the validated source names of a connection's credentials.
+
+    Args:
+        kind (EntryKind): the entry kind.
+        sealed (Fields): the validated write-only fields.
+    """
+    if kind != "connection":
+        return {}
+    return {
+        name: str(value["from"])
+        for name, value in sealed.items()
+        if isinstance(value, dict)
+    }
+
+
 def validate_saved_connection(
     kind: str, fields: Fields, sealed: Fields, *, metadata: bool = False
 ) -> None:
@@ -125,7 +168,15 @@ def validate_saved_connection(
         if metadata and not sealed:
             validate_public_connection(kind, fields)
         else:
-            validate_connection(kind, {**fields, **sealed})
+            validate_connection(
+                kind, {**fields, **sealed}, allow_pointers=True
+            )
+            for value in sealed.values():
+                if isinstance(value, dict) and not valid_source(value):
+                    raise InvalidConnection(
+                        "invalid credential reference, "
+                        "expected env, aws-sm or 1password"
+                    )
     except InvalidConnection as exc:
         raise ResourceError("invalid", str(exc)) from exc
 
@@ -170,6 +221,7 @@ class RecordResourceStore(ResourceStore):
             type=opened.type,
             fields=opened.fields,
             sealed=sorted(opened.sealed),
+            credential_sources=credential_sources(kind, opened.sealed),
             revision=(
                 string_of(kind, name, record, "revision")
                 if kind == "connection" and "revision" in record
@@ -290,6 +342,7 @@ class RecordResourceStore(ResourceStore):
             type=input.type,
             fields=input.fields,
             sealed=sorted(sealed),
+            credential_sources=credential_sources(kind, sealed),
             revision=revision,
         )
 

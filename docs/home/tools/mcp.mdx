@@ -207,10 +207,12 @@ mirage shell -w demo -c 'items get-prompt summarize --arg item=pear --arg tone=b
 An `mcp` mount shows a server's resources as read-only files, so `ls`,
 `cat`, `grep` and `find` work on them. To use the same server for a tool
 and a mount, save a [managed connection](/home/configuration/workspace#managed-connections)
-on a single-account daemon. Enter the bearer token at the prompt.
+on a single-account daemon. Set `ISSUES_TOKEN` in the daemon's environment
+before starting it.
 
 ```bash
-mirage connection create issues --type mcp --set url=https://mcp.example.com/mcp --secret token
+mirage connection create issues --type mcp \
+  --set url=https://mcp.example.com/mcp --secret token=env://ISSUES_TOKEN
 ```
 
 ```yaml workspace.yaml

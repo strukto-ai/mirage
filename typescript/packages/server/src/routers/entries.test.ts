@@ -253,7 +253,7 @@ describe('saved connections', () => {
     expect((await store.revealEntry('connection', 'work')).sealed).toEqual(replacement.sealed)
   })
 
-  it('refuses pointers and unpinned destinations', async () => {
+  it('refuses invalid references and unpinned destinations', async () => {
     const { app } = setup()
     const https = 'https://example.com/mcp'
     const pointer = { from: 'aws', ref: 'box', key: 'token' }
@@ -263,6 +263,13 @@ describe('saved connections', () => {
       ['github', { ...APP, 'app.installation_id': -1 }],
       ['github', { ...APP, 'app.repositories': [] }],
       ['github', { token: pointer }],
+      ['github', { token: { ...pointer, from: 'strukto' } }],
+      ['github', { token: { ...pointer, from: 'dotenv' } }],
+      ['github', { token: { ...pointer, from: 'env' } }],
+      ['github', { token: { from: 'env', key: 'bad key' } }],
+      ['github', { token: { from: 'aws-sm', key: 'secret-x' } }],
+      ['github', { token: { ...pointer, from: '1password' } }],
+      ['github', { token: { from: '1password', ref: 'op://a/b/x', key: 'y' } }],
       ['mcp', { url: https, token: 'secret-x', headers: {} }],
       ['mcp', { url: https, token: 'secret-x\n' }],
       ['mcp', { url: https }],
@@ -276,6 +283,7 @@ describe('saved connections', () => {
       'https://example.com?key=secret-x',
       'https://example.com#secret-x',
       pointer,
+      { from: 'env', key: 'HOST_URL' },
     ]) {
       cases.push(['mcp', { url, token: 'secret-x' }])
     }

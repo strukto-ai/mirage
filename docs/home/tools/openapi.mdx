@@ -176,14 +176,14 @@ items list-by-cursor --page-all
 
 ### Managed bearer token
 
-On a single-account daemon, save the spec URL, API base URL and bearer
-token as a [managed connection](/home/configuration/workspace#managed-connections).
-Enter the token at the prompt.
+On a single-account daemon, save the spec URL, API base URL and a bearer
+token reference as a [managed connection](/home/configuration/workspace#managed-connections).
+Set `ORDERS_TOKEN` in the daemon's environment before starting it.
 
 ```bash
 mirage connection create orders --type openapi \
   --set spec=https://api.example.com/openapi.json \
-  --set base_url=https://api.example.com --secret token
+  --set base_url=https://api.example.com --secret token=env://ORDERS_TOKEN
 ```
 
 ```yaml workspace.yaml
