@@ -138,9 +138,7 @@ async def cut_generic(
         finally:
             await close_quietly(source)
 
-    return in_order(
-        [p if isinstance(p, bytes) else output(p) for p in order], io
-    ), io
+    return in_order(order, io, output), io
 
 
 __all__ = ["cut_config", "cut_generic"]

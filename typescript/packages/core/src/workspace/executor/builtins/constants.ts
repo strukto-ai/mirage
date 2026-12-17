@@ -35,3 +35,11 @@ export const TARGET_RE = /^([A-Za-z_][A-Za-z0-9_]*)(?:\[(.+)\])?$/
 // The largest PID operand kill and ps read as a number: the bound both hosts
 // hold exactly (bash's own is intmax_t).
 export const MAX_PID_OPERAND = Number.MAX_SAFE_INTEGER
+
+// The sizes the reference find and xargs (findutils 4.10) report with
+// --show-limits on Linux with an 8 MiB stack: exec takes 2 MiB of
+// arguments and environment, 2 KiB of which xargs and find leave unused,
+// and a command line holds 128 KiB unless xargs -s says otherwise.
+export const EXEC_BYTES = 2097152
+export const UNUSED_BYTES = 2048
+export const STANDARD_WIDTH = 131072

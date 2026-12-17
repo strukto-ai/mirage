@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections.abc import Awaitable, Callable, Sequence
+from inspect import signature
 from typing import Any
 
 from mirage.commands.builtin.generic_bind import generic
@@ -35,7 +36,9 @@ class Answers:
     ENOTSUP, as one the mount does not answer is, except
     ``before_full_walk``, which passes as it does on a mount with no
     ``walk_limit``. The mount's row names every function but
-    ``stat``, ``readdir`` and ``read``, so a builder asks for it.
+    ``stat``, ``readdir`` and ``read``, so a builder asks for it. A
+    walk's ``limit`` reaches a listing's callable only where it names
+    one, as the mount hands it.
 
     Args:
         prefix (str): the mount's prefix.
@@ -66,6 +69,11 @@ class Answers:
             raise enotsup("ram", name, path)
         drop = ("nofollow", "filetype", "stream")
         taken = {k: v for k, v in kwargs.items() if k not in drop}
+        if (
+            name in ("readdir", "read_tree")
+            and "limit" not in signature(answer).parameters
+        ):
+            taken.pop("limit", None)
         return await answer(path, **taken), IOResult()
 
 

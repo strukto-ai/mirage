@@ -18,6 +18,7 @@ import { type FileStat, Limit, MountMode, type PathSpec } from '../../../../type
 import type { Handed } from '../../../../vfs/types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
+import { WALK_ROWS } from '../../../builtin/constants.ts'
 import { GIT } from './index.ts'
 
 const DEC = new TextDecoder()
@@ -80,8 +81,13 @@ class TreeRAM extends RAMVFS {
   }
 }
 
-async function scanned(setup: string, line: string): Promise<[string, TreeRAM['trees']]> {
+async function scanned(
+  setup: string,
+  line: string,
+  walkLimit = 10,
+): Promise<[string, TreeRAM['trees']]> {
   const vfs = new TreeRAM()
+  vfs.walkLimit = walkLimit
   const ws = new Workspace({ '/repo': vfs }, { mode: MountMode.WRITE })
   ws.registerCli('git', GIT)
   try {
@@ -109,4 +115,15 @@ it('a full walk hands a subtree read what it may still count', async () => {
       'status --porcelain -uall',
     ),
   ).toEqual(['?? a.txt\n?? new/b.txt\n', [['/repo/new', 10]]])
+})
+
+// Twin of test_an_uncapped_walk_hands_a_subtree_read_what_it_keeps_at_once.
+it('an uncapped walk hands a subtree read what it keeps at once', async () => {
+  expect(
+    await scanned(
+      'mkdir /repo/new && touch /repo/a.txt /repo/new/b.txt',
+      'status --porcelain -uall',
+      -1,
+    ),
+  ).toEqual(['?? a.txt\n?? new/b.txt\n', [['/repo/new', WALK_ROWS]]])
 })

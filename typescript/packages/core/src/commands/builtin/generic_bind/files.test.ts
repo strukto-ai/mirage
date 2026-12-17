@@ -30,6 +30,7 @@ import { Files } from '../../../workspace/files.ts'
 import type { MountRow } from '../../../workspace/types.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import type { Context } from '../../config.ts'
+import { WALK_ROWS } from '../constants.ts'
 import {
   type CommandFiles,
   commandFiles,
@@ -529,6 +530,73 @@ it('leaves a read passing a report to the dispatcher', async () => {
     ['/r/b', report],
   ])
   expect(report.completed).toBe(true)
+})
+
+// What a walk's subtree answers hold is bounded however large the tree: past
+// WALK_ROWS, those the reads have moved into go, oldest first, and one no read
+// has reached stays for a command that reads only after its walk (tar).
+it('drops a subtree answer past WALK_ROWS once the reads move into it', async () => {
+  const changes = new RecentChanges(new ManualClock(), 1)
+  const sizes = new Map([
+    ['/r/a', WALK_ROWS + 1],
+    ['/r/b', 1],
+    ['/r/c', 1],
+  ])
+  const row = new FileStat({ name: 'f', type: FileType.FILE, size: 1 })
+  const inner: DispatchFn = (name, p) => {
+    if (name === 'read_tree') {
+      const rows = new Map(
+        Array.from(
+          { length: sizes.get(p.virtual) ?? 0 },
+          (_, i) => [`f${String(i)}`, row] as const,
+        ),
+      )
+      return Promise.resolve([rows, new IOResult()])
+    }
+    if (name === 'batch_read')
+      return Promise.resolve([
+        new ReadBatch({ holds: false, held: new Map(), changes, count: changes.count }),
+        new IOResult(),
+      ])
+    return Promise.resolve([ENC.encode('read'), new IOResult()])
+  }
+  const ahead = new ReadAhead(inner, [])
+  const roots = (): string[] =>
+    (ahead as unknown as { trees: { root: string }[] }).trees.map((tree) => tree.root)
+  for (const root of ['/r/a', '/r/b']) await ahead.dispatch('read_tree', at(root))
+  expect(roots()).toEqual(['/r/a', '/r/b'])
+  await ahead.dispatch('read', at('/r/a/f0'))
+  await ahead.dispatch('read_tree', at('/r/c'))
+  expect(roots()).toEqual(['/r/b', '/r/c'])
+})
+
+// A batch sizes the files ahead of a read by their stats, so a command naming
+// many operands holds the stats of those it has yet to read.
+it("drops an operand's stat once its read begins", async () => {
+  const changes = new RecentChanges(new ManualClock(), 1)
+  const inner: DispatchFn = (name, p) => {
+    if (name === 'stat')
+      return Promise.resolve([
+        new FileStat({ name: p.virtual, type: FileType.FILE, size: 1 }),
+        new IOResult(),
+      ])
+    if (name === 'batch_read')
+      return Promise.resolve([
+        new ReadBatch({ holds: false, held: new Map(), changes, count: changes.count }),
+        new IOResult(),
+      ])
+    return Promise.resolve([ENC.encode('read'), new IOResult()])
+  }
+  const [a, b] = [at('/r/a'), at('/r/b')]
+  const ahead = new ReadAhead(inner, [a, b])
+  const stats = (): string[] => [
+    ...(ahead as unknown as { stats: Map<string, FileStat> }).stats.keys(),
+  ]
+  for (const p of [a, b]) await ahead.dispatch('stat', p)
+  await ahead.dispatch('read', a)
+  expect(stats()).toEqual(['/r/b'])
+  await ahead.dispatch('read', b)
+  expect(stats()).toEqual([])
 })
 
 // A RAM mount noting each folder its tree read is asked for. Twin of

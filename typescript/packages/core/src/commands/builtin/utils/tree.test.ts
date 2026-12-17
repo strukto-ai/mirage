@@ -21,6 +21,7 @@ import { FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import type { MountView } from '../../../view/types.ts'
+import { WALK_ROWS } from '../constants.ts'
 import { WalkBudget, deferSubtrees, treeWalk } from './tree.ts'
 
 const FILE = FileType.FILE
@@ -164,17 +165,73 @@ describe('treeWalk', () => {
     ])
     expect(mount.calls).toEqual([])
   })
-  it('retains ancestor stats and releases completed directories in a depth-first walk', async () => {
-    const rows = new Map([['file', new FileStat({ name: 'file', type: FILE, size: 2 })]])
-    const mount = new Mount(null, undefined, rows)
-    const [readdir, stat] = treeWalk(mount.readTree, mount.readdir, mount.stat, false, undefined, 2)
-    for (const dir of ['/m', '/m/a', '/m/ab']) await readdir(at(dir))
-    expect((await stat(at('/m/file'))).size).toBe(2)
-    expect((await stat(at('/m/ab/file'))).size).toBe(2)
-    await stat(at('/m/a/file'))
-    expect(mount.calls).toEqual(['stat /m/a/file'])
-    expect(mount.asked).toEqual([])
+  it('holds no subtree past WALK_ROWS', async () => {
+    const calls: [string, number | undefined, boolean][] = []
+    const leaf = new FileStat({ name: 'f0', type: FILE, size: 1 })
+    const rows = new Map(
+      Array.from({ length: WALK_ROWS + 1 }, (_, i) => [
+        `f${String(i)}`,
+        new FileStat({ name: `f${String(i)}`, type: FILE, size: 1 }),
+      ]),
+    )
+    const mount = new Mount()
+    const readTree = (path: PathSpec, limit?: number, level = false) => {
+      calls.push([path.virtual, limit, level])
+      return Promise.resolve(level ? new Map([['f0', leaf]]) : rows)
+    }
+    const [readdir, stat] = treeWalk(readTree, mount.readdir, mount.stat)
+    expect(await readdir(at('/m'))).toEqual(['/m/f0'])
+    expect((await stat(at('/m/f0'))).size).toBe(1)
+    expect(calls).toEqual([
+      ['/m', WALK_ROWS, false],
+      ['/m', undefined, true],
+    ])
+    expect(mount.calls).toEqual([])
   })
+
+  it('keeps every subtree whole for a walk that reads after it walks', async () => {
+    // tar and zip read once the walk has planned the archive, and their
+    // read-ahead follows the subtree each file lies in.
+    const calls: [string, number | undefined, boolean][] = []
+    const rows = new Map(
+      Array.from({ length: WALK_ROWS + 1 }, (_, i) => [
+        `f${String(i)}`,
+        new FileStat({ name: `f${String(i)}`, type: FILE, size: 1 }),
+      ]),
+    )
+    const mount = new Mount()
+    const readTree = (path: PathSpec, limit?: number, level = false) => {
+      calls.push([path.virtual, limit, level])
+      return Promise.resolve(rows)
+    }
+    const [readdir] = treeWalk(readTree, mount.readdir, mount.stat, true, undefined, -1)
+    expect(await readdir(at('/m'))).toHaveLength(WALK_ROWS + 1)
+    expect(calls).toEqual([['/m', undefined, false]])
+  })
+
+  // Released with no subtreeLimit too: what a walk holds is bounded however
+  // large the tree.
+  it.each([undefined, 2])(
+    'retains ancestor stats and releases completed directories in a depth-first walk (limit %s)',
+    async (subtreeLimit) => {
+      const rows = new Map([['file', new FileStat({ name: 'file', type: FILE, size: 2 })]])
+      const mount = new Mount(null, undefined, rows)
+      const [readdir, stat] = treeWalk(
+        mount.readTree,
+        mount.readdir,
+        mount.stat,
+        false,
+        undefined,
+        subtreeLimit,
+      )
+      for (const dir of ['/m', '/m/a', '/m/ab']) await readdir(at(dir))
+      expect((await stat(at('/m/file'))).size).toBe(2)
+      expect((await stat(at('/m/ab/file'))).size).toBe(2)
+      await stat(at('/m/a/file'))
+      expect(mount.calls).toEqual(['stat /m/a/file'])
+      expect(mount.asked).toEqual([])
+    },
+  )
 
   it('releases the previous subtree when the next listing is supplied', async () => {
     const rows = new Map([['file', new FileStat({ name: 'file', type: FILE })]])

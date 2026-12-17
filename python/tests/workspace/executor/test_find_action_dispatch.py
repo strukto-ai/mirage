@@ -896,6 +896,21 @@ async def test_batched_exec_is_one_invocation_across_mounts():
 
 
 @pytest.mark.asyncio
+async def test_batched_exec_runs_again_once_its_command_line_is_full():
+    # findutils 4.10 fills a command line to 128 KiB, each word and its
+    # NUL, the command's own words included: the long word leaves 27
+    # bytes, four names of six, so six names run as four, then two.
+    ws = _ws_two_mounts()
+    ws.create_session("s")
+    await ws.shell("touch /a/a1 /a/a2 /a/a3 /a/a4 /a/a5 /a/a6", session_id="s")
+    line = (
+        "find /a -type f -exec sh -c "
+        "\"echo \\$#; : $(printf '%0131024d' 0)\" sh {} +"
+    )
+    assert await _run_line(ws, line) == ("4\n2\n", "", 0)
+
+
+@pytest.mark.asyncio
 async def test_a_row_ls_cannot_list_ends_its_chain():
     # GNU find 4.9: a row -delete removed is `find: 'd/a.txt': No such
     # file or directory` at -ls, exit 1, and -print never runs for it.

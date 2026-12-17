@@ -58,6 +58,12 @@ export const EXEC_PLACEHOLDER = '{}'
 // runs of a cross-mount line, or the stats a command takes before it reads.
 export const OPERAND_CONCURRENCY = 4
 
+// The most entries of a tree one walk holds at once: a subtree read past it
+// is declined, the walk reads that folder a level at a time, and it lets go
+// of each subtree it has walked, so a walk that reads as it goes holds the
+// same however large the tree is.
+export const WALK_ROWS = 4096
+
 // Where mktemp creates a name when neither -p nor TMPDIR says.
 export const FALLBACK_TMPDIR = '/tmp'
 

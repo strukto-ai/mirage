@@ -24,6 +24,7 @@ import { FileStat, FileType, PathSpec } from '../../../types.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import type { MountView } from '../../../view/types.ts'
 import { UsageError } from '../../errors.ts'
+import { WALK_ROWS } from '../constants.ts'
 import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
 import { getLogger } from '../../../utils/log.ts'
 
@@ -346,9 +347,14 @@ async function level(
  * call, so a walk the mount reads no subtree for, or one a depth bounds,
  * stats no child on its own either. A listing a limit cuts is read again
  * under the next one, as `readdir` would be. `whole` false reads levels only,
- * for a walk a depth bounds or a single listing. A serial depth-first walk
- * with a subtree limit keeps only complete, bounded batches and their ancestors.
- * `listingFor` can supply a listing after completed subtrees are released.
+ * for a walk a depth bounds or a single listing. A subtree is read whole only
+ * within `subtreeLimit` entries, and never past WALK_ROWS: a folder holding
+ * more is read a level at a time, and a depth-first walk keeps only the
+ * subtrees it is in and their ancestors, so what it holds is bounded however
+ * large the tree. A `subtreeLimit` of -1 reads every subtree whole, for a
+ * command that reads its files only after its walk (tar, zip), whose
+ * read-ahead follows the order of the tree it holds. `listingFor` can supply
+ * a listing after completed subtrees are released.
  * A null result requests the ordinary walk. Mirrors Python's `tree_walk`.
  *
  * With `concurrentReads`, the first request for a known directory can also
@@ -370,6 +376,7 @@ export function treeWalk<D, S>(
   concurrentReads?: (path: string) => number,
 ): [WalkCall<D>, WalkCall<S>] {
   if (readTree === undefined && listingFor === undefined) return [readdir, stat]
+  const bound = subtreeLimit === -1 ? undefined : Math.min(subtreeLimit ?? WALK_ROWS, WALK_ROWS)
   const budget = new YieldBudget(signal)
   const roots = new Map<string, [Map<string, FileStat>, Map<string, string[]>]>()
   const levels = new Map<string, DirectoryLevel>()
@@ -450,22 +457,20 @@ export function treeWalk<D, S>(
   const treeReaddir: WalkCall<D> = async (path, nofollow, limit) => {
     await budget.run()
     const virtual = rstripSlash(path.virtual) || '/'
-    if (subtreeLimit !== undefined || concurrentReads !== undefined) {
-      let last = ancestors.at(-1)
-      while (
-        last !== undefined &&
-        last !== virtual &&
-        !virtual.startsWith(last === '/' ? '/' : last + '/')
-      ) {
-        ancestors.pop()
-        levels.delete(last)
-        siblings.delete(last)
-        roots.delete(last)
-        asked.delete(last)
-        last = ancestors.at(-1)
-      }
-      if (last !== virtual) ancestors.push(virtual)
+    let last = ancestors.at(-1)
+    while (
+      last !== undefined &&
+      last !== virtual &&
+      !virtual.startsWith(last === '/' ? '/' : last + '/')
+    ) {
+      ancestors.pop()
+      levels.delete(last)
+      siblings.delete(last)
+      roots.delete(last)
+      asked.delete(last)
+      last = ancestors.at(-1)
     }
+    if (last !== virtual) ancestors.push(virtual)
     if (listingFor !== undefined) {
       const names = listingFor(path)
       if (names !== null) return names
@@ -483,13 +488,13 @@ export function treeWalk<D, S>(
       try {
         found = await readTree(
           path,
-          limit === undefined ? subtreeLimit : Math.min(limit, subtreeLimit ?? limit),
+          bound === undefined || limit === undefined ? (limit ?? bound) : Math.min(limit, bound),
         )
       } catch (err) {
         if ((err as Partial<WalkDeclinedError>).declined !== true && !isEnotdir(err)) throw err
         found = null
       }
-      if (found !== null && (subtreeLimit === undefined || found.size <= subtreeLimit)) {
+      if (found !== null && (bound === undefined || found.size <= bound)) {
         const copy = new Map(found)
         roots.set(virtual, [copy, listings(copy)])
         hit = [virtual, '']

@@ -90,7 +90,7 @@ class Scanner {
       true,
     )
     ;[this.treeReaddir, this.treeLstat] = treeWalk<string[], FileStat>(
-      (path, _limit, level) => this.subtree(path, level === true),
+      (path, limit, level) => this.subtree(path, level === true, limit),
       (path) => vfs.readdir(path),
       (path) => vfs.stat(path, undefined, { nofollow: true }),
       true,
@@ -132,16 +132,20 @@ class Scanner {
 
   /**
    * A directory's whole subtree in one read, given up once it holds more
-   * entries than files the walk may still count on its mount; with `level`,
-   * its one level.
+   * entries than the walk keeps at once (`bound`) or than files the walk may
+   * still count on its mount; with `level`, its one level.
    */
-  private subtree(path: PathSpec, level = false): Promise<Map<string, FileStat> | null> {
+  private subtree(
+    path: PathSpec,
+    level = false,
+    bound?: number,
+  ): Promise<Map<string, FileStat> | null> {
     if (level) return this.readTree(path, undefined, true)
-    if (this.mounts?.walkLimit === undefined) return this.readTree(path)
-    const limit = this.mounts.walkLimit(path.virtual)
-    if (limit < 0) return this.readTree(path)
-    const spent = this.counted.get(this.mounts.rootOf(path.virtual)) ?? 0
-    return this.readTree(path, Math.max(limit - spent, 0) + 1)
+    const limit = this.mounts?.walkLimit?.(path.virtual) ?? -1
+    if (limit < 0) return this.readTree(path, bound)
+    const spent = this.counted.get(this.mounts?.rootOf(path.virtual) ?? '/') ?? 0
+    const left = Math.max(limit - spent, 0) + 1
+    return this.readTree(path, bound === undefined ? left : Math.min(left, bound))
   }
 
   /**

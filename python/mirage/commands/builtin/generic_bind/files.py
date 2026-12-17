@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from itertools import takewhile
 from typing import Any, cast
 
+from mirage.commands.builtin.constants import WALK_ROWS
 from mirage.commands.builtin.generic_bind.dispatch import caller_stream
 from mirage.commands.builtin.utils.links import (
     crosses_mounts,
@@ -414,6 +415,9 @@ class ReadAhead:
                 options.keys() <= _HELD_OPTIONS
                 and options.get("filetype") is None,
             )
+            # A batch sizes the files ahead of the read by their stats; the
+            # one being read needs its stat no more.
+            self.stats.pop(path.virtual, None)
             if held is not None:
                 return held, IOResult()
         result, io = await self.inner(name, path, **options)
@@ -431,7 +435,25 @@ class ReadAhead:
                 self._keep(folder, _listed(folder, result))
             else:
                 self.trees.append(_Tree(folder, result))
+                self._shed()
         return result, io
+
+    def _shed(self) -> None:
+        """Past WALK_ROWS rows, let go of the subtree answers the reads
+        have moved into, oldest first: a walk that reads as it goes is done
+        with them, and a command that reads only after its walk (tar) still
+        finds every subtree it has yet to read."""
+        held = sum(len(tree.rows) for tree in self.trees)
+        if held <= WALK_ROWS:
+            return
+        kept: deque[_Tree] = deque(maxlen=LISTINGS)
+        last = len(self.trees) - 1
+        for at, tree in enumerate(self.trees):
+            if held > WALK_ROWS and tree.run is not None and at < last:
+                held -= len(tree.rows)
+            else:
+                kept.append(tree)
+        self.trees = kept
 
     async def _warmed(self, path: PathSpec, served: bool) -> bytes | None:
         """Read ahead what follows ``path`` in its run, then wait for

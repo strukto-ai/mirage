@@ -49,6 +49,7 @@ import {
   mountsOf,
   owedNames,
 } from '../utils/links.ts'
+import { WALK_ROWS } from '../constants.ts'
 import { isImplicitDir } from '../utils/paths.ts'
 import { isStdin } from '../utils/stream.ts'
 import { type ReadTree, deferSubtrees } from '../utils/tree.ts'
@@ -387,6 +388,9 @@ export class ReadAhead {
           Object.keys(asked).every((key) => HELD_OPTIONS.has(key)) &&
           (asked.filetype ?? null) === null,
       )
+      // A batch sizes the files ahead of the read by their stats; the one
+      // being read needs its stat no more.
+      this.stats.delete(path.virtual)
       if (held !== null) return [held, new IOResult()]
     }
     const answer = await this.inner(name, path, args, kwargs, report)
@@ -404,9 +408,25 @@ export class ReadAhead {
       } else {
         this.trees.push({ root: folder, rows, run: null })
         if (this.trees.length > LISTINGS) this.trees.shift()
+        this.shed()
       }
     }
     return answer
+  }
+
+  // Past WALK_ROWS rows, let go of the subtree answers the reads have moved
+  // into, oldest first: a walk that reads as it goes is done with them, and a
+  // command that reads only after its walk (tar) still finds every subtree it
+  // has yet to read.
+  private shed(): void {
+    let held = this.trees.reduce((sum, tree) => sum + tree.rows.size, 0)
+    const newest = this.trees.at(-1)
+    const kept = this.trees.filter((tree) => {
+      if (held <= WALK_ROWS || tree.run === null || tree === newest) return true
+      held -= tree.rows.size
+      return false
+    })
+    this.trees.splice(0, this.trees.length, ...kept)
   }
 
   // Read ahead what follows `path` in its run, then wait for `path` itself

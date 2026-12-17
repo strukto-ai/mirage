@@ -64,27 +64,22 @@ import { execs, shellProgram } from '../../../lookup/lookup.ts'
 import { execFailure, statBy } from '../../../lookup/search.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
 import { VarAttr } from '../../../../shell/variable.ts'
-import { envSnapshot } from '../../../session/state.ts'
 import { ExecutionNode } from '../../../types.ts'
 import type { NamespaceLinks } from '../../../../view/types.ts'
 import { pump } from '../../background.ts'
 import { forkCommand } from '../../fork.ts'
 import { readScriptBytes } from '../script/script.ts'
-import { absPath } from '../shared.ts'
+import { EXEC_BYTES, STANDARD_WIDTH, UNUSED_BYTES } from '../constants.ts'
+import { absPath, environmentBytes } from '../shared.ts'
 import type { BuiltinCall } from '../types.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
 import { getLogger } from '../../../../utils/log.ts'
 
 const logger = getLogger('mirage.workspace.executor.builtins.xargs.xargs')
 
-// The sizes GNU findutils 4.10 reports with --show-limits on Linux with an
-// 8 MiB stack: exec takes 2 MiB of arguments and environment, 2 KiB of
-// which xargs leaves unused, and a command line holds 128 KiB unless -s
-// says otherwise. -P takes at most a C int.
-const EXEC_BYTES = 2097152
-const UNUSED_BYTES = 2048
+// The smallest argument space POSIX allows, which --show-limits reports;
+// -P takes at most a C int.
 const POSIX_FLOOR = 4096
-const STANDARD_WIDTH = 131072
 const MOST_JOBS = 2147483647
 
 const INTEGER = /^[ \t\n\v\f\r]*[+-]?[0-9]+$/
@@ -1255,10 +1250,7 @@ export async function handleXargs(
 ): Promise<RedirectResult> {
   const session = context.session
   const parse = parseShellOptions(SHELL_SPECS.xargs, args)
-  let environment = 0
-  for (const [name, value] of Object.entries(envSnapshot(session))) {
-    environment += encodeText(`${name}=${value}`).length + 1
-  }
+  const environment = environmentBytes(session)
   const room = EXEC_BYTES - environment - UNUSED_BYTES
   const plan = new Plan(room, UNUSED_BYTES + environment >= EXEC_BYTES)
   plan.width = Math.min(STANDARD_WIDTH, room)

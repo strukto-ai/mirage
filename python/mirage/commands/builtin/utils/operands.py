@@ -24,6 +24,7 @@ from dataclasses import replace
 
 from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
 from mirage.concurrency.limiter import bounded_map
+from mirage.context.session_context import calls_as, current_caller
 from mirage.errors.constants import FS_ERRORS, READ_FAILURES
 from mirage.errors.fs import eisdir, enoent
 from mirage.errors.render import fs_error_line
@@ -230,40 +231,60 @@ async def _statted(
     return await bounded_map(paths, one, OPERAND_CONCURRENCY)
 
 
-async def in_order(
-    parts: Sequence[AsyncIterator[bytes] | bytes], io: IOResult
+def in_order[T](
+    parts: Sequence[T | bytes],
+    io: IOResult,
+    open_part: Callable[[T], AsyncIterator[bytes]],
 ) -> AsyncIterator[bytes]:
-    """The parts' streams one after another, each bytes part a failed
+    """Each part's output one after another, each bytes part a failed
     operand's stderr line said on ``io`` when the output reaches it, as
-    GNU reports an operand and goes on (``cat a missing b``). A reader
-    that stops early still finds the lines it never reached on ``io``,
-    after what it read. Lines that meet with no output between them are
-    said together, so a run of them costs one copy of what ``io``
-    holds. Mirrors TypeScript's ``inOrder``.
+    the reference reports an operand and goes on (``cat a missing b``).
+    ``open_part`` makes a part's stream when the output reaches it, as
+    the command that asked, and the stream is let go once passed, so a
+    command holds one operand's at a time however many it names. A
+    reader that stops early still finds the lines it never reached on
+    ``io``, after what it read. Lines that meet with no output between
+    them are said together, so a run of them costs one copy of what
+    ``io`` holds. Mirrors TypeScript's ``inOrder``.
 
     Args:
-        parts (Sequence[AsyncIterator[bytes] | bytes]): each operand's
-            output, or its stderr line.
+        parts (Sequence[T | bytes]): each operand, or its stderr line.
         io (IOResult): the result the lines are said on.
+        open_part (Callable[[T], AsyncIterator[bytes]]): an operand's
+            output, made when the output reaches it.
     """
-    lines = [p for p in parts if isinstance(p, bytes)]
-    reached = said = 0
+    return _opened(parts, io, calls_as(current_caller(), open_part))
+
+
+async def _opened[T](
+    parts: Sequence[T | bytes],
+    io: IOResult,
+    open_part: Callable[[T], AsyncIterator[bytes]],
+) -> AsyncIterator[bytes]:
+    lines: list[bytes] = []
+    at = 0
+    current: AsyncIterator[bytes] | None = None
     try:
-        for part in parts:
+        while at < len(parts):
+            part = parts[at]
             if isinstance(part, bytes):
-                reached += 1
+                lines.append(part)
+                at += 1
                 continue
-            if said < reached:
-                await say(io, b"".join(lines[said:reached]))
-                said = reached
-            async for chunk in part:
+            if lines:
+                await say(io, b"".join(lines))
+                lines = []
+            current = open_part(part)
+            async for chunk in current:
                 yield chunk
+            current = None
+            at += 1
     finally:
-        if said < len(lines):
-            await say(io, b"".join(lines[said:]))
-        for part in parts:
-            if not isinstance(part, bytes):
-                await close_quietly(part)
+        lines.extend(p for p in parts[at + 1 :] if isinstance(p, bytes))
+        if lines:
+            await say(io, b"".join(lines))
+        if current is not None:
+            await close_quietly(current)
 
 
 def at_offsets(
@@ -290,7 +311,7 @@ def at_offsets(
         parts.append(line)
         start = max(start, offset)
     parts.append(chunks(body[start:]))
-    return in_order(parts, io)
+    return in_order(parts, io, lambda part: part)
 
 
 async def split_opened(
@@ -446,13 +467,9 @@ def per_operand(
     if not paths:
         return each(stdin or b"")
     return in_order(
-        [
-            p
-            if isinstance(p, bytes)
-            else each(reported_stream(read(p), io, p, cmd_name))
-            for p in paths
-        ],
+        paths,
         io,
+        lambda p: each(reported_stream(read(p), io, p, cmd_name)),
     )
 
 
@@ -475,7 +492,8 @@ async def errors_first(
     if out is None:
         await say(io, err)
         return None, io
-    return in_order([err, chunks(out)], io), io
+    parts: list[AsyncIterator[bytes] | bytes] = [err, chunks(out)]
+    return in_order(parts, io, lambda part: part), io
 
 
 async def _awaited_stream(

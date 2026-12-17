@@ -113,15 +113,7 @@ async def convert_tabs(
     io = IOResult(exit_code=int(any(isinstance(p, bytes) for p in order)))
     read = stdin_stream(stream, ctx.stdin)
     source = (
-        in_order(
-            [
-                p
-                if isinstance(p, bytes)
-                else reported_stream(read(p), io, p, command)
-                for p in order
-            ],
-            io,
-        )
+        in_order(order, io, lambda p: reported_stream(read(p), io, p, command))
         if order
         else resolve_source(ctx.stdin)
     )

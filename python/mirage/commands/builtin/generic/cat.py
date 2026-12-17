@@ -102,11 +102,12 @@ async def cat_generic(
     )
     read = normalized_read(stream)
     if paths:
-        stats: dict[str, FileStat] = {}
+        devices: set[str] = set()
 
         async def remember_stat(p: PathSpec) -> FileStat:
             row = await stat(p)
-            stats[p.virtual] = row
+            if row.type is FileType.CHAR_DEVICE:
+                devices.add(p.virtual)
             return row
 
         order = await split_in_order(paths, remember_stat, "cat")
@@ -118,31 +119,19 @@ async def cat_generic(
         if any(isinstance(p, bytes) for p in order):
             io.exit_code = 1
 
-        async def source_for(p: PathSpec) -> AsyncIterator[bytes]:
+        writes = own_output(ctx)
+
+        def output(p: PathSpec) -> AsyncIterator[bytes]:
             source = read(p)
-            if stats[p.virtual].type is FileType.CHAR_DEVICE:
+            if p.virtual in devices:
                 source = truncate_stream(
                     source, io, Limit(max_bytes=CHAR_DEVICE_MAX_BYTES)
                 )
-            return source
+            if writes(p):
+                source = _unless_output(source, io, p)
+            return reported_stream(source, io, p, "cat")
 
-        writes = own_output(ctx)
-        source: ByteSource = in_order(
-            [
-                p
-                if isinstance(p, bytes)
-                else reported_stream(
-                    _unless_output(await source_for(p), io, p)
-                    if writes(p)
-                    else await source_for(p),
-                    io,
-                    p,
-                    "cat",
-                )
-                for p in order
-            ],
-            io,
-        )
+        source: ByteSource = in_order(order, io, output)
         if wants_display:
             return display_lines(source, parsed), io
         return source, io

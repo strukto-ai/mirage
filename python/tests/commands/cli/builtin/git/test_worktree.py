@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from mirage.commands.builtin.constants import WALK_ROWS
 from mirage.commands.cli.builtin.git import GIT
 from mirage.commands.cli.builtin.git.worktree import (
     UNTRACKED_ALL,
@@ -260,3 +261,14 @@ async def test_a_full_walk_hands_a_subtree_read_what_it_may_still_count():
         found = await walk(ws, set(), UNTRACKED_ALL)
     assert found.untracked == ["a.txt", "new/b.txt"]
     assert vfs.trees == [("/repo/new", 10)]
+
+
+@pytest.mark.asyncio
+async def test_an_uncapped_walk_hands_a_subtree_read_what_it_keeps_at_once():
+    vfs = TreeRAM("/new")
+    vfs.walk_limit = -1
+    vfs._store.files.update({"/a.txt": b"a\n", "/new/b.txt": b"b\n"})
+    with Workspace({MOUNT: vfs}) as ws:
+        found = await walk(ws, set(), UNTRACKED_ALL)
+    assert found.untracked == ["a.txt", "new/b.txt"]
+    assert vfs.trees == [("/repo/new", WALK_ROWS)]

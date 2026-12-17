@@ -44,6 +44,24 @@ describe('find actions', () => {
     }
   })
 
+  it('runs a batched -exec again once its command line is full', async () => {
+    // findutils 4.10 fills a command line to 128 KiB, each word and its NUL,
+    // the command's own words included: the long word leaves 27 bytes, four
+    // names of six, so six names run as four, then two.
+    const ws = new Workspace({ '/a': [new RAMVFS(), MountMode.WRITE] }, { mode: MountMode.WRITE })
+    ws.createSession('s')
+    try {
+      await ws.shell('touch /a/a1 /a/a2 /a/a3 /a/a4 /a/a5 /a/a6', { sessionId: 's' })
+      const r = await ws.shell(
+        `find /a -type f -exec sh -c "echo \\$#; : $(printf '%0131024d' 0)" sh {} +`,
+        { sessionId: 's' },
+      )
+      expect([r.stdoutText, r.stderrText, r.exitCode]).toEqual(['4\n2\n', '', 0])
+    } finally {
+      await ws.close()
+    }
+  })
+
   it("drops a deleted row's node meta", async () => {
     // A chmod that lives in the namespace overlay goes with the row, as
     // it does through `rm`, so a later file at the same name does not

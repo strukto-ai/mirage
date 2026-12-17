@@ -21,6 +21,7 @@ from dataclasses import replace
 import pytest
 
 from mirage.cache.index import NULL_INDEX
+from mirage.commands.builtin.constants import WALK_ROWS
 from mirage.commands.builtin.utils.tree import (
     SiblingReads,
     WalkBudget,
@@ -55,7 +56,9 @@ class _Mount:
         self.levels: list[str] = []
         self.calls: list[str] = []
 
-    async def read_tree(self, path: PathSpec, level: bool = False):
+    async def read_tree(
+        self, path: PathSpec, limit: int | None = None, level: bool = False
+    ):
         (self.levels if level else self.asked).append(path.virtual)
         if self.refuse is not None:
             raise self.refuse("ram", "read_tree", path)
@@ -182,10 +185,57 @@ async def test_a_bounded_walk_declines_an_oversized_tree_and_batches_a_child():
 
 
 @pytest.mark.asyncio
-async def test_a_depth_first_walk_releases_only_completed_directories():
+async def test_a_walk_holds_no_subtree_past_walk_rows():
+    calls = []
+    leaf = FileStat(name="f0", type=FILE, size=1)
+    rows = {f"f{i}": replace(leaf, name=f"f{i}") for i in range(WALK_ROWS + 1)}
+
+    async def read_tree(path, *, limit=None, level=False):
+        calls.append((path.virtual, limit, level))
+        return {"f0": leaf} if level else rows
+
+    mount = _Mount()
+    readdir, stat = tree_walk(read_tree, mount.readdir, mount.stat)
+    assert await readdir(PathSpec.from_str_path("/m")) == ["/m/f0"]
+    assert (await stat(PathSpec.from_str_path("/m/f0"))).size == 1
+    assert calls == [("/m", WALK_ROWS, False), ("/m", None, True)]
+    assert not mount.calls
+
+
+@pytest.mark.asyncio
+async def test_a_walk_that_reads_after_it_walks_keeps_its_subtrees_whole():
+    # tar and zip read once the walk has planned the archive, and their
+    # read-ahead follows the subtree each file lies in.
+    calls = []
+    leaf = FileStat(name="f0", type=FILE, size=1)
+    rows = {f"f{i}": replace(leaf, name=f"f{i}") for i in range(WALK_ROWS + 1)}
+
+    async def read_tree(path, *, limit=None, level=False):
+        calls.append((path.virtual, limit, level))
+        return rows
+
+    mount = _Mount()
+    readdir, _ = tree_walk(
+        read_tree, mount.readdir, mount.stat, subtree_limit=-1
+    )
+    assert len(await readdir(PathSpec.from_str_path("/m"))) == WALK_ROWS + 1
+    assert calls == [("/m", None, False)]
+
+
+# Released with no subtree_limit too: what a walk holds is bounded
+# however large the tree.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("subtree_limit", [None, 2])
+async def test_a_depth_first_walk_releases_only_completed_directories(
+    subtree_limit,
+):
     mount = _Mount(level={"file": FileStat(name="file", type=FILE, size=2)})
     readdir, stat = tree_walk(
-        mount.read_tree, mount.readdir, mount.stat, False, subtree_limit=2
+        mount.read_tree,
+        mount.readdir,
+        mount.stat,
+        False,
+        subtree_limit=subtree_limit,
     )
     for folder in ("/m", "/m/a", "/m/ab"):
         await readdir(PathSpec.from_str_path(folder))

@@ -74,6 +74,12 @@ from mirage.utils.timezone import zone_from_env
 from mirage.view.types import StatPath
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.evaluation import EvaluationContext
+from mirage.workspace.executor.builtins.constants import (
+    EXEC_BYTES,
+    STANDARD_WIDTH,
+    UNUSED_BYTES,
+)
+from mirage.workspace.executor.builtins.shared import environment_bytes
 from mirage.workspace.executor.fork import fork_command
 from mirage.workspace.expand.types import ExecuteFn
 from mirage.workspace.files import Files, reader_of
@@ -111,6 +117,20 @@ def exec_words(action: ExecAction, paths: list[str]) -> list[str]:
         else:
             words.append(word)
     return words
+
+
+def _command_bytes(action: ExecAction) -> int:
+    """The bytes a batched run's own words take of its command line,
+    each with its NUL.
+
+    Args:
+        action (ExecAction): the batched action.
+    """
+    return sum(
+        len(encode_text(word)) + 1
+        for word in action.argv
+        if word != EXEC_PLACEHOLDER
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1078,7 +1098,16 @@ async def _apply_find_actions(
     once = SharedStdin(stdin) if stdin is not None else None
     links = reader_of(vfs) if vfs is not None else None
     kept = bytearray()
-    batches: dict[int, list[tuple[str | None, list[str]]]] = {}
+    batches: dict[int, list[tuple[str | None, list[str], int]]] = {}
+    # A batched -exec runs once its words fill one command line, as the
+    # reference's do: each word and its NUL, within 128 KiB or what the
+    # environment leaves of exec's 2 MiB, the command's own words included.
+    width = min(
+        STANDARD_WIDTH,
+        EXEC_BYTES
+        - (0 if session is None else environment_bytes(session))
+        - UNUSED_BYTES,
+    )
     sinks: dict[str, list[bytes]] = {file: [] for file in expr.files}
     held: list[tuple[Channel, list[bytes]]] = []
     errors: list[bytes] = []
@@ -1200,12 +1229,22 @@ async def _apply_find_actions(
                     if action.batch:
                         # -execdir batches the rows of one directory that
                         # arrive together, as the reference's runs end where
-                        # its walk leaves a directory.
+                        # its walk leaves a directory, and a batch ends where
+                        # its command line is full.
                         groups = batches.setdefault(position, [])
-                        if groups and groups[-1][0] == where:
-                            groups[-1][1].append(arg)
+                        word = len(encode_text(arg)) + 1
+                        if (
+                            groups
+                            and groups[-1][0] == where
+                            and groups[-1][2] + word <= width
+                        ):
+                            _, args, used = groups[-1]
+                            args.append(arg)
+                            groups[-1] = (where, args, used + word)
                         else:
-                            groups.append((where, [arg]))
+                            groups.append(
+                                (where, [arg], _command_bytes(action) + word)
+                            )
                         continue
                     assert execute_fn is not None
                     if action.ask:
@@ -1299,7 +1338,7 @@ async def _apply_find_actions(
         for position, action in enumerate(actions):
             if not isinstance(action, ExecAction):
                 continue
-            for where, paths in batches.get(position, []):
+            for where, paths, _ in batches.get(position, []):
                 assert execute_fn is not None
                 run = await _run_exec(
                     execute_fn,

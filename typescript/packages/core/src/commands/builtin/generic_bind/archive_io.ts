@@ -66,12 +66,15 @@ export function walkOf(
   dispatch: DispatchFn | undefined,
   command: string,
 ): WalkFn {
+  // tar and zip read their files once the walk has planned the archive, so
+  // the walk keeps every subtree whole for the read-ahead to follow.
   const [readdir, stat] = treeWalk(
     files.readTree,
     files.readdir,
     files.stat,
     files.answers('read_tree'),
     files.signal,
+    -1,
   )
   return walkWith((spec) => readdir(spec), stat, dispatch, command)
 }
@@ -149,6 +152,7 @@ export function relayWalkOf(
     statOp(dispatch),
     true,
     callerSignal(),
+    -1,
   )
   return walkWith(ownListing(readdir, owed), stat, dispatch, command)
 }

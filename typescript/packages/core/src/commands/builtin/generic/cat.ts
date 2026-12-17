@@ -111,10 +111,10 @@ export async function catGeneric(
   const display = parseFlags(ctx.flags)
   const wantsDisplay = Object.values(display).some(Boolean)
   if (paths.length > 0) {
-    const stats = new Map<string, FileStat>()
+    const devices = new Set<string>()
     const rememberStat = async (p: PathSpec): Promise<FileStat> => {
       const row = await stat(p)
-      stats.set(p.virtual, row)
+      if (row.type === FileType.CHAR_DEVICE) devices.add(p.virtual)
       return row
     }
     const order = await splitInOrder(paths, rememberStat, 'cat')
@@ -126,20 +126,23 @@ export async function catGeneric(
     }
     const io = new IOResult({ exitCode: failed ? 1 : 0 })
     const writes = ownOutput(ctx)
-    const outputs = order.map((p) => {
-      if (typeof p === 'string') return encodeText(p)
+    const output = (p: PathSpec): AsyncIterable<Uint8Array> => {
       let source: ByteSource = stream(p)
-      if (stats.get(p.virtual)?.type === FileType.CHAR_DEVICE) {
+      if (devices.has(p.virtual)) {
         source = truncateStream(source, io, new Limit({ maxBytes: CHAR_DEVICE_MAX_BYTES }))
       }
       const out = writes(p) ? unlessOutput(ensureStream(source), io, p) : ensureStream(source)
       return reportedStream(out, io, p, 'cat')
-    })
-    const only = outputs[0]
+    }
+    const [only] = order
     const merged =
-      outputs.length === 1 && only !== undefined && !(only instanceof Uint8Array)
-        ? only
-        : inOrder(outputs, io)
+      order.length === 1 && only !== undefined && typeof only !== 'string'
+        ? output(only)
+        : inOrder(
+            order.map((p) => (typeof p === 'string' ? encodeText(p) : p)),
+            io,
+            output,
+          )
     const out: ByteSource = wantsDisplay ? await displayLines(merged, display, ctx.signal) : merged
     return [out, io]
   }
