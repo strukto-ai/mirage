@@ -1400,6 +1400,7 @@ class MountRegistry:
                 command_limits=m.command_limits,
                 workspace_limits=self.command_limits,
                 calls=m.calls,
+                concurrent_reads=max(1, m.vfs.concurrent_reads),
                 keeps_listings=m.index_store.ttl > 0,
                 keeps_bodies=m.caches_reads
                 and m.read.policy is ReadPolicy.BOUNDED,

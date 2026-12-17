@@ -22,7 +22,7 @@ from mirage.commands.builtin.utils.paths import (
     stat_or_enoent,
     vfs_stat_path,
 )
-from mirage.commands.builtin.utils.tree import WalkBudget
+from mirage.commands.builtin.utils.tree import ReadTree, WalkBudget, tree_walk
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import OPERAND
@@ -303,11 +303,8 @@ async def find_generic(
     *,
     readdir: Callable[..., Awaitable[list[str]]],
     stat: Callable[..., Awaitable[FileStat]],
-    unbounded: tuple[
-        Callable[..., Awaitable[list[str]]],
-        Callable[..., Awaitable[FileStat]],
-    ]
-    | None = None,
+    read_tree: ReadTree | None = None,
+    whole: bool = False,
 ) -> tuple[ByteSource | None, IOResult]:
     """Run find by walking readdir/stat; mirrors findGeneric.
 
@@ -323,9 +320,8 @@ async def find_generic(
             facts (stat_path, links) from the dispatcher.
         readdir (Callable): Bound readdir called as ``readdir(p)``.
         stat (Callable): Bound overlaid stat called as ``stat(p)``.
-        unbounded (tuple[Callable, Callable] | None): the walk to take
-            when no ``-maxdepth`` bounds it (one the mount answers whole),
-            else ``readdir`` and ``stat``.
+        read_tree (ReadTree | None): directory rows supplied by the dispatcher.
+        whole (bool): the mount can answer an unbounded subtree.
     """
     parsed = parse_flags(ctx.flags)
     flags = FlagView(ctx.flags, spec=SPECS["find"])
@@ -350,8 +346,22 @@ async def find_generic(
         mindepth=parsed.mindepth,
         empty=parsed.empty,
     )
-    if unbounded is not None and args.maxdepth is None:
-        readdir, stat = unbounded
+    expression = find_eval.args_to_tree(args)
+    batch = (
+        args.maxdepth is not None
+        and not bounded
+        and not parsed.follow
+        and not find_eval.tree_has_action(expression)
+        and not find_eval.tree_has_prune(expression)
+        and not find_eval.tree_has_empty(expression)
+    )
+    shared = (
+        None
+        if batch
+        else tree_walk(
+            read_tree, readdir, stat, whole and args.maxdepth is None
+        )
+    )
     records: list[PathRecord] = []
     io = IOResult(records=records)
 
@@ -513,10 +523,23 @@ async def find_generic(
 
             budget = WalkBudget(search, mounts)
             reached: dict[str, tuple[int, ...]] = {}
+            list_dir, entry_stat = (
+                shared
+                if shared is not None
+                else tree_walk(
+                    read_tree,
+                    readdir,
+                    stat,
+                    False,
+                    concurrent_reads=mounts.concurrent_reads
+                    if mounts
+                    else None,
+                )
+            )
             walked = walk_find(
                 search,
-                readdir=readdir,
-                stat=stat,
+                readdir=list_dir,
+                stat=entry_stat,
                 args=args,
                 follow=links if parsed.follow else None,
                 unreadable=unreadable,

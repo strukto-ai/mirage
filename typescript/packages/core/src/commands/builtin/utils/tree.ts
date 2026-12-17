@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { classify } from '../../../errors/classify.ts'
+import { boundedMap } from '../../../concurrency/limiter.ts'
 import { YieldBudget } from '../../../io/yield_budget.ts'
 import { isEnotdir, isFsError } from '../../../errors/fs.ts'
 import { type FsCondition, type WalkDeclinedError, WalkLimitError } from '../../../errors/types.ts'
@@ -21,7 +22,7 @@ import { FileStat, FileType, PathSpec } from '../../../types.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import type { MountView } from '../../../view/types.ts'
 import { UsageError } from '../../errors.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
+import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
 import { getLogger } from '../../../utils/log.ts'
 
 const logger = getLogger('mirage.commands.builtin.utils.tree')
@@ -42,6 +43,9 @@ export type ReadTree = (
 ) => Promise<Map<string, FileStat> | null>
 
 export type WalkCall<R> = (path: PathSpec, nofollow?: boolean, limit?: number) => Promise<R>
+
+type DirectoryLevel = [Map<string, FileStat>, string[]] | null
+type LevelOutcome = { answer: DirectoryLevel } | { error: unknown }
 
 /**
  * Let the mount that owns `path` refuse a command about to read every file
@@ -297,7 +301,7 @@ async function level(
   readTree: ReadTree,
   path: PathSpec,
   limit: number | undefined,
-): Promise<[Map<string, FileStat>, string[]] | null> {
+): Promise<DirectoryLevel> {
   let found: Map<string, FileStat> | null
   try {
     found = await readTree(path, limit, true)
@@ -344,6 +348,10 @@ async function level(
  * `listingFor` can supply a listing after completed subtrees are released.
  * A null result requests the ordinary walk. Mirrors Python's `tree_walk`.
  *
+ * With `concurrentReads`, the first request for a known directory can also
+ * read a bounded group of siblings. The depth-first walk consumes each
+ * answer or error when it reaches that sibling.
+ *
  * An answer from the tree resolves in a microtask, so the walk spends a
  * yield budget under `signal` (the line's abort and deadline) and stops once
  * it fires.
@@ -356,11 +364,14 @@ export function treeWalk<D, S>(
   signal?: AbortSignal,
   subtreeLimit?: number,
   listingFor?: (path: PathSpec) => D | null,
+  concurrentReads?: (path: string) => number,
 ): [WalkCall<D>, WalkCall<S>] {
   if (readTree === undefined && listingFor === undefined) return [readdir, stat]
   const budget = new YieldBudget(signal)
   const roots = new Map<string, [Map<string, FileStat>, Map<string, string[]>]>()
-  const levels = new Map<string, [Map<string, FileStat>, string[]] | null>()
+  const levels = new Map<string, DirectoryLevel>()
+  const siblings = new Map<string, string[]>()
+  const pending = new Map<string, LevelOutcome>()
   const asked = new Set<string>()
   const ancestors: string[] = []
   const covering = (virtual: string): [string, string] | null => {
@@ -371,10 +382,56 @@ export function treeWalk<D, S>(
     }
     return null
   }
+  const siblingLevel = async (
+    path: PathSpec,
+    virtual: string,
+    limit: number | undefined,
+  ): Promise<LevelOutcome | undefined> => {
+    if (readTree === undefined || concurrentReads === undefined) return
+    const ready = pending.get(virtual)
+    if (ready !== undefined) {
+      pending.delete(virtual)
+      return ready
+    }
+    const folder = virtual.slice(0, virtual.lastIndexOf('/')) || '/'
+    const left = siblings.get(folder)
+    if (left?.at(-1) !== virtual) return
+    const width = Math.floor(concurrentReads(virtual))
+    const size = Math.max(1, (limit === undefined ? width : Math.min(width, limit - 1)) || 1)
+    const batch = left.splice(-size).reverse()
+    if (batch.length < 2) return
+
+    signal?.throwIfAborted()
+    const outcomes = await boundedMap(
+      batch,
+      async (child): Promise<LevelOutcome> => {
+        const spec =
+          child === virtual
+            ? path
+            : new PathSpec({
+                virtual: child,
+                directory: child,
+                vfsPath: stripSlash(child),
+                resolved: false,
+              })
+        try {
+          return { answer: await level(readTree, spec, limit) }
+        } catch (error) {
+          return { error }
+        }
+      },
+      size,
+    )
+    for (const [index, child] of batch.entries()) {
+      const outcome = outcomes[index]
+      if (child !== virtual && outcome !== undefined) pending.set(child, outcome)
+    }
+    return outcomes[0]
+  }
   const treeReaddir: WalkCall<D> = async (path, nofollow, limit) => {
     await budget.run()
     const virtual = rstripSlash(path.virtual) || '/'
-    if (subtreeLimit !== undefined) {
+    if (subtreeLimit !== undefined || concurrentReads !== undefined) {
       let last = ancestors.at(-1)
       while (
         last !== undefined &&
@@ -383,6 +440,7 @@ export function treeWalk<D, S>(
       ) {
         ancestors.pop()
         levels.delete(last)
+        siblings.delete(last)
         roots.delete(last)
         asked.delete(last)
         last = ancestors.at(-1)
@@ -427,11 +485,25 @@ export function treeWalk<D, S>(
       }
     } else if (readTree !== undefined && answerable(path) && path.pattern === null) {
       if (limit !== undefined || !levels.has(virtual)) {
-        levels.set(virtual, await level(readTree, path, limit))
+        const prepared =
+          concurrentReads === undefined ? undefined : await siblingLevel(path, virtual, limit)
+        if (prepared !== undefined && 'error' in prepared) throw prepared.error
+        levels.set(
+          virtual,
+          prepared === undefined ? await level(readTree, path, limit) : prepared.answer,
+        )
       }
       const answer = levels.get(virtual)
       if (answer != null) {
         const base = rstripSlash(virtual) + '/'
+        if (concurrentReads !== undefined) {
+          const directories = [...answer[0]]
+            .filter(([, row]) => row.type === FileType.DIRECTORY)
+            .map(([name]) => base + name)
+            .sort(compareCodePoints)
+            .reverse()
+          siblings.set(virtual, directories)
+        }
         return answer[1].map((name) => base + name) as D
       }
     }

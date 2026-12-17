@@ -1213,6 +1213,8 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
       (found: PathSpec[]) => {
         ahead.noted(found)
       },
+      !crossing && answers('stat') ? stat : undefined,
+      mounts?.concurrentReads,
     ),
     answers: (name: string) =>
       (prefix !== undefined && name === 'first_lines') ||

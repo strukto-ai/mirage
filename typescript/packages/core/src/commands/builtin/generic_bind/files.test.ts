@@ -555,3 +555,80 @@ it('reads no tree a mount sits under on a walk across mounts', async () => {
   expect(DEC.decode(out.stdout)).toBe('/r:\nd\ne\n\n/r/d:\nsub\nx\n\n/r/d/sub:\nz\n\n/r/e:\ny\n')
   expect(vfs.trees).toEqual(['/r/e'])
 })
+
+class ListedRAM extends TreeRAM {
+  override readonly concurrentReads: number = 2
+  override readonly indexTtl: number = 600
+  override readonly local: boolean = false
+  override readonly soleWriter: boolean = false
+  readonly listed: string[] = []
+  readonly statted: string[] = []
+  private inFlight = 0
+  peak = 0
+
+  override async readdir(path: PathSpec): Promise<FileStat[]> {
+    this.listed.push(path.virtual.replace(/\/$/, ''))
+    this.inFlight += 1
+    this.peak = Math.max(this.peak, this.inFlight)
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      return await super.readdir(path)
+    } finally {
+      this.inFlight -= 1
+    }
+  }
+
+  override stat(path: PathSpec): Promise<FileStat> {
+    this.statted.push(path.virtual)
+    return super.stat(path)
+  }
+}
+
+it('bounds concurrent listings and keeps output order on a nested glob', async () => {
+  const vfs = new ListedRAM()
+  const agents = ['a', 'b', 'c']
+  const automations = ['x', 'y']
+  const listed = ['/m']
+  const stats: string[] = []
+  let stdout = ''
+  for (const agent of agents) {
+    stats.push(`/m/${agent}/automations`)
+    listed.push(`/m/${agent}/automations`)
+    for (const automation of automations) {
+      const parent = `/${agent}/automations/${automation}`
+      stats.push(`/m${parent}/config.json`)
+      const line = `"${agent}/${automation}"\n`
+      stdout += line
+      for (const dir of [`/${agent}`, `/${agent}/automations`, parent]) vfs.store.dirs.add(dir)
+      vfs.store.files.set(`${parent}/config.json`, ENC.encode(line))
+    }
+  }
+
+  const ws = new Workspace({ '/m': [vfs, MountMode.READ] })
+  open.push(ws)
+  const out = await ws.shell('cat /m/*/automations/*/config.json')
+  expect(DEC.decode(out.stdout)).toBe(stdout)
+  expect(out.exitCode).toBe(0)
+  expect(vfs.listed.sort()).toEqual(listed.sort())
+  expect(vfs.statted.sort()).toEqual(stats.sort())
+  expect(vfs.peak).toBe(2)
+})
+
+it('lists siblings in bounded groups for depth-limited find', async () => {
+  const vfs = new ListedRAM()
+  const names = ['/0', '/1', '/2', '/3', '/4']
+  const expected = ['/m']
+  for (const name of names) {
+    for (const dir of [name, name + '/d', name + '/d/deeper']) vfs.store.dirs.add(dir)
+    expected.push('/m' + name, '/m' + name + '/d')
+  }
+  const ws = new Workspace({ '/m': [vfs, MountMode.READ] })
+  open.push(ws)
+  const out = await ws.shell('find /m -maxdepth 2 -type d')
+  expect(DEC.decode(out.stdout)).toBe(expected.join('\n') + '\n')
+  expect(out.exitCode).toBe(0)
+  expect(vfs.listed.sort()).toEqual(['/m', ...names.map((name) => '/m' + name)])
+  expect(vfs.statted).toEqual(['/m'])
+  expect(vfs.trees).toEqual([])
+  expect(vfs.peak).toBe(2)
+})

@@ -33,6 +33,7 @@ import { GlobLimitError } from '../../errors/types.ts'
 import type { MountEntry } from '../mount/mount.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import {
+  globLevel,
   globNameMatches,
   globParts,
   globPattern,
@@ -110,8 +111,8 @@ async function listing(dispatch: DispatchFn, path: PathSpec): Promise<string[]> 
 }
 
 // A path's row as the dispatcher answers it. Mirrors Python's _stat_of.
-async function statOf(dispatch: DispatchFn, path: PathSpec): Promise<FileStat> {
-  const [row] = await dispatch('stat', path)
+async function statOf(dispatch: DispatchFn, path: PathSpec, nofollow = false): Promise<FileStat> {
+  const [row] = await dispatch('stat', path, [], nofollow ? { nofollow } : undefined)
   return row as FileStat
 }
 
@@ -137,6 +138,10 @@ export async function expandGlob(
     (p) => statOf(dispatch, p),
     undefined,
     access,
+    undefined,
+    undefined,
+    mount.answers('stat') ? (p) => statOf(dispatch, p, true) : undefined,
+    () => mount.vfs.concurrentReads,
   )
   const out: PathSpec[] = []
   for (const p of paths) {
@@ -409,37 +414,49 @@ async function walk(
   // The head above the first glob or dot segment is a real directory, so a
   // glob character quoted inside it is part of the name to list.
   const head = unmarkGlobs('/' + typed.slice(0, first).join('/'))
-  let level: [string, string, boolean][] = [[head, spelledHead, false]]
+  type Match = [string, string, boolean]
+  let level: Match[] = [[head, spelledHead, false]]
+  const signal = callerSignal()
   for (const seg of typed.slice(first)) {
-    const gathered: [string, string, boolean][] = []
-    for (const [dir, spelled] of level) {
+    const gathered: Match[] = []
+    const step = async ([dir, spelled]: Match): Promise<Match[]> => {
+      signal?.throwIfAborted()
       if (seg === '.' || seg === '..') {
         if (await isDirectory(registry, mount, links, dir, access)) {
           const real = links !== null ? links.follow(dir) : dir
-          gathered.push([seg === '..' ? parent(real) : dir, joinSpelling(spelled, seg), false])
+          return [[seg === '..' ? parent(real) : dir, joinSpelling(spelled, seg), false]]
         }
-      } else if (globstar && seg === '**') {
-        gathered.push([dir, spelled, true])
-        for (const [v, sp] of await descend(registry, mount, links, dir, spelled, 0, access)) {
-          gathered.push([v, sp, false])
-        }
-      } else {
-        for (const child of await levelMatches(
-          registry,
-          mount,
-          links,
-          `${rstripSlash(dir)}/`,
-          seg,
-          access,
-        )) {
-          gathered.push([child, joinSpelling(spelled, child.split('/').pop() ?? ''), false])
-        }
+        return []
       }
+      if (globstar && seg === '**') {
+        const descendants = await descend(registry, mount, links, dir, spelled, 0, access)
+        return [[dir, spelled, true], ...descendants.map(([v, sp]): Match => [v, sp, false])]
+      }
+      const children = await levelMatches(
+        registry,
+        mount,
+        links,
+        `${rstripSlash(dir)}/`,
+        seg,
+        access,
+      )
+      return children.map((child) => [
+        child,
+        joinSpelling(spelled, child.split('/').pop() ?? ''),
+        false,
+      ])
+    }
+    const concurrentReads =
+      seg === '.' || seg === '..' || (globstar && seg === '**')
+        ? undefined
+        : ([dir]: Match) => mountOf(registry, listingDir(links, dir), mount).vfs.concurrentReads
+    for await (const matches of globLevel(level, step, concurrentReads)) {
+      for (const match of matches) gathered.push(match)
     }
     // bash sorts a pathname expansion, and the backend and the namespace
     // are enumerated separately, so the union is ordered here, one entry
     // per spelling.
-    const seen = new Map<string, [string, string, boolean]>()
+    const seen = new Map<string, Match>()
     for (const entry of gathered) if (!seen.has(entry[1])) seen.set(entry[1], entry)
     level = [...seen.values()].sort((a, b) => compareCodePoints(a[1], b[1]))
     if (level.length === 0) return []

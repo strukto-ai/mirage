@@ -12,11 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import dataclasses
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from datetime import date, timedelta
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeVar
 
 from mirage.context import dotglob_active, extglob_active, session_visibility
 from mirage.errors.constants import WALK_ERRORS
@@ -434,10 +435,42 @@ def glob_name_matches(
     )
 
 
+_Parent = TypeVar("_Parent")
+_Result = TypeVar("_Result")
+
+
+async def glob_level(
+    level: Sequence[_Parent],
+    step: Callable[[_Parent], Awaitable[_Result]],
+    concurrent_reads: Callable[[_Parent], int] | None,
+) -> AsyncIterator[_Result]:
+    """Keep at most one window of listings and consume it in parent order."""
+    width = (
+        max(1, min(map(concurrent_reads, level)))
+        if concurrent_reads and level
+        else 1
+    )
+    for start in range(0, len(level), width):
+        batch = level[start : start + width]
+        if len(batch) == 1:
+            yield await step(batch[0])
+        else:
+            # A later parent can fail faster than the first failing one.
+            results = await asyncio.gather(
+                *(step(parent) for parent in batch), return_exceptions=True
+            )
+            for result in results:
+                if isinstance(result, BaseException):
+                    raise result
+                yield result
+
+
 async def expand_pattern(
     readdir: Callable[..., Any],
     path: PathSpec,
     access: SessionAccess | None = None,
+    stat: Callable[..., Any] | None = None,
+    concurrent_reads: Callable[[str], int] | None = None,
 ) -> list[PathSpec]:
     """Expand a glob PathSpec segment-by-segment via readdir.
 
@@ -480,32 +513,42 @@ async def expand_pattern(
             extglob_active(access),
             not dotglob_active(access),
         )
-        try:
-            for parent in level:
-                # Directory-shaped, carrying the segment as the pattern: a
-                # backend whose listing for this level is a bounded window
-                # moves the window to what the glob asks for instead of
-                # filtering its own (gcal, gdocs and the dated-message
-                # channels). Every other readdir reads the directory off the
-                # same spec and ignores the field. A literal segment carries
-                # none, so it keeps its warm listing.
-                spec = PathSpec(
-                    virtual=parent,
-                    directory=parent,
-                    vfs_path=rekey(path.virtual, path.vfs_path, parent),
-                    pattern=seg if has_glob(seg, access) else None,
+        pattern = has_glob(seg, access)
+        literal = unmark_globs(seg)
+
+        async def children(parent: str) -> list[str]:
+            try:
+                if (
+                    stat is not None
+                    and not pattern
+                    and literal not in ("", ".", "..")
+                ):
+                    child = parent.rstrip("/") + "/" + literal
+                    row = await stat(
+                        PathSpec.from_str_path(
+                            child, rekey(path.virtual, path.vfs_path, child)
+                        )
+                    )
+                    return [child] if isinstance(row, FileStat) else []
+                entries: list[str] = await readdir(
+                    PathSpec(
+                        virtual=parent,
+                        directory=parent,
+                        vfs_path=rekey(path.virtual, path.vfs_path, parent),
+                        pattern=seg if pattern else None,
+                    )
                 )
-                # bash skips a directory it cannot open, so a pattern under
-                # one matches nothing there and the word stays as typed.
-                try:
-                    entries = await readdir(spec)
-                except (
-                    FileNotFoundError,
-                    NotADirectoryError,
-                    PermissionError,
-                ) as exc:
-                    logger.debug("glob: %s lists nothing: %s", parent, exc)
-                    entries = []
+                return entries
+            except (
+                FileNotFoundError,
+                NotADirectoryError,
+                PermissionError,
+            ) as exc:
+                logger.debug("glob: %s yields nothing: %s", parent, exc)
+                return []
+
+        try:
+            async for entries in glob_level(level, children, concurrent_reads):
                 # A cold listing marks a folder with a trailing slash (box,
                 # gdrive, dropbox); the marker is not part of the name.
                 for e in entries:
@@ -559,6 +602,8 @@ def make_resolve_glob(
     access: SessionAccess | None = None,
     follow: FollowOperands | None = None,
     resolved: Callable[[list[PathSpec]], None] | None = None,
+    exact_stat: Callable[..., Any] | None = None,
+    concurrent_reads: Callable[[str], int] | None = None,
 ) -> ResolveGlobFn:
     """Build a glob resolver, ``resolve(paths)``, over a readdir.
 
@@ -589,6 +634,8 @@ def make_resolve_glob(
             target_stat,
             access,
             follow,
+            exact_stat,
+            concurrent_reads,
         )
         if resolved is not None:
             resolved(found)
@@ -666,6 +713,8 @@ async def resolve_glob_with(
     target_stat: LinkTargetStat | None = None,
     access: SessionAccess | None = None,
     follow: FollowOperands | None = None,
+    exact_stat: Callable[..., Any] | None = None,
+    concurrent_reads: Callable[[str], int] | None = None,
 ) -> list[PathSpec]:
     """Shared resolve_glob loop over a backend's readdir.
 
@@ -728,7 +777,13 @@ async def resolve_glob_with(
             # exactly what bash prints when nothing matched.
             matched = [
                 m
-                for m in await expand_pattern(readdir, word, access)
+                for m in await expand_pattern(
+                    readdir,
+                    word,
+                    access,
+                    exact_stat,
+                    concurrent_reads,
+                )
                 if path_visible(vis, m.virtual)
             ]
             if dirs_only:
