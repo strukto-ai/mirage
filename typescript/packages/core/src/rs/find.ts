@@ -27,6 +27,9 @@ import { scanned } from './scan.ts'
 export const OPERAND = ''
 // The option that says the line runs under a UTF-8 locale.
 export const UTF8_OPTION = 'utf8'
+// The option that gives the bytes one command line holds, which a batched
+// -exec's own words must fit.
+export const WIDTH_OPTION = 'width'
 export const DAY = 86400
 export const MINUTE = 60
 
@@ -561,6 +564,19 @@ export class FindParse {
   }
 
   /**
+   * A batched `-exec` whose own words do not fit one command line, refused
+   * where it was typed: the warnings before it and its refusal; null when
+   * every command fits or no width was given. The reference refuses it while
+   * it parses, so the words typed after it are never read, and the
+   * references and dates typed before it are: their error, if any, is the
+   * one reported.
+   */
+  refusal(): UsageError | null {
+    const refused = optText(this.values.refused)
+    return refused === null ? null : new UsageError(refused, 1)
+  }
+
+  /**
    * The expression with its time tests resolved. `newerTimes` is each
    * `-newer` reference's mtime in epoch seconds, in order; empty leaves
    * every `-newer` a test that always holds, as one the executor could not
@@ -631,10 +647,21 @@ export class FindParse {
  * expression begins, and the expression becomes a tree. Throws UsageError
  * for the first word the grammar refuses, in GNU's words and with its exit
  * status; `utf8` says the line runs under a UTF-8 locale, which the refusals
- * quote words for. Mirrors Python's `parse_find`.
+ * quote words for. `width` is the bytes one command line holds, each word
+ * and its NUL: a batched `-exec` whose own words exceed it stops the reading
+ * there (`FindParse.refusal`); null reads every command. Mirrors Python's
+ * `parse_find`.
  */
-export function parseFind(argv: readonly string[], utf8 = false): FindParse {
-  const options = [...words(argv), ...(utf8 ? [[UTF8_OPTION, ''] as const] : [])]
+export function parseFind(
+  argv: readonly string[],
+  utf8 = false,
+  width: number | null = null,
+): FindParse {
+  const options = [
+    ...words(argv),
+    ...(utf8 ? [[UTF8_OPTION, ''] as const] : []),
+    ...(width !== null ? [[WIDTH_OPTION, String(width)] as const] : []),
+  ]
   return new FindParse(scanned('find', options), utf8)
 }
 

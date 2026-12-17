@@ -94,7 +94,12 @@ import { envSnapshot, sessionView, visibleEnv } from '../../session/state.ts'
 import { ExecutionNode } from '../../types.ts'
 import { operandFollow } from '../builtins/links/links.ts'
 import { fanOutTraversal, requiresFileScopes, runWithFanout, shouldFanOut } from '../fanout.ts'
-import { applyFindActions, openFindFiles, runListedFind } from '../find_action_dispatch.ts'
+import {
+  applyFindActions,
+  execWidth,
+  openFindFiles,
+  runListedFind,
+} from '../find_action_dispatch.ts'
 import { entryPaths, resolveNewerRefs, resolveSameFiles } from '../find_refs.ts'
 import { handleDisown } from '../builtins/disown/disown.ts'
 import { handleJobs } from '../builtins/jobs/jobs.ts'
@@ -342,10 +347,12 @@ async function boundFind(
   let findExpr: FindExpr
   try {
     const utf8 = utf8Locale(envSnapshot(session))
-    const parsedFind = parseFind(spelledWords(parts.slice(1)), utf8)
+    const parsedFind = parseFind(spelledWords(parts.slice(1)), utf8, execWidth(session))
     // Every -newer and -samefile reference is statted through the
     // dispatcher here, once, before the expression is bound; a date GNU
-    // refuses stops the stats at the references typed before it.
+    // refuses stops the stats at the references typed before it, and a
+    // batched -exec too wide for the line stops the reading of the words
+    // there.
     const badDate = parsedFind.dateRefusal()
     let refs = badDate === null ? parsedFind.newer : parsedFind.newer.slice(0, badDate[0])
     let newerTimes: number[] = []
@@ -385,6 +392,8 @@ async function boundFind(
     }
     if (missed !== null) return failed(cmdStr, 1, missed[1])
     if (badDate !== null) throw badDate[2]
+    const tooWide = parsedFind.refusal()
+    if (tooWide !== null) throw tooWide
     // Only -L, the last of the leading options, or -follow has the walk
     // follow the links it meets; any other reads a link's own name.
     const leading = spelledWords(parts.slice(1))

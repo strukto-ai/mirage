@@ -106,6 +106,19 @@ export function execWords(action: ExecAction, paths: readonly string[]): string[
   return words
 }
 
+/**
+ * The bytes one batched `-exec` command line holds, each word and its NUL,
+ * the command's own words included: 128 KiB, or what the session's
+ * environment leaves of exec's 2 MiB, as the reference's find fills it. A
+ * null session counts no environment. Mirrors Python's `exec_width`.
+ */
+export function execWidth(session: SessionState | null): number {
+  return Math.min(
+    STANDARD_WIDTH,
+    EXEC_BYTES - (session === null ? 0 : environmentBytes(session)) - UNUSED_BYTES,
+  )
+}
+
 /** The bytes a batched run's own words take of its command line, each with its NUL. */
 function commandBytes(action: ExecAction): number {
   let bytes = 0
@@ -740,8 +753,9 @@ function refuse(io: IOResult, line: Uint8Array): void {
  * batch once the command line is full, an `-execdir` batch also once a row
  * from another directory comes, ahead of that row's actions, and what is
  * left after the walk; a match too long for an empty batch ends find there
- * with exit 1, the batches still pending unrun, and a command whose own
- * words fill the line is refused before any row; an `-ok` or `-okdir` asks
+ * with exit 1, the batches still pending unrun (a command whose own words
+ * fill the line is refused as the line is parsed, before any walk); an
+ * `-ok` or `-okdir` asks
  * on stderr before each
  * run (`okPrompt`), reads the answer off find's own input (`okAnswer`)
  * and runs only on a yes, with no standard input of its own, a no being
@@ -884,20 +898,9 @@ export async function applyFindActions(
   const caller = currentCaller()
   const batches = new Map<number, [string | null, string[], number]>()
   // A batched -exec runs once its words fill one command line, as the
-  // reference's do: each word and its NUL, within 128 KiB or what the
-  // environment leaves of exec's 2 MiB, the command's own words included.
-  const width = Math.min(
-    STANDARD_WIDTH,
-    EXEC_BYTES - (session === null ? 0 : environmentBytes(session)) - UNUSED_BYTES,
-  )
-  if (
-    expr.actions.some(
-      (action) => action.kind === 'exec' && action.batch && commandBytes(action) > width,
-    )
-  ) {
-    refuse(io, encodeText(CANNOT_FIT))
-    return null
-  }
+  // reference's do; one whose own words do not fit was refused as the line
+  // was parsed.
+  const width = execWidth(session)
   const inDirs = new Set(
     [...actions.entries()]
       .filter(([, action]) => action.kind === 'exec' && action.batch && action.inDir === true)

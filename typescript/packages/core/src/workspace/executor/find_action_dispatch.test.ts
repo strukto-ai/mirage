@@ -139,6 +139,36 @@ describe('find actions', () => {
     }
   })
 
+  it('refuses a command too wide for the line before it walks', async () => {
+    // findutils 4.10 refuses it while it parses: no start point is walked,
+    // so a missing one says nothing and a -print before it prints nothing,
+    // and only the references and warnings typed before it are read.
+    const ws = new Workspace({ '/a': [new RAMVFS(), MountMode.WRITE] }, { mode: MountMode.WRITE })
+    ws.createSession('s')
+    const wide = `-exec sh -c : sh "$(printf '%070000d' 0)" "$(printf '%070000d' 0)" {} +`
+    try {
+      await ws.shell('touch /a/a1', { sessionId: 's' })
+      for (const [line, stderr] of [
+        [`find /a/missing /a -print ${wide}`, cannotFit],
+        [
+          `find /a -printf '\\q' ${wide} -printf '\\z' -bogus`,
+          `find: warning: unrecognized escape \`\\q'\n${cannotFit}`,
+        ],
+        [`find /a -newer /a/missing ${wide}`, "find: '/a/missing': No such file or directory\n"],
+        [`find /a ${wide} -newer /a/missing`, cannotFit],
+      ] as const) {
+        const result = await ws.shell(line, { sessionId: 's' })
+        expect([result.stdoutText, result.stderrText, result.exitCode], line).toEqual([
+          '',
+          stderr,
+          1,
+        ])
+      }
+    } finally {
+      await ws.close()
+    }
+  })
+
   it("drops a deleted row's node meta", async () => {
     // A chmod that lives in the namespace overlay goes with the row, as
     // it does through `rm`, so a later file at the same name does not

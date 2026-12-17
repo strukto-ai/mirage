@@ -975,3 +975,27 @@ def test_daystart_measures_from_the_midnight_ending_today():
         now=now, env={"TZ": "UTC"}
     )
     assert expr.mtime_max == midnight
+
+
+def test_a_batched_command_wider_than_the_line_stops_the_reading():
+    # findutils 4.10 refuses it while it parses: the references and
+    # warnings typed before it are read, the words after it are not.
+    fit = "find: cannot fit single argument within argument list size limit"
+    batch = ["-exec", "echo", "aaaa", "{}", "+"]
+    assert parse_find(batch, width=10).refusal() is None
+    assert parse_find(batch).refusal() is None
+    assert (
+        parse_find(["-exec", "echo", "aaaa", "{}", ";"], width=1).refusal()
+        is None
+    )
+    parsed = parse_find(
+        ["-newer", "r", "-printf", "\\q", *batch, "-newer", "s", "-bogus"],
+        width=9,
+    )
+    refused = parsed.refusal()
+    assert refused is not None
+    assert (str(refused), refused.exit_code) == (
+        f"find: warning: unrecognized escape `\\q'\n{fit}",
+        1,
+    )
+    assert parsed.newer == ["r"]

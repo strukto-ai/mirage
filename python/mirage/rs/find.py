@@ -70,6 +70,9 @@ from mirage.utils.timezone import zone_from_env
 OPERAND = ""
 # The option that says the line runs under a UTF-8 locale.
 UTF8_OPTION = "utf8"
+# The option that gives the bytes one command line holds, which a batched
+# -exec's own words must fit.
+WIDTH_OPTION = "width"
 DAY = 86400
 MINUTE = 60
 
@@ -711,6 +714,21 @@ class FindParse:
                 return _int(before), _int(same_before), exc
         return None
 
+    def refusal(self) -> UsageError | None:
+        """A batched ``-exec`` whose own words do not fit one command line,
+        refused where it was typed.
+
+        The reference refuses it while it parses, so the words typed after
+        it are never read, and the references and dates typed before it
+        are: their error, if any, is the one reported.
+
+        Returns:
+            The warnings before it and its refusal, or None when every
+            command fits or no width was given.
+        """
+        refused = _opt_text(self.values["refused"])
+        return None if refused is None else UsageError(refused, 1)
+
     def bind(
         self,
         newer_times: Sequence[float] = (),
@@ -790,7 +808,9 @@ class FindParse:
         )
 
 
-def parse_find(argv: Sequence[str], utf8: bool = False) -> FindParse:
+def parse_find(
+    argv: Sequence[str], utf8: bool = False, width: int | None = None
+) -> FindParse:
     """find's words read once by mirage-rs: the start points end where the
     expression begins, and the expression becomes a tree.
 
@@ -798,12 +818,20 @@ def parse_find(argv: Sequence[str], utf8: bool = False) -> FindParse:
         argv (Sequence[str]): the command's words, without the name.
         utf8 (bool): the line runs under a UTF-8 locale, which the
             refusals quote words for.
+        width (int | None): the bytes one command line holds, each word
+            and its NUL; a batched ``-exec`` whose own words exceed it
+            stops the reading there (``FindParse.refusal``). None reads
+            every command.
 
     Raises:
         UsageError: the first word the grammar refuses, in GNU's words
             and with its exit status.
     """
-    options = [*_words(argv), *([(UTF8_OPTION, "")] if utf8 else [])]
+    options = [
+        *_words(argv),
+        *([(UTF8_OPTION, "")] if utf8 else []),
+        *([(WIDTH_OPTION, str(width))] if width is not None else []),
+    ]
     return FindParse(scanned("find", options), utf8)
 
 

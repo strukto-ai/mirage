@@ -490,8 +490,10 @@ def tree_walk(
         subtree_limit (int | None): the most entries a subtree is read
             whole with, never more than WALK_ROWS: a folder holding more is
             read a level at a time, and a depth-first walk keeps only the
-            subtrees it is in and their ancestors, so what it holds is
-            bounded however large the tree. -1 reads every subtree whole,
+            subtrees it is in and their ancestors' levels, so what it holds
+            grows with the folders on its path, not with the tree; a
+            folder's own level is read whole, as its listing is one list.
+            -1 reads every subtree whole,
             for a command that reads its files only after its walk (tar,
             zip), whose read-ahead follows the order of the tree it holds.
         listing_for (Callable | None): supply a listing after completed
