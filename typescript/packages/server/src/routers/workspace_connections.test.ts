@@ -318,6 +318,69 @@ describe('workspace connections', () => {
     expect((await app.inject({ method: 'DELETE', url: CONNECTION })).statusCode).toBe(204)
   })
 
+  async function whileRetiringReviews(check: () => Promise<void>): Promise<void> {
+    await addLiveReviews()
+    const ws = app.registry.get('demo').runner.ws
+    const install = ws.registry.tools.bySource('reviews')
+    if (!install) throw new Error('expected a live reviews tool')
+    const release = install.activity.acquire()
+    let stop = (): void => undefined
+    const unpublished = new Promise<void>((resolve) => {
+      stop = ws.onToolsChanged(resolve)
+    })
+    const removing = app.inject({ method: 'DELETE', url: WORKSPACE + '/tools/reviews' })
+    try {
+      await unpublished
+      expect(ws.registry.tools.bySource('reviews')).toBeUndefined()
+      await expectUsage('demo')
+      await check()
+      expect((await app.inject({ method: 'DELETE', url: CONNECTION })).statusCode).toBe(409)
+    } finally {
+      stop()
+      release()
+      expect((await removing).statusCode).toBe(204)
+    }
+  }
+
+  it('keeps the last call protected when a second removal finds no tool', async () => {
+    await whileRetiringReviews(async () => {
+      const duplicate = await app.inject({ method: 'DELETE', url: WORKSPACE + '/tools/reviews' })
+      expect(duplicate.statusCode).toBe(404)
+      await expectUsage('demo')
+    })
+    await expectUsage()
+    expect((await app.inject({ method: 'DELETE', url: CONNECTION })).statusCode).toBe(204)
+  })
+
+  it('tracks the retiring tool separately when its source name is reused', async () => {
+    const replacement = '/v1/connections/team'
+    const usage = async (url: string) => {
+      const detail = await app.inject({ method: 'GET', url })
+      expect(detail.statusCode).toBe(200)
+      return detail.json<{ used_by: number; workspaces: string[] }>()
+    }
+    await whileRetiringReviews(async () => {
+      const saved = await app.inject({
+        method: 'POST',
+        url: '/v1/connections',
+        payload: { type: 'github', name: 'team', fields: { token: 'ghp_replacement' } },
+      })
+      expect(saved.statusCode, saved.body).toBe(201)
+      const added = await app.inject({
+        method: 'POST',
+        url: WORKSPACE + '/tools',
+        payload: { tools: { reviews: { ...REVIEWS, connection: 'team' } } },
+      })
+      expect(added.statusCode, added.body).toBe(204)
+      expect(await usage(CONNECTION)).toMatchObject({ used_by: 1, workspaces: ['demo'] })
+      expect(await usage(replacement)).toMatchObject({ used_by: 1, workspaces: ['demo'] })
+    })
+    expect(await usage(CONNECTION)).toMatchObject({ used_by: 0, workspaces: [] })
+    expect(await usage(replacement)).toMatchObject({ used_by: 1, workspaces: ['demo'] })
+    expect((await app.inject({ method: 'DELETE', url: CONNECTION })).statusCode).toBe(204)
+    expect((await app.inject({ method: 'DELETE', url: replacement })).statusCode).toBe(409)
+  })
+
   it.each([false, true])(
     'reconciles interrupted tool removal after commit = %s',
     async (committed) => {

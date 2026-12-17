@@ -1231,15 +1231,25 @@ async def remove_workspace_tool(
     if not entry.accepting_jobs:
         raise HttpError(ErrorCode.NOT_FOUND, "workspace not found")
     ws = entry.runner.ws
+    ref = entry.tool_connections.get(name)
 
     async def remove() -> None:
+        install = ws.registry.tools.by_source(name)
+        if install is None:
+            raise ToolNotFoundError(f"tool {name!r} is not installed")
+        if entry.tool_connections.get(name) != ref:
+            raise HttpError(
+                ErrorCode.CONFLICT, "tool connection changed during removal"
+            )
+        if ref is not None:
+            entry.retiring_connections[id(install)] = ref
         try:
             await run_with_network(ws.registry.network, ws.remove_tool(name))
         finally:
+            entry.retiring_connections.pop(id(install), None)
             if ws.registry.tools.by_source(name) is None:
                 entry.tool_connections.pop(name, None)
 
-    ref = entry.tool_connections.get(name)
     registry = request.app.state.registry
     try:
         async with registry.changing_connections([ref] if ref else []):

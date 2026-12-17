@@ -128,6 +128,13 @@ class WorkspaceEntry:
         self.programs: ScriptPolicy | None = None
         self.mount_connections: dict[str, str] = {}
         self.tool_connections: dict[str, str] = {}
+        self.retiring_connections: dict[int, str] = {}
+
+    def connection_names(self) -> set[str]:
+        """Count retiring clients even when a new tool reuses the source name."""
+        return set(self.mount_connections.values()).union(
+            self.tool_connections.values(), self.retiring_connections.values()
+        )
 
     def track_connections(self, config: dict[str, JsonValue]) -> None:
         """Record only names after a successful create or tool installation.
@@ -825,9 +832,7 @@ class WorkspaceRegistry:
     ) -> Iterable[tuple[str, str]]:
         for entry in chain(self._entries.values(), self._stopping):
             if self._visible_to(entry, account):
-                for ref in set(entry.mount_connections.values()).union(
-                    entry.tool_connections.values()
-                ):
+                for ref in entry.connection_names():
                     yield ref, entry.id
 
     async def _publish_connections(self, *, reserving: bool = False) -> None:
@@ -1141,7 +1146,10 @@ class WorkspaceRegistry:
             self._entries.pop(entry.id, None)
             if not self._entries:
                 self._start_idle_timer()
-            if entry.mount_connections or entry.tool_connections:
+            if (
+                self.worker_connections is not None
+                and entry.connection_names()
+            ):
                 await self._publish_connections()
         return entry
 
@@ -1189,7 +1197,10 @@ class WorkspaceRegistry:
             del self._removals[entry.id]
             if not self._entries:
                 self._start_idle_timer()
-            if entry.mount_connections or entry.tool_connections:
+            if (
+                self.worker_connections is not None
+                and entry.connection_names()
+            ):
                 await self._publish_connections()
         return entry
 

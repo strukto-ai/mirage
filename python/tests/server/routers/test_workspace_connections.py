@@ -14,6 +14,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 
 import pytest
@@ -334,6 +335,97 @@ async def test_cancelled_removal_tracks_the_install(
             await task
     assert ("pulls" not in ws.clis()) == committed
     await _assert_usage(client, *([] if committed else ["demo"]))
+
+
+@asynccontextmanager
+async def _retiring_reviews(app, client, *, cancel=False):
+    await _add_live_reviews(client)
+    runner = app.state.registry.get("demo").runner
+    loop = asyncio.get_running_loop()
+    unpublished = asyncio.Event()
+    release = runner.ws.clis()["pulls"].activity.acquire()
+
+    def changed():
+        if cancel:
+            loop.call_soon_threadsafe(removing.cancel)
+        loop.call_soon_threadsafe(unpublished.set)
+
+    async def still_installed():
+        return runner.ws.registry.tools.by_source("reviews") is not None
+
+    unsubscribe = runner.ws.on_tools_changed(changed)
+    removing = asyncio.create_task(client.delete(f"{WORKSPACE}/tools/reviews"))
+    try:
+        async with asyncio.timeout(5):
+            await unpublished.wait()
+            assert not await runner.call(still_installed())
+            yield
+            assert (await client.delete(CONNECTION)).status_code == 409
+    finally:
+        unsubscribe()
+        runner.loop.call_soon_threadsafe(release)
+        if cancel:
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(removing, 5)
+        else:
+            removed = await asyncio.wait_for(removing, 5)
+            assert removed.status_code == 204, removed.text
+
+
+@pytest.mark.asyncio
+async def test_cancelled_removal_keeps_usage_until_the_last_call_finishes(
+    app, client
+):
+    async with _retiring_reviews(app, client, cancel=True):
+        await _assert_usage(client, "demo")
+    await _assert_usage(client)
+    assert (await client.delete(CONNECTION)).status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_duplicate_removal_keeps_the_active_calls_connection(
+    app, client
+):
+    async with _retiring_reviews(app, client):
+        duplicate = await client.delete(f"{WORKSPACE}/tools/reviews")
+        assert duplicate.status_code == 404
+        await _assert_usage(client, "demo")
+    await _assert_usage(client)
+    assert (await client.delete(CONNECTION)).status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_reinstall_keeps_each_connection_until_its_own_removal(
+    app, client
+):
+    team = "/v1/connections/team"
+    async with _retiring_reviews(app, client):
+        saved = await client.post(
+            "/v1/connections",
+            json={
+                "type": "github",
+                "name": "team",
+                "fields": {"token": "team-token"},
+            },
+        )
+        assert saved.status_code == 201, saved.text
+        replacement = {**REVIEWS, "connection": "team"}
+        added = await client.post(
+            f"{WORKSPACE}/tools", json={"tools": {"reviews": replacement}}
+        )
+        assert added.status_code == 204, added.text
+        for connection in (CONNECTION, team):
+            usage = await client.get(connection)
+            assert usage.json()["workspaces"] == ["demo"]
+            assert usage.json()["used_by"] == 1
+    assert (await client.get(CONNECTION)).json()["workspaces"] == []
+    assert (await client.delete(CONNECTION)).status_code == 204
+    assert (await client.get(team)).json()["workspaces"] == ["demo"]
+    assert (await client.delete(team)).status_code == 409
+    assert (
+        await client.delete(f"{WORKSPACE}/tools/reviews")
+    ).status_code == 204
+    assert (await client.delete(team)).status_code == 204
 
 
 @pytest.mark.asyncio

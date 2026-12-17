@@ -1237,6 +1237,11 @@ export async function removeWorkspaceTool(
   const ws = entry.runner.ws
   const ref = entry.toolConnections.get(name)
   await deps.registry.changingConnections(ref ? [ref] : [], async () => {
+    const install = ws.registry.tools.bySource(name)
+    if (!install) throw new HttpError('not_found', 'tool source not found')
+    if (entry.toolConnections.get(name) !== ref)
+      throw new HttpError('conflict', 'tool connection changed during removal')
+    if (ref) entry.retiringConnections.set(install, ref)
     try {
       await runWithNetwork(ws.registry.network, () => ws.removeTool(name))
     } catch (error) {
@@ -1245,6 +1250,7 @@ export async function removeWorkspaceTool(
       }
       throw error
     } finally {
+      entry.retiringConnections.delete(install)
       if (!ws.registry.tools.bySource(name)) entry.toolConnections.delete(name)
     }
   })

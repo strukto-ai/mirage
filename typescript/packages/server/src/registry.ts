@@ -32,6 +32,7 @@ import { normDir } from '@struktoai/mirage-core/utils/path'
 import { isPlainObject } from '@struktoai/mirage-core/utils/records'
 import { parseLimit } from '@struktoai/mirage-core/utils/size'
 import { newWorkspaceId } from '@struktoai/mirage-core/utils/ids'
+import type { CLIInstall, MCPInstall } from '@struktoai/mirage-core/workspace/tools/types'
 import { WorkspaceRunner } from '@struktoai/mirage-core/workspace/runner'
 import type { RecordClient } from '@struktoai/mirage-core/workspace/record/types'
 import type { WorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/base'
@@ -107,6 +108,16 @@ export class WorkspaceEntry {
   programs: ScriptPolicy | null = null
   readonly mountConnections = new Map<string, string>()
   readonly toolConnections = new Map<string, string>()
+  readonly retiringConnections = new Map<CLIInstall | MCPInstall, string>()
+
+  /** Count retiring clients even when a new tool reuses the source name. */
+  connectionNames(): Set<string> {
+    return new Set([
+      ...this.mountConnections.values(),
+      ...this.toolConnections.values(),
+      ...this.retiringConnections.values(),
+    ])
+  }
 
   /** Record only names after a successful create or tool installation. */
   trackConnections(config: Record<string, JsonValue>): void {
@@ -627,8 +638,7 @@ export class WorkspaceRegistry {
   private *liveConnections(account: string | null): Iterable<[string, string]> {
     for (const entry of [...this.entries.values(), ...this.stopping]) {
       if (!this.visibleTo(entry, account)) continue
-      const names = new Set([...entry.mountConnections.values(), ...entry.toolConnections.values()])
-      for (const name of names) yield [name, entry.id]
+      for (const name of entry.connectionNames()) yield [name, entry.id]
     }
   }
 
@@ -861,7 +871,7 @@ export class WorkspaceRegistry {
       this.removals.delete(entry.id)
       this.entries.delete(entry.id)
       if (this.entries.size === 0) this.startIdleTimer()
-      if (entry.mountConnections.size || entry.toolConnections.size) await this.publishConnections()
+      if (this.workerConnections && entry.connectionNames().size) await this.publishConnections()
     }
     return entry
   }
@@ -897,7 +907,7 @@ export class WorkspaceRegistry {
       this.stopping.delete(entry)
       this.removals.delete(entry.id)
       if (this.entries.size === 0) this.startIdleTimer()
-      if (entry.mountConnections.size || entry.toolConnections.size) await this.publishConnections()
+      if (this.workerConnections && entry.connectionNames().size) await this.publishConnections()
     }
     return entry
   }
