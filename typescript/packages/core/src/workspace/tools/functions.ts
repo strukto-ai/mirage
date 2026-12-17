@@ -810,21 +810,30 @@ function optionalDefaults(schema: Record<string, JsonValue>): Record<string, Jso
 
 /**
  * The schemas that make up `root`'s object, as `flattened` merges them:
- * itself, each `allOf` member and each local `$ref` target among them.
+ * itself, each `allOf` member and each local `$ref` target among them. A
+ * target is copied in place of the reference that reaches it (`allOf` of the
+ * copy), so relaxing it leaves the one a nested property may also reference
+ * as written; a reference back to one the walk came through stays a
+ * reference. `root` is a copy of the schema, changed here.
  */
 function composing(root: Record<string, JsonValue>): Record<string, JsonValue>[] {
   const found: Record<string, JsonValue>[] = []
-  const seen = new Set<Record<string, JsonValue>>()
-  const stack = [root]
-  for (let part = stack.pop(); part !== undefined; part = stack.pop()) {
-    if (seen.has(part)) continue
-    seen.add(part)
+  const stack: [Record<string, JsonValue>, ReadonlySet<string>][] = [[root, new Set()]]
+  for (let top = stack.pop(); top !== undefined; top = stack.pop()) {
+    const [part] = top
+    let through = top[1]
     found.push(part)
-    const target = typeof part.$ref === 'string' ? local(root, part.$ref) : undefined
-    if (isRecord(target)) stack.push(target)
+    const ref = part.$ref
+    const target = typeof ref === 'string' ? local(root, ref) : undefined
+    if (typeof ref === 'string' && !through.has(ref) && isRecord(target)) {
+      delete part.$ref
+      const members = Array.isArray(part.allOf) ? part.allOf : []
+      part.allOf = [...members, structuredClone(target)]
+      through = new Set([...through, ref])
+    }
     const members = part.allOf
     if (Array.isArray(members))
-      for (const member of members) if (isRecord(member)) stack.push(member)
+      for (const member of members) if (isRecord(member)) stack.push([member, through])
   }
   return found
 }

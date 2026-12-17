@@ -678,7 +678,8 @@ async def test_a_function_leaves_out_a_required_argument_with_a_default(
 @pytest.mark.asyncio
 async def test_relaxing_a_default_keeps_the_schemas_other_rules() -> None:
     """Only ``required`` changes: a branch's ``minProperties`` still
-    holds, and a ``$ref`` into the branch still resolves."""
+    holds, a ``$ref`` into the branch still resolves, and a target the
+    root and a nested property share keeps its rule for the nested one."""
     bounded = types.Tool(
         name="bounded",
         input_schema={
@@ -694,7 +695,19 @@ async def test_relaxing_a_default_keeps_the_schemas_other_rules() -> None:
             "properties": {"other": {"$ref": "#/allOf/0/properties/limit"}},
         },
     )
-    async with served_mcp([*TOOLS, bounded, linked]) as mcp:
+    shared = types.Tool(
+        name="shared",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "default": 50},
+                "child": {"$ref": "#/$defs/NeedsLimit"},
+            },
+            "allOf": [{"$ref": "#/$defs/NeedsLimit"}],
+            "$defs": {"NeedsLimit": {"type": "object", "required": ["limit"]}},
+        },
+    )
+    async with served_mcp([*TOOLS, bounded, linked, shared]) as mcp:
         ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
         try:
             await ws.register_mcp("fruit", mcp.bearer_config())
@@ -706,10 +719,12 @@ async def test_relaxing_a_default_keeps_the_schemas_other_rules() -> None:
                         'print((await bounded(limit=5, extra=1))["isError"])',
                         'print((await linked(limit=5, other=6))["isError"])',
                         'print((await linked())["isError"])',
+                        'print((await shared(limit=5, child={}))["isError"])',
+                        'print((await shared(child={"limit": 1}))["isError"])',
                     ]
                 ),
             )
-            assert result.text == "True\nFalse\nFalse\nFalse\n"
+            assert result.text == "True\nFalse\nFalse\nFalse\nTrue\nFalse\n"
         finally:
             await ws.close()
 
