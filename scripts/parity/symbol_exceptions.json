@@ -470,6 +470,7 @@
     "_ready": "Python waits for native file-descriptor readiness to stream stdin and stdout without blocking its event loop; Node's stdio streams provide readiness and backpressure directly.",
     "_stdin_chunks": "Python wraps nonblocking stdin file-descriptor reads as an async iterator; Node's process.stdin already is an async iterable.",
     "proxy_for": "Python checks the environment for a proxy before selecting the streaming transport. Node's fetch ignores proxy variables.",
+    "_url_origin": "Python normalizes scheme, host, and effective port for HTTPX redirect origin checks so Authorization is stripped on cross-origin hops including HTTP-to-HTTPS upgrades, matching aiohttp and Node's fetch.",
     "_shell_response": "Python streams direct local requests with HTTPX and uses aiohttp for duplex uploads, proxies and remote requests. Node uses fetch throughout."
    },
    "typescript_only": {

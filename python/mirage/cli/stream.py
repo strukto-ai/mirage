@@ -218,6 +218,22 @@ def decision_of(result: dict[str, Any] | None) -> PolicyDecision | None:
     )
 
 
+def _url_origin(url: httpx.URL) -> tuple[str, str, int | None]:
+    """Return the normalized ``(scheme, host, port)`` origin of ``url``.
+
+    Args:
+        url (httpx.URL): Parsed URL to normalize.
+    """
+    scheme = url.scheme.lower()
+    port = url.port
+    if port is None:
+        if scheme == "http":
+            port = 80
+        elif scheme == "https":
+            port = 443
+    return (scheme, url.host.lower(), port)
+
+
 @asynccontextmanager
 async def _shell_response(
     url: str, headers: dict[str, str], payload: dict[str, Any], piped: bool
@@ -233,6 +249,12 @@ async def _shell_response(
         and proxy is None
         and url.startswith("http://")
     ):
+        origin = _url_origin(httpx.URL(url))
+
+        async def strip_cross_origin_auth(request: httpx.Request) -> None:
+            if _url_origin(request.url) != origin:
+                request.headers.pop("authorization", None)
+
         try:
             async with (
                 httpx.AsyncClient(
@@ -241,6 +263,7 @@ async def _shell_response(
                     verify=ssl.create_default_context(),
                     follow_redirects=True,
                     max_redirects=9,
+                    event_hooks={"request": [strip_cross_origin_auth]},
                 ) as local_client,
                 local_client.stream(
                     "POST",
