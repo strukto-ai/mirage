@@ -24,8 +24,9 @@ from moto.server import ThreadedMotoServer
 
 from mirage import Workspace
 from mirage.core.generic.constants import LINE_WINDOW
+from mirage.core.object_store.driver import ObjectMeta
 from mirage.core.s3 import read as read_module
-from mirage.errors.fs import MissingPathError
+from mirage.core.s3.client import create_s3_client
 from mirage.types import FileRead, PathSpec
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.s3 import S3VFS, S3Config
@@ -116,7 +117,7 @@ async def _rows(vfs: BaseVFS, paths: list[PathSpec], **options) -> dict:
     assert stream is not None
     rows = {}
     async for row in stream:
-        assert isinstance(row, FileRead | MissingPathError)
+        assert isinstance(row, FileRead)
         rows[row.path.virtual] = row
     return rows
 
@@ -232,3 +233,35 @@ async def test_failed_requests_are_left_out_logging_only_a_code(
     assert rows == {}
     assert logged in caplog.text
     assert "secret" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_windows_keep_a_body_sent_whole_only_when_it_fits(
+    s3_mount, monkeypatch
+):
+    vfs = s3_mount()
+    config = vfs.accessor.config
+    client = await vfs.accessor.cached_client(lambda: create_s3_client(config))
+    ranged = client.get_object
+
+    async def whole(**kwargs):
+        kwargs.pop("Range")
+        return await ranged(**kwargs)
+
+    monkeypatch.setattr(client, "get_object", whole)
+    rows = await _rows(vfs, _specs("a.txt", "long.txt"), last_lines=1)
+    assert sorted(rows) == ["/a.txt"]
+    assert rows["/a.txt"].data == b"a3\n"
+
+
+@pytest.mark.asyncio
+async def test_windows_leave_out_an_object_grown_after_its_range(
+    s3_mount, monkeypatch
+):
+    async def grown(*args, **kwargs) -> ObjectMeta:
+        return ObjectMeta(size=5)
+
+    monkeypatch.setattr(
+        read_module, "DRIVER", replace(read_module.DRIVER, head=grown)
+    )
+    assert await _rows(s3_mount(), _specs("empty.txt"), first_lines=1) == {}

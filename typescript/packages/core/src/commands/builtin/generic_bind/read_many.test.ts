@@ -139,6 +139,25 @@ class CountingVFS extends GroupedVFS {
   }
 }
 
+class ListedPastBudgetVFS extends GroupedVFS {
+  override async readdir(path: PathSpec): Promise<FileStat[]> {
+    const rows = await super.readdir(path)
+    return [...rows, new FileStat({ name: 'big', type: FileType.FILE, size: 2 << 20 })]
+  }
+
+  override read(
+    path: PathSpec,
+    handed?: Handed,
+    offset = 0,
+    size: number | null = null,
+  ): Promise<Uint8Array> {
+    if (path.vfsPath !== 'big') return super.read(path, handed, offset, size)
+    this.reads.push('big')
+    const data = encoder.encode('big\n')
+    return Promise.resolve(data.slice(offset, size === null ? undefined : offset + size))
+  }
+}
+
 async function run(vfs: GroupedVFS, command: string): Promise<[string, string, number]> {
   const workspace = new Workspace({ '/db': vfs })
   try {
@@ -359,6 +378,19 @@ describe('confirmed absence through Workspace.shell', () => {
       expect(vfs.reads).toEqual([])
     },
   )
+
+  it('leaves files listed past the budget out of a whole batch', async () => {
+    const vfs = new ListedPastBudgetVFS()
+    expect(await run(vfs, 'ls /db >/dev/null; cat /db/a /db/big /db/gone /db/b')).toEqual([
+      'one\ntwo\nbig\nthree\nfour',
+      'cat: /db/gone: No such file or directory\n',
+      1,
+    ])
+    expect(vfs.groups).toHaveLength(1)
+    expect(vfs.groups[0]?.[0]).toEqual(expect.arrayContaining(['a', 'b']))
+    expect(vfs.groups[0]?.[0]).not.toContain('big')
+    expect(vfs.reads).toContain('big')
+  })
 
   it('leaves listed paths out of a stat batch', async () => {
     const vfs = new GroupedVFS()

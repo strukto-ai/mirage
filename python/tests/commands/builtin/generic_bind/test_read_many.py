@@ -137,6 +137,20 @@ class GroupedVFS(BaseVFS):
         return rows()
 
 
+class ListedPastBudgetVFS(GroupedVFS):
+    async def readdir(self, path: PathSpec) -> list[FileStat]:
+        rows = await super().readdir(path)
+        return [*rows, FileStat(name="big", type=FileType.FILE, size=2 << 20)]
+
+    async def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> bytes:
+        if path.vfs_path != "big":
+            return await super().read(path, offset, size)
+        self.reads.append("big")
+        return b"big\n"[offset:][:size]
+
+
 async def _run(vfs: GroupedVFS, line: str) -> tuple[str, str, int]:
     workspace = Workspace({"/db": vfs})
     try:
@@ -380,6 +394,22 @@ async def test_stat_batch_leaves_out_listed_paths() -> None:
     assert result == ("8\n0\n", "", 0)
     assert vfs.listings == [""]
     assert not vfs.groups and not vfs.stats
+
+
+@pytest.mark.asyncio
+async def test_whole_batch_leaves_out_files_listed_past_the_budget() -> None:
+    vfs = ListedPastBudgetVFS()
+    result = await _run(
+        vfs, "ls /db >/dev/null; cat /db/a /db/big /db/gone /db/b"
+    )
+    assert result == (
+        "one\ntwo\nbig\nthree\nfour",
+        "cat: /db/gone: No such file or directory\n",
+        1,
+    )
+    [(batched, _, _)] = vfs.groups
+    assert {"a", "b"} <= set(batched) and "big" not in batched
+    assert "big" in vfs.reads
 
 
 @pytest.mark.parametrize(
