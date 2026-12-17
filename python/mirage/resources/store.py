@@ -92,6 +92,19 @@ def template_of(name: str, record: Fields) -> Template:
     )
 
 
+def check_revision(
+    kind: EntryKind, current: Fields, expected: str | None, operation: str
+) -> None:
+    if (
+        kind == "connection"
+        and expected is not None
+        and current.get("revision", "") != expected
+    ):
+        raise ResourceError(
+            "conflict", f"connection changed during {operation}"
+        )
+
+
 def validate_saved_connection(
     kind: str, fields: Fields, sealed: Fields, *, metadata: bool = False
 ) -> None:
@@ -218,14 +231,7 @@ class RecordResourceStore(ResourceStore):
     async def update_entry(self, kind: EntryKind, input: EntryInput) -> Entry:
         async with self._lock:
             current = await self._entry_record(kind, input.name)
-            if (
-                kind == "connection"
-                and input.expected_revision is not None
-                and current.get("revision", "") != input.expected_revision
-            ):
-                raise ResourceError(
-                    "conflict", "connection changed during update"
-                )
+            check_revision(kind, current, input.expected_revision, "update")
             if kind == "connection" and (
                 current.get("type") != input.type
                 or current.get("fields") != input.fields
@@ -287,9 +293,16 @@ class RecordResourceStore(ResourceStore):
             revision=revision,
         )
 
-    async def delete_entry(self, kind: EntryKind, name: str) -> None:
+    async def delete_entry(
+        self,
+        kind: EntryKind,
+        name: str,
+        *,
+        expected_revision: str | None = None,
+    ) -> None:
         async with self._lock:
-            await self._entry_record(kind, name)
+            current = await self._entry_record(kind, name)
+            check_revision(kind, current, expected_revision, "deletion")
             delete = asyncio.ensure_future(self._delete_entry(kind, name))
             try:
                 await asyncio.shield(delete)

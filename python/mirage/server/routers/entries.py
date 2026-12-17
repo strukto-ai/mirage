@@ -318,10 +318,14 @@ def entry_router(kind: EntryKind) -> APIRouter:
         try:
             # A failed delete can leave a connection without its sealed
             # credential. A forced retry must not need to open it.
+            expected_revision = None
             if force and kind == "connection":
                 name = check_name(kind, ref)
             else:
-                name = (await entry_named(store, kind, ref)).name
+                current = await entry_named(store, kind, ref)
+                name = current.name
+                if kind == "connection":
+                    expected_revision = current.revision or ""
             registry: WorkspaceRegistry = request.app.state.registry
             names = [name] if kind == "connection" else []
             async with registry.changing_connections(names, deleting=True):
@@ -335,7 +339,9 @@ def entry_router(kind: EntryKind) -> APIRouter:
                     )
                     if ids:
                         raise in_use(name, ids)
-                await store.delete_entry(kind, name)
+                await store.delete_entry(
+                    kind, name, expected_revision=expected_revision
+                )
         except ResourceError as e:
             raise store_refusal(e) from e
         return Response(status_code=204)

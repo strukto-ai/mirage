@@ -42,8 +42,8 @@ export interface ResourceStore {
    * changed revision.
    */
   updateEntry(kind: EntryKind, input: EntryInput): Promise<Entry>
-  /** Delete an entry and wipe its sealed values. */
-  deleteEntry(kind: EntryKind, name: string): Promise<void>
+  /** Check the revision and wipe sealed values in one critical section. */
+  deleteEntry(kind: EntryKind, name: string, expectedRevision?: string): Promise<void>
   /** Read the provider type and public URLs without opening the credential. */
   connectionTarget(name: string): Promise<Record<string, string>>
   revealEntry(kind: EntryKind, name: string): Promise<RevealedEntry>

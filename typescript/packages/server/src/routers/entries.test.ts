@@ -230,6 +230,29 @@ describe('saved connections', () => {
     expect((await store.revealEntry('connection', 'work')).sealed).toEqual(replacement.sealed)
   })
 
+  it.each(['rotated', 'recreated'])('does not delete a %s connection', async (change) => {
+    const { app, store } = setup()
+    const original = { name: 'work', type: 'github', fields: {}, sealed: { token: 'first' } }
+    const replacement = { ...original, sealed: { token: 'replacement' } }
+    await store.createEntry('connection', original)
+    const remove = store.deleteEntry.bind(store)
+    store.deleteEntry = async (...args) => {
+      const [kind, name] = args
+      if (change === 'recreated') {
+        await remove(kind, name)
+        await store.createEntry(kind, replacement)
+      } else {
+        await store.updateEntry(kind, replacement)
+      }
+      await remove(...args)
+    }
+    const refused = await call(app, 'DELETE', '/v1/connections/work')
+    expect(refused.status).toBe(409)
+    expect(refused.body.error.code).toBe('conflict')
+    expect(refused.text).not.toContain('replacement')
+    expect((await store.revealEntry('connection', 'work')).sealed).toEqual(replacement.sealed)
+  })
+
   it('refuses pointers and unpinned destinations', async () => {
     const { app } = setup()
     const https = 'https://example.com/mcp'

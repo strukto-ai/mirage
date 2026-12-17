@@ -261,10 +261,11 @@ export function registerEntryRoutes(
       const { force } = queryFlag(req.query, 'force')
       // A failed delete can leave a connection without its sealed
       // credential. A forced retry must not need to open it.
-      const name =
-        force && kind === 'connection'
-          ? checkName(kind, req.params.ref)
-          : (await entryNamed(resources, kind, req.params.ref)).name
+      const current =
+        force && kind === 'connection' ? null : await entryNamed(resources, kind, req.params.ref)
+      const name = current?.name ?? checkName(kind, req.params.ref)
+      const expectedRevision =
+        kind === 'connection' && current ? (current.revision ?? '') : undefined
       const remove = async () => {
         if (!force) {
           const ids =
@@ -273,7 +274,7 @@ export function registerEntryRoutes(
               : await registry.idsNaming(name, req.account)
           if (ids.length > 0) throw inUse(name, ids)
         }
-        await resources.deleteEntry(kind, name)
+        await resources.deleteEntry(kind, name, expectedRevision)
       }
       if (kind === 'connection') await registry.changingConnections([name], remove, true)
       else await remove()

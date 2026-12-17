@@ -5730,9 +5730,11 @@ paths:
       operationId: delete_entry_v1_connections__ref__delete
       summary: Delete connection
       description: |
-        Delete the connection and its stored credentials. A saved reference or
-        a live binding returns `409` unless you set `force=true`. Forced deletion
-        leaves credentials already loaded by running clients in use.
+        Delete the connection and its stored credentials. A normal deletion
+        returns `409` if a workspace uses the connection or another request
+        updates or replaces it during the usage check. Inspect the current
+        connection before retrying. Forced deletion (`force=true`) targets
+        the name and leaves credentials already loaded by running clients in use.
         Wait for any pending binding to finish before deleting a connection,
         even with `force=true`.
       tags: [Connections]

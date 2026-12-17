@@ -41,6 +41,17 @@ import type {
 const POLICY = 'policy'
 const TEMPLATE = 'template'
 
+function checkRevision(
+  kind: EntryKind,
+  current: Fields,
+  expected: string | undefined,
+  operation: string,
+): void {
+  if (kind === 'connection' && expected !== undefined && (current.revision ?? '') !== expected) {
+    throw new ResourceError('conflict', `connection changed during ${operation}`)
+  }
+}
+
 function validateSavedConnection(
   kind: string,
   fields: Fields,
@@ -207,13 +218,7 @@ export class RecordResourceStore implements ResourceStore {
   updateEntry(kind: EntryKind, input: EntryInput): Promise<Entry> {
     return this.serial(async () => {
       const current = await this.entryRecord(kind, input.name)
-      if (
-        kind === 'connection' &&
-        input.expectedRevision !== undefined &&
-        (current.revision ?? '') !== input.expectedRevision
-      ) {
-        throw new ResourceError('conflict', 'connection changed during update')
-      }
+      checkRevision(kind, current, input.expectedRevision, 'update')
       if (
         kind === 'connection' &&
         (current.type !== input.type || sortedJson(current.fields) !== sortedJson(input.fields))
@@ -265,9 +270,10 @@ export class RecordResourceStore implements ResourceStore {
     }
   }
 
-  deleteEntry(kind: EntryKind, name: string): Promise<void> {
+  deleteEntry(kind: EntryKind, name: string, expectedRevision?: string): Promise<void> {
     return this.serial(async () => {
-      await this.entryRecord(kind, name)
+      const current = await this.entryRecord(kind, name)
+      checkRevision(kind, current, expectedRevision, 'deletion')
       await this.sealer.wipe(kind, name)
       await this.records.remove(kind, name)
     })

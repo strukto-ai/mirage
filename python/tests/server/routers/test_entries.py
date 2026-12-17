@@ -245,6 +245,34 @@ async def test_rotation_cannot_overwrite_a_recreated_connection(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["rotated", "recreated"])
+async def test_delete_cannot_remove_a_changed_connection(
+    client, store, monkeypatch, change
+):
+    original = EntryInput("work", "github", {}, {"token": "first"})
+    replacement = EntryInput("work", "github", {}, {"token": "replacement"})
+    await store.create_entry("connection", original)
+    remove = store.delete_entry
+
+    async def change_before_delete(kind, name, *args, **kwargs):
+        if change == "recreated":
+            await remove(kind, name)
+            await store.create_entry(kind, replacement)
+        else:
+            await store.update_entry(kind, replacement)
+        await remove(kind, name, *args, **kwargs)
+
+    monkeypatch.setattr(store, "delete_entry", change_before_delete)
+    refused = await client.delete("/v1/connections/work")
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "conflict"
+    assert "replacement" not in refused.text
+    assert (await store.reveal_entry("connection", "work")).sealed == {
+        "token": "replacement"
+    }
+
+
+@pytest.mark.asyncio
 async def test_connections_refuse_pointers_and_unpinned_destinations(client):
     https = "https://example.com/mcp"
     pointer = {"from": "aws", "ref": "box", "key": "token"}

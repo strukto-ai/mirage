@@ -70,12 +70,22 @@ class ResourceStore(ABC):
         """
 
     @abstractmethod
-    async def delete_entry(self, kind: EntryKind, name: str) -> None:
-        """Delete an entry and wipe its sealed values.
+    async def delete_entry(
+        self,
+        kind: EntryKind,
+        name: str,
+        *,
+        expected_revision: str | None = None,
+    ) -> None:
+        """Check the revision and wipe sealed values under one lock.
 
         Args:
             kind (EntryKind): the entry's kind.
             name (str): its name.
+            expected_revision (str | None): revision seen before checking usage.
+
+        Raises:
+            ResourceError: ``conflict`` if the connection changed before deletion.
         """
 
     @abstractmethod
