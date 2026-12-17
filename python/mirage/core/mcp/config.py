@@ -150,7 +150,8 @@ class MCPConfig(BaseModel):
 
 class MCPMountConfig(MCPConfig):
     """An MCP server mounted as files: the server, reached by its URL,
-    and what the mount shows of it.
+    and what the mount shows of it. A mount runs no command, so it takes
+    no ``command``, ``args`` or ``machine``.
 
     Args:
         url (str): the server's streamable-HTTP endpoint.
@@ -161,6 +162,9 @@ class MCPMountConfig(MCPConfig):
 
     url: str
     """The server's Streamable HTTP endpoint."""
+    command: None = None
+    args: None = None
+    machine: None = None
     view: Literal["all", "skills"] = "all"
     """What the mount shows: `all`, the `resources/` and `skills/`
     directories; `skills`, only the skills, each at the mount's root."""
