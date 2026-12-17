@@ -685,8 +685,8 @@ def cli_pages(
     it or leads to a descendant it allows, so a group's own options stay
     documented; a page lists only the children leading to an allowed
     one. A node the profile allows answers ``--help`` for what is under
-    it, so it stops there, but for a child built with no ``--help``,
-    which keeps its page.
+    it, so it stops there, but for a child whose ``--help`` would not
+    answer (``answers_help``), which keeps its page.
 
     Args:
         head (str): the CLI's installed name.
@@ -716,8 +716,32 @@ def cli_pages(
         ).rstrip()
         pages.append(f"## `{name}`\n\n{fenced(help_text, 'text')}")
     for child, found in children:
-        pages.extend(found[1:] if helps and child.add_help else found)
+        skip = helps and answers_help(
+            (*words, child.name), child, session, registry
+        )
+        pages.extend(found[1:] if skip else found)
     return pages
+
+
+def answers_help(
+    words: tuple[str, ...],
+    node: CommandSpec,
+    session: SessionState,
+    registry: MountRegistry,
+) -> bool:
+    """Whether ``<words> --help`` shows ``node``'s help page: it is built
+    with help and the profile lets that line run, flags read as
+    execution reads them.
+
+    Args:
+        words (tuple[str, ...]): the CLI's name and the verbs to ``node``.
+        node (CommandSpec): the subcommand.
+        session (SessionState): the session the skill is for.
+        registry (MountRegistry): the workspace's live CLI registry.
+    """
+    return node.add_help and allowed(
+        session, registry, session.cwd, (*words, "--help")
+    )
 
 
 def help_route(
@@ -728,7 +752,7 @@ def help_route(
 ) -> bool | None:
     """Whether ``node`` leads to a subcommand the profile lets run; None
     when ``--help`` would not answer on the way to one: at ``node`` or at
-    a subcommand under it, which has none or the profile refuses.
+    a subcommand under it.
 
     Args:
         words (tuple[str, ...]): the CLI's name and the verbs to ``node``.
@@ -739,19 +763,16 @@ def help_route(
     if not node.subcommands:
         if not allowed(session, registry, session.cwd, words, node=True):
             return False
-        return True if node.add_help else None
-    found = [
-        help_route((*words, child.name), child, session, registry)
-        for child in node.subcommands
-    ]
-    if None in found:
-        return None
-    if not any(found):
-        return False
-    answers = node.add_help and allowed(
-        session, registry, session.cwd, words, node=True
-    )
-    return True if answers else None
+    else:
+        found = [
+            help_route((*words, child.name), child, session, registry)
+            for child in node.subcommands
+        ]
+        if None in found:
+            return None
+        if not any(found):
+            return False
+    return True if answers_help(words, node, session, registry) else None
 
 
 def cli_index(

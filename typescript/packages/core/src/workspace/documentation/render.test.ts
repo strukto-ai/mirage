@@ -729,6 +729,18 @@ describe('skillMd', () => {
     expect(skill).not.toContain('tool (')
   })
 
+  it('keeps the pages where the profile refuses --help', async () => {
+    const ws = new Workspace(
+      { '/': [new RAMVFS(), MountMode.WRITE] },
+      { profiles: { default: SessionProfile({ commands: { drv: { about: { '-*': 'deny' } } } }) } },
+    )
+    ws.registerCli('drv', drive())
+    expect((await ws.shell('drv about --help')).exitCode).not.toBe(0)
+    const skill = await ws.skillMd()
+    expect(skill).toContain('## `drv about`')
+    expect(skill).not.toContain('drv (')
+  })
+
   it('keeps the pages where a deeper subcommand takes no --help', async () => {
     const ws = new Workspace({ '/': [new RAMVFS(), MountMode.WRITE] })
     ws.registerCli(

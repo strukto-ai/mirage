@@ -514,7 +514,7 @@ export function vfsMd(registry: MountRegistry, session: SessionState): string {
  * descendant it allows, so a group's own options stay documented; a page lists
  * only the children leading to an allowed one. A node the profile allows
  * answers `--help` for what is under it, so it stops there, but for a child
- * built with no `--help`, which keeps its page.
+ * whose `--help` would not answer (`answersHelp`), which keeps its page.
  */
 export function cliPages(
   head: string,
@@ -541,16 +541,31 @@ export function cliPages(
     const text = nodeHelp(name, new Spec({ ...init, subcommands: kept }), style).trimEnd()
     pages.push(`## \`${name}\`\n\n${fenced(text, 'text')}`)
   }
-  for (const [child, found] of children)
-    pages.push(...(helps && child.addHelp ? found.slice(1) : found))
+  for (const [child, found] of children) {
+    const skip = helps && answersHelp([...words, child.name], child, session, registry)
+    pages.push(...(skip ? found.slice(1) : found))
+  }
   return pages
+}
+
+/**
+ * Whether `<words> --help` shows `node`'s help page: it is built with help
+ * and the profile lets that line run, flags read as execution reads them.
+ * Mirrors Python's `answers_help`.
+ */
+function answersHelp(
+  words: readonly string[],
+  node: CommandSpec,
+  session: SessionState,
+  registry: MountRegistry,
+): boolean {
+  return node.addHelp && allowed(session, registry, session.cwd, [...words, '--help'])
 }
 
 /**
  * Whether `node` leads to a subcommand the profile lets run; null when
  * `--help` would not answer on the way to one: at `node` or at a subcommand
- * under it, which has none or the profile refuses. Mirrors Python's
- * `help_route`.
+ * under it. Mirrors Python's `help_route`.
  */
 function helpRoute(
   words: readonly string[],
@@ -560,15 +575,14 @@ function helpRoute(
 ): boolean | null {
   if (node.subcommands.length === 0) {
     if (!allowed(session, registry, session.cwd, words, false, true)) return false
-    return node.addHelp ? true : null
+  } else {
+    const found = node.subcommands.map((child) =>
+      helpRoute([...words, child.name], child, session, registry),
+    )
+    if (found.includes(null)) return null
+    if (!found.includes(true)) return false
   }
-  const found = node.subcommands.map((child) =>
-    helpRoute([...words, child.name], child, session, registry),
-  )
-  if (found.includes(null)) return null
-  if (!found.includes(true)) return false
-  const answers = node.addHelp && allowed(session, registry, session.cwd, words, false, true)
-  return answers ? true : null
+  return answersHelp(words, node, session, registry) ? true : null
 }
 
 /**

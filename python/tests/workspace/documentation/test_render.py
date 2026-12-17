@@ -874,6 +874,19 @@ async def test_skill_md_keeps_the_pages_of_a_cli_with_a_child_that_takes_no_help
 
 
 @pytest.mark.asyncio
+async def test_skill_md_keeps_the_pages_where_the_profile_refuses_help():
+    ws = Workspace(
+        {"/": (RAMVFS(), MountMode.WRITE)},
+        profiles={"default": {"commands": {"drv": {"about": {"-*": "deny"}}}}},
+    )
+    ws.register_cli("drv", drive())
+    assert (await ws.shell("drv about --help")).exit_code != 0
+    skill = await ws.skill_md()
+    assert "## `drv about`" in skill
+    assert "drv (" not in skill
+
+
+@pytest.mark.asyncio
 async def test_skill_md_keeps_the_pages_where_a_deeper_subcommand_takes_no_help():
     ws = Workspace({"/": (RAMVFS(), MountMode.WRITE)})
     ws.register_cli(
