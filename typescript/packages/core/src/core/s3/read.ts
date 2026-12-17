@@ -112,7 +112,9 @@ export async function read(
  * Several objects' bytes, line windows or stats, `BATCH_READS` requests at a
  * time, as `BaseVFS.readMany` asks, fetching no byte a row does not keep. A
  * whole read HEADs every object first, then GETs, in the order asked, those
- * whose sizes fit in what is left of `inlineBytes`. A line window reserves
+ * whose sizes fit in what is left of `inlineBytes`; with no bound, which the
+ * mount sends when its listings size every file within the batch, it GETs
+ * each object at once. A line window reserves
  * `LINE_WINDOW` bytes of it before a ranged GET from the end it needs, and
  * gives back what the lines do not keep. A stat is a HEAD; a key it finds no
  * object at is left to the ordinary lookup, since most are directories (`ls`).
@@ -185,13 +187,17 @@ export async function* readMany(
     return firstLines === 0 ? null : await missing(path, key)
   }
 
-  const whole = async ({ path, key, meta }: Found): Promise<FileRead | null> => {
+  const whole = async (
+    path: PathSpec,
+    key: string,
+    expected: number | null,
+  ): Promise<FileRead | MissingPathError | null> => {
     try {
       const resp = (await conn.send(
         new conn.mod.GetObjectCommand({ Bucket: config.bucket, Key: key }),
       )) as GetResponse
       const size = resp.ContentLength ?? null
-      if (size !== meta.size) {
+      if (size === null || (expected !== null && size !== expected)) {
         ;(resp.Body as { destroy?: () => void } | undefined)?.destroy?.()
         return null
       }
@@ -199,6 +205,7 @@ export async function* readMany(
       if (data.byteLength !== size) return null
       return { path, data, stat: objectStat(rawPathOf(path), metaOf(resp, size)) }
     } catch (err) {
+      if (isNotFound(err)) return await missing(path, key)
       return leave(path, err)
     }
   }
@@ -265,6 +272,16 @@ export async function* readMany(
       }
       return
     }
+    if (left === null) {
+      const unsized = async (path: PathSpec): Promise<FileRead | MissingPathError | null> => {
+        const key = keyOf(path)
+        return key === null ? null : await whole(path, key, null)
+      }
+      for await (const row of boundedMapStream(() => each(requested), unsized, BATCH_READS)) {
+        if (row !== null) yield row
+      }
+      return
+    }
     const found = new Map<string, Found>()
     for await (const row of boundedMapStream(() => each(requested), head, BATCH_READS)) {
       if (row instanceof MissingPathError) yield row
@@ -276,7 +293,8 @@ export async function* readMany(
       const size = item?.meta.size ?? null
       if (item !== undefined && size !== null && reserved(size)) fitting.push(item)
     }
-    for await (const row of boundedMapStream(() => each(fitting), whole, BATCH_READS)) {
+    const sized = ({ path, key, meta }: Found) => whole(path, key, meta.size)
+    for await (const row of boundedMapStream(() => each(fitting), sized, BATCH_READS)) {
       if (row !== null) yield row
     }
   } finally {

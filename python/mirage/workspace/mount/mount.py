@@ -3216,7 +3216,8 @@ class MountEntry:
         not sent when they answer every one. A whole read leaves out a
         file the stored listings size past what is left of the bytes the
         batch keeps, which the VFS is told (``inline_bytes``) when its
-        ``read_many`` takes them.
+        ``read_many`` takes them; once the listings size every file sent
+        within them, it is told no bound, since none can be dropped.
 
         Args:
             paths (list[str]): admitted virtual files.
@@ -3229,6 +3230,7 @@ class MountEntry:
         rows_only = first_lines == 0
         room = memory_room()
         inline_bytes = limit if room is None else min(limit, room)
+        bound: int | None = inline_bytes
 
         async def collect() -> list[FileEntry | MissingPathError] | None:
             hook = self.vfs.read_many
@@ -3238,7 +3240,7 @@ class MountEntry:
                 first_lines=first_lines,
                 last_lines=last_lines,
                 **(
-                    {"inline_bytes": inline_bytes}
+                    {"inline_bytes": bound}
                     if names is None or "inline_bytes" in names
                     else {}
                 ),
@@ -3257,14 +3259,17 @@ class MountEntry:
                         del scopes[path]
             elif whole:
                 left = inline_bytes
+                listed = True
                 for path, scope in list(scopes.items()):
                     size = await self._listed_size(scope)
                     if size is None:
-                        continue
-                    if size > left:
+                        listed = False
+                    elif size > left:
                         del scopes[path]
                     else:
                         left -= size
+                if listed:
+                    bound = None
             if not scopes:
                 return None
             return await self._framed(collect)
