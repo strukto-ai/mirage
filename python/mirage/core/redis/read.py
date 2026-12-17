@@ -104,11 +104,13 @@ async def read_many(
     fetching no byte a row does not keep: their stats (``key_stats``),
     then, for the files those size within what is left of
     ``inline_bytes``, either their bytes (``RedisStore.get_files``) or a
-    ``LINE_WINDOW`` slice from the end a line window needs
-    (``RedisStore.get_ranges``). The second is not sent when nothing
-    fits, and a stat needs only the first. A path that holds no bytes
-    (an empty file, a directory, a missing or misplaced name) is left to
-    the ordinary lookup, which tells them apart.
+    ``LINE_WINDOW`` slice from the end a line window needs, with the
+    value's length read in the same step (``RedisStore.get_windows``); a
+    file whose length changed since its stat is left out. The second is
+    not sent when nothing fits, and a stat needs only the first. A path
+    that holds no bytes (an empty file, a directory, a missing or
+    misplaced name) is left to the ordinary lookup, which tells them
+    apart.
 
     Args:
         accessor (RedisAccessor): Redis accessor.
@@ -144,23 +146,20 @@ async def read_many(
     if not chosen:
         return
     names = [key for _, key, _ in chosen]
-    found: list[bytes | None] = (
-        list(
-            await accessor.store.get_files(
-                names,
-                max(stat.size or 0 for _, _, stat in chosen),
-                inline_bytes,
-            )
+    if whole:
+        found = await accessor.store.get_files(
+            names, max(stat.size or 0 for _, _, stat in chosen), inline_bytes
         )
-        if whole
-        else list(
-            await accessor.store.get_ranges(
-                names,
-                0 if first_lines is not None else -LINE_WINDOW,
-                LINE_WINDOW,
-            )
+    else:
+        windows = await accessor.store.get_windows(
+            names, 0 if first_lines is not None else -LINE_WINDOW, LINE_WINDOW
         )
-    )
+        found = [
+            data if length == stat.size else None
+            for (_, _, stat), (length, data) in zip(
+                chosen, windows, strict=True
+            )
+        ]
     for (path, _, stat), data in zip(chosen, found, strict=True):
         size = stat.size or 0
         if data is None or len(data) != (

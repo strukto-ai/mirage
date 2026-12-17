@@ -15,6 +15,7 @@
 import {
   KEY_BATCH,
   READ_FILES_SCRIPT,
+  READ_WINDOWS_SCRIPT,
   SCAN_COUNT,
   TRUNCATE_SCRIPT,
 } from '@struktoai/mirage-core/vfs/redis/constants'
@@ -363,14 +364,22 @@ export class UpstashRedisStore implements RedisStoreLike {
     return reply.map((item) => (item === null ? null : decodeBase64(expectString(item, 'EVAL'))))
   }
 
-  async getRanges(paths: readonly string[], offset: number, size: number): Promise<Uint8Array[]> {
+  async getWindows(
+    paths: readonly string[],
+    offset: number,
+    size: number,
+  ): Promise<[number, Uint8Array][]> {
     if (paths.length === 0) return []
-    const end = offset + size - 1
-    const raws = await this.pipeline(
-      paths.map((p) => ['GETRANGE', this.fk(p), offset, end]),
+    const keys = paths.map((p) => this.fk(p))
+    const reply = await this.command(
+      ['EVAL', READ_WINDOWS_SCRIPT, keys.length, ...keys, offset, offset + size - 1],
       true,
     )
-    return raws.map((raw) => decodeBase64(expectString(raw ?? null, 'GETRANGE')))
+    if (!Array.isArray(reply)) throw new Error('upstash: EVAL did not answer an array')
+    return reply.map((item) => {
+      const [length, data] = Array.isArray(item) ? item : []
+      return [Number(length), decodeBase64(expectString(data ?? null, 'EVAL'))]
+    })
   }
 
   async getFileRange(

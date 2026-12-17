@@ -14,6 +14,7 @@
 
 import {
   READ_FILES_SCRIPT,
+  READ_WINDOWS_SCRIPT,
   SCAN_COUNT,
   TRUNCATE_SCRIPT,
 } from '@struktoai/mirage-core/vfs/redis/constants'
@@ -135,7 +136,11 @@ export class RedisStore implements RedisStoreLike {
    * @param offset first byte to read
    * @param size how many bytes, or null for the rest
    */
-  async getRanges(paths: readonly string[], offset: number, size: number): Promise<Uint8Array[]> {
+  async getWindows(
+    paths: readonly string[],
+    offset: number,
+    size: number,
+  ): Promise<[number, Uint8Array][]> {
     if (paths.length === 0) return []
     const c = await this.client()
     const mod = (await import('redis')) as unknown as {
@@ -143,13 +148,21 @@ export class RedisStore implements RedisStoreLike {
     }
     const typed = c as unknown as {
       withTypeMapping: (m: Record<number, unknown>) => {
-        getRange: (k: string, s: number, e: number) => Promise<Buffer>
+        eval: (
+          script: string,
+          options: { keys: string[]; arguments: string[] },
+        ) => Promise<[number, Buffer][]>
       }
     }
-    const reader = typed.withTypeMapping({ [mod.RESP_TYPES.BLOB_STRING]: Buffer })
-    const end = offset + size - 1
-    const raws = await Promise.all(paths.map((p) => reader.getRange(this.fk(p), offset, end)))
-    return raws.map((raw) => new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength))
+    const mapping: Record<number, unknown> = { [mod.RESP_TYPES.BLOB_STRING]: Buffer }
+    const replies = await typed.withTypeMapping(mapping).eval(READ_WINDOWS_SCRIPT, {
+      keys: paths.map((p) => this.fk(p)),
+      arguments: [String(offset), String(offset + size - 1)],
+    })
+    return replies.map(([length, raw]) => [
+      length,
+      new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength),
+    ])
   }
 
   async getFileRange(

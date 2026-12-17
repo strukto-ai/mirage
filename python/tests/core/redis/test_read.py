@@ -353,6 +353,29 @@ async def test_batch_windows_read_ranges_of_large_values(batch_store):
 
 
 @pytest.mark.asyncio
+async def test_batch_windows_leave_out_a_file_changed_since_its_stat(
+    batch_store, monkeypatch
+):
+    edge = b"x" * LINE_WINDOW
+    await batch_store.set_file("/edge.log", edge)
+    windows = batch_store.get_windows
+
+    async def grown(paths: list[str], offset: int, size: int) -> list:
+        await batch_store.set_file("/edge.log", edge + b"y\n")
+        return await windows(paths, offset, size)
+
+    monkeypatch.setattr(batch_store, "get_windows", grown)
+    tail = await _rows(
+        batch_store,
+        ["edge.log", "a.txt"],
+        last_lines=1,
+        inline_bytes=2 * LINE_WINDOW,
+    )
+    assert "/edge.log" not in tail
+    assert tail["/a.txt"].data == b"a3\n"
+
+
+@pytest.mark.asyncio
 async def test_batch_reads_only_whole_files_that_fit(batch_store):
     rows = await _rows(
         batch_store, ["a.txt", "big.log", "b.txt"], inline_bytes=14

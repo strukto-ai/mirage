@@ -19,6 +19,7 @@ from typing import cast
 
 from mirage.vfs.redis.constants import (
     READ_FILES_SCRIPT,
+    READ_WINDOWS_SCRIPT,
     SCAN_COUNT,
     TRUNCATE_SCRIPT,
 )
@@ -139,13 +140,14 @@ class RedisStore:
             for data in replies
         ]
 
-    async def get_ranges(
+    async def get_windows(
         self, paths: list[str], offset: int, size: int
-    ) -> list[bytes]:
-        """The same byte window of each file ``paths`` names, in one
-        pipeline: ``size`` bytes from ``offset``, which counts back from
-        the end when negative. ``GETRANGE`` answers empty bytes for a
-        missing key, so a caller tells files apart before asking.
+    ) -> list[tuple[int, bytes]]:
+        """Each file's length and the same byte window of it, in one
+        round trip that reads both together (``READ_WINDOWS_SCRIPT``), so
+        the length describes the bytes: ``size`` bytes from ``offset``,
+        which counts back from the end when negative. A missing key
+        answers length 0.
 
         Args:
             paths (list[str]): mount-relative paths of the files.
@@ -154,14 +156,22 @@ class RedisStore:
         """
         if not paths:
             return []
-        end = offset + size - 1
-        async with self._client.pipeline(transaction=False) as pipe:
-            for path in paths:
-                pipe.getrange(self._fk(path), offset, end)
-            replies = await pipe.execute()
+        replies = await cast(
+            "Awaitable[list[list[int | bytes | str]]]",
+            self._client.eval(
+                READ_WINDOWS_SCRIPT,
+                len(paths),
+                *(self._fk(p) for p in paths),
+                offset,
+                offset + size - 1,
+            ),
+        )
         return [
-            data if isinstance(data, bytes) else str(data).encode()
-            for data in replies
+            (
+                int(length),
+                data if isinstance(data, bytes) else str(data).encode(),
+            )
+            for length, data in replies
         ]
 
     async def get_file_range(

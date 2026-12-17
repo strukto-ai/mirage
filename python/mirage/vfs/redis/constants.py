@@ -47,3 +47,16 @@ for i, key in ipairs(KEYS) do
 end
 return out
 """
+
+# Each key's length and one byte window of its value, read together so the
+# length describes the bytes: ARGV[1] and ARGV[2] are the window's first and
+# last byte, counted from the end when negative.
+READ_WINDOWS_SCRIPT = """
+local first = tonumber(ARGV[1])
+local last = tonumber(ARGV[2])
+local out = {}
+for i, key in ipairs(KEYS) do
+    out[i] = {redis.call('STRLEN', key), redis.call('GETRANGE', key, first, last)}
+end
+return out
+"""

@@ -95,14 +95,16 @@ export async function batchRead(
 
 /**
  * Several files' bytes, line windows or stats, as `BaseVFS.readMany` asks, in
- * two round trips whatever their number, fetching no byte a row does not keep:
- * their stats (`keyStats`), then, for the files those size within what is left
- * of `inlineBytes`, either their bytes (`RedisStoreLike.getFiles`) or a
- * `LINE_WINDOW` slice from the end a line window needs
- * (`RedisStoreLike.getRanges`). The second is not sent when nothing fits, and
- * a stat needs only the first. A path that holds no bytes (an empty file, a
- * directory, a missing or misplaced name) is left to the ordinary lookup,
- * which tells them apart. Mirrors Python's `read_many`.
+ * two round trips whatever their number (the Worker store sends one more per
+ * 500 keys), fetching no byte a row does not keep: their stats (`keyStats`),
+ * then, for the files those size within what is left of `inlineBytes`, either
+ * their bytes (`RedisStoreLike.getFiles`) or a `LINE_WINDOW` slice from the end
+ * a line window needs, with the value's length read in the same step
+ * (`RedisStoreLike.getWindows`); a file whose length changed since its stat is
+ * left out. The second is not sent when nothing fits, and a stat needs only the
+ * first. A path that holds no bytes (an empty file, a directory, a missing or
+ * misplaced name) is left to the ordinary lookup, which tells them apart.
+ * Mirrors Python's `read_many`.
  */
 export async function* readMany(
   accessor: RedisAccessor,
@@ -138,13 +140,20 @@ export async function* readMany(
   const names = chosen.map(({ key }) => key)
   let largest = 0
   for (const { stat } of chosen) largest = Math.max(largest, stat.size ?? 0)
-  const found: readonly (Uint8Array | null)[] = whole
-    ? await accessor.store.getFiles(names, largest, inlineBytes ?? null)
-    : await accessor.store.getRanges(
-        names,
-        firstLines !== undefined ? 0 : -LINE_WINDOW,
-        LINE_WINDOW,
-      )
+  let found: readonly (Uint8Array | null)[]
+  if (whole) {
+    found = await accessor.store.getFiles(names, largest, inlineBytes ?? null)
+  } else {
+    if (accessor.store.getWindows === undefined) return
+    const windows = await accessor.store.getWindows(
+      names,
+      firstLines !== undefined ? 0 : -LINE_WINDOW,
+      LINE_WINDOW,
+    )
+    found = windows.map(([length, data], i) =>
+      length === (chosen[i]?.stat.size ?? null) ? data : null,
+    )
+  }
   for (const [i, { path, stat }] of chosen.entries()) {
     const size = stat.size ?? 0
     const data = found[i] ?? null

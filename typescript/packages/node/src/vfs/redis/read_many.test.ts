@@ -93,27 +93,67 @@ describe.skipIf(REDIS_URL === undefined)('Redis batch reads', () => {
     expect(answered).toBeGreaterThan(0)
   })
 
+  const spec = (key: string): PathSpec =>
+    new PathSpec({ virtual: `/${key}`, directory: `/${key}`, vfsPath: key })
+
+  async function read(
+    vfs: RedisVFS,
+    keys: string[],
+    options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
+  ): Promise<Map<string, string>> {
+    const stream = await vfs.readMany(keys.map(spec), options)
+    if (stream === null) throw new Error('the mount declined the batch')
+    const found = new Map<string, string>()
+    for await (const row of stream) found.set(row.path.virtual, DEC.decode(row.data))
+    return found
+  }
+
   it('reads line windows of large values by range', async () => {
     const vfs = new RedisVFS({ url: REDIS_URL ?? '', keyPrefix })
-    const spec = (key: string): PathSpec =>
-      new PathSpec({ virtual: `/${key}`, directory: `/${key}`, vfsPath: key })
-    const read = async (
-      keys: string[],
-      options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
-    ): Promise<Map<string, string>> => {
-      const stream = await vfs.readMany(keys.map(spec), options)
-      if (stream === null) throw new Error('the mount declined the batch')
-      const found = new Map<string, string>()
-      for await (const row of stream) found.set(row.path.virtual, DEC.decode(row.data))
-      return found
+    try {
+      const head = await read(vfs, ['a.txt', 'big.log'], {
+        firstLines: 1,
+        inlineBytes: LINE_WINDOW + (FILES['a.txt']?.byteLength ?? 0),
+      })
+      expect(head.get('/big.log')).toBe('line 000000\n')
+      expect(head.get('/a.txt')).toBe('a1\n')
+      const tail = await read(vfs, ['big.log'], { lastLines: 1, inlineBytes: LINE_WINDOW })
+      expect(tail.get('/big.log')).toBe('line 004095\n')
+    } finally {
+      await vfs.close()
     }
-    const head = await read(['a.txt', 'big.log'], {
-      firstLines: 1,
-      inlineBytes: LINE_WINDOW + (FILES['a.txt']?.byteLength ?? 0),
-    })
-    expect(head.get('/big.log')).toBe('line 000000\n')
-    expect(head.get('/a.txt')).toBe('a1\n')
-    const tail = await read(['big.log'], { lastLines: 1, inlineBytes: LINE_WINDOW })
-    expect(tail.get('/big.log')).toBe('line 004095\n')
+  })
+
+  it('leaves out a window whose file changed since its stat', async () => {
+    const edge = ENC.encode('x'.repeat(LINE_WINDOW))
+    await store.setFile('/edge.log', edge)
+    const vfs = new RedisVFS({ url: REDIS_URL ?? '', keyPrefix })
+    const windows = vfs.store.getWindows.bind(vfs.store)
+    vfs.store.getWindows = async (paths, offset, size) => {
+      await store.setFile('/edge.log', ENC.encode(`${'x'.repeat(LINE_WINDOW)}y\n`))
+      return windows(paths, offset, size)
+    }
+    try {
+      const tail = await read(vfs, ['edge.log', 'a.txt'], {
+        lastLines: 1,
+        inlineBytes: 2 * LINE_WINDOW,
+      })
+      expect(tail.has('/edge.log')).toBe(false)
+      expect(tail.get('/a.txt')).toBe('a3\n')
+    } finally {
+      await vfs.close()
+      await store.delFile('/edge.log')
+    }
+  })
+
+  it('declines line windows when the store reads none', async () => {
+    const vfs = new RedisVFS({ url: REDIS_URL ?? '', keyPrefix })
+    try {
+      Object.defineProperty(vfs.store, 'getWindows', { value: undefined })
+      expect(await vfs.readMany([spec('a.txt'), spec('b.txt')], { lastLines: 1 })).toBeNull()
+      expect(await vfs.readMany([spec('a.txt'), spec('b.txt')], { firstLines: 0 })).not.toBeNull()
+    } finally {
+      await vfs.close()
+    }
   })
 })

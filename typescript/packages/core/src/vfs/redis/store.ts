@@ -54,12 +54,17 @@ export interface RedisStoreLike {
     room: number | null,
   ): Promise<(Uint8Array | null)[]>
   /**
-   * The same byte window of each file `paths` names, in one round trip: `size`
-   * bytes from `offset`, which counts back from the end when negative. GETRANGE
-   * answers empty bytes for a missing key, so a caller tells files apart before
-   * asking.
+   * Each file's length and the same byte window of it, in one round trip that
+   * reads both together (`READ_WINDOWS_SCRIPT`), so the length describes the
+   * bytes: `size` bytes from `offset`, which counts back from the end when
+   * negative. A missing key answers length 0. Optional: a store without it
+   * gets no batched line windows.
    */
-  getRanges(paths: readonly string[], offset: number, size: number): Promise<Uint8Array[]>
+  getWindows?(
+    paths: readonly string[],
+    offset: number,
+    size: number,
+  ): Promise<[number, Uint8Array][]>
   /** A byte window, or null when the file is absent; a null `size` reads to the end. */
   getFileRange(path: string, offset: number, size: number | null): Promise<Uint8Array | null>
   setFile(path: string, data: Uint8Array): Promise<void>
