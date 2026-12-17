@@ -122,7 +122,7 @@ export function seedDocs(st: GwsState, entries: JsonObj[]): void {
     // Through the Drive table because the documentId IS the Drive file id,
     // which is what makes a seeded doc findable the one way an agent can
     // find one.
-    const item = createDriveItem(st, name, DOC_MIME, [], Buffer.alloc(0), st.nextId('doc'))
+    const item = createDriveItem(st, name, DOC_MIME, [], Buffer.alloc(0))
     const doc = st.docs.get(item.id)
     if (doc === undefined) throw new ResetBodyError(`doc ${item.id} was not auto-linked`)
     const declared = asObjArr(entry.tabs)
@@ -148,14 +148,7 @@ export function seedForms(st: GwsState, entries: JsonObj[]): void {
     // Through the Drive table for the same reason forms.create is: the
     // formId IS the Drive file id, and a seeded form has to be findable
     // the one way an agent can find one.
-    const item = createDriveItem(
-      st,
-      documentTitle,
-      FORM_MIME,
-      [],
-      Buffer.alloc(0),
-      st.nextId('form'),
-    )
+    const item = createDriveItem(st, documentTitle, FORM_MIME, [], Buffer.alloc(0))
     const form: FormDoc = {
       formId: item.id,
       title,

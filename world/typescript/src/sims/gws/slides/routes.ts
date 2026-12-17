@@ -15,7 +15,7 @@
 import { route } from '../wire/route.ts'
 import type { RouteOpts } from '../wire/route.ts'
 import type { Route } from '../../../engine/index.ts'
-import { createDriveItem } from '../drive/item.ts'
+import { createDriveItem, isWellFormedId } from '../drive/item.ts'
 import { asObj, asObjArr } from '../wire/json.ts'
 import { SLIDE_MIME } from '../wire/mime.ts'
 import { NOT_FOUND, googleError, idVerbOf, ok, unknownRoute } from '../wire/reply.ts'
@@ -38,14 +38,22 @@ export function slidesRoutes(): Route[] {
         // real API takes it, so a case can pin the shape of a real Drive id:
         // [A-Za-z0-9_-], which can hold the `__` a mount's filename uses.
         const given = typeof body.presentationId === 'string' ? body.presentationId : ''
+        if (given !== '' && !isWellFormedId(given)) {
+          return googleError(400, 'Invalid presentation id.', 'INVALID_ARGUMENT')
+        }
         // A taken id is refused, as files.create refuses a pinned one, and a
         // minted id steps over one a caller pinned, so neither replaces a file.
-        if (given !== '' && ctx.db.files.has(given)) {
+        if (given !== '' && (ctx.db.files.has(given) || ctx.db.drives.has(given))) {
           return googleError(409, 'A presentation with that id already exists.', 'ALREADY_EXISTS')
         }
-        let id = given
-        while (id === '' || ctx.db.files.has(id)) id = ctx.db.nextId('pres')
-        const item = createDriveItem(ctx.db, title, SLIDE_MIME, [], Buffer.alloc(0), id)
+        const item = createDriveItem(
+          ctx.db,
+          title,
+          SLIDE_MIME,
+          [],
+          Buffer.alloc(0),
+          given === '' ? undefined : given,
+        )
         const pres = ctx.db.presentations.get(item.id)
         if (pres === undefined) return NOT_FOUND
         return ok(fmtPresentation(pres, item.id))

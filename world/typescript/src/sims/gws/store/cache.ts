@@ -13,38 +13,21 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { Db } from './client.ts'
-import type { Rows } from './save.ts'
+import { numberDriveRows } from './save.ts'
+import type { Flushed } from './save.ts'
 import type { GwsState } from './state.ts'
 
-// One tenant's loaded world, kept between requests, because `loadState` reads
-// 25 tables to rebuild what the previous request already had in hand. Measured
-// across the five core-facet gws targets: 123s of loadState against 1.0s of
-// handler work.
-//
-// Two boundaries make it safe. Only `wire/route.ts` reads through here, so
-// `loadState` and `saveState` stay pure functions of the rows and the seed
-// path still reads the file -- `afterRows` runs against a tenant the engine has
-// just cleared, and answering that from a cached world would hand the reset
-// back what it was replacing. And the key is the run's CLIENT, not its name,
-// so a closed or recreated run loses its world with no eviction hook, and two
-// Runtimes in one process cannot reach each other's worlds even when they name
-// the same run and tenant.
+// Key by the run's connection, so a closed or replaced run loses its worlds.
+// Seeding reads SQLite directly, never the world a reset is replacing.
 interface Cached {
   world: GwsState | undefined
   // The rows the last flush of `world` wrote, which the next flush diffs
   // against. Set only beside the world that produced them and cleared with
   // it, so a world that came from `loadState` flushes whole once.
-  flushed: Rows | undefined
-  // Bumped by every drop, and by a write installing what it flushed.
-  //
-  // A read does not join the run's write queue (`Router.run`), so one that
-  // misses can still be inside `loadState` when a /reset drops this entry, or
-  // when a write that missed alongside it flushes its own copy. Installing
-  // what it read would put an older world over a newer one -- and since the
-  // next write flushes whatever is cached, those newer rows would be erased
-  // from SQLite too. The request still answers from its own snapshot, as every
-  // request did before this cache; what must not happen is that snapshot
-  // outliving the request.
+  flushed: Flushed | undefined
+  needsNumbering: boolean
+  // A load overtaken by a reset or write may still answer its caller but
+  // must never reinstall that older world over a newer one.
   generation: number
 }
 
@@ -58,7 +41,7 @@ function entry(db: Db, tenant: string): Cached {
   }
   let row = live.get(tenant)
   if (row === undefined) {
-    row = { world: undefined, flushed: undefined, generation: 0 }
+    row = { world: undefined, flushed: undefined, needsNumbering: false, generation: 0 }
     live.set(tenant, row)
   }
   return row
@@ -80,9 +63,10 @@ export async function withState(
   return world
 }
 
-export function installFlushed(db: Db, tenant: string, st: GwsState, rows: Rows): void {
+export function installFlushed(db: Db, tenant: string, st: GwsState, rows: Flushed): void {
   const row = entry(db, tenant)
   row.world = st
+  row.needsNumbering = rows.full ? false : row.needsNumbering || rows.needsNumbering
   row.flushed = rows
   row.generation += 1
 }
@@ -101,7 +85,7 @@ export function dropTenants(db: Db, tenants: readonly string[]): void {
   for (const tenant of tenants) dropState(db, tenant)
 }
 
-export function flushedRows(db: Db, tenant: string): Rows | undefined {
+export function flushedRows(db: Db, tenant: string): Flushed | undefined {
   const row = WORLDS.get(db)?.get(tenant)
   return row?.world === undefined ? undefined : row.flushed
 }
@@ -109,4 +93,24 @@ export function flushedRows(db: Db, tenant: string): Rows | undefined {
 // The selftest's window onto what a request would be handed. No route reads it.
 export function cachedState(db: Db, tenant: string): GwsState | undefined {
   return WORLDS.get(db)?.get(tenant)?.world
+}
+
+// This flag belongs to the committed rows, so dropState must leave it alone.
+export function prepareRows(db: Db, tenant?: string): void {
+  const live = WORLDS.get(db)
+  if (live === undefined) return
+  if (tenant !== undefined) {
+    const row = live.get(tenant)
+    if (row === undefined || !row.needsNumbering) return
+    numberDriveRows(db, tenant)
+    row.world?.renumberFiles()
+    row.needsNumbering = false
+    return
+  }
+  for (const [name, row] of live) {
+    if (!row.needsNumbering) continue
+    numberDriveRows(db, name)
+    row.world?.renumberFiles()
+    row.needsNumbering = false
+  }
 }

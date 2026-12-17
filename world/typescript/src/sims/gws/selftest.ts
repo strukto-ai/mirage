@@ -27,9 +27,11 @@ import { cachedState, dropState, flushedRows, withState } from './store/cache.ts
 import { loadState } from './store/load.ts'
 import { TABLES, buildRows, saveState } from './store/save.ts'
 
+import { ROOT_ID } from './drive/parents.ts'
+import { asStr } from './wire/json.ts'
 import { parseDriveQuery, matchQuery } from './drive/query.ts'
 import { createDriveItem } from './drive/item.ts'
-import { SLIDE_MIME } from './wire/mime.ts'
+import { FOLDER_MIME, SLIDE_MIME } from './wire/mime.ts'
 import { pdfOf, pdfText } from './drive/pdf.ts'
 import { matchesQ } from './calendar/event.ts'
 import { gmailQuery } from './gmail/query.ts'
@@ -959,6 +961,196 @@ async function gridRangesHttp(at: string): Promise<void> {
     'sheets(data(rowData(values(formattedValu))))',
   ])
     eq(`fields: ${wrong} is a 400`, (await get(`fields=${encodeURIComponent(wrong)}`)).status, 400)
+}
+
+async function driveListingHttp(at: string): Promise<void> {
+  const base = `${at}/_run/drivelisting`
+  const send = (path: string, method: string, body?: JsonValue): ReturnType<typeof api> =>
+    api(`${base}${path}`, 't1', {
+      method,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+  const create = async (path: string, body: JsonValue): Promise<string> => {
+    const result = await send(path, 'POST', body)
+    assert.equal(result.status, 200, `create ${path}`)
+    const id = asStr(obj(result.body).id)
+    assert.ok(id, `id from ${path}`)
+    return id
+  }
+  const files = '/drive/v3/files'
+  const under = (parent: string): string => `'${parent}' in parents`
+  const list = async (q: string, extra: Record<string, string> = {}) => {
+    const query = new URLSearchParams({
+      q,
+      fields: 'files(id),nextPageToken',
+      ...extra,
+    })
+    const result = await send(`${files}?${query.toString()}`, 'GET')
+    assert.equal(result.status, 200, q)
+    const body = obj(result.body)
+    return { ids: field(body.files, 'id'), token: asStr(body.nextPageToken) }
+  }
+  const patch = async (id: string, body: JsonValue, query = ''): Promise<void> => {
+    const result = await send(`${files}/${id}${query}`, 'PATCH', body)
+    assert.equal(result.status, 200, `patch ${id}${query}`)
+  }
+
+  assert.equal(await reset(base, { tenants: ['t1'], epoch: EPOCH }), 200)
+  const a = await create(files, { name: 'A', mimeType: FOLDER_MIME })
+  const b = await create(files, { name: 'B', mimeType: FOLDER_MIME })
+  const team = await create('/drive/v3/drives', { name: 'Team' })
+  assert.deepEqual(
+    await list(under(ROOT_ID), { includeItemsFromAllDrives: 'true' }),
+    await list(under('root')),
+    'both root spellings exclude the shared drive root',
+  )
+
+  const stamp = { modifiedTime: '2026-01-01T00:00:00Z' }
+  const first = await create(files, { name: 'same', parents: [a] })
+  const second = await create(files, { name: 'same', parents: [a] })
+  await patch(first, stamp)
+  await patch(second, stamp)
+  const bmp = await create(files, { name: '\ue000', parents: [a] })
+  const astral = await create(files, { name: '😀', parents: [b] })
+  const batched = `(${under(a)} or ${under(b)} or ${under(a)}) and trashed = false`
+  const orderBy = 'name'
+  assert.deepEqual(
+    await list(batched, { orderBy, pageSize: '2' }),
+    { ids: [first, second], token: '2' },
+    'equally named siblings retain the id tie break',
+  )
+  assert.deepEqual(
+    await list(batched, { orderBy, pageSize: '2', pageToken: '2' }),
+    { ids: [bmp, astral], token: undefined },
+    'the parent union deduplicates and sorts by Unicode code point',
+  )
+  assert.deepEqual(
+    (await list(`(${under('absent')} or name = 'same') and not (${under(b)})`, { orderBy })).ids,
+    [first, second],
+  )
+  const invalid = new URLSearchParams({ q: `${under('absent')} and unknown = 'value'` })
+  assert.equal((await send(`${files}?${invalid.toString()}`, 'GET')).status, 400)
+  for (const badOrder of ['toString', '__proto__']) {
+    const query = new URLSearchParams({ q: batched, orderBy: badOrder })
+    assert.equal((await send(`${files}?${query.toString()}`, 'GET')).status, 400)
+  }
+
+  // Retyping a folder that still has a child folder must not bypass cycle checks.
+  const outer = await create(files, { name: 'Outer', mimeType: FOLDER_MIME })
+  const inner = await create(files, { name: 'Inner', mimeType: FOLDER_MIME, parents: [outer] })
+  assert.equal(
+    (
+      await api(`${base}/upload/drive/v3/files/${outer}?uploadType=media`, 't1', {
+        method: 'PATCH',
+        body: 'now a blob',
+        headers: { 'Content-Type': 'text/plain' },
+      })
+    ).status,
+    200,
+  )
+  assert.equal((await send(`${files}/${outer}?addParents=${inner}`, 'PATCH', {})).status, 400)
+  assert.equal((await send(`${files}/${outer}`, 'DELETE')).status, 204)
+
+  await patch(first, { trashed: true })
+  assert.deepEqual((await list(`${under(a)} and trashed = true`)).ids, [first])
+  await patch(first, { trashed: false }, `?addParents=${team}`)
+  assert.deepEqual((await list(under(team))).ids, [])
+  assert.deepEqual((await list(under(team), { corpora: 'drive', driveId: team })).ids, [first])
+  assert.deepEqual((await list(`${under(a)} and name = 'same'`)).ids, [second])
+  await patch(first, { name: 'renamed' }, `?addParents=${b}`)
+  assert.deepEqual(
+    (await list("name = 'renamed'")).ids,
+    [first],
+    'name-only discovery sees a rename',
+  )
+
+  const changes = '/drive/v3/changes'
+  const start = await send(`${changes}/startPageToken`, 'GET')
+  const token = asStr(obj(start.body).startPageToken)
+  assert.ok(token)
+  assert.equal((await send(`${files}/${b}`, 'DELETE')).status, 204)
+  const removed = await send(`${changes}?pageToken=${token}&fields=changes(fileId)`, 'GET')
+  assert.deepEqual(field(obj(removed.body).changes, 'fileId'), [b, astral, first])
+  assert.deepEqual((await list(under(b))).ids, [])
+  assert.deepEqual((await list("name = 'renamed'")).ids, [])
+}
+
+async function drivePersistenceHttp(at: string): Promise<void> {
+  const base = `${at}/_run/store`
+  const files = `${base}/drive/v3/files`
+  const runs = `${at}/_world/runs`
+  const rows = `${base}/_world/rows/driveFiles`
+  const t = 't1'
+  assert.equal(await reset(base, { tenants: [t], epoch: EPOCH }), 200)
+  const first = String(obj((await post(files, t, { name: 'first' })).body).id)
+  const kept = String(obj((await post(files, t, { name: 'kept' })).body).id)
+  assert.equal((await api(`${files}/${first}`, t, { method: 'DELETE' })).status, 204)
+  const snapshot = await api(`${runs}/store/snapshot`, t)
+  assert.equal(snapshot.status, 200)
+  assert.equal((await post(`${runs}/restored/load`, t, snapshot.body)).status, 200)
+  assert.deepEqual(await fileNames(`${at}/_run/restored`, t), ['kept'])
+  const restored = await api(`${at}/_run/restored/_world/rows/driveFiles`, t)
+  assert.deepEqual(
+    arr(obj(restored.body).rows).map((r) => obj(r).seq),
+    [1],
+  )
+
+  const next = String(obj((await post(files, t, { name: 'next' })).body).id)
+  const reader = { role: 'reader', type: 'user', emailAddress: 'reader@example.com' }
+  assert.equal(obj((await post(`${files}/${next}/permissions`, t, reader)).body).id, 'perm0001')
+  // Create a sequence gap immediately before cloning, with no intervening rows read.
+  assert.equal((await api(`${files}/${kept}`, t, { method: 'DELETE' })).status, 204)
+  assert.equal((await post(`${runs}/store/clone`, t, { run: 'copy' })).status, 201)
+  for (const table of ['driveFiles', 'driveParents', 'revisions', 'permissions']) {
+    const cloned = await api(`${at}/_run/copy/_world/rows/${table}`, t)
+    const seqs = arr(obj(cloned.body).rows).map((r) => obj(r).seq)
+    assert.deepEqual(
+      seqs,
+      seqs.map((_, i) => i + 1),
+      `clone normalizes ${table} seq`,
+    )
+  }
+  const saved = arr(obj((await api(rows, t)).body).rows).map(obj)
+  assert.deepEqual(
+    saved.map((r) => [r.id, r.name, r.seq]),
+    [[next, 'next', 1]],
+  )
+  const patch = await api(`${rows}?id=${next}`, t, {
+    method: 'PATCH',
+    body: JSON.stringify({ name: 'patched' }),
+  })
+  assert.deepEqual(patch.body, { changed: 1 })
+  assert.deepEqual(await fileNames(base, t), ['patched'])
+  assert.deepEqual(await fileNames(`${at}/_run/copy`, t), ['next'])
+
+  // Malformed Unicode pinned ids are refused rather than colliding in SQLite UTF-8.
+  const goodId = 'id-\ufffd'
+  assert.equal((await post(files, t, { id: goodId, name: 'good' })).status, 200)
+  assert.equal((await post(files, t, { id: 'id-\ud800', name: 'bad' })).status, 400)
+  assert.equal(
+    (await post(`${base}/v1/presentations`, t, { presentationId: 'pres-\ud800', title: 'bad' }))
+      .status,
+    400,
+  )
+  assert.equal((await api(`${files}/${encodeURIComponent(goodId)}`, t)).status, 200)
+  assert.equal(
+    (await api(`${files}/${encodeURIComponent(goodId)}`, t, { method: 'DELETE' })).status,
+    204,
+  )
+
+  const permissions = `${files}/${next}/permissions`
+  const gone = String(obj((await post(files, t, { name: 'temp' })).body).id)
+  await post(files, t, { name: 'committed' })
+  assert.equal((await api(`${files}/${gone}`, t, { method: 'DELETE' })).status, 204)
+  // Converting the role to a string throws after the permission id was minted.
+  assert.equal((await post(permissions, t, { role: { toString: null } })).status, 500)
+  assert.deepEqual(
+    arr(obj((await api(rows, t)).body).rows).map((r) => obj(r).seq),
+    [1, 2],
+  )
+  assert.deepEqual(await fileNames(base, t), ['patched', 'committed'])
+  assert.equal(obj((await post(permissions, t, reader)).body).id, 'perm0002')
+  check('Drive writes survive snapshot, clone, rows and handler rollback', true)
 }
 
 async function driveMoveHttp(at: string): Promise<void> {
@@ -1904,6 +2096,8 @@ async function main(): Promise<void> {
     await compatibilityHttp(at)
     await gridRangesHttp(at)
     await driveMoveHttp(at)
+    await driveListingHttp(at)
+    await drivePersistenceHttp(at)
     await driveLinksHttp(at)
     await draftsHttp(at)
     await gmailHistoryHttp(at)
@@ -2237,11 +2431,8 @@ async function main(): Promise<void> {
       const db = home.runtime.pool.sql(DEFAULT_RUN)
       const T = DEFAULT_TENANT
 
-      // Way two: a write handler that THROWS mutated in place and flushed
-      // nothing. Asserted on the cache rather than a later response: the one
-      // write route that can be made to throw from outside (`multipart/mixed`
-      // with no boundary=) parses before it mints, so nothing observable
-      // changes and a response-level check would pass either way.
+      // A malformed MIME boundary throws before minting. Check eviction
+      // directly, alongside the mid-mutation throw in drivePersistenceHttp.
       await api(`${at2}/drive/v3/files`, T)
       check('a read left a world cached', cachedState(db, T) !== undefined)
       const headless = Buffer.from(
@@ -2298,13 +2489,12 @@ async function main(): Promise<void> {
       await home.close()
     }
 
-    // ---- a write flushes a diff, and the diff stores the world
+    // ---- incremental Drive flushes and row-diffed non-Drive flushes
     //
-    // Every write after the first diffs against the rows the previous flush
-    // wrote (store/save.ts). After each kind of write, the world SQLite gives
-    // back must render the rows of the world the cache answers from. An early
-    // file's new revision renumbers every later revision, and a delete every
-    // later file, which is the case where only `seq` moves.
+    // After the first normalizing flush, Drive writes apply table-level deltas
+    // (restoring contiguous `seq` on `beforeSqlRead`) and other tables diff
+    // against the prior flush (store/save.ts). After each kind of write, the
+    // normalized rows in SQLite must match what a full rewrite would write.
     const diffed = await start(gwsSim, { fixtureRoot: FIXTURES })
     try {
       const base = diffed.endpoint
@@ -2326,6 +2516,7 @@ async function main(): Promise<void> {
                 : v,
         )
       const agree = (label: string): void => {
+        gwsSim.beforeSqlRead?.(db, T)
         const world = cachedState(db, T)
         const built = world === undefined ? undefined : buildRows(T, world)
         const want: [string, string[]][] = []
@@ -2410,6 +2601,198 @@ async function main(): Promise<void> {
         },
       )
       await agree('a doc, a sheet and its cells')
+
+      // Verify incremental writes do not rewrite untouched revisions or file rows.
+      db.exec(`
+        CREATE TEMP TABLE write_counts (op TEXT NOT NULL);
+        CREATE TEMP TRIGGER count_file_ins AFTER INSERT ON DriveFile BEGIN INSERT INTO write_counts VALUES ('file_ins'); END;
+        CREATE TEMP TRIGGER count_file_del AFTER DELETE ON DriveFile BEGIN INSERT INTO write_counts VALUES ('file_del'); END;
+        CREATE TEMP TRIGGER count_parent_ins AFTER INSERT ON DriveParent BEGIN INSERT INTO write_counts VALUES ('parent_ins'); END;
+        CREATE TEMP TRIGGER count_rev_ins AFTER INSERT ON Revision BEGIN INSERT INTO write_counts VALUES ('rev_ins'); END;
+        CREATE TEMP TRIGGER count_rev_del AFTER DELETE ON Revision BEGIN INSERT INTO write_counts VALUES ('rev_del'); END;
+        CREATE TEMP TRIGGER count_perm_ins AFTER INSERT ON Permission BEGIN INSERT INTO write_counts VALUES ('perm_ins'); END;
+      `)
+      const counts = (): Record<string, number> => {
+        const out: Record<string, number> = {}
+        for (const row of db
+          .prepare('SELECT op, COUNT(*) AS n FROM write_counts GROUP BY op')
+          .all() as { op: string; n: number }[]) {
+          out[row.op] = row.n
+        }
+        db.exec('DELETE FROM write_counts')
+        return out
+      }
+      const revTarget = await upload('v0')
+      for (let i = 1; i <= 5; i += 1) {
+        await api(`${base}/upload/drive/v3/files/${revTarget}?uploadType=media`, T, {
+          method: 'PATCH',
+          body: `v${String(i)}`,
+          headers: { 'Content-Type': 'text/plain' },
+        })
+      }
+      assert.deepEqual(counts(), { file_ins: 6, file_del: 5, parent_ins: 1, rev_ins: 6 })
+      await api(`${base}/drive/v3/files/${revTarget}`, T, {
+        method: 'PATCH',
+        body: JSON.stringify({ name: 'meta-only' }),
+      })
+      assert.deepEqual(counts(), { file_ins: 1, file_del: 1 })
+      await post(`${base}/drive/v3/files/${revTarget}/permissions`, T, {
+        role: 'reader',
+        type: 'user',
+        emailAddress: 'counted@example.com',
+      })
+      assert.deepEqual(counts(), { perm_ins: 1 })
+      assert.equal(
+        (await api(`${base}/drive/v3/files/${revTarget}/revisions/nope`, T, { method: 'DELETE' }))
+          .status,
+        404,
+      )
+      assert.deepEqual(counts(), {})
+      assert.equal(
+        (
+          await api(`${base}/drive/v3/files/${revTarget}/revisions/${revTarget}-r2`, T, {
+            method: 'DELETE',
+          })
+        ).status,
+        204,
+      )
+      assert.deepEqual(counts(), { rev_del: 1 })
+      // Uploading after deleting an intermediate revision mints a fresh revision id.
+      assert.equal(
+        (
+          await api(`${base}/upload/drive/v3/files/${revTarget}?uploadType=media`, T, {
+            method: 'PATCH',
+            body: 'v6-after-delete',
+            headers: { 'Content-Type': 'text/plain' },
+          })
+        ).status,
+        200,
+      )
+      assert.deepEqual(counts(), { file_ins: 1, file_del: 1, rev_ins: 1 })
+      const reloadedRev = (await loadState(db, T)).files.get(revTarget)
+      assert.equal(reloadedRev?.content.toString('utf8'), 'v6-after-delete')
+      assert.equal(reloadedRev?.revisions.at(-1)?.id, `${revTarget}-r7`)
+      // Large numeric revision suffixes must increment accurately past MAX_SAFE_INTEGER.
+      const bigFile = createDriveItem(
+        cachedState(db, T)!,
+        'big-rev',
+        'text/plain',
+        [],
+        Buffer.from('hi'),
+      )
+      bigFile.revisions[0]!.id = `${bigFile.id}-r9007199254740992`
+      await saveState(db, T, cachedState(db, T)!, flushedRows(db, T), true)
+      dropState(db, T)
+      assert.equal(
+        (
+          await api(`${base}/upload/drive/v3/files/${bigFile.id}?uploadType=media`, T, {
+            method: 'PATCH',
+            body: 'hi-2',
+            headers: { 'Content-Type': 'text/plain' },
+          })
+        ).status,
+        200,
+      )
+      assert.equal(
+        (await loadState(db, T)).files.get(bigFile.id)?.revisions.at(-1)?.id,
+        `${bigFile.id}-r9007199254740993`,
+      )
+      assert.equal(
+        (await api(`${base}/drive/v3/files/${bigFile.id}`, T, { method: 'DELETE' })).status,
+        204,
+      )
+      // Pinned ids matching a generator prefix must not be overwritten by shared-drive or slides creation.
+      assert.equal(
+        (await post(`${base}/drive/v3/files`, T, { id: 'drive0001', name: 'pinned' })).status,
+        200,
+      )
+      assert.equal(
+        (await post(`${base}/drive/v3/files`, T, { id: 'pres0001', name: 'pinned-pres' })).status,
+        200,
+      )
+      const slideCreated = await post(`${base}/v1/presentations`, T, { title: 'Deck' })
+      assert.equal(slideCreated.status, 200)
+      assert.notEqual(obj(slideCreated.body).presentationId, 'pres0001')
+      assert.equal(
+        (await api(`${base}/drive/v3/files/pres0001`, T, { method: 'DELETE' })).status,
+        204,
+      )
+      assert.equal(
+        (
+          await api(`${base}/upload/drive/v3/files/drive0001?uploadType=media`, T, {
+            method: 'PATCH',
+            body: 'pinned-body',
+            headers: { 'Content-Type': 'text/plain' },
+          })
+        ).status,
+        200,
+      )
+      assert.equal(
+        (
+          await post(`${base}/drive/v3/files/drive0001/permissions`, T, {
+            role: 'reader',
+            type: 'user',
+            emailAddress: 'pinned@example.com',
+          })
+        ).status,
+        200,
+      )
+      const sharedDrive = await post(`${base}/drive/v3/drives`, T, { name: 'Team' })
+      assert.equal(sharedDrive.status, 200)
+      assert.notEqual(obj(sharedDrive.body).id, 'drive0001')
+      const pinnedReloaded = (await loadState(db, T)).files.get('drive0001')
+      assert.equal(pinnedReloaded?.name, 'pinned')
+      assert.equal(pinnedReloaded?.content.toString('utf8'), 'pinned-body')
+      // Same-flush remove + recreate must clear prior child rows rather than resurrecting them.
+      const cached = cachedState(db, T)
+      assert.ok(cached)
+      const prevFlushed = flushedRows(db, T)
+      assert.ok(prevFlushed)
+      cached.removeFile('drive0001')
+      const replaced = createDriveItem(
+        cached,
+        'recreated',
+        FOLDER_MIME,
+        [],
+        Buffer.alloc(0),
+        'drive0001',
+      )
+      const nextFlushed = await saveState(db, T, cached, prevFlushed, true)
+      assert.ok(nextFlushed.needsNumbering)
+      const replacedReloaded = (await loadState(db, T)).files.get(replaced.id)
+      assert.equal(replacedReloaded?.name, 'recreated')
+      assert.deepEqual(replacedReloaded?.revisions, [])
+      assert.deepEqual(replacedReloaded?.permissions, [])
+      dropState(db, T)
+      assert.equal((await api(`${base}/drive/v3/files/drive0001`, T)).status, 200)
+      assert.equal((await api(`${base}/drive/v3/files/generateIds?count=2`, T)).status, 200)
+      assert.equal(flushedRows(db, T)?.needsNumbering, false)
+      counts()
+      await agree('counted incremental revision, metadata and permission writes')
+      db.exec(`
+        DROP TRIGGER count_file_ins;
+        DROP TRIGGER count_file_del;
+        DROP TRIGGER count_parent_ins;
+        DROP TRIGGER count_rev_ins;
+        DROP TRIGGER count_rev_del;
+        DROP TRIGGER count_perm_ins;
+        DROP TABLE write_counts;
+      `)
+
+      const prior = await upload('survives')
+      const before = await loadState(db, T)
+      db.exec(`CREATE TEMP TRIGGER refuse_file BEFORE INSERT ON DriveFile
+               BEGIN SELECT RAISE(ABORT, 'refused by test'); END`)
+      const failed = await api(`${base}/upload/drive/v3/files/${prior}?uploadType=media`, T, {
+        method: 'PATCH',
+        body: 'must roll back',
+        headers: { 'Content-Type': 'text/plain' },
+      })
+      db.exec('DROP TRIGGER refuse_file')
+      assert.equal(failed.status, 500)
+      assert.deepEqual(buildRows(T, await loadState(db, T)), buildRows(T, before))
+      assert.equal((await api(`${base}/drive/v3/files/${prior}?alt=media`, T)).body, 'survives')
+      check('a failed incremental transaction preserves prior writes and counters', true)
     } finally {
       await diffed.close()
     }
@@ -2673,6 +3056,9 @@ async function testSharedWorld(): Promise<void> {
     assert.deepEqual(await names(ana), ['Budget', 'Diary', 'Plans'])
     assert.deepEqual(await names(ben), ['Budget', 'Plans'], 'a folder shares what is in it')
     assert.deepEqual(await names(eve), [])
+    const children = '/drive/v3/files?q=' + encodeURIComponent("'fol' in parents")
+    assert.deepEqual(field((await as(ben, 'GET', children)).body.files, 'name'), ['Budget'])
+    assert.deepEqual(field((await as(eve, 'GET', children)).body.files, 'name'), [])
     assert.equal((await as(ben, 'GET', '/drive/v3/files/own')).status, 404)
     const orphan = await as(integ, 'GET', '/drive/v3/files/orphan?fields=ownedByMe')
     assert.equal(orphan.body.ownedByMe, true, "an ownerless file is the world's own account's")
@@ -2809,6 +3195,13 @@ async function testSharedWorld(): Promise<void> {
     assert.equal(root.body.ownedByMe, true, "My Drive is the caller's own")
     assert.deepEqual(field(root.body.owners, 'emailAddress'), [ben])
     assert.equal(obj(root.body.capabilities).canEdit, true)
+    const discovery = await as(ben, 'POST', '/drive/v3/files/doc/permissions', {
+      type: 'anyone',
+      role: 'reader',
+      allowFileDiscovery: true,
+    })
+    assert.equal(discovery.status, 200)
+    assert.deepEqual(field((await as(eve, 'GET', children)).body.files, 'name'), ['Budget'])
     process.stdout.write('gws shared world regressions passed\n')
   } finally {
     await home.close()

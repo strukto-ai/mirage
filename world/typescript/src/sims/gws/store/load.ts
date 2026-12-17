@@ -221,7 +221,7 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
       ...(row.driveId === null ? {} : { driveId: row.driveId }),
       ...(row.modifiedBy === null ? {} : { modifiedBy: row.modifiedBy }),
     }
-    st.files.set(item.id, item)
+    st.putFile(item)
   }
 
   // Flat rows back into the childTabs tree. Rows arrive in `seq` order, so
@@ -375,5 +375,7 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
   for (const row of contactGroups) {
     st.contactGroups.set(row.id, { name: row.name, updated: row.updated })
   }
+  st.syncRevisionOrder(revisions.at(-1)?.seq ?? 0)
+  st.clearDriveChanges()
   return st
 }

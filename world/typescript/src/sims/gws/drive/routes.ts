@@ -34,7 +34,7 @@ import {
   noContent,
 } from '../wire/reply.ts'
 import { among, demoteOwner, may, notAllowed } from './access.ts'
-import { createDriveItem, deleteTree, pushRevision } from './item.ts'
+import { createDriveItem, deleteTree, freshId, isWellFormedId, pushRevision } from './item.ts'
 import { exportFile, listFiles } from './list.ts'
 import {
   ROOT,
@@ -80,6 +80,8 @@ import type { GwsCtx } from '../wire/route.ts'
 // an in-segment verb matched no route rather than being read as an id.
 const ID: RouteOpts = { classes: { id: 'id' } }
 const ID_WRITE: RouteOpts = { classes: { id: 'id' }, write: true }
+const FILE_WRITE: RouteOpts = { write: true, driveFilesOnly: true }
+const ID_FILE_WRITE: RouteOpts = { classes: { id: 'id' }, write: true, driveFilesOnly: true }
 
 const DEFAULT_GENERATE_COUNT = 10
 const QUOTA_BYTES = 15 * 1024 * 1024 * 1024
@@ -212,7 +214,7 @@ function uploadPatch(ctx: GwsCtx): Reply {
   item.modifiedTime = ctx.db.now()
   item.version += 2
   item.originalFilename = item.name
-  pushRevision(item)
+  pushRevision(ctx.db, item)
   ctx.db.noteChange(item.id)
   return driveReply(ctx.query, fileResource(ctx.db, item), FILE, DEFAULTS.file)
 }
@@ -222,7 +224,10 @@ function createFile(ctx: GwsCtx): Reply {
   // A caller may pin the id to one handed out by files.generateIds,
   // which is the only reason that method is useful.
   const pinned = asStr(body.id)
-  if (pinned !== undefined && ctx.db.files.has(pinned)) {
+  if (pinned !== undefined && !isWellFormedId(pinned)) {
+    return googleError(400, 'Invalid file id.', 'INVALID_ARGUMENT')
+  }
+  if (pinned !== undefined && (ctx.db.files.has(pinned) || ctx.db.drives.has(pinned))) {
     return googleError(409, 'A file with that id already exists.', 'ALREADY_EXISTS')
   }
   const parents = bodyParents(body.parents) ?? []
@@ -263,11 +268,11 @@ function about(ctx: GwsCtx): Reply {
 
 function createDrive(ctx: GwsCtx): Reply {
   const name = asStr(asObj(ctx.json()).name) ?? 'Untitled drive'
-  const id = ctx.db.nextId('drive')
+  const id = freshId(ctx.db, 'drive')
   ctx.db.drives.set(id, { id, name })
   // The drive itself acts as its root folder.
   const root = createDriveItem(ctx.db, name, FOLDER_MIME, [], Buffer.alloc(0), id)
-  root.parents = []
+  ctx.db.setFileParents(root, [])
   root.driveId = id
   return driveReply(ctx.query, { kind: 'drive#drive', id, name }, DRIVE, DEFAULTS.drive)
 }
@@ -282,7 +287,10 @@ function patchDrive(ctx: GwsCtx): Reply {
     // touched only the drive record would leave the mounted tree showing the
     // old one.
     const root = ctx.db.files.get(drive.id)
-    if (root !== undefined) root.name = name
+    if (root !== undefined) {
+      ctx.db.markFileChanged(root.id)
+      root.name = name
+    }
   }
   return driveReply(
     ctx.query,
@@ -330,7 +338,7 @@ function patchFile(ctx: GwsCtx): Reply {
   )
   if (isReply(parents)) return parents
   const moved = parents[0] !== item.parents[0]
-  item.parents = parents
+  ctx.db.setFileParents(item, parents)
   if (moved) followParentDrive(ctx.db, item)
   const name = asStr(body.name)
   if (name !== undefined) {
@@ -413,6 +421,7 @@ function addPermission(ctx: GwsCtx): Reply {
     if (!may(ctx.db, item, 'owner')) return notAllowed(item.id)
     demoteOwner(ctx.db, item, email)
   }
+  ctx.db.markPermissionsChanged(item.id)
   item.permissions.push(permission)
   return driveReply(ctx.query, permissionResource(permission), PERMISSION, DEFAULTS.permission)
 }
@@ -427,11 +436,11 @@ function findPermission(ctx: GwsCtx): [DriveItem, Permission] | Reply {
 
 export function driveRoutes(): Route[] {
   return [
-    route('POST', '/upload/drive/v3/files', fieldsFirst(FILE, uploadCreate), { write: true }),
-    route('PATCH', '/upload/drive/v3/files/:id', fieldsFirst(FILE, uploadPatch), { write: true }),
+    route('POST', '/upload/drive/v3/files', fieldsFirst(FILE, uploadCreate), FILE_WRITE),
+    route('PATCH', '/upload/drive/v3/files/:id', fieldsFirst(FILE, uploadPatch), FILE_WRITE),
 
     route('GET', '/drive/v3/files', (ctx) => listFiles(ctx.db, ctx.query)),
-    route('POST', '/drive/v3/files', fieldsFirst(FILE, createFile), { write: true }),
+    route('POST', '/drive/v3/files', fieldsFirst(FILE, createFile), FILE_WRITE),
     route('GET', '/drive/v3/about', about),
 
     route('POST', '/drive/v3/drives', fieldsFirst(DRIVE, createDrive), { write: true }),
@@ -481,13 +490,13 @@ export function driveRoutes(): Route[] {
           {
             kind: 'drive#generatedIds',
             space: ctx.query.get('space') ?? 'drive',
-            ids: Array.from({ length: total }, () => ctx.db.nextId('f')),
+            ids: Array.from({ length: total }, () => freshId(ctx.db, 'f')),
           },
           GENERATED_IDS,
           DEFAULTS.generatedIds,
         )
       }),
-      { write: true },
+      FILE_WRITE,
     ),
     route(
       'DELETE',
@@ -501,7 +510,7 @@ export function driveRoutes(): Route[] {
         }
         return noContent()
       },
-      { write: true },
+      FILE_WRITE,
     ),
 
     route('GET', '/drive/v3/changes/startPageToken', (ctx) =>
@@ -516,7 +525,7 @@ export function driveRoutes(): Route[] {
       ),
     ),
     route('GET', '/drive/v3/changes', (ctx) => listChanges(ctx.db, ctx.query)),
-    route('POST', '/drive/v3/files/:id/copy', fieldsFirst(FILE, copyFile), { write: true }),
+    route('POST', '/drive/v3/files/:id/copy', fieldsFirst(FILE, copyFile), FILE_WRITE),
     route('GET', '/drive/v3/files/:id/export', (ctx) => {
       const item = fileOr404(ctx)
       if (isReply(item)) return item
@@ -551,14 +560,12 @@ export function driveRoutes(): Route[] {
       (ctx) => {
         const item = fileOr404(ctx)
         if (isReply(item)) return item
-        const before = item.revisions.length
-        item.revisions = item.revisions.filter((r) => r.id !== ctx.params.revisionId)
-        if (item.revisions.length === before) {
+        if (!ctx.db.removeRevision(item, ctx.params.revisionId ?? '')) {
           return googleError(404, 'Revision not found.', 'NOT_FOUND')
         }
         return noContent()
       },
-      { write: true },
+      FILE_WRITE,
     ),
     route('GET', '/drive/v3/files/:id/permissions', (ctx) => {
       const item = fileOr404(ctx)
@@ -573,9 +580,12 @@ export function driveRoutes(): Route[] {
         DEFAULTS.permissionList,
       )
     }),
-    route('POST', '/drive/v3/files/:id/permissions', fieldsFirst(PERMISSION, addPermission), {
-      write: true,
-    }),
+    route(
+      'POST',
+      '/drive/v3/files/:id/permissions',
+      fieldsFirst(PERMISSION, addPermission),
+      FILE_WRITE,
+    ),
     route('GET', '/drive/v3/files/:id/permissions/:permissionId', (ctx) => {
       const item = fileOr404(ctx)
       if (isReply(item)) return item
@@ -599,7 +609,10 @@ export function driveRoutes(): Route[] {
           if (!may(ctx.db, item, 'owner') || role !== 'owner') return notAllowed(item.id)
           demoteOwner(ctx.db, item, permission.emailAddress)
         }
-        if (role !== undefined) permission.role = role
+        if (role !== undefined) {
+          permission.role = role
+          ctx.db.markPermissionsChanged(item.id)
+        }
         return driveReply(
           ctx.query,
           permissionResource(permission),
@@ -607,7 +620,7 @@ export function driveRoutes(): Route[] {
           DEFAULTS.permission,
         )
       }),
-      { write: true },
+      FILE_WRITE,
     ),
     route(
       'DELETE',
@@ -617,10 +630,11 @@ export function driveRoutes(): Route[] {
         if (!Array.isArray(found)) return found
         // An owner's permission goes only by handing ownership on.
         if (found[1].role === 'owner') return notAllowed(found[0].id)
+        ctx.db.markPermissionsChanged(found[0].id)
         found[0].permissions = found[0].permissions.filter((p) => p.id !== ctx.params.permissionId)
         return noContent()
       },
-      { write: true },
+      FILE_WRITE,
     ),
 
     route(
@@ -639,7 +653,7 @@ export function driveRoutes(): Route[] {
       },
       ID,
     ),
-    route('PATCH', '/drive/v3/files/:id', fieldsFirst(FILE, patchFile), ID_WRITE),
+    route('PATCH', '/drive/v3/files/:id', fieldsFirst(FILE, patchFile), ID_FILE_WRITE),
     route(
       'DELETE',
       '/drive/v3/files/:id',
@@ -649,7 +663,7 @@ export function driveRoutes(): Route[] {
         deleteTree(ctx.db, item.id)
         return noContent()
       },
-      ID_WRITE,
+      ID_FILE_WRITE,
     ),
   ]
 }

@@ -106,6 +106,7 @@ export function makeRuntime(
     checkName('run', run)
     return router.enqueue(run, () => {
       if (!pool.has(run)) throw new NoRunError(`no run ${run}`)
+      sim.beforeSqlRead?.(pool.sql(run))
       return snapshotOf(sim.config.service, schema(), seedOf(run), state(run), pool.snapshot(run))
     })
   }
@@ -628,7 +629,8 @@ async function answer(
     return router.run(run, true, () => clockEndpoint(rt.state(run).of(tenant).clock, method, raw))
   }
   if (path === ROWS_PATH || path.startsWith(`${ROWS_PATH}/`)) {
-    return router.run(run, method !== 'GET', () =>
+    const writes = method !== 'GET' || rt.sim.beforeSqlRead !== undefined
+    return router.run(run, writes, () =>
       rowsEndpoint(rt, run, tenant, method, path, url.searchParams, raw),
     )
   }

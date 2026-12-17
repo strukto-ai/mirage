@@ -40,17 +40,36 @@ const KIND_OF_MIME: Readonly<Record<string, string>> = {
   [FORM_MIME]: 'form',
 }
 
-// A minted id no file holds yet: an editor API may have pinned one of the
-// same kind without advancing its counter.
-function freshId(st: GwsState, kind: string): string {
+// A minted id no file or shared drive holds yet: an API may have pinned one
+// of the same kind without advancing its counter.
+export function freshId(st: GwsState, kind: string): string {
   let id = st.nextId(kind)
-  while (st.files.has(id)) id = st.nextId(kind)
+  while (st.files.has(id) || st.drives.has(id)) id = st.nextId(kind)
   return id
 }
 
-export function pushRevision(item: DriveItem): void {
-  item.revisions.push({
-    id: `${item.id}-r${String(item.revisions.length + 1)}`,
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+
+export function isWellFormedId(value: string): boolean {
+  return !LONE_SURROGATE.test(value)
+}
+
+function nextRevisionSuffix(item: DriveItem): string {
+  const prefix = `${item.id}-r`
+  let max = BigInt(item.revisions.length)
+  for (const rev of item.revisions) {
+    if (!rev.id.startsWith(prefix)) continue
+    const suffix = rev.id.slice(prefix.length)
+    if (!/^\d+$/.test(suffix)) continue
+    const n = BigInt(suffix)
+    if (n > max) max = n
+  }
+  return (max + 1n).toString()
+}
+
+export function pushRevision(st: GwsState, item: DriveItem): void {
+  st.appendRevision(item, {
+    id: `${item.id}-r${nextRevisionSuffix(item)}`,
     modifiedTime: item.modifiedTime,
     md5Checksum: md5(item.content),
     mimeType: item.mimeType,
@@ -113,8 +132,8 @@ export function createDriveItem(
   item.modifiedTime = item.createdTime
   const parentDrive = st.files.get(item.parents[0] ?? '')?.driveId
   if (parentDrive !== undefined) item.driveId = parentDrive
-  if (blob) pushRevision(item)
-  st.files.set(item.id, item)
+  st.putFile(item)
+  if (blob) pushRevision(st, item)
   st.noteChange(item.id)
   autoLink(st, item)
   return item
@@ -130,12 +149,10 @@ export function deleteTree(st: GwsState, id: string): void {
     if (doomed.has(current)) continue
     const item = st.files.get(current)
     doomed.set(current, item === undefined ? undefined : audienceOf(st, item))
-    for (const child of st.files.values()) {
-      if (child.parents.includes(current)) pending.push(child.id)
-    }
+    for (const child of st.childrenInFileOrder(current)) pending.push(child.id)
   }
   for (const [current, audience] of doomed) {
-    st.files.delete(current)
+    st.removeFile(current)
     st.noteChange(current, audience)
     unlinkEntity(st, current)
   }

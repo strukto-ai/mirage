@@ -144,7 +144,8 @@ class QueryReader {
 export function parseDriveQuery(q: string): QueryExpression {
   const tokens: QueryToken[] = []
   let position = 0
-  while (position < q.trimEnd().length) {
+  const end = q.trimEnd().length
+  while (position < end) {
     QUERY_TOKEN.lastIndex = position
     const match = QUERY_TOKEN.exec(q)
     if (match === null) throw new Error(`invalid query at ${String(position)}`)
@@ -155,6 +156,32 @@ export function parseDriveQuery(q: string): QueryExpression {
     position = QUERY_TOKEN.lastIndex
   }
   return new QueryReader(tokens).parse()
+}
+
+/** The parent buckets that together cover every match, or none for an unbounded query. */
+export function candidateParentIds(query: QueryExpression): string[] {
+  const parents: string[] = []
+  collectParents(query, parents)
+  return parents
+}
+
+function collectParents(query: QueryExpression, parents: string[]): boolean {
+  switch (query.kind) {
+    case 'clause':
+      if (query.clause.field !== 'parents') return false
+      parents.push(storedParent(query.clause.value))
+      return true
+    case 'and':
+      return collectParents(query.left, parents) || collectParents(query.right, parents)
+    case 'or': {
+      const before = parents.length
+      if (collectParents(query.left, parents) && collectParents(query.right, parents)) return true
+      parents.length = before
+      return false
+    }
+    case 'not':
+      return false
+  }
 }
 
 export function matchQuery(st: GwsState, item: DriveItem, query: QueryExpression): boolean {

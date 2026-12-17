@@ -17,66 +17,133 @@ import { BYTES, bytes, counted, stmt, tablesOf, transaction } from '../../../eng
 import type { Table } from '../../../engine/index.ts'
 import type { Db } from './client.ts'
 import type { GwsState } from './state.ts'
-import type { DocTab } from './types.ts'
+import type { DocTab, Revision } from './types.ts'
 
-// The tenant's world, written back whole.
-//
-// The rows are always a function of the whole world rather than of what a
-// handler says it changed, for the reason stated on GwsState: a diff needs
-// every mutation site to declare itself, and a site that forgets is silent
-// until the NEXT request.
-//
-// What reaches SQLite is a diff against the rows the previous flush wrote,
-// when the caller still holds them. Rewriting every row cost each write the
-// whole world -- every file's content and every revision's -- so a battery
-// that creates files paid more for each one than for the last: 55ms an
-// upload and climbing, against 2ms for a read. The diff is computed from
-// those two whole-world row sets, so it inherits the property above rather
-// than trading it away, and the rows it leaves are the rows a rewrite would
-// have written.
-//
-// A table is diffed row by row only when loadState reads it back ORDER BY
-// seq under a natural key: there, a row deleted and inserted again lands in
-// the same place, and a row whose seq alone moved (inserting a revision
-// renumbers every later one) is renumbered in place instead of having its
-// content written again. Any other table -- read in storage order, or keyed
-// by an autoincrement no world names -- is rewritten whole when anything in
-// it changed, in the order a rewrite writes, so its storage order is the
-// rewrite's too.
-//
-// Writes are batched, which is only possible because no table
-// here is keyed by an autoincrement the next table has to read back. That is
-// what SheetCell naming its tab by (spreadsheet, sheetId) and SlideElement
-// naming its slide by (presentation, objectId) buy; see sims/gws/schema.sql.
-//
-// The whole flush runs in ONE transaction. A write handler that throws half
-// way is answered as a 500 either way, but without the transaction it would
-// also leave the tenant holding a world that is partly the new state and
-// partly nothing at all, which the next request would serve as if it were
-// real. Every statement is built first and the transaction runs them without
-// yielding: the run's node:sqlite connection is shared, so a read awaited in
-// the middle would run inside it and see half a world. Nothing checks a
-// row's parent as it is written, and a row that is deleted here and inserted
-// again in the same transaction is never missing
-// once it commits.
+// Only file order and the order of each file's children matter to loadState.
+// Deleting an early file therefore needn't rewrite every later file or BLOB.
+// Before control routes expose seq, restore the same contiguous numbering as
+// buildRows. Work from committed rows, even after a failed request evicted
+// the cached world.
+const FILE_KEYS = {
+  files: 'id',
+  parents: 'childId',
+  revisions: 'fileId',
+  permissions: 'fileId',
+} as const
+
+export function numberDriveRows(db: Db, tenant: string): void {
+  transaction(db, () => {
+    for (const [name, model] of TABLES) {
+      if (!isFileTable(name)) continue
+      const key = FILE_KEYS[name]
+      const table = quoted(model)
+      stmt(
+        db,
+        `WITH numbered AS MATERIALIZED (
+        SELECT r.rowid AS rid, row_number() OVER (ORDER BY f.seq, r.seq) AS position
+        FROM ${table} r JOIN DriveFile f ON f.tenant = r.tenant AND f.id = r.${key}
+        WHERE r.tenant = ?
+      )
+      UPDATE ${table} SET seq = numbered.position FROM numbered
+      WHERE ${table}.rowid = numbered.rid AND ${table}.seq != numbered.position`,
+      ).run(tenant)
+    }
+  })
+}
+
+function isFileTable(name: keyof Rows): name is keyof typeof FILE_KEYS {
+  return Object.hasOwn(FILE_KEYS, name)
+}
+
+// For Drive tables (`files`, `parents`, `revisions`, `permissions`) and
+// `changes`, an incremental flush populates only the delta written by that
+// request; those tables never pass through `diffTable`. Every other table holds
+// the full row set from the last flush so `diffTable` can compare against it.
+export interface Flushed {
+  rows: Rows
+  changeCount: number
+  full: boolean
+  needsNumbering: boolean
+}
+
+// The first flush normalizes fixture or raw rows. Subsequent writes apply
+// table-level Drive deltas (insert-only for new files, append/delete for
+// revisions, targeted updates for modified files, parents and permissions) and
+// append the change feed. The other tables retain the row diff for in-place
+// edits. Every statement runs together before the cache advances.
 export async function saveState(
   db: Db,
   tenant: string,
   st: GwsState,
-  flushed?: Rows,
-): Promise<Rows> {
-  const rows = buildRows(tenant, st)
+  flushed?: Flushed,
+  driveFilesOnly = false,
+): Promise<Flushed> {
+  const rows = buildRows(tenant, st, flushed, driveFilesOnly)
   const tables = tablesOf(db)
   const statements: Statement[] = []
+  let needsNumbering = false
   if (flushed === undefined) {
     // Every table cleared of the tenant, as statements of this transaction.
     for (const table of tables) statements.push(...remove(table, tenant, 'all'))
     for (const [name, model] of TABLES) statements.push(...insert(model, rows[name]))
   } else {
+    const delta = st.driveChanges()
+    needsNumbering =
+      delta.createdFiles.size > 0 ||
+      delta.replacedFiles.size > 0 ||
+      delta.removedFiles.size > 0 ||
+      delta.changedParents.size > 0 ||
+      delta.addedRevisions.size > 0 ||
+      delta.removedRevisions.length > 0 ||
+      delta.changedPermissions.size > 0
     const inserts: Statement[] = []
     for (const [name, model] of TABLES) {
+      if (name === 'files') {
+        const sql = `DELETE FROM ${quoted(model)} WHERE tenant = ? AND id = ?`
+        for (const id of delta.replacedFiles) statements.push({ sql, params: [tenant, id] })
+        for (const id of delta.updatedFiles) statements.push({ sql, params: [tenant, id] })
+        for (const id of delta.removedFiles) statements.push({ sql, params: [tenant, id] })
+        inserts.push(...insert(model, rows.files))
+        continue
+      }
+      if (name === 'parents') {
+        const sql = `DELETE FROM ${quoted(model)} WHERE tenant = ? AND childId = ?`
+        for (const id of delta.replacedFiles) statements.push({ sql, params: [tenant, id] })
+        for (const id of delta.changedParents) statements.push({ sql, params: [tenant, id] })
+        for (const id of delta.removedFiles) statements.push({ sql, params: [tenant, id] })
+        inserts.push(...insert(model, rows.parents))
+        continue
+      }
+      if (name === 'revisions') {
+        const deleteByFile = `DELETE FROM ${quoted(model)} WHERE tenant = ? AND fileId = ?`
+        for (const id of delta.replacedFiles) {
+          statements.push({ sql: deleteByFile, params: [tenant, id] })
+        }
+        for (const id of delta.removedFiles) {
+          statements.push({ sql: deleteByFile, params: [tenant, id] })
+        }
+        const deleteById = `DELETE FROM ${quoted(model)} WHERE tenant = ? AND fileId = ? AND id = ?`
+        for (const [fileId, revisionId] of delta.removedRevisions) {
+          statements.push({ sql: deleteById, params: [tenant, fileId, revisionId] })
+        }
+        inserts.push(...insert(model, rows.revisions))
+        continue
+      }
+      if (name === 'permissions') {
+        const sql = `DELETE FROM ${quoted(model)} WHERE tenant = ? AND fileId = ?`
+        for (const id of delta.replacedFiles) statements.push({ sql, params: [tenant, id] })
+        for (const id of delta.changedPermissions) statements.push({ sql, params: [tenant, id] })
+        for (const id of delta.removedFiles) statements.push({ sql, params: [tenant, id] })
+        inserts.push(...insert(model, rows.permissions))
+        continue
+      }
+      if (name === 'changes') {
+        inserts.push(...insert(model, rows.changes))
+        continue
+      }
+      if (rows[name] === flushed.rows[name]) continue
       const table = tableNamed(tables, model)
-      const change = diffTable(table, flushed[name], rows[name])
+      const change = diffTable(table, flushed.rows[name], rows[name])
       if (change === null) continue
       statements.push(...remove(table, tenant, change.gone), ...renumber(table, change.moved))
       inserts.push(...insert(model, change.put))
@@ -84,7 +151,14 @@ export async function saveState(
     statements.push(...inserts)
   }
   if (statements.length > 0) transact(db, statements)
-  return rows
+  if (flushed === undefined) st.renumberFiles()
+  st.clearDriveChanges()
+  return {
+    rows,
+    changeCount: st.changes.length,
+    full: flushed === undefined,
+    needsNumbering,
+  }
 }
 
 interface Statement {
@@ -477,10 +551,7 @@ export interface Rows {
 // `Buffer.concat` or a pooled allocation is a VIEW into a larger buffer, and
 // handing the driver the view without its offset would store the pool.
 //
-// The copy is kept per source buffer. Every flush builds the whole world's
-// rows and the diff compares them with the last flush's, so an unchanged
-// file used to cost a copy and a byte compare of its content on every write;
-// with the same copy it compares by reference. Handlers replace a buffer
+// The copy is kept per source buffer. Handlers replace a buffer
 // rather than writing into one, which is what makes the copy safe to keep.
 const COPIES = new WeakMap<Buffer, Uint8Array<ArrayBuffer>>()
 
@@ -500,7 +571,22 @@ function orNull(value: string | undefined): string | null {
   return value === undefined ? null : value
 }
 
-export function buildRows(tenant: string, st: GwsState): Rows {
+function editorFilesChanged(st: GwsState, before: Rows): boolean {
+  if (
+    st.docs.size !== before.docs.length ||
+    st.sheets.size !== before.spreadsheets.length ||
+    st.presentations.size !== before.presentations.length
+  )
+    return true
+  return st.hasTouchedEditorFile()
+}
+
+export function buildRows(
+  tenant: string,
+  st: GwsState,
+  flushed?: Flushed,
+  driveFilesOnly = false,
+): Rows {
   const rows: Rows = {
     meta: [{ tenant, epochMs: BigInt(st.epochMs), ticks: st.ticks }],
     counters: [],
@@ -535,34 +621,17 @@ export function buildRows(tenant: string, st: GwsState): Rows {
     contactGroups: [],
   }
   for (const [kind, n] of st.counters) rows.counters.push({ tenant, kind, n })
-  for (const [seq, fileId, time, audience] of st.changes) {
+  for (const [seq, fileId, time, audience] of st.changes.slice(flushed?.changeCount ?? 0)) {
     const who = audience === undefined ? '' : JSON.stringify(audience)
     rows.changes.push({ tenant, seq, fileId, time, audience: who })
   }
-  for (const c of st.gmailChanges) {
-    rows.gmailChanges.push({
-      tenant,
-      seq: c.seq,
-      kind: c.kind,
-      messageId: c.messageId,
-      threadId: c.threadId,
-      labelIds: c.labelIds.join(','),
-    })
-  }
-  for (const [seq, calendarId, eventId] of st.calendarChanges) {
-    rows.calendarChanges.push({ tenant, seq, calendarId, eventId })
-  }
-
   let seq = 0
-  for (const drive of st.drives.values()) {
-    rows.drives.push({ tenant, id: drive.id, name: drive.name, seq: (seq += 1) })
-  }
-
-  seq = 0
   let parentSeq = 0
   let revisionSeq = 0
   let permissionSeq = 0
-  for (const item of st.files.values()) {
+  const pushFileRow = (id: string, full: boolean): void => {
+    const item = st.files.get(id)
+    if (item === undefined) return
     rows.files.push({
       tenant,
       id: item.id,
@@ -578,24 +647,38 @@ export function buildRows(tenant: string, st: GwsState): Rows {
       modifiedBy: orNull(item.modifiedBy),
       content: blob(item.content),
       driveId: orNull(item.driveId),
-      seq: (seq += 1),
+      seq: full ? (seq += 1) : st.fileSequence(item),
     })
+  }
+  const pushParentRows = (id: string): void => {
+    const item = st.files.get(id)
+    if (item === undefined) return
     for (const parentId of item.parents) {
       rows.parents.push({ tenant, childId: item.id, parentId, seq: (parentSeq += 1) })
     }
-    for (const revision of item.revisions) {
+  }
+  const pushRevisionRows = (
+    fileId: string,
+    revisions: readonly Revision[],
+    full: boolean,
+  ): void => {
+    for (const revision of revisions) {
       rows.revisions.push({
         tenant,
         id: revision.id,
-        fileId: item.id,
+        fileId,
         modifiedTime: revision.modifiedTime,
         md5Checksum: revision.md5Checksum,
         mimeType: revision.mimeType,
         originalFilename: revision.originalFilename,
         content: blob(revision.content),
-        seq: (revisionSeq += 1),
+        seq: full ? (revisionSeq += 1) : st.nextRevisionSequence(),
       })
     }
+  }
+  const pushPermissionRows = (id: string): void => {
+    const item = st.files.get(id)
+    if (item === undefined) return
     for (const permission of item.permissions) {
       rows.permissions.push({
         tenant,
@@ -608,6 +691,65 @@ export function buildRows(tenant: string, st: GwsState): Rows {
         seq: (permissionSeq += 1),
       })
     }
+  }
+
+  if (flushed === undefined) {
+    for (const item of st.files.values()) {
+      pushFileRow(item.id, true)
+      pushParentRows(item.id)
+      pushRevisionRows(item.id, item.revisions, true)
+      pushPermissionRows(item.id)
+    }
+  } else {
+    const delta = st.driveChanges()
+    for (const set of [delta.createdFiles, delta.replacedFiles]) {
+      for (const id of set) {
+        const item = st.files.get(id)
+        if (item === undefined) continue
+        pushFileRow(id, false)
+        pushParentRows(id)
+        pushRevisionRows(id, item.revisions, false)
+        pushPermissionRows(id)
+      }
+    }
+    for (const id of delta.updatedFiles) pushFileRow(id, false)
+    for (const id of delta.changedParents) pushParentRows(id)
+    for (const [fileId, added] of delta.addedRevisions) pushRevisionRows(fileId, added, false)
+    for (const id of delta.changedPermissions) pushPermissionRows(id)
+  }
+
+  // Drive also creates, renames, copies and deletes linked editor resources.
+  // Reuse unrelated tables only when no such resource was touched.
+  if (driveFilesOnly && flushed !== undefined && !editorFilesChanged(st, flushed.rows)) {
+    return {
+      ...flushed.rows,
+      meta: rows.meta,
+      counters: rows.counters,
+      changes: rows.changes,
+      files: rows.files,
+      parents: rows.parents,
+      revisions: rows.revisions,
+      permissions: rows.permissions,
+    }
+  }
+
+  for (const c of st.gmailChanges) {
+    rows.gmailChanges.push({
+      tenant,
+      seq: c.seq,
+      kind: c.kind,
+      messageId: c.messageId,
+      threadId: c.threadId,
+      labelIds: c.labelIds.join(','),
+    })
+  }
+  for (const [seq, calendarId, eventId] of st.calendarChanges) {
+    rows.calendarChanges.push({ tenant, seq, calendarId, eventId })
+  }
+
+  seq = 0
+  for (const drive of st.drives.values()) {
+    rows.drives.push({ tenant, id: drive.id, name: drive.name, seq: (seq += 1) })
   }
 
   // Pre-order, so `seq` puts a parent before its children and loadState
