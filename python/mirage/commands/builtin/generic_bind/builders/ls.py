@@ -49,10 +49,19 @@ def _listing(program: str) -> CommandFn:
                 )
             ]
         resolved = await files.resolve_glob(paths)
-        if len(resolved) > 1:
+        metadata = stat_needed(flags)
+        # -d already stats every operand. Directory filters suggest a
+        # listing, where a separate probe per file buys nothing. Keep
+        # true stat batches and the fast path for plain file operands.
+        prefer_listing = flags.list_dir or (
+            not metadata and (flags.all_files or bool(flags.ignore))
+        )
+        if len(resolved) > 1 and not (
+            prefer_listing and files.answers("individual_stat_requests")
+        ):
             await files.read_many(resolved, first_lines=0)
         readdir, stat = tree_walk(
-            files.read_tree if stat_needed(flags) else None,
+            files.read_tree if metadata else None,
             files.readdir,
             files.stat,
             flags.recursive and files.answers("read_tree"),

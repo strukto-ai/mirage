@@ -191,6 +191,10 @@ class BaseVFS:
     # only ever handed a window by a VFS that sets this.
     reads_ranges: bool = False
 
+    # True when read_many(first_lines=0) makes one separate request for
+    # each operand. A names-only listing can then avoid speculative stats.
+    individual_stat_requests: bool = False
+
     # Whether ``mkdir`` itself refuses a taken name as mkdir(2) does: any
     # entry without ``parents``, a file with it. The mount looks the name
     # up before the create only for a VFS that leaves this False.

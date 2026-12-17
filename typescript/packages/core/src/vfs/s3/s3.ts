@@ -90,6 +90,7 @@ export class S3VFS extends BaseVFS<S3Accessor> {
   }
 
   override readonly readsRanges: boolean = true
+  override readonly individualStatRequests: boolean = true
   override readonly concurrentReads: number = CONCURRENT_READS
 
   /**
