@@ -13,38 +13,50 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import os
+import sys
+from copy import copy
+from functools import cache
 
 import httpx
 import typer
 
-from mirage.cli import api as api_module
-from mirage.cli import config as config_module
-from mirage.cli import connections as connections_module
-from mirage.cli import daemon as daemon_module
-from mirage.cli import login as login_module
-from mirage.cli import mcp as mcp_module
-from mirage.cli import policy as policy_module
-from mirage.cli import rpc as rpc_module
-from mirage.cli import session as session_module
-from mirage.cli import shell as shell_module
-from mirage.cli import ssh as ssh_module
-from mirage.cli import tools as tools_module
-from mirage.cli import vfs as vfs_module
-from mirage.cli import workspace as workspace_module
 from mirage.cli.client import DaemonUnreachable, request_failed
 from mirage.cli.credentials import ContextError, LoginError
 from mirage.cli.env import ENV_CONTEXT
 from mirage.cli.settings import is_local_url
 from mirage.server.daemon_config import DaemonConfigError
+from mirage.utils.loader import load_attr
 
-app = typer.Typer(
-    name="mirage",
-    help="Mirage daemon CLI: manage workspaces and run shell lines.",
-    no_args_is_help=True,
-)
+_COMMANDS = {
+    "api": "mirage.cli.api:api_cmd",
+    "mcp": "mirage.cli.mcp:mcp_cmd",
+    "rpc": "mirage.cli.rpc:rpc_cmd",
+    "ssh-proxy": "mirage.cli.ssh:ssh_proxy_cmd",
+    "codex-exec": "mirage.cli.ssh:codex_exec_cmd",
+    "login": "mirage.cli.login:login_cmd",
+    "logout": "mirage.cli.login:logout_cmd",
+    "whoami": "mirage.cli.login:whoami_cmd",
+}
+_WORKSPACE_GROUPS = {
+    "workspace": "mirage.cli.workspace:app",
+    "shell": "mirage.cli.shell:app",
+    "policy": "mirage.cli.policy:app",
+}
+_DAEMON_GROUPS = {
+    "daemon": "mirage.cli.daemon:app",
+    "context": "mirage.cli.login:context_app",
+}
+_SUBGROUPS = {
+    "workspace": {
+        "shell": "mirage.cli.shell:app",
+        "vfs": "mirage.cli.vfs:app",
+        "session": "mirage.cli.session:app",
+        "tools": "mirage.cli.tools:app",
+    },
+    "daemon": {"config": "mirage.cli.config:app"},
+}
 
 
-@app.callback()
 def root(
     context: str | None = typer.Option(
         None,
@@ -58,32 +70,90 @@ def root(
         os.environ[ENV_CONTEXT] = context
 
 
-workspace_module.app.add_typer(shell_module.app, name="shell")
-workspace_module.app.add_typer(vfs_module.app, name="vfs")
-workspace_module.app.add_typer(session_module.app, name="session")
-workspace_module.app.add_typer(tools_module.app, name="tools")
-app.add_typer(workspace_module.app, name="workspace")
-app.add_typer(shell_module.app, name="shell")
-app.add_typer(policy_module.app, name="policy")
-for kind_name, kind_app in connections_module.APPS.items():
-    app.add_typer(kind_app, name=kind_name)
-app.command(
-    "api",
-    context_settings={
-        "allow_extra_args": True,
-        "ignore_unknown_options": True,
-    },
-)(api_module.api_cmd)
-daemon_module.app.add_typer(config_module.app, name="config")
-app.add_typer(daemon_module.app, name="daemon")
-app.add_typer(login_module.context_app, name="context")
-app.command("mcp")(mcp_module.mcp_cmd)
-app.command("rpc")(rpc_module.rpc_cmd)
-app.command("ssh-proxy")(ssh_module.ssh_proxy_cmd)
-app.command("codex-exec")(ssh_module.codex_exec_cmd)
-app.command("login")(login_module.login_cmd)
-app.command("logout")(login_module.logout_cmd)
-app.command("whoami")(login_module.whoami_cmd)
+def _command_path(argv: list[str]) -> tuple[str, str]:
+    """Find the command and child for import selection. Typer parses argv.
+
+    Args:
+        argv (list[str]): The arguments after the program name.
+    """
+    args = iter(argv)
+    for arg in args:
+        if arg == "--context":
+            next(args, None)
+        elif not arg.startswith("--context="):
+            command = next(args, "") if arg == "--" else arg
+            child = next(args, "")
+            return command, next(args, "") if child == "--" else child
+    return "", ""
+
+
+def _build_group(name: str, target: str, child: str) -> typer.Typer:
+    children = _SUBGROUPS.get(name, {})
+    if child in children:
+        selected = typer.Typer(no_args_is_help=True)
+        selected.add_typer(load_attr(children[child]), name=child)
+        return selected
+
+    group: typer.Typer = load_attr(target)
+    if not children or any(
+        command.name == child for command in group.registered_commands
+    ):
+        return group
+
+    group = copy(group)
+    group.registered_groups = group.registered_groups.copy()
+    for child_name, child_target in children.items():
+        group.add_typer(load_attr(child_target), name=child_name)
+    return group
+
+
+def _build_program(command: str = "", child: str = "") -> typer.Typer:
+    app = typer.Typer(
+        name="mirage",
+        help="Mirage daemon CLI: manage workspaces and run shell lines.",
+        no_args_is_help=True,
+        callback=root,
+    )
+    groups: dict[str, str | typer.Typer] = {
+        **_WORKSPACE_GROUPS,
+        **_DAEMON_GROUPS,
+    }
+    if command not in _COMMANDS and command not in groups:
+        groups = {
+            **_WORKSPACE_GROUPS,
+            **load_attr("mirage.cli.connections:APPS"),
+            **_DAEMON_GROUPS,
+        }
+        if command not in groups:
+            command = child = ""
+
+    for name, target in _COMMANDS.items():
+        if not command or command == name:
+            context_settings = (
+                {"allow_extra_args": True, "ignore_unknown_options": True}
+                if name == "api"
+                else None
+            )
+            app.command(name, context_settings=context_settings)(
+                load_attr(target)
+            )
+
+    for name, group in groups.items():
+        if not command or command == name:
+            if isinstance(group, str):
+                group = _build_group(name, group, child)
+            app.add_typer(group, name=name)
+    return app
+
+
+app: typer.Typer
+
+
+@cache
+def __getattr__(name: str) -> typer.Typer:
+    if name == "app":
+        return _build_program()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -95,7 +165,24 @@ def main(argv: list[str] | None = None) -> None:
             the process's own when None.
     """
     try:
-        app(args=argv)
+        args = sys.argv[1:] if argv is None else argv
+        path = sys.argv[0] if sys.argv else ""
+        base = os.path.basename(path)
+        package = getattr(sys.modules.get("__main__"), "__package__", None)
+        names = [base]
+        if package:
+            stem = os.path.splitext(base)[0]
+            module = package if stem == "__main__" else f"{package}.{stem}"
+            names.append(f"python -m {module}")
+        completing = any(
+            os.environ.get(f"_{n.replace('-', '_').upper()}_COMPLETE")
+            for n in names
+            if n
+        )
+        if completing:
+            _build_program()(args=argv)
+        else:
+            _build_program(*_command_path(args))(args=argv)
     except (DaemonConfigError, ContextError) as e:
         typer.echo(str(e), err=True)
         raise SystemExit(2) from e

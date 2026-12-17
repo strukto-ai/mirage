@@ -5,13 +5,8 @@ description: >-
 inputs:
   libfuse:
     description: >-
-      Install the OS FUSE driver. Needed by any leg whose batteries mount a
-      `backend: fuse` workspace, which is parity.sh and cli_fuse.sh. This is a
-      RUNTIME need, not a build one: @zkochan/fuse-native compiles against its
-      own bundled FUSE 2.x, but the addon it produces carries
-      DT_NEEDED libfuse.so.2, and mfusepy resolves the system libfuse at import.
-      Kept as the first step because that is where the cross job had it;
-      reordering is unverified.
+      Install the OS FUSE driver and build the native addon for batteries
+      that mount FUSE workspaces (parity.sh and cli_fuse.sh).
     default: "false"
 runs:
   using: composite
@@ -55,10 +50,14 @@ runs:
     - name: Install dependencies without rebuilding mirage
       working-directory: typescript
       shell: bash
-      run: |
-        pnpm install --frozen-lockfile=false --ignore-scripts
-        # pnpm rebuild misses fuse-native's implicit binding.gyp install.
-        pnpm --dir packages/node/node_modules/@zkochan/fuse-native run buildgyp
+      run: pnpm install --frozen-lockfile=false --ignore-scripts
+
+    # pnpm rebuild misses fuse-native's implicit binding.gyp install.
+    - name: Build the native FUSE addon
+      if: ${{ inputs.libfuse == 'true' }}
+      working-directory: typescript
+      shell: bash
+      run: pnpm --dir packages/node/node_modules/@zkochan/fuse-native run buildgyp
 
     - name: Download TypeScript build outputs
       uses: actions/download-artifact@v8

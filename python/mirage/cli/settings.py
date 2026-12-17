@@ -70,6 +70,14 @@ from mirage.server.ssh.constants import (
     SSH_ENV_KEYS,
 )
 
+WORKSPACE = typer.Option(
+    None,
+    "--workspace",
+    "-w",
+    help="Workspace id; the current workspace when left out.",
+)
+SESSION = typer.Option(None, "--session", "-s", help="Session id.")
+
 DEFAULT_DAEMON_URL = "http://127.0.0.1:8765"
 
 _ENV_FOR_KEY = {

@@ -4,6 +4,7 @@ import json
 import os
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from aiohttp import web
 
@@ -310,6 +311,52 @@ async def test_the_line_ending_ends_the_client_while_stdin_stays_open(
     finally:
         os.close(input_read)
         os.close(input_write)
+        await runner.cleanup()
+
+
+async def test_local_stdout_is_written_before_the_line_finishes(
+    monkeypatch, tmp_path
+):
+    wrote = asyncio.Event()
+    write = stream._write
+
+    async def notify(fd, data):
+        await write(fd, data)
+        wrote.set()
+
+    async def handler(request):
+        reply = web.StreamResponse(
+            headers={"Content-Type": "application/x-ndjson"}
+        )
+        await reply.prepare(request)
+        await reply.write(record(stream="stdout", data="YQ=="))
+        await wrote.wait()
+        await reply.write(
+            record(status="done", result={"exit_code": 0}, error=None)
+        )
+        return reply
+
+    runner, port = await _serve(handler)
+    monkeypatch.setattr(stream, "_write", notify)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    try:
+        with (tmp_path / "out").open("w+b") as out:
+            monkeypatch.setattr(
+                stream, "sys", SimpleNamespace(stdout=out, stderr=out)
+            )
+            client = SimpleNamespace(
+                settings=SimpleNamespace(url=f"http://127.0.0.1:{port}"),
+                headers=dict,
+            )
+            async with asyncio.timeout(3):
+                code = await stream.stream_shell(
+                    client, "/shell?stream=true", {"command": "x"}, False
+                )
+            out.seek(0)
+            assert out.read() == b"a"
+        assert code == 0
+    finally:
+        wrote.set()
         await runner.cleanup()
 
 
@@ -674,3 +721,57 @@ def test_the_proxy_is_the_one_httpx_picks(
 ):
     _proxy_env(monkeypatch, http_proxy, no_proxy)
     assert stream.proxy_for(url) == (proxy, None)
+
+
+@pytest.mark.parametrize(
+    ("target", "expected_auth"),
+    [
+        ("http://localhost/next?stream=true", "Bearer secret"),
+        ("https://localhost/next?stream=true", None),
+        ("http://localhost:8765/next?stream=true", None),
+        ("http://127.0.0.1/next?stream=true", None),
+    ],
+)
+async def test_local_redirect_strips_authorization_on_origin_change(
+    monkeypatch, tmp_path, target, expected_auth
+):
+    seen = []
+    done = record(status="done", result={"exit_code": 0}, error=None)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append((str(request.url), request.headers.get("authorization")))
+        if len(seen) == 1:
+            return httpx.Response(307, headers={"Location": target})
+        if target.startswith("https://") and len(seen) == 2:
+            return httpx.Response(
+                307, headers={"Location": "http://localhost/final?stream=true"}
+            )
+        return httpx.Response(200, content=done)
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        stream.httpx,
+        "AsyncClient",
+        lambda **kwargs: real_client(
+            transport=httpx.MockTransport(handle), **kwargs
+        ),
+    )
+    for name in ("http_proxy", "https_proxy", "all_proxy", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.upper(), raising=False)
+    with (tmp_path / "out").open("w+b") as out:
+        monkeypatch.setattr(
+            stream, "sys", SimpleNamespace(stdout=out, stderr=out)
+        )
+        client = SimpleNamespace(
+            settings=SimpleNamespace(url="http://localhost"),
+            headers=lambda: {"Authorization": "Bearer secret"},
+        )
+        code = await stream.stream_shell(
+            client, "/shell?stream=true", {"command": "echo ok"}, False
+        )
+    assert code == 0
+    assert seen[0] == ("http://localhost/shell?stream=true", "Bearer secret")
+    assert seen[1] == (target, expected_auth)
+    if target.startswith("https://"):
+        assert seen[2] == ("http://localhost/final?stream=true", None)

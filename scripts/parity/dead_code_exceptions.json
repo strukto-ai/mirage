@@ -26,6 +26,12 @@
       "default_cwd"
     ]
   },
+  "python/mirage/cli/main.py": {
+    "reason": "Python calls the module attribute hook when a caller imports the full Typer app.",
+    "names": [
+      "__getattr__"
+    ]
+  },
   "python/mirage/utils/yaml.py": {
     "reason": "PyYAML's BaseConstructor hook, which yaml.load calls.",
     "names": [

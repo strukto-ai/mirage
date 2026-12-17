@@ -24,7 +24,7 @@ import typer
 
 from mirage.cli.client import make_client
 from mirage.cli.output import emit, error_of, handle_response
-from mirage.cli.settings import resolve_workspace
+from mirage.cli.settings import SESSION, WORKSPACE, resolve_workspace
 from mirage.server.vfs_calls import (
     BYTES,
     FLAG,
@@ -40,13 +40,6 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 
-WORKSPACE = typer.Option(
-    None,
-    "--workspace",
-    "-w",
-    help="Workspace id; the current workspace when left out.",
-)
-SESSION = typer.Option(None, "--session", "-s", help="Session id.")
 EXPLAIN = typer.Option(
     False, "--explain", help="Say what the call would do; run nothing."
 )

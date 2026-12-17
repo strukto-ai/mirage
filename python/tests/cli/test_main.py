@@ -14,6 +14,7 @@
 
 import os
 import socket
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -27,12 +28,12 @@ from mirage.server.daemon_config import DaemonConfigError
 
 
 def test_an_unreachable_daemon_is_one_line_and_exit_one(monkeypatch, capsys):
-    def down(args: list[str] | None = None) -> None:
+    def down() -> None:
         raise DaemonUnreachable("daemon not reachable at http://x")
 
-    monkeypatch.setattr(main_module, "app", down)
+    monkeypatch.setattr("mirage.cli.workspace.make_client", down)
     with pytest.raises(SystemExit) as exc:
-        main_module.main()
+        main_module.main(["workspace", "list"])
     assert exc.value.code == 1
     assert capsys.readouterr().err == "daemon not reachable at http://x\n"
 
@@ -165,9 +166,17 @@ def test_remote_shell_times_out_waiting_for_headers(home, monkeypatch, capfd):
     assert capfd.readouterr().err == f"Request to {url} failed\n"
 
 
-def test_an_unknown_context_is_one_line_and_exit_two(home, capsys):
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--context", "nope", "whoami"],
+        ["--context=nope", "whoami"],
+        ["--context", "nope", "--", "whoami"],
+    ],
+)
+def test_an_unknown_context_is_one_line_and_exit_two(home, capsys, args):
     with pytest.raises(SystemExit) as exc:
-        main_module.main(["--context", "nope", "whoami"])
+        main_module.main(args)
     assert exc.value.code == 2
     assert capsys.readouterr().err == (
         "no context 'nope'; run `mirage context list`\n"
@@ -175,11 +184,60 @@ def test_an_unknown_context_is_one_line_and_exit_two(home, capsys):
 
 
 def test_a_bad_config_is_one_line_and_exit_two(monkeypatch, capsys):
-    def bad(args: list[str] | None = None) -> None:
+    def bad() -> None:
         raise DaemonConfigError("unknown key: nope")
 
-    monkeypatch.setattr(main_module, "app", bad)
+    monkeypatch.setattr("mirage.cli.workspace.make_client", bad)
     with pytest.raises(SystemExit) as exc:
-        main_module.main()
+        main_module.main(["workspace", "list"])
     assert exc.value.code == 2
     assert capsys.readouterr().err == "unknown key: nope\n"
+
+
+@pytest.mark.parametrize(
+    ("args", "code", "text"),
+    [
+        ([], 2, "Commands"),
+        (["--help"], 0, "whoami"),
+        (["--help", "shell"], 0, "Manage workspaces."),
+        (["--help", "config"], 0, "Manage the daemon process lifecycle."),
+        (["workspce"], 2, "No such command"),
+        (["workspace", "--help"], 0, "Manage workspaces."),
+        (["workspace", "--", "shell", "--help"], 0, "Run a shell line"),
+        (["daemon", "config", "--help"], 0, "unset"),
+    ],
+)
+def test_entry_point_help_and_usage(capsys, args, code, text):
+    with pytest.raises(SystemExit) as exc:
+        main_module.main(args)
+
+    assert exc.value.code == code
+    output = capsys.readouterr()
+    assert text in output.out + output.err
+
+
+@pytest.mark.parametrize(
+    ("package", "program", "complete_var"),
+    [
+        (None, "mirage", "_MIRAGE_COMPLETE"),
+        (
+            "mirage.cli",
+            "mirage/cli/main.py",
+            "_PYTHON _M MIRAGE.CLI.MAIN_COMPLETE",
+        ),
+    ],
+)
+def test_shell_completion_sees_all_root_commands(
+    monkeypatch, capsys, package, program, complete_var
+):
+    monkeypatch.setattr(sys.modules["__main__"], "__package__", package)
+    monkeypatch.setattr(sys, "argv", [program, "shell"])
+    monkeypatch.setenv(complete_var, "complete_bash")
+    monkeypatch.setenv("COMP_WORDS", "mirage work")
+    monkeypatch.setenv("COMP_CWORD", "1")
+
+    with pytest.raises(SystemExit) as exc:
+        main_module.main()
+
+    assert exc.value.code == 0
+    assert capsys.readouterr().out.strip() == "workspace"

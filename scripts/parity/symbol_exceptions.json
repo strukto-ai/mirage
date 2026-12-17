@@ -1,5 +1,5 @@
 {
- "baseline": 695,
+ "baseline": 694,
  "modules": {
   "commands/cli/builtin/ast_grep/engine": {
    "typescript_only": {
@@ -469,7 +469,9 @@
    "python_only": {
     "_ready": "Python waits for native file-descriptor readiness to stream stdin and stdout without blocking its event loop; Node's stdio streams provide readiness and backpressure directly.",
     "_stdin_chunks": "Python wraps nonblocking stdin file-descriptor reads as an async iterator; Node's process.stdin already is an async iterable.",
-    "proxy_for": "Python streams the line over aiohttp, which follows no proxy variable unless told, so the stream resolves the one httpx would use for every other command; the TypeScript CLI sends every request through Node's fetch, which follows none."
+    "proxy_for": "Python checks the environment for a proxy before selecting the streaming transport. Node's fetch ignores proxy variables.",
+    "_url_origin": "Python normalizes scheme, host, and effective port for HTTPX redirect origin checks so Authorization is stripped on cross-origin hops including HTTP-to-HTTPS upgrades, matching aiohttp and Node's fetch.",
+    "_shell_response": "Python streams direct local requests with HTTPX and uses aiohttp for duplex uploads, proxies and remote requests. Node uses fetch throughout."
    },
    "typescript_only": {
     "Completion": "TypeScript declares the streamed terminal record's parsed JSON shape as an interface; Python reads the same validated record as a dict."
@@ -849,8 +851,6 @@
    "python_only": {
     "app": "Typer registers one function per command and holds the group in a module-level `app`; the TypeScript CLI builds the same commands on a commander program inside its register function.",
     "EXPLAIN": "Typer reads a command's options off its function signature, so the generated commands are built from shared Option values and an inspect.Parameter per argument; commander adds each option to the command directly.",
-    "SESSION": "Typer reads a command's options off its function signature, so the generated commands are built from shared Option values and an inspect.Parameter per argument; commander adds each option to the command directly.",
-    "WORKSPACE": "Typer reads a command's options off its function signature, so the generated commands are built from shared Option values and an inspect.Parameter per argument; commander adds each option to the command directly.",
     "_parameter": "Typer reads a command's options off its function signature, so the generated commands are built from shared Option values and an inspect.Parameter per argument; commander adds each option to the command directly."
    },
    "typescript_only": {
@@ -1566,7 +1566,14 @@
   },
   "cli/main": {
    "python_only": {
-    "root": "The Typer callback that takes the root --context option; commander takes it with a preAction hook in buildProgram."
+    "root": "The Typer callback that takes the root --context option; commander takes it with a preAction hook in buildProgram.",
+    "_COMMANDS": "Typer builds only the selected command from its import path. Commander registers the leaf handlers directly.",
+    "_WORKSPACE_GROUPS": "Typer loads workspace, shell and policy groups on demand, preserving their position before the connection groups in help.",
+    "_DAEMON_GROUPS": "Typer loads daemon and context groups on demand, preserving their position after the connection groups in help.",
+    "_SUBGROUPS": "The nested Typer groups have import paths so a parent command can omit its siblings. Commander registers every group.",
+    "_command_path": "Python selects imports before Typer parses the original arguments. Commander builds the whole program.",
+    "_build_group": "Python assembles the requested Typer subtree without mutating the module's group. Commander registers children on a fresh program.",
+    "__getattr__": "Python callers import the complete Typer app lazily. TypeScript callers construct it through buildProgram."
    }
   },
   "cli/credentials": {
@@ -1578,6 +1585,10 @@
   "cli/settings": {
    "typescript_only": {
     "Env": "An environment map passed to the readers, so tests need no process.env; Python reads os.environ."
+   },
+   "python_only": {
+    "SESSION": "Typer shares this option across command signatures. Commander attaches the flag directly to each command.",
+    "WORKSPACE": "Typer shares this option across command signatures. Commander attaches the flag directly to each command."
    }
   },
   "server/routers/policies": {

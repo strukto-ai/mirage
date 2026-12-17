@@ -23,8 +23,6 @@ from typing import Any, Callable, NoReturn, cast
 import httpx
 import typer
 
-from mirage.utils.yaml import dump_yaml
-
 logger = logging.getLogger(__name__)
 
 
@@ -67,6 +65,8 @@ def show(obj: Any, output: Output | None, human: Callable[[Any], str]) -> None:
         human (Callable[[Any], str]): the terminal formatter for ``emit``.
     """
     if output is Output.YAML:
+        from mirage.utils.yaml import dump_yaml  # noqa: PLC0415
+
         typer.echo(dump_yaml(obj), nl=False)
         return
     emit(obj, human=human)

@@ -25,7 +25,6 @@ import typer
 from mirage.cli.client import DaemonClient, DaemonUnreachable, make_client
 from mirage.cli.credentials import LoginError
 from mirage.cli.output import fail, handle_list, handle_response
-from mirage.cli.workspace import resolve_config
 
 MCP_ENV_NAMES = ("MIRAGE_MCP_CONFIG", "MIRAGE_CONFIG")
 
@@ -190,6 +189,8 @@ def relay_workspace(
         except DaemonUnreachable as e:
             fail(str(e))
         if path is not None:
+            from mirage.cli.workspace import resolve_config  # noqa: PLC0415
+
             body = {"config": resolve_config(path)}
             created = handle_response(
                 client.request("POST", "/v1/workspaces", json=body)
