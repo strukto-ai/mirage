@@ -16,7 +16,7 @@ import { callerSignal } from '../context/session_context.ts'
 import { dotglobActive, extglobActive, sessionVisibility } from '../context/session_context.ts'
 import { pathVisible } from './hidden.ts'
 import type { FollowOperands, LinkTargetStat, SessionAccess } from '../view/types.ts'
-import { type FileStat, FileType, PathSpec, type ReaddirFn, type StatFn } from '../types.ts'
+import { FileStat, FileType, PathSpec, type ReaddirFn, type StatFn } from '../types.ts'
 import { isFsError } from '../errors/fs.ts'
 import { GlobLimitError } from '../errors/types.ts'
 import { EXTGLOB_RE, fnmatch, patternParts, QUOTED_CHARS } from './fnmatch.ts'
@@ -375,6 +375,8 @@ export async function resolveGlobWith<A, I>(
   access?: SessionAccess,
   follow?: FollowOperands,
   signal: AbortSignal | null = callerSignal() ?? null,
+  exactStat?: (accessor: A, path: PathSpec, index?: I) => Promise<FileStat>,
+  concurrentReads?: (directory: string) => number,
 ): Promise<PathSpec[]> {
   const result: PathSpec[] = []
   const vis = sessionVisibility(access)
@@ -407,9 +409,18 @@ export async function resolveGlobWith<A, I>(
       // before the empty-match test so an all-hidden match set reads as
       // no matches and falls back to the literal word, exactly what bash
       // prints when nothing matched.
-      let matched = (await expandPattern(readdir, accessor, word, index, access, signal)).filter(
-        (m) => pathVisible(vis, m.virtual),
-      )
+      let matched = (
+        await expandPattern(
+          readdir,
+          accessor,
+          word,
+          index,
+          access,
+          signal,
+          exactStat,
+          concurrentReads,
+        )
+      ).filter((m) => pathVisible(vis, m.virtual))
       if (dirsOnly) {
         const kept: PathSpec[] = []
         for (const m of matched) {
@@ -477,6 +488,35 @@ export function globNameMatches(name: string, pattern: string, access?: SessionA
   return fnmatch(name, pattern, extglobActive(access), !dotglobActive(access))
 }
 
+/** Read one level in order, keeping only a batch of parent results in flight. */
+export async function* globLevel<T, R>(
+  level: readonly T[],
+  step: (parent: T) => Promise<R>,
+  concurrentReads?: (parent: T) => number,
+): AsyncGenerator<R> {
+  const width =
+    concurrentReads === undefined
+      ? 1
+      : Math.max(
+          1,
+          Math.floor(
+            level.reduce((min, parent) => Math.min(min, concurrentReads(parent)), level.length),
+          ),
+        )
+  for (let start = 0; start < level.length; start += width) {
+    const batch = level.slice(start, start + width)
+    if (batch.length === 1) {
+      for (const parent of batch) yield await step(parent)
+    } else {
+      // A later parent can fail faster than the first failing one.
+      for (const result of await Promise.allSettled(batch.map(step))) {
+        if (result.status === 'rejected') throw result.reason
+        yield result.value
+      }
+    }
+  }
+}
+
 /**
  * Expand a glob PathSpec segment-by-segment via readdir.
  *
@@ -494,6 +534,8 @@ export async function expandPattern<A, I>(
   index?: I,
   access?: SessionAccess,
   signal: AbortSignal | null = callerSignal() ?? null,
+  exactStat?: (accessor: A, path: PathSpec, index?: I) => Promise<FileStat>,
+  concurrentReads?: (directory: string) => number,
 ): Promise<PathSpec[]> {
   const prefix = path.virtual.slice(0, rstripSlash(path.virtual).length - path.vfsPath.length)
   const segments = path.vfsPath === '' ? [] : globParts(path.vfsPath, access)
@@ -518,31 +560,49 @@ export async function expandPattern<A, I>(
       'shell',
       signal ?? undefined,
     )
-    try {
-      for (const parent of level) {
+    const hasPattern = hasGlob(seg, access)
+    const literal = unmarkGlobs(seg)
+    const children = async (parent: string): Promise<string[]> => {
+      signal?.throwIfAborted()
+      try {
+        if (
+          exactStat !== undefined &&
+          !hasPattern &&
+          literal !== '' &&
+          literal !== '.' &&
+          literal !== '..'
+        ) {
+          const child = `${rstripSlash(parent)}/${literal}`
+          const spec = PathSpec.fromStrPath(child, rekey(path.virtual, path.vfsPath, child))
+          return (await exactStat(accessor, spec, index)) instanceof FileStat ? [child] : []
+        }
         // Directory-shaped, carrying the segment as the pattern: a backend
         // whose listing for this level is a bounded window moves the window to
         // what the glob asks for instead of filtering its own (gcal, gdocs and
         // the dated-message channels). Every other readdir reads the directory
         // off the same spec and ignores the field. A literal segment carries
         // none, so it keeps its warm listing.
-        const spec = new PathSpec({
-          virtual: parent,
-          directory: parent,
-          vfsPath: rekey(path.virtual, path.vfsPath, parent),
-          pattern: hasGlob(seg, access) ? seg : null,
-        })
+        return await readdir(
+          accessor,
+          new PathSpec({
+            virtual: parent,
+            directory: parent,
+            vfsPath: rekey(path.virtual, path.vfsPath, parent),
+            pattern: hasPattern ? seg : null,
+          }),
+          index,
+        )
+      } catch (err) {
         // bash skips a directory it cannot open, so a pattern under one
         // matches nothing there and the word stays as typed.
-        let entries: string[]
-        try {
-          entries = await readdir(accessor, spec, index)
-        } catch (err) {
-          const code = (err as { code?: string }).code
-          if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES') throw err
-          logger.debug?.(`glob: ${parent} lists nothing: ${String(err)}`)
-          entries = []
-        }
+        const code = (err as { code?: string }).code
+        if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES') throw err
+        logger.debug?.(`glob: ${parent} yields nothing: ${String(err)}`)
+        return []
+      }
+    }
+    try {
+      for await (const entries of globLevel(level, children, concurrentReads)) {
         // A cold listing marks a folder with a trailing slash (box, gdrive,
         // dropbox); the marker is not part of the name.
         for (const e of entries) {
@@ -582,8 +642,9 @@ export async function expandPattern<A, I>(
  * a trailing slash keep directories only, `targetStat` what a link it matched
  * points at, `follow` the line's operand resolution a typed word's matches
  * take, and `resolved` is told what each resolution answers, in order: the
- * operands a command's reads are warmed ahead of. Mirrors Python's
- * `make_resolve_glob`.
+ * operands a command's reads are warmed ahead of. `exactStat` answers an
+ * entry's own row directly when a segment names it literally. Mirrors
+ * Python's `make_resolve_glob`.
  */
 export function makeResolveGlob(
   readdir: ReaddirFn,
@@ -593,6 +654,8 @@ export function makeResolveGlob(
   access?: SessionAccess,
   follow?: FollowOperands,
   resolved?: (found: PathSpec[]) => void,
+  exactStat?: StatFn,
+  concurrentReads?: (directory: string) => number,
 ): ResolveGlobFn {
   return async (paths) => {
     const found = await resolveGlobWith(
@@ -605,6 +668,9 @@ export function makeResolveGlob(
       targetStat,
       access,
       follow,
+      undefined,
+      exactStat === undefined ? undefined : (_accessor: null, path: PathSpec) => exactStat(path),
+      concurrentReads,
     )
     resolved?.(found)
     return found

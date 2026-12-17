@@ -32,6 +32,7 @@ export interface MountRow {
   readonly searchable?: readonly string[] | null
   readonly walkLimit?: number
   readonly searchLimit?: number | null
+  readonly concurrentReads?: number
   /** Mirrors `BaseVFS.soleWriter`: mirage-fuse's client may keep the mount's answers until a change is pushed. */
   readonly soleWriter?: boolean
   /** Mirrors `Mount.renders`: whether a read of a filetype returns a rendering rather than the stored bytes. */

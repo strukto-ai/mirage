@@ -1498,6 +1498,8 @@ def command_files(
             access,
             follow_of(ctx),
             ahead.noted,
+            concurrent_reads=mounts.concurrent_reads if mounts else None,
+            exact_stat=raw_stat if not crossing and answers("stat") else None,
         ),
         answers=lambda name: (
             (prefix is not None and name == "first_lines")

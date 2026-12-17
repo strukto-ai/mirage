@@ -238,6 +238,7 @@ class MountView:
     # without asking the backend first, so the bytes may be older than a
     # stat taken beside the read.
     keeps_bodies: Callable[[str], bool] | None = None
+    concurrent_reads: Callable[[str], int] | None = None
 
 
 @runtime_checkable

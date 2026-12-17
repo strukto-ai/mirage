@@ -82,6 +82,7 @@ class MountRow:
     calls: frozenset[str] = frozenset()
     keeps_listings: bool = False
     keeps_bodies: bool = False
+    concurrent_reads: int = 1
 
     @property
     def default_limit(self) -> Limit:

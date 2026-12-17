@@ -338,6 +338,7 @@ export class NamespaceReader implements NamespaceLinks {
         const row = owner(path)
         return row?.searchLimit == null ? null : bound(row, row.searchLimit)
       },
+      concurrentReads: (path: string) => owner(path)?.concurrentReads ?? 1,
       keepsListings: (path: string) => owner(path)?.keepsListings ?? false,
       keepsBodies: (path: string) => owner(path)?.keepsBodies ?? false,
     }

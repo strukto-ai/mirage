@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -619,3 +620,61 @@ async def test_a_walk_across_mounts_reads_no_tree_a_mount_sits_under():
             "/r:\nd\ne\n\n/r/d:\nsub\nx\n\n/r/d/sub:\nz\n\n/r/e:\ny\n"
         )
     assert vfs.trees == ["/r/e"]
+
+
+class ListedRAM(RAMVFS):
+    concurrent_reads = 2
+    index_ttl = 600
+    local = False
+    sole_writer = False
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.listed: list[str] = []
+        self.statted: list[str] = []
+        self.in_flight = 0
+        self.peak = 0
+
+    async def readdir(self, path: PathSpec) -> list[FileStat]:
+        self.listed.append(path.virtual.rstrip("/"))
+        self.in_flight += 1
+        self.peak = max(self.peak, self.in_flight)
+        try:
+            await asyncio.sleep(0)
+            return await super().readdir(path)
+        finally:
+            self.in_flight -= 1
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        self.statted.append(path.virtual)
+        return await super().stat(path)
+
+
+@pytest.mark.asyncio
+async def test_a_nested_glob_bounds_concurrent_listings_and_keeps_output_order():
+    vfs = ListedRAM()
+    agents = ("a", "b", "c")
+    automations = ("x", "y")
+    listed = ["/m"]
+    stats = []
+    stdout = ""
+    for agent in agents:
+        listed.append(f"/m/{agent}/automations")
+        stats.append(f"/m/{agent}/automations")
+        for automation in automations:
+            parent = f"/{agent}/automations/{automation}"
+            stats.append(f"/m{parent}/config.json")
+            line = f'"{agent}/{automation}"\n'
+            stdout += line
+            vfs._store.dirs.update(
+                (f"/{agent}", f"/{agent}/automations", parent)
+            )
+            vfs._store.files[f"{parent}/config.json"] = line.encode()
+
+    with Workspace({"/m": (vfs, MountMode.READ)}) as ws:
+        out = await ws.shell("cat /m/*/automations/*/config.json")
+        assert await out.stdout_str() == stdout
+        assert out.exit_code == 0
+    assert sorted(vfs.listed) == sorted(listed)
+    assert sorted(vfs.statted) == sorted(stats)
+    assert vfs.peak == 2

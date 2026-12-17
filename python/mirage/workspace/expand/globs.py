@@ -29,6 +29,7 @@ from mirage.shell.voice import shell_voice
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.fnmatch import fnmatch
 from mirage.utils.glob_walk import (
+    glob_level,
     glob_name_matches,
     glob_parts,
     glob_pattern,
@@ -124,7 +125,9 @@ async def _listing(dispatch: DispatchFn, path: PathSpec) -> list[str]:
     return list(entries)
 
 
-async def _stat_of(dispatch: DispatchFn, path: PathSpec) -> FileStat:
+async def _stat_of(
+    dispatch: DispatchFn, path: PathSpec, *, nofollow: bool = False
+) -> FileStat:
     """A path's row as the dispatcher answers it.
 
     Args:
@@ -132,7 +135,7 @@ async def _stat_of(dispatch: DispatchFn, path: PathSpec) -> FileStat:
         path (PathSpec): the path.
     """
     row: FileStat
-    row, _ = await dispatch("stat", path)
+    row, _ = await dispatch("stat", path, nofollow=nofollow)
     return row
 
 
@@ -162,6 +165,10 @@ async def expand_glob(
         functools.partial(_listing, dispatch),
         limit,
         functools.partial(_stat_of, dispatch),
+        exact_stat=functools.partial(_stat_of, dispatch, nofollow=True)
+        if mount.answers("stat")
+        else None,
+        concurrent_reads=lambda _: mount.vfs.concurrent_reads,
     )
     out: list[PathSpec] = []
     for p in paths:
@@ -467,13 +474,18 @@ async def _walk(
     level = [(head, spelled_head, False)]
     for seg in typed[first:]:
         gathered: list[tuple[str, str, bool]] = []
-        for parent, spelled, _ in level:
+
+        async def step(
+            entry: tuple[str, str, bool],
+        ) -> list[tuple[str, str, bool]]:
+            parent, spelled, _ = entry
+            matches: list[tuple[str, str, bool]] = []
             if seg in (".", ".."):
                 if await _is_directory(registry, mount, links, parent):
                     real = (
                         links.follow(parent) if links is not None else parent
                     )
-                    gathered.append(
+                    matches.append(
                         (
                             posixpath.dirname(real) if seg == ".." else parent,
                             _join_spelling(spelled, seg),
@@ -481,15 +493,15 @@ async def _walk(
                         )
                     )
             elif globstar and seg == "**":
-                gathered.append((parent, spelled, True))
-                gathered.extend(
+                matches.append((parent, spelled, True))
+                matches.extend(
                     (v, sp, False)
                     for v, sp in await _descend(
                         registry, mount, links, parent, spelled, 0
                     )
                 )
             else:
-                gathered.extend(
+                matches.extend(
                     (
                         child,
                         _join_spelling(spelled, child.rsplit("/", 1)[-1]),
@@ -499,6 +511,17 @@ async def _walk(
                         registry, mount, links, parent.rstrip("/") + "/", seg
                     )
                 )
+            return matches
+
+        def width(entry: tuple[str, str, bool]) -> int:
+            real = _listing_dir(links, entry[0])
+            return _mount_of(registry, real, mount).vfs.concurrent_reads
+
+        serial = seg in (".", "..") or (globstar and seg == "**")
+        async for matches in glob_level(
+            level, step, None if serial else width
+        ):
+            gathered.extend(matches)
         # bash sorts a pathname expansion, and the backend and the
         # namespace are enumerated separately, so the union is ordered
         # here, one entry per spelling.
