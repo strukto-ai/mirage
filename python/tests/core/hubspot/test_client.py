@@ -55,8 +55,8 @@ async def test_owners_follow_their_pages():
 
 
 @pytest.mark.asyncio
-async def test_a_refusal_says_why(hubspot_origin):
-    config = HubSpotConfig(token="stale", base_url=hubspot_origin)
+async def test_a_refusal_says_why(account):
+    config = HubSpotConfig(token="stale", base_url=account.config.base_url)
     async with HubSpotAccessor(config) as accessor:
         with pytest.raises(
             HubSpotApiError, match="401 Authentication"

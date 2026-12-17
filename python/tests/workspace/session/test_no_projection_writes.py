@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import re
+from collections.abc import Iterator
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[4]
@@ -65,22 +66,16 @@ SEARCH_ROOTS = (
     "examples",
     "typescript/packages",
 )
+EXCLUDED_DIRS = {"node_modules", "dist", ".venv", "__pycache__"}
 
 
-def _sources() -> list[Path]:
-    out: list[Path] = []
+def _sources() -> Iterator[Path]:
     for root in SEARCH_ROOTS:
-        base = REPO / root
-        if not base.is_dir():
-            continue
-        for path in base.rglob("*"):
-            if path.suffix not in (".py", ".ts"):
-                continue
-            parts = set(path.parts)
-            if parts & {"node_modules", "dist", ".venv", "__pycache__"}:
-                continue
-            out.append(path)
-    return out
+        for directory, dirs, files in (REPO / root).walk():
+            dirs[:] = [name for name in dirs if name not in EXCLUDED_DIRS]
+            for name in files:
+                if Path(name).suffix in (".py", ".ts"):
+                    yield directory / name
 
 
 def test_no_writes_into_the_read_only_projections() -> None:

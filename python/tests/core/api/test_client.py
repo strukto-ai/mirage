@@ -1114,15 +1114,26 @@ async def _serve_chunks(gaps: list[float]) -> asyncio.Server:
     async def answer(
         reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
-        await reader.readuntil(b"\r\n\r\n")
-        writer.write(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
-        for gap in gaps:
+        try:
+            await reader.readuntil(b"\r\n\r\n")
+            writer.write(
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+            )
+            for gap in gaps:
+                await writer.drain()
+                if gap:
+                    try:
+                        async with asyncio.timeout(gap):
+                            await reader.read()
+                    except TimeoutError:
+                        pass
+                    else:
+                        return
+                writer.write(b"1\r\nx\r\n")
+            writer.write(b"0\r\n\r\n")
             await writer.drain()
-            await asyncio.sleep(gap)
-            writer.write(b"1\r\nx\r\n")
-        writer.write(b"0\r\n\r\n")
-        await writer.drain()
-        writer.close()
+        finally:
+            writer.close()
 
     return await asyncio.start_server(answer, "127.0.0.1", 0)
 
@@ -1148,11 +1159,13 @@ async def test_a_stream_that_keeps_flowing_outlives_the_stall_bound():
 async def test_a_stream_that_stops_flowing_fails_at_the_stall_bound():
     async with await _serve_chunks([0, 5]) as server:
         port = server.sockets[0].getsockname()[1]
+        chunks = []
         with pytest.raises(asyncio.TimeoutError):
-            async for _ in api_stream(
+            async for chunk in api_stream(
                 f"http://127.0.0.1:{port}/", error_of=_error_of, timeout=0.3
             ):
-                pass
+                chunks.append(chunk)
+        assert b"".join(chunks) == b"x"
 
 
 @pytest.mark.asyncio

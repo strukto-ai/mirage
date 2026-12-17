@@ -63,16 +63,19 @@ def _binds_through_defaults(node: ast.AST, enclosing: frozenset[str]) -> bool:
 
 def _offenders(path: Path, rel: str) -> list[str]:
     source = path.read_text()
-    positions = _defs_by_position(ast.parse(source))
+    positions: dict[tuple[str, int], ast.AST] | None = None
     found: list[str] = []
 
     def visit(table: symtable.SymbolTable, enclosing: frozenset[str] | None):
+        nonlocal positions
         for child in table.get_children():
             is_def = (
                 child.get_type() == "function"
                 and child.get_name() not in SYNTHETIC
             )
             if is_def and enclosing is not None and not child.get_frees():
+                if positions is None:
+                    positions = _defs_by_position(ast.parse(source))
                 node = positions.get((child.get_name(), child.get_lineno()))
                 if node is None or not _binds_through_defaults(
                     node, enclosing
@@ -81,7 +84,7 @@ def _offenders(path: Path, rel: str) -> list[str]:
                         f"{rel}:{child.get_lineno()} {child.get_name()}"
                     )
             locals_ = frozenset(child.get_locals()) if is_def else enclosing
-            visit(child, locals_ if is_def else enclosing)
+            visit(child, locals_)
 
     visit(symtable.symtable(source, str(path), "exec"), None)
     return found

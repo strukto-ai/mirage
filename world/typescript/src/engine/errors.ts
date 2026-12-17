@@ -22,3 +22,8 @@ export class FaultError extends SimworldError {}
 export class SnapshotError extends SimworldError {}
 export class NoRunError extends SimworldError {}
 export class RunExistsError extends SimworldError {}
+export class LaunchAbortedError extends SimworldError {
+  constructor() {
+    super('launch aborted')
+  }
+}

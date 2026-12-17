@@ -18,11 +18,13 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { pathToFileURL } from 'node:url'
 import { ANNOUNCE_RE } from '../engine/announce.ts'
+import { LaunchAbortedError } from '../engine/errors.ts'
 import { loadFixture, writeFixture } from '../engine/fixture.ts'
 import type { JsonValue } from '../engine/types.ts'
 import { CLI, PACKAGE, SRC, TSX, fixtures } from '../paths.ts'
-import { launch as launchUnder } from './launch.ts'
+import { launch as launchUnder, raceAbort } from './launch.ts'
 import { knownSims, staleReadmes } from './registry.ts'
 import { API_KEY } from '../sims/wandb/store.ts'
 
@@ -371,6 +373,203 @@ async function spawned(): Promise<void> {
   }
 }
 
+async function stopOnStdinClose(): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), 'simworld-launcher-stdin-'))
+  const cfg = join(dir, 'config.json')
+  writeFileSync(cfg, JSON.stringify({ box: {}, slack: {} }))
+  const child = spawn(
+    process.execPath,
+    ['--import', 'tsx', CLI, 'launch', '--config', cfg, '--fixture-root', FIXTURES],
+    {
+      cwd: PACKAGE,
+      env: { ...process.env, SIMWORLD_STOP_WITH_STDIN: '1' },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    },
+  )
+  let err = ''
+  child.stderr.setEncoding('utf8')
+  child.stderr.on('data', (d: string) => {
+    err += d
+  })
+  const exited = new Promise<number | null>((ok) => {
+    child.on('exit', (code) => {
+      ok(code)
+    })
+  })
+  try {
+    const lines = await new Promise<string[]>((ok, bad) => {
+      let out = ''
+      child.stdout.setEncoding('utf8')
+      child.stdout.on('data', (d: string) => {
+        out += d
+        const got = out.split('\n').filter((l) => l !== '')
+        if (got.length >= 2) ok(got)
+      })
+      child.on('exit', (code) => {
+        bad(new Error(`launcher exited ${String(code)} before announcing\n${err}`))
+      })
+    })
+    const box =
+      lines
+        .find((l) => l.startsWith('BOX_URL='))
+        ?.split('=')
+        .slice(1)
+        .join('=') ?? ''
+    const r = await fetch(`${box}/2.0/folders/0`, { headers: { authorization: 'Bearer x' } })
+    check('the stdin-watched launcher answers before EOF', r.status === 200, String(r.status))
+    child.stdin.end()
+    const code = await Promise.race([
+      exited,
+      new Promise<'timeout'>((ok) => {
+        setTimeout(() => {
+          ok('timeout')
+        }, 10_000).unref()
+      }),
+    ])
+    check('closing stdin stops the launcher cleanly', code === 0, String(code))
+    check(
+      'closing stdin releases the launched listeners',
+      !(await reachable(new URL(box).host)),
+      'refused',
+    )
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+async function stopDuringStartup(): Promise<void> {
+  const stalled = new AbortController()
+  const hung = new Promise<string>(() => {})
+  const raced = raceAbort(hung, stalled.signal)
+  stalled.abort()
+  let aborted = false
+  try {
+    await raced
+  } catch (err) {
+    aborted = err instanceof LaunchAbortedError
+  }
+  check('raceAbort rejects a stalled startup immediately on abort', aborted)
+
+  const lateAc = new AbortController()
+  let resolveLate: ((value: { closed: boolean }) => void) | undefined
+  const lateWork = new Promise<{ closed: boolean }>((ok) => {
+    resolveLate = ok
+  })
+  const lateItem = { closed: false }
+  const lateRaced = raceAbort(lateWork, lateAc.signal, (item) => {
+    item.closed = true
+  })
+  lateAc.abort()
+  await lateRaced.catch(() => {})
+  resolveLate?.(lateItem)
+  await new Promise((ok) => setTimeout(ok, 0))
+  check('raceAbort cleans up a late-resolving instance after abort', lateItem.closed)
+
+  const dir = mkdtempSync(join(tmpdir(), 'simworld-launcher-startup-'))
+  const cfg = join(dir, 'config.json')
+  const gate = join(dir, 'gate.mjs')
+  const gateFile = join(dir, 'blocked')
+  writeFileSync(cfg, JSON.stringify({ box: {}, slack: {} }))
+  writeFileSync(
+    gate,
+    [
+      "import { writeFileSync } from 'node:fs'",
+      "import http from 'node:http'",
+      'const origListen = http.Server.prototype.listen',
+      'let calls = 0',
+      'http.Server.prototype.listen = function (...args) {',
+      '  calls += 1',
+      '  if (calls === 2) {',
+      '    if (process.env.SIMWORLD_STARTUP_GATE) {',
+      "      writeFileSync(process.env.SIMWORLD_STARTUP_GATE, 'blocked')",
+      '    }',
+      '    return this',
+      '  }',
+      '  return origListen.apply(this, args)',
+      '}',
+      '',
+    ].join('\n'),
+  )
+  const child = spawn(
+    process.execPath,
+    [
+      '--import',
+      pathToFileURL(gate).href,
+      '--import',
+      'tsx',
+      CLI,
+      'launch',
+      '--config',
+      cfg,
+      '--fixture-root',
+      FIXTURES,
+    ],
+    {
+      cwd: PACKAGE,
+      env: {
+        ...process.env,
+        SIMWORLD_STOP_WITH_STDIN: '1',
+        SIMWORLD_STARTUP_GATE: gateFile,
+      },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    },
+  )
+  let err = ''
+  child.stderr.setEncoding('utf8')
+  child.stderr.on('data', (d: string) => {
+    err += d
+  })
+  const exited = new Promise<number | null>((ok) => {
+    child.on('exit', (code) => {
+      ok(code)
+    })
+  })
+  try {
+    let out = ''
+    const first = await new Promise<string>((ok, bad) => {
+      child.stdout.setEncoding('utf8')
+      child.stdout.on('data', (d: string) => {
+        out += d
+        const line = out.split('\n').find((l) => l.startsWith('BOX_URL='))
+        if (line !== undefined) ok(line)
+      })
+      child.on('exit', (code) => {
+        bad(new Error(`launcher exited ${String(code)} before first announce\n${err}`))
+      })
+    })
+    const gateDeadline = Date.now() + 10_000
+    while (!existsSync(gateFile) && Date.now() < gateDeadline) {
+      await new Promise((ok) => setTimeout(ok, 20))
+    }
+    check('second service reached the startup gate', existsSync(gateFile))
+    const box = first.split('=').slice(1).join('=')
+    const r = await fetch(`${box}/2.0/folders/0`, { headers: { authorization: 'Bearer x' } })
+    await r.body?.cancel()
+    check('first launched sim answers while second is blocked', r.status === 200, String(r.status))
+    check('second service has not announced before EOF', !out.includes('SLACK_URL='))
+    child.stdin.end()
+    const code = await Promise.race([
+      exited,
+      new Promise<'timeout'>((ok) => {
+        setTimeout(() => {
+          ok('timeout')
+        }, 10_000).unref()
+      }),
+    ])
+    check('closing stdin during blocked startup stops launcher cleanly', code === 0, String(code))
+    check('second service stayed blocked through shutdown', !out.includes('SLACK_URL='))
+    check(
+      'closing stdin during blocked startup releases first listener',
+      !(await reachable(new URL(box).host)),
+      'refused',
+    )
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 // A config naming no sim at all is a launcher that would announce nothing and
 // sit there, which reads as a hang rather than a mistake, so it is refused
 // outright instead of started as a healthy empty fleet.
@@ -394,4 +593,6 @@ if (shipped !== -1) shippedConfig(process.argv[shipped + 1] ?? '')
 registryCoversEverySim()
 await readmesAreCurrent()
 await spawned()
+await stopOnStdinClose()
+await stopDuringStartup()
 process.stdout.write(`launcher selftest: ${String(checks)} checks passed\n`)

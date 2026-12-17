@@ -14,6 +14,7 @@
 
 from collections.abc import AsyncIterator
 
+import pytest
 import pytest_asyncio
 
 from mirage.accessor.hubspot import HubSpotAccessor
@@ -21,12 +22,10 @@ from mirage.core.hubspot.config import HubSpotConfig
 from tests.fixtures.simworld_server import FIXTURES, Run
 
 
-@pytest_asyncio.fixture
-async def account(hubspot_origin: str) -> AsyncIterator[HubSpotAccessor]:
-    """The fake's account."""
-    config = HubSpotConfig(token="pat-integ", base_url=hubspot_origin)
-    async with HubSpotAccessor(config) as accessor:
-        yield accessor
+@pytest.fixture
+def account(faulted: tuple[HubSpotAccessor, Run]) -> HubSpotAccessor:
+    """The accessor for this test's isolated account."""
+    return faulted[0]
 
 
 @pytest_asyncio.fixture

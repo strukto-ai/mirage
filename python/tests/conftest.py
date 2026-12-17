@@ -14,12 +14,17 @@
 
 import asyncio
 import importlib
+import json
+import logging
+import math
 import os
 import re
 import resource
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
+from statistics import median
+from threading import Event
 from unittest.mock import AsyncMock
 
 import aiohttp
@@ -30,18 +35,24 @@ from mirage.core.api.client import SessionPool
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
-from tests.fixtures.simworld_server import serve
+from tests.fixtures.simworld_server import (
+    SimworldBroker,
+    launch_origins,
+    read_origins,
+)
 
 _soft, _hard = resource.getrlimit(resource.RLIMIT_NOFILE)
 if _soft < 8192:
     resource.setrlimit(resource.RLIMIT_NOFILE, (min(8192, _hard), _hard))
 
 _TEST_DEF = re.compile(rb"^[ \t]*(?:async[ \t]+)?def test_", re.MULTILINE)
+_TEST_ROOT = Path(__file__).parent
 _SHARD_OF_EACH_FILE = pytest.StashKey[dict[Path, int]]()
+logger = logging.getLogger(__name__)
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    """Turn off the tidying the real git starts behind a test.
+    """Configure git and register the timing recorder in the controller.
 
     A commit starts ``git maintenance run --auto``, and on a recent git
     (seen on 2.56) its ``.git/objects/maintenance.lock`` is still there
@@ -59,10 +70,13 @@ def pytest_configure(config: pytest.Config) -> None:
             "GIT_CONFIG_VALUE_0": "false",
         }
     )
+    output = config.getoption("--write-shard-durations")
+    if output is not None and not hasattr(config, "workerinput"):
+        config.pluginmanager.register(_FileDurations(config.rootpath, output))
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
-    """Add ``--shard K/N``, with which CI splits the suite across runners.
+    """Add options for splitting the suite across runners.
 
     Args:
         parser (pytest.Parser): the run's option parser.
@@ -71,6 +85,16 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--shard",
         default=None,
         help="run the Kth of N shares of the test files (K/N)",
+    )
+    parser.addoption(
+        "--shard-durations",
+        type=Path,
+        help="read per-file timings from this JSON file when assigning shards",
+    )
+    parser.addoption(
+        "--write-shard-durations",
+        type=Path,
+        help="write measured per-file timings to this JSON file on success",
     )
 
 
@@ -93,27 +117,76 @@ def _shard(config: pytest.Config) -> tuple[int, int] | None:
     return index - 1, count
 
 
-def _shard_of_each_file(root: Path, count: int) -> dict[Path, int]:
+def _read_file_durations(path: Path | None) -> dict[str, float]:
+    if path is None:
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"), parse_int=float)
+    except (OSError, ValueError, RecursionError):
+        logger.debug(
+            "Could not read pytest shard durations from %s",
+            path,
+            exc_info=True,
+        )
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        file: seconds
+        for file, seconds in data.items()
+        if isinstance(seconds, float)
+        and math.isfinite(seconds)
+        and seconds > 0
+    }
+
+
+def _shard_of_each_file(
+    root: Path, count: int, durations: dict[str, float]
+) -> dict[Path, int]:
     """Deal the test files under ``root`` out to ``count`` shards.
 
-    In path order, each file to the shard holding the fewest test functions
-    so far, counted from the source, so the shards stay the same size as
-    tests come and go and every xdist worker, reading the same tree, deals
-    the same hands.
+    Place the heaviest files first when measured timings are available. Estimate
+    new files from their test function counts and the median measured seconds
+    per source test function. With no measurements, balance test function counts
+    in path order. Every worker reads the same files and history.
 
     Args:
         root (Path): the directory the test files live under.
         count (int): how many shards there are.
+        durations (dict[str, float]): measured seconds by path relative to root.
 
     Returns:
         dict[Path, int]: each test file's zero-based shard.
     """
-    held = [0] * count
+    test_counts = {
+        path: len(_TEST_DEF.findall(path.read_bytes()))
+        for path in sorted(root.rglob("*.py"))
+        if path.name.startswith("test_") or path.name.endswith("_test.py")
+    }
+    measured = {
+        path: durations[key]
+        for path in test_counts
+        if (key := path.relative_to(root).as_posix()) in durations
+    }
+    weights: Mapping[Path, float] = test_counts
+    order = list(test_counts)
+    if measured:
+        seconds_per_test = median(
+            seconds / max(test_counts[path], 1)
+            for path, seconds in measured.items()
+        )
+        weights = {
+            path: measured.get(path, max(tests, 1) * seconds_per_test)
+            for path, tests in test_counts.items()
+        }
+        order.sort(key=weights.__getitem__, reverse=True)
+
+    held = [0.0] * count
     shard_of: dict[Path, int] = {}
-    for path in sorted(root.rglob("test_*.py")):
+    for path in order:
         shard = held.index(min(held))
         shard_of[path] = shard
-        held[shard] += len(_TEST_DEF.findall(path.read_bytes()))
+        held[shard] += weights[path]
     return shard_of
 
 
@@ -141,9 +214,43 @@ def pytest_ignore_collect(
     index, count = shard
     shard_of = config.stash.get(_SHARD_OF_EACH_FILE, None)
     if shard_of is None:
-        shard_of = _shard_of_each_file(Path(__file__).parent, count)
+        durations = _read_file_durations(config.getoption("--shard-durations"))
+        shard_of = _shard_of_each_file(_TEST_ROOT, count, durations)
         config.stash[_SHARD_OF_EACH_FILE] = shard_of
     return True if shard_of.get(collection_path, index) != index else None
+
+
+class _FileDurations:
+    def __init__(self, root: Path, output: Path) -> None:
+        relative_root = Path(os.path.relpath(_TEST_ROOT, root))
+        self.prefix = (
+            f"{relative_root.as_posix()}/" if relative_root.parts else ""
+        )
+        self.output = output
+        self.seconds: dict[str, float] = {}
+
+    def pytest_collectreport(self, report: pytest.CollectReport) -> None:
+        # Modules skipped at import (isolated SDKs) have no runtest reports.
+        # Count their assignment without using a zero as a timing estimate.
+        if report.skipped and report.nodeid.startswith(self.prefix):
+            self.seconds.setdefault(
+                report.nodeid.removeprefix(self.prefix), 0.0
+            )
+
+    def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
+        # xdist forwards each worker's setup, call and teardown reports here.
+        path = report.nodeid.partition("::")[0]
+        if path.startswith(self.prefix):
+            file = path.removeprefix(self.prefix)
+            self.seconds[file] = self.seconds.get(file, 0.0) + report.duration
+
+    def pytest_sessionfinish(self, exitstatus: pytest.ExitCode) -> None:
+        if exitstatus == pytest.ExitCode.OK and self.seconds:
+            self.output.parent.mkdir(parents=True, exist_ok=True)
+            self.output.write_text(
+                json.dumps(self.seconds, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
 
 
 @pytest.fixture(autouse=True)
@@ -194,138 +301,119 @@ def _drain_session_pools(monkeypatch):
         asyncio.run(_close_pools(made))
 
 
-@pytest.fixture(scope="session")
-def box_origin() -> Iterator[str]:
-    """The integ Box fake's origin, one fake for every test that asks."""
-    with serve("box") as origin:
-        yield origin
+_SIMWORLD_BROKER = pytest.StashKey[SimworldBroker]()
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_configure_node(node) -> None:
+    """Give xdist workers the controller's Simworld request port."""
+    broker = node.config.stash.get(_SIMWORLD_BROKER, None)
+    if broker is None:
+        broker = SimworldBroker()
+        node.config.add_cleanup(broker.close)
+        node.config.stash[_SIMWORLD_BROKER] = broker
+    node.workerinput["simworld_port"] = broker.server_address[1]
 
 
 @pytest.fixture(scope="session")
-def dropbox_origin() -> Iterator[str]:
-    """The integ Dropbox fake's origin, one fake for every test that asks."""
-    with serve("dropbox") as origin:
-        yield origin
+def simworld_origins(pytestconfig: pytest.Config) -> Iterator[dict[str, str]]:
+    workerinput = getattr(pytestconfig, "workerinput", {})
+    port = workerinput.get("simworld_port")
+    if port is not None:
+        yield read_origins(port)
+    else:
+        with launch_origins(Event()) as origins:
+            yield origins
 
 
 @pytest.fixture(scope="session")
-def airtable_origin() -> Iterator[str]:
-    """The integ Airtable fake's origin, one fake for every test that
-    asks."""
-    with serve("airtable") as origin:
-        yield origin
+def box_origin(simworld_origins: dict[str, str]) -> str:
+    return simworld_origins["box"]
 
 
 @pytest.fixture(scope="session")
-def databricks_origin() -> Iterator[str]:
-    """The integ Databricks fake's origin, one fake for every test that
-    asks."""
-    with serve("databricks") as origin:
-        yield origin
+def dropbox_origin(simworld_origins: dict[str, str]) -> str:
+    return simworld_origins["dropbox"]
 
 
 @pytest.fixture(scope="session")
-def graph_origin() -> Iterator[str]:
-    """The integ Microsoft Graph (OneDrive) fake's origin, one fake for
-    every test that asks."""
-    with serve("onedrive") as origin:
-        yield origin
+def airtable_origin(simworld_origins: dict[str, str]) -> str:
+    return simworld_origins["airtable"]
 
 
 @pytest.fixture(scope="session")
-def onenote_origin() -> Iterator[str]:
-    """The integ Microsoft Graph OneNote fake's origin, one fake for every
-    test that asks."""
-    with serve("onenote") as origin:
-        yield origin
+def databricks_origin(simworld_origins: dict[str, str]) -> str:
+    return simworld_origins["databricks"]
 
 
 @pytest.fixture(scope="session")
-def outlook_origin() -> Iterator[str]:
-    """The integ Microsoft Graph mail (Outlook) fake's origin, one fake for
-    every test that asks."""
-    with serve("outlook") as origin:
-        yield origin
+def graph_origin(simworld_origins: dict[str, str]) -> str:
+    return simworld_origins["onedrive"]
 
 
 @pytest.fixture(scope="session")
-def hub_origin() -> Iterator[str]:
-    """The integ Hugging Face Hub (model, dataset and space repos) fake's
-    origin, one fake for every test that asks."""
-    with serve("hf-hub") as origin:
-        yield origin
+def onenote_origin(simworld_origins: dict[str, str]) -> str:
+    return simworld_origins["onenote"]
 
 
 @pytest.fixture(scope="session")
-def hf_origin() -> Iterator[str]:
-    """The integ Hugging Face buckets fake's origin, one fake for every test
-    that asks."""
-    with serve("hf") as origin:
-        yield origin
+def outlook_origin(simworld_origins: dict[str, str]) -> str:
+    return simworld_origins["outlook"]
 
 
 @pytest.fixture(scope="session")
-def github_origin() -> Iterator[str]:
-    """The integ GitHub fake's origin, one fake for every test that asks."""
-    with serve("github") as origin:
-        yield origin
+def hub_origin(simworld_origins: dict[str, str]) -> str:
+    return simworld_origins["hf-hub"]
 
 
 @pytest.fixture(scope="session")
-def gws_origin() -> Iterator[str]:
-    """The integ Google Workspace fake's origin, one fake for every test
-    that asks."""
-    with serve("gws") as origin:
-        yield origin
+def hf_origin(simworld_origins: dict[str, str]) -> str:
+    return simworld_origins["hf"]
 
 
 @pytest.fixture(scope="session")
-def discord_origin() -> Iterator[str]:
-    """The integ Discord fake's origin, one fake for every test that asks."""
-    with serve("discord") as origin:
-        yield origin
+def github_origin(simworld_origins: dict[str, str]) -> str:
+    return simworld_origins["github"]
 
 
 @pytest.fixture(scope="session")
-def hubspot_origin() -> Iterator[str]:
-    """The integ HubSpot fake's origin, one fake for every test that asks."""
-    with serve("hubspot") as origin:
-        yield origin
+def gws_origin(simworld_origins: dict[str, str]) -> str:
+    return simworld_origins["gws"]
 
 
 @pytest.fixture(scope="session")
-def slack_origin() -> Iterator[str]:
-    """The integ Slack fake's origin, one fake for every test that asks."""
-    with serve("slack") as origin:
-        yield origin
+def discord_origin(simworld_origins: dict[str, str]) -> str:
+    return simworld_origins["discord"]
 
 
 @pytest.fixture(scope="session")
-def dify_origin() -> Iterator[str]:
-    """The integ Dify fake's origin, one fake for every test that asks."""
-    with serve("dify") as origin:
-        yield origin
+def hubspot_origin(simworld_origins: dict[str, str]) -> str:
+    return simworld_origins["hubspot"]
 
 
 @pytest.fixture(scope="session")
-def trello_origin() -> Iterator[str]:
-    """The integ Trello fake's origin, one fake for every test that asks."""
-    with serve("trello") as origin:
-        yield origin
+def slack_origin(simworld_origins: dict[str, str]) -> str:
+    return simworld_origins["slack"]
 
 
 @pytest.fixture(scope="session")
-def linear_origin() -> Iterator[str]:
-    """The integ Linear fake's origin, one fake for every test that asks."""
-    with serve("linear") as origin:
-        yield origin
+def dify_origin(simworld_origins: dict[str, str]) -> str:
+    return simworld_origins["dify"]
 
 
 @pytest.fixture(scope="session")
-def notion_origin() -> Iterator[str]:
-    """The integ Notion fake's origin, one fake for every test that asks."""
-    with serve("notion") as origin:
-        yield origin
+def trello_origin(simworld_origins: dict[str, str]) -> str:
+    return simworld_origins["trello"]
+
+
+@pytest.fixture(scope="session")
+def linear_origin(simworld_origins: dict[str, str]) -> str:
+    return simworld_origins["linear"]
+
+
+@pytest.fixture(scope="session")
+def notion_origin(simworld_origins: dict[str, str]) -> str:
+    return simworld_origins["notion"]
 
 
 @pytest.fixture
