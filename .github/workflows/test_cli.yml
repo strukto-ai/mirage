@@ -903,13 +903,76 @@ jobs:
     name: cli-gate
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      actions: read
     needs: [changes, typescript-build, cross, access]
     if: always()
     steps:
       - name: Check required jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          CHANGES_HIT: ${{ needs.changes.outputs.hit }}
+          TS_BUILD_RESULT: ${{ needs.typescript-build.result }}
+          CROSS_RESULT: ${{ needs.cross.result }}
+          ACCESS_RESULT: ${{ needs.access.result }}
         run: |
-          results="${{ join(needs.*.result, ' ') }}"
+          set -euo pipefail
+          results="$CHANGES_RESULT $TS_BUILD_RESULT $CROSS_RESULT $ACCESS_RESULT"
           echo "$results"
           case "$results" in
             *failure*|*cancelled*) exit 1 ;;
           esac
+
+          if [ "$EVENT_NAME" != "workflow_dispatch" ] && [ "$CHANGES_RESULT" != "success" ]; then
+            echo "changes job did not succeed: $CHANGES_RESULT"
+            exit 1
+          fi
+
+          if [ "$CHANGES_HIT" = "tested" ]; then
+            exit 0
+          fi
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$CHANGES_HIT" != "true" ]; then
+            exit 0
+          fi
+
+          for required in "$TS_BUILD_RESULT" "$CROSS_RESULT" "$ACCESS_RESULT"; do
+            if [ "$required" != "success" ]; then
+              echo "required job did not succeed: $results"
+              exit 1
+            fi
+          done
+
+          expected=(
+            "CLI batteries (parity)"
+            "CLI batteries (ref-fuse)"
+            "CLI batteries (interop)"
+            "Access (dev)"
+            "Access (token)"
+            "Access (jwt)"
+          )
+          jobs=""
+          for attempt in 1 2 3; do
+            if jobs="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs" --jq '.jobs[] | [.name, .status, (.conclusion // "")] | @tsv')"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "failed to query workflow attempt jobs"
+              exit 1
+            fi
+            sleep 5
+          done
+
+          missing=0
+          for leg in "${expected[@]}"; do
+            matches="$(printf '%s\n' "$jobs" | awk -F'\t' -v leg="$leg" '$1 == leg { print $2 "\t" $3 }')"
+            if [ "$matches" != $'completed\tsuccess' ]; then
+              echo "matrix leg did not complete with success: ${leg} (got: ${matches:-missing})"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            printf '%s\n' "$jobs"
+            exit 1
+          fi
