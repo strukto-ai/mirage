@@ -19,10 +19,12 @@ import re
 import pytest
 from pydantic import ValidationError
 
+from mirage.bridge.sync import handed
 from mirage.cache.file.config import CacheConfig
 from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.config import Context, command
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.execution.job.table import JobTable
 from mirage.execution.process.config import ProcessPermissions
 from mirage.io.types import IOResult
 from mirage.policy import (
@@ -1986,6 +1988,35 @@ async def test_a_grant_is_consumed_through_a_fork():
         assert forked.exit_code == 0
         code, _, err = await _line(ws, "rm /scratch/z")
         assert code == 126 and "requires approval" in err
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_job_stopped_before_it_runs_spends_its_grant(monkeypatch):
+    submit = JobTable.submit
+
+    # A stop that reaches the job as it registers, before its runner
+    # wakes, as a TERM its shell passes on then does.
+    async def stopped(self, *args, **kwargs):
+        job = await submit(self, *args, **kwargs)
+        await self.kill(job.id, job.session_id, 15)
+        return job
+
+    ws = _ask_ws()
+    try:
+        await ws.shell("touch /scratch/z")
+        code, _, _ = await _line(ws, "rm /scratch/z & wait $!")
+        assert code == 126
+        (request,) = ws.decisions.pending()
+        await ws.decisions.answer(request.id, Outcome.ALLOW)
+        monkeypatch.setattr(JobTable, "submit", stopped)
+        code, _, _ = await _line(ws, "rm /scratch/z & wait $!")
+        assert code == 143
+        await handed()
+        # The job never entered its runner, so its share of the once
+        # grant is spent as it ends rather than left reserved for good.
+        assert ws.decisions.list(ws.default_session_id) == ()
     finally:
         await ws.close()
 

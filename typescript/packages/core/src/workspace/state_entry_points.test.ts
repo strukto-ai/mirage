@@ -2118,6 +2118,24 @@ describe('ask end to end', () => {
     expect(again[2]).toContain('requires approval')
   })
 
+  it('a job stopped before it runs spends its grant', async () => {
+    const ws = askWs()
+    const text = 'rm /scratch/z & wait $!'
+    await ws.shell('touch /scratch/z')
+    expect((await line(ws, text))[0]).toBe(126)
+    await ws.decisions.answer(pendingRequest(ws).id, Outcome.ALLOW)
+    // Killed as it registers, before its runner resumes: the runner never
+    // enters runBg, so only the job's ending can spend its grant.
+    const table = ws.jobTable
+    const traced = table.started
+    table.started = (record) => {
+      traced?.(record)
+      void table.kill(record.number, record.sessionId, 15)
+    }
+    expect((await line(ws, text))[0]).toBe(143)
+    expect(ws.decisions.list(ws.defaultSessionId)).toEqual([])
+  })
+
   it('a blocking host answers inside the line', async () => {
     // The host is a plain function over the decisions' own record, not a
     // class implementing a protocol: it answers by returning the record
