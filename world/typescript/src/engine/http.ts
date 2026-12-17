@@ -620,6 +620,13 @@ async function answer(
   }
   // On the run's queue, so a plan armed after a /reset or a load is armed on
   // the run they leave, not on the state they are about to replace.
+  if (method === 'DELETE' && path.startsWith(`${FAULTS_PATH}/`)) {
+    const id = path.slice(FAULTS_PATH.length + 1)
+    return router.run(run, true, () => ({
+      status: 200,
+      body: { removed: rt.state(run).of(tenant).faults.remove(id) },
+    }))
+  }
   if (path === FAULTS_PATH) {
     return router.run(run, method !== 'GET', () =>
       faultsEndpoint(router, rt.state(run).of(tenant).faults, method, raw),

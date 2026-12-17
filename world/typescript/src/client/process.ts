@@ -31,9 +31,9 @@ const STOP_WITH_STDIN_ENV = 'SIMWORLD_STOP_WITH_STDIN'
 const START_SECONDS = 20
 const STOP_SECONDS = 5
 // The sims this process runs, by service, in the order they started: the
-// first of a service still running is the one a task runs on (`simFor`).
+// first of a service still running is the one a world runs on (`simFor`).
 const RUNNING = new Map<string, Sim[]>()
-// A start a task waits on, by service, so tasks that need a service at once
+// A start a world waits on, by service, so worlds that need a service at once
 // start one sim between them.
 const STARTING = new Map<string, Promise<Sim>>()
 // Every sim's process still running, each ended when this process exits.
@@ -115,7 +115,7 @@ async function end(child: ChildProcess): Promise<void> {
 
 /**
  * A sim this process started. It is one server: it serves its service's runs,
- * and knows nothing of tasks.
+ * and knows nothing of worlds.
  */
 export class Sim {
   /**
@@ -178,9 +178,9 @@ function endAll(): void {
 }
 
 /**
- * The sim a task runs on for `service`: the one this process runs, the first
+ * The sim a world runs on for `service`: the one this process runs, the first
  * started of those still running, else one started now. One started here does
- * not keep this process open, and ends when it exits. Tasks that need a
+ * not keep this process open, and ends when it exits. Worlds that need a
  * service at once start one sim between them.
  *
  * @param service the service, as `simworld list` names it.
@@ -269,8 +269,8 @@ export async function begin(
 
 /**
  * Start one sim, empty, and answer it once it has announced its origin; its
- * `stop` ends it. A world reaches it with a run's reset, or a task's
- * (`Task.start`), which runs on this sim while it runs. A task starts the sims
+ * `stop` ends it. A world reaches it with a run's reset, or a world's
+ * (`World.start`), which runs on this sim while it runs. A world starts the sims
  * it needs on its own, so a caller starts one here to choose its port or flags.
  *
  * A sim that exits before it announces fails at once, with its status; one

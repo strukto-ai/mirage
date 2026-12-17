@@ -15,16 +15,22 @@
 import asyncio
 import inspect
 import json
-import os
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qsl
 
 import aiohttp
 
-from simworld.constants import SETUP_HEADER
-from simworld.world import document_of
+from simworld.constants import (
+    SETUP_HEADER,
+    TENANT_HEADER,
+    TENANT_QUERY,
+    TENANT_RE,
+)
+from simworld.world import ServiceData, document_of
 
 
 def run_token(run: str, tenant: str) -> str:
@@ -59,31 +65,69 @@ def _query(where: Mapping[str, Any] | None) -> list[tuple[str, str]] | None:
     return asked
 
 
-class Run:
-    """One run of a sim: a world of its own, reached under ``url``.
-
-    Every request it sends is marked as the test's own setup, so the sim
-    lists, holds and faults only the requests of the code under test.
+def seeded_tenants(snapshot: dict[str, Any]) -> list[str]:
+    """Return the tenants whose worlds a snapshot restores.
 
     Args:
-        origin (str): the sim's origin, a started sim's ``url``.
-        headers (dict[str, str]): what selects the tenant, as the client
-            under test sends it.
-        name (str | None): the run's name, for a token that must carry it
-            (:func:`run_token`); a fresh one if None.
+        snapshot (dict[str, Any]): a run snapshot.
     """
+    return sorted(
+        name
+        for name, tenant in snapshot["tenants"].items()
+        if tenant["seeded"]
+    )
+
+
+@dataclass
+class _RunState:
+    http: aiohttp.ClientSession
+    changes: list[asyncio.Task[None]] = field(default_factory=list)
+    failed: list[BaseException] = field(default_factory=list)
+
+
+class Account:
+    """One account's controls. The run owns the connection and holds."""
 
     def __init__(
-        self, origin: str, headers: dict[str, str], name: str | None = None
+        self, url: str, state: _RunState, tenant: str | None = None
     ) -> None:
-        self.name = name if name is not None else uuid.uuid4().hex
-        self.origin = origin
-        self.url = f"{origin}/_run/{self.name}"
-        self.http = aiohttp.ClientSession(
-            headers={**headers, SETUP_HEADER: "1"}
+        self.url = url
+        self._state = state
+        self.changes = state.changes
+        self.failed = state.failed
+        self.selected = tenant
+        self._seeded: list[str] = []
+
+    def _request(
+        self, method: str, path: str, **request: Any
+    ) -> AbstractAsyncContextManager[aiohttp.ClientResponse]:
+        infer = (
+            self._seeded
+            and path.startswith("/_world/")
+            and not path.startswith(("/_world/runs/", "/_world/health"))
         )
-        self.changes: list[asyncio.Task[None]] = []
-        self.failed: list[BaseException] = []
+        if self.selected is not None or infer:
+            headers = self._state.http.headers.copy()
+            if request.get("headers"):
+                headers.update(request["headers"])
+            params = request.get("params") or ()
+            if isinstance(params, str):
+                params = parse_qsl(params)
+            if self.selected is not None:
+                headers[TENANT_HEADER] = self.selected
+            elif (
+                TENANT_HEADER not in headers
+                and "Authorization" not in headers
+                and TENANT_QUERY not in dict(parse_qsl(path.partition("?")[2]))
+                and TENANT_QUERY not in dict(params)
+            ):
+                if len(self._seeded) > 1:
+                    raise ValueError(
+                        "multiple accounts, pass account= to world.service()"
+                    )
+                headers[TENANT_HEADER] = self._seeded[0]
+            request["headers"] = headers
+        return self._state.http.request(method, self.url + path, **request)
 
     async def call(self, method: str, path: str, **request: Any) -> Any:
         """One request to the sim, answered as JSON; None for no body.
@@ -93,9 +137,7 @@ class Run:
             path (str): the path under the run.
             **request (Any): what ``aiohttp`` takes for the request.
         """
-        async with self.http.request(
-            method, self.url + path, **request
-        ) as resp:
+        async with self._request(method, path, **request) as resp:
             text = await resp.text()
             assert resp.status < 300, text
             return json.loads(text) if text else None
@@ -110,9 +152,7 @@ class Run:
             method (str): the HTTP method.
             **request (Any): what ``aiohttp`` takes for the request.
         """
-        async with self.http.request(
-            method, self.url + path, **request
-        ) as resp:
+        async with self._request(method, path, **request) as resp:
             body = await resp.read()
             assert resp.status < 300, body
             return body
@@ -195,6 +235,8 @@ class Run:
         query: str | None = None,
         delay_ms: int = 0,
         headers: dict[str, str] | None = None,
+        *,
+        response_id: str | None = None,
     ) -> None:
         """Answer the next ``times`` requests to ``route`` with ``status``.
 
@@ -213,6 +255,7 @@ class Run:
             delay_ms (int): how long each request waits before it is
                 answered.
             headers (dict[str, str] | None): headers the answer carries.
+            response_id (str | None): optional id for selective removal.
         """
         plan: dict[str, Any] = {
             "method": method,
@@ -220,6 +263,8 @@ class Run:
             "times": times,
             "delay_ms": delay_ms,
         }
+        if response_id is not None:
+            plan["id"] = response_id
         if status is not None:
             plan["status"] = status
         if headers is not None:
@@ -276,8 +321,8 @@ class Run:
         change: Callable[[], Awaitable[None] | None],
         status: int | None,
     ) -> None:
-        async with self.http.get(
-            self.url + hold, timeout=aiohttp.ClientTimeout(total=None)
+        async with self._request(
+            "GET", hold, timeout=aiohttp.ClientTimeout(total=None)
         ) as resp:
             if resp.status == 404:
                 return
@@ -300,41 +345,6 @@ class Run:
                 await self.call("DELETE", hold, json=release)
             else:
                 await self.call("DELETE", hold)
-
-    async def reset(
-        self,
-        world: str | os.PathLike[str] | Mapping[str, list[Any]] | None = None,
-        fixture: str | None = None,
-        tenants: list[str] | None = None,
-        epoch: str | None = None,
-        extras: dict[str, Any] | None = None,
-    ) -> Any:
-        """Seed tenants of the run from a world, dropping what they held.
-        With neither ``world`` nor ``fixture``, the run's last world
-        again.
-
-        Args:
-            world (str | os.PathLike[str] | Mapping[str, list[Any]] | None):
-                the world: the path of its folder, whose files go with
-                it, or each table's rows as a world file spells them. This
-                process reads it, so the sim needs nothing on its own disk.
-            fixture (str | None): a world on the sim's own disk, by name,
-                for a sim started on a fixture root.
-            tenants (list[str] | None): the tenants; the service's default
-                if None.
-            epoch (str | None): the ISO time their clocks start from.
-            extras (dict[str, Any] | None): the service's own settings.
-        """
-        given = {
-            "fixture": fixture,
-            "tenants": tenants,
-            "epoch": epoch,
-            "extras": extras,
-        }
-        body = {k: v for k, v in given.items() if v is not None}
-        if world is not None:
-            body["world"] = await asyncio.to_thread(document_of, world)
-        return await self.call("POST", "/reset", json=body)
 
     async def replace_rows(self, rows: dict[str, Any]) -> None:
         """Make ``rows`` the tenant's rows of the tables it names, leaving
@@ -422,6 +432,90 @@ class Run:
         """
         await self.call("POST", "/_world/clock", json={"now": now})
 
+
+class Run(Account):
+    """One run of a sim: a world of its own, reached under ``url``.
+
+    Every request it sends is marked as the test's own setup, so the sim
+    lists, holds and faults only the requests of the code under test.
+
+    Args:
+        origin (str): the sim's origin, a started sim's ``url``.
+        headers (dict[str, str]): what selects the tenant, as the client
+            under test sends it.
+        name (str | None): the run's name, for a token that must carry it
+            (:func:`run_token`); a fresh one if None.
+    """
+
+    def __init__(
+        self, origin: str, headers: dict[str, str], name: str | None = None
+    ) -> None:
+        self.name = name if name is not None else uuid.uuid4().hex
+        self.origin = origin
+        self.http = aiohttp.ClientSession(
+            headers={**headers, SETUP_HEADER: "1"}
+        )
+        self._infer_tenant = not headers
+        super().__init__(f"{origin}/_run/{self.name}", _RunState(self.http))
+
+    def account(self, name: str | None = None) -> Account:
+        """Select one account without changing the run or opening a session.
+
+        Args:
+            name (str | None): account name, optional with one account.
+        """
+        if name is None:
+            if len(self._seeded) > 1:
+                raise ValueError(
+                    "multiple accounts, pass account= to world.service()"
+                )
+            if not self._seeded:
+                return self
+            name = self._seeded[0]
+        if not TENANT_RE.fullmatch(name):
+            raise ValueError(f"invalid account name: {name!r}")
+        if self._seeded and name not in self._seeded:
+            raise ValueError(f"unknown account: {name!r}")
+        return Account(self.url, self._state, name)
+
+    async def reset(
+        self,
+        world: ServiceData | None = None,
+        fixture: str | None = None,
+        tenants: list[str] | None = None,
+        epoch: str | None = None,
+        extras: dict[str, Any] | None = None,
+    ) -> Any:
+        """Seed tenants of the run from a world, dropping what they held.
+        With neither ``world`` nor ``fixture``, the run's last world
+        again.
+
+        Args:
+            world (ServiceData | None): a folder, tables, Data, Dataset, or
+                separate seeds per account. The SDK resolves each source
+                and sends the files and rows together.
+            fixture (str | None): a world on the sim's own disk, by name,
+                for a sim started on a fixture root.
+            tenants (list[str] | None): the tenants; the service's default
+                if None.
+            epoch (str | None): the ISO time their clocks start from.
+            extras (dict[str, Any] | None): the service's own settings.
+        """
+        given = {
+            "fixture": fixture,
+            "tenants": tenants,
+            "epoch": epoch,
+            "extras": extras,
+        }
+        body = {k: v for k, v in given.items() if v is not None}
+        if world is not None:
+            body["world"] = await document_of(world)
+        result = await self.call("POST", "/reset", json=body)
+        if self._infer_tenant:
+            previous = self._seeded if result["scoped"] else []
+            self._seeded = sorted(set(previous).union(result["tenants"]))
+        return result
+
     async def snapshot(self) -> dict[str, Any]:
         """The run as one document, which :meth:`load` takes back: its
         rows, each tenant's clock, id counters and armed answers, and the
@@ -444,6 +538,8 @@ class Run:
         await self.call(
             "POST", f"/_world/runs/{self.name}/load", json=snapshot
         )
+        if self._infer_tenant:
+            self._seeded = seeded_tenants(snapshot)
 
     async def close(self, drop: bool = True) -> None:
         """Drop the run and what it holds, and raise what a change raised.

@@ -216,7 +216,21 @@ async function main(): Promise<void> {
 
     const auth = await call('auth.test')
     eq('auth.test names the sim as the workspace', auth.url, `${sim.endpoint}/`)
-    eq('auth.test names the token holder', [auth.user_id!, auth.team_id!], ['UBOT', 'T1'])
+    eq(
+      'a token for an unseeded workspace is refused',
+      (await call('auth.test', {}, '/_run/r1')).error,
+      'invalid_auth',
+    )
+    await fetch(`${sim.endpoint}/_run/r1/reset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tenants: [TENANT], world: { tables: {} } }),
+    })
+    eq(
+      'auth.test names the token holder and workspace',
+      [auth.user_id!, auth.team_id!],
+      ['UBOT', TENANT],
+    )
     eq(
       'auth.test keeps the run a client comes back to',
       (await call('auth.test', {}, '/_run/r1')).url,

@@ -106,6 +106,7 @@ const WANDB_TOKEN = 'WANDB_BASE_URL'
 const REGISTRY: Record<string, () => Promise<Service>> = {
   airtable: async () => serviceOf((await import('../sims/airtable/sim.ts')).airtableSim),
   box: async () => serviceOf((await import('../sims/box/sim.ts')).boxSim),
+  confluence: async () => serviceOf((await import('../sims/confluence/sim.ts')).confluenceSim),
   databricks: async () => serviceOf((await import('../sims/databricks/sim.ts')).databricksSim),
   dify: async () => serviceOf((await import('../sims/dify/sim.ts')).difySim),
   discord: async () => serviceOf((await import('../sims/discord/sim.ts')).discordSim),
@@ -117,6 +118,7 @@ const REGISTRY: Record<string, () => Promise<Service>> = {
   'hf-hub': async () => serviceOf((await import('../sims/hf_hub/sim.ts')).hfHubSim),
   http: async () => serviceOf((await import('../sims/http/sim.ts')).httpSim),
   hubspot: async () => serviceOf((await import('../sims/hubspot/sim.ts')).hubspotSim),
+  jira: async () => serviceOf((await import('../sims/jira/sim.ts')).jiraSim),
   linear: async () => serviceOf((await import('../sims/linear/sim.ts')).linearSim),
   mail: async () => serviceOf((await import('../sims/mail/sim.ts')).mailSim),
   mem0: async () => serviceOf((await import('../sims/mem0/sim.ts')).mem0Sim),
@@ -124,8 +126,11 @@ const REGISTRY: Record<string, () => Promise<Service>> = {
   onedrive: async () => serviceOf((await import('../sims/onedrive/sim.ts')).onedriveSim),
   onenote: async () => serviceOf((await import('../sims/onenote/sim.ts')).onenoteSim),
   outlook: async () => serviceOf((await import('../sims/outlook/sim.ts')).outlookSim),
+  salesforce: async () => serviceOf((await import('../sims/salesforce/sim.ts')).salesforceSim),
   slack: async () => serviceOf((await import('../sims/slack/sim.ts')).slackSim),
+  stripe: async () => serviceOf((await import('../sims/stripe/sim.ts')).stripeSim),
   tavily: async () => serviceOf((await import('../sims/tavily/sim.ts')).tavilySim),
+  teams: async () => serviceOf((await import('../sims/teams/sim.ts')).teamsSim),
   trello: async () => serviceOf((await import('../sims/trello/sim.ts')).trelloSim),
   wandb: async () => {
     const { startWandb } = await import('../sims/wandb/sim.ts')

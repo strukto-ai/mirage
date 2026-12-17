@@ -186,7 +186,8 @@ export function parseSnapshot(
       seed = { fixture: s.fixture }
     }
   } catch (err: unknown) {
-    if (err instanceof FixtureError) throw new SnapshotError(`a snapshot ${err.message}`)
+    if (err instanceof FixtureError || err instanceof TenantError)
+      throw new SnapshotError(`a snapshot ${err.message}`)
     throw err
   }
   if (typeof s.db !== 'string') throw new SnapshotError('a snapshot db must be base64')

@@ -21,6 +21,7 @@ export interface SimConfig {
   schema: string
   tenantKind: TenantKind
   tenantFromBearer: boolean
+  tenantHeader: string
   tenantTokenPattern: string
   runTokenPattern: string
   mintSharing: MintSharing
@@ -32,6 +33,7 @@ const DEFAULTS = {
   defaultPort: 0,
   tenantKind: 'none' as TenantKind,
   tenantFromBearer: false,
+  tenantHeader: '',
   tenantTokenPattern: '',
   runTokenPattern: process.env.SIMWORLD_RUN_TOKEN_PATTERN ?? '',
   mintSharing: 'global' as MintSharing,

@@ -17,25 +17,32 @@ import { readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import type { JsonValue, RunSnapshot } from '../engine/types.ts'
 import { simFor } from './process.ts'
-import { Run } from './run.ts'
+import { Run, seededTenants } from './run.ts'
 import type { ResetOptions } from './run.ts'
+import { Service } from './service.ts'
+import { serviceData } from './services.ts'
+import type { ServiceInput } from './services.ts'
+import { hasAccounts } from './world.ts'
+import type { ServiceData, Seed } from './world.ts'
 
-const TASK_KEYS = ['name', 'worlds', 'epoch', 'tenants', 'extras']
+const WORLD_KEYS = ['name', 'services', 'epoch', 'accounts', 'extras']
 
-// A service's world: the path of a folder, whose files go with it, or each
-// table's rows as a world file spells them.
-type World = string | Record<string, JsonValue[]>
-
-/** What a task takes beside its worlds. */
-export interface TaskOptions {
-  /** The name of the task's runs; a fresh one when left out. */
+/** Settings shared by the services in a world. */
+export interface WorldOptions {
+  /** Run name, fresh by default. */
   name?: string
-  /** The ISO time every service's clock starts from; each sim's own when left out. */
+  /** ISO timestamp for each simulated clock. */
   epoch?: string
-  /** By service, the tenants its world is loaded into; the service's default for one left out. */
-  tenants?: Record<string, string[]>
-  /** By service, the service's own settings. */
+  /** Accounts to seed with identical data, by service. */
+  accounts?: Record<string, string[]>
+  /** Per-service settings. */
   extras?: Record<string, Record<string, JsonValue>>
+}
+
+function seed(data: JsonValue, here: string): Seed {
+  if (typeof data === 'string') return resolve(here, data)
+  if (isObject(data)) return data as Record<string, JsonValue[]>
+  throw new Error('service data must be a folder or rows')
 }
 
 function isObject(v: JsonValue | undefined): v is Record<string, JsonValue> {
@@ -50,95 +57,85 @@ async function settle<T>(calls: Promise<T>[]): Promise<T[]> {
   return done.flatMap((each) => (each.status === 'fulfilled' ? [each.value] : []))
 }
 
-/**
- * One unit of work: the services it uses, each with the world it starts from.
- *
- * `start` loads each world into a run of the task's own on its service's sim,
- * starting the sim if this process runs none. The runs are named `name` on
- * every sim, so tasks share the sims and never each other's worlds. `snapshot`
- * takes the runs as one document, which `load` puts back. The calls that
- * change or read the runs take turns: one called while another runs waits for
- * it, so a stop made while the task starts drops what the start loaded.
- */
-export class Task {
+/** A set of services with isolated state for one evaluation. */
+export class World {
   readonly name: string
+  readonly services: Record<string, ServiceData>
   private runs = new Map<string, Run>()
-  // By service, the tenants the snapshot its run loaded seeded, which a reset
-  // seeds in place of the task's own.
-  private loadedTenants = new Map<string, string[]>()
-  // The last call to take its turn, settled or not.
+  private loadedAccounts = new Map<string, string[]>()
   private turn: Promise<void> = Promise.resolve()
 
-  /**
-   * @param worlds each service's world: the path of a folder, whose files go
-   *   with it, or each table's rows as a world file spells them.
-   * @param options the task's name, and what each service's reset takes
-   *   beside its world.
-   */
   constructor(
-    readonly worlds: Record<string, World>,
-    private readonly options: TaskOptions = {},
+    services: Record<string, ServiceInput>,
+    private readonly options: WorldOptions = {},
   ) {
-    if (Object.keys(worlds).length === 0) {
-      throw new Error('a task needs a world for at least one service')
+    if (!Object.keys(services).length) throw new Error('a world needs at least one service')
+    this.services = Object.fromEntries(
+      Object.entries(services).map(([name, value]) => [name, serviceData(name, value)] as const),
+    )
+    for (const label of ['accounts', 'extras'] as const) {
+      const stray = Object.keys(options[label] ?? {}).filter((s) => !Object.hasOwn(services, s))
+      if (stray.length)
+        throw new Error(`world ${label} names unknown services: ${stray.sort().join(', ')}`)
     }
-    for (const label of ['tenants', 'extras'] as const) {
-      const stray = Object.keys(options[label] ?? {}).filter((s) => !Object.hasOwn(worlds, s))
-      if (stray.length > 0) {
-        throw new Error(`task ${label} names ${stray.sort().join(', ')}, which it has no world for`)
+    for (const [service, data] of Object.entries(this.services)) {
+      if (hasAccounts(data) && Object.hasOwn(options.accounts ?? {}, service)) {
+        throw new Error(`accounts for ${service} specified twice`)
       }
     }
     this.name = options.name ?? randomUUID().replaceAll('-', '')
   }
 
-  /**
-   * The task a JSON file states: `worlds`, and optionally `name`, `epoch`,
-   * `tenants` and `extras`, as the constructor takes them. A folder it names
-   * is found from the file's own folder.
-   *
-   * @param path the file.
-   */
-  static async read(path: string): Promise<Task> {
+  async [Symbol.asyncDispose](): Promise<void> {
+    await this.stop()
+  }
+
+  /** Read a JSON world and resolve service and account folders relative to it. */
+  static async read(path: string): Promise<World> {
     const raw = JSON.parse(await readFile(path, 'utf8')) as JsonValue
-    if (!isObject(raw) || !isObject(raw.worlds)) {
-      throw new Error(`task file ${path} must be an object with worlds`)
+    if (!isObject(raw) || !isObject(raw.services)) {
+      throw new Error(`world file ${path} must be an object with services`)
     }
-    const unknown = Object.keys(raw).filter((key) => !TASK_KEYS.includes(key))
+    const unknown = Object.keys(raw).filter((key) => !WORLD_KEYS.includes(key))
     if (unknown.length > 0) {
       throw new Error(
-        `task file ${path} takes ${TASK_KEYS.join(', ')}, not ${unknown.sort().join(', ')}`,
+        `world file ${path} takes ${WORLD_KEYS.join(', ')}, not ${unknown.sort().join(', ')}`,
       )
     }
-    const { name, epoch, tenants, extras } = raw
+    const { name, epoch, accounts, extras } = raw
     for (const [key, value] of Object.entries({ name, epoch })) {
       if (value !== undefined && typeof value !== 'string') {
-        throw new Error(`task file ${path} ${key} must be a string`)
+        throw new Error(`world file ${path} ${key} must be a string`)
       }
     }
-    for (const [key, value] of Object.entries({ tenants, extras })) {
+    for (const [key, value] of Object.entries({ accounts, extras })) {
       if (value !== undefined && !isObject(value)) {
-        throw new Error(`task file ${path} ${key} must be an object`)
+        throw new Error(`world file ${path} ${key} must be an object`)
       }
     }
     const here = dirname(resolve(path))
-    const worlds = Object.entries(raw.worlds).map(([service, world]): [string, World] => {
-      if (typeof world === 'string') return [service, resolve(here, world)]
-      if (isObject(world)) return [service, world as Record<string, JsonValue[]>]
-      throw new Error(`task file ${path} world ${service} must be a folder or rows`)
+    const data = Object.entries(raw.services).map(([service, item]): [string, ServiceData] => {
+      if (!isObject(item) || !isObject(item.accounts)) return [service, seed(item, here)]
+      if (Object.keys(item).length !== 1)
+        throw new Error(`service ${service} mixes accounts and tables`)
+      const entries = Object.entries(item.accounts).map(
+        ([key, value]) => [key, seed(value, here)] as const,
+      )
+      return [service, { accounts: Object.fromEntries(entries) }]
     })
-    return new Task(Object.fromEntries(worlds), {
+    return new World(Object.fromEntries(data), {
       ...(typeof name === 'string' ? { name } : {}),
       ...(typeof epoch === 'string' ? { epoch } : {}),
-      ...(isObject(tenants) ? { tenants: tenants as Record<string, string[]> } : {}),
+      ...(isObject(accounts) ? { accounts: accounts as Record<string, string[]> } : {}),
       ...(isObject(extras) ? { extras: extras as Record<string, Record<string, JsonValue>> } : {}),
     })
   }
 
   // What a reset of `service`'s run takes beside its world: for a run loaded
-  // from a snapshot, the tenants the snapshot seeded.
+  // from a snapshot, the accounts the snapshot seeded.
   private settings(service: string): ResetOptions {
-    const { epoch, tenants, extras } = this.options
-    const named = this.loadedTenants.get(service) ?? tenants?.[service]
+    const { epoch, accounts, extras } = this.options
+    const named = this.loadedAccounts.get(service) ?? accounts?.[service]
     const own = extras?.[service]
     return {
       ...(epoch === undefined ? {} : { epoch }),
@@ -147,24 +144,22 @@ export class Task {
     }
   }
 
-  // Keep the tenants `snapshot` seeded as the ones a reset of `service`'s run
+  // Keep the accounts `snapshot` seeded as the ones a reset of `service`'s run
   // seeds, the run having loaded it. A snapshot that seeded none, of a run
-  // never given a world, leaves the task's own, as a bare reset of that run
+  // never given a world, leaves the world's own, as a bare reset of that run
   // would have seeded the service's.
   private remember(service: string, snapshot: RunSnapshot): void {
-    const seeded = Object.entries(snapshot.tenants)
-      .flatMap(([name, tenant]) => (tenant.seeded ? [name] : []))
-      .sort()
-    if (seeded.length > 0) this.loadedTenants.set(service, seeded)
-    else this.loadedTenants.delete(service)
+    const seeded = seededTenants(snapshot)
+    if (seeded.length > 0) this.loadedAccounts.set(service, seeded)
+    else this.loadedAccounts.delete(service)
   }
 
-  // The task's run on `service`'s sim, loaded with `world`, or made the
+  // The world's run on `service`'s sim, loaded with `world`, or made the
   // service's run in `snapshot`; a run that fails to load is dropped, a
   // snapshot holding no run for the service included.
   private async openRun(
     service: string,
-    world: World,
+    world: ServiceData,
     snapshot: Map<string, RunSnapshot> | undefined,
   ): Promise<[string, Run]> {
     const sim = await simFor(service)
@@ -174,7 +169,7 @@ export class Task {
         await run.reset({ world, ...this.settings(service) })
       } else {
         const taken = snapshot.get(service)
-        if (taken === undefined) throw new Error(`task snapshot holds no ${service} run`)
+        if (taken === undefined) throw new Error(`world snapshot holds no ${service} run`)
         await run.load(taken)
       }
     } catch (err) {
@@ -184,14 +179,16 @@ export class Task {
     return [service, run]
   }
 
-  // Open the task's run on each service's sim, the services at once: each
+  // Open the world's run on each service's sim, the services at once: each
   // loaded with its world, or made the service's run in `snapshot`. A service
   // this process runs no sim for gets one, started now, which ends when this
-  // process does. A task that fails to open leaves no run behind: every
+  // process does. A world that fails to open leaves no run behind: every
   // service settles first, then each run that loaded is dropped.
   private async open(snapshot?: Map<string, RunSnapshot>): Promise<void> {
     const done = await Promise.allSettled(
-      Object.entries(this.worlds).map(([service, world]) => this.openRun(service, world, snapshot)),
+      Object.entries(this.services).map(([service, world]) =>
+        this.openRun(service, world, snapshot),
+      ),
     )
     const loaded = done.flatMap((each) => (each.status === 'fulfilled' ? [each.value] : []))
     const failed = done.find((each) => each.status === 'rejected')
@@ -204,7 +201,7 @@ export class Task {
     if (unclosed.length > 0) {
       throw new AggregateError(
         [failed.reason, ...unclosed],
-        `task ${this.name} did not start, and a run it loaded was not dropped`,
+        `world ${this.name} did not start, and a run it loaded was not dropped`,
       )
     }
     throw failed.reason
@@ -221,27 +218,27 @@ export class Task {
   }
 
   /**
-   * Load each service's world into the task's run on its sim, the services at
-   * once. A service this process runs no sim for gets one, started now, which
-   * ends when this process does. A task that fails to start leaves no run
-   * behind: every load settles first, then each run that loaded is dropped.
+   * Start all services concurrently and seed their accounts.
+   * If any service fails, wait for the others and drop each successful run.
+   * Use `await using world = await new World(services).start()` for cleanup.
    */
-  start(): Promise<void> {
+  start(): Promise<this> {
     return this.inTurn(async () => {
-      if (this.runs.size > 0) throw new Error(`task ${this.name} is started already`)
+      if (this.runs.size > 0) throw new Error(`world ${this.name} is started already`)
       await this.open()
+      return this
     })
   }
 
   /**
    * Each service's run as one document, by service, which `load` takes back,
-   * into this task or another with the same services. A run's snapshot holds
-   * its world, so a task loaded from it resets to that world. Every service's
+   * into this world or another with the same services. A run's snapshot holds
+   * its world, so a world loaded from it resets to that world. Every service's
    * snapshot settles before a failure is thrown.
    */
   snapshot(): Promise<Record<string, RunSnapshot>> {
     return this.inTurn(async () => {
-      if (this.runs.size === 0) throw new Error(`task ${this.name} is not started`)
+      if (this.runs.size === 0) throw new Error(`world ${this.name} is not started`)
       const taken = await settle(
         [...this.runs].map(async ([service, run]): Promise<[string, RunSnapshot]> => [
           service,
@@ -253,34 +250,34 @@ export class Task {
   }
 
   /**
-   * Make each service's run the one `snapshot` holds for it. A task not
-   * started yet starts from the snapshot as `start` does from the worlds,
-   * starting any sim this process runs none for. A started task's runs are
+   * Make each service's run the one `snapshot` holds for it. A world not
+   * started yet starts from the snapshot as `start` does from the fixtures,
+   * starting any sim this process runs none for. A started world's runs are
    * each replaced, every service settling before a failure is thrown; a run
    * whose sim refuses its snapshot keeps what it held. A snapshot of other
-   * services than the task's is refused before anything changes. The snapshot
+   * services than the world's is refused before anything changes. The snapshot
    * is copied when the call is made, so a change to it while the load waits
    * its turn changes nothing. A run that loads is reset from then on with the
-   * tenants its snapshot seeded, or the task's own if it seeded none, until
+   * accounts its snapshot seeded, or the world's own if it seeded none, until
    * `stop`.
    *
-   * @param snapshot what `snapshot` answered, of this task or another with the
+   * @param snapshot what `snapshot` answered, of this world or another with the
    *   same services.
    */
   async load(snapshot: Record<string, RunSnapshot>): Promise<void> {
     const taken = new Map(
       Object.entries(snapshot).map(([service, one]) => [service, structuredClone(one)]),
     )
-    const own = Object.keys(this.worlds).sort()
+    const own = Object.keys(this.services).sort()
     const theirs = [...taken.keys()].sort()
     if (own.length !== theirs.length || own.some((service, i) => service !== theirs[i])) {
       throw new Error(
-        `task ${this.name} has worlds for ${own.join(', ')}; the snapshot is of ${theirs.join(', ') || 'no service'}`,
+        `world ${this.name} has services ${own.join(', ')}; the snapshot is of ${theirs.join(', ') || 'no service'}`,
       )
     }
     for (const [service, one] of taken) {
       if (typeof one !== 'object' || one === null || Array.isArray(one)) {
-        throw new Error(`task snapshot ${service} must be an object`)
+        throw new Error(`world snapshot ${service} must be an object`)
       }
     }
     await this.inTurn(async () => {
@@ -298,40 +295,39 @@ export class Task {
     })
   }
 
-  /**
-   * The task's run on `service`'s sim: its `url` is where the service's client
-   * points, and its calls set up and check the world there.
-   *
-   * @param service the service.
-   */
-  run(service: string): Run {
-    if (!Object.hasOwn(this.worlds, service)) {
-      throw new Error(`task ${this.name} has no world for ${service}`)
+  /** Access a running service. The account is optional for a single account. */
+  service(service: string, options: { account?: string } = {}): Service {
+    return new Service(this.run(service), options.account)
+  }
+
+  private run(service: string): Run {
+    if (!Object.hasOwn(this.services, service)) {
+      throw new Error(`world ${this.name} has no service ${service}`)
     }
     const run = this.runs.get(service)
-    if (run === undefined) throw new Error(`task ${this.name} is not started`)
+    if (run === undefined) throw new Error(`world ${this.name} is not started`)
     return run
   }
 
   /**
-   * Put each service's run back to the task's world, or to the world and
-   * tenants of the snapshot it loaded. Each sim kept the world it was given, so
+   * Put each service's run back to its initial data, or to the world and
+   * accounts of the snapshot it loaded. Each sim kept the world it was given, so
    * nothing is read again. Every service's reset settles before a failure is
    * thrown.
    */
   reset(): Promise<void> {
     return this.inTurn(async () => {
-      if (this.runs.size === 0) throw new Error(`task ${this.name} is not started`)
+      if (this.runs.size === 0) throw new Error(`world ${this.name} is not started`)
       await settle([...this.runs].map(([service, run]) => run.reset(this.settings(service))))
     })
   }
 
-  /** Drop the task's runs. The sims go on serving other tasks. */
+  /** Drop the world's runs. The sims go on serving other worlds. */
   stop(): Promise<void> {
     return this.inTurn(async () => {
       const runs = [...this.runs.values()]
       this.runs = new Map()
-      this.loadedTenants = new Map()
+      this.loadedAccounts = new Map()
       await settle(runs.map((run) => run.close()))
     })
   }

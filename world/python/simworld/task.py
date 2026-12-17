@@ -19,167 +19,192 @@ import os
 import uuid
 from collections.abc import Awaitable, Iterable, Mapping
 from pathlib import Path
-from typing import Any
+from types import TracebackType
+from typing import Any, Self
 
 from simworld.process import sim_for
-from simworld.run import Run
+from simworld.run import Run, seeded_tenants
+from simworld.service import Service
+from simworld.services import ServiceInput, service_data
+from simworld.world import Data, Dataset, Seed, ServiceData
 
-TASK_KEYS = ("name", "worlds", "epoch", "tenants", "extras")
-
-World = str | os.PathLike[str] | Mapping[str, list[Any]]
+WORLD_KEYS = ("name", "services", "epoch", "accounts", "extras")
 
 
-class Task:
-    """One unit of work: the services it uses, each with the world it
-    starts from.
+def _seed(data: Any, here: Path) -> Seed:
+    """Resolve one service or account's folder relative to a world file."""
+    if isinstance(data, str):
+        return str(here / data)
+    if isinstance(data, dict):
+        return data
+    raise ValueError("service data must be a folder or rows")
 
-    :meth:`start` loads each world into a run of the task's own on its
-    service's sim, starting the sim if this process runs none. The runs
-    are named :attr:`name` on every sim, so tasks share the sims and
-    never each other's worlds. :meth:`snapshot` takes the runs as one
-    document, which :meth:`load` puts back. The calls that change or
-    read the runs take turns: one called while another runs waits for
-    it, so a stop made while the task starts drops what the start
-    loaded.
+
+class World:
+    """A set of simulated services with isolated state for one evaluation.
 
     Args:
-        worlds (Mapping[str, World]): each service's world: the path of
-            a folder, whose files go with it, or each table's rows as a
-            world file spells them.
-        name (str | None): the name of the task's runs; a fresh one if
-            None.
-        epoch (str | None): the ISO time every service's clock starts
-            from; each sim's own if None.
-        tenants (Mapping[str, list[str]] | None): by service, the
-            tenants its world is loaded into; the service's default for
-            one left out.
-        extras (Mapping[str, dict[str, Any]] | None): by service, the
-            service's own settings.
+        services (Mapping[str, ServiceInput] | None): each service's folder,
+            table rows, or accounts mapped to separate folders or rows.
+        name (str | None): shared run name, fresh when omitted.
+        epoch (str | None): starting time as an ISO timestamp.
+        accounts (Mapping[str, list[str]] | None): account names to seed
+            with identical data, by service.
+        extras (Mapping[str, dict[str, Any]] | None): per-service settings.
+        **named (ServiceInput): services by name, such as ``slack=Slack()``.
     """
 
     def __init__(
         self,
-        worlds: Mapping[str, World],
+        services: Mapping[str, ServiceInput] | None = None,
         name: str | None = None,
+        *,
         epoch: str | None = None,
-        tenants: Mapping[str, list[str]] | None = None,
+        accounts: Mapping[str, list[str]] | None = None,
         extras: Mapping[str, dict[str, Any]] | None = None,
+        **named: ServiceInput,
     ) -> None:
-        if not worlds:
-            raise ValueError("a task needs a world for at least one service")
-        for service, world in worlds.items():
-            if not isinstance(world, (str, os.PathLike, Mapping)):
-                raise TypeError(
-                    f"task world {service} must be a folder or rows, not "
-                    f"{type(world).__name__}"
-                )
-        for label, given in (("tenants", tenants), ("extras", extras)):
-            stray = sorted(set(given or {}) - set(worlds))
+        inputs = dict(services or {})
+        for key, value in named.items():
+            name_key = key.replace("_", "-")
+            if name_key in inputs:
+                raise ValueError(f"duplicate service: {name_key}")
+            inputs[name_key] = value
+        if not inputs:
+            raise ValueError("a world needs at least one service")
+        seeds = {
+            service: service_data(service, value)
+            for service, value in inputs.items()
+        }
+        for service, data in seeds.items():
+            if not isinstance(
+                data, (str, os.PathLike, Mapping, Data, Dataset)
+            ):
+                raise TypeError(f"service {service} must be a folder or rows")
+            if isinstance(data, Mapping) and isinstance(
+                data.get("accounts"), Mapping
+            ):
+                if accounts and service in accounts:
+                    raise ValueError(f"accounts for {service} specified twice")
+        for label, given in (("accounts", accounts), ("extras", extras)):
+            stray = sorted(set(given or {}) - set(seeds))
             if stray:
                 raise ValueError(
-                    f"task {label} names {', '.join(stray)}, which it has "
-                    "no world for"
+                    f"world {label} names unknown services: {', '.join(stray)}"
                 )
-        self.worlds = dict(worlds)
+        self.services = seeds
         self.name = name if name is not None else uuid.uuid4().hex
         self.epoch = epoch
-        self.tenants = dict(tenants or {})
+        self.accounts = dict(accounts or {})
         self.extras = dict(extras or {})
         self.runs: dict[str, Run] = {}
-        self.loaded_tenants: dict[str, list[str]] = {}
+        self.loaded_accounts: dict[str, list[str]] = {}
         self.lock = asyncio.Lock()
 
+    async def __aenter__(self) -> Self:
+        await self.start()
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        await self.stop()
+
     @classmethod
-    def read(cls, path: str | os.PathLike[str]) -> "Task":
-        """The task a JSON file states: ``worlds``, and optionally
-        ``name``, ``epoch``, ``tenants`` and ``extras``, as the
-        constructor takes them. A folder it names is found from the
-        file's own folder.
+    def read(cls, path: str | os.PathLike[str]) -> Self:
+        """Read a JSON world and resolve service and account folders.
 
         Args:
-            path (str | os.PathLike[str]): the file.
+            path (str | os.PathLike[str]): world file.
         """
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
         if not isinstance(raw, dict) or not isinstance(
-            raw.get("worlds"), dict
+            raw.get("services"), dict
         ):
-            raise ValueError(f"task file {path} must be an object with worlds")
-        unknown = sorted(set(raw) - set(TASK_KEYS))
+            raise ValueError(
+                f"world file {path} must be an object with services"
+            )
+        unknown = sorted(set(raw) - set(WORLD_KEYS))
         if unknown:
             raise ValueError(
-                f"task file {path} takes {', '.join(TASK_KEYS)}, not "
-                f"{', '.join(unknown)}"
+                f"world file {path} takes {', '.join(WORLD_KEYS)}, "
+                f"not {', '.join(unknown)}"
             )
         for key, kind in (
             ("name", str),
             ("epoch", str),
-            ("tenants", dict),
+            ("accounts", dict),
             ("extras", dict),
         ):
-            if raw.get(key) is not None and not isinstance(raw[key], kind):
+            if key in raw and not isinstance(raw[key], kind):
                 raise ValueError(
-                    f"task file {path} {key} must be "
+                    f"world file {path} {key} must be "
                     f"{'a string' if kind is str else 'an object'}"
                 )
         here = Path(path).resolve().parent
-        worlds: dict[str, World] = {}
-        for service, world in raw["worlds"].items():
-            if isinstance(world, str):
-                worlds[service] = str(here / world)
-            elif isinstance(world, dict):
-                worlds[service] = world
+        services: dict[str, ServiceData] = {}
+        for service, data in raw["services"].items():
+            if isinstance(data, dict) and isinstance(
+                data.get("accounts"), dict
+            ):
+                if len(data) != 1:
+                    raise ValueError(
+                        f"service {service} mixes accounts and tables"
+                    )
+                services[service] = {
+                    "accounts": {
+                        name: _seed(value, here)
+                        for name, value in data["accounts"].items()
+                    }
+                }
             else:
-                raise ValueError(
-                    f"task file {path} world {service} must be a folder or "
-                    "rows"
-                )
+                services[service] = _seed(data, here)
         return cls(
-            worlds,
-            raw.get("name"),
-            raw.get("epoch"),
-            raw.get("tenants"),
-            raw.get("extras"),
+            services,
+            name=raw.get("name"),
+            epoch=raw.get("epoch"),
+            accounts=raw.get("accounts"),
+            extras=raw.get("extras"),
         )
 
     def settings(self, service: str) -> dict[str, Any]:
         """What a reset of ``service``'s run takes beside its world: for
-        a run loaded from a snapshot, the tenants the snapshot seeded.
+        a run loaded from a snapshot, the accounts the snapshot seeded.
 
         Args:
             service (str): the service.
         """
         return {
             "epoch": self.epoch,
-            "tenants": self.loaded_tenants.get(
-                service, self.tenants.get(service)
+            "tenants": self.loaded_accounts.get(
+                service, self.accounts.get(service)
             ),
             "extras": self.extras.get(service),
         }
 
     def remember(self, service: str, snapshot: dict[str, Any]) -> None:
-        """Keep the tenants ``snapshot`` seeded as the ones a reset of
+        """Keep the accounts ``snapshot`` seeded as the ones a reset of
         ``service``'s run seeds, the run having loaded it. A snapshot that
-        seeded none, of a run never given a world, leaves the task's own,
+        seeded none, of a run never given a world, leaves the world's own,
         as a bare reset of that run would have seeded the service's.
 
         Args:
             service (str): the service.
             snapshot (dict[str, Any]): the run's snapshot.
         """
-        seeded = sorted(
-            name
-            for name, tenant in snapshot["tenants"].items()
-            if tenant["seeded"]
-        )
+        seeded = seeded_tenants(snapshot)
         if seeded:
-            self.loaded_tenants[service] = seeded
+            self.loaded_accounts[service] = seeded
         else:
-            self.loaded_tenants.pop(service, None)
+            self.loaded_accounts.pop(service, None)
 
     async def open_run(
         self, service: str, snapshot: Mapping[str, dict[str, Any]] | None
     ) -> Run:
-        """The task's run on ``service``'s sim, loaded with its world, or
+        """The world's run on ``service``'s sim, loaded with its world, or
         made the service's run in ``snapshot``; a run that fails to load
         is dropped, a snapshot holding no run for the service included.
 
@@ -194,7 +219,7 @@ class Task:
         try:
             if snapshot is None:
                 await run.reset(
-                    world=self.worlds[service], **self.settings(service)
+                    world=self.services[service], **self.settings(service)
                 )
             else:
                 await run.load(snapshot[service])
@@ -206,10 +231,10 @@ class Task:
     async def open(
         self, snapshot: Mapping[str, dict[str, Any]] | None
     ) -> None:
-        """Open the task's run on each service's sim, the services at
+        """Open the world's run on each service's sim, the services at
         once: each loaded with its world, or made the service's run in
         ``snapshot``. A service this process runs no sim for gets one,
-        started now, which ends when this process does. A task that fails
+        started now, which ends when this process does. A world that fails
         to open leaves no run behind: every service settles first, then
         each run that loaded is dropped.
 
@@ -220,7 +245,7 @@ class Task:
         """
         loading = [
             asyncio.ensure_future(self.open_run(service, snapshot))
-            for service in self.worlds
+            for service in self.services
         ]
         try:
             done = await asyncio.gather(*loading, return_exceptions=True)
@@ -237,64 +262,62 @@ class Task:
             )
         self.runs = {
             service: run
-            for service, run in zip(self.worlds, done)
+            for service, run in zip(self.services, done)
             if isinstance(run, Run)
         }
 
     async def start(self) -> None:
-        """Load each service's world into the task's run on its sim, the
-        services at once. A service this process runs no sim for gets
-        one, started now, which ends when this process does. A task that
-        fails to start leaves no run behind: every load settles first,
-        then each run that loaded is dropped.
+        """Start all services concurrently and seed their accounts.
+
+        If a service fails to start, wait for the others and drop every
+        run that started successfully.
         """
         async with self.lock:
             if self.runs:
-                raise RuntimeError(f"task {self.name} is started already")
+                raise RuntimeError(f"world {self.name} is started already")
             await self.open(None)
 
     async def snapshot(self) -> dict[str, dict[str, Any]]:
-        """Each service's run as one document, by service, which
-        :meth:`load` takes back, into this task or another with the same
-        services. A run's snapshot holds its world, so a task loaded from
-        it resets to that world. Every service's snapshot settles before
-        a failure is raised."""
+        """Capture all services, including their original account data.
+
+        Use :meth:`load` to resume here or in another world with the
+        same services."""
         async with self.lock:
             if not self.runs:
-                raise RuntimeError(f"task {self.name} is not started")
+                raise RuntimeError(f"world {self.name} is not started")
             taken = await settle(run.snapshot() for run in self.runs.values())
             return dict(zip(self.runs, taken))
 
     async def load(self, snapshot: Mapping[str, dict[str, Any]]) -> None:
         """Make each service's run the one ``snapshot`` holds for it. A
-        task not started yet starts from the snapshot as :meth:`start`
-        does from the worlds, starting any sim this process runs none
-        for. A started task's runs are each replaced, every service
+        world not started yet starts from the snapshot as :meth:`start`
+        does from fixtures, starting any sim this process runs none
+        for. A started world's runs are each replaced, every service
         settling before a failure is raised; a run whose sim refuses its
         snapshot keeps what it held. A snapshot of other services than
-        the task's is refused before anything changes. The snapshot is
+        the world's is refused before anything changes. The snapshot is
         copied when the call is made, so a change to it while the load
         waits its turn changes nothing. A run that loads is reset from
-        then on with the tenants its snapshot seeded, or the task's own if
+        then on with the accounts its snapshot seeded, or the world's own if
         it seeded none, until :meth:`stop`.
 
         Args:
             snapshot (Mapping[str, dict[str, Any]]): what :meth:`snapshot`
-                answered, of this task or another with the same services.
+                answered, of this world or another with the same services.
         """
         taken = {
             service: copy.deepcopy(one) for service, one in snapshot.items()
         }
-        if set(taken) != set(self.worlds):
+        if set(taken) != set(self.services):
             raise ValueError(
-                f"task {self.name} has worlds for "
-                f"{', '.join(sorted(self.worlds))}; the snapshot is of "
+                f"world {self.name} has services "
+                f"{', '.join(sorted(self.services))}; the snapshot is of "
                 f"{', '.join(sorted(taken)) or 'no service'}"
             )
         for service, one in taken.items():
             if not isinstance(one, dict):
                 raise TypeError(
-                    f"task snapshot {service} must be a dict, not "
+                    f"world snapshot {service} must be a dict, not "
                     f"{type(one).__name__}"
                 )
 
@@ -312,38 +335,37 @@ class Task:
                 load_one(service, run) for service, run in self.runs.items()
             )
 
-    def run(self, service: str) -> Run:
-        """The task's run on ``service``'s sim: its ``url`` is where the
-        service's client points, and its calls set up and check the
-        world there.
+    def service(self, service: str, *, account: str | None = None) -> Service:
+        """Access one service account of the running world.
 
         Args:
-            service (str): the service.
+            service (str): the service name.
+            account (str | None): optional when the service has a single account.
         """
-        if service not in self.worlds:
-            raise KeyError(f"task {self.name} has no world for {service}")
+        if service not in self.services:
+            raise KeyError(f"world {self.name} has no service {service}")
         if service not in self.runs:
-            raise RuntimeError(f"task {self.name} is not started")
-        return self.runs[service]
+            raise RuntimeError(f"world {self.name} is not started")
+        return Service(self.runs[service], account)
 
     async def reset(self) -> None:
-        """Put each service's run back to the task's world, or to the
-        world and tenants of the snapshot it loaded. Each sim kept the
+        """Reset each service to its initial data, or to the
+        world and accounts of the snapshot it loaded. Each sim kept the
         world it was given, so nothing is read again. Every service's
         reset settles before a failure is raised."""
         async with self.lock:
             if not self.runs:
-                raise RuntimeError(f"task {self.name} is not started")
+                raise RuntimeError(f"world {self.name} is not started")
             await settle(
                 run.reset(**self.settings(service))
                 for service, run in self.runs.items()
             )
 
     async def stop(self) -> None:
-        """Drop the task's runs. The sims go on serving other tasks."""
+        """Drop the world's runs. The sims go on serving other worlds."""
         async with self.lock:
             runs, self.runs = self.runs, {}
-            self.loaded_tenants = {}
+            self.loaded_accounts = {}
             await drop(list(runs.values()))
 
 
@@ -363,7 +385,7 @@ async def settle[T](calls: Iterable[Awaitable[T]]) -> list[T]:
 
 async def drop(runs: list[Run], cause: BaseException | None = None) -> None:
     """Drop every run in ``runs``, each tried whatever another raised, then
-    raise ``cause``, a task's failure to start, with any drop's failure
+    raise ``cause``, a world's failure to start, with any drop's failure
     beside it; with no cause, raise a drop's failure.
 
     Args:
@@ -376,7 +398,7 @@ async def drop(runs: list[Run], cause: BaseException | None = None) -> None:
     failed = [each for each in done if isinstance(each, BaseException)]
     if cause is not None and failed:
         raise BaseExceptionGroup(
-            "a task did not start, and a run it loaded was not dropped",
+            "a world did not start, and a run it loaded was not dropped",
             [cause, *failed],
         )
     if cause is not None:

@@ -177,7 +177,8 @@ export function resolveIdentity(
       config.tenantFromBearer,
       config.tenantTokenPattern,
       requestToken,
-      groups?.tenant,
+      groups?.tenant ??
+        (config.tenantHeader ? headerValue(headers, config.tenantHeader) : undefined),
     ),
   }
 }

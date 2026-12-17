@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { rangeReply } from '../../engine/index.ts'
+import { DEFAULT_TENANT, rangeReply } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { BOT_ID, BOT_USER_ID, BOT_USER_NAME, TEAM_ID, TEAM_NAME } from './config.ts'
 import {
@@ -281,10 +281,17 @@ export async function conversationsReplies(ctx: Ctx): Promise<Reply> {
   }
 }
 
+function workspace(ctx: Ctx): { id: string; name: string } {
+  return ctx.tenant === DEFAULT_TENANT
+    ? { id: TEAM_ID, name: TEAM_NAME }
+    : { id: ctx.tenant, name: ctx.tenant }
+}
+
 // Who holds the token, and the workspace URL every later call is made under.
 // slack-mcp-server calls this first and sends everything after it to
 // `<url>api/`, so the URL is the sim's own, with the run it was reached under.
 export async function authTest(ctx: Ctx): Promise<Reply> {
+  const team = workspace(ctx)
   const holder = holderOf(ctx)
   const row = holder === undefined ? null : await userById(ctx.sql, ctx.tenant, holder)
   return {
@@ -292,9 +299,9 @@ export async function authTest(ctx: Ctx): Promise<Reply> {
     body: {
       ok: true,
       url: `${ctx.url.origin}${ctx.runPrefix}/`,
-      team: TEAM_NAME,
+      team: team.name,
       user: row?.name ?? BOT_USER_NAME,
-      team_id: TEAM_ID,
+      team_id: team.id,
       user_id: row?.id ?? BOT_USER_ID,
       ...(row === null ? { bot_id: BOT_ID } : {}),
       is_enterprise_install: false,
@@ -313,7 +320,7 @@ export async function clientUserBoot(ctx: Ctx): Promise<Reply> {
     body: {
       ok: true,
       self: { id: BOT_USER_ID, name: BOT_USER_NAME },
-      team: { id: TEAM_ID, name: TEAM_NAME },
+      team: workspace(ctx),
       ims: dms.map((dm) => ({
         id: dm.id,
         created: dm.created,

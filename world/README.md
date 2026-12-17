@@ -1,7 +1,7 @@
 # simworld
 
 A sim is a local server that stands in for one service: GitHub, Slack,
-Google Workspace, Notion, Linear and others, 24 in all. Each one answers the
+Google Workspace, Notion, Linear and others, 29 in all. Each one answers the
 vendor's own HTTP API (and IMAP, SMTP or MCP where the vendor speaks it) from
 a SQLite file, so a test or an agent environment runs against something that
 behaves like the real service, with no account and no network.
@@ -86,8 +86,9 @@ announce line, and `fixtureRoot` on an entry overrides the launch's own.
 
 ## Seed a world
 
-A world is tables of rows. On disk it is a folder of JSONL files, one file
-per table and one row per line, the layout a Hugging Face dataset uses:
+A world groups the simulated services used in one evaluation. A service's
+starting data can live in a folder with one JSONL file per table, one row
+per line, and any files the rows refer to.
 
 ```
 incident/slack/channels.jsonl
@@ -125,8 +126,8 @@ Five ways to give a sim a world:
 
 | Way              | How                                                                                                |
 | ---------------- | -------------------------------------------------------------------------------------------------- |
-| A task           | `task.start()`: the caller reads each world, a folder or rows, and carries it in its run's reset   |
-| A snapshot       | `task.load(taken)`: each run as `task.snapshot()` took it, its tenants' clocks and counters too    |
+| The SDK          | `world.start()` loads each account from a folder, inline data or a dataset                         |
+| A snapshot       | `world.load(taken)` restores the services, clocks, counters and pending responses                  |
 | Rows over HTTP   | `PUT /_world/rows` with `{"<table>": [rows]}`: no files, and other tables keep their rows          |
 | Its own disk     | `--fixture-root <root>` names `<root>/<service>/<name>/`, then `--fixture <name>` or `POST /reset` |
 | The vendor's API | Start empty and create things as a client would, with the real SDK pointed at the sim              |
@@ -140,17 +141,18 @@ curl -X PUT localhost:5102/_world/rows -H 'content-type: application/json' -d '{
 curl localhost:5102/v1/memories/m1
 ```
 
-The package ships no world: a sim starts empty, and a task brings one.
+A sim starts empty. The caller supplies its initial data.
 Mirage's own worlds are in `integ/fixtures/`, one folder per service, and are
 the nearest examples of each shape. To keep a world built through the API,
 `run.snapshot()` (`GET /_world/runs/<run>/snapshot`) returns it as one
 document that `run.load()` (`POST /_world/runs/<run>/load`) puts back.
 
-## Runs, tenants and control routes
+## Runs, accounts and control routes
 
 One process serves many isolated worlds. A request under `/_run/<id>/` reads
 and writes run `<id>` alone, and the bearer token (or the vendor's own
-account field) picks the tenant inside it.
+account field) picks the account inside it. The HTTP control protocol and
+stored snapshots call this account a `tenant`.
 
 | Route                             | What it does                                         |
 | --------------------------------- | ---------------------------------------------------- |
@@ -160,6 +162,7 @@ account field) picks the tenant inside it.
 | `POST /_world/rows`               | Add rows to the named tables                         |
 | `GET /_world/rows/<table>`        | A table's rows; `PATCH` changes them, `DELETE` too   |
 | `POST /_world/faults`             | Answer the next requests to a route with a status    |
+| `DELETE /_world/faults/<id>`      | Remove the remaining uses of a single response rule  |
 | `POST /_world/holds`              | Hold a request so another write lands before it      |
 | `POST /_world/requests`           | Record the requests a tenant makes                   |
 | `POST /_world/clock`              | Set a tenant's clock                                 |
@@ -168,87 +171,271 @@ account field) picks the tenant inside it.
 
 `integ/README.md` (Runs and tenants) states each one in full.
 
-## From Python
+## World SDK
+
+A `World` owns one isolated run per service. Use `world.service("slack")`
+for a single account. If the service has multiple accounts, select one
+by name. An unknown account or an ambiguous selection raises an error.
+
+### Python
 
 ```python
-import simworld
+from simworld import Data, Dataset, Slack, Trello, World
 
 
-async def main() -> None:
-    task = simworld.Task(
-        {
-            "slack": "incident/slack",
-            "linear": {
-                "teams": [{"id": "T1", "key": "ENG"}],
-                "issues": [{"id": "I1", "teamId": "T1", "title": "Login fails"}],
-            },
-        }
-    )
-    await task.start()
-    slack = task.run("slack")
-    print(slack.url)
-    await slack.answer_next("POST", "/api/chat.postMessage", 503)
-    await task.stop()
+async def evaluate(agent):
+    incident = Dataset("incident")
+    board = Data(tables={"workspaces": [{"id": "w1", "name": "Team"}]})
+    async with World(
+        slack=[
+            Slack(incident["eng"], account="TENG"),
+            Slack(incident["sales"], account="TSALES"),
+        ],
+        trello=Trello(board),
+    ) as world:
+        eng = world.service("slack", account="TENG")
+        sales = world.service("slack", account="TSALES")
+        rule = await eng.response(
+            "POST", "/api/chat.postMessage", status=429, headers={"Retry-After": "1"}
+        )
+        await agent.run(slack_url=eng.url, slack_token="xoxb-TENG")
+        await rule.remove()
+        return await sales.state.get("messages")
 ```
 
-A `Task` is one unit of work: each service it uses, with the world it
-starts from, a folder or the rows themselves. Its `epoch`, `tenants` (by
-service) and `extras` (by service) go with each world, and `Task.read`
-reads one from a JSON file of the same keys, finding its folders from the
-file's own. `start` loads each world into a run of the task's own on that
-service's sim, named after the task: one request each,
-`POST /_run/<task>/reset` carrying the world, so a sim needs nothing on its
-own disk. A service this process runs no sim for gets one then, which later
-tasks share and which ends when the process exits. `run(service)` is the
-task's run on that sim, and its `url` is where the service's client points.
-`reset` puts every world back, and `stop` drops the task's runs and leaves
-the sims serving other tasks.
-
-`snapshot` takes the task's runs as one document, each service's run under
-its name: its rows, each tenant's clock, id counters and armed answers, and
-the world it was loaded with. `load` puts one back, into this task or another
-with the same services, and a task not started yet starts from it, starting
-any sim it needs. A snapshot of other services is refused before anything
-changes. Since each run's snapshot carries its world, `reset` on a loaded
-task puts back the world the snapshot was taken from, for the tenants the
-snapshot seeded. A task's calls take turns, so one called while another
-runs waits for it.
-
-A sim is one server, and knows nothing of tasks. `start` starts one, empty,
-and answers it once it listens: `url` is its origin, `service` its service,
-`run` makes a run of it and `stop` ends it. A task runs on a sim started
-this way, so start one to choose its port or flags. `serve` is the same sim
-as a `with` block, for a caller with no running loop, such as a pytest
-fixture. A sim a client starts never outlives the process that started it,
-however that process ends: the client holds the sim's standard input, and
-`SIMWORLD_STOP_WITH_STDIN=1` makes `serve` stop once that input closes.
-
-A `Run` is one run of a sim, a world of its own: `reset` (with `world=`, a
-folder or rows; with nothing, the run's world again), `replace_rows` and
-`run_clock` seed it, `rows`, `add_rows`, `change_rows` and `remove_rows` read
-and edit its rows in place, `snapshot` takes it as one document that `load`
-puts back, `call` reaches the vendor's routes, and `record_requests`,
-`answer_next` and `before_next` are for tests.
-`SIMWORLD_HOME` names the `typescript/` folder for a caller outside a
-Mirage checkout.
-
-## From TypeScript
+### TypeScript
 
 ```ts
-import { Task } from '@struktoai/simworld/client'
+import { Data, Dataset, Slack, Trello, World } from '@struktoai/simworld/client'
 
-const task = new Task({ slack: 'incident/slack' }, { name: 'incident' })
-await task.start()
-await task.run('slack').answerNext('POST', '/api/chat.postMessage', 503)
-await task.stop()
+const incident = new Dataset('incident')
+const board = new Data({ tables: { workspaces: [{ id: 'w1', name: 'Team' }] } })
+await using world = await new World({
+  slack: [
+    new Slack(incident.get('eng'), { account: 'TENG' }),
+    new Slack(incident.get('sales'), { account: 'TSALES' }),
+  ],
+  trello: new Trello(board),
+}).start()
+
+const eng = world.service('slack', { account: 'TENG' })
+const sales = world.service('slack', { account: 'TSALES' })
+const rule = await eng.response('POST', '/api/chat.postMessage', {
+  status: 429, headers: { 'Retry-After': '1' },
+})
+await agent.run({ slackUrl: eng.url, slackToken: 'xoxb-TENG' })
+await rule.remove()
+const messages = await sales.state.get('messages')
 ```
 
-The same calls and the same objects: a `Task` with `start`, `run`, `reset`,
-`snapshot`, `load`, `stop` and `Task.read`, its name and settings in an
-options object; `start` and its sim with `url`, `service`, `run` and `stop`;
-and a `Run` with `reset({ world })`, `replaceRows`, `addRows`, `rows`,
-`changeRows`, `removeRows`, `runClock`, `snapshot` and `load`. A run's
-snapshot is a `RunSnapshot`, and a task's is one per service.
+Here `agent.run` stands for your own agent entry point. Both workspaces share
+the same URL. The agent sends its usual Slack authorization header with a
+synthetic token. For example, `Bearer xoxb-TENG` selects the engineering
+workspace as its bot. `Bearer xoxp-TENG.U2` selects user `U2` in that same
+workspace. Seed users of a single workspace in its `users` table. Give separate
+workspaces separate account entries. For named workspaces, Slack's `auth.test`
+uses the account key as the team ID and display name.
+
+For one workspace, use `World(slack=Slack("incident/eng"))`. A list requires
+a distinct account name on every entry. To give several accounts identical
+starting data, use `World(slack=Slack("incident/eng"), accounts={"slack": ["TENG", "TSALES"]})`.
+Choose one way to specify the accounts of each service. Account keys must
+work with the service's credentials.
+Slack reserves a dot to separate a workspace name from a user ID.
+A token naming an unseeded workspace returns `invalid_auth`.
+
+### Data and datasets
+
+`Slack()` starts with empty `Data()`. It loads no example dataset. Use
+`Data(tables=..., files=...)` for rows and raw file bytes you already have.
+Use a `Dataset` to load them from storage. Passing a folder directly to a
+service is shorthand for a local dataset.
+
+Use a string key for a relative directory and a zero-based integer for a
+position. For example, if each folder under `benchmarks/test` contains
+`slack` and `trello` directories, both services can use the same case.
+
+```python
+dataset = Dataset("benchmarks")
+case = dataset["test"][0]
+world = World(slack=Slack(case["slack"]), trello=Trello(case["trello"]))
+```
+
+```ts
+const dataset = new Dataset('benchmarks')
+const example = dataset.get('test').get(0)
+const world = new World({
+  slack: new Slack(example.get('slack')),
+  trello: new Trello(example.get('trello')),
+})
+```
+
+`LocalFiles` orders immediate subdirectories lexicographically, skipping
+files. Negative indices count from the end. Use zero-padded names like
+`case-002` and `case-010` for numeric order. String keys such as
+`dataset["test"]["case-010"]` work without listing the parent directory.
+
+Indexing is lazy. `await case["slack"].load()` returns `Data` with tables
+from top-level JSONL files and all other files as attachments. Starting a
+world loads each configured selection. An out-of-range index fails at load
+time. Each dataset shares its first successful listing per directory across
+selections. Create a new dataset to pick up added or removed cases.
+Resets and snapshot loads reuse the captured data even if storage is offline.
+
+### Remote dataset connectors
+
+Choose a connector when you create the dataset. The directory layout,
+case indexing and service constructors stay the same. The services receive
+the selected tables and files. Storage credentials stay in the SDK.
+
+```python
+from simworld import Dataset, HuggingFace, S3, Slack, World
+
+hub = Dataset("hf://datasets/team/bench", connector=HuggingFace(revision="v1"))
+world = World(slack=Slack(hub["test"][0]["slack"]))
+
+# Given an open aioboto3 S3 client
+cases = Dataset("s3://my-bucket/bench/v1", connector=S3(client))
+world = World(slack=Slack(cases["test"][0]["slack"]))
+```
+
+```ts
+import { Dataset, HuggingFace, S3, Slack, World } from '@struktoai/simworld/client'
+
+const hub = new Dataset('hf://datasets/team/bench', {
+  connector: new HuggingFace({ revision: 'v1' }),
+})
+const fromHub = new World({ slack: new Slack(hub.get('test').get(0).get('slack')) })
+
+// Given an S3 instance from @aws-sdk/client-s3
+const cases = new Dataset('s3://my-bucket/bench/v1', { connector: new S3(client) })
+const fromS3 = new World({ slack: new Slack(cases.get('test').get(0).get('slack')) })
+```
+
+`HuggingFace` reads Simworld's JSONL and attachment layout from a dataset
+repository. Pass `token` for a private repository or `endpoint` for a local
+Hub simulator. The connector resolves a branch or tag to one commit on
+first use and reuses that commit for the repository. The default is
+`main`. Specify a commit SHA to reproduce a run with a fresh connector.
+
+`S3` uses the caller's async Python client or the AWS SDK v3 JavaScript
+`S3` instance with `listObjectsV2` and `getObject`. Keep the client open
+through loading. Use an immutable prefix for reproducible fresh starts.
+
+For a custom connector, implement asynchronous
+`read(root)` to return relative file paths mapped to `bytes` in Python or
+`Uint8Array` in TypeScript. For positional access, also implement asynchronous
+`keys(root)` to return relative names in benchmark order.
+
+### Run a case across five services
+
+The `v1` fixtures below describe a duplicate charge reported in Jira issue
+`OPS-7`. A benchmark agent can read the procedure in Confluence, match
+Salesforce case `00000042` to the customer, refund the extra charge in
+Stripe, and reply in the billing channel in Teams. Run from the repo root.
+
+```python
+from simworld import Confluence, Dataset, Jira, Salesforce, Stripe, Teams, World
+
+
+async def evaluate(agent):
+    data = Dataset("integ/fixtures")
+    async with World(
+        jira=Jira(data["jira/v1"]),
+        confluence=Confluence(data["confluence/v1"]),
+        salesforce=Salesforce(data["salesforce/v1"]),
+        teams=Teams(data["teams/v1"]),
+        stripe=Stripe(data["stripe/v1"]),
+    ) as world:
+        urls = {name: world.service(name).url for name in world.services}
+        await agent.run(urls)
+        return await world.service("stripe").state.get("refunds")
+```
+
+Point each client at its service URL, preserving the run prefix. In TypeScript,
+import the same five class names from `@struktoai/simworld/client` and pass
+instances to `new World({ jira: new Jira(data.get('jira/v1')), ... })`.
+For named accounts use `Authorization: Bearer simworld-<account>`. Stripe
+also accepts `Stripe-Account: <account>`. Use synthetic credentials and test
+payment tokens such as `pm_card_visa`.
+
+| Service and seed tables                                | API paths relative to the service URL                                | Supported workflows                                                                                                                                 |
+| ------------------------------------------------------ | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Jira](typescript/src/sims/jira/README.md)             | `/rest/api/3`, `/rest/api/2`                                         | Projects, issue search and CRUD, assignment, comments, and transitions between To Do, In Progress and Done                                          |
+| [Confluence](typescript/src/sims/confluence/README.md) | `/wiki/api/v2`, `/wiki/rest/api`                                     | Spaces, pages, child pages, version checks, content search, and footer comments                                                                     |
+| [Salesforce](typescript/src/sims/salesforce/README.md) | `/services/data/v61.0/sobjects`, `/services/data/v61.0/query`        | Describe, create, read, edit, delete and query Account, Contact, Lead, Opportunity, Case and Task records                                           |
+| [Microsoft Teams](typescript/src/sims/teams/README.md) | `/v1.0/me/joinedTeams`, `/v1.0/teams`, `/v1.0/chats`                 | Teams, channels, chat messages, threaded channel replies, edits and soft deletion                                                                   |
+| [Stripe](typescript/src/sims/stripe/README.md)         | `/v1/customers`, `/v1/payment_intents`, `/v1/charges`, `/v1/refunds` | Customer CRUD, automatic capture, confirmation, cancellation, declines, partial and full refunds, and replay of successful POSTs by idempotency key |
+
+These API subsets simulate local state. JQL, CQL and SOQL support simple
+conditions joined with `AND`, `IN` lists and a single `ORDER BY` field.
+Use `~` for Jira and Confluence text matching or `LIKE` with a leading or
+trailing `%` for Salesforce. Full query grammars, OAuth flows, vendor
+permission models, webhooks and real payment processing are outside this
+coverage. The [Python workflow test](python/tests/test_services.py) checks
+the refund, the untouched original charge, a retry after a simulated 429,
+and snapshot restoration.
+
+### Inspect and edit state
+
+```python
+state = world.service("trello").state
+await state.insert("workspaces", {"id": "w2", "name": "Ops"})
+await state.update("workspaces", where={"id": "w2"}, values={"name": "Support"})
+rows = await state.get("workspaces", where={"id": "w2"})
+await state.delete("workspaces", where={"id": "w2"})
+```
+
+```ts
+const state = world.service('trello').state
+await state.insert('workspaces', { id: 'w2', name: 'Ops' })
+await state.update('workspaces', { where: { id: 'w2' }, values: { name: 'Support' } })
+const rows = await state.get('workspaces', { id: 'w2' })
+await state.delete('workspaces', { id: 'w2' })
+```
+
+`get` always returns a list. A filter matches all named columns, with a list
+of alternatives allowed for each column. `insert` accepts one row or a list.
+`update` and `delete` return the number of affected rows. Omitting the filter
+on `delete` removes every row of that table in the selected account.
+
+### Response controls
+
+A response applies to the next matching agent request before the service
+handler can change data. Choose `times` for repeated matches, `path` or
+`query` for a narrower match, and `delay_ms` (`delayMs`) to delay it.
+Use a status of `None` (`null`) to close the connection. Rules fire in
+registration order.
+
+- `await rule.remove()` cancels only that rule's remaining uses. It returns
+  false if the rule already fired completely, was removed, or was reset.
+- `await eng.clear_responses()` (`clearResponses()`) clears all rules for
+  that account while keeping data and other accounts intact.
+- `service.raw` exposes lower-level controls such as request recording and
+  holds. SDK setup requests bypass response rules and recordings.
+
+### Lifecycle and snapshots
+
+Python's `async with` and TypeScript's `await using` clean up the world's
+runs on exit. For explicit control, call `start()` and `stop()` in a
+`try`/`finally` block. Sim processes stay available for other worlds.
+
+`World.read("world.json")` reads a JSON object containing `services` and
+optional `name`, `accounts`, `epoch` and `extras`. Folder paths resolve
+relative to the JSON file. TypeScript callers await `World.read`.
+
+`world.snapshot()` saves all services, their account data, clocks, ID
+counters, pending responses and initial fixtures. `world.load(snapshot)`
+resumes that state, including on a fresh world with the same services.
+`world.reset()` reseeds each account from its original data, including
+files carried by a loaded snapshot. The simulator retains those files.
+
+### Low-level clients
+
+`start` starts one simulator and returns its `url`, `service`, `run` and
+`stop`. In Python, `serve` starts one in a synchronous context manager.
+Use `Run` directly to control a single simulator. In a checkout,
+`SIMWORLD_HOME` can point at the `typescript/` folder.
 
 In both languages `command` answers the command line that serves a sim, for
 a caller that runs the process itself. A host inside this checkout can also
@@ -298,6 +485,7 @@ and closes that listener.
 
 ```bash
 pnpm run selftest engine
+pnpm run selftest client
 pnpm run selftest launcher --fixture-root ../../integ/fixtures
 pnpm run selftest github --fixture-root ../../integ/fixtures
 ```

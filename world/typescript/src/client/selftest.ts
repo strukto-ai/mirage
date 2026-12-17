@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { rejects, throws } from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -19,13 +20,16 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { RunSnapshot } from '../engine/types.ts'
 import { PACKAGE, SRC } from '../paths.ts'
+import { HuggingFace, S3 } from './connectors.ts'
 import { begin, simFor, start } from './process.ts'
 import { Run } from './run.ts'
-import { Task } from './task.ts'
-import { documentOf } from './world.ts'
+import { HFHub, Slack, Trello } from './services.ts'
+import { World } from './task.ts'
+import { workflows } from './workflows.ts'
+import { Data, Dataset, documentOf } from './world.ts'
 
 // What a caller gets from `start`: a sim that answers until its `stop`, and a
-// failure that says why for one that never announced. And what a task's
+// failure that says why for one that never announced. And what a world's
 // `start` does: a run of its own on each service's sim, loaded with its world,
 // on a sim this process runs or one it starts, which ends with this process;
 // and what its snapshot holds, which a load puts back.
@@ -139,7 +143,7 @@ const NOTE = {
 }
 
 // A Trello world and a Slack world whose file row names a file of its own,
-// and a task file naming both by folders beside it.
+// and a world file naming both by folders beside it.
 async function worlds(root: string): Promise<string> {
   await mkdir(join(root, 'trello'))
   await writeFile(join(root, 'trello', 'workspaces.jsonl'), jsonl({ id: 'w1', name: 'team' }))
@@ -157,10 +161,10 @@ async function worlds(root: string): Promise<string> {
     join(root, 'slack', 'files.jsonl'),
     jsonl({ ...NOTE, contentPath: 'blobs/note.txt' }),
   )
-  const task = join(root, 'task.json')
-  const named = { name: 'incident', worlds: { trello: 'trello', slack: 'slack' } }
-  await writeFile(task, JSON.stringify(named))
-  return task
+  const world = join(root, 'world.json')
+  const named = { name: 'incident', services: { trello: 'trello', slack: 'slack' } }
+  await writeFile(world, JSON.stringify(named))
+  return world
 }
 
 // How many runs the sim at `url` holds.
@@ -169,123 +173,508 @@ async function runs(url: string): Promise<number> {
   return ((await res.json()) as { runs: number }).runs
 }
 
-// What a task that must fail to start said, '' for one that started.
-async function startRefusal(task: Task): Promise<string> {
+// What a world that must fail to start said, '' for one that started.
+async function startRefusal(world: World): Promise<string> {
   try {
-    await task.start()
+    await world.start()
   } catch (err) {
     return String(err)
   }
-  await task.stop()
+  await world.stop()
   return ''
 }
 
-// What a task that must fail to load `snapshot` said, '' for one that loaded.
-async function loadRefusal(task: Task, snapshot: Record<string, RunSnapshot>): Promise<string> {
+// What a world that must fail to load `snapshot` said, '' for one that loaded.
+async function loadRefusal(world: World, snapshot: Record<string, RunSnapshot>): Promise<string> {
   try {
-    await task.load(snapshot)
+    await world.load(snapshot)
   } catch (err) {
     return String(err)
   }
-  await task.stop()
+  await world.stop()
   return ''
+}
+
+async function postMessage(url: string, tenant: string): Promise<number> {
+  const response = await fetch(`${url}/api/chat.postMessage`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer xoxb-${tenant}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ channel: 'C1', text: 'incident' }),
+    signal: AbortSignal.timeout(5000),
+  })
+  const body = (await response.json()) as { ok?: boolean }
+  if (response.status === 200 && !body.ok) throw new Error(JSON.stringify(body))
+  return response.status
+}
+
+async function accountControls(root: string): Promise<void> {
+  const worlds = { slack: join(root, 'slack') }
+  const single = new World(worlds, { accounts: { slack: ['eng'] } })
+  await single.start()
+  try {
+    const slack = single.service('slack')
+    await slack.response('POST', '/api/chat.postMessage', { status: 429 })
+    check('a fault targets the only seeded tenant', (await postMessage(slack.url, 'eng')) === 429)
+    check('the next post succeeds', (await postMessage(slack.url, 'eng')) === 200)
+    check(
+      'rows select the same tenant',
+      (await slack.state.get('messages', { text: 'incident' })).length === 1,
+    )
+  } finally {
+    await single.stop()
+  }
+
+  const world = new World(worlds, { accounts: { slack: ['eng', 'ops'] } })
+  await world.start()
+  try {
+    throws(() => world.service('slack', { account: '' }), /invalid account/)
+    throws(() => world.service('slack', { account: 'typo' }), /unknown account/)
+    throws(() => world.service('slack'), /multiple accounts/)
+    const eng = world.service('slack', { account: 'eng' })
+    const ops = world.service('slack', { account: 'ops' })
+    const slack = new Run(eng.origin, {}, world.name)
+    await eng.raw.recordRequests()
+    await eng.response('POST', '/api/chat.postMessage', { status: 429 })
+    const taken = await world.snapshot()
+    check('a post to another tenant skips the fault', (await postMessage(slack.url, 'ops')) === 200)
+    check('the intended tenant hits it', (await postMessage(slack.url, 'eng')) === 429)
+    check(
+      'only its requests were recorded',
+      (await eng.raw.requests()).join() === 'POST /api/chat.postMessage',
+    )
+    const where = { text: 'incident' }
+    check(
+      'only the successful post landed',
+      (await eng.state.get('messages', where)).length === 0 &&
+        (await ops.state.get('messages', where)).length === 1,
+    )
+    await world.load(taken)
+    check(
+      'load restores the fault and both views',
+      (await postMessage(slack.url, 'eng')) === 429 &&
+        (await ops.state.get('messages', where)).length === 0,
+    )
+    await ops.raw.beforeNext([['POST', '/api/chat.postMessage']], () => ops.state.delete('files'))
+    check(
+      'a held request is released on its own tenant',
+      (await postMessage(slack.url, 'ops')) === 200 &&
+        (await ops.state.get('files')).length === 0 &&
+        (await eng.state.get('files')).length === 1,
+    )
+    const files = '/_world/rows/files'
+    const queried = await slack.call<{ rows: unknown[] }>('GET', files + '?_tenant=ops')
+    const authorized = await slack.call<{ rows: unknown[] }>('GET', files, {
+      headers: { authorization: 'Bearer xoxb-ops' },
+    })
+    check('raw calls keep explicit selectors', !queried.rows.length && !authorized.rows.length)
+    await slack.load(await slack.snapshot())
+    await slack.reset({ tenants: ['eng'] })
+    await rejects(slack.rows('files'), /multiple accounts/)
+    check(
+      'a scoped reset leaves the other tenant intact',
+      (await ops.state.get('files')).length === 0,
+    )
+    await world.reset()
+    check('the account view survives reset', (await ops.state.get('files')).length === 1)
+  } finally {
+    await world.stop()
+  }
+}
+
+async function hubDataset(): Promise<void> {
+  const repo = 'datasets/team/benchmark'
+  const sha = 'a'.repeat(40)
+  const createdAt = '2026-01-01T00:00:00.000Z'
+  const files: Record<string, Uint8Array> = {}
+  for (let n = 0; n <= 50; n++) {
+    const path = 'data/test/case-' + String(n).padStart(2, '0') + '/slack/channels.jsonl'
+    files[path] = Buffer.from('{"id":"C1","name":"incident","kind":"channel","created":1}')
+  }
+  files['data/test/case-50/slack/docs/a #1.bin'] = Buffer.from([255, 0])
+  const data = new Data({
+    tables: {
+      repos: [
+        { kind: 'datasets', namespace: 'team', name: 'benchmark', sourceDir: 'data', createdAt },
+      ],
+      commits: [{ repo, sha, message: 'initial', createdAt }],
+      refs: [{ repo, refType: 'branch', name: 'main', sha }],
+    },
+    files,
+  })
+  await using library = await new World({ 'hf-hub': new HFHub(data, { account: 'team' }) }).start()
+  const hub = library.service('hf-hub')
+  const connector = new HuggingFace({ endpoint: hub.url, token: 'team' })
+  const cases = new Dataset('hf://datasets/team/benchmark/test', { connector })
+  const last = await cases.get(-1).get('slack').load()
+  check(
+    'Hub datasets page through directories and preserve binary attachments',
+    last.document().files['docs/a #1.bin'] === '/wA=',
+  )
+  await hub.state.delete('refs')
+  await using world = await new World({ slack: new Slack(cases.get(0).get('slack')) }).start()
+  const channels = await world.service('slack').state.get('channels')
+  check('Hub connector pins the revision across selections', channels[0]?.name === 'incident')
+  await rejects(cases.get('missing').load(), /no files/)
+  await rejects(new Dataset('team/missing', { connector }).load(), /status 404/)
+}
+
+async function s3Dataset(): Promise<void> {
+  const files = new Map([
+    ['test/a/slack/channels.jsonl', Buffer.from('{"id":"C1"}')],
+    ['test/a/slack/docs/blob', Buffer.from([0, 255])],
+  ])
+  const reads: string[] = []
+  const connector = new S3({
+    listObjectsV2({ Bucket, Prefix, Delimiter, ContinuationToken }) {
+      if (Bucket !== 'benchmarks') throw new Error('unexpected bucket')
+      if (Prefix === 'bad/') return Promise.resolve({ Contents: [{ Key: 'another/data' }] })
+      if (Prefix === 'loop/')
+        return Promise.resolve({ IsTruncated: true, NextContinuationToken: 'same' })
+      const second = ContinuationToken === 'next'
+      const page = second ? {} : { IsTruncated: true, NextContinuationToken: 'next' }
+      if (Delimiter === '/' && Prefix === 'test/') {
+        return Promise.resolve({
+          ...page,
+          CommonPrefixes: [{ Prefix: second ? 'test/a/' : 'test/b/' }],
+        })
+      }
+      const key = [...files.keys()][Number(second)]
+      return Promise.resolve({
+        ...page,
+        Contents: Prefix === 'test/a/slack/' ? [{ Key: Prefix }, { Key: key }] : [],
+      })
+    },
+    getObject({ Bucket, Key }) {
+      const bytes = files.get(Key)
+      if (Bucket !== 'benchmarks' || !bytes) throw new Error('unexpected object')
+      reads.push(Key)
+      return Promise.resolve({ Body: { transformToByteArray: () => Promise.resolve(bytes) } })
+    },
+  })
+  const source = new Dataset('s3://benchmarks', { connector })
+  const picked = source.get('test').get(0).get('slack')
+  check('S3 selection is lazy', !reads.length)
+  const result = await picked.load()
+  check(
+    'S3 lists all pages and reads only the selected prefix',
+    JSON.stringify(result.tables.channels) === '[{"id":"C1"}]' &&
+      result.document().files['docs/blob'] === 'AP8=' &&
+      reads.join() === [...files.keys()].join(),
+  )
+  await rejects(source.get('bad').load(), /outside/)
+  await rejects(source.get('loop').load(), /continuation/)
+  await rejects(source.get('missing').load(), /no files/)
+}
+
+async function datasets(root: string): Promise<void> {
+  const split = new Dataset(root).get('test')
+  const first = split.get(0).get('slack')
+  for (const name of ['beta', 'alpha', 'gamma']) {
+    const folder = join(root, 'test', name, 'slack')
+    await mkdir(folder, { recursive: true })
+    await writeFile(join(folder, 'raw'), name)
+  }
+  await writeFile(join(root, 'test', 'README.md'), 'ignored')
+  const raw = async (data: Dataset) => new TextDecoder().decode((await data.load()).files.raw)
+  check(
+    'positions count only directories in lexicographic order',
+    (await raw(first)) === 'alpha' &&
+      (await raw(split.get('alpha/slack'))) === 'alpha' &&
+      (await raw(split.get(1).get('slack'))) === 'beta' &&
+      (await raw(split.get(2).get('slack'))) === 'gamma' &&
+      (await raw(split.get(-1).get('slack'))) === 'gamma',
+  )
+  await mkdir(join(root, 'test', 'aardvark'))
+  check(
+    'the dataset keeps its original ordering',
+    (await raw(split.get(0).get('slack'))) === 'alpha',
+  )
+  for (const index of [3, -4]) {
+    await rejects(split.get(index).load(), /out of range for 3 entries/)
+  }
+  throws(() => split.get(0.5), /strings or integers/)
+  const named = new Dataset('memory://root/', {
+    connector: { read: (path) => Promise.resolve({ raw: Buffer.from(path) }) },
+  })
+  check('named keys need no listing', (await raw(named.get('eng'))) === 'memory://root/eng')
+  await rejects(named.get(0).load(), /keys/)
+
+  const channel = { id: 'C1', name: 'general', kind: 'channel', created: 1 }
+  const sources = new Map<string, Record<string, Uint8Array>>([
+    ['memory://case/slack', { 'channels.jsonl': Buffer.from(JSON.stringify(channel)) }],
+    ['memory://case/trello', { 'workspaces.jsonl': Buffer.from('{"id":"w1","name":"Team"}') }],
+  ])
+  const listings: string[] = []
+  const connector = {
+    keys(path: string) {
+      listings.push(path)
+      return Promise.resolve(['case', 'another'])
+    },
+    read(path: string) {
+      const bytes = sources.get(path)
+      if (!bytes) throw new Error('unexpected read of ' + path)
+      sources.delete(path)
+      return Promise.resolve(bytes)
+    },
+  }
+  const dataset = new Dataset('memory://', { connector }).get(0)
+  for (const path of ['', '../elsewhere', '/top', 'a/./b', 'a\\b']) {
+    throws(() => dataset.get(path), /relative dataset path/)
+  }
+  await rejects(new Dataset('s3://bucket/case').load(), /explicit connector/)
+  const bytes = new Data({ files: { 'raw.bin': Uint8Array.of(255, 0) } })
+  check(
+    'inline bytes encode at the simulator boundary',
+    bytes.document().files['raw.bin'] === '/wA=',
+  )
+  check('a service defaults to Data', new Slack().data instanceof Data)
+  throws(() => new World({ slack: new Trello() }), /expected slack/)
+  throws(() => new World({ slack: [] }), /at least one account/)
+  throws(() => new World({ slack: [new Slack()] }), /needs an account/)
+  throws(() => new Slack(undefined, { account: '' }), /invalid account/)
+  const engConfig = new Slack(dataset.get('slack'), { account: 'eng' })
+  throws(() => new World({ slack: [engConfig, engConfig] }), /duplicate slack account/)
+  const ops = new Data({ tables: { channels: [{ ...channel, id: 'C2', name: 'operations' }] } })
+  const configured = new World({
+    slack: [engConfig, new Slack(ops, { account: 'ops' })],
+    trello: new Trello(dataset.get('trello')),
+  })
+  check('selection is lazy', sources.size === 2 && listings.length === 0)
+  await using world = await configured.start()
+  check('each service reads its own directory', sources.size === 0)
+  const eng = world.service('slack', { account: 'eng' })
+  const other = world.service('slack', { account: 'ops' })
+  const board = world.service('trello')
+  check(
+    'one connector supplies both services',
+    (await board.state.get('workspaces'))[0]?.name === 'Team',
+  )
+  check('inline rows stay separate', (await other.state.get('channels'))[0]?.name === 'operations')
+  await eng.state.delete('channels')
+  const taken = await world.snapshot()
+  await world.reset()
+  check('reset works offline', (await eng.state.get('channels'))[0]?.name === 'general')
+  await world.load(taken)
+  check('load works offline', (await eng.state.get('channels')).length === 0)
+  check('services share a single case listing', listings.join() === 'memory://')
+  await using empty = await new World({ slack: new Slack() }).start()
+  check('no implicit examples', (await empty.service('slack').state.get('channels')).length === 0)
+}
+
+async function accountData(root: string): Promise<void> {
+  const channel = { id: 'C1', name: 'sales', kind: 'channel', created: 1 }
+  const actor = { id: 'U2', name: 'pat', realName: 'Pat', email: 'pat@example.test' }
+  const accounts = { TENG: 'slack', TSALES: { channels: [channel], users: [actor] } }
+  const path = join(root, 'accounts.json')
+  await writeFile(path, JSON.stringify({ services: { slack: { accounts } } }))
+  const configured = await World.read(path)
+  const taken = await (async () => {
+    await using world = await configured.start()
+    const eng = world.service('slack', { account: 'TENG' })
+    const sales = world.service('slack', { account: 'TSALES' })
+    check(
+      'separate account files on one endpoint',
+      eng.url === sales.url &&
+        (await eng.state.get('files')).length === 1 &&
+        (await sales.state.get('files')).length === 0,
+    )
+    for (const [token, team, user, name] of [
+      ['xoxb-TENG', 'TENG', 'UBOT', 'general'],
+      ['xoxb-TSALES', 'TSALES', 'UBOT', 'sales'],
+      ['xoxp-TSALES.U2', 'TSALES', 'U2', 'sales'],
+    ] as const) {
+      const headers = { Authorization: `Bearer ${token}` }
+      const auth = await fetch(eng.url + '/api/auth.test', { method: 'POST', headers })
+      const identity = (await auth.json()) as { team_id: string; user_id: string }
+      const list = await fetch(eng.url + '/api/conversations.list', { headers })
+      const data = (await list.json()) as { channels: { name: string }[] }
+      check(
+        `Slack identifies ${user} in ${team} and serves its channels`,
+        identity.team_id === team &&
+          identity.user_id === user &&
+          data.channels.map((c) => c.name).join() === name,
+      )
+    }
+    await sales.state.insert('channels', { ...channel, id: 'C2', name: 'new' })
+    const where = { id: 'C2' }
+    check(
+      'state changes are scoped to one account',
+      (await sales.state.update('channels', { where, values: { name: 'edited' } })) === 1 &&
+        (await sales.state.get('channels', { name: 'edited' })).length === 1 &&
+        (await eng.state.get('channels', where)).length === 0 &&
+        (await sales.state.delete('channels', where)) === 1,
+    )
+    await sales.state.delete('channels')
+    const snapshot = await world.snapshot()
+    await world.reset()
+    check('reset restores the sales data', (await sales.state.get('channels'))[0]?.name === 'sales')
+    return snapshot
+  })()
+  throws(() => configured.service('slack'), /not started/)
+  const fork = new World({ slack: {} })
+  await fork.load(taken)
+  try {
+    const sales = fork.service('slack', { account: 'TSALES' })
+    check('the snapshot holds the deletion', (await sales.state.get('channels')).length === 0)
+    await fork.reset()
+    check(
+      'a loaded world resets accounts from their own seeds',
+      (await sales.state.get('channels'))[0]?.name === 'sales' &&
+        (await fork.service('slack', { account: 'TENG' }).state.get('files')).length === 1,
+    )
+  } finally {
+    await fork.stop()
+  }
+}
+
+async function removeResponses(root: string): Promise<void> {
+  const route = '/api/chat.postMessage'
+  const chat = join(root, 'slack')
+  await using world = await new World({ slack: { accounts: { eng: chat, ops: chat } } }).start()
+  const eng = world.service('slack', { account: 'eng' })
+  const ops = world.service('slack', { account: 'ops' })
+  const first = await eng.response('POST', route, { status: 429, times: 3 })
+  const second = await eng.response('POST', route, { status: 503 })
+  await ops.response('POST', route, { status: 502 })
+  check('the first rule fires', (await postMessage(eng.url, 'eng')) === 429)
+  const taken = await world.snapshot()
+  check(
+    'only the remaining uses of one rule are removed',
+    (await first.remove()) &&
+      !(await first.remove()) &&
+      (await postMessage(eng.url, 'eng')) === 503 &&
+      !(await second.remove()) &&
+      (await postMessage(eng.url, 'eng')) === 200,
+  )
+  await world.load(taken)
+  check(
+    'a handle still selects the restored rule',
+    (await first.remove()) && (await postMessage(eng.url, 'eng')) === 503,
+  )
+  await eng.response('POST', route, { status: 403 })
+  await eng.clearResponses()
+  check(
+    'clearing one account leaves the other armed and the data intact',
+    (await postMessage(eng.url, 'eng')) === 200 &&
+      (await postMessage(ops.url, 'ops')) === 502 &&
+      (await eng.state.get('messages', { text: 'incident' })).length === 1,
+  )
+  await world.reset()
+  const fresh = await eng.response('POST', route, { status: 408 })
+  check(
+    'a stale handle after reset cannot remove a new response',
+    !(await first.remove()) && (await fresh.remove()),
+  )
 }
 
 async function tasks(): Promise<void> {
-  const root = await mkdtemp(join(tmpdir(), 'simworld-task-'))
+  const root = await mkdtemp(join(tmpdir(), 'simworld-world-'))
   const trello = await start('trello')
   try {
     const idle = await runs(trello.url)
-    const task = await Task.read(await worlds(root))
-    await task.start()
-    const board = task.run('trello')
+    const world = await World.read(await worlds(root))
+    await world.start()
+    const board = world.service('trello')
     check(
-      'a task runs on the sim this process runs, named after the task',
+      'a world runs on the sim this process runs, named after the world',
       board.url === `${trello.url}/_run/incident`,
       board.url,
     )
-    const rows = await board.rows('workspaces')
+    const rows = await board.state.get('workspaces')
     check('its run holds the world of the folder', rows.length === 1, JSON.stringify(rows))
-    const chat = task.run('slack')
+    const chat = world.service('slack')
     const slack = await simFor('slack')
     check(
       'and starts a sim for a service this process runs none for',
       chat.url === `${slack.url}/_run/incident`,
       chat.url,
     )
-    const [note] = await chat.rows<{ size: number; blob: string | null }>('files', { id: 'F1' })
+    const [note] = await chat.state.get<{ size: number; blob: string | null }>('files', {
+      id: 'F1',
+    })
     const bytes = Buffer.from(note?.blob ?? '', 'base64').toString('utf8')
     check(
       'a file a row names goes with its world, kept in the row',
       note?.size === 19 && bytes === 'hello from a world\n',
       JSON.stringify(note),
     )
-    await board.replaceRows({ workspaces: [] })
-    await task.reset()
-    check('a reset puts its world back', (await board.rows('workspaces')).length === 1)
-    const taken = await task.snapshot()
+    await board.state.delete('workspaces')
+    await world.reset()
+    check('a reset puts its world back', (await board.state.get('workspaces')).length === 1)
+    const taken = await world.snapshot()
     check(
-      "a task's snapshot holds each service's run",
+      "a world's snapshot holds each service's run",
       Object.keys(taken).sort().join() === 'slack,trello' && taken.slack?.service === 'slack',
       Object.keys(taken).join(),
     )
-    await board.replaceRows({ workspaces: [] })
-    await task.load(taken)
-    check('a load puts the snapshot back', (await board.rows('workspaces')).length === 1)
-    await board.replaceRows({ workspaces: [] })
+    await board.state.delete('workspaces')
+    await world.load(taken)
+    check('a load puts the snapshot back', (await board.state.get('workspaces')).length === 1)
+    await board.state.delete('workspaces')
     const given = { ...taken }
-    const reading = task.snapshot()
-    const loading = task.load(given)
+    const reading = world.snapshot()
+    const loading = world.load(given)
     delete given.trello
     await reading
     await loading
     check(
       'a load reads its snapshot when it is called, not when its turn comes',
-      (await board.rows('workspaces')).length === 1,
+      (await board.state.get('workspaces')).length === 1,
     )
-    await task.stop()
+    await world.stop()
     check(
       'a stop drops its runs and leaves the sims serving',
       (await runs(trello.url)) === idle && (await health(slack.url)) === 'slack',
     )
     const quiet = await runs(slack.url)
+    await accountControls(root)
+    await accountData(root)
+    await datasets(root)
+    await hubDataset()
+    await s3Dataset()
+    await removeResponses(root)
 
-    const fork = new Task({ trello: { workspaces: [] }, slack: { channels: [] } }, { name: 'fork' })
+    const fork = new World(
+      { trello: { workspaces: [] }, slack: { channels: [] } },
+      { name: 'fork' },
+    )
     await fork.load(taken)
-    const forked = fork.run('trello')
+    const forked = fork.service('trello')
     check(
-      'a task not started starts from a snapshot',
-      (await forked.rows('workspaces')).length === 1 &&
-        fork.run('slack').url === `${slack.url}/_run/fork`,
+      'a world not started starts from a snapshot',
+      (await forked.state.get('workspaces')).length === 1 &&
+        fork.service('slack').url === `${slack.url}/_run/fork`,
       forked.url,
     )
-    await forked.replaceRows({ workspaces: [] })
+    await forked.state.delete('workspaces')
     await fork.reset()
     check(
       "and a reset puts back the snapshot's world, not its own",
-      (await forked.rows('workspaces')).length === 1,
+      (await forked.state.get('workspaces')).length === 1,
     )
     await fork.stop()
-    const seededTeam = new Task({ trello: join(root, 'trello') }, { tenants: { trello: ['team'] } })
+    const seededTeam = new World(
+      { trello: join(root, 'trello') },
+      { accounts: { trello: ['team'] } },
+    )
     await seededTeam.start()
     const teamTaken = await seededTeam.snapshot()
     await seededTeam.stop()
-    const teamFork = new Task({ trello: join(root, 'trello') })
+    const teamFork = new World({ trello: join(root, 'trello') })
     await teamFork.load(teamTaken)
-    const team = new Run(
-      teamFork.run('trello').origin,
-      { 'x-simworld-tenant': 'team' },
-      teamFork.name,
+    const team = teamFork.service('trello', { account: 'team' })
+    await teamFork.service('trello').state.delete('workspaces')
+    check(
+      'controls follow the tenant seeded by a load',
+      (await team.state.get('workspaces')).length === 0,
     )
-    await team.replaceRows({ workspaces: [] })
     await teamFork.reset()
     check(
-      'a loaded task resets the tenants its snapshot seeded',
-      (await team.rows('workspaces')).length === 1,
+      'a loaded world resets the tenants its snapshot seeded',
+      (await team.state.get('workspaces')).length === 1,
     )
-    await team.close(false)
     await teamFork.stop()
-    const copied = new Task({ trello: join(root, 'trello') })
+    const copied = new World({ trello: join(root, 'trello') })
     await copied.start()
     const changing = structuredClone(teamTaken)
     const ahead = copied.snapshot()
@@ -293,37 +682,32 @@ async function tasks(): Promise<void> {
     for (const tenant of Object.values(changing.trello?.tenants ?? {})) tenant.seeded = false
     await ahead
     await behind
-    const copiedTeam = new Run(
-      copied.run('trello').origin,
-      { 'x-simworld-tenant': 'team' },
-      copied.name,
-    )
-    await copiedTeam.replaceRows({ workspaces: [] })
+    const copiedTeam = copied.service('trello', { account: 'team' })
+    await copiedTeam.state.delete('workspaces')
     await copied.reset()
     check(
       "a load copies each run's snapshot when it is called",
-      (await copiedTeam.rows('workspaces')).length === 1,
+      (await copiedTeam.state.get('workspaces')).length === 1,
     )
-    await copiedTeam.close(false)
     await copied.stop()
     const bare = new Run(trello.url, {}, 'bare')
     await bare.rows('workspaces')
     const unseeded = await bare.snapshot()
     await bare.close()
-    const fallback = new Task({ trello: join(root, 'trello') })
+    const fallback = new World({ trello: join(root, 'trello') })
     await fallback.load({ trello: unseeded })
-    await fallback.run('trello').addRows({ workspaces: [{ id: 'w9', name: 'loose' }] })
+    await fallback.service('trello').state.insert('workspaces', { id: 'w9', name: 'loose' })
     await fallback.reset()
     check(
-      "a snapshot that seeded no tenant resets the task's own",
+      "a snapshot that seeded no tenant resets the world's own",
       Object.values(unseeded.tenants).every((tenant) => !tenant.seeded) &&
-        (await fallback.run('trello').rows('workspaces')).length === 0,
+        (await fallback.service('trello').state.get('workspaces')).length === 0,
     )
     await fallback.stop()
-    const others = await loadRefusal(new Task({ trello: {} }), taken)
+    const others = await loadRefusal(new World({ trello: {} }), taken)
     check(
-      'a snapshot of other services than the task has is refused',
-      others.includes('has worlds for trello; the snapshot is of slack, trello'),
+      'a snapshot of other services than the world has is refused',
+      others.includes('has services trello; the snapshot is of slack, trello'),
       others,
     )
     const broken = Object.fromEntries(
@@ -332,51 +716,51 @@ async function tasks(): Promise<void> {
         service === 'slack' ? { ...run, schema: '0'.repeat(64) } : run,
       ]),
     )
-    const unloaded = await loadRefusal(new Task({ trello: {}, slack: {} }), broken)
+    const unloaded = await loadRefusal(new World({ trello: {}, slack: {} }), broken)
     check(
-      'a task that fails to load leaves no run behind',
+      'a world that fails to load leaves no run behind',
       unloaded.includes('a snapshot of another slack schema') &&
         (await runs(trello.url)) === idle &&
         (await runs(slack.url)) === quiet,
       unloaded,
     )
 
-    const one = new Task({ mem0: { memories: [] } })
-    const two = new Task({ mem0: { memories: [] } })
+    const one = new World({ mem0: { memories: [] } })
+    const two = new World({ mem0: { memories: [] } })
     await Promise.all([one.start(), two.start()])
     check(
       'tasks that start at once share one sim of a service',
-      one.run('mem0').origin === two.run('mem0').origin && one.name !== two.name,
-      `${one.run('mem0').origin} ${two.run('mem0').origin}`,
+      one.service('mem0').origin === two.service('mem0').origin && one.name !== two.name,
+      `${one.service('mem0').origin} ${two.service('mem0').origin}`,
     )
     await one.stop()
     await two.stop()
 
-    const inline = new Task({ trello: { workspaces: [{ id: 'w2', name: 'ops' }] } })
+    const inline = new World({ trello: { workspaces: [{ id: 'w2', name: 'ops' }] } })
     await inline.start()
-    const listed = await inline.run('trello').rows<{ id: string }>('workspaces')
+    const listed = await inline.service('trello').state.get<{ id: string }>('workspaces')
     check(
-      'rows written in a task load as its world',
+      'rows written in a world load as its world',
       listed.map((row) => row.id).join() === 'w2',
       JSON.stringify(listed),
     )
     await inline.stop()
 
-    const overlapped = new Task({ trello: join(root, 'trello') })
+    const overlapped = new World({ trello: join(root, 'trello') })
     const starting = overlapped.start()
     await overlapped.stop()
     await starting
     check(
-      'a stop made while the task starts drops what it loaded',
+      'a stop made while the world starts drops what it loaded',
       (await runs(trello.url)) === idle,
     )
-    const twice = new Task({ trello: join(root, 'trello') })
+    const twice = new World({ trello: join(root, 'trello') })
     const both = await Promise.allSettled([twice.start(), twice.start()])
     const refused = both.flatMap((each) =>
       each.status === 'rejected' ? [String(each.reason)] : [],
     )
     check(
-      'a task starts once',
+      'a world starts once',
       refused.length === 1 && refused[0]?.includes('is started already') === true,
       refused.join(' | '),
     )
@@ -387,7 +771,7 @@ async function tasks(): Promise<void> {
       jsonl({ ...NOTE, contentPath: 'blobs/gone.txt' }),
     )
     const missing = await startRefusal(
-      new Task({ trello: join(root, 'trello'), slack: join(root, 'slack') }),
+      new World({ trello: join(root, 'trello'), slack: join(root, 'slack') }),
     )
     check(
       "a row naming a file its world has not fails the start as the caller's",
@@ -442,10 +826,10 @@ async function endsWithItsOwner(): Promise<void> {
     await writeFile(
       script,
       [
-        `import { Task } from ${JSON.stringify(join(SRC, 'client', 'task.ts'))}`,
-        'const task = new Task({ trello: {} })',
-        'await task.start()',
-        "process.stdout.write(`${task.run('trello').origin}\\n`)",
+        `import { World } from ${JSON.stringify(join(SRC, 'client', 'task.ts'))}`,
+        'const world = new World({ trello: {} })',
+        'await world.start()',
+        "process.stdout.write(`${world.service('trello').origin}\\n`)",
         'setInterval(() => {}, 1000)',
       ].join('\n'),
     )
@@ -478,5 +862,7 @@ await passesItsOptions()
 await failures()
 await readsEveryName()
 await tasks()
+await workflows()
+check('Jira, Confluence, Salesforce, Teams and Stripe API workflows', true)
 await endsWithItsOwner()
 process.stdout.write(`client selftest: ${String(checks)} checks passed\n`)

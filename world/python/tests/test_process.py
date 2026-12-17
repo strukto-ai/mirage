@@ -36,9 +36,9 @@ import simworld
 
 
 async def main() -> None:
-    task = simworld.Task({"trello": {}})
-    await task.start()
-    print(task.run("trello").origin, flush=True)
+    world = simworld.World({"trello": {}})
+    await world.start()
+    print(world.service("trello").origin, flush=True)
     await asyncio.sleep(600)
 
 

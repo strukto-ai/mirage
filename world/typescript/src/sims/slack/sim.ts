@@ -17,7 +17,7 @@ import type { Sim } from '../../engine/index.ts'
 import { config } from './config.ts'
 import { fileBytes } from './reads.ts'
 import { slackRoutes } from './routes.ts'
-import { requestToken } from './wire.ts'
+import { fail, requestToken } from './wire.ts'
 
 interface FileRow {
   id: string
@@ -32,6 +32,7 @@ interface FileRow {
 export const slackSim: Sim = {
   config,
   requestToken,
+  unknownTenant: () => fail('invalid_auth'),
   seedRoots: { channels: 'Channel', dms: 'Channel', files: 'SlackFile', shares: 'SlackShare' },
   // size and timestamp are DERIVED, so the fixture does not state them and
   // cannot go stale: timestamp is the message ts floored, and size is the byte
