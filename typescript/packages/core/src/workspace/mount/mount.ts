@@ -2688,9 +2688,7 @@ export class MountEntry {
    * lines asks for each file's stat alone, so it leaves out a path whose stat
    * the stored listings answer, and is not sent when they answer every one. A
    * whole read leaves out a file the stored listings size past what is left of
-   * the bytes the batch keeps, which the VFS is told (`inlineBytes`); once the
-   * listings size every file sent within them, it is told no bound, since none
-   * can be dropped.
+   * the bytes the batch keeps, which the VFS is told (`inlineBytes`).
    */
   async readMany(
     paths: readonly string[],
@@ -2702,7 +2700,6 @@ export class MountEntry {
     const rowsOnly = options.firstLines === 0
     const room = memoryRoom()
     const inlineBytes = room === null ? limit : Math.min(limit, room)
-    let bound: number | undefined = inlineBytes
     return this.use(async () => {
       if (rowsOnly) {
         for (const [path, scope] of [...scopes]) {
@@ -2710,21 +2707,16 @@ export class MountEntry {
         }
       } else if (whole) {
         let left = inlineBytes
-        let listed = true
         for (const [path, scope] of [...scopes]) {
           const size = await this.listedSize(scope)
-          if (size === null) listed = false
-          else if (size > left) scopes.delete(path)
+          if (size === null) continue
+          if (size > left) scopes.delete(path)
           else left -= size
         }
-        if (listed) bound = undefined
       }
       if (scopes.size === 0) return null
       return this.framed(async () => {
-        const stream = await this.vfs.readMany(
-          [...scopes.values()],
-          bound === undefined ? options : { ...options, inlineBytes: bound },
-        )
+        const stream = await this.vfs.readMany([...scopes.values()], { ...options, inlineBytes })
         if (stream === null) return null
         return new BatchCollector().reads(stream, scopes, limit, whole, rowsOnly)
       })

@@ -135,9 +135,7 @@ async def read_many(
     a row does not keep.
 
     A whole read HEADs every object first, then GETs, in the order asked,
-    those whose sizes fit in what is left of ``inline_bytes``; with no
-    bound, which the mount sends when its listings size every file within
-    the batch, it GETs each object at once. A line
+    those whose sizes fit in what is left of ``inline_bytes``. A line
     window reserves ``LINE_WINDOW`` bytes of it before a ranged GET from
     the end it needs, and gives back what the lines do not keep. A stat
     is a HEAD; a key it finds no object at is left to the ordinary
@@ -209,19 +207,16 @@ async def read_many(
             return path, key, meta
         return None if first_lines == 0 else await missing(path, key)
 
-    async def whole(
-        path: PathSpec, key: str, expected: int | None
-    ) -> FileRead | MissingPathError | None:
+    async def whole(item: tuple[PathSpec, str, ObjectMeta]) -> FileRead | None:
+        path, key, meta = item
         try:
             resp = await client.get_object(Bucket=config.bucket, Key=key)
             async with closing_body(resp["Body"]) as body:
                 size = int(resp["ContentLength"])
-                if expected is not None and size != expected:
+                if size != meta.size:
                     return None
                 data = cast(bytes, await body.read())
         except Exception as exc:
-            if is_not_found(exc):
-                return await missing(path, key)
             logger.debug(
                 "batch read leaves %s: %s", path.virtual, _error_name(exc)
             )
@@ -315,22 +310,6 @@ async def read_many(
                     yield row
         return
 
-    if left is None:
-
-        async def unsized(
-            path: PathSpec,
-        ) -> FileRead | MissingPathError | None:
-            key = key_of(path)
-            return None if key is None else await whole(path, key, None)
-
-        async with aclosing(
-            bounded_map_stream(requested(), unsized, BATCH_READS)
-        ) as reads:
-            async for row in reads:
-                if row is not None:
-                    yield row
-        return
-
     found: dict[str, tuple[PathSpec, str, ObjectMeta]] = {}
     async with aclosing(
         bounded_map_stream(requested(), head, BATCH_READS)
@@ -350,14 +329,8 @@ async def read_many(
         for item in fitting:
             yield item
 
-    async def sized(
-        item: tuple[PathSpec, str, ObjectMeta],
-    ) -> FileRead | MissingPathError | None:
-        path, key, meta = item
-        return await whole(path, key, meta.size)
-
     async with aclosing(
-        bounded_map_stream(chosen(), sized, BATCH_READS)
+        bounded_map_stream(chosen(), whole, BATCH_READS)
     ) as bodies:
         async for read in bodies:
             if read is not None:
