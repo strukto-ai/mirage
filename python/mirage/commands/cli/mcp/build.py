@@ -42,6 +42,7 @@ from mirage.commands.cli.types import CLI, CLIHandler, FlagInput
 from mirage.commands.spec.types import CommandSpec
 from mirage.core.mcp.config import MCPConfig
 from mirage.core.mcp.constants import MAX_TOOLS
+from mirage.machine.handle import MachineHandle
 from mirage.types import JsonValue
 from mirage.utils.naming import command_word
 
@@ -153,19 +154,22 @@ def build_cli(source: MCPSource) -> CLI:
 
 async def mcp_source(
     config: MCPConfig | Mapping[str, JsonValue],
+    machine: MachineHandle | None = None,
 ) -> MCPSource:
     """Read the server's tool definitions before any CLI conversion.
 
     Args:
         config (MCPConfig | Mapping[str, JsonValue]): the server's URL
-            and auth.
+            and auth, or its command.
+        machine (MachineHandle | None): the machine that runs the
+            server's command.
 
     Raises:
         ValidationError: the config is not an MCPConfig.
         MCPToolsError: the server could not be listed.
     """
     validated = MCPConfig.model_validate(config)
-    accessor = MCPAccessor(validated)
+    accessor = MCPAccessor(validated, machine)
     try:
         title, tools, offers = await accessor.list_tools()
     except Exception as error:

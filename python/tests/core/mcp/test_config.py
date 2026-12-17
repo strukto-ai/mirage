@@ -17,7 +17,7 @@ import re
 import pytest
 from pydantic import ValidationError
 
-from mirage.core.mcp.config import MCPAuth, MCPConfig
+from mirage.core.mcp.config import MCPAuth, MCPConfig, MCPMountConfig
 from mirage.vfs.secrets import REDACTED_SECRET, redacted_config_dump
 
 
@@ -65,6 +65,9 @@ def test_a_snapshot_redacts_every_header():
     config = MCPConfig(url="http://x/mcp", headers={"DD-API-KEY": "k"})
     assert redacted_config_dump(config) == {
         "url": "http://x/mcp",
+        "command": None,
+        "args": None,
+        "machine": None,
         "headers": REDACTED_SECRET,
         "auth": None,
         "oauth": None,
@@ -171,3 +174,50 @@ def test_a_header_no_request_can_carry_is_refused(headers, wording):
     with pytest.raises(ValidationError) as caught:
         MCPConfig(url="http://x/mcp", headers=headers)
     assert wording in str(caught.value)
+
+
+def test_a_command_runs_on_a_named_machine():
+    config = MCPConfig(command="server", args=["--stdio"], machine="box")
+    assert (config.url, config.command, config.args, config.machine) == (
+        None,
+        "server",
+        ["--stdio"],
+        "box",
+    )
+
+
+@pytest.mark.parametrize(
+    ("fields", "wording"),
+    [
+        ({}, "set url or command"),
+        (
+            {"url": "http://x/mcp", "command": "server", "machine": "box"},
+            "set url or command",
+        ),
+        ({"url": "http://x/mcp", "machine": "box"}, "go with a command"),
+        ({"url": "http://x/mcp", "args": ["-v"]}, "go with a command"),
+        ({"command": "server"}, "named machine"),
+        ({"command": "server", "machine": " "}, "named machine"),
+        ({"command": " ", "machine": "box"}, "must not be empty"),
+        (
+            {"command": "server", "machine": "box", "headers": {"a": "b"}},
+            "go with a url",
+        ),
+        (
+            {
+                "command": "server",
+                "machine": "box",
+                "auth": {"type": "bearer", "token": "t"},
+            },
+            "go with a url",
+        ),
+    ],
+)
+def test_a_server_is_a_url_or_a_command_on_a_machine(fields, wording):
+    with pytest.raises(ValidationError, match=wording):
+        MCPConfig.model_validate(fields)
+
+
+def test_a_mounted_server_needs_a_url():
+    with pytest.raises(ValidationError, match="url\n  Field required"):
+        MCPMountConfig(command="server", machine="box")

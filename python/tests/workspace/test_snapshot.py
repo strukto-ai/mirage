@@ -47,6 +47,7 @@ from mirage.workspace.snapshot import to_state_dict
 from mirage.workspace.snapshot.keys import ScriptKey, StateKey, ToolKey
 from mirage.workspace.snapshot.utils import FORMAT_VERSION
 from tests.fixtures.mcp_server import API_KEY, TITLE, TOKEN, served_mcp
+from tests.fixtures.mcp_stdio import LocalMachine, stdio_server
 from tests.fixtures.openapi_server import TITLE as OPENAPI_TITLE
 from tests.fixtures.openapi_server import served_openapi
 
@@ -890,6 +891,9 @@ async def test_an_mcp_cli_loads_offline_with_its_token_redacted(
         saved_auth = {k: v for k, v in auth.items() if k != "token"}
         assert entry[ToolKey.CONFIG] == {
             "url": config["url"],
+            "command": None,
+            "args": None,
+            "machine": None,
             "headers": None,
             "auth": {
                 **saved_auth,
@@ -934,6 +938,32 @@ async def test_an_mcp_cli_loads_offline_with_its_token_redacted(
     assert help_io.exit_code == 0
     assert TITLE in help_io.stdout.decode()
     assert "echo-args" in help_io.stdout.decode()
+
+
+@pytest.mark.asyncio
+async def test_an_mcp_command_runs_on_the_loaded_workspace_s_machine(tmp_path):
+    path = tmp_path / "snap.tar"
+    server = stdio_server(tmp_path)
+    ws = Workspace({"/data": RAMVFS()}, machines={"box": LocalMachine()})
+    await ws.add_tools(
+        {
+            "loud": {
+                "source": {"mcp": server},
+                "machine": "box",
+                "expose": {"cli": "loud"},
+            }
+        }
+    )
+    await ws.snapshot(str(path))
+    await ws.close()
+    machine = LocalMachine()
+    restored = await Workspace.load(str(path), machines={"box": machine})
+    try:
+        result = await restored.shell("loud shout --text hi")
+    finally:
+        await restored.close()
+    assert (result.exit_code, result.stdout) == (0, b"HI\n")
+    assert len(machine.commands) == machine.stopped == 1
 
 
 @pytest.mark.asyncio

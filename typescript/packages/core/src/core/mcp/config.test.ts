@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import * as z from 'zod'
 import { parseConfigWithSchema, REDACTED_SECRET, redactedConfigDump } from '../../vfs/secrets.ts'
-import { MCPAuth, MCPConfig } from './config.ts'
+import { MCPAuth, MCPConfig, MCPMountConfig } from './config.ts'
 
 describe('MCPConfig', () => {
   it.each([
@@ -95,5 +95,41 @@ describe('MCPConfig', () => {
       headers: REDACTED_SECRET,
       auth: { type: 'header', name: 'x-api-key', token: REDACTED_SECRET },
     })
+  })
+})
+
+describe('an MCP server a machine runs', () => {
+  it('runs its command on a named machine', () => {
+    const config = parseConfigWithSchema(MCPConfig, {
+      command: 'server',
+      args: ['--stdio'],
+      machine: 'box',
+    })
+    expect([config.url, config.command, config.args, config.machine]).toEqual([
+      undefined,
+      'server',
+      ['--stdio'],
+      'box',
+    ])
+  })
+
+  it.each([
+    [{}, 'set url or command'],
+    [{ url: 'http://x/mcp', command: 'server', machine: 'box' }, 'set url or command'],
+    [{ url: 'http://x/mcp', machine: 'box' }, 'go with a command'],
+    [{ url: 'http://x/mcp', args: ['-v'] }, 'go with a command'],
+    [{ command: 'server' }, 'named machine'],
+    [{ command: 'server', machine: ' ' }, 'named machine'],
+    [{ command: ' ', machine: 'box' }, 'must not be empty'],
+    [{ command: 'server', machine: 'box', headers: { a: 'b' } }, 'go with a url'],
+    [{ command: 'server', machine: 'box', auth: { type: 'bearer', token: 't' } }, 'go with a url'],
+  ])('is a url or a command on a machine (%j)', (fields, message) => {
+    expect(() => parseConfigWithSchema(MCPConfig, fields)).toThrow(message)
+  })
+
+  it('cannot be mounted without a url', () => {
+    expect(() =>
+      parseConfigWithSchema(MCPMountConfig, { command: 'server', machine: 'box' }),
+    ).toThrow(/"url"/)
   })
 })

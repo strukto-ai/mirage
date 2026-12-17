@@ -77,10 +77,14 @@ class MCPAuth(BaseModel):
 
 
 class MCPConfig(BaseModel):
-    """Where an MCP server is and how to authenticate to it.
+    """Where an MCP server is and how to authenticate to it: a URL, or a
+    command a machine runs that speaks MCP on its stdin and stdout.
 
     Args:
-        url (str): the server's streamable-HTTP endpoint.
+        url (str | None): the server's streamable-HTTP endpoint.
+        command (str | None): the program that serves MCP over stdio.
+        args (list[str] | None): its arguments, each passed as one word.
+        machine (str | None): the named machine that runs ``command``.
         headers (dict[str, SecretStr] | None): headers every request
             carries, such as a second key; auth wins over one of the same
             name.
@@ -96,8 +100,15 @@ class MCPConfig(BaseModel):
         frozen=True, extra="forbid", hide_input_in_errors=True
     )
 
-    url: str
+    url: str | None = None
     """The server's Streamable HTTP endpoint."""
+    command: str | None = None
+    """A program that serves MCP on its stdin and stdout, which `machine`
+    runs."""
+    args: list[str] | None = None
+    """The command's arguments, each passed as one word."""
+    machine: str | None = None
+    """The named machine that runs `command`, never the host."""
     headers: dict[str, SecretStr] | None = None
     """Headers every request carries, such as a second key; `auth` wins
     over one of the same name."""
@@ -118,21 +129,38 @@ class MCPConfig(BaseModel):
 
     @model_validator(mode="after")
     def _v_one_credential(self) -> "MCPConfig":
+        if (self.url is None) == (self.command is None):
+            raise ValueError("set url or command, not both")
+        if self.command is None:
+            if self.args is not None or self.machine is not None:
+                raise ValueError("args and machine go with a command")
+        else:
+            if not self.command.strip():
+                raise ValueError("command must not be empty")
+            if self.machine is None or not self.machine.strip():
+                raise ValueError("a command runs on a named machine")
+            if (self.headers, self.auth, self.oauth) != (None, None, None):
+                raise ValueError(
+                    "headers, auth and oauth go with a url, not a command"
+                )
         if self.auth is not None and self.oauth is not None:
             raise ValueError("set auth or oauth, not both")
         return self
 
 
 class MCPMountConfig(MCPConfig):
-    """An MCP server mounted as files: the server, and what the mount
-    shows of it.
+    """An MCP server mounted as files: the server, reached by its URL,
+    and what the mount shows of it.
 
     Args:
+        url (str): the server's streamable-HTTP endpoint.
         view (Literal["all", "skills"]): ``all`` shows ``resources/`` and
             ``skills/``; ``skills`` shows only the skills, each one's
             directory at the mount's root.
     """
 
+    url: str
+    """The server's Streamable HTTP endpoint."""
     view: Literal["all", "skills"] = "all"
     """What the mount shows: `all`, the `resources/` and `skills/`
     directories; `skills`, only the skills, each at the mount's root."""

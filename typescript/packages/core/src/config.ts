@@ -62,7 +62,7 @@ import { validateDocument } from './rs/document.ts'
 import { Runtime } from './runtime/base.ts'
 import type { RuntimeOptions } from './runtime/config.ts'
 import { HOST, IN_PROCESS, REMOTE } from './runtime/constants.ts'
-import { buildEntry } from './runtime/table.ts'
+import { buildEntry, splitMachines } from './runtime/table.ts'
 import { type CodeMode, ScriptSource } from './runtime/types.ts'
 import { EnvVar, SecretSource, type EnvEntries, type SecretEntries } from './secrets/config.ts'
 import {
@@ -678,6 +678,23 @@ interface ToolSource {
   program?: string
 }
 
+/**
+ * An MCP source a machine runs over stdio, as its `command` and `args`; null
+ * for any other source. Mirrors Python's `stdio_command`.
+ */
+function stdioCommand(source: unknown): { command: string; args: string[] } | null {
+  const ref = isPlainObject(source) ? source.mcp : undefined
+  if (!isPlainObject(ref) || !('command' in ref)) return null
+  if (Object.keys(ref).some((key) => key !== 'command' && key !== 'args'))
+    throw new Error("an MCP server's command takes only command and args")
+  const { command, args = [] } = ref
+  if (typeof command !== 'string' || command.trim() === '')
+    throw new Error("an MCP server's command must not be empty")
+  if (!Array.isArray(args) || !args.every((arg) => typeof arg === 'string'))
+    throw new Error("an MCP server's args must be a list of strings")
+  return { command, args: [...args] }
+}
+
 interface ToolExposure {
   cli?: string | boolean
   code_mode?: boolean
@@ -773,14 +790,16 @@ export function checkTools(tools: unknown, machines: ReadonlySet<string>): void 
     if (
       !isPlainObject(source) ||
       Object.keys(source).length !== 1 ||
-      !Object.entries(source).every(
-        ([kind, value]) =>
-          (typeof value === 'string' && value.trim()) ||
-          (SOURCE_CLIS.has(kind) &&
-            isPlainObject(value) &&
-            isConfigPointer(value) &&
-            value.from === STRUKTO &&
-            value.ref),
+      !(
+        Object.entries(source).every(
+          ([kind, value]) =>
+            (typeof value === 'string' && value.trim()) ||
+            (SOURCE_CLIS.has(kind) &&
+              isPlainObject(value) &&
+              isConfigPointer(value) &&
+              value.from === STRUKTO &&
+              value.ref),
+        ) || stdioCommand(source) !== null
       )
     )
       throw new Error(
@@ -808,6 +827,13 @@ export function checkTools(tools: unknown, machines: ReadonlySet<string>): void 
     if (runtime !== null && typeof runtime !== 'string')
       throw new Error(`${at}: runtime must be a string`)
     if (!isPlainObject(config)) throw new Error(`${at}: config must be a mapping`)
+    if (stdioCommand(source) !== null) {
+      if (!machine.trim() || machine === HOST || machine === IN_PROCESS || !machines.has(machine))
+        throw new Error(`${at}: an MCP server's command requires a named sandbox machine`)
+      if (runtime !== null || Object.keys(config).length)
+        throw new Error(`${at}: an MCP server's command takes no runtime or config`)
+      continue
+    }
     if ('program' in source) {
       if (!machine.trim() || machine === HOST || machine === IN_PROCESS || !machines.has(machine))
         throw new Error(`${at}: program requires a named sandbox machine`)
@@ -1113,14 +1139,22 @@ export async function configToWorkspaceArgs(
   }
   const index = buildIndexConfig(cfg.index)
   const stateStore = host.buildStateStore(cfg.store)
-  const cliEntries =
-    cfg.tools == null ? undefined : await discover(tools, sources, cfg.network ?? true, host)
   let machines: Awaited<ReturnType<typeof buildMachines>> | undefined
   if (cfg.machines != null) {
     try {
       machines = await buildMachines(cfg.machines, sources, host, synced)
     } catch (error) {
       if (synced.length > 0) await closeMounts()
+      throw error
+    }
+  }
+  const handles = new Map(Object.entries(splitMachines(machines)[0]))
+  let cliEntries: Record<string, ToolRegistration> | undefined
+  if (cfg.tools != null) {
+    try {
+      cliEntries = await discover(tools, sources, cfg.network ?? true, handles, host)
+    } catch (error) {
+      await Promise.allSettled([...handles.values()].map((handle) => handle.close()))
       throw error
     }
   }
@@ -1259,7 +1293,13 @@ async function cliEntry(
   return value instanceof CLI ? value : new CLI(value as CLI)
 }
 
-function toolSettings({ source, config = {} }: ToolBlock<ToolSource>): Record<string, unknown> {
+function toolSettings({
+  source,
+  config = {},
+  machine = IN_PROCESS,
+}: ToolBlock<ToolSource>): Record<string, unknown> {
+  const stdio = stdioCommand(source)
+  if (stdio !== null) return { ...stdio, machine }
   if (
     isConfigPointer(source.mcp) ||
     isConfigPointer(source.openapi) ||
@@ -1274,24 +1314,25 @@ function toolSettings({ source, config = {} }: ToolBlock<ToolSource>): Record<st
 /** Build a live workspace's tools using the YAML registration rules. */
 export async function buildToolEntries(
   tools: Readonly<Record<string, ToolBlock>>,
-  machines: ReadonlySet<string>,
+  machines: ReadonlyMap<string, MachineHandle>,
   secrets: Readonly<Record<string, SecretSource>>,
   network: NetworkSetting,
   host?: ConfigHost,
   connections?: Readonly<Record<string, Connection>>,
 ): Promise<Record<string, ToolRegistration>> {
-  checkTools(tools, machines)
+  checkTools(tools, new Set(machines.keys()))
   const bound = bindTools(tools, connections)
   const blocks = Object.values(bound)
   if (!blocks.length) throw new Error('tools must be a nonempty mapping')
   const sources = await resolveSourcesFor(secrets, blocks.map(toolSettings))
-  return discover(bound, sources, network, host)
+  return discover(bound, sources, network, machines, host)
 }
 
 async function discover(
   tools: Readonly<Record<string, ToolBlock<ToolSource>>>,
   sources: Readonly<Record<string, ResolvedSource>> | undefined,
   network: NetworkSetting,
+  machines: ReadonlyMap<string, MachineHandle>,
   host?: ConfigHost,
 ): Promise<Record<string, ToolRegistration>> {
   const discovery = Object.values(tools).some(
@@ -1301,7 +1342,7 @@ async function discover(
   const rule = discovery ? narrowed(bound, network) : bound
   if (rule !== null) host?.watchNetwork()
   try {
-    return await runWithNetwork(rule, () => registrations(tools, sources, host))
+    return await runWithNetwork(rule, () => registrations(tools, sources, machines, host))
   } finally {
     if (rule !== null && rule !== bound) await host?.releaseNetwork(rule)
   }
@@ -1311,6 +1352,7 @@ async function discover(
 async function registrations(
   tools: Readonly<Record<string, ToolBlock<ToolSource>>>,
   sources: Readonly<Record<string, ResolvedSource>> | undefined,
+  machines: ReadonlyMap<string, MachineHandle>,
   host?: ConfigHost,
 ): Promise<Record<string, ToolRegistration>> {
   const out: Record<string, ToolRegistration> = Object.create(null) as Record<
@@ -1325,7 +1367,7 @@ async function registrations(
     let spec: CLI | string
     if (source.mcp !== undefined) {
       try {
-        const server = await mcpSource(config)
+        const server = await mcpSource(config, machines.get(block.machine ?? '') ?? null)
         if (!shell) {
           out[key] = [server, config, code, individual]
           continue

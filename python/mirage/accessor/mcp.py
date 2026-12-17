@@ -28,10 +28,16 @@ from collections.abc import (
 from contextlib import asynccontextmanager
 from typing import TypeVar
 
+import anyio
 import httpx2
+from anyio.streams.memory import (
+    MemoryObjectReceiveStream,
+    MemoryObjectSendStream,
+)
 from mcp import Client, types
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
+from mcp.shared.message import SessionMessage
 
 from mirage.accessor.base import Accessor
 from mirage.core.api.grant import GrantTokenManager
@@ -50,9 +56,14 @@ from mirage.core.mcp.constants import (
 from mirage.core.mcp.types import ListSkillsRequest, ListSkillsResult, Skill
 from mirage.io.gateway import live_egress
 from mirage.io.network import NetworkRule, network_bound, run_with_network
+from mirage.machine.handle import MachineHandle
+from mirage.machine.mixin import PipeTransportMixin
+from mirage.machine.program import STREAM_LIMIT
+from mirage.shell.join import shell_join
 from mirage.types import JsonValue
 
 logger = logging.getLogger(__name__)
+
 
 _T = TypeVar("_T")
 _Page = TypeVar("_Page", bound=types.PaginatedResult)
@@ -301,8 +312,91 @@ def reply_cap(
     return cap
 
 
+@asynccontextmanager
+async def stdio(
+    machine: PipeTransportMixin, command: str
+) -> AsyncIterator[
+    tuple[
+        MemoryObjectReceiveStream[SessionMessage | Exception],
+        MemoryObjectSendStream[SessionMessage],
+    ]
+]:
+    """MCP's stdio transport over a command a machine runs: one JSON-RPC
+    message a line each way, each line held to ``MAX_REPLY`` bytes. Past
+    that, every request still unanswered fails with ``REPLY_TOO_LARGE``
+    and the transport ends. The command starts when the block opens and
+    stops when it ends.
+
+    Args:
+        machine (PipeTransportMixin): the machine that runs it.
+        command (str): the shell command that serves MCP.
+    """
+    pipe = await machine.open_pipe(command)
+    received, read_stream = anyio.create_memory_object_stream[
+        SessionMessage | Exception
+    ](0)
+    write_stream, sent = anyio.create_memory_object_stream[SessionMessage](0)
+    asked: set[types.RequestId] = set()
+
+    async def reading() -> None:
+        held = b""
+        async with received:
+            while chunk := await pipe.reader.read(STREAM_LIMIT):
+                *lines, held = (held + chunk).split(b"\n")
+                for line in filter(bytes.strip, lines):
+                    try:
+                        message = types.jsonrpc_message_adapter.validate_json(
+                            line, by_name=False
+                        )
+                    except ValueError as error:
+                        logger.debug(
+                            "MCP server wrote a line that is not JSON-RPC"
+                        )
+                        await received.send(error)
+                        continue
+                    if isinstance(
+                        message, types.JSONRPCResponse | types.JSONRPCError
+                    ):
+                        asked.discard(message.id)
+                    await received.send(SessionMessage(message))
+                if len(held) > MAX_REPLY:
+                    refused = types.ErrorData(
+                        code=types.INTERNAL_ERROR, message=REPLY_TOO_LARGE
+                    )
+                    while asked:
+                        answer = types.JSONRPCError(
+                            jsonrpc="2.0", id=asked.pop(), error=refused
+                        )
+                        await received.send(SessionMessage(answer))
+                    return
+
+    async def writing() -> None:
+        async with sent:
+            async for message in sent:
+                if isinstance(message.message, types.JSONRPCRequest):
+                    asked.add(message.message.id)
+                text = message.message.model_dump_json(
+                    by_alias=True, exclude_unset=True
+                )
+                pipe.writer.write(text.encode() + b"\n")
+                await pipe.writer.drain()
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(reading)
+        group.start_soon(writing)
+        try:
+            yield read_stream, write_stream
+        finally:
+            with anyio.CancelScope(shield=True):
+                await pipe.stop()
+            group.cancel_scope.cancel()
+
+
 class MCPAccessor(Accessor):
-    """A streamable-HTTP MCP server, one client kept per install.
+    """A streamable-HTTP MCP server, or a command a machine runs that
+    serves MCP over stdio, one client kept per install. A stdio server's
+    kept client is one running command, whatever network rule a call is
+    under, since the machine's network, not the workspace's, carries it.
 
     An owner task opens the client under the network rule of the call
     that opened it and waits inside its ``async with``, since the SDK
@@ -317,14 +411,19 @@ class MCPAccessor(Accessor):
     the protocol a client speaks, so both hosts see the same ones.
     """
 
-    def __init__(self, config: MCPConfig) -> None:
+    def __init__(
+        self, config: MCPConfig, machine: MachineHandle | None = None
+    ) -> None:
         """Args:
-        config (MCPConfig): the server's URL and auth.
+        config (MCPConfig): the server's URL and auth, or its command.
+        machine (MachineHandle | None): the machine that runs
+            ``config.command``.
         """
         self.config = config
+        self.machine = machine
         self.grant = (
             GrantTokenManager(config.oauth, resource=config.url)
-            if config.oauth is not None
+            if config.oauth is not None and config.url is not None
             else None
         )
         self._owner: asyncio.Task[None] | None = None
@@ -368,6 +467,22 @@ class MCPAccessor(Accessor):
                 request, such as the one ending the session, gives up at
                 once.
         """
+        url, command = self.config.url, self.config.command
+        if command is not None:
+            if not isinstance(self.machine, PipeTransportMixin):
+                raise ValueError(
+                    f"machine {self.config.machine!r} cannot run an MCP "
+                    "server's command"
+                )
+            line = "exec " + shell_join([command, *(self.config.args or [])])
+            async with Client(
+                stdio(self.machine, line),
+                read_timeout_seconds=TIMEOUT,
+                mode="legacy",
+            ) as client:
+                yield client
+            return
+        assert url is not None
         hooks: dict[str, list[Callable[..., Awaitable[None]]]] = {
             "response": [reply_cap(shared)]
         }
@@ -390,7 +505,7 @@ class MCPAccessor(Accessor):
             timeout=httpx2.Timeout(CONNECT_TIMEOUT, read=TIMEOUT + 1),
         ) as http:
             transport = streamable_http_client(
-                self.config.url,
+                url,
                 http_client=http,
                 max_sse_event_size=MAX_REPLY,
             )
@@ -542,7 +657,9 @@ class MCPAccessor(Accessor):
         to the calling session or it is held to another rule, when on a
         session of its own."""
         opened = None
-        if not any(egress.hooked for egress in live_egress()):
+        if self.config.command is not None:
+            opened = self._kept(None)
+        elif not any(egress.hooked for egress in live_egress()):
             opened = self._kept(network_bound())
         if opened is None:
             async with self.session() as client:

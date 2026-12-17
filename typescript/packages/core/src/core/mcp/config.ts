@@ -84,13 +84,26 @@ export const MCPAuth = z
 export type MCPAuth = ConfigOf<typeof MCPAuth>
 
 /**
- * Where an MCP server is and how to authenticate to it; no auth for a public
+ * Where an MCP server is and how to authenticate to it: a URL, or a command a
+ * machine runs that speaks MCP on its stdin and stdout; no auth for a public
  * server. `headers` go on every request, such as a second key; auth wins over
  * one of the same name.
  */
 export const MCPConfig = z
   .strictObject({
-    url: z.string().describe("The server's Streamable HTTP endpoint."),
+    url: z.string().nullish().describe("The server's Streamable HTTP endpoint."),
+    command: z
+      .string()
+      .nullish()
+      .describe('A program that serves MCP on its stdin and stdout, which `machine` runs.'),
+    args: z
+      .array(z.string())
+      .nullish()
+      .describe("The command's arguments, each passed as one word."),
+    machine: z
+      .string()
+      .nullish()
+      .describe('The named machine that runs `command`, never the host.'),
     headers: z
       .record(z.string(), secretStr())
       .superRefine(checkHeaders)
@@ -106,19 +119,39 @@ export const MCPConfig = z
     ),
   })
   .superRefine((config, ctx) => {
-    if ((config.auth ?? null) !== null && (config.oauth ?? null) !== null) {
-      ctx.addIssue({ code: 'custom', message: 'set auth or oauth, not both' })
+    const refuse = (message: string): void => {
+      ctx.addIssue({ code: 'custom', message })
+    }
+    const command = config.command ?? null
+    const auth = config.auth ?? null
+    const oauth = config.oauth ?? null
+    if (((config.url ?? null) === null) === (command === null)) {
+      refuse('set url or command, not both')
+    } else if (command === null) {
+      if ((config.args ?? null) !== null || (config.machine ?? null) !== null) {
+        refuse('args and machine go with a command')
+      } else if (auth !== null && oauth !== null) {
+        refuse('set auth or oauth, not both')
+      }
+    } else if (command.trim() === '') {
+      refuse('command must not be empty')
+    } else if ((config.machine ?? '').trim() === '') {
+      refuse('a command runs on a named machine')
+    } else if ((config.headers ?? null) !== null || auth !== null || oauth !== null) {
+      refuse('headers, auth and oauth go with a url, not a command')
     }
   })
 
 export type MCPConfig = ConfigOf<typeof MCPConfig>
 
 /**
- * An MCP server mounted as files: the server, and what the mount shows of it.
- * `view: all` shows `resources/` and `skills/`; `view: skills` shows only the
- * skills, each one's directory at the mount's root.
+ * An MCP server mounted as files: the server, reached by its URL, and what the
+ * mount shows of it. `view: all` shows `resources/` and `skills/`;
+ * `view: skills` shows only the skills, each one's directory at the mount's
+ * root.
  */
 export const MCPMountConfig = MCPConfig.safeExtend({
+  url: z.string().describe("The server's Streamable HTTP endpoint."),
   view: z
     .enum(['all', 'skills'])
     .default('all')

@@ -16,6 +16,7 @@ import type { Tool } from '@modelcontextprotocol/client'
 import { MCPAccessor, refusal, timedOut } from '../../../accessor/mcp.ts'
 import { MCPConfig, parseMCPConfig } from '../../../core/mcp/config.ts'
 import { MAX_TOOLS } from '../../../core/mcp/constants.ts'
+import type { MachineHandle } from '../../../machine/handle.ts'
 import type { JsonValue } from '../../../types.ts'
 import { CommandSpec } from '../../spec/types.ts'
 import { commandClash, flagLeaf, flattened, inputsNote, jsonLeaf, takesFlags } from '../source.ts'
@@ -109,10 +110,18 @@ export function buildCli(source: MCPSource): CLI {
   })
 }
 
-/** Read the server's tool definitions before any CLI conversion. */
-export async function mcpSource(config: MCPConfig | Record<string, unknown>): Promise<MCPSource> {
+/**
+ * Read the server's tool definitions before any CLI conversion.
+ *
+ * @param config the server's URL and auth, or its command.
+ * @param machine the machine that runs the server's command.
+ */
+export async function mcpSource(
+  config: MCPConfig | Record<string, unknown>,
+  machine: MachineHandle | null = null,
+): Promise<MCPSource> {
   const validated = parseMCPConfig(config as Record<string, unknown>)
-  const accessor = new MCPAccessor(validated)
+  const accessor = new MCPAccessor(validated, machine)
   let listed: [string, Tool[], ReadonlySet<string>]
   try {
     listed = await accessor.listTools()

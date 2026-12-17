@@ -17,6 +17,7 @@ import { registerCliSpec, unregisterCliSpec } from '@struktoai/mirage-core/comma
 import { CLI } from '@struktoai/mirage-core/commands/cli/types'
 import { CommandSpec } from '@struktoai/mirage-core/commands/spec/types'
 import { Runtime } from '@struktoai/mirage-core/runtime/base'
+import { splitMachines } from '@struktoai/mirage-core/runtime/table'
 import { PyodideRuntime } from '@struktoai/mirage-core/runtime/python/pyodide/runtime'
 import { E2BMachine } from '@struktoai/mirage-core/machine/e2b/handle'
 import { ScriptSource } from '@struktoai/mirage-core/runtime/types'
@@ -1258,6 +1259,18 @@ describe('tools section', () => {
     { source: { openapi: 'api.yaml' }, config: { spec: 'x' } },
     { source: { cli: 'git' }, expose: { cli: 'bad name' } },
     { source: { unknown: 'x' } },
+    { source: { mcp: { command: 'server' } } },
+    { source: { mcp: { command: 'server' } }, machine: 'missing' },
+    { source: { mcp: { command: 'server' } }, machine: 'host' },
+    { source: { mcp: { command: 'server' } }, machine: 'box', runtime: 'monty' },
+    {
+      source: { mcp: { command: 'server' } },
+      machine: 'box',
+      config: { auth: { type: 'bearer', token: 't' } },
+    },
+    { source: { mcp: { command: ' ' } }, machine: 'box' },
+    { source: { mcp: { command: 'server', env: {} } }, machine: 'box' },
+    { source: { mcp: { command: 'server', args: '-v' } }, machine: 'box' },
   ])('rejects a bad tool before discovery %j', (tool) => {
     expect(() =>
       loadWorkspaceConfig({
@@ -1287,9 +1300,11 @@ describe('tools section', () => {
         pager: { source: { script }, config: { title: '${HOST_SECRET}' } },
       }
       for (const raw of [{}, tools, { tool: { source: { cli: 'git' }, other: 1 } }]) {
-        await expect(buildToolEntries(raw, new Set(), {}, true, HOST)).rejects.toThrow()
+        await expect(buildToolEntries(raw, new Map(), {}, true, HOST)).rejects.toThrow()
       }
-      const entries = await buildToolEntries(tools, new Set(['box']), {}, true, HOST)
+      const [handles] = splitMachines({ box: { provider: 'docker', container: 'box' } })
+      const machines = new Map(Object.entries(handles))
+      const entries = await buildToolEntries(tools, machines, {}, true, HOST)
       expect(entries.reports?.[0]).toMatchObject({ program: '/opt/report' })
       expect(entries.reports?.slice(2)).toEqual([false, false, true, 'sales'])
       expect(entries.pager?.[0]).toMatchObject({ script: { source: "print('page')" } })
@@ -1301,7 +1316,7 @@ describe('tools section', () => {
 
   it('live tools without a file host can use builtins and refuse file sources', async () => {
     const git = { source: { cli: 'git' } }
-    const entries = await buildToolEntries({ git }, new Set(), {}, true)
+    const entries = await buildToolEntries({ git }, new Map(), {}, true)
     expect(entries.git?.[0]).toBe('git')
     for (const source of [
       { script: 'script.py' },
@@ -1309,7 +1324,7 @@ describe('tools section', () => {
       { cli: './tool.js:CLI' },
       { openapi: 'openapi.json' },
     ]) {
-      await expect(buildToolEntries({ tool: { source } }, new Set(), {}, true)).rejects.toThrow(
+      await expect(buildToolEntries({ tool: { source } }, new Map(), {}, true)).rejects.toThrow(
         'this host cannot',
       )
     }
@@ -2586,7 +2601,7 @@ describe('MCP sources', () => {
         fx: { source: { mcp: fake.url }, config: { auth: { type: 'bearer', token } } },
       }
       const discover = (network: boolean) =>
-        buildToolEntries(tools, new Set(), secrets, network, HOST)
+        buildToolEntries(tools, new Map(), secrets, network, HOST)
       await expect(discover(false)).rejects.toThrow(/cannot list/)
       await expect(runWithNetwork(networkRule(false), () => discover(true))).rejects.toThrow(
         /cannot list/,

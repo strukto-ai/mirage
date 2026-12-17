@@ -31,7 +31,7 @@ from mirage.accessor.mcp import (
     refusal,
     timed_out,
 )
-from mirage.commands.cli.mcp import build_cli, mcp_cli
+from mirage.commands.cli.mcp import build_cli, mcp_cli, mcp_source
 from mirage.commands.cli.mcp.errors import MCPToolsError
 from mirage.core.mcp.config import MCPConfig
 from mirage.core.mcp.constants import (
@@ -42,9 +42,11 @@ from mirage.core.mcp.constants import (
 from mirage.io.gateway import run_with_egress
 from mirage.policy import Deny, NetworkContext, Policy
 from mirage.runtime.types import ScriptSource
+from mirage.shell.join import shell_join
 from mirage.utils.abort import MirageAbortError
 from mirage.vfs.ram import RAMVFS
 from tests.fixtures.mcp_server import API_KEY, FakeMCP, served_mcp
+from tests.fixtures.mcp_stdio import LocalMachine, PlainMachine, stdio_server
 
 
 class _Refuse(Policy):
@@ -467,3 +469,44 @@ async def test_a_server_serving_no_templates_lists_none():
             assert await accessor.list_resource_templates() == []
         finally:
             await accessor.close()
+
+
+@pytest.mark.asyncio
+async def test_a_command_a_machine_runs_serves_mcp_over_its_stdio(tmp_path):
+    server = stdio_server(tmp_path)
+    machine = LocalMachine()
+    config = MCPConfig(**server, machine="box")
+    source = await mcp_source(config, machine)
+    assert (source.title, [tool.name for tool in source.tools]) == (
+        "local",
+        ["shout"],
+    )
+    accessor = MCPAccessor(config, machine)
+    try:
+        for text in ("hi", "again"):
+            result = await accessor.call_tool("shout", {"text": text})
+            assert result.structured_content == {"result": text.upper()}
+    finally:
+        await accessor.close()
+    line = "exec " + shell_join([server["command"], *server["args"]])
+    assert machine.commands == [line, line]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "machine", [PlainMachine(), None], ids=["plain", "none"]
+)
+async def test_a_machine_that_cannot_hold_a_command_open_refuses_it(machine):
+    config = MCPConfig(command="server", machine="box")
+    with pytest.raises(
+        MCPToolsError, match="machine 'box' cannot run an MCP server's command"
+    ):
+        await mcp_source(config, machine)
+
+
+@pytest.mark.asyncio
+async def test_a_stdio_line_past_the_reply_cap_is_refused():
+    flood = f"head -c {MAX_REPLY + 1} /dev/zero | tr '\\0' x; cat >/dev/null"
+    config = MCPConfig(command="/bin/sh", args=["-c", flood], machine="box")
+    with pytest.raises(MCPToolsError, match=REPLY_TOO_LARGE):
+        await mcp_source(config, LocalMachine())

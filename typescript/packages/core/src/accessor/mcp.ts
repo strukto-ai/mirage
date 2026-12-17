@@ -17,12 +17,14 @@ import type {
   Client,
   FetchLike,
   GetPromptResult,
+  JSONRPCMessage,
   Prompt,
   ReadResourceResult,
   Resource,
   ResourceTemplateType,
   StreamableHTTPClientTransport,
   Tool,
+  Transport,
 } from '@modelcontextprotocol/client'
 import { GrantTokenManager } from '../core/api/grant.ts'
 import type { MCPConfig } from '../core/mcp/config.ts'
@@ -35,9 +37,14 @@ import {
   TIMEOUT,
 } from '../core/mcp/constants.ts'
 import { ListSkillsResult, type ListSkillsRequest, type Skill } from '../core/mcp/types.ts'
+import type { MachineHandle } from '../machine/handle.ts'
+import { isPipeTransport, type PipeTransport } from '../machine/mixin.ts'
+import type { MachinePipe } from '../machine/types.ts'
+import { shellJoin } from '../shell/join.ts'
 import type { JsonValue } from '../types.ts'
 import { abortable } from '../utils/abort.ts'
 import { encodeBase64 } from '../utils/base64.ts'
+import { concat } from '../utils/bytes.ts'
 import { VERSION } from '../version.ts'
 import { Accessor } from './base.ts'
 import { getLogger } from '../utils/log.ts'
@@ -151,6 +158,91 @@ export function withGrant(inner: FetchLike, grant: GrantTokenManager): FetchLike
 }
 
 /**
+ * MCP's stdio transport over a command a machine runs: one JSON-RPC message
+ * a line each way, each line held to `MAX_REPLY` bytes. Past that, every
+ * request still unanswered fails with `REPLY_TOO_LARGE` and the transport
+ * ends. The command starts with the transport and stops when it closes.
+ * Mirrors Python's `stdio`.
+ */
+export function stdio(machine: PipeTransport, command: string): Transport {
+  let pipe: MachinePipe | null = null
+  const asked = new Set<string | number>()
+  const transport: Transport = {
+    async start() {
+      const sdk = await import('@modelcontextprotocol/client')
+      const opened = await machine.openPipe(command)
+      pipe = opened
+      const reader = opened.reader.getReader()
+      const decoder = new TextDecoder('utf-8', { fatal: true })
+      const deliver = (line: Uint8Array): void => {
+        let message: JSONRPCMessage
+        try {
+          const text = decoder.decode(line)
+          if (text.trim() === '') return
+          message = sdk.deserializeMessage(text)
+        } catch (error) {
+          logger.debug?.('MCP server wrote a line that is not JSON-RPC')
+          transport.onerror?.(error as Error)
+          return
+        }
+        if (sdk.isJSONRPCResultResponse(message) || sdk.isJSONRPCErrorResponse(message)) {
+          asked.delete(message.id ?? '')
+        }
+        transport.onmessage?.(message)
+      }
+      void (async () => {
+        let held: Uint8Array[] = []
+        let size = 0
+        try {
+          for (;;) {
+            const { value, done } = await reader.read()
+            if (done) return
+            let chunk = value
+            for (let end = chunk.indexOf(10); end >= 0; end = chunk.indexOf(10)) {
+              deliver(concat([...held, chunk.subarray(0, end)]))
+              held = []
+              size = 0
+              chunk = chunk.subarray(end + 1)
+            }
+            held.push(chunk)
+            size += chunk.byteLength
+            if (size > MAX_REPLY) {
+              for (const id of asked) {
+                transport.onmessage?.({
+                  jsonrpc: '2.0',
+                  id,
+                  error: { code: sdk.INTERNAL_ERROR, message: REPLY_TOO_LARGE },
+                })
+              }
+              asked.clear()
+              return
+            }
+          }
+        } catch (error) {
+          transport.onerror?.(error as Error)
+        } finally {
+          reader.releaseLock()
+          transport.onclose?.()
+        }
+      })()
+    },
+    async send(message) {
+      if (pipe === null) throw new Error('the MCP server is not running')
+      const { isJSONRPCRequest, serializeMessage } = await import('@modelcontextprotocol/client')
+      if (isJSONRPCRequest(message)) asked.add(message.id)
+      pipe.writer.write(new TextEncoder().encode(serializeMessage(message)))
+      await pipe.writer.drain()
+    },
+    async close() {
+      const opened = pipe
+      pipe = null
+      await opened?.stop()
+    },
+  }
+  return transport
+}
+
+/**
  * Every resource template a connected client's server lists; none from a
  * server that does not implement the listing.
  */
@@ -208,7 +300,8 @@ async function skills(
 }
 
 /**
- * A streamable-HTTP MCP server, one client kept per install.
+ * A streamable-HTTP MCP server, or a command a machine runs that serves MCP
+ * over stdio, one client kept per install.
  *
  * The client opens on first use and stays open until the CLI is removed. A
  * call that fails drops it, unless the server answered it with an error: the
@@ -226,10 +319,17 @@ export class MCPAccessor extends Accessor {
 
   readonly grant: GrantTokenManager | null
 
-  constructor(readonly config: MCPConfig) {
+  /**
+   * @param config the server's URL and auth, or its command.
+   * @param machine the machine that runs `config.command`.
+   */
+  constructor(
+    readonly config: MCPConfig,
+    public machine: MachineHandle | null = null,
+  ) {
     super()
     this.grant =
-      config.oauth === undefined || config.oauth === null
+      config.oauth === undefined || config.oauth === null || typeof config.url !== 'string'
         ? null
         : new GrantTokenManager(config.oauth, config.url)
   }
@@ -257,11 +357,21 @@ export class MCPAccessor extends Accessor {
   /** An initialized client, which the caller closes; `shared` holds every reply to one cap. */
   async connect(signal?: AbortSignal, shared = false): Promise<Client> {
     const { Client, StreamableHTTPClientTransport } = await import('@modelcontextprotocol/client')
-    const capped = replyCap(shared)
-    const transport = new StreamableHTTPClientTransport(new URL(this.config.url), {
-      requestInit: { headers: this.headers() },
-      fetch: this.grant === null ? capped : withGrant(capped, this.grant),
-    })
+    const command = this.config.command
+    let transport: Transport
+    if (typeof command === 'string') {
+      const machine = this.machine
+      if (machine === null || !isPipeTransport(machine)) {
+        throw new Error(`machine '${this.config.machine ?? ''}' cannot run an MCP server's command`)
+      }
+      transport = stdio(machine, `exec ${shellJoin([command, ...(this.config.args ?? [])])}`)
+    } else {
+      const capped = replyCap(shared)
+      transport = new StreamableHTTPClientTransport(new URL(this.config.url ?? ''), {
+        requestInit: { headers: this.headers() },
+        fetch: this.grant === null ? capped : withGrant(capped, this.grant),
+      })
+    }
     const client = new Client({ name: 'mirage', version: VERSION }, { listMaxPages: MAX_PAGES })
     try {
       await client.connect(transport, { timeout: TIMEOUT * 1000, ...(signal ? { signal } : {}) })
@@ -278,6 +388,10 @@ export class MCPAccessor extends Accessor {
    * flight.
    */
   private async shut(client: Client, signal?: AbortSignal): Promise<void> {
+    if (typeof this.config.command === 'string') {
+      await client.close()
+      return
+    }
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       await abortable(

@@ -14,6 +14,7 @@
 
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { bearerConfig, servedMcp } from '../../../tests/fixtures/mcp_server.ts'
+import { LocalMachine, STDIO_SERVER } from '../../../tests/fixtures/mcp_stdio.ts'
 import { stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { setCurrentSession } from '../../context/session_context.ts'
 import { SessionProfile } from '../../policy/profile.ts'
@@ -303,6 +304,27 @@ describe('session tools', () => {
       await server.close()
     }
     expect(changes).toEqual([['market', 'stall'], ['stall'], [], [], [], ['shop']])
+  })
+
+  it('runs an MCP server on the machine its command names', async () => {
+    const machine = new LocalMachine()
+    const ws = new Workspace({ '/': new RAMVFS() }, { machines: { box: machine } })
+    try {
+      await ws.addTools({
+        loud: { source: { mcp: STDIO_SERVER }, machine: 'box', expose: { cli: 'loud' } },
+      })
+      await ws.registerMcp('api', { ...STDIO_SERVER, machine: 'box' }, { cli: 'api' })
+      for (const [head, text] of [
+        ['loud', 'hi'],
+        ['api', 'yo'],
+      ] as const) {
+        const result = await ws.shell(`${head} shout --text ${text}`)
+        expect([result.stdoutText, result.exitCode]).toEqual([`${text.toUpperCase()}\n`, 0])
+      }
+    } finally {
+      await ws.close()
+    }
+    expect([machine.commands.length, machine.stopped]).toEqual([4, 4])
   })
 
   it('notifies tools before an unmount drains open calls', async () => {
