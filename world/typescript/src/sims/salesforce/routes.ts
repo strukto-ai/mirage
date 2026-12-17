@@ -42,6 +42,9 @@ const objects = new Map([
   ['Task', '00T'],
 ])
 const root = '/services/data/v:version'
+function customField(name: string): boolean {
+  return /^[a-zA-Z]\w*__c$/i.test(name)
+}
 const readOnly = new Set(['Id', 'CreatedDate', 'LastModifiedDate', 'CaseNumber'])
 export function error(status: number, message: string, code?: string): Reply {
   return {
@@ -125,8 +128,8 @@ function project(data: Fields, keys: string[]): Fields {
   const out: Fields = { attributes: data.attributes ?? null }
   for (const wanted of keys) {
     const key = Object.keys(data).find((k) => k.toLowerCase() === wanted.toLowerCase())
-    if (!key) fail(400, 'Unknown field ' + wanted, 'INVALID_FIELD')
-    out[key] = data[key] ?? null
+    if (!key && !customField(wanted)) fail(400, 'Unknown field ' + wanted, 'INVALID_FIELD')
+    out[key ?? wanted] = key ? (data[key] ?? null) : null
   }
   return out
 }
@@ -155,7 +158,7 @@ function save(ctx: Ctx): Reply {
   const schema = columns(ctx, name)
   for (const [key, value] of Object.entries(input)) {
     const c = schema.find((c) => c.name === key)
-    if (!c && /^[a-zA-Z]\w*__c$/.test(key)) {
+    if (!c && customField(key)) {
       custom[key] = value
       continue
     }
@@ -213,20 +216,17 @@ function query(ctx: Ctx): Reply {
   const keys = selection.split(',').map((k) => k.trim())
   const known = columns(ctx, name).map((c) => c.name.toLowerCase())
   if (['Contact', 'Lead'].includes(name)) known.push('name')
-  if (!count && keys.some((k) => !known.includes(k.toLowerCase()) && !/^[a-zA-Z]\w*__c$/.test(k)))
+  if (!count && keys.some((k) => !known.includes(k.toLowerCase()) && !customField(k)))
     fail(400, 'Unknown field', 'INVALID_FIELD')
   const data = rows<Fields>(ctx, 'Salesforce' + name).map((row) => render(ctx, name, row))
   const conditions = where + (sort ? ' ORDER BY ' + sort + ' ' + dir : '')
-  const found = filterRows(data, conditions, (row) => row, [
-    '=',
-    '!=',
-    'like',
-    'in',
-    '<',
-    '>',
-    '<=',
-    '>=',
-  ])
+  const found = filterRows(
+    data,
+    conditions,
+    (row) => row,
+    ['=', '!=', 'like', 'in', '<', '>', '<=', '>='],
+    customField,
+  )
   const start = integer(offset, 0)
   const subset = found.slice(start, start + integer(limit, found.length))
   return {

@@ -132,7 +132,7 @@ function list(ctx: Ctx, all: Fields[]): Reply {
     status: 200,
     body: {
       results,
-      _links: { base: url(ctx, '/wiki'), ...(next ? { next } : {}) },
+      _links: { base: url(ctx, '/wiki'), ...(next ? { next: ctx.runPrefix + next } : {}) },
       ...(legacy(ctx) ? { start, limit, size: results.length } : {}),
     },
     headers: next ? { Link: `<${url(ctx, next)}>; rel="next"` } : {},

@@ -90,7 +90,8 @@ async function jira(world: World) {
 }
 
 async function confluence(world: World) {
-  const api = client(world.service('confluence').url + '/wiki')
+  const base = world.service('confluence').url + '/wiki'
+  const api = client(base)
   const s = await api('POST', '/api/v2/spaces', 200, { name: 'Handbook', key: 'DOCS' })
   const input = {
     spaceId: s.id!,
@@ -98,6 +99,16 @@ async function confluence(world: World) {
     body: { representation: 'storage', value: '<p>Old</p>' },
   }
   const page = await api('POST', '/api/v2/pages', 200, input)
+  const second = await api('POST', '/api/v2/pages', 200, { ...input, title: 'Rollback' })
+  for (const route of ['/api/v2/pages', '/rest/api/content']) {
+    const response = await fetch(base + route + '?limit=1')
+    const first = (await response.json()) as Data
+    const next = new URL(String((first._links as Data).next), base)
+    equal(response.headers.get('link'), '<' + next.href + '>; rel="next"')
+    const more = (await (await fetch(next)).json()) as Data
+    equal((more.results as Data[])[0]?.id, second.id)
+    equal((more._links as Data).next, undefined)
+  }
   const path = '/api/v2/pages/' + String(page.id)
   await api('PUT', path, 409, { ...input, version: { number: 1 } })
   const changed = await api('PUT', path, 200, {
@@ -123,7 +134,17 @@ async function confluence(world: World) {
 }
 async function salesforce(world: World) {
   const api = client(world.service('salesforce').url + '/services/data/v61.0')
-  const account = await api('POST', '/sobjects/Account/', 201, { Name: 'Acme and Sons' })
+  const account = await api('POST', '/sobjects/Account/', 201, {
+    Name: 'Acme and Sons',
+    AnnualRevenue: 1000,
+    Phone: '1000',
+  })
+  const query = (statement: string) => api('GET', '/query?q=' + encodeURIComponent(statement))
+  for (const condition of ['= 1000.00', 'IN (500, 1000.00)', '!= 1000.00']) {
+    const result = await query('SELECT Id FROM Account WHERE AnnualRevenue ' + condition)
+    equal(result.totalSize, condition.startsWith('!=') ? 0 : 1)
+  }
+  equal((await query("SELECT Id FROM Account WHERE Phone = '1000.00'")).totalSize, 0)
   match(String(account.id), /^001.{15}$/)
   equal(
     (
@@ -149,6 +170,17 @@ async function salesforce(world: World) {
   equal(row?.Name, 'Alex Lee')
   equal(row?.Region__c, 'West')
   equal(row?.Id, c.id)
+  const other = await api('POST', '/sobjects/Contact', 201, { LastName: 'Jones' })
+  const contacts = 'SELECT Id, Region__c FROM Contact'
+  const missing = await query(contacts + ' WHERE Region__c = null')
+  equal(missing.totalSize, 1)
+  equal((missing.records as Data[])[0]?.Id, other.id)
+  equal((missing.records as Data[])[0]?.Region__c, null)
+  equal((await query(contacts + " WHERE Region__c = 'West'")).totalSize, 1)
+  equal((await query(contacts + ' ORDER BY Region__c')).totalSize, 2)
+  const unset = await api('GET', '/sobjects/Contact/' + String(other.id) + '?fields=Region__c')
+  equal(unset.Region__c, null)
+  await api('GET', '/query?q=' + encodeURIComponent(contacts + ' WHERE Bogus = null'), 400)
   await api('GET', '/query?q=' + encodeURIComponent('DELETE FROM Contact'), 400)
   await api('DELETE', path, 204)
   await api('GET', path, 404)

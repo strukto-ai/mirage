@@ -303,8 +303,10 @@ async function hubDataset(): Promise<void> {
   })
   await using library = await new World({ 'hf-hub': new HFHub(data, { account: 'team' }) }).start()
   const hub = library.service('hf-hub')
-  const connector = new HuggingFace({ endpoint: hub.url, token: 'team' })
+  const connector = new HuggingFace({ endpoint: hub.url + '///', token: 'team' })
   const cases = new Dataset('hf://datasets/team/benchmark/test', { connector })
+  const names = await connector.keys(cases.root + '///')
+  check('Hub roots and endpoints accept trailing slashes', names.length === 51)
   const last = await cases.get(-1).get('slack').load()
   check(
     'Hub datasets page through directories and preserve binary attachments',

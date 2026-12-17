@@ -12,10 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { rstripSlash } from '../engine/slash.ts'
 import { relativePath, type Connector } from './world.ts'
 
 function location(root: string, scheme: string, count: number): [string, string] {
-  const path = (root.startsWith(scheme) ? root.slice(scheme.length) : root).replace(/\/+$/, '')
+  const path = rstripSlash(root.startsWith(scheme) ? root.slice(scheme.length) : root)
   if (path.includes('://')) throw new Error('expected a ' + scheme + ' dataset location')
   const parts = relativePath(path).split('/')
   const names = parts.slice(0, count)
@@ -123,7 +124,7 @@ export class HuggingFace implements Connector {
   readonly #commits = new Map<string, Promise<string>>()
 
   constructor(options: { endpoint?: string; revision?: string; token?: string } = {}) {
-    this.#endpoint = (options.endpoint ?? 'https://huggingface.co').replace(/\/+$/, '')
+    this.#endpoint = rstripSlash(options.endpoint ?? 'https://huggingface.co')
     this.#revision = encodeURIComponent(relativePath(options.revision ?? 'main'))
     this.#headers = options.token ? { Authorization: 'Bearer ' + options.token } : {}
   }

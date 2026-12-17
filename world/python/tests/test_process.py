@@ -29,6 +29,27 @@ import simworld
 from simworld import process
 from simworld.process import origin_of
 
+
+def test_leaf_import_is_lazy() -> None:
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+import simworld.constants
+
+assert "simworld.connectors" not in sys.modules
+assert "simworld.services" not in sys.modules
+assert simworld.RUN_TOKENS == simworld.constants.RUN_TOKENS
+for name in simworld.__all__:
+    getattr(simworld, name)
+""",
+        ],
+        check=True,
+    )
+
+
 OWNER = """
 import asyncio
 
