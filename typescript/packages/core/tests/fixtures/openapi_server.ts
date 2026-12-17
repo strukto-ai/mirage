@@ -156,7 +156,10 @@ export const SPEC = {
   },
 }
 
-/** The records /pages serves, two a page; `pad` adds that many bytes to each page. */
+/**
+ * The records /pages serves, two a page; `pad` adds that many bytes to each
+ * page, up to MAX_REPLY.
+ */
 export const RECORDS = ['r1', 'r2', 'r3', 'r4', 'r5']
 
 /**
@@ -173,7 +176,11 @@ function pageOf(query: URLSearchParams, served = 0): [number, string, Record<str
     return [503, '{"error":"broken"}', { 'content-type': 'application/json' }]
   }
   const body: Record<string, unknown> = { data: RECORDS.slice(start, end) }
-  if (query.has('pad')) body.pad = 'x'.repeat(Number(query.get('pad')))
+  if (query.has('pad')) {
+    const pad = Number(query.get('pad'))
+    if (pad > MAX_REPLY) return [400, '{"error":"pad"}', { 'content-type': 'application/json' }]
+    body.pad = 'x'.repeat(pad)
+  }
   const headers: Record<string, string> = { 'content-type': 'application/json' }
   if (query.has('linked')) {
     if (fault === 'repeat') {
