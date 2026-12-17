@@ -37,12 +37,14 @@ export class LocalMachine extends MachineHandle implements PipeTransport {
   readonly [PIPE_TRANSPORT] = true as const
   readonly commands: string[] = []
   stopped = 0
+  connected = false
 
   constructor(name = 'box') {
     super(name, { captures: [] })
   }
 
   connect(): Promise<void> {
+    this.connected = true
     return Promise.resolve()
   }
 
@@ -51,6 +53,7 @@ export class LocalMachine extends MachineHandle implements PipeTransport {
   }
 
   openPipe(command: string): Promise<MachinePipe> {
+    if (!this.connected) return Promise.reject(new Error(`${this.name} is not connected`))
     this.commands.push(command)
     const child = spawn('/bin/sh', ['-c', command], { stdio: ['pipe', 'pipe', 'ignore'] })
     const exited = once(child, 'exit')

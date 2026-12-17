@@ -410,8 +410,12 @@ describe('a command a machine runs', () => {
     )
   })
 
-  it('refuses a line past the reply cap', async () => {
-    const flood = `head -c ${String(MAX_REPLY + 1)} /dev/zero | tr '\\0' x; cat >/dev/null`
+  it.each([
+    ['open', ''],
+    ['ended', '; echo'],
+  ])('refuses a line past the reply cap (%s)', async (_, end) => {
+    const fill = `head -c ${String(MAX_REPLY + 1)} /dev/zero | tr '\\0' x`
+    const flood = `${fill}${end}; cat >/dev/null`
     const config = parseConfigWithSchema(MCPConfig, {
       command: '/bin/sh',
       args: ['-c', flood],

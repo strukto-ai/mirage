@@ -110,9 +110,11 @@ tools:
 - The machine must hold a program's stdin and stdout open: `docker`,
   `e2b`, `cloudflare_container`, `ssh`, `kubernetes`, `smolvm`,
   `apple_container` and `microsandbox` do; `boxd` and `daytona` do not.
-- A command takes no `config`. The server reads its credentials from the
-  machine's environment, and its traffic goes over the machine's network,
-  so the workspace's `network` setting does not apply to it.
+- A command takes no `config`. The server sees the environment the machine
+  starts a process with, such as a container image's `ENV`; the `env` of
+  its `machines:` entry does not reach it. Its traffic goes over the
+  machine's network, so the workspace's `network` setting does not apply
+  to it.
 
 The SDKs take the same entry in `add_tools` (`addTools`).
 `register_mcp` (`registerMcp`) takes the command as its config:

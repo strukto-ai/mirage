@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import logging
 import os
 import re
 from collections.abc import Callable, Mapping, Set
@@ -144,6 +145,8 @@ from mirage.workspace.store import (
 )
 from mirage.workspace.tools.registry import check_exposure, check_source_name
 from mirage.workspace.tools.types import ToolRegistration
+
+logger = logging.getLogger(__name__)
 
 
 def _coerce_mount_mode(value: Any) -> Any:
@@ -1610,10 +1613,13 @@ async def discover_tools(
     try:
         return await _discover(tools, config.network, machines)
     except BaseException:
-        await asyncio.gather(
+        closed = await asyncio.gather(
             *(handle.close() for handle in machines.values()),
             return_exceptions=True,
         )
+        for name, result in zip(machines, closed):
+            if isinstance(result, BaseException):
+                logger.debug("machine %s did not close: %s", name, result)
         raise
 
 

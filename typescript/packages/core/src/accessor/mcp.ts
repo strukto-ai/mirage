@@ -190,6 +190,16 @@ export function stdio(machine: PipeTransport, command: string): Transport {
         }
         transport.onmessage?.(message)
       }
+      const refuse = (): void => {
+        for (const id of asked) {
+          transport.onmessage?.({
+            jsonrpc: '2.0',
+            id,
+            error: { code: sdk.INTERNAL_ERROR, message: REPLY_TOO_LARGE },
+          })
+        }
+        asked.clear()
+      }
       void (async () => {
         let held: Uint8Array[] = []
         let size = 0
@@ -199,6 +209,10 @@ export function stdio(machine: PipeTransport, command: string): Transport {
             if (done) return
             let chunk = value
             for (let end = chunk.indexOf(10); end >= 0; end = chunk.indexOf(10)) {
+              if (size + end > MAX_REPLY) {
+                refuse()
+                return
+              }
               deliver(concat([...held, chunk.subarray(0, end)]))
               held = []
               size = 0
@@ -207,14 +221,7 @@ export function stdio(machine: PipeTransport, command: string): Transport {
             held.push(chunk)
             size += chunk.byteLength
             if (size > MAX_REPLY) {
-              for (const id of asked) {
-                transport.onmessage?.({
-                  jsonrpc: '2.0',
-                  id,
-                  error: { code: sdk.INTERNAL_ERROR, message: REPLY_TOO_LARGE },
-                })
-              }
-              asked.clear()
+              refuse()
               return
             }
           }
@@ -364,6 +371,7 @@ export class MCPAccessor extends Accessor {
       if (machine === null || !isPipeTransport(machine)) {
         throw new Error(`machine '${this.config.machine ?? ''}' cannot run an MCP server's command`)
       }
+      await machine.ensureConnected(signal)
       transport = stdio(machine, `exec ${shellJoin([command, ...(this.config.args ?? [])])}`)
     } else {
       const capped = replyCap(shared)
