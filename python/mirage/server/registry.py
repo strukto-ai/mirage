@@ -59,6 +59,7 @@ from mirage.server.env import (
 from mirage.server.errors import ErrorCode, HttpError
 from mirage.server.paths import mirage_home
 from mirage.server.requests import RequestTable
+from mirage.server.workers.connections import WorkerConnections
 from mirage.types import Ceilings, JsonValue
 from mirage.utils.ids import new_workspace_id
 from mirage.utils.path import norm_dir
@@ -147,25 +148,25 @@ class WorkspaceEntry:
             self.tool_connections = {**kept, **connection_bindings(tools)}
 
     def inherit_connections(
-        self, source: "WorkspaceEntry", override: dict[str, Any] | None
+        self,
+        mounts: dict[str, str],
+        captured: dict[str, str],
+        override: dict[str, Any] | None,
     ) -> None:
         """A clone inherits only the credentials its overrides keep.
 
         Args:
-            source (WorkspaceEntry): live source of the clone.
+            mounts (dict[str, str]): source mount bindings by prefix.
+            captured (dict[str, str]): bindings captured with the live tools.
             override (dict[str, Any] | None): validated clone overrides.
         """
         replaced = {norm_dir(k) for k in (override or {}).get("mounts", {})}
         tools = (override or {}).get("tools") or {}
         self.mount_connections = {
-            k: ref
-            for k, ref in source.mount_connections.items()
-            if k not in replaced
+            k: ref for k, ref in mounts.items() if k not in replaced
         }
         self.tool_connections = {
-            k: ref
-            for k, ref in source.tool_connections.items()
-            if k not in tools
+            k: ref for k, ref in captured.items() if k not in tools
         }
 
 
@@ -440,6 +441,7 @@ class WorkspaceRegistry:
                 may set, which every create, clone and load is held to.
         """
         self._entries: dict[str, WorkspaceEntry] = {}
+        self.worker_connections: WorkerConnections | None = None
         self._binding: Counter[str] = Counter()
         self._deleting_connections: set[str] = set()
         self.max_workspaces = max_workspaces
@@ -813,6 +815,24 @@ class WorkspaceRegistry:
         record, _ = await self._configs.get(workspace_id)
         return None if record is None else record["config"]
 
+    def _live_connections(
+        self, account: str | None
+    ) -> Iterable[tuple[str, str]]:
+        for wid, entry in self._entries.items():
+            if self.visible(wid, account) is not None:
+                for ref in set(entry.mount_connections.values()).union(
+                    entry.tool_connections.values()
+                ):
+                    yield ref, wid
+
+    async def _publish_connections(self) -> None:
+        if self.worker_connections is not None:
+            await self.worker_connections.publish(
+                self._binding,
+                self._deleting_connections,
+                self._live_connections(None),
+            )
+
     @asynccontextmanager
     async def changing_connections(
         self, names: Sequence[str], *, deleting: bool = False
@@ -833,7 +853,23 @@ class WorkspaceRegistry:
             self._deleting_connections.update(names)
         else:
             self._binding.update(names)
+        workers = (
+            self.worker_connections
+            if names and not self.accounts_required
+            else None
+        )
         try:
+            if workers is not None:
+                await self._publish_connections()
+                for peer in await workers.peers():
+                    if any(
+                        name in peer["deleting"]
+                        or (deleting and name in peer["binding"])
+                        for name in names
+                    ):
+                        raise HttpError(
+                            ErrorCode.CONFLICT, "connection change in progress"
+                        )
             yield
         finally:
             if deleting:
@@ -843,6 +879,8 @@ class WorkspaceRegistry:
                     self._binding[name] -= 1
                     if not self._binding[name]:
                         del self._binding[name]
+            if workers is not None:
+                await self._publish_connections()
 
     async def connection_usage(
         self, account: str | None
@@ -861,14 +899,16 @@ class WorkspaceRegistry:
                 config = await self.saved_config(wid, account)
                 for ref in connection_refs(config):
                     usage.setdefault(ref, set()).add(wid)
-        for wid, entry in self._entries.items():
-            if self.visible(wid, account) is None:
-                continue
-            for ref in (
-                *entry.mount_connections.values(),
-                *entry.tool_connections.values(),
-            ):
-                usage.setdefault(ref, set()).add(wid)
+        for ref, wid in self._live_connections(account):
+            usage.setdefault(ref, set()).add(wid)
+        if (
+            self.worker_connections is not None
+            and account is None
+            and not self.accounts_required
+        ):
+            for peer in await self.worker_connections.peers():
+                for ref, wid in peer["live"]:
+                    usage.setdefault(ref, set()).add(wid)
         return {ref: sorted(ids) for ref, ids in usage.items()}
 
     async def ids_naming(
@@ -1095,6 +1135,8 @@ class WorkspaceRegistry:
             self._entries.pop(entry.id, None)
             if not self._entries:
                 self._start_idle_timer()
+            if entry.mount_connections or entry.tool_connections:
+                await self._publish_connections()
         return entry
 
     async def stop(self, workspace_id: str) -> WorkspaceEntry:
@@ -1139,6 +1181,8 @@ class WorkspaceRegistry:
             del self._removals[entry.id]
             if not self._entries:
                 self._start_idle_timer()
+            if entry.mount_connections or entry.tool_connections:
+                await self._publish_connections()
         return entry
 
     async def close_all(self) -> None:

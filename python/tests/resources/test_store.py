@@ -14,6 +14,7 @@
 
 
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -138,6 +139,41 @@ async def test_store_guards_connection_credentials_even_without_http():
     )
     with pytest.raises(ResourceError, match="sealed connection fields"):
         await store.list_entries("connection")
+
+
+@pytest.mark.asyncio
+async def test_failed_delete_allows_repair_without_revealing_a_broken_app(
+    monkeypatch,
+):
+    records = MemoryRecords()
+    store = RecordResourceStore("t", records, MemorySealer())
+    fields: Fields = {"app.app_id": 7, "app.installation_id": 42}
+    await store.create_entry(
+        "connection",
+        EntryInput("work", "github", fields, {"app.private_key": "old"}),
+    )
+    monkeypatch.setattr(
+        records, "remove", AsyncMock(side_effect=OSError("disk error"))
+    )
+    with pytest.raises(OSError, match="disk error"):
+        await store.delete_entry("connection", "work")
+    current = await store.get_entry("connection", "work")
+    assert current.fields == fields
+    assert current.sealed == []
+    with pytest.raises(ResourceError, match="GitHub App credentials"):
+        await store.reveal_entry("connection", "work")
+    with pytest.raises(ResourceError, match="GitHub App credentials"):
+        await store.update_entry(
+            "connection", EntryInput("work", "github", fields)
+        )
+    sealed: Fields = {"app.private_key": "new"}
+    repair = EntryInput(
+        "work", "github", fields, sealed, expected_revision=current.revision
+    )
+    await store.update_entry("connection", repair)
+    with pytest.raises(ResourceError, match="changed during update"):
+        await store.update_entry("connection", repair)
+    assert (await store.reveal_entry("connection", "work")).sealed == sealed
 
 
 @pytest.mark.asyncio

@@ -1296,10 +1296,10 @@ class WorkspaceContext:
     see it: before any of it is built or any secret it names is read.
 
     Args:
-        config (dict[str, JsonValue]): the config as the caller wrote it,
-            validated: a create's whole config, a clone's or a load's
-            override. Each secret is still a pointer and no default is
-            filled in.
+        config (dict[str, JsonValue]): the validated workspace config,
+            live tool registration, or clone or load override. Named
+            connections expose their backend and public destinations.
+            Secret pointers remain unresolved.
         caller (PolicyCaller | None): who asks, read only: its
             ``account`` is the account the request signed in as.
     """

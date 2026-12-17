@@ -16,8 +16,10 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { memoryResourceStore } from '@struktoai/mirage-core/resources/memory'
+import { Workspace } from '@struktoai/mirage-node'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildApp } from '../app.ts'
+import { HttpError } from '../errors.ts'
 
 const TOKEN = 'ghp_saved'
 const CONNECTION = '/v1/connections/work'
@@ -75,6 +77,21 @@ function assertBound(token: string): void {
   expect(ws.clis().get('gh')?.config).toHaveProperty('token', token)
 }
 
+async function addLiveReviews(): Promise<void> {
+  const made = await app.inject({
+    method: 'POST',
+    url: '/v1/workspaces',
+    payload: { id: 'demo', config: { mounts: {} } },
+  })
+  expect(made.statusCode, made.body).toBe(201)
+  const added = await app.inject({
+    method: 'POST',
+    url: WORKSPACE + '/tools',
+    payload: { tools: { reviews: REVIEWS } },
+  })
+  expect(added.statusCode, added.body).toBe(204)
+}
+
 describe('workspace connections', () => {
   it('rejects inline credentials before policy or storage', async () => {
     const refusal = vi.spyOn(app.registry, 'refusal')
@@ -105,7 +122,7 @@ describe('workspace connections', () => {
 
   it('rechecks the inferred provider after policy', async () => {
     const target = vi.spyOn(store, 'connectionTarget').mockResolvedValue({ type: 'notion' })
-    const short = { connection: 'work', config: REPO.config }
+    const short = { connection: 'work' }
     const config = { mounts: { '/repo': short, '/mirror': short } }
     const response = await app.inject({
       method: 'POST',
@@ -283,6 +300,83 @@ describe('workspace connections', () => {
     expect((await app.inject({ method: 'POST', url, payload })).statusCode).toBe(204)
     expect((await app.inject({ method: 'POST', url: `${WORKSPACE}/stop` })).statusCode).toBe(200)
     await expectUsage()
+    expect((await app.inject({ method: 'DELETE', url: CONNECTION })).statusCode).toBe(204)
+  })
+
+  it.each([false, true])(
+    'reconciles interrupted tool removal after commit = %s',
+    async (committed) => {
+      await addLiveReviews()
+      const ws = app.registry.get('demo').runner.ws
+      const remove = ws.removeTool.bind(ws)
+      vi.spyOn(ws, 'removeTool').mockImplementationOnce(async (name) => {
+        if (committed) await remove(name)
+        throw new HttpError('conflict', 'removal interrupted')
+      })
+      const response = await app.inject({ method: 'DELETE', url: WORKSPACE + '/tools/reviews' })
+      expect(response.statusCode).toBe(409)
+      expect(response.body).toContain('removal interrupted')
+      expect(ws.clis().has('pulls')).toBe(!committed)
+      await expectUsage(...(committed ? [] : ['demo']))
+    },
+  )
+
+  it('retries a clone if an unreserved binding appears', async () => {
+    const made = await app.inject({
+      method: 'POST',
+      url: '/v1/workspaces',
+      payload: { id: 'demo', config: { mounts: {} } },
+    })
+    expect(made.statusCode, made.body).toBe(201)
+    const claim = app.registry.claim.bind(app.registry)
+    vi.spyOn(app.registry, 'claim').mockImplementationOnce(async (...args) => {
+      const result = await claim(...args)
+      const added = await app.inject({
+        method: 'POST',
+        url: WORKSPACE + '/tools',
+        payload: { tools: { reviews: REVIEWS } },
+      })
+      expect(added.statusCode, added.body).toBe(204)
+      return result
+    })
+    const clone = () =>
+      app.inject({ method: 'POST', url: WORKSPACE + '/clone', payload: { id: 'copy' } })
+    const refused = await clone()
+    expect(refused.statusCode, refused.body).toBe(409)
+    expect(refused.body).toContain('tool connections changed during clone')
+    await expectUsage('demo')
+    const retry = await clone()
+    expect(retry.statusCode, retry.body).toBe(201)
+    await expectUsage('copy', 'demo')
+  })
+
+  it('keeps a cloned live binding when the source is removed during rebuild', async () => {
+    await addLiveReviews()
+    const rebuild = Workspace.fromState.bind(Workspace)
+    const restore = vi.spyOn(Workspace, 'fromState').mockImplementationOnce(async (...args) => {
+      const removed = await app.inject({ method: 'DELETE', url: WORKSPACE + '/tools/reviews' })
+      expect(removed.statusCode, removed.body).toBe(204)
+      const refused = await app.inject({ method: 'DELETE', url: CONNECTION })
+      expect(refused.statusCode).toBe(409)
+      expect(refused.body).toContain('connection change in progress')
+      return rebuild(...args)
+    })
+    try {
+      const clone = await app.inject({
+        method: 'POST',
+        url: WORKSPACE + '/clone',
+        payload: { id: 'copy' },
+      })
+      expect(clone.statusCode, clone.body).toBe(201)
+    } finally {
+      restore.mockRestore()
+    }
+    expect(app.registry.get('copy').runner.ws.clis().has('pulls')).toBe(true)
+    await expectUsage('copy')
+    expect((await app.inject({ method: 'DELETE', url: CONNECTION })).statusCode).toBe(409)
+    expect((await app.inject({ method: 'DELETE', url: '/v1/workspaces/copy' })).statusCode).toBe(
+      204,
+    )
     expect((await app.inject({ method: 'DELETE', url: CONNECTION })).statusCode).toBe(204)
   })
 

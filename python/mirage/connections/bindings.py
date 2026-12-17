@@ -74,6 +74,69 @@ def _credentials(
     return {provider.credential: fields[provider.credential]}
 
 
+def mount_target(
+    name: str,
+    kind: str,
+    fields: Mapping[str, Any],
+    vfs: str | None,
+    config: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Resolve the backend and public settings for admission and binding.
+
+    Args:
+        name (str): the connection name.
+        kind (str): the provider type.
+        fields (Mapping[str, Any]): the account's public destinations.
+        vfs (str | None): the caller's backend, when explicit.
+        config (Mapping[str, Any]): the caller's mount settings.
+    """
+    backend = infer_vfs(kind)
+    if vfs is not None and vfs != backend:
+        raise InvalidConnection(f"connection {name!r} does not match this VFS")
+    if config.keys() - (CONNECTION_PROVIDERS[kind].mount or ()):
+        raise InvalidConnection("unsupported connection setting")
+    settings = dict(config)
+    if backend == "mcp":
+        settings["url"] = fields["url"]
+    return {"vfs": backend, "config": settings}
+
+
+def tool_target(
+    name: str,
+    kind: str,
+    fields: Mapping[str, Any],
+    source: str | Mapping[str, Any],
+    config: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Resolve the source and public settings for admission and binding.
+
+    Args:
+        name (str): the connection name.
+        kind (str): the provider type.
+        fields (Mapping[str, Any]): the account's public destinations.
+        source (str | Mapping[str, Any]): the source or remote shorthand.
+        config (Mapping[str, Any]): the caller's tool settings.
+    """
+    provider = CONNECTION_PROVIDERS[kind]
+    expected = (
+        {"cli": provider.cli}
+        if provider.cli is not None
+        else connection_source(kind, fields)
+    )
+    if isinstance(source, str):
+        source = connection_source(source, fields)
+    if source != expected:
+        raise InvalidConnection(
+            f"connection {name!r} does not match this source or destination"
+        )
+    if config.keys() - provider.tool:
+        raise InvalidConnection("unsupported connection setting")
+    settings = dict(config)
+    if kind == "openapi":
+        settings["base_url"] = fields["base_url"]
+    return {"source": expected, "config": settings}
+
+
 def bind_mount(
     name: str,
     connections: Mapping[str, Connection] | None,
@@ -89,15 +152,9 @@ def bind_mount(
         config (Mapping[str, Any]): the mount's public settings.
     """
     account, provider = _account(name, connections)
-    backend = infer_vfs(account.type)
-    if vfs is not None and vfs != backend:
-        raise InvalidConnection(f"connection {name!r} does not match this VFS")
-    if config.keys() - (provider.mount or ()):
-        raise InvalidConnection("unsupported connection setting")
-    settings = {**config, **_credentials(account, provider)}
-    if backend == "mcp":
-        settings["url"] = account.fields["url"]
-    return {"vfs": backend, "config": settings}
+    target = mount_target(name, account.type, account.fields, vfs, config)
+    target["config"].update(_credentials(account, provider))
+    return target
 
 
 def bind_tool(
@@ -115,20 +172,6 @@ def bind_tool(
         config (Mapping[str, Any]): the tool's public settings.
     """
     account, provider = _account(name, connections)
-    expected = (
-        {"cli": provider.cli}
-        if provider.cli is not None
-        else connection_source(account.type, account.fields)
-    )
-    if isinstance(source, str):
-        source = connection_source(source, account.fields)
-    if source != expected:
-        raise InvalidConnection(
-            f"connection {name!r} does not match this source or destination"
-        )
-    if config.keys() - provider.tool:
-        raise InvalidConnection("unsupported connection setting")
-    settings = {**config, **_credentials(account, provider)}
-    if account.type == "openapi":
-        settings["base_url"] = account.fields["base_url"]
-    return {"source": expected, "config": settings}
+    target = tool_target(name, account.type, account.fields, source, config)
+    target["config"].update(_credentials(account, provider))
+    return target

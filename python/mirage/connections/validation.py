@@ -45,15 +45,13 @@ def _positive_id(value: JsonValue) -> bool:
     )
 
 
-def _github_app(fields: Mapping[str, JsonValue], allow_pointers: bool) -> None:
+def _github_app(fields: Mapping[str, JsonValue]) -> None:
     app_id = fields.get("app.app_id")
     installation = fields.get("app.installation_id")
-    key = fields.get("app.private_key")
     repos = fields.get("app.repositories")
     allowed = {
         "app.app_id",
         "app.installation_id",
-        "app.private_key",
         "app.repositories",
     }
     if (
@@ -62,10 +60,6 @@ def _github_app(fields: Mapping[str, JsonValue], allow_pointers: bool) -> None:
             _positive_id(app_id) or isinstance(app_id, str) and app_id.strip()
         )
         or not _positive_id(installation)
-        or not (
-            (isinstance(key, str) and key.strip())
-            or (allow_pointers and is_config_pointer(key))
-        )
     ):
         raise InvalidConnection("invalid GitHub App credentials")
     if "app.repositories" in fields and (
@@ -100,6 +94,21 @@ def provider_endpoints(
     return urls
 
 
+def validate_public_connection(
+    kind: str, fields: Mapping[str, JsonValue]
+) -> None:
+    """Validate a record that survived deletion of its credentials.
+
+    Args:
+        kind (str): the provider type.
+        fields (Mapping[str, JsonValue]): only the public settings.
+    """
+    if kind == "github" and fields:
+        _github_app(fields)
+    elif set(fields) != set(provider_endpoints(kind, fields)):
+        raise InvalidConnection("invalid connection fields")
+
+
 def validate_connection(
     kind: str, fields: Mapping[str, JsonValue], *, allow_pointers: bool = False
 ) -> ConnectionProvider:
@@ -114,7 +123,15 @@ def validate_connection(
     if provider is None:
         raise InvalidConnection("invalid connection fields")
     if kind == "github" and "token" not in fields:
-        _github_app(fields, allow_pointers)
+        key = fields.get("app.private_key")
+        if not (
+            (isinstance(key, str) and key.strip())
+            or (allow_pointers and is_config_pointer(key))
+        ):
+            raise InvalidConnection("invalid GitHub App credentials")
+        _github_app(
+            {k: v for k, v in fields.items() if k != "app.private_key"}
+        )
         return provider
     if set(fields) != {provider.credential, *provider.endpoints}:
         raise InvalidConnection("invalid connection fields")

@@ -247,6 +247,7 @@ export function registerEntryRoutes(
       const used = await usage(req.account)
       const saved = await resources.updateEntry(kind, {
         name: current.name,
+        ...(kind === 'connection' ? { expectedRevision: current.revision ?? '' } : {}),
         type: current.type,
         fields: checked.config,
         sealed,

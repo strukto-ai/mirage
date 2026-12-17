@@ -29,13 +29,14 @@ Fields: TypeAlias = dict[str, JsonValue]
 
 @dataclass(frozen=True)
 class Entry:
-    """A saved entry as the API answers it:
-    sealed fields by name only, sorted."""
+    """A saved entry with sealed fields by name only, sorted. The
+    connection revision is internal and omitted from API answers."""
 
     name: str
     type: str
     fields: Fields
     sealed: list[str]
+    revision: str | None = None
 
 
 @dataclass(frozen=True)
@@ -54,7 +55,9 @@ class EntryInput:
     """An entry to save. ``fields`` replaces the plain fields. A sealed
     field left out of ``sealed`` keeps its value, one given as None is
     removed, and one named in ``fields`` is replaced by that plain
-    value."""
+    value. For a conditional connection update, ``expected_revision``
+    is the revision read before validation, or an empty string for a
+    record saved without one."""
 
     name: str
     type: str
@@ -62,6 +65,7 @@ class EntryInput:
     sealed: "dict[str, JsonValue | None]" = field(
         default_factory=dict, repr=False
     )
+    expected_revision: str | None = None
 
 
 @dataclass(frozen=True)

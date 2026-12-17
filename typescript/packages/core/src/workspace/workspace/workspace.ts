@@ -3594,6 +3594,7 @@ export class Workspace {
       // are rebuilt. The policy functions travel, the host's code as a CLI's
       // spec is. A caller's own profile table brings its own default.
       secrets: options.secrets ?? this.declaredSecretSources,
+      ...(options.connections !== undefined ? { connections: options.connections } : {}),
       machines: options.machines ?? this.runtimeWorld.specs(),
       policyFunctions: options.policyFunctions ?? this.policyFunctions,
       clock: options.clock ?? this.clock,

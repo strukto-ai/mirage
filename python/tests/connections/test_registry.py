@@ -106,7 +106,18 @@ async def test_workspace_copy_cannot_open_parent_accounts():
                 await copy.add_tools({"gh": GH})
         finally:
             await copy.close()
-        await ws.add_tools({"gh": GH})
+        account = Connection("github", {"token": "copy-token"})
+        sibling = await ws.copy(connections={"work": account})
+        try:
+            await sibling.add_tools({"gh": GH})
+            await ws.add_tools({"gh": GH})
+            assert (
+                await client.github_token(sibling.clis()["gh"].accessor)
+                == "copy-token"
+            )
+            assert await client.github_token(ws.clis()["gh"].accessor) == TOKEN
+        finally:
+            await sibling.close()
     finally:
         await ws.close()
 

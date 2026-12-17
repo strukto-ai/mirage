@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock
 
@@ -20,6 +21,8 @@ import pytest_asyncio
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from mirage import Workspace
+from mirage.concurrency.limiter import on_loop
 from mirage.resources.memory import memory_resource_store
 from mirage.server import build_app
 
@@ -274,6 +277,104 @@ async def test_deletion_cannot_race_opening_a_connection(
     assert (await client.delete(CONNECTION)).status_code == 204
 
 
+async def _add_live_reviews(client):
+    made = await client.post(
+        "/v1/workspaces", json={"id": "demo", "config": {"mounts": {}}}
+    )
+    assert made.status_code == 201, made.text
+    added = await client.post(
+        f"{WORKSPACE}/tools", json={"tools": {"reviews": REVIEWS}}
+    )
+    assert added.status_code == 204, added.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("committed", [False, True])
+async def test_cancelled_removal_tracks_the_install(
+    app, client, monkeypatch, committed
+):
+    await _add_live_reviews(client)
+    ws = app.state.registry.get("demo").runner.ws
+    remove = ws.remove_tool
+    loop = asyncio.get_running_loop()
+    entered = asyncio.Event()
+
+    async def pause(name):
+        if committed:
+            await remove(name)
+        loop.call_soon_threadsafe(entered.set)
+        await asyncio.Future()
+
+    monkeypatch.setattr(ws, "remove_tool", pause)
+    task = asyncio.create_task(client.delete(f"{WORKSPACE}/tools/reviews"))
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert ("pulls" not in ws.clis()) == committed
+    await _assert_usage(client, *([] if committed else ["demo"]))
+
+
+@pytest.mark.asyncio
+async def test_clone_retries_if_an_unreserved_binding_appears(
+    app, client, monkeypatch
+):
+    made = await client.post(
+        "/v1/workspaces", json={"id": "demo", "config": {"mounts": {}}}
+    )
+    assert made.status_code == 201, made.text
+    registry = app.state.registry
+    claim = registry.claim
+
+    async def install_during_claim(*args, **kwargs):
+        result = await claim(*args, **kwargs)
+        added = await client.post(
+            f"{WORKSPACE}/tools", json={"tools": {"reviews": REVIEWS}}
+        )
+        assert added.status_code == 204, added.text
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(registry, "claim", install_during_claim)
+        refused = await client.post(f"{WORKSPACE}/clone", json={"id": "copy"})
+    assert refused.status_code == 409, refused.text
+    assert "tool connections changed during clone" in refused.text
+    await _assert_usage(client, "demo")
+    retry = await client.post(f"{WORKSPACE}/clone", json={"id": "copy"})
+    assert retry.status_code == 201, retry.text
+    await _assert_usage(client, "copy", "demo")
+
+
+@pytest.mark.asyncio
+async def test_clone_keeps_a_live_tool_removed_during_rebuild(
+    app, client, monkeypatch
+):
+    await _add_live_reviews(client)
+    rebuild = Workspace._from_state
+    loop = asyncio.get_running_loop()
+
+    async def during_rebuild(*args, **kwargs):
+        removed = await on_loop(
+            client.delete(f"{WORKSPACE}/tools/reviews"), loop
+        )
+        assert removed.status_code == 204, removed.text
+        refused = await on_loop(client.delete(CONNECTION), loop)
+        assert refused.status_code == 409, refused.text
+        assert "connection change in progress" in refused.text
+        return await rebuild(*args, **kwargs)
+
+    monkeypatch.setattr(Workspace, "_from_state", during_rebuild)
+    clone = await client.post(f"{WORKSPACE}/clone", json={"id": "copy"})
+    assert clone.status_code == 201, clone.text
+    assert "pulls" in app.state.registry.get("copy").runner.ws.clis()
+    await _assert_usage(client, "copy")
+    assert (await client.delete(CONNECTION)).status_code == 409
+    assert (await client.delete("/v1/workspaces/copy")).status_code == 204
+    assert (await client.delete(CONNECTION)).status_code == 204
+
+
 @pytest.mark.asyncio
 async def test_clone_counts_only_the_bindings_it_keeps(client):
     config = {"mounts": {"/repo": REPO}, "tools": {"reviews": REVIEWS}}
@@ -346,7 +447,7 @@ async def test_recheck_inferred_provider_after_policy(
 ):
     target = AsyncMock(return_value={"type": "notion"})
     monkeypatch.setattr(app.state.resources, "connection_target", target)
-    short = {"connection": "work", "config": REPO["config"]}
+    short = {"connection": "work"}
     config = {"mounts": {"/repo": short, "/mirror": short}}
     refused = await client.post("/v1/workspaces", json={"config": config})
     assert refused.status_code == 400, refused.text

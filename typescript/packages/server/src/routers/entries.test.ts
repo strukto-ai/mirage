@@ -141,7 +141,10 @@ describe('saved connections', () => {
     expect(listed.body.items).toEqual([created.body])
     const got = await call(app, 'GET', route)
     expect(got.body.sealed).toEqual([secret])
-    for (const response of [created, listed, got]) expect(response.text).not.toContain('secret-old')
+    for (const response of [created, listed, got]) {
+      expect(response.text).not.toContain('secret-old')
+      expect(response.text).not.toContain('revision')
+    }
     const other = type === 'github' ? 'mcp' : 'github'
     const changed: Record<string, unknown> = {
       'app.installation_id': 43,
@@ -167,6 +170,7 @@ describe('saved connections', () => {
     })
     expect(rotated.status).toBe(200)
     expect(rotated.text).not.toContain('secret-new')
+    expect(rotated.text).not.toContain('revision')
     expect((await store.revealEntry('connection', 'work')).sealed).toEqual({
       [secret]: 'secret-new',
     })
@@ -174,17 +178,56 @@ describe('saved connections', () => {
     expect((await call(app, 'GET', route)).status).toBe(404)
   })
 
-  it('recovers a connection missing its seal with a forced delete', async () => {
-    const records = new MemoryRecords()
-    const { app } = setup(new RecordResourceStore('local', records, new MemorySealer()))
-    const route = '/v1/connections/work'
-    await records.write('connection', 'work', { type: 'github', fields: {} })
-    expect((await call(app, 'GET', '/v1/connections')).status).toBe(400)
-    expect((await call(app, 'DELETE', route)).status).toBe(404)
-    expect((await call(app, 'DELETE', route + '?force=true')).status).toBe(204)
-    expect((await call(app, 'GET', '/v1/connections')).body.items).toEqual([])
-    expect((await call(app, 'DELETE', route + '?force=true')).status).toBe(404)
-    expect((await call(app, 'DELETE', '/v1/connections/INVALID?force=true')).status).toBe(400)
+  it.each([false, true])(
+    'keeps the inventory available after credential loss (force=%s)',
+    async (force) => {
+      const records = new MemoryRecords()
+      const { app, store } = setup(new RecordResourceStore('local', records, new MemorySealer()))
+      const route = '/v1/connections/work'
+      await records.write('connection', 'work', { type: 'github', fields: {} })
+      const saved = await call(app, 'POST', '/v1/connections', {
+        name: 'other',
+        type: 'notion',
+        fields: { api_key: 'hidden' },
+      })
+      const filtered = await call(app, 'GET', '/v1/connections?type=notion&q=other')
+      expect(filtered.body.items).toEqual([saved.body])
+      const listed = await call(app, 'GET', '/v1/connections')
+      expect(listed.body.items.map((item) => item.name)).toEqual(['other', 'work'])
+      expect(listed.text).not.toContain('hidden')
+      const got = await call(app, 'GET', route)
+      expect(got.status).toBe(200)
+      expect(got.body.sealed).toEqual([])
+      await expect(store.revealEntry('connection', 'work')).rejects.toMatchObject({
+        code: 'invalid',
+      })
+      const target = force ? route + '?force=true' : route
+      expect((await call(app, 'DELETE', target)).status).toBe(204)
+      expect((await call(app, 'GET', '/v1/connections')).body.items).toEqual([saved.body])
+      expect((await call(app, 'DELETE', target)).status).toBe(404)
+      expect((await call(app, 'DELETE', '/v1/connections/INVALID?force=true')).status).toBe(400)
+    },
+  )
+
+  it('does not rotate the credential of a recreated connection', async () => {
+    const { app, store } = setup()
+    const original = { name: 'work', type: 'github', fields: {}, sealed: { token: 'first' } }
+    const replacement = { ...original, sealed: { token: 'replacement' } }
+    await store.createEntry('connection', original)
+    const update = store.updateEntry.bind(store)
+    store.updateEntry = async (kind, edit) => {
+      await store.deleteEntry(kind, edit.name)
+      await store.createEntry(kind, replacement)
+      return update(kind, edit)
+    }
+    const refused = await call(app, 'PUT', '/v1/connections/work', {
+      fields: { token: 'stale-token' },
+    })
+    expect(refused.status).toBe(409)
+    expect(refused.body.error.code).toBe('conflict')
+    expect(refused.text).not.toContain('stale-token')
+    expect(refused.text).not.toContain('replacement')
+    expect((await store.revealEntry('connection', 'work')).sealed).toEqual(replacement.sealed)
   })
 
   it('refuses pointers and unpinned destinations', async () => {

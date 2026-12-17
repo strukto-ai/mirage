@@ -18,7 +18,7 @@ import io
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Coroutine
+from collections.abc import AsyncIterator, Coroutine, Iterable
 from contextlib import asynccontextmanager
 from typing import Any, TypeVar
 from urllib.parse import quote
@@ -37,16 +37,18 @@ from mirage.config import (
     discover_tools,
     resolve_secrets,
 )
-from mirage.connections.bindings import connection_source, infer_vfs
+from mirage.connections.bindings import mount_target, tool_target
 from mirage.connections.types import Connection
 from mirage.io.network import NetworkRule, run_with_network
 from mirage.policy.base import Policy
 from mirage.policy.errors import PolicyDenied, PolicyError
 from mirage.policy.profile import SessionProfile
+from mirage.resources.constants import STRUKTO
 from mirage.resources.errors import ResourceError
 from mirage.resources.refs import connection_refs, secret_refs
 from mirage.secrets.config import SecretSource
 from mirage.secrets.errors import SecretsError
+from mirage.secrets.sources import is_config_pointer
 from mirage.server.clone import (
     build_override_mounts,
     clone_workspace_with_override,
@@ -536,23 +538,43 @@ async def _connection_view(
             name = block.get("connection")
             if not isinstance(name, str):
                 continue
-            source = block.get("source") if section == "tools" else None
-            if section == "mounts" and block.get("vfs") is not None:
-                continue
-            if section == "tools" and source not in ("mcp", "openapi"):
+            if stopped and block.get("vfs") is not None:
                 continue
             require_one_account(request)
             try:
                 if name not in targets:
                     targets[name] = await store.connection_target(name)
                 fields = targets[name]
-                if source is None:
-                    expanded[key] = {**block, "vfs": infer_vfs(fields["type"])}
+                options = block.get("config", {})
+                deferred = (
+                    options.get("from") == STRUKTO
+                    and options.get("ref")
+                    and is_config_pointer(options)
+                )
+                settings = {} if deferred else options
+                if section == "mounts":
+                    target = mount_target(
+                        name,
+                        fields["type"],
+                        fields,
+                        block.get("vfs"),
+                        settings,
+                    )
                 else:
-                    expanded[key] = {
-                        **block,
-                        "source": connection_source(source, fields),
-                    }
+                    source = block["source"]
+                    if isinstance(source, dict):
+                        for kind in ("mcp", "openapi"):
+                            if isinstance(source.get(kind), dict):
+                                source = kind
+                                break
+                    target = tool_target(
+                        name, fields["type"], fields, source, settings
+                    )
+                if deferred:
+                    target["config"].update(options)
+                if not target["config"] and "config" not in block:
+                    del target["config"]
+                expanded[key] = {**block, **target}
             except (ResourceError, ValueError) as exc:
                 if stopped:
                     logger.debug(
@@ -573,26 +595,22 @@ async def _connection_view(
     return view, targets
 
 
-async def _admit(
-    request: Request, config: dict[str, Any]
-) -> dict[str, dict[str, str]]:
+async def _admit(request: Request, config: dict[str, Any]) -> None:
     """Refuse a workspace the server's policies refuse, before any of it
     is built or any secret it names is read.
 
     Args:
         request (Request): the request, for the registry and its account.
-        config (dict[str, Any]): the config as the caller wrote it.
+        config (dict[str, Any]): the public connection view or a clone/load override.
 
     Raises:
         HttpError: 403 with the refusal's reason.
     """
-    view, targets = await _connection_view(request, config)
     refused = await request.app.state.registry.refusal(
-        view, request.state.account
+        config, request.state.account
     )
     if refused is not None:
         raise HttpError(ErrorCode.POLICY_REFUSED, refused.reason)
-    return targets
 
 
 def config_digest(config: WorkspaceConfig) -> str:
@@ -753,7 +771,8 @@ async def open_workspace(
                 )
             response.status_code = 200
             return held
-        targets = await _admit(request, written)
+        view, targets = await _connection_view(request, written)
+        await _admit(request, view)
         built, connections = await _with_saved(
             request, config, written, targets
         )
@@ -1148,7 +1167,8 @@ async def _install_workspace_tools(
     bindings = connection_refs(written)
     registry: WorkspaceRegistry = request.app.state.registry
     async with registry.changing_connections(bindings):
-        targets = await _admit(request, written)
+        view, targets = await _connection_view(request, written)
+        await _admit(request, view)
         secrets: dict[str, SecretSource] = {}
         refs = secret_refs(written)
         connections: dict[str, Connection] = {}
@@ -1213,12 +1233,17 @@ async def remove_workspace_tool(
     ws = entry.runner.ws
 
     async def remove() -> None:
-        await run_with_network(ws.registry.network, ws.remove_tool(name))
-        if ws.registry.tools.by_source(name) is None:
-            entry.tool_connections.pop(name, None)
+        try:
+            await run_with_network(ws.registry.network, ws.remove_tool(name))
+        finally:
+            if ws.registry.tools.by_source(name) is None:
+                entry.tool_connections.pop(name, None)
 
+    ref = entry.tool_connections.get(name)
+    registry = request.app.state.registry
     try:
-        await entry.runner.call(remove())
+        async with registry.changing_connections([ref] if ref else []):
+            await entry.runner.call(remove())
     except ToolNotFoundError as exc:
         raise HttpError(ErrorCode.NOT_FOUND, "tool source not found") from exc
 
@@ -1267,14 +1292,34 @@ async def clone_workspace(
         )
     wid = req.id or new_workspace_id()
     await _admit(request, req.override or {})
-    async with _building(request, wid):
+    mounts = src_entry.mount_connections.copy()
+    reserved = set(mounts.values()) | set(src_entry.tool_connections.values())
+    captured: dict[str, str] = {}
+
+    def capture_tools(names: Iterable[str]) -> None:
+        for name in names:
+            ref = src_entry.tool_connections.get(name)
+            if ref is None:
+                continue
+            if ref not in reserved:
+                raise HttpError(
+                    ErrorCode.CONFLICT, "tool connections changed during clone"
+                )
+            captured[name] = ref
+
+    async with (
+        registry.changing_connections(sorted(reserved)),
+        _building(request, wid),
+    ):
         try:
             new_ws = await run_capture(
                 src_entry,
                 run_with_network(
                     registry.rule_for(src_entry.runner.ws.network),
                     clone_workspace_with_override(
-                        src_entry.runner.ws, req.override
+                        src_entry.runner.ws,
+                        req.override,
+                        capture_tools=capture_tools,
                     ),
                 ),
             )
@@ -1293,7 +1338,7 @@ async def clone_workspace(
         except ValueError as e:
             await new_ws.close()
             raise HttpError(ErrorCode.CONFLICT, str(e))
-        entry.inherit_connections(src_entry, req.override)
+        entry.inherit_connections(mounts, captured, req.override)
         await registry.drop_config(wid)
     return await make_detail(entry)
 

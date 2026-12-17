@@ -5642,6 +5642,8 @@ paths:
       description: |
         Get public settings, the names of stored credentials in `sealed` and
         the sorted workspace IDs in `workspaces`. The number of IDs is `used_by`.
+        If a failed deletion left the connection without credentials, `sealed`
+        is empty. Supply new credentials before using it, or retry the deletion.
       tags: [Connections]
       x-hosts: *id002
       parameters:
@@ -5685,8 +5687,11 @@ paths:
     put:
       operationId: update_entry_v1_connections__ref__put
       summary: Update connection
-      description: Rotate credentials. Send the same public settings. To change the
-        destination, create a new connection.
+      description: |
+        Rotate credentials. Send the same public settings. To change the
+        destination, create a new connection. If another request updates or
+        replaces the connection during rotation, the server returns `409`.
+        Check the current connection before retrying.
       tags: [Connections]
       x-hosts: *id002
       parameters:
@@ -5715,6 +5720,8 @@ paths:
           $ref: '#/components/responses/401'
         '404':
           $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/409'
         '429':
           $ref: '#/components/responses/429'
         '501':

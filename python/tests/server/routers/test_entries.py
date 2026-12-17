@@ -21,6 +21,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from mirage.resources.base import ResourceStore
+from mirage.resources.errors import ResourceError
 from mirage.resources.memory import MemoryRecords, MemorySealer
 from mirage.resources.store import RecordResourceStore
 from mirage.resources.types import EntryInput, TemplateInput
@@ -153,6 +154,7 @@ async def test_connections_rotate_only_credentials(
     assert got.json()["sealed"] == [secret]
     for response in (created, listed, got):
         assert "secret-old" not in response.text
+        assert "revision" not in response.text
     other = "github" if kind != "github" else "mcp"
     edits = [
         {"type": other, "fields": settings},
@@ -177,6 +179,7 @@ async def test_connections_rotate_only_credentials(
     )
     assert rotated.status_code == 200
     assert "secret-new" not in rotated.text
+    assert "revision" not in rotated.text
     assert (await store.reveal_entry("connection", "work")).sealed == {
         secret: "secret-new"
     }
@@ -185,18 +188,60 @@ async def test_connections_rotate_only_credentials(
 
 
 @pytest.mark.asyncio
-async def test_force_delete_recovers_a_connection_missing_its_seal(
-    client, records
+@pytest.mark.parametrize("force", [False, True])
+async def test_missing_credential_keeps_inventory_available(
+    client, records, store, force
 ):
     route = "/v1/connections/work"
     await records.write("connection", "work", {"type": "github", "fields": {}})
-    assert (await client.get("/v1/connections")).status_code == 400
-    assert (await client.delete(route)).status_code == 404
-    assert (await client.delete(f"{route}?force=true")).status_code == 204
-    assert (await client.get("/v1/connections")).json() == {"items": []}
-    assert (await client.delete(f"{route}?force=true")).status_code == 404
+    good = {"name": "other", "type": "notion", "fields": {"api_key": "hidden"}}
+    saved = await client.post("/v1/connections", json=good)
+    filtered = await client.get("/v1/connections?type=notion&q=other")
+    assert filtered.json() == {"items": [saved.json()]}
+    listed = await client.get("/v1/connections")
+    assert [i["name"] for i in listed.json()["items"]] == ["other", "work"]
+    assert "hidden" not in listed.text
+    got = await client.get(route)
+    assert got.status_code == 200
+    assert got.json()["sealed"] == []
+    with pytest.raises(ResourceError) as exc:
+        await store.reveal_entry("connection", "work")
+    assert exc.value.code == "invalid"
+    target = f"{route}?force=true" if force else route
+    assert (await client.delete(target)).status_code == 204
+    assert (await client.get("/v1/connections")).json() == {
+        "items": [saved.json()]
+    }
+    assert (await client.delete(target)).status_code == 404
     invalid = await client.delete("/v1/connections/INVALID?force=true")
     assert invalid.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_rotation_cannot_overwrite_a_recreated_connection(
+    client, store, monkeypatch
+):
+    original = EntryInput("work", "github", {}, {"token": "first"})
+    replacement = EntryInput("work", "github", {}, {"token": "replacement"})
+    await store.create_entry("connection", original)
+    update = store.update_entry
+
+    async def replace_before_update(kind, edit):
+        await store.delete_entry(kind, edit.name)
+        await store.create_entry(kind, replacement)
+        return await update(kind, edit)
+
+    monkeypatch.setattr(store, "update_entry", replace_before_update)
+    refused = await client.put(
+        "/v1/connections/work", json={"fields": {"token": "stale-token"}}
+    )
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "conflict"
+    assert "stale-token" not in refused.text
+    assert "replacement" not in refused.text
+    assert (await store.reveal_entry("connection", "work")).sealed == {
+        "token": "replacement"
+    }
 
 
 @pytest.mark.asyncio

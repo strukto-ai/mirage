@@ -57,14 +57,16 @@ class ResourceStore(ABC):
     @abstractmethod
     async def update_entry(self, kind: EntryKind, input: EntryInput) -> Entry:
         """Replace an entry, keeping a sealed value the input leaves out
-        and removing one it gives as None.
+        and removing one it gives as None. Check any expected connection
+        revision and rotate the credentials in the same critical section.
 
         Args:
             kind (EntryKind): the entry's kind.
             input (EntryInput): the entry's new fields.
 
         Raises:
-            ResourceError: ``not_found`` when it does not exist.
+            ResourceError: ``not_found`` when the entry does not exist or
+                ``conflict`` when the connection revision has changed.
         """
 
     @abstractmethod

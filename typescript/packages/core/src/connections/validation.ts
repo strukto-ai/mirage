@@ -33,17 +33,15 @@ function positiveId(value: JsonValue | undefined): boolean {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 }
 
-function githubApp(fields: Readonly<Record<string, JsonValue>>, allowPointers: boolean): void {
+function githubApp(fields: Readonly<Record<string, JsonValue>>): void {
   const appId = fields['app.app_id']
   const installation = fields['app.installation_id']
-  const key = fields['app.private_key']
   const repos = fields['app.repositories']
-  const allowed = ['app.app_id', 'app.installation_id', 'app.private_key', 'app.repositories']
+  const allowed = ['app.app_id', 'app.installation_id', 'app.repositories']
   if (
     Object.keys(fields).some((name) => !allowed.includes(name)) ||
     !(positiveId(appId) || (typeof appId === 'string' && appId.trim())) ||
-    !positiveId(installation) ||
-    !((typeof key === 'string' && key.trim()) || (allowPointers && isConfigPointer(key)))
+    !positiveId(installation)
   ) {
     throw new InvalidConnection('invalid GitHub App credentials')
   }
@@ -77,6 +75,22 @@ export function providerEndpoints(
   return urls
 }
 
+/** Validate a public record that survived deletion of its credentials. */
+export function validatePublicConnection(
+  kind: string,
+  fields: Readonly<Record<string, JsonValue>>,
+): void {
+  const keys = Object.keys(fields)
+  if (kind === 'github' && keys.length) {
+    githubApp(fields)
+    return
+  }
+  const urls = providerEndpoints(kind, fields)
+  if (keys.some((name) => !Object.hasOwn(urls, name))) {
+    throw new InvalidConnection('invalid connection fields')
+  }
+}
+
 /** Validate a connection, including its credentials, without quoting any of its values. */
 export function validateConnection(
   kind: string,
@@ -86,7 +100,11 @@ export function validateConnection(
   const provider = CONNECTION_PROVIDERS.get(kind)
   if (!provider) throw new InvalidConnection('invalid connection fields')
   if (kind === 'github' && !Object.hasOwn(fields, 'token')) {
-    githubApp(fields, allowPointers)
+    const { 'app.private_key': key, ...settings } = fields
+    if (!((typeof key === 'string' && key.trim()) || (allowPointers && isConfigPointer(key)))) {
+      throw new InvalidConnection('invalid GitHub App credentials')
+    }
+    githubApp(settings)
     return provider
   }
   const endpoints = provider.endpoints ?? []

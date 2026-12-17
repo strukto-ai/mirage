@@ -301,6 +301,9 @@ def entry_router(kind: EntryKind) -> APIRouter:
                     type=current.type,
                     fields=checked.config,
                     sealed=sealed,
+                    expected_revision=(current.revision or "")
+                    if kind == "connection"
+                    else None,
                 ),
             )
         except ResourceError as e:

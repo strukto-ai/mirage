@@ -93,7 +93,16 @@ it('keeps workspace accounts private from copies', async () => {
     } finally {
       await copy.close()
     }
-    await ws.addTools({ gh })
+    const work = { type: 'github', fields: { token: 'copy-token' } }
+    const sibling = await ws.copy({ connections: { work } })
+    try {
+      await sibling.addTools({ gh })
+      await ws.addTools({ gh })
+      expect(sibling.clis().get('gh')?.config).toHaveProperty('token', 'copy-token')
+      expect(ws.clis().get('gh')?.config).toHaveProperty('token', token)
+    } finally {
+      await sibling.close()
+    }
   } finally {
     await ws.close()
   }

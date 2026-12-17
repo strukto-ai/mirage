@@ -247,6 +247,11 @@ can refer to workspace accounts by name. A separate `connections` map
 passed to a registration supplies additional accounts for that call only.
 Closing the workspace releases its accounts. Snapshots omit the credentials.
 
+A copy keeps installed tools but does not inherit the original workspace's
+account names. To use named accounts for new tools in the copy, supply them
+with `await ws.copy(connections=connections)` in Python or
+`await ws.copy({ connections })` in TypeScript.
+
 <div id="cli-entries" className="scroll-mt-32" />
 
 ## Tools

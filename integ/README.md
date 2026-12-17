@@ -670,7 +670,8 @@ mirrored `rs/document` and `utils/records` adapters, and Jaeger config in
 TypeScript core use the same filters. `integ/policy/documents.json` and
 `integ/fixtures/normalized_records.json` pin document validation and backend
 record normalization on both hosts.
-The mirrored `connections/` modules use the same whole-host filters. The CLI workflow runs `access/cases.json` on
+The mirrored `connections/` modules and `server/workers/connections` use the
+same whole-host filters. The CLI workflow runs `access/cases.json` on
 both hosts. Its `shared_connection` case binds one GitHub credential to a
 mount and the `gh` tool, checks that a stopped workspace protects the
 credential from deletion, then restarts it and checks token redaction.

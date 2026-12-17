@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from mirage import Workspace
@@ -183,7 +183,10 @@ def _existing_redacted_mounts(
 
 
 async def clone_workspace_with_override(
-    src_ws: Workspace, override: dict[str, Any] | None
+    src_ws: Workspace,
+    override: dict[str, Any] | None,
+    *,
+    capture_tools: Callable[[Iterable[str]], None] | None = None,
 ) -> Workspace:
     """Snapshot ``src_ws`` and rebuild a fresh workspace from state.
 
@@ -208,16 +211,20 @@ async def clone_workspace_with_override(
             with ``mounts: {<prefix>: {vfs, config, write, command_limits}}`` entries to
             swap, ``tools`` entries whose ``config`` to use and
             ``system_time``.
+        capture_tools (Callable[[Iterable[str]], None] | None): record
+            source names with their live settings before reconstruction.
 
     Returns:
         Workspace: a new, independent workspace.
     """
     async with src_ws._quiesced():
-        return await clone(src_ws, override)
+        return await clone(src_ws, override, capture_tools)
 
 
 async def clone(
-    src_ws: Workspace, override: dict[str, Any] | None
+    src_ws: Workspace,
+    override: dict[str, Any] | None,
+    capture_tools: Callable[[Iterable[str]], None] | None,
 ) -> Workspace:
     state = await to_state_dict(src_ws)
     # Same-process, so the declarations travel with the clone the way
@@ -236,6 +243,8 @@ async def clone(
     # config saved with its secrets redacted keeps them; an override
     # naming a CLI's config replaces that config on the same spec.
     tools = reusable_tools(src_ws)
+    if capture_tools is not None:
+        capture_tools(tools.keys())
     for name, config in override_tools(override).items():
         live = tools.get(name)
         tools[name] = (live[0], config) if isinstance(live, tuple) else config

@@ -348,10 +348,16 @@ daemon stores credentials in owner-only files under
 `~/.mirage/resources/.sealed` without encrypting them.
 
 The **USED BY** column in `mirage connection list` counts each workspace
-once, even when both a mount and a tool use the credential. Run
+once across all daemon workers, even when both a mount and a tool use
+the credential. Run
 `mirage connection get work` to see the workspace IDs. The count includes
 stopped workspaces with a saved reference, live tool registrations and
 bindings inherited by a clone. Saving a template alone adds no usage.
+
+If another request changes or replaces the connection during rotation,
+the update returns a conflict. Check `mirage connection get work` before
+retrying. If a failed deletion left a connection without sealed fields,
+supply the credential again with `update` or retry the deletion.
 
 Before running `mirage connection delete work`, remove live registrations
 or close the workspaces that use them. A saved reference keeps the

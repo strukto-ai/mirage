@@ -14,18 +14,20 @@
 
 import { MCPToolsError } from '@struktoai/mirage-core/commands/cli/mcp/errors'
 import { OpenAPISpecError } from '@struktoai/mirage-core/core/openapi/errors'
-import { connectionSource, inferVfs } from '@struktoai/mirage-core/connections/bindings'
+import { mountTarget, toolTarget } from '@struktoai/mirage-core/connections/bindings'
 import { InvalidConnection } from '@struktoai/mirage-core/connections/errors'
 import { runWithNetwork } from '@struktoai/mirage-core/io/network'
 import type { Policy } from '@struktoai/mirage-core/policy/base'
 import { PolicyDenied } from '@struktoai/mirage-core/policy/errors'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import type { ResourceStore } from '@struktoai/mirage-core/resources/base'
+import { STRUKTO } from '@struktoai/mirage-core/resources/constants'
 import { ResourceError } from '@struktoai/mirage-core/resources/errors'
 import { connectionRefs, secretRefs } from '@struktoai/mirage-core/resources/refs'
 import type { Connection } from '@struktoai/mirage-core/connections/types'
 import type { SecretSource } from '@struktoai/mirage-core/secrets/config'
 import { SecretsError } from '@struktoai/mirage-core/secrets/errors'
+import { isConfigPointer } from '@struktoai/mirage-core/secrets/sources'
 import type { JsonValue } from '@struktoai/mirage-core/types'
 import { msToRfc3339 } from '@struktoai/mirage-core/utils/dates'
 import { checkName, newWorkspaceId } from '@struktoai/mirage-core/utils/ids'
@@ -393,9 +395,7 @@ async function connectionView(
       if (!isPlainObject(block)) continue
       const name = block.connection
       if (typeof name !== 'string') continue
-      const source = section === 'tools' ? block.source : undefined
-      if (section === 'mounts' && block.vfs != null) continue
-      if (section === 'tools' && source !== 'mcp' && source !== 'openapi') continue
+      if (stopped && block.vfs != null) continue
       requireOneAccount(deps.registry)
       if (!deps.resources)
         throw new HttpError('invalid_request', 'this server keeps no saved connections')
@@ -405,10 +405,29 @@ async function connectionView(
           fields = await deps.resources.connectionTarget(name)
           targets.set(name, fields)
         }
-        expanded[key] =
-          typeof source === 'string'
-            ? { ...block, source: connectionSource(source, fields) }
-            : { ...block, vfs: inferVfs(fields.type ?? '') }
+        const options = isPlainObject(block.config) ? block.config : {}
+        const deferred = options.from === STRUKTO && options.ref && isConfigPointer(options)
+        const settings = deferred ? {} : options
+        let target
+        if (section === 'mounts') {
+          target = mountTarget(name, fields.type ?? '', fields, block.vfs, settings)
+        } else {
+          let source = block.source
+          if (isPlainObject(source)) {
+            if (isPlainObject(source.mcp)) source = 'mcp'
+            else if (isPlainObject(source.openapi)) source = 'openapi'
+          }
+          if (typeof source !== 'string' && !isPlainObject(source))
+            throw new InvalidConnection('invalid connection source')
+          target = toolTarget(name, fields.type ?? '', fields, source, settings)
+        }
+        const { config: resolved, ...provider } = target
+        if (deferred) Object.assign(resolved, options)
+        expanded[key] = {
+          ...block,
+          ...provider,
+          ...(Object.keys(resolved).length ? { config: resolved } : {}),
+        }
       } catch (e) {
         if (stopped) {
           logger.debug?.(
@@ -438,11 +457,9 @@ async function admit(
   deps: WorkspaceRoutesDeps,
   account: string | null,
   config: unknown,
-): Promise<Map<string, Record<string, string>>> {
-  const { view, targets } = await connectionView(deps, (config ?? {}) as Record<string, JsonValue>)
-  const deny = await deps.registry.refusal(view, account)
+): Promise<void> {
+  const deny = await deps.registry.refusal((config ?? {}) as Record<string, JsonValue>, account)
   if (deny !== null) throw new HttpError('policy_refused', deny.reason)
-  return targets
 }
 
 /**
@@ -669,7 +686,8 @@ function openWorkspace<T>(
       }
       return finish(held, false)
     }
-    const targets = await admit(deps, account, config)
+    const { view, targets } = await connectionView(deps, config)
+    await admit(deps, account, view)
     const { saved, connections } = await withSaved(deps, config, cfg, targets)
     const build = async (): Promise<T> => {
       let args: Awaited<ReturnType<ServerHost['workspaceArgs']>>
@@ -1164,7 +1182,8 @@ async function installWorkspaceTools(
   } catch (e) {
     throw loaderError(e, ['tools'], written)
   }
-  const targets = await admit(deps, account, written)
+  const { view, targets } = await connectionView(deps, written)
+  await admit(deps, account, view)
   let secrets: Record<string, SecretSource> = {}
   const refs = secretRefs(written)
   let connections: Record<string, Connection> = {}
@@ -1216,15 +1235,19 @@ export async function removeWorkspaceTool(
   const entry = requireEntry(deps.registry, id, account)
   if (!entry.acceptingJobs) throw new HttpError('not_found', 'workspace not found')
   const ws = entry.runner.ws
-  try {
-    await runWithNetwork(ws.registry.network, () => ws.removeTool(name))
-    if (!ws.registry.tools.bySource(name)) entry.toolConnections.delete(name)
-  } catch (error) {
-    if (error instanceof ToolNotFoundError) {
-      throw new HttpError('not_found', 'tool source not found')
+  const ref = entry.toolConnections.get(name)
+  await deps.registry.changingConnections(ref ? [ref] : [], async () => {
+    try {
+      await runWithNetwork(ws.registry.network, () => ws.removeTool(name))
+    } catch (error) {
+      if (error instanceof ToolNotFoundError) {
+        throw new HttpError('not_found', 'tool source not found')
+      }
+      throw error
+    } finally {
+      if (!ws.registry.tools.bySource(name)) entry.toolConnections.delete(name)
     }
-    throw error
-  }
+  })
 }
 
 function setProfile(
@@ -1260,12 +1283,25 @@ async function cloneWorkspace(
   }
   const wid = id ?? newWorkspaceId()
   await admit(deps, req.account, override)
-  return building(deps, req, reply, wid, async () => {
+  const mounts = new Map(source.mountConnections)
+  const reserved = new Set([...mounts.values(), ...source.toolConnections.values()])
+  const captured = new Map<string, string>()
+  const captureTools = (names: readonly string[]): void => {
+    for (const name of names) {
+      const ref = source.toolConnections.get(name)
+      if (ref === undefined) continue
+      if (!reserved.has(ref))
+        throw new HttpError('conflict', 'tool connections changed during clone')
+      captured.set(name, ref)
+    }
+  }
+
+  const build = async () => {
     const src = source.runner.ws
     let newWs
     try {
       newWs = await runWithNetwork(deps.registry.ruleFor(src.network), () =>
-        cloneWorkspaceWithOverride(src, override, deps.host),
+        cloneWorkspaceWithOverride(src, override, deps.host, captureTools),
       )
     } catch (e) {
       if (isBusy(e)) throw new HttpError('conflict', (e as Error).message)
@@ -1281,14 +1317,17 @@ async function cloneWorkspace(
     let entry
     try {
       entry = deps.registry.add(newWs, wid, req.account)
-      entry.inheritConnections(source, override)
+      entry.inheritConnections(mounts, captured, override)
     } catch (e) {
       await newWs.close()
       throw new HttpError('conflict', (e as Error).message)
     }
     await deps.registry.dropConfig(wid)
     return answer(reply, 201, await makeDetail(entry))
-  })
+  }
+  return deps.registry.changingConnections([...reserved], () =>
+    building(deps, req, reply, wid, build),
+  )
 }
 
 async function downloadSnapshot(

@@ -170,14 +170,16 @@ export async function cloneWorkspaceWithOverride(
   src: CoreWorkspace,
   override: OverrideShape | null,
   host: ServerHost,
+  captureTools?: (names: readonly string[]) => void,
 ): Promise<CoreWorkspace> {
-  return src.quiesced(() => clone(src, override, host))
+  return src.quiesced(() => clone(src, override, host, captureTools))
 }
 
 async function clone(
   src: CoreWorkspace,
   override: OverrideShape | null,
   host: ServerHost,
+  captureTools?: (names: readonly string[]) => void,
 ): Promise<CoreWorkspace> {
   const state = await toStateDict(src)
   // Same-process, so the declarations travel with the clone the way a
@@ -198,6 +200,7 @@ async function clone(
   // config saved with its secrets redacted keeps them; an override naming
   // a CLI's config replaces that config on the same spec.
   const tools = reusableTools(src)
+  captureTools?.(Object.keys(tools))
   for (const [name, config] of Object.entries(overrideTools(override))) {
     const live = tools[name]
     tools[name] = Array.isArray(live) ? [live[0], config as Record<string, unknown>] : config

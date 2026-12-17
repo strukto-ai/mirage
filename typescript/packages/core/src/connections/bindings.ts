@@ -25,7 +25,7 @@ export function inferVfs(kind: string): string {
 }
 
 /** Expand only the public destination for workspace policy and binding. */
-export function connectionSource(
+function connectionSource(
   kind: string,
   fields: Readonly<Record<string, unknown>>,
 ): { mcp: string } | { openapi: string } {
@@ -58,6 +58,58 @@ function credentials(
   return { [provider.credential]: fields[provider.credential] }
 }
 
+/** Resolve the backend and public settings for admission and binding. */
+export function mountTarget<T>(
+  name: string,
+  kind: string,
+  fields: Readonly<Record<string, unknown>>,
+  vfs: unknown,
+  config: Readonly<Record<string, T>>,
+) {
+  const backend = inferVfs(kind)
+  if (vfs != null && vfs !== backend)
+    throw new InvalidConnection(`connection '${name}' does not match this VFS`)
+  const provider = CONNECTION_PROVIDERS.get(kind)
+  if (Object.keys(config).some((key) => !provider?.mount?.includes(key)))
+    throw new InvalidConnection('unsupported connection setting')
+  const settings: Record<string, T | string> = { ...config }
+  if (backend === 'mcp') {
+    if (typeof fields.url !== 'string') throw new InvalidConnection('missing connection URL')
+    settings.url = fields.url
+  }
+  return { vfs: backend, config: settings }
+}
+
+/** Resolve the source and public settings for admission and binding. */
+export function toolTarget<T>(
+  name: string,
+  kind: string,
+  fields: Readonly<Record<string, unknown>>,
+  source: string | Readonly<Record<string, unknown>>,
+  config: Readonly<Record<string, T>>,
+) {
+  const provider = CONNECTION_PROVIDERS.get(kind)
+  if (!provider) throw new InvalidConnection('invalid connection fields')
+  const expected =
+    provider.cli === undefined ? connectionSource(kind, fields) : { cli: provider.cli }
+  const target: Readonly<Record<string, unknown>> =
+    typeof source === 'string' ? connectionSource(source, fields) : source
+  if (
+    Object.keys(target).length !== 1 ||
+    !Object.entries(expected).every(([k, v]) => Object.hasOwn(target, k) && target[k] === v)
+  )
+    throw new InvalidConnection(`connection '${name}' does not match this source or destination`)
+  if (Object.keys(config).some((key) => !provider.tool?.includes(key)))
+    throw new InvalidConnection('unsupported connection setting')
+  const settings: Record<string, T | string> = { ...config }
+  if (kind === 'openapi') {
+    if (typeof fields.base_url !== 'string')
+      throw new InvalidConnection('missing connection base URL')
+    settings.base_url = fields.base_url
+  }
+  return { source: expected, config: settings }
+}
+
 /** Resolve a mount's VFS and settings without changing the document. */
 export function bindMount(
   name: string,
@@ -66,14 +118,9 @@ export function bindMount(
   config: Readonly<Record<string, unknown>> = {},
 ): { vfs: string; config: Record<string, unknown> } {
   const [entry, provider] = account(name, connections)
-  const backend = inferVfs(entry.type)
-  if (vfs != null && vfs !== backend)
-    throw new InvalidConnection(`connection '${name}' does not match this VFS`)
-  if (Object.keys(config).some((key) => !provider.mount?.includes(key)))
-    throw new InvalidConnection('unsupported connection setting')
-  const settings = { ...config, ...credentials(entry, provider) }
-  if (backend === 'mcp') settings.url = entry.fields.url
-  return { vfs: backend, config: settings }
+  const target = mountTarget(name, entry.type, entry.fields, vfs, config)
+  Object.assign(target.config, credentials(entry, provider))
+  return target
 }
 
 /** Bind a tool only to its account CLI or pinned remote endpoint. */
@@ -87,18 +134,7 @@ export function bindTool(
   config: Record<string, unknown>
 } {
   const [entry, provider] = account(name, connections)
-  const expected =
-    provider.cli === undefined ? connectionSource(entry.type, entry.fields) : { cli: provider.cli }
-  const target: Readonly<Record<string, unknown>> =
-    typeof source === 'string' ? connectionSource(source, entry.fields) : source
-  if (
-    Object.keys(target).length !== 1 ||
-    !Object.entries(expected).every(([k, v]) => Object.hasOwn(target, k) && target[k] === v)
-  )
-    throw new InvalidConnection(`connection '${name}' does not match this source or destination`)
-  if (Object.keys(config).some((key) => !provider.tool?.includes(key)))
-    throw new InvalidConnection('unsupported connection setting')
-  const settings = { ...config, ...credentials(entry, provider) }
-  if (entry.type === 'openapi') settings.base_url = entry.fields.base_url
-  return { source: expected, config: settings }
+  const target = toolTarget(name, entry.type, entry.fields, source, config)
+  Object.assign(target.config, credentials(entry, provider))
+  return target
 }

@@ -22,6 +22,7 @@ from mirage.connections.errors import InvalidConnection
 from mirage.connections.validation import (
     provider_endpoints,
     validate_connection,
+    validate_public_connection,
 )
 from mirage.resources.base import ResourceStore
 from mirage.resources.constants import ENTRY_KINDS, NAME, NOUN
@@ -39,6 +40,7 @@ from mirage.resources.types import (
     Template,
     TemplateInput,
 )
+from mirage.utils.ids import uuid7
 
 POLICY: ResourceKind = "policy"
 TEMPLATE: ResourceKind = "template"
@@ -91,7 +93,7 @@ def template_of(name: str, record: Fields) -> Template:
 
 
 def validate_saved_connection(
-    kind: str, fields: Fields, sealed: Fields
+    kind: str, fields: Fields, sealed: Fields, *, metadata: bool = False
 ) -> None:
     """Keep connection credentials sealed and public settings in the record.
 
@@ -99,6 +101,7 @@ def validate_saved_connection(
         kind (str): the provider type.
         fields (Fields): the public settings.
         sealed (Fields): the write-only credentials.
+        metadata (bool): allow a missing seal on inventory reads.
     """
     if (
         CONNECTION_SECRETS.intersection(fields)
@@ -106,7 +109,10 @@ def validate_saved_connection(
     ):
         raise ResourceError("invalid", "invalid sealed connection fields")
     try:
-        validate_connection(kind, {**fields, **sealed})
+        if metadata and not sealed:
+            validate_public_connection(kind, fields)
+        else:
+            validate_connection(kind, {**fields, **sealed})
     except InvalidConnection as exc:
         raise ResourceError("invalid", str(exc)) from exc
 
@@ -131,24 +137,31 @@ class RecordResourceStore(ResourceStore):
             raise not_found(kind, name)
         return record
 
-    async def _opened_entry(self, kind: EntryKind, name: str) -> RevealedEntry:
-        record = await self._entry_record(kind, name)
+    async def _opened_entry(
+        self, kind: EntryKind, name: str, record: Fields, *, metadata: bool
+    ) -> RevealedEntry:
         type = string_of(kind, name, record, "type")
         fields = fields_of(kind, name, record, "fields")
         sealed = await self._sealer.read(kind, name)
         if kind == "connection":
-            validate_saved_connection(type, fields, sealed)
+            validate_saved_connection(type, fields, sealed, metadata=metadata)
         return RevealedEntry(
             name=name, type=type, fields=fields, sealed=sealed
         )
 
     async def _entry_of(self, kind: EntryKind, name: str) -> Entry:
-        opened = await self._opened_entry(kind, name)
+        record = await self._entry_record(kind, name)
+        opened = await self._opened_entry(kind, name, record, metadata=True)
         return Entry(
             name=name,
             type=opened.type,
             fields=opened.fields,
             sealed=sorted(opened.sealed),
+            revision=(
+                string_of(kind, name, record, "revision")
+                if kind == "connection" and "revision" in record
+                else None
+            ),
         )
 
     async def _sorted_names(self, folder: str) -> list[str]:
@@ -205,6 +218,14 @@ class RecordResourceStore(ResourceStore):
     async def update_entry(self, kind: EntryKind, input: EntryInput) -> Entry:
         async with self._lock:
             current = await self._entry_record(kind, input.name)
+            if (
+                kind == "connection"
+                and input.expected_revision is not None
+                and current.get("revision", "") != input.expected_revision
+            ):
+                raise ResourceError(
+                    "conflict", "connection changed during update"
+                )
             if kind == "connection" and (
                 current.get("type") != input.type
                 or current.get("fields") != input.fields
@@ -247,6 +268,9 @@ class RecordResourceStore(ResourceStore):
             "type": input.type,
             "fields": input.fields,
         }
+        revision = uuid7() if kind == "connection" else None
+        if revision is not None:
+            record["revision"] = revision
         save = asyncio.ensure_future(
             self._save_entry(kind, input.name, record, sealed, kept)
         )
@@ -260,6 +284,7 @@ class RecordResourceStore(ResourceStore):
             type=input.type,
             fields=input.fields,
             sealed=sorted(sealed),
+            revision=revision,
         )
 
     async def delete_entry(self, kind: EntryKind, name: str) -> None:
@@ -298,7 +323,8 @@ class RecordResourceStore(ResourceStore):
 
     async def reveal_entry(self, kind: EntryKind, name: str) -> RevealedEntry:
         async with self._lock:
-            return await self._opened_entry(kind, name)
+            record = await self._entry_record(kind, name)
+            return await self._opened_entry(kind, name, record, metadata=False)
 
     async def _policy_of(self, name: str) -> Policy:
         check_name(POLICY, name)

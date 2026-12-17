@@ -2805,9 +2805,19 @@ async def test_source_shorthand_exposes_only_public_sources_to_policy(
             assert live.status_code == 403
             expected = {
                 "search": {"source": {"mcp": url}, "connection": "wiki"},
-                "api": {"source": {"openapi": spec}, "connection": "orders"},
+                "api": {
+                    "source": {"openapi": spec},
+                    "connection": "orders",
+                    "config": {"base_url": "https://orders.example.org/api"},
+                },
             }
-            inferred = {"/docs": {"vfs": "mcp", "connection": "wiki"}}
+            inferred = {
+                "/docs": {
+                    "vfs": "mcp",
+                    "connection": "wiki",
+                    "config": {"url": url},
+                }
+            }
             assert mounts == [inferred, inferred, None]
             assert seen == [expected] * 3
             reveal.assert_not_awaited()
@@ -2816,8 +2826,152 @@ async def test_source_shorthand_exposes_only_public_sources_to_policy(
 
 
 @pytest.mark.asyncio
-async def test_source_shorthand_rechecks_destination_after_admission(
+async def test_connection_config_pointers_bind_after_admission(tmp_path):
+    store = memory_resource_store()
+    await store.create_entry(
+        "connection",
+        EntryInput(
+            name="work",
+            type="github",
+            fields={},
+            sealed={"token": "test-credential"},
+        ),
+    )
+    await store.create_entry(
+        "vfs",
+        EntryInput(
+            name="prefs",
+            type="github",
+            fields={
+                "mount": {"owner": "acme", "repo": "tools"},
+                "cli": {"repo": "acme/tools"},
+            },
+        ),
+    )
+    app = build_app(state_root=tmp_path / "state", resource_store=store)
+    pointer = {"from": "strukto", "ref": "prefs"}
+    mount = {"connection": "work", "config": {**pointer, "key": "mount"}}
+    tool = {
+        "connection": "work",
+        "source": {"cli": "gh"},
+        "config": {**pointer, "key": "cli"},
+    }
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            made = await client.post(
+                "/v1/workspaces",
+                json={"id": "demo", "config": {"mounts": {"/repo": mount}}},
+            )
+            assert made.status_code == 201, made.text
+            live = await client.post(
+                "/v1/workspaces/demo/tools", json={"tools": {"gh": tool}}
+            )
+            assert live.status_code == 204, live.text
+            ws = app.state.registry.get("demo").runner.ws
+            assert ws.mount("/repo").vfs.config.repo == "tools"
+            assert ws.clis()["gh"].config.repo == "acme/tools"
+    finally:
+        await app.state.registry.close_all()
+
+
+@pytest.mark.asyncio
+async def test_policy_refuses_the_same_standalone_and_saved_urls(
     tmp_path, monkeypatch
+):
+    store = memory_resource_store()
+    url = "https://tools.example.org/mcp"
+    spec = "https://orders.example.org/spec"
+    base = "https://orders.example.org/api"
+    for name, kind, fields in [
+        ("wiki", "mcp", {"url": url}),
+        ("orders", "openapi", {"spec": spec, "base_url": base}),
+    ]:
+        await store.create_entry(
+            "connection",
+            EntryInput(
+                name=name,
+                type=kind,
+                fields=fields,
+                sealed={"token": "test-credential"},
+            ),
+        )
+    reveal = AsyncMock(wraps=store.reveal_entry)
+    monkeypatch.setattr(store, "reveal_entry", reveal)
+
+    class RejectURL(Policy):
+        async def pre_workspace(self, ctx: WorkspaceContext) -> Deny | None:
+            for section, key, destination in [
+                ("mounts", "url", url),
+                ("tools", "base_url", base),
+            ]:
+                blocks = ctx.config.get(section, {})
+                assert isinstance(blocks, dict)
+                for block in blocks.values():
+                    assert isinstance(block, dict)
+                    config = block.get("config", {})
+                    assert isinstance(config, dict)
+                    if config.get(key) == destination:
+                        return Deny("refused destination")
+            return None
+
+    app = build_app(
+        state_root=tmp_path / "state",
+        resource_store=store,
+        policies=[RejectURL()],
+    )
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            route = "/v1/workspaces"
+            pointer = {"from": "strukto", "ref": "prefs", "key": "settings"}
+            for mount in [
+                {"vfs": "mcp", "config": {"url": url}},
+                {"vfs": "mcp", "connection": "wiki"},
+                {"connection": "wiki"},
+                {"connection": "wiki", "config": pointer},
+            ]:
+                body = {"config": {"mounts": {"/docs": mount}}}
+                assert (await client.post(route, json=body)).status_code == 403
+            made = await client.post(route, json=_minimal_config())
+            live = f"{route}/{made.json()['id']}/tools"
+            for api in [
+                {"source": {"openapi": spec}, "config": {"base_url": base}},
+                {"source": {"openapi": spec}, "connection": "orders"},
+                {"source": "openapi", "connection": "orders"},
+                {
+                    "source": {"openapi": pointer},
+                    "connection": "orders",
+                    "config": pointer,
+                },
+            ]:
+                tools = {"api": api}
+                body = _minimal_config()
+                body["config"]["tools"] = tools
+                assert (await client.post(route, json=body)).status_code == 403
+                added = await client.post(live, json={"tools": tools})
+                assert added.status_code == 403
+            changed = {
+                "source": "openapi",
+                "connection": "orders",
+                "config": {"base_url": url},
+            }
+            body = _minimal_config()
+            body["config"]["tools"] = {"api": changed}
+            refused = await client.post(f"{route}?explain=true", json=body)
+            assert refused.status_code == 400
+            assert "unsupported connection setting" in refused.text
+            reveal.assert_not_awaited()
+    finally:
+        await app.state.registry.close_all()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("explicit", [False, True])
+async def test_connection_rechecks_destination_after_admission(
+    tmp_path, monkeypatch, explicit
 ):
     store = memory_resource_store()
     spec = "https://orders.example.org/spec"
@@ -2844,7 +2998,10 @@ async def test_source_shorthand_rechecks_destination_after_admission(
     app = build_app(state_root=tmp_path / "state", resource_store=store)
     body = _minimal_config()
     body["config"]["tools"] = {
-        "api": {"source": "openapi", "connection": "orders"}
+        "api": {
+            "source": {"openapi": spec} if explicit else "openapi",
+            "connection": "orders",
+        }
     }
     try:
         async with AsyncClient(

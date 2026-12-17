@@ -57,6 +57,7 @@ import {
 } from './env.ts'
 import { HttpError } from './errors.ts'
 import { RequestTable } from './requests.ts'
+import type { WorkerConnections } from './workers/connections.ts'
 import { mirageHome } from './paths.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 
@@ -119,13 +120,13 @@ export class WorkspaceEntry {
 
   /** A clone inherits only the credentials its overrides keep. */
   inheritConnections(
-    source: WorkspaceEntry,
+    mounts: ReadonlyMap<string, string>,
+    captured: ReadonlyMap<string, string>,
     override: { mounts?: Record<string, unknown>; tools?: Record<string, unknown> } | null,
   ): void {
     const replaced = new Set(Object.keys(override?.mounts ?? {}).map((key) => normDir(key)))
-    for (const [key, ref] of source.mountConnections)
-      if (!replaced.has(key)) this.mountConnections.set(key, ref)
-    for (const [key, ref] of source.toolConnections)
+    for (const [key, ref] of mounts) if (!replaced.has(key)) this.mountConnections.set(key, ref)
+    for (const [key, ref] of captured)
       if (!Object.hasOwn(override?.tools ?? {}, key)) this.toolConnections.set(key, ref)
   }
 
@@ -318,6 +319,7 @@ class Programs {
 export class WorkspaceRegistry {
   readonly jobs = new RequestTable()
   private entries = new Map<string, WorkspaceEntry>()
+  workerConnections?: WorkerConnections
   private readonly binding = new Map<string, number>()
   private readonly deletingConnections = new Set<string>()
   private readonly removals = new Map<string, Promise<WorkspaceEntry>>()
@@ -619,6 +621,22 @@ export class WorkspaceRegistry {
     return record === null ? null : (record.config as Record<string, JsonValue>)
   }
 
+  private *liveConnections(account: string | null): Iterable<[string, string]> {
+    for (const [id, entry] of this.entries) {
+      if (this.visible(id, account) === null) continue
+      const names = new Set([...entry.mountConnections.values(), ...entry.toolConnections.values()])
+      for (const name of names) yield [name, id]
+    }
+  }
+
+  private async publishConnections(): Promise<void> {
+    await this.workerConnections?.publish(
+      this.binding.keys(),
+      this.deletingConnections,
+      this.liveConnections(null),
+    )
+  }
+
   /** Allow concurrent bindings but isolate deletion until registration finishes. */
   async changingConnections<T>(
     names: readonly string[],
@@ -635,7 +653,19 @@ export class WorkspaceRegistry {
       if (deleting) this.deletingConnections.add(name)
       else this.binding.set(name, (this.binding.get(name) ?? 0) + 1)
     }
+    const workers = names.length && !this.accountsRequired ? this.workerConnections : undefined
     try {
+      if (workers) {
+        await this.publishConnections()
+        for (const peer of await workers.peers()) {
+          if (
+            names.some(
+              (name) => peer.deleting.includes(name) || (deleting && peer.binding.includes(name)),
+            )
+          )
+            throw new HttpError('conflict', 'connection change in progress')
+        }
+      }
       return await run()
     } finally {
       for (const name of names) {
@@ -646,6 +676,7 @@ export class WorkspaceRegistry {
           else this.binding.delete(name)
         }
       }
+      if (workers) await this.publishConnections()
     }
   }
 
@@ -663,10 +694,11 @@ export class WorkspaceRegistry {
         for (const ref of connectionRefs(config)) add(id, ref)
       }
     }
-    for (const [id, entry] of this.entries) {
-      if (this.visible(id, account) === null) continue
-      for (const ref of entry.mountConnections.values()) add(id, ref)
-      for (const ref of entry.toolConnections.values()) add(id, ref)
+    for (const [ref, id] of this.liveConnections(account)) add(id, ref)
+    if (this.workerConnections && account === null && !this.accountsRequired) {
+      for (const peer of await this.workerConnections.peers()) {
+        for (const [ref, id] of peer.live) add(id, ref)
+      }
     }
     return new Map(Array.from(usage, ([name, ids]) => [name, [...ids].sort(compareCodePoints)]))
   }
@@ -825,6 +857,7 @@ export class WorkspaceRegistry {
       this.removals.delete(entry.id)
       this.entries.delete(entry.id)
       if (this.entries.size === 0) this.startIdleTimer()
+      if (entry.mountConnections.size || entry.toolConnections.size) await this.publishConnections()
     }
     return entry
   }
@@ -858,6 +891,7 @@ export class WorkspaceRegistry {
     } finally {
       this.removals.delete(entry.id)
       if (this.entries.size === 0) this.startIdleTimer()
+      if (entry.mountConnections.size || entry.toolConnections.size) await this.publishConnections()
     }
     return entry
   }

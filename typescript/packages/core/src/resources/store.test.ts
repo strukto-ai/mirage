@@ -114,6 +114,26 @@ describe('RecordResourceStore', () => {
     await expect(s.listEntries('connection')).rejects.toThrow('sealed connection fields')
   })
 
+  it('allows repair after a failed delete without revealing a broken app', async () => {
+    const records = new MemoryRecords()
+    const s = store(records)
+    const fields = { 'app.app_id': 7, 'app.installation_id': 42 }
+    const work = { name: 'work', type: 'github', fields }
+    await s.createEntry('connection', { ...work, sealed: { 'app.private_key': 'old' } })
+    vi.spyOn(records, 'remove').mockRejectedValueOnce(new Error('disk error'))
+    await expect(s.deleteEntry('connection', 'work')).rejects.toThrow('disk error')
+    const current = await s.getEntry('connection', 'work')
+    expect(current.fields).toEqual(fields)
+    expect(current.sealed).toEqual([])
+    await expect(s.revealEntry('connection', 'work')).rejects.toThrow('GitHub App credentials')
+    await expect(s.updateEntry('connection', work)).rejects.toThrow('GitHub App credentials')
+    const sealed = { 'app.private_key': 'new' }
+    const repair = { ...work, sealed, expectedRevision: current.revision ?? '' }
+    await s.updateEntry('connection', repair)
+    await expect(s.updateEntry('connection', repair)).rejects.toThrow('changed during update')
+    expect((await s.revealEntry('connection', 'work')).sealed).toEqual(sealed)
+  })
+
   it('brings a deleted entry back without its secret', async () => {
     const s = store()
     await s.createEntry('vfs', GITHUB)
