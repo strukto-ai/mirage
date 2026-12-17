@@ -20,6 +20,9 @@ office-catalog = []
 
 [dependencies]
 blake2 = { version = "0.11", default-features = false }
+# Codex's tool search: its BM25 scorer and the stemmer and word breaks of its
+# tokenizer, at the versions Codex locks.
+bm25 = { version = "=2.3.2", default-features = false }
 brotli = { version = "9.1.3", optional = true }
 byteorder = "1.5"
 encoding_rs = "0.8.35"
@@ -42,13 +45,17 @@ num-traits.workspace = true
 pulldown-cmark = { version = "0.13.6", default-features = false, optional = true }
 regex-automata.workspace = true
 regex-syntax.workspace = true
+rust-stemmers = "=1.2.0"
 sha1.workspace = true
 sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 similar = { version = "3.2.0", default-features = false, features = ["std", "text"] }
+unicode-segmentation = "=1.12.0"
 
 [dev-dependencies]
+# Its default tokenizer, Codex's own, which the tests hold the search to.
+bm25 = "=2.3.2"
 bzip2 = "0.6.1"
 grep-matcher.workspace = true
 

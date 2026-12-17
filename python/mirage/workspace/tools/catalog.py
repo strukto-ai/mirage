@@ -145,7 +145,6 @@ def search_tools(
         cli = mcp = code_mode = True
     rows: dict[str, ToolMatch] = {}
     documents = {}
-    exact = []
     for entry in entries:
         row: ToolMatch = {
             "source": entry.source,
@@ -168,9 +167,5 @@ def search_tools(
             names.append(entry.cli)
         key = "\n".join([entry.source, *dict.fromkeys(names)])
         rows[key] = row
-        if query in names:
-            exact.append(row)
-        else:
-            documents[key] = replace(entry.fn, name=key)
-    ranked = rank(documents, query)
-    return (exact + [rows[fn.name] for fn in ranked])[:limit]
+        documents[key] = replace(entry.fn, name=key)
+    return [rows[key] for key in rank(documents, query)[:limit]]

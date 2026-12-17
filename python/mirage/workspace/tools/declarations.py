@@ -17,11 +17,23 @@ import re
 from collections.abc import Mapping
 from typing import Protocol
 
+from mirage.commands.cli.mcp.types import MCPTool
 from mirage.core.render.json import ecma_json_text
 from mirage.types import JsonValue
 
 _LIMIT = 16_384
 _NODES = 512
+
+
+def identifier(*parts: str) -> str:
+    """The parts joined by ``__`` as one identifier of Python and of
+    JavaScript: every other character reads ``_``.
+
+    Args:
+        *parts (str): the name's parts, such as a CLI and its verbs.
+    """
+    joined = "__".join(re.sub(r"[^0-9A-Za-z_]", "_", part) for part in parts)
+    return f"_{joined}" if joined[:1].isdigit() else joined
 
 
 class Operation(Protocol):
@@ -41,6 +53,12 @@ class Operation(Protocol):
 
     @property
     def words(self) -> tuple[str, ...]: ...
+
+    @property
+    def tool(self) -> MCPTool | None: ...
+
+    @property
+    def source_name(self) -> str | None: ...
 
 
 def _literal(value: JsonValue) -> str:

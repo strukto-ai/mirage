@@ -46,7 +46,8 @@ import { allowed } from '../documentation/render.ts'
 import { contextWords, readLine } from '../executor/command/reading.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
-import { MCP_TOOL_NAMES, TOOL_NAMES } from './constants.ts'
+import { MCP_TOOL_NAMES, PREFIX, TOOL_NAMES } from './constants.ts'
+import { identifier } from './declarations.ts'
 import { catalog, definitions, search } from './search.ts'
 import { toolName } from './registry.ts'
 import type { Activity } from '../../utils/activity.ts'
@@ -57,9 +58,6 @@ const DEC = new TextDecoder()
 
 /** The one property of a subcommand whose arguments no schema states: its words as typed. */
 export const WORDS_KEY = 'args'
-
-/** Prefix for generated names and disambiguated MCP tools. */
-export const PREFIX = 'mcp'
 
 const WORDS_SCHEMA: Readonly<Record<string, JsonValue>> = {
   type: 'object',
@@ -142,15 +140,6 @@ export class ToolFunction {
     const opening = this.opening === null ? this.words : this.opening(given)
     return [...opening, ...this.lower(given)]
   }
-}
-
-/**
- * The parts joined by `__` as one identifier of Python and of JavaScript:
- * every other character reads `_`. Mirrors Python's `identifier`.
- */
-export function identifier(...parts: string[]): string {
-  const joined = parts.map((part) => part.replace(/[^0-9A-Za-z_]/g, '_')).join('__')
-  return /^[0-9]/.test(joined) ? `_${joined}` : joined
 }
 
 function word(kind: FlagKind, option: string, value: JsonValue): string {

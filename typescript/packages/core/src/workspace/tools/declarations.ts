@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { MCPTool } from '../../commands/cli/mcp/types.ts'
 import type { JsonObject, JsonValue } from '../../types.ts'
 import { isRecord } from '../../utils/records.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
@@ -20,6 +21,15 @@ const LIMIT = 16_384
 const NODES = 512
 const ENC = new TextEncoder()
 
+/**
+ * The parts joined by `__` as one identifier of Python and of JavaScript:
+ * every other character reads `_`. Mirrors Python's `identifier`.
+ */
+export function identifier(...parts: string[]): string {
+  const joined = parts.map((part) => part.replace(/[^0-9A-Za-z_]/g, '_')).join('__')
+  return /^[0-9]/.test(joined) ? `_${joined}` : joined
+}
+
 export interface Operation {
   readonly name: string
   readonly description: string
@@ -27,6 +37,10 @@ export interface Operation {
   readonly definition: Readonly<Record<string, JsonValue>> | undefined
   /** The command words that run it, the first naming the source it belongs to. */
   readonly words: readonly string[]
+  /** The tool as its MCP server lists it, for a tool an MCP server serves. */
+  readonly tool?: MCPTool | undefined
+  /** The source key that qualifies its name. */
+  readonly sourceName?: string | undefined
 }
 
 function literal(value: unknown): string {

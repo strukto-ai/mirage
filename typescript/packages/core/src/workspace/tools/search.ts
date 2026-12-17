@@ -12,11 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { openStreamSync } from '../../rs/stream.ts'
 import { FunctionError } from '../../runtime/errors.ts'
 import type { JsonValue } from '../../types.ts'
+import { isRecord } from '../../utils/records.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
-import { SEARCH_LIMIT } from './constants.ts'
-import { declaration, type Operation } from './declarations.ts'
+import { PREFIX, SEARCH_LIMIT } from './constants.ts'
+import { declaration, identifier, type Operation } from './declarations.ts'
+
+const DEC = new TextDecoder()
 
 export const SEARCH_DESCRIPTION = [
   'Use `await tools.tool_search({query: "..."})` to rank tools.',
@@ -46,114 +50,89 @@ export function catalog(functions: ReadonlyMap<string, Operation>): JsonValue[] 
   return entries
 }
 
-/**
- * A word's plural folded to its singular, by Harman's S-stemmer, so a search
- * for `item` finds `list_items`: `ies` to `y`, `es` to `e` and a final `s`
- * dropped, each where its rule allows.
- */
-function stem(word: string): string {
-  if (Array.from(word).length <= 3) return word
-  if (word.endsWith('ies') && !word.endsWith('eies') && !word.endsWith('aies'))
-    return word.slice(0, -3) + 'y'
-  if (word.endsWith('es') && !['aes', 'ees', 'oes'].some((end) => word.endsWith(end)))
-    return word.slice(0, -1)
-  if (word.endsWith('s') && !word.endsWith('us') && !word.endsWith('ss')) return word.slice(0, -1)
-  return word
+function part(text: string): string[] {
+  const trimmed = text.trim()
+  return trimmed ? [trimmed] : []
 }
 
-/**
- * Each word of `text`, lower-cased and stemmed, and after a word that camelCase
- * or an acronym joins, its parts, split as a command name splits them:
- * `listObservations` reads `listobservations list observations`, and `OAuth`
- * still matches `oauth`.
- */
-function terms(text: string): string[] {
-  const found: string[] = []
-  for (const word of text.match(/[\p{L}\p{N}_]+/gu) ?? []) {
-    const parts = word
-      .replace(/(?<=[a-z0-9])(?=[A-Z])/g, ' ')
-      .replace(/(?<=[A-Z])(?=[A-Z][a-z]{2})/g, ' ')
-      .toLowerCase()
-      .split(' ')
-    found.push(stem(word.toLowerCase()))
-    if (parts.length > 1) found.push(...parts.map(stem))
-  }
-  return found
-}
-
-function schemaTerms(schema: Readonly<Record<string, JsonValue>>, depth = 0): string[] {
+function schemaParts(schema: Readonly<Record<string, JsonValue>>, depth = 0): string[] {
   if (depth > 16) return []
-  const words = typeof schema.description === 'string' ? terms(schema.description) : []
+  const parts = typeof schema.description === 'string' ? part(schema.description) : []
   const props = schema.properties
-  if (props && typeof props === 'object' && !Array.isArray(props)) {
+  if (isRecord(props)) {
     for (const [key, value] of Object.entries(props)) {
-      words.push(...terms(key))
-      if (value && typeof value === 'object' && !Array.isArray(value))
-        words.push(...schemaTerms(value, depth + 1))
+      parts.push(...part(key))
+      if (isRecord(value)) parts.push(...schemaParts(value, depth + 1))
     }
   }
-  const items = schema.items
-  if (items && typeof items === 'object' && !Array.isArray(items))
-    words.push(...schemaTerms(items, depth + 1))
+  if (isRecord(schema.items)) parts.push(...schemaParts(schema.items, depth + 1))
   const branches = schema.anyOf
   if (Array.isArray(branches)) {
     for (const branch of branches) {
-      if (branch && typeof branch === 'object' && !Array.isArray(branch))
-        words.push(...schemaTerms(branch, depth + 1))
+      if (isRecord(branch)) parts.push(...schemaParts(branch, depth + 1))
     }
   }
-  return words
-}
-
-function documentTerms(fn: Operation): Map<string, number> {
-  const name = fn.name.replace(/^mcp__/, '')
-  const named = terms(name.replaceAll('__', ' ') + ' ' + name.replaceAll('_', ' '))
-  const head = fn.words[0]
-  const source = head === undefined ? [] : terms(head)
-  const words = [
-    ...named,
-    ...(source.every((word) => named.includes(word)) ? [] : source),
-    ...terms(fn.description),
-    ...schemaTerms(fn.inputSchema),
-  ]
-  const counts = new Map<string, number>()
-  for (const word of words) counts.set(word, (counts.get(word) ?? 0) + 1)
-  return counts
+  return parts
 }
 
 /**
- * BM25 over the text Codex's tool search reads (each name, the name with
- * spaces, the source it belongs to, its description and its schema's property
- * names and descriptions), plurals folded, an exact name first.
+ * The text Codex's tool search ranks a tool by. An MCP server's tool reads as
+ * Codex reads an MCP tool: its qualified name, the name it is called by, the
+ * server's own name for it, its source, title and description and the names of
+ * its arguments. Any other tool reads as Codex reads a function: its name, the
+ * name with spaces for underscores, its description and each description and
+ * property name in its schema. Mirrors Python's `search_text`.
  */
-export function rank(functions: ReadonlyMap<string, Operation>, query: string): Operation[] {
-  const exact = functions.get(query)
-  if (exact) return [exact]
-  const words = new Set(terms(query))
-  if (!words.size || !functions.size) return []
-  const docs = [...functions.values()].map((fn) => {
-    const counts = documentTerms(fn)
-    return { fn, counts, size: [...counts.values()].reduce((a, b) => a + b, 0) }
-  })
-  const average = docs.reduce((n, doc) => n + doc.size, 0) / docs.length || 1
-  const weights = new Map<string, number>()
-  for (const word of words) {
-    const count = docs.filter((doc) => doc.counts.has(word)).length
-    weights.set(word, Math.log((docs.length + 1) / (count + 0.5)))
+export function searchText(fn: Operation): string {
+  const tool = fn.tool
+  if (tool === undefined) {
+    return [
+      ...part(fn.name),
+      ...part(fn.name.replaceAll('_', ' ')),
+      ...part(fn.description),
+      ...schemaParts(fn.inputSchema),
+    ].join(' ')
   }
-  return docs
-    .map(({ fn, counts, size }) => {
-      const length = 1.2 * (0.25 + (0.75 * size) / average)
-      let score = 0
-      for (const [word, weight] of weights) {
-        const count = counts.get(word) ?? 0
-        score += (weight * count) / (count + length)
-      }
-      return { fn, score }
-    })
-    .filter((hit) => hit.score > 0)
-    .sort((a, b) => b.score - a.score || compareCodePoints(a.fn.name, b.fn.name))
-    .map((hit) => hit.fn)
+  const source = fn.sourceName ?? fn.words[0] ?? ''
+  const title = tool.definition?.title
+  const props = tool.inputSchema.properties
+  return [
+    identifier(PREFIX, source, tool.name),
+    fn.name,
+    tool.name,
+    source,
+    ...(typeof title === 'string' ? part(title) : []),
+    ...part(tool.description),
+    ...(isRecord(props) ? Object.keys(props).sort(compareCodePoints) : []),
+  ].join(' ')
+}
+
+/** Each lone surrogate as U+FFFD, so the text crosses to the stream as JSON. */
+function wellFormed(text: string): string {
+  return text.replace(
+    /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g,
+    '�',
+  )
+}
+
+/**
+ * The keys of the tools whose search text holds a word of the query, best
+ * first, as Codex's tool search ranks them: BM25 over each `searchText`, its
+ * words lower-cased, split at Unicode word boundaries, stemmed in English and
+ * common words skipped. Equal scores keep key order.
+ */
+export function rank(functions: ReadonlyMap<string, Operation>, query: string): string[] {
+  const entries = [...functions].sort(([a], [b]) => compareCodePoints(a, b))
+  const stream = openStreamSync('tool_search', {
+    documents: entries.map(([, fn]) => wellFormed(searchText(fn))),
+    query: wellFormed(query),
+  })
+  try {
+    const ranked = JSON.parse(DEC.decode(stream.finish())) as number[]
+    return ranked.flatMap((index) => entries[index]?.[0] ?? [])
+  } finally {
+    stream.close()
+  }
 }
 
 /**
@@ -182,7 +161,9 @@ function ranked(
   } catch (error) {
     throw new FunctionError('tool_search', `tool_search: ${(error as Error).message}`)
   }
-  return rank(functions, query).slice(0, limit)
+  return rank(functions, query)
+    .slice(0, limit)
+    .flatMap((key) => functions.get(key) ?? [])
 }
 
 /** Find tools for a Codex JavaScript program, each answered as the declaration ALL_TOOLS gives it. */

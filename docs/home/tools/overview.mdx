@@ -149,10 +149,13 @@ call from the agent.
 ## Search
 
 Code Mode, Mirage's MCP server, the SDKs, the `mirage` CLI and HTTP all
-share one search. It ranks operations by their names,
-descriptions and parameters, folds plurals (`item` finds `list_items`),
-and returns 8 matches unless asked for 1 to 100. A query that is an
-operation's exact name returns that operation alone.
+share one search, ranked as Codex's tool search ranks: BM25 over each
+operation's names, description and parameters. Words are stemmed in
+English (`items` finds `item`) and common words such as `the` are
+skipped. A name joined by `_` or by capitals, such as `list_items` or
+`listItems`, is one word; an operation from a spec or a script also
+reads its name with `_` as spaces. A search returns 8 matches unless
+asked for 1 to 100.
 
 | Where | Search |
 | --- | --- |
