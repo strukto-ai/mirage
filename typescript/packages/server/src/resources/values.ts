@@ -76,13 +76,14 @@ function textOf(value: JsonValue): string {
 }
 
 /**
- * One field's value checked against its type. A string field of a VFS, CLI
- * or runtime may instead point at a store; a store's own keys come from no
- * other store.
+ * Check one field against its type. A connection can reference a host
+ * secret only for a credential, never for its destination.
  */
 export function valueOf(kind: EntryKind, field: Field, raw: unknown, at: string): JsonValue {
   const bad = (what: string) => invalid(`${at} must be ${what}`)
-  if (isPointer(raw) && kind !== 'store' && field.type === 'string') {
+  if (kind === 'connection' && field.secret && field.type === 'string' && isPointer(raw))
+    return { ...raw }
+  if (isPointer(raw) && kind !== 'store' && kind !== 'connection' && field.type === 'string') {
     if (raw.from === STRUKTO) throw bad('a value or a secret store')
     if (field.options !== undefined) throw bad(`one of ${field.options.join(', ')}`)
     const ref = raw.ref?.trim() ?? ''
@@ -125,13 +126,14 @@ function checkRules(
     }
     if (parsed?.protocol !== 'https:') throw invalid("url must be the MCP server's https URL")
   }
-  // GitHub authenticates with a token or as an App, never both: no one
-  // field is required, so the rule is the pair's. A mount may name neither
-  // to read a public repository; gh needs a login.
-  if ((kind === 'vfs' && type === 'github') || (kind === 'tool' && type === 'gh')) {
+  // GitHub accepts a token or an App. Only a mount may read anonymously.
+  if (
+    ((kind === 'vfs' || kind === 'connection') && type === 'github') ||
+    (kind === 'tool' && type === 'gh')
+  ) {
     const token = given.has('token')
     const app = [...given].some((name) => name.startsWith('app.'))
-    const required = kind === 'tool'
+    const required = kind !== 'vfs'
     const quantity = required ? 'exactly' : 'at most'
     if (token && app) throw invalid(`${type} takes ${quantity} one of token or app; got both`)
     if (required && !token && !app) {
@@ -167,7 +169,7 @@ export function checkValues(
       )
     }
     const value = valueOf(kind, field, raw, name)
-    if (field.secret && !isPointer(value)) sealed[name] = value
+    if (field.secret && (kind === 'connection' || !isPointer(value))) sealed[name] = value
     else config[name] = value
   }
   const given = new Set([...Object.keys(config), ...Object.keys(sealed), ...kept])

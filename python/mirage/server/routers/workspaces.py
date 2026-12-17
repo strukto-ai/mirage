@@ -18,7 +18,7 @@ import io
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Coroutine
+from collections.abc import AsyncIterator, Coroutine, Iterable
 from contextlib import asynccontextmanager
 from typing import Any, TypeVar
 from urllib.parse import quote
@@ -37,14 +37,18 @@ from mirage.config import (
     discover_tools,
     resolve_secrets,
 )
+from mirage.connections.bindings import mount_target, tool_target
+from mirage.connections.types import Connection
 from mirage.io.network import NetworkRule, run_with_network
 from mirage.policy.base import Policy
 from mirage.policy.errors import PolicyDenied, PolicyError
 from mirage.policy.profile import SessionProfile
+from mirage.resources.constants import STRUKTO
 from mirage.resources.errors import ResourceError
-from mirage.resources.refs import secret_refs
+from mirage.resources.refs import connection_refs, secret_refs
 from mirage.secrets.config import SecretSource
 from mirage.secrets.errors import SecretsError
+from mirage.secrets.sources import is_config_pointer
 from mirage.server.clone import (
     build_override_mounts,
     clone_workspace_with_override,
@@ -83,7 +87,11 @@ from mirage.server.registry import (
     WorkspaceRegistry,
 )
 from mirage.server.resources.policies import with_policies
-from mirage.server.resources.strukto import open_entries, with_entries
+from mirage.server.resources.strukto import (
+    open_connections,
+    open_entries,
+    with_entries,
+)
 from mirage.server.routers.templates import (
     NO_WORKSPACE_ID,
     require_one_account,
@@ -359,6 +367,7 @@ async def _construct(
     ceilings: Ceilings,
     *,
     ephemeral: bool = False,
+    connections: dict[str, Connection] | None = None,
 ) -> Workspace:
     """Build a workspace from its config, on the loop that awaits this:
     its secrets are read, its mounts and machines constructed and their
@@ -374,6 +383,7 @@ async def _construct(
 
     Args:
         config (WorkspaceConfig): the posted config.
+        connections (dict[str, Connection] | None): credentials for named bindings.
         rule (NetworkRule | None): the network the workspace is held to.
         workspace_id (str): the id it is created under.
         state_root (str): where the default disk store keeps its state.
@@ -389,10 +399,14 @@ async def _construct(
     """
     if ephemeral:
         config = config.model_copy(update={"store": None})
-    resolved = await run_with_network(rule, resolve_secrets(config))
+    resolved = await run_with_network(
+        rule, resolve_secrets(config, connections=connections)
+    )
     kwargs = resolved.to_workspace_kwargs(
         discovered=await run_with_network(rule, discover_tools(resolved))
     )
+    # Live registrations must reopen managed accounts after their own admission.
+    kwargs.pop("connections", None)
     kwargs["workspace_id"] = workspace_id
     kwargs["daemon_id"] = daemon_id
     kwargs["ceilings"] = ceilings
@@ -498,13 +512,96 @@ def _refuse_id(workspace_id: str | None) -> None:
         )
 
 
+async def _connection_view(
+    request: Request, config: dict[str, Any], *, stopped: bool = False
+) -> tuple[dict[str, Any], dict[str, dict[str, str]]]:
+    """Expand public destinations for policy and stopped workspace details.
+
+    Args:
+        request (Request): the caller and resource store.
+        config (dict[str, Any]): the unexpanded workspace or live tools.
+        stopped (bool): show just the mounts, even if a connection is gone.
+    """
+    targets: dict[str, dict[str, str]] = {}
+    view = config.copy()
+    store = request.app.state.resources
+    if stopped and request.app.state.registry.accounts_required:
+        return view, targets
+    for section in ("mounts",) if stopped else ("mounts", "tools"):
+        blocks = config.get(section)
+        if not isinstance(blocks, dict):
+            continue
+        expanded = {}
+        for key, block in blocks.items():
+            if not isinstance(block, dict):
+                continue
+            name = block.get("connection")
+            if not isinstance(name, str):
+                continue
+            if stopped and block.get("vfs") is not None:
+                continue
+            require_one_account(request)
+            try:
+                if name not in targets:
+                    targets[name] = await store.connection_target(name)
+                fields = targets[name]
+                options = block.get("config", {})
+                deferred = (
+                    options.get("from") == STRUKTO
+                    and options.get("ref")
+                    and is_config_pointer(options)
+                )
+                settings = {} if deferred else options
+                if section == "mounts":
+                    target = mount_target(
+                        name,
+                        fields["type"],
+                        fields,
+                        block.get("vfs"),
+                        settings,
+                    )
+                else:
+                    source = block["source"]
+                    if isinstance(source, dict):
+                        for kind in ("mcp", "openapi"):
+                            if isinstance(source.get(kind), dict):
+                                source = kind
+                                break
+                    target = tool_target(
+                        name, fields["type"], fields, source, settings
+                    )
+                if deferred:
+                    target["config"].update(options)
+                if not target["config"] and "config" not in block:
+                    del target["config"]
+                expanded[key] = {**block, **target}
+            except (ResourceError, ValueError) as exc:
+                if stopped:
+                    logger.debug(
+                        "mirage: a stopped mount's connection could not be read: %s",
+                        exc,
+                    )
+                    continue
+                if isinstance(exc, ResourceError):
+                    if exc.code == "not_found":
+                        raise HttpError(
+                            ErrorCode.INVALID_REQUEST,
+                            f"unknown connection {name!r}",
+                        ) from exc
+                    raise store_refusal(exc) from exc
+                raise loader_error(exc) from exc
+        if expanded:
+            view[section] = {**blocks, **expanded}
+    return view, targets
+
+
 async def _admit(request: Request, config: dict[str, Any]) -> None:
     """Refuse a workspace the server's policies refuse, before any of it
     is built or any secret it names is read.
 
     Args:
         request (Request): the request, for the registry and its account.
-        config (dict[str, Any]): the config as the caller wrote it.
+        config (dict[str, Any]): the public connection view or a clone/load override.
 
     Raises:
         HttpError: 403 with the refusal's reason.
@@ -581,8 +678,11 @@ async def template_config(
 
 
 async def _with_saved(
-    request: Request, config: WorkspaceConfig, written: dict[str, Any]
-) -> WorkspaceConfig:
+    request: Request,
+    config: WorkspaceConfig,
+    written: dict[str, Any],
+    targets: dict[str, dict[str, str]],
+) -> tuple[WorkspaceConfig, dict[str, Connection]]:
     """The config a create builds, with the saved entries its pointers
     name filled in and each policy script that names a saved policy given
     its source; after the digest and the policies, which judge the config
@@ -592,6 +692,7 @@ async def _with_saved(
         request (Request): the HTTP request, for the app's store.
         config (WorkspaceConfig): the checked config.
         written (dict[str, Any]): the config as written.
+        targets (dict[str, dict[str, str]]): destinations policy admitted.
 
     Raises:
         HttpError: 501 for pointers on a server of many accounts, 400
@@ -606,10 +707,14 @@ async def _with_saved(
             if request.app.state.registry.accounts_required
             else await with_policies(store, written)
         )
-        if not refs:
-            return config if named is written else check_config(named)
-        require_one_account(request)
-        return await with_entries(store, named, refs)
+        bindings = connection_refs(written)
+        if refs or bindings:
+            require_one_account(request)
+        if refs:
+            config = await with_entries(store, named, refs)
+        elif named is not written:
+            config = check_config(named)
+        return config, await open_connections(store, bindings, targets)
     except ResourceError as e:
         raise store_refusal(e) from e
 
@@ -645,7 +750,10 @@ async def open_workspace(
     """
     registry: WorkspaceRegistry = request.app.state.registry
     digest = config_digest(config)
-    async with registry.creating(wid, digest) as admitted:
+    async with (
+        registry.creating(wid, digest) as admitted,
+        registry.changing_connections(connection_refs(written)),
+    ):
         if not admitted:
             raise HttpError(
                 ErrorCode.ALREADY_EXISTS, "workspace id already exists"
@@ -663,15 +771,22 @@ async def open_workspace(
                 )
             response.status_code = 200
             return held
-        await _admit(request, written)
-        built = await _with_saved(request, config, written)
+        view, targets = await _connection_view(request, written)
+        await _admit(request, view)
+        try:
+            rule = registry.rule_for(config.network)
+        except ValueError as exc:
+            raise refused_build(exc, "config could not be built") from exc
+        built, connections = await run_with_network(
+            rule, _with_saved(request, config, written, targets)
+        )
         async with _claimed(request, wid, ephemeral=ephemeral):
             try:
                 state_root = request.app.state.state_root
                 runner = await WorkspaceRunner.build(
                     _construct(
                         built,
-                        registry.rule_for(config.network),
+                        rule,
                         wid,
                         str(state_root),
                         (
@@ -682,6 +797,7 @@ async def open_workspace(
                         registry.max_sessions,
                         registry.ceilings,
                         ephemeral=ephemeral,
+                        connections=connections,
                     )
                 )
             except (
@@ -728,6 +844,7 @@ async def open_workspace(
                     owner=request.state.account,
                     ephemeral=ephemeral,
                 )
+                entry.track_connections(written)
                 if not ephemeral:
                     entry.config_digest = digest
             except ValueError as e:
@@ -772,7 +889,8 @@ async def create_workspace(
     registry = request.app.state.registry
     config, written = await _config_of(req, request)
     if explain:
-        said = await registry.explanation(written, request.state.account)
+        view, _ = await _connection_view(request, written)
+        said = await registry.explanation(view, request.state.account)
         return JSONResponse(content=explanation_to_dict(said))
     # The registry id and the state-store scope must be the same identity,
     # so resolve it before construction: explicit REST id, then the
@@ -823,7 +941,9 @@ async def get_workspace(
         kept = await _kept(request, workspace_id)
         if kept is None:
             raise HttpError(ErrorCode.NOT_FOUND, "workspace not found")
-        return make_stopped_detail(workspace_id, *kept)
+        config, created_at = kept
+        view, _ = await _connection_view(request, config, stopped=True)
+        return make_stopped_detail(workspace_id, view, created_at)
     # A workspace being deleted keeps its id until the deletion is done,
     # but its runner has stopped answering: it is gone to a reader.
     if registry.removing(workspace_id):
@@ -1048,32 +1168,43 @@ async def _install_workspace_tools(
         )
     except ValueError as exc:
         raise loader_error(exc) from exc
-    await _admit(request, written)
-    secrets: dict[str, SecretSource] = {}
-    refs = secret_refs(written)
-    if refs:
-        require_one_account(request)
-        try:
-            inlined, secrets = await open_entries(
-                request.app.state.resources, written, refs
+    bindings = connection_refs(written)
+    registry: WorkspaceRegistry = request.app.state.registry
+    async with registry.changing_connections(bindings):
+        view, targets = await _connection_view(request, written)
+        await _admit(request, view)
+        secrets: dict[str, SecretSource] = {}
+        refs = secret_refs(written)
+        connections: dict[str, Connection] = {}
+        if refs or bindings:
+            require_one_account(request)
+            store = request.app.state.resources
+            try:
+                if refs:
+                    inlined, secrets = await open_entries(store, written, refs)
+                    tools = AddToolsRequest.model_validate(inlined).tools
+                connections = await run_with_network(
+                    ws.registry.network,
+                    open_connections(store, bindings, targets),
+                )
+            except ValidationError as exc:
+                raise loader_error(exc) from exc
+            except ResourceError as exc:
+                raise store_refusal(exc) from exc
+        if not entry.accepting_jobs:
+            raise HttpError(ErrorCode.NOT_FOUND, "workspace not found")
+
+        async def add() -> None:
+            await run_with_network(
+                ws.registry.network,
+                ws.add_tools(tools, secrets=secrets, connections=connections),
             )
-            tools = AddToolsRequest.model_validate(inlined).tools
-        except ValidationError as exc:
-            raise loader_error(exc) from exc
-        except ResourceError as exc:
-            raise store_refusal(exc) from exc
-    if not entry.accepting_jobs:
-        raise HttpError(ErrorCode.NOT_FOUND, "workspace not found")
+            entry.track_connections(written)
 
-    async def add() -> None:
-        await run_with_network(
-            ws.registry.network, ws.add_tools(tools, secrets=secrets)
-        )
-
-    try:
-        await entry.runner.call(add())
-    except Exception as exc:
-        raise refused_build(exc, "tools could not be added") from exc
+        try:
+            await entry.runner.call(add())
+        except Exception as exc:
+            raise refused_build(exc, "tools could not be added") from exc
 
 
 @router.delete(
@@ -1107,12 +1238,29 @@ async def remove_workspace_tool(
     if not entry.accepting_jobs:
         raise HttpError(ErrorCode.NOT_FOUND, "workspace not found")
     ws = entry.runner.ws
+    ref = entry.tool_connections.get(name)
 
     async def remove() -> None:
-        await run_with_network(ws.registry.network, ws.remove_tool(name))
+        install = ws.registry.tools.by_source(name)
+        if install is None:
+            raise ToolNotFoundError(f"tool {name!r} is not installed")
+        if entry.tool_connections.get(name) != ref:
+            raise HttpError(
+                ErrorCode.CONFLICT, "tool connection changed during removal"
+            )
+        if ref is not None:
+            entry.retiring_connections[id(install)] = ref
+        try:
+            await run_with_network(ws.registry.network, ws.remove_tool(name))
+        finally:
+            entry.retiring_connections.pop(id(install), None)
+            if ws.registry.tools.by_source(name) is None:
+                entry.tool_connections.pop(name, None)
 
+    registry = request.app.state.registry
     try:
-        await entry.runner.call(remove())
+        async with registry.changing_connections([ref] if ref else []):
+            await entry.runner.call(remove())
     except ToolNotFoundError as exc:
         raise HttpError(ErrorCode.NOT_FOUND, "tool source not found") from exc
 
@@ -1161,14 +1309,34 @@ async def clone_workspace(
         )
     wid = req.id or new_workspace_id()
     await _admit(request, req.override or {})
-    async with _building(request, wid):
+    mounts = src_entry.mount_connections.copy()
+    reserved = set(mounts.values()) | set(src_entry.tool_connections.values())
+    captured: dict[str, str] = {}
+
+    def capture_tools(names: Iterable[str]) -> None:
+        for name in names:
+            ref = src_entry.tool_connections.get(name)
+            if ref is None:
+                continue
+            if ref not in reserved:
+                raise HttpError(
+                    ErrorCode.CONFLICT, "tool connections changed during clone"
+                )
+            captured[name] = ref
+
+    async with (
+        registry.changing_connections(sorted(reserved)),
+        _building(request, wid),
+    ):
         try:
             new_ws = await run_capture(
                 src_entry,
                 run_with_network(
                     registry.rule_for(src_entry.runner.ws.network),
                     clone_workspace_with_override(
-                        src_entry.runner.ws, req.override
+                        src_entry.runner.ws,
+                        req.override,
+                        capture_tools=capture_tools,
                     ),
                 ),
             )
@@ -1187,6 +1355,7 @@ async def clone_workspace(
         except ValueError as e:
             await new_ws.close()
             raise HttpError(ErrorCode.CONFLICT, str(e))
+        entry.inherit_connections(mounts, captured, req.override)
         await registry.drop_config(wid)
     return await make_detail(entry)
 

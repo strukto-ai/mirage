@@ -18,10 +18,13 @@ from typing import Any
 from pydantic import BaseModel
 
 from mirage.config import WorkspaceConfig
+from mirage.connections.config import resolve_connections
+from mirage.connections.errors import InvalidConnection
+from mirage.connections.types import Connection
 from mirage.resources.base import ResourceStore
-from mirage.resources.constants import ENTRY_KINDS, STRUKTO
+from mirage.resources.constants import ENTRY_KINDS, NAME, STRUKTO
 from mirage.resources.errors import ResourceError
-from mirage.resources.types import Fields
+from mirage.resources.types import Fields, RevealedEntry
 from mirage.secrets.config import SecretSource
 from mirage.secrets.errors import SecretsError
 from mirage.secrets.sources import is_config_pointer
@@ -101,8 +104,7 @@ async def with_entries(
     the field's value, so a list stays a list; one at a sealed field, and a
     managed ``env`` entry at any field, reads it from the ``strukto``
     source, declared here with each entry's fields and the sealed ones
-    opened, as mirage reads any secret's. A saved field never points at a
-    store, since a save refuses one.
+    opened, as mirage reads any secret's.
 
     Args:
         store (ResourceStore): where the entries are saved.
@@ -122,6 +124,67 @@ async def with_entries(
     return config.model_copy(update={"secrets": declared})
 
 
+async def open_connections(
+    store: ResourceStore, refs: list[str], targets: dict[str, dict[str, str]]
+) -> dict[str, Connection]:
+    """Check every destination before fetching credentials from host sources.
+
+    Workspace declarations must never override a saved credential's source.
+
+    Args:
+        store (ResourceStore): where the credentials are saved.
+        refs (list[str]): connection names on tool and mount blocks.
+        targets (dict[str, dict[str, str]]): provider and URLs seen during admission.
+    """
+    declared: dict[str, dict[str, Any]] = {}
+    for name in refs:
+        try:
+            entry = await store.reveal_entry("connection", name)
+        except ResourceError as exc:
+            if exc.code != "not_found":
+                raise
+            raise ResourceError(
+                "invalid", f"unknown connection {name!r}"
+            ) from exc
+        approved = targets.get(name)
+        if approved and any(
+            (entry.type if key == "type" else entry.fields.get(key)) != value
+            for key, value in approved.items()
+        ):
+            raise ResourceError(
+                "invalid", "connection destination changed during admission"
+            )
+        declared[name] = {**entry.fields, **entry.sealed, "type": entry.type}
+    try:
+        return await resolve_connections(declared, None, None)
+    except (SecretsError, InvalidConnection):
+        raise ResourceError(
+            "invalid", "cannot resolve saved connection credentials"
+        ) from None
+
+
+async def _saved_entry(store: ResourceStore, ref: str) -> RevealedEntry:
+    """Open only the entry named by a field pointer.
+
+    Args:
+        store (ResourceStore): where the entries are saved.
+        ref (str): the exact saved name.
+    """
+    if NAME.fullmatch(ref):
+        # Preserve the last matching kind if files were created by hand.
+        for kind in reversed(ENTRY_KINDS):
+            if kind == "connection":
+                continue
+            try:
+                return await store.reveal_entry(kind, ref)
+            except ResourceError as exc:
+                if exc.code != "not_found":
+                    raise
+    raise ResourceError(
+        "invalid", f"{ref} is not saved as a VFS, tool or machine"
+    )
+
+
 async def open_entries(
     store: ResourceStore, written: dict[str, Any], refs: list[str]
 ) -> tuple[dict[str, Any], dict[str, SecretSource]]:
@@ -132,22 +195,10 @@ async def open_entries(
         written (dict[str, Any]): a config or a live registration.
         refs (list[str]): the entries its pointers name.
     """
-    saved = {
-        entry.name: (kind, entry.name)
-        for kind in ENTRY_KINDS
-        for entry in await store.list_entries(kind)
-    }
     plain: dict[str, Fields] = {}
     opened: dict[str, dict[str, str]] = {}
     for ref in refs:
-        target = saved.get(ref)
-        if target is None:
-            raise ResourceError(
-                "invalid",
-                f"{ref} is not saved as a VFS, tool or machine",
-            )
-        kind, name = target
-        entry = await store.reveal_entry(kind, name)
+        entry = await _saved_entry(store, ref)
         plain[ref] = entry.fields
         every = {**entry.fields, **entry.sealed}
         opened[ref] = {k: _flat(v) for k, v in every.items()}

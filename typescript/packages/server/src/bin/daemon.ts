@@ -31,6 +31,7 @@ import { resolveResourceStore } from '../resources/config.ts'
 import { ResourceStoreBackend } from '../resources/types.ts'
 import { resolveSSHConfig } from '../ssh/config.ts'
 import { resolveWorkers, resolveWorkerType } from '../workers/config.ts'
+import { WorkerConnections } from '../workers/connections.ts'
 import { WorkerPool } from '../workers/pool.ts'
 import { buildWorkerProxy } from '../workers/proxy.ts'
 
@@ -62,6 +63,7 @@ export function buildDaemonOpts(env: Record<string, string | undefined>): Daemon
 async function serveWorker(socket: string): Promise<void> {
   const { opts } = buildDaemonOpts(process.env)
   const app = buildApp({ ...opts, maxWorkspaces: Number.MAX_SAFE_INTEGER, e2bPort: false })
+  app.registry.workerConnections = new WorkerConnections(socket)
   let exiting = false
   const stop = (): void => {
     if (exiting) return

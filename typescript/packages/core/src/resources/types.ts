@@ -15,20 +15,24 @@
 import type { JsonValue } from '../types.ts'
 
 /** A kind whose entries hold a type's fields, some of them sealed. */
-export type EntryKind = 'vfs' | 'tool' | 'machine' | 'store'
+export type EntryKind = 'vfs' | 'tool' | 'machine' | 'store' | 'connection'
 
 /** Every kind of saved config a store keeps. */
 export type ResourceKind = EntryKind | 'policy' | 'template'
 
 export type Fields = Record<string, JsonValue>
 
-/** A vfs, tool, machine or store entry as the API answers it: sealed fields by name only. */
+/** A saved entry with sealed fields by name only. */
 export interface Entry {
   readonly name: string
   readonly type: string
   readonly fields: Fields
   /** The names of the sealed fields that hold a value, sorted. */
   readonly sealed: readonly string[]
+  /** Internal connection revision, omitted from API answers. */
+  readonly revision?: string
+  /** Only the provider name for each referenced credential. */
+  readonly credentialSources?: Readonly<Record<string, string>>
 }
 
 /** An entry with its sealed values in the clear, for building a workspace, never for an answer. */
@@ -49,6 +53,8 @@ export interface EntryInput {
   readonly type: string
   readonly fields: Fields
   readonly sealed?: Readonly<Record<string, JsonValue | null>>
+  /** Revision read before validation, or an empty string for an unversioned record. */
+  readonly expectedRevision?: string
 }
 
 export interface Policy {

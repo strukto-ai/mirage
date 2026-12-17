@@ -22,6 +22,7 @@ ENTRY_KINDS: tuple[EntryKind, ...] = (
     "tool",
     "machine",
     "store",
+    "connection",
 )
 
 # The one scope a local daemon serves; a hosted server keeps one per team.
@@ -41,6 +42,7 @@ NOUN: dict[ResourceKind, str] = {
     "tool": "tool",
     "machine": "machine",
     "store": "secret store",
+    "connection": "connection",
     "policy": "policy",
     "template": "template",
 }

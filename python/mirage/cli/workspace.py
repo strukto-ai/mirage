@@ -98,9 +98,14 @@ def load_config_argument(path: Path) -> dict[str, Any]:
         _absolutize_scripts,
         _interpolate_env,
     )
+    from mirage.resources.refs import (  # noqa: PLC0415 - cold start
+        managed_config_error,
+    )
 
     raw = _read_document(path, "config")
     try:
+        if message := managed_config_error(raw):
+            raise ValueError(message)
         if not isinstance(raw, dict):
             raise ValueError(
                 f"config source must be a mapping, got {type(raw).__name__}"

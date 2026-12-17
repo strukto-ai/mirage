@@ -26,6 +26,8 @@ from pydantic_core import PydanticUndefined
 from mirage.commands.cli.mcp.constants import NAME as MCP_CLI
 from mirage.commands.cli.openapi.constants import NAME as OPENAPI_CLI
 from mirage.commands.cli.specs import cli_spec_for, known_cli_names
+from mirage.connections.constants import CONNECTION_PROVIDERS
+from mirage.core.github.config import GhConfig
 from mirage.core.mcp.config import MCPConfig
 from mirage.core.openapi.config import OpenAPIConfig
 from mirage.machine.config import MachineConfig
@@ -230,6 +232,32 @@ def vfs_types() -> TypeTable:
     return out
 
 
+def connection_types() -> TypeTable:
+    """Connection settings and the credentials each provider accepts."""
+    out: TypeTable = {}
+    for kind, provider in CONNECTION_PROVIDERS.items():
+        if kind == "github":
+            out[kind] = [
+                f
+                for f in model_fields(GhConfig)
+                if f["name"] == provider.credential or f.get("group") == "app"
+            ]
+            continue
+        out[kind] = [
+            Field(name=name, type="string", secret=False, required=True)
+            for name in provider.endpoints
+        ]
+        out[kind].append(
+            Field(
+                name=provider.credential,
+                type="string",
+                secret=True,
+                required=True,
+            )
+        )
+    return out
+
+
 def tool_types() -> TypeTable:
     """Every registered CLI that takes a config, and ``mcp`` and
     ``openapi``, with its fields."""
@@ -318,6 +346,7 @@ def machine_types() -> TypeTable:
 
 
 TYPES = {
+    "connection": connection_types,
     "vfs": vfs_types,
     "tool": tool_types,
     "machine": machine_types,

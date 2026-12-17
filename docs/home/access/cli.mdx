@@ -329,13 +329,115 @@ Each takes `-w ID`, else `MIRAGE_WORKSPACE`, as `shell` and `vfs` do.
 
 ## Saved connections
 
-`mirage vfs`, `mirage tool` and `mirage machine` keep
-connections on the server: a type, its settings and its credentials, saved
-once under a name. They are the [`/v1/vfs`, `/v1/tools` and
-`/v1/machines`](/api/reference) routes, and work the same
-against the local daemon and the hosted API. `ID` is an entry's ID or its
-name: a name is unique, so it works as an ID. On the local daemon an entry's
-ID is its name.
+A trusted operator saves a connection on a single-account daemon.
+The daemon reads secrets with its own permissions. An agent can use the
+connection by name on [mounts and tools](/home/configuration/workspace#managed-connections)
+without handling the token.
+
+### Save a reference
+
+For example, save a GitHub connection named `work` that reads the `token`
+field of the `GitHub` item in the `Engineering` vault.
+
+```bash
+mirage connection create work --type github --secret token=op://Engineering/GitHub/token
+```
+
+The left side of `=` names the provider's credential field. Run
+`mirage connection types github` to see the available fields. Choose one
+of these references depending on where the daemon can read the value.
+
+| Source | Argument |
+| --- | --- |
+| [1Password](/home/service-credentials/1password) | `--secret token=op://Engineering/GitHub/token` |
+| [AWS Secrets Manager](/home/service-credentials/aws-secrets-manager) | `--secret 'token=aws-sm://mirage/github#token'` |
+| Daemon environment | `--secret token=env://GITHUB_TOKEN` |
+
+For AWS, `#token` selects the JSON field named `token`. Use `#value` for a
+plain string. For an environment variable, set it before starting the daemon.
+
+You can also save the same 1Password reference with
+`mirage connection create -f connection.yaml`.
+
+```yaml connection.yaml
+name: work
+type: github
+fields:
+  token: {from: 1password, ref: op://Engineering/GitHub/token, key: token}
+```
+
+### Use the connection
+
+The agent's workspace file needs only the saved name and its own settings.
+
+```yaml bindings.yaml
+mounts:
+  /repo:
+    connection: work
+    config: {owner: strukto-ai, repo: mirage}
+tools:
+  gh:
+    source: {cli: gh}
+    connection: work
+```
+
+```bash
+mirage workspace create bindings.yaml -w demo
+mirage connection get work | jq -c '{name, type, credential_sources, workspaces}'
+```
+
+```json
+{"name":"work","type":"github","credential_sources":{"token":"1password"},"workspaces":["demo"]}
+```
+
+Piping `get` selects JSON automatically. The CLI and [HTTP API](/home/access/http)
+show the source for each referenced field and keep the reference and token hidden.
+
+### Update a credential
+
+Use `mirage connection update work --secret token=env://GITHUB_TOKEN` to
+switch sources. The daemon reads the reference when a workspace starts
+and when you add a live tool. Restart the workspace or remove and re-add
+the live tool to pick up a rotated token. To change the destination or
+installation, create another connection.
+
+`connection create` and `connection update` run without prompts by default.
+They reject raw tokens in command arguments. To save a literal token,
+use `--secret token` with a line on stdin,
+`--secret token=@FILE` to read a file, or `--interactive --secret token`
+for a hidden prompt. The local daemon's default file store writes the
+reference or literal value to owner-only files under
+`~/.mirage/resources/.sealed` without encryption.
+
+### Check usage and delete
+
+The **USED BY** column in `mirage connection list` counts each workspace
+once across all daemon workers, even when both a mount and a tool use
+the credential. Run
+`mirage connection get work` to see the workspace IDs. The count includes
+stopped workspaces with a saved reference, live tool registrations and
+bindings inherited by a clone. Saving a template alone adds no usage.
+
+If another request changes or replaces the connection during rotation,
+the update returns a conflict. Check `mirage connection get work` before
+retrying. If a failed deletion left a connection without sealed fields,
+supply the credential again with `update` or retry the deletion.
+
+Before running `mirage connection delete work`, remove live registrations
+or close the workspaces that use them. A saved reference keeps the
+connection in use until you delete that workspace. Removing a saved tool
+from the running workspace still leaves its reference for the next start.
+
+A forced deletion with `--force` leaves running clients with the credentials
+they loaded. To stop access immediately, revoke the grant at the provider.
+
+### Saved configurations
+
+Use `mirage vfs`, `mirage tool` or `mirage machine` to save settings for a
+specific VFS, tool or machine. These commands use the
+[`/v1/vfs`, `/v1/tools` and `/v1/machines` routes](/api/reference) on the
+local daemon and the hosted API. For `ID`, pass the entry's ID or unique
+name. The local daemon uses the name as the ID.
 
 | Command | Does |
 | --- | --- |
@@ -346,7 +448,7 @@ ID is its name.
 | `mirage vfs update ID [--set K=V] [--secret K] [--unset K] [-f FILE]` | Change an entry. Fields not named keep their values. |
 | `mirage vfs delete ID [--force]` | Delete an entry and wipe its secrets. There is no restore. Refused while a workspace uses it, unless `--force`. |
 
-`mirage tool`, `mirage runtime` and `mirage machine` take the same commands.
+`mirage tool` and `mirage machine` take the same commands.
 
 ```bash
 mirage vfs types github
@@ -405,7 +507,10 @@ one starts again once an entry of the same name is saved.
 
 ### Use a saved connection
 
-A workspace config names a saved field with
+For a managed connection, put `connection: work` on the tool or mount.
+The `strukto` source cannot read its fields.
+
+For a saved VFS, tool or machine configuration, reference an individual field with
 `{from: strukto, ref: NAME, key: FIELD}`, where it would write the value:
 
 ```yaml workspace.yaml

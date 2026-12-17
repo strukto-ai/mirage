@@ -43,6 +43,7 @@ from mirage.server.resources.config import resolve_resource_store
 from mirage.server.resources.types import ResourceStoreBackend
 from mirage.server.ssh.config import resolve_ssh_config
 from mirage.server.workers.config import resolve_worker_type, resolve_workers
+from mirage.server.workers.connections import WorkerConnections
 from mirage.server.workers.pool import WorkerPool
 from mirage.server.workers.proxy import build_worker_proxy
 
@@ -126,6 +127,9 @@ else:
         # daemon keeping the cap, idle exit and pid file.
         threading.Thread(target=_watch_daemon, daemon=True).start()
         app = build_app(max_workspaces=sys.maxsize, e2b_port=False)
+        app.state.registry.worker_connections = WorkerConnections(
+            _worker_socket
+        )
     else:
         app = build_app(
             idle_grace_seconds=_idle_grace,

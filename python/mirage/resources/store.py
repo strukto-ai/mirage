@@ -14,9 +14,17 @@
 
 
 import asyncio
+import re
 from dataclasses import asdict
 
 from mirage.concurrency.limiter import settle
+from mirage.connections.constants import CONNECTION_SECRETS
+from mirage.connections.errors import InvalidConnection
+from mirage.connections.validation import (
+    provider_endpoints,
+    validate_connection,
+    validate_public_connection,
+)
 from mirage.resources.base import ResourceStore
 from mirage.resources.constants import ENTRY_KINDS, NAME, NOUN
 from mirage.resources.errors import ResourceError
@@ -33,6 +41,7 @@ from mirage.resources.types import (
     Template,
     TemplateInput,
 )
+from mirage.utils.ids import uuid7
 
 POLICY: ResourceKind = "policy"
 TEMPLATE: ResourceKind = "template"
@@ -84,6 +93,94 @@ def template_of(name: str, record: Fields) -> Template:
     )
 
 
+def check_revision(
+    kind: EntryKind, current: Fields, expected: str | None, operation: str
+) -> None:
+    if (
+        kind == "connection"
+        and expected is not None
+        and current.get("revision", "") != expected
+    ):
+        raise ResourceError(
+            "conflict", f"connection changed during {operation}"
+        )
+
+
+def valid_source(pointer: Fields) -> bool:
+    """Limit saved references to the daemon's built-in credential sources.
+
+    Args:
+        pointer (Fields): a credential already checked as a SecretRef.
+    """
+    source, key, ref = pointer["from"], pointer["key"], pointer.get("ref", "")
+    if not isinstance(key, str) or not key.strip() or not isinstance(ref, str):
+        return False
+    if source == "env":
+        return (
+            not ref
+            and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key) is not None
+        )
+    if source == "aws-sm":
+        return bool(ref.strip())
+    if source == "1password" and ref.startswith("op://"):
+        parts = ref[5:].split("/")
+        return (
+            len(parts) >= 2
+            and all(part.strip() for part in parts)
+            and (len(parts) == 2 or parts[-1] == key)
+        )
+    return False
+
+
+def credential_sources(kind: EntryKind, sealed: Fields) -> dict[str, str]:
+    """Expose only the validated source names of a connection's credentials.
+
+    Args:
+        kind (EntryKind): the entry kind.
+        sealed (Fields): the validated write-only fields.
+    """
+    if kind != "connection":
+        return {}
+    return {
+        name: str(value["from"])
+        for name, value in sealed.items()
+        if isinstance(value, dict)
+    }
+
+
+def validate_saved_connection(
+    kind: str, fields: Fields, sealed: Fields, *, metadata: bool = False
+) -> None:
+    """Keep connection credentials sealed and public settings in the record.
+
+    Args:
+        kind (str): the provider type.
+        fields (Fields): the public settings.
+        sealed (Fields): the write-only credentials.
+        metadata (bool): allow a missing seal on inventory reads.
+    """
+    if (
+        CONNECTION_SECRETS.intersection(fields)
+        or set(sealed) - CONNECTION_SECRETS
+    ):
+        raise ResourceError("invalid", "invalid sealed connection fields")
+    try:
+        if metadata and not sealed:
+            validate_public_connection(kind, fields)
+        else:
+            validate_connection(
+                kind, {**fields, **sealed}, allow_pointers=True
+            )
+            for value in sealed.values():
+                if isinstance(value, dict) and not valid_source(value):
+                    raise InvalidConnection(
+                        "invalid credential reference, "
+                        "expected env, aws-sm or 1password"
+                    )
+    except InvalidConnection as exc:
+        raise ResourceError("invalid", str(exc)) from exc
+
+
 class RecordResourceStore(ResourceStore):
     """The store's rules over two small backend parts: plain records and
     a sealer. Calls run one at a time, so an edit's read and write see no
@@ -104,13 +201,32 @@ class RecordResourceStore(ResourceStore):
             raise not_found(kind, name)
         return record
 
+    async def _opened_entry(
+        self, kind: EntryKind, name: str, record: Fields, *, metadata: bool
+    ) -> RevealedEntry:
+        type = string_of(kind, name, record, "type")
+        fields = fields_of(kind, name, record, "fields")
+        sealed = await self._sealer.read(kind, name)
+        if kind == "connection":
+            validate_saved_connection(type, fields, sealed, metadata=metadata)
+        return RevealedEntry(
+            name=name, type=type, fields=fields, sealed=sealed
+        )
+
     async def _entry_of(self, kind: EntryKind, name: str) -> Entry:
         record = await self._entry_record(kind, name)
+        opened = await self._opened_entry(kind, name, record, metadata=True)
         return Entry(
             name=name,
-            type=string_of(kind, name, record, "type"),
-            fields=fields_of(kind, name, record, "fields"),
-            sealed=sorted(await self._sealer.read(kind, name)),
+            type=opened.type,
+            fields=opened.fields,
+            sealed=sorted(opened.sealed),
+            credential_sources=credential_sources(kind, opened.sealed),
+            revision=(
+                string_of(kind, name, record, "revision")
+                if kind == "connection" and "revision" in record
+                else None
+            ),
         )
 
     async def _sorted_names(self, folder: str) -> list[str]:
@@ -166,7 +282,15 @@ class RecordResourceStore(ResourceStore):
 
     async def update_entry(self, kind: EntryKind, input: EntryInput) -> Entry:
         async with self._lock:
-            await self._entry_record(kind, input.name)
+            current = await self._entry_record(kind, input.name)
+            check_revision(kind, current, input.expected_revision, "update")
+            if kind == "connection" and (
+                current.get("type") != input.type
+                or current.get("fields") != input.fields
+            ):
+                raise ResourceError(
+                    "invalid", "only connection credentials can change"
+                )
             return await self._save(kind, input)
 
     async def _save(self, kind: EntryKind, input: EntryInput) -> Entry:
@@ -195,11 +319,16 @@ class RecordResourceStore(ResourceStore):
                 sealed.pop(key, None)
             else:
                 sealed[key] = value
+        if kind == "connection":
+            validate_saved_connection(input.type, input.fields, sealed)
         record: Fields = {
             "name": input.name,
             "type": input.type,
             "fields": input.fields,
         }
+        revision = uuid7() if kind == "connection" else None
+        if revision is not None:
+            record["revision"] = revision
         save = asyncio.ensure_future(
             self._save_entry(kind, input.name, record, sealed, kept)
         )
@@ -213,11 +342,20 @@ class RecordResourceStore(ResourceStore):
             type=input.type,
             fields=input.fields,
             sealed=sorted(sealed),
+            credential_sources=credential_sources(kind, sealed),
+            revision=revision,
         )
 
-    async def delete_entry(self, kind: EntryKind, name: str) -> None:
+    async def delete_entry(
+        self,
+        kind: EntryKind,
+        name: str,
+        *,
+        expected_revision: str | None = None,
+    ) -> None:
         async with self._lock:
-            await self._entry_record(kind, name)
+            current = await self._entry_record(kind, name)
+            check_revision(kind, current, expected_revision, "deletion")
             delete = asyncio.ensure_future(self._delete_entry(kind, name))
             try:
                 await asyncio.shield(delete)
@@ -237,15 +375,22 @@ class RecordResourceStore(ResourceStore):
         await self._sealer.wipe(kind, name)
         await self._records.remove(kind, name)
 
+    async def connection_target(self, name: str) -> dict[str, str]:
+        async with self._lock:
+            record = await self._entry_record("connection", name)
+            try:
+                kind = string_of("connection", name, record, "type")
+                urls = provider_endpoints(
+                    kind, fields_of("connection", name, record, "fields")
+                )
+                return {"type": kind, **urls}
+            except InvalidConnection as exc:
+                raise ResourceError("invalid", str(exc)) from exc
+
     async def reveal_entry(self, kind: EntryKind, name: str) -> RevealedEntry:
         async with self._lock:
-            entry = await self._entry_of(kind, name)
-            return RevealedEntry(
-                name=entry.name,
-                type=entry.type,
-                fields=entry.fields,
-                sealed=await self._sealer.read(kind, name),
-            )
+            record = await self._entry_record(kind, name)
+            return await self._opened_entry(kind, name, record, metadata=False)
 
     async def _policy_of(self, name: str) -> Policy:
         check_name(POLICY, name)

@@ -25,6 +25,7 @@ from pathlib import Path
 from mirage.server.env import (
     ENV_WORKER_TOKEN,
 )
+from mirage.server.workers.connections import WorkerConnections
 from mirage.server.workers.types import WorkerType
 from mirage.server.workers.worker import (
     ProcessWorker,
@@ -214,4 +215,5 @@ class WorkerPool:
         for workspace_id in [i for i, w in self._homes.items() if w is worker]:
             del self._homes[workspace_id]
         worker.live.clear()
+        WorkerConnections(worker.socket).discard()
         self.on_lost()

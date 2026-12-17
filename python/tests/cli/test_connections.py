@@ -87,6 +87,252 @@ def sealed(store: ResourceStore, kind: str, name: str) -> dict[str, Any]:
     return asyncio.run(store.reveal_entry(kind, name)).sealed  # type: ignore[arg-type]
 
 
+def test_managed_connection_round_trip(daemon, store):
+    types = json.loads(run("connection", "types").output)
+    assert {"github", "mcp", "openapi"} <= types.keys()
+    url = "https://example.org/mcp"
+    create = (
+        "connection",
+        "create",
+        "wiki",
+        "--type",
+        "mcp",
+        "--set",
+        f"url={url}",
+    )
+    refused = run(*create, "--set", "token=private-value")
+    assert refused.exit_code == 2
+    assert "private-value" not in refused.output
+    assert "use --secret token" in refused.output
+    public = run(*create, "--secret", "url")
+    assert public.exit_code == 2
+    assert "requires a sealed field" in public.output
+    made = run(*create, "--secret", "token", stdin="private-value\n")
+    assert made.exit_code == 0, made.output
+    assert "private-value" not in made.output
+    listed = json.loads(run("connection", "list", "--type", "mcp").output)
+    assert listed["items"] == [json.loads(made.output)]
+    assert listed["items"][0]["used_by"] == 0
+    assert "workspaces" not in listed["items"][0]
+    updated = run(
+        "connection", "update", "wiki", "--secret", "token", stdin="rotated\n"
+    )
+    assert updated.exit_code == 0, updated.output
+    assert json.loads(updated.output) == json.loads(made.output)
+    assert sealed(store, "connection", "wiki") == {"token": "rotated"}
+    result = run("connection", "get", "wiki")
+    assert "rotated" not in result.output
+    entry = json.loads(result.output)
+    assert entry["workspaces"] == []
+    assert entry["used_by"] == 0
+    assert entry["config"] == {"url": url}
+    assert entry["sealed"] == ["token"]
+    assert run("connection", "delete", "wiki").exit_code == 0
+    listed = json.loads(run("connection", "list", "--type", "mcp").output)
+    assert listed["items"] == []
+
+
+def test_connection_usage_counts_unique_workspaces(daemon, monkeypatch):
+    monkeypatch.setattr(
+        "mirage.cli.output.sys",
+        SimpleNamespace(stdout=SimpleNamespace(isatty=lambda: True)),
+    )
+    assert run("connection", "list").output == "NAME  TYPE  USED BY\n"
+    made = run(
+        "connection",
+        "create",
+        "team",
+        "--type",
+        "github",
+        "--secret",
+        "token",
+        stdin="private-value\n",
+    )
+    assert made.exit_code == 0, made.output
+    assert (
+        run("connection", "list").output
+        == "NAME  TYPE    USED BY\nteam  github  0\n"
+    )
+    assert "workspaces: (none)" in run("connection", "get", "team").output
+    config = {
+        "mounts": {
+            "/repo": {
+                "vfs": "github",
+                "connection": "team",
+                "config": {"owner": "acme", "repo": "tools"},
+            }
+        },
+        "tools": {"gh": {"source": {"cli": "gh"}, "connection": "team"}},
+    }
+    for wid in ("beta", "alpha"):
+        created = daemon.client.post(
+            "/v1/workspaces", json={"id": wid, "config": config}
+        )
+        assert created.status_code == 201, created.text
+    assert (
+        run("connection", "list").output
+        == "NAME  TYPE    USED BY\nteam  github  2\n"
+    )
+    assert run("connection", "get", "team").output == (
+        "name: team\ntype: github\nworkspaces: alpha, beta\ntoken: (sealed)\n"
+    )
+    for wid in ("beta", "alpha"):
+        assert daemon.client.delete(f"/v1/workspaces/{wid}").status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_delete_during_registration_does_not_suggest_force(
+    daemon, store
+):
+    await store.create_entry(
+        "connection", EntryInput("busy", "github", {}, {"token": "test-token"})
+    )
+    async with daemon.client.app.state.registry.changing_connections(["busy"]):
+        for flags in ([], ["--force"]):
+            result = run("connection", "delete", "busy", *flags)
+            assert result.exit_code == 2
+            assert (
+                result.output == "error 409: connection change in progress\n"
+            )
+    assert run("connection", "delete", "busy").exit_code == 0
+
+
+def test_github_connection_requires_a_credential(daemon):
+    result = run("connection", "create", "work", "--type", "github")
+    assert result.exit_code == 2
+    assert "missing required fields: token or app" in result.output
+
+
+def test_connection_secret_references_are_saved_without_reading_them(
+    daemon: Daemon, store: ResourceStore, tmp_path: Path, terminal: None
+) -> None:
+    create = ("connection", "create", "work", "--type", "github")
+    update = ("connection", "update", "work")
+    op = "op://Engineering/GitHub/token"
+    result = run(*create, "--secret", f"token={op}")
+    assert result.exit_code == 0, result.output
+    assert op not in result.output
+    assert sealed(store, "connection", "work") == {
+        "token": {"from": "1password", "ref": op, "key": "token"}
+    }
+    got = run("connection", "get", "work").output
+    assert op not in got
+    assert json.loads(got)["credential_sources"] == {"token": "1password"}
+    assert "token: (1password)" in connections.format_entry(json.loads(got))
+
+    result = run(*update, "--secret", "token=aws-sm://mirage/github#token")
+    assert result.exit_code == 0, result.output
+    assert sealed(store, "connection", "work") == {
+        "token": {"from": "aws-sm", "ref": "mirage/github", "key": "token"}
+    }
+    result = run(*update, "--secret", "token=env://GITHUB_TOKEN")
+    assert result.exit_code == 0, result.output
+    assert sealed(store, "connection", "work") == {
+        "token": {"from": "env", "key": "GITHUB_TOKEN"}
+    }
+    file = tmp_path / "fields.yaml"
+    file.write_text("fields:\n  token: {from: env, key: NEW_TOKEN}\n")
+    result = run(*update, "-f", str(file))
+    assert result.exit_code == 0, result.output
+    assert sealed(store, "connection", "work") == {
+        "token": {"from": "env", "key": "NEW_TOKEN"}
+    }
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "private-value",
+        "env://private-value/key",
+        "op://vault/private-value",
+        "aws-sm://private-value",
+        "other://private-value",
+    ],
+)
+def test_connection_refuses_invalid_references_without_echoing(
+    daemon: Daemon, bad: str
+) -> None:
+    result = run(
+        "connection",
+        "create",
+        "work",
+        "--type",
+        "github",
+        "--secret",
+        f"token={bad}",
+    )
+    assert result.exit_code == 2
+    assert "private-value" not in result.output
+    assert "use --secret token" in result.output
+    assert not daemon.calls
+
+
+def test_connection_parse_errors_hide_input(daemon: Daemon) -> None:
+    create = ("connection", "create", "work", "--type", "github")
+    for result in (
+        run(*create, "--secret", "private-value"),
+        run(*create, "--set", "token={private-value"),
+        run(*create, "-f", "-", stdin="fields: {token: private-value\n"),
+    ):
+        assert result.exit_code == 2
+        assert "private-value" not in result.output
+
+
+def test_connection_prompts_only_when_requested(
+    daemon: Daemon, store: ResourceStore, terminal: None
+) -> None:
+    create = ("connection", "create", "work", "--type", "github")
+    update = ("connection", "update", "work", "--secret", "token")
+    missing = run(*create, stdin="token\nunexpected\n")
+    assert missing.exit_code == 2
+    assert "missing required fields: token or app" in missing.output
+    refused = run(*create, "--secret", "token", stdin="unexpected\n")
+    assert refused.exit_code == 2
+    assert "--interactive" in refused.output
+    assert run(*create, "--secret", "token=@-").exit_code == 2
+    assert run(*create, "--file", "-").exit_code == 2
+    result = run(*create, "--interactive", stdin="token\nfirst\n")
+    assert result.exit_code == 0, result.output
+    assert "first" not in result.output
+    assert run(*update, stdin="unexpected\n").exit_code == 2
+    assert sealed(store, "connection", "work") == {"token": "first"}
+    result = run(*update, "--interactive", stdin="rotated\n")
+    assert result.exit_code == 0, result.output
+    assert "rotated" not in result.output
+    assert sealed(store, "connection", "work") == {"token": "rotated"}
+
+
+def test_github_connection_reads_the_app_key_from_a_file(
+    daemon, store, tmp_path
+):
+    key = tmp_path / "app.pem"
+    key.write_text("private-key\n")
+    result = run(
+        "connection",
+        "create",
+        "work",
+        "--type",
+        "github",
+        "--set",
+        "app.app_id=7",
+        "--set",
+        "app.installation_id=42",
+        "--secret",
+        f"app.private_key=@{key}",
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["config"] == {
+        "app.app_id": "7",
+        "app.installation_id": 42,
+    }
+    assert sealed(store, "connection", "work") == {
+        "app.private_key": "private-key"
+    }
+    types = json.loads(run("connection", "types").output)
+    assert "token or app" in connections.format_types(types, "connection")
+    assert "if app" in connections.format_fields(types["github"])
+
+
 def test_create_reads_a_secret_from_stdin_never_argv(daemon, store):
     r = run(
         "vfs",
@@ -387,7 +633,7 @@ def test_delete_refuses_an_entry_a_workspace_uses_unless_forced(
         ),
         (("--set", "=v"), None, None, "--set =v: a field is key=value"),
         (("--set", "k={bad"), None, None, "--set k is not valid JSON"),
-        (("--secret", "=@f"), None, None, "--secret =@f: name a field"),
+        (("--secret", "=@f"), None, None, "--secret: name a field"),
         (("-f", "missing.yaml"), None, None, "cannot read missing.yaml"),
         (("-f", "@FILE"), "a: [\n", None, "is not YAML or JSON"),
         (("-f", "@FILE"), "- a\n", None, "must hold a mapping"),
@@ -444,7 +690,7 @@ def test_the_terminal_forms_of_types_fields_entries_and_an_entry():
         {"name": "token", "type": "string", "secret": True},
         {"name": "depth", "type": "number", "default": {"max": 2}},
     ]
-    assert connections.format_types({"github": spec}).splitlines() == [
+    assert connections.format_types({"github": spec}, "vfs").splitlines() == [
         "TYPE    REQUIRED  SECRET",
         "github  owner     token",
     ]
@@ -455,7 +701,7 @@ def test_the_terminal_forms_of_types_fields_entries_and_an_entry():
         'depth  number                    {"max": 2}',
     ]
     listing = {"items": [{"name": "gh", "type": "github"}]}
-    assert connections.format_entries(listing).splitlines() == [
+    assert connections.format_entries(listing, "vfs").splitlines() == [
         "NAME  TYPE",
         "gh    github",
     ]

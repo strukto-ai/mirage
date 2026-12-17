@@ -15,6 +15,7 @@
 import type { CacheConfig, RedisCacheConfig } from '../../cache/file/config.ts'
 import type { IndexConfig, RedisIndexConfig } from '../../cache/index/config.ts'
 import type { ToolRegistration, CLIInvocation } from '../tools/types.ts'
+import type { Connection } from '../../connections/types.ts'
 import type { IOConfig } from '../../io/config.ts'
 import type { NetworkSetting } from '../../io/network.ts'
 import type { ByteSource } from '../../io/types.ts'
@@ -252,6 +253,8 @@ export interface WorkspaceOptions {
    * account of it and nothing to configure.
    */
   secrets?: SecretEntries
+  /** Resolved host credentials for this workspace's live tool registrations. */
+  connections?: Readonly<Record<string, Connection>>
 }
 
 export class ExecuteResult {

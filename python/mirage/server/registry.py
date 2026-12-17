@@ -18,9 +18,11 @@ import logging
 import math
 import os
 import time
+from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from enum import StrEnum
+from itertools import chain
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -38,7 +40,11 @@ from mirage.policy.types import (
     ProfileScripts,
     WorkspaceContext,
 )
-from mirage.resources.refs import secret_refs
+from mirage.resources.refs import (
+    connection_bindings,
+    connection_refs,
+    secret_refs,
+)
 from mirage.server.constants import MAX_SESSIONS
 from mirage.server.daemon_config import DaemonConfigError, read_daemon_table
 from mirage.server.env import (
@@ -51,10 +57,13 @@ from mirage.server.env import (
     ENV_MAX_WORKSPACES,
     ENV_POLICY_FILE,
 )
+from mirage.server.errors import ErrorCode, HttpError
 from mirage.server.paths import mirage_home
 from mirage.server.requests import RequestTable
+from mirage.server.workers.connections import WorkerConnections
 from mirage.types import Ceilings, JsonValue
 from mirage.utils.ids import new_workspace_id
+from mirage.utils.path import norm_dir
 from mirage.utils.size import parse_limit
 from mirage.workspace.record.disk import DiskRecordClient
 from mirage.workspace.store.base import WorkspaceStateStore
@@ -117,6 +126,56 @@ class WorkspaceEntry:
         # The server's policy file's programs, as this workspace runs
         # them; None when the file names none past pre_workspace.
         self.programs: ScriptPolicy | None = None
+        self.mount_connections: dict[str, str] = {}
+        self.tool_connections: dict[str, str] = {}
+        self.retiring_connections: dict[int, str] = {}
+
+    def connection_names(self) -> set[str]:
+        """Count retiring clients even when a new tool reuses the source name."""
+        return set(self.mount_connections.values()).union(
+            self.tool_connections.values(), self.retiring_connections.values()
+        )
+
+    def track_connections(self, config: dict[str, JsonValue]) -> None:
+        """Record only names after a successful create or tool installation.
+
+        Args:
+            config (dict[str, JsonValue]): the workspace or added tools.
+        """
+        mounts = connection_bindings(config.get("mounts"))
+        self.mount_connections.update(
+            (norm_dir(prefix), ref) for prefix, ref in mounts.items()
+        )
+        tools = config.get("tools")
+        if isinstance(tools, dict):
+            kept = {
+                k: ref
+                for k, ref in self.tool_connections.items()
+                if k not in tools
+            }
+            self.tool_connections = {**kept, **connection_bindings(tools)}
+
+    def inherit_connections(
+        self,
+        mounts: dict[str, str],
+        captured: dict[str, str],
+        override: dict[str, Any] | None,
+    ) -> None:
+        """A clone inherits only the credentials its overrides keep.
+
+        Args:
+            mounts (dict[str, str]): source mount bindings by prefix.
+            captured (dict[str, str]): bindings captured with the live tools.
+            override (dict[str, Any] | None): validated clone overrides.
+        """
+        replaced = {norm_dir(k) for k in (override or {}).get("mounts", {})}
+        tools = (override or {}).get("tools") or {}
+        self.mount_connections = {
+            k: ref for k, ref in mounts.items() if k not in replaced
+        }
+        self.tool_connections = {
+            k: ref for k, ref in captured.items() if k not in tools
+        }
 
 
 def resolve_max_workspaces(max_workspaces: int | None = None) -> int | None:
@@ -390,6 +449,10 @@ class WorkspaceRegistry:
                 may set, which every create, clone and load is held to.
         """
         self._entries: dict[str, WorkspaceEntry] = {}
+        self._stopping: set[WorkspaceEntry] = set()
+        self.worker_connections: WorkerConnections | None = None
+        self._binding: Counter[str] = Counter()
+        self._deleting_connections: set[str] = set()
         self.max_workspaces = max_workspaces
         self.max_sessions = max_sessions
         self.ceilings = ceilings or Ceilings()
@@ -642,9 +705,12 @@ class WorkspaceRegistry:
         entry = self._entries.get(workspace_id)
         if entry is None:
             return None
+        return entry if self._visible_to(entry, account) else None
+
+    def _visible_to(self, entry: WorkspaceEntry, account: str | None) -> bool:
         if account is None:
-            return None if self.accounts_required else entry
-        return entry if entry.owner == account else None
+            return not self.accounts_required
+        return entry.owner == account
 
     async def allows(
         self, workspace_id: str, account: str | None, at: float
@@ -761,12 +827,105 @@ class WorkspaceRegistry:
         record, _ = await self._configs.get(workspace_id)
         return None if record is None else record["config"]
 
+    def _live_connections(
+        self, account: str | None
+    ) -> Iterable[tuple[str, str]]:
+        for entry in chain(self._entries.values(), self._stopping):
+            if self._visible_to(entry, account):
+                for ref in entry.connection_names():
+                    yield ref, entry.id
+
+    async def _publish_connections(self, *, reserving: bool = False) -> None:
+        if self.worker_connections is not None:
+            await self.worker_connections.publish(
+                self._binding,
+                self._deleting_connections,
+                self._live_connections(None),
+                reserving=reserving,
+            )
+
+    @asynccontextmanager
+    async def changing_connections(
+        self, names: Sequence[str], *, deleting: bool = False
+    ) -> AsyncIterator[None]:
+        """Allow concurrent bindings but isolate deletion until registration finishes.
+
+        Args:
+            names (Sequence[str]): the connections involved.
+            deleting (bool): reserve names for a usage check and deletion.
+        """
+        if self._deleting_connections.intersection(names) or (
+            deleting and any(self._binding[name] for name in names)
+        ):
+            raise HttpError(
+                ErrorCode.CONFLICT, "connection change in progress"
+            )
+        if deleting:
+            self._deleting_connections.update(names)
+        else:
+            self._binding.update(names)
+        workers = (
+            self.worker_connections
+            if names and not self.accounts_required
+            else None
+        )
+        try:
+            if workers is not None:
+                await self._publish_connections(reserving=True)
+                for peer in await workers.peers():
+                    if any(
+                        name in peer["deleting"]
+                        or (deleting and name in peer["binding"])
+                        for name in names
+                    ):
+                        raise HttpError(
+                            ErrorCode.CONFLICT, "connection change in progress"
+                        )
+            yield
+        finally:
+            if deleting:
+                self._deleting_connections.difference_update(names)
+            else:
+                for name in names:
+                    self._binding[name] -= 1
+                    if not self._binding[name]:
+                        del self._binding[name]
+            if workers is not None:
+                await self._publish_connections()
+
+    async def connection_usage(
+        self, account: str | None
+    ) -> dict[str, Sequence[str]]:
+        """Collect distinct visible workspaces for all connections in one pass.
+
+        Saved bindings apply again at restart. Live bindings also include
+        additions, clones and ephemeral workspaces with no saved document.
+
+        Args:
+            account (str | None): the caller's account.
+        """
+        usage: dict[str, set[str]] = {}
+        if self._configs is not None:
+            for wid in await self._configs.list_names():
+                config = await self.saved_config(wid, account)
+                for ref in connection_refs(config):
+                    usage.setdefault(ref, set()).add(wid)
+        for ref, wid in self._live_connections(account):
+            usage.setdefault(ref, set()).add(wid)
+        if (
+            self.worker_connections is not None
+            and account is None
+            and not self.accounts_required
+        ):
+            for peer in await self.worker_connections.peers():
+                for ref, wid in peer["live"]:
+                    usage.setdefault(ref, set()).add(wid)
+        return {ref: sorted(ids) for ref, ids in usage.items()}
+
     async def ids_naming(
         self, name: str, account: str | None
     ) -> Sequence[str]:
-        """The ids of the workspaces ``account`` may use whose kept config
-        names the saved entry ``name`` with a ``{from: strukto}`` pointer,
-        in order. Each fills the pointer in again when it starts.
+        """Visible workspaces naming an entry through a saved field pointer.
 
         Args:
             name (str): the saved entry.
@@ -987,6 +1146,11 @@ class WorkspaceRegistry:
             self._entries.pop(entry.id, None)
             if not self._entries:
                 self._start_idle_timer()
+            if (
+                self.worker_connections is not None
+                and entry.connection_names()
+            ):
+                await self._publish_connections()
         return entry
 
     async def stop(self, workspace_id: str) -> WorkspaceEntry:
@@ -1014,6 +1178,7 @@ class WorkspaceRegistry:
         removal = self._removals.get(workspace_id)
         if removal is None:
             entry = self._entries.pop(workspace_id)
+            self._stopping.add(entry)
             entry.accepting_jobs = False
             removal = asyncio.create_task(self._stop_kept(entry))
             self._removals[workspace_id] = removal
@@ -1028,9 +1193,15 @@ class WorkspaceRegistry:
         try:
             await _stop(entry, self.jobs)
         finally:
+            self._stopping.remove(entry)
             del self._removals[entry.id]
             if not self._entries:
                 self._start_idle_timer()
+            if (
+                self.worker_connections is not None
+                and entry.connection_names()
+            ):
+                await self._publish_connections()
         return entry
 
     async def close_all(self) -> None:
@@ -1048,6 +1219,8 @@ class WorkspaceRegistry:
             except Exception:
                 logger.exception("error stopping runner for %s", wid)
         self._cancel_idle_timer()
+        if self.worker_connections is not None:
+            await self.worker_connections.close()
         await self._admission_programs.close()
 
     def _exit_when_idle(self) -> None:

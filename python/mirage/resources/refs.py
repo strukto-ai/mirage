@@ -12,10 +12,26 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from typing import Any
+
 from mirage.resources.constants import STRUKTO
 from mirage.secrets.config import EnvVar
 from mirage.secrets.sources import is_config_pointer
 from mirage.types import JsonValue
+
+
+def managed_config_error(config: Any) -> str | None:
+    """Daemon-bound documents may refer to connections by name only.
+
+    Args:
+        config (Any): a workspace document or a partial override.
+    """
+    if isinstance(config, dict) and config.get("connections", {}) != {}:
+        return (
+            "Inline connections are only supported in local SDK configurations. "
+            "Use mirage connection create and reference the saved name."
+        )
+    return None
 
 
 def _managed(entry: dict[str, JsonValue]) -> bool:
@@ -52,6 +68,39 @@ def walk_refs(value: JsonValue, found: list[str], env: bool = False) -> None:
                 walk_refs(entry, found, env=True)
         else:
             walk_refs(item, found)
+
+
+def connection_bindings(blocks: JsonValue) -> dict[str, str]:
+    """Map each bound mount prefix or tool key to its connection name.
+
+    Args:
+        blocks (JsonValue): the mounts or tools map as written.
+    """
+    if not isinstance(blocks, dict):
+        return {}
+    return {
+        key: ref
+        for key, block in blocks.items()
+        if isinstance(block, dict)
+        and isinstance(ref := block.get("connection"), str)
+    }
+
+
+def connection_refs(config: JsonValue) -> list[str]:
+    """Find direct connection bindings on mounts and tools, once each.
+
+    Args:
+        config (JsonValue): a workspace or live tool registration.
+    """
+    if not isinstance(config, dict):
+        return []
+    return list(
+        dict.fromkeys(
+            ref
+            for key in ("mounts", "tools")
+            for ref in connection_bindings(config.get(key)).values()
+        )
+    )
 
 
 def secret_refs(config: JsonValue) -> list[str]:

@@ -28,13 +28,20 @@ import {
   type WorkspaceContext,
 } from '@struktoai/mirage-core/policy/types'
 import type { Ceilings, JsonValue } from '@struktoai/mirage-core/types'
+import { normDir } from '@struktoai/mirage-core/utils/path'
+import { isPlainObject } from '@struktoai/mirage-core/utils/records'
 import { parseLimit } from '@struktoai/mirage-core/utils/size'
 import { newWorkspaceId } from '@struktoai/mirage-core/utils/ids'
+import type { CLIInstall, MCPInstall } from '@struktoai/mirage-core/workspace/tools/types'
 import { WorkspaceRunner } from '@struktoai/mirage-core/workspace/runner'
 import type { RecordClient } from '@struktoai/mirage-core/workspace/record/types'
 import type { WorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/base'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
-import { secretRefs } from '@struktoai/mirage-core/resources/refs'
+import {
+  connectionBindings,
+  connectionRefs,
+  secretRefs,
+} from '@struktoai/mirage-core/resources/refs'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { resolve } from 'node:path'
 import { DaemonConfigError, readDaemonTable } from './daemon_config.ts'
@@ -49,7 +56,9 @@ import {
   ENV_MAX_WORKSPACES,
   ENV_POLICY_FILE,
 } from './env.ts'
+import { HttpError } from './errors.ts'
 import { RequestTable } from './requests.ts'
+import type { WorkerConnections } from './workers/connections.ts'
 import { mirageHome } from './paths.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 
@@ -97,6 +106,40 @@ export class WorkspaceEntry {
    * null when the file names none past preWorkspace.
    */
   programs: ScriptPolicy | null = null
+  readonly mountConnections = new Map<string, string>()
+  readonly toolConnections = new Map<string, string>()
+  readonly retiringConnections = new Map<CLIInstall | MCPInstall, string>()
+
+  /** Count retiring clients even when a new tool reuses the source name. */
+  connectionNames(): Set<string> {
+    return new Set([
+      ...this.mountConnections.values(),
+      ...this.toolConnections.values(),
+      ...this.retiringConnections.values(),
+    ])
+  }
+
+  /** Record only names after a successful create or tool installation. */
+  trackConnections(config: Record<string, JsonValue>): void {
+    for (const [prefix, ref] of connectionBindings(config.mounts))
+      this.mountConnections.set(normDir(prefix), ref)
+    if (isPlainObject(config.tools)) {
+      for (const name of Object.keys(config.tools)) this.toolConnections.delete(name)
+      for (const [key, ref] of connectionBindings(config.tools)) this.toolConnections.set(key, ref)
+    }
+  }
+
+  /** A clone inherits only the credentials its overrides keep. */
+  inheritConnections(
+    mounts: ReadonlyMap<string, string>,
+    captured: ReadonlyMap<string, string>,
+    override: { mounts?: Record<string, unknown>; tools?: Record<string, unknown> } | null,
+  ): void {
+    const replaced = new Set(Object.keys(override?.mounts ?? {}).map((key) => normDir(key)))
+    for (const [key, ref] of mounts) if (!replaced.has(key)) this.mountConnections.set(key, ref)
+    for (const [key, ref] of captured)
+      if (!Object.hasOwn(override?.tools ?? {}, key)) this.toolConnections.set(key, ref)
+  }
 
   constructor(id: string, runner: WorkspaceRunner, owner: string | null = null, ephemeral = false) {
     this.id = id
@@ -287,6 +330,10 @@ class Programs {
 export class WorkspaceRegistry {
   readonly jobs = new RequestTable()
   private entries = new Map<string, WorkspaceEntry>()
+  private readonly stopping = new Set<WorkspaceEntry>()
+  workerConnections?: WorkerConnections
+  private readonly binding = new Map<string, number>()
+  private readonly deletingConnections = new Set<string>()
   private readonly removals = new Map<string, Promise<WorkspaceEntry>>()
   // Stopped workspaces being deleted, whose ids stay reserved meanwhile.
   private readonly forgets = new Set<string>()
@@ -517,9 +564,11 @@ export class WorkspaceRegistry {
    */
   visible(id: string, account: string | null): WorkspaceEntry | null {
     const entry = this.entries.get(id)
-    if (entry === undefined) return null
-    if (account === null) return this.accountsRequired ? null : entry
-    return entry.owner === account ? entry : null
+    return entry && this.visibleTo(entry, account) ? entry : null
+  }
+
+  private visibleTo(entry: WorkspaceEntry, account: string | null): boolean {
+    return account === null ? !this.accountsRequired : entry.owner === account
   }
 
   /**
@@ -586,11 +635,89 @@ export class WorkspaceRegistry {
     return record === null ? null : (record.config as Record<string, JsonValue>)
   }
 
-  /**
-   * The ids of the workspaces `account` may use whose kept config names
-   * the saved entry `name` with a `{from: strukto}` pointer, in order. Each
-   * fills the pointer in again when it starts.
-   */
+  private *liveConnections(account: string | null): Iterable<[string, string]> {
+    for (const entry of [...this.entries.values(), ...this.stopping]) {
+      if (!this.visibleTo(entry, account)) continue
+      for (const name of entry.connectionNames()) yield [name, entry.id]
+    }
+  }
+
+  private async publishConnections(reserving = false): Promise<void> {
+    await this.workerConnections?.publish(
+      this.binding.keys(),
+      this.deletingConnections,
+      this.liveConnections(null),
+      reserving,
+    )
+  }
+
+  /** Allow concurrent bindings but isolate deletion until registration finishes. */
+  async changingConnections<T>(
+    names: readonly string[],
+    run: () => Promise<T>,
+    deleting = false,
+  ): Promise<T> {
+    if (
+      names.some(
+        (name) => this.deletingConnections.has(name) || (deleting && this.binding.has(name)),
+      )
+    )
+      throw new HttpError('conflict', 'connection change in progress')
+    for (const name of names) {
+      if (deleting) this.deletingConnections.add(name)
+      else this.binding.set(name, (this.binding.get(name) ?? 0) + 1)
+    }
+    const workers = names.length && !this.accountsRequired ? this.workerConnections : undefined
+    try {
+      if (workers) {
+        await this.publishConnections(true)
+        for (const peer of await workers.peers()) {
+          if (
+            names.some(
+              (name) => peer.deleting.includes(name) || (deleting && peer.binding.includes(name)),
+            )
+          )
+            throw new HttpError('conflict', 'connection change in progress')
+        }
+      }
+      return await run()
+    } finally {
+      for (const name of names) {
+        if (deleting) this.deletingConnections.delete(name)
+        else {
+          const remaining = (this.binding.get(name) ?? 1) - 1
+          if (remaining) this.binding.set(name, remaining)
+          else this.binding.delete(name)
+        }
+      }
+      if (workers) await this.publishConnections()
+    }
+  }
+
+  /** All visible saved and live bindings in one pass, counting each workspace once. */
+  async connectionUsage(account: string | null): Promise<Map<string, string[]>> {
+    const usage = new Map<string, Set<string>>()
+    const add = (id: string, ref: string) => {
+      const ids = usage.get(ref) ?? new Set<string>()
+      ids.add(id)
+      usage.set(ref, ids)
+    }
+    if (this.configs !== null) {
+      for (const id of await this.configs.listNames()) {
+        const config = await this.savedConfig(id, account)
+        for (const ref of connectionRefs(config)) add(id, ref)
+      }
+    }
+    for (const [ref, id] of this.liveConnections(account)) add(id, ref)
+    if (this.workerConnections && account === null && !this.accountsRequired) {
+      for (const peer of await this.workerConnections.peers()) {
+        for (const [ref, id] of peer.live) add(id, ref)
+      }
+    }
+    return new Map(Array.from(usage, ([name, ids]) => [name, [...ids].sort(compareCodePoints)]))
+  }
+
+  /** Visible workspaces naming an entry through a saved field pointer. */
   async idsNaming(name: string, account: string | null): Promise<string[]> {
     if (this.configs === null) return []
     const ids: string[] = []
@@ -744,6 +871,7 @@ export class WorkspaceRegistry {
       this.removals.delete(entry.id)
       this.entries.delete(entry.id)
       if (this.entries.size === 0) this.startIdleTimer()
+      if (this.workerConnections && entry.connectionNames().size) await this.publishConnections()
     }
     return entry
   }
@@ -764,6 +892,7 @@ export class WorkspaceRegistry {
       if (entry.ephemeral) return this.remove(id)
       entry.acceptingJobs = false
       this.entries.delete(id)
+      this.stopping.add(entry)
       removal = this.shut(entry)
       this.removals.set(id, removal)
     }
@@ -775,8 +904,10 @@ export class WorkspaceRegistry {
     try {
       await stop(entry)
     } finally {
+      this.stopping.delete(entry)
       this.removals.delete(entry.id)
       if (this.entries.size === 0) this.startIdleTimer()
+      if (this.workerConnections && entry.connectionNames().size) await this.publishConnections()
     }
     return entry
   }
@@ -801,6 +932,7 @@ export class WorkspaceRegistry {
       }
     }
     this.cancelIdleTimer()
+    await this.workerConnections?.close()
     await this.admissionPrograms.close()
   }
 

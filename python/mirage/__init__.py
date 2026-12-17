@@ -44,6 +44,7 @@ if TYPE_CHECKING:
         FlagView,
     )
     from mirage.commands.spec.types import UsageStyle
+    from mirage.connections.types import Connection
     from mirage.core.openapi.errors import OpenAPISpecError
     from mirage.errors.fs import MissingPathError
     from mirage.io import IOResult
@@ -218,6 +219,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     ),
     "mirage.vfs.registry": ("build_vfs", "known_vfs_names", "register_vfs"),
     "mirage.runtime.base": ("Runtime",),
+    "mirage.connections.types": ("Connection",),
     "mirage.runtime.config": ("RuntimeConfig",),
     "mirage.runtime.constants": ("EXTERNAL_COMMANDS",),
     "mirage.runtime.binding": ("RuntimeContext", "WorkspaceBinding"),
@@ -323,6 +325,7 @@ __all__ = [
     "ExecutionKind",
     "RuntimeContext",
     "FilesystemOperation",
+    "Connection",
     "WorkspaceBinding",
     "UnsupportedExecutionError",
     "Program",

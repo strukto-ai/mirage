@@ -1,10 +1,14 @@
 import asyncio
 import dataclasses
 import threading
+from unittest.mock import AsyncMock
 
 import pytest
 
+from mirage import Connection
+from mirage.config import load_config
 from mirage.policy import Decision, Outcome
+from mirage.secrets.types import ResolvedSecret
 from mirage.server.workspace_config import (
     WORKSPACE_CONFIG_CANDIDATES,
     build_workspace_from_config,
@@ -106,6 +110,85 @@ async def test_build_workspace_from_config(tree):
         await ws.vfs.write("/a.txt", b"hi")
         assert await ws.vfs.read("/a.txt") == b"hi"
         assert ws.workspace_id
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_yaml_binds_only_the_accounts_supplied_by_each_host(tree):
+    path = tree / "workspace.yaml"
+    path.write_text("""\
+mounts:
+  /repo:
+    vfs: github
+    connection: work
+    config: {owner: acme, repo: tools}
+tools:
+  gh:
+    source: {cli: gh}
+    connection: work
+    expose: {cli: true, mcp: true, code_mode: true}
+""")
+    for token in ("first-host", "second-host"):
+        accounts = {"work": Connection("github", {"token": token})}
+        ws = await build_workspace_from_config(path, connections=accounts)
+        try:
+            mount = ws.mount("/repo").vfs.config
+            tool = ws.clis()["gh"].config
+            assert mount.token.get_secret_value() == token
+            assert tool.token.get_secret_value() == token
+            assert mount.repo == "tools" and tool.repo is None
+        finally:
+            await ws.close()
+    with pytest.raises(ValueError, match="unknown connection"):
+        await build_workspace_from_config(path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pointer", [False, True])
+async def test_local_connection_is_resolved_once_for_every_consumer(
+    tree, monkeypatch, pointer
+):
+    token = "local-credential"
+    fetch = AsyncMock(return_value=ResolvedSecret(fields={"TOKEN": token}))
+    monkeypatch.setattr("mirage.secrets.sources.fetch_secret", fetch)
+    monkeypatch.setenv("TOKEN", token)
+    credential = "{from: env, key: TOKEN}" if pointer else "${TOKEN}"
+    path = tree / "workspace.yaml"
+    path.write_text(
+        "connections:\n  work:\n    type: github\n    token: "
+        + credential
+        + """
+mounts:
+  /repo:
+    connection: work
+    config: {owner: acme, repo: tools}
+tools:
+  gh:
+    source: {cli: gh}
+    connection: work
+"""
+    )
+    cfg = load_config(path)
+    assert token not in repr(cfg)
+    assert "connections" not in cfg.model_dump()
+    assert cfg.mounts["/repo"].vfs is None
+    with pytest.raises(ValueError, match="both in config and by the host"):
+        await build_workspace_from_config(
+            cfg, connections={"work": Connection("github", {"token": "other"})}
+        )
+    fetch.assert_not_awaited()
+    ws = await build_workspace_from_config(cfg)
+    try:
+        assert ws.mount("/repo").vfs.config.token.get_secret_value() == token
+        assert ws.clis()["gh"].config.token.get_secret_value() == token
+        await ws.remove_tool("gh")
+        await ws.add_tools(
+            {"new-gh": {"source": {"cli": "gh"}, "connection": "work"}}
+        )
+        assert ws.clis()["new-gh"].config.token.get_secret_value() == token
+        assert fetch.await_count == int(pointer)
+        assert cfg.mounts["/repo"].vfs is None
     finally:
         await ws.close()
 

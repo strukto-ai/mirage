@@ -29,8 +29,10 @@ from httpx import ASGITransport, AsyncClient
 
 from mirage.server.app import build_app
 from mirage.server.env import ENV_WORKER_TOKEN
+from mirage.server.errors import HttpError
 from mirage.server.rate_limit import RateLimit
 from mirage.server.workers import pool as placement
+from mirage.server.workers.connections import WorkerConnections
 from mirage.server.workers.pool import WorkerPool
 from mirage.server.workers.proxy import WorkerProxy, build_worker_proxy
 from mirage.server.workers.types import WorkerType
@@ -79,6 +81,10 @@ async def _daemon(
         )
         for _ in pool.workers
     ]
+    for app, worker in zip(apps, pool.workers, strict=True):
+        app.state.registry.worker_connections = WorkerConnections(
+            worker.socket
+        )
     servers = [
         uvicorn.Server(uvicorn.Config(app, uds=w.socket, log_level="warning"))
         for app, w in zip(apps, pool.workers)
@@ -110,6 +116,28 @@ async def _daemon(
 
 def _ids(d: _Daemon) -> list[list[str]]:
     return [[e.id for e in app.state.registry.list()] for app in d.apps]
+
+
+@pytest.mark.asyncio
+async def test_worker_reservations_cover_both_orders_and_release_after_failure():
+    async with _daemon() as d:
+        first, second = (app.state.registry for app in d.apps)
+        async with second.changing_connections(["work"]):
+            response = await d.client.delete("/v1/connections/work?force=true")
+            assert response.status_code == 409
+            assert (
+                response.json()["error"]["message"]
+                == "connection change in progress"
+            )
+        async with first.changing_connections(["work"], deleting=True):
+            async with second.changing_connections(["other"]):
+                with pytest.raises(
+                    HttpError, match="connection change in progress"
+                ):
+                    async with second.changing_connections(["work"]):
+                        pytest.fail("a reserved account was opened")
+        async with second.changing_connections(["work"], deleting=True):
+            assert not await second.connection_usage(None)
 
 
 @pytest.mark.asyncio
@@ -502,7 +530,40 @@ async def test_workers_serve_lose_their_workspaces_and_leave_nothing_behind(
                 "/v1/workspaces/b/shell", json={"command": "echo hi"}
             )
             assert ran.json()["stdout"] == "hi\n"
+            accounts = "/v1/connections"
+            saved = await client.post(
+                accounts,
+                json={
+                    "name": "work",
+                    "type": "github",
+                    "fields": {"token": "example-token"},
+                },
+            )
+            assert saved.status_code == 201, saved.text
+            gh = {"source": {"cli": "gh"}, "connection": "work"}
+            added = await client.post(
+                "/v1/workspaces/b/tools", json={"tools": {"gh": gh}}
+            )
+            assert added.status_code == 204, added.text
+            detail = await client.get(f"{accounts}/work")
+            assert detail.json()["workspaces"] == ["b"]
+            assert (await client.get(accounts)).json()["items"][0][
+                "used_by"
+            ] == 1
+            assert (await client.delete(f"{accounts}/work")).status_code == 409
+            cloned = await client.post(
+                "/v1/workspaces/b/clone", json={"id": "copy"}
+            )
+            assert cloned.status_code == 201, cloned.text
+            detail = await client.get(f"{accounts}/work")
+            assert detail.json()["workspaces"] == ["b", "copy"]
+            removed = await client.delete("/v1/workspaces/b/tools/gh")
+            assert removed.status_code == 204, removed.text
+            detail = await client.get(f"{accounts}/work")
+            assert detail.json()["workspaces"] == ["copy"]
+            assert (await client.delete(f"{accounts}/work")).status_code == 409
             await pool.workers[1].stop(0)
+            assert (await client.delete(f"{accounts}/work")).status_code == 204
             assert pool.workers[1].dead
             health = (await client.get("/v1/health")).json()
             assert health["workspaces"] == 1 and health["workers"] == 1

@@ -31,6 +31,7 @@ from mirage.server.env import (
     ENV_WORKER_TOKEN,
     ENV_WORKERS,
 )
+from mirage.server.workers.connections import WorkerConnections
 from mirage.server.workers.constants import EXIT_SECONDS, READY_SECONDS
 
 logger = logging.getLogger(__name__)
@@ -202,6 +203,8 @@ class ThreadWorker(Worker):
             forwarded_allow_ips=["*"],
             e2b_port=False,
         )
+
+        app.state.registry.worker_connections = WorkerConnections(self.socket)
 
         class ThreadServer(uvicorn.Server):
             """A thread receives should_exit directly, without a signal."""

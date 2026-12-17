@@ -197,6 +197,14 @@ async def test_manage_tools_is_opt_in_and_scoped_to_the_connection(tmp_path):
             ]:
                 with pytest.raises(MCPError, match="not found"):
                     await reader.call_tool(op, body)
+            gh = {"source": {"cli": "gh"}, "connection": "work"}
+            refused = await manager.call_tool(
+                "tools_add", {"tools": {"gh": gh}}
+            )
+            assert refused.is_error
+            assert refused.content[0].text == (
+                "Only the host can attach a connection."
+            )
             assert not (await manager.call_tool("tools_add", args)).is_error
             assert (await manager.call_tool("tools_add", args)).is_error
             result = await reader.call_tool("tools_list", {})

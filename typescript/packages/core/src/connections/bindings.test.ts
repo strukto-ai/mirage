@@ -1,0 +1,221 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import { expect, it, vi } from 'vitest'
+import { OpenAPIAccessor } from '../accessor/openapi.ts'
+import '../clis/gh.ts'
+import { loadWorkspaceConfig } from '../config.ts'
+import { Workspace } from '../workspace/workspace/workspace.ts'
+import { bindMount, bindTool, inferVfs } from './bindings.ts'
+import { connectionRefs } from '../resources/refs.ts'
+
+const token = 'test-credential'
+const mcp = 'https://tools.example.org/mcp'
+const spec = 'https://orders.example.org/openapi.json'
+const base = 'https://orders.example.org/api'
+const connections = {
+  wiki: { type: 'mcp', fields: { url: mcp, token } },
+  orders: { type: 'openapi', fields: { spec, base_url: base, token } },
+  work: { type: 'github', fields: { token } },
+  notes: { type: 'notion', fields: { api_key: token } },
+}
+
+it.each(['airtable', 'discord', 'github', 'linear', 'mcp', 'notion', 'slack'])(
+  'infers the VFS for mountable provider %s',
+  (kind) => {
+    expect(inferVfs(kind)).toBe(kind)
+  },
+)
+
+it.each(['openapi', 'unknown'])('refuses to infer a VFS for %s', (kind) => {
+  expect(() => inferVfs(kind)).toThrow(/no default VFS/)
+})
+
+it('binds an MCP mount and two tools without changing the document', () => {
+  const document = {
+    mounts: { '/wiki': { vfs: 'mcp', connection: 'wiki', config: { view: 'skills' } } },
+    tools: {
+      search: { source: { mcp }, connection: 'wiki' },
+      orders: { source: { openapi: spec }, connection: 'orders', config: { tags: ['read'] } },
+    },
+  }
+  const cfg = loadWorkspaceConfig(document)
+  expect(connectionRefs(cfg)).toEqual(['wiki', 'orders'])
+  const auth = { type: 'bearer', token }
+  expect(bindMount('wiki', connections, undefined, document.mounts['/wiki'].config).config).toEqual(
+    {
+      url: mcp,
+      auth,
+      view: 'skills',
+    },
+  )
+  expect(bindTool('wiki', connections, document.tools.search.source).config).toEqual({ auth })
+  expect(
+    bindTool('orders', connections, document.tools.orders.source, document.tools.orders.config)
+      .config,
+  ).toEqual({
+    auth,
+    base_url: base,
+    tags: ['read'],
+  })
+  expect(JSON.stringify(cfg)).not.toContain(token)
+})
+
+it.each([{ source: 'mcp' }, { source: 'openapi' }, { source: 'gh', connection: 'work' }])(
+  'requires a named remote connection for source shorthand %j',
+  (block) => {
+    expect(() => loadWorkspaceConfig({ mounts: {}, tools: { api: block } })).toThrow(/source/)
+  },
+)
+
+it.each([
+  { source: 'mcp', connection: 'work' },
+  { source: 'openapi', connection: 'wiki' },
+  { source: 'mcp', connection: 'wiki', config: { headers: { Host: 'other' } } },
+  { source: 'openapi', connection: 'orders', config: { base_url: mcp } },
+] as const)('keeps connection restrictions for source shorthand %j', async (block) => {
+  const ws = new Workspace({})
+  try {
+    await expect(ws.addTools({ api: block }, { connections })).rejects.toThrow(/connection/)
+    expect(ws.clis().size).toBe(0)
+  } finally {
+    await ws.close()
+  }
+})
+
+it('installs live OpenAPI shorthand with the approved spec', async () => {
+  const document = {
+    openapi: '3.0.0',
+    paths: { '/orders': { get: { operationId: 'list', summary: 'List orders' } } },
+  }
+  const fetch = vi
+    .spyOn(OpenAPIAccessor.prototype, 'fetchSpec')
+    .mockResolvedValue(JSON.stringify(document))
+  const ws = new Workspace({})
+  const tool = { source: 'openapi', connection: 'orders' } as const
+  try {
+    await ws.addTools({ api: tool }, { connections })
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(ws.clis().get('api')?.config).toMatchObject({ spec, baseUrl: base })
+    expect(tool).toEqual({ source: 'openapi', connection: 'orders' })
+  } finally {
+    fetch.mockRestore()
+    await ws.close()
+  }
+})
+
+it.each([
+  ['work', { branch: 'main' }],
+  ['work', { token: 'other' }],
+  ['wiki', { url: mcp + '/other' }],
+  ['wiki', { auth: { type: 'bearer', token: 'other' } }],
+] as const)('refuses tool settings and account overrides on a %s mount %j', (name, config) => {
+  expect(() => bindMount(name, connections, undefined, config)).toThrow(
+    /^unsupported connection setting$/,
+  )
+})
+
+it.each([
+  ['notes', { cli: 'ntn' }, { api_key: 'other' }],
+  ['notes', { cli: 'ntn' }, { base_url: base }],
+  ['notes', { cli: 'linear' }, {}],
+  ['work', { cli: 'gh' }, { base_url: base }],
+  ['work', { cli: 'gh' }, { ref: 'main' }],
+  ['work', { functions: 'script.py' }, {}],
+  ['work', { script: 'script.py' }, {}],
+  ['work', { cli: 'git' }, {}],
+  ['wiki', { mcp: mcp + '/other' }, {}],
+  ['wiki', { mcp }, { headers: { Host: 'other' } }],
+  ['wiki', { mcp }, { auth: { type: 'bearer', token: 'other' } }],
+  ['orders', { openapi: spec }, { base_url: mcp }],
+  ['orders', { openapi: mcp }, {}],
+  ['orders', { openapi: spec }, { oauth: {} }],
+] as const)('refuses redirects and credential overrides for %s %j', (name, source, config) => {
+  expect(() => bindTool(name, connections, source, config)).toThrow(/connection/)
+})
+
+it.each(['', '../other', 'space here', 1])('rejects an invalid name %j', (connection) => {
+  expect(() => loadWorkspaceConfig({ mounts: { '/repo': { vfs: 'github', connection } } })).toThrow(
+    /connection/,
+  )
+  expect(() =>
+    loadWorkspaceConfig({ mounts: {}, tools: { gh: { source: { cli: 'gh' }, connection } } }),
+  ).toThrow(/connection/)
+})
+
+it('keeps the approved source when the caller edits its input during registration', async () => {
+  const ws = new Workspace({})
+  const source = { cli: 'gh' }
+  try {
+    const adding = ws.addTools({ gh: { source, connection: 'work' } }, { connections })
+    source.cli = 'other'
+    await adding
+    expect(ws.clis().get('gh')?.config).toHaveProperty('token', token)
+  } finally {
+    await ws.close()
+  }
+})
+
+it('requires a mapping for a bound mount config', () => {
+  for (const config of [null, []]) {
+    const mount = { vfs: 'mcp', connection: 'wiki', config }
+    expect(() => loadWorkspaceConfig({ mounts: { '/wiki': mount } })).toThrow(/config/)
+  }
+})
+
+it.each(['HTTPS://example.org/spec', 'https://bad^host/spec'])(
+  'refuses an OpenAPI spec that cannot be fetched as an HTTPS URL: %s',
+  (url) => {
+    const fields = { spec: url, base_url: base, token }
+    const host = { orders: { type: 'openapi', fields } }
+    expect(() => bindTool('orders', host, { openapi: url })).toThrow(
+      /^spec must be an HTTPS URL without credentials, query or fragment$/,
+    )
+  },
+)
+
+it('validates host values before use', () => {
+  expect(() => bindTool('work', connections, { cli: 'gh', mcp })).toThrow(/does not match/)
+  expect(() => bindMount('work', connections, 'notion')).toThrow(/does not match/)
+  expect(() => bindMount('orders', connections, undefined)).toThrow(/no default VFS/)
+  const invalid = { wiki: { type: 'mcp', fields: { url: mcp, token: token + '\n' } } }
+  expect(() => bindMount('wiki', invalid, 'mcp')).toThrow(/^invalid connection token$/)
+})
+
+it('keeps the App installation and repository scope', () => {
+  const app = { app_id: '42', installation_id: 12, private_key: 'key', repositories: ['project'] }
+  const fields = Object.fromEntries(Object.entries(app).map(([k, v]) => ['app.' + k, v]))
+  const host = { app: { type: 'github', fields } }
+  const bound = bindMount('app', host, undefined).config
+  expect(bound).toEqual({ app })
+  expect(bindTool('app', host, { cli: 'gh' }).config).toEqual({ app })
+  app.repositories.push('other')
+  expect(bound).toHaveProperty('app.repositories', ['project'])
+})
+
+it('refuses the entire registration on mismatch', async () => {
+  const ws = new Workspace({})
+  const gh = { source: { cli: 'gh' }, connection: 'work' }
+  try {
+    await expect(ws.addTools({ gh })).rejects.toThrow(/unknown connection/)
+    await expect(
+      ws.addTools({ gh, bad: { source: { mcp }, connection: 'work' } }, { connections }),
+    ).rejects.toThrow(/connection/)
+    expect(ws.clis().has('gh')).toBe(false)
+    await ws.addTools({ gh }, { connections })
+    expect(ws.clis().has('gh')).toBe(true)
+  } finally {
+    await ws.close()
+  }
+})

@@ -119,9 +119,8 @@ def pointer_of(field: Field, raw: dict[str, JsonValue], at: str) -> Fields:
 def value_of(
     kind: EntryKind, field: Field, raw: JsonValue, at: str
 ) -> JsonValue:
-    """One field's value checked against its type. A string field of a
-    VFS, CLI or runtime may instead point at a store; a store's own keys
-    come from no other store.
+    """Check one field against its type. A connection can reference
+    a host secret only for a credential, never for its destination.
 
     Args:
         kind (EntryKind): the entry's kind.
@@ -129,8 +128,11 @@ def value_of(
         raw (JsonValue): the value given.
         at (str): the field's name, for the error.
     """
-    if is_pointer(raw) and kind != "store" and field["type"] == "string":
-        return pointer_of(field, raw, at)
+    if is_pointer(raw) and field["type"] == "string":
+        if kind == "connection" and field["secret"]:
+            return raw
+        if kind not in ("store", "connection"):
+            return pointer_of(field, raw, at)
     if field["type"] == "list":
         if not isinstance(raw, list) or not all(
             isinstance(v, str) and v != "" for v in raw
@@ -163,13 +165,15 @@ def check_rules(
         parsed = urlparse(url)
         if parsed.scheme != "https" or not parsed.netloc:
             raise invalid("url must be the MCP server's https URL")
-    # GitHub authenticates with a token or as an App, never both: no one
-    # field is required, so the rule is the pair's. A mount may name
-    # neither to read a public repository; gh needs a login.
-    if (kind, type) in (("vfs", "github"), ("tool", "gh")):
+    # GitHub accepts a token or an App. Only a mount may read anonymously.
+    if (kind, type) in (
+        ("vfs", "github"),
+        ("tool", "gh"),
+        ("connection", "github"),
+    ):
         token = "token" in named
         app = any(name.startswith("app.") for name in named)
-        required = kind == "tool"
+        required = kind != "vfs"
         quantity = "exactly" if required else "at most"
         if token and app:
             raise invalid(
@@ -215,7 +219,7 @@ def check_values(
             names = ", ".join(f["name"] for f in fields)
             raise invalid(f"{type} has no field {name}; it takes {names}")
         value = value_of(kind, field, raw, name)
-        if field["secret"] and not is_pointer(value):
+        if field["secret"] and (kind == "connection" or not is_pointer(value)):
             sealed[name] = value
         else:
             config[name] = value

@@ -24,6 +24,7 @@ from mirage.commands.cli.mcp.types import MCPSource
 from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.types import CLI
 from mirage.commands.spec import SPECS
+from mirage.concurrency.limiter import settle
 from mirage.core.mcp.config import MCPConfig
 from mirage.secrets.summary import error_summary
 from mirage.types import JsonValue
@@ -421,7 +422,9 @@ class ToolRegistry:
     ) -> None:
         """Remove an installed CLI now and close its accessor once the
         lines running on it and their output streams are done; its head
-        word stops resolving (127) at once.
+        word stops resolving (127) at once. After removal, cancellation
+        waits for the client to close before its caller can release the
+        connection.
 
         Args:
             name (str): installed head word.
@@ -438,6 +441,9 @@ class ToolRegistry:
             if changed is not None:
                 changed()
             await asyncio.shield(closing)
+        except asyncio.CancelledError:
+            await settle(closing)
+            raise
         finally:
             if closing.done():
                 self._retiring.pop(identity, None)

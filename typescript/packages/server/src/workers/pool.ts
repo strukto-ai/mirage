@@ -17,6 +17,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ENV_WORKER_TOKEN } from '../env.ts'
+import { WorkerConnections } from './connections.ts'
 import { type WorkerPoolOptions, WorkerType } from './types.ts'
 import { ProcessWorker, ThreadWorker, type Worker } from './worker.ts'
 
@@ -157,6 +158,7 @@ export class WorkerPool {
     if (this.stopping) return
     for (const [id, home] of this.homes) if (home === worker) this.homes.delete(id)
     worker.live.clear()
+    new WorkerConnections(worker.socket).discard()
     this.onLost()
   }
 }

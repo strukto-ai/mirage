@@ -998,9 +998,10 @@ export interface ExecuteResultContext extends RouteContext {
 /**
  * One workspace a server is about to build, as preWorkspace methods see
  * it: before any of it is built or any secret it names is read. `config`
- * is the config as the caller wrote it, validated: a create's whole
- * config, a clone's or a load's override, each secret still a pointer and
- * no default filled in. `caller.account` is the account the request
+ * is the validated workspace config, live tool registration, or clone
+ * or load override. Named connections expose their backend and public
+ * destinations. Secret pointers remain unresolved.
+ * `caller.account` is the account the request
  * signed in as. Mirrors the Python WorkspaceContext.
  */
 export interface WorkspaceContext {

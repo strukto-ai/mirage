@@ -30,6 +30,7 @@ export const ROUTES = {
   vfs: '/v1/vfs',
   tool: '/v1/tools',
   machine: '/v1/machines',
+  connection: '/v1/connections',
 } as const satisfies Partial<Record<EntryKind, string>>
 
 /** The route that lists a kind's types, which no entry can be named. */
@@ -55,7 +56,13 @@ interface DeleteQuery {
  * An entry as a route answers it. The daemon keeps no id, creator or
  * times, so the id is the name and the rest are null.
  */
-function present(kind: EntryKind, entry: Entry): Record<string, JsonValue> {
+function present(
+  kind: EntryKind,
+  entry: Entry,
+  usage: ReadonlyMap<string, string[]>,
+  detail = false,
+): Record<string, JsonValue> {
+  const ids = usage.get(entry.name) ?? []
   return {
     id: entry.name,
     name: entry.name,
@@ -63,6 +70,16 @@ function present(kind: EntryKind, entry: Entry): Record<string, JsonValue> {
     type: entry.type,
     builtin: false,
     config: entry.fields,
+    ...(detail ? { sealed: [...entry.sealed] } : {}),
+    ...(kind === 'connection'
+      ? {
+          used_by: ids.length,
+          ...(detail ? { workspaces: ids } : {}),
+          ...(detail && entry.credentialSources
+            ? { credential_sources: entry.credentialSources }
+            : {}),
+        }
+      : {}),
     created_by: null,
     created_at: null,
     updated_at: null,
@@ -74,7 +91,9 @@ function present(kind: EntryKind, entry: Entry): Record<string, JsonValue> {
  * entry: each fills its pointers in again when it starts.
  */
 function inUse(name: string, ids: readonly string[]): HttpError {
-  return new HttpError('conflict', `${name} is used by workspaces ${ids.join(', ')}`)
+  return new HttpError('conflict', `${name} is used by workspaces ${ids.join(', ')}`, {
+    param: 'force',
+  })
 }
 
 function requiredString(body: Record<string, unknown>, key: string): string {
@@ -126,8 +145,10 @@ async function entryNamed(store: ResourceStore, kind: EntryKind, ref: string): P
 
 /** Refuse fields pointing at a store that is not saved. */
 async function requireStores(store: ResourceStore, config: Fields): Promise<void> {
+  const stores = storesOf(config)
+  if (stores.length === 0) return
   const saved = new Set((await store.listEntries('store')).map((e) => e.name))
-  const missing = storesOf(config).filter((s) => !saved.has(s))
+  const missing = stores.filter((s) => !saved.has(s))
   if (missing.length > 0) {
     throw new HttpError('invalid_request', `no such secret store: ${missing.join(', ')}`, {
       missing,
@@ -169,16 +190,19 @@ export function registerEntryRoutes(
 ): void {
   const { resources, registry, host } = deps
   const route = ROUTES[kind]
+  const usage = async (account: string | null) =>
+    kind === 'connection' ? registry.connectionUsage(account) : new Map<string, string[]>()
 
   app.get<{ Querystring: ListQuery }>(route, (req) =>
     answered(registry, async () => {
       const entries = await resources.listEntries(kind)
+      const used = entries.length ? await usage(req.account) : new Map<string, string[]>()
       const type = req.query.type ?? ''
       const text = (req.query.q ?? '').trim().toLowerCase()
       return {
         items: entries
           .filter((e) => (type === '' || e.type === type) && e.name.toLowerCase().includes(text))
-          .map((e) => present(kind, e)),
+          .map((e) => present(kind, e, used)),
       }
     }),
   )
@@ -192,20 +216,21 @@ export function registerEntryRoutes(
       const checked = checkValues(kind, type, body.fields, await typesOf(kind, host))
       const name = checkName(kind, requiredString(body, 'name'))
       await requireStores(resources, checked.config)
+      const used = await usage(req.account)
       const saved = await resources.createEntry(kind, {
         name,
         type,
         fields: checked.config,
         sealed: checked.sealed,
       })
-      return reply.status(201).send(present(kind, saved))
+      return reply.status(201).send(present(kind, saved, used))
     }),
   )
 
   app.get<{ Params: RefParams }>(`${route}/:ref`, (req) =>
     answered(registry, async () => {
       const entry = await entryNamed(resources, kind, req.params.ref)
-      return { ...present(kind, entry), sealed: [...entry.sealed] }
+      return present(kind, entry, await usage(req.account), true)
     }),
   )
 
@@ -213,6 +238,9 @@ export function registerEntryRoutes(
     answered(registry, async () => {
       const body = jsonBody(req.body)
       const current = await entryNamed(resources, kind, req.params.ref)
+      if (kind === 'connection' && 'type' in body && body.type !== current.type) {
+        throw new ResourceError('invalid', 'connection type cannot change')
+      }
       const given = body.fields
       const removed = removedBy(given)
       const kept = new Set(current.sealed.filter((k) => !removed.has(k)))
@@ -222,24 +250,40 @@ export function registerEntryRoutes(
         [...removed].map((k) => [k, null]),
       )
       Object.assign(sealed, checked.sealed)
+      const used = await usage(req.account)
       const saved = await resources.updateEntry(kind, {
         name: current.name,
+        ...(kind === 'connection' ? { expectedRevision: current.revision ?? '' } : {}),
         type: current.type,
         fields: checked.config,
         sealed,
       })
-      return present(kind, saved)
+      return present(kind, saved, used)
     }),
   )
 
   app.delete<{ Params: RefParams; Querystring: DeleteQuery }>(`${route}/:ref`, (req, reply) =>
     answered(registry, async () => {
-      const current = await entryNamed(resources, kind, req.params.ref)
-      if (!queryFlag(req.query, 'force').force) {
-        const ids = await registry.idsNaming(current.name, req.account)
-        if (ids.length > 0) throw inUse(current.name, ids)
+      const { force } = queryFlag(req.query, 'force')
+      // A failed delete can leave a connection without its sealed
+      // credential. A forced retry must not need to open it.
+      const current =
+        force && kind === 'connection' ? null : await entryNamed(resources, kind, req.params.ref)
+      const name = current?.name ?? checkName(kind, req.params.ref)
+      const expectedRevision =
+        kind === 'connection' && current ? (current.revision ?? '') : undefined
+      const remove = async () => {
+        if (!force) {
+          const ids =
+            kind === 'connection'
+              ? ((await usage(req.account)).get(name) ?? [])
+              : await registry.idsNaming(name, req.account)
+          if (ids.length > 0) throw inUse(name, ids)
+        }
+        await resources.deleteEntry(kind, name, expectedRevision)
       }
-      await resources.deleteEntry(kind, current.name)
+      if (kind === 'connection') await registry.changingConnections([name], remove, true)
+      else await remove()
       return reply.status(204).send()
     }),
   )

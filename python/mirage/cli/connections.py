@@ -14,10 +14,12 @@
 
 
 import json
+import math
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 from urllib.parse import quote
 
 import typer
@@ -29,7 +31,7 @@ from mirage.cli.output import (
     OUTPUT,
     Output,
     emit,
-    error_message,
+    error_of,
     fail,
     format_table,
     handle_response,
@@ -40,7 +42,7 @@ from mirage.utils.yaml import parse_yaml
 
 @dataclass(frozen=True)
 class Kind:
-    """One kind of saved connection: its command, route and noun."""
+    """One kind of saved resource: its command, route and noun."""
 
     name: str
     route: str
@@ -48,6 +50,7 @@ class Kind:
 
 
 KINDS: tuple[Kind, ...] = (
+    Kind("connection", "/v1/connections", "connection"),
     Kind("vfs", "/v1/vfs", "VFS"),
     Kind("tool", "/v1/tools", "tool"),
     Kind("machine", "/v1/machines", "machine"),
@@ -56,8 +59,9 @@ KINDS: tuple[Kind, ...] = (
 
 NO_ARGV_SECRET = (
     "a secret never comes from the command line: use --secret {key} to "
-    "be prompted (or to read stdin), or --secret {key}=@FILE"
+    "read stdin, or --secret {key}=@FILE"
 )
+SecretSource = str | dict[str, str] | None
 
 
 @dataclass
@@ -67,7 +71,7 @@ class Draft:
     name: str | None = None
     type: str | None = None
     fields: dict[str, Any] = field(default_factory=dict)
-    secrets: list[tuple[str, str | None]] = field(default_factory=list)
+    secrets: list[tuple[str, SecretSource]] = field(default_factory=list)
     plain: set[str] = field(default_factory=set)
 
 
@@ -84,27 +88,36 @@ def set_value(word: str) -> tuple[str, Any]:
     if raw.startswith(("{", "[")):
         try:
             return key, json.loads(raw)
-        except json.JSONDecodeError as err:
-            fail(f"--set {key} is not valid JSON: {err}", exit_code=2)
+        except json.JSONDecodeError:
+            fail(f"--set {key} is not valid JSON", exit_code=2)
     return key, raw
 
 
-def secret_source(word: str) -> tuple[str, str | None]:
-    """A ``--secret key`` or ``--secret key=@FILE``: the key and the
-    file to read, or None to prompt or read stdin. A value written on
-    the command line is refused.
+def secret_source(word: str) -> tuple[str, SecretSource]:
+    """Parse a field and a reference, file path or stdin request.
 
     Args:
         word (str): the flag's value.
     """
     key, eq, raw = word.partition("=")
     if not key:
-        fail(f"--secret {word}: name a field", exit_code=2)
+        fail("--secret: name a field", exit_code=2)
     if not eq:
         return key, None
-    if not raw.startswith("@") or raw == "@":
-        fail(NO_ARGV_SECRET.format(key=key), exit_code=2)
-    return key, raw[1:]
+    if raw.startswith("@") and len(raw) > 1:
+        return key, raw[1:]
+    scheme, _, address = raw.partition("://")
+    if scheme == "env" and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", address):
+        return key, {"from": "env", "key": address}
+    if scheme == "op":
+        parts = address.split("/")
+        if len(parts) >= 3 and all(p.strip() for p in parts):
+            return key, {"from": "1password", "ref": raw, "key": parts[-1]}
+    if scheme == "aws-sm":
+        ref, _, field = address.partition("#")
+        if ref.strip() and field.strip() and "#" not in field:
+            return key, {"from": "aws-sm", "ref": ref, "key": field}
+    fail(NO_ARGV_SECRET.format(key=key), exit_code=2)
 
 
 def one_line(text: str) -> str:
@@ -120,6 +133,8 @@ def one_line(text: str) -> str:
 
 
 def read_file(path: str) -> str:
+    if path == "-" and sys.stdin.isatty():
+        fail("pipe input to read from -", exit_code=2)
     try:
         if path == "-":
             return sys.stdin.read()
@@ -132,18 +147,28 @@ def label(key: str, name: str) -> str:
     return f"{key[:1].upper()}{key[1:]} for {name}"
 
 
-def read_secret(key: str, path: str | None, name: str) -> str:
-    """One sealed value: from its file, a hidden prompt in a terminal,
-    else the next line of stdin.
+def read_secret(
+    key: str, source: SecretSource, name: str, interactive: bool
+) -> str | dict[str, str]:
+    """Pass a reference through to the daemon or read one sealed value.
 
     Args:
         key (str): the field.
-        path (str | None): the file, or None.
+        source (SecretSource): a reference, file, or None for stdin.
         name (str): the entry, for the prompt.
+        interactive (bool): whether the user allows prompts.
     """
-    if path is not None:
-        return one_line(read_file(path))
+    if isinstance(source, dict):
+        return source
+    if source is not None:
+        return one_line(read_file(source))
     if sys.stdin.isatty():
+        if not interactive:
+            fail(
+                f"--secret {key} needs a reference, @FILE, piped stdin "
+                "or --interactive",
+                exit_code=2,
+            )
         return str(typer.prompt(label(key, name), hide_input=True))
     line = sys.stdin.readline()
     if line == "":
@@ -163,8 +188,8 @@ def load_draft(path: str, read_sealed: bool = True) -> Draft:
     """
     try:
         data = parse_yaml(read_file(path))
-    except yaml.YAMLError as err:
-        fail(f"{path} is not YAML or JSON: {err}", exit_code=2)
+    except yaml.YAMLError:
+        fail(f"{path} is not YAML or JSON", exit_code=2)
     if not isinstance(data, dict):
         fail(f"{path} must hold a mapping", exit_code=2)
     fields = data.get("fields", data.get("config", {}))
@@ -218,18 +243,31 @@ def is_pointer(value: Any) -> bool:
     return isinstance(value, dict) and set(value) <= {"from", "ref", "key"}
 
 
-def refuse_argv_secrets(draft: Draft, spec: list[dict[str, Any]]) -> None:
-    """Refuse a sealed field given by ``--set``: it would sit in the
-    shell's history. A pointer to a store holds no secret, so it may.
+def prepare_fields(
+    kind: Kind, draft: Draft, spec: list[dict[str, Any]]
+) -> None:
+    """Check secret flags before reading any value and type connection fields.
 
     Args:
+        kind (Kind): the entry kind.
         draft (Draft): the entry.
         spec (list[dict[str, Any]]): the type's fields.
     """
     secret = {f["name"] for f in spec if f.get("secret")}
     for key in sorted(draft.plain & secret):
-        if not is_pointer(draft.fields.get(key)):
+        if kind.name == "connection" or not is_pointer(draft.fields.get(key)):
             fail(NO_ARGV_SECRET.format(key=key), exit_code=2)
+    for key, source in draft.secrets:
+        if kind.name == "connection" and key not in secret:
+            fail("--secret requires a sealed field", exit_code=2)
+        if isinstance(source, dict) and kind.name != "connection":
+            fail("--secret references require a connection", exit_code=2)
+    if kind.name == "connection":
+        for field_spec in spec:
+            key = field_spec["name"]
+            value = draft.fields.get(key)
+            if key in draft.plain and isinstance(value, str):
+                draft.fields[key] = typed_answer(field_spec, value)
 
 
 def missing_required(spec: list[dict[str, Any]], given: set[str]) -> list[str]:
@@ -267,6 +305,7 @@ def type_fields(
 # alone would prompt for none. gh authenticates with a token or as an App.
 ONE_CREDENTIAL: dict[str, tuple[str, ...]] = {
     "tool/gh": ("token", "app"),
+    "connection/github": ("token", "app"),
 }
 # The credentials an entry takes at most one of: asked at a terminal, where
 # an empty answer is none, and never required. A github mount with neither
@@ -292,8 +331,7 @@ def credential_given(credential: str, given: set[str]) -> bool:
 
 
 def typed_answer(field: dict[str, Any] | None, answer: str) -> Any:
-    """A prompted answer as its field types it: a number field's as a
-    number.
+    """Convert text for a numeric field, leaving IDs typed as strings intact.
 
     Args:
         field (dict[str, Any] | None): the field's spec.
@@ -305,6 +343,8 @@ def typed_answer(field: dict[str, Any] | None, answer: str) -> Any:
         number = float(answer)
     except ValueError:
         return answer
+    if not math.isfinite(number):
+        return answer
     return int(number) if number.is_integer() else number
 
 
@@ -312,11 +352,12 @@ def fill(
     draft: Draft,
     name: str,
     spec: list[dict[str, Any]],
+    interactive: bool,
     credentials: tuple[str, ...] = (),
     optional: bool = False,
 ) -> None:
     """Read the sealed values, then the required fields still missing:
-    prompted for in a terminal, else refused, all named at once. An entry
+    prompted for in interactive mode, else refused, all named at once. An entry
     that takes one of several credentials and names none is asked which
     one first; an optional one is asked only in a terminal, where an empty
     answer is none.
@@ -325,21 +366,23 @@ def fill(
         draft (Draft): the entry.
         name (str): its name, for the prompts.
         spec (list[dict[str, Any]]): the type's fields.
+        interactive (bool): whether the user allows prompts.
         credentials (tuple[str, ...]): the credentials it takes one of,
             if any.
         optional (bool): whether it may take none of them.
     """
-    for key, path in draft.secrets:
-        draft.fields[key] = read_secret(key, path, name)
+    for key, source in draft.secrets:
+        draft.fields[key] = read_secret(key, source, name, interactive)
     given = {k for k, v in draft.fields.items() if v not in (None, "")}
     unchosen = bool(credentials) and not any(
         credential_given(c, given) for c in credentials
     )
     missing = missing_required(spec, given)
-    ask = unchosen and (not optional or sys.stdin.isatty())
+    prompt = interactive and sys.stdin.isatty()
+    ask = unchosen and (not optional or prompt)
     if not ask and not missing:
         return
-    if not sys.stdin.isatty():
+    if not prompt:
         named = [" or ".join(credentials), *missing] if ask else missing
         fail(f"missing required fields: {', '.join(named)}", exit_code=2)
     if ask:
@@ -383,13 +426,32 @@ def text(value: Any) -> str:
 def format_entry(entry: dict[str, Any]) -> str:
     lines = [f"name: {entry['name']}", f"type: {entry['type']}"]
     lines += [f"{k}: {text(v)}" for k, v in entry.get("config", {}).items()]
-    lines += [f"{k}: (sealed)" for k in entry.get("sealed", [])]
+    if "workspaces" in entry:
+        lines.append(
+            "workspaces: " + (", ".join(entry["workspaces"]) or "(none)")
+        )
+    sources = entry.get("credential_sources", {})
+    lines += [
+        f"{k}: ({sources.get(k, 'sealed')})" for k in entry.get("sealed", [])
+    ]
     return "\n".join(lines)
 
 
-def format_entries(listing: dict[str, Any]) -> str:
-    rows = [[i["name"], i["type"]] for i in listing.get("items", [])]
-    return format_table(["NAME", "TYPE"], rows)
+class Listing(TypedDict):
+    items: list[dict[str, str | int]]
+
+
+def format_entries(listing: Listing, kind: str) -> str:
+    headers = ["NAME", "TYPE"]
+    if kind == "connection":
+        headers.append("USED BY")
+    rows = []
+    for entry in listing["items"]:
+        row = [str(entry["name"]), str(entry["type"])]
+        if kind == "connection":
+            row.append(str(entry["used_by"]))
+        rows.append(row)
+    return format_table(headers, rows)
 
 
 def format_fields(spec: list[dict[str, Any]]) -> str:
@@ -397,7 +459,9 @@ def format_fields(spec: list[dict[str, Any]]) -> str:
         [
             f["name"],
             f["type"],
-            "yes" if f.get("required") else "",
+            (f"if {f['group']}" if f.get("group") else "yes")
+            if f.get("required")
+            else "",
             "yes" if f.get("secret") else "",
             text(f["default"]) if "default" in f else "",
         ]
@@ -408,11 +472,12 @@ def format_fields(spec: list[dict[str, Any]]) -> str:
     )
 
 
-def format_types(types: dict[str, Any]) -> str:
+def format_types(types: dict[str, Any], kind: str) -> str:
     rows = [
         [
             name,
-            ", ".join(f["name"] for f in spec if f.get("required")),
+            " or ".join(ONE_CREDENTIAL.get(f"{kind}/{name}", ()))
+            or ", ".join(f["name"] for f in spec if f.get("required")),
             ", ".join(f["name"] for f in spec if f.get("secret")),
         ]
         for name, spec in types.items()
@@ -435,14 +500,17 @@ FILE = typer.Option(
 
 
 def kind_app(kind: Kind) -> typer.Typer:
-    """The commands of one kind of saved connection, one per route.
+    """The commands of one kind of saved resource, one per route.
 
     Args:
         kind (Kind): the kind.
     """
     app = typer.Typer(
-        help=f"Saved {kind.noun} connections: a type, its settings and "
-        "its credentials, kept by the daemon or the hosted API.",
+        help=(
+            "Manage credentials shared by workspace mounts and tools."
+            if kind.name == "connection"
+            else f"Manage saved {kind.noun} configurations."
+        ),
         no_args_is_help=True,
     )
 
@@ -453,14 +521,14 @@ def kind_app(kind: Kind) -> typer.Typer:
     def types_cmd(
         type: str | None = typer.Argument(None, help="One type's fields."),
     ) -> None:
-        """List the types an entry can be; with TYPE, its fields."""
+        """List supported types or inspect one type's fields."""
         with make_client() as client:
             client.ensure_running(allow_spawn=False)
             if type is None:
                 types = handle_response(
                     client.request("GET", f"{kind.route}/types")
                 )
-                emit(types, human=format_types)
+                emit(types, human=lambda t: format_types(t, kind.name))
                 return
             emit(type_fields(client, kind, type), human=format_fields)
 
@@ -469,30 +537,54 @@ def kind_app(kind: Kind) -> typer.Typer:
         type: str | None = typer.Option(None, "--type", help="Only TYPE."),
         q: str | None = typer.Option(None, "--query", "-q", help="Name has."),
     ) -> None:
-        """List the saved entries, by name."""
+        """List saved entries by name."""
         params = {k: v for k, v in (("type", type), ("q", q)) if v}
         with make_client() as client:
             client.ensure_running(allow_spawn=False)
             r = client.request("GET", kind.route, params=params)
-        emit(handle_response(r), human=format_entries)
+        emit(
+            handle_response(r),
+            human=lambda data: format_entries(data, kind.name),
+        )
 
     @app.command("get")
     def get_cmd(
         name: str = typer.Argument(..., metavar="ID", help=ID_HELP),
         output: Output | None = OUTPUT,
     ) -> None:
-        """Show an entry; a sealed field shows by name only."""
+        """Show an entry with secret values hidden."""
         with make_client() as client:
             client.ensure_running(allow_spawn=False)
             r = client.request("GET", entry_path(name))
         show(handle_response(r), output, format_entry)
+
+    connection = kind.name == "connection"
+    secret_option = (
+        typer.Option(
+            [],
+            "--secret",
+            help=(
+                "KEY=env://VAR, KEY=op://vault/item/field, "
+                "KEY=aws-sm://name#field, KEY=@FILE, or KEY for stdin."
+            ),
+        )
+        if connection
+        else SECRETS
+    )
+    interactive_option = typer.Option(
+        False,
+        "--interactive",
+        hidden=not connection,
+        help="Allow terminal prompts for missing fields and secrets.",
+    )
 
     @app.command("create")
     def create_cmd(
         name: str | None = typer.Argument(None, help="The entry's name."),
         type: str | None = typer.Option(None, "--type", help="Its type."),
         sets: list[str] = SETS,
-        secrets: list[str] = SECRETS,
+        secrets: list[str] = secret_option,
+        interactive: bool = interactive_option,
         unsets: list[str] = UNSETS,
         file: str | None = FILE,
     ) -> None:
@@ -510,13 +602,14 @@ def kind_app(kind: Kind) -> typer.Typer:
         with make_client() as client:
             client.ensure_running()
             spec = type_fields(client, kind, draft.type)
-            refuse_argv_secrets(draft, spec)
+            prepare_fields(kind, draft, spec)
             key = f"{kind.name}/{draft.type}"
             optional = AT_MOST_ONE_CREDENTIAL.get(key)
             fill(
                 draft,
                 draft.name,
                 spec,
+                interactive or not connection,
                 ONE_CREDENTIAL.get(key) or optional or (),
                 optional=optional is not None,
             )
@@ -534,11 +627,19 @@ def kind_app(kind: Kind) -> typer.Typer:
             human=lambda e: f"Saved {kind.noun} {e['name']}.",
         )
 
-    @app.command("update")
+    @app.command(
+        "update",
+        help=(
+            "Rotate credentials with --secret. Public settings stay fixed."
+            if kind.name == "connection"
+            else None
+        ),
+    )
     def update_cmd(
         name: str = typer.Argument(..., metavar="ID", help=ID_HELP),
         sets: list[str] = SETS,
-        secrets: list[str] = SECRETS,
+        secrets: list[str] = secret_option,
+        interactive: bool = interactive_option,
         unsets: list[str] = UNSETS,
         file: str | None = FILE,
     ) -> None:
@@ -561,9 +662,11 @@ def kind_app(kind: Kind) -> typer.Typer:
                 if key in sealed:
                     draft.fields[key] = None
             spec = type_fields(client, kind, str(current["type"]))
-            refuse_argv_secrets(draft, spec)
-            for key, path in draft.secrets:
-                draft.fields[key] = read_secret(key, path, name)
+            prepare_fields(kind, draft, spec)
+            for key, source in draft.secrets:
+                draft.fields[key] = read_secret(
+                    key, source, name, interactive or not connection
+                )
             r = client.request(
                 "PUT", entry_path(name), json={"fields": draft.fields}
             )
@@ -579,15 +682,19 @@ def kind_app(kind: Kind) -> typer.Typer:
             False, "--force", help="Delete it even while a workspace uses it."
         ),
     ) -> None:
-        """Delete an entry and wipe its sealed values; there is no
-        restore. Refused while a kept workspace config names it."""
+        """Permanently delete an entry and its credentials."""
         params = {"force": "true"} if force else None
         with make_client() as client:
             client.ensure_running(allow_spawn=False)
             r = client.request("DELETE", entry_path(name), params=params)
-        if r.status_code == 409:
-            message = error_message(r.text)
-            fail(f"error 409: {message}; pass --force to delete it anyway", 2)
+        if r.status_code == 409 and not force:
+            error = error_of(r.text)
+            if error and error.get("param") == "force":
+                fail(
+                    f"error 409: {error['message']}; "
+                    "pass --force to delete it anyway",
+                    2,
+                )
         handle_response(r)
         typer.echo(f"Deleted {kind.noun} {name}.")
 

@@ -16,7 +16,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Outcome, type AskHandler, type Decision } from '@struktoai/mirage-node'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildWorkspaceFromConfig, resolveWorkspaceConfig } from './workspace_config.ts'
 
 const tempDirs: string[] = []
@@ -81,6 +81,84 @@ describe('buildWorkspaceFromConfig', () => {
     // mirage-node barrel through `await import()`, so that ~4.5s of module
     // load is charged to this test body instead of the file's import phase.
   }, 30_000)
+
+  it('binds only the accounts supplied by each host', async () => {
+    const path = join(mkTempDir(), 'workspace.yaml')
+    writeFileSync(
+      path,
+      `mounts:
+  /repo:
+    vfs: github
+    connection: work
+    config: {owner: acme, repo: tools}
+tools:
+  gh:
+    source: {cli: gh}
+    connection: work
+    expose: {cli: true, mcp: true, code_mode: true}
+`,
+    )
+    for (const token of ['first-host', 'second-host']) {
+      const connections = { work: { type: 'github', fields: { token } } }
+      const ws = await buildWorkspaceFromConfig(path, { connections })
+      try {
+        const mount = ws.mount('/repo').vfs
+        const tool = ws.clis().get('gh')?.config
+        expect(mount).toHaveProperty('config.token', token)
+        expect(tool).toHaveProperty('token', token)
+        expect(mount).toHaveProperty('config.repo', 'tools')
+        expect(tool).not.toHaveProperty('repo', 'tools')
+      } finally {
+        await ws.close()
+      }
+    }
+    await expect(buildWorkspaceFromConfig(path)).rejects.toThrow(/unknown connection/)
+  }, 30_000)
+
+  it.each(['${MIRAGE_TEST_TOKEN}', '{from: env, key: MIRAGE_TEST_TOKEN}'])(
+    'reuses a local connection for inferred mounts and tools with %s',
+    async (credential) => {
+      const path = join(mkTempDir(), 'workspace.yaml')
+      const token = 'local-credential'
+      writeFileSync(
+        path,
+        `connections:
+  work:
+    type: github
+    token: ${credential}
+mounts:
+  /repo:
+    connection: work
+    config: {owner: acme, repo: tools}
+tools:
+  gh:
+    source: {cli: gh}
+    connection: work
+`,
+      )
+      vi.stubEnv('MIRAGE_TEST_TOKEN', token)
+      try {
+        const connections = { work: { type: 'github', fields: { token: 'other' } } }
+        await expect(buildWorkspaceFromConfig(path, { connections })).rejects.toThrow(
+          'both in config and by the host',
+        )
+        const ws = await buildWorkspaceFromConfig(path)
+        try {
+          vi.stubEnv('MIRAGE_TEST_TOKEN', 'changed')
+          expect(ws.mount('/repo').vfs).toHaveProperty('config.token', token)
+          expect(ws.clis().get('gh')?.config).toHaveProperty('token', token)
+          await ws.removeTool('gh')
+          await ws.addTools({ 'new-gh': { source: { cli: 'gh' }, connection: 'work' } })
+          expect(ws.clis().get('new-gh')?.config).toHaveProperty('token', token)
+        } finally {
+          await ws.close()
+        }
+      } finally {
+        vi.unstubAllEnvs()
+      }
+    },
+    30_000,
+  )
 
   it('answers the YAML rules through an ask handler', async () => {
     const dir = mkTempDir()

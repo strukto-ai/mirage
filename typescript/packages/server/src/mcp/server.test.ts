@@ -153,6 +153,7 @@ describe('createMirageMcpServer', () => {
         ['tools_search', { query: 'git', limit: 101 }],
         ['tools_search', { query: 'git', mcp: 'false' }],
         ['tools_add', { tools: {} }],
+        ['tools_add', { tools: { gh: { source: { cli: 'gh' }, connection: 'work' } } }],
         ['tools_remove', { name: '' }],
       ] as const) {
         expect((await client.callTool({ name, arguments: args })).isError).toBe(true)

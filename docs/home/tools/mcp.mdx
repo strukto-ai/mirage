@@ -83,6 +83,9 @@ A result's `mcp` field holds the server's whole answer.
 
 ## Authentication
 
+To share a bearer token with a mount, use a
+[managed connection](#read-resources-as-files).
+
 `config.auth` sets the one header every request carries. Leave it out for
 a server that needs none.
 
@@ -202,8 +205,31 @@ mirage shell -w demo -c 'items get-prompt summarize --arg item=pear --arg tone=b
 ## Read resources as files
 
 An `mcp` mount shows a server's resources as read-only files, so `ls`,
-`cat`, `grep` and `find` work on them. It takes the same `url`,
-`headers`, `auth` and `oauth` as a tool entry.
+`cat`, `grep` and `find` work on them. To use the same server for a tool
+and a mount, save a [managed connection](/home/configuration/workspace#managed-connections)
+on a single-account daemon. Set `ISSUES_TOKEN` in the daemon's environment
+before starting it.
+
+```bash
+mirage connection create issues --type mcp \
+  --set url=https://mcp.example.com/mcp --secret token=env://ISSUES_TOKEN
+```
+
+```yaml workspace.yaml
+mounts:
+  /mcp:
+    connection: issues
+tools:
+  tracker:
+    source: mcp
+    connection: issues
+```
+
+The mount and tool both read the URL from `issues`. If you also supply
+an explicit URL in `source.mcp`, it must match the saved URL exactly.
+
+For a standalone mount, supply `url` and any `headers`, `auth` or `oauth`
+under `config`.
 
 ```yaml
 mounts:

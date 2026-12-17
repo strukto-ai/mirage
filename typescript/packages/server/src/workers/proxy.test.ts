@@ -23,6 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildApp, type MirageApp } from '../app.ts'
 import { ENV_WORKER_TOKEN } from '../env.ts'
 import type { RateLimit } from '../rate_limit.ts'
+import { WorkerConnections } from './connections.ts'
 import { WorkerPool } from './pool.ts'
 import { buildWorkerProxy, type WorkerProxy } from './proxy.ts'
 import { WorkerType } from './types.ts'
@@ -59,7 +60,14 @@ async function daemon(
   const apps = pool.workers.map(() =>
     buildApp({ stateRoot: root, maxWorkspaces: Number.MAX_SAFE_INTEGER, rateLimits }),
   )
-  await Promise.all(apps.map((app, i) => app.listen({ path: pool.workers[i]?.socket ?? '' })))
+  await Promise.all(
+    apps.map((app, i) => {
+      const socket = pool.workers[i]?.socket
+      if (!socket) throw new Error('missing worker socket')
+      app.registry.workerConnections = new WorkerConnections(socket)
+      return app.listen({ path: socket })
+    }),
+  )
   let exits = 0
   const proxy = buildWorkerProxy({
     pool,
@@ -144,6 +152,36 @@ describe('WorkerProxy', () => {
     await Promise.all(d.apps.map((app) => app.close()))
     await rm(d.root, { recursive: true, force: true })
     vi.unstubAllEnvs()
+  })
+
+  it('reserves accounts across workers in both orders and releases on failure', async () => {
+    d = await daemon()
+    const first = d.apps[0]?.registry
+    const second = d.apps[1]?.registry
+    if (!first || !second) throw new Error('expected two workers')
+    await second.changingConnections(['work'], async () => {
+      expect(await call(`${d.url}/v1/connections/work?force=true`, 'DELETE')).toMatchObject({
+        status: 409,
+        json: { error: { message: 'connection change in progress' } },
+      })
+    })
+    await first.changingConnections(
+      ['work'],
+      () =>
+        second.changingConnections(['other'], async () => {
+          await expect(
+            second.changingConnections(['work'], () => Promise.resolve()),
+          ).rejects.toThrow('connection change in progress')
+        }),
+      true,
+    )
+    await second.changingConnections(
+      ['work'],
+      async () => {
+        expect(await second.connectionUsage(null)).toEqual(new Map())
+      },
+      true,
+    )
   })
 
   it('puts each new workspace on a worker at random, and lists them all', async () => {
@@ -399,7 +437,29 @@ describe.each([WorkerType.Process, WorkerType.Thread])('%s workers', (type) => {
       await call(`${url}/v1/workspaces`, 'POST', { id: 'b', config: CONFIG })
       const ran = await call(`${url}/v1/workspaces/b/shell`, 'POST', { command: 'echo hi' })
       expect(ran.json).toMatchObject({ stdout: 'hi\n' })
+      const accounts = `${url}/v1/connections`
+      const saved = await call(accounts, 'POST', {
+        name: 'work',
+        type: 'github',
+        fields: { token: 'example-token' },
+      })
+      expect(saved.status).toBe(201)
+      const gh = { source: { cli: 'gh' }, connection: 'work' }
+      const added = await call(`${url}/v1/workspaces/b/tools`, 'POST', { tools: { gh } })
+      expect(added.status).toBe(204)
+      expect((await call(`${accounts}/work`, 'GET')).json).toMatchObject({ workspaces: ['b'] })
+      expect((await call(accounts, 'GET')).json).toMatchObject({ items: [{ used_by: 1 }] })
+      expect((await call(`${accounts}/work`, 'DELETE')).status).toBe(409)
+      const cloned = await call(`${url}/v1/workspaces/b/clone`, 'POST', { id: 'copy' })
+      expect(cloned.status).toBe(201)
+      expect((await call(`${accounts}/work`, 'GET')).json).toMatchObject({
+        workspaces: ['b', 'copy'],
+      })
+      expect((await call(`${url}/v1/workspaces/b/tools/gh`, 'DELETE')).status).toBe(204)
+      expect((await call(`${accounts}/work`, 'GET')).json).toMatchObject({ workspaces: ['copy'] })
+      expect((await call(`${accounts}/work`, 'DELETE')).status).toBe(409)
       await pool.workers[1]?.stop(0)
+      expect((await call(`${accounts}/work`, 'DELETE')).status).toBe(204)
       expect(pool.workers[1]?.dead).toBe(true)
       expect((await call(`${url}/v1/health`, 'GET')).json).toMatchObject({
         workspaces: 1,

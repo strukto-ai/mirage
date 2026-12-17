@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from mirage import Workspace
@@ -66,6 +66,8 @@ def override_tools(override: dict[str, Any] | None) -> dict[str, Any]:
         raise ValueError("override tools must be a mapping")
     out: dict[str, Any] = {}
     for name, entry in tools.items():
+        if isinstance(entry, dict) and "connection" in entry:
+            raise ValueError("tool overrides cannot bind a connection")
         if (
             not isinstance(entry, dict)
             or not isinstance(entry.get("config", {}), dict)
@@ -113,16 +115,27 @@ async def build_override_mounts(
     """
     if not override or "mounts" not in override:
         return {}
-    blocks = {
-        prefix: (
-            block["vfs"],
+    mounts = override["mounts"]
+    if not isinstance(mounts, dict):
+        raise ValueError("override mounts must be a mapping")
+    blocks = {}
+    for prefix, block in mounts.items():
+        if not isinstance(block, dict):
+            raise ValueError("override mount entries must be mappings")
+        if "connection" in block:
+            raise ValueError("mount overrides cannot bind a connection")
+        vfs = block.get("vfs")
+        if not isinstance(vfs, str) or not vfs.strip():
+            raise ValueError("override mounts need a nonempty vfs name")
+        for key in ("config", "command_limits"):
+            if block.get(key) is not None and not isinstance(block[key], dict):
+                raise ValueError(f"override mount {key} must be a mapping")
+        blocks[prefix] = (
+            vfs,
             block.get("config") or {},
             block.get("write"),
             block.get("command_limits") or {},
         )
-        for prefix, block in override["mounts"].items()
-        if isinstance(block, dict) and block.get("vfs") is not None
-    }
     sources = await resolve_sources_for(
         declared, [config for _, config, _, _ in blocks.values()]
     )
@@ -170,7 +183,10 @@ def _existing_redacted_mounts(
 
 
 async def clone_workspace_with_override(
-    src_ws: Workspace, override: dict[str, Any] | None
+    src_ws: Workspace,
+    override: dict[str, Any] | None,
+    *,
+    capture_tools: Callable[[Iterable[str]], None] | None = None,
 ) -> Workspace:
     """Snapshot ``src_ws`` and rebuild a fresh workspace from state.
 
@@ -195,16 +211,20 @@ async def clone_workspace_with_override(
             with ``mounts: {<prefix>: {vfs, config, write, command_limits}}`` entries to
             swap, ``tools`` entries whose ``config`` to use and
             ``system_time``.
+        capture_tools (Callable[[Iterable[str]], None] | None): record
+            source names with their live settings before reconstruction.
 
     Returns:
         Workspace: a new, independent workspace.
     """
     async with src_ws._quiesced():
-        return await clone(src_ws, override)
+        return await clone(src_ws, override, capture_tools)
 
 
 async def clone(
-    src_ws: Workspace, override: dict[str, Any] | None
+    src_ws: Workspace,
+    override: dict[str, Any] | None,
+    capture_tools: Callable[[Iterable[str]], None] | None,
 ) -> Workspace:
     state = await to_state_dict(src_ws)
     # Same-process, so the declarations travel with the clone the way
@@ -223,6 +243,8 @@ async def clone(
     # config saved with its secrets redacted keeps them; an override
     # naming a CLI's config replaces that config on the same spec.
     tools = reusable_tools(src_ws)
+    if capture_tools is not None:
+        capture_tools(tools.keys())
     for name, config in override_tools(override).items():
         live = tools.get(name)
         tools[name] = (live[0], config) if isinstance(live, tuple) else config

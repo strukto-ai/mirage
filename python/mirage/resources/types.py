@@ -18,12 +18,10 @@ from typing import Literal, Protocol, TypeAlias
 
 from mirage.types import JsonValue
 
-EntryKind: TypeAlias = Literal["vfs", "tool", "machine", "store"]
+EntryKind: TypeAlias = Literal["vfs", "tool", "machine", "store", "connection"]
 """A kind whose entries hold a type's fields, some of them sealed."""
 
-ResourceKind: TypeAlias = Literal[
-    "vfs", "tool", "machine", "store", "policy", "template"
-]
+ResourceKind: TypeAlias = Literal[EntryKind, "policy", "template"]
 """Every kind of saved config a store keeps."""
 
 Fields: TypeAlias = dict[str, JsonValue]
@@ -31,13 +29,15 @@ Fields: TypeAlias = dict[str, JsonValue]
 
 @dataclass(frozen=True)
 class Entry:
-    """A vfs, tool, machine or store entry as the API answers it:
-    sealed fields by name only, sorted."""
+    """A saved entry with sealed fields by name only, sorted. The
+    connection revision is internal and omitted from API answers."""
 
     name: str
     type: str
     fields: Fields
     sealed: list[str]
+    revision: str | None = None
+    credential_sources: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -48,7 +48,7 @@ class RevealedEntry:
     name: str
     type: str
     fields: Fields
-    sealed: Fields
+    sealed: Fields = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -56,12 +56,17 @@ class EntryInput:
     """An entry to save. ``fields`` replaces the plain fields. A sealed
     field left out of ``sealed`` keeps its value, one given as None is
     removed, and one named in ``fields`` is replaced by that plain
-    value."""
+    value. For a conditional connection update, ``expected_revision``
+    is the revision read before validation, or an empty string for a
+    record saved without one."""
 
     name: str
     type: str
     fields: Fields
-    sealed: "dict[str, JsonValue | None]" = field(default_factory=dict)
+    sealed: "dict[str, JsonValue | None]" = field(
+        default_factory=dict, repr=False
+    )
+    expected_revision: str | None = None
 
 
 @dataclass(frozen=True)

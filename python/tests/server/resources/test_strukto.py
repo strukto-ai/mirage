@@ -12,14 +12,27 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 from mirage.resources.errors import ResourceError
-from mirage.resources.memory import memory_resource_store
+from mirage.resources.memory import (
+    MemoryRecords,
+    MemorySealer,
+    memory_resource_store,
+)
+from mirage.resources.store import RecordResourceStore
 from mirage.resources.types import EntryInput
-from mirage.secrets.config import SecretRef
+from mirage.secrets import registry
+from mirage.secrets.config import EnvConfig, SecretRef
+from mirage.secrets.types import ResolvedSecret
 from mirage.server.resources.files import files_resource_store
-from mirage.server.resources.strukto import open_entries, with_entries
+from mirage.server.resources.strukto import (
+    open_connections,
+    open_entries,
+    with_entries,
+)
 
 
 @pytest.mark.asyncio
@@ -74,3 +87,93 @@ async def test_live_tools_only_resolve_exact_saved_names(tmp_path):
     ref["ref"] = "./wiki"
     with pytest.raises(ResourceError, match="is not saved"):
         await open_entries(store, written, [ref["ref"]])
+
+
+@pytest.mark.asyncio
+async def test_saved_tool_lookup_only_opens_its_own_credentials(monkeypatch):
+    records, sealer = MemoryRecords(), MemorySealer()
+    store = RecordResourceStore("t", records, sealer)
+    await store.create_entry(
+        "tool", EntryInput("release", "gh", {}, {"token": "tool-secret"})
+    )
+    await store.create_entry(
+        "connection",
+        EntryInput("work", "github", {}, {"token": "account-secret"}),
+    )
+    await store.create_entry(
+        "vfs", EntryInput("repo", "github", {}, {"token": "repo-secret"})
+    )
+    read = AsyncMock(wraps=sealer.read)
+    monkeypatch.setattr(sealer, "read", read)
+    _, sources = await open_entries(store, {}, ["release"])
+    assert sources["strukto"].config["entries"] == {
+        "release": {"token": "tool-secret"}
+    }
+    with pytest.raises(ResourceError, match="is not saved"):
+        await open_entries(store, {}, ["work"])
+    with pytest.raises(ResourceError, match="unknown connection"):
+        await open_connections(store, ["release"], {})
+    read.assert_awaited_once_with("tool", "release")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("source", "ref"),
+    [
+        ("aws-sm", "mirage/github"),
+        ("1password", "op://Engineering/GitHub/token"),
+    ],
+)
+async def test_saved_connection_resolves_after_admission(
+    monkeypatch, source, ref
+):
+    monkeypatch.setattr(registry, "_REGISTERED", {})
+    fetch = AsyncMock(return_value=ResolvedSecret(fields={"token": "first"}))
+    registry.register_secrets(source, EnvConfig, fetch)
+    store = memory_resource_store()
+    sealed = {"token": {"from": source, "ref": ref, "key": "token"}}
+    await store.create_entry(
+        "connection", EntryInput("work", "github", {}, sealed)
+    )
+    with pytest.raises(ResourceError, match="destination changed"):
+        await open_connections(store, ["work"], {"work": {"type": "slack"}})
+    fetch.assert_not_awaited()
+    opened = await open_connections(store, ["work"], {})
+    assert opened["work"].fields == {"token": "first"}
+    fetch.assert_awaited_once_with(EnvConfig(), ref)
+    fetch.return_value = ResolvedSecret(fields={"token": "rotated"})
+    reopened = await open_connections(store, ["work"], {})
+    assert reopened["work"].fields == {"token": "rotated"}
+    assert (await store.reveal_entry("connection", "work")).sealed == sealed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("token", [None, "private-value\n"])
+async def test_saved_connection_refuses_missing_or_invalid_credentials(
+    monkeypatch, token
+):
+    store = memory_resource_store()
+    key = "MIRAGE_TEST_SAVED_TOKEN"
+    sealed = {"token": {"from": "env", "key": key}}
+    await store.create_entry(
+        "connection", EntryInput("work", "github", {}, sealed)
+    )
+    if token is None:
+        monkeypatch.delenv(key, raising=False)
+    else:
+        monkeypatch.setenv(key, token)
+    with pytest.raises(ResourceError) as exc:
+        await open_connections(store, ["work"], {})
+    assert exc.value.code == "invalid"
+    assert str(exc.value) == "cannot resolve saved connection credentials"
+
+
+@pytest.mark.asyncio
+async def test_only_the_requested_record_can_block_a_field_lookup():
+    records = MemoryRecords()
+    store = RecordResourceStore("t", records, MemorySealer())
+    await records.write("vfs", "bad", {"type": "github"})
+    await store.create_entry("tool", EntryInput("valid", "gh", {}))
+    await open_entries(store, {}, ["valid"])
+    with pytest.raises(ResourceError, match="has no fields"):
+        await open_entries(store, {}, ["bad"])

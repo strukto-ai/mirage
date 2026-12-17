@@ -120,6 +120,24 @@ ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
 workspace. [Tools in Python](/python/cli/index) shows each
 source, search, calls and Code Mode.
 
+### Share a credential
+
+A tool can use any [connection](/home/configuration/workspace#managed-connections)
+declared when the workspace was built. Pass a separate `connections` map to
+supply a new account for this registration only. Here the workspace has
+no existing connection named `notes`.
+
+```python
+import os
+from mirage import Connection
+
+connections = {"notes": Connection("notion", {"api_key": os.environ["NOTION_API_KEY"]})}
+await ws.add_tools(
+    {"ntn": {"source": {"cli": "ntn"}, "connection": "notes"}},
+    connections=connections,
+)
+```
+
 ## Workspace methods
 
 | Method | Does |

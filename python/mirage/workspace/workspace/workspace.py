@@ -52,6 +52,8 @@ from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
 from mirage.concurrency.limiter import on_loop, run_blocking
 from mirage.config import build_tool_entries
+from mirage.connections.registry import ConnectionRegistry
+from mirage.connections.types import Connection
 from mirage.context import (
     Caller,
     bind_caller,
@@ -481,7 +483,9 @@ class Workspace:
         io: IOConfig | Mapping[str, Any] | None = None,
         clock: Clock | None = None,
         ids: IdSource | None = None,
+        connections: Mapping[str, Connection] | None = None,
     ) -> None:
+        self._connections = ConnectionRegistry(connections)
         self._clock: Clock = clock if clock is not None else SystemClock()
         self._ids: IdSource = (
             ids if ids is not None else SystemIdSource(self._clock)
@@ -1683,6 +1687,7 @@ class Workspace:
         tools: Mapping[str, Any],
         *,
         secrets: Mapping[str, SecretSource] | None = None,
+        connections: Mapping[str, Connection] | None = None,
     ) -> None:
         """Add the entries of a workspace document's ``tools`` map.
 
@@ -1695,6 +1700,9 @@ class Workspace:
                 ``runtime``.
             secrets (Mapping[str, SecretSource] | None): additional credential
                 sources scoped to this registration.
+            connections (Mapping[str, Connection] | None): additional credentials
+                scoped to this registration. Names must be distinct from the
+                workspace's own connections.
         """
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
@@ -1702,6 +1710,7 @@ class Workspace:
             tools,
             machines={handle.name for handle in self.machine_table.handles()},
             secrets={**self.declared_sources, **(secrets or {})},
+            connections=self._connections.for_registration(connections),
             network=self.network,
         )
         if self._shutting_down:
@@ -2532,6 +2541,7 @@ class Workspace:
         # close lists. Keep _closed separate so runtime journals can still
         # dispatch.
         self._closing = True
+        self._connections.close()
         self._tools_changed()
         self._diff_pool.stop()
         executions = list(self._shell_executions)
@@ -2927,16 +2937,24 @@ class Workspace:
             )
         return ws
 
-    async def copy(self) -> "Workspace":
+    async def copy(
+        self, *, connections: Mapping[str, Connection] | None = None
+    ) -> "Workspace":
         """Duplicate this workspace, sharing only what cannot be rebuilt.
 
         See ``snapshot.api.snapshot`` for why remote backends are
         shared and local content mounts are reconstructed fresh.
+
+        Args:
+            connections (Mapping[str, Connection] | None): accounts for new
+                registrations on the copy. The parent's accounts stay private.
         """
         async with self._quiesced():
-            return await self._copy()
+            return await self._copy(connections)
 
-    async def _copy(self) -> "Workspace":
+    async def _copy(
+        self, connections: Mapping[str, Connection] | None
+    ) -> "Workspace":
         state = await to_state_dict(self)
         for mount in self._registry.mounts():
             for saved in state["mounts"]:
@@ -2959,6 +2977,7 @@ class Workspace:
             mounts=mounts,
             machines=self._runtimes.specs(),
             tools=reusable_tools(self),
+            connections=connections,
             secrets=self._declared_sources,
             policy_functions=self._policy_functions,
             shared=frozenset(mounts),
@@ -2986,6 +3005,7 @@ class Workspace:
         clock: Clock | None = None,
         ids: IdSource | None = None,
         system_time: str | None = None,
+        connections: Mapping[str, Connection] | None = None,
     ) -> "Workspace":
         check_format_version(state)
         args = build_mount_args(
@@ -3016,6 +3036,7 @@ class Workspace:
             write=args.write_default,
             session_id=args.default_session_id,
             tools=args.tools,
+            connections=connections,
             secrets=secrets,
             command_limits=args.command_limits,
             profiles=None if recorded else profiles,

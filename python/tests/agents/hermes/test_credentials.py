@@ -51,6 +51,24 @@ def read(extra: str) -> tuple[WorkspaceConfig, HermesSecrets]:
     return through_hermes(config, secrets), secrets
 
 
+def test_connection_credentials_are_routed_through_hermes():
+    config, _ = read("""
+  /repo: {connection: work, config: {owner: acme, repo: tools}}
+connections:
+  work: {type: github, token: {from: env, key: TOKEN}}
+tools:
+  gh: {source: {cli: gh}, connection: work}
+""")
+    assert config.connections["work"]["token"] == {
+        "from": "hermes",
+        "key": "TOKEN",
+    }
+    with pytest.raises(ValueError, match="connections.work"):
+        read(
+            "connections: {work: {type: github, token: {from: other, key: TOKEN}}}"
+        )
+
+
 def test_names_and_pointers_read_the_profile_and_route_to_hermes():
     config, secrets = read(
         "  /s3:\n    vfs: s3\n    config:\n      bucket: b\n"

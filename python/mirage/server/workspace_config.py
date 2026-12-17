@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import os
+from collections.abc import Mapping
 from pathlib import Path
 
 from mirage.concurrency.limiter import run_blocking
@@ -22,6 +23,7 @@ from mirage.config import (
     load_config,
     resolve_secrets,
 )
+from mirage.connections.types import Connection
 from mirage.policy import AskHandler
 from mirage.utils.ids import new_workspace_id
 from mirage.workspace.workspace import Workspace
@@ -95,12 +97,14 @@ async def build_workspace_from_config(
     config_path: str | Path | WorkspaceConfig,
     *,
     on_ask: AskHandler | None = None,
+    connections: Mapping[str, Connection] | None = None,
 ) -> Workspace:
     """Build a workspace from a config file, kernel mounts included.
 
     Args:
         config_path (str | Path | WorkspaceConfig): path to the YAML
             config, or a config already loaded from one.
+        connections (Mapping[str, Connection] | None): credentials supplied by the host.
         on_ask (AskHandler | None): who answers the profile's ``ask``
             rules; None leaves them pending for the host to collect.
 
@@ -112,7 +116,7 @@ async def build_workspace_from_config(
         if isinstance(config_path, WorkspaceConfig)
         else load_config(config_path)
     )
-    config = await resolve_secrets(loaded)
+    config = await resolve_secrets(loaded, connections=connections)
     kwargs = config.to_workspace_kwargs(
         discovered=await discover_tools(config)
     )

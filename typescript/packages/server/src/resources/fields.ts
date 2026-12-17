@@ -15,10 +15,12 @@
 import { cliSpecFor, knownCliNames } from '@struktoai/mirage-core/commands/cli/specs'
 import { NAME as MCP_CLI } from '@struktoai/mirage-core/commands/cli/mcp/constants'
 import { NAME as OPENAPI_CLI } from '@struktoai/mirage-core/commands/cli/openapi/constants'
+import { GhConfig } from '@struktoai/mirage-core/core/github/config'
 import { MCPConfig } from '@struktoai/mirage-core/core/mcp/config'
 import { OpenAPIConfig } from '@struktoai/mirage-core/core/openapi/config'
 import { MachineConfig } from '@struktoai/mirage-core/machine/config'
 import { knownProviders, machineClass } from '@struktoai/mirage-core/machine/registry'
+import { CONNECTION_PROVIDERS } from '@struktoai/mirage-core/connections/constants'
 import type { EntryKind } from '@struktoai/mirage-core/resources/types'
 import type { ConfigFields } from '@struktoai/mirage-core/runtime/config'
 import {
@@ -158,6 +160,29 @@ async function vfsTypes(schemas: ServerHost['vfsSchemas']): Promise<TypeTable> {
   return out
 }
 
+/** Connection settings and the credentials each provider accepts. */
+function connectionTypes(): TypeTable {
+  const out: TypeTable = {}
+  for (const [kind, provider] of CONNECTION_PROVIDERS) {
+    if (kind === 'github') {
+      out[kind] = modelFields(GhConfig).filter(
+        (f) => f.name === provider.credential || f.group === 'app',
+      )
+      continue
+    }
+    out[kind] = [
+      ...(provider.endpoints ?? []).map((name): Field => ({
+        name,
+        type: 'string',
+        secret: false,
+        required: true,
+      })),
+      { name: provider.credential, type: 'string', secret: true, required: true },
+    ]
+  }
+  return out
+}
+
 /** Every registered CLI that takes a config, and `mcp` and `openapi`, with its fields. */
 function toolTypes(): TypeTable {
   const out: TypeTable = {
@@ -249,6 +274,7 @@ export async function typesOf(
   host: Pick<ServerHost, 'vfsSchemas'>,
 ): Promise<TypeTable> {
   if (kind === 'vfs') return vfsTypes(host.vfsSchemas)
+  if (kind === 'connection') return connectionTypes()
   if (kind === 'tool') return toolTypes()
   if (kind === 'machine') return machineTypes()
   throw new Error(`${kind} entries have no types`)

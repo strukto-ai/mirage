@@ -19,8 +19,11 @@ Each tool is one entry under `tools` in `workspace.yaml`, and its
 | [Script](/home/tools/custom#script-clis) | `source: {script: ./hello.py}` |
 | [Program on a machine](/home/configuration/workspace#where-a-tool-runs) | `source: {program: /usr/bin/reports}` |
 
-`config`, beside `source`, holds what the source needs to connect, such
-as `auth` for an MCP server or `base_url` for an API.
+Use a [managed connection](/home/configuration/workspace#managed-connections)
+to share an account across tools and mounts. For example, `source: mcp`
+with `connection: issues` uses the URL and bearer token saved under `issues`.
+For a standalone tool, put settings such as `auth` or `base_url` in
+`config` beside `source`.
 
 ## Three ways to call a tool
 

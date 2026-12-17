@@ -76,6 +76,7 @@ export function exitCodeFromResponse(r: unknown): number {
 export function errorOf(text: string): {
   message: string
   code?: string
+  param?: string
   errno?: string
   decision?: { reason: string } | null
   fix?: string
@@ -96,6 +97,7 @@ export function errorOf(text: string): {
     ? (error as {
         message: string
         code?: string
+        param?: string
         errno?: string
         decision?: { reason: string } | null
         fix?: string

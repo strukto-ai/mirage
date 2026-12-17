@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { Accessor } from './accessor/base.ts'
 import type { CacheConfig, RedisCacheConfig } from './cache/file/config.ts'
 import type { IndexConfig, RedisIndexConfig } from './cache/index/config.ts'
 import { SOURCE_CLIS } from './commands/cli/constants.ts'
@@ -52,7 +53,10 @@ import {
   validateSyncProfile,
   validateSyncStorage,
 } from './machine/sync/validation.ts'
+import { bindMount, bindTool } from './connections/bindings.ts'
+import { checkConnectionName, checkConnections, resolveConnections } from './connections/config.ts'
 import { STRUKTO } from './resources/constants.ts'
+import type { Connection } from './connections/types.ts'
 import { validateDocument } from './rs/document.ts'
 import { Runtime } from './runtime/base.ts'
 import type { RuntimeOptions } from './runtime/config.ts'
@@ -267,6 +271,7 @@ function validateReadBlock(prefix: string, block: Record<string, unknown>): void
  */
 function validateConfigKeys(raw: Record<string, unknown>): ReadonlyMap<string, MountSyncConfig> {
   validateDocument('config', raw, 'config')
+  if (raw.connections !== undefined) checkConnections(raw.connections)
   parseCommandLimits(raw.command_limits)
   if (raw.max_body_bytes !== undefined && raw.max_body_bytes !== null) {
     parseLimit(raw.max_body_bytes as string | number, 'max_body_bytes')
@@ -306,6 +311,13 @@ function validateConfigKeys(raw: Record<string, unknown>): ReadonlyMap<string, M
     for (const [prefix, block] of Object.entries(raw.mounts)) {
       if (!isPlainObject(block)) throw new Error(`mount \`${prefix}\` must be a mapping`)
       validateDocument('config', block, `mount \`${prefix}\``, { names: 'mount' })
+      checkConnectionName(block.connection)
+      if (block.vfs == null && block.connection == null)
+        throw new Error('mount requires vfs or connection')
+      if (block.vfs != null && (typeof block.vfs !== 'string' || !block.vfs.trim()))
+        throw new Error('mount requires a nonempty vfs')
+      if (block.connection != null && block.config !== undefined && !isPlainObject(block.config))
+        throw new Error('connection mount config must be a mapping')
       // Before the read rules, as pydantic checks fields before them.
       validateDocument('config', block.index, `mounts.${prefix}.index`, { names: 'index' })
       validateIndexValues(block.index, `mounts.${prefix}.index`)
@@ -569,7 +581,8 @@ export function interpolateEnv<T>(value: T, env: Record<string, string>): T {
 }
 
 export interface MountBlock {
-  vfs: string
+  vfs?: string
+  connection?: string
   mode?: string
   config?: Record<string, unknown>
   sync?: MountSyncConfig
@@ -671,12 +684,47 @@ interface ToolExposure {
 }
 
 /** One registration shared by shell commands, MCP and Code Mode. */
-export interface ToolBlock {
-  source: ToolSource
+export interface ToolBlock<
+  Source extends ToolSource | 'mcp' | 'openapi' = ToolSource | 'mcp' | 'openapi',
+> {
+  source: Source
+  connection?: string
   expose?: ToolExposure
   machine?: string
   runtime?: string | null
   config?: Record<string, unknown>
+}
+
+function bindMounts(
+  blocks: Readonly<Record<string, MountBlock>>,
+  connections: Readonly<Record<string, Connection>>,
+): Record<string, MountBlock & { vfs: string }> {
+  return Object.fromEntries(
+    Object.entries(blocks).map(([prefix, block]) => {
+      const { connection, vfs, ...rest } = block
+      if (connection != null)
+        return [prefix, { ...rest, ...bindMount(connection, connections, vfs, block.config) }]
+      if (!vfs) throw new Error('mount requires vfs or connection')
+      return [prefix, { ...rest, vfs }]
+    }),
+  )
+}
+
+function bindTools(
+  blocks: Readonly<Record<string, ToolBlock>>,
+  connections: Readonly<Record<string, Connection>> | undefined,
+): Record<string, ToolBlock<ToolSource>> {
+  return Object.fromEntries(
+    Object.entries(blocks).map(([name, block]): [string, ToolBlock<ToolSource>] => {
+      const { connection, source, ...rest } = block
+      if (connection != null) {
+        const target = typeof source === 'string' ? source : { ...source }
+        return [name, { ...rest, ...bindTool(connection, connections, target, block.config) }]
+      }
+      if (typeof source === 'string') throw new Error('source shorthand requires a connection')
+      return [name, { ...rest, source }]
+    }),
+  )
 }
 
 function sandboxNames(machines: unknown): Set<string> {
@@ -714,7 +762,13 @@ export function checkTools(tools: unknown, machines: ReadonlySet<string>): void 
     const at = `tools entry '${name}'`
     if (!isPlainObject(block)) throw new Error(`${at} must be a mapping`)
     validateDocument('config', block, at, { names: 'tool' })
-    const { source, expose = {}, config = {}, machine = IN_PROCESS, runtime = null } = block
+    checkConnectionName(block.connection)
+    const { expose = {}, config = {}, machine = IN_PROCESS, runtime = null } = block
+    let source = block.source
+    if (source === 'mcp' || source === 'openapi') {
+      if (block.connection == null) throw new Error(`${at}: source shorthand requires a connection`)
+      source = { [source]: block.connection }
+    }
     if (
       !isPlainObject(source) ||
       Object.keys(source).length !== 1 ||
@@ -803,6 +857,7 @@ export interface ConfigHost {
 }
 
 export interface WorkspaceConfig {
+  connections?: Record<string, { type: string } & Record<string, unknown>>
   io?: Partial<IOConfig>
   commandLimits?: unknown
   /** What the RAM mounts store and a command builds may hold; null for no cap. */
@@ -983,6 +1038,7 @@ function buildIndexConfig(block: IndexBlock | null | undefined): IndexConfig | u
 export async function configToWorkspaceArgs(
   cfg: WorkspaceConfig,
   host: ConfigHost,
+  connections?: Readonly<Record<string, Connection>>,
 ): Promise<{
   mounts: Record<string, Mount>
   options: WorkspaceOptions & { mode: MountMode; read: ReadSpec }
@@ -992,6 +1048,7 @@ export async function configToWorkspaceArgs(
   const defaultRead = resolveReadSpec(cfg.read, undefined)
   const defaultWrite = coerceWritePolicy(cfg.write)
   const mounts: Record<string, Mount> = {}
+  const peers = new Map<string, Accessor>()
   const kernelMounts: Record<string, [MountBackend, string | undefined]> = {}
   const synced = Object.values(cfg.mounts).flatMap(({ sync }) => (sync === undefined ? [] : [sync]))
   const closeMounts = async (unplaced?: BaseVFS): Promise<void> => {
@@ -1006,15 +1063,25 @@ export async function configToWorkspaceArgs(
   }
   // Built before the mounts, because a mount's config may point at one:
   // `resolveConfigSecrets` inside `buildVfs` fetches through these.
-  const tools = cfg.tools ?? {}
-  checkTools(tools, sandboxNames(cfg.machines))
+  checkTools(cfg.tools ?? {}, sandboxNames(cfg.machines))
+  const declared = cfg.connections ?? {}
   const sources = await resolveSourcesFor(cfg.secrets, [
+    ...Object.values(declared),
     ...Object.values(cfg.mounts).map((block) => block.config ?? {}),
-    ...Object.values(tools).map(toolSettings),
+    ...Object.values(cfg.tools ?? {}).map((block) => block.config ?? {}),
     ...Object.values(cfg.machines ?? {}),
   ])
-  for (const [prefix, block] of Object.entries(cfg.mounts)) {
+  const accounts = await resolveConnections(declared, connections, sources)
+  const tools = bindTools(cfg.tools ?? {}, accounts)
+  const boundMounts = bindMounts(cfg.mounts, accounts)
+  for (const [prefix, block] of Object.entries(boundMounts)) {
     const r = await host.buildVfs(block.vfs, block.config ?? {}, sources)
+    const connection = cfg.mounts[prefix]?.connection
+    if (connection != null) {
+      const peer = peers.get(connection)
+      if (peer) r.accessor.join?.([peer])
+      else peers.set(connection, r.accessor)
+    }
     if (block.sync !== undefined) {
       try {
         validateMountedSync(prefix, r)
@@ -1060,6 +1127,7 @@ export async function configToWorkspaceArgs(
     mounts,
     options: {
       mode: wsMode,
+      ...(Object.keys(accounts).length ? { connections: accounts } : {}),
       commandLimits: parseCommandLimits(cfg.commandLimits),
       ...(cfg.maxBodyBytes !== undefined ? { maxBodyBytes: cfg.maxBodyBytes } : {}),
       ...(cfg.maxMemory !== undefined ? { maxMemory: cfg.maxMemory } : {}),
@@ -1153,7 +1221,11 @@ function looksLikeCliSpec(value: unknown): boolean {
 /** Resolve a registered CLI, a script, a functions file or a sandbox program.
  * A reference loaded from another copy of the package is checked by shape.
  */
-async function cliEntry(name: string, block: ToolBlock, host?: ConfigHost): Promise<string | CLI> {
+async function cliEntry(
+  name: string,
+  block: ToolBlock<ToolSource>,
+  host?: ConfigHost,
+): Promise<string | CLI> {
   const { source, machine = IN_PROCESS } = block
   if (source.program !== undefined)
     return new CLI({ spec: new CommandSpec({ name }), program: source.program, machine })
@@ -1186,7 +1258,7 @@ async function cliEntry(name: string, block: ToolBlock, host?: ConfigHost): Prom
   return value instanceof CLI ? value : new CLI(value as CLI)
 }
 
-function toolSettings({ source, config = {} }: ToolBlock): Record<string, unknown> {
+function toolSettings({ source, config = {} }: ToolBlock<ToolSource>): Record<string, unknown> {
   if (
     isConfigPointer(source.mcp) ||
     isConfigPointer(source.openapi) ||
@@ -1205,16 +1277,18 @@ export async function buildToolEntries(
   secrets: Readonly<Record<string, SecretSource>>,
   network: NetworkSetting,
   host?: ConfigHost,
+  connections?: Readonly<Record<string, Connection>>,
 ): Promise<Record<string, ToolRegistration>> {
   checkTools(tools, machines)
-  const blocks = Object.values(tools)
+  const bound = bindTools(tools, connections)
+  const blocks = Object.values(bound)
   if (!blocks.length) throw new Error('tools must be a nonempty mapping')
   const sources = await resolveSourcesFor(secrets, blocks.map(toolSettings))
-  return discover(tools, sources, network, host)
+  return discover(bound, sources, network, host)
 }
 
 async function discover(
-  tools: Readonly<Record<string, ToolBlock>>,
+  tools: Readonly<Record<string, ToolBlock<ToolSource>>>,
   sources: Readonly<Record<string, ResolvedSource>> | undefined,
   network: NetworkSetting,
   host?: ConfigHost,
@@ -1234,7 +1308,7 @@ async function discover(
 
 /** Build one set of entries for all three interfaces. */
 async function registrations(
-  tools: Readonly<Record<string, ToolBlock>>,
+  tools: Readonly<Record<string, ToolBlock<ToolSource>>>,
   sources: Readonly<Record<string, ResolvedSource>> | undefined,
   host?: ConfigHost,
 ): Promise<Record<string, ToolRegistration>> {

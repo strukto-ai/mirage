@@ -14,6 +14,7 @@
 
 
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -79,6 +80,100 @@ async def test_a_put_keeps_drops_and_replaces_sealed_fields():
     assert (await store.reveal_entry("vfs", "github")).sealed == {
         "token": "t2"
     }
+
+
+@pytest.mark.asyncio
+async def test_policy_endpoints_never_read_the_sealer(monkeypatch):
+    records = MemoryRecords()
+    sealer = MemorySealer()
+    store = RecordResourceStore("t", records, sealer)
+    fields = {
+        "spec": "https://service.example/spec",
+        "base_url": "https://service.example",
+    }
+    await store.create_entry(
+        "connection",
+        EntryInput("orders", "openapi", fields, {"token": "hidden"}),
+    )
+    monkeypatch.setattr(sealer, "read", None)
+    assert await store.connection_target("orders") == {
+        "type": "openapi",
+        **fields,
+    }
+    await records.write(
+        "connection",
+        "bad",
+        {"type": "mcp", "fields": {"url": "http://unsafe"}},
+    )
+    with pytest.raises(ResourceError, match="HTTPS"):
+        await store.connection_target("bad")
+
+
+@pytest.mark.asyncio
+async def test_store_guards_connection_credentials_even_without_http():
+    records, sealer = MemoryRecords(), MemorySealer()
+    store = RecordResourceStore("t", records, sealer)
+    fields = {"url": "https://mcp.example.com"}
+    sealed = {"token": "secret-x"}
+    with pytest.raises(ResourceError, match="sealed connection fields"):
+        await store.create_entry(
+            "connection", EntryInput("work", "mcp", {**fields, **sealed})
+        )
+    await store.create_entry(
+        "connection", EntryInput("work", "mcp", fields, sealed)
+    )
+    with pytest.raises(ResourceError, match="already exists"):
+        await store.create_entry("store", EntryInput("work", "vault", {}))
+    for edit in [
+        EntryInput("work", "github", {}),
+        EntryInput("work", "mcp", {"url": "https://elsewhere.example.com"}),
+        EntryInput("work", "mcp", fields, {"token": None}),
+    ]:
+        with pytest.raises(ResourceError):
+            await store.update_entry("connection", edit)
+    assert await sealer.read("connection", "work") == sealed
+    await store.delete_entry("connection", "work")
+    assert await sealer.read("connection", "work") == {}
+    await records.write(
+        "connection", "work", {"type": "github", "fields": sealed}
+    )
+    with pytest.raises(ResourceError, match="sealed connection fields"):
+        await store.list_entries("connection")
+
+
+@pytest.mark.asyncio
+async def test_failed_delete_allows_repair_without_revealing_a_broken_app(
+    monkeypatch,
+):
+    records = MemoryRecords()
+    store = RecordResourceStore("t", records, MemorySealer())
+    fields: Fields = {"app.app_id": 7, "app.installation_id": 42}
+    await store.create_entry(
+        "connection",
+        EntryInput("work", "github", fields, {"app.private_key": "old"}),
+    )
+    monkeypatch.setattr(
+        records, "remove", AsyncMock(side_effect=OSError("disk error"))
+    )
+    with pytest.raises(OSError, match="disk error"):
+        await store.delete_entry("connection", "work")
+    current = await store.get_entry("connection", "work")
+    assert current.fields == fields
+    assert current.sealed == []
+    with pytest.raises(ResourceError, match="GitHub App credentials"):
+        await store.reveal_entry("connection", "work")
+    with pytest.raises(ResourceError, match="GitHub App credentials"):
+        await store.update_entry(
+            "connection", EntryInput("work", "github", fields)
+        )
+    sealed: Fields = {"app.private_key": "new"}
+    repair = EntryInput(
+        "work", "github", fields, sealed, expected_revision=current.revision
+    )
+    await store.update_entry("connection", repair)
+    with pytest.raises(ResourceError, match="changed during update"):
+        await store.update_entry("connection", repair)
+    assert (await store.reveal_entry("connection", "work")).sealed == sealed
 
 
 @pytest.mark.asyncio

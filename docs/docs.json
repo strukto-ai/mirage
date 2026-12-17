@@ -1208,6 +1208,17 @@
                 ]
               },
               {
+                "group": "Connections",
+                "pages": [
+                  "GET /v1/connections",
+                  "POST /v1/connections",
+                  "GET /v1/connections/types",
+                  "GET /v1/connections/{ref}",
+                  "PUT /v1/connections/{ref}",
+                  "DELETE /v1/connections/{ref}"
+                ]
+              },
+              {
                 "group": "VFS",
                 "pages": [
                   "GET /v1/vfs",

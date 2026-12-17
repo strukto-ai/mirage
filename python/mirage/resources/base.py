@@ -27,7 +27,7 @@ from mirage.resources.types import (
 
 
 class ResourceStore(ABC):
-    """One scope's saved configs: vfs, cli, machine and store entries,
+    """One scope's saved configs: entries (including connections),
     policies and templates. Every backend answers the same way: lists
     sort by name, an entry's sealed values leave only through
     ``reveal_entry`` and deleting an entry wipes them. A missing name
@@ -57,23 +57,43 @@ class ResourceStore(ABC):
     @abstractmethod
     async def update_entry(self, kind: EntryKind, input: EntryInput) -> Entry:
         """Replace an entry, keeping a sealed value the input leaves out
-        and removing one it gives as None.
+        and removing one it gives as None. Check any expected connection
+        revision and rotate the credentials in the same critical section.
 
         Args:
             kind (EntryKind): the entry's kind.
             input (EntryInput): the entry's new fields.
 
         Raises:
-            ResourceError: ``not_found`` when it does not exist.
+            ResourceError: ``not_found`` when the entry does not exist or
+                ``conflict`` when the connection revision has changed.
         """
 
     @abstractmethod
-    async def delete_entry(self, kind: EntryKind, name: str) -> None:
-        """Delete an entry and wipe its sealed values.
+    async def delete_entry(
+        self,
+        kind: EntryKind,
+        name: str,
+        *,
+        expected_revision: str | None = None,
+    ) -> None:
+        """Check the revision and wipe sealed values under one lock.
 
         Args:
             kind (EntryKind): the entry's kind.
             name (str): its name.
+            expected_revision (str | None): revision seen before checking usage.
+
+        Raises:
+            ResourceError: ``conflict`` if the connection changed before deletion.
+        """
+
+    @abstractmethod
+    async def connection_target(self, name: str) -> dict[str, str]:
+        """Read the provider type and public URLs without opening the credential.
+
+        Args:
+            name (str): the saved connection name.
         """
 
     @abstractmethod

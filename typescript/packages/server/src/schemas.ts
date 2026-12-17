@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { loadWorkspaceConfig, type WorkspaceConfig } from '@struktoai/mirage-core/config'
+import { managedConfigError } from '@struktoai/mirage-core/resources/refs'
 import { validateDocument } from '@struktoai/mirage-core/rs/document'
 import { parseSystemTime } from '@struktoai/mirage-core/utils/clock'
 import type { JsonValue, MountBackend } from '@struktoai/mirage-core/types'
@@ -82,9 +83,14 @@ export interface WorkspaceDetail {
   internals: WorkspaceInternals | null
 }
 
+const managedConfig = z.record(z.string(), z.unknown()).superRefine((value, ctx) => {
+  const message = managedConfigError(value)
+  if (message) ctx.addIssue({ code: 'custom', message })
+})
+
 /** A workspace to create: from `config`, or from the saved `template` of that name, never both. */
 export const CreateWorkspaceRequest = z.strictObject({
-  config: z.record(z.string(), z.unknown()).nullish(),
+  config: managedConfig.nullish(),
   template: z.string().nullish(),
   id: z.string().nullish(),
 })
@@ -119,6 +125,8 @@ export function checkConfig(config: unknown): WorkspaceConfig {
     default_session_id: z.string().nullable().optional(),
     workspace_id: z.string().nullable().optional(),
   })
+  const refusal = managedConfigError(config)
+  if (refusal) throw new Error(refusal)
   const fields = shape.parse(config)
   for (const [key, value] of Object.entries(fields)) {
     try {
@@ -145,7 +153,7 @@ export function checkConfig(config: unknown): WorkspaceConfig {
 export const CreateTemplateRequest = z.strictObject({
   name: z.string(),
   description: z.string().nullish(),
-  config: z.record(z.string(), z.unknown()),
+  config: managedConfig,
 })
 
 export type CreateTemplateRequest = z.infer<typeof CreateTemplateRequest>
@@ -159,14 +167,21 @@ export interface TemplateResponse {
 /** Live registrations. The workspace checks each block against its installed machines. */
 export const AddToolsRequest = z.strictObject({
   tools: z
-    .record(z.string(), z.looseObject({ source: z.record(z.string(), z.unknown()) }))
+    .record(
+      z.string(),
+      z.looseObject({
+        source: z.union([z.record(z.string(), z.unknown()), z.enum(['mcp', 'openapi'])]),
+      }),
+    )
     .refine((tools) => Object.keys(tools).length > 0),
 })
+
+const managedOverride = managedConfig.nullish()
 
 /** A clone of a workspace: its new id, and an override of the source's config. */
 export const CloneWorkspaceRequest = z.strictObject({
   id: z.string().nullish(),
-  override: z.record(z.string(), z.unknown()).nullish(),
+  override: managedOverride,
 })
 
 export type CloneWorkspaceRequest = z.infer<typeof CloneWorkspaceRequest>
@@ -177,7 +192,7 @@ export const SnapshotWorkspaceRequest = z.object({ key: z.string() }).strict()
 export const LoadWorkspaceRequest = z.strictObject({
   key: z.string().nullish(),
   id: z.string().nullish(),
-  override: z.record(z.string(), z.unknown()).nullish(),
+  override: managedOverride,
 })
 
 export type LoadWorkspaceRequest = z.infer<typeof LoadWorkspaceRequest>

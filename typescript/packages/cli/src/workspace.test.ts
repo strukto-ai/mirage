@@ -55,6 +55,10 @@ describe('mirage workspace create', () => {
     ['- a\n', 'config source must be a mapping'],
     ['mounts: [\n', 'Flow sequence'],
     ['mounts: {/d: {vfs: ram, colour: red}}\n', 'colour'],
+    [
+      'mounts: {}\nconnections: {work: {type: github, token: inline-test-token}}\n',
+      'mirage connection create',
+    ],
   ])('refuses the config %j with exit 2, before any request', async (text, message) => {
     const dir = mkdtempSync(join(tmpdir(), 'mirage-workspace-'))
     tempDirs.push(dir)
@@ -68,6 +72,7 @@ describe('mirage workspace create', () => {
       })
       expect(code).toBe(2)
       expect(stderr).toContain(message)
+      expect(stderr).not.toContain('inline-test-token')
       expect(seen).toEqual([])
     } finally {
       server.close()

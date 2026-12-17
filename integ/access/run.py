@@ -933,6 +933,72 @@ async def time_checks(
     )
 
 
+async def shared_connection(
+    http: httpx.AsyncClient, auth: dict[str, str], name: str
+) -> dict[str, int | bool]:
+    token = f"secret-{uuid.uuid4().hex}"
+    connection = f"/v1/connections/{name}"
+    workspace = f"/v1/workspaces/{name}"
+    repo = {
+        "connection": name,
+        "config": {"owner": "acme", "repo": "tools"},
+    }
+    gh = {"source": {"cli": "gh"}, "connection": name}
+    config = {"mounts": {"/repo": repo}, "tools": {"gh": gh}}
+    redirected = {
+        **gh,
+        "expose": {"cli": "pulls"},
+        "config": {"base_url": "https://other.example"},
+    }
+    replies = {
+        "save": await http.post(
+            "/v1/connections",
+            json={"name": name, "type": "github", "fields": {"token": token}},
+            headers=auth,
+        ),
+        "create": await http.post(
+            "/v1/workspaces", json={"id": name, "config": config}, headers=auth
+        ),
+        "list": await http.get("/v1/connections", headers=auth),
+        "stop": await http.post(f"{workspace}/stop", headers=auth),
+        "stopped": await http.get(connection, headers=auth),
+        "delete_in_use": await http.delete(connection, headers=auth),
+        "start": await http.post(f"{workspace}/start", headers=auth),
+        "saved_tool": await http.get(f"/v1/tools/{name}", headers=auth),
+        "sources": await http.get(f"{workspace}/tools", headers=auth),
+        "retarget": await http.post(
+            f"{workspace}/tools",
+            json={"tools": {"reviews": redirected}},
+            headers=auth,
+        ),
+        "shell": await http.post(
+            f"{workspace}/shell",
+            json={"command": "gh auth token"},
+            headers=auth,
+        ),
+        "remove": await http.delete(workspace, headers=auth),
+        "unused": await http.get(connection, headers=auth),
+        "delete": await http.delete(connection, headers=auth),
+    }
+    listed = replies["list"].json()["items"]
+    stopped = replies["stopped"].json()
+    unused = replies["unused"].json()
+    return {
+        **{op: reply.status_code for op, reply in replies.items()},
+        "cli_source": any(
+            item["name"] == item["cli"] == "gh" and item["kind"] == "cli"
+            for item in replies["sources"].json()["items"]
+        ),
+        "one_workspace": [e["used_by"] for e in listed if e["name"] == name]
+        == [1],
+        "retained": stopped["used_by"] == 1
+        and stopped["workspaces"] == [name],
+        "released": unused["used_by"] == 0 and unused["workspaces"] == [],
+        "redacted": all(token not in reply.text for reply in replies.values()),
+        "token_refused": "never printed" in replies["shell"].text,
+    }
+
+
 async def server_checks(server: Server, report: Report) -> None:
     d = server.d
     want = CASES["server"]
@@ -1057,7 +1123,12 @@ async def server_checks(server: Server, report: Report) -> None:
         report.check(
             f"{server.key} server.policies", codes, want["policies"][d.name]
         )
-        for route in ("/v1/vfs", "/v1/tools", "/v1/machines"):
+        for route in (
+            "/v1/connections",
+            "/v1/vfs",
+            "/v1/tools",
+            "/v1/machines",
+        ):
             entry = f"{route}/{name}"
             unknown = {"name": name, "type": "nope", "fields": {}}
             codes = [
@@ -1076,6 +1147,12 @@ async def server_checks(server: Server, report: Report) -> None:
                 f"{server.key} server.entries {route}",
                 codes,
                 want["entries"][d.name],
+            )
+        if d.name != "jwt":
+            report.check(
+                f"{server.key} server.shared_connection",
+                await shared_connection(http, auth, name),
+                want["shared_connection"],
             )
         report.check(
             f"{server.key} server.no_secret_stores",
@@ -1157,6 +1234,7 @@ async def lifecycle(
         "MIRAGE_DAEMON_URL": url,
         "MIRAGE_DAEMON_PORT": str(port),
         "MIRAGE_IDLE_GRACE_SECONDS": "600",
+        "MIRAGE_TEST_GH_TOKEN": "ghp_test_host_value",
         "MIRAGE_SSH_PORT": str(ssh_port),
         "MIRAGE_SSH_HOST_KEY_FILE": str(root / "host_key"),
         "MIRAGE_SSH_AUTHORIZED_KEYS": str(root / "authorized_keys"),
@@ -1457,6 +1535,52 @@ async def lifecycle(
     await cli("policy", "delete", "guard.py")
     _, out, _ = await cli("policy", "list")
     got["policy_round_trip"] = f"{source} {len(json.loads(out))}"
+    await cli("connection", "types", "github")
+    await cli(
+        "connection",
+        "create",
+        "work",
+        "--type",
+        "github",
+        "--secret",
+        "token=env://MIRAGE_TEST_GH_TOKEN",
+    )
+    bindings = root / "bindings.yaml"
+    bindings.write_text(
+        "mounts:\n"
+        "  /repo:\n"
+        "    connection: work\n"
+        "    config: {owner: acme, repo: tools}\n"
+        "tools:\n"
+        "  gh: {source: {cli: gh}, connection: work}\n"
+    )
+    code, _, _ = await cli("workspace", "create", str(bindings), "-w", "demo")
+    _, out, _ = await cli("connection", "get", "work")
+    detail = json.loads(out)
+    private = (
+        "MIRAGE_TEST_GH_TOKEN" not in out and "ghp_test_host_value" not in out
+    )
+    got["connection_reference"] = (
+        f"{code} {detail['credential_sources']['token']} "
+        f"{','.join(detail['workspaces'])} {private}"
+    )
+    await cli("workspace", "delete", "demo")
+    code, _, _ = await cli(
+        "connection",
+        "update",
+        "work",
+        "--secret",
+        "token",
+        stdin=b"next-token\n",
+    )
+    _, out, _ = await cli("connection", "get", "work")
+    entry = json.loads(out)
+    await cli("connection", "delete", "work")
+    _, out, _ = await cli("connection", "list")
+    got["connection_round_trip"] = (
+        f"{code} {entry['type']} {','.join(entry['sealed'])} "
+        f"{len(entry['config'])} {len(json.loads(out)['items'])}"
+    )
     await cli("vfs", "types", "github")
     await cli(
         "vfs",

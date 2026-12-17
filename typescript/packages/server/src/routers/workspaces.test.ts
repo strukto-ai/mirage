@@ -1216,6 +1216,50 @@ describe('workspaces router', () => {
     await app.close()
   })
 
+  it('clone and load refuse connection overrides and malformed mounts', async () => {
+    const app = buildApp()
+    try {
+      const made = await app.inject({
+        method: 'POST',
+        url: '/v1/workspaces',
+        payload: { config: RAM },
+      })
+      const { id } = made.json<{ id: string }>()
+      const tar = await download(app, id)
+      const mount = { vfs: 'ram', connection: 'work' }
+      const tool = { source: { cli: 'gh' }, connection: 'work' }
+      for (const [override, message] of [
+        [{ mounts: { '/': mount } }, 'mount overrides cannot bind a connection'],
+        [{ tools: { gh: tool } }, 'tool overrides cannot bind a connection'],
+        [{ mounts: null }, 'override mounts must be a mapping'],
+        [{ mounts: [] }, 'override mounts must be a mapping'],
+        [{ mounts: { '/': null } }, 'override mount entries must be mappings'],
+        [{ mounts: { '/': {} } }, 'override mounts need a nonempty vfs name'],
+        [
+          { mounts: { '/': { vfs: 'ram', config: [] } } },
+          'override mount config must be a mapping',
+        ],
+        [
+          { mounts: { '/': { vfs: 'ram', command_limits: [] } } },
+          'override mount command_limits must be a mapping',
+        ],
+      ] as const) {
+        const cloned = await app.inject({
+          method: 'POST',
+          url: `/v1/workspaces/${id}/clone`,
+          payload: { override },
+        })
+        const loaded = await upload(app, tar, { override })
+        for (const result of [cloned, loaded]) {
+          expect(result.statusCode).toBe(400)
+          expect(result.json()).toEqual({ error: { code: 'invalid_request', message } })
+        }
+      }
+    } finally {
+      await app.close()
+    }
+  })
+
   it('clone and load start at an override system_time', async () => {
     const app = buildApp()
     await app.inject({
@@ -2380,6 +2424,198 @@ describe('MCP CLIs in a create', () => {
       await fake.close()
     }
   })
+
+  it('shows policy only public sources for shorthand at explain, create and live install', async () => {
+    const store = memoryResourceStore()
+    const url = 'https://tools.example.org/mcp'
+    const spec = 'https://orders.example.org/spec'
+    const sealed = { token: 'test-credential' }
+    await store.createEntry('connection', { name: 'wiki', type: 'mcp', fields: { url }, sealed })
+    await store.createEntry('connection', {
+      name: 'orders',
+      type: 'openapi',
+      fields: { spec, base_url: 'https://orders.example.org/api' },
+      sealed,
+    })
+    const reveal = vi.spyOn(store, 'revealEntry')
+    const seen: unknown[] = []
+    const mounts: unknown[] = []
+    const policy: Policy = {
+      preWorkspace(ctx: WorkspaceContext): Deny | null {
+        if (!ctx.config.tools) return null
+        seen.push(ctx.config.tools)
+        mounts.push(ctx.config.mounts)
+        return { kind: 'deny', reason: 'no remote tools' }
+      },
+    }
+    const app = buildApp({ resourceStore: store, policies: [policy] })
+    const post = (url: string, payload: object) => app.inject({ method: 'POST', url, payload })
+    const tools = {
+      search: { source: 'mcp', connection: 'wiki' },
+      api: { source: 'openapi', connection: 'orders' },
+    }
+    const config = { mounts: { '/docs': { connection: 'wiki' } }, tools }
+    try {
+      const explained = await post('/v1/workspaces?explain=true', { config })
+      expect(explained.json()).toMatchObject({ outcome: 'deny' })
+      expect((await post('/v1/workspaces', { config })).statusCode).toBe(403)
+      const made = await post('/v1/workspaces', { config: RAM })
+      const live = await post(`/v1/workspaces/${made.json<{ id: string }>().id}/tools`, { tools })
+      expect(live.statusCode).toBe(403)
+      const expected = {
+        search: { source: { mcp: url }, connection: 'wiki' },
+        api: {
+          source: { openapi: spec },
+          connection: 'orders',
+          config: { base_url: 'https://orders.example.org/api' },
+        },
+      }
+      const inferred = { '/docs': { vfs: 'mcp', connection: 'wiki', config: { url } } }
+      expect(mounts).toEqual([inferred, inferred, undefined])
+      expect(seen).toEqual([expected, expected, expected])
+      expect(reveal).not.toHaveBeenCalled()
+    } finally {
+      await app.close()
+    }
+  })
+
+  it('binds connection config pointers after admission', async () => {
+    const store = memoryResourceStore()
+    await store.createEntry('connection', {
+      name: 'work',
+      type: 'github',
+      fields: {},
+      sealed: { token: 'test-credential' },
+    })
+    await store.createEntry('vfs', {
+      name: 'prefs',
+      type: 'github',
+      fields: { mount: { owner: 'acme', repo: 'tools' }, cli: { repo: 'acme/tools' } },
+      sealed: {},
+    })
+    const app = buildApp({ resourceStore: store })
+    const pointer = { from: 'strukto', ref: 'prefs' }
+    const mount = { connection: 'work', config: { ...pointer, key: 'mount' } }
+    const tool = {
+      connection: 'work',
+      source: { cli: 'gh' },
+      config: { ...pointer, key: 'cli' },
+    }
+    try {
+      const made = await app.inject({
+        method: 'POST',
+        url: '/v1/workspaces',
+        payload: { id: 'demo', config: { mounts: { '/repo': mount } } },
+      })
+      expect(made.statusCode, made.body).toBe(201)
+      const live = await app.inject({
+        method: 'POST',
+        url: '/v1/workspaces/demo/tools',
+        payload: { tools: { gh: tool } },
+      })
+      expect(live.statusCode, live.body).toBe(204)
+      const ws = app.registry.get('demo').runner.ws
+      expect(ws.mount('/repo').vfs).toHaveProperty('config.repo', 'tools')
+      expect(ws.clis().get('gh')?.config).toHaveProperty('repo', 'acme/tools')
+    } finally {
+      await app.close()
+    }
+  })
+
+  it('refuses the same standalone and saved URLs before opening credentials', async () => {
+    const store = memoryResourceStore()
+    const url = 'https://tools.example.org/mcp'
+    const spec = 'https://orders.example.org/spec'
+    const base = 'https://orders.example.org/api'
+    const sealed = { token: 'test-credential' }
+    await store.createEntry('connection', { name: 'wiki', type: 'mcp', fields: { url }, sealed })
+    await store.createEntry('connection', {
+      name: 'orders',
+      type: 'openapi',
+      fields: { spec, base_url: base },
+      sealed,
+    })
+    const reveal = vi.spyOn(store, 'revealEntry')
+    const policy: Policy = {
+      preWorkspace(ctx: WorkspaceContext): Deny | null {
+        const mounts = (ctx.config.mounts ?? {}) as Record<string, { config?: { url?: string } }>
+        const tools = (ctx.config.tools ?? {}) as Record<string, { config?: { base_url?: string } }>
+        return Object.values(mounts).some((mount) => mount.config?.url === url) ||
+          Object.values(tools).some((tool) => tool.config?.base_url === base)
+          ? { kind: 'deny', reason: 'refused destination' }
+          : null
+      },
+    }
+    const app = buildApp({ resourceStore: store, policies: [policy] })
+    const post = (url: string, payload: object) => app.inject({ method: 'POST', url, payload })
+    try {
+      const route = '/v1/workspaces'
+      const pointer = { from: 'strukto', ref: 'prefs', key: 'settings' }
+      for (const mount of [
+        { vfs: 'mcp', config: { url } },
+        { vfs: 'mcp', connection: 'wiki' },
+        { connection: 'wiki' },
+        { connection: 'wiki', config: pointer },
+      ]) {
+        const config = { mounts: { '/docs': mount } }
+        expect((await post(route, { config })).statusCode).toBe(403)
+      }
+      const made = await post(route, { config: RAM })
+      const live = `${route}/${made.json<{ id: string }>().id}/tools`
+      for (const api of [
+        { source: { openapi: spec }, config: { base_url: base } },
+        { source: { openapi: spec }, connection: 'orders' },
+        { source: 'openapi', connection: 'orders' },
+        { source: { openapi: pointer }, connection: 'orders', config: pointer },
+      ]) {
+        const tools = { api }
+        expect((await post(route, { config: { ...RAM, tools } })).statusCode).toBe(403)
+        expect((await post(live, { tools })).statusCode).toBe(403)
+      }
+      const api = { source: 'openapi', connection: 'orders', config: { base_url: url } }
+      const refused = await post(`${route}?explain=true`, { config: { ...RAM, tools: { api } } })
+      expect(refused.statusCode).toBe(400)
+      expect(refused.body).toContain('unsupported connection setting')
+      expect(reveal).not.toHaveBeenCalled()
+    } finally {
+      await app.close()
+    }
+  })
+
+  it.each([false, true])(
+    'rechecks the destination after admission (explicit %s)',
+    async (explicit) => {
+      const store = memoryResourceStore()
+      const spec = 'https://orders.example.org/spec'
+      await store.createEntry('connection', {
+        name: 'orders',
+        type: 'openapi',
+        fields: { spec, base_url: 'https://orders.example.org/api' },
+        sealed: { token: 'test-credential' },
+      })
+      vi.spyOn(store, 'connectionTarget').mockResolvedValue({
+        type: 'openapi',
+        spec,
+        base_url: 'https://orders.example.org/old',
+      })
+      const app = buildApp({ resourceStore: store })
+      const tools = {
+        api: { source: explicit ? { openapi: spec } : 'openapi', connection: 'orders' },
+      }
+      try {
+        const denied = await app.inject({
+          method: 'POST',
+          url: '/v1/workspaces',
+          payload: { config: { ...RAM, tools } },
+        })
+        expect(denied.statusCode).toBe(400)
+        expect(denied.body).toContain('connection destination changed')
+        expect(denied.body).not.toContain('test-credential')
+      } finally {
+        await app.close()
+      }
+    },
+  )
 
   it.each(['create', 'live'])('installs a saved MCP CLI (%s)', async (when) => {
     const { TOKEN, servedMcp } = await fixture()

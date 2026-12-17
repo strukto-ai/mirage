@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { MemoryRecords, MemorySealer } from './memory.ts'
 import { RecordResourceStore } from './store.ts'
 import type { EntryInput, Fields } from './types.ts'
@@ -23,6 +23,24 @@ const GITHUB: EntryInput = {
   fields: { owner: 'x' },
   sealed: { token: 't1' },
 }
+
+it('reads public policy endpoints without opening the sealer', async () => {
+  const records = new MemoryRecords()
+  const sealer = new MemorySealer()
+  const store = new RecordResourceStore('t', records, sealer)
+  const fields = { spec: 'https://service.example/spec', base_url: 'https://service.example' }
+  await store.createEntry('connection', {
+    name: 'orders',
+    type: 'openapi',
+    fields,
+    sealed: { token: 'hidden' },
+  })
+  const read = vi.spyOn(sealer, 'read')
+  expect(await store.connectionTarget('orders')).toEqual({ type: 'openapi', ...fields })
+  await records.write('connection', 'bad', { type: 'mcp', fields: { url: 'http://unsafe' } })
+  await expect(store.connectionTarget('bad')).rejects.toThrow('HTTPS')
+  expect(read).not.toHaveBeenCalled()
+})
 
 class FailingRecords extends MemoryRecords {
   fail = false
@@ -62,6 +80,58 @@ describe('RecordResourceStore', () => {
     })
     expect(dropped.sealed).toEqual(['token'])
     expect((await s.revealEntry('vfs', 'github')).sealed).toEqual({ token: 't2' })
+  })
+
+  it('guards connection credentials even without HTTP', async () => {
+    const records = new MemoryRecords()
+    const sealer = new MemorySealer()
+    const s = new RecordResourceStore('t', records, sealer)
+    const fields = { url: 'https://mcp.example.com' }
+    const sealed = { token: 'secret-x' }
+    const work = { name: 'work', type: 'mcp', fields, sealed }
+    await expect(
+      s.createEntry('connection', {
+        name: 'work',
+        type: 'mcp',
+        fields: { ...fields, ...sealed },
+      }),
+    ).rejects.toThrow('sealed connection fields')
+    await s.createEntry('connection', work)
+    await expect(
+      s.createEntry('store', { name: 'work', type: 'vault', fields: {} }),
+    ).rejects.toThrow('already exists')
+    for (const edit of [
+      { name: 'work', type: 'github', fields: {} },
+      { name: 'work', type: 'mcp', fields: { url: 'https://elsewhere.example.com' } },
+      { ...work, sealed: { token: null } },
+    ]) {
+      await expect(s.updateEntry('connection', edit)).rejects.toMatchObject({ code: 'invalid' })
+    }
+    expect(await sealer.read('connection', 'work')).toEqual(sealed)
+    await s.deleteEntry('connection', 'work')
+    expect(await sealer.read('connection', 'work')).toEqual({})
+    await records.write('connection', 'work', { type: 'github', fields: sealed })
+    await expect(s.listEntries('connection')).rejects.toThrow('sealed connection fields')
+  })
+
+  it('allows repair after a failed delete without revealing a broken app', async () => {
+    const records = new MemoryRecords()
+    const s = store(records)
+    const fields = { 'app.app_id': 7, 'app.installation_id': 42 }
+    const work = { name: 'work', type: 'github', fields }
+    await s.createEntry('connection', { ...work, sealed: { 'app.private_key': 'old' } })
+    vi.spyOn(records, 'remove').mockRejectedValueOnce(new Error('disk error'))
+    await expect(s.deleteEntry('connection', 'work')).rejects.toThrow('disk error')
+    const current = await s.getEntry('connection', 'work')
+    expect(current.fields).toEqual(fields)
+    expect(current.sealed).toEqual([])
+    await expect(s.revealEntry('connection', 'work')).rejects.toThrow('GitHub App credentials')
+    await expect(s.updateEntry('connection', work)).rejects.toThrow('GitHub App credentials')
+    const sealed = { 'app.private_key': 'new' }
+    const repair = { ...work, sealed, expectedRevision: current.revision ?? '' }
+    await s.updateEntry('connection', repair)
+    await expect(s.updateEntry('connection', repair)).rejects.toThrow('changed during update')
+    expect((await s.revealEntry('connection', 'work')).sealed).toEqual(sealed)
   })
 
   it('brings a deleted entry back without its secret', async () => {

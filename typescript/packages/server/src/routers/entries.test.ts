@@ -16,7 +16,12 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ResourceStore } from '@struktoai/mirage-core/resources/base'
-import { memoryResourceStore } from '@struktoai/mirage-core/resources/memory'
+import {
+  MemoryRecords,
+  MemorySealer,
+  memoryResourceStore,
+} from '@struktoai/mirage-core/resources/memory'
+import { RecordResourceStore } from '@struktoai/mirage-core/resources/store'
 import { afterEach, describe, expect, it } from 'vitest'
 import { buildApp } from '../app.ts'
 import type { TypeTable as Types } from '../resources/types.ts'
@@ -33,8 +38,7 @@ const APP = { 'app.app_id': '7', 'app.private_key': 'k', 'app.installation_id': 
 type App = ReturnType<typeof buildApp>
 let open: App | null = null
 
-function setup(): { app: App; store: ResourceStore } {
-  const store = memoryResourceStore()
+function setup(store = memoryResourceStore()): { app: App; store: ResourceStore } {
   open = buildApp({ idleGraceSeconds: 10, resourceStore: store })
   return { app: open, store }
 }
@@ -79,6 +83,228 @@ async function call(app: App, method: string, url: string, payload?: unknown) {
 async function types(app: App, url: string): Promise<Types> {
   return (await app.inject({ method: 'GET', url })).json<Types>()
 }
+
+describe('saved connections', () => {
+  it('shows pinned destinations and write-only fields', async () => {
+    const { app } = setup()
+    const fields = await types(app, '/v1/connections/types')
+    expect(Object.keys(fields)).toEqual([
+      'airtable',
+      'discord',
+      'github',
+      'linear',
+      'mcp',
+      'notion',
+      'openapi',
+      'slack',
+    ])
+    const github = Object.fromEntries((fields.github ?? []).map((f) => [f.name, f]))
+    expect(github['app.private_key']?.secret).toBe(true)
+    expect(github['app.repositories']?.type).toBe('list')
+    expect(github.token?.required).toBe(false)
+    expect(github.base_url).toBeUndefined()
+    for (const [kind, names] of Object.entries({ mcp: ['url'], openapi: ['spec', 'base_url'] })) {
+      const spec = fields[kind] ?? []
+      expect(spec.filter((f) => !f.secret).map((f) => f.name)).toEqual(names)
+      expect(spec.filter((f) => f.secret).map((f) => f.name)).toEqual(['token'])
+      expect(spec.every((f) => f.required)).toBe(true)
+    }
+  })
+
+  it.each([
+    ['github', {}, 'token'],
+    ['notion', {}, 'api_key'],
+    [
+      'github',
+      { 'app.app_id': '7', 'app.installation_id': 42, 'app.repositories': ['mirage'] },
+      'app.private_key',
+    ],
+    ['mcp', { url: 'https://mcp.example.com/tools' }, 'token'],
+    [
+      'openapi',
+      { spec: 'https://docs.example.com/api.json', base_url: 'https://api.example.com/v2' },
+      'token',
+    ],
+  ] as const)('only rotates credentials for %s %j', async (type, settings, secret) => {
+    const { app, store } = setup()
+    const route = '/v1/connections/work'
+    const created = await call(app, 'POST', '/v1/connections', {
+      name: 'work',
+      type,
+      fields: { ...settings, [secret]: 'secret-old' },
+    })
+    expect(created.status).toBe(201)
+    expect(created.body.config).toEqual(settings)
+    expect(created.body.kind).toBe('connection')
+    expect((await call(app, 'GET', '/v1/tools/work')).status).toBe(404)
+    const listed = await call(app, 'GET', '/v1/connections?type=' + type)
+    expect(listed.body.items).toEqual([created.body])
+    const got = await call(app, 'GET', route)
+    expect(got.body.sealed).toEqual([secret])
+    for (const response of [created, listed, got]) {
+      expect(response.text).not.toContain('secret-old')
+      expect(response.text).not.toContain('revision')
+    }
+    const other = type === 'github' ? 'mcp' : 'github'
+    const changed: Record<string, unknown> = {
+      'app.installation_id': 43,
+      'app.repositories': ['other'],
+    }
+    for (const edit of [
+      { type: other, fields: settings },
+      { fields: { ...settings, [secret]: null } },
+      ...Object.keys(settings).map((key) => ({
+        fields: { ...settings, [key]: changed[key] ?? 'https://other.example.com' },
+      })),
+    ]) {
+      const refused = await call(app, 'PUT', route, edit)
+      expect(refused.status).toBe(400)
+      expect(refused.text).not.toContain('secret-old')
+    }
+    expect((await call(app, 'PUT', route, { fields: settings })).status).toBe(200)
+    expect((await store.revealEntry('connection', 'work')).sealed).toEqual({
+      [secret]: 'secret-old',
+    })
+    const rotated = await call(app, 'PUT', route, {
+      fields: { ...settings, [secret]: 'secret-new' },
+    })
+    expect(rotated.status).toBe(200)
+    expect(rotated.text).not.toContain('secret-new')
+    expect(rotated.text).not.toContain('revision')
+    expect((await store.revealEntry('connection', 'work')).sealed).toEqual({
+      [secret]: 'secret-new',
+    })
+    expect((await call(app, 'DELETE', route)).status).toBe(204)
+    expect((await call(app, 'GET', route)).status).toBe(404)
+  })
+
+  it.each([false, true])(
+    'keeps the inventory available after credential loss (force=%s)',
+    async (force) => {
+      const records = new MemoryRecords()
+      const { app, store } = setup(new RecordResourceStore('local', records, new MemorySealer()))
+      const route = '/v1/connections/work'
+      await records.write('connection', 'work', { type: 'github', fields: {} })
+      const saved = await call(app, 'POST', '/v1/connections', {
+        name: 'other',
+        type: 'notion',
+        fields: { api_key: 'hidden' },
+      })
+      const filtered = await call(app, 'GET', '/v1/connections?type=notion&q=other')
+      expect(filtered.body.items).toEqual([saved.body])
+      const listed = await call(app, 'GET', '/v1/connections')
+      expect(listed.body.items.map((item) => item.name)).toEqual(['other', 'work'])
+      expect(listed.text).not.toContain('hidden')
+      const got = await call(app, 'GET', route)
+      expect(got.status).toBe(200)
+      expect(got.body.sealed).toEqual([])
+      await expect(store.revealEntry('connection', 'work')).rejects.toMatchObject({
+        code: 'invalid',
+      })
+      const target = force ? route + '?force=true' : route
+      expect((await call(app, 'DELETE', target)).status).toBe(204)
+      expect((await call(app, 'GET', '/v1/connections')).body.items).toEqual([saved.body])
+      expect((await call(app, 'DELETE', target)).status).toBe(404)
+      expect((await call(app, 'DELETE', '/v1/connections/INVALID?force=true')).status).toBe(400)
+    },
+  )
+
+  it('does not rotate the credential of a recreated connection', async () => {
+    const { app, store } = setup()
+    const original = { name: 'work', type: 'github', fields: {}, sealed: { token: 'first' } }
+    const replacement = { ...original, sealed: { token: 'replacement' } }
+    await store.createEntry('connection', original)
+    const update = store.updateEntry.bind(store)
+    store.updateEntry = async (kind, edit) => {
+      await store.deleteEntry(kind, edit.name)
+      await store.createEntry(kind, replacement)
+      return update(kind, edit)
+    }
+    const refused = await call(app, 'PUT', '/v1/connections/work', {
+      fields: { token: 'stale-token' },
+    })
+    expect(refused.status).toBe(409)
+    expect(refused.body.error.code).toBe('conflict')
+    expect(refused.text).not.toContain('stale-token')
+    expect(refused.text).not.toContain('replacement')
+    expect((await store.revealEntry('connection', 'work')).sealed).toEqual(replacement.sealed)
+  })
+
+  it.each(['rotated', 'recreated'])('does not delete a %s connection', async (change) => {
+    const { app, store } = setup()
+    const original = { name: 'work', type: 'github', fields: {}, sealed: { token: 'first' } }
+    const replacement = { ...original, sealed: { token: 'replacement' } }
+    await store.createEntry('connection', original)
+    const remove = store.deleteEntry.bind(store)
+    store.deleteEntry = async (...args) => {
+      const [kind, name] = args
+      if (change === 'recreated') {
+        await remove(kind, name)
+        await store.createEntry(kind, replacement)
+      } else {
+        await store.updateEntry(kind, replacement)
+      }
+      await remove(...args)
+    }
+    const refused = await call(app, 'DELETE', '/v1/connections/work')
+    expect(refused.status).toBe(409)
+    expect(refused.body.error.code).toBe('conflict')
+    expect(refused.text).not.toContain('replacement')
+    expect((await store.revealEntry('connection', 'work')).sealed).toEqual(replacement.sealed)
+  })
+
+  it('refuses invalid references and unpinned destinations', async () => {
+    const { app } = setup()
+    const https = 'https://example.com/mcp'
+    const pointer = { from: 'aws', ref: 'box', key: 'token' }
+    const cases: [string, unknown][] = [
+      ['github', {}],
+      ['github', { ...APP, token: 'secret-x' }],
+      ['github', { ...APP, 'app.installation_id': -1 }],
+      ['github', { ...APP, 'app.repositories': [] }],
+      ['github', { token: pointer }],
+      ['github', { token: { ...pointer, from: 'strukto' } }],
+      ['github', { token: { ...pointer, from: 'dotenv' } }],
+      ['github', { token: { ...pointer, from: 'env' } }],
+      ['github', { token: { from: 'env', key: 'bad key' } }],
+      ['github', { token: { from: 'aws-sm', key: 'secret-x' } }],
+      ['github', { token: { ...pointer, from: '1password' } }],
+      ['github', { token: { from: '1password', ref: 'op://a/b/x', key: 'y' } }],
+      ['mcp', { url: https, token: 'secret-x', headers: {} }],
+      ['mcp', { url: https, token: 'secret-x\n' }],
+      ['mcp', { url: https }],
+      ['openapi', { spec: 'local.json', base_url: https, token: 'secret-x' }],
+    ]
+    for (const url of [
+      'http://example.com',
+      'https://user:secret-x@example.com',
+      'https://example.com:invalid',
+      'https://example.com/\nsecret-x',
+      'https://example.com?key=secret-x',
+      'https://example.com#secret-x',
+      pointer,
+      { from: 'env', key: 'HOST_URL' },
+    ]) {
+      cases.push(['mcp', { url, token: 'secret-x' }])
+    }
+    for (const [type, fields] of cases) {
+      const r = await call(app, 'POST', '/v1/connections', { name: 'work', type, fields })
+      expect(r.status).toBe(400)
+      expect(r.text).not.toContain('secret-x')
+    }
+    expect((await call(app, 'GET', '/v1/connections')).body.items).toEqual([])
+  })
+
+  it('requires a single account', async () => {
+    const { app } = setup()
+    app.registry.accountsRequired = true
+    const refused = await call(app, 'GET', '/v1/connections')
+    expect(refused.status).toBe(501)
+    expect(refused.body.error.message).toBe('saved resources require a single-account server')
+    expect((await call(app, 'GET', '/v1/connections/types')).status).toBe(501)
+    expect((await call(app, 'DELETE', '/v1/connections/work?force=true')).status).toBe(501)
+  })
+})
 
 describe('entries router', () => {
   it('answers sealed fields by name only', async () => {
@@ -361,7 +587,9 @@ describe('deleting an entry a workspace names', () => {
     const refused = await call(app, 'DELETE', '/v1/vfs/box')
     expect(refused).toMatchObject({
       status: 409,
-      body: { error: { code: 'conflict', message: 'box is used by workspaces demo' } },
+      body: {
+        error: { code: 'conflict', message: 'box is used by workspaces demo', param: 'force' },
+      },
     })
     expect((await call(app, 'DELETE', '/v1/vfs/box?force=true')).status).toBe(204)
     const start = await call(app, 'POST', '/v1/workspaces/demo/start')

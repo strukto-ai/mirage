@@ -26,6 +26,7 @@ import threading
 import time
 import uuid
 from collections.abc import AsyncIterator, Iterator
+from unittest.mock import AsyncMock
 from urllib.parse import quote
 
 import boto3
@@ -1819,6 +1820,63 @@ async def test_load_with_an_unbuildable_vfs_override_is_a_bad_request(
 
 
 @pytest.mark.asyncio
+async def test_clone_and_load_refuse_connection_overrides_and_malformed_mounts(
+    tmp_path,
+):
+    app = build_app(state_root=tmp_path / "state")
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        try:
+            made = await client.post("/v1/workspaces", json=_minimal_config())
+            wid = made.json()["id"]
+            tar = await _download(client, wid)
+            mount = {"vfs": "ram", "connection": "work"}
+            tool = {"source": {"cli": "gh"}, "connection": "work"}
+            for override, message in [
+                (
+                    {"mounts": {"/": mount}},
+                    "mount overrides cannot bind a connection",
+                ),
+                (
+                    {"tools": {"gh": tool}},
+                    "tool overrides cannot bind a connection",
+                ),
+                ({"mounts": None}, "override mounts must be a mapping"),
+                ({"mounts": []}, "override mounts must be a mapping"),
+                (
+                    {"mounts": {"/": None}},
+                    "override mount entries must be mappings",
+                ),
+                (
+                    {"mounts": {"/": {}}},
+                    "override mounts need a nonempty vfs name",
+                ),
+                (
+                    {"mounts": {"/": {"vfs": "ram", "config": []}}},
+                    "override mount config must be a mapping",
+                ),
+                (
+                    {"mounts": {"/": {"vfs": "ram", "command_limits": []}}},
+                    "override mount command_limits must be a mapping",
+                ),
+            ]:
+                body = {"override": override}
+                cloned = await client.post(
+                    f"/v1/workspaces/{wid}/clone", json=body
+                )
+                loaded = await _upload(client, tar, body)
+                for result in (cloned, loaded):
+                    assert result.status_code == 400, result.text
+                    assert result.json()["error"] == {
+                        "code": "invalid_request",
+                        "message": message,
+                    }
+        finally:
+            await app.state.registry.close_all()
+
+
+@pytest.mark.asyncio
 async def test_clone_and_load_start_at_an_override_system_time():
     app, _ = _make_app_with_short_grace(grace=10.0)
     async with AsyncClient(
@@ -2677,6 +2735,284 @@ async def test_a_create_a_policy_refuses_never_reaches_the_server(tmp_path):
         assert r.json()["error"]["code"] == "policy_refused"
         assert fake.requests == []
     await app.state.registry.close_all()
+
+
+@pytest.mark.asyncio
+async def test_source_shorthand_exposes_only_public_sources_to_policy(
+    tmp_path, monkeypatch
+):
+    store = memory_resource_store()
+    url = "https://tools.example.org/mcp"
+    spec = "https://orders.example.org/spec"
+    for name, kind, fields in [
+        ("wiki", "mcp", {"url": url}),
+        (
+            "orders",
+            "openapi",
+            {"spec": spec, "base_url": "https://orders.example.org/api"},
+        ),
+    ]:
+        await store.create_entry(
+            "connection",
+            EntryInput(
+                name=name,
+                type=kind,
+                fields=fields,
+                sealed={"token": "test-credential"},
+            ),
+        )
+    reveal = AsyncMock(wraps=store.reveal_entry)
+    monkeypatch.setattr(store, "reveal_entry", reveal)
+    seen = []
+    mounts = []
+
+    class Refuse(Policy):
+        async def pre_workspace(self, ctx: WorkspaceContext) -> Deny | None:
+            if tools := ctx.config.get("tools"):
+                seen.append(tools)
+                mounts.append(ctx.config.get("mounts"))
+                return Deny("no remote tools")
+            return None
+
+    app = build_app(
+        state_root=tmp_path / "state",
+        resource_store=store,
+        policies=[Refuse()],
+    )
+    body = _minimal_config()
+    tools = {
+        "search": {"source": "mcp", "connection": "wiki"},
+        "api": {"source": "openapi", "connection": "orders"},
+    }
+    body["config"]["tools"] = tools
+    body["config"]["mounts"] = {"/docs": {"connection": "wiki"}}
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            explained = await client.post(
+                "/v1/workspaces?explain=true", json=body
+            )
+            assert explained.json()["outcome"] == "deny"
+            assert (
+                await client.post("/v1/workspaces", json=body)
+            ).status_code == 403
+            made = await client.post("/v1/workspaces", json=_minimal_config())
+            live = await client.post(
+                f"/v1/workspaces/{made.json()['id']}/tools",
+                json={"tools": tools},
+            )
+            assert live.status_code == 403
+            expected = {
+                "search": {"source": {"mcp": url}, "connection": "wiki"},
+                "api": {
+                    "source": {"openapi": spec},
+                    "connection": "orders",
+                    "config": {"base_url": "https://orders.example.org/api"},
+                },
+            }
+            inferred = {
+                "/docs": {
+                    "vfs": "mcp",
+                    "connection": "wiki",
+                    "config": {"url": url},
+                }
+            }
+            assert mounts == [inferred, inferred, None]
+            assert seen == [expected] * 3
+            reveal.assert_not_awaited()
+    finally:
+        await app.state.registry.close_all()
+
+
+@pytest.mark.asyncio
+async def test_connection_config_pointers_bind_after_admission(tmp_path):
+    store = memory_resource_store()
+    await store.create_entry(
+        "connection",
+        EntryInput(
+            name="work",
+            type="github",
+            fields={},
+            sealed={"token": "test-credential"},
+        ),
+    )
+    await store.create_entry(
+        "vfs",
+        EntryInput(
+            name="prefs",
+            type="github",
+            fields={
+                "mount": {"owner": "acme", "repo": "tools"},
+                "cli": {"repo": "acme/tools"},
+            },
+        ),
+    )
+    app = build_app(state_root=tmp_path / "state", resource_store=store)
+    pointer = {"from": "strukto", "ref": "prefs"}
+    mount = {"connection": "work", "config": {**pointer, "key": "mount"}}
+    tool = {
+        "connection": "work",
+        "source": {"cli": "gh"},
+        "config": {**pointer, "key": "cli"},
+    }
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            made = await client.post(
+                "/v1/workspaces",
+                json={"id": "demo", "config": {"mounts": {"/repo": mount}}},
+            )
+            assert made.status_code == 201, made.text
+            live = await client.post(
+                "/v1/workspaces/demo/tools", json={"tools": {"gh": tool}}
+            )
+            assert live.status_code == 204, live.text
+            ws = app.state.registry.get("demo").runner.ws
+            assert ws.mount("/repo").vfs.config.repo == "tools"
+            assert ws.clis()["gh"].config.repo == "acme/tools"
+    finally:
+        await app.state.registry.close_all()
+
+
+@pytest.mark.asyncio
+async def test_policy_refuses_the_same_standalone_and_saved_urls(
+    tmp_path, monkeypatch
+):
+    store = memory_resource_store()
+    url = "https://tools.example.org/mcp"
+    spec = "https://orders.example.org/spec"
+    base = "https://orders.example.org/api"
+    for name, kind, fields in [
+        ("wiki", "mcp", {"url": url}),
+        ("orders", "openapi", {"spec": spec, "base_url": base}),
+    ]:
+        await store.create_entry(
+            "connection",
+            EntryInput(
+                name=name,
+                type=kind,
+                fields=fields,
+                sealed={"token": "test-credential"},
+            ),
+        )
+    reveal = AsyncMock(wraps=store.reveal_entry)
+    monkeypatch.setattr(store, "reveal_entry", reveal)
+
+    class RejectURL(Policy):
+        async def pre_workspace(self, ctx: WorkspaceContext) -> Deny | None:
+            for section, key, destination in [
+                ("mounts", "url", url),
+                ("tools", "base_url", base),
+            ]:
+                blocks = ctx.config.get(section, {})
+                assert isinstance(blocks, dict)
+                for block in blocks.values():
+                    assert isinstance(block, dict)
+                    config = block.get("config", {})
+                    assert isinstance(config, dict)
+                    if config.get(key) == destination:
+                        return Deny("refused destination")
+            return None
+
+    app = build_app(
+        state_root=tmp_path / "state",
+        resource_store=store,
+        policies=[RejectURL()],
+    )
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            route = "/v1/workspaces"
+            pointer = {"from": "strukto", "ref": "prefs", "key": "settings"}
+            for mount in [
+                {"vfs": "mcp", "config": {"url": url}},
+                {"vfs": "mcp", "connection": "wiki"},
+                {"connection": "wiki"},
+                {"connection": "wiki", "config": pointer},
+            ]:
+                body = {"config": {"mounts": {"/docs": mount}}}
+                assert (await client.post(route, json=body)).status_code == 403
+            made = await client.post(route, json=_minimal_config())
+            live = f"{route}/{made.json()['id']}/tools"
+            for api in [
+                {"source": {"openapi": spec}, "config": {"base_url": base}},
+                {"source": {"openapi": spec}, "connection": "orders"},
+                {"source": "openapi", "connection": "orders"},
+                {
+                    "source": {"openapi": pointer},
+                    "connection": "orders",
+                    "config": pointer,
+                },
+            ]:
+                tools = {"api": api}
+                body = _minimal_config()
+                body["config"]["tools"] = tools
+                assert (await client.post(route, json=body)).status_code == 403
+                added = await client.post(live, json={"tools": tools})
+                assert added.status_code == 403
+            changed = {
+                "source": "openapi",
+                "connection": "orders",
+                "config": {"base_url": url},
+            }
+            body = _minimal_config()
+            body["config"]["tools"] = {"api": changed}
+            refused = await client.post(f"{route}?explain=true", json=body)
+            assert refused.status_code == 400
+            assert "unsupported connection setting" in refused.text
+            reveal.assert_not_awaited()
+    finally:
+        await app.state.registry.close_all()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("explicit", [False, True])
+async def test_connection_rechecks_destination_after_admission(
+    tmp_path, monkeypatch, explicit
+):
+    store = memory_resource_store()
+    spec = "https://orders.example.org/spec"
+    await store.create_entry(
+        "connection",
+        EntryInput(
+            name="orders",
+            type="openapi",
+            fields={
+                "spec": spec,
+                "base_url": "https://orders.example.org/api",
+            },
+            sealed={"token": "test-credential"},
+        ),
+    )
+    before = {
+        "type": "openapi",
+        "spec": spec,
+        "base_url": "https://orders.example.org/old",
+    }
+    monkeypatch.setattr(
+        store, "connection_target", AsyncMock(return_value=before)
+    )
+    app = build_app(state_root=tmp_path / "state", resource_store=store)
+    body = _minimal_config()
+    body["config"]["tools"] = {
+        "api": {
+            "source": {"openapi": spec} if explicit else "openapi",
+            "connection": "orders",
+        }
+    }
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            denied = await client.post("/v1/workspaces", json=body)
+            assert denied.status_code == 400
+            assert "connection destination changed" in denied.text
+            assert "test-credential" not in denied.text
+    finally:
+        await app.state.registry.close_all()
 
 
 def _saved(key: str) -> dict[str, str]:

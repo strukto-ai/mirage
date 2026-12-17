@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { Connection } from '@struktoai/mirage-core/connections/types'
 import type { configToWorkspaceArgs, WorkspaceConfig } from '@struktoai/mirage-core/config'
 import type { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import type { ResolvedSource } from '@struktoai/mirage-core/secrets/types'
@@ -131,7 +132,10 @@ export interface RouteApp {
  */
 export interface ServerHost {
   readonly Workspace: typeof Workspace
-  workspaceArgs(cfg: WorkspaceConfig): ReturnType<typeof configToWorkspaceArgs>
+  workspaceArgs(
+    cfg: WorkspaceConfig,
+    connections?: Readonly<Record<string, Connection>>,
+  ): ReturnType<typeof configToWorkspaceArgs>
   buildVfs(
     name: string,
     config: Record<string, unknown>,
