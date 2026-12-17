@@ -28,7 +28,7 @@ import { loadWasm } from '../../wasm/loader.ts'
 import { WasmView } from '../../wasm/view.ts'
 import { JsRuntime } from '../base.ts'
 import { QuickJsUnavailableError } from './errors.ts'
-import { cwdPreamble, printedSource } from './execution.ts'
+import { cwdPreamble, moduleSource, printedSource } from './execution.ts'
 import { FunctionCalls, functionsPreamble } from './functions.ts'
 import { nodePreamble } from './node.ts'
 
@@ -149,14 +149,12 @@ export class QuickJsRuntime extends JsRuntime<WasmExecution> implements CodeMode
     const cwd = ctx.cwd
     let source = program.code
     // Node's globals go first, so the program no longer starts the source.
-    // A script is evaluated on its own, so its directive prologue still
-    // controls strict mode and its errors name its own lines and columns;
-    // modules are already strict.
-    if (module && source.startsWith('#!')) source = `//${source.slice(2)}`
+    // The program is evaluated on its own, so its errors name its own lines
+    // and columns, and a script's directive prologue still controls strict
+    // mode; modules are already strict.
     if (ctx.flags.print === true) source = printedSource(source)
-    else if (!module) {
-      source = `std.evalScript(${JSON.stringify(source)}, { backtrace_barrier: true });`
-    }
+    else if (module) source = moduleSource(source)
+    else source = `std.evalScript(${JSON.stringify(source)}, { backtrace_barrier: true });`
     const script = program.scriptPath?.virtual ?? null
     const functions = ctx.runtime?.functions ?? {}
     const stored = ctx.runtime?.stored ?? new StoredValues()

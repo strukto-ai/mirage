@@ -28,6 +28,21 @@ def cwd_preamble(cwd: PathSpec) -> str:
     return f"if (os.chdir({path}) !== 0) throw new Error({message});\n"
 
 
+def module_source(source: str) -> str:
+    """The source that compiles a module on its own and runs it, so its
+    errors name its own lines and columns rather than the preamble's.
+    What it throws or rejects with reaches qjs's own reporter.
+
+    Args:
+        source (str): the module.
+    """
+    return (
+        f"await std.evalScript(std.evalScript({json.dumps(source)}, "
+        "{ compile_only: true, compile_module: true, "
+        "backtrace_barrier: true }), { eval_module: true });"
+    )
+
+
 def printed_source(source: str) -> str:
     """The source that evaluates a script and prints its result, as
     ``node -p`` does: the value of its last expression, awaited, and

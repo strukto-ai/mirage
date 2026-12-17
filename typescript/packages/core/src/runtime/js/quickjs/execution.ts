@@ -23,6 +23,20 @@ export function cwdPreamble(cwd?: PathSpec): string {
 }
 
 /**
+ * The source that compiles a module on its own and runs it, so its errors
+ * name its own lines and columns rather than the preamble's. What it throws
+ * or rejects with reaches qjs's own reporter. Mirrors Python's
+ * `module_source`.
+ */
+export function moduleSource(source: string): string {
+  return (
+    `await std.evalScript(std.evalScript(${JSON.stringify(source)}, ` +
+    '{ compile_only: true, compile_module: true, backtrace_barrier: true }), ' +
+    '{ eval_module: true });'
+  )
+}
+
+/**
  * The source that evaluates a script and prints its result, as `node -p`
  * does: the value of its last expression, awaited, and nothing for
  * `undefined`. The script may use `await`, and what it throws ends the run

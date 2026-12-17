@@ -25,6 +25,7 @@ from mirage.runtime.files import RuntimeFiles
 from mirage.runtime.js.base import JsRuntime
 from mirage.runtime.js.quickjs.execution import (
     cwd_preamble,
+    module_source,
     printed_source,
 )
 from mirage.runtime.js.quickjs.functions import (
@@ -182,14 +183,14 @@ class QuickJsRuntime(JsRuntime[WasmExecution], CodeModeMixin):
         cwd = ctx.cwd
         source = program.code
         # Node's globals go first, so the program no longer starts the
-        # source. A script is evaluated on its own, so its directive
-        # prologue still controls strict mode and its errors name its own
-        # lines and columns; modules are already strict.
-        if ctx.flags.get("module") and source.startswith("#!"):
-            source = "//" + source[2:]
+        # source. The program is evaluated on its own, so its errors name
+        # its own lines and columns, and a script's directive prologue
+        # still controls strict mode; modules are already strict.
         if ctx.flags.get("print"):
             source = printed_source(source)
-        elif not ctx.flags.get("module"):
+        elif ctx.flags.get("module"):
+            source = module_source(source)
+        else:
             source = (
                 f"std.evalScript({json.dumps(source)}, "
                 "{ backtrace_barrier: true });"
