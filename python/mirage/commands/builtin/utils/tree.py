@@ -13,11 +13,13 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import logging
+from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from mirage.commands.errors import UsageError
+from mirage.concurrency.limiter import bounded_map
 from mirage.errors.classify import classify
 from mirage.errors.types import (
     FsCondition,
@@ -384,9 +386,13 @@ def _answerable(path: PathSpec) -> bool:
     return path.dotted is None and path.walk_error is None
 
 
+DirectoryLevel = tuple[dict[str, FileStat], list[str]] | None
+LevelOutcome = DirectoryLevel | Exception
+
+
 async def _level(
     read_tree: ReadTree, path: PathSpec, limit: int | None
-) -> tuple[dict[str, FileStat], list[str]] | None:
+) -> DirectoryLevel:
     """One level of ``path``: each child's stat by its name, and the
     listing, in the order the answer gives it; None where the read gives
     way to the walk's own listing. A name only an entry below implies (a
@@ -429,6 +435,7 @@ def tree_walk(
     *,
     subtree_limit: int | None = None,
     listing_for: Callable[[PathSpec], list[str] | None] | None = None,
+    concurrent_reads: Callable[[str], int] | None = None,
 ) -> tuple[WalkCall, WalkCall]:
     """A walk's ``readdir`` and ``stat``, answered from the mount's
     ``read_tree``.
@@ -466,11 +473,15 @@ def tree_walk(
             that releases completed subtrees.
         listing_for (Callable | None): supply a listing after completed
             subtrees are released. None requests the ordinary walk.
+        concurrent_reads: sibling window for a depth-limited walk that
+            visits every directory in name order.
     """
     if read_tree is None and listing_for is None:
         return readdir, stat
     roots: dict[str, tuple[dict[str, FileStat], dict[str, list[str]]]] = {}
-    levels: dict[str, tuple[dict[str, FileStat], list[str]] | None] = {}
+    levels: dict[str, DirectoryLevel] = {}
+    siblings: dict[str, deque[str]] = {}
+    pending: dict[str, LevelOutcome] = {}
     asked: set[str] = set()
     ancestors: list[str] = []
     budget = YieldBudget()
@@ -484,12 +495,53 @@ def tree_walk(
                 return root, virtual[len(base) :]
         return None
 
+    async def next_level(
+        read: ReadTree, path: PathSpec, limit: int | None
+    ) -> DirectoryLevel:
+        virtual = path.virtual.rstrip("/") or "/"
+        parent = virtual.rpartition("/")[0] or "/"
+        left = siblings.get(parent)
+        if concurrent_reads is not None and left and left[0] == virtual:
+            width = min(len(left), concurrent_reads(virtual))
+            if limit is not None:
+                width = min(width, max(1, limit - 1))
+            batch = [left.popleft() for _ in range(max(1, width))]
+            if len(batch) > 1:
+
+                async def load(name: str) -> LevelOutcome:
+                    spec = PathSpec(
+                        virtual=name,
+                        directory=name,
+                        resolved=False,
+                        vfs_path=name.strip("/"),
+                    )
+                    try:
+                        return await _level(read, spec, limit)
+                    except Exception as exc:
+                        return exc
+
+                # Charge the walk and report failures only as it enters each
+                # sibling, regardless of which listing finished first.
+                pending.update(
+                    zip(
+                        batch,
+                        await bounded_map(batch, load, width),
+                        strict=True,
+                    )
+                )
+        if virtual in pending:
+            result = pending.pop(virtual)
+            if isinstance(result, Exception):
+                raise result
+            return result
+        return await _level(read, path, limit)
+
     async def tree_readdir(
         path: PathSpec, *args: Any, limit: int | None = None, **kwargs: Any
     ) -> Any:
         await budget.run()
         virtual = path.virtual.rstrip("/") or "/"
-        if subtree_limit is not None:
+        if subtree_limit is not None or concurrent_reads is not None:
             while (
                 ancestors
                 and virtual != ancestors[-1]
@@ -498,6 +550,7 @@ def tree_walk(
                 done = ancestors.pop()
                 roots.pop(done, None)
                 levels.pop(done, None)
+                siblings.pop(done, None)
                 asked.discard(done)
             if not ancestors or ancestors[-1] != virtual:
                 ancestors.append(virtual)
@@ -544,10 +597,18 @@ def tree_walk(
                 return [base + name for name in listing]
         elif read_tree is not None and _answerable(path) and not path.pattern:
             if limit is not None or virtual not in levels:
-                levels[virtual] = await _level(read_tree, path, limit)
+                levels[virtual] = await next_level(read_tree, path, limit)
             level = levels[virtual]
             if level is not None:
                 base = virtual.rstrip("/") + "/"
+                if concurrent_reads is not None:
+                    siblings[virtual] = deque(
+                        sorted(
+                            base + name
+                            for name, row in level[0].items()
+                            if row.type == FileType.DIRECTORY
+                        )
+                    )
                 return [base + name for name in level[1]]
         return await (
             readdir(path, *args, **kwargs)

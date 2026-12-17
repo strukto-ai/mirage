@@ -20,7 +20,6 @@ from mirage.commands.builtin.generic_bind.files import (
     command_files,
     resolve_or_empty,
 )
-from mirage.commands.builtin.utils.tree import tree_walk
 from mirage.commands.config import Context
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -46,9 +45,8 @@ async def find_walk(
 ) -> tuple[ByteSource | None, IOResult]:
     """Walk readdir/stat for find.
 
-    Each start point asks the mount's ``read_tree`` for its subtree
-    first, down to the expression's ``-maxdepth``, so the walk costs one
-    call where the mount can answer.
+    Only an unbounded walk asks for a whole subtree. A depth bound
+    lets find list siblings together without reading past that depth.
 
     Args:
         files (CommandFiles): the command's files.
@@ -56,21 +54,14 @@ async def find_walk(
         texts (list[str]): the raw expression words.
         ctx (Context): the invocation's context.
     """
-    readdir, stat = tree_walk(
-        files.read_tree, files.readdir, files.stat, False
-    )
     return await find_generic(
         resolved,
         list(texts),
         ctx,
-        readdir=readdir,
-        stat=stat,
-        unbounded=tree_walk(
-            files.read_tree,
-            files.readdir,
-            files.stat,
-            files.answers("read_tree"),
-        ),
+        readdir=files.readdir,
+        stat=files.stat,
+        read_tree=files.read_tree,
+        whole=files.answers("read_tree"),
     )
 
 

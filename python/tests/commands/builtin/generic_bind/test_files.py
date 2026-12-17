@@ -622,7 +622,7 @@ async def test_a_walk_across_mounts_reads_no_tree_a_mount_sits_under():
     assert vfs.trees == ["/r/e"]
 
 
-class ListedRAM(RAMVFS):
+class ListedRAM(TreeRAM):
     concurrent_reads = 2
     index_ttl = 600
     local = False
@@ -677,4 +677,22 @@ async def test_a_nested_glob_bounds_concurrent_listings_and_keeps_output_order()
         assert out.exit_code == 0
     assert sorted(vfs.listed) == sorted(listed)
     assert sorted(vfs.statted) == sorted(stats)
+    assert vfs.peak == 2
+
+
+@pytest.mark.asyncio
+async def test_depth_limited_find_lists_siblings_in_bounded_groups():
+    vfs = ListedRAM()
+    names = [f"/{i}" for i in range(5)]
+    expected = ["/m"]
+    for name in names:
+        vfs._store.dirs.update((name, name + "/d", name + "/d/deeper"))
+        expected.extend(("/m" + name, "/m" + name + "/d"))
+    with Workspace({"/m": (vfs, MountMode.READ)}) as ws:
+        out = await ws.shell("find /m -maxdepth 2 -type d")
+        assert await out.stdout_str() == "\n".join(expected) + "\n"
+        assert out.exit_code == 0
+    assert sorted(vfs.listed) == ["/m", *("/m" + name for name in names)]
+    assert vfs.statted == ["/m"]
+    assert vfs.trees == []
     assert vfs.peak == 2

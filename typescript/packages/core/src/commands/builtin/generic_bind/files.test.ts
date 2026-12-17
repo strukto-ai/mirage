@@ -556,7 +556,7 @@ it('reads no tree a mount sits under on a walk across mounts', async () => {
   expect(vfs.trees).toEqual(['/r/e'])
 })
 
-class ListedRAM extends RAMVFS {
+class ListedRAM extends TreeRAM {
   override readonly concurrentReads: number = 2
   override readonly indexTtl: number = 600
   override readonly local: boolean = false
@@ -611,5 +611,24 @@ it('bounds concurrent listings and keeps output order on a nested glob', async (
   expect(out.exitCode).toBe(0)
   expect(vfs.listed.sort()).toEqual(listed.sort())
   expect(vfs.statted.sort()).toEqual(stats.sort())
+  expect(vfs.peak).toBe(2)
+})
+
+it('lists siblings in bounded groups for depth-limited find', async () => {
+  const vfs = new ListedRAM()
+  const names = ['/0', '/1', '/2', '/3', '/4']
+  const expected = ['/m']
+  for (const name of names) {
+    for (const dir of [name, name + '/d', name + '/d/deeper']) vfs.store.dirs.add(dir)
+    expected.push('/m' + name, '/m' + name + '/d')
+  }
+  const ws = new Workspace({ '/m': [vfs, MountMode.READ] })
+  open.push(ws)
+  const out = await ws.shell('find /m -maxdepth 2 -type d')
+  expect(DEC.decode(out.stdout)).toBe(expected.join('\n') + '\n')
+  expect(out.exitCode).toBe(0)
+  expect(vfs.listed.sort()).toEqual(['/m', ...names.map((name) => '/m' + name)])
+  expect(vfs.statted).toEqual(['/m'])
+  expect(vfs.trees).toEqual([])
   expect(vfs.peak).toBe(2)
 })
