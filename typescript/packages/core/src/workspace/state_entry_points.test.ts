@@ -11,7 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
   stderrStr,
   stdoutStr,
@@ -2121,24 +2121,19 @@ describe('ask end to end', () => {
   it('a job stopped before it runs spends its grant', async () => {
     const ws = askWs()
     const text = 'rm /scratch/z & wait $!'
-    try {
-      await ws.shell('touch /scratch/z')
-      expect((await line(ws, text))[0]).toBe(126)
-      await ws.decisions.answer(pendingRequest(ws).id, Outcome.ALLOW)
-      // Killed as soon as it registers: here the runner resolves its wait
-      // first, but the job's grant is spent either way, never left reserved.
-      const table = ws.jobTable
-      const submit = table.submit.bind(table)
-      vi.spyOn(table, 'submit').mockImplementation(async (init) => {
-        const job = await submit(init)
-        await table.kill(job.id, job.sessionId, 15)
-        return job
-      })
-      expect((await line(ws, text))[0]).toBe(143)
-      expect(ws.decisions.list(ws.defaultSessionId)).toEqual([])
-    } finally {
-      vi.restoreAllMocks()
+    await ws.shell('touch /scratch/z')
+    expect((await line(ws, text))[0]).toBe(126)
+    await ws.decisions.answer(pendingRequest(ws).id, Outcome.ALLOW)
+    // Killed as it registers, before its runner resumes: the runner never
+    // enters runBg, so only the job's ending can spend its grant.
+    const table = ws.jobTable
+    const traced = table.started
+    table.started = (record) => {
+      traced?.(record)
+      void table.kill(record.number, record.sessionId, 15)
     }
+    expect((await line(ws, text))[0]).toBe(143)
+    expect(ws.decisions.list(ws.defaultSessionId)).toEqual([])
   })
 
   it('a blocking host answers inside the line', async () => {
