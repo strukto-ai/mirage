@@ -35,22 +35,9 @@ The [SKILL.md](/home/tools/shell#skill-md) an agent reads with `discord` install
   <Tab title="Rendered">
     **Commands**
 
-    discord
+    Each line is a command, its subcommand count and their names. `<command> <subcommand> --help` shows a subcommand's flags.
 
-    Each entry is one subcommand's complete usage. `--help` shows the same options with longer descriptions.
-    `[ ]` optional · `(repeat)` give the flag once per value · `=v` default · `a|b` choices · `json` one quoted JSON value, its keys after the entry when the schema names them.
-    Flags are spelled exactly as shown; no abbreviations. Quote a value that contains spaces.
-
-    **discord**
-    ```text
-    discord send --channel str --text str [--reply-to str] [--file path]
-      Send a message to a channel. --reply-to: Reply to this message ID. --file: Workspace file to attach.
-    discord read --channel str [--limit int=20]
-      Read the most recent messages of a channel. --limit: Max messages.
-    discord edit --channel str --message str --text str
-      Edit a message the bot authored.
-    … 11 more subcommands left out of this excerpt
-    ```
+    discord (14): send read edit delete react reactions pin-message unpin-message list-pins search thread-create poll members server-info
   </Tab>
   <Tab title="Raw">
     ```markdown
@@ -61,20 +48,9 @@ The [SKILL.md](/home/tools/shell#skill-md) an agent reads with `discord` install
 
     # Commands
 
-    discord
+    Each line is a command, its subcommand count and their names. `<command> <subcommand> --help` shows a subcommand's flags.
 
-    Each entry is one subcommand's complete usage. `--help` shows the same options with longer descriptions.
-    `[ ]` optional · `(repeat)` give the flag once per value · `=v` default · `a|b` choices · `json` one quoted JSON value, its keys after the entry when the schema names them.
-    Flags are spelled exactly as shown; no abbreviations. Quote a value that contains spaces.
-
-    ## discord
-    discord send --channel str --text str [--reply-to str] [--file path]
-      Send a message to a channel. --reply-to: Reply to this message ID. --file: Workspace file to attach.
-    discord read --channel str [--limit int=20]
-      Read the most recent messages of a channel. --limit: Max messages.
-    discord edit --channel str --message str --text str
-      Edit a message the bot authored.
-    … 11 more subcommands left out of this excerpt
+    discord (14): send read edit delete react reactions pin-message unpin-message list-pins search thread-create poll members server-info
     ```
   </Tab>
 </Tabs>

@@ -318,7 +318,7 @@
       }
     },
     {
-      "id": "mcp_flags_skill_md_writes_each_tool_on_one_line",
+      "id": "mcp_flags_skill_md_lists_the_tools_on_one_line",
       "seq": 571110,
       "targets": [
         "cli-mcp"
@@ -329,10 +329,10 @@
           "path": "/SKILL.md"
         }
       ],
-      "command": "sed -n '/^## items$/,$p' /SKILL.md",
+      "command": "grep '^items ' /SKILL.md",
       "expect": {
         "exit": 0,
-        "stdout": "## items\nitems list-items\n  List the items.\nitems add-item --name str\n  Add an item.\nitems fail-always\n  Always fails.\nitems echo-args [JSON]\n  Echo the arguments back. JSON: the tool's arguments as one object.\n  JSON any JSON object\nitems repeat-x [--count int]\n  Answer with x repeated count times.\nitems echo-query (--query str (repeat: --query a --query b) | --no-query)\n  Echo one query or several back. --query: One query, or up to 5. --no-query: set --query to an empty list.\nitems paint --name str --color red|green|blue\n  Paint an item; its schema is a $ref and an allOf, as Pydantic writes them. --name: The item.\nitems snapshot\n  Answer with a PNG image alone.\nitems describe-logo\n  Answer with text, the logo image and an embedded text resource.\nitems count-items [--limit int=50]\n  Count them, up to a limit; named and marked as Langfuse names and marks its tools. --limit: The most to count.\nitems list-resources\n  List the server's resources and resource templates, one JSON object a line.\nitems read-resource URI\n  Read one resource by its URI: a listed one, or a template filled in. URI: the resource's URI.\nitems list-prompts\n  List the server's prompts and the arguments each takes, one JSON object a line.\nitems get-prompt NAME [--arg str (repeat: --arg a --arg b)]\n  Fill one prompt and print its messages. NAME: the prompt's name. --arg: one argument of the prompt; repeat for each.\n",
+        "stdout": "items (14): list-items add-item fail-always echo-args repeat-x echo-query paint snapshot describe-logo count-items list-resources read-resource list-prompts get-prompt\n",
         "stderr": ""
       }
     },

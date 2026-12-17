@@ -419,11 +419,11 @@ describe('buildCli with flags', () => {
 })
 
 describe('SKILL.md', () => {
-  it('writes each tool as one entry', async () => {
+  it('lists each tool by name', async () => {
     const ws = new Workspace({})
     ws.registerCli('items', buildCli({ title: 'Items', tools: [tool('add_item')] }), {
       url: 'http://127.0.0.1:9/mcp',
     })
-    expect(await ws.skillMd()).toContain('\nitems add-item --name str\n  Add an item.\n')
+    expect((await ws.skillMd()).endsWith('\nitems (1): add-item\n')).toBe(true)
   })
 })

@@ -37,22 +37,9 @@ The [SKILL.md](/home/tools/shell#skill-md) an agent reads with `trello` installe
   <Tab title="Rendered">
     **Commands**
 
-    trello
+    Each line is a command, its subcommand count and their names. `<command> <subcommand> --help` shows a subcommand's flags.
 
-    Each entry is one subcommand's complete usage. `--help` shows the same options with longer descriptions.
-    `[ ]` optional · `(repeat)` give the flag once per value · `=v` default · `a|b` choices · `json` one quoted JSON value, its keys after the entry when the schema names them.
-    Flags are spelled exactly as shown; no abbreviations. Quote a value that contains spaces.
-
-    **trello**
-    ```text
-    trello board list
-      List the boards in scope as JSON.
-    trello board show [TEXTS...]
-      Get one board by ID.
-    trello board members [TEXTS...]
-      List a board's members.
-    … 13 more subcommands left out of this excerpt
-    ```
+    trello (4): board list label card
   </Tab>
   <Tab title="Raw">
     ```markdown
@@ -63,20 +50,9 @@ The [SKILL.md](/home/tools/shell#skill-md) an agent reads with `trello` installe
 
     # Commands
 
-    trello
+    Each line is a command, its subcommand count and their names. `<command> <subcommand> --help` shows a subcommand's flags.
 
-    Each entry is one subcommand's complete usage. `--help` shows the same options with longer descriptions.
-    `[ ]` optional · `(repeat)` give the flag once per value · `=v` default · `a|b` choices · `json` one quoted JSON value, its keys after the entry when the schema names them.
-    Flags are spelled exactly as shown; no abbreviations. Quote a value that contains spaces.
-
-    ## trello
-    trello board list
-      List the boards in scope as JSON.
-    trello board show [TEXTS...]
-      Get one board by ID.
-    trello board members [TEXTS...]
-      List a board's members.
-    … 13 more subcommands left out of this excerpt
+    trello (4): board list label card
     ```
   </Tab>
 </Tabs>

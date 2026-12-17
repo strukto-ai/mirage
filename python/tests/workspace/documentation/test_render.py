@@ -38,12 +38,7 @@ from mirage.vfs.ram import RAMVFS
 from mirage.vfs.sharepoint import SharePointConfig, SharePointVFS
 from mirage.vfs.slack import SlackConfig, SlackVFS
 from mirage.workspace import Workspace
-from mirage.workspace.documentation.constants import (
-    CHANGES,
-    ENTRY_KEY,
-    ENTRY_LIMIT,
-)
-from mirage.workspace.documentation.entry import entry_of, leaves
+from mirage.workspace.documentation.constants import CHANGES, INDEX_KEY
 
 
 def row(markdown: str, section: str, path: str) -> str:
@@ -615,16 +610,95 @@ async def test_skill_md_lists_the_clis_the_profile_allows():
         ws.register_cli(
             name,
             CLI(
-                CommandSpec(name=name),
-                handlers={"": CLIHandler(AsyncMock())},
+                CommandSpec(
+                    name=name,
+                    subcommands=(CommandSpec(name="a"), CommandSpec(name="b")),
+                ),
+                handlers={
+                    "a": CLIHandler(AsyncMock()),
+                    "b": CLIHandler(AsyncMock()),
+                },
             ),
         )
     skill = await ws.skill_md()
     assert skill == (
         "---\nname: workspace-commands\ndescription: The CLIs registered "
         "in this workspace and how to call them.\n---\n\n"
-        f"# Commands\n\nshown\n\n{ENTRY_KEY}\n\n## shown\nshown\n"
+        f"# Commands\n\n{INDEX_KEY}\n\nshown (2): a b\n"
     )
+
+
+def drive() -> CLI:
+    return CLI(
+        CommandSpec(
+            name="drv",
+            subcommands=(
+                CommandSpec(
+                    name="files",
+                    subcommands=(
+                        CommandSpec(name="list"),
+                        CommandSpec(name="delete"),
+                    ),
+                ),
+                CommandSpec(name="about"),
+            ),
+        ),
+        handlers={
+            "files list": CLIHandler(AsyncMock()),
+            "files delete": CLIHandler(AsyncMock()),
+            "about": CLIHandler(AsyncMock()),
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_skill_md_lists_a_nested_cli_by_its_first_level():
+    ws = Workspace({"/": (RAMVFS(), MountMode.WRITE)})
+    ws.register_cli("drv", drive())
+    skill = await ws.skill_md()
+    assert skill.endswith("\n\ndrv (2): files about\n")
+    assert (await ws.shell("drv files --help")).exit_code == 0
+
+
+@pytest.mark.asyncio
+async def test_skill_md_lists_only_a_first_level_leading_to_an_allowed_leaf():
+    ws = Workspace(
+        {"/": (RAMVFS(), MountMode.WRITE)},
+        profiles={"default": {"commands": {"drv": {"about": "deny"}}}},
+    )
+    ws.register_cli("drv", drive())
+    assert (await ws.skill_md()).endswith("\n\ndrv (1): files\n")
+
+
+@pytest.mark.asyncio
+async def test_skill_md_indexes_a_leaf_the_profile_allows_and_its_help_answers():
+    ws = Workspace(
+        {"/": (RAMVFS(), MountMode.WRITE)},
+        profiles={
+            "default": {"commands": {"*": "deny", "drv": {"about": "allow"}}}
+        },
+    )
+    ws.register_cli("drv", drive())
+    assert (await ws.skill_md()).endswith("\n\ndrv (1): about\n")
+    assert (await ws.shell("drv about --help")).exit_code == 0
+
+
+@pytest.mark.asyncio
+async def test_skill_md_keeps_the_pages_where_a_listed_name_refuses_help():
+    ws = Workspace(
+        {"/": (RAMVFS(), MountMode.WRITE)},
+        profiles={
+            "default": {
+                "commands": {"*": "deny", "drv": {"files": {"list": "allow"}}}
+            }
+        },
+    )
+    ws.register_cli("drv", drive())
+    skill = await ws.skill_md()
+    assert (await ws.shell("drv files --help")).exit_code != 0
+    assert "# Available commands" in skill
+    assert "## `drv files list`" in skill
+    assert "delete" not in skill and "about" not in skill
 
 
 def gws() -> CLI:
@@ -763,6 +837,30 @@ async def test_skill_md_keeps_the_page_of_a_subcommand_with_no_help():
 
 
 @pytest.mark.asyncio
+async def test_skill_md_keeps_the_pages_of_a_cli_with_a_child_that_takes_no_help():
+    ws = Workspace({"/": (RAMVFS(), MountMode.WRITE)})
+    ws.register_cli(
+        "tool",
+        CLI(
+            CommandSpec(
+                name="tool",
+                subcommands=(
+                    CommandSpec(name="raw", add_help=False),
+                    CommandSpec(name="plain"),
+                ),
+            ),
+            handlers={
+                "raw": CLIHandler(AsyncMock()),
+                "plain": CLIHandler(AsyncMock()),
+            },
+        ),
+    )
+    skill = await ws.skill_md()
+    assert "# Available commands" in skill
+    assert "## `tool raw`" in skill
+
+
+@pytest.mark.asyncio
 async def test_skill_md_stops_below_the_top_where_the_profile_allows_a_group():
     ws = Workspace(
         {"/": (RAMVFS(), MountMode.WRITE)},
@@ -803,7 +901,7 @@ async def test_skill_md_says_when_no_cli_is_registered():
 
 
 @pytest.mark.asyncio
-async def test_skill_md_keeps_every_page_as_before_when_no_cli_has_entries():
+async def test_skill_md_keeps_the_page_of_a_cli_whose_root_takes_options():
     ws = Workspace({"/": (RAMVFS(), MountMode.WRITE)})
     ws.register_cli("tool", TOOL)
     assert await ws.skill_md() == (
@@ -828,38 +926,29 @@ def _flags_cli(tools: int) -> CLI:
 
 
 @pytest.mark.asyncio
-async def test_skill_md_gives_entries_beside_the_pages_of_other_clis():
+async def test_skill_md_gives_index_lines_beside_the_pages_of_other_clis():
     ws = Workspace(
         {"/": (RAMVFS(), MountMode.WRITE)},
         profiles={"default": {"commands": {"fx": {"issue-action-1": "deny"}}}},
     )
-    ws.register_cli("fx", _flags_cli(2), {"url": "http://x/mcp"})
+    ws.register_cli("fx", _flags_cli(3), {"url": "http://x/mcp"})
     ws.register_cli("tool", TOOL)
     skill = await ws.skill_md()
-    head, _, rest = skill.partition("\n\n## fx\n")
-    assert head.endswith(f"# Commands\n\nfx · tool\n\n{ENTRY_KEY}")
-    assert rest.startswith(
-        "fx issue-action-0 [--field-0 str] [--field-1 str] [--field-2 str] "
-        "[--field-3 str] [--field-4 str] [--field-5 str]\n"
-        "  Do action 0 on an issue. --field-0: The 0th field of the issue, "
-        "as the API spells it."
-    )
-    assert "issue-action-1" not in skill
-    assert "\n\n## `tool`\n\n```text\nusage: tool" in rest
+    assert (
+        f"# Commands\n\n{INDEX_KEY}\n\n"
+        "fx (2): issue-action-0 issue-action-2\n\n"
+        "## `tool`\n\n```text\nusage: tool"
+    ) in skill
 
 
 @pytest.mark.asyncio
-async def test_skill_md_keeps_the_page_of_a_cli_past_the_entry_limit():
+async def test_skill_md_gives_a_cli_one_line_however_many_tools_it_has():
     ws = Workspace({"/": (RAMVFS(), MountMode.WRITE)})
-    cli = _flags_cli(60)
-    entries = "\n".join(
-        entry_of(("fx", *path), leaf) for path, leaf in leaves(cli.spec)
-    )
-    assert len(entries) > ENTRY_LIMIT
-    ws.register_cli("fx", cli, {"url": "http://x/mcp"})
+    ws.register_cli("fx", _flags_cli(200), {"url": "http://x/mcp"})
     skill = await ws.skill_md()
-    assert "# Available commands" in skill
-    assert "## `fx`\n" in skill
+    line = skill.rstrip("\n").rsplit("\n", 1)[1]
+    assert line.startswith("fx (200): issue-action-0 issue-action-1 ")
+    assert "--field-0" not in skill
 
 
 SETUP = "echo hello > /m/f; mkdir /m/d0 /m/d1; echo x > /m/d1/a"

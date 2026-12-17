@@ -427,12 +427,10 @@ def test_flags_refuse_an_argument_with_no_option_name():
 
 
 @pytest.mark.asyncio
-async def test_skill_md_writes_each_tool_as_one_entry():
+async def test_skill_md_lists_each_tool_by_name():
     config = {"url": "http://127.0.0.1:9/mcp"}
     ws = Workspace({})
     ws.register_cli(
         "items", build_cli(MCPSource("Items", (_tool("add_item"),))), config
     )
-    assert "\nitems add-item --name str\n  Add an item.\n" in (
-        await ws.skill_md()
-    )
+    assert (await ws.skill_md()).endswith("\nitems (1): add-item\n")
