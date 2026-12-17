@@ -336,8 +336,9 @@ export class Decisions extends DecisionOwner {
   async revoke(sessionId: string, handed: HandOff): Promise<void> {
     if (handed.claimed.length === 0 && !this.live.get(sessionId)?.has(handed)) return
     const facts = new ApprovalSnapshot([], this.live.get(sessionId), [handed])
-    await this.spend(sessionId, facts.revoke(handed))
+    const spent = facts.revoke(handed)
     this.release(sessionId, handed)
+    await this.spend(sessionId, spent)
   }
 
   split(sessionId: string, handed: HandOff, scope: Occurrence): HandOff {
