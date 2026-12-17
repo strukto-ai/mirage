@@ -12,15 +12,19 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 from collections.abc import AsyncIterator, Callable, Iterator
+from dataclasses import replace
 
 import boto3
 import pytest
 import pytest_asyncio
+from botocore.exceptions import ClientError
 from moto.server import ThreadedMotoServer
 
 from mirage import Workspace
 from mirage.core.generic.constants import LINE_WINDOW
+from mirage.core.s3 import read as read_module
 from mirage.errors.fs import MissingPathError
 from mirage.types import FileRead, PathSpec
 from mirage.vfs.base import BaseVFS
@@ -35,6 +39,7 @@ FILES = {
     "sub/x.txt": b"x1\nx2\n",
     "mark/": b"",
     "big.log": BIG,
+    "long.txt": b"x" * LINE_WINDOW + b"\n",
 }
 OPERANDS = "/d/a.txt /d/sub /d/gone /d/empty.txt /d/b.txt /d/big.log /d/a.txt"
 COMMANDS = [
@@ -47,6 +52,7 @@ COMMANDS = [
     "cat /d/a.txt /d/b.txt /d/sub/x.txt",
     "head -n 1 /d/*.txt",
 ]
+BATCHED = ("head", "tail", "stat", "ls")
 
 
 @pytest.fixture(scope="module")
@@ -145,20 +151,14 @@ async def test_batch_reads_print_what_single_reads_print(
     monkeypatch.setattr(S3VFS, "read_many", BaseVFS.read_many)
     plain = await _shell(s3_mount, command)
     assert batched == plain
-    assert answered > 0
+    assert (answered > 0) == command.startswith(BATCHED)
 
 
 @pytest.mark.asyncio
 async def test_batch_rows_follow_the_hook_contract(s3_mount):
     vfs = s3_mount()
     paths = _specs("a.txt", "b.txt", "sub", "gone", "big.log")
-    whole = await _rows(vfs, paths, inline_bytes=1024)
-    assert whole["/a.txt"].data == FILES["a.txt"]
-    assert whole["/a.txt"].stat.size == len(FILES["a.txt"])
-    assert whole["/b.txt"].data == FILES["b.txt"]
-    assert isinstance(whole["/gone"], MissingPathError)
-    assert "/sub" not in whole
-    assert "/big.log" not in whole
+    assert vfs.read_many(paths, inline_bytes=1024) is None
 
     stats = await _rows(vfs, paths, first_lines=0)
     assert stats["/big.log"].data == b""
@@ -167,18 +167,16 @@ async def test_batch_rows_follow_the_hook_contract(s3_mount):
 
     head = await _rows(vfs, paths, first_lines=2)
     assert head["/a.txt"].data == b"a1\na2\n"
+    assert head["/a.txt"].stat.size == len(FILES["a.txt"])
+    assert "/gone" not in head
+    assert "/sub" not in head
+    assert "/long.txt" not in await _rows(
+        vfs, _specs("long.txt"), first_lines=1
+    )
     assert head["/big.log"].data == b"line 000000\nline 000001\n"
     tail = await _rows(vfs, paths, last_lines=1)
     assert tail["/b.txt"].data == b"b2"
     assert tail["/big.log"].data == BIG.splitlines(keepends=True)[-1]
-
-
-@pytest.mark.asyncio
-async def test_whole_reads_fetch_only_what_fits_in_order(s3_mount):
-    rows = await _rows(
-        s3_mount(), _specs("a.txt", "big.log", "b.txt"), inline_bytes=14
-    )
-    assert sorted(rows) == ["/a.txt", "/b.txt"]
 
 
 @pytest.mark.asyncio
@@ -201,3 +199,36 @@ async def test_batch_leaves_the_root_and_folder_spellings(s3_mount):
         first_lines=0,
     )
     assert rows == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error", "logged"),
+    [
+        (
+            ClientError({"Error": {"Code": "SlowDown"}}, "HeadObject"),
+            "SlowDown",
+        ),
+        (
+            ClientError(
+                {"Error": {"Code": "see https://x/?sig=secret"}}, "Get"
+            ),
+            "ClientError",
+        ),
+        (TimeoutError("secret"), "TimeoutError"),
+    ],
+)
+async def test_failed_requests_are_left_out_logging_only_a_code(
+    s3_mount, monkeypatch, caplog, error, logged
+):
+    async def refuse(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(
+        read_module, "DRIVER", replace(read_module.DRIVER, head=refuse)
+    )
+    with caplog.at_level(logging.DEBUG, logger=read_module.__name__):
+        rows = await _rows(s3_mount(), _specs("a.txt", "b.txt"), first_lines=0)
+    assert rows == {}
+    assert logged in caplog.text
+    assert "secret" not in caplog.text

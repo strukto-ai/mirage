@@ -161,12 +161,17 @@ class S3VFS(BaseVFS):
         last_lines: int | None = None,
         inline_bytes: int | None = None,
     ) -> BatchStream[FileRead | MissingPathError]:
-        # One whole file saves only its HEAD, and an object too large
-        # for the batch would be fetched twice.
-        if first_lines is None and last_lines is None and len(paths) < 2:
+        # A whole object's size is unknown until its GET answers, so one
+        # too large for the batch would be fetched for nothing.
+        if first_lines is None and last_lines is None:
             return None
         return _read_many(
-            self.accessor, paths, first_lines, last_lines, inline_bytes
+            self.accessor,
+            paths,
+            first_lines,
+            last_lines,
+            inline_bytes,
+            self.concurrent_reads,
         )
 
     async def copy_from(
