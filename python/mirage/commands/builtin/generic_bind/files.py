@@ -375,6 +375,19 @@ class ReadAhead:
                 cast(dict[str, int], run.order)[path.virtual] = len(run.names)
                 run.names.append(path.virtual)
 
+    def answered(self, names: Iterable[str]) -> None:
+        """Take files a batch read answers out of the operands, so reads
+        ahead of the others fetch none of them again.
+
+        Args:
+            names (Iterable[str]): the files' virtual paths.
+        """
+        run = self.operands
+        gone = {name for name in names if self.specs.pop(name, None)}
+        if gone:
+            run.names = [name for name in run.names if name not in gone]
+            run.order = {name: i for i, name in enumerate(run.names)}
+
     async def dispatch(
         self, name: str, path: PathSpec, /, **options: Any
     ) -> tuple[Any, IOResult]:
@@ -1207,7 +1220,7 @@ def command_files(
             if data is not None:
                 yield data
                 return
-            source = _dispatched_stream(vfs.dispatch, path)
+            source = _dispatched_stream(dispatch, path)
             try:
                 async for chunk in source:
                     yield chunk
@@ -1223,7 +1236,7 @@ def command_files(
                     return own
             # Prefetching a listing here would read files the search ruled out.
             return _dispatched_stream(
-                vfs.dispatch if search_answered or offered else dispatch, path
+                vfs.dispatch if search_answered else dispatch, path
             )
 
         raw_stat = stat_at
@@ -1331,6 +1344,8 @@ def command_files(
         )
         if isinstance(batch, FileBatch):
             offered, prefix, suffix = batch, first_lines, last_lines
+            if first_lines != 0:
+                ahead.answered(batch.paths)
 
     async def window(
         path: PathSpec, n: int, name: str, requested: int | None

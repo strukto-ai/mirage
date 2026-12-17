@@ -57,3 +57,12 @@ export const CONDITION_SUPPORT: ConditionSupport = {
 export const CUSTOM_CONDITION_SUPPORT: ConditionSupport = { put: ['absent', 'match'] }
 
 export const AWS_DOMAINS: readonly string[] = ['amazonaws.com', 'amazonaws.com.cn']
+
+// How many objects a batch read asks for at once. A batch keeps few bytes
+// (`inlineBytes`), and an object read whole is sized only once its GET
+// answers, so this bounds the GETs left unread when the room runs out.
+export const BATCH_READS = 16
+
+// The bytes a batch read takes from one end of an object for a line window:
+// as many as tail reads from the end of a file at a time.
+export const LINE_WINDOW = 16 * 1024

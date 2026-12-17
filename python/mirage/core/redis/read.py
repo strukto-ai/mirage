@@ -12,11 +12,15 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import AsyncIterator, Sequence
+
 from mirage.accessor.redis import RedisAccessor
+from mirage.core.generic.lines import leading_lines, trailing_lines
 from mirage.core.redis.dest import lookup_error
+from mirage.core.redis.stat import key_stats
 from mirage.errors.fs import eisdir
 from mirage.observe.context import record, record_stream, start_op
-from mirage.types import PathSpec
+from mirage.types import FileRead, PathSpec
 from mirage.utils.path import norm
 
 
@@ -85,3 +89,68 @@ async def batch_read(
             rec.complete = True
         read[spec.virtual] = data
     return read
+
+
+async def read_many(
+    accessor: RedisAccessor,
+    paths: Sequence[PathSpec],
+    first_lines: int | None,
+    last_lines: int | None,
+    inline_bytes: int | None,
+) -> AsyncIterator[FileRead]:
+    """Several files' bytes, line windows or stats, as
+    ``BaseVFS.read_many`` asks, in two round trips whatever their number:
+    their stats (``key_stats``), then the bytes of the files those size
+    within ``inline_bytes`` (``RedisStore.get_files``), which is not sent
+    when none fit. A stat needs only the first. A path that holds no
+    bytes (an empty file, a directory, a missing or misplaced name) is
+    left to the ordinary lookup, which tells them apart.
+
+    Args:
+        accessor (RedisAccessor): Redis accessor.
+        paths (Sequence[PathSpec]): the files, all on this mount.
+        first_lines (int | None): only the first N lines; 0 for the stat.
+        last_lines (int | None): only the last N lines.
+        inline_bytes (int | None): the most bytes the files read may come
+            to together, None for no bound.
+    """
+    files = list({p.virtual: p for p in paths}.values())
+    keys = [norm(p.mount_path) for p in files]
+    stats = await key_stats(accessor.store, [(key, False) for key in keys])
+    sized = [
+        (path, key, stat)
+        for path, key, stat in zip(files, keys, stats, strict=True)
+        if stat.size
+    ]
+    if first_lines == 0:
+        for path, _, stat in sized:
+            yield FileRead(path, b"", stat)
+        return
+    if inline_bytes is not None:
+        left = inline_bytes
+        fitting = []
+        for path, key, stat in sized:
+            size = stat.size or 0
+            if size <= left:
+                fitting.append((path, key, stat))
+                left -= size
+        sized = fitting
+    if not sized:
+        return
+    found = await accessor.store.get_files(
+        [key for _, key, _ in sized],
+        max(stat.size or 0 for _, _, stat in sized),
+        inline_bytes,
+    )
+    for (path, _, stat), data in zip(sized, found, strict=True):
+        if data is None or len(data) != stat.size:
+            continue
+        lines = (
+            data
+            if first_lines is None and last_lines is None
+            else leading_lines(data, first_lines, True)
+            if first_lines is not None
+            else trailing_lines(data, last_lines or 0, True)
+        )
+        if lines is not None:
+            yield FileRead(path, lines, stat)

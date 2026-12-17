@@ -3213,7 +3213,10 @@ class MountEntry:
 
         A request for no lines asks for each file's stat alone, so it
         leaves out a path whose stat the stored listings answer, and is
-        not sent when they answer every one.
+        not sent when they answer every one. A whole read leaves out a
+        file the stored listings size past what is left of the bytes the
+        batch keeps, which the VFS is told (``inline_bytes``) when its
+        ``read_many`` takes them.
 
         Args:
             paths (list[str]): admitted virtual files.
@@ -3224,12 +3227,20 @@ class MountEntry:
         scopes = {path: self._scope(path) for path in paths}
         whole = first_lines is None and last_lines is None
         rows_only = first_lines == 0
+        room = memory_room()
+        inline_bytes = limit if room is None else min(limit, room)
 
         async def collect() -> list[FileEntry | MissingPathError] | None:
+            names = _parameters(type(self.vfs).read_many)
             answer = self.vfs.read_many(
                 list(scopes.values()),
                 first_lines=first_lines,
                 last_lines=last_lines,
+                **(
+                    {"inline_bytes": inline_bytes}
+                    if names is None or "inline_bytes" in names
+                    else {}
+                ),
             )
             stream = await answer if inspect.isawaitable(answer) else answer
             if stream is None:
@@ -3243,9 +3254,34 @@ class MountEntry:
                 for path, scope in list(scopes.items()):
                     if await self._indexed(scope):
                         del scopes[path]
-                if not scopes:
-                    return None
+            elif whole:
+                left = inline_bytes
+                for path, scope in list(scopes.items()):
+                    size = await self._listed_size(scope)
+                    if size is None:
+                        continue
+                    if size > left:
+                        del scopes[path]
+                    else:
+                        left -= size
+            if not scopes:
+                return None
             return await self._framed(collect)
+
+    async def _listed_size(self, scope: PathSpec) -> int | None:
+        """The size the stored listings give the file at ``scope``, None
+        when they give none.
+
+        Args:
+            scope (PathSpec): the path, keyed below the mount.
+        """
+        if not self._lists:
+            return None
+        try:
+            row = await self._stored("stat", scope, self.index)
+        except FileNotFoundError:
+            return None
+        return None if row is None else row.size
 
     async def _indexed(self, scope: PathSpec) -> bool:
         """Whether the stored listings answer a stat of ``scope``: with a

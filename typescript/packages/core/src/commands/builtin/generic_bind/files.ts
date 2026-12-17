@@ -347,6 +347,21 @@ export class ReadAhead {
   }
 
   /**
+   * Take files a batch read answers out of the operands, so reads ahead of the
+   * others fetch none of them again.
+   *
+   * @param names the files' virtual paths.
+   */
+  answered(names: Iterable<string>): void {
+    const run = this.operands
+    const gone = new Set([...names].filter((name) => this.specs.delete(name)))
+    if (gone.size === 0) return
+    const kept = run.names.filter((name) => !gone.has(name))
+    run.names.splice(0, run.names.length, ...kept)
+    run.order = new Map(kept.map((name, i) => [name, i]))
+  }
+
+  /**
    * The command's dispatcher: a whole read first reads ahead what follows it
    * and is answered from a batch that holds it, and a listing or subtree read
    * is learned as the order the command's walk reads its files in.
@@ -1021,13 +1036,13 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
     const heldStream = async function* (path: PathSpec, batch: FileBatch) {
       const data = await batch.read(path)
       if (data !== null) yield data
-      else yield* dispatchedStream(vfs.dispatch, path)
+      else yield* dispatchedStream(dispatch, path)
     }
     rawStream = (path) => {
       if (offered !== null && prefix === undefined && suffix === undefined)
         return heldStream(path, offered)
-      // A miss must not prefetch files the request already answered.
-      const read = searchAnswered || offered !== null ? vfs.dispatch : dispatch
+      // A miss must not prefetch files the search already answered.
+      const read = searchAnswered ? vfs.dispatch : dispatch
       return stream?.(ctx, path) ?? dispatchedStream(read, path)
     }
   }
@@ -1139,6 +1154,7 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
           offered = batch
           prefix = options?.firstLines
           suffix = options?.lastLines
+          if (prefix !== 0) ahead.answered(batch.paths)
         }
       },
     ),

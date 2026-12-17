@@ -12,7 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.core.object_store.driver import A, C, ObjectStoreDriver, StatFn
+from mirage.core.object_store.driver import (
+    A,
+    C,
+    ObjectMeta,
+    ObjectStoreDriver,
+    StatFn,
+)
 from mirage.errors.fs import eacces, enoent
 from mirage.observe.context import revision_for
 from mirage.types import FileStat, FileType, PathSpec
@@ -43,6 +49,25 @@ async def proves_directory(
         return await driver.probe_prefix(conn, pfx)
     except PermissionError as exc:
         raise eacces(named) from exc
+
+
+def object_stat(path: str, meta: ObjectMeta) -> FileStat:
+    """The stat of the object a point lookup found at ``path``.
+
+    Args:
+        path (str): the object's path below the mount.
+        meta (ObjectMeta): what the lookup answered.
+    """
+    return FileStat(
+        name=path.rstrip("/").rsplit("/", 1)[-1],
+        size=meta.size,
+        modified=meta.modified,
+        type=FileType.FILE,
+        content=content_type_for_path(path),
+        fingerprint=meta.fingerprint,
+        revision=meta.revision,
+        extra=dict(meta.extra),
+    )
 
 
 def make_stat(driver: ObjectStoreDriver[A, C]) -> StatFn[A]:
@@ -86,16 +111,7 @@ def make_stat(driver: ObjectStoreDriver[A, C]) -> StatFn[A]:
                     # A grant scoped below refuses a directory's own key.
                     refused, meta = exc, None
                 if meta is not None:
-                    return FileStat(
-                        name=path.rstrip("/").rsplit("/", 1)[-1],
-                        size=meta.size,
-                        modified=meta.modified,
-                        type=FileType.FILE,
-                        content=content_type_for_path(path),
-                        fingerprint=meta.fingerprint,
-                        revision=meta.revision,
-                        extra=dict(meta.extra),
-                    )
+                    return object_stat(path, meta)
 
             # No object (or it was skipped) — check whether the path is a
             # valid prefix (directory): a marker or any deeper key proves

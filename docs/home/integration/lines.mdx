@@ -118,6 +118,10 @@ Omit any path to leave it to ordinary reads and errors. Use empty bytes for
 an empty file. To decline the batch, return `None` (`null`) instead of an
 iterator. An async generator can omit all rows by returning early.
 
+A batch keeps a bounded number of bytes. Add an `inline_bytes` keyword
+(`inlineBytes` option) to learn that bound. A row past it is dropped and its
+file read again, so omit files that would not fit.
+
 ### Confirm a missing path
 
 A database can confirm that `notes/a` is missing when it finds neither an

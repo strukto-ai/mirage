@@ -27,6 +27,7 @@ import { copy as s3Copy, copyFrom as s3CopyFrom } from '../../core/s3/copy.ts'
 import { create as s3Create } from '../../core/s3/create.ts'
 import { exists as s3Exists } from '../../core/s3/exists.ts'
 import { mkdir as s3Mkdir } from '../../core/s3/mkdir.ts'
+import { readMany as s3ReadMany } from '../../core/s3/read.ts'
 import { readdir as s3Readdir, tree as s3Tree } from '../../core/s3/readdir.ts'
 import { rename as s3Rename } from '../../core/s3/rename.ts'
 import { rmR as s3RmR } from '../../core/s3/rm.ts'
@@ -36,13 +37,13 @@ import { readRange as s3ReadRange, readStream as s3Stream } from '../../core/s3/
 import { truncate as s3Truncate } from '../../core/s3/truncate.ts'
 import { unlink as s3Unlink } from '../../core/s3/unlink.ts'
 import { replace as s3Replace, write as s3Write } from '../../core/s3/write.ts'
-import { eisdir, exdev } from '../../errors/fs.ts'
+import { eisdir, exdev, type MissingPathError } from '../../errors/fs.ts'
 import type { ByteSource } from '../../io/types.ts'
-import type { DirListing, FileStat, PathSpec } from '../../types.ts'
+import type { DirListing, FileRead, FileStat, PathSpec } from '../../types.ts'
 import { stripSlash } from '../../utils/slash.ts'
 import { BaseVFS } from '../base.ts'
 import type { S3Config } from './config.ts'
-import type { Handed } from '../types.ts'
+import type { BatchStream, Handed } from '../types.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.vfs.s3.s3')
@@ -127,6 +128,18 @@ export class S3VFS extends BaseVFS<S3Accessor> {
 
   override stat(path: PathSpec): Promise<FileStat> {
     return s3Stat(this.accessor, path)
+  }
+
+  override readMany(
+    paths: readonly PathSpec[],
+    options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
+  ): BatchStream<FileRead | MissingPathError> {
+    // A presigned GET carries no Range. One whole file saves only its HEAD,
+    // and an object too large for the batch would be fetched twice.
+    if (this.presigned) return null
+    const whole = options.firstLines === undefined && options.lastLines === undefined
+    if (whole && paths.length < 2) return null
+    return s3ReadMany(this.accessor, paths, options)
   }
 
   override copyFrom(source: BaseVFS, src: PathSpec, dst: PathSpec): Promise<void> {

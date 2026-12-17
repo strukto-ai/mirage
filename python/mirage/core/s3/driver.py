@@ -199,9 +199,21 @@ async def _head(conn: S3Conn, key: str) -> ObjectMeta | None:
         if is_denied(exc):
             raise _denied(key) from exc
         raise
+    return meta_of(resp, resp["ContentLength"])
+
+
+def meta_of(resp: dict[str, Any], size: int) -> ObjectMeta:
+    """What a HEAD or GET response says of its object, as ``stat``
+    reports it.
+
+    Args:
+        resp (dict[str, Any]): the head_object or get_object response.
+        size (int): the object's whole size, which the ``ContentLength``
+            of a ranged GET does not give.
+    """
     etag_raw = _etag_of(resp)
     return ObjectMeta(
-        size=resp["ContentLength"],
+        size=size,
         modified=_iso_of(resp.get("LastModified")),
         fingerprint=etag_raw or None,
         revision=_version_of(resp),

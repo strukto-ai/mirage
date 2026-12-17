@@ -14,12 +14,19 @@
 
 import type { S3Accessor } from '../../accessor/s3.ts'
 import { publishRead } from '../../cache/context.ts'
-import { eacces, enoent } from '../../errors/fs.ts'
+import { boundedMapStream } from '../../concurrency/limiter.ts'
+import { eacces, enoent, MissingPathError } from '../../errors/fs.ts'
 import { record, revisionFor, startOp } from '../../observe/context.ts'
-import type { ReadRange } from '../../types.ts'
+import type { FileRead, ReadRange } from '../../types.ts'
 import { VFSName, type PathSpec } from '../../types.ts'
 import { rawPathOf } from '../../utils/key_prefix.ts'
-import { rangeHeader } from '../../utils/ranges.ts'
+import { getLogger } from '../../utils/log.ts'
+import { isUnsatisfiableRange, rangeHeader } from '../../utils/ranges.ts'
+import { rstripSlash } from '../../utils/slash.ts'
+import { leadingLines, trailingLines } from '../generic/lines.ts'
+import { objectStat, provesDirectory } from '../object_store/stat.ts'
+import { BATCH_READS, LINE_WINDOW } from './constants.ts'
+import { DRIVER, metaOf } from './driver.ts'
 import {
   createS3Client,
   isDenied,
@@ -28,6 +35,8 @@ import {
   s3Key,
   streamToBuffer,
 } from './client.ts'
+
+const logger = getLogger('mirage.core.s3.read')
 
 /**
  * Extract `(fingerprint, revision)` from a GetObject / HeadObject response.
@@ -95,4 +104,140 @@ export async function read(
   } finally {
     ;(client as unknown as { destroy?: () => void }).destroy?.()
   }
+}
+
+/**
+ * Several objects' bytes, line windows or stats, `BATCH_READS` at a time, as
+ * `BaseVFS.readMany` asks. A whole read GETs each object and keeps it while
+ * it fits in what is left of `inlineBytes`; the first that does not is closed
+ * unread and no more GETs go out. A line window takes `LINE_WINDOW` bytes from
+ * the end it needs. A stat is a HEAD; a key it finds no object at is left to
+ * the ordinary lookup, since most are directories (`ls`). A read of a key no
+ * object holds is a missing path once no key sits below it. An object a window
+ * does not cover, and a failed request, are left out for the ordinary read to
+ * meet. Mirrors Python's `read_many`.
+ */
+export async function* readMany(
+  accessor: S3Accessor,
+  paths: readonly PathSpec[],
+  options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
+): AsyncIterable<FileRead | MissingPathError> {
+  interface GetResponse {
+    Body?: unknown
+    ContentLength?: number
+    ContentRange?: string
+    LastModified?: Date
+    ETag?: string
+    VersionId?: string
+  }
+  const { firstLines, lastLines } = options
+  const { conn, close } = await DRIVER.connect(accessor)
+  const { config } = accessor
+  let left = options.inlineBytes ?? null
+
+  const whole = async (path: PathSpec, key: string): Promise<FileRead | null> => {
+    if (left !== null && left <= 0) return null
+    const resp = (await conn.send(
+      new conn.mod.GetObjectCommand({ Bucket: config.bucket, Key: key }),
+    )) as GetResponse
+    const size = resp.ContentLength ?? null
+    if (size === null || (left !== null && size > left)) {
+      left = 0
+      ;(resp.Body as { destroy?: () => void } | undefined)?.destroy?.()
+      return null
+    }
+    if (left !== null) left -= size
+    const data = await streamToBuffer(resp.Body)
+    if (data.byteLength !== size) return null
+    return { path, data, stat: objectStat(rawPathOf(path), metaOf(resp, size)) }
+  }
+
+  const window = async (path: PathSpec, key: string): Promise<FileRead | null> => {
+    const span =
+      firstLines !== undefined
+        ? `bytes=0-${String(LINE_WINDOW - 1)}`
+        : `bytes=-${String(LINE_WINDOW)}`
+    let resp: GetResponse
+    try {
+      resp = (await conn.send(
+        new conn.mod.GetObjectCommand({ Bucket: config.bucket, Key: key, Range: span }),
+      )) as GetResponse
+    } catch (err) {
+      if (!isUnsatisfiableRange(err)) throw err
+      const meta = await DRIVER.head(conn, key)
+      if (meta?.size !== 0) return null
+      return { path, data: new Uint8Array(), stat: objectStat(rawPathOf(path), meta) }
+    }
+    const total = objectSize(resp)
+    if (total === null) {
+      ;(resp.Body as { destroy?: () => void } | undefined)?.destroy?.()
+      return null
+    }
+    const data = await streamToBuffer(resp.Body)
+    const complete = data.byteLength === total
+    const lines =
+      firstLines !== undefined
+        ? leadingLines(data, firstLines, complete)
+        : trailingLines(data, lastLines ?? 0, complete)
+    if (lines === null) return null
+    return { path, data: lines, stat: objectStat(rawPathOf(path), metaOf(resp, total)) }
+  }
+
+  const missing = async (path: PathSpec, key: string): Promise<MissingPathError | null> => {
+    try {
+      if (!(await provesDirectory(DRIVER, conn, rstripSlash(key) + '/', path)))
+        return new MissingPathError(path)
+    } catch (err) {
+      logger.debug?.(`batch read leaves ${path.virtual}`, err)
+    }
+    return null
+  }
+
+  const answer = async (path: PathSpec): Promise<FileRead | MissingPathError | null> => {
+    const key = s3Key(rawPathOf(path), config)
+    try {
+      if (firstLines === 0) {
+        const meta = await DRIVER.head(conn, key)
+        if (meta === null) return null
+        return { path, data: new Uint8Array(), stat: objectStat(rawPathOf(path), meta) }
+      }
+      if (firstLines === undefined && lastLines === undefined) return await whole(path, key)
+      return await window(path, key)
+    } catch (err) {
+      if (isNotFound(err)) return await missing(path, key)
+      logger.debug?.(`batch read leaves ${path.virtual}`, err)
+      return null
+    }
+  }
+
+  const requested = [...new Map(paths.map((p) => [p.virtual, p])).values()]
+  try {
+    for await (const row of boundedMapStream(
+      // eslint-disable-next-line @typescript-eslint/require-await
+      async function* () {
+        yield* requested
+      },
+      answer,
+      BATCH_READS,
+    )) {
+      if (row !== null) yield row
+    }
+  } finally {
+    await close()
+  }
+}
+
+/**
+ * The whole object's size from a ranged GET's response: the total its
+ * `ContentRange` names, or its length when the store sent the whole object,
+ * which it may only when that fits in `LINE_WINDOW`; null otherwise. Mirrors
+ * Python's `_object_size`.
+ */
+function objectSize(resp: { ContentRange?: string; ContentLength?: number }): number | null {
+  if (resp.ContentRange !== undefined && resp.ContentRange !== '') {
+    const total = resp.ContentRange.slice(resp.ContentRange.lastIndexOf('/') + 1)
+    return /^\d+$/.test(total) ? Number(total) : null
+  }
+  const size = resp.ContentLength ?? null
+  return size !== null && size <= LINE_WINDOW ? size : null
 }

@@ -2686,7 +2686,9 @@ export class MountEntry {
   /**
    * Collect only requested answers while the mount is held. A request for no
    * lines asks for each file's stat alone, so it leaves out a path whose stat
-   * the stored listings answer, and is not sent when they answer every one.
+   * the stored listings answer, and is not sent when they answer every one. A
+   * whole read leaves out a file the stored listings size past what is left of
+   * the bytes the batch keeps, which the VFS is told (`inlineBytes`).
    */
   async readMany(
     paths: readonly string[],
@@ -2696,19 +2698,44 @@ export class MountEntry {
     const scopes = new Map(paths.map((p) => [p, this.scope(p)]))
     const whole = options.firstLines === undefined && options.lastLines === undefined
     const rowsOnly = options.firstLines === 0
+    const room = memoryRoom()
+    const inlineBytes = room === null ? limit : Math.min(limit, room)
     return this.use(async () => {
       if (rowsOnly) {
         for (const [path, scope] of [...scopes]) {
           if (await this.indexed(scope)) scopes.delete(path)
         }
-        if (scopes.size === 0) return null
+      } else if (whole) {
+        let left = inlineBytes
+        for (const [path, scope] of [...scopes]) {
+          const size = await this.listedSize(scope)
+          if (size === null) continue
+          if (size > left) scopes.delete(path)
+          else left -= size
+        }
       }
+      if (scopes.size === 0) return null
       return this.framed(async () => {
-        const stream = await this.vfs.readMany([...scopes.values()], options)
+        const stream = await this.vfs.readMany([...scopes.values()], { ...options, inlineBytes })
         if (stream === null) return null
         return new BatchCollector().reads(stream, scopes, limit, whole, rowsOnly)
       })
     })
+  }
+
+  /**
+   * The size the stored listings give the file at `scope`, null when they
+   * give none. Mirrors Python's `_listed_size`.
+   */
+  private async listedSize(scope: PathSpec): Promise<number | null> {
+    if (!this.lists) return null
+    try {
+      const row = (await this.stored('stat', scope, this.index)) as FileStat | null
+      return row?.size ?? null
+    } catch (err) {
+      if ((err as { code?: string } | null)?.code !== 'ENOENT') throw err
+      return null
+    }
   }
 
   /**

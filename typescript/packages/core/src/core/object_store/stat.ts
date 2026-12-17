@@ -42,6 +42,20 @@ export async function provesDirectory<A extends Accessor, C>(
   }
 }
 
+/** The stat of the object a point lookup found at `rawPath`. Mirrors Python's `object_stat`. */
+export function objectStat(rawPath: string, meta: ObjectMeta): FileStat {
+  return new FileStat({
+    name: gnuBasename(rawPath),
+    size: meta.size,
+    modified: meta.modified ?? null,
+    fingerprint: meta.fingerprint ?? null,
+    revision: meta.revision ?? null,
+    type: FileType.FILE,
+    content: contentTypeForPath(rawPath),
+    extra: { ...(meta.extra ?? {}) },
+  })
+}
+
 /** Build the stat ladder over one driver: the object, then the prefix. */
 export function makeStat<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>): StatFn<A> {
   return async function stat(accessor, path) {
@@ -81,18 +95,7 @@ export function makeStat<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>)
           refused = true
           meta = null
         }
-        if (meta !== null) {
-          return new FileStat({
-            name: gnuBasename(rawPath),
-            size: meta.size,
-            modified: meta.modified ?? null,
-            fingerprint: meta.fingerprint ?? null,
-            revision: meta.revision ?? null,
-            type: FileType.FILE,
-            content: contentTypeForPath(rawPath),
-            extra: { ...(meta.extra ?? {}) },
-          })
-        }
+        if (meta !== null) return objectStat(rawPath, meta)
       }
 
       // No object (or it was skipped) — check whether the path is a valid

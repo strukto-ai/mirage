@@ -14,7 +14,9 @@
 
 import { record, recordStream, startOp } from '../../observe/context.ts'
 import { VFSName } from '../../types.ts'
-import type { PathSpec } from '../../types.ts'
+import type { FileRead, PathSpec } from '../../types.ts'
+import { leadingLines, trailingLines } from '../generic/lines.ts'
+import { keyStats } from './stat.ts'
 import { lookupError } from './dest.ts'
 import { eisdir } from '../../errors/fs.ts'
 import type { RedisAccessor } from '../../accessor/redis.ts'
@@ -88,4 +90,61 @@ export async function batchRead(
     read.set(spec.virtual, data)
   })
   return read
+}
+
+/**
+ * Several files' bytes, line windows or stats, as `BaseVFS.readMany` asks, in
+ * two round trips whatever their number: their stats (`keyStats`), then the
+ * bytes of the files those size within `inlineBytes`
+ * (`RedisStoreLike.getFiles`), which is not sent when none fit. A stat needs
+ * only the first. A path that holds no bytes (an empty file, a directory, a
+ * missing or misplaced name) is left to the ordinary lookup, which tells them
+ * apart. Mirrors Python's `read_many`.
+ */
+export async function* readMany(
+  accessor: RedisAccessor,
+  paths: readonly PathSpec[],
+  options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
+): AsyncIterable<FileRead> {
+  const { firstLines, lastLines, inlineBytes } = options
+  const files = [...new Map(paths.map((p) => [p.virtual, p])).values()]
+  const keys = files.map((p) => norm(p.mountPath))
+  const stats = await keyStats(
+    accessor.store,
+    keys.map((key) => [key, false]),
+  )
+  let sized = files.flatMap((path, i) => {
+    const stat = stats[i] ?? null
+    return stat !== null && (stat.size ?? 0) > 0 ? [{ path, key: keys[i] ?? '', stat }] : []
+  })
+  if (firstLines === 0) {
+    for (const { path, stat } of sized) yield { path, data: new Uint8Array(), stat }
+    return
+  }
+  if (inlineBytes !== undefined) {
+    let left = inlineBytes
+    sized = sized.filter(({ stat }) => {
+      const size = stat.size ?? 0
+      if (size > left) return false
+      left -= size
+      return true
+    })
+  }
+  if (sized.length === 0) return
+  const found = await accessor.store.getFiles(
+    sized.map(({ key }) => key),
+    Math.max(...sized.map(({ stat }) => stat.size ?? 0)),
+    inlineBytes ?? null,
+  )
+  for (const [i, { path, stat }] of sized.entries()) {
+    const data = found[i] ?? null
+    if (data?.byteLength !== stat.size) continue
+    const lines =
+      firstLines !== undefined
+        ? leadingLines(data, firstLines, true)
+        : lastLines !== undefined
+          ? trailingLines(data, lastLines, true)
+          : data
+    if (lines !== null) yield { path, data: lines, stat }
+  }
 }

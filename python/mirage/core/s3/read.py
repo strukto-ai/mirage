@@ -12,20 +12,32 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
+from collections.abc import AsyncIterator, Sequence
 from typing import Any, cast
 
 from mirage.accessor.s3 import S3Accessor
 from mirage.cache.context import publish_read
+from mirage.concurrency.limiter import bounded_map_stream
+from mirage.core.generic.lines import leading_lines, trailing_lines
+from mirage.core.object_store.stat import object_stat, proves_directory
 from mirage.core.s3.client import (
     closing_body,
     create_s3_client,
     is_denied,
+    is_not_found,
     s3_key,
 )
-from mirage.errors.fs import eacces, enoent
+from mirage.core.s3.constants import BATCH_READS, LINE_WINDOW
+from mirage.core.s3.driver import DRIVER, meta_of
+from mirage.core.s3.types import S3Conn
+from mirage.errors.fs import MissingPathError, eacces, enoent
 from mirage.observe.context import record, revision_for, start_op
-from mirage.types import PathSpec
-from mirage.utils.ranges import range_header
+from mirage.types import FileRead, PathSpec
+from mirage.utils.key_prefix import raw_path_of
+from mirage.utils.ranges import is_unsatisfiable_range, range_header
+
+logger = logging.getLogger(__name__)
 
 
 def _fp_rev_from_s3_response(
@@ -106,3 +118,143 @@ async def read(
         if is_denied(exc):
             raise eacces(virtual) from exc
         raise
+
+
+async def read_many(
+    accessor: S3Accessor,
+    paths: Sequence[PathSpec],
+    first_lines: int | None,
+    last_lines: int | None,
+    inline_bytes: int | None,
+) -> AsyncIterator[FileRead | MissingPathError]:
+    """Several objects' bytes, line windows or stats, ``BATCH_READS`` at
+    a time, as ``BaseVFS.read_many`` asks.
+
+    A whole read GETs each object and keeps it while it fits in what is
+    left of ``inline_bytes``; the first that does not is closed unread
+    and no more GETs go out. A line window takes ``LINE_WINDOW`` bytes
+    from the end it needs. A stat is a HEAD; a key it finds no object at
+    is left to the ordinary lookup, since most are directories (``ls``).
+    A read of a key no object holds is a missing path once no key sits
+    below it. An object a window does not cover, and a failed request,
+    are left out for the ordinary read to meet.
+
+    Args:
+        accessor (S3Accessor): S3 accessor.
+        paths (Sequence[PathSpec]): the files, all on this mount.
+        first_lines (int | None): only the first N lines; 0 for the stat.
+        last_lines (int | None): only the last N lines.
+        inline_bytes (int | None): the most bytes the whole reads keep
+            together, None for no bound.
+    """
+    config = accessor.config
+    client = await accessor.cached_client(lambda: create_s3_client(config))
+    conn = S3Conn(client=client, config=config)
+    left = inline_bytes
+
+    async def whole(path: PathSpec, key: str) -> FileRead | None:
+        nonlocal left
+        if left is not None and left <= 0:
+            return None
+        resp = await client.get_object(Bucket=config.bucket, Key=key)
+        async with closing_body(resp["Body"]) as body:
+            size = int(resp["ContentLength"])
+            if left is not None:
+                if size > left:
+                    left = 0
+                    return None
+                left -= size
+            data = cast(bytes, await body.read())
+        if len(data) != size:
+            return None
+        return FileRead(
+            path, data, object_stat(raw_path_of(path), meta_of(resp, size))
+        )
+
+    async def window(path: PathSpec, key: str) -> FileRead | None:
+        span = (
+            f"bytes=0-{LINE_WINDOW - 1}"
+            if first_lines is not None
+            else f"bytes=-{LINE_WINDOW}"
+        )
+        try:
+            resp = await client.get_object(
+                Bucket=config.bucket, Key=key, Range=span
+            )
+        except Exception as exc:
+            if not is_unsatisfiable_range(exc):
+                raise
+            meta = await DRIVER.head(conn, key)
+            if meta is None or meta.size:
+                return None
+            return FileRead(path, b"", object_stat(raw_path_of(path), meta))
+        async with closing_body(resp["Body"]) as body:
+            total = _object_size(resp)
+            if total is None:
+                return None
+            data = cast(bytes, await body.read())
+        complete = len(data) == total
+        lines = (
+            leading_lines(data, first_lines, complete)
+            if first_lines is not None
+            else trailing_lines(data, cast(int, last_lines), complete)
+        )
+        if lines is None:
+            return None
+        return FileRead(
+            path, lines, object_stat(raw_path_of(path), meta_of(resp, total))
+        )
+
+    async def missing(path: PathSpec, key: str) -> MissingPathError | None:
+        try:
+            if not await proves_directory(
+                DRIVER, conn, key.rstrip("/") + "/", path
+            ):
+                return MissingPathError(path)
+        except Exception as exc:
+            logger.debug("batch read leaves %s: %s", path, exc)
+        return None
+
+    async def answer(path: PathSpec) -> FileRead | MissingPathError | None:
+        key = s3_key(path.mount_path, config)
+        try:
+            if first_lines == 0:
+                meta = await DRIVER.head(conn, key)
+                if meta is None:
+                    return None
+                return FileRead(
+                    path, b"", object_stat(raw_path_of(path), meta)
+                )
+            if first_lines is None and last_lines is None:
+                return await whole(path, key)
+            return await window(path, key)
+        except Exception as exc:
+            if is_not_found(exc):
+                return await missing(path, key)
+            logger.debug("batch read leaves %s: %s", path, exc)
+            return None
+
+    async def requested() -> AsyncIterator[PathSpec]:
+        for path in {p.virtual: p for p in paths}.values():
+            yield path
+
+    async for row in bounded_map_stream(requested(), answer, BATCH_READS):
+        if row is not None:
+            yield row
+
+
+def _object_size(resp: dict[str, Any]) -> int | None:
+    """The whole object's size from a ranged GET's response: the total
+    its ``ContentRange`` names, or its length when the store sent the
+    whole object, which it may only when that fits in ``LINE_WINDOW``;
+    None otherwise.
+
+    Args:
+        resp (dict[str, Any]): the get_object response.
+    """
+    span = resp.get("ContentRange")
+    if span:
+        total = str(span).rpartition("/")[2]
+        return int(total) if total.isdigit() else None
+    size = int(resp["ContentLength"])
+    return size if size <= LINE_WINDOW else None
