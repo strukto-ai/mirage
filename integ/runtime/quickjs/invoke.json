@@ -297,6 +297,77 @@
           }
         }
       ]
+    },
+    {
+      "id": "a_module_names_its_own_lines_in_errors",
+      "note": "A module runs after Node's globals are set up, yet its errors name the program's own line and column, from any directory, as a classic script's and node -p's do.",
+      "world": {
+        "machines": {
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "mounts": {
+          "/ram": {
+            "vfs": "ram",
+            "files": {
+              "d/bad.mjs": "const y = 1;\nconst x = ;\n",
+              "d/shebang.mjs": "#!/usr/bin/env node\nthrow new Error('boom')\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "node -m -e 'const x = ;'; echo \"exit $?\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "exit 1\n",
+            "stderr": "SyntaxError: unexpected token in expression: ';'\n    at <evalScript>:1:11\n\n"
+          }
+        },
+        {
+          "command": "node -m -e 'throw new Error(\"boom\")'; echo \"exit $?\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "exit 1\n",
+            "stderr": "Error: boom\n    at <anonymous> (<evalScript>:1:11)\n\n"
+          }
+        },
+        {
+          "command": "node -m -e \"throw 'plain'\"; echo \"exit $?\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "exit 1\n",
+            "stderr": "plain\n    at <anonymous> (<evalScript>:1:6)\n\n"
+          }
+        },
+        {
+          "command": "cd /ram/d && node -m -e 'const y = 1;\nthrow 42'; echo \"exit $?\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "exit 1\n",
+            "stderr": "42\n    at <anonymous> (<evalScript>:2:7)\n\n"
+          }
+        },
+        {
+          "command": "cd /ram/d && node bad.mjs; echo \"exit $?\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "exit 1\n",
+            "stderr": "SyntaxError: unexpected token in expression: ';'\n    at <evalScript>:2:11\n\n"
+          }
+        },
+        {
+          "command": "cd /ram/d && node shebang.mjs; echo \"exit $?\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "exit 1\n",
+            "stderr": "Error: boom\n    at <anonymous> (<evalScript>:2:11)\n\n"
+          }
+        }
+      ]
     }
   ]
 }

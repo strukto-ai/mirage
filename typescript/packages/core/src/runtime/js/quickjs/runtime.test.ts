@@ -305,6 +305,25 @@ describe('QuickJS compatibility', () => {
   })
 })
 
+it.each([
+  ['const x = ;', "SyntaxError: unexpected token in expression: ';'\n    at <evalScript>:1:11\n\n"],
+  ["throw new Error('boom')", 'Error: boom\n    at <anonymous> (<evalScript>:1:11)\n\n'],
+  ["const y = 1;\nthrow 'plain'", 'plain\n    at <anonymous> (<evalScript>:2:7)\n\n'],
+])('a module names its own lines in errors: %s', async (code, stderr) => {
+  const rt = new QuickJsRuntime()
+  const engine = await rt.engine()
+  const result = await answerOf((output, errors) =>
+    rt.interpret(
+      engine,
+      { code, args: [], stdin: null },
+      context({ flags: { module: true } }),
+      output,
+      errors,
+    ),
+  )
+  expect([result.exitCode, new TextDecoder().decode(result.stderr)]).toEqual([1, stderr])
+})
+
 // A reader that holds the program's prints back does not hold its deadline
 // back: the run still times out.
 describe('QuickJS output', () => {

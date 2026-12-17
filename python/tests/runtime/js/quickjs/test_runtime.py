@@ -26,6 +26,7 @@ from mirage.io.types import materialize
 from mirage.runtime.binding import answer_of
 from mirage.runtime.js import QuickJsRuntime
 from mirage.runtime.js.quickjs import QUICKJS_HOME_ENV
+from mirage.runtime.js.quickjs.execution import module_source
 from mirage.runtime.js.quickjs.functions import functions_preamble
 from mirage.runtime.js.quickjs.node import node_preamble
 from mirage.runtime.types import CommandRuntime, Program, RunAnswer, RunResult
@@ -181,7 +182,7 @@ async def test_module_mode_is_still_the_interpreters_own_switch():
         "-e",
         node_preamble(["node"], None)
         + functions_preamble([], "codex")
-        + "CODE",
+        + module_source("CODE"),
         "--",
     ]
 
@@ -301,6 +302,32 @@ def test_quickjs_exit_code_and_error():
     result = asyncio.run(_run(rt, Program(code="this is not js")))
     assert result.exit_code == 1
     assert b"SyntaxError" in result.stderr
+
+
+@live
+@pytest.mark.parametrize(
+    "code, stderr",
+    [
+        (
+            "const x = ;",
+            b"SyntaxError: unexpected token in expression: ';'\n"
+            b"    at <evalScript>:1:11\n\n",
+        ),
+        (
+            "throw new Error('boom')",
+            b"Error: boom\n    at <anonymous> (<evalScript>:1:11)\n\n",
+        ),
+        (
+            "const y = 1;\nthrow 'plain'",
+            b"plain\n    at <anonymous> (<evalScript>:2:7)\n\n",
+        ),
+    ],
+)
+def test_a_module_names_its_own_lines_in_errors(code, stderr):
+    result = asyncio.run(
+        _run(QuickJsRuntime(), Program(code=code), flags={"module": True})
+    )
+    assert (result.exit_code, result.stderr) == (1, stderr)
 
 
 @live
