@@ -78,15 +78,26 @@ function traceRows(roots: readonly Record<string, unknown>[]): FileStat[] {
  * The start of the latest of a trace's root observations, which dates its
  * file. A listing (newest first, bounded only below) holds a trace's latest
  * root whenever it holds any of its roots, so a listed trace and one
- * fetched by id are dated alike.
+ * fetched by id are dated alike. Starts compare as instants to the
+ * millisecond, since a serializer writes some with a fraction and some
+ * without; the first of a tie wins.
  */
 export function latestStart(roots: readonly Record<string, unknown>[]): string | null {
-  let latest: string | null = null
+  let latest: [number, string] | null = null
   for (const root of roots) {
     const start = root.startTime
-    if (typeof start === 'string' && (latest === null || start > latest)) latest = start
+    const millis = typeof start === 'string' ? millisOf(start) : null
+    if (millis !== null && typeof start === 'string' && (latest === null || millis > latest[0]))
+      latest = [millis, start]
   }
-  return latest
+  return latest === null ? null : latest[1]
+}
+
+/** `start` in milliseconds since the epoch, read as UTC when it names no offset; null when it is not an ISO 8601 time. */
+function millisOf(start: string): number | null {
+  const zoned = /T.*([zZ]|[+-]\d\d(:?\d\d)?)$/.test(start) || !start.includes('T')
+  const millis = Date.parse(zoned ? start : `${start}Z`)
+  return Number.isNaN(millis) ? null : millis
 }
 
 async function listTraces(accessor: LangfuseAccessor, _match: ScopeMatch): Promise<DirListing> {

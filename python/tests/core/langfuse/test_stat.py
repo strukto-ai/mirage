@@ -245,3 +245,38 @@ async def test_stat_refuses_another_sessions_trace(accessor):
     ):
         with pytest.raises(FileNotFoundError):
             await mounted_stat(accessor, "/sessions/s1/t1.json")
+
+
+@pytest.mark.asyncio
+async def test_a_session_trace_is_dated_by_its_latest_root_in_that_session(
+    accessor,
+):
+    """A trace with roots in two sessions is dated, under each session,
+    by its latest root there: the roots that session's listing holds."""
+    fetched = {
+        "traceId": "t1",
+        "sessionId": "s1",
+        "startTime": "2026-12-01T09:00:00Z",
+        "observations": [
+            {
+                "sessionId": "s2",
+                "startTime": "2026-12-01T10:00:00Z",
+                "isRootObservation": True,
+            }
+        ],
+    }
+    with (
+        listed("fetch_sessions", ["s1", "s2"]),
+        listed("fetch_traces", []),
+        patch(
+            "mirage.core.langfuse.read.fetch_trace",
+            new_callable=AsyncMock,
+            return_value=fetched,
+        ),
+    ):
+        first = await mounted_stat(accessor, "/sessions/s1/t1.json")
+        second = await mounted_stat(accessor, "/sessions/s2/t1.json")
+        whole = await mounted_stat(accessor, "/traces/t1.json")
+    assert first.modified == "2026-12-01T09:00:00Z"
+    assert second.modified == "2026-12-01T10:00:00Z"
+    assert whole.modified == "2026-12-01T10:00:00Z"

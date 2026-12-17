@@ -23,7 +23,7 @@ import { stripSlash } from '../../utils/slash.ts'
 import { fetchTrace, type LangfuseTransport } from './client.ts'
 import { PaginationStalledError } from '../api/errors.ts'
 import type { LangfuseConfig } from '../../vfs/langfuse/config.ts'
-import { readdir } from './readdir.ts'
+import { latestStart, readdir } from './readdir.ts'
 import { jsonlBytes } from '../render/json.ts'
 
 function names(listed: readonly FileStat[] | DirListing): string[] {
@@ -287,4 +287,24 @@ it('refuses a repeated observations cursor', async () => {
   })
   await expect(fetchTrace(transport, 'trace')).rejects.toBeInstanceOf(PaginationStalledError)
   expect(transport.calls).toHaveLength(2)
+})
+
+it('compares trace starts as instants, not text', () => {
+  // A serializer writes one start with a fraction and one without; compared
+  // as text, `Z` sorts after `.` and picks the earlier.
+  expect(
+    latestStart([
+      { startTime: '2026-12-16T00:00:00Z' },
+      { startTime: '2026-12-16T00:00:00.100000Z' },
+    ]),
+  ).toBe('2026-12-16T00:00:00.100000Z')
+  expect(
+    latestStart([
+      { startTime: '2026-12-16T01:00:00+01:00' },
+      { startTime: '2026-12-16T00:00:00.000Z' },
+      { startTime: 'not a time' },
+      {},
+    ]),
+  ).toBe('2026-12-16T01:00:00+01:00')
+  expect(latestStart([{}])).toBeNull()
 })

@@ -34,18 +34,24 @@ async def _stat_trace(
     # trace the listing left out is probed the way read reaches it; the
     # probe fetched the whole trace, so its rendered size is exact. The
     # file is its earliest root with the rest in `observations`, dated by
-    # its latest root, as a listing dates it.
+    # its latest root, as a listing dates it: under sessions/<id>/, its
+    # latest root in that session, the roots that listing holds.
     if entry is not None:
         return entry
     data = await fetch_trace_file(accessor, match, path)
     others = data.get("observations")
+    session_id = match.slots.get("session_id")
     roots = [
-        data,
-        *(
-            other
-            for other in (others if isinstance(others, list) else [])
-            if isinstance(other, dict) and other.get("isRootObservation")
-        ),
+        root
+        for root in (
+            data,
+            *(
+                other
+                for other in (others if isinstance(others, list) else [])
+                if isinstance(other, dict) and other.get("isRootObservation")
+            ),
+        )
+        if session_id is None or root.get("sessionId") == session_id
     ]
     return FileStat(
         name=path.vfs_path.strip("/").split("/")[-1],

@@ -27,8 +27,9 @@ import { detectScope } from './scope.ts'
 // read fetches any trace by id, so a trace the listing left out is probed
 // the way read reaches it; the probe fetched the whole trace, so its
 // rendered size is exact. The file is its earliest root with the rest in
-// `observations`, dated by its latest root, as a listing dates it. Mirrors
-// python's `_stat_trace`.
+// `observations`, dated by its latest root, as a listing dates it: under
+// sessions/<id>/, its latest root in that session, the roots that listing
+// holds. Mirrors python's `_stat_trace`.
 async function statTrace(
   accessor: LangfuseAccessor,
   match: ScopeMatch,
@@ -38,13 +39,14 @@ async function statTrace(
   if (entry !== null) return entry
   const data = await fetchTraceFile(accessor, match, path)
   const others = Array.isArray(data.observations) ? (data.observations as unknown[]) : []
+  const sessionId = match.slots.session_id
   const roots = [
     data,
     ...others.filter(
       (other): other is Record<string, unknown> =>
         isRecord(other) && other.isRootObservation === true,
     ),
-  ]
+  ].filter((root) => sessionId === undefined || root.sessionId === sessionId)
   return new FileStat({
     name: stripSlash(path.vfsPath).split('/').pop() ?? '',
     type: FileType.FILE,

@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mirage.accessor.langfuse import LangfuseAccessor
@@ -77,18 +78,35 @@ def latest_start(roots: Iterable[Mapping[str, Any]]) -> str | None:
     """The start of the latest of a trace's root observations, which
     dates its file. A listing (newest first, bounded only below) holds a
     trace's latest root whenever it holds any of its roots, so a listed
-    trace and one fetched by id are dated alike.
+    trace and one fetched by id are dated alike. Starts compare as
+    instants to the millisecond, since a serializer writes some with a
+    fraction and some without; the first of a tie wins.
 
     Args:
         roots (Iterable[Mapping[str, Any]]): the trace's root
             observations.
     """
-    starts = [
-        start
-        for start in (root.get("startTime") for root in roots)
-        if isinstance(start, str)
-    ]
-    return max(starts, default=None)
+    latest: tuple[int, str] | None = None
+    for root in roots:
+        start = root.get("startTime")
+        millis = _millis_of(start) if isinstance(start, str) else None
+        if millis is not None and isinstance(start, str):
+            if latest is None or millis > latest[0]:
+                latest = (millis, start)
+    return latest[1] if latest is not None else None
+
+
+def _millis_of(start: str) -> int | None:
+    """``start`` in milliseconds since the epoch, read as UTC when it
+    names no offset; None when it is not an ISO 8601 time."""
+    try:
+        moment = datetime.fromisoformat(start)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    epoch = datetime(1970, 1, 1, tzinfo=UTC)
+    return (moment - epoch) // timedelta(milliseconds=1)
 
 
 async def _list_traces(

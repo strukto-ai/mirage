@@ -18,7 +18,7 @@ import pytest
 
 from mirage import Workspace
 from mirage.accessor.langfuse import LangfuseAccessor
-from mirage.core.langfuse.readdir import readdir
+from mirage.core.langfuse.readdir import latest_start, readdir
 from mirage.core.render.json import jsonl_bytes
 from mirage.types import DirListing, PathSpec
 from mirage.vfs.langfuse.config import LangfuseConfig
@@ -126,6 +126,32 @@ async def test_readdir_traces(accessor):
 
     assert "abc123.json" in _names(result)
     assert "def456.json" in _names(result)
+
+
+def test_latest_start_compares_instants_not_text():
+    """A serializer writes one start with a fraction and one without;
+    compared as text, ``Z`` sorts after ``.`` and picks the earlier."""
+    assert (
+        latest_start(
+            [
+                {"startTime": "2026-12-16T00:00:00Z"},
+                {"startTime": "2026-12-16T00:00:00.100000Z"},
+            ]
+        )
+        == "2026-12-16T00:00:00.100000Z"
+    )
+    assert (
+        latest_start(
+            [
+                {"startTime": "2026-12-16T01:00:00+01:00"},
+                {"startTime": "2026-12-16T00:00:00.000Z"},
+                {"startTime": "not a time"},
+                {},
+            ]
+        )
+        == "2026-12-16T01:00:00+01:00"
+    )
+    assert latest_start([{}]) is None
 
 
 @pytest.mark.asyncio
