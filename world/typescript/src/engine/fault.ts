@@ -19,6 +19,7 @@ export const FAULTS_PATH = '/_world/faults'
 
 const BODY_FIELDS = new Set(['plans'])
 const PLAN_FIELDS = new Set([
+  'id',
   'method',
   'route',
   'path',
@@ -46,6 +47,7 @@ const PLAN_FIELDS = new Set([
 // unless `headers` name another type: the engine parses a plan in JavaScript,
 // so a number past 2**53 in `body` reaches the client already rounded.
 export interface FaultPlan {
+  id?: string
   method: string
   route: string
   path?: string
@@ -61,6 +63,7 @@ export interface FaultPlan {
 // One plan as GET and DELETE report it. A type rather than an interface so
 // it is a JsonValue as it is.
 export type FaultReport = {
+  id?: string
   method: string
   route: string
   path?: string
@@ -88,7 +91,19 @@ export class Faults {
   private readonly armed: { plan: FaultPlan; served: number }[] = []
 
   arm(plans: readonly FaultPlan[]): void {
+    for (const { id } of plans) {
+      if (id !== undefined && this.armed.some(({ plan }) => plan.id === id)) {
+        throw new FaultError('a response with this id already exists')
+      }
+    }
     for (const plan of plans) this.armed.push({ plan, served: 0 })
+  }
+
+  remove(id: string): boolean {
+    const index = this.armed.findIndex(({ plan, served }) => plan.id === id && served < plan.times)
+    if (index < 0) return false
+    this.armed.splice(index, 1)
+    return true
   }
 
   // The first unspent plan matching this route, path and query string,
@@ -122,6 +137,7 @@ export class Faults {
 
   report(): FaultReport[] {
     return this.armed.map(({ plan, served }) => ({
+      ...(plan.id === undefined ? {} : { id: plan.id }),
       method: plan.method,
       route: plan.route,
       ...(plan.path === undefined ? {} : { path: plan.path }),
@@ -147,6 +163,7 @@ export class Faults {
           times: plan.times,
           delay_ms: plan.delayMs,
         }
+        if (plan.id !== undefined) wire.id = plan.id
         if (plan.path !== undefined) wire.path = plan.path
         if (plan.query !== undefined) wire.query = plan.query
         if (plan.status !== undefined) wire.status = plan.status
@@ -201,6 +218,12 @@ function parsePlan(
     times: raw.times === undefined ? 1 : count(raw.times, 'times', 1, Number.MAX_SAFE_INTEGER),
     delayMs: raw.delay_ms === undefined ? 0 : count(raw.delay_ms, 'delay_ms', 0, MAX_DELAY_MS),
   }
+  if (raw.id !== undefined) {
+    if (typeof raw.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(raw.id)) {
+      throw new FaultError('invalid response id')
+    }
+    plan.id = raw.id
+  }
   if (path !== undefined) {
     if (typeof path !== 'string' || !path.startsWith('/')) {
       throw new FaultError('fault path must be a request path')
@@ -251,5 +274,13 @@ export function parseFaultBody(
     throw new FaultError(`unknown faults fields: ${unknown.sort().join(', ')}`)
   const { plans } = raw
   if (!Array.isArray(plans)) throw new FaultError('faults plans must be a list')
-  return plans.map((p) => parsePlan(p, declares))
+  const ids = new Set<string>()
+  return plans.map((p) => {
+    const plan = parsePlan(p, declares)
+    if (plan.id !== undefined) {
+      if (ids.has(plan.id)) throw new FaultError('duplicate response id')
+      ids.add(plan.id)
+    }
+    return plan
+  })
 }

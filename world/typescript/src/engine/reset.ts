@@ -75,6 +75,13 @@ export function parseResetBody(
   let seeded = fallback
   if (typeof raw.fixture === 'string') seeded = { fixture: raw.fixture }
   else if (raw.world !== undefined) seeded = { world: worldOf(raw.world) }
+  const accounts = seeded.world?.accounts
+  if (accounts !== undefined) {
+    if (tenantsRaw === undefined) tenants = [...accounts.keys()]
+    for (const name of tenants) {
+      if (!accounts.has(name)) throw new ResetBodyError(`no data for account ${name}`)
+    }
+  }
   const extras = raw.extras
   if (
     extras !== undefined &&
@@ -119,7 +126,14 @@ export async function applyReset(
   const { service, schema } = sim.config
   const named = req.fixture ?? DEFAULT_FIXTURE
   const tables = req.world?.tables ?? loadFixture(service, named, fixtureRoot, schema)
-  if (req.world !== undefined) {
+  const accounts = req.world?.accounts
+  if (accounts !== undefined) {
+    if (sim.config.tenantKind === 'none')
+      throw new ResetBodyError(`${service} does not support named accounts`)
+    for (const [name, data] of accounts) {
+      checkPin(service, name, data.files.get(SCHEMA_PIN)?.toString('utf8'), schema)
+    }
+  } else if (req.world !== undefined) {
     checkPin(service, 'the world', req.world.files.get(SCHEMA_PIN)?.toString('utf8'), schema)
   }
   // The files beside the tables, read only when a seed runs: a reset that
@@ -144,7 +158,8 @@ export async function applyReset(
   ): Promise<SeedReport[]> => {
     const out: SeedReport[] = []
     for (const tenant of req.tenants) {
-      const rows = seedFixture(sql, tables, {
+      const account = accounts?.get(tenant)
+      const rows = seedFixture(sql, account?.tables ?? tables, {
         tenant,
         tenantKind: sim.config.tenantKind,
         ...(sim.seedRoots === undefined ? {} : { roots: sim.seedRoots }),
@@ -154,7 +169,7 @@ export async function applyReset(
         counts: rows,
         extras: req.extras,
         epoch: req.epoch,
-        files: beside,
+        files: account?.files ?? beside,
       })
       out.push({ tenant, rows })
     }

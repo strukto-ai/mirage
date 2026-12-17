@@ -49,9 +49,9 @@ export class Minter {
     this.format = format
   }
 
-  next(kind: string): number {
+  next(kind: string, after = 0): number {
     const key = this.sharing === 'global' ? '' : kind
-    const n = (this.counters.get(key) ?? 0) + 1
+    const n = Math.max(this.counters.get(key) ?? 0, after) + 1
     this.counters.set(key, n)
     return n
   }

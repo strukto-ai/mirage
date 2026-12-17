@@ -23,3 +23,6 @@ ANNOUNCE_RE = re.compile(r"^([A-Z0-9_]+_URL)=(\S+)$")
 START_SECONDS = 20
 STOP_SECONDS = 5
 SETUP_HEADER = "X-Simworld-Setup"
+TENANT_HEADER = "X-Simworld-Tenant"
+TENANT_QUERY = "_tenant"
+TENANT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")

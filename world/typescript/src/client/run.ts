@@ -13,8 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { randomUUID } from 'node:crypto'
+import { checkName, TENANT_HEADER, TENANT_QUERY } from '../engine/tenant.ts'
 import type { JsonValue, RunSnapshot } from '../engine/types.ts'
-import { documentOf } from './world.ts'
+import { serviceDocument } from './world.ts'
+import type { ServiceData } from './world.ts'
 
 const SETUP_HEADER = 'X-Simworld-Setup'
 // Taken when the module loads, so a test that stubs the global fetch to
@@ -56,7 +58,7 @@ export interface ResetOptions {
    * each table's as a world file spells them. The caller reads it, so the sim
    * needs nothing on its own disk.
    */
-  world?: string | Record<string, JsonValue[]>
+  world?: ServiceData
   /** A world on the sim's own disk, by name, for a sim started on a fixture root. */
   fixture?: string
   /** The tenants, the service's default when left out. */
@@ -74,30 +76,62 @@ interface RequestOptions {
   headers?: Record<string, string>
 }
 
-/**
- * One run of a sim: a world of its own, reached under `url`.
- *
- * Every request it sends is marked as the test's own setup, so the sim
- * lists, holds and faults only the requests of the code under test.
- */
-export class Run {
-  readonly url: string
-  private readonly changes: Promise<void>[] = []
-  private readonly stop = new AbortController()
+/** The tenants whose worlds a snapshot restores. */
+export function seededTenants(snapshot: RunSnapshot): string[] {
+  return Object.entries(snapshot.tenants)
+    .flatMap(([name, tenant]) => (tenant.seeded ? [name] : []))
+    .sort()
+}
 
-  /**
-   * @param origin the sim's origin, a started sim's `url`.
-   * @param headers what selects the tenant, as the client under test sends it.
-   * @param name the run's name, for a token that must carry it (`runToken`);
-   *   a fresh one when left out.
-   */
+export interface ResponseOptions {
+  /** HTTP status, or null to disconnect. */
+  status: number | null
+  body?: JsonValue | Uint8Array
+  /** Number of matching requests, one by default. */
+  times?: number
+  /** Restrict matches to an exact path. */
+  path?: string
+  /** Exact query string without a question mark. */
+  query?: string
+  delayMs?: number
+  headers?: Record<string, string>
+}
+
+export async function armResponse(
+  raw: Account,
+  method: string,
+  route: string,
+  options: ResponseOptions,
+  responseId?: string,
+): Promise<void> {
+  const { status, body, times = 1, path, query, delayMs = 0, headers } = options
+  if (status === undefined) throw new Error('response requires a status or null to disconnect')
+  const plan: Record<string, JsonValue> = { method, route, times, delay_ms: delayMs }
+  if (responseId !== undefined) plan.id = responseId
+  if (status !== null) plan.status = status
+  if (headers !== undefined) plan.headers = headers
+  if (path !== undefined) plan.path = path
+  if (query !== undefined) plan.query = query
+  if (body instanceof Uint8Array) plan.text = new TextDecoder().decode(body)
+  else if (body !== undefined) plan.body = body
+  await raw.call('POST', '/_world/faults', { json: { plans: [plan] } })
+}
+
+interface RunState {
+  headers: Record<string, string>
+  changes: Promise<void>[]
+  stop: AbortController
+}
+
+/** One account's controls. The run owns the connection and holds. */
+export class Account {
+  protected seeded: string[] = []
+
   constructor(
-    readonly origin: string,
-    private readonly tenantHeaders: Record<string, string>,
-    readonly name: string = randomUUID().replaceAll('-', ''),
-  ) {
-    this.url = `${origin}/_run/${this.name}`
-  }
+    readonly url: string,
+    protected readonly state: RunState,
+    readonly selected?: string,
+  ) {}
 
   /** One request to the sim, answered as JSON; null for no body. */
   async call<T = JsonValue>(
@@ -129,10 +163,24 @@ export class Run {
     const json = request.json !== undefined
     // Header names have no case, so an override replaces the default
     // rather than joining it.
-    const headers = new Headers(this.tenantHeaders)
+    const headers = new Headers(this.state.headers)
     headers.set(SETUP_HEADER, '1')
     if (json) headers.set('Content-Type', 'application/json')
     for (const [name, value] of Object.entries(request.headers ?? {})) headers.set(name, value)
+    if (this.selected !== undefined) headers.set(TENANT_HEADER, this.selected)
+    else if (
+      this.seeded[0] !== undefined &&
+      path.startsWith('/_world/') &&
+      !path.startsWith('/_world/runs/') &&
+      !path.startsWith('/_world/health') &&
+      !headers.has(TENANT_HEADER) &&
+      !headers.has('Authorization') &&
+      !new URL(this.url + path).searchParams.has(TENANT_QUERY)
+    ) {
+      if (this.seeded.length > 1)
+        throw new Error('multiple accounts, pass { account } to world.service()')
+      headers.set(TENANT_HEADER, this.seeded[0])
+    }
     return FETCH(this.url + path, {
       method,
       headers,
@@ -211,14 +259,15 @@ export class Run {
     delayMs = 0,
     headers?: Record<string, string>,
   ): Promise<void> {
-    const plan: Record<string, JsonValue> = { method, route, times, delay_ms: delayMs }
-    if (status !== null) plan.status = status
-    if (headers !== undefined) plan.headers = headers
-    if (path !== undefined) plan.path = path
-    if (query !== undefined) plan.query = query
-    if (body instanceof Uint8Array) plan.text = new TextDecoder().decode(body)
-    else if (body !== undefined) plan.body = body
-    await this.call('POST', '/_world/faults', { json: { plans: [plan] } })
+    await armResponse(this, method, route, {
+      status,
+      times,
+      delayMs,
+      ...(body === undefined ? {} : { body }),
+      ...(path === undefined ? {} : { path }),
+      ...(query === undefined ? {} : { query }),
+      ...(headers === undefined ? {} : { headers }),
+    })
   }
 
   /** Disarm every answer `answerNext` armed. */
@@ -253,7 +302,7 @@ export class Run {
     // Handled here so a change that throws is not an unhandled rejection
     // meanwhile; close() throws it.
     changed.catch(() => undefined)
-    this.changes.push(changed)
+    this.state.changes.push(changed)
   }
 
   private async changeWhenHeld(
@@ -263,9 +312,9 @@ export class Run {
   ): Promise<void> {
     let caught: Response
     try {
-      caught = await this.request('GET', hold, {}, this.stop.signal)
+      caught = await this.request('GET', hold, {}, this.state.stop.signal)
     } catch (err) {
-      if (this.stop.signal.aborted) return
+      if (this.state.stop.signal.aborted) return
       throw err
     }
     await caught.text()
@@ -279,16 +328,6 @@ export class Run {
     } finally {
       await this.call('DELETE', hold, release === undefined ? {} : { json: release })
     }
-  }
-
-  /**
-   * Seed tenants of the run from a world, dropping what they held. With
-   * neither `world` nor `fixture`, the run's last world again.
-   */
-  async reset(request: ResetOptions = {}): Promise<JsonValue> {
-    const { world, ...rest } = request
-    const json = world === undefined ? rest : { ...rest, world: await documentOf(world) }
-    return await this.call('POST', '/reset', { json })
   }
 
   /**
@@ -366,6 +405,58 @@ export class Run {
   async runClock(now: string): Promise<void> {
     await this.call('POST', '/_world/clock', { json: { now } })
   }
+}
+
+/**
+ * One run of a sim: a world of its own, reached under `url`.
+ *
+ * Every request it sends is marked as the test's own setup, so the sim
+ * lists, holds and faults only the requests of the code under test.
+ */
+export class Run extends Account {
+  /**
+   * @param origin the sim's origin, a started sim's `url`.
+   * @param headers what selects the tenant, as the client under test sends it.
+   * @param name the run's name, for a token that must carry it (`runToken`);
+   *   a fresh one when left out.
+   */
+  constructor(
+    readonly origin: string,
+    headers: Record<string, string>,
+    readonly name: string = randomUUID().replaceAll('-', ''),
+  ) {
+    super(`${origin}/_run/${name}`, { headers, changes: [], stop: new AbortController() })
+  }
+
+  /** Select one account without changing the run or opening a session. */
+  account(name?: string): Account {
+    if (name === undefined && this.seeded.length > 1) {
+      throw new Error('multiple accounts, pass { account } to world.service()')
+    }
+    const selected = name ?? this.seeded[0]
+    if (selected === undefined) return this
+    checkName('account', selected)
+    if (this.seeded.length && !this.seeded.includes(selected))
+      throw new Error(`unknown account: ${selected}`)
+    return new Account(this.url, this.state, selected)
+  }
+
+  /**
+   * Seed tenants of the run from a world, dropping what they held. With
+   * neither `world` nor `fixture`, the run's last world again.
+   */
+  async reset(request: ResetOptions = {}): Promise<JsonValue> {
+    const { world, ...rest } = request
+    const json = world === undefined ? rest : { ...rest, world: await serviceDocument(world) }
+    const result = await this.call<{ tenants: string[]; scoped: boolean }>('POST', '/reset', {
+      json,
+    })
+    if (Object.keys(this.state.headers).length === 0) {
+      const previous = result.scoped ? this.seeded : []
+      this.seeded = [...new Set([...previous, ...result.tenants])].sort()
+    }
+    return result
+  }
 
   /**
    * The run as one document, which `load` takes back: its rows, each tenant's
@@ -386,6 +477,7 @@ export class Run {
    */
   async load(snapshot: RunSnapshot): Promise<void> {
     await this.call('POST', `/_world/runs/${this.name}/load`, { json: snapshot })
+    if (Object.keys(this.state.headers).length === 0) this.seeded = seededTenants(snapshot)
   }
 
   /**
@@ -394,8 +486,8 @@ export class Run {
    * @param drop drop the run; false keeps it, for a run other tests share.
    */
   async close(drop = true): Promise<void> {
-    this.stop.abort()
-    const done = await Promise.allSettled(this.changes)
+    this.state.stop.abort()
+    const done = await Promise.allSettled(this.state.changes)
     if (drop) {
       const res = await FETCH(`${this.origin}/_world/runs/${this.name}`, { method: 'DELETE' })
       if (res.status !== 204) throw new Error(`drop ${this.name} -> ${String(res.status)}`)

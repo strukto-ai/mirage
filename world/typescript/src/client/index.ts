@@ -17,6 +17,42 @@ export { PACKAGE } from '../paths.ts'
 export { RUN_TOKENS, RUN_TOKEN_ENV, Sim, command, start } from './process.ts'
 export type { CommandOptions, StartOptions } from './process.ts'
 export { Run, runToken } from './run.ts'
-export type { ResetOptions, Where } from './run.ts'
-export { Task } from './task.ts'
-export type { TaskOptions } from './task.ts'
+export type { Account, ResetOptions, ResponseOptions, Where } from './run.ts'
+export type { ResponseHandle, Service, State } from './service.ts'
+export { HuggingFace, S3 } from './connectors.ts'
+export { Data, Dataset, LocalFiles } from './world.ts'
+export type { Connector, Seed, ServiceData } from './world.ts'
+export type { ServiceInput } from './services.ts'
+export {
+  Airtable,
+  Box,
+  Confluence,
+  Databricks,
+  Dify,
+  Discord,
+  Dropbox,
+  GCS,
+  GitHub,
+  GWS,
+  HF,
+  HFHub,
+  HTTP,
+  HubSpot,
+  Jira,
+  Linear,
+  Mail,
+  Mem0,
+  Notion,
+  OneDrive,
+  OneNote,
+  Outlook,
+  Salesforce,
+  Slack,
+  Stripe,
+  Tavily,
+  Teams,
+  Trello,
+  ServiceConfig,
+} from './services.ts'
+export { World } from './task.ts'
+export type { WorldOptions } from './task.ts'

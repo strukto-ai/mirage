@@ -149,7 +149,7 @@ def end(
 
 class Sim:
     """A sim this process started. It is one server: it serves its
-    service's runs, and knows nothing of tasks.
+    service's runs, and knows nothing of worlds.
 
     Args:
         service (str): the service it stands in for, as ``simworld list``
@@ -210,9 +210,9 @@ def running(service: str) -> Sim | None:
 
 
 def sim_for(service: str) -> Sim:
-    """The sim a task runs on for ``service``: the one this process runs
+    """The sim a world runs on for ``service``: the one this process runs
     (:func:`running`), else one started now, which ends when this process
-    does. Blocks while it starts, so a task calls it on a thread; tasks
+    does. Blocks while it starts, so a world calls it on a thread; worlds
     that need the same service at once start one sim.
 
     Args:
@@ -359,8 +359,8 @@ async def start(
 ) -> Sim:
     """Start one sim, empty, and answer it once it has announced its
     origin; its :meth:`Sim.stop` ends it. A world reaches it with a run's
-    reset, or a task's (:meth:`Task.start`), which runs on this sim while
-    it runs. A task starts the sims it needs on its own, so a caller
+    reset, or a world's (:meth:`World.start`), which runs on this sim while
+    it runs. A world starts the sims it needs on its own, so a caller
     starts one here to choose its port or flags.
 
     A sim that exits before it announces fails at once, with its status;

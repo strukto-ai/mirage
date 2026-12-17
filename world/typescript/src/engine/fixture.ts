@@ -26,7 +26,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { FixtureError, SeedError } from './errors.ts'
-import type { JsonValue, World } from './types.ts'
+import { checkName } from './tenant.ts'
+import type { AccountData, JsonValue, World } from './types.ts'
 
 // A world is a folder. Its top-level JSONL files are its tables, one row a
 // line: <world>/<table>.jsonl. Every other file in it is one a row may name by
@@ -206,6 +207,24 @@ function insideWorld(path: string): boolean {
  */
 export function worldOf(raw: JsonValue | undefined): World {
   if (!isObject(raw)) throw new FixtureError('a world must be a JSON object')
+  const digest = createHash('sha256').update(JSON.stringify(raw)).digest('hex')
+  if (!Object.hasOwn(raw, 'accounts')) return { ...accountData(raw), digest }
+  if (
+    Object.keys(raw).length !== 1 ||
+    !isObject(raw.accounts) ||
+    !Object.keys(raw.accounts).length
+  ) {
+    throw new FixtureError('a world with accounts needs a nonempty account map and no other fields')
+  }
+  const accounts = new Map<string, AccountData>()
+  for (const [name, data] of Object.entries(raw.accounts)) {
+    if (!isObject(data)) throw new FixtureError(`account ${name} must be a JSON object`)
+    accounts.set(checkName('account', name), accountData(data))
+  }
+  return { accounts, tables: {}, files: new Map(), digest }
+}
+
+function accountData(raw: Record<string, JsonValue>): AccountData {
   const unknown = Object.keys(raw).filter((key) => key !== 'tables' && key !== 'files')
   if (unknown.length > 0) {
     throw new FixtureError(`a world has tables and files, not ${unknown.sort().join(', ')}`)
@@ -228,11 +247,20 @@ export function worldOf(raw: JsonValue | undefined): World {
     }
     files.set(path, Buffer.from(text, 'base64'))
   }
-  return { tables, files, digest: createHash('sha256').update(JSON.stringify(raw)).digest('hex') }
+  return { tables, files }
 }
 
 // The document `worldOf` takes, for a world kept to be carried again.
 export function documentOf(world: World): JsonValue {
+  if (world.accounts === undefined) return accountDocument(world)
+  return {
+    accounts: Object.fromEntries(
+      [...world.accounts].map(([name, data]) => [name, accountDocument(data)]),
+    ),
+  }
+}
+
+function accountDocument(world: AccountData): JsonValue {
   const files = [...world.files].map(([path, bytes]) => [path, bytes.toString('base64')])
   return { tables: world.tables, files: Object.fromEntries(files) as Record<string, JsonValue> }
 }

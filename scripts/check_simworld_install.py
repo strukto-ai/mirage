@@ -34,7 +34,8 @@ NODE_CHECK = """
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Task, start } from '@struktoai/simworld/client'
+import * as client from '@struktoai/simworld/client'
+const { Dataset, Trello, World, start } = client
 
 async function serving(service, check) {
   const sim = await start(service)
@@ -45,35 +46,61 @@ async function serving(service, check) {
   }
 }
 
+const configs = Object.values(client)
+  .filter(cls => cls?.prototype instanceof client.ServiceConfig)
+  .map(cls => new cls())
+const byName = new Map(configs.map(config => [config.service, config]))
 for (const service of process.argv.slice(2)) {
-  await serving(service, (sim) => fetch(`${sim.url}/_world/health`))
+  await serving(service, async sim => {
+    if (service === 'wandb') {
+      await fetch(`${sim.url}/_world/health`)
+      return
+    }
+    const config = byName.get(service)
+    if (!config) throw new Error('missing service class for ' + service)
+    await using world = await new World({ [service]: config }).start()
+    await world.reset()
+  })
 }
-const world = join(mkdtempSync(join(tmpdir(), 'simworld-check-')), 'trello')
-mkdirSync(world)
-writeFileSync(join(world, 'workspaces.jsonl'), '{"id": "w1", "name": "team"}\\n')
+const root = mkdtempSync(join(tmpdir(), 'simworld-check-'))
+const folder = join(root, 'trello')
+mkdirSync(folder)
+writeFileSync(join(folder, 'workspaces.jsonl'), '{"id": "w1", "name": "team"}\\n')
 const plan = '{"id": "b1", "workspaceId": "w1", "name": "Plan"}\\n'
-writeFileSync(join(world, 'boards.jsonl'), plan)
-const task = new Task({ trello: world })
-await task.start()
-const run = task.run('trello')
-const taken = await task.snapshot()
-await run.changeRows('boards', { id: 'b1' }, { name: 'Roadmap' })
-const board = await run.call('GET', '/boards/b1')
-await task.load(taken)
-const loaded = await run.call('GET', '/boards/b1')
-await task.stop()
+writeFileSync(join(folder, 'boards.jsonl'), plan)
+const world = new World({
+  trello: [
+    new Trello(new Dataset(root).get(0), {account: 'eng'}),
+    new Trello(folder, {account: 'ops'}),
+  ],
+})
+await world.start()
+const run = world.service('trello', {account: 'eng'})
+const taken = await world.snapshot()
+await run.state.update('boards', { where: { id: 'b1' }, values: { name: 'Roadmap' } })
+const board = await run.raw.call('GET', '/boards/b1')
+const ops = world.service('trello', {account: 'ops'})
+const other = await ops.raw.call('GET', '/boards/b1')
+if (other.name !== 'Plan') throw new Error('the edit reached another account')
+await world.load(taken)
+const loaded = await run.raw.call('GET', '/boards/b1')
+await world.stop()
 if (board.name !== 'Roadmap') throw new Error(`the board is named ${board.name}`)
 if (loaded.name !== 'Plan') throw new Error(`the loaded board is named ${loaded.name}`)
 """
 
 TYPES_CHECK = """
-import { Run, Task, command, start } from '@struktoai/simworld/client'
+import {
+  Data, Dataset, HuggingFace, Linear, Run, S3, Trello, World, command, start,
+} from '@struktoai/simworld/client'
 import type {
   ResetOptions,
   RunSnapshot,
   Sim,
   StartOptions,
-  TaskOptions,
+  WorldOptions,
+  Service,
+  ResponseHandle,
   Where,
 } from '@struktoai/simworld/client'
 
@@ -84,23 +111,34 @@ const starting: Promise<Sim> = start('trello', options)
 const made: Promise<Run> = starting.then((sim) => sim.run({}, 'named'))
 const reset: ResetOptions = { world: { boards: [] }, tenants: ['a'] }
 const reloaded = made.then((run) => run.reset(reset))
-const settings: TaskOptions = { name: 'named', tenants: { trello: ['a'] } }
-const task = new Task({ trello: 'worlds/trello', linear: { issues: [] } }, settings)
-const begun: Promise<void> = task.start()
-const own: Run = task.run('trello')
-const read: Promise<Task> = Task.read('task.json')
+const settings: WorldOptions = { name: 'named', accounts: { trello: ['a'] } }
+declare const client: ConstructorParameters<typeof S3>[0]
+const s3 = new Dataset('s3://bench/test', { connector: new S3(client) })
+const hub = new Dataset('hf://datasets/team/bench', { connector: new HuggingFace() })
+const world = new World({
+  trello: new Trello(hub.get('test').get(0).get('trello')),
+  linear: new Linear(new Data({ tables: { issues: [] } })),
+}, settings)
+const begun: Promise<World> = world.start()
+const team: Service = world.service('trello', {account: 'a'})
+const rule: Promise<ResponseHandle> = team.response(
+  'GET', '/boards/:id', { status: 503, times: 2 },
+)
+const read: Promise<World> = World.read('world.json')
 const stopped: Promise<void> = starting.then((sim) => sim.stop())
 const url: Promise<string> = starting.then((sim) => sim.url)
 const run = new Run('http://127.0.0.1:9', {})
-const rows: Promise<Record<string, unknown>[]> = run.rows('boards', where)
+const rows: Promise<Record<string, unknown>[]> = team.state.get('boards', where)
 const changed: Promise<number> = run.changeRows('boards', where, { name: 'Roadmap' })
 const kept: Promise<RunSnapshot> = run.snapshot()
 const put: Promise<void> = kept.then((snapshot) => run.load(snapshot))
-const taken: Promise<Record<string, RunSnapshot>> = task.snapshot()
-const loaded: Promise<void> = taken.then((snapshot) => task.load(snapshot))
+const taken: Promise<Record<string, RunSnapshot>> = world.snapshot()
+const loaded: Promise<void> = taken.then((snapshot) => world.load(snapshot))
 // @ts-expect-error a table is named by text, which only the package's own types say
 void run.rows(7)
-void [line, made, reloaded, stopped, url, rows, changed, begun, own, read, put, loaded]
+void [
+  s3, line, made, reloaded, stopped, url, rows, changed, begun, rule, read, put, loaded,
+]
 """
 
 PYTHON_CHECK = """
@@ -116,28 +154,44 @@ from simworld import process
 
 async def main() -> None:
     assert process.program() == ([process.node(), str(process.SERVER)], None)
+    source = simworld.Dataset("team/bench", connector=simworld.HuggingFace())
+    assert isinstance(source["test"][0], simworld.Dataset)
+    assert callable(simworld.S3)
+    configs = {
+        cls.service: cls for cls in simworld.ServiceConfig.__subclasses__()
+        if getattr(simworld, cls.__name__, None) is cls
+    }
     async with aiohttp.ClientSession() as http:
         for service in sys.argv[1:]:
             sim = await simworld.start(service)
             try:
-                async with http.get(f"{sim.url}/_world/health"):
-                    pass
+                if service == "wandb":
+                    async with http.get(f"{sim.url}/_world/health"):
+                        pass
+                else:
+                    async with simworld.World({service: configs[service]()}) as world:
+                        await world.reset()
             finally:
                 await sim.stop()
-    world = pathlib.Path(tempfile.mkdtemp()) / "trello"
-    world.mkdir()
-    (world / "workspaces.jsonl").write_text('{"id": "w1", "name": "team"}\\n')
+    folder = pathlib.Path(tempfile.mkdtemp()) / "trello"
+    folder.mkdir()
+    (folder / "workspaces.jsonl").write_text('{"id": "w1", "name": "team"}\\n')
     plan = '{"id": "b1", "workspaceId": "w1", "name": "Plan"}\\n'
-    (world / "boards.jsonl").write_text(plan)
-    task = simworld.Task({"trello": world})
-    await task.start()
-    run = task.run("trello")
-    taken = await task.snapshot()
-    await run.change_rows("boards", {"id": "b1"}, {"name": "Roadmap"})
-    board = await run.call("GET", "/boards/b1")
-    await task.load(taken)
-    loaded = await run.call("GET", "/boards/b1")
-    await task.stop()
+    (folder / "boards.jsonl").write_text(plan)
+    world = simworld.World(trello=[
+        simworld.Trello(simworld.Dataset(folder.parent)[0], account="eng"),
+        simworld.Trello(folder, account="ops"),
+    ])
+    await world.start()
+    run = world.service("trello", account="eng")
+    taken = await world.snapshot()
+    await run.state.update("boards", where={"id": "b1"}, values={"name": "Roadmap"})
+    board = await run.raw.call("GET", "/boards/b1")
+    other = await world.service("trello", account="ops").raw.call("GET", "/boards/b1")
+    assert other["name"] == "Plan", other
+    await world.load(taken)
+    loaded = await run.raw.call("GET", "/boards/b1")
+    await world.stop()
     assert board["name"] == "Roadmap", board
     assert loaded["name"] == "Plan", loaded
 

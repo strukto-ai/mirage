@@ -26,9 +26,13 @@ export type MintSharing = 'global' | 'per-kind'
 
 // A world a request carries: its tables, the files beside them by their path
 // inside it, and the digest its seeded copy is kept under.
-export interface World {
+export interface AccountData {
   tables: Record<string, JsonValue[]>
   files: ReadonlyMap<string, Buffer>
+}
+
+export interface World extends AccountData {
+  accounts?: ReadonlyMap<string, AccountData>
   digest: string
 }
 

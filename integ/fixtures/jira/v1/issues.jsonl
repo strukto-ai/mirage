@@ -1,0 +1,1 @@
+{"id":"10000","key":"OPS-7","projectId":"10000","summary":"Northwind duplicate charge","description":"Check Salesforce case 00000042 before refunding the extra charge.","priority":"High","labels":["billing"],"created":"2026-01-01T00:00:00.000Z","updated":"2026-01-01T00:00:00.000Z"}
