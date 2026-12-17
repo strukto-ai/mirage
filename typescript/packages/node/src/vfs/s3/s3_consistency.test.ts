@@ -464,6 +464,31 @@ describe('S3 cache consistency (mocked)', () => {
   })
 
   it.each([
+    ['-1av', 0, 2, '/s3/a:\n.\n..\nx\n\n/s3/b:\n.\n..\ny\n'],
+    ['-1a --sort=width', 0, 2, '/s3/a:\n.\nx\n..\n\n/s3/b:\n.\ny\n..\n'],
+    ['-1d', 2, 2, '/s3/a\n/s3/b\n'],
+    ['-1', 2, 0, '/s3/a\n/s3/b\n'],
+  ] as const)('ls %s avoids speculative file probes', async (flags, heads, listings, output) => {
+    mock.store.set(BUCKET, listings ? 'a/x' : 'a', ENC.encode('x'))
+    mock.store.set(BUCKET, listings ? 'b/y' : 'b', ENC.encode('y'))
+    const ws = new Workspace({ '/s3/': new S3VFS(makeConfig()) }, { mode: MountMode.READ })
+    try {
+      mock.resetCalls()
+      const result = await ws.shell(`ls ${flags} /s3/a /s3/b`)
+      expect([DEC.decode(result.stdout), result.exitCode, DEC.decode(result.stderr)]).toEqual([
+        output,
+        0,
+        '',
+      ])
+      expect(mock.commandCalls(HeadObjectCommand)).toBe(heads)
+      expect(mock.commandCalls(ListObjectsV2Command)).toBe(listings)
+      expect(mock.commandCalls(GetObjectCommand)).toBe(0)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it.each([
     ['head -c 3', 'abc', 'bytes=0-2'],
     ['head -n 1 --bytes=4', 'abc\n', 'bytes=0-3'],
     ['head -c 3 -n 1 -z', 'abc\ndef\n', undefined],

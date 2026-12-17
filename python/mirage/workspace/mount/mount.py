@@ -772,7 +772,8 @@ class MountEntry:
         and again when its ``walk_limit`` is settled (a backend answers
         ``files_containing`` only under a cap): each dispatcher call it
         defines, its own ``@vfs_call`` functions among them, and
-        ``read_range`` when a read fetches only the range asked for. A
+        ``read_range`` when a read fetches only the range asked for.
+        ``individual_stat_requests`` marks a separate request per stat. A
         staged mount answers no copy of its store's own: a copy is its
         destination's bytes, which the mount holds, so ``cp`` reads and
         writes. A command asks its mount's row (``MountView.answers``)."""
@@ -780,11 +781,16 @@ class MountEntry:
         held = (
             STAGED_COPIES if self.write is WritePolicy.STAGED else frozenset()
         )
-        return frozenset(
+        calls = {
             name
             for name in {*CALLS, *declared_calls(type(vfs)), "read_many"}
             if vfs.supports(name) and name not in held
-        ) | ({"read_range"} if vfs.reads_ranges else set())
+        }
+        if vfs.reads_ranges:
+            calls.add("read_range")
+        if vfs.individual_stat_requests:
+            calls.add("individual_stat_requests")
+        return frozenset(calls)
 
     @property
     def default_limit(self) -> Limit:

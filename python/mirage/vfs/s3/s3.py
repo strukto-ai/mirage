@@ -94,6 +94,7 @@ class S3VFS(BaseVFS):
     read_revalidatable: bool = True
 
     reads_ranges: bool = True
+    individual_stat_requests: bool = True
 
     def __init__(self, config: S3Config) -> None:
         super().__init__()

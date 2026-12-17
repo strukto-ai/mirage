@@ -251,6 +251,10 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * handed a window by a VFS that sets this.
    */
   readonly readsRanges: boolean = false
+
+  /** A stat-only readMany sends one request per operand. Names-only
+   * listings can then avoid speculative stats. */
+  readonly individualStatRequests: boolean = false
   /**
    * Whether `mkdir` itself refuses a taken name as mkdir(2) does: any entry
    * without `parents`, a file with it. The mount looks the name up before the

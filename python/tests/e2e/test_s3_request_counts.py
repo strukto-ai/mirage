@@ -101,6 +101,35 @@ async def test_command_request_counts(counted_s3, command, expected):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("flags", "heads", "listings", "expected"),
+    [
+        ("-1av", 0, 2, "/s3/a:\n.\n..\nx\n\n/s3/b:\n.\n..\ny\n"),
+        ("-1a --sort=width", 0, 2, "/s3/a:\n.\nx\n..\n\n/s3/b:\n.\ny\n..\n"),
+        ("-1d", 2, 2, "/s3/a\n/s3/b\n"),
+        ("-1", 2, 0, "/s3/a\n/s3/b\n"),
+    ],
+)
+async def test_ls_avoids_speculative_file_probes(
+    flags, heads, listings, expected
+):
+    keys = ("a/x", "b/y") if listings else ("a", "b")
+    session = MultiBucketSession({"bucket": dict.fromkeys(keys, b"file")})
+    with _counted(session) as counts:
+        ws = Workspace({"/s3": (_s3_vfs(), MountMode.READ)})
+        try:
+            result = await ws.shell(f"ls {flags} /s3/a /s3/b")
+            output = await result.stdout_str()
+            assert result.exit_code == 0
+            assert output == expected
+            assert await result.stderr_str() == ""
+            assert counts["head"] == heads
+            assert counts["list"] == listings
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_recursive_walks_share_complete_index(counted_s3):
     ws, counts = counted_s3
     cold = await ws.shell("du -a /s3")

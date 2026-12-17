@@ -28,9 +28,15 @@ const listing =
     const flags = parseProgramFlags(fl, ctx.env ?? {}, program)
     const files = commandFiles(ctx, paths)
     const resolved = await resolveOrEmpty(files, paths)
-    if (resolved.length > 1) await files.readMany(resolved, { firstLines: 0 })
+    const metadata = statNeeded(flags)
+    // -d already stats each operand. Directory filters favor listing first.
+    // Keep true stat batches and the fast path for plain file operands.
+    const preferListing = flags.listDir || (!metadata && (flags.all || flags.ignore.length > 0))
+    if (resolved.length > 1 && !(preferListing && files.answers('individual_stat_requests'))) {
+      await files.readMany(resolved, { firstLines: 0 })
+    }
     const [readdir, stat] = treeWalk<string[], FileStat>(
-      statNeeded(flags) ? files.readTree : undefined,
+      metadata ? files.readTree : undefined,
       files.readdir,
       files.stat,
       flags.recursive && files.answers('read_tree'),
