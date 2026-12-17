@@ -14,6 +14,7 @@
 
 import logging
 from collections.abc import AsyncIterator, Sequence
+from contextlib import aclosing
 from typing import Any, cast
 
 from mirage.accessor.s3 import S3Accessor
@@ -130,13 +131,14 @@ async def read_many(
     """Several objects' bytes, line windows or stats, ``BATCH_READS`` at
     a time, as ``BaseVFS.read_many`` asks.
 
-    A whole read GETs each object and keeps it while it fits in what is
-    left of ``inline_bytes``; the first that does not is closed unread
-    and no more GETs go out. A line window takes ``LINE_WINDOW`` bytes
-    from the end it needs. A stat is a HEAD; a key it finds no object at
-    is left to the ordinary lookup, since most are directories (``ls``).
-    A read of a key no object holds is a missing path once no key sits
-    below it. An object a window does not cover, and a failed request,
+    Each kept row's bytes count against ``inline_bytes``: an object too
+    large for what is left is closed unread, and no request goes out once
+    nothing is left. A whole read GETs each object. A line window takes
+    ``LINE_WINDOW`` bytes from the end it needs. A stat is a HEAD; a key
+    it finds no object at is left to the ordinary lookup, since most are
+    directories (``ls``). A read of a key no object holds is a missing
+    path once no key sits below it. The mount root, a path spelled as a
+    directory, an object a window does not cover, and a failed request
     are left out for the ordinary read to meet.
 
     Args:
@@ -144,7 +146,7 @@ async def read_many(
         paths (Sequence[PathSpec]): the files, all on this mount.
         first_lines (int | None): only the first N lines; 0 for the stat.
         last_lines (int | None): only the last N lines.
-        inline_bytes (int | None): the most bytes the whole reads keep
+        inline_bytes (int | None): the most bytes the rows keep
             together, None for no bound.
     """
     config = accessor.config
@@ -152,26 +154,46 @@ async def read_many(
     conn = S3Conn(client=client, config=config)
     left = inline_bytes
 
-    async def whole(path: PathSpec, key: str) -> FileRead | None:
+    def spent() -> bool:
+        return left is not None and left <= 0
+
+    def kept(size: int) -> bool:
         nonlocal left
-        if left is not None and left <= 0:
+        if left is None:
+            return True
+        if size > left:
+            return False
+        left -= size
+        return True
+
+    def refund(size: int) -> None:
+        nonlocal left
+        if left is not None:
+            left += size
+
+    async def whole(path: PathSpec, key: str) -> FileRead | None:
+        if spent():
             return None
         resp = await client.get_object(Bucket=config.bucket, Key=key)
         async with closing_body(resp["Body"]) as body:
             size = int(resp["ContentLength"])
-            if left is not None:
-                if size > left:
-                    left = 0
-                    return None
-                left -= size
-            data = cast(bytes, await body.read())
+            if not kept(size):
+                return None
+            try:
+                data = cast(bytes, await body.read())
+            except BaseException:
+                refund(size)
+                raise
         if len(data) != size:
+            refund(size)
             return None
         return FileRead(
             path, data, object_stat(raw_path_of(path), meta_of(resp, size))
         )
 
     async def window(path: PathSpec, key: str) -> FileRead | None:
+        if spent():
+            return None
         span = (
             f"bytes=0-{LINE_WINDOW - 1}"
             if first_lines is not None
@@ -199,7 +221,7 @@ async def read_many(
             if first_lines is not None
             else trailing_lines(data, cast(int, last_lines), complete)
         )
-        if lines is None:
+        if lines is None or not kept(len(lines)):
             return None
         return FileRead(
             path, lines, object_stat(raw_path_of(path), meta_of(resp, total))
@@ -212,10 +234,15 @@ async def read_many(
             ):
                 return MissingPathError(path)
         except Exception as exc:
-            logger.debug("batch read leaves %s: %s", path, exc)
+            logger.debug(
+                "batch read leaves %s: %s", path.virtual, _error_name(exc)
+            )
         return None
 
     async def answer(path: PathSpec) -> FileRead | MissingPathError | None:
+        raw = raw_path_of(path)
+        if raw.endswith("/") or not raw.strip("/"):
+            return None
         key = s3_key(path.mount_path, config)
         try:
             if first_lines == 0:
@@ -231,16 +258,36 @@ async def read_many(
         except Exception as exc:
             if is_not_found(exc):
                 return await missing(path, key)
-            logger.debug("batch read leaves %s: %s", path, exc)
+            logger.debug(
+                "batch read leaves %s: %s", path.virtual, _error_name(exc)
+            )
             return None
 
     async def requested() -> AsyncIterator[PathSpec]:
         for path in {p.virtual: p for p in paths}.values():
             yield path
 
-    async for row in bounded_map_stream(requested(), answer, BATCH_READS):
-        if row is not None:
-            yield row
+    async with aclosing(
+        bounded_map_stream(requested(), answer, BATCH_READS)
+    ) as rows:
+        async for row in rows:
+            if row is not None:
+                yield row
+
+
+def _error_name(exc: BaseException) -> str:
+    """What a failed request's error is called, never its message, which
+    a store may fill with the key or a credential.
+
+    Args:
+        exc (BaseException): the error.
+    """
+    response = getattr(exc, "response", None)
+    if isinstance(response, dict):
+        code = response.get("Error", {}).get("Code")
+        if code:
+            return str(code)
+    return type(exc).__name__
 
 
 def _object_size(resp: dict[str, Any]) -> int | None:

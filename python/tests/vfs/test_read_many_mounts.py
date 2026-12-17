@@ -210,3 +210,27 @@ async def test_s3_batch_rows_follow_the_hook_contract(s3_mount):
     tail = await _rows(vfs, keys, last_lines=1)
     assert tail["/b.txt"].data == b"b2"
     assert tail["/big.log"].data == BIG.splitlines(keepends=True)[-1]
+
+
+@pytest.mark.asyncio
+async def test_s3_batch_windows_count_against_the_budget(s3_mount):
+    # The last lines of a.txt (3 bytes) do not fit in 2; b.txt's (2) do,
+    # whichever answers first.
+    tail = await _rows(
+        s3_mount(), ["a.txt", "b.txt"], last_lines=1, inline_bytes=2
+    )
+    assert list(tail) == ["/b.txt"]
+    assert tail["/b.txt"].data == b"b2"
+
+
+@pytest.mark.asyncio
+async def test_s3_batch_leaves_the_root_and_folder_spellings(s3_mount):
+    stream = s3_mount().read_many(
+        [
+            PathSpec.from_str_path("/"),
+            PathSpec(vfs_path="sub/", virtual="/sub/", directory="/sub/"),
+        ],
+        first_lines=0,
+    )
+    assert stream is not None
+    assert [row async for row in stream] == []

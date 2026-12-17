@@ -357,7 +357,8 @@ export class ReadAhead {
     const gone = new Set([...names].filter((name) => this.specs.delete(name)))
     if (gone.size === 0) return
     const kept = run.names.filter((name) => !gone.has(name))
-    run.names.splice(0, run.names.length, ...kept)
+    run.names.length = 0
+    for (const name of kept) run.names.push(name)
     run.order = new Map(kept.map((name, i) => [name, i]))
   }
 

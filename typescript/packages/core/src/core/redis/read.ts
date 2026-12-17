@@ -131,9 +131,11 @@ export async function* readMany(
     })
   }
   if (sized.length === 0) return
+  let largest = 0
+  for (const { stat } of sized) largest = Math.max(largest, stat.size ?? 0)
   const found = await accessor.store.getFiles(
     sized.map(({ key }) => key),
-    Math.max(...sized.map(({ stat }) => stat.size ?? 0)),
+    largest,
     inlineBytes ?? null,
   )
   for (const [i, { path, stat }] of sized.entries()) {

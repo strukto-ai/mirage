@@ -148,4 +148,25 @@ describe('S3 batch reads', () => {
       `line ${String(LINE_WINDOW / 4 - 1).padStart(6, '0')}\n`,
     )
   })
+
+  it('counts line windows against the budget', async () => {
+    // The last lines of a.txt (3 bytes) do not fit in 2; b.txt's (2) do,
+    // whichever answers first.
+    const tail = await rows(new S3VFS(CONFIG), ['a.txt', 'b.txt'], {
+      lastLines: 1,
+      inlineBytes: 2,
+    })
+    expect([...tail.keys()]).toEqual(['/b.txt'])
+    expect(DEC.decode(fileRow(tail.get('/b.txt')).data)).toBe('b2')
+  })
+
+  it('leaves the root and folder spellings to ordinary lookups', async () => {
+    const root = new PathSpec({ virtual: '/', directory: '/', vfsPath: '' })
+    const folder = new PathSpec({ virtual: '/sub/', directory: '/sub/', vfsPath: 'sub/' })
+    const stream = await new S3VFS(CONFIG).readMany([root, folder], { firstLines: 0 })
+    if (stream === null) throw new Error('the mount declined the batch')
+    const found: string[] = []
+    for await (const row of stream) found.push(row.path.virtual)
+    expect(found).toEqual([])
+  })
 })

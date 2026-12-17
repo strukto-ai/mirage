@@ -22,7 +22,7 @@ import { VFSName, type PathSpec } from '../../types.ts'
 import { rawPathOf } from '../../utils/key_prefix.ts'
 import { getLogger } from '../../utils/log.ts'
 import { isUnsatisfiableRange, rangeHeader } from '../../utils/ranges.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { leadingLines, trailingLines } from '../generic/lines.ts'
 import { objectStat, provesDirectory } from '../object_store/stat.ts'
 import { BATCH_READS, LINE_WINDOW } from './constants.ts'
@@ -108,13 +108,14 @@ export async function read(
 
 /**
  * Several objects' bytes, line windows or stats, `BATCH_READS` at a time, as
- * `BaseVFS.readMany` asks. A whole read GETs each object and keeps it while
- * it fits in what is left of `inlineBytes`; the first that does not is closed
- * unread and no more GETs go out. A line window takes `LINE_WINDOW` bytes from
- * the end it needs. A stat is a HEAD; a key it finds no object at is left to
- * the ordinary lookup, since most are directories (`ls`). A read of a key no
- * object holds is a missing path once no key sits below it. An object a window
- * does not cover, and a failed request, are left out for the ordinary read to
+ * `BaseVFS.readMany` asks. Each kept row's bytes count against `inlineBytes`:
+ * an object too large for what is left is closed unread, and no request goes
+ * out once nothing is left. A whole read GETs each object. A line window takes
+ * `LINE_WINDOW` bytes from the end it needs. A stat is a HEAD; a key it finds
+ * no object at is left to the ordinary lookup, since most are directories
+ * (`ls`). A read of a key no object holds is a missing path once no key sits
+ * below it. The mount root, a path spelled as a directory, an object a window
+ * does not cover, and a failed request are left out for the ordinary read to
  * meet. Mirrors Python's `read_many`.
  */
 export async function* readMany(
@@ -134,25 +135,43 @@ export async function* readMany(
   const { conn, close } = await DRIVER.connect(accessor)
   const { config } = accessor
   let left = options.inlineBytes ?? null
+  const spent = (): boolean => left !== null && left <= 0
+  const kept = (size: number): boolean => {
+    if (left === null) return true
+    if (size > left) return false
+    left -= size
+    return true
+  }
+  const refund = (size: number): void => {
+    if (left !== null) left += size
+  }
 
   const whole = async (path: PathSpec, key: string): Promise<FileRead | null> => {
-    if (left !== null && left <= 0) return null
+    if (spent()) return null
     const resp = (await conn.send(
       new conn.mod.GetObjectCommand({ Bucket: config.bucket, Key: key }),
     )) as GetResponse
     const size = resp.ContentLength ?? null
-    if (size === null || (left !== null && size > left)) {
-      left = 0
+    if (size === null || !kept(size)) {
       ;(resp.Body as { destroy?: () => void } | undefined)?.destroy?.()
       return null
     }
-    if (left !== null) left -= size
-    const data = await streamToBuffer(resp.Body)
-    if (data.byteLength !== size) return null
+    let data: Uint8Array
+    try {
+      data = await streamToBuffer(resp.Body)
+    } catch (err) {
+      refund(size)
+      throw err
+    }
+    if (data.byteLength !== size) {
+      refund(size)
+      return null
+    }
     return { path, data, stat: objectStat(rawPathOf(path), metaOf(resp, size)) }
   }
 
   const window = async (path: PathSpec, key: string): Promise<FileRead | null> => {
+    if (spent()) return null
     const span =
       firstLines !== undefined
         ? `bytes=0-${String(LINE_WINDOW - 1)}`
@@ -179,7 +198,7 @@ export async function* readMany(
       firstLines !== undefined
         ? leadingLines(data, firstLines, complete)
         : trailingLines(data, lastLines ?? 0, complete)
-    if (lines === null) return null
+    if (lines === null || !kept(lines.byteLength)) return null
     return { path, data: lines, stat: objectStat(rawPathOf(path), metaOf(resp, total)) }
   }
 
@@ -188,13 +207,15 @@ export async function* readMany(
       if (!(await provesDirectory(DRIVER, conn, rstripSlash(key) + '/', path)))
         return new MissingPathError(path)
     } catch (err) {
-      logger.debug?.(`batch read leaves ${path.virtual}`, err)
+      logger.debug?.(`batch read leaves ${path.virtual}: ${errorName(err)}`)
     }
     return null
   }
 
   const answer = async (path: PathSpec): Promise<FileRead | MissingPathError | null> => {
-    const key = s3Key(rawPathOf(path), config)
+    const raw = rawPathOf(path)
+    if (raw.endsWith('/') || stripSlash(raw) === '') return null
+    const key = s3Key(raw, config)
     try {
       if (firstLines === 0) {
         const meta = await DRIVER.head(conn, key)
@@ -205,7 +226,7 @@ export async function* readMany(
       return await window(path, key)
     } catch (err) {
       if (isNotFound(err)) return await missing(path, key)
-      logger.debug?.(`batch read leaves ${path.virtual}`, err)
+      logger.debug?.(`batch read leaves ${path.virtual}: ${errorName(err)}`)
       return null
     }
   }
@@ -225,6 +246,17 @@ export async function* readMany(
   } finally {
     await close()
   }
+}
+
+/**
+ * What a failed request's error is called, never its message, which a store
+ * may fill with the key or a credential. Mirrors Python's `_error_name`.
+ */
+function errorName(err: unknown): string {
+  const e = err as { name?: unknown; Code?: unknown } | null
+  if (typeof e?.Code === 'string' && e.Code !== '') return e.Code
+  if (typeof e?.name === 'string' && e.name !== '') return e.name
+  return typeof err
 }
 
 /**
