@@ -69,6 +69,7 @@ from mirage.context import (
 )
 from mirage.context.session_context import run_as_process, session_access
 from mirage.core.history.constants import HISTFILESIZE
+from mirage.core.mcp.config import MCPConfig
 from mirage.errors.fs import enoent
 from mirage.events.base import EventRuntime
 from mirage.execution.constants import LINE_STOP_SIGNAL, PROCESS_DEPTH_LIMIT
@@ -813,6 +814,7 @@ class Workspace:
             check_machine_sync=self._check_machine_sync,
         )
         self.machine_table.bind_memory(self._meta)
+        self._registry.tools.machines = handles
         self._wire_machines()
         self._program_machine = program_machine(entries, handles)
         bind_machine_mounts(
@@ -1708,7 +1710,7 @@ class Workspace:
             raise RuntimeError("Workspace is closed")
         entries = await build_tool_entries(
             tools,
-            machines={handle.name for handle in self.machine_table.handles()},
+            machines=self._registry.tools.machines,
             secrets={**self.declared_sources, **(secrets or {})},
             connections=self._connections.for_registration(connections),
             network=self.network,
@@ -1791,7 +1793,8 @@ class Workspace:
 
         Args:
             name (str): the server name used by Code Mode, independent of the CLI alias.
-            config (Mapping[str, JsonValue]): the server URL and credentials.
+            config (Mapping[str, JsonValue]): the server URL and
+                credentials, or its command and the machine that runs it.
             cli (str | None): optional command name.
             code_mode (bool): make its tools available to programs.
             mcp (bool): serve its individual tools over MCP.
@@ -1802,8 +1805,12 @@ class Workspace:
         check_exposure(name, cli is not None, code_mode, mcp)
         if cli is None:
             self._registry.tools.check_name(name, "MCP server")
+        validated = MCPConfig.model_validate(config)
         source = await run_with_network(
-            self._registry.network, mcp_tools.mcp_source(config)
+            self._registry.network,
+            mcp_tools.mcp_source(
+                validated, self._registry.tools.machine_for(validated)
+            ),
         )
         if cli is not None:
             return self.register_cli(

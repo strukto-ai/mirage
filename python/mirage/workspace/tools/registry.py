@@ -26,6 +26,7 @@ from mirage.commands.cli.types import CLI
 from mirage.commands.spec import SPECS
 from mirage.concurrency.limiter import settle
 from mirage.core.mcp.config import MCPConfig
+from mirage.machine.handle import MachineHandle
 from mirage.secrets.summary import error_summary
 from mirage.types import JsonValue
 from mirage.utils.abort import ABORT_JOIN_SECONDS
@@ -93,6 +94,9 @@ class ToolRegistry:
             which a new install's accessor may share an account with.
         clock (Clock | None): the workspace's clock, which each install's
             accessor reads time and waits on; None is the system clock.
+
+    ``machines`` holds the workspace's machines by name, for an MCP
+    server whose command one of them runs; the workspace sets it.
     """
 
     def __init__(
@@ -102,6 +106,7 @@ class ToolRegistry:
     ) -> None:
         self._installs: dict[str, CLIInstall | MCPInstall] = {}
         self._invoked: CLIInstall | None = None
+        self.machines: Mapping[str, MachineHandle] = {}
         self._peers = peers
         self._clock: Clock = clock if clock is not None else SystemClock()
         self._clocks_bound = False
@@ -237,7 +242,7 @@ class ToolRegistry:
             name=name,
             cli=spec,
             config=validated,
-            accessor=spec.accessor(validated),
+            accessor=self._on_machine(spec.accessor(validated)),
             shell_enabled=shell_enabled,
             source_name=source_name if source_name != name else None,
             code_mode=code_mode,
@@ -277,12 +282,35 @@ class ToolRegistry:
             name=name,
             source=source,
             config=validated,
-            accessor=mcp_tools.MCPAccessor(validated),
+            accessor=mcp_tools.MCPAccessor(
+                validated, self.machine_for(validated)
+            ),
             code_mode=code_mode,
             mcp=mcp,
         )
         self._register(install)
         return install
+
+    def machine_for(self, config: MCPConfig) -> MachineHandle | None:
+        """The machine that runs an MCP server's command; None for a
+        server reached by URL or a machine the workspace does not have.
+
+        Args:
+            config (MCPConfig): the server's config.
+        """
+        if config.machine is None:
+            return None
+        return self.machines.get(config.machine)
+
+    def _on_machine(self, accessor: Accessor) -> Accessor:
+        """``accessor``, given the machine its MCP server's command runs on.
+
+        Args:
+            accessor (Accessor): a new install's accessor.
+        """
+        if isinstance(accessor, mcp_tools.MCPAccessor):
+            accessor.machine = self.machine_for(accessor.config)
+        return accessor
 
     def _check_install(
         self,

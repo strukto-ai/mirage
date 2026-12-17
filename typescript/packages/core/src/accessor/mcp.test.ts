@@ -27,9 +27,11 @@ import {
   opens,
   servedMcp,
 } from '../../tests/fixtures/mcp_server.ts'
+import { LocalMachine, PlainMachine, STDIO_SERVER } from '../../tests/fixtures/mcp_stdio.ts'
 import { buildCli, mcpSource } from '../commands/cli/mcp/build.ts'
 import { mcpCli } from '../commands/cli/mcp/index.ts'
 import { MCPConfig } from '../core/mcp/config.ts'
+import { shellJoin } from '../shell/join.ts'
 import { parseConfigWithSchema } from '../vfs/secrets.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import { Workspace } from '../workspace/workspace/workspace.ts'
@@ -375,5 +377,46 @@ describe('MCPAccessor with oauth', () => {
     } finally {
       await fake.close()
     }
+  })
+})
+
+describe('a command a machine runs', () => {
+  it('serves MCP over its stdin and stdout', async () => {
+    const machine = new LocalMachine()
+    const config = parseConfigWithSchema(MCPConfig, { ...STDIO_SERVER, machine: 'box' })
+    const source = await mcpSource(config, machine)
+    expect([source.title, source.tools.map((tool) => tool.name)]).toEqual(['local', ['shout']])
+    const accessor = new MCPAccessor(config, machine)
+    try {
+      for (const text of ['hi', 'again']) {
+        const result = await accessor.callTool('shout', { text })
+        expect(result.content).toEqual([{ type: 'text', text: text.toUpperCase() }])
+      }
+    } finally {
+      await accessor.close()
+    }
+    const line = `exec ${shellJoin([STDIO_SERVER.command, ...STDIO_SERVER.args])}`
+    expect(machine.commands).toEqual([line, line])
+    expect(machine.stopped).toBe(2)
+  })
+
+  it.each([
+    ['plain', new PlainMachine()],
+    ['none', null],
+  ])('is refused on a machine that cannot hold it open (%s)', async (_, machine) => {
+    const config = parseConfigWithSchema(MCPConfig, { command: 'server', machine: 'box' })
+    await expect(mcpSource(config, machine)).rejects.toThrow(
+      "machine 'box' cannot run an MCP server's command",
+    )
+  })
+
+  it('refuses a line past the reply cap', async () => {
+    const flood = `head -c ${String(MAX_REPLY + 1)} /dev/zero | tr '\\0' x; cat >/dev/null`
+    const config = parseConfigWithSchema(MCPConfig, {
+      command: '/bin/sh',
+      args: ['-c', flood],
+      machine: 'box',
+    })
+    await expect(mcpSource(config, new LocalMachine())).rejects.toThrow(REPLY_TOO_LARGE)
   })
 })

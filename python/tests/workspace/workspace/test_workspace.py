@@ -64,6 +64,7 @@ from mirage.workspace.shell_execution import ShellExecution
 from mirage.workspace.snapshot import apply_state_dict, read_tar, to_state_dict
 from mirage.workspace.store import RAMWorkspaceStateStore
 from tests.fixtures.mcp_server import served_mcp
+from tests.fixtures.mcp_stdio import LocalMachine, stdio_server
 
 SEED_5_IDS = [
     "00000000-0000-709b-a78b-37e02557f3ef",
@@ -372,6 +373,33 @@ async def test_tool_listeners_see_only_committed_changes():
             [],
             ["shop"],
         ]
+
+
+@pytest.mark.asyncio
+async def test_an_mcp_server_runs_on_the_machine_its_command_names(tmp_path):
+    server = stdio_server(tmp_path)
+    machine = LocalMachine()
+    ws = Workspace({"/": RAMVFS()}, machines={"box": machine})
+    try:
+        await ws.add_tools(
+            {
+                "loud": {
+                    "source": {"mcp": server},
+                    "machine": "box",
+                    "expose": {"cli": "loud"},
+                }
+            }
+        )
+        await ws.register_mcp("api", {**server, "machine": "box"}, cli="api")
+        for head, text in (("loud", "hi"), ("api", "yo")):
+            result = await ws.shell(f"{head} shout --text {text}")
+            assert (await result.stdout_str(), result.exit_code) == (
+                f"{text.upper()}\n",
+                0,
+            )
+    finally:
+        await ws.close()
+    assert len(machine.commands) == machine.stopped == 4
 
 
 @pytest.mark.asyncio

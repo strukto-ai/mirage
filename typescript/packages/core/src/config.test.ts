@@ -1,7 +1,14 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { strictObject } from 'zod'
-import { checkWorkspaceConfig, configToWorkspaceArgs, loadWorkspaceConfig } from './config.ts'
+import { LocalMachine, STDIO_SERVER } from '../tests/fixtures/mcp_stdio.ts'
+import type { MCPSource } from './commands/cli/mcp/types.ts'
+import {
+  buildToolEntries,
+  checkWorkspaceConfig,
+  configToWorkspaceArgs,
+  loadWorkspaceConfig,
+} from './config.ts'
 import type { ConfigHost } from './config.ts'
 import { E2BMachine } from './machine/e2b/handle.ts'
 import { checkMountSync } from './machine/sync/config.ts'
@@ -423,4 +430,20 @@ it('rejects dynamic mounts nested around a canonical synced root', async () => {
   } finally {
     await ws.close()
   }
+})
+
+describe('an MCP server a machine runs', () => {
+  it('is listed on the machine it names', async () => {
+    const machine = new LocalMachine()
+    const entries = await buildToolEntries(
+      { local: { source: { mcp: STDIO_SERVER }, machine: 'box' } },
+      new Map([['box', machine]]),
+      {},
+      false,
+    )
+    const [source, settings] = entries.local ?? []
+    expect((source as MCPSource).tools.map((tool) => tool.name)).toEqual(['shout'])
+    expect(settings).toEqual({ ...STDIO_SERVER, machine: 'box' })
+    expect(machine.commands).toHaveLength(1)
+  })
 })

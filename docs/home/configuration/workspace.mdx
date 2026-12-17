@@ -361,6 +361,10 @@ the shell can still find a program named `reports` on the container’s
 `PATH` even if `expose.cli` is `false`. Use
 [command rules](/home/configuration/session#command-rules) to restrict execution.
 
+An MCP server that speaks over its stdin and stdout also runs on a named
+machine: give `source.mcp` its `command` and `args`, and set `machine`.
+See [Run a server on a machine](/home/tools/mcp#run-a-server-on-a-machine).
+
 ### Restore tools
 
 A snapshot saves tool definitions and redacts credentials such as

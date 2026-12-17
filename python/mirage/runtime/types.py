@@ -394,9 +394,12 @@ class RunAnswer:
 
 
 class ByteReader(Protocol):
-    """The byte reads an SFTP transport needs."""
+    """The byte reads a transport over a pipe needs: SFTP's exact frames,
+    and MCP's lines read a chunk at a time."""
 
     async def readexactly(self, n: int) -> bytes: ...
+
+    async def read(self, n: int = -1) -> bytes: ...
 
 
 class PipeWriter(Protocol):

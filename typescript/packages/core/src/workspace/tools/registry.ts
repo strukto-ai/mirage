@@ -18,6 +18,7 @@ import { cliSpecFor } from '../../commands/cli/specs.ts'
 import type { CLI } from '../../commands/cli/types.ts'
 import { BUILTIN_SPECS } from '../../commands/spec/builtins.ts'
 import { type MCPConfig, parseMCPConfig } from '../../core/mcp/config.ts'
+import type { MachineHandle } from '../../machine/handle.ts'
 import { errorSummary } from '../../secrets/summary.ts'
 import { snakeToCamel } from '../../utils/normalize.ts'
 import { JOB_BUILTINS, KEYWORDS, NAMESPACE_COMMANDS, SHELL_NAMES } from '../lookup/constants.ts'
@@ -68,8 +69,12 @@ export function checkExposure(
  * and visible through `type -a`. Pinning a head word against that
  * belongs in the policy layer's `preCommand`, since it is a
  * per-deployment call rather than a property of the registry.
+ *
+ * `machines` holds the workspace's machines by name, for an MCP server
+ * whose command one of them runs; the workspace sets it.
  */
 export class ToolRegistry {
+  machines: ReadonlyMap<string, MachineHandle> = new Map()
   private invoked?: CLIInstall
   private readonly installs = new Map<string, CLIInstall | MCPInstall>()
   private readonly retiring = new Map<CLIInstall | MCPInstall, Promise<void>>()
@@ -163,7 +168,7 @@ export class ToolRegistry {
       name,
       cli: spec,
       config: validated,
-      accessor: spec.accessor(validated),
+      accessor: this.onMachine(spec.accessor(validated)),
       shellEnabled,
       ...(sourceName !== undefined && sourceName !== name ? { sourceName } : {}),
       activity: new Activity(),
@@ -196,13 +201,28 @@ export class ToolRegistry {
       name,
       source,
       config: validated,
-      accessor: new MCPAccessor(validated),
+      accessor: new MCPAccessor(validated, this.machineFor(validated)),
       activity: new Activity(),
       codeMode,
       mcp,
     }
     this.register(install)
     return install
+  }
+
+  /**
+   * The machine that runs an MCP server's command; null for a server reached
+   * by URL or a machine the workspace does not have.
+   */
+  machineFor(config: MCPConfig): MachineHandle | null {
+    if (typeof config.machine !== 'string') return null
+    return this.machines.get(config.machine) ?? null
+  }
+
+  /** `accessor`, given the machine its MCP server's command runs on. */
+  private onMachine(accessor: Accessor): Accessor {
+    if (accessor instanceof MCPAccessor) accessor.machine = this.machineFor(accessor.config)
+    return accessor
   }
 
   bySource(name: string): CLIInstall | MCPInstall | undefined {

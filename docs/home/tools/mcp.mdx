@@ -1,7 +1,7 @@
 ---
 title: "Connect an MCP Server"
 sidebarTitle: "MCP servers"
-description: "Register a Streamable HTTP MCP server once. Its tools become MCP tools, Code Mode functions and, optionally, a shell command, with bearer, header, basic or OAuth auth."
+description: "Register an MCP server once, by its Streamable HTTP URL or as a command a machine runs. Its tools become MCP tools, Code Mode functions and, optionally, a shell command, with bearer, header, basic or OAuth auth."
 icon: /images/mcp-icon.svg
 ---
 
@@ -80,6 +80,43 @@ is its shell command:
 </Tabs>
 
 A result's `mcp` field holds the server's whole answer.
+
+## Run a server on a machine
+
+Some MCP servers are a program that speaks MCP on its stdin and stdout
+rather than a URL. Give its command under `source.mcp` and name the
+[machine](/home/setup/machine/overview) that runs it:
+
+```yaml workspace.yaml
+mounts: {}
+machines:
+  sandbox: {provider: docker, container: my-sandbox, captures: []}
+tools:
+  everything:
+    source: {mcp: {command: npx, args: [-y, "@modelcontextprotocol/server-everything"]}}
+    machine: sandbox
+    expose: {cli: everything}
+```
+
+`everything echo --message hello` then prints `Echo: hello`.
+
+- `command` is the program, found on the machine's `PATH`, and `args`
+  its arguments, each passed as one word.
+- `machine` names an entry under `machines:`. The server never runs on
+  the host.
+- Mirage runs the command once to list the server's tools, and again on
+  the first call, keeping that copy for later calls until the tool is
+  removed or the workspace closes.
+- The machine must hold a program's stdin and stdout open: `docker`,
+  `e2b`, `cloudflare_container`, `ssh`, `kubernetes`, `smolvm`,
+  `apple_container` and `microsandbox` do; `boxd` and `daytona` do not.
+- A command takes no `config`. The server reads its credentials from the
+  machine's environment, and its traffic goes over the machine's network,
+  so the workspace's `network` setting does not apply to it.
+
+The SDKs take the same entry in `add_tools` (`addTools`).
+`register_mcp` (`registerMcp`) takes the command as its config:
+`{"command": "npx", "args": [...], "machine": "sandbox"}`.
 
 ## Authentication
 

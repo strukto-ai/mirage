@@ -23,6 +23,7 @@ import { ListingCheckStore } from '../../cache/index/ram.ts'
 import { KeyLock } from '../../cache/lock.ts'
 import { buildToolEntries, type ConfigHost, type ToolBlock } from '../../config.ts'
 import { buildCli as buildMcpCli, mcpSource } from '../../commands/cli/mcp/build.ts'
+import { parseMCPConfig } from '../../core/mcp/config.ts'
 import type { MCPSource } from '../../commands/cli/mcp/types.ts'
 import { CLI } from '../../commands/cli/types.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
@@ -566,6 +567,7 @@ export class Workspace {
       this.ids,
     )
     this.registry.diff = this.diffPool
+    this.registry.tools.machines = new Map(Object.entries(handles))
     this.registry.sessionProcesses = (session) => this.sessionProcesses(session)
     this.registry.fillEnv = (session, names) => this.fillTreeEnv(session, names)
     const stores = resolveControlStores(this.wsId, options)
@@ -1293,7 +1295,7 @@ export class Workspace {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
     const entries = await buildToolEntries(
       tools,
-      new Set(this.machineTable.handles().map((handle) => handle.name)),
+      this.registry.tools.machines,
       { ...this.declaredSources, ...options.secrets },
       this.network,
       this.toolHost(),
@@ -1359,7 +1361,10 @@ export class Workspace {
     checkSourceName(name)
     checkExposure(name, cli !== undefined, codeMode, mcp)
     if (cli === undefined) this.registry.tools.checkName(name, 'MCP server')
-    const source = await runWithNetwork(this.registry.network, () => mcpSource(config))
+    const validated = parseMCPConfig(config)
+    const source = await runWithNetwork(this.registry.network, () =>
+      mcpSource(validated, this.registry.tools.machineFor(validated)),
+    )
     if (cli !== undefined)
       return this.registerCli(cli, buildMcpCli({ ...source, server: name }), config, {
         codeMode,

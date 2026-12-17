@@ -52,6 +52,7 @@ from mirage.policy.profile import (
     VarsBlock,
     command_tree,
 )
+from mirage.runtime.table import split_machines
 from mirage.runtime.types import ScriptSource
 from mirage.secrets.config import EnvVar, SecretRef, SecretSource
 from mirage.secrets.errors import SecretsError
@@ -69,6 +70,7 @@ from mirage.workspace.store import (
     RedisWorkspaceStateStore,
 )
 from tests.fixtures.mcp_server import TOKEN, served_mcp
+from tests.fixtures.mcp_stdio import LocalMachine, stdio_server
 from tests.fixtures.openapi_server import SPEC as OPENAPI_SPEC
 from tests.fixtures.openapi_server import served_openapi
 
@@ -1039,6 +1041,28 @@ def test_sandbox_program_requires_explicit_code_mode():
         {"source": {"openapi": "api.yaml"}, "config": {"spec": "x"}},
         {"source": {"cli": "git"}, "expose": {"cli": "bad name"}},
         {"source": {"unknown": "x"}},
+        {"source": {"mcp": {"command": "server"}}},
+        {"source": {"mcp": {"command": "server"}}, "machine": "missing"},
+        {"source": {"mcp": {"command": "server"}}, "machine": "host"},
+        {
+            "source": {"mcp": {"command": "server"}},
+            "machine": "box",
+            "runtime": "monty",
+        },
+        {
+            "source": {"mcp": {"command": "server"}},
+            "machine": "box",
+            "config": {"auth": {"type": "bearer", "token": "t"}},
+        },
+        {"source": {"mcp": {"command": " "}}, "machine": "box"},
+        {
+            "source": {"mcp": {"command": "server", "env": {}}},
+            "machine": "box",
+        },
+        {
+            "source": {"mcp": {"command": "server", "args": "-v"}},
+            "machine": "box",
+        },
     ],
 )
 def test_bad_tool_is_rejected_before_discovery(block):
@@ -1052,6 +1076,22 @@ def test_bad_tool_is_rejected_before_discovery(block):
                 "tools": {"tool": block},
             }
         )
+
+
+@pytest.mark.asyncio
+async def test_an_mcp_command_is_listed_on_the_machine_it_names(tmp_path):
+    server = stdio_server(tmp_path)
+    machine = LocalMachine()
+    entries = await build_tool_entries(
+        {"local": {"source": {"mcp": server}, "machine": "box"}},
+        machines={"box": machine},
+        secrets={},
+        network=False,
+    )
+    source, settings = entries["local"][:2]
+    assert [tool.name for tool in source.tools] == ["shout"]
+    assert settings == {**server, "machine": "box"}
+    assert len(machine.commands) == 1
 
 
 @pytest.mark.asyncio
@@ -1083,10 +1123,13 @@ async def test_live_tools_use_named_machines_and_literal_values(tmp_path):
     for raw in ({}, tools, {"tool": {"source": {"cli": "git"}, "other": 1}}):
         with pytest.raises(ValueError):
             await build_tool_entries(
-                raw, machines=set(), secrets={}, network=True
+                raw, machines={}, secrets={}, network=True
             )
+    machines, _ = split_machines(
+        {"box": {"provider": "docker", "container": "box"}}
+    )
     entries = await build_tool_entries(
-        tools, machines={"box"}, secrets={}, network=True
+        tools, machines=machines, secrets={}, network=True
     )
     assert entries["reports"][0].program == "/opt/report"
     assert entries["reports"][2:] == (False, False, True, "sales")
@@ -2440,7 +2483,7 @@ async def test_live_discovery_uses_workspace_secrets_and_network(monkeypatch):
 
         async def discover(network):
             return await build_tool_entries(
-                tools, machines=set(), secrets=secrets, network=network
+                tools, machines={}, secrets=secrets, network=network
             )
 
         with pytest.raises(MCPToolsError):
