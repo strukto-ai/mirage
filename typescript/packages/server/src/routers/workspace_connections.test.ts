@@ -303,6 +303,21 @@ describe('workspace connections', () => {
     expect((await app.inject({ method: 'DELETE', url: CONNECTION })).statusCode).toBe(204)
   })
 
+  it('protects a live tool connection until the runner stops', async () => {
+    await addLiveReviews()
+    const duringStop = vi.fn(async () => {
+      expect(app.registry.visible('demo', null)).toBeNull()
+      await expectUsage('demo')
+      expect((await app.inject({ method: 'DELETE', url: CONNECTION })).statusCode).toBe(409)
+    })
+    app.registry.get('demo').beforeStop = duringStop
+    const stopped = await app.inject({ method: 'POST', url: WORKSPACE + '/stop' })
+    expect(stopped.statusCode, stopped.body).toBe(200)
+    expect(duringStop).toHaveBeenCalledOnce()
+    await expectUsage()
+    expect((await app.inject({ method: 'DELETE', url: CONNECTION })).statusCode).toBe(204)
+  })
+
   it.each([false, true])(
     'reconciles interrupted tool removal after commit = %s',
     async (committed) => {

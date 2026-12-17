@@ -136,7 +136,7 @@ async def test_worker_reservations_cover_both_orders_and_release_after_failure()
                 ):
                     async with second.changing_connections(["work"]):
                         pytest.fail("a reserved account was opened")
-        async with second.changing_connections(["work"]):
+        async with second.changing_connections(["work"], deleting=True):
             assert not await second.connection_usage(None)
 
 

@@ -319,6 +319,7 @@ class Programs {
 export class WorkspaceRegistry {
   readonly jobs = new RequestTable()
   private entries = new Map<string, WorkspaceEntry>()
+  private readonly stopping = new Set<WorkspaceEntry>()
   workerConnections?: WorkerConnections
   private readonly binding = new Map<string, number>()
   private readonly deletingConnections = new Set<string>()
@@ -552,9 +553,11 @@ export class WorkspaceRegistry {
    */
   visible(id: string, account: string | null): WorkspaceEntry | null {
     const entry = this.entries.get(id)
-    if (entry === undefined) return null
-    if (account === null) return this.accountsRequired ? null : entry
-    return entry.owner === account ? entry : null
+    return entry && this.visibleTo(entry, account) ? entry : null
+  }
+
+  private visibleTo(entry: WorkspaceEntry, account: string | null): boolean {
+    return account === null ? !this.accountsRequired : entry.owner === account
   }
 
   /**
@@ -622,18 +625,19 @@ export class WorkspaceRegistry {
   }
 
   private *liveConnections(account: string | null): Iterable<[string, string]> {
-    for (const [id, entry] of this.entries) {
-      if (this.visible(id, account) === null) continue
+    for (const entry of [...this.entries.values(), ...this.stopping]) {
+      if (!this.visibleTo(entry, account)) continue
       const names = new Set([...entry.mountConnections.values(), ...entry.toolConnections.values()])
-      for (const name of names) yield [name, id]
+      for (const name of names) yield [name, entry.id]
     }
   }
 
-  private async publishConnections(): Promise<void> {
+  private async publishConnections(reserving = false): Promise<void> {
     await this.workerConnections?.publish(
       this.binding.keys(),
       this.deletingConnections,
       this.liveConnections(null),
+      reserving,
     )
   }
 
@@ -656,7 +660,7 @@ export class WorkspaceRegistry {
     const workers = names.length && !this.accountsRequired ? this.workerConnections : undefined
     try {
       if (workers) {
-        await this.publishConnections()
+        await this.publishConnections(true)
         for (const peer of await workers.peers()) {
           if (
             names.some(
@@ -878,6 +882,7 @@ export class WorkspaceRegistry {
       if (entry.ephemeral) return this.remove(id)
       entry.acceptingJobs = false
       this.entries.delete(id)
+      this.stopping.add(entry)
       removal = this.shut(entry)
       this.removals.set(id, removal)
     }
@@ -889,6 +894,7 @@ export class WorkspaceRegistry {
     try {
       await stop(entry)
     } finally {
+      this.stopping.delete(entry)
       this.removals.delete(entry.id)
       if (this.entries.size === 0) this.startIdleTimer()
       if (entry.mountConnections.size || entry.toolConnections.size) await this.publishConnections()
@@ -916,6 +922,7 @@ export class WorkspaceRegistry {
       }
     }
     this.cancelIdleTimer()
+    await this.workerConnections?.close()
     await this.admissionPrograms.close()
   }
 

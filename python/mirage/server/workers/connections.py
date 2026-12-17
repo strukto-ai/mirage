@@ -13,12 +13,15 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import logging
 from collections.abc import Iterable
 from pathlib import Path
 from typing import TypedDict, cast
 
-from mirage.concurrency.limiter import settle
+from mirage.concurrency.limiter import owned_task, settle
 from mirage.workspace.record.disk import DiskRecordClient
+
+logger = logging.getLogger(__name__)
 
 
 class WorkerRecord(TypedDict):
@@ -43,6 +46,8 @@ class WorkerConnections:
         self._name = path.name
         self._records = DiskRecordClient(str(path.parent), "connections")
         self._writer = asyncio.Lock()
+        self._pending: WorkerRecord | None = None
+        self._retry: asyncio.Task[None] | None = None
 
     def discard(self) -> None:
         """Forget a dead worker's reservations and live clients."""
@@ -53,6 +58,8 @@ class WorkerConnections:
         binding: Iterable[str],
         deleting: Iterable[str],
         live: Iterable[tuple[str, str]],
+        *,
+        reserving: bool = False,
     ) -> None:
         """Publish only names, never credentials or workspace documents.
 
@@ -60,19 +67,75 @@ class WorkerConnections:
             binding (Iterable[str]): accounts being opened.
             deleting (Iterable[str]): accounts reserved for deletion.
             live (Iterable[tuple[str, str]]): account and workspace pairs.
+            reserving (bool): fail before any change if intent cannot be written.
         """
-        record = {
+        record: WorkerRecord = {
             "binding": list(binding),
             "deleting": list(deleting),
             "live": list(live),
         }
+
+        async def write() -> None:
+            async with self._writer:
+                if reserving:
+                    await self._records.put(self._name, dict(record))
+                    self._pending = None
+                    return
+                self._pending = record
+                for _ in range(2):
+                    if await self._flush():
+                        return
+                if self._retry is None:
+                    logger.warning(
+                        "worker connection usage is stale, retrying"
+                    )
+                    self._retry = asyncio.create_task(self._recover())
+
+        task = owned_task(write())
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            await settle(task)
+            raise
+
+    async def _flush(self) -> bool:
+        """Publish the latest committed snapshot while holding the writer lock."""
+        if self._pending is None:
+            return True
+        try:
+            await self._records.put(self._name, dict(self._pending))
+        except OSError:
+            logger.debug(
+                "could not publish worker connection usage", exc_info=True
+            )
+            return False
+        self._pending = None
+        return True
+
+    async def _recover(self) -> None:
+        """Retry without blocking newer snapshots or replaying an older one."""
+        delay = 1
+        try:
+            while self._pending is not None:
+                await asyncio.sleep(delay)
+                async with self._writer:
+                    if await self._flush():
+                        return
+                delay = min(delay * 2, 30)
+        finally:
+            self._retry = None
+
+    async def close(self) -> None:
+        """Stop retrying before the pool discards this worker's record."""
         async with self._writer:
-            write = asyncio.create_task(self._records.put(self._name, record))
+            task = self._retry
+            if task is not None:
+                task.cancel()
+        if task is not None:
             try:
-                await asyncio.shield(write)
+                await task
             except asyncio.CancelledError:
-                await settle(write)
-                raise
+                logger.debug("cancelled worker connection retry on shutdown")
 
     async def peers(self) -> list[WorkerRecord]:
         """Read other workers' most recently published records."""

@@ -175,9 +175,13 @@ describe('WorkerProxy', () => {
         }),
       true,
     )
-    await second.changingConnections(['work'], async () => {
-      expect(await second.connectionUsage(null)).toEqual(new Map())
-    })
+    await second.changingConnections(
+      ['work'],
+      async () => {
+        expect(await second.connectionUsage(null)).toEqual(new Map())
+      },
+      true,
+    )
   })
 
   it('puts each new workspace on a worker at random, and lists them all', async () => {

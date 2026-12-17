@@ -289,6 +289,25 @@ async def _add_live_reviews(client):
 
 
 @pytest.mark.asyncio
+async def test_live_tool_protects_connection_until_runner_stops(app, client):
+    await _add_live_reviews(client)
+    registry = app.state.registry
+    statuses = []
+
+    async def during_stop():
+        assert registry.visible("demo", None) is None
+        await _assert_usage(client, "demo")
+        statuses.append((await client.delete(CONNECTION)).status_code)
+
+    registry.get("demo").before_stop = during_stop
+    stopped = await client.post(f"{WORKSPACE}/stop")
+    assert stopped.status_code == 200, stopped.text
+    assert statuses == [409]
+    await _assert_usage(client)
+    assert (await client.delete(CONNECTION)).status_code == 204
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("committed", [False, True])
 async def test_cancelled_removal_tracks_the_install(
     app, client, monkeypatch, committed

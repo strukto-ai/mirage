@@ -14,7 +14,10 @@
 
 import { rmSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 import { DiskRecordClient } from '@struktoai/mirage-node/workspace/record/disk'
+
+const logger = getLogger('mirage.server.workers.connections')
 
 interface WorkerRecord extends Record<string, unknown> {
   binding: string[]
@@ -32,6 +35,8 @@ export class WorkerConnections {
   private readonly name: string
   private readonly records: DiskRecordClient
   private writer = Promise.resolve()
+  private pending: WorkerRecord | undefined
+  private retry: ReturnType<typeof setTimeout> | undefined
 
   constructor(socket: string) {
     this.name = basename(socket)
@@ -48,11 +53,60 @@ export class WorkerConnections {
     binding: Iterable<string>,
     deleting: Iterable<string>,
     live: Iterable<[string, string]>,
+    reserving = false,
   ): Promise<void> {
     const record = { binding: [...binding], deleting: [...deleting], live: [...live] }
-    const write = () => this.records.put(this.name, record)
+    const write = async () => {
+      if (reserving) {
+        await this.records.put(this.name, record)
+        this.pending = undefined
+        return
+      }
+      this.pending = record
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (await this.flush()) return
+      }
+      if (!this.retry) {
+        logger.warn?.('worker connection usage is stale, retrying')
+        this.recover(1000)
+      }
+    }
     this.writer = this.writer.then(write, write)
     await this.writer
+  }
+
+  /** Publish the latest committed snapshot on the serialized writer. */
+  private async flush(): Promise<boolean> {
+    if (!this.pending) return true
+    try {
+      await this.records.put(this.name, this.pending)
+    } catch (error) {
+      logger.debug?.('could not publish worker connection usage', error)
+      return false
+    }
+    this.pending = undefined
+    return true
+  }
+
+  /** Retry without blocking newer snapshots or replaying an older one. */
+  private recover(delay: number): void {
+    this.retry = setTimeout(() => {
+      const retry = async () => {
+        this.retry = undefined
+        if (!(await this.flush())) this.recover(Math.min(delay * 2, 30000))
+      }
+      this.writer = this.writer.then(retry, retry)
+    }, delay)
+    this.retry.unref()
+  }
+
+  /** Stop retrying before the pool discards this worker's record. */
+  async close(): Promise<void> {
+    await this.writer.catch((error: unknown) => {
+      logger.debug?.('worker connection writer failed before close', error)
+    })
+    clearTimeout(this.retry)
+    this.retry = undefined
   }
 
   /** Other workers' most recently published records. */

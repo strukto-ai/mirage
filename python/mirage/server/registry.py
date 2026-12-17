@@ -22,6 +22,7 @@ from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from enum import StrEnum
+from itertools import chain
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -441,6 +442,7 @@ class WorkspaceRegistry:
                 may set, which every create, clone and load is held to.
         """
         self._entries: dict[str, WorkspaceEntry] = {}
+        self._stopping: set[WorkspaceEntry] = set()
         self.worker_connections: WorkerConnections | None = None
         self._binding: Counter[str] = Counter()
         self._deleting_connections: set[str] = set()
@@ -696,9 +698,12 @@ class WorkspaceRegistry:
         entry = self._entries.get(workspace_id)
         if entry is None:
             return None
+        return entry if self._visible_to(entry, account) else None
+
+    def _visible_to(self, entry: WorkspaceEntry, account: str | None) -> bool:
         if account is None:
-            return None if self.accounts_required else entry
-        return entry if entry.owner == account else None
+            return not self.accounts_required
+        return entry.owner == account
 
     async def allows(
         self, workspace_id: str, account: str | None, at: float
@@ -818,19 +823,20 @@ class WorkspaceRegistry:
     def _live_connections(
         self, account: str | None
     ) -> Iterable[tuple[str, str]]:
-        for wid, entry in self._entries.items():
-            if self.visible(wid, account) is not None:
+        for entry in chain(self._entries.values(), self._stopping):
+            if self._visible_to(entry, account):
                 for ref in set(entry.mount_connections.values()).union(
                     entry.tool_connections.values()
                 ):
-                    yield ref, wid
+                    yield ref, entry.id
 
-    async def _publish_connections(self) -> None:
+    async def _publish_connections(self, *, reserving: bool = False) -> None:
         if self.worker_connections is not None:
             await self.worker_connections.publish(
                 self._binding,
                 self._deleting_connections,
                 self._live_connections(None),
+                reserving=reserving,
             )
 
     @asynccontextmanager
@@ -860,7 +866,7 @@ class WorkspaceRegistry:
         )
         try:
             if workers is not None:
-                await self._publish_connections()
+                await self._publish_connections(reserving=True)
                 for peer in await workers.peers():
                     if any(
                         name in peer["deleting"]
@@ -1164,6 +1170,7 @@ class WorkspaceRegistry:
         removal = self._removals.get(workspace_id)
         if removal is None:
             entry = self._entries.pop(workspace_id)
+            self._stopping.add(entry)
             entry.accepting_jobs = False
             removal = asyncio.create_task(self._stop_kept(entry))
             self._removals[workspace_id] = removal
@@ -1178,6 +1185,7 @@ class WorkspaceRegistry:
         try:
             await _stop(entry, self.jobs)
         finally:
+            self._stopping.remove(entry)
             del self._removals[entry.id]
             if not self._entries:
                 self._start_idle_timer()
@@ -1200,6 +1208,8 @@ class WorkspaceRegistry:
             except Exception:
                 logger.exception("error stopping runner for %s", wid)
         self._cancel_idle_timer()
+        if self.worker_connections is not None:
+            await self.worker_connections.close()
         await self._admission_programs.close()
 
     def _exit_when_idle(self) -> None:
