@@ -157,4 +157,37 @@ describe('langfuse stat of a trace the bounded listing left out', () => {
       code: 'ENOENT',
     })
   })
+
+  it('dates a session trace by its latest root in that session', async () => {
+    // A trace with roots in two sessions is dated, under each session, by its
+    // latest root there: the roots that session's listing holds.
+    const transport = new StaticTransport({
+      '/api/public/v2/observations?traceId=t1': {
+        data: [
+          {
+            id: 'first',
+            traceId: 't1',
+            sessionId: 's1',
+            isRootObservation: true,
+            startTime: '2026-12-01T09:00:00Z',
+          },
+          {
+            id: 'second',
+            traceId: 't1',
+            sessionId: 's2',
+            isRootObservation: true,
+            startTime: '2026-12-01T10:00:00Z',
+          },
+        ],
+      },
+    })
+    const mounted = accessor(transport)
+    expect((await mountedStat(mounted, '/sessions/s1/t1.json')).modified).toBe(
+      '2026-12-01T09:00:00Z',
+    )
+    expect((await mountedStat(mounted, '/sessions/s2/t1.json')).modified).toBe(
+      '2026-12-01T10:00:00Z',
+    )
+    expect((await mountedStat(mounted, '/traces/t1.json')).modified).toBe('2026-12-01T10:00:00Z')
+  })
 })

@@ -701,15 +701,41 @@ export function pythonFunctions(
   return result
 }
 
+const MAX_DEPTH = 100
+
+/**
+ * `text` read as the JSON it holds, else `text` itself. A reply nesting
+ * deeper than MAX_DEPTH levels stays text: a runtime's bridge encodes a value
+ * a frame or more a level, and text crosses any.
+ */
 function parsed(text: string): JsonValue {
   const start = text.replace(/^[ \t\n\r]+/, '')
   if (!start.startsWith('{') && !start.startsWith('[')) return text
+  let value: JsonValue
   try {
-    return JSON.parse(text) as JsonValue
+    value = JSON.parse(text) as JsonValue
   } catch (error) {
     logger.debug?.('a function answered text that opens like JSON and is not', error)
     return text
   }
+  if (deeper(value, MAX_DEPTH)) {
+    logger.debug?.(`a function answered JSON nested past ${String(MAX_DEPTH)} levels`)
+    return text
+  }
+  return value
+}
+
+/** Whether `value` nests objects and lists more than `limit` deep, walked without recursion. */
+function deeper(value: JsonValue, limit: number): boolean {
+  const stack: [JsonValue, number][] = [[value, 1]]
+  for (let top = stack.pop(); top !== undefined; top = stack.pop()) {
+    const [node, level] = top
+    const children = Array.isArray(node) ? node : isRecord(node) ? Object.values(node) : null
+    if (children === null) continue
+    if (level > limit) return true
+    for (const child of children) stack.push([child, level + 1])
+  }
+  return false
 }
 
 /**
@@ -756,19 +782,68 @@ function allowSetDuplicates(schema: JsonValue): void {
 /**
  * `schema` with each required property that has a default made optional, as
  * its command makes it: a call that leaves it out gets the default the
- * server applies, as Langfuse's MCP applies `limit`'s. The schema is read
- * flattened, as the command reads it, so a property under `allOf` or
- * behind a `$ref` counts too; one with nothing to relax stays as it was.
+ * server applies, as Langfuse's MCP applies `limit`'s. Which properties have
+ * one is read flattened, as the command reads it, so a property under
+ * `allOf` or behind a `$ref` counts too; each is then dropped from the
+ * `required` of every schema that makes up the object, in a copy, so every
+ * other constraint and reference stays as the server wrote it.
  */
 function optionalDefaults(schema: Record<string, JsonValue>): Record<string, JsonValue> {
   const flat = flattened(schema)
   const { required, properties } = flat
   if (!Array.isArray(required) || !isRecord(properties)) return schema
-  const kept = required.filter((key) => {
-    const prop = typeof key === 'string' ? properties[key] : undefined
-    return !(isRecord(prop) && Object.hasOwn(prop, 'default'))
-  })
-  return kept.length === required.length ? schema : { ...flat, required: kept }
+  const relaxed = new Set(
+    required.filter((key): key is string => {
+      const prop = typeof key === 'string' ? properties[key] : undefined
+      return isRecord(prop) && Object.hasOwn(prop, 'default')
+    }),
+  )
+  if (relaxed.size === 0) return schema
+  const copied = structuredClone(schema)
+  for (const part of composing(copied)) {
+    const wanted = part.required
+    if (Array.isArray(wanted))
+      part.required = wanted.filter((key) => typeof key !== 'string' || !relaxed.has(key))
+  }
+  return copied
+}
+
+/**
+ * The schemas that make up `root`'s object, as `flattened` merges them:
+ * itself, each `allOf` member and each local `$ref` target among them.
+ */
+function composing(root: Record<string, JsonValue>): Record<string, JsonValue>[] {
+  const found: Record<string, JsonValue>[] = []
+  const seen = new Set<Record<string, JsonValue>>()
+  const stack = [root]
+  for (let part = stack.pop(); part !== undefined; part = stack.pop()) {
+    if (seen.has(part)) continue
+    seen.add(part)
+    found.push(part)
+    const target = typeof part.$ref === 'string' ? local(root, part.$ref) : undefined
+    if (isRecord(target)) stack.push(target)
+    const members = part.allOf
+    if (Array.isArray(members))
+      for (const member of members) if (isRecord(member)) stack.push(member)
+  }
+  return found
+}
+
+/**
+ * The node a local JSON pointer such as `#/$defs/Page` names in `root`,
+ * array indices included; undefined when it names none.
+ */
+function local(root: JsonValue, ref: string): JsonValue | undefined {
+  if (!ref.startsWith('#')) return undefined
+  let node: JsonValue | undefined = root
+  for (const raw of ref.slice(1).split('/').slice(1)) {
+    const step = raw.replaceAll('~1', '/').replaceAll('~0', '~')
+    if (isRecord(node) && Object.hasOwn(node, step)) node = node[step]
+    else if (Array.isArray(node) && /^\d+$/.test(step) && Number(step) < node.length)
+      node = node[Number(step)]
+    else return undefined
+  }
+  return node
 }
 
 /** Validate structured inputs before dispatch or conversion to flags. */

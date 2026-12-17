@@ -675,6 +675,45 @@ async def test_a_function_leaves_out_a_required_argument_with_a_default(
             await ws.close()
 
 
+@pytest.mark.asyncio
+async def test_relaxing_a_default_keeps_the_schemas_other_rules() -> None:
+    """Only ``required`` changes: a branch's ``minProperties`` still
+    holds, and a ``$ref`` into the branch still resolves."""
+    bounded = types.Tool(
+        name="bounded",
+        input_schema={
+            "type": "object",
+            "allOf": [{**PAGED, "minProperties": 2}],
+        },
+    )
+    linked = types.Tool(
+        name="linked",
+        input_schema={
+            "type": "object",
+            "allOf": [PAGED],
+            "properties": {"other": {"$ref": "#/allOf/0/properties/limit"}},
+        },
+    )
+    async with served_mcp([*TOOLS, bounded, linked]) as mcp:
+        ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+        try:
+            await ws.register_mcp("fruit", mcp.bearer_config())
+            result = await ws.tools.code_execute(
+                "monty",
+                "\n".join(
+                    [
+                        'print((await bounded(limit=5))["isError"])',
+                        'print((await bounded(limit=5, extra=1))["isError"])',
+                        'print((await linked(limit=5, other=6))["isError"])',
+                        'print((await linked())["isError"])',
+                    ]
+                ),
+            )
+            assert result.text == "True\nFalse\nFalse\nFalse\n"
+        finally:
+            await ws.close()
+
+
 class NativePolicy(Policy):
     async def pre_execute(self, ctx: RouteContext) -> Ask | Deny | None:
         tool = ctx.commands[0].program[-1]
@@ -1411,7 +1450,9 @@ async def test_codex_reads_an_object_printed_after_whitespace() -> None:
 @pytest.mark.asyncio
 async def test_codex_keeps_a_reply_too_deep_to_read_as_its_text() -> None:
     """A JSON reader can give up on deep nesting (Python's past its
-    recursion limit); the call still succeeded, so it answers the text."""
+    recursion limit), and a runtime's bridge encodes a value a frame or
+    more a level; the call still succeeded, so past 100 levels it answers
+    the text."""
     ack = functions_of(CLIInstall("pager", PAGER))[0]
     deep = "[" * 5000 + "]" * 5000
     shell = _shell_of(0, deep + "\n", "")
@@ -1419,6 +1460,13 @@ async def test_codex_keeps_a_reply_too_deep_to_read_as_its_text() -> None:
         "content": [{"type": "text", "text": deep}],
         "isError": False,
     }
+    for depth, structured in ((100, True), (101, False)):
+        nested = '{"a": ' * depth + "1" + "}" * depth
+        reply = _shell_of(0, nested + "\n", "")
+        result = await call_function(ack, GIVEN, reply, "codex")
+        assert isinstance(result, dict)
+        assert ("structuredContent" in result) is structured
+        assert result["content"] == [{"type": "text", "text": nested}]
 
 
 PROGRAM = """

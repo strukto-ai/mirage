@@ -31,6 +31,7 @@ import '../../clis/slack.ts'
 import '../../clis/trello.ts'
 import '../../clis/tvly.ts'
 import { NOOPAccessor } from '../../accessor/base.ts'
+import { isRecord } from '../../utils/records.ts'
 import { TOOLS, bearerConfig, servedMcp } from '../../../tests/fixtures/mcp_server.ts'
 import { SPEC as OPENAPI_SPEC, servedOpenapi } from '../../../tests/fixtures/openapi_server.ts'
 import { functionsCli } from '../../commands/cli/functions/build.ts'
@@ -510,6 +511,42 @@ exit()
         'r = await page()\nprint(r["isError"], r["content"][0]["text"])',
       )
       expect(result.content[0]?.text).toBe('False {}\n')
+    } finally {
+      await ws.close()
+      await mcp.close()
+    }
+  })
+
+  it("keeps the schema's other rules when relaxing a default", async () => {
+    // Only `required` changes: a branch's minProperties still holds, and a
+    // $ref into the branch still resolves.
+    const bounded: (typeof TOOLS)[number]['inputSchema'] = {
+      type: 'object',
+      allOf: [{ ...paged, minProperties: 2 }],
+    }
+    const linked: (typeof TOOLS)[number]['inputSchema'] = {
+      type: 'object',
+      allOf: [paged],
+      properties: { other: { $ref: '#/allOf/0/properties/limit' } },
+    }
+    const mcp = await servedMcp([
+      ...TOOLS,
+      { name: 'bounded', inputSchema: bounded },
+      { name: 'linked', inputSchema: linked },
+    ])
+    const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })
+    try {
+      await ws.registerMcp('fruit', bearerConfig(mcp))
+      const result = await ws.tools.codeExecute(
+        'monty',
+        [
+          'print((await bounded(limit=5))["isError"])',
+          'print((await bounded(limit=5, extra=1))["isError"])',
+          'print((await linked(limit=5, other=6))["isError"])',
+          'print((await linked())["isError"])',
+        ].join('\n'),
+      )
+      expect(result.content[0]?.text).toBe('True\nFalse\nFalse\nFalse\n')
     } finally {
       await ws.close()
       await mcp.close()
@@ -1239,7 +1276,8 @@ describe('callFunction', () => {
 
   it('keeps a reply too deep to read as its text, as Codex does', async () => {
     // A JSON reader can give up on deep nesting (Python's past its recursion
-    // limit); the call still succeeded, so it answers the text.
+    // limit), and a runtime's bridge encodes a value a frame or more a level;
+    // the call still succeeded, so past 100 levels it answers the text.
     if (ack === undefined) throw new Error('no function')
     const given = { incident_id: 'INC-1', by: 'sam' }
     const deep = '['.repeat(5000) + ']'.repeat(5000)
@@ -1247,6 +1285,15 @@ describe('callFunction', () => {
       content: [{ type: 'text', text: deep }],
       isError: false,
     })
+    for (const [depth, structured] of [
+      [100, true],
+      [101, false],
+    ] as const) {
+      const nested = '{"a": '.repeat(depth) + '1' + '}'.repeat(depth)
+      const result = await callFunction(ack, given, shellOf(0, `${nested}\n`, ''), 'codex')
+      expect(isRecord(result) && Object.hasOwn(result, 'structuredContent')).toBe(structured)
+      expect(isRecord(result) ? result.content : null).toEqual([{ type: 'text', text: nested }])
+    }
   })
 })
 

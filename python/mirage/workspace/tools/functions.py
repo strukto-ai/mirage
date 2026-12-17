@@ -818,7 +818,17 @@ def python_functions(
     return result
 
 
+_MAX_DEPTH = 100
+
+
 def _parsed(text: str) -> JsonValue:
+    """``text`` read as the JSON it holds, else ``text`` itself. A reply
+    nesting deeper than ``_MAX_DEPTH`` levels stays text: a runtime's
+    bridge encodes a value a frame or more a level, and text crosses any.
+
+    Args:
+        text (str): what a function's line printed.
+    """
     if text.lstrip(" \t\n\r")[:1] not in ("{", "["):
         return text
     try:
@@ -829,7 +839,30 @@ def _parsed(text: str) -> JsonValue:
             error,
         )
         return text
+    if _deeper(value, _MAX_DEPTH):
+        logger.debug(
+            "a function answered JSON nested past %d levels", _MAX_DEPTH
+        )
+        return text
     return value
+
+
+def _deeper(value: JsonValue, limit: int) -> bool:
+    """Whether ``value`` nests objects and lists more than ``limit``
+    deep, walked without recursion."""
+    stack: list[tuple[JsonValue, int]] = [(value, 1)]
+    while stack:
+        node, level = stack.pop()
+        if isinstance(node, dict):
+            children: list[JsonValue] = list(node.values())
+        elif isinstance(node, list):
+            children = node
+        else:
+            continue
+        if level > limit:
+            return True
+        stack.extend((child, level + 1) for child in children)
+    return False
 
 
 def _no_constant(name: str) -> JsonValue:
@@ -899,9 +932,11 @@ def _optional_defaults(
     """``schema`` with each required property that has a default made
     optional, as its command makes it: a call that leaves it out gets the
     default the server applies, as Langfuse's MCP applies ``limit``'s.
-    The schema is read ``flattened``, as the command reads it, so a
-    property under ``allOf`` or behind a ``$ref`` counts too; one with
-    nothing to relax stays as it was.
+    Which properties have one is read ``flattened``, as the command reads
+    it, so a property under ``allOf`` or behind a ``$ref`` counts too;
+    each is then dropped from the ``required`` of every schema that makes
+    up the object, in a copy, so every other constraint and reference
+    stays as the server wrote it.
 
     Args:
         schema (Mapping[str, JsonValue]): a tool's input schema.
@@ -911,14 +946,68 @@ def _optional_defaults(
     properties = flat.get("properties")
     if not isinstance(required, list) or not isinstance(properties, dict):
         return schema
-    kept: list[JsonValue] = []
+    relaxed: set[str] = set()
     for key in required:
         prop = properties.get(key) if isinstance(key, str) else None
-        if not (isinstance(prop, dict) and "default" in prop):
-            kept.append(key)
-    if len(kept) == len(required):
+        if (
+            isinstance(key, str)
+            and isinstance(prop, dict)
+            and "default" in prop
+        ):
+            relaxed.add(key)
+    if not relaxed:
         return schema
-    return {**flat, "required": kept}
+    copied = copy.deepcopy(dict(schema))
+    for part in _composing(copied):
+        wanted = part.get("required")
+        if isinstance(wanted, list):
+            part["required"] = [key for key in wanted if key not in relaxed]
+    return copied
+
+
+def _composing(root: dict[str, JsonValue]) -> list[dict[str, JsonValue]]:
+    """The schemas that make up ``root``'s object, as ``flattened`` merges
+    them: itself, each ``allOf`` member and each local ``$ref`` target
+    among them."""
+    found: list[dict[str, JsonValue]] = []
+    seen: set[int] = set()
+    stack = [root]
+    while stack:
+        part = stack.pop()
+        if id(part) in seen:
+            continue
+        seen.add(id(part))
+        found.append(part)
+        ref = part.get("$ref")
+        target = _local(root, ref) if isinstance(ref, str) else None
+        if isinstance(target, dict):
+            stack.append(target)
+        members = part.get("allOf")
+        if isinstance(members, list):
+            stack.extend(m for m in members if isinstance(m, dict))
+    return found
+
+
+def _local(root: JsonValue, ref: str) -> JsonValue:
+    """The node a local JSON pointer such as ``#/$defs/Page`` names in
+    ``root``, array indices included; None when it names none."""
+    if not ref.startswith("#"):
+        return None
+    node = root
+    for raw in ref[1:].split("/")[1:]:
+        step = raw.replace("~1", "/").replace("~0", "~")
+        if isinstance(node, dict) and step in node:
+            node = node[step]
+        elif (
+            isinstance(node, list)
+            and step.isascii()
+            and step.isdigit()
+            and int(step) < len(node)
+        ):
+            node = node[int(step)]
+        else:
+            return None
+    return node
 
 
 def _validate_arguments(
