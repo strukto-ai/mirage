@@ -855,7 +855,11 @@ function local(root: JsonValue, ref: string): JsonValue | undefined {
   return node
 }
 
-/** Validate structured inputs before dispatch or conversion to flags. */
+/**
+ * Validate structured inputs before dispatch or conversion to flags, against
+ * the server's own schema for an MCP tool, whose command may read a
+ * flattened one.
+ */
 async function validateArguments(
   one: ToolFunction,
   given: Readonly<Record<string, JsonValue>>,
@@ -870,7 +874,7 @@ async function validateArguments(
     await import('@modelcontextprotocol/client/validators/cf-worker')
   let valid
   try {
-    const schema = optionalDefaults(structuredClone(one.inputSchema))
+    const schema = optionalDefaults(structuredClone(one.tool?.inputSchema ?? one.inputSchema))
     if (one.pythonContainers) allowSetDuplicates(schema)
     const check = new CfWorkerJsonSchemaValidator().getValidator(schema as JsonSchemaType)
     valid = check(given).valid

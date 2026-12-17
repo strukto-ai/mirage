@@ -1452,6 +1452,43 @@ async def test_codex_answers_an_mcp_result_for_a_failure_too() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_shell_command_tool_is_checked_against_the_servers_schema() -> (
+    None
+):
+    """A tool with a shell command reads a flattened schema for its
+    flags, but its call is checked against the server's own, so a
+    branch's ``minProperties`` still holds."""
+    cli = build_cli(
+        MCPSource(
+            title="Paged",
+            tools=(
+                MCPTool(
+                    name="bounded",
+                    description="Read a bounded page.",
+                    input_schema={
+                        "type": "object",
+                        "allOf": [{**PAGED, "minProperties": 2}],
+                    },
+                    annotations={},
+                ),
+            ),
+        )
+    )
+    [bounded] = functions_of(CLIInstall("paged", cli))
+    ran = _shell_of(0, "read\n", "")
+    assert await call_function(bounded, {"limit": 5}, ran, "codex") == {
+        "content": [
+            {
+                "type": "text",
+                "text": "paged bounded: arguments do not match the input "
+                "schema",
+            }
+        ],
+        "isError": True,
+    }
+
+
+@pytest.mark.asyncio
 async def test_codex_reads_an_object_printed_after_whitespace() -> None:
     ack = functions_of(CLIInstall("pager", PAGER))[0]
     padded = _shell_of(0, '  \n{"a": 1}\n', "")
