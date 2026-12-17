@@ -20,7 +20,9 @@ import { expect, it } from 'vitest'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { MountMode, PathSpec } from '../../../../types.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
+import { GITLINK_MODE } from './constants.ts'
 import { GIT } from './index.ts'
+import { filePatch } from './patch.ts'
 import { Abbreviator, addShallow, openRepo, uniqueWidth } from './repo.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 
@@ -227,6 +229,46 @@ it('cuts only ids it learned, and the null id and a whole id without reading', a
     expect(() => ids.cut(head, 7)).toThrow(/before learning/)
     await ids.learn([head])
     expect(ids.cut(head, 7)).toBe(head.slice(0, 7))
+  } finally {
+    await ws.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// A submodule whose commit id clashes, with changes of its own: the index line
+// lengthens the commit's id as git does, without the `-dirty` the work tree adds.
+it('lengthens a dirty gitlink id without its suffix', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'mirage-abbrev-'))
+  const ws = new Workspace({ '/repo': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    native(root, ['init', '-q', '-b', 'main'])
+    CLASHING.forEach((text, index) => {
+      writeFileSync(join(root, `f${String(index)}`), text)
+    })
+    native(root, ['add', '.'])
+    native(root, ['commit', '-q', '-m', 'clashing'])
+    const first = native(root, ['hash-object', 'f0']).trim()
+    const second = native(root, ['hash-object', 'f1']).trim()
+    await load(ws, root)
+    const top = PathSpec.fromStrPath('/repo')
+    const repo = await openRepo(ws.vfs, {
+      gitdir: top.join('.git'),
+      commondir: top.join('.git'),
+      worktree: top,
+      mountRoot: top,
+    })
+    const patch = await filePatch(
+      repo,
+      new Abbreviator(repo),
+      'sub',
+      'sub',
+      { mode: GITLINK_MODE, oid: first },
+      { mode: GITLINK_MODE, oid: `${second}-dirty` },
+      null,
+      7,
+    )
+    expect(patch).toContain(`index ${first.slice(0, 8)}..${second.slice(0, 8)} 160000\n`)
+    expect(patch).toContain(`+Subproject commit ${second}-dirty\n`)
   } finally {
     await ws.close()
     rmSync(root, { recursive: true, force: true })

@@ -256,36 +256,59 @@ class Abbreviator:
     packed, shares the prefix.
 
     A command learns the ids it is about to print, which reads each
-    fanout bucket they fall in once, and then cuts them without reading
-    anything. Learning reads the object store, so it runs where the
-    command's other store reads do, off the event loop. The null id,
-    which names no object, prints as zeros at the width.
+    fanout bucket they fall in once (``ids_under``), and then cuts them
+    without reading anything. The null id, which names no object,
+    prints as zeros at the width.
     """
 
     def __init__(self, repo: BaseRepo) -> None:
         self._repo = repo
         self._buckets: dict[str, list[str]] = {}
 
-    def learn(self, oids: Iterable[bytes | str]) -> "Abbreviator":
+    async def learn(self, oids: Iterable[bytes | str]) -> "Abbreviator":
         """Read the buckets of ``oids`` not read yet.
 
         Args:
             oids (Iterable[bytes | str]): hex ids.
         """
-        for oid in oids:
-            text = oid.decode() if isinstance(oid, bytes) else oid
-            fanout = text[:FANOUT_LEN]
-            if not _names(text) or fanout in self._buckets:
-                continue
+        for fanout in self._unread(oids):
+            self._buckets[fanout] = await ids_under(self._repo, fanout)
+        return self
+
+    def learn_blocking(self, oids: Iterable[bytes | str]) -> "Abbreviator":
+        """``learn`` for a renderer already off the loop, whose dulwich
+        reads all wait on it: through the store's own listing.
+
+        Args:
+            oids (Iterable[bytes | str]): hex ids.
+        """
+        store = self._repo.object_store
+        for fanout in self._unread(oids):
             self._buckets[fanout] = sorted(
                 {
                     found.decode()
-                    for found in self._repo.object_store.iter_prefix(
-                        fanout.encode()
-                    )
+                    for found in store.iter_prefix(fanout.encode())
                 }
             )
         return self
+
+    def _unread(self, oids: Iterable[bytes | str]) -> list[str]:
+        """The fanout buckets of ``oids`` not read yet, once each.
+
+        Args:
+            oids (Iterable[bytes | str]): hex ids.
+        """
+        fanouts: list[str] = []
+        for oid in oids:
+            text = oid.decode() if isinstance(oid, bytes) else oid
+            fanout = text[:FANOUT_LEN]
+            if (
+                _names(text)
+                and fanout not in self._buckets
+                and fanout not in fanouts
+            ):
+                fanouts.append(fanout)
+        return fanouts
 
     def width(self, oid: bytes | str, width: int) -> int:
         """How many digits ``oid`` prints with at ``width``.
@@ -316,13 +339,25 @@ class Abbreviator:
         return text[: self.width(text, width)]
 
 
-def short_id(repo: BaseRepo, oid: bytes | str, width: int) -> str:
-    """One id as git prints it at ``width`` (``Abbreviator``), read off
-    the event loop.
+async def ids_under(repo: BaseRepo, fanout: str) -> list[str]:
+    """Every id, loose or packed, under a two-digit fanout prefix,
+    sorted, which is what widening abbreviated ids needs.
+
+    Args:
+        repo (BaseRepo): the opened repository.
+        fanout (str): two lowercase hex digits.
+    """
+    store = repo.object_store
+    assert isinstance(store, VfsObjectStore)
+    return [oid.decode() for oid in await store.ids_under(fanout)]
+
+
+async def short_id(repo: BaseRepo, oid: bytes | str, width: int) -> str:
+    """One id as git prints it at ``width`` (``Abbreviator``).
 
     Args:
         repo (BaseRepo): the opened repository.
         oid (bytes | str): the hex id.
         width (int): the width asked for.
     """
-    return Abbreviator(repo).learn([oid]).cut(oid, width)
+    return (await Abbreviator(repo).learn([oid])).cut(oid, width)

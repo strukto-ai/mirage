@@ -52,7 +52,6 @@ from mirage.commands.cli.builtin.git.repo import (
     Abbreviator,
     Repo,
     config_bool,
-    short_id,
 )
 from mirage.commands.cli.builtin.git.revparse import (
     refs_named,
@@ -529,7 +528,8 @@ def _detached_label(repo: BaseRepo, target: str, moved: bytes) -> str:
             return (
                 found[0].removeprefix(TAG_PREFIX).removeprefix(REMOTE_PREFIX)
             )
-    return short_id(repo, moved, abbrev_for(repo))
+    ids = Abbreviator(repo).learn_blocking([moved])
+    return ids.cut(moved, abbrev_for(repo))
 
 
 async def detached_line(repo: Repo, head: HeadRef) -> str:
@@ -591,7 +591,7 @@ def head_ref(table: Mapping[str, str]) -> str | None:
     return None
 
 
-def unique_abbreviations(
+async def unique_abbreviations(
     repo: BaseRepo, widths: Mapping[str, int]
 ) -> dict[str, int]:
     """Widen requested prefixes against loose and packed objects, including
@@ -605,7 +605,7 @@ def unique_abbreviations(
         repo (BaseRepo): the opened repository.
         widths (Mapping[str, int]): the smallest requested width per id.
     """
-    ids = Abbreviator(repo).learn(widths)
+    ids = await Abbreviator(repo).learn(widths)
     return {oid: ids.width(oid, width) for oid, width in widths.items()}
 
 
@@ -692,9 +692,7 @@ async def ref_listing(
     if widths:
         ctx = replace(
             ctx,
-            abbreviations=await asyncio.to_thread(
-                unique_abbreviations, repo, widths
-            ),
+            abbreviations=await unique_abbreviations(repo, widths),
         )
     return items, ctx, errors
 

@@ -60,18 +60,29 @@ def blob_data(repo: BaseRepo, entry: tuple[int, bytes] | None) -> bytes:
     return obj.data
 
 
+def entry_id(entry: tuple[int, bytes] | None) -> bytes:
+    """The object id an entry's side names: zeros for a missing side, and
+    a gitlink's commit without the ``-dirty`` its work tree adds.
+
+    Args:
+        entry (tuple[int, bytes] | None): the (mode, id) pair or None.
+    """
+    return entry[1].removesuffix(b"-dirty") if entry else b"0" * OID_HEX
+
+
 def short_oid(entry: tuple[int, bytes] | None, width: int, cut: Cut) -> str:
-    """An entry's object id cut to ``width``, zeros for a missing side.
+    """An entry's object id (``entry_id``) cut to ``width``.
 
     Args:
         entry (tuple[int, bytes] | None): the (mode, id) pair or None.
         width (int): how many hex digits to keep.
     """
-    return cut(entry[1] if entry else b"0" * OID_HEX, width)
+    return cut(entry_id(entry), width)
 
 
 def file_patch(
     repo: BaseRepo,
+    ids: Abbreviator,
     name: str,
     origin: str,
     old: tuple[int, bytes] | None,
@@ -94,6 +105,8 @@ def file_patch(
 
     Args:
         repo (BaseRepo): repository to read blobs from.
+        ids (Abbreviator): the command's abbreviations, shared by
+            everything it prints.
         name (str): the destination path, surrogate-escaped.
         origin (str): the source path, surrogate-escaped.
         old (tuple[int, bytes] | None): the source (mode, id), None
@@ -121,9 +134,9 @@ def file_patch(
             prefixes,
             ignore,
         )
-        return file_patch(repo, name, origin, old, None, *rest) + file_patch(
-            repo, name, origin, None, new, *rest
-        )
+        return file_patch(
+            repo, ids, name, origin, old, None, *rest
+        ) + file_patch(repo, ids, name, origin, None, new, *rest)
     source = quote_path(f"{prefixes[0]}{origin}", False, fully)
     target = quote_path(f"{prefixes[1]}{name}", False, fully)
     head = [f"diff --git {source} {target}"]
@@ -144,13 +157,10 @@ def file_patch(
     # A gitlink whose repository only has changes of its own records the
     # same commit, and git names no ids for it.
     if not (
-        old
-        and new
-        and old[0] == GITLINK
-        and old[1].removesuffix(b"-dirty") == new[1].removesuffix(b"-dirty")
+        old and new and old[0] == GITLINK and entry_id(old) == entry_id(new)
     ):
-        ids = Abbreviator(repo).learn(
-            entry[1] for entry in (old, new) if entry is not None
+        ids.learn_blocking(
+            [entry_id(old), entry_id(new)] if width < OID_HEX else []
         )
         index = (
             f"index {short_oid(old, width, ids.cut)}"

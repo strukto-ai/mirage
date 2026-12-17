@@ -544,7 +544,7 @@ def previous_position(repo: BaseRepo, head: HeadRef) -> str:
     commit = repo.object_store[ObjectID(head.commit.encode())]
     if not isinstance(commit, Commit):
         return ""
-    ids = Abbreviator(repo).learn([commit.id])
+    ids = Abbreviator(repo).learn_blocking([commit.id])
     shown = oneline(commit, partial(ids.cut, width=abbrev_for(repo)))
     return f"Previous HEAD position was {shown}\n"
 
@@ -723,7 +723,8 @@ async def move_head(
     # git writes the warning above everything it says about the move,
     # because the directory it could not remove is a fact about the
     # working tree rather than about where HEAD went.
-    note = warnings + previous_position(repo, head) + warning
+    left = await asyncio.to_thread(previous_position, repo, head)
+    note = warnings + left + warning
     if ref is not None:
         verb = "Switched to a new branch" if creating else "Switched to branch"
         note += f"{verb} '{target}'\n"
@@ -734,7 +735,7 @@ async def move_head(
         # happened.
         if advise:
             note += f"Note: switching to '{target}'.\n\n{DETACHED_ADVICE}\n"
-        ids = await asyncio.to_thread(Abbreviator(repo).learn, [commit.id])
+        ids = await Abbreviator(repo).learn([commit.id])
         shown = oneline(commit, partial(ids.cut, width=abbrev_for(repo)))
         note += f"HEAD is now at {shown}\n"
     if quiet:
@@ -923,9 +924,7 @@ async def _checkout_paths(
         origin = (
             "the index"
             if treeish is None
-            else await asyncio.to_thread(
-                short_id, repo, tree, abbrev_for(repo)
-            )
+            else await short_id(repo, tree, abbrev_for(repo))
         )
         told += f"Updated {updated} path{'' if updated == 1 else 's'} from {origin}\n"
     return None, IOResult(stderr=told.encode()) if told else IOResult()

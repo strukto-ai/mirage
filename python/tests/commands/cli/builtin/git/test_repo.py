@@ -22,6 +22,8 @@ from dulwich.objects import Commit
 from dulwich.walk import Walker
 
 from mirage.commands.cli.builtin.git import GIT
+from mirage.commands.cli.builtin.git.constants import GITLINK
+from mirage.commands.cli.builtin.git.patch import file_patch
 from mirage.commands.cli.builtin.git.repo import Abbreviator, unique_width
 
 from .conftest import commit_file, mounted, open_mounted, pack_everything
@@ -231,5 +233,63 @@ async def test_cuts_only_learned_ids_and_the_null_and_whole_ids_freely(
         assert ids.cut(head, 40) == head
         with pytest.raises(RuntimeError, match="before learning"):
             ids.cut(head, 7)
-        await asyncio.to_thread(ids.learn, [head])
+        await ids.learn([head])
         assert ids.cut(head, 7) == head[:7]
+
+
+# One of two clashing blobs packed and the other loose: learning on the
+# loop reads the pack index and the loose directory as the store's own
+# listing does off it.
+@pytest.mark.asyncio
+async def test_learns_a_packed_id_and_its_loose_twin_alike(tmp_path):
+    _native(tmp_path, "init", "-q", "-b", "main")
+    (tmp_path / "f0").write_text(CLASHING[0])
+    _native(tmp_path, "add", ".")
+    _native(tmp_path, "commit", "-q", "-m", "packed")
+    pack_everything(tmp_path)
+    (tmp_path / "f1").write_text(CLASHING[1])
+    _native(tmp_path, "add", "f1")
+    packed, loose = (
+        _native(tmp_path, "hash-object", name).strip() for name in ("f0", "f1")
+    )
+    with mounted(tmp_path) as ws:
+        repo = await open_mounted(ws)
+        on_loop = await Abbreviator(repo).learn([packed, loose])
+        off_loop = await asyncio.to_thread(
+            Abbreviator(repo).learn_blocking, [packed, loose]
+        )
+    for ids in (on_loop, off_loop):
+        assert [ids.cut(packed, 7), ids.cut(loose, 7)] == [
+            packed[:8],
+            loose[:8],
+        ]
+
+
+# A submodule whose commit id clashes, with changes of its own: the index
+# line lengthens the commit's id as git does, without the -dirty the work
+# tree adds.
+@pytest.mark.asyncio
+async def test_lengthens_a_dirty_gitlink_id_without_its_suffix(tmp_path):
+    _native(tmp_path, "init", "-q", "-b", "main")
+    for index, text in enumerate(CLASHING):
+        (tmp_path / f"f{index}").write_text(text)
+    _native(tmp_path, "add", ".")
+    _native(tmp_path, "commit", "-q", "-m", "clashing")
+    first = _native(tmp_path, "hash-object", "f0").strip()
+    second = _native(tmp_path, "hash-object", "f1").strip()
+    with mounted(tmp_path) as ws:
+        repo = await open_mounted(ws)
+        patch = await asyncio.to_thread(
+            file_patch,
+            repo,
+            Abbreviator(repo),
+            "sub",
+            "sub",
+            (GITLINK, first.encode()),
+            (GITLINK, f"{second}-dirty".encode()),
+            None,
+            7,
+        )
+    text = patch.decode()
+    assert f"index {first[:8]}..{second[:8]} 160000\n" in text
+    assert f"+Subproject commit {second}-dirty\n" in text

@@ -220,9 +220,8 @@ async def reflog(
     if limit is not None and limit >= 0:
         rows = rows[:limit]
     width = abbrev_for(repo)
-    ids = await asyncio.to_thread(
-        Abbreviator(repo).learn,
-        [row.partition(b"\t")[0].split(b" ")[1] for row in rows],
+    ids = await Abbreviator(repo).learn(
+        row.partition(b"\t")[0].split(b" ")[1] for row in rows
     )
     out = []
     for index, row in enumerate(rows):

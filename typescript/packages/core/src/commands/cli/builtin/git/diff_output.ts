@@ -13,7 +13,7 @@ import {
   type Cut,
   type Decorations,
 } from './format.ts'
-import { blobData, DEV_NULL, filePatch, HUNK_CONTEXT, OID_HEX, shortOid } from './patch.ts'
+import { blobData, DEV_NULL, entryId, filePatch, HUNK_CONTEXT, OID_HEX, shortOid } from './patch.ts'
 import { quotePath } from './render.ts'
 import { deltas, shownSides, type Delta, type Side } from './rows.ts'
 import { configValues } from './fs.ts'
@@ -377,12 +377,18 @@ export function withUnmerged(rows: Change[], flags: DiffFlags): Change[] {
 }
 
 /** A conflicted path's dense combined diff against the working tree. */
-async function unmergedPatch(repo: Repo, path: string, flags: DiffFlags): Promise<string> {
+async function unmergedPatch(
+  repo: Repo,
+  ids: Abbreviator,
+  path: string,
+  flags: DiffFlags,
+): Promise<string> {
   const [ours, theirs, work] = flags.unmerged?.get(path) ?? [null, null, null]
   const against = (old: TreeEntry | null): Map<string, Change> =>
     new Map([[path, { path, oldPath: path, old, new: work, status: 'M', score: 0 }]])
   return combinedPatch(
     repo,
+    ids,
     [against(ours), against(theirs)],
     [path],
     true,
@@ -397,6 +403,7 @@ async function unmergedPatch(repo: Repo, path: string, flags: DiffFlags): Promis
 
 export async function renderChanges(
   repo: Repo,
+  ids: Abbreviator,
   input: Change[],
   flags: DiffFlags,
 ): Promise<string> {
@@ -410,8 +417,8 @@ export async function renderChanges(
   const stats: FileStat[] = [],
     patches: string[] = []
   const combined = new Set<string>()
-  const ids = await new Abbreviator(repo).learn(
-    flags.raw ? rows.flatMap((row) => [row.old?.oid ?? [], row.new?.oid ?? []].flat()) : [],
+  await ids.learn(
+    flags.raw && width < OID_HEX ? rows.flatMap((row) => [entryId(row.old), entryId(row.new)]) : [],
   )
   for (const row of rows) {
     const shown = quotePath(row.path, false, fully)
@@ -474,13 +481,14 @@ export async function renderChanges(
     if (stages?.[0] && stages[1]) {
       if (!combined.has(row.path)) {
         combined.add(row.path)
-        patches.push(await unmergedPatch(repo, row.path, flags))
+        patches.push(await unmergedPatch(repo, ids, row.path, flags))
       }
     } else if (row.status === UNMERGED) patches.push(`* Unmerged path ${row.path}\n`)
     else
       patches.push(
         await filePatch(
           repo,
+          ids,
           row.path,
           row.oldPath,
           row.old,
@@ -672,27 +680,32 @@ export async function commitSummary(
   after: ReadonlyMap<string, TreeEntry>,
   fully = true,
 ): Promise<string> {
-  return renderChanges(repo, await compare(repo, before, after, RENAME_SCORE), {
-    context: 3,
-    functionContext: false,
-    forceText: false,
-    nameOnly: false,
-    nameStatus: false,
-    stat: false,
-    numstat: false,
-    shortstat: true,
-    summary: true,
-    patch: false,
-    noPatch: false,
-    check: false,
-    terminator: '\n',
-    renames: RENAME_SCORE,
-    merge: 'off',
-    raw: false,
-    abbrev: true,
-    quotePathFully: fully,
-    pathspecs: [],
-  })
+  return renderChanges(
+    repo,
+    new Abbreviator(repo),
+    await compare(repo, before, after, RENAME_SCORE),
+    {
+      context: 3,
+      functionContext: false,
+      forceText: false,
+      nameOnly: false,
+      nameStatus: false,
+      stat: false,
+      numstat: false,
+      shortstat: true,
+      summary: true,
+      patch: false,
+      noPatch: false,
+      check: false,
+      terminator: '\n',
+      renames: RENAME_SCORE,
+      merge: 'off',
+      raw: false,
+      abbrev: true,
+      quotePathFully: fully,
+      pathspecs: [],
+    },
+  )
 }
 
 /**
@@ -850,11 +863,12 @@ export function commitShown(
  */
 export async function commitOutput(
   repo: Repo,
+  ids: Abbreviator,
   commit: CommitFacts,
   flags: DiffFlags,
   sides: readonly Side[],
 ): Promise<(string | null)[]> {
-  return (await commitResult(repo, commit, flags, sides))[0]
+  return (await commitResult(repo, ids, commit, flags, sides))[0]
 }
 
 /**
@@ -863,6 +877,7 @@ export async function commitOutput(
  */
 export async function commitResult(
   repo: Repo,
+  ids: Abbreviator,
   commit: CommitFacts,
   flags: DiffFlags,
   sides: readonly Side[],
@@ -879,7 +894,7 @@ export async function commitResult(
         out.push(null)
         continue
       }
-      out.push(quiet ? '' : await renderChanges(repo, rows, flags))
+      out.push(quiet ? '' : await renderChanges(repo, ids, rows, flags))
       if (report && !changed) changed = await differs(repo, kept, flags, quiet)
     }
     return [out, changed]
@@ -899,13 +914,13 @@ export async function commitResult(
   const names = flags.nameOnly || flags.nameStatus
   const stat =
     !names && (flags.stat || flags.numstat || flags.shortstat || flags.summary)
-      ? await renderChanges(repo, comparisons[0] ?? [], { ...flags, patch: false, raw: false })
+      ? await renderChanges(repo, ids, comparisons[0] ?? [], { ...flags, patch: false, raw: false })
       : ''
-  const ids = await new Abbreviator(repo).learn(
-    flags.raw && !names
+  await ids.learn(
+    flags.raw && !names && width < OID_HEX
       ? common.flatMap((path) => {
           const rows = maps.map((m) => changeAt(m, path))
-          return [...rows.map((r) => r.old), rows[0]?.new ?? null].flatMap((e) => e?.oid ?? [])
+          return [...rows.map((r) => r.old), rows[0]?.new ?? null].map(entryId)
         })
       : [],
   )
@@ -932,6 +947,7 @@ export async function commitResult(
     flags.patch && !names
       ? await combinedPatch(
           repo,
+          ids,
           maps,
           common,
           flags.merge === 'dense-combined',
@@ -967,6 +983,7 @@ function combinedPaths(
 /** Binary combined patches stay binary under `--text`, as in Git 2.50.1. */
 async function combinedPatch(
   repo: Repo,
+  ids: Abbreviator,
   maps: Map<string, Change>[],
   paths: string[],
   dense: boolean,
@@ -996,8 +1013,8 @@ async function combinedPatch(
       created = !deleted && rows.every((r) => r.status === 'A')
     output.push(`diff --${dense ? 'cc' : 'combined'} ${quotePath(path, false, fully)}\n`)
     const shown = workTree ? null : fresh
-    const ids = await new Abbreviator(repo).learn([...old, shown].flatMap((e) => e?.oid ?? []))
     const width = indexWidth ?? repo.abbrev
+    await ids.learn(width < OID_HEX ? [...old, shown].map(entryId) : [])
     output.push(
       'index ' +
         old.map((e) => shortOid(e, width, ids.cut)).join(',') +
@@ -1115,6 +1132,7 @@ export function joinOutput(
  */
 export async function commitEntry(
   repo: Repo,
+  ids: Abbreviator,
   commit: CommitFacts,
   display: CommitDisplay,
   diff: DiffFlags,
@@ -1125,11 +1143,11 @@ export async function commitEntry(
 ): Promise<string> {
   const width = diff.rawWidth ?? repo.abbrev
   const merged = display.pretty.kind === 'oneline' && commit.parents.length > 1
-  const ids = await new Abbreviator(repo).learn([
+  await ids.learn([
     ...abbreviatedIds(commit, display.pretty, display.abbrevCommit, parents),
     ...(merged ? [commit.oid, ...commit.parents] : []),
   ])
   const head = commitHeader(commit, display, width, ids.cut, decor, parents, diff.terminator)
-  const bodies = await commitOutput(repo, commit, diff, sides)
+  const bodies = await commitOutput(repo, ids, commit, diff, sides)
   return joinOutput(commit, head, bodies, display.pretty.kind, width, ids.cut, diff, emptySummary)
 }

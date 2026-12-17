@@ -252,9 +252,7 @@ async def commit(
         changes = await asyncio.to_thread(
             commit_summary, repo, old_side, new_side, fully
         )
-        named = await asyncio.to_thread(
-            short_id, repo, written.id, abbrev_for(repo)
-        )
+        named = await short_id(repo, written.id, abbrev_for(repo))
         body = report(written, head.branch, changes, named, before is None)
         return body
 

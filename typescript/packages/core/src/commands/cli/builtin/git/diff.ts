@@ -46,7 +46,7 @@ import {
   patternRoots,
   visiblePath,
 } from './pathspec.ts'
-import { configBool, readCommit, type Repo } from './repo.ts'
+import { Abbreviator, configBool, readCommit, type Repo } from './repo.ts'
 import { deltas, shownSides, type Delta } from './rows.ts'
 import { shownEntries } from './seen.ts'
 import { opened } from './session.ts'
@@ -227,7 +227,7 @@ export function compared(
       if (errors !== '') io.exitCode |= CHECK_FAILED
       return errors === '' ? null : encodeText(errors)
     }
-    const body = await renderChanges(repo, changes, flags)
+    const body = await renderChanges(repo, new Abbreviator(repo), changes, flags)
     return body === '' ? null : encodeText(body)
   }
   const io = new IOResult({

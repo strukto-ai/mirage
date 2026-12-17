@@ -58,7 +58,11 @@ from mirage.commands.cli.builtin.git.pathspec import (
     pattern_roots,
     visible_path,
 )
-from mirage.commands.cli.builtin.git.repo import config_bool, config_values
+from mirage.commands.cli.builtin.git.repo import (
+    Abbreviator,
+    config_bool,
+    config_values,
+)
 from mirage.commands.cli.builtin.git.revparse import (
     merge_bases,
     range_commits,
@@ -315,7 +319,7 @@ def compared(
             if quiet:
                 return b"", differs(repo, kept, parsed, quiet)
             body = (
-                render_changes(repo, rows, parsed)
+                render_changes(repo, Abbreviator(repo), rows, parsed)
                 if rules is None or parsed.no_patch
                 else check_changes(repo, kept, rules)
             )

@@ -504,8 +504,8 @@ async def _remove(
         _merged, repo, sha, head_commit(repo, head)
     ):
         raise UnmergedBranchError(name)
+    was = await short_id(repo, sha, abbrev_for(repo))
     await _drop(repo, name)
-    was = await asyncio.to_thread(short_id, repo, sha, abbrev_for(repo))
     return f"Deleted branch {name} (was {was}).\n".encode()
 
 
@@ -755,9 +755,7 @@ async def _delete_merged(
         was = (
             target
             if target is not None
-            else await asyncio.to_thread(
-                short_id, repo, (tip or "").encode(), width
-            )
+            else await short_id(repo, (tip or "").encode(), width)
         )
         if dry_run:
             out += f"Would delete branch {name} (was {was}).\n"

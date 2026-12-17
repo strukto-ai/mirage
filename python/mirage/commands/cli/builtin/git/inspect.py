@@ -658,11 +658,10 @@ def _show_ref_lines(
             peeled = _peeled(repo, oid)
             if peeled is not None:
                 rows.append((peeled, f"{name}^{{}}"))
-    lengths = (
-        {}
-        if width is None
-        else unique_abbreviations(repo, {oid: width for oid, _ in rows})
-    )
+    lengths: dict[str, int] = {}
+    if width is not None:
+        ids = Abbreviator(repo).learn_blocking(oid for oid, _ in rows)
+        lengths = {oid: ids.width(oid, width) for oid, _ in rows}
     lines = []
     for oid, name in rows:
         shown = oid[: lengths.get(oid, len(oid))]
@@ -795,7 +794,7 @@ def _listed(
         if count:
             continue
         kept = walk.parents.get(commit.id)
-        ids.learn(
+        ids.learn_blocking(
             [
                 *([commit.id] if short else []),
                 *(
@@ -1211,9 +1210,7 @@ async def _show(
         return line
     if out.width is None:
         return f"{sign}{oid}\n".encode()
-    unique = await asyncio.to_thread(
-        unique_abbreviations, out.repo, {oid: out.width}
-    )
+    unique = await unique_abbreviations(out.repo, {oid: out.width})
     return f"{sign}{oid[: unique[oid]]}\n".encode()
 
 

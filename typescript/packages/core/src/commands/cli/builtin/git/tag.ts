@@ -52,7 +52,7 @@ import {
   sortKeys,
   sortsNamed,
 } from './ref_list.ts'
-import { repoArgs, shortId, type Repo } from './repo.ts'
+import { Abbreviator, repoArgs, shortId, type Repo } from './repo.ts'
 import { opened } from './session.ts'
 import { resolveObject } from './revparse.ts'
 import { checkSwitches, verbUsage, requireVfs } from './util.ts'
@@ -241,9 +241,10 @@ export async function tag(
       err.push(`error: ${new RefUpdateConflictError(blamed).message}\n`)
       return [null, new IOResult({ exitCode: 1, stderr: ENC.encode(err.join('')) })]
     }
+    const ids = await new Abbreviator(repo).learn(doomed.map(({ sha }) => sha))
     for (const { name: each, ref, sha } of doomed) {
       await deleteRef(vfs, repo.location.commondir, ref)
-      out.push(`Deleted tag '${each}' (was ${await shortId(repo, sha, repo.abbrev)})\n`)
+      out.push(`Deleted tag '${each}' (was ${ids.cut(sha, repo.abbrev)})\n`)
     }
     return [
       ENC.encode(out.join('')),
@@ -301,12 +302,10 @@ export async function tag(
   // left there unreferenced.
   const held = blockingRef(new Set(known.keys()), ref)
   if (held !== null) throw new RefLockError(ref, held)
+  const shown = was === undefined ? undefined : await shortId(repo, was, abbrev)
   await writeRef(vfs, repo.location.commondir, ref, pointed)
-  if (was === undefined) return [null, new IOResult()]
-  return [
-    ENC.encode(`Updated tag '${name}' (was ${await shortId(repo, was, abbrev)})\n`),
-    new IOResult(),
-  ]
+  if (shown === undefined) return [null, new IOResult()]
+  return [ENC.encode(`Updated tag '${name}' (was ${shown})\n`), new IOResult()]
 }
 
 /**

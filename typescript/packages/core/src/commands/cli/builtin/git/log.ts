@@ -216,7 +216,7 @@ async function graphed(
       ...(merged ? commit.parents : []),
     ])
     const bodies =
-      sides === null ? [] : await commitOutput(repo, commit, diff, sides.get(commit.oid) ?? [])
+      sides === null ? [] : await commitOutput(repo, ids, commit, diff, sides.get(commit.oid) ?? [])
     const blocks: [string | null, string][] = []
     bodies.forEach((body, index) => {
       if (body !== null)
@@ -373,9 +373,11 @@ export async function log(
     if (parsed.graph) out = await graphed(repo, walk, parsed, decor, diffFlags, sides)
     else {
       const blocks: string[] = []
+      const ids = new Abbreviator(repo)
       for (const commit of commits) {
         const entry = await commitEntry(
           repo,
+          ids,
           commit,
           parsed,
           diffFlags,

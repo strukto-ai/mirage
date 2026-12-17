@@ -432,7 +432,7 @@ def _classify(
             "would clobber existing tag",
             True,
         ), None
-    ids = Abbreviator(repo).learn([base, want.oid])
+    ids = Abbreviator(repo).learn_blocking([base, want.oid])
     ends = (ids.cut(base, width), ids.cut(want.oid, width))
     if _is_ancestor(repo, base, tip):
         return Row(

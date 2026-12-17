@@ -274,7 +274,7 @@ def _graphed(
         if not step.shown:
             continue
         merged = fmt.kind == "oneline" and len(commit.parents) > 1
-        ids.learn(
+        ids.learn_blocking(
             [
                 *abbreviated_ids(
                     commit,
@@ -286,7 +286,7 @@ def _graphed(
             ]
         )
         bodies = (
-            commit_output(repo, commit, diff, sides[commit.id])
+            commit_output(repo, ids, commit, diff, sides[commit.id])
             if sides is not None
             else []
         )
@@ -449,18 +449,15 @@ async def log(
                 parsed,
                 diff_flags.raw_width or abbrev_for(repo),
                 (
-                    await asyncio.to_thread(
-                        Abbreviator(repo).learn,
-                        [
-                            oid
-                            for commit in commits
-                            for oid in abbreviated_ids(
-                                commit,
-                                parsed.pretty,
-                                parsed.abbrev_commit,
-                                walk.parents.get(commit.id),
-                            )
-                        ],
+                    await Abbreviator(repo).learn(
+                        oid
+                        for commit in commits
+                        for oid in abbreviated_ids(
+                            commit,
+                            parsed.pretty,
+                            parsed.abbrev_commit,
+                            walk.parents.get(commit.id),
+                        )
                     )
                 ).cut,
                 decor,
@@ -495,10 +492,12 @@ async def log(
             )
         else:
             blocks = []
+            ids = Abbreviator(repo)
             for commit in commits:
                 entry = await asyncio.to_thread(
                     commit_entry,
                     repo,
+                    ids,
                     commit,
                     parsed,
                     diff_flags,
