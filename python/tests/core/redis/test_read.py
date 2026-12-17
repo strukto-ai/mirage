@@ -12,19 +12,45 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 import os
+from collections.abc import AsyncIterator, Callable
 
 import pytest
 import pytest_asyncio
 
+from mirage import Workspace
 from mirage.accessor.redis import RedisAccessor
-from mirage.core.redis.read import batch_read, read
+from mirage.core.generic.constants import LINE_WINDOW
+from mirage.core.redis.read import batch_read, read, read_many
 from mirage.core.redis.stream import read_stream
 from mirage.observe.context import RecordingScope
-from mirage.types import PathSpec
+from mirage.types import FileRead, PathSpec
+from mirage.vfs.base import BaseVFS
+from mirage.vfs.redis import RedisVFS
 from mirage.vfs.redis.store import RedisStore
 
 REDIS_URL = os.environ.get("REDIS_URL", "")
+BIG = b"".join(b"line %06d\n" % i for i in range(LINE_WINDOW // 4))
+FILES = {
+    "a.txt": b"a1\na2\na3\n",
+    "b.txt": b"b1\nb2",
+    "empty.txt": b"",
+    "sub/x.txt": b"x1\nx2\n",
+    "big.log": BIG,
+}
+OPERANDS = "/d/a.txt /d/sub /d/gone /d/empty.txt /d/b.txt /d/big.log /d/a.txt"
+COMMANDS = [
+    f"cat {OPERANDS}",
+    f"head -n 2 {OPERANDS}",
+    f"tail -n 2 {OPERANDS}",
+    f"wc -l {OPERANDS}",
+    f"stat {OPERANDS}",
+    f"ls -l {OPERANDS}",
+    "cat /d/a.txt /d/b.txt /d/sub/x.txt",
+    "head -n 1 /d/*.txt",
+    "tail -n 1 /d/big.log",
+]
 pytestmark = pytest.mark.skipif(not REDIS_URL, reason="REDIS_URL not set")
 
 
@@ -232,3 +258,150 @@ async def test_every_read_finds_a_file_by_its_backend_key(accessor):
     assert await batch_read(accessor, [spec], 64) == {"/view/name": b"nested"}
     assert [c async for c in read_stream(accessor, spec)] == [b"nested"]
     assert await read(accessor, spec, 1, 3) == b"est"
+
+
+@pytest_asyncio.fixture
+async def batch_store(redis_prefix) -> AsyncIterator[RedisStore]:
+    store = RedisStore(url=REDIS_URL, key_prefix=redis_prefix)
+    await store.clear()
+    for folder in ("/", "/sub"):
+        await store.add_dir(folder)
+    for key, body in FILES.items():
+        await store.set_file("/" + key, body)
+        await store.set_modified("/" + key, "2026-01-01T00:00:00Z")
+    yield store
+    await store.clear()
+    await store.close()
+
+
+@pytest.fixture
+def redis_mount(batch_store, redis_prefix) -> Callable[[], BaseVFS]:
+    return lambda: RedisVFS(url=REDIS_URL, key_prefix=redis_prefix)
+
+
+async def _shell(build: Callable[[], BaseVFS], command: str) -> tuple:
+    ws = Workspace({"/d": build()})
+    try:
+        result = await ws.shell(command)
+        return (
+            result.exit_code,
+            await result.stdout_str(),
+            await result.stderr_str(),
+        )
+    finally:
+        await ws.close()
+
+
+async def _rows(store: RedisStore, keys: list[str], **options) -> dict:
+    options.setdefault("first_lines", None)
+    options.setdefault("last_lines", None)
+    options.setdefault("inline_bytes", None)
+    rows = {}
+    async for row in read_many(
+        RedisAccessor(store),
+        [PathSpec.from_str_path("/" + key) for key in keys],
+        **options,
+    ):
+        assert isinstance(row, FileRead)
+        rows[row.path.virtual] = row
+    return rows
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", COMMANDS)
+async def test_batch_reads_print_what_single_reads_print(
+    redis_mount, command, monkeypatch
+):
+    hook = RedisVFS.read_many
+    answered = 0
+
+    def counted(self, paths, **options):
+        stream = hook(self, paths, **options)
+        if stream is None:
+            return None
+
+        async def rows():
+            nonlocal answered
+            async for row in stream:
+                answered += 1
+                yield row
+
+        return rows()
+
+    monkeypatch.setattr(RedisVFS, "read_many", counted)
+    batched = await _shell(redis_mount, command)
+    monkeypatch.setattr(RedisVFS, "read_many", BaseVFS.read_many)
+    plain = await _shell(redis_mount, command)
+    assert batched == plain
+    assert answered > 0
+
+
+@pytest.mark.asyncio
+async def test_batch_windows_read_ranges_of_large_values(batch_store):
+    keys = ["a.txt", "big.log"]
+    head = await _rows(
+        batch_store,
+        keys,
+        first_lines=1,
+        inline_bytes=LINE_WINDOW + len(FILES["a.txt"]),
+    )
+    assert head["/big.log"].data == b"line 000000\n"
+    assert head["/a.txt"].data == b"a1\n"
+    tail = await _rows(
+        batch_store, ["big.log"], last_lines=1, inline_bytes=LINE_WINDOW
+    )
+    assert tail["/big.log"].data == BIG.splitlines(keepends=True)[-1]
+
+
+@pytest.mark.asyncio
+async def test_batch_windows_leave_out_a_file_changed_since_its_stat(
+    batch_store, monkeypatch
+):
+    edge = b"x" * LINE_WINDOW
+    await batch_store.set_file("/edge.log", edge)
+    windows = batch_store.get_windows
+    replies: list = []
+
+    async def grown(
+        paths: list[str], offset: int, size: int, lengths: list[int]
+    ) -> list:
+        await batch_store.set_file("/edge.log", edge + b"y\n")
+        replies.extend(await windows(paths, offset, size, lengths))
+        return replies
+
+    monkeypatch.setattr(batch_store, "get_windows", grown)
+    tail = await _rows(
+        batch_store,
+        ["edge.log", "a.txt"],
+        last_lines=1,
+        inline_bytes=2 * LINE_WINDOW,
+    )
+    assert "/edge.log" not in tail
+    assert tail["/a.txt"].data == b"a3\n"
+    assert replies[0] == (LINE_WINDOW + 2, b"")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("call", ["stat_many", "get_files", "get_windows"])
+async def test_batch_leaves_the_files_of_a_failed_call(
+    batch_store, monkeypatch, caplog, call
+):
+    async def refuse(*args, **kwargs):
+        raise RuntimeError("redis://user:secret@host refused EVAL")
+
+    monkeypatch.setattr(batch_store, call, refuse)
+    options = {"last_lines": 1} if call == "get_windows" else {}
+    with caplog.at_level(logging.DEBUG, logger="mirage.core.redis.read"):
+        rows = await _rows(batch_store, ["a.txt", "b.txt"], **options)
+    assert rows == {}
+    assert "batch read leaves 2 files: RuntimeError" in caplog.text
+    assert "secret" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_batch_reads_only_whole_files_that_fit(batch_store):
+    rows = await _rows(
+        batch_store, ["a.txt", "big.log", "b.txt"], inline_bytes=14
+    )
+    assert sorted(rows) == ["/a.txt", "/b.txt"]
+    assert rows["/b.txt"].data == FILES["b.txt"]

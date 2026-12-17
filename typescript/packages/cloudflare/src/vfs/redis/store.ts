@@ -17,6 +17,7 @@ import type { RedisRestore, RedisStoreLike } from '@struktoai/mirage-core/vfs/re
 import {
   KEY_BATCH,
   READ_FILES_SCRIPT,
+  READ_WINDOWS_SCRIPT,
   SCAN_COUNT,
   TRUNCATE_SCRIPT,
 } from '@struktoai/mirage-core/vfs/redis/constants'
@@ -159,17 +160,51 @@ export class RedisStore implements RedisStoreLike {
     limit: number,
     room: number | null,
   ): Promise<(Uint8Array | null)[]> {
-    if (paths.length === 0) return []
-    const keys = paths.map((p) => this.fk(p))
-    const reply = await this.call(
-      'EVAL',
-      READ_FILES_SCRIPT,
-      keys.length,
-      ...keys,
-      String(limit),
-      room === null ? '' : String(room),
-    )
-    return list(reply).map((item) => bytes(item))
+    const found: (Uint8Array | null)[] = []
+    let left = room
+    for (let i = 0; i < paths.length; i += KEY_BATCH) {
+      const keys = paths.slice(i, i + KEY_BATCH).map((p) => this.fk(p))
+      const reply = await this.call(
+        'EVAL',
+        READ_FILES_SCRIPT,
+        keys.length,
+        ...keys,
+        String(limit),
+        left === null ? '' : String(Math.max(left, 0)),
+      )
+      for (const item of list(reply)) {
+        const data = bytes(item)
+        found.push(data)
+        if (left !== null && data !== null) left -= data.byteLength
+      }
+    }
+    return found
+  }
+
+  async getWindows(
+    paths: readonly string[],
+    offset: number,
+    size: number,
+    lengths: readonly number[],
+  ): Promise<[number, Uint8Array][]> {
+    const found: [number, Uint8Array][] = []
+    for (let i = 0; i < paths.length; i += KEY_BATCH) {
+      const keys = paths.slice(i, i + KEY_BATCH).map((p) => this.fk(p))
+      const reply = await this.call(
+        'EVAL',
+        READ_WINDOWS_SCRIPT,
+        keys.length,
+        ...keys,
+        String(offset),
+        String(offset + size - 1),
+        ...lengths.slice(i, i + KEY_BATCH).map(String),
+      )
+      for (const item of list(reply)) {
+        const [length, data] = list(item)
+        found.push([Number(length ?? 0), bytes(data ?? null) ?? new Uint8Array(0)])
+      }
+    }
+    return found
   }
 
   /**

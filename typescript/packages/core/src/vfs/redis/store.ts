@@ -53,6 +53,19 @@ export interface RedisStoreLike {
     limit: number,
     room: number | null,
   ): Promise<(Uint8Array | null)[]>
+  /**
+   * Each file's length and a byte range of it, read together in one round trip
+   * so they match. The range is read only when the length is the one `lengths`
+   * expects; otherwise its bytes are empty. `offset` counts from the end when
+   * negative. A missing key has length 0. Optional: without it, line windows
+   * are not batched.
+   */
+  getWindows?(
+    paths: readonly string[],
+    offset: number,
+    size: number,
+    lengths: readonly number[],
+  ): Promise<[number, Uint8Array][]>
   /** A byte window, or null when the file is absent; a null `size` reads to the end. */
   getFileRange(path: string, offset: number, size: number | null): Promise<Uint8Array | null>
   setFile(path: string, data: Uint8Array): Promise<void>

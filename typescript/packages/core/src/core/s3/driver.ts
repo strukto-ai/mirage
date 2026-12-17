@@ -188,9 +188,21 @@ async function head(conn: S3Conn, key: string): Promise<ObjectMeta | null> {
     if (isDenied(err)) throw denied(key)
     throw err
   }
+  return metaOf(resp, resp.ContentLength ?? null)
+}
+
+/**
+ * The object metadata in a HEAD or GET response. `size` is the whole object's;
+ * a ranged GET's `ContentLength` covers only the range. Mirrors Python's
+ * `meta_of`.
+ */
+export function metaOf(
+  resp: { LastModified?: Date; ETag?: string; VersionId?: string },
+  size: number | null,
+): ObjectMeta {
   const etag = etagOf(resp)
   return {
-    size: resp.ContentLength ?? null,
+    size,
     modified: resp.LastModified === undefined ? null : toIsoZ(resp.LastModified),
     fingerprint: etag !== '' ? etag : null,
     revision: versionOf(resp),

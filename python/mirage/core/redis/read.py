@@ -12,12 +12,20 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
+from collections.abc import AsyncIterator, Sequence
+
 from mirage.accessor.redis import RedisAccessor
+from mirage.core.generic.constants import LINE_WINDOW
+from mirage.core.generic.lines import leading_lines, trailing_lines
 from mirage.core.redis.dest import lookup_error
+from mirage.core.redis.stat import key_stats
 from mirage.errors.fs import eisdir
 from mirage.observe.context import record, record_stream, start_op
-from mirage.types import PathSpec
+from mirage.types import FileRead, PathSpec
 from mirage.utils.path import norm
+
+logger = logging.getLogger(__name__)
 
 
 async def read(
@@ -85,3 +93,111 @@ async def batch_read(
             rec.complete = True
         read[spec.virtual] = data
     return read
+
+
+async def read_many(
+    accessor: RedisAccessor,
+    paths: Sequence[PathSpec],
+    first_lines: int | None,
+    last_lines: int | None,
+    inline_bytes: int | None,
+) -> AsyncIterator[FileRead]:
+    """Read many files for ``BaseVFS.read_many`` in two round trips,
+    fetching only bytes a row keeps.
+
+    The first gets every stat (``key_stats``); a stat request stops
+    there. The second reads the files that fit in ``inline_bytes``:
+    whole values (``RedisStore.get_files``) or a ``LINE_WINDOW`` slice
+    of each value still at its stat's length (``RedisStore.get_windows``).
+    A file that changed since its stat is skipped. Empty files,
+    directories, missing paths and every file of a failed call are left
+    to the ordinary read.
+
+    Args:
+        accessor (RedisAccessor): Redis accessor.
+        paths (Sequence[PathSpec]): the files, all on this mount.
+        first_lines (int | None): only the first N lines; 0 for the stat.
+        last_lines (int | None): only the last N lines.
+        inline_bytes (int | None): the most bytes the files read may come
+            to together, None for no bound.
+    """
+    files = list({p.virtual: p for p in paths}.values())
+    keys = [norm(p.mount_path) for p in files]
+    try:
+        stats = await key_stats(accessor.store, [(key, False) for key in keys])
+    except Exception as exc:
+        _leave(len(files), exc)
+        return
+    sized = [
+        (path, key, stat)
+        for path, key, stat in zip(files, keys, stats, strict=True)
+        if stat.size
+    ]
+    if first_lines == 0:
+        for path, _, stat in sized:
+            yield FileRead(path, b"", stat)
+        return
+    whole = first_lines is None and last_lines is None
+    left = inline_bytes
+    chosen = []
+    for path, key, stat in sized:
+        size = stat.size or 0
+        take = size if whole else min(size, LINE_WINDOW)
+        if left is not None:
+            if take > left:
+                continue
+            left -= take
+        chosen.append((path, key, stat))
+    if not chosen:
+        return
+    names = [key for _, key, _ in chosen]
+    lengths = [stat.size or 0 for _, _, stat in chosen]
+    try:
+        if whole:
+            found = await accessor.store.get_files(
+                names, max(lengths), inline_bytes
+            )
+        else:
+            windows = await accessor.store.get_windows(
+                names,
+                0 if first_lines is not None else -LINE_WINDOW,
+                LINE_WINDOW,
+                lengths,
+            )
+            found = [
+                data if length == expected else None
+                for expected, (length, data) in zip(
+                    lengths, windows, strict=True
+                )
+            ]
+    except Exception as exc:
+        _leave(len(chosen), exc)
+        return
+    for (path, _, stat), data in zip(chosen, found, strict=True):
+        size = stat.size or 0
+        if data is None or len(data) != (
+            size if whole else min(size, LINE_WINDOW)
+        ):
+            continue
+        complete = len(data) == size
+        lines = (
+            data
+            if whole
+            else leading_lines(data, first_lines, complete)
+            if first_lines is not None
+            else trailing_lines(data, last_lines or 0, complete)
+        )
+        if lines is not None:
+            yield FileRead(path, lines, stat)
+
+
+def _leave(count: int, exc: Exception) -> None:
+    """Log at debug level that a failed batch call left ``count`` files
+    to the ordinary read, naming only the error's type: a store's
+    message may carry its URL or a credential.
+
+    Args:
+        count (int): how many files the call was for.
+        exc (Exception): why it failed.
+    """
+    logger.debug("batch read leaves %d files: %s", count, type(exc).__name__)

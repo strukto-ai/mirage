@@ -137,6 +137,20 @@ class GroupedVFS(BaseVFS):
         return rows()
 
 
+class ListedPastBudgetVFS(GroupedVFS):
+    async def readdir(self, path: PathSpec) -> list[FileStat]:
+        rows = await super().readdir(path)
+        return [*rows, FileStat(name="big", type=FileType.FILE, size=2 << 20)]
+
+    async def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> bytes:
+        if path.vfs_path != "big":
+            return await super().read(path, offset, size)
+        self.reads.append("big")
+        return b"big\n"[offset:][:size]
+
+
 async def _run(vfs: GroupedVFS, line: str) -> tuple[str, str, int]:
     workspace = Workspace({"/db": vfs})
     try:
@@ -380,6 +394,89 @@ async def test_stat_batch_leaves_out_listed_paths() -> None:
     assert result == ("8\n0\n", "", 0)
     assert vfs.listings == [""]
     assert not vfs.groups and not vfs.stats
+
+
+@pytest.mark.asyncio
+async def test_whole_batch_leaves_out_files_listed_past_the_budget() -> None:
+    vfs = ListedPastBudgetVFS()
+    result = await _run(
+        vfs, "ls /db >/dev/null; cat /db/a /db/big /db/gone /db/b"
+    )
+    assert result == (
+        "one\ntwo\nbig\nthree\nfour",
+        "cat: /db/gone: No such file or directory\n",
+        1,
+    )
+    [(batched, _, _)] = vfs.groups
+    assert {"a", "b"} <= set(batched) and "big" not in batched
+    assert "big" in vfs.reads
+
+
+class ProvenListingVFS(ListedPastBudgetVFS):
+    """A VFS whose stat takes the stored row, so the stored listing proves a
+    name it leaves out absent even outside the command that fetched it."""
+
+    async def stat(
+        self, path: PathSpec, entry: FileStat | None = None
+    ) -> FileStat:
+        return await super().stat(path)
+
+
+class UnlistedVFS(GroupedVFS):
+    """A batch-reading VFS that cannot list, so its mount keeps no
+    listings."""
+
+    def supports(self, name: str) -> bool:
+        return name != "readdir" and super().supports(name)
+
+
+# Called outside a command, so no memory budget lowers the limit.
+@pytest.mark.asyncio
+async def test_mount_whole_batch_leaves_out_only_files_listed_past_the_limit() -> (
+    None
+):
+    vfs = ProvenListingVFS()
+    workspace = Workspace({"/db": vfs})
+    try:
+        await workspace.shell("ls /db >/dev/null")
+        paths = ["/db/a", "/db/gone", "/db/big"]
+        assert (
+            await workspace.mount("/db/").read_many(paths, 1 << 20, None, None)
+            is not None
+        )
+        assert vfs.groups == [(["a", "gone"], None, None)]
+    finally:
+        await workspace.close()
+
+
+@pytest.mark.asyncio
+async def test_mount_sends_no_stat_batch_the_listings_answer() -> None:
+    vfs = ProvenListingVFS()
+    workspace = Workspace({"/db": vfs})
+    try:
+        await workspace.shell("ls /db >/dev/null")
+        paths = ["/db/a", "/db/gone"]
+        assert (
+            await workspace.mount("/db/").read_many(paths, 1 << 20, 0, None)
+            is None
+        )
+        assert vfs.groups == []
+    finally:
+        await workspace.close()
+
+
+@pytest.mark.asyncio
+async def test_mount_without_listings_sends_every_path() -> None:
+    vfs = UnlistedVFS()
+    workspace = Workspace({"/db": vfs})
+    try:
+        mount = workspace.mount("/db/")
+        paths = ["/db/a", "/db/b"]
+        assert await mount.read_many(paths, 1 << 20, None, None) is not None
+        assert await mount.read_many(paths, 1 << 20, 0, None) is not None
+        assert vfs.groups == [(["a", "b"], None, None), (["a", "b"], 0, None)]
+    finally:
+        await workspace.close()
 
 
 @pytest.mark.parametrize(

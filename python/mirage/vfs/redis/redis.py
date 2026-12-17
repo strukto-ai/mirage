@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Sequence
 from contextlib import AbstractAsyncContextManager
 from functools import partial
 from typing import Any, cast
@@ -28,6 +29,7 @@ from mirage.core.redis.location import server_location
 from mirage.core.redis.mkdir import mkdir as _mkdir
 from mirage.core.redis.read import batch_read as _batch_read
 from mirage.core.redis.read import read as _read
+from mirage.core.redis.read import read_many as _read_many
 from mirage.core.redis.readdir import readdir as _readdir
 from mirage.core.redis.readdir import tree as _tree
 from mirage.core.redis.rename import rename as _rename
@@ -42,12 +44,19 @@ from mirage.core.redis.write import batch_write as _batch_write
 from mirage.core.redis.write import write as _write
 from mirage.errors.types import QuotaExceededError
 from mirage.io.types import ByteSource
-from mirage.types import CapacityResult, FileStat, PathSpec, VFSName
+from mirage.types import (
+    CapacityResult,
+    FileRead,
+    FileStat,
+    PathSpec,
+    VFSName,
+)
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.capacity import Charge, charge, charge_batch, storage_usage
 from mirage.vfs.redis.constants import SCAN_COUNT
 from mirage.vfs.redis.store import RedisStore, escape_glob
 from mirage.vfs.secrets import REDACTED_SECRET
+from mirage.vfs.types import BatchStream
 
 try:
     import redis as sync_redis
@@ -114,6 +123,22 @@ class RedisVFS(BaseVFS):
         self, paths: list[PathSpec], limit: int, room: int | None = None
     ) -> dict[str, bytes]:
         return await _batch_read(self.accessor, paths, limit, room)
+
+    def read_many(
+        self,
+        paths: Sequence[PathSpec],
+        *,
+        first_lines: int | None = None,
+        last_lines: int | None = None,
+        inline_bytes: int | None = None,
+    ) -> BatchStream[FileRead]:
+        # A single whole file reads as fast alone, and a file too big for
+        # the batch then costs no stat round trip.
+        if first_lines is None and last_lines is None and len(paths) < 2:
+            return None
+        return _read_many(
+            self.accessor, paths, first_lines, last_lines, inline_bytes
+        )
 
     async def stat(self, path: PathSpec) -> FileStat:
         return await _stat(self.accessor, path)

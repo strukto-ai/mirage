@@ -556,10 +556,12 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * firstLines or lastLines requests just that many lines, preserving
    * line endings and counting a final unterminated line. `firstLines: 0`
    * asks for each file's stat alone: a row without a stat answers nothing.
+   * `inlineBytes` is the batch's byte budget; rows past it are dropped and
+   * read again.
    */
   readMany(
     _paths: readonly PathSpec[],
-    _options: { firstLines?: number; lastLines?: number },
+    _options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
   ): BatchStream<FileRead | MissingPathError> {
     return null
   }

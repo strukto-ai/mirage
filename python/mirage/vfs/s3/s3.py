@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import os
+from collections.abc import Sequence
 from typing import Any
 from urllib.parse import urlparse
 
@@ -33,6 +34,7 @@ from mirage.core.s3.create import create as _create
 from mirage.core.s3.exists import exists as _exists
 from mirage.core.s3.mkdir import mkdir as _mkdir
 from mirage.core.s3.read import read as _read
+from mirage.core.s3.read import read_many as _read_many
 from mirage.core.s3.readdir import readdir as _readdir
 from mirage.core.s3.readdir import tree as _tree
 from mirage.core.s3.rename import rename as _rename
@@ -46,9 +48,10 @@ from mirage.core.s3.write import replace as _replace
 from mirage.core.s3.write import write as _write
 from mirage.errors.fs import eisdir, exdev
 from mirage.io.types import ByteSource
-from mirage.types import DirListing, FileStat, PathSpec, VFSName
+from mirage.types import DirListing, FileRead, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.s3.config import S3Config
+from mirage.vfs.types import BatchStream
 
 
 def _aws_endpoint(endpoint: str) -> bool:
@@ -149,6 +152,28 @@ class S3VFS(BaseVFS):
 
     async def stat(self, path: PathSpec) -> FileStat:
         return await _stat(self.accessor, path)
+
+    def read_many(
+        self,
+        paths: Sequence[PathSpec],
+        *,
+        first_lines: int | None = None,
+        last_lines: int | None = None,
+        inline_bytes: int | None = None,
+    ) -> BatchStream[FileRead]:
+        # Whole reads are declined: the size comes only with the GET (or
+        # an extra HEAD), so a file too big for the batch would download
+        # for nothing.
+        if first_lines is None and last_lines is None:
+            return None
+        return _read_many(
+            self.accessor,
+            paths,
+            first_lines,
+            last_lines,
+            inline_bytes,
+            self.concurrent_reads,
+        )
 
     async def copy_from(
         self, source: BaseVFS, src: PathSpec, dst: PathSpec

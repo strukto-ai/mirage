@@ -21,7 +21,7 @@ import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import type { S3HttpAgents } from '../../vfs/s3/config.ts'
 import { DENIED_CASES, LOST_CODES, sdkError } from '../../../tests/core/s3/_test_util.ts'
-import { createS3Client, isConditionLost, isDenied } from './client.ts'
+import { createS3Client, discardBody, isConditionLost, isDenied } from './client.ts'
 
 interface ResolvedHandlerConfig {
   connectionTimeout?: number
@@ -238,4 +238,47 @@ describe('the S3 client seam', () => {
   it('opens every S3 client through createS3Client', () => {
     expect(bypassingModules(SRC_DIR)).toEqual({})
   }, 30_000)
+})
+
+describe('discardBody', () => {
+  it('destroys a Node stream', async () => {
+    let destroyed = false
+    await discardBody({
+      destroy: () => {
+        destroyed = true
+      },
+    })
+    expect(destroyed).toBe(true)
+  })
+
+  it('cancels a web stream', async () => {
+    let cancelled = false
+    await discardBody(
+      new ReadableStream({
+        cancel: () => {
+          cancelled = true
+        },
+      }),
+    )
+    expect(cancelled).toBe(true)
+  })
+
+  it('returns a generator, which runs its cleanup', async () => {
+    let cleaned = false
+    const body = (async function* () {
+      try {
+        await Promise.resolve()
+        yield new Uint8Array(1)
+      } finally {
+        cleaned = true
+      }
+    })()
+    await body.next()
+    await discardBody(body)
+    expect(cleaned).toBe(true)
+  })
+
+  it('ignores a missing body', async () => {
+    await expect(discardBody(undefined)).resolves.toBeUndefined()
+  })
 })

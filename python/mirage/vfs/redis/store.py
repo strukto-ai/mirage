@@ -19,6 +19,7 @@ from typing import cast
 
 from mirage.vfs.redis.constants import (
     READ_FILES_SCRIPT,
+    READ_WINDOWS_SCRIPT,
     SCAN_COUNT,
     TRUNCATE_SCRIPT,
 )
@@ -137,6 +138,43 @@ class RedisStore:
             if isinstance(data, bytes)
             else str(data).encode()
             for data in replies
+        ]
+
+    async def get_windows(
+        self, paths: list[str], offset: int, size: int, lengths: list[int]
+    ) -> list[tuple[int, bytes]]:
+        """Each file's length and a byte range of it, read together in
+        one round trip so they match. The range is read only when the
+        length is the one expected; otherwise its bytes are empty. A
+        missing key has length 0.
+
+        Args:
+            paths (list[str]): mount-relative paths of the files.
+            offset (int): first byte of the range; negative counts from
+                the end.
+            size (int): how many bytes, more than zero.
+            lengths (list[int]): the length each file must have for its
+                range to be read.
+        """
+        if not paths:
+            return []
+        replies = await cast(
+            "Awaitable[list[list[int | bytes | str]]]",
+            self._client.eval(
+                READ_WINDOWS_SCRIPT,
+                len(paths),
+                *(self._fk(p) for p in paths),
+                offset,
+                offset + size - 1,
+                *lengths,
+            ),
+        )
+        return [
+            (
+                int(length),
+                data if isinstance(data, bytes) else str(data).encode(),
+            )
+            for length, data in replies
         ]
 
     async def get_file_range(

@@ -8,19 +8,38 @@ icon: list-ol
 
 ## `read_many`
 
-Return files in any order. Mirage handles ordering and headers.
+`cat a b c` normally costs one `stat` and one `read` per file. Override
+`read_many` and Mirage asks for all the files in one call, so your mount can
+fetch them together (Redis `MGET`, SQL `IN (...)`, parallel GETs).
 
-| Command | Bytes to return for each path |
+```python
+async def read_many(self, paths, *, first_lines=None, last_lines=None):
+    ...  # yield one result per path, in any order
+```
+
+TypeScript: `readMany(paths, { firstLines, lastLines })`.
+
+| Command | Arguments | Return `data` as |
+| --- | --- | --- |
+| `cat`, `wc -w`, `jq` | none | The whole file |
+| `head -n 3` | `first_lines=3` | The first 3 lines |
+| `tail -n 5` | `last_lines=5` | The last 5 lines |
+| `wc -c`, `stat`, `ls` | `first_lines=0` | Nothing, only `stat` |
+
+| For a path that is | Do this |
 | --- | --- |
-| `cat a b`, `wc -w a b`, `jq . a b` | The whole file |
-| `head -n 3 a b` | First three lines (`first_lines=3`) |
-| `tail -n 5 a b` | Last five lines (`last_lines=5`) |
-| `wc -c a b`, `stat a b`, `ls a b` | No bytes (`first_lines=0`) |
+| A file | `yield FileRead(path, data, stat)` |
+| Known to be missing | `yield MissingPathError(path)` |
+| A folder, or you're unsure | Skip it. Mirage calls `read` or `stat` for it. |
+| Any path, when you can't batch this call | `return` before the first `yield` |
 
-Yield `FileRead(path, data)` for each regular file. Optional `stat`
-describes the whole file, even for previews. With `first_lines=0`, only
-`stat` is used, so a row without one counts as omitted. A path whose stat
-the workspace already holds from a listing is left out of that request.
+- `stat` describes the whole file, even when `data` is only some lines.
+  It's required when `first_lines=0`.
+- An empty file is `b""`.
+- Mirage keeps up to 1 MiB of `data` from one call. Files past that are
+  thrown away and read the usual way. If your files can be large, add an
+  `inline_bytes=None` parameter (`inlineBytes` in TypeScript): Mirage passes
+  the limit in bytes there, so you can stop before you reach it.
 
 <Accordion title="Run the example">
   This RAM mount serves two UTF-8 notes in one batch.
@@ -113,10 +132,6 @@ the workspace already holds from a listing is left out of that request.
   Three
   ```
 </Accordion>
-
-Omit any path to leave it to ordinary reads and errors. Use empty bytes for
-an empty file. To decline the batch, return `None` (`null`) instead of an
-iterator. An async generator can omit all rows by returning early.
 
 ### Confirm a missing path
 

@@ -17,7 +17,11 @@ import { PathSpec } from '@struktoai/mirage-core/types'
 import { encodeBase64 } from '@struktoai/mirage-core/utils/base64'
 import { OPFSAccessor } from '../src/accessor/opfs.ts'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
-import { READ_FILES_SCRIPT, TRUNCATE_SCRIPT } from '@struktoai/mirage-core/vfs/redis/constants'
+import {
+  READ_FILES_SCRIPT,
+  READ_WINDOWS_SCRIPT,
+  TRUNCATE_SCRIPT,
+} from '@struktoai/mirage-core/vfs/redis/constants'
 
 export function spec(p: string): PathSpec {
   return PathSpec.fromStrPath(p)
@@ -350,6 +354,20 @@ class FakeRedis {
             return data
           })
         }
+        if (key === READ_WINDOWS_SCRIPT) {
+          const count = Number(argText(rest[1] ?? '0'))
+          if (rest.length !== 2 * count + 4) throw wrongArity(name)
+          const first = Number(argText(rest[count + 2] ?? '0'))
+          const last = Number(argText(rest[count + 3] ?? '-1'))
+          return rest.slice(2, count + 2).map((file, i) => {
+            const data = this.bytesAt(argText(file)) ?? new Uint8Array(0)
+            const expected = Number(argText(rest[count + 4 + i] ?? '-1'))
+            return [
+              data.length,
+              data.length === expected ? byteRange(data, first, last) : new Uint8Array(0),
+            ]
+          })
+        }
         if (rest.length !== 7 || key !== TRUNCATE_SCRIPT || argText(rest[1] ?? '') !== '2') {
           throw new Error('ERR unsupported script')
         }
@@ -394,13 +412,7 @@ class FakeRedis {
       case 'GETRANGE': {
         if (rest.length !== 3) throw wrongArity(name)
         const data = this.bytesAt(key) ?? new Uint8Array(0)
-        const n = data.length
-        let start = Number(argText(rest[1] ?? '0'))
-        let end = Number(argText(rest[2] ?? '-1'))
-        if (start < 0) start = Math.max(n + start, 0)
-        if (end < 0) end = n + end
-        end = Math.min(end, n - 1)
-        return start > end ? new Uint8Array(0) : data.slice(start, end + 1)
+        return byteRange(data, Number(argText(rest[1] ?? '0')), Number(argText(rest[2] ?? '-1')))
       }
       case 'RENAME': {
         if (rest.length !== 2) throw wrongArity(name)
@@ -515,6 +527,14 @@ async function bodyBytes(body: BodyInit | null | undefined): Promise<Uint8Array>
   }
   if (body instanceof Blob) return new Uint8Array(await body.arrayBuffer())
   throw new Error('fake upstash: unsupported request body')
+}
+
+/** The bytes GETRANGE answers for `start` to `end`, each counted from the end when negative. */
+function byteRange(data: Uint8Array, start: number, end: number): Uint8Array {
+  const n = data.length
+  const from = start < 0 ? Math.max(n + start, 0) : start
+  const to = Math.min(end < 0 ? n + end : end, n - 1)
+  return from > to ? new Uint8Array(0) : data.slice(from, to + 1)
 }
 
 function encodeReply(reply: Reply, base64: boolean): JsonValue {

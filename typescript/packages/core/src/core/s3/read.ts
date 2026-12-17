@@ -14,20 +14,31 @@
 
 import type { S3Accessor } from '../../accessor/s3.ts'
 import { publishRead } from '../../cache/context.ts'
+import { boundedMapStream } from '../../concurrency/limiter.ts'
 import { eacces, enoent } from '../../errors/fs.ts'
 import { record, revisionFor, startOp } from '../../observe/context.ts'
-import type { ReadRange } from '../../types.ts'
+import type { FileRead, ReadRange } from '../../types.ts'
 import { VFSName, type PathSpec } from '../../types.ts'
 import { rawPathOf } from '../../utils/key_prefix.ts'
-import { rangeHeader } from '../../utils/ranges.ts'
+import { getLogger } from '../../utils/log.ts'
+import { isUnsatisfiableRange, rangeHeader } from '../../utils/ranges.ts'
+import { stripSlash } from '../../utils/slash.ts'
+import { LINE_WINDOW } from '../generic/constants.ts'
+import { leadingLines, trailingLines } from '../generic/lines.ts'
+import { objectStat } from '../object_store/stat.ts'
+import { BATCH_READS, ERROR_CODE } from './constants.ts'
+import { DRIVER, metaOf } from './driver.ts'
 import {
   createS3Client,
   isDenied,
   isNotFound,
   loadS3Module,
   s3Key,
+  discardBody,
   streamToBuffer,
 } from './client.ts'
+
+const logger = getLogger('mirage.core.s3.read')
 
 /**
  * Extract `(fingerprint, revision)` from a GetObject / HeadObject response.
@@ -95,4 +106,155 @@ export async function read(
   } finally {
     ;(client as unknown as { destroy?: () => void }).destroy?.()
   }
+}
+
+/**
+ * Read many objects' line windows or stats for `BaseVFS.readMany`, fetching
+ * only bytes a row keeps. A stat is one HEAD. A line window reserves
+ * `LINE_WINDOW` bytes of `inlineBytes`, makes one ranged GET, and returns what
+ * the lines don't use. Up to `BATCH_READS` requests run at once, never more
+ * than `concurrentReads`. Directories, the mount root, objects a window can't
+ * cover and failed requests are left to the ordinary read. One of `firstLines`
+ * and `lastLines` is set. Mirrors Python's `read_many`.
+ */
+export async function* readMany(
+  accessor: S3Accessor,
+  paths: readonly PathSpec[],
+  options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
+  concurrentReads: number,
+): AsyncIterable<FileRead> {
+  interface GetResponse {
+    Body?: unknown
+    ContentLength?: number
+    ContentRange?: string
+    LastModified?: Date
+    ETag?: string
+    VersionId?: string
+  }
+  const { firstLines, lastLines } = options
+  const { conn, close } = await DRIVER.connect(accessor)
+  const { config } = accessor
+  let left = options.inlineBytes ?? null
+  const reserved = (size: number): boolean => {
+    if (left === null) return true
+    if (size > left) return false
+    left -= size
+    return true
+  }
+  const refund = (size: number): void => {
+    if (left !== null) left += size
+  }
+  const keyOf = (path: PathSpec): string | null => {
+    const raw = rawPathOf(path)
+    if (raw.endsWith('/') || stripSlash(raw) === '') return null
+    return s3Key(raw, config)
+  }
+
+  const head = async (path: PathSpec): Promise<FileRead | null> => {
+    const key = keyOf(path)
+    if (key === null) return null
+    try {
+      const meta = await DRIVER.head(conn, key)
+      if (meta === null) return null
+      return { path, data: new Uint8Array(), stat: objectStat(rawPathOf(path), meta) }
+    } catch (err) {
+      return leave(path, err)
+    }
+  }
+
+  const window = async (path: PathSpec): Promise<FileRead | null> => {
+    const key = keyOf(path)
+    if (key === null || !reserved(LINE_WINDOW)) return null
+    let kept = 0
+    try {
+      const span =
+        firstLines !== undefined
+          ? `bytes=0-${String(LINE_WINDOW - 1)}`
+          : `bytes=-${String(LINE_WINDOW)}`
+      let resp: GetResponse
+      try {
+        resp = (await conn.send(
+          new conn.mod.GetObjectCommand({ Bucket: config.bucket, Key: key, Range: span }),
+        )) as GetResponse
+      } catch (err) {
+        if (!isUnsatisfiableRange(err)) throw err
+        const meta = await DRIVER.head(conn, key)
+        if (meta?.size !== 0) return null
+        return { path, data: new Uint8Array(), stat: objectStat(rawPathOf(path), meta) }
+      }
+      const total = objectSize(resp)
+      if (total === null) {
+        await discardBody(resp.Body)
+        return null
+      }
+      const data = await streamToBuffer(resp.Body)
+      const complete = data.byteLength === total
+      const lines =
+        firstLines !== undefined
+          ? leadingLines(data, firstLines, complete)
+          : trailingLines(data, lastLines ?? 0, complete)
+      if (lines === null) return null
+      kept = lines.byteLength
+      return { path, data: lines, stat: objectStat(rawPathOf(path), metaOf(resp, total)) }
+    } catch (err) {
+      return leave(path, err)
+    } finally {
+      refund(LINE_WINDOW - kept)
+    }
+  }
+
+  const requested = [...new Map(paths.map((p) => [p.virtual, p])).values()]
+  // eslint-disable-next-line @typescript-eslint/require-await
+  const each = async function* () {
+    yield* requested
+  }
+  try {
+    const rows = boundedMapStream(
+      each,
+      firstLines === 0 ? head : window,
+      Math.min(BATCH_READS, concurrentReads),
+    )
+    for await (const row of rows) {
+      if (row !== null) yield row
+    }
+  } finally {
+    await close()
+  }
+}
+
+/**
+ * Log at debug level that a batch read left `path` out, naming only its
+ * error's code (`errorName`). Mirrors Python's `_leave`.
+ */
+function leave(path: PathSpec, err: unknown): null {
+  logger.debug?.(`batch read leaves ${path.virtual}: ${errorName(err)}`)
+  return null
+}
+
+/**
+ * The name to log for a failed request: its code or name if that is a short
+ * token (`ERROR_CODE`), else its type. Never the message, which may hold a key
+ * or a credential. Mirrors Python's `_error_name`.
+ */
+function errorName(err: unknown): string {
+  const e = err as { name?: unknown; Code?: unknown } | null
+  for (const code of [e?.Code, e?.name]) {
+    if (typeof code === 'string' && ERROR_CODE.test(code)) return code
+  }
+  return typeof err
+}
+
+/**
+ * The whole object's size from a ranged GET's response: the total in
+ * `ContentRange`, or the body length when the store sent the whole object
+ * (only possible if it fits in `LINE_WINDOW`). Null otherwise. Mirrors
+ * Python's `_object_size`.
+ */
+function objectSize(resp: { ContentRange?: string; ContentLength?: number }): number | null {
+  if (resp.ContentRange !== undefined && resp.ContentRange !== '') {
+    const total = resp.ContentRange.slice(resp.ContentRange.lastIndexOf('/') + 1)
+    return /^\d+$/.test(total) ? Number(total) : null
+  }
+  const size = resp.ContentLength ?? null
+  return size !== null && size <= LINE_WINDOW ? size : null
 }

@@ -14,6 +14,7 @@
 
 import {
   READ_FILES_SCRIPT,
+  READ_WINDOWS_SCRIPT,
   SCAN_COUNT,
   TRUNCATE_SCRIPT,
 } from '@struktoai/mirage-core/vfs/redis/constants'
@@ -135,6 +136,36 @@ export class RedisStore implements RedisStoreLike {
    * @param offset first byte to read
    * @param size how many bytes, or null for the rest
    */
+  async getWindows(
+    paths: readonly string[],
+    offset: number,
+    size: number,
+    lengths: readonly number[],
+  ): Promise<[number, Uint8Array][]> {
+    if (paths.length === 0) return []
+    const c = await this.client()
+    const mod = (await import('redis')) as unknown as {
+      RESP_TYPES: { readonly BLOB_STRING: number }
+    }
+    const typed = c as unknown as {
+      withTypeMapping: (m: Record<number, unknown>) => {
+        eval: (
+          script: string,
+          options: { keys: string[]; arguments: string[] },
+        ) => Promise<[number, Buffer][]>
+      }
+    }
+    const mapping: Record<number, unknown> = { [mod.RESP_TYPES.BLOB_STRING]: Buffer }
+    const replies = await typed.withTypeMapping(mapping).eval(READ_WINDOWS_SCRIPT, {
+      keys: paths.map((p) => this.fk(p)),
+      arguments: [String(offset), String(offset + size - 1), ...lengths.map(String)],
+    })
+    return replies.map(([length, raw]) => [
+      length,
+      new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength),
+    ])
+  }
+
   async getFileRange(
     path: string,
     offset: number,

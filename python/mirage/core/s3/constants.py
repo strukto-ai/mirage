@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import re
+
 from mirage.cache.types import ConditionSupport
 
 AWS_DOMAINS = ("amazonaws.com", "amazonaws.com.cn")
@@ -49,3 +51,11 @@ MAX_PARTS = 10000
 MD5_ETAG_STORES = frozenset(
     {"s3", "r2", "gcs", "minio", "ceph", "digitalocean", "wasabi"}
 )
+
+# An S3 error code safe to log: a short token, not free text that could
+# hold a URL or a credential.
+ERROR_CODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.]{0,63}")
+
+# Most requests a batch read sends at once: 16 line windows reserve a
+# quarter of the batch's byte budget.
+BATCH_READS = 16

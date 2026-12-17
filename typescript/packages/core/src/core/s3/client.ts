@@ -119,6 +119,22 @@ export function isConditionLost(err: unknown): boolean {
   return e.name === 'Unknown' && status !== undefined && CONDITION_LOST_CODES.has(String(status))
 }
 
+/**
+ * Cancel a GET body that won't be read, so the rest of the object stops
+ * downloading. Handles Node streams (`destroy()`), web streams (`cancel()`)
+ * and the browser client's generator (`return()`).
+ */
+export async function discardBody(body: unknown): Promise<void> {
+  const b = body as {
+    destroy?: () => void
+    cancel?: () => Promise<void>
+    return?: () => Promise<unknown>
+  } | null
+  if (typeof b?.destroy === 'function') b.destroy()
+  else if (typeof b?.cancel === 'function') await b.cancel()
+  else if (typeof b?.return === 'function') await b.return()
+}
+
 export async function streamToBuffer(stream: unknown): Promise<Uint8Array> {
   if (stream === null || stream === undefined) return new Uint8Array()
   const s = stream as {

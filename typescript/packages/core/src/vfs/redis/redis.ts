@@ -23,7 +23,11 @@ import { create as redisCreate } from '../../core/redis/create.ts'
 import { exists as redisExists } from '../../core/redis/exists.ts'
 import { serverLocation } from '../../core/redis/location.ts'
 import { mkdir as redisMkdir } from '../../core/redis/mkdir.ts'
-import { read as redisRead, batchRead as redisBatchRead } from '../../core/redis/read.ts'
+import {
+  read as redisRead,
+  batchRead as redisBatchRead,
+  readMany as redisReadMany,
+} from '../../core/redis/read.ts'
 import { readdir as redisReaddir, tree as redisTree } from '../../core/redis/readdir.ts'
 import { rename as redisRename } from '../../core/redis/rename.ts'
 import { rmR as redisRmR } from '../../core/redis/rm.ts'
@@ -35,13 +39,13 @@ import { truncate as redisTruncate } from '../../core/redis/truncate.ts'
 import { unlink as redisUnlink } from '../../core/redis/unlink.ts'
 import { batchWrite as redisBatchWrite, write as redisWrite } from '../../core/redis/write.ts'
 import type { ByteSource } from '../../io/types.ts'
-import type { CapacityResult, FileStat, PathSpec, SetAttrFields } from '../../types.ts'
+import type { CapacityResult, FileRead, FileStat, PathSpec, SetAttrFields } from '../../types.ts'
 import { VFSName } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { BaseVFS } from '../base.ts'
 import { charge, chargeBatch, storageUsage, type Charge, type StorageUsage } from '../capacity.ts'
 import { REDACTED_SECRET } from '../secrets.ts'
-import type { Handed } from '../types.ts'
+import type { BatchStream, Handed } from '../types.ts'
 import { type VFSStateBase } from '../types.ts'
 import type { RedisStoreLike } from './store.ts'
 
@@ -148,6 +152,19 @@ export class RedisVFS extends BaseVFS {
     room: number | null = null,
   ): Promise<Map<string, Uint8Array>> {
     return redisBatchRead(this.accessor, paths, limit, room)
+  }
+
+  override readMany(
+    paths: readonly PathSpec[],
+    options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
+  ): BatchStream<FileRead> {
+    const whole = options.firstLines === undefined && options.lastLines === undefined
+    // A single whole file reads as fast alone, and a file too big for the
+    // batch then costs no stat round trip.
+    if (whole && paths.length < 2) return null
+    // A custom store without getWindows cannot batch line windows.
+    if (!whole && options.firstLines !== 0 && this.store.getWindows === undefined) return null
+    return redisReadMany(this.accessor, paths, options)
   }
 
   override stat(path: PathSpec): Promise<FileStat> {

@@ -57,3 +57,11 @@ export const CONDITION_SUPPORT: ConditionSupport = {
 export const CUSTOM_CONDITION_SUPPORT: ConditionSupport = { put: ['absent', 'match'] }
 
 export const AWS_DOMAINS: readonly string[] = ['amazonaws.com', 'amazonaws.com.cn']
+
+// An S3 error code safe to log: a short token, not free text that could hold
+// a URL or a credential.
+export const ERROR_CODE = /^[A-Za-z0-9][A-Za-z0-9.]{0,63}$/
+
+// Most requests a batch read sends at once: 16 line windows reserve a quarter
+// of the batch's byte budget.
+export const BATCH_READS = 16

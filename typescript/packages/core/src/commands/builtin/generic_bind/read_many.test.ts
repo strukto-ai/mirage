@@ -139,6 +139,25 @@ class CountingVFS extends GroupedVFS {
   }
 }
 
+class ListedPastBudgetVFS extends GroupedVFS {
+  override async readdir(path: PathSpec): Promise<FileStat[]> {
+    const rows = await super.readdir(path)
+    return [...rows, new FileStat({ name: 'big', type: FileType.FILE, size: 2 << 20 })]
+  }
+
+  override read(
+    path: PathSpec,
+    handed?: Handed,
+    offset = 0,
+    size: number | null = null,
+  ): Promise<Uint8Array> {
+    if (path.vfsPath !== 'big') return super.read(path, handed, offset, size)
+    this.reads.push('big')
+    const data = encoder.encode('big\n')
+    return Promise.resolve(data.slice(offset, size === null ? undefined : offset + size))
+  }
+}
+
 async function run(vfs: GroupedVFS, command: string): Promise<[string, string, number]> {
   const workspace = new Workspace({ '/db': vfs })
   try {
@@ -230,6 +249,66 @@ describe('grouped reads through Workspace.shell', () => {
       [['a'], undefined, undefined],
     ])
     expect(vfs.reads).toEqual(['a', 'a'])
+  })
+})
+
+/**
+ * A VFS whose stat takes the stored row, so the stored listing proves a name
+ * it leaves out absent even outside the command that fetched it.
+ */
+class ProvenListingVFS extends ListedPastBudgetVFS {
+  override readonly handed = { stat: ['entry'] } as const
+}
+
+/** A batch-reading VFS that cannot list, so its mount keeps no listings. */
+class UnlistedVFS extends GroupedVFS {
+  override supports(name: string): boolean {
+    return name !== 'readdir' && super.supports(name)
+  }
+}
+
+describe('MountEntry.readMany and the stored listings', () => {
+  // Called outside a command, so no memory budget lowers the limit.
+  it('leaves out of a whole batch only files listed past the limit', async () => {
+    const vfs = new ProvenListingVFS()
+    const workspace = new Workspace({ '/db': vfs })
+    try {
+      await workspace.shell('ls /db >/dev/null')
+      const paths = ['/db/a', '/db/gone', '/db/big']
+      expect(await workspace.mount('/db/').readMany(paths, 1 << 20, {})).not.toBeNull()
+      expect(vfs.groups).toEqual([[['a', 'gone'], undefined, undefined]])
+    } finally {
+      await workspace.close()
+    }
+  })
+
+  it('sends no stat batch when the listings answer every path, a miss included', async () => {
+    const vfs = new ProvenListingVFS()
+    const workspace = new Workspace({ '/db': vfs })
+    try {
+      await workspace.shell('ls /db >/dev/null')
+      const paths = ['/db/a', '/db/gone']
+      expect(await workspace.mount('/db/').readMany(paths, 1 << 20, { firstLines: 0 })).toBeNull()
+      expect(vfs.groups).toEqual([])
+    } finally {
+      await workspace.close()
+    }
+  })
+
+  it('sends every path on a mount that keeps no listings', async () => {
+    const vfs = new UnlistedVFS()
+    const workspace = new Workspace({ '/db': vfs })
+    try {
+      const mount = workspace.mount('/db/')
+      expect(await mount.readMany(['/db/a', '/db/b'], 1 << 20, {})).not.toBeNull()
+      expect(await mount.readMany(['/db/a', '/db/b'], 1 << 20, { firstLines: 0 })).not.toBeNull()
+      expect(vfs.groups).toEqual([
+        [['a', 'b'], undefined, undefined],
+        [['a', 'b'], 0, undefined],
+      ])
+    } finally {
+      await workspace.close()
+    }
   })
 })
 
@@ -359,6 +438,19 @@ describe('confirmed absence through Workspace.shell', () => {
       expect(vfs.reads).toEqual([])
     },
   )
+
+  it('leaves files listed past the budget out of a whole batch', async () => {
+    const vfs = new ListedPastBudgetVFS()
+    expect(await run(vfs, 'ls /db >/dev/null; cat /db/a /db/big /db/gone /db/b')).toEqual([
+      'one\ntwo\nbig\nthree\nfour',
+      'cat: /db/gone: No such file or directory\n',
+      1,
+    ])
+    expect(vfs.groups).toHaveLength(1)
+    expect(vfs.groups[0]?.[0]).toEqual(expect.arrayContaining(['a', 'b']))
+    expect(vfs.groups[0]?.[0]).not.toContain('big')
+    expect(vfs.reads).toContain('big')
+  })
 
   it('leaves listed paths out of a stat batch', async () => {
     const vfs = new GroupedVFS()
