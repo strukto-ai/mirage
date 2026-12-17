@@ -524,12 +524,18 @@ async def expand_pattern(
                     and literal not in ("", ".", "..")
                 ):
                     child = parent.rstrip("/") + "/" + literal
-                    row = await stat(
-                        PathSpec.from_str_path(
-                            child, rekey(path.virtual, path.vfs_path, child)
-                        )
+                    spec = PathSpec.from_str_path(
+                        child, rekey(path.virtual, path.vfs_path, child)
                     )
-                    return [child] if isinstance(row, FileStat) else []
+                    try:
+                        row = await stat(spec)
+                    except PermissionError:
+                        # Listing can be allowed even when stat is denied.
+                        logger.debug(
+                            "glob: stat denied for %s, listing parent", child
+                        )
+                    else:
+                        return [child] if isinstance(row, FileStat) else []
                 entries: list[str] = await readdir(
                     PathSpec(
                         virtual=parent,

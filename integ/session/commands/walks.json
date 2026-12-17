@@ -265,6 +265,20 @@
         "stderr": ""
       },
       "session": "frozen"
+    },
+    {
+      "id": "glob_lists_parent_when_child_stat_is_denied",
+      "seq": 923112,
+      "targets": [
+        "ram-commands"
+      ],
+      "session": "globstat",
+      "command": "echo /scratch/lock*/y",
+      "expect": {
+        "exit": 0,
+        "stdout": "/scratch/locked/y\n",
+        "stderr": ""
+      }
     }
   ]
 }

@@ -3934,6 +3934,7 @@
         },
         "scripted": "scripted",
         "scriptedask": "scriptedask",
+        "globstat": "globstat",
         "scriptedops": "scriptedops",
         "keeper": "keeper",
         "opener": "opener",
@@ -4452,6 +4453,19 @@
                 "script": {
                   "language": "python",
                   "source": "def pre_command(ctx):\n    for p in ctx['paths']:\n        if ctx['command'] == 'rm' and p.startswith('/scratch/askme/'):\n            return {'kind': 'ask', 'reason': 'scripted sign-off'}\n"
+                },
+                "runtime": "monty"
+              }
+            ]
+          }
+        },
+        "globstat": {
+          "policy": {
+            "pre_vfs": [
+              {
+                "script": {
+                  "language": "python",
+                  "source": "def pre_vfs(ctx):\n    if ctx['call']['name'] == 'stat' and ctx['path'] == '/scratch/locked/y':\n        return {'kind': 'deny', 'reason': 'stat refused'}\n"
                 },
                 "runtime": "monty"
               }

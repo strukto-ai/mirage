@@ -17,7 +17,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { setCurrentSession } from '../context/session_context.ts'
 import { FileStat, FileType, PathSpec } from '../types.ts'
 import { SessionState } from '../workspace/session/session.ts'
-import { eacces, enoent } from '../errors/fs.ts'
+import { eacces, enoent, fsError } from '../errors/fs.ts'
 import {
   escapeGlob,
   expandPattern,
@@ -536,3 +536,24 @@ it('a quoted bang cannot become an operator after expansion', () => {
   expect(fnmatch('d', pattern, true)).toBe(true)
   expect(fnmatch('ax', pattern, true)).toBe(false)
 })
+
+it.each(['EACCES', 'EPERM', 'EROFS'])(
+  'keeps a listable name after exact stat returns %s',
+  async (code) => {
+    const spec = globSpec('/notion/pages/*/page.md', '/notion')
+    const matched = await expandPattern(
+      (_, path) =>
+        path.virtual.endsWith('/Roadmap__uuid2')
+          ? Promise.reject(fsError(path, code))
+          : fakeReaddir(null, path),
+      null,
+      spec,
+      undefined,
+      undefined,
+      null,
+      (_, path) => Promise.reject(fsError(path, code)),
+    )
+    expect(matched.map((p) => p.virtual)).toEqual(['/notion/pages/Demo_page__uuid1/page.md'])
+    expect(calls).toHaveLength(2)
+  },
+)

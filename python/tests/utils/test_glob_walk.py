@@ -13,11 +13,13 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import dataclasses
+import errno
 from datetime import date
 
 import pytest
 
 from mirage.context import reset_caller, set_current_session
+from mirage.errors.fs import eacces, erofs
 from mirage.errors.types import GlobLimitError
 from mirage.shell.escapes import unescape_unquoted
 from mirage.types import FileStat, FileType, HiddenPaths, PathSpec, Visibility
@@ -626,3 +628,25 @@ def test_quoted_bang_cannot_become_an_operator_after_expansion():
     assert fnmatch("a!(b|c)", pattern, extglob=True)
     assert fnmatch("d", pattern, extglob=True)
     assert not fnmatch("ax", pattern, extglob=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "refusal",
+    [eacces, lambda path: PermissionError(errno.EPERM, path.virtual), erofs],
+)
+async def test_denied_exact_stat_keeps_a_listable_name(refusal):
+    async def denied(path):
+        raise refusal(path)
+
+    async def listing(path):
+        if path.virtual.endswith("/Roadmap__uuid2"):
+            raise refusal(path)
+        return await fake_readdir(path)
+
+    spec = glob_spec("/notion/pages/*/page.md", "/notion")
+    matched = await expand_pattern(listing, spec, stat=denied)
+    assert [p.virtual for p in matched] == [
+        "/notion/pages/Demo_page__uuid1/page.md"
+    ]
+    assert len(CALLS) == 2
