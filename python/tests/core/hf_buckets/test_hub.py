@@ -12,8 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Iterator
+
 import aiohttp
 import pytest
+from simworld import serve
 
 from mirage.accessor.hf_buckets import HfBucketsAccessor
 from mirage.core.hf_buckets.hub import (
@@ -185,12 +188,32 @@ async def test_the_fake_bucket_wire_matches_the_live_hub(bucket):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("token,sent", [("tok", "Bearer tok"), (None, None)])
-async def test_the_token_reaches_both_bucket_routes(hf_origin, token, sent):
-    # opendal used to carry the credential; now both HTTP calls must. A
-    # caller that sends no token reaches the anonymous default account.
-    bucket = HfBucket(hf_origin, token or "default")
-    await bucket.reset()
+async def test_the_token_reaches_both_bucket_routes(bucket):
+    await _check_bucket_authorization(bucket, bucket.token)
+
+
+@pytest.fixture
+def anonymous_hf_origin() -> Iterator[str]:
+    # A client without a bearer token always reaches the default account.
+    with serve("hf") as sim:
+        yield sim.url
+
+
+@pytest.mark.asyncio
+async def test_anonymous_requests_reach_both_bucket_routes(
+    anonymous_hf_origin,
+):
+    bucket = HfBucket(anonymous_hf_origin, "default")
+    try:
+        await bucket.reset()
+        await _check_bucket_authorization(bucket, None)
+    finally:
+        await bucket.close()
+
+
+async def _check_bucket_authorization(
+    bucket: HfBucket, token: str | None
+) -> None:
     await bucket.put(**{"a.txt": b"x"})
     await bucket.run.record_requests("authorization")
     acc = bucket.accessor(token=token)
@@ -199,10 +222,6 @@ async def test_the_token_reaches_both_bucket_routes(hf_origin, token, sent):
         await read(acc, PathSpec.from_str_path("/a.txt"))
     finally:
         await acc.close()
-        heard = [
-            await bucket.run.headers("POST", PATHS_INFO),
-            await bucket.run.headers("GET", RESOLVE),
-        ]
-        await bucket.close()
-    want = [{} if sent is None else {"authorization": sent}]
-    assert heard == [want, want]
+    want = [{} if token is None else {"authorization": f"Bearer {token}"}]
+    assert await bucket.run.headers("POST", PATHS_INFO) == want
+    assert await bucket.run.headers("GET", RESOLVE) == want

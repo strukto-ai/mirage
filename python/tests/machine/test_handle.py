@@ -1034,6 +1034,7 @@ async def test_a_box_that_stops_answering_holds_a_cancel_only_so_long(
             await asyncio.Event().wait()
             raise AssertionError("unreachable")
 
+    monkeypatch.setattr("mirage.machine.handle.CGROUP_PROBE_SECONDS", 0.01)
     monkeypatch.setattr(
         "mirage.machine.handle.MACHINE_STOP_WAIT_SECONDS", 0.01
     )

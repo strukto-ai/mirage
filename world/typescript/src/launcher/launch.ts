@@ -14,7 +14,7 @@
 
 import { resolve } from 'node:path'
 import type { Announce, JsonValue } from '../engine/index.ts'
-import { SimworldError } from '../engine/errors.ts'
+import { LaunchAbortedError, SimworldError } from '../engine/errors.ts'
 import { knownSims, loadService, portOf } from './registry.ts'
 import type { Instance, Service } from './registry.ts'
 
@@ -79,16 +79,77 @@ function str(spec: Spec, key: string): string | undefined {
 // seventh has six announce lines in the log and the config order names the
 // seventh; announcing at the end left CI with sixty seconds of empty log and
 // nothing to say which sim it was waiting on.
+function reportFailure(label: string, err: unknown): void {
+  const message = err instanceof Error ? err.message : String(err)
+  process.stderr.write(`simworld launch: ${label}: ${message}\n`)
+}
+
+export function raceAbort<T>(
+  work: Promise<T>,
+  signal: AbortSignal,
+  onLate?: (value: T) => Promise<void> | void,
+): Promise<T> {
+  if (signal.aborted) {
+    void work.then(
+      (value) =>
+        Promise.resolve(onLate?.(value)).catch((err: unknown) => {
+          reportFailure('late cleanup failed', err)
+        }),
+      (err: unknown) => {
+        reportFailure('aborted startup rejected', err)
+      },
+    )
+    return Promise.reject(new LaunchAbortedError())
+  }
+  return new Promise<T>((resolve, reject) => {
+    let settled = false
+    const onAbort = (): void => {
+      if (settled) return
+      settled = true
+      reject(new LaunchAbortedError())
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    work.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        if (settled) {
+          void Promise.resolve(onLate?.(value)).catch((err: unknown) => {
+            reportFailure('late cleanup failed', err)
+          })
+          return
+        }
+        settled = true
+        resolve(value)
+      },
+      (err: unknown) => {
+        signal.removeEventListener('abort', onAbort)
+        if (settled) {
+          reportFailure('aborted startup rejected', err)
+          return
+        }
+        settled = true
+        reject(err instanceof Error ? err : new Error(String(err)))
+      },
+    )
+  })
+}
+
 export async function launch(
   config: Record<string, JsonValue>,
   announce: (a: Announce) => void = () => {},
   fixtureRoot?: string,
+  signal?: AbortSignal,
 ): Promise<Instance[]> {
   const out: Instance[] = []
   try {
-    return await launchAll(config, out, announce, fixtureRoot)
+    return await launchAll(config, out, announce, fixtureRoot, signal)
   } catch (e) {
-    for (const inst of out) await inst.close()
+    const results = await Promise.allSettled(out.map((inst) => inst.close()))
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        reportFailure('close failed during rollback', result.reason)
+      }
+    }
     throw e
   }
 }
@@ -98,6 +159,7 @@ async function launchAll(
   out: Instance[],
   announce: (a: Announce) => void,
   fixtureRoot: string | undefined,
+  signal: AbortSignal | undefined,
 ): Promise<Instance[]> {
   const named: { name: string; spec: Spec; which: string }[] = []
   for (const [name, raw] of Object.entries(config)) {
@@ -116,20 +178,28 @@ async function launchAll(
   }
   const chosen: { spec: Spec; service: Service }[] = []
   for (const { spec, which } of named) {
-    chosen.push({ spec, service: await loadService(which) })
+    if (signal?.aborted) throw new LaunchAbortedError()
+    const load = loadService(which)
+    const service = signal === undefined ? await load : await raceAbort(load, signal)
+    chosen.push({ spec, service })
   }
   for (const { spec, service } of chosen) {
+    if (signal?.aborted) throw new LaunchAbortedError()
     const root = str(spec, 'fixtureRoot') ?? fixtureRoot
     // Started one at a time rather than in parallel. Seeding writes SQLite, and
     // a failure has to name the sim that caused it: Promise.all would report
     // the first rejection with nine other startups still in flight.
-    const inst = await service.launch({
+    const starting = service.launch({
       port: portOf(spec as Record<string, JsonValue>, 'port'),
       fixture: str(spec, 'fixture'),
       fixtureRoot: root === undefined ? undefined : resolve(root),
       token: str(spec, 'token'),
       extras: spec as Record<string, JsonValue>,
     })
+    const inst =
+      signal === undefined
+        ? await starting
+        : await raceAbort(starting, signal, (late) => late.close())
     out.push(inst)
     for (const a of inst.announces) announce(a)
   }

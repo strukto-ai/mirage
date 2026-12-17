@@ -13,13 +13,16 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { readFileSync, writeFileSync } from 'node:fs'
-import { emit } from './engine/index.ts'
+import { emit, stopWithStdin } from './engine/index.ts'
 import type { JsonValue } from './engine/index.ts'
 import { SimworldError } from './engine/errors.ts'
 import { launch } from './launcher/launch.ts'
+import type { Instance } from './launcher/registry.ts'
 import { BUILT } from './paths.ts'
 import { knownSims, loadService, staleReadmes } from './launcher/registry.ts'
 import { scaffold } from './scaffold.ts'
+
+const SHUTDOWN_TIMEOUT_MS = 3_000
 
 // What a checkout adds to the command: the two that write into its source.
 const CHECKOUT = `  new <service> --fixture-root <dir>
@@ -80,14 +83,47 @@ async function launchAll(argv: string[]): Promise<void> {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     throw new SimworldError('config must be a JSON object mapping instance names to specs')
   }
-  const started = await launch(raw, emit, valueOf(argv, '--fixture-root'))
+  const ac = new AbortController()
+  let started: Instance[] | undefined
+  let ending = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const finish = (): void => {
+    if (timer !== undefined) clearTimeout(timer)
+    process.exit(0)
+  }
   const bye = (): void => {
-    void Promise.all(started.map((i) => i.close())).then(() => {
+    if (ending) return
+    ending = true
+    timer = setTimeout(() => {
       process.exit(0)
-    })
+    }, SHUTDOWN_TIMEOUT_MS)
+    ac.abort()
+    if (started !== undefined) {
+      void Promise.allSettled(started.map((i) => i.close())).finally(finish)
+    }
   }
   process.on('SIGINT', bye)
   process.on('SIGTERM', bye)
+  stopWithStdin(bye)
+
+  try {
+    const instances = await launch(raw, emit, valueOf(argv, '--fixture-root'), ac.signal)
+    if (ending) {
+      await Promise.allSettled(instances.map((i) => i.close()))
+      finish()
+      return
+    }
+    started = instances
+  } catch (err) {
+    if (ending) {
+      finish()
+      return
+    }
+    process.off('SIGINT', bye)
+    process.off('SIGTERM', bye)
+    process.stdin.pause()
+    throw err
+  }
 }
 
 function create(argv: string[]): void {

@@ -60,13 +60,13 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    if: github.event_name != 'workflow_dispatch'
     permissions:
       contents: read
       actions: read
       pull-requests: read
     outputs:
       hit: ${{ steps.filter.outputs.hit || steps.tested.outputs.hit }}
+      durations: ${{ steps.durations.outputs.cache-matched-key }}
     steps:
       - uses: dorny/paths-filter@v4
         id: filter
@@ -106,6 +106,7 @@ jobs:
       # ran on it, which the jobs below then leave out; a group the pull
       # request did not run, or a push with no such record, runs as before.
       - uses: actions/checkout@v7
+        if: github.event_name != 'workflow_dispatch'
         with:
           filter: blob:none
           sparse-checkout-cone-mode: false
@@ -114,24 +115,48 @@ jobs:
             scripts/ci_tested_tree.py
       - uses: ./.github/actions/tested-tree
         id: tested
+        if: github.event_name != 'workflow_dispatch'
         with:
           groups: ${{ toJSON(steps.filter.outputs) }}
 
-  # Two halves of the test files (tests/conftest.py's --shard): coverage
-  # tracing more than doubles pytest's time, which one runner took past 22
-  # minutes. A half imports only its own files; importing all of them to run
-  # every other test was three of each half's thirteen minutes.
-  # mypy, the cleanup check and the examples run once, in the first half.
+      # All shards must use the same snapshot even if another run saves
+      # newer timings while the matrix is starting.
+      - name: Restore pytest file durations
+        id: durations
+        if: github.event_name != 'pull_request' || steps.filter.outputs.hit == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/pytest-durations.json
+          key: pytest-durations-py312-ctrace-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: pytest-durations-py312-ctrace-v1-
+
+      - name: Share the pytest duration snapshot
+        if: steps.durations.outputs.cache-matched-key != '' && steps.tested.outputs.hit != 'tested'
+        uses: actions/upload-artifact@v7
+        with:
+          name: pytest-duration-history
+          path: ${{ runner.temp }}/pytest-durations.json
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+
+  # Each shard imports only its own test files. Run the cleanup check,
+  # simworld checks and examples once across the matrix.
   test:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.hit != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
-    name: test (${{ matrix.shard }}/2)
+    # Run a tested main tree once if there is no duration history yet.
+    if: >-
+      ${{ !cancelled() && needs.changes.result == 'success'
+          && (needs.changes.outputs.hit != 'tested'
+              || (github.ref == 'refs/heads/main' && needs.changes.outputs.durations == ''))
+          && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
+    name: test (${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4, 5, 6]
     services:
       redis:
         image: mirror.gcr.io/library/redis:7
@@ -184,36 +209,6 @@ jobs:
         working-directory: rust
         run: cargo build --locked -p mirage-fuse
 
-      # Only main saves: the key moves with every source change, so a store
-      # saved from a pull request was a 25 MB entry that only that pull
-      # request could read. Pull requests restore main's newest store.
-      - name: Restore the mypy incremental store
-        id: mypy-cache
-        if: matrix.shard == 1
-        uses: actions/cache/restore@v6
-        with:
-          path: python/.mypy_cache
-          key: mypy-${{ runner.os }}-py3.12-${{ hashFiles('python/uv.lock') }}-${{ hashFiles('python/mirage/**/*.py', 'scripts/**/*.py') }}
-          restore-keys: |
-            mypy-${{ runner.os }}-py3.12-${{ hashFiles('python/uv.lock') }}-
-            mypy-${{ runner.os }}-py3.12-
-
-      # Bare, not `mypy mirage`: pyproject's `[tool.mypy] files` already
-      # names both roots -- `mirage` and the repo-root `scripts/` that
-      # generate parity manifests -- and this is the repo's only mypy run, so it is
-      # spelled exactly as the py-mypy hook spells it locally.
-      - name: Type check (mypy)
-        if: matrix.shard == 1
-        working-directory: python
-        run: uv run mypy
-
-      - name: Save the mypy incremental store
-        if: matrix.shard == 1 && github.ref == 'refs/heads/main' && steps.mypy-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: python/.mypy_cache
-          key: ${{ steps.mypy-cache.outputs.cache-primary-key }}
-
       - name: Check S3 cache test cleanup
         if: matrix.shard == 1
         working-directory: python
@@ -241,9 +236,18 @@ jobs:
         working-directory: typescript
         run: pnpm install --frozen-lockfile --ignore-scripts
 
+      - name: Load the shared pytest duration snapshot
+        if: needs.changes.outputs.durations != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: pytest-duration-history
+          path: ${{ runner.temp }}
+
       - name: Run pytest (main suite)
         working-directory: python
         env:
+          COVERAGE_CORE: ctrace
+          COVERAGE_FILE: ${{ runner.temp }}/.coverage
           MIRAGE_FUSE_BIN: ${{ github.workspace }}/rust/target/debug/mirage-fuse
           REDIS_URL: redis://localhost:6379/0
           # The SQL stores' and the sql mount's Postgres legs; each test makes
@@ -260,11 +264,14 @@ jobs:
           # of its own (`redis_prefix`, tests/conftest.py), so no two tests
           # can race on a keyspace, whichever worker draws them.
           # --durations names the slowest tests, setups and teardowns, which
-          # is where to look when a half's last minute runs on one worker.
-          uv run pytest -n 4 --dist worksteal --shard=${{ matrix.shard }}/2 --durations=25 --cov --cov-report=json:"$RUNNER_TEMP/coverage.json"
+          # is where to look when a shard's last minute runs on one worker.
+          uv run pytest -n 4 --dist worksteal --shard=${{ matrix.shard }}/6 \
+            --shard-durations="$RUNNER_TEMP/pytest-durations.json" \
+            --write-shard-durations="$RUNNER_TEMP/shard-durations.json" \
+            --durations=25 --cov --cov-report=json:"$RUNNER_TEMP/coverage.json"
 
       # The Python half of simworld: it starts a fake and drives its
-      # control routes. One half of the matrix runs it.
+      # control routes. One shard runs it.
       - name: Run pytest (simworld)
         if: matrix.shard == 1
         working-directory: python
@@ -278,14 +285,18 @@ jobs:
         working-directory: python
         run: uv run python ../scripts/check_simworld_install.py
 
-      # Its missing_lines name what is left to test.
-      - name: Upload this half's coverage
+      - name: Upload shard coverage and file durations
         uses: actions/upload-artifact@v7
         with:
           name: coverage-python-${{ matrix.shard }}
-          path: ${{ runner.temp }}/coverage.json
+          path: |
+            ${{ runner.temp }}/.coverage
+            ${{ runner.temp }}/coverage.json
+            ${{ runner.temp }}/shard-durations.json
           if-no-files-found: error
+          include-hidden-files: true
           retention-days: 3
+          overwrite: true
 
       # Each truth file owns the command it was captured against, so this
       # list is paths only and cannot drift from what is asserted. The
@@ -350,8 +361,6 @@ jobs:
           run integ/truth/python/redis_vfs.json
           exit $bad
 
-  # A file's coverage is what the two halves covered between them, added up
-  # here once both are in.
   coverage:
     needs: test
     runs-on: ubuntu-latest
@@ -359,24 +368,81 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: scripts
+          sparse-checkout: |
+            scripts
+            python/tests
 
       - uses: actions/download-artifact@v8
         with:
           pattern: coverage-python-*
           path: coverage
 
-      # Each package's floor is in scripts/coverage/baseline.json and what is
-      # left unmeasured, with the reason, in scripts/coverage/exclusions.json.
-      - name: Unit test coverage
+      - name: Check the partition and merge pytest file durations
         run: |
-          python3 scripts/check_unit_coverage.py --selftest
-          find coverage -name coverage.json -print0 \
-            | xargs -0 python3 scripts/check_unit_coverage.py --summary "$GITHUB_STEP_SUMMARY" python
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
 
-  # The runtimes, then installs that must leave a package out, then the
-  # informational audit: each takes under a minute, about what a job of its
-  # own spends setting up.
+          tests = Path("python/tests")
+          expected = {
+              path.relative_to(tests).as_posix()
+              for path in tests.rglob("*.py")
+              if path.name.startswith("test_") or path.name.endswith("_test.py")
+          }
+          durations = {}
+          for shard in range(1, 7):
+              directory = Path(f"coverage/coverage-python-{shard}")
+              current = json.loads((directory / "shard-durations.json").read_text())
+              if overlap := durations.keys() & current.keys():
+                  raise SystemExit(f"Files ran in multiple shards: {sorted(overlap)}")
+              durations.update(current)
+          if missing := expected - durations.keys():
+              raise SystemExit(f"Files missing from shards: {sorted(missing)}")
+          if extra := durations.keys() - expected:
+              raise SystemExit(f"Unexpected files in shards: {sorted(extra)}")
+          path = Path(os.environ["RUNNER_TEMP"]) / "pytest-durations.json"
+          path.write_text(json.dumps(durations, sort_keys=True))
+          PY
+
+      # Keep the raw database for inspection. Check floors on the original
+      # reports so coverage.py analyzes branches on the interpreter that ran
+      # them and the gate still rejects shards with different line/arc sets.
+      - name: Combine coverage and check package floors
+        run: |
+          for shard in coverage/coverage-python-{1..6}; do
+            test -s "$shard/.coverage"
+            test -s "$shard/coverage.json"
+            databases+=("$shard/.coverage")
+            reports+=("$shard/coverage.json")
+          done
+          version=$(jq -er .meta.version "${reports[0]}")
+          python3 -m venv "$RUNNER_TEMP/report"
+          "$RUNNER_TEMP/report/bin/pip" install "coverage==$version"
+          "$RUNNER_TEMP/report/bin/coverage" combine "${databases[@]}"
+          python3 scripts/check_unit_coverage.py --selftest
+          python3 scripts/check_unit_coverage.py --summary "$GITHUB_STEP_SUMMARY" python "${reports[@]}"
+
+      - name: Upload combined coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: python-coverage
+          path: .coverage
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+
+      - name: Save pytest file durations
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/pytest-durations.json
+          key: pytest-durations-py312-ctrace-v1-${{ github.run_id }}-${{ github.run_attempt }}
+
+  # mypy runs here in parallel with the test shards so shard 1 stays off its
+  # critical path; the rest exercises interpreter downloads, isolated installs
+  # and the informational vulnerability audit.
   runtime:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.hit != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
@@ -432,9 +498,34 @@ jobs:
           gh release download "$QUICKJS_BUILD" -R quickjs-ng/quickjs \
             -p qjs-wasi.wasm -O /tmp/quickjs/qjs-wasi.wasm
 
-      - name: Install dependencies (wasi + quickjs + monty)
+      - name: Install Python dependencies
         working-directory: python
-        run: uv sync --extra wasi --extra quickjs --extra monty
+        run: uv sync --all-extras
+
+      # Only main saves: the key moves with every source change, so a store
+      # saved from a pull request was a 25 MB entry that only that pull
+      # request could read. Pull requests restore main's newest store.
+      - name: Restore the mypy incremental store
+        id: mypy-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: python/.mypy_cache
+          key: mypy-${{ runner.os }}-py3.12-${{ hashFiles('python/uv.lock') }}-${{ hashFiles('python/mirage/**/*.py', 'scripts/**/*.py') }}
+          restore-keys: |
+            mypy-${{ runner.os }}-py3.12-${{ hashFiles('python/uv.lock') }}-
+            mypy-${{ runner.os }}-py3.12-
+
+      # The pyproject config includes mirage and the repo-root scripts.
+      - name: Type check (mypy)
+        working-directory: python
+        run: uv run mypy
+
+      - name: Save the mypy incremental store
+        if: github.ref == 'refs/heads/main' && steps.mypy-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: python/.mypy_cache
+          key: ${{ steps.mypy-cache.outputs.cache-primary-key }}
 
       # Main runs every ordinary case already. This pass owns only the
       # variants that need these downloads; keep their mock-only and Monty
