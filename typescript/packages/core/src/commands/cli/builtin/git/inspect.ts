@@ -625,10 +625,14 @@ async function listed(
     }
     if (count) continue
     const kept = walk.parents.get(commit.oid) ?? null
-    await ids.learn([
-      ...(short ? [commit.oid] : []),
-      ...(pretty === null ? [] : abbreviatedIds(commit, pretty, short, kept)),
-    ])
+    await ids.learn(
+      width < FULL_SHA
+        ? [
+            ...(short ? [commit.oid] : []),
+            ...(pretty === null ? [] : abbreviatedIds(commit, pretty, short, kept)),
+          ]
+        : [],
+    )
     let oid = short ? abbreviate(commit.oid) : commit.oid
     if (!graph && boundary.has(commit.oid)) oid = '-' + oid
     let suffix = ''

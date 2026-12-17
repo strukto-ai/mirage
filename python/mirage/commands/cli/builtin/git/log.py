@@ -284,6 +284,8 @@ def _graphed(
                 ),
                 *(commit.parents if merged else []),
             ]
+            if width < FULL_SHA
+            else []
         )
         bodies = (
             commit_output(repo, ids, commit, diff, sides[commit.id])
@@ -439,6 +441,7 @@ async def log(
     commits, walk, decor = await asyncio.to_thread(collect)
     boundary = frozenset(commit.id for commit in walk.boundary)
     if not diffing:
+        width = diff_flags.raw_width or abbrev_for(repo)
         out = (
             await asyncio.to_thread(
                 _graphed, repo, walk, parsed, decor, diff_flags, None
@@ -447,11 +450,11 @@ async def log(
             else _rendered(
                 commits,
                 parsed,
-                diff_flags.raw_width or abbrev_for(repo),
+                width,
                 (
                     await Abbreviator(repo).learn(
                         oid
-                        for commit in commits
+                        for commit in (commits if width < FULL_SHA else [])
                         for oid in abbreviated_ids(
                             commit,
                             parsed.pretty,

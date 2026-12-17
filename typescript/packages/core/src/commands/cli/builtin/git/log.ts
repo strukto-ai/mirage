@@ -211,10 +211,19 @@ async function graphed(
     graph.walk(commit)
     if (!shown) continue
     const merged = fmt.kind === 'oneline' && commit.parents.length > 1
-    await ids.learn([
-      ...abbreviatedIds(commit, fmt, flags.abbrevCommit, walk.parents.get(commit.oid) ?? null),
-      ...(merged ? commit.parents : []),
-    ])
+    await ids.learn(
+      width < FULL_SHA
+        ? [
+            ...abbreviatedIds(
+              commit,
+              fmt,
+              flags.abbrevCommit,
+              walk.parents.get(commit.oid) ?? null,
+            ),
+            ...(merged ? commit.parents : []),
+          ]
+        : [],
+    )
     const bodies =
       sides === null ? [] : await commitOutput(repo, ids, commit, diff, sides.get(commit.oid) ?? [])
     const blocks: [string | null, string][] = []
@@ -335,15 +344,16 @@ export async function log(
   const commits = inPrintOrder(walk, parsed)
   const boundary = new Set(walk.boundary.map((commit) => commit.oid))
   if (!diffing) {
+    const width = diffFlags.rawWidth ?? repo.abbrev
     const out = parsed.graph
       ? await graphed(repo, walk, parsed, decor, diffFlags, null)
       : rendered(
           commits,
           parsed,
-          diffFlags.rawWidth ?? repo.abbrev,
+          width,
           (
             await new Abbreviator(repo).learn(
-              commits.flatMap((commit) =>
+              (width < FULL_SHA ? commits : []).flatMap((commit) =>
                 abbreviatedIds(
                   commit,
                   parsed.pretty,

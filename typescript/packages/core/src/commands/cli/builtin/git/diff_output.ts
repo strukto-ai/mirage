@@ -418,7 +418,9 @@ export async function renderChanges(
     patches: string[] = []
   const combined = new Set<string>()
   await ids.learn(
-    flags.raw && width < OID_HEX ? rows.flatMap((row) => [entryId(row.old), entryId(row.new)]) : [],
+    flags.raw && width < OID_HEX && !(flags.nameOnly || flags.nameStatus)
+      ? rows.flatMap((row) => [entryId(row.old), entryId(row.new)])
+      : [],
   )
   for (const row of rows) {
     const shown = quotePath(row.path, false, fully)
@@ -1143,10 +1145,14 @@ export async function commitEntry(
 ): Promise<string> {
   const width = diff.rawWidth ?? repo.abbrev
   const merged = display.pretty.kind === 'oneline' && commit.parents.length > 1
-  await ids.learn([
-    ...abbreviatedIds(commit, display.pretty, display.abbrevCommit, parents),
-    ...(merged ? [commit.oid, ...commit.parents] : []),
-  ])
+  await ids.learn(
+    width < OID_HEX
+      ? [
+          ...abbreviatedIds(commit, display.pretty, display.abbrevCommit, parents),
+          ...(merged ? [commit.oid, ...commit.parents] : []),
+        ]
+      : [],
+  )
   const head = commitHeader(commit, display, width, ids.cut, decor, parents, diff.terminator)
   const bodies = await commitOutput(repo, ids, commit, diff, sides)
   return joinOutput(commit, head, bodies, display.pretty.kind, width, ids.cut, diff, emptySummary)

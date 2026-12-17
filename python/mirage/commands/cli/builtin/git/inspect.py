@@ -803,6 +803,8 @@ def _listed(
                     else abbreviated_ids(commit, pretty, short, kept)
                 ),
             ]
+            if width < FULL_SHA
+            else []
         )
         oid = abbreviate(commit.id) if short else commit.id.decode()
         if not graph and commit.id in boundary:

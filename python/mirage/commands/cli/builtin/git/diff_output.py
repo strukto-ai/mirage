@@ -594,7 +594,13 @@ def render_changes(
     combined: set[bytes] = set()
     ids.learn_blocking(
         entry_id(side)
-        for row in (rows if flags.raw and width < OID_HEX else [])
+        for row in (
+            rows
+            if flags.raw
+            and width < OID_HEX
+            and not (flags.name_only or flags.name_status)
+            else []
+        )
         for side in (row.old, row.new)
     )
     for row in rows:
@@ -1489,6 +1495,8 @@ def commit_entry(
             ),
             *([commit.id, *commit.parents] if merged else []),
         ]
+        if width < OID_HEX
+        else []
     )
     header = commit_header(
         commit, display, width, ids.cut, decor, parents, diff.terminator
