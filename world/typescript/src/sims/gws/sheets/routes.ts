@@ -240,14 +240,7 @@ export function sheetsRoutes(): Route[] {
         const asked = asObjArr(body.sheets)
         const tabs = asked.length > 0 ? askedTabs(asked) : null
         if (tabs !== null && !Array.isArray(tabs)) return tabs
-        const item = createDriveItem(
-          ctx.db,
-          title,
-          SHEET_MIME,
-          [],
-          Buffer.alloc(0),
-          ctx.db.nextId('sheet'),
-        )
+        const item = createDriveItem(ctx.db, title, SHEET_MIME, [], Buffer.alloc(0))
         const sheet = ctx.db.sheets.get(item.id)
         if (sheet === undefined) return NOT_FOUND
         if (tabs !== null) {

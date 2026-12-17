@@ -71,6 +71,9 @@ export interface Sim {
   // `/_world/rows` takes, to the table its rows are, for the cases the plural
   // derivation cannot reach. They are the names the service's README.md lists.
   seedRoots?: Record<string, string>
+  // Prepare the stored rows for a snapshot (all tenants) or a rows request.
+  // Runs synchronously on the run's queue, before any rows transaction.
+  beforeSqlRead?: (sql: DatabaseSync, tenant?: string) => void
   // Runs once per tenant after the engine wrote its rows outside the vendor's
   // API: a reset's seed, or a call on `/_world/rows`. It is where a sim writes
   // what those rows imply and a world file cannot state (a mint counter primed

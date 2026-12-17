@@ -39,14 +39,7 @@ export function formsRoutes(): Route[] {
         // Drive file id (verified against real Google), which is the only way
         // an agent can find an existing form, since the Forms API has no list
         // method.
-        const item = createDriveItem(
-          ctx.db,
-          documentTitle,
-          FORM_MIME,
-          [],
-          Buffer.alloc(0),
-          ctx.db.nextId('form'),
-        )
+        const item = createDriveItem(ctx.db, documentTitle, FORM_MIME, [], Buffer.alloc(0))
         const form: FormDoc = {
           formId: item.id,
           title,

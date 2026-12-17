@@ -23,7 +23,8 @@ import { driveError, googleError } from '../wire/reply.ts'
 import { DEFAULTS, driveReply, listedFile, quotaBytes } from './resource.ts'
 import { FILE_LIST } from './schema.ts'
 import { pdfOf } from './pdf.ts'
-import { matchQuery, parseDriveQuery } from './query.ts'
+import { candidateParentIds, matchQuery, parseDriveQuery } from './query.ts'
+import type { QueryExpression } from './query.ts'
 import { tabToCsv } from '../sheets/grid.ts'
 
 export const DEFAULT_PAGE_SIZE = 100
@@ -34,13 +35,15 @@ type Compare = (a: DriveItem, b: DriveItem) => number
 // Code-point order, which UTF-16's `<` breaks past U+FFFF: an emoji's
 // surrogates sort before U+E000 there, after it here.
 function codePoints(a: string, b: string): number {
-  const x = Array.from(a, (c) => c.codePointAt(0) ?? 0)
-  const y = Array.from(b, (c) => c.codePointAt(0) ?? 0)
-  for (let i = 0; i < Math.min(x.length, y.length); i += 1) {
-    const d = (x[i] ?? 0) - (y[i] ?? 0)
-    if (d !== 0) return d
+  if (a === b) return 0
+  let i = 0
+  while (i < a.length && i < b.length) {
+    const x = a.codePointAt(i) ?? 0
+    const y = b.codePointAt(i) ?? 0
+    if (x !== y) return x - y
+    i += x > 0xffff ? 2 : 1
   }
-  return x.length - y.length
+  return a.length - b.length
 }
 
 const NATURAL = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
@@ -73,7 +76,7 @@ function orderOf(raw: string | null): Compare | null {
   const keys: Compare[] = []
   for (const part of raw.split(',')) {
     const [key = '', direction = '', ...rest] = part.trim().split(/\s+/)
-    const compare = KEYS[key]
+    const compare = Object.hasOwn(KEYS, key) ? KEYS[key] : undefined
     if (compare === undefined || rest.length > 0 || !['', 'asc', 'desc'].includes(direction)) {
       return null
     }
@@ -88,27 +91,34 @@ function orderOf(raw: string | null): Compare | null {
   }
 }
 
+function candidatesOf(st: GwsState, expression: QueryExpression): Iterable<DriveItem> {
+  const parents = candidateParentIds(expression)
+  const first = parents[0]
+  if (first === undefined) return st.files.values()
+  if (parents.length === 1) return st.childrenOf(first) ?? []
+  const candidates = new Set<DriveItem>()
+  for (const parent of new Set(parents)) {
+    for (const item of st.childrenOf(parent) ?? []) candidates.add(item)
+  }
+  return candidates
+}
+
 export function listFiles(st: GwsState, query: URLSearchParams): Reply {
   const q = query.get('q')
-  let items = [...st.files.values()].filter((item) => may(st, item, 'reader'))
-  // Real files.list hides shared-drive items unless the caller opts in, and
-  // corpora=drive&driveId scopes to one drive.
   const driveId = query.get('driveId')
-  if (driveId !== null) {
-    items = items.filter((item) => item.driveId === driveId)
-  } else if (query.get('includeItemsFromAllDrives') !== 'true') {
-    items = items.filter((item) => item.driveId === undefined)
-  }
-  if (q !== null && q.trim() !== '') {
-    // Matching sits inside the guard too: an unknown field surfaces from
-    // matchQuery, and the live API answers a query it cannot interpret
-    // with 400 invalid-query, never a 500.
-    try {
-      const clauses = parseDriveQuery(q)
-      items = items.filter((item) => matchQuery(st, item, clauses))
-    } catch (err) {
-      return googleError(400, err instanceof Error ? err.message : String(err), 'INVALID_ARGUMENT')
+  const includeShared = query.get('includeItemsFromAllDrives') === 'true'
+  const items: DriveItem[] = []
+  try {
+    const expression = q === null || q.trim() === '' ? null : parseDriveQuery(q)
+    const candidates = expression === null ? st.files.values() : candidatesOf(st, expression)
+    for (const item of candidates) {
+      const inScope =
+        driveId === null ? includeShared || item.driveId === undefined : item.driveId === driveId
+      if (!inScope || !may(st, item, 'reader')) continue
+      if (expression === null || matchQuery(st, item, expression)) items.push(item)
     }
+  } catch (err) {
+    return googleError(400, err instanceof Error ? err.message : String(err), 'INVALID_ARGUMENT')
   }
   const order = orderOf(query.get('orderBy'))
   if (order === null) {

@@ -18,8 +18,8 @@
 --  1. Meta is a singleton per (run file, tenant), so it is keyed by tenant
 --     alone.
 --  2. DriveParent must NOT cascade. deleteTree decides in memory what a
---     delete removes, and the flush rewrites the edges whole; a cascade from
---     Drive would be a second opinion the world never asked for.
+--     delete removes, and the flush removes or replaces the affected edges; a
+--     cascade from Drive would be a second opinion the world never asked for.
 --  3. A parent id need not be a row: `root` is My Drive's alias and never a
 --     DriveFile. No foreign key is enforced, which is what keeps that a
 --     stored edge rather than a refused insert. Every other parent names a folder,

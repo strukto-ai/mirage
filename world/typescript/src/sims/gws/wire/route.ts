@@ -59,6 +59,8 @@ const KEY_HOLDER = /([^\s:]+@[^\s:]+)$/
 
 export interface RouteOpts {
   write?: boolean
+  /** Route mutates only Drive file tables (and optional linked editor files). */
+  driveFilesOnly?: boolean
   classes?: Record<string, ParamClass>
 }
 
@@ -78,7 +80,13 @@ export interface RouteOpts {
 // true of every route today, and it is checked rather than trusted. Cached,
 // such a mutation would survive in a world that never reaches the file, so a
 // mismatch evicts as well as complaining.
-function stateful(method: string, path: string, handler: GwsHandler, write: boolean): Handler {
+function stateful(
+  method: string,
+  path: string,
+  handler: GwsHandler,
+  write: boolean,
+  driveFilesOnly: boolean,
+): Handler {
   return async (ctx: Ctx): Promise<Reply> => {
     const st = await withState(ctx.sql, ctx.tenant, () => loadState(ctx.sql, ctx.tenant))
     // Set beside the handler, which runs to its end before another request's.
@@ -91,7 +99,13 @@ function stateful(method: string, path: string, handler: GwsHandler, write: bool
     try {
       const reply = await handler({ ...ctx, db: st })
       if (write) {
-        const rows = await saveState(ctx.sql, ctx.tenant, st, flushedRows(ctx.sql, ctx.tenant))
+        const rows = await saveState(
+          ctx.sql,
+          ctx.tenant,
+          st,
+          flushedRows(ctx.sql, ctx.tenant),
+          driveFilesOnly,
+        )
         // The rows now say what this world says, so it becomes the cached
         // one and every load still in flight is stale; see `Cached`.
         installFlushed(ctx.sql, ctx.tenant, st, rows)
@@ -158,12 +172,13 @@ export function route(
     return CLASSES[classes[name] ?? 'seg']
   })
   const write = opts.write === true
+  const driveFilesOnly = opts.driveFilesOnly === true
   return {
     method: method.toUpperCase(),
     path,
     pattern: new RegExp(`^${body}$`),
     params,
-    handler: stateful(method.toUpperCase(), path, handler, write),
+    handler: stateful(method.toUpperCase(), path, handler, write, driveFilesOnly),
     write,
   }
 }

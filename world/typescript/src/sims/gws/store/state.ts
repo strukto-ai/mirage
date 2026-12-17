@@ -30,8 +30,20 @@ import type {
   Permission,
   Person,
   Presentation,
+  Revision,
   Spreadsheet,
 } from './types.ts'
+
+export interface DriveChanges {
+  readonly createdFiles: ReadonlySet<string>
+  readonly replacedFiles: ReadonlySet<string>
+  readonly updatedFiles: ReadonlySet<string>
+  readonly removedFiles: ReadonlySet<string>
+  readonly changedParents: ReadonlySet<string>
+  readonly addedRevisions: ReadonlyMap<string, readonly Revision[]>
+  readonly removedRevisions: readonly (readonly [fileId: string, revisionId: string])[]
+  readonly changedPermissions: ReadonlySet<string>
+}
 
 export interface Account {
   emailAddress: string
@@ -89,21 +101,26 @@ const DRIVE_ID_LENGTH: Readonly<Record<string, number>> = {
 // the scoped /reset and the seeded-template copy that the in-memory version
 // could not have.
 //
-// Whole-world load and whole-world flush, rather than per-entity queries in
-// each handler, for two reasons. The Router serializes writes per run and makes
-// a read wait for them, so read-modify-write of a whole tenant is atomic here
-// in a way it would not be in a server that answered concurrently. And the
-// alternative asks 38 handlers to remember to persist what they just mutated,
-// where forgetting is silent: the request that mutated still answers correctly
-// from the object in hand, and only the NEXT request sees the loss. A sim's
-// world is bounded by its fixture, so paying for the whole of it is the cheaper
-// side of that trade.
-//
 // The clock and the mint counters are gws's own here, not the engine's Clock and
 // Minter, because both have to survive into a template copy; see Meta and
 // Counter in sims/gws/schema.sql.
 export class GwsState {
-  files = new Map<string, DriveItem>()
+  // Fine-grained Drive deltas persisted incrementally on flush; private so
+  // every mutation goes through a named state operation.
+  private readonly createdFiles = new Set<string>()
+  private readonly replacedFiles = new Set<string>()
+  private readonly updatedFiles = new Set<string>()
+  private readonly removedFiles = new Set<string>()
+  private readonly changedParents = new Set<string>()
+  private readonly addedRevisions = new Map<string, Revision[]>()
+  private readonly removedRevisions: [string, string][] = []
+  private readonly changedPermissions = new Set<string>()
+  private readonly driveFiles = new Map<string, DriveItem>()
+  private readonly childrenByParent = new Map<string, Set<DriveItem>>()
+  private readonly fileOrder = new Map<string, number>()
+  private nextFileOrder = 0
+  private nextRevisionOrder = 0
+  readonly files: ReadonlyMap<string, DriveItem> = this.driveFiles
   drives = new Map<string, DriveEntry>()
   docs = new Map<string, DocBody>()
   sheets = new Map<string, Spreadsheet>()
@@ -134,6 +151,188 @@ export class GwsState {
     this.ticks = ticks
   }
 
+  driveChanges(): DriveChanges {
+    return {
+      createdFiles: this.createdFiles,
+      replacedFiles: this.replacedFiles,
+      updatedFiles: this.updatedFiles,
+      removedFiles: this.removedFiles,
+      changedParents: this.changedParents,
+      addedRevisions: this.addedRevisions,
+      removedRevisions: this.removedRevisions,
+      changedPermissions: this.changedPermissions,
+    }
+  }
+
+  hasTouchedEditorFile(): boolean {
+    for (const set of [
+      this.createdFiles,
+      this.replacedFiles,
+      this.updatedFiles,
+      this.removedFiles,
+    ]) {
+      for (const id of set) {
+        if (this.docs.has(id) || this.sheets.has(id) || this.presentations.has(id)) return true
+      }
+    }
+    return false
+  }
+
+  clearDriveChanges(): void {
+    this.createdFiles.clear()
+    this.replacedFiles.clear()
+    this.updatedFiles.clear()
+    this.removedFiles.clear()
+    this.changedParents.clear()
+    this.addedRevisions.clear()
+    this.removedRevisions.length = 0
+    this.changedPermissions.clear()
+  }
+
+  fileSequence(file: DriveItem): number {
+    return this.fileOrder.get(file.id)!
+  }
+
+  nextRevisionSequence(): number {
+    return ++this.nextRevisionOrder
+  }
+
+  syncRevisionOrder(maxSeq: number): void {
+    this.nextRevisionOrder = maxSeq
+  }
+
+  renumberFiles(): void {
+    this.nextFileOrder = 0
+    this.nextRevisionOrder = 0
+    for (const file of this.files.values()) {
+      this.fileOrder.set(file.id, ++this.nextFileOrder)
+      this.nextRevisionOrder += file.revisions.length
+    }
+  }
+
+  putFile(file: DriveItem): void {
+    const previous = this.driveFiles.get(file.id)
+    if (previous !== undefined) {
+      this.unindexFile(previous)
+      if (!this.createdFiles.has(file.id)) this.markFileReplaced(file.id)
+    } else {
+      this.fileOrder.set(file.id, ++this.nextFileOrder)
+      if (this.removedFiles.delete(file.id)) this.markFileReplaced(file.id)
+      else this.createdFiles.add(file.id)
+    }
+    this.driveFiles.set(file.id, file)
+    this.indexFile(file)
+  }
+
+  removeFile(fileId: string): void {
+    const file = this.driveFiles.get(fileId)
+    if (file === undefined) return
+    this.unindexFile(file)
+    this.driveFiles.delete(fileId)
+    this.fileOrder.delete(fileId)
+    this.clearPartialMarkers(fileId)
+    this.replacedFiles.delete(fileId)
+    if (!this.createdFiles.delete(fileId)) this.removedFiles.add(fileId)
+  }
+
+  markFileChanged(fileId: string): void {
+    if (!this.isFullFileRewrite(fileId) && this.driveFiles.has(fileId)) {
+      this.updatedFiles.add(fileId)
+    }
+  }
+
+  markPermissionsChanged(fileId: string): void {
+    if (!this.isFullFileRewrite(fileId) && this.driveFiles.has(fileId)) {
+      this.changedPermissions.add(fileId)
+    }
+  }
+
+  appendRevision(item: DriveItem, revision: Revision): void {
+    item.revisions.push(revision)
+    if (this.isFullFileRewrite(item.id)) return
+    const pending = this.addedRevisions.get(item.id)
+    if (pending === undefined) this.addedRevisions.set(item.id, [revision])
+    else pending.push(revision)
+  }
+
+  removeRevision(item: DriveItem, revisionId: string): boolean {
+    const index = item.revisions.findIndex((r) => r.id === revisionId)
+    if (index === -1) return false
+    item.revisions.splice(index, 1)
+    if (this.isFullFileRewrite(item.id)) return true
+    const pending = this.addedRevisions.get(item.id)
+    if (pending !== undefined) {
+      const pendingIndex = pending.findIndex((r) => r.id === revisionId)
+      if (pendingIndex !== -1) {
+        pending.splice(pendingIndex, 1)
+        if (pending.length === 0) this.addedRevisions.delete(item.id)
+        return true
+      }
+    }
+    this.removedRevisions.push([item.id, revisionId])
+    return true
+  }
+
+  private isFullFileRewrite(fileId: string): boolean {
+    return this.createdFiles.has(fileId) || this.replacedFiles.has(fileId)
+  }
+
+  private markFileReplaced(fileId: string): void {
+    this.clearPartialMarkers(fileId)
+    this.replacedFiles.add(fileId)
+  }
+
+  private clearPartialMarkers(fileId: string): void {
+    this.updatedFiles.delete(fileId)
+    this.changedParents.delete(fileId)
+    this.changedPermissions.delete(fileId)
+    this.addedRevisions.delete(fileId)
+    for (let i = this.removedRevisions.length - 1; i >= 0; i -= 1) {
+      if (this.removedRevisions[i]?.[0] === fileId) this.removedRevisions.splice(i, 1)
+    }
+  }
+
+  setFileParents(file: DriveItem, parents: readonly string[]): void {
+    if (
+      file.parents === parents ||
+      (file.parents.length === parents.length && parents.every((id, i) => id === file.parents[i]))
+    )
+      return
+    this.unindexFile(file)
+    file.parents = parents
+    this.indexFile(file)
+  }
+
+  childrenOf(parentId: string): ReadonlySet<DriveItem> | undefined {
+    return this.childrenByParent.get(parentId)
+  }
+
+  // A move changes the order in a parent bucket. Recursive deletion records
+  // changes in the order it finds children in the whole file map.
+  childrenInFileOrder(parentId: string): DriveItem[] {
+    return [...(this.childrenOf(parentId) ?? [])].sort(
+      (a, b) => this.fileSequence(a) - this.fileSequence(b),
+    )
+  }
+
+  private indexFile(file: DriveItem): void {
+    if (!this.isFullFileRewrite(file.id)) this.changedParents.add(file.id)
+    for (const parent of file.parents) {
+      const children = this.childrenByParent.get(parent)
+      if (children === undefined) this.childrenByParent.set(parent, new Set([file]))
+      else children.add(file)
+    }
+  }
+
+  private unindexFile(file: DriveItem): void {
+    if (!this.isFullFileRewrite(file.id)) this.changedParents.add(file.id)
+    for (const parent of file.parents) {
+      const children = this.childrenByParent.get(parent)
+      children?.delete(file)
+      if (children?.size === 0) this.childrenByParent.delete(parent)
+    }
+  }
+
   // The account a call acts as: the request's person, or the world's own.
   account(): Account {
     if (this.viewer !== undefined) {
@@ -157,10 +356,11 @@ export class GwsState {
   // reading the clock again would advance it. A removal names who could
   // read the file, the only people its change is then shown to.
   noteChange(fileId: string, audience?: Permission[]): void {
+    this.markFileChanged(fileId)
     const item = this.files.get(fileId)
     if (item !== undefined) item.modifiedBy = this.account().emailAddress
     const at = [this.next('change'), fileId, this.current()] as const
-    this.changes.push(audience === undefined ? [...at] : [...at, audience])
+    this.changes.push(audience === undefined ? [...at] : [...at, audience.map((p) => ({ ...p }))])
   }
 
   // Record a change to a mailbox, for history.list; its seq is the history id

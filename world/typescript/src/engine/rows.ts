@@ -40,7 +40,9 @@ function quoted(name: string): string {
 }
 
 function scopeOf(rt: Runtime, run: string, tenant: string): Scope {
-  return { sim: rt.sim, sql: rt.pool.sql(run), tenant }
+  const sql = rt.pool.sql(run)
+  rt.sim.beforeSqlRead?.(sql, tenant)
+  return { sim: rt.sim, sql, tenant }
 }
 
 // SQLite's refusal of a row another row's key already names is the caller's

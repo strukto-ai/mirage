@@ -36,7 +36,7 @@ export interface DriveItem {
   id: string
   name: string
   mimeType: string
-  parents: string[]
+  parents: readonly string[]
   driveId?: string
   trashed: boolean
   starred: boolean

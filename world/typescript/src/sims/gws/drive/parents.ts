@@ -83,7 +83,7 @@ export function movedParents(
   item: DriveItem,
   add: readonly string[],
   remove: readonly string[],
-): string[] | Reply {
+): readonly string[] | Reply {
   if (add.length === 0 && remove.length === 0) return item.parents
   const refused = refuseParents(st, add)
   if (refused !== null) return refused
@@ -95,7 +95,7 @@ export function movedParents(
     const kept = item.parents.filter((p) => !remove.includes(p))
     return kept.length > 0 ? kept : [ROOT]
   }
-  if (item.mimeType === FOLDER_MIME && within(st, target, item.id)) {
+  if (within(st, target, item.id)) {
     return driveError(400, 'Bad Request', 'badRequest')
   }
   const intoDrive = st.files.get(target)?.driveId !== undefined
@@ -113,12 +113,16 @@ export function movedParents(
 // item and everything under it. My Drive has no drive id.
 export function followParentDrive(st: GwsState, item: DriveItem): void {
   const driveId = st.files.get(item.parents[0] ?? '')?.driveId
+  const visited = new Set<string>()
   const moving = [item]
   for (let current = moving.pop(); current !== undefined; current = moving.pop()) {
-    if (driveId === undefined) delete current.driveId
-    else current.driveId = driveId
-    for (const child of st.files.values()) {
-      if (child.parents.includes(current.id)) moving.push(child)
+    if (visited.has(current.id)) continue
+    visited.add(current.id)
+    if (current.driveId !== driveId) {
+      st.markFileChanged(current.id)
+      if (driveId === undefined) delete current.driveId
+      else current.driveId = driveId
     }
+    for (const child of st.childrenOf(current.id) ?? []) moving.push(child)
   }
 }

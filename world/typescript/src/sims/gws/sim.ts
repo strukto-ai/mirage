@@ -28,7 +28,7 @@ import { gmailRoutes } from './gmail/routes.ts'
 import { sheetsRoutes } from './sheets/routes.ts'
 import { slidesRoutes } from './slides/routes.ts'
 import { applyExtras } from './seed.ts'
-import { dropTenants } from './store/cache.ts'
+import { dropTenants, prepareRows } from './store/cache.ts'
 import { loadState } from './store/load.ts'
 import { saveState } from './store/save.ts'
 import { googleError, header, ok, unknownRoute } from './wire/reply.ts'
@@ -246,6 +246,8 @@ export const gwsSim: Sim = {
     applyExtras(st, extras)
     await saveState(sql, tenant, st)
   },
+  // Restore canonical Drive sequences before `/snapshot`, `/clone` or `/_world/rows`.
+  beforeSqlRead: prepareRows,
   // The one thing that changes a tenant's rows with no route involved. It
   // runs BESIDE a reset's `afterRows`, which reaches the rows directly and so
   // keeps the seed reading the file it just wrote rather than the world this

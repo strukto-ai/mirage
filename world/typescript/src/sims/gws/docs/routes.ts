@@ -38,14 +38,7 @@ export function docsRoutes(): Route[] {
       '/v1/documents',
       (ctx) => {
         const title = String(asObj(ctx.json()).title ?? 'Untitled document')
-        const item = createDriveItem(
-          ctx.db,
-          title,
-          DOC_MIME,
-          [],
-          Buffer.alloc(0),
-          ctx.db.nextId('doc'),
-        )
+        const item = createDriveItem(ctx.db, title, DOC_MIME, [], Buffer.alloc(0))
         return ok(fmtDocument(ctx.db, item.id, wantsTabs(ctx.url)))
       },
       { write: true },
