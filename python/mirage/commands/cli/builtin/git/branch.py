@@ -44,7 +44,6 @@ from mirage.commands.cli.builtin.git.errors import (
     UnmergedBranchError,
     UsageError,
 )
-from mirage.commands.cli.builtin.git.format import short
 from mirage.commands.cli.builtin.git.io import read_optional, write_file
 from mirage.commands.cli.builtin.git.objects import abbrev_for
 from mirage.commands.cli.builtin.git.ref_fields import parse_field
@@ -101,6 +100,7 @@ from mirage.commands.cli.builtin.git.repo import (
     config_bool,
     config_values,
     read_config,
+    short_id,
 )
 from mirage.commands.cli.builtin.git.revparse import (
     note_ambiguity,
@@ -504,10 +504,9 @@ async def _remove(
         _merged, repo, sha, head_commit(repo, head)
     ):
         raise UnmergedBranchError(name)
+    was = await short_id(repo, sha, abbrev_for(repo))
     await _drop(repo, name)
-    return (
-        f"Deleted branch {name} (was {short(sha, abbrev_for(repo))}).\n"
-    ).encode()
+    return f"Deleted branch {name} (was {was}).\n".encode()
 
 
 async def _drop(repo: Repo, name: str) -> None:
@@ -756,7 +755,7 @@ async def _delete_merged(
         was = (
             target
             if target is not None
-            else short((tip or "").encode(), width)
+            else await short_id(repo, (tip or "").encode(), width)
         )
         if dry_run:
             out += f"Would delete branch {name} (was {was}).\n"

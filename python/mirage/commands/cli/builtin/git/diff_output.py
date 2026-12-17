@@ -34,8 +34,10 @@ from mirage.commands.cli.builtin.git.errors import (
 )
 from mirage.commands.cli.builtin.git.format import (
     CommitDisplay,
+    Cut,
     Decorations,
     abbrev_width,
+    abbreviated_ids,
     commit_header,
 )
 from mirage.commands.cli.builtin.git.objects import abbrev_for
@@ -44,13 +46,14 @@ from mirage.commands.cli.builtin.git.patch import (
     HUNK_CONTEXT,
     OID_HEX,
     blob_data,
+    entry_id,
     file_patch,
     short_oid,
 )
 from mirage.commands.cli.builtin.git.pathspec import pathspec_selects
 from mirage.commands.cli.builtin.git.pickaxe import Pickaxe, matches
 from mirage.commands.cli.builtin.git.render import quote_path
-from mirage.commands.cli.builtin.git.repo import read_config
+from mirage.commands.cli.builtin.git.repo import Abbreviator, read_config
 from mirage.commands.cli.builtin.git.rows import (
     Delta,
     Side,
@@ -524,11 +527,15 @@ def with_unmerged(rows: list[Change], flags: DiffFlags) -> list[Change]:
     )
 
 
-def _unmerged_patch(repo: BaseRepo, path: bytes, flags: DiffFlags) -> bytes:
+def _unmerged_patch(
+    repo: BaseRepo, ids: Abbreviator, path: bytes, flags: DiffFlags
+) -> bytes:
     """A conflicted path's dense combined diff against the working tree.
 
     Args:
         repo (BaseRepo): repository to read blobs from.
+        ids (Abbreviator): the command's abbreviations, shared by
+            everything it prints.
         path (bytes): the conflicted path.
         flags (DiffFlags): carrying the path's stages.
     """
@@ -539,6 +546,7 @@ def _unmerged_patch(repo: BaseRepo, path: bytes, flags: DiffFlags) -> bytes:
     ]
     return combined_patch(
         repo,
+        ids,
         maps,
         {path},
         True,
@@ -552,7 +560,7 @@ def _unmerged_patch(repo: BaseRepo, path: bytes, flags: DiffFlags) -> bytes:
 
 
 def render_changes(
-    repo: BaseRepo, rows: list[Change], flags: DiffFlags
+    repo: BaseRepo, ids: Abbreviator, rows: list[Change], flags: DiffFlags
 ) -> bytes:
     """Every requested format for one two-tree comparison, in git's order.
 
@@ -562,6 +570,8 @@ def render_changes(
 
     Args:
         repo (BaseRepo): repository to read blobs from.
+        ids (Abbreviator): the command's abbreviations, shared by
+            everything it prints.
         rows (list[Change]): the paired tree deltas.
         flags (DiffFlags): the parsed invocation.
     """
@@ -582,6 +592,17 @@ def render_changes(
     summaries: list[str] = []
     patches: list[bytes] = []
     combined: set[bytes] = set()
+    ids.learn_blocking(
+        entry_id(side)
+        for row in (
+            rows
+            if flags.raw
+            and width < OID_HEX
+            and not (flags.name_only or flags.name_status)
+            else []
+        )
+        for side in (row.old, row.new)
+    )
     for row in rows:
         name = row.path.decode("utf-8", errors="surrogateescape")
         origin = row.old_path.decode("utf-8", errors="surrogateescape")
@@ -612,7 +633,8 @@ def render_changes(
             )
             lines.append(
                 f":{_mode(row.old):06o} {_mode(row.new):06o} "
-                f"{short_oid(old, width)} {short_oid(new, width)} "
+                f"{short_oid(old, width, ids.cut)} "
+                f"{short_oid(new, width, ids.cut)} "
                 f"{status}{field}{paths}"
             )
         display = (
@@ -645,13 +667,14 @@ def render_changes(
         if stages and stages[0] and stages[1]:
             if row.path not in combined:
                 combined.add(row.path)
-                patches.append(_unmerged_patch(repo, row.path, flags))
+                patches.append(_unmerged_patch(repo, ids, row.path, flags))
         elif row.status == UNMERGED:
             patches.append(b"* Unmerged path " + row.path + b"\n")
         else:
             patches.append(
                 file_patch(
                     repo,
+                    ids,
                     name,
                     origin,
                     row.old,
@@ -703,6 +726,7 @@ def commit_summary(
     """
     return render_changes(
         repo,
+        Abbreviator(repo),
         compare(repo, before, after, RENAME_SCORE),
         DiffFlags(shortstat=True, summary=True, quote_path_fully=fully),
     )
@@ -1068,13 +1092,18 @@ def commit_shown(
 
 
 def commit_output(
-    repo: BaseRepo, commit: Commit, flags: DiffFlags, sides: list[Side]
+    repo: BaseRepo,
+    ids: Abbreviator,
+    commit: Commit,
+    flags: DiffFlags,
+    sides: list[Side],
 ) -> list[bytes | None]:
-    return commit_result(repo, commit, flags, sides)[0]
+    return commit_result(repo, ids, commit, flags, sides)[0]
 
 
 def commit_result(
     repo: BaseRepo,
+    ids: Abbreviator,
     commit: Commit,
     flags: DiffFlags,
     sides: list[Side],
@@ -1089,6 +1118,8 @@ def commit_result(
 
     Args:
         repo (BaseRepo): repository to read.
+        ids (Abbreviator): the command's abbreviations, shared by
+            everything it prints.
         commit (Commit): the commit to diff.
         flags (DiffFlags): the diff flags.
         sides (list[Side]): its comparisons, as the session sees them.
@@ -1104,7 +1135,9 @@ def commit_result(
             if not kept:
                 bodies.append(None)
                 continue
-            bodies.append(b"" if quiet else render_changes(repo, rows, flags))
+            bodies.append(
+                b"" if quiet else render_changes(repo, ids, rows, flags)
+            )
             if report and not changed:
                 changed = differs(repo, kept, flags, quiet)
         return bodies, changed
@@ -1122,7 +1155,10 @@ def commit_result(
     names = flags.name_only or flags.name_status
     stat = (
         render_changes(
-            repo, comparisons[0], replace(flags, patch=False, raw=False)
+            repo,
+            ids,
+            comparisons[0],
+            replace(flags, patch=False, raw=False),
         )
         if (
             not names
@@ -1131,6 +1167,13 @@ def commit_result(
             )
         )
         else b""
+    )
+    ids.learn_blocking(
+        entry_id(end)
+        for path in (
+            common if flags.raw and not names and width < OID_HEX else []
+        )
+        for end in (*(m[path].old for m in maps), maps[0][path].new)
     )
     lines = []
     for path in sorted(common) if names or flags.raw else []:
@@ -1152,7 +1195,7 @@ def commit_result(
                 ":" * len(maps)
                 + " ".join(f"{_mode(e):06o}" for e in ends)
                 + " "
-                + " ".join(short_oid(e, width) for e in ends)
+                + " ".join(short_oid(e, width, ids.cut) for e in ends)
                 + f" {status}{field}{shown}"
             )
     head = stat + encode_text(
@@ -1161,6 +1204,7 @@ def commit_result(
     patch = (
         combined_patch(
             repo,
+            ids,
             maps,
             common,
             flags.merge == "dense-combined",
@@ -1205,6 +1249,7 @@ def _combined_paths(
 
 def combined_patch(
     repo: BaseRepo,
+    ids: Abbreviator,
     maps: list[dict[bytes, Change]],
     paths: set[bytes],
     dense: bool,
@@ -1223,6 +1268,8 @@ def combined_patch(
 
     Args:
         repo (BaseRepo): repository to read blobs from.
+        ids (Abbreviator): the command's abbreviations, shared by
+            everything it prints.
         maps (list[dict[bytes, Change]]): per parent, its rows by path.
         paths (set[bytes]): the paths changed against every parent.
         dense (bool): ``--cc`` rather than ``-c``.
@@ -1268,11 +1315,17 @@ def combined_patch(
             f"diff --{'cc' if dense else 'combined'} "
             f"{quote_path(name, False, fully)}\n"
         )
+        shown = None if work_tree else new
+        ids.learn_blocking(
+            [entry_id(entry) for entry in (*old, shown)]
+            if width < OID_HEX
+            else []
+        )
         out.append(
             "index "
-            + ",".join(short_oid(entry, width) for entry in old)
+            + ",".join(short_oid(entry, width, ids.cut) for entry in old)
             + ".."
-            + short_oid(None if work_tree else new, width)
+            + short_oid(shown, width, ids.cut)
             + "\n"
         )
         if moved and created:
@@ -1368,6 +1421,7 @@ def join_output(
     bodies: list[bytes | None],
     kind: str,
     width: int,
+    cut: Cut,
     flags: DiffFlags,
     empty_summary: bool = False,
 ) -> bytes:
@@ -1383,7 +1437,8 @@ def join_output(
             parent = commit.parents[index].decode()
             full = commit.id.decode()
             if kind == "oneline":
-                full, parent = full[:width], parent[:width]
+                full = cut(commit.id, width)
+                parent = cut(commit.parents[index], width)
             head = head.replace(
                 full.encode(), f"{full} (from {parent})".encode(), 1
             )
@@ -1401,6 +1456,7 @@ def join_output(
 
 def commit_entry(
     repo: BaseRepo,
+    ids: Abbreviator,
     commit: Commit,
     display: CommitDisplay,
     diff: DiffFlags,
@@ -1417,6 +1473,8 @@ def commit_entry(
 
     Args:
         repo (BaseRepo): repository to read.
+        ids (Abbreviator): the command's abbreviations, shared by
+            everything it prints.
         commit (Commit): the commit to show.
         display (CommitDisplay): the invocation's presentation flags.
         diff (DiffFlags): the diff options.
@@ -1429,15 +1487,27 @@ def commit_entry(
             prints, the commit's own when None.
     """
     width = diff.raw_width or abbrev_for(repo)
+    merged = display.pretty.kind == "oneline" and len(commit.parents) > 1
+    ids.learn_blocking(
+        [
+            *abbreviated_ids(
+                commit, display.pretty, display.abbrev_commit, parents
+            ),
+            *([commit.id, *commit.parents] if merged else []),
+        ]
+        if width < OID_HEX
+        else []
+    )
     header = commit_header(
-        commit, display, width, decor, parents, diff.terminator
+        commit, display, width, ids.cut, decor, parents, diff.terminator
     )
     return join_output(
         commit,
         header,
-        commit_output(repo, commit, diff, sides),
+        commit_output(repo, ids, commit, diff, sides),
         display.pretty.kind,
         width,
+        ids.cut,
         diff,
         empty_summary,
     )

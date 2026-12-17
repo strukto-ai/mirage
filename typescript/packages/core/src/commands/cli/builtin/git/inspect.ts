@@ -3,6 +3,7 @@ import { PathSpec } from '../../../../types.ts'
 import { loadRefs, resolveSymbolic, validBranchName, validRefName } from './refs.ts'
 import { shortenRef } from './ref_fields.ts'
 import {
+  abbreviatedIds,
   abbrevWidth,
   FULL_SHA,
   needsDecorations,
@@ -47,7 +48,7 @@ import {
 } from './history.ts'
 import { resolveRef, uniqueAbbreviations } from './ref_list.ts'
 import type { CommitFacts } from './format.ts'
-import { commitFacts, configBool, objectType, repoArgs, type Repo } from './repo.ts'
+import { Abbreviator, commitFacts, configBool, objectType, repoArgs, type Repo } from './repo.ts'
 import { opened } from './session.ts'
 import { configLines, type ConfigLine } from './fs.ts'
 import { exists, readFile, readOptional } from './io.ts'
@@ -614,6 +615,8 @@ async function listed(
   }
   const parents = fl.asBool('parents')
   const header = !fl.asBool('no_commit_header')
+  const ids = new Abbreviator(repo)
+  const abbreviate = (oid: string) => ids.cut(oid, width)
   let out = ''
   for (const commit of commits) {
     if (graph) {
@@ -621,9 +624,17 @@ async function listed(
       out += graph.leadIn()
     }
     if (count) continue
-    let oid = short ? commit.oid.slice(0, width) : commit.oid
-    if (!graph && boundary.has(commit.oid)) oid = '-' + oid
     const kept = walk.parents.get(commit.oid) ?? null
+    await ids.learn(
+      width < FULL_SHA
+        ? [
+            ...(short ? [commit.oid] : []),
+            ...(pretty === null ? [] : abbreviatedIds(commit, pretty, short, kept)),
+          ]
+        : [],
+    )
+    let oid = short ? abbreviate(commit.oid) : commit.oid
+    if (!graph && boundary.has(commit.oid)) oid = '-' + oid
     let suffix = ''
     if (parents) for (const p of kept ?? commit.parents) suffix += ' ' + p
     let text: string
@@ -633,7 +644,7 @@ async function listed(
       const body = renderTemplate(
         pretty.template,
         commit,
-        width,
+        abbreviate,
         decor,
         flags.date,
         mailmap,
@@ -643,7 +654,7 @@ async function listed(
       text = header ? `commit ${oid}${suffix}\n` : suffix
       if (body) text += body + '\n'
     } else {
-      const block = presetBlock(commit, pretty.kind, width, flags.date, [], kept)
+      const block = presetBlock(commit, pretty.kind, abbreviate, flags.date, [], kept)
       block[0] = `commit ${oid}${suffix}`
       text = block.join('\n') + '\n\n'
     }

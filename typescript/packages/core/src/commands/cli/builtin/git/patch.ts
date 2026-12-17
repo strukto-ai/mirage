@@ -16,7 +16,8 @@ import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 import { FUNCNAME_START, GIT_SPACE, GITLINK_MODE } from './constants.ts'
 import { groupOpcodes, lineOpcodes, type Opcode } from './opcodes.ts'
 import { quotePath } from './render.ts'
-import { readBlobBytes, type Repo } from './repo.ts'
+import { readBlobBytes, type Abbreviator, type Repo } from './repo.ts'
+import type { Cut } from './format.ts'
 import { readable } from './seen.ts'
 import { BINARY_SNIFF, gitlinkLine } from './summary.ts'
 import type { TreeEntry } from './tree.ts'
@@ -41,9 +42,17 @@ export function byteLines(data: Uint8Array): string[] {
   return text === '' ? [] : text.split(/(?<=\n)/)
 }
 
-/** An entry's object id cut to `width`, zeros for a missing side. */
-export function shortOid(entry: TreeEntry | null, width: number): string {
-  return (entry?.oid ?? '0'.repeat(OID_HEX)).slice(0, width)
+/** An entry's object id as it prints at `width`, zeros for a missing side. */
+/**
+ * The object id an entry's side names: zeros for a missing side, and a
+ * gitlink's commit without the `-dirty` its work tree adds.
+ */
+export function entryId(entry: TreeEntry | null): string {
+  return entry === null ? '0'.repeat(OID_HEX) : entry.oid.replace(/-dirty$/, '')
+}
+
+export function shortOid(entry: TreeEntry | null, width: number, cut: Cut): string {
+  return cut(entryId(entry), width)
 }
 
 /**
@@ -54,6 +63,7 @@ export function shortOid(entry: TreeEntry | null, width: number): string {
  */
 export async function filePatch(
   repo: Repo,
+  ids: Abbreviator,
   path: string,
   oldPath: string,
   before: TreeEntry | null,
@@ -70,8 +80,8 @@ export async function filePatch(
   if (before && after && before.mode.slice(0, 3) !== after.mode.slice(0, 3)) {
     const rest = [score, width, fully, count, functionContext, forceText, prefixes, ignore] as const
     return (
-      (await filePatch(repo, path, oldPath, before, null, ...rest)) +
-      (await filePatch(repo, path, oldPath, null, after, ...rest))
+      (await filePatch(repo, ids, path, oldPath, before, null, ...rest)) +
+      (await filePatch(repo, ids, path, oldPath, null, after, ...rest))
     )
   }
   const source = quotePath(`${prefixes[0]}${oldPath}`, false, fully),
@@ -90,13 +100,13 @@ export async function filePatch(
   if (before && before.oid === after?.oid) return text(head)
   // A gitlink whose repository only has changes of its own records the same
   // commit, and git names no ids for it.
-  const commitOnly = (entry: TreeEntry | null): string | undefined =>
-    entry?.oid.replace(/-dirty$/, '')
-  if (!(before?.mode === GITLINK_MODE && commitOnly(before) === commitOnly(after)))
+  if (!(before?.mode === GITLINK_MODE && after !== null && entryId(before) === entryId(after))) {
+    await ids.learn(width < OID_HEX ? [entryId(before), entryId(after)] : [])
     head.push(
-      `index ${shortOid(before, width)}..${shortOid(after, width)}` +
+      `index ${shortOid(before, width, ids.cut)}..${shortOid(after, width, ids.cut)}` +
         (before && before.mode === after?.mode ? ` ${after.mode}` : ''),
     )
+  }
   const old = await blobData(repo, before),
     fresh = await blobData(repo, after)
   const from = before ? source : DEV_NULL,

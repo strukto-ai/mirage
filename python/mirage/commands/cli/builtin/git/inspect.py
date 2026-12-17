@@ -32,6 +32,7 @@ from mirage.commands.cli.builtin.git.errors import (
 from mirage.commands.cli.builtin.git.format import (
     FULL_SHA,
     abbrev_width,
+    abbreviated_ids,
     needs_decorations,
     preset_block,
     render_template,
@@ -70,7 +71,7 @@ from mirage.commands.cli.builtin.git.refs import (
     valid_branch_name,
     valid_ref_name,
 )
-from mirage.commands.cli.builtin.git.repo import Repo, config_bool
+from mirage.commands.cli.builtin.git.repo import Abbreviator, Repo, config_bool
 from mirage.commands.cli.builtin.git.revparse import (
     NEGATION,
     RANGE,
@@ -657,11 +658,10 @@ def _show_ref_lines(
             peeled = _peeled(repo, oid)
             if peeled is not None:
                 rows.append((peeled, f"{name}^{{}}"))
-    lengths = (
-        {}
-        if width is None
-        else unique_abbreviations(repo, {oid: width for oid, _ in rows})
-    )
+    lengths: dict[str, int] = {}
+    if width is not None:
+        ids = Abbreviator(repo).learn_blocking(oid for oid, _ in rows)
+        lengths = {oid: ids.width(oid, width) for oid, _ in rows}
     lines = []
     for oid, name in rows:
         shown = oid[: lengths.get(oid, len(oid))]
@@ -781,6 +781,11 @@ def _listed(
             short = key != "no_abbrev_commit"
     parents = fl.as_bool("parents")
     header = not fl.as_bool("no_commit_header")
+    ids = Abbreviator(repo)
+
+    def abbreviate(oid: bytes) -> str:
+        return ids.cut(oid, width)
+
     out = bytearray()
     for commit in commits:
         if graph:
@@ -788,12 +793,22 @@ def _listed(
             out.extend(graph.lead_in().encode())
         if count:
             continue
-        oid = commit.id.decode()
-        if short:
-            oid = oid[:width]
+        kept = walk.parents.get(commit.id)
+        ids.learn_blocking(
+            [
+                *([commit.id] if short else []),
+                *(
+                    []
+                    if pretty is None
+                    else abbreviated_ids(commit, pretty, short, kept)
+                ),
+            ]
+            if width < FULL_SHA
+            else []
+        )
+        oid = abbreviate(commit.id) if short else commit.id.decode()
         if not graph and commit.id in boundary:
             oid = "-" + oid
-        kept = walk.parents.get(commit.id)
         suffix = (
             "".join(
                 " " + p.decode()
@@ -810,7 +825,7 @@ def _listed(
             body = render_template(
                 pretty.template,
                 commit,
-                width,
+                abbreviate,
                 decor,
                 flags.date,
                 flags.mailmap,
@@ -822,7 +837,7 @@ def _listed(
                 text += body + "\n"
         else:
             block = preset_block(
-                commit, pretty.kind, width, flags.date, parents=kept
+                commit, pretty.kind, abbreviate, flags.date, parents=kept
             )
             block[0] = f"commit {oid}{suffix}"
             text = "\n".join(block) + "\n\n"
@@ -1197,9 +1212,7 @@ async def _show(
         return line
     if out.width is None:
         return f"{sign}{oid}\n".encode()
-    unique = await asyncio.to_thread(
-        unique_abbreviations, out.repo, {oid: out.width}
-    )
+    unique = await unique_abbreviations(out.repo, {oid: out.width})
     return f"{sign}{oid[: unique[oid]]}\n".encode()
 
 

@@ -23,12 +23,14 @@ from mirage.commands.cli.builtin.git.constants import (
     GIT_SPACE,
     GITLINK,
 )
+from mirage.commands.cli.builtin.git.format import Cut
 from mirage.commands.cli.builtin.git.opcodes import (
     Opcode,
     group_opcodes,
     line_opcodes,
 )
 from mirage.commands.cli.builtin.git.render import quote_path
+from mirage.commands.cli.builtin.git.repo import Abbreviator
 from mirage.commands.cli.builtin.git.seen import readable
 from mirage.commands.cli.builtin.git.summary import BINARY_SNIFF, gitlink_line
 from mirage.shell.bytes import encode_text
@@ -58,18 +60,29 @@ def blob_data(repo: BaseRepo, entry: tuple[int, bytes] | None) -> bytes:
     return obj.data
 
 
-def short_oid(entry: tuple[int, bytes] | None, width: int) -> str:
-    """An entry's object id cut to ``width``, zeros for a missing side.
+def entry_id(entry: tuple[int, bytes] | None) -> bytes:
+    """The object id an entry's side names: zeros for a missing side, and
+    a gitlink's commit without the ``-dirty`` its work tree adds.
+
+    Args:
+        entry (tuple[int, bytes] | None): the (mode, id) pair or None.
+    """
+    return entry[1].removesuffix(b"-dirty") if entry else b"0" * OID_HEX
+
+
+def short_oid(entry: tuple[int, bytes] | None, width: int, cut: Cut) -> str:
+    """An entry's object id (``entry_id``) cut to ``width``.
 
     Args:
         entry (tuple[int, bytes] | None): the (mode, id) pair or None.
         width (int): how many hex digits to keep.
     """
-    return (entry[1].decode() if entry else "0" * OID_HEX)[:width]
+    return cut(entry_id(entry), width)
 
 
 def file_patch(
     repo: BaseRepo,
+    ids: Abbreviator,
     name: str,
     origin: str,
     old: tuple[int, bytes] | None,
@@ -92,6 +105,8 @@ def file_patch(
 
     Args:
         repo (BaseRepo): repository to read blobs from.
+        ids (Abbreviator): the command's abbreviations, shared by
+            everything it prints.
         name (str): the destination path, surrogate-escaped.
         origin (str): the source path, surrogate-escaped.
         old (tuple[int, bytes] | None): the source (mode, id), None
@@ -119,9 +134,9 @@ def file_patch(
             prefixes,
             ignore,
         )
-        return file_patch(repo, name, origin, old, None, *rest) + file_patch(
-            repo, name, origin, None, new, *rest
-        )
+        return file_patch(
+            repo, ids, name, origin, old, None, *rest
+        ) + file_patch(repo, ids, name, origin, None, new, *rest)
     source = quote_path(f"{prefixes[0]}{origin}", False, fully)
     target = quote_path(f"{prefixes[1]}{name}", False, fully)
     head = [f"diff --git {source} {target}"]
@@ -142,12 +157,15 @@ def file_patch(
     # A gitlink whose repository only has changes of its own records the
     # same commit, and git names no ids for it.
     if not (
-        old
-        and new
-        and old[0] == GITLINK
-        and old[1].removesuffix(b"-dirty") == new[1].removesuffix(b"-dirty")
+        old and new and old[0] == GITLINK and entry_id(old) == entry_id(new)
     ):
-        index = f"index {short_oid(old, width)}..{short_oid(new, width)}"
+        ids.learn_blocking(
+            [entry_id(old), entry_id(new)] if width < OID_HEX else []
+        )
+        index = (
+            f"index {short_oid(old, width, ids.cut)}"
+            f"..{short_oid(new, width, ids.cut)}"
+        )
         if old and new and old[0] == new[0]:
             index += f" {old[0]:06o}"
         head.append(index)

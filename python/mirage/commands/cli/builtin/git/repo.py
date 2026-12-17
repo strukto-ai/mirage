@@ -13,14 +13,18 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-from collections.abc import Iterator
+from bisect import bisect_left
+from collections.abc import Iterable, Iterator, Sequence
 from io import BytesIO
+from os.path import commonprefix
 
 from dulwich.config import ConfigFile
 from dulwich.objects import ObjectID
 from dulwich.refs import RefsContainer
 from dulwich.repo import BaseRepo
 
+from mirage.commands.cli.builtin.git.constants import FANOUT_LEN
+from mirage.commands.cli.builtin.git.format import FULL_SHA
 from mirage.commands.cli.builtin.git.io import read_optional
 from mirage.commands.cli.builtin.git.objects import (
     VfsObjectStore,
@@ -34,6 +38,9 @@ from mirage.commands.cli.builtin.git.util import (
     multivar,
 )
 from mirage.workspace.files import Files
+
+# The id no object has, which a missing side of a change prints.
+_NULL_OID = "0" * FULL_SHA
 
 
 class Repo(BaseRepo):
@@ -211,3 +218,146 @@ async def config_bool(
     values = await config_values(vfs, location, section, name)
     key = b".".join((section, name)).decode(errors="replace").lower()
     return git_bool(values, key, default)
+
+
+def unique_width(oid: str, width: int, ids: Sequence[str]) -> int:
+    """The shortest prefix of ``oid`` no other id shares, no shorter than
+    ``width``, the length git abbreviates it to.
+
+    In sorted ids the longest prefix any other id shares with ``oid`` is
+    shared by a neighbour of the place it sorts to, so only those two
+    are compared. An id the repository lacks (a missing parent) sorts
+    between its neighbours all the same.
+
+    Args:
+        oid (str): the full hex id.
+        width (int): the width asked for.
+        ids (Sequence[str]): every id sharing its fanout byte, sorted.
+    """
+    at = bisect_left(ids, oid)
+    after = at + 1 if at < len(ids) and ids[at] == oid else at
+    for other in [*ids[max(at - 1, 0) : at], *ids[after : after + 1]]:
+        width = max(width, len(commonprefix([oid, other])) + 1)
+    return min(width, len(oid))
+
+
+def _names(oid: str) -> bool:
+    """Whether ``oid`` is a whole id an object could have, not the null id.
+
+    Args:
+        oid (str): the hex id.
+    """
+    return len(oid) == FULL_SHA and oid != _NULL_OID
+
+
+class Abbreviator:
+    """Object ids abbreviated as git prints them (``find_unique_abbrev``):
+    cut to a width, then lengthened until no other object, loose or
+    packed, shares the prefix.
+
+    A command learns the ids it is about to print, which reads each
+    fanout bucket they fall in once (``ids_under``), and then cuts them
+    without reading anything. The null id, which names no object,
+    prints as zeros at the width.
+    """
+
+    def __init__(self, repo: BaseRepo) -> None:
+        self._repo = repo
+        self._buckets: dict[str, list[str]] = {}
+
+    async def learn(self, oids: Iterable[bytes | str]) -> "Abbreviator":
+        """Read the buckets of ``oids`` not read yet.
+
+        Args:
+            oids (Iterable[bytes | str]): hex ids.
+        """
+        for fanout in self._unread(oids):
+            self._buckets[fanout] = await ids_under(self._repo, fanout)
+        return self
+
+    def learn_blocking(self, oids: Iterable[bytes | str]) -> "Abbreviator":
+        """``learn`` for a renderer already off the loop, whose dulwich
+        reads all wait on it: through the store's own listing.
+
+        Args:
+            oids (Iterable[bytes | str]): hex ids.
+        """
+        store = self._repo.object_store
+        for fanout in self._unread(oids):
+            self._buckets[fanout] = sorted(
+                {
+                    found.decode()
+                    for found in store.iter_prefix(fanout.encode())
+                }
+            )
+        return self
+
+    def _unread(self, oids: Iterable[bytes | str]) -> list[str]:
+        """The fanout buckets of ``oids`` not read yet, once each.
+
+        Args:
+            oids (Iterable[bytes | str]): hex ids.
+        """
+        fanouts: list[str] = []
+        for oid in oids:
+            text = oid.decode() if isinstance(oid, bytes) else oid
+            fanout = text[:FANOUT_LEN]
+            if (
+                _names(text)
+                and fanout not in self._buckets
+                and fanout not in fanouts
+            ):
+                fanouts.append(fanout)
+        return fanouts
+
+    def width(self, oid: bytes | str, width: int) -> int:
+        """How many digits ``oid`` prints with at ``width``.
+
+        Args:
+            oid (bytes | str): the hex id.
+            width (int): the width asked for.
+
+        Raises:
+            RuntimeError: when its bucket was not learned.
+        """
+        text = oid.decode() if isinstance(oid, bytes) else oid
+        if width >= len(text) or not _names(text):
+            return min(width, len(text))
+        ids = self._buckets.get(text[:FANOUT_LEN])
+        if ids is None:
+            raise RuntimeError(f"abbreviating {text} before learning it")
+        return unique_width(text, width, ids)
+
+    def cut(self, oid: bytes | str, width: int) -> str:
+        """``oid`` as it prints at ``width``, a ``Cut``.
+
+        Args:
+            oid (bytes | str): the hex id.
+            width (int): the width asked for.
+        """
+        text = oid.decode() if isinstance(oid, bytes) else oid
+        return text[: self.width(text, width)]
+
+
+async def ids_under(repo: BaseRepo, fanout: str) -> list[str]:
+    """Every id, loose or packed, under a two-digit fanout prefix,
+    sorted, which is what widening abbreviated ids needs.
+
+    Args:
+        repo (BaseRepo): the opened repository.
+        fanout (str): two lowercase hex digits.
+    """
+    store = repo.object_store
+    assert isinstance(store, VfsObjectStore)
+    return [oid.decode() for oid in await store.ids_under(fanout)]
+
+
+async def short_id(repo: BaseRepo, oid: bytes | str, width: int) -> str:
+    """One id as git prints it at ``width`` (``Abbreviator``).
+
+    Args:
+        repo (BaseRepo): the opened repository.
+        oid (bytes | str): the hex id.
+        width (int): the width asked for.
+    """
+    return (await Abbreviator(repo).learn([oid])).cut(oid, width)

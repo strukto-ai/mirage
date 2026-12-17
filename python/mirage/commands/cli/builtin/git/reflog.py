@@ -20,7 +20,7 @@ from mirage.commands.cli.builtin.git.constants import HEAD, LOGS_DIR
 from mirage.commands.cli.builtin.git.discover import is_bare
 from mirage.commands.cli.builtin.git.io import read_optional, write_file
 from mirage.commands.cli.builtin.git.objects import abbrev_for
-from mirage.commands.cli.builtin.git.repo import config_values
+from mirage.commands.cli.builtin.git.repo import Abbreviator, config_values
 from mirage.commands.cli.builtin.git.revparse import resolve_commit
 from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.cli.builtin.git.types import RepoLocation
@@ -220,12 +220,15 @@ async def reflog(
     if limit is not None and limit >= 0:
         rows = rows[:limit]
     width = abbrev_for(repo)
+    ids = await Abbreviator(repo).learn(
+        row.partition(b"\t")[0].split(b" ")[1] for row in rows
+    )
     out = []
     for index, row in enumerate(rows):
         record, _, message = row.partition(b"\t")
         oid = record.split(b" ")[1]
         out.append(
-            f"{oid.decode()[:width]} {name}@{{{index}}}: "
+            f"{ids.cut(oid, width)} {name}@{{{index}}}: "
             f"{message.decode('utf-8', 'replace')}\n"
         )
     return "".join(out).encode(), IOResult()

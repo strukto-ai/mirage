@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { NOOPAccessor } from '../../../../accessor/base.ts'
+import { Abbreviator } from './repo.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
@@ -199,13 +200,14 @@ export async function reflog(
     .reverse()
   const limit = fl.asInt('max_count')
   if (limit !== undefined && limit >= 0) rows = rows.slice(0, limit)
+  const ids = await new Abbreviator(repo).learn(rows.map((row) => row.split(' ')[1] ?? ''))
   const out = rows
     .map((row, index) => {
       const tab = row.indexOf('\t')
       const fields = tab === -1 ? row : row.slice(0, tab)
       const message = tab === -1 ? '' : row.slice(tab + 1)
       const oid = fields.split(' ')[1] ?? ''
-      return `${oid.slice(0, repo.abbrev)} ${name}@{${String(index)}}: ${message}\n`
+      return `${ids.cut(oid, repo.abbrev)} ${name}@{${String(index)}}: ${message}\n`
     })
     .join('')
   return [ENC.encode(out), new IOResult()]

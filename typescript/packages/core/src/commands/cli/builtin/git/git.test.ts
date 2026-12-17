@@ -295,7 +295,9 @@ it.each([
   })
   const commit = { ...(await commitFacts(repo, oid)), message }
   expect(subject(commit)).toBe(title)
-  expect(renderTemplate('%s|%b|%B', commit, 7, null)).toBe(`${title}|${body}|${message}`)
+  expect(renderTemplate('%s|%b|%B', commit, (id) => id.slice(0, 7), null)).toBe(
+    `${title}|${body}|${message}`,
+  )
 })
 
 it('reads a loose commit once when loading its facts', async () => {
@@ -338,7 +340,7 @@ it.each([false, true])(
     const body = prefix ? 'body' : 'body' + padding
     const commit = { ...(await commitFacts(repo, oid)), message: `${title}\n\n${body}` }
     const started = performance.now()
-    const block = presetBlock(commit, 'medium', 7)
+    const block = presetBlock(commit, 'medium', (id) => id.slice(0, 7))
     const renderedSubject = subject(commit)
     const elapsed = performance.now() - started
     expect(block.slice(4)).toEqual([`    ${title}`, '    ', '    body'])

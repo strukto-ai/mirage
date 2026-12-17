@@ -167,21 +167,27 @@ class LooseObjects:
         self._cache[oid] = obj
         return obj
 
-    def ids_under(self, fanout: str) -> list[ObjectID]:
+    async def ids_under(self, fanout: str) -> list[ObjectID]:
         """Every loose id in one fanout directory, by listing only.
 
         Args:
             fanout (str): the two-character directory name.
         """
-        names = run_async_from_sync(
-            read_names(self._dispatch, self._root.join(fanout)), self._loop
-        )
+        names = await read_names(self._dispatch, self._root.join(fanout))
         found = []
         for entry in names:
             rest = entry_name(entry)
             if len(fanout) + len(rest) == FULL_SHA:
                 found.append(ObjectID(f"{fanout}{rest}".encode()))
         return found
+
+    def ids_under_blocking(self, fanout: str) -> list[ObjectID]:
+        """``ids_under`` for a dulwich read, waited for off the loop.
+
+        Args:
+            fanout (str): the two-character directory name.
+        """
+        return run_async_from_sync(self.ids_under(fanout), self._loop)
 
     def ids(self) -> Iterator[ObjectID]:
         """Every loose id, walking the fanout directories by name."""
@@ -190,7 +196,7 @@ class LooseObjects:
         ):
             fanout = entry_name(entry)
             if len(fanout) == FANOUT_LEN:
-                yield from self.ids_under(fanout)
+                yield from self.ids_under_blocking(fanout)
 
     def put(self, obj: ShaFile) -> None:
         """Write one object out loose, where its id says it belongs.
@@ -365,11 +371,29 @@ class VfsObjectStore(PackCapableObjectStore):
         if len(prefix) < FANOUT_LEN:
             candidates = list(self._loose.ids())
         else:
-            candidates = self._loose.ids_under(prefix[:FANOUT_LEN].decode())
+            candidates = self._loose.ids_under_blocking(
+                prefix[:FANOUT_LEN].decode()
+            )
         for oid in candidates:
             if oid.startswith(prefix) and oid not in seen:
                 seen.add(oid)
                 yield oid
+
+    async def ids_under(self, fanout: str) -> list[ObjectID]:
+        """Every id in one fanout bucket, packed or loose, sorted. The
+        pack indexes are in memory already (``load_packs``), so the one
+        read is the loose directory's listing, awaited on the loop.
+
+        Args:
+            fanout (str): two lowercase hex digits.
+        """
+        found = {
+            oid
+            for pack in self._packs
+            for oid in _packed_under(pack, fanout.encode())
+        }
+        found.update(await self._loose.ids_under(fanout))
+        return sorted(found)
 
     def get_raw(self, sha: ObjectID | RawObjectID) -> tuple[int, bytes]:
         """The raw (type number, contents) for one object id.

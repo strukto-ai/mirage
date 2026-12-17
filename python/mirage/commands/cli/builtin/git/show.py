@@ -64,7 +64,7 @@ from mirage.commands.cli.builtin.git.pathspec import (
     pathspec_patterns,
 )
 from mirage.commands.cli.builtin.git.ref_fields import ident_date
-from mirage.commands.cli.builtin.git.repo import config_bool
+from mirage.commands.cli.builtin.git.repo import Abbreviator, config_bool
 from mirage.commands.cli.builtin.git.revparse import (
     resolve_commit,
     resolve_object,
@@ -274,6 +274,7 @@ def _render(
             the session sees them.
     """
     decor = decorations(repo, flags.decorate)
+    ids = Abbreviator(repo)
     terminated = flags.pretty.kind in TERMINATED_KINDS
     parts: list[bytes] = []
     shown_commits: set[bytes] = set()
@@ -311,6 +312,7 @@ def _render(
                 continue
             entry = commit_entry(
                 repo,
+                ids,
                 target,
                 flags,
                 flags.diff,
@@ -506,6 +508,7 @@ async def diff_tree(
         bodies, changed = await asyncio.to_thread(
             commit_result,
             repo,
+            Abbreviator(repo),
             commit,
             parsed,
             shown_sides(shown, len(sides)),

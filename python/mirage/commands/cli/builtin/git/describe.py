@@ -37,8 +37,8 @@ from mirage.commands.cli.builtin.git.objects import abbrev_for
 from mirage.commands.cli.builtin.git.ref_list import (
     ref_table,
     resolve_ref,
-    unique_abbreviations,
 )
+from mirage.commands.cli.builtin.git.repo import Abbreviator
 from mirage.commands.cli.builtin.git.revparse import (
     resolve_commit,
     resolve_object,
@@ -244,7 +244,7 @@ def _nearest(
 
 
 def _short(repo: BaseRepo, oid: str, width: int) -> str:
-    return oid[: unique_abbreviations(repo, {oid: width})[oid]]
+    return Abbreviator(repo).learn_blocking([oid]).cut(oid, width)
 
 
 def _described(

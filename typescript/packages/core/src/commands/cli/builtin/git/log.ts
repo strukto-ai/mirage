@@ -31,10 +31,12 @@ import {
 } from './diff_output.ts'
 import {
   FULL_SHA,
+  abbreviatedIds,
   commitHeader,
   presetBlock,
   renderTemplate,
   type CommitFacts,
+  type Cut,
   type Decorations,
 } from './format.ts'
 import { CommitGraph } from './graph.ts'
@@ -50,7 +52,7 @@ import {
   type LogFlags,
   type Walk,
 } from './history.ts'
-import { configBool, type Repo } from './repo.ts'
+import { Abbreviator, configBool, type Repo } from './repo.ts'
 import { opened } from './session.ts'
 import type { Delta, Side } from './rows.ts'
 import { checkOperands } from './util.ts'
@@ -90,6 +92,7 @@ function rendered(
   commits: readonly CommitFacts[],
   flags: LogFlags,
   width: number,
+  cut: Cut,
   decor: Decorations | null,
   boundary: ReadonlySet<string> = new Set(),
   parents: ReadonlyMap<string, readonly string[]> = new Map(),
@@ -102,6 +105,7 @@ function rendered(
         commit,
         flags,
         width,
+        cut,
         decor,
         parents.get(commit.oid) ?? null,
         terminator,
@@ -197,14 +201,31 @@ async function graphed(
   const terminated = TERMINATED_KINDS.includes(fmt.kind)
   const empty = user && (fmt.template ?? '') === ''
   const length = fmt.kind === 'oneline' && !flags.abbrevCommit ? FULL_SHA : width
+  const ids = new Abbreviator(repo)
+  const abbreviate = (oid: string) => ids.cut(oid, width)
+  const shortened = (oid: string) => ids.cut(oid, length)
   let out = ''
   let shownOne = false
   let missingNewline = false
   for (const { commit, shown } of steps) {
     graph.walk(commit)
     if (!shown) continue
+    const merged = fmt.kind === 'oneline' && commit.parents.length > 1
+    await ids.learn(
+      width < FULL_SHA
+        ? [
+            ...abbreviatedIds(
+              commit,
+              fmt,
+              flags.abbrevCommit,
+              walk.parents.get(commit.oid) ?? null,
+            ),
+            ...(merged ? commit.parents : []),
+          ]
+        : [],
+    )
     const bodies =
-      sides === null ? [] : await commitOutput(repo, commit, diff, sides.get(commit.oid) ?? [])
+      sides === null ? [] : await commitOutput(repo, ids, commit, diff, sides.get(commit.oid) ?? [])
     const blocks: [string | null, string][] = []
     bodies.forEach((body, index) => {
       if (body !== null)
@@ -221,19 +242,19 @@ async function graphed(
       out += graph.leadIn()
       const from =
         !user && parent !== null
-          ? ` (from ${parent.slice(0, fmt.kind === 'oneline' ? length : FULL_SHA)})`
+          ? ` (from ${ids.cut(parent, fmt.kind === 'oneline' ? length : FULL_SHA)})`
           : ''
       const labels =
-        flags.decorate !== Decoration.NONE ? renderTemplate('%d', commit, width, decor) : ''
+        flags.decorate !== Decoration.NONE ? renderTemplate('%d', commit, abbreviate, decor) : ''
       let text: string
       if (fmt.kind === 'oneline') {
-        out += `${renderTemplate('%h', commit, length, decor)}${from}${labels} `
-        text = renderTemplate('%s', commit, length, decor)
+        out += `${renderTemplate('%h', commit, shortened, decor)}${from}${labels} `
+        text = renderTemplate('%s', commit, shortened, decor)
       } else if (user) {
         text = renderTemplate(
           fmt.template ?? '',
           commit,
-          width,
+          abbreviate,
           decor,
           flags.date,
           flags.mailmap,
@@ -243,7 +264,7 @@ async function graphed(
         const [head = '', ...rest] = presetBlock(
           commit,
           fmt.kind,
-          width,
+          abbreviate,
           flags.date,
           mailmap,
           walk.parents.get(commit.oid) ?? null,
@@ -323,12 +344,25 @@ export async function log(
   const commits = inPrintOrder(walk, parsed)
   const boundary = new Set(walk.boundary.map((commit) => commit.oid))
   if (!diffing) {
+    const width = diffFlags.rawWidth ?? repo.abbrev
     const out = parsed.graph
       ? await graphed(repo, walk, parsed, decor, diffFlags, null)
       : rendered(
           commits,
           parsed,
-          diffFlags.rawWidth ?? repo.abbrev,
+          width,
+          (
+            await new Abbreviator(repo).learn(
+              (width < FULL_SHA ? commits : []).flatMap((commit) =>
+                abbreviatedIds(
+                  commit,
+                  parsed.pretty,
+                  parsed.abbrevCommit,
+                  walk.parents.get(commit.oid) ?? null,
+                ),
+              ),
+            )
+          ).cut,
           decor,
           boundary,
           walk.parents,
@@ -349,9 +383,11 @@ export async function log(
     if (parsed.graph) out = await graphed(repo, walk, parsed, decor, diffFlags, sides)
     else {
       const blocks: string[] = []
+      const ids = new Abbreviator(repo)
       for (const commit of commits) {
         const entry = await commitEntry(
           repo,
+          ids,
           commit,
           parsed,
           diffFlags,

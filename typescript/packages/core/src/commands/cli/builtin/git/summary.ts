@@ -15,7 +15,6 @@
 import { Errors } from 'isomorphic-git'
 import { GITLINK_MODE } from './constants.ts'
 import { plural } from './dates.ts'
-import { short } from './format.ts'
 import { lineOpcodes } from './opcodes.ts'
 import { readBlobBytes, type Repo } from './repo.ts'
 import type { TreeEntry } from './tree.ts'
@@ -251,23 +250,21 @@ function statLine(files: number, insertions: number, deletions: number): string 
  * The title line, then the counts and `--summary` lines that `commitSummary`
  * renders for the change the commit records.
  *
- * @param oid the commit just written
+ * @param shown the commit just written, its id as it prints (`shortId`)
  * @param message its message
  * @param branch the branch it landed on, null when detached
  * @param changes the rendered counts and summary lines
- * @param width how many hex digits to abbreviate the id to
  * @param root whether this is the repository's first commit
  */
 export function report(
-  oid: string,
+  shown: string,
   message: string,
   branch: string | null,
   changes: string,
-  width: number,
   root: boolean,
 ): string {
   const title = message.split('\n')[0] ?? ''
   const where = branch ?? 'detached HEAD'
   const marker = root ? ROOT_COMMIT : ''
-  return `[${where} ${marker}${short(oid, width)}] ${title}\n${changes}`
+  return `[${where} ${marker}${shown}] ${title}\n${changes}`
 }

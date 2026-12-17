@@ -43,7 +43,15 @@ import {
 import { exists } from './io.ts'
 import { absoluteOperand, pathspecPatterns } from './pathspec.ts'
 import { identDate } from './ref_fields.ts'
-import { commitFacts, configBool, rawObject, repoArgs, storedItems, type Repo } from './repo.ts'
+import {
+  Abbreviator,
+  commitFacts,
+  configBool,
+  rawObject,
+  repoArgs,
+  storedItems,
+  type Repo,
+} from './repo.ts'
 import { opened } from './session.ts'
 import { resolveCommit, resolveObject, treeId } from './revparse.ts'
 import { deltas, shownSides, type Delta, type Side } from './rows.ts'
@@ -212,6 +220,7 @@ export async function show(
     const sides = commitShown(shown, spans)
     const parts: Uint8Array[] = []
     const shownCommits = new Set<string>()
+    const ids = new Abbreviator(repo)
     let shownOne = false
     for (const [name, obj] of objects) {
       let target = obj
@@ -244,6 +253,7 @@ export async function show(
       if (parsed.diff.diffFilter && !(await shows(repo, facts, parsed.diff))) continue
       const entry = await commitEntry(
         repo,
+        ids,
         facts,
         parsed,
         parsed.diff,
@@ -344,6 +354,7 @@ export async function diffTree(
   const render = async (shown: Delta[]): Promise<ByteSource> => {
     const [bodies, changed] = await commitResult(
       repo,
+      new Abbreviator(repo),
       commit,
       flags,
       shownSides(shown, sides.length),

@@ -687,6 +687,20 @@
       }
     },
     {
+      "id": "git_ids_sharing_a_prefix_print_longer",
+      "seq": 568116,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "git init -q /repo/ab && cd /repo/ab && printf '4827\\n' > f0 && printf '11742\\n' > f1 && git add . && git ls-files -s --abbrev && git diff --cached --raw; cd /repo; rm -rf ab",
+      "expect": {
+        "exit": 0,
+        "stdout": "100644 51d27384 0\tf0\n100644 51d2738e 0\tf1\n:000000 100644 0000000 51d27384 A\tf0\n:000000 100644 0000000 51d2738e A\tf1\n",
+        "stderr": ""
+      }
+    },
+    {
       "id": "git_a_directory_holding_no_repository_is_fatal",
       "seq": 568200,
       "targets": [

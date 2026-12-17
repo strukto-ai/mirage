@@ -15,10 +15,8 @@
 import asyncio
 import posixpath
 import re
-from bisect import bisect_left
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
-from os.path import commonprefix
 
 from dulwich.config import ConfigFile
 from dulwich.objects import ObjectID, Tag
@@ -26,9 +24,7 @@ from dulwich.refs import Ref
 from dulwich.repo import BaseRepo
 from dulwich.walk import Walker
 
-from mirage.commands.cli.builtin.git.constants import FANOUT_LEN
 from mirage.commands.cli.builtin.git.errors import GitError
-from mirage.commands.cli.builtin.git.format import short
 from mirage.commands.cli.builtin.git.io import read_names, read_optional
 from mirage.commands.cli.builtin.git.mailmap import load_mailmap
 from mirage.commands.cli.builtin.git.objects import abbrev_for
@@ -52,7 +48,11 @@ from mirage.commands.cli.builtin.git.render import (
     DETACHED_FROM,
     NO_BRANCH,
 )
-from mirage.commands.cli.builtin.git.repo import Repo, config_bool
+from mirage.commands.cli.builtin.git.repo import (
+    Abbreviator,
+    Repo,
+    config_bool,
+)
 from mirage.commands.cli.builtin.git.revparse import (
     refs_named,
     root_ref,
@@ -528,7 +528,8 @@ def _detached_label(repo: BaseRepo, target: str, moved: bytes) -> str:
             return (
                 found[0].removeprefix(TAG_PREFIX).removeprefix(REMOTE_PREFIX)
             )
-    return short(moved, abbrev_for(repo))
+    ids = Abbreviator(repo).learn_blocking([moved])
+    return ids.cut(moved, abbrev_for(repo))
 
 
 async def detached_line(repo: Repo, head: HeadRef) -> str:
@@ -590,28 +591,7 @@ def head_ref(table: Mapping[str, str]) -> str | None:
     return None
 
 
-def unique_width(oid: str, width: int, ids: Sequence[str]) -> int:
-    """The shortest prefix of ``oid`` no other id shares, no shorter than
-    ``width``, the length git abbreviates it to.
-
-    In sorted ids the longest prefix any other id shares with ``oid`` is
-    shared by a neighbour of the place it sorts to, so only those two
-    are compared. An id the repository lacks (a missing parent) sorts
-    between its neighbours all the same.
-
-    Args:
-        oid (str): the full hex id.
-        width (int): the width asked for.
-        ids (Sequence[str]): every id sharing its fanout byte, sorted.
-    """
-    at = bisect_left(ids, oid)
-    after = at + 1 if at < len(ids) and ids[at] == oid else at
-    for other in [*ids[max(at - 1, 0) : at], *ids[after : after + 1]]:
-        width = max(width, len(commonprefix([oid, other])) + 1)
-    return min(width, len(oid))
-
-
-def unique_abbreviations(
+async def unique_abbreviations(
     repo: BaseRepo, widths: Mapping[str, int]
 ) -> dict[str, int]:
     """Widen requested prefixes against loose and packed objects, including
@@ -625,22 +605,8 @@ def unique_abbreviations(
         repo (BaseRepo): the opened repository.
         widths (Mapping[str, int]): the smallest requested width per id.
     """
-    buckets: dict[str, list[str]] = {}
-    for oid in widths:
-        buckets.setdefault(oid[:FANOUT_LEN], [])
-    for fanout, ids in buckets.items():
-        ids.extend(
-            sorted(
-                {
-                    found.decode()
-                    for found in repo.object_store.iter_prefix(fanout.encode())
-                }
-            )
-        )
-    return {
-        oid: unique_width(oid, width, buckets[oid[:FANOUT_LEN]])
-        for oid, width in widths.items()
-    }
+    ids = await Abbreviator(repo).learn(widths)
+    return {oid: ids.width(oid, width) for oid, width in widths.items()}
 
 
 async def ref_listing(
@@ -726,9 +692,7 @@ async def ref_listing(
     if widths:
         ctx = replace(
             ctx,
-            abbreviations=await asyncio.to_thread(
-                unique_abbreviations, repo, widths
-            ),
+            abbreviations=await unique_abbreviations(repo, widths),
         )
     return items, ctx, errors
 

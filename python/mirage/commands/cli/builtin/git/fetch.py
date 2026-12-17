@@ -53,7 +53,11 @@ from mirage.commands.cli.builtin.git.refs import (
     valid_ref_name,
     write_ref,
 )
-from mirage.commands.cli.builtin.git.repo import open_repo, read_config
+from mirage.commands.cli.builtin.git.repo import (
+    Abbreviator,
+    open_repo,
+    read_config,
+)
 from mirage.commands.cli.builtin.git.revparse import refs_named
 from mirage.commands.cli.builtin.git.session import prepared
 from mirage.commands.cli.builtin.git.transport import (
@@ -428,7 +432,8 @@ def _classify(
             "would clobber existing tag",
             True,
         ), None
-    ends = (base.decode()[:width], want.oid[:width])
+    ids = Abbreviator(repo).learn_blocking([base, want.oid])
+    ends = (ids.cut(base, width), ids.cut(want.oid, width))
     if _is_ancestor(repo, base, tip):
         return Row(
             " ", "..".join(ends), remote, shown, counted=True

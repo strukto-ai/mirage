@@ -44,7 +44,7 @@ from mirage.commands.cli.builtin.git.refs import (
     safe_ref_name,
     write_ref,
 )
-from mirage.commands.cli.builtin.git.repo import config_bool
+from mirage.commands.cli.builtin.git.repo import config_bool, short_id
 from mirage.commands.cli.builtin.git.rows import Delta, deltas, shown_sides
 from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.cli.builtin.git.status import report_rows
@@ -252,9 +252,8 @@ async def commit(
         changes = await asyncio.to_thread(
             commit_summary, repo, old_side, new_side, fully
         )
-        body = report(
-            written, head.branch, changes, abbrev_for(repo), before is None
-        )
+        named = await short_id(repo, written.id, abbrev_for(repo))
+        body = report(written, head.branch, changes, named, before is None)
         return body
 
     rows = deltas(location, [(before or {}, after)])

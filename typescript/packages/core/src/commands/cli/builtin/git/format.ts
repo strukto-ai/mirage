@@ -182,14 +182,13 @@ export function abbrevLength(packed: number): number {
 }
 
 /**
- * Abbreviate an object id the way `--oneline` prints it.
- *
- * @param sha hex object id
- * @param length how many hex digits to keep, from abbrevLength
+ * An id cut to a width as git prints it: lengthened until no other object
+ * shares the prefix (`Abbreviator.cut`).
  */
-export function short(sha: string, length: number = SHORT_SHA): string {
-  return sha.slice(0, length)
-}
+export type Cut = (oid: string, width: number) => string
+
+/** An id as one command prints it, at its width (`Cut` bound to one). */
+export type Abbreviate = (oid: string) => string
 
 /** The first paragraph of a commit message, folded onto one line. */
 export function subject(commit: CommitFacts): string {
@@ -200,10 +199,10 @@ export function subject(commit: CommitFacts): string {
  * One `--oneline` row: abbreviated id then subject.
  *
  * @param commit the commit to render
- * @param length how many hex digits of the id to print
+ * @param abbreviate how the id prints
  */
-export function oneline(commit: CommitFacts, length: number = SHORT_SHA): string {
-  return `${short(commit.oid, length)} ${subject(commit)}`
+export function oneline(commit: CommitFacts, abbreviate: Abbreviate): string {
+  return `${abbreviate(commit.oid)} ${subject(commit)}`
 }
 
 /** Remove Git's trailing line whitespace in one backward pass. */
@@ -241,12 +240,12 @@ function messageBlock(commit: CommitFacts): string[] {
  */
 function mergeLine(
   commit: CommitFacts,
-  length: number,
+  abbreviate: Abbreviate,
   parents: readonly string[] | null = null,
 ): string[] {
   const shown = parents ?? commit.parents
   if (shown.length <= 1) return []
-  return [`Merge: ${shown.map((p) => short(p, length)).join(' ')}`]
+  return [`Merge: ${shown.map(abbreviate).join(' ')}`]
 }
 
 /**
@@ -264,7 +263,7 @@ function mergeLine(
 export function presetBlock(
   commit: CommitFacts,
   kind: string,
-  length: number,
+  abbreviate: Abbreviate,
   date: DateMode = DEFAULT_DATE,
   mailmap: readonly MailmapEntry[] = [],
   parents: readonly string[] | null = null,
@@ -281,7 +280,7 @@ export function presetBlock(
     ]
   const author = mappedIdentity(`${commit.authorName} <${commit.authorEmail}>`, mailmap)
   const committer = mappedIdentity(`${commit.committerName} <${commit.committerEmail}>`, mailmap)
-  const lines = [`commit ${commit.oid}`, ...mergeLine(commit, length, parents)]
+  const lines = [`commit ${commit.oid}`, ...mergeLine(commit, abbreviate, parents)]
   if (kind === 'medium') {
     lines.push(
       `Author: ${author}`,
@@ -347,7 +346,7 @@ function body(message: string): string {
 export function renderTemplate(
   template: string,
   commit: CommitFacts,
-  length: number,
+  abbreviate: Abbreviate,
   decor: Decorations | null,
   date: DateMode = DEFAULT_DATE,
   mailmap: readonly MailmapEntry[] = [],
@@ -366,7 +365,7 @@ export function renderTemplate(
     }
     const marker = template[i + 1] ?? ''
     const expanded =
-      marker === 'N' ? notes : simplePlaceholder(marker, commit, length, labels, parents)
+      marker === 'N' ? notes : simplePlaceholder(marker, commit, abbreviate, labels, parents)
     if (expanded !== null) {
       out.push(expanded)
       i += 2
@@ -400,7 +399,7 @@ export function renderTemplate(
 function simplePlaceholder(
   marker: string,
   commit: CommitFacts,
-  length: number,
+  abbreviate: Abbreviate,
   labels: readonly string[],
   parents: readonly string[] | null = null,
 ): string | null {
@@ -409,15 +408,15 @@ function simplePlaceholder(
     case 'H':
       return commit.oid
     case 'h':
-      return short(commit.oid, length)
+      return abbreviate(commit.oid)
     case 'T':
       return commit.tree
     case 't':
-      return short(commit.tree, length)
+      return abbreviate(commit.tree)
     case 'P':
       return shown.join(' ')
     case 'p':
-      return shown.map((p) => short(p, length)).join(' ')
+      return shown.map(abbreviate).join(' ')
     case 's':
       return subjectFolded(commit.message)
     case 'f': {
@@ -487,6 +486,37 @@ function identPlaceholder(
 }
 
 /**
+ * The ids `commitHeader` prints abbreviated, which a command learns before it
+ * renders (`Abbreviator.learn`): the commit's on a oneline, those a template's
+ * `%h`, `%t` and `%p` name, and a merge's parents on a preset's `Merge:` line.
+ * A preset prints the commit's own id whole, so a plain `log` learns nothing.
+ * A template is read loosely: `%%h` learns an id it never prints, which costs
+ * a read and nothing else.
+ *
+ * @param pretty how the commit renders
+ * @param abbrevCommit whether a oneline prints the commit's id abbreviated
+ * @param parents the parents the header prints, the commit's own when null
+ */
+export function abbreviatedIds(
+  commit: CommitFacts,
+  pretty: LogFormat,
+  abbrevCommit: boolean,
+  parents: readonly string[] | null = null,
+): string[] {
+  const shown = parents ?? commit.parents
+  if (pretty.kind === 'oneline') return abbrevCommit ? [commit.oid] : []
+  if (TEMPLATE_KINDS.includes(pretty.kind)) {
+    const template = pretty.template ?? ''
+    return [
+      ...(template.includes('%h') ? [commit.oid] : []),
+      ...(template.includes('%t') ? [commit.tree] : []),
+      ...(template.includes('%p') ? shown : []),
+    ]
+  }
+  return pretty.kind === 'raw' || shown.length <= 1 ? [] : [...shown]
+}
+
+/**
  * One commit's header, as `log` and `show` print it.
  *
  * `format:` is a separator, so a single commit prints with no trailing newline
@@ -499,27 +529,31 @@ function identPlaceholder(
  * @param commit the commit to render
  * @param display the invocation's presentation flags
  * @param width abbreviated id width for this repository
+ * @param cut how an id prints at a width, learned for the commit's ids
  * @param decor ref labels when the format asked
  */
 export function commitHeader(
   commit: CommitFacts,
   display: CommitDisplay,
   width: number,
+  cut: Cut,
   decor: Decorations | null,
   parents: readonly string[] | null = null,
   terminator = '\n',
 ): string {
   const fmt = display.pretty
   const decorated = display.decorate !== Decoration.NONE
+  const abbreviate = (oid: string) => cut(oid, width)
   if (fmt.kind === 'oneline') {
     const length = display.abbrevCommit ? width : FULL_SHA
-    return `${decorated ? renderTemplate('%h%d %s', commit, length, decor) : oneline(commit, length)}${terminator}`
+    const shown = (oid: string) => cut(oid, length)
+    return `${decorated ? renderTemplate('%h%d %s', commit, shown, decor) : oneline(commit, shown)}${terminator}`
   }
   if (TEMPLATE_KINDS.includes(fmt.kind)) {
     const text = renderTemplate(
       fmt.template ?? '',
       commit,
-      width,
+      abbreviate,
       decor,
       display.date,
       display.mailmap,
@@ -533,12 +567,12 @@ export function commitHeader(
   const block = presetBlock(
     commit,
     fmt.kind,
-    width,
+    abbreviate,
     display.date,
     display.useMailmap ? display.mailmap : [],
     parents,
   )
   if (decorated && block[0]?.startsWith('commit '))
-    block[0] += renderTemplate('%d', commit, width, decor)
+    block[0] += renderTemplate('%d', commit, abbreviate, decor)
   return `${block.join('\n')}\n`
 }

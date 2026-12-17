@@ -326,10 +326,8 @@ async def ls_files(
     )
     lengths: dict[str, int] = {}
     if width is not None and stage:
-        lengths = await asyncio.to_thread(
-            unique_abbreviations,
-            repo,
-            {row[2].sha.decode(): width for row in rows},
+        lengths = await unique_abbreviations(
+            repo, {row[2].sha.decode(): width for row in rows}
         )
     printed_paths: set[bytes] = set()
     for path, number, entry in rows:
@@ -474,9 +472,7 @@ async def ls_tree(
     lengths: dict[str, int] = (
         {}
         if width is None
-        else await asyncio.to_thread(
-            unique_abbreviations, repo, {row[2]: width for row in rows}
-        )
+        else await unique_abbreviations(repo, {row[2]: width for row in rows})
     )
     sizes = (
         await asyncio.to_thread(_blob_sizes, repo, rows)

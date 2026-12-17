@@ -41,7 +41,7 @@ import {
   writeRef,
 } from './refs.ts'
 import { storePack } from './pack.ts'
-import { addShallow, readCommit, objectType, openRepo, type Repo } from './repo.ts'
+import { Abbreviator, addShallow, readCommit, objectType, openRepo, type Repo } from './repo.ts'
 import { refsNamed } from './revparse.ts'
 import { opened } from './session.ts'
 import {
@@ -300,7 +300,8 @@ async function classify(
   }
   if (local.startsWith(TAG_PREFIX) && !want.force)
     return [row('!', '[rejected]', remote, shown, 'would clobber existing tag', true), null]
-  const ends = [base.slice(0, repo.abbrev), want.oid.slice(0, repo.abbrev)]
+  const ids = await new Abbreviator(repo).learn([base, want.oid])
+  const ends = [ids.cut(base, repo.abbrev), ids.cut(want.oid, repo.abbrev)]
   if (await isAncestor(repo, base, tip))
     return [row(' ', ends.join('..'), remote, shown, '', true), 'fast-forward']
   if (want.force)

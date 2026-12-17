@@ -42,7 +42,6 @@ from mirage.commands.cli.builtin.git.errors import (
     UnresolvedRefError,
     UsageError,
 )
-from mirage.commands.cli.builtin.git.format import short
 from mirage.commands.cli.builtin.git.objects import abbrev_for
 from mirage.commands.cli.builtin.git.ref_filter import (
     filter_words,
@@ -70,7 +69,11 @@ from mirage.commands.cli.builtin.git.refs import (
     valid_ref_name,
     write_ref,
 )
-from mirage.commands.cli.builtin.git.repo import read_config
+from mirage.commands.cli.builtin.git.repo import (
+    Abbreviator,
+    read_config,
+    short_id,
+)
 from mirage.commands.cli.builtin.git.revparse import resolve_object
 from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.cli.builtin.git.types import RepoLocation
@@ -284,12 +287,12 @@ async def tag(
             blamed = RefUpdateConflictError(repeated[0].decode())
             err.append(f"error: {blamed}\n")
             return None, IOResult(exit_code=1, stderr="".join(err).encode())
-        for name, ref in doomed:
-            sha = repo.refs[ref]
+        shas = [repo.refs[ref] for _name, ref in doomed]
+        ids = await Abbreviator(repo).learn(shas)
+        for (name, ref), sha in zip(doomed, shas, strict=True):
             await delete_ref(vfs, location.commondir, ref.decode())
-            out.append(
-                f"Deleted tag '{name}' (was {short(sha, abbrev_for(repo))})\n"
-            )
+            gone = ids.cut(sha, abbrev_for(repo))
+            out.append(f"Deleted tag '{name}' (was {gone})\n")
         return "".join(out).encode(), IOResult(
             exit_code=1 if err else 0, stderr="".join(err).encode()
         )
@@ -364,13 +367,13 @@ async def tag(
     held = blocking_ref(known, ref.decode())
     if held is not None:
         raise RefLockError(ref.decode(), held)
-    await write_ref(vfs, location.commondir, ref.decode(), pointed)
-    if was is None:
-        return None, IOResult()
-    return (
-        f"Updated tag '{name}' (was {short(was, abbrev_for(repo))})\n".encode(),
-        IOResult(),
+    shown = (
+        None if was is None else await short_id(repo, was, abbrev_for(repo))
     )
+    await write_ref(vfs, location.commondir, ref.decode(), pointed)
+    if shown is None:
+        return None, IOResult()
+    return f"Updated tag '{name}' (was {shown})\n".encode(), IOResult()
 
 
 def tag_read_only(
