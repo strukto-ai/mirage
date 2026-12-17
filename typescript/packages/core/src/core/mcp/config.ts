@@ -148,10 +148,14 @@ export type MCPConfig = ConfigOf<typeof MCPConfig>
  * An MCP server mounted as files: the server, reached by its URL, and what the
  * mount shows of it. `view: all` shows `resources/` and `skills/`;
  * `view: skills` shows only the skills, each one's directory at the mount's
- * root.
+ * root. A mount runs no command, so it takes no `command`, `args` or
+ * `machine`.
  */
 export const MCPMountConfig = MCPConfig.safeExtend({
   url: z.string().describe("The server's Streamable HTTP endpoint."),
+  command: z.null().nullish(),
+  args: z.null().nullish(),
+  machine: z.null().nullish(),
   view: z
     .enum(['all', 'skills'])
     .default('all')

@@ -16,7 +16,7 @@ import { cliSpecFor, knownCliNames } from '@struktoai/mirage-core/commands/cli/s
 import { NAME as MCP_CLI } from '@struktoai/mirage-core/commands/cli/mcp/constants'
 import { NAME as OPENAPI_CLI } from '@struktoai/mirage-core/commands/cli/openapi/constants'
 import { GhConfig } from '@struktoai/mirage-core/core/github/config'
-import { MCPConfig } from '@struktoai/mirage-core/core/mcp/config'
+import { MCPMountConfig } from '@struktoai/mirage-core/core/mcp/config'
 import { OpenAPIConfig } from '@struktoai/mirage-core/core/openapi/config'
 import { MachineConfig } from '@struktoai/mirage-core/machine/config'
 import { knownProviders, machineClass } from '@struktoai/mirage-core/machine/registry'
@@ -183,10 +183,14 @@ function connectionTypes(): TypeTable {
   return out
 }
 
-/** Every registered CLI that takes a config, and `mcp` and `openapi`, with its fields. */
+/**
+ * Every registered CLI that takes a config, and `mcp` and `openapi`, with its
+ * fields. An `mcp` entry names its server by URL, as a mount does: a command
+ * needs a workspace's machine.
+ */
 function toolTypes(): TypeTable {
   const out: TypeTable = {
-    [MCP_CLI]: modelFields(MCPConfig),
+    [MCP_CLI]: modelFields(MCPMountConfig).filter((field) => field.name !== 'view'),
     [OPENAPI_CLI]: modelFields(OpenAPIConfig),
   }
   for (const name of knownCliNames()) {

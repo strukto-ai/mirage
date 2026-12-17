@@ -28,7 +28,7 @@ from mirage.commands.cli.openapi.constants import NAME as OPENAPI_CLI
 from mirage.commands.cli.specs import cli_spec_for, known_cli_names
 from mirage.connections.constants import CONNECTION_PROVIDERS
 from mirage.core.github.config import GhConfig
-from mirage.core.mcp.config import MCPConfig
+from mirage.core.mcp.config import MCPMountConfig
 from mirage.core.openapi.config import OpenAPIConfig
 from mirage.machine.config import MachineConfig
 from mirage.machine.registry import known_providers, machine_class
@@ -260,9 +260,14 @@ def connection_types() -> TypeTable:
 
 def tool_types() -> TypeTable:
     """Every registered CLI that takes a config, and ``mcp`` and
-    ``openapi``, with its fields."""
+    ``openapi``, with its fields. An ``mcp`` entry names its server by
+    URL, as a mount does: a command needs a workspace's machine."""
     out: TypeTable = {
-        MCP_CLI: model_fields(MCPConfig),
+        MCP_CLI: [
+            field
+            for field in model_fields(MCPMountConfig)
+            if field["name"] != "view"
+        ],
         OPENAPI_CLI: model_fields(OpenAPIConfig),
     }
     for name in known_cli_names():
