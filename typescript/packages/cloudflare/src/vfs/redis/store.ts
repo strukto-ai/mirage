@@ -185,6 +185,7 @@ export class RedisStore implements RedisStoreLike {
     paths: readonly string[],
     offset: number,
     size: number,
+    lengths: readonly number[],
   ): Promise<[number, Uint8Array][]> {
     const found: [number, Uint8Array][] = []
     for (let i = 0; i < paths.length; i += KEY_BATCH) {
@@ -196,6 +197,7 @@ export class RedisStore implements RedisStoreLike {
         ...keys,
         String(offset),
         String(offset + size - 1),
+        ...lengths.slice(i, i + KEY_BATCH).map(String),
       )
       for (const item of list(reply)) {
         const [length, data] = list(item)

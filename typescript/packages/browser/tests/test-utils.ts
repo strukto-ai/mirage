@@ -356,12 +356,16 @@ class FakeRedis {
         }
         if (key === READ_WINDOWS_SCRIPT) {
           const count = Number(argText(rest[1] ?? '0'))
-          if (rest.length !== count + 4) throw wrongArity(name)
+          if (rest.length !== 2 * count + 4) throw wrongArity(name)
           const first = Number(argText(rest[count + 2] ?? '0'))
           const last = Number(argText(rest[count + 3] ?? '-1'))
-          return rest.slice(2, count + 2).map((file) => {
+          return rest.slice(2, count + 2).map((file, i) => {
             const data = this.bytesAt(argText(file)) ?? new Uint8Array(0)
-            return [data.length, byteRange(data, first, last)]
+            const expected = Number(argText(rest[count + 4 + i] ?? '-1'))
+            return [
+              data.length,
+              data.length === expected ? byteRange(data, first, last) : new Uint8Array(0),
+            ]
           })
         }
         if (rest.length !== 7 || key !== TRUNCATE_SCRIPT || argText(rest[1] ?? '') !== '2') {

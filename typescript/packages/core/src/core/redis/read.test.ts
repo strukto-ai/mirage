@@ -91,11 +91,12 @@ function batchStore(
     },
   }
   if (options.windows !== false) {
-    store.getWindows = (paths, offset, size) => {
+    store.getWindows = (paths, offset, size, lengths) => {
       calls.push('getWindows')
       return Promise.resolve(
-        paths.map((p): [number, Uint8Array] => {
+        paths.map((p, i): [number, Uint8Array] => {
           const data = p === options.grown ? ENC.encode(`${FILES[p] ?? ''}more\n`) : bytes(p)
+          if (data.byteLength !== lengths[i]) return [data.byteLength, new Uint8Array(0)]
           const start = offset < 0 ? Math.max(0, data.byteLength + offset) : offset
           return [data.byteLength, data.slice(start, start + size)]
         }),
@@ -169,6 +170,20 @@ describe('redis batch reads (core)', () => {
     const tail = await batch(accessor, ['/a.txt', '/b.txt'], { lastLines: 1 })
     expect([...tail.keys()]).toEqual(['/b.txt'])
   })
+
+  it.each([
+    ['statMany', {}],
+    ['getFiles', {}],
+    ['getWindows', { lastLines: 1 }],
+  ] as const)(
+    'leaves every file of a failed %s call to the ordinary read',
+    async (call, options) => {
+      const [accessor] = batchStore()
+      const store = accessor.store as unknown as Record<string, unknown>
+      store[call] = () => Promise.reject(new Error('redis://user:secret@host refused EVAL'))
+      expect((await batch(accessor, ['/a.txt', '/b.txt'], options)).size).toBe(0)
+    },
+  )
 
   it('reads no windows from a store without getWindows', async () => {
     const [accessor, calls] = batchStore({ windows: false })

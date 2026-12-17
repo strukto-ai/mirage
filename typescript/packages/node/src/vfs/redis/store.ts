@@ -140,6 +140,7 @@ export class RedisStore implements RedisStoreLike {
     paths: readonly string[],
     offset: number,
     size: number,
+    lengths: readonly number[],
   ): Promise<[number, Uint8Array][]> {
     if (paths.length === 0) return []
     const c = await this.client()
@@ -157,7 +158,7 @@ export class RedisStore implements RedisStoreLike {
     const mapping: Record<number, unknown> = { [mod.RESP_TYPES.BLOB_STRING]: Buffer }
     const replies = await typed.withTypeMapping(mapping).eval(READ_WINDOWS_SCRIPT, {
       keys: paths.map((p) => this.fk(p)),
-      arguments: [String(offset), String(offset + size - 1)],
+      arguments: [String(offset), String(offset + size - 1), ...lengths.map(String)],
     })
     return replies.map(([length, raw]) => [
       length,

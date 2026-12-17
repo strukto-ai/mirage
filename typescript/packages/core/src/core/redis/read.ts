@@ -21,7 +21,10 @@ import { keyStats } from './stat.ts'
 import { lookupError } from './dest.ts'
 import { eisdir } from '../../errors/fs.ts'
 import type { RedisAccessor } from '../../accessor/redis.ts'
+import { getLogger } from '../../utils/log.ts'
 import { norm } from '../../utils/path.ts'
+
+const logger = getLogger('mirage.core.redis.read')
 
 /**
  * Read a file, optionally only a byte range of it.
@@ -97,11 +100,11 @@ export async function batchRead(
  * Read many files for `BaseVFS.readMany` in two round trips, fetching only
  * bytes a row keeps. The first gets every stat (`keyStats`); a stat request
  * stops there. The second reads the files that fit in `inlineBytes`: whole
- * values (`RedisStoreLike.getFiles`) or a `LINE_WINDOW` slice with the value's
- * length (`RedisStoreLike.getWindows`). The Worker store adds a round trip per
- * 500 keys. A file that changed since its stat is skipped. Empty files,
- * directories and missing paths are left to the ordinary read. Mirrors
- * Python's `read_many`.
+ * values (`RedisStoreLike.getFiles`) or a `LINE_WINDOW` slice of each value
+ * still at its stat's length (`RedisStoreLike.getWindows`). The Worker store
+ * adds a round trip per 500 keys. A file that changed since its stat is
+ * skipped. Empty files, directories, missing paths and every file of a failed
+ * call are left to the ordinary read. Mirrors Python's `read_many`.
  */
 export async function* readMany(
   accessor: RedisAccessor,
@@ -111,10 +114,16 @@ export async function* readMany(
   const { firstLines, lastLines, inlineBytes } = options
   const files = [...new Map(paths.map((p) => [p.virtual, p])).values()]
   const keys = files.map((p) => norm(p.mountPath))
-  const stats = await keyStats(
-    accessor.store,
-    keys.map((key) => [key, false]),
-  )
+  let stats: Awaited<ReturnType<typeof keyStats>>
+  try {
+    stats = await keyStats(
+      accessor.store,
+      keys.map((key) => [key, false]),
+    )
+  } catch (err) {
+    leave(files.length, err)
+    return
+  }
   const sized = files.flatMap((path, i) => {
     const stat = stats[i] ?? null
     return stat !== null && (stat.size ?? 0) > 0 ? [{ path, key: keys[i] ?? '', stat }] : []
@@ -135,21 +144,24 @@ export async function* readMany(
   })
   if (chosen.length === 0) return
   const names = chosen.map(({ key }) => key)
-  let largest = 0
-  for (const { stat } of chosen) largest = Math.max(largest, stat.size ?? 0)
+  const lengths = chosen.map(({ stat }) => stat.size ?? 0)
   let found: readonly (Uint8Array | null)[]
-  if (whole) {
-    found = await accessor.store.getFiles(names, largest, inlineBytes ?? null)
-  } else {
-    if (accessor.store.getWindows === undefined) return
-    const windows = await accessor.store.getWindows(
-      names,
-      firstLines !== undefined ? 0 : -LINE_WINDOW,
-      LINE_WINDOW,
-    )
-    found = windows.map(([length, data], i) =>
-      length === (chosen[i]?.stat.size ?? null) ? data : null,
-    )
+  try {
+    if (whole) {
+      found = await accessor.store.getFiles(names, Math.max(...lengths), inlineBytes ?? null)
+    } else {
+      if (accessor.store.getWindows === undefined) return
+      const windows = await accessor.store.getWindows(
+        names,
+        firstLines !== undefined ? 0 : -LINE_WINDOW,
+        LINE_WINDOW,
+        lengths,
+      )
+      found = windows.map(([length, data], i) => (length === lengths[i] ? data : null))
+    }
+  } catch (err) {
+    leave(chosen.length, err)
+    return
   }
   for (const [i, { path, stat }] of chosen.entries()) {
     const size = stat.size ?? 0
@@ -163,4 +175,14 @@ export async function* readMany(
         : trailingLines(data, lastLines ?? 0, complete)
     if (lines !== null) yield { path, data: lines, stat }
   }
+}
+
+/**
+ * Log at debug level that a failed batch call left `count` files to the
+ * ordinary read, naming only the error's type: a store's message may carry its
+ * URL or a credential. Mirrors Python's `_leave`.
+ */
+function leave(count: number, err: unknown): void {
+  const kind = err instanceof Error ? err.constructor.name : typeof err
+  logger.debug?.(`batch read leaves ${String(count)} files: ${kind}`)
 }

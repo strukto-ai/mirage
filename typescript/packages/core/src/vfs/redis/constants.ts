@@ -48,15 +48,20 @@ end
 return out
 `
 
-// Each key's length and a byte range of its value, read in one step so they
-// match. ARGV[1] and ARGV[2] are the first and last byte; negative counts
-// from the end.
+// Each key's length and, only when that is the length ARGV[2 + i] expects,
+// a byte range of its value, read in one step so they match. ARGV[1] and
+// ARGV[2] are the first and last byte; negative counts from the end.
 export const READ_WINDOWS_SCRIPT = `
 local first = tonumber(ARGV[1])
 local last = tonumber(ARGV[2])
 local out = {}
 for i, key in ipairs(KEYS) do
-    out[i] = {redis.call('STRLEN', key), redis.call('GETRANGE', key, first, last)}
+    local length = redis.call('STRLEN', key)
+    local data = ''
+    if length == tonumber(ARGV[2 + i]) then
+        data = redis.call('GETRANGE', key, first, last)
+    end
+    out[i] = {length, data}
 end
 return out
 `

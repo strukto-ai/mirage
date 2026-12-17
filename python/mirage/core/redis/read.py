@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 from collections.abc import AsyncIterator, Sequence
 
 from mirage.accessor.redis import RedisAccessor
@@ -23,6 +24,8 @@ from mirage.errors.fs import eisdir
 from mirage.observe.context import record, record_stream, start_op
 from mirage.types import FileRead, PathSpec
 from mirage.utils.path import norm
+
+logger = logging.getLogger(__name__)
 
 
 async def read(
@@ -105,9 +108,10 @@ async def read_many(
     The first gets every stat (``key_stats``); a stat request stops
     there. The second reads the files that fit in ``inline_bytes``:
     whole values (``RedisStore.get_files``) or a ``LINE_WINDOW`` slice
-    with the value's length (``RedisStore.get_windows``). A file that
-    changed since its stat is skipped. Empty files, directories and
-    missing paths are left to the ordinary read.
+    of each value still at its stat's length (``RedisStore.get_windows``).
+    A file that changed since its stat is skipped. Empty files,
+    directories, missing paths and every file of a failed call are left
+    to the ordinary read.
 
     Args:
         accessor (RedisAccessor): Redis accessor.
@@ -119,7 +123,11 @@ async def read_many(
     """
     files = list({p.virtual: p for p in paths}.values())
     keys = [norm(p.mount_path) for p in files]
-    stats = await key_stats(accessor.store, [(key, False) for key in keys])
+    try:
+        stats = await key_stats(accessor.store, [(key, False) for key in keys])
+    except Exception as exc:
+        _leave(len(files), exc)
+        return
     sized = [
         (path, key, stat)
         for path, key, stat in zip(files, keys, stats, strict=True)
@@ -143,20 +151,28 @@ async def read_many(
     if not chosen:
         return
     names = [key for _, key, _ in chosen]
-    if whole:
-        found = await accessor.store.get_files(
-            names, max(stat.size or 0 for _, _, stat in chosen), inline_bytes
-        )
-    else:
-        windows = await accessor.store.get_windows(
-            names, 0 if first_lines is not None else -LINE_WINDOW, LINE_WINDOW
-        )
-        found = [
-            data if length == stat.size else None
-            for (_, _, stat), (length, data) in zip(
-                chosen, windows, strict=True
+    lengths = [stat.size or 0 for _, _, stat in chosen]
+    try:
+        if whole:
+            found = await accessor.store.get_files(
+                names, max(lengths), inline_bytes
             )
-        ]
+        else:
+            windows = await accessor.store.get_windows(
+                names,
+                0 if first_lines is not None else -LINE_WINDOW,
+                LINE_WINDOW,
+                lengths,
+            )
+            found = [
+                data if length == expected else None
+                for expected, (length, data) in zip(
+                    lengths, windows, strict=True
+                )
+            ]
+    except Exception as exc:
+        _leave(len(chosen), exc)
+        return
     for (path, _, stat), data in zip(chosen, found, strict=True):
         size = stat.size or 0
         if data is None or len(data) != (
@@ -173,3 +189,15 @@ async def read_many(
         )
         if lines is not None:
             yield FileRead(path, lines, stat)
+
+
+def _leave(count: int, exc: Exception) -> None:
+    """Log at debug level that a failed batch call left ``count`` files
+    to the ordinary read, naming only the error's type: a store's
+    message may carry its URL or a credential.
+
+    Args:
+        count (int): how many files the call was for.
+        exc (Exception): why it failed.
+    """
+    logger.debug("batch read leaves %d files: %s", count, type(exc).__name__)

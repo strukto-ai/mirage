@@ -129,9 +129,11 @@ describe.skipIf(REDIS_URL === undefined)('Redis batch reads', () => {
     await store.setFile('/edge.log', edge)
     const vfs = new RedisVFS({ url: REDIS_URL ?? '', keyPrefix })
     const windows = vfs.store.getWindows.bind(vfs.store)
-    vfs.store.getWindows = async (paths, offset, size) => {
+    const replies: [number, Uint8Array][] = []
+    vfs.store.getWindows = async (paths, offset, size, lengths) => {
       await store.setFile('/edge.log', ENC.encode(`${'x'.repeat(LINE_WINDOW)}y\n`))
-      return windows(paths, offset, size)
+      replies.push(...(await windows(paths, offset, size, lengths)))
+      return replies
     }
     try {
       const tail = await read(vfs, ['edge.log', 'a.txt'], {
@@ -139,6 +141,7 @@ describe.skipIf(REDIS_URL === undefined)('Redis batch reads', () => {
         inlineBytes: 2 * LINE_WINDOW,
       })
       expect(tail.has('/edge.log')).toBe(false)
+      expect(replies[0]).toEqual([LINE_WINDOW + 2, new Uint8Array(0)])
       expect(tail.get('/a.txt')).toBe('a3\n')
     } finally {
       await vfs.close()

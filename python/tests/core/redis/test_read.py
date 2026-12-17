@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 import os
 from collections.abc import AsyncIterator, Callable
 
@@ -359,10 +360,14 @@ async def test_batch_windows_leave_out_a_file_changed_since_its_stat(
     edge = b"x" * LINE_WINDOW
     await batch_store.set_file("/edge.log", edge)
     windows = batch_store.get_windows
+    replies: list = []
 
-    async def grown(paths: list[str], offset: int, size: int) -> list:
+    async def grown(
+        paths: list[str], offset: int, size: int, lengths: list[int]
+    ) -> list:
         await batch_store.set_file("/edge.log", edge + b"y\n")
-        return await windows(paths, offset, size)
+        replies.extend(await windows(paths, offset, size, lengths))
+        return replies
 
     monkeypatch.setattr(batch_store, "get_windows", grown)
     tail = await _rows(
@@ -373,6 +378,24 @@ async def test_batch_windows_leave_out_a_file_changed_since_its_stat(
     )
     assert "/edge.log" not in tail
     assert tail["/a.txt"].data == b"a3\n"
+    assert replies[0] == (LINE_WINDOW + 2, b"")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("call", ["stat_many", "get_files", "get_windows"])
+async def test_batch_leaves_the_files_of_a_failed_call(
+    batch_store, monkeypatch, caplog, call
+):
+    async def refuse(*args, **kwargs):
+        raise RuntimeError("redis://user:secret@host refused EVAL")
+
+    monkeypatch.setattr(batch_store, call, refuse)
+    options = {"last_lines": 1} if call == "get_windows" else {}
+    with caplog.at_level(logging.DEBUG, logger="mirage.core.redis.read"):
+        rows = await _rows(batch_store, ["a.txt", "b.txt"], **options)
+    assert rows == {}
+    assert "batch read leaves 2 files: RuntimeError" in caplog.text
+    assert "secret" not in caplog.text
 
 
 @pytest.mark.asyncio

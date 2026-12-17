@@ -376,13 +376,16 @@ export class UpstashRedisStore implements RedisStoreLike {
     paths: readonly string[],
     offset: number,
     size: number,
+    lengths: readonly number[],
   ): Promise<[number, Uint8Array][]> {
-    const keys = paths.map((p) => this.fk(p))
+    const items = paths.map((p, i): [string, number] => [this.fk(p), lengths[i] ?? 0])
     const span = [offset, offset + size - 1]
     const found: [number, Uint8Array][] = []
-    for (const run of this.evalRuns(READ_WINDOWS_SCRIPT, keys, span)) {
+    for (const run of this.evalRuns(READ_WINDOWS_SCRIPT, items, span)) {
+      const keys = run.map(([key]) => key)
+      const expected = run.map(([, length]) => length)
       const reply = await this.command(
-        ['EVAL', READ_WINDOWS_SCRIPT, run.length, ...run, ...span],
+        ['EVAL', READ_WINDOWS_SCRIPT, run.length, ...keys, ...span, ...expected],
         true,
       )
       if (!Array.isArray(reply)) throw new Error('upstash: EVAL did not answer an array')
@@ -395,16 +398,17 @@ export class UpstashRedisStore implements RedisStoreLike {
   }
 
   /**
-   * `keys` split into runs, so an `EVAL` of `script` with one run and `args`
-   * stays within `maxRequestBytes` and KEY_BATCH keys.
+   * `items` (keys, or keys with their own arguments) split into runs, so an
+   * `EVAL` of `script` with one run and `args` stays within `maxRequestBytes`
+   * and KEY_BATCH keys.
    */
-  private evalRuns(
+  private evalRuns<T>(
     script: string,
-    keys: readonly string[],
+    items: readonly T[],
     args: readonly (number | string)[],
-  ): string[][] {
-    const fixed = new TextEncoder().encode(JSON.stringify(['EVAL', script, keys.length, ...args]))
-    return packJson(keys, this.maxRequestBytes - fixed.byteLength)
+  ): T[][] {
+    const fixed = new TextEncoder().encode(JSON.stringify(['EVAL', script, items.length, ...args]))
+    return packJson(items, this.maxRequestBytes - fixed.byteLength)
   }
 
   async getFileRange(

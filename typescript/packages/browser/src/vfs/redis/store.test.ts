@@ -180,13 +180,14 @@ describe('UpstashRedisStore', () => {
     const { store } = make()
     await store.setFile('/bin', ALL_BYTES)
     await store.setFile('/short', ENC.encode('abc'))
-    expect(await store.getWindows(['/bin', '/short', '/gone'], -4, 4)).toEqual([
+    expect(await store.getWindows(['/bin', '/short', '/gone'], -4, 4, [256, 3, 0])).toEqual([
       [256, ALL_BYTES.slice(252)],
       [3, ENC.encode('abc')],
       [0, new Uint8Array(0)],
     ])
-    expect(await store.getWindows(['/bin'], 0, 2)).toEqual([[256, ALL_BYTES.slice(0, 2)]])
-    expect(await store.getWindows([], 0, 2)).toEqual([])
+    expect(await store.getWindows(['/bin'], 0, 2, [256])).toEqual([[256, ALL_BYTES.slice(0, 2)]])
+    expect(await store.getWindows(['/bin'], 0, 2, [10])).toEqual([[256, new Uint8Array(0)]])
+    expect(await store.getWindows([], 0, 2, [])).toEqual([])
   })
 
   it('splits a batch read into EVALs that fit maxRequestBytes, in order', async () => {
@@ -198,7 +199,12 @@ describe('UpstashRedisStore', () => {
     const whole = await store.getFiles(paths, 64, 10)
     expect(whole).toEqual(paths.map((_, i) => (i < 2 ? new Uint8Array(4).fill(i) : null)))
     expect(fake.commands.slice(start).filter((c) => c === 'EVAL').length).toBeGreaterThan(1)
-    const windows = await store.getWindows(paths, -2, 2)
+    const windows = await store.getWindows(
+      paths,
+      -2,
+      2,
+      paths.map(() => 4),
+    )
     expect(windows).toEqual(paths.map((_, i) => [4, new Uint8Array(2).fill(i)]))
   })
 
