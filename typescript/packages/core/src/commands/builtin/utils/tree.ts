@@ -378,6 +378,15 @@ export function treeWalk<D, S>(
   const asked = new Set<string>()
   const ancestors: string[] = []
   const covering = (virtual: string): [string, string] | null => {
+    // Look up ancestors instead of scanning all deferred sibling roots.
+    if (roots.size > 1) {
+      let ancestor = virtual
+      for (;;) {
+        if (roots.has(ancestor)) return [ancestor, virtual.slice(rstripSlash(ancestor).length + 1)]
+        if (ancestor === '/') return null
+        ancestor = ancestor.slice(0, ancestor.lastIndexOf('/')) || '/'
+      }
+    }
     for (const root of roots.keys()) {
       if (virtual === root) return [root, '']
       const base = rstripSlash(root) + '/'
@@ -535,4 +544,75 @@ export function treeWalk<D, S>(
     return stat(path, nofollow)
   }
   return [treeReaddir, treeStat]
+}
+
+/** Read one level first, sharing a parent batch only when the walk descends
+ * into one of several sibling directories. Mirrors Python's defer_subtrees. */
+export function deferSubtrees(read: ReadTree): ReadTree {
+  const first = new Map<string, Map<string, FileStat>>()
+  const parents = new Map<string, [PathSpec, number | undefined]>()
+  const children = new Set<string>()
+  const ready = new Map<string, Map<string, FileStat>>()
+  return async (path, limit, level = false) => {
+    const key = rstripSlash(path.virtual) || '/'
+    if (level) {
+      const prior = first.get(key)
+      first.delete(key)
+      return prior ?? read(path, limit, true)
+    }
+    if (!answerable(path) || path.pattern !== null) return read(path, limit)
+    const hit = ready.get(key)
+    if (hit !== undefined) {
+      children.delete(key)
+      ready.delete(key)
+      return hit
+    }
+    if (children.delete(key)) {
+      const parent = key.slice(0, key.lastIndexOf('/')) || '/'
+      const pending = parents.get(parent)
+      if (pending === undefined) return read(path, limit)
+      parents.delete(parent)
+      const rows = await read(...pending)
+      if (rows === null) return null
+      const base = rstripSlash(parent) + '/'
+      for (const [rel, row] of rows) {
+        const slash = rel.indexOf('/')
+        if (slash < 0) continue
+        const child = base + rel.slice(0, slash)
+        if (child === key || children.has(child)) {
+          const batch = ready.get(child) ?? new Map<string, FileStat>()
+          batch.set(rel.slice(slash + 1), row)
+          ready.set(child, batch)
+        }
+      }
+      const result = ready.get(key)
+      ready.delete(key)
+      return result ?? new Map()
+    }
+    let rows: Map<string, FileStat> | null
+    try {
+      rows = await read(path, limit, true)
+    } catch (err) {
+      if (
+        (err as Partial<WalkDeclinedError>).declined !== true &&
+        !isEnotdir(err) &&
+        (err as { code?: unknown }).code !== 'ENOTSUP'
+      )
+        throw err
+      logger.debug?.(`no first level for ${key}: ${String(err)}`)
+      rows = null
+    }
+    if (rows === null) return read(path, limit)
+    const base = rstripSlash(key) + '/'
+    let dirs = 0
+    for (const [name, row] of rows) {
+      if (!name.includes('/') && row.type === FileType.DIRECTORY) {
+        children.add(base + name)
+        dirs++
+      }
+    }
+    if (dirs > 1) parents.set(key, [path, limit])
+    first.set(key, rows)
+    return null
+  }
 }

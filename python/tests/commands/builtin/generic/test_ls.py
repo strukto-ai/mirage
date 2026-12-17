@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import replace
 from functools import partial
 from operator import attrgetter
+from unittest.mock import patch
 
 import pytest
 
@@ -43,6 +44,7 @@ from mirage.types import (
     PathSpec,
 )
 from mirage.utils.key_prefix import mounted_path
+from mirage.utils.width import text_width
 from mirage.vfs.machine.config import MachineVFSConfig
 from mirage.vfs.machine.machine import MachineVFS
 from mirage.vfs.ram import RAMVFS
@@ -235,6 +237,74 @@ def _file(name: str, size: int = 0, modified: str | None = None) -> FileStat:
 
 def _dir(name: str) -> FileStat:
     return FileStat(name=name, size=None, type=FileType.DIRECTORY)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "sort_by,order,needs_stat",
+    [
+        (LsSortBy.NONE, (0, 1, 2), False),
+        (LsSortBy.VERSION, (2, 1, 0), False),
+        (LsSortBy.EXTENSION, (0, 2, 1), False),
+        (LsSortBy.WIDTH, (2, 0, 1), False),
+        (LsSortBy.TIME, (1, 0, 2), True),
+        (LsSortBy.SIZE, (2, 0, 1), True),
+    ],
+)
+async def test_ls_stats_directory_operands_only_for_metadata_sorts(
+    sort_by, order, needs_stat
+):
+    paths = ["/pkg10.a", "/pkg2.zz", "/a.y"]
+    tree = {
+        path: replace(
+            _dir(path[1:]), size=size, modified=f"2026-01-0{day}T00:00:00Z"
+        )
+        for path, size, day in zip(paths, (3, 1, 2), (2, 3, 1))
+    }
+    for path in paths:
+        tree[f"{path}/item"] = _file("item", 1, "2026-01-01T00:00:00Z")
+    readdir, stat = _make_fs_backend(tree)
+    seen: list[str] = []
+
+    async def tracked(p: PathSpec) -> FileStat:
+        seen.append(p.virtual)
+        return await stat(p)
+
+    output, io = await ls(
+        [_spec(p) for p in paths],
+        readdir=readdir,
+        stat=tracked,
+        sort_by=sort_by,
+    )
+    expected = "\n".join(f"{paths[i]}:\nitem\n" for i in order)
+    assert await materialize(output) == expected.encode()
+    assert (io.exit_code, io.stderr or b"") == (LS_OK, b"")
+    assert sorted(seen) == (sorted(tree) if needs_stat else [])
+
+
+@pytest.mark.asyncio
+async def test_ls_all_measures_each_name_once_for_width_sort():
+    tree = {"/": _dir("/")}
+    for name in ("apple.txt", "Banana.txt", "CHERRY.txt"):
+        tree[f"/{name}"] = _file(name, 1, "2026-01-01T00:00:00Z")
+    readdir, stat = _make_fs_backend(tree)
+    with patch(
+        "mirage.commands.builtin.generic.ls.text_width", wraps=text_width
+    ) as measured:
+        output, io = await ls(
+            [_spec("/")],
+            readdir=readdir,
+            stat=stat,
+            all_files=True,
+            show_dot_entries=True,
+            sort_by=LsSortBy.WIDTH,
+        )
+        assert (
+            await materialize(output)
+            == b".\n..\napple.txt\nBanana.txt\nCHERRY.txt\n"
+        )
+    assert (io.exit_code, io.stderr or b"") == (LS_OK, b"")
+    assert measured.call_count == 5
 
 
 @pytest.mark.asyncio

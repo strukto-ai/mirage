@@ -35,6 +35,7 @@ const head: CommandFn = async (_accessor, paths, texts, ctx) => {
     dirAwareStat(files, ctx),
     files.read,
     files.answers('first_lines') ? files.firstLines : undefined,
+    files.answers('read_range') ? files.read : undefined,
   )
 }
 

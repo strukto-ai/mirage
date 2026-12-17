@@ -864,7 +864,7 @@ it('finds a short quiet match behind a one-file walk limit', async () => {
   }
 })
 
-it('reuses an identical decline and allows a distinct whole-word query', async () => {
+it('asks once with locale-aware word boundaries after a grouped decline', async () => {
   const vfs = new SqlVFS()
   const ws = new Workspace({ '/work': vfs }, { mode: MountMode.WRITE })
   try {
@@ -884,7 +884,7 @@ it('reuses an identical decline and allows a distinct whole-word query', async (
     candidates.mockClear()
     const word = await ws.shell('LC_ALL=C.UTF-8 grep -rwF needle /work')
     expect([word.exitCode, word.stdoutText]).toEqual([0, '/work/file:needle\n'])
-    expect(candidates.mock.calls.map(([, , flags]) => flags.wholeWord)).toEqual([false, true])
+    expect(candidates.mock.calls.map(([, , flags]) => flags.wholeWord)).toEqual([true])
   } finally {
     await ws.close()
   }

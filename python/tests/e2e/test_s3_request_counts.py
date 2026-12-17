@@ -83,6 +83,10 @@ def counted_s3():
     "command,expected",
     [
         ("cat /s3/a.txt", {"head": 1}),
+        ("tail -n +1 /s3/a.txt", {"head": 1}),
+        ("tail -c +2 /s3/a.txt", {"head": 1}),
+        ("tail -c 3 /s3/a.txt", {"head": 2}),
+        ("tail -z -n 1 /s3/a.txt", {"head": 2}),
         ("stat /s3/missing", {"head": 1, "list": 1}),
         ("cp /s3/a.txt /s3/new.txt", {"head": 2, "list": 1}),
         ("mv /s3/a.txt /s3/new.txt", {"head": 3, "list": 1}),
@@ -354,4 +358,41 @@ async def test_a_warm_long_listing_batches_its_rows(redis_prefix, rows):
             assert "out\n" in await after.stdout_str()
         finally:
             await index.clear()
+            await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "command,expected,window",
+    [
+        ("head -c 3", b"abc", "bytes=0-2"),
+        ("head -n 1 --bytes=4", b"abc\n", "bytes=0-3"),
+        ("head -c 3 -n 1 -z", b"abc\ndef\n", None),
+        ("head -c -2", b"abc\nde", None),
+        ("head -c 8", b"abc\ndef\n", None),
+    ],
+)
+async def test_s3_head_requests_only_the_selected_prefix(
+    command, expected, window
+):
+    data = b"abc\ndef\n"
+    session = MultiBucketSession({"bucket": {"log": data}})
+    client = session._client
+    with (
+        _counted(session) as counts,
+        patch.object(client, "get_object", wraps=client.get_object) as get,
+    ):
+        ws = Workspace({"/s3": (_s3_vfs(), MountMode.READ)})
+        try:
+            result = await ws.shell(f"{command} /s3/log")
+            assert await result.materialize_stdout() == expected
+            assert (result.exit_code, await result.stderr_str()) == (0, "")
+            assert counts == {"head": 1}
+            assert [c.kwargs.get("Range") for c in get.await_args_list] == [
+                window
+            ]
+            # A partial read must never become the file in the read cache.
+            whole = await ws.shell("cat /s3/log")
+            assert await whole.materialize_stdout() == data
+        finally:
             await ws.close()

@@ -172,6 +172,46 @@ def _counted_reads(body: bytes, reads: list[str]):
     return stream
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "flags,size,expected,window",
+    [
+        ({"lines": "1", "bytes": "3"}, 6, b"a\nb", 3),
+        ({"bytes": "3", "lines": "1"}, 6, b"a\n", None),
+        ({"bytes": "3"}, None, b"a\nb", None),
+        ({"bytes": "6"}, 6, b"a\nb\nc\n", None),
+        ({"bytes": "-2"}, 6, b"a\nb\n", None),
+        ({"bytes": "2M"}, 3 << 20, b"a\nb\nc\n", None),
+    ],
+)
+async def test_head_uses_a_range_for_a_bounded_prefix(
+    flags, size, expected, window
+):
+    data = b"a\nb\nc\n"
+    reads: list[str] = []
+    windows = []
+
+    async def stat(p: PathSpec) -> FileStat:
+        return FileStat(name=p.virtual, type=FileType.FILE, size=size)
+
+    async def read_range(p: PathSpec, offset: int, size: int):
+        windows.append((p.virtual, offset, size))
+        yield data[offset : offset + size]
+
+    out, io = await _head_generic(
+        [PathSpec.from_str_path("/t")],
+        [],
+        Context(flags=flags),
+        stat,
+        _counted_reads(data, reads),
+        read_range=read_range,
+    )
+    assert await materialize(out) == expected
+    assert io.exit_code == 0
+    assert windows == ([] if window is None else [("/t", 0, window)])
+    assert reads == (["/t"] if window is None else [])
+
+
 async def _first_lines_or_fail(p: PathSpec, n: int) -> bytes:
     if p.virtual == "/big":
         raise efbig(p)

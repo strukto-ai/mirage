@@ -520,11 +520,14 @@ export function rgTypeListing(f: RgFlags): CommandFnResult | null {
   return [formatRecords(typeListing(types.definitions)), new IOResult()]
 }
 
-/** Only prune when the output needs no non-matches or scan totals
- * and the index sees the same content as the matcher. */
+/** In text mode the walk keeps every file and can treat a known miss
+ * as empty. Otherwise a NUL can suppress its name or zero count. */
 function canUseIndex(f: RgFlags): boolean {
   if (f.invert || f.passthru) return false
-  if (!f.quiet && (f.filesWithoutMatch || (f.includeZero && (f.countOnly || f.countMatches))))
+  if (
+    !(f.quiet || f.text) &&
+    (f.filesWithoutMatch || (f.includeZero && (f.countOnly || f.countMatches)))
+  )
     return false
   if (f.stats === true || f.json === true || f.follow) return false
   return (

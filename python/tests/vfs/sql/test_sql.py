@@ -589,9 +589,8 @@ async def test_recursive_grep_walks_after_one_declined_candidate_query(
         candidates.reset_mock()
         word = await ws.shell("LC_ALL=C.UTF-8 grep -rwF needle /work")
         assert (word.exit_code, word.stdout) == (0, b"/work/file:needle\n")
-        assert [
-            call.kwargs["whole_word"] for call in candidates.await_args_list
-        ] == [False, True]
+        candidates.assert_awaited_once()
+        assert candidates.await_args.kwargs["whole_word"] is True
     finally:
         await ws.close()
 

@@ -27,7 +27,13 @@ import { mountKey } from '../../../utils/key_prefix.ts'
 import { isConfirmedMissing, isFsError } from '../../../errors/fs.ts'
 import { revisionFor } from '../../../observe/context.ts'
 import { PolicyDenied } from '../../../policy/errors.ts'
-import { FileType, type FileStat, type PathSpec, type ReadStreamFn } from '../../../types.ts'
+import {
+  FileType,
+  type FileStat,
+  type PathSpec,
+  type ReadStreamFn,
+  type SearchFilter,
+} from '../../../types.ts'
 import { READ_AHEAD_BYTES } from '../../../workspace/dispatcher/read_batch.ts'
 import type { FileBatch } from '../../../workspace/dispatcher/search_batch.ts'
 import type { Context, WalkCharge } from '../../config.ts'
@@ -57,7 +63,7 @@ import {
   mountView,
   ownOutput,
 } from '../utils/links.ts'
-import { treeWalk } from '../utils/tree.ts'
+import { deferSubtrees, treeWalk } from '../utils/tree.ts'
 import { dispatchedCall, type CommandFiles } from './files.ts'
 import { getLogger } from '../../../utils/log.ts'
 
@@ -366,7 +372,40 @@ function pruneGrep(flags: GrepFlags): boolean {
   )
 }
 
-/** The existing single-literal grep shortcut for a complete legacy index. */
+/** A pruned tree needs virtual spellings, a walk checks case-folded mount keys.
+ * Union only complete answers and keep the number of pending calls bounded. */
+async function legacyHits(
+  files: CommandFiles,
+  scopes: readonly PathSpec[],
+  literals: readonly string[],
+  opts: { wholeWord: boolean; ignoreCase: boolean; prune: boolean },
+): Promise<Set<string> | null> {
+  const found = new Set<string>()
+  const texts = new Set(literals)
+  const batch: Promise<PathSpec[] | null>[] = []
+  let remaining = scopes.length * texts.size
+  try {
+    for (const scope of scopes) {
+      for (const text of texts) {
+        batch.push(files.filesContaining(scope, text, opts))
+        remaining -= 1
+        if (batch.length < OPERAND_CONCURRENCY && remaining > 0) continue
+        for (const answer of await Promise.all(batch)) {
+          if (answer === null) return null
+          for (const hit of answer) found.add(opts.prune ? hit.virtual : hit.vfsPath.toLowerCase())
+        }
+        batch.length = 0
+      }
+    }
+  } catch (err) {
+    if (!(err instanceof PolicyDenied)) throw err
+    logger.debug?.(`search refused, reading each file: ${String(err)}`)
+    return null
+  }
+  return found
+}
+
+/** Prune only if the index covers every alternative in the query. */
 async function legacyTree(
   files: CommandFiles,
   root: PathSpec,
@@ -375,20 +414,17 @@ async function legacyTree(
   terms: SearchTerms | null,
   links: LinkView | undefined,
 ): Promise<Map<string, string[]> | null> {
-  const text = fixedPattern ?? (terms?.texts.length === 1 ? terms.texts[0] : null)
-  if (!text || text.includes('\n')) return null
-  const hits = await files.filesContaining(root, text, {
-    wholeWord: false,
-    ignoreCase: flags.ignoreCase,
+  // -a also searches binary extensions omitted by a text index.
+  if (flags.filters.text) return null
+  // -F may supply a literal too short for the compiled hints.
+  const texts = terms?.texts ?? [fixedPattern ?? '']
+  if (!texts.length || texts.some((text) => !text || text.includes('\n'))) return null
+  const paths = await legacyHits(files, [root], texts, {
+    wholeWord: terms?.wholeWord ?? false,
+    ignoreCase: terms?.ignoreCase ?? flags.ignoreCase,
     prune: true,
   })
-  return hits === null
-    ? null
-    : candidateTree(
-        root.virtual,
-        hits.map((hit) => hit.virtual),
-        links,
-      )
+  return paths === null ? null : candidateTree(root.virtual, paths, links)
 }
 
 /** Name the candidate files and the directories that lead to them. */
@@ -445,7 +481,9 @@ function walkAdmits(
   paths: readonly PathSpec[],
   cwd: string,
   scope: PathSpec,
-): (key: string, isDir: boolean) => boolean {
+): SearchFilter {
+  // A complete batch still replaces the walk at -m0. Keep directory diagnostics.
+  if (f.maxCount === 0 && (!('recursive' in f) || pruneGrep(f))) return (_key, isDir) => isDir
   const root = rstripSlash(scope.virtual)
   const inside = paths
     .filter((p) => p.virtual.startsWith(`${root}/`))
@@ -463,7 +501,7 @@ function walkAdmits(
   const walk = walkFilter(f)
   const depth = f.maxDepth
   const bases = paths.map((p) => [`${rstripSlash(p.virtual)}/`, p.virtual, p.rawPath] as const)
-  return (key, isDir) => {
+  const admitsRg: SearchFilter = (key, isDir) => {
     const child = `${root}/${key}`
     const name = key.slice(key.lastIndexOf('/') + 1)
     return (
@@ -477,6 +515,7 @@ function walkAdmits(
       )
     )
   }
+  return f.maxFilesize === null ? admitsRg : Object.assign(admitsRg, { maxFilesize: f.maxFilesize })
 }
 
 /**
@@ -549,30 +588,13 @@ export async function ruledOut(
       : !files.answers('files_containing')
   )
     return null
-  const found = new Set<string>()
   const scopes = new Map(dirs.map((dir) => [dir.virtual, dir]))
-  const texts = new Set(terms.texts)
-  const opts = { wholeWord: terms.wholeWord, ignoreCase: terms.ignoreCase }
-  const batch: Promise<PathSpec[] | null>[] = []
-  let remaining = scopes.size * texts.size
-  try {
-    for (const scope of scopes.values()) {
-      for (const text of texts) {
-        batch.push(files.filesContaining(scope, text, opts))
-        remaining -= 1
-        if (batch.length < OPERAND_CONCURRENCY && remaining > 0) continue
-        for (const answer of await Promise.all(batch)) {
-          if (answer === null) return null
-          for (const hit of answer) found.add(hit.vfsPath.toLowerCase())
-        }
-        batch.length = 0
-      }
-    }
-  } catch (err) {
-    if (!(err instanceof PolicyDenied)) throw err
-    logger.debug?.(`search refused, reading each file: ${String(err)}`)
-    return null
-  }
+  const found = await legacyHits(files, [...scopes.values()], terms.texts, {
+    wholeWord: terms.wholeWord,
+    ignoreCase: terms.ignoreCase,
+    prune: false,
+  })
+  if (found === null) return null
   const links = linksOf(ctx)
   const reader = crossing ? readerOf(vfs) : null
   const asked = new Set(crossing ? [...scopes.keys()].map((path) => view?.rootOf(path)) : [])
@@ -638,6 +660,14 @@ async function searchInputs(
   const grep = 'recursive' in f ? f : null
   const rg = 'listFiles' in f ? f : null
   const whole = rg?.maxDepth == null && files.answers('read_tree')
+  // -q can finish in the first directory. Stats, JSON and a global
+  // sort still need the rest of the walk. -m limits each file alone.
+  const early =
+    f.quiet &&
+    !(
+      rg !== null &&
+      (rg.stats === true || rg.json === true || (rg.sort !== null && rg.sort !== 'none'))
+    )
   const room = grep === null ? null : memoryRoom()
   const subtreeLimit =
     room !== null && room <= 32 * 1024 * 1024
@@ -651,7 +681,7 @@ async function searchInputs(
     refused: ReadonlySet<string> = new Set(),
   ): SearchInputs {
     const [readdir, stat] = treeWalk<string[], FileStat>(
-      files.readTree,
+      early && whole && subtreeLimit === undefined ? deferSubtrees(files.readTree) : files.readTree,
       files.readdir,
       files.stat,
       whole,
@@ -698,6 +728,14 @@ async function searchInputs(
   const grepTree = grep !== null && pruneGrep(grep)
   const fixedTree = legacy && grepTree && fixedPattern !== null
   const indexOnly = grouped && walked ? indexOnlyOperands(paths, mounts) : new Set<string>()
+  // When -m0 still needs all names (e.g. grep -L), skip the redundant query.
+  if (
+    grouped &&
+    indexOnly.size === 0 &&
+    f.maxCount === 0 &&
+    (terms === null || terms.readsBinary || (grep !== null && !grepTree))
+  )
+    return inputs(stream)
   if (terms === null && !fixedTree && indexOnly.size === 0) return inputs(stream)
   // Without a query the operand walk can classify directories itself.
   const probeDirs = terms !== null || fixedTree || paths.length === 1

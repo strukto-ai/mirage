@@ -209,6 +209,104 @@ def test_a_search_never_changes_what_grep_and_rg_print(line, mount):
     assert _run(SearchRAM(**MOUNTS[mount]), line) == _run(RAMVFS(), line)
 
 
+@pytest.mark.parametrize(
+    "line,queries,walk",
+    [
+        ("grep -rwl ada /d", [("ada", True)], False),
+        ("grep -rxl bob /d", [("bob", True)], False),
+        (
+            "grep -rlF -e ada -e nothing /d",
+            [("ada", False), ("nothing", False)],
+            False,
+        ),
+        (
+            "grep -rm1 -e ada -e bob /d",
+            [("ada", False), ("bob", False)],
+            False,
+        ),
+        (
+            "grep -rF -e missing -e absent /d",
+            [("missing", False), ("absent", False)],
+            False,
+        ),
+        ("grep -rc -e ada -e bob /d", [("ada", False), ("bob", False)], True),
+        ("grep -raF ada /d", [("ada", False)], True),
+    ],
+)
+def test_complete_legacy_index_preserves_the_walk_answer(line, queries, walk):
+    vfs = SearchRAM(lines=None)
+    vfs.search_covers_tree = True
+    listed = []
+    original = vfs.read_tree
+
+    async def counted(path, limit=None):
+        listed.append(path.virtual)
+        return await original(path, limit)
+
+    vfs.read_tree = counted
+    assert _run(vfs, line) == _run(RAMVFS(), line)
+    assert sorted(vfs.asked) == sorted(queries)
+    assert bool(listed) == walk
+
+
+def test_a_declined_alternative_cannot_hide_an_unindexed_match():
+    vfs = SearchRAM(lines=None)
+    vfs.search_covers_tree = True
+    original = vfs.files_containing
+
+    async def partial(path, text, **options):
+        if text == "bob":
+            return None
+        return await original(path, text, **options)
+
+    vfs.files_containing = partial
+    line = "grep -rlF -e ada -e bob /d"
+    assert _run(vfs, line) == _run(RAMVFS(), line)
+    assert "d/b.txt" in vfs.reads
+
+
+@pytest.mark.parametrize(
+    "line", ["grep -rcm0 ada /d", "rg -a -m 0 ada /d", "grep -rLm0 ada /d"]
+)
+def test_zero_count_needs_no_content_search(line):
+    vfs = SearchRAM(lines=None)
+    searches = []
+
+    async def grouped(path, **options):
+        searches.append(path.virtual)
+        return None
+
+    vfs.search_files = grouped
+    assert _run(vfs, line) == _run(RAMVFS(), line)
+    assert not searches and not vfs.reads and not vfs.asked
+
+
+@pytest.mark.parametrize(
+    "line,descends",
+    [
+        ("grep -rq ada /d", False),
+        ("rg -q ada /d", False),
+        ("grep -rq lovelace /d", True),
+        ("rg -q absent /d", True),
+        ("grep -rm1 ada /d", True),
+        ("rg -m1 ada /d", True),
+    ],
+)
+def test_quiet_search_can_finish_in_the_first_directory(line, descends):
+    vfs = RAMVFS()
+    vfs.index_ttl = 60
+    subtrees = []
+    original = vfs.read_tree
+
+    async def counted(path, limit=None):
+        subtrees.append(path.virtual)
+        return await original(path, limit)
+
+    vfs.read_tree = counted
+    assert _run(vfs, line) == _run(RAMVFS(), line)
+    assert bool(subtrees) == descends
+
+
 class _IndexedRAM(SearchRAM):
     renderers = {".tally": "read_tally"}
     active = 0

@@ -36,7 +36,7 @@ import { shellQuote } from '../../../utils/quote.ts'
 import { operandLines, reportFsError, say, splitOpened } from '../utils/operands.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
 import { CHUNK_SIZE, chunks } from '../../../io/cooperative.ts'
-import { checkMemory } from '../../../io/memory.ts'
+import { checkMemory, memoryRoom } from '../../../io/memory.ts'
 import { encodeText } from '../../../shell/bytes.ts'
 import { posixPhrase } from '../../../errors/posix.ts'
 import { revisionFor } from '../../../observe/context.ts'
@@ -294,10 +294,12 @@ async function* polledRead(dispatch: DispatchFn, p: PathSpec): AsyncGenerator<Ui
   yield* chunks(data as ByteSource)
 }
 
+const MAX_WINDOW = 1 << 20
+
 async function* tailFile(
   path: PathSpec,
   read: ReadStreamFn,
-  stat: StatFn,
+  sizeOf: (p: PathSpec) => Promise<number | null>,
   readRange: ReadStreamFn<[PathSpec, number, number | null]> | null,
   lastLines: ((p: PathSpec, n: number) => Promise<Uint8Array | null>) | undefined,
   counts: TailCounts,
@@ -314,9 +316,8 @@ async function* tailFile(
       }
     }
     if (readRange !== null && revisionFor(path.virtual) === null) {
-      const info = await stat(path)
-      if (info.type === FileType.FILE && info.size !== null && info.size > 0) {
-        const size = info.size
+      const size = await sizeOf(path)
+      if (size !== null && size > 0) {
         if (box !== undefined) box.end = size
         if (counts.byteCount !== null) {
           const offset = Math.max(0, size - Math.abs(counts.byteCount))
@@ -326,6 +327,7 @@ async function* tailFile(
         if (n === 0) return
         let end = size
         let window = CHUNK_SIZE
+        let suffix: Uint8Array[] | null = []
         const budget = new YieldBudget()
         const selector = await openStream('select', {
           mode: 'reverse',
@@ -337,6 +339,12 @@ async function* tailFile(
           while (end > 0) {
             await budget.run()
             const start = Math.max(0, end - window)
+            // The suffix and the next window must fit together. Once
+            // they do not, stream the suffix back instead.
+            if (suffix !== null) {
+              const room = memoryRoom()
+              if (size - start > MAX_WINDOW || (room !== null && size - start > room)) suffix = null
+            }
             const data = await materialize(readRange(path, start, end - start))
             if (data.byteLength !== end - start) break
             let selected: number | null = null
@@ -358,16 +366,42 @@ async function* tailFile(
             if (selected !== null || start === 0) {
               const offset = selected ?? 0
               yield* chunks(data.subarray(offset))
-              yield* rangedStream(readRange, path, end, size)
+              if (suffix !== null) {
+                for (const part of suffix.reverse()) yield* chunks(part)
+              } else {
+                yield* rangedStream(readRange, path, end, size)
+              }
               return
             }
             end = start
-            window = Math.min(window * 2, 1 << 20)
+            window = Math.min(window * 2, MAX_WINDOW)
+            suffix?.push(data)
           }
         } finally {
           await closeStream(selector)
         }
       }
+    }
+  } else if (
+    counts.fromByte !== null &&
+    counts.fromByte > MAX_WINDOW &&
+    box === undefined &&
+    readRange !== null &&
+    !isStdin(path) &&
+    revisionFor(path.virtual) === null
+  ) {
+    // +N is one-based. Skip at least a window, and only seek when a
+    // single bounded request can serve everything left in the file.
+    const offset = counts.fromByte - 1
+    const size = await sizeOf(path)
+    if (
+      size !== null &&
+      size > offset &&
+      size - offset <= MAX_WINDOW &&
+      size - offset <= (memoryRoom() ?? Infinity)
+    ) {
+      yield* rangedStream(readRange, path, offset, size)
+      return
     }
   }
   if (box !== undefined && fromEnd && Math.abs(counts.byteCount ?? n) === 0) {
@@ -1020,8 +1054,15 @@ export async function tailGeneric(
     n: number,
     interval: number,
   ) => Promise<AsyncIterable<Uint8Array> | null>,
+  sizeOf?: (p: PathSpec) => Promise<number | null>,
 ): Promise<CommandFnResult> {
   stat = stdinStat(stat)
+  // Only a seek needs a verified size.
+  async function seekSize(path: PathSpec): Promise<number | null> {
+    if (sizeOf !== undefined) return sizeOf(path)
+    const info = await stat(path)
+    return info.type === FileType.FILE ? info.size : null
+  }
   const backend = stream
   stream = stdinStream(stream, ctx.stdin)
   const { counts, quiet: qFlag, verbose: vFlag, following } = parsed
@@ -1104,7 +1145,7 @@ export async function tailGeneric(
       return [
         tailMulti(
           order,
-          (p) => tailFile(p, stream, stat, readRange, lastLines, counts),
+          (p) => tailFile(p, stream, seekSize, readRange, lastLines, counts),
           counts,
           showHeaders,
           unreadLines,
@@ -1138,7 +1179,7 @@ export async function tailGeneric(
       order,
       pending,
       notes,
-      (p, box) => tailFile(p, first, stat, readRange, undefined, counts, box),
+      (p, box) => tailFile(p, first, seekSize, readRange, undefined, counts, box),
       polled.stream,
       polled.stat,
       polled.readRange,

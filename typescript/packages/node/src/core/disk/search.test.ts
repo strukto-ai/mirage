@@ -494,6 +494,37 @@ describe('core/disk/search', () => {
     }
   })
 
+  it.each([0, 6])('skips body reads past %i bytes but keeps ignore files', async (maxFilesize) => {
+    const src = join(root, 'src')
+    await mkdir(join(src, 'child'), { recursive: true })
+    await writeFile(join(src, 'child', '.rgignore'), 'ignored.txt\n')
+    await writeFile(join(src, 'equal'), 'NEEDLE')
+    await writeFile(join(src, 'over'), 'NEEDLE!')
+    await writeFile(join(src, 'excluded'), 'short')
+    const sizes = new Set<number>()
+    vi.resetModules()
+    vi.doMock('node:fs', async (importOriginal) => {
+      const real = await importOriginal<typeof Fs>()
+      const counted = ((...args: Parameters<typeof real.read>) => {
+        sizes.add(real.fstatSync(args[0]).size)
+        real.read(...args)
+      }) as typeof real.read
+      return { ...real, read: counted }
+    })
+    try {
+      const fresh = await import('./search.ts')
+      const admits = Object.assign((key: string) => key !== 'excluded', { maxFilesize })
+      const hits = await paths(
+        await fresh.searchFiles(accessor, spec('/src'), ['NEEDLE'], false, 6, -1, 8, admits),
+      )
+      expect([...sizes]).toEqual(maxFilesize === 0 ? [] : [6])
+      expect(hits).toEqual(['/src/child/.rgignore', ...(maxFilesize === 0 ? [] : ['/src/equal'])])
+    } finally {
+      vi.doUnmock('node:fs')
+      vi.resetModules()
+    }
+  })
+
   it('leaves out, unread, the entries the walk never searches', async () => {
     await tree(root)
     const src = join(root, 'src')

@@ -1362,6 +1362,13 @@ export interface FileRead {
   readonly stat?: FileStat
 }
 
+/** A search's path filter with an optional size limit for walked regular files. */
+export interface SearchFilter {
+  (key: string, isDir: boolean): boolean
+  /** Largest file the walk searches, in bytes. */
+  readonly maxFilesize?: number
+}
+
 /** A candidate file, or a parent directory with stat only. Mirrors Python's FileEntry. */
 export interface FileEntry {
   readonly path: PathSpec

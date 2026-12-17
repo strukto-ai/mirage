@@ -26,7 +26,7 @@ from mirage.core.disk.utils import (
     resolve_inside_sync,
     shown_target,
 )
-from mirage.types import FileEntry, FileStat, PathSpec
+from mirage.types import FileEntry, FileStat, PathSpec, SearchFilter
 from mirage.utils.dates import wall_ns
 from mirage.utils.filetype import BINARY_EXTENSIONS, get_extension
 from mirage.utils.key_prefix import mounted_path
@@ -254,8 +254,8 @@ def _scan(
 
     Every regular file is read but those ``_walk`` leaves unread, those
     with a binary extension, which the walk reads only under -a, and
-    those ``admits`` answers False for, which are left out with every
-    file below a folder it answers False for. A file left unread, a host
+    those ``admits`` excludes by name or size. A folder it excludes is
+    skipped with its contents. A file left unread, a host
     link the mount shows, and an entry that is neither a regular file
     nor a folder, is a candidate unread, so the walk meets it as it
     would anyway; a link the mount hides is left out, as every listing
@@ -301,6 +301,9 @@ def _scan(
             return None
         now_ns = wall_ns()
         room = keep
+        maximum = (
+            admits.max_filesize if isinstance(admits, SearchFilter) else None
+        )
         found: list[tuple[str, FileStat | None, bytes | None]] = []
         for rel, fd, entry, unread in _walk(top, "", stop, admits=admits):
             if stop.is_set():
@@ -332,6 +335,12 @@ def _scan(
                     st = os.fstat(opened)
                     if not stat.S_ISREG(st.st_mode):
                         return None
+                    if (
+                        not marker
+                        and maximum is not None
+                        and st.st_size > maximum
+                    ):
+                        continue
                     hit, data = _holds(
                         opened,
                         st.st_size,

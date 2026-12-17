@@ -35,15 +35,23 @@ from mirage.commands.spec.types import FlagValue
 from mirage.errors.constants import FS_ERRORS, READ_FAILURES
 from mirage.io.async_line_iterator import SharedInput
 from mirage.io.cooperative import CHUNK_SIZE
-from mirage.io.memory import check_memory
+from mirage.io.memory import check_memory, memory_room
 from mirage.io.stream import async_chain, close_quietly, ensure_stream
 from mirage.io.types import ByteSource, IOResult
 from mirage.io.yield_budget import YieldBudget
+from mirage.observe.context import revision_for
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.scan import loop_refused, refused, scan
 from mirage.rs.select import progress
 from mirage.rs.stream import close_stream, open_stream
-from mirage.types import FileType, Limit, PathSpec, PolymorphicReadFn, StatFn
+from mirage.types import (
+    FileType,
+    Limit,
+    PathSpec,
+    PolymorphicReadFn,
+    ReadStreamFn,
+    StatFn,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,12 +99,15 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> HeadFlags | IOResult:
         HeadFlags | IOResult: the flags, or head's refusal of a count.
     """
     fl = FlagView(flags, spec=SPECS["head"])
+    typed = fl.texts("lines", "bytes")
     try:
-        values = scan("head", fl.texts("lines", "bytes"))
+        values = scan("head", typed)
     except StreamRefusal as refusal:
         return refused(refusal)
-    lines = values["lines"]
-    bytes_ = values["bytes"]
+    # Validate every count, then use the unit specified last.
+    unit = typed[-1][0] if typed else None
+    lines = None if unit == "bytes" else values["lines"]
+    bytes_ = None if unit == "lines" else values["bytes"]
     assert lines is None or isinstance(lines, int)
     assert bytes_ is None or isinstance(bytes_, int)
     # The last of -q and -v decides, as in GNU head.
@@ -262,6 +273,7 @@ async def head_generic(
     stream: PolymorphicReadFn,
     first_lines: Callable[[PathSpec, int], Awaitable[bytes | None]]
     | None = None,
+    read_range: ReadStreamFn | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Run head over resolved operands, GNU semantics; mirrors headGeneric.
 
@@ -287,6 +299,8 @@ async def head_generic(
             | None): the mount's ``first_lines`` called as
             ``first_lines(path, n)``; None, or an answer of None, reads
             the file.
+        read_range (ReadStreamFn | None): a seekable mount's byte reader,
+            called as ``read_range(path, offset=0, size=count)``.
     """
     stat = stdin_stat(stat)
     stream = stdin_stream(stream, ctx.stdin)
@@ -330,12 +344,29 @@ async def head_generic(
                 if ctx.stdin.directory is None:
                     return ctx.stdin
                 return shared(p, ctx.stdin)
-            source = read(p)
 
             async def bounded() -> AsyncIterator[bytes]:
+                source: AsyncIterator[bytes] | None = None
                 try:
-                    kind = (await stat(p)).type
-                    if kind is FileType.CHAR_DEVICE and parsed.bytes_ is None:
+                    info = await stat(p)
+                    count = parsed.bytes_
+                    room = memory_room() if count is not None else None
+                    # A range may be buffered whole. Keep large requests
+                    # streaming, and let whole reads fill the cache.
+                    if (
+                        read_range is not None
+                        and count is not None
+                        and 0 < count <= 1 << 20
+                        and (room is None or count <= room)
+                        and info.type == FileType.FILE
+                        and info.size is not None
+                        and count < info.size
+                        and revision_for(p.virtual) is None
+                    ):
+                        source = read_range(p, offset=0, size=count)
+                    else:
+                        source = read(p)
+                    if info.type is FileType.CHAR_DEVICE and count is None:
                         async for chunk in truncate_stream(
                             source, io, Limit(max_bytes=CHAR_DEVICE_MAX_BYTES)
                         ):
@@ -358,7 +389,8 @@ async def head_generic(
                         refused.add(p.virtual)
                     await report_fs_error(io, "head", p, exc)
                 finally:
-                    await close_quietly(source)
+                    if source is not None:
+                        await close_quietly(source)
 
             return bounded()
 

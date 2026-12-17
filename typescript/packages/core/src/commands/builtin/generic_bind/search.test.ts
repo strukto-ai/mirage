@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import type { ByteSource } from '../../../io/types.ts'
 import { SessionProfile } from '../../../policy/profile.ts'
 import { MountMode, type PathSpec } from '../../../types.ts'
@@ -192,6 +192,96 @@ it.each(LINES.flatMap((line) => Object.keys(MOUNTS).map((mount) => [line, mount]
     expect(await run(new SearchRAM(MOUNTS[mount]), line)).toEqual(await run(new RAMVFS(), line))
   },
 )
+
+it.each([
+  ['grep -rwl ada /d', [['ada', true]], false],
+  ['grep -rxl bob /d', [['bob', true]], false],
+  [
+    'grep -rlF -e ada -e nothing /d',
+    [
+      ['ada', false],
+      ['nothing', false],
+    ],
+    false,
+  ],
+  [
+    'grep -rm1 -e ada -e bob /d',
+    [
+      ['ada', false],
+      ['bob', false],
+    ],
+    false,
+  ],
+  [
+    'grep -rF -e missing -e absent /d',
+    [
+      ['missing', false],
+      ['absent', false],
+    ],
+    false,
+  ],
+  [
+    'grep -rc -e ada -e bob /d',
+    [
+      ['ada', false],
+      ['bob', false],
+    ],
+    true,
+  ],
+  ['grep -raF ada /d', [['ada', false]], true],
+] as const)(
+  'keeps the walk answer with a complete legacy index: %s',
+  async (line, queries, walk) => {
+    const vfs = new SearchRAM({ lines: null })
+    Object.assign(vfs, { searchCoversTree: true })
+    const listed = vi.spyOn(vfs, 'readTree')
+    expect(await run(vfs, line)).toEqual(await run(new RAMVFS(), line))
+    expect(vfs.asked).toHaveLength(queries.length)
+    for (const query of queries) expect(vfs.asked).toContainEqual(query)
+    expect(listed.mock.calls.length > 0).toBe(walk)
+  },
+)
+
+it('does not hide a match when the index declines one alternative', async () => {
+  const vfs = new SearchRAM({ lines: null })
+  const original = vfs.filesContaining.bind(vfs)
+  Object.assign(vfs, {
+    searchCoversTree: true,
+    filesContaining: (...args: Parameters<typeof original>) =>
+      args[1] === 'bob' ? Promise.resolve(null) : original(...args),
+  })
+  const line = 'grep -rlF -e ada -e bob /d'
+  expect(await run(vfs, line)).toEqual(await run(new RAMVFS(), line))
+  expect(vfs.reads).toContain('d/b.txt')
+})
+
+it.each(['grep -rcm0 ada /d', 'rg -a -m 0 ada /d', 'grep -rLm0 ada /d'])(
+  'needs no content search for a zero count: %s',
+  async (line) => {
+    const vfs = new SearchRAM({ lines: null })
+    const searchFiles = vi.fn(() => Promise.resolve(null))
+    Object.assign(vfs, { searchFiles })
+    expect(await run(vfs, line)).toEqual(await run(new RAMVFS(), line))
+    expect(searchFiles).not.toHaveBeenCalled()
+    expect(vfs.asked).toEqual([])
+    expect(vfs.reads).toEqual([])
+  },
+)
+
+it.each([
+  ['grep -rq ada /d', false],
+  ['rg -q ada /d', false],
+  ['grep -rq lovelace /d', true],
+  ['rg -q absent /d', true],
+  ['grep -rm1 ada /d', true],
+  ['rg -m1 ada /d', true],
+] as const)('can finish a quiet search in the first directory: %s', async (line, descends) => {
+  const vfs = new RAMVFS()
+  Object.assign(vfs, { indexTtl: 60 })
+  const subtrees = vi.spyOn(vfs, 'readTree')
+  expect(await run(vfs, line)).toEqual(await run(new RAMVFS(), line))
+  expect(subtrees.mock.calls.length > 0).toBe(descends)
+})
 
 class IndexedRAM extends SearchRAM {
   override readonly renderers: Readonly<Record<string, string>> = { '.tally': 'readTally' }

@@ -504,6 +504,16 @@ def tree_walk(
     budget = YieldBudget()
 
     def covering(virtual: str) -> tuple[str, str] | None:
+        # Deferred reads can produce thousands of sibling roots. Look up
+        # ancestors instead of scanning every sibling for each entry.
+        if len(roots) > 1:
+            ancestor = virtual
+            while True:
+                if ancestor in roots:
+                    return ancestor, virtual[len(ancestor.rstrip("/")) + 1 :]
+                if ancestor == "/":
+                    return None
+                ancestor = ancestor.rpartition("/")[0] or "/"
         for root in roots:
             if virtual == root:
                 return root, ""
@@ -635,3 +645,71 @@ def tree_walk(
         return await stat(path, *args, **kwargs)
 
     return tree_readdir, tree_stat
+
+
+def defer_subtrees(read: ReadTree) -> ReadTree:
+    """Read one level before a walk that can quit or prune descends.
+
+    Give the ordinary walker its level through its fallback, then share
+    one subtree read between sibling directories on first descent. A
+    single directory needs only its own subtree. Keep the first level's
+    stats and the parent's original budget when batching siblings.
+    """
+    first: dict[str, dict[str, FileStat]] = {}
+    parents: dict[str, tuple[PathSpec, int | None]] = {}
+    children: set[str] = set()
+    ready: dict[str, dict[str, FileStat]] = {}
+
+    async def deferred(
+        path: PathSpec, limit: int | None = None, level: bool = False
+    ) -> dict[str, FileStat] | None:
+        key = path.virtual.rstrip("/") or "/"
+        if level:
+            if key in first:
+                return first.pop(key)
+            return await read(path, limit=limit, level=True)
+        if not _answerable(path) or path.pattern:
+            return await read(path, limit=limit)
+        if key in ready:
+            children.discard(key)
+            return ready.pop(key)
+        if key in children:
+            children.discard(key)
+            parent = key.rpartition("/")[0] or "/"
+            if parent not in parents:
+                return await read(path, limit=limit)
+            origin, bound = parents.pop(parent)
+            rows = await read(origin, limit=bound)
+            if rows is None:
+                return None
+            base = parent.rstrip("/") + "/"
+            for rel, row in rows.items():
+                name, slash, tail = rel.partition("/")
+                child = base + name
+                if slash and (child == key or child in children):
+                    ready.setdefault(child, {})[tail] = row
+            return ready.pop(key, {})
+        try:
+            rows = await read(path, limit=limit, level=True)
+        except (
+            WalkDeclinedError,
+            OperationNotSupportedError,
+            NotADirectoryError,
+        ) as exc:
+            logger.debug("no first level for %s: %s", key, exc)
+            rows = None
+        if rows is None:
+            return await read(path, limit=limit)
+        base = key.rstrip("/") + "/"
+        direct = [
+            base + name
+            for name, row in rows.items()
+            if "/" not in name and row.type == FileType.DIRECTORY
+        ]
+        children.update(direct)
+        if len(direct) > 1:
+            parents[key] = (path, limit)
+        first[key] = rows
+        return None
+
+    return deferred

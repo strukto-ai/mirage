@@ -45,10 +45,12 @@ from mirage.commands.builtin.utils.links import (
 )
 from mirage.commands.builtin.utils.paths import is_implicit_dir
 from mirage.commands.builtin.utils.stream import is_stdin
-from mirage.commands.builtin.utils.tree import ReadTree
+from mirage.commands.builtin.utils.tree import ReadTree, defer_subtrees
 from mirage.commands.config import Context
 from mirage.context import session_visibility
 from mirage.context.session_context import awaits_as, current_caller
+from mirage.core.generic import find_eval
+from mirage.core.generic import types as find_types
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import eacces, eisdir, enoent, is_confirmed_missing
 from mirage.errors.types import DotWalkError, WalkDeclinedError
@@ -1471,6 +1473,20 @@ def command_files(
         if mounts is None or mounts.walk_limit is None
         else mounts.walk_limit(anchor)
     )
+    read_tree = dispatched_read_tree(
+        dispatch,
+        mount_view(vfs),
+        None if table is None else functools.partial(link_location, table),
+        crossing,
+    )
+    expr = ctx.find
+    if (
+        expr is not None
+        and expr.maxdepth is None
+        and not expr.depth_first
+        and find_eval.tree_has(expr.tree, (find_types.Quit, find_types.Prune))
+    ):
+        read_tree = defer_subtrees(read_tree)
     return CommandFiles(
         stat=raw_stat,
         exists=exists,
@@ -1496,12 +1512,7 @@ def command_files(
         line_count=line_count,
         checksum=checksum,
         follow=follow,
-        read_tree=dispatched_read_tree(
-            dispatch,
-            mount_view(vfs),
-            None if table is None else functools.partial(link_location, table),
-            crossing,
-        ),
+        read_tree=read_tree,
         files_containing=files_containing,
         search_files=search_files,
         lines_containing=lines_containing,

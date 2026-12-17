@@ -23,6 +23,7 @@ import {
   LINK_TARGET_KEY,
   MountMode,
   PathSpec,
+  type SearchFilter,
   VFSName,
 } from '@struktoai/mirage-core/types'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
@@ -783,6 +784,9 @@ const SEARCHES = [
   "rg -l -g '*.txt' needle",
   "rg -l -g '!d/' needle . d",
   "rg -l -t txt -g '!b*' needle .",
+  "rg -li -d 2 -t txt -g '!b*' --max-filesize 13 needle .",
+  'rg -l --max-filesize 0 needle . a.txt',
+  'rg -l --max-filesize 7 needle .',
   "rg -c --iglob '!D' needle .",
   'rg -l -a needle .',
   "cd d && rg -l -g '/c.txt' needle . ..",
@@ -899,6 +903,27 @@ describe('rg under a max depth', () => {
         false,
       ])
       expect([two('deep', true), two('deep/b.txt', false)]).toEqual([true, true])
+      const limited = await ws.shell(
+        "cd /w/d && rg -l -d 1 -t txt -g '!b*' --max-filesize 6 needle .",
+      )
+      expect([limited.stdoutText, limited.stderrText, limited.exitCode]).toEqual(['', '', 1])
+      const bound: SearchFilter | undefined = search.mock.calls[2]?.[1].admits
+      if (bound === undefined) throw new Error('no admits handed')
+      expect(bound.maxFilesize).toBe(6)
+      expect([
+        bound('a.txt', false),
+        bound('deep', true),
+        bound('b.txt', false),
+        bound('a.js', false),
+      ]).toEqual([true, false, false, false])
+      for (const cmd of ['grep -rm0 needle .', 'rg -m0 needle .']) {
+        const result = await ws.shell(`cd /w/d && ${cmd}`)
+        expect([result.stdoutText, result.exitCode]).toEqual(['', 1])
+        const filter = search.mock.calls.at(-1)?.[1].admits
+        expect(filter?.('deep', true)).toBe(true)
+        expect(filter?.('a.txt', false)).toBe(false)
+      }
+      expect(search).toHaveBeenCalledTimes(5)
     } finally {
       await ws.close()
     }

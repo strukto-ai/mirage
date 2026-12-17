@@ -1333,6 +1333,22 @@ def word_text(word: "str | PathSpec") -> str:
 
 
 @dataclass(frozen=True, slots=True)
+class SearchFilter:
+    """A search's path filter with a size limit for walked regular files.
+
+    Args:
+        admits (Callable): whether the walk may search a path or enter a folder.
+        max_filesize (int): largest file the walk searches, in bytes.
+    """
+
+    admits: Callable[[str, bool], bool]
+    max_filesize: int
+
+    def __call__(self, key: str, is_dir: bool) -> bool:
+        return self.admits(key, is_dir)
+
+
+@dataclass(frozen=True, slots=True)
 class FileEntry:
     """A candidate returned by a mount's search.
 

@@ -44,7 +44,7 @@ from mirage.commands.builtin.utils.links import (
     mounts_of,
     own_output,
 )
-from mirage.commands.builtin.utils.tree import tree_walk
+from mirage.commands.builtin.utils.tree import defer_subtrees, tree_walk
 from mirage.commands.config import Context, WalkCharge
 from mirage.commands.errors import UsageError
 from mirage.context.session_context import current_caller
@@ -61,6 +61,7 @@ from mirage.types import (
     FileType,
     PathSpec,
     ReadStreamFn,
+    SearchFilter,
 )
 from mirage.utils.encoding import bom_of
 from mirage.utils.filetype import BINARY_EXTENSIONS, get_extension
@@ -453,6 +454,47 @@ def _prune_grep(flags: GrepFlags) -> bool:
     )
 
 
+async def _legacy_hits(
+    files: CommandFiles,
+    scopes: Iterable[PathSpec],
+    texts: tuple[str, ...],
+    *,
+    whole_word: bool,
+    ignore_case: bool,
+    prune: bool,
+) -> set[str] | None:
+    """Union complete answers in bounded batches. A pruned tree needs the
+    virtual spelling, while a walk checks case-folded mount keys.
+    """
+    found: set[str] = set()
+    queries = product(scopes, dict.fromkeys(texts))
+    try:
+        for batch in batched(queries, OPERAND_CONCURRENCY):
+            answers = await asyncio.gather(
+                *(
+                    files.files_containing(
+                        scope,
+                        text,
+                        whole_word=whole_word,
+                        ignore_case=ignore_case,
+                        prune=prune,
+                    )
+                    for scope, text in batch
+                )
+            )
+            for answer in answers:
+                if answer is None:
+                    return None
+                found.update(
+                    hit.virtual if prune else hit.vfs_path.lower()
+                    for hit in answer
+                )
+    except PolicyDenied as exc:
+        logger.debug("search refused, reading each file: %s", exc)
+        return None
+    return found
+
+
 async def _legacy_tree(
     files: CommandFiles,
     root: PathSpec,
@@ -461,22 +503,27 @@ async def _legacy_tree(
     terms: SearchTerms | None,
     links: LinkView | None,
 ) -> dict[str, list[str]] | None:
-    """The existing single-literal grep shortcut for a complete legacy index."""
-    text = (
-        fixed_pattern
-        if fixed_pattern is not None
-        else terms.texts[0]
-        if terms is not None and len(terms.texts) == 1
-        else None
-    )
-    if not text or "\n" in text:
+    """Prune only if the index covers every alternative in the query."""
+    if flags.filters.text:
+        # -a also searches binary extensions omitted by a text index.
         return None
-    hits = await files.files_containing(
-        root, text, whole_word=False, ignore_case=flags.ignore_case, prune=True
-    )
-    if hits is None:
+    # -F may supply a literal too short for the compiled hints.
+    texts = terms.texts if terms is not None else (fixed_pattern or "",)
+    if not texts or any(not text or "\n" in text for text in texts):
         return None
-    return _candidate_tree(root.virtual, (hit.virtual for hit in hits), links)
+    paths = await _legacy_hits(
+        files,
+        (root,),
+        texts,
+        whole_word=terms is not None and terms.whole_word,
+        ignore_case=terms.ignore_case
+        if terms is not None
+        else flags.ignore_case,
+        prune=True,
+    )
+    return (
+        None if paths is None else _candidate_tree(root.virtual, paths, links)
+    )
 
 
 def _candidate_tree(
@@ -541,6 +588,10 @@ def _walk_admits(
             are matched from.
         scope (PathSpec): the folder searched.
     """
+    # A complete batch can still replace the directory walk at -m0.
+    # No regular file can contribute a match. Keep directory diagnostics.
+    if f.max_count == 0 and (isinstance(f, RgFlags) or _prune_grep(f)):
+        return lambda _key, is_dir: is_dir
     root = scope.virtual.rstrip("/")
     inside = [
         p.virtual.rstrip("/")
@@ -586,6 +637,8 @@ def _walk_admits(
             if child.startswith(above)
         )
 
+    if f.max_filesize is not None:
+        return SearchFilter(admits_rg, f.max_filesize)
     return admits_rg
 
 
@@ -669,28 +722,16 @@ async def ruled_out(
             return None
     elif not files.answers("files_containing"):
         return None
-    found: set[str] = set()
     scopes = {d.virtual: d for d in dirs}
-    queries = product(scopes.values(), dict.fromkeys(terms.texts))
-    try:
-        for batch in batched(queries, OPERAND_CONCURRENCY):
-            answers = await asyncio.gather(
-                *(
-                    files.files_containing(
-                        scope,
-                        text,
-                        whole_word=terms.whole_word,
-                        ignore_case=terms.ignore_case,
-                    )
-                    for scope, text in batch
-                )
-            )
-            for answer in answers:
-                if answer is None:
-                    return None
-                found.update(hit.vfs_path.lower() for hit in answer)
-    except PolicyDenied as exc:
-        logger.debug("search refused, reading each file: %s", exc)
+    found = await _legacy_hits(
+        files,
+        scopes.values(),
+        terms.texts,
+        whole_word=terms.whole_word,
+        ignore_case=terms.ignore_case,
+        prune=False,
+    )
+    if found is None:
         return None
     links = links_of(ctx)
     asked = (
@@ -789,6 +830,12 @@ async def search_inputs(
     whole = (
         not isinstance(f, RgFlags) or f.max_depth is None
     ) and files.answers("read_tree")
+    # -q can finish in the first directory. Stats, JSON and a global
+    # sort still need the rest of the walk. -m limits each file alone.
+    early = f.quiet and not (
+        isinstance(f, RgFlags)
+        and (f.stats or f.json or f.sort not in (None, "none"))
+    )
     room = memory_room() if grep else None
     subtree_limit = (
         max(1, min(1024, room // 4096))
@@ -805,8 +852,11 @@ async def search_inputs(
         listing: Callable[[PathSpec], list[str] | None] | None = None,
         refused_operands: frozenset[str] = frozenset(),
     ) -> SearchInputs:
+        read_tree = files.read_tree
+        if early and whole and subtree_limit is None:
+            read_tree = defer_subtrees(read_tree)
         readdir, stat = tree_walk(
-            files.read_tree,
+            read_tree,
             files.readdir,
             files.stat,
             whole,
@@ -855,6 +905,19 @@ async def search_inputs(
     index_only = (
         _index_only_operands(paths, mounts) if grouped and walked else set()
     )
+    # When -m0 still needs all names (e.g. grep -L), an index cannot
+    # replace the walk. Skip the redundant content query in that case.
+    if (
+        grouped
+        and not index_only
+        and f.max_count == 0
+        and (
+            terms is None
+            or terms.reads_binary
+            or (grep is not None and not grep_tree)
+        )
+    ):
+        return inputs(read)
     if terms is None and not fixed_tree and not index_only:
         return inputs(read)
     # Without a query the operand walk can classify directories itself.
