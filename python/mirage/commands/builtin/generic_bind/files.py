@@ -431,9 +431,13 @@ class ReadAhead:
             files = [n for n in result if not n.endswith("/")]
             self._keep(folder, _Run(files, folder=folder))
         elif name == "read_tree" and isinstance(result, Mapping):
+            limit = options.get("limit")
             if options.get("level"):
                 self._keep(folder, _listed(folder, result))
-            else:
+            elif limit is None or limit < 0 or len(result) <= limit:
+                # A store may answer a bounded subtree read whole (a cached
+                # index does); the walk declines an answer past its bound,
+                # so holding one would keep rows nothing reads.
                 self.trees.append(_Tree(folder, result))
                 self._shed()
         return result, io

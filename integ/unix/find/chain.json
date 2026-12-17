@@ -141,6 +141,111 @@
       }
     },
     {
+      "id": "find_exec_plus_runs_a_full_batch_before_the_rows_after_it",
+      "seq": 16100275,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/fprint && for f in a1 a2 a3 a4 a5 a6; do printf x > /data/fprint/$f; done && find /data/fprint -type f -print -exec sh -c \"echo \\$#; : $(printf '%0130980d' 0)\" sh {} +",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/fprint/a1\n/data/fprint/a2\n/data/fprint/a3\n/data/fprint/a4\n/data/fprint/a5\n4\n/data/fprint/a6\n2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "find_execdir_plus_runs_a_directory_batch_as_the_walk_leaves_it",
+      "seq": 16100276,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/fdir/d/b && printf x > /data/fdir/d/a1 && printf x > /data/fdir/d/b/b1 && printf x > /data/fdir/d/z1 && (cd /data/fdir && find d -print -execdir echo X {} +)",
+      "expect": {
+        "exit": 0,
+        "stdout": "d\nX ./d\nd/a1\nd/b\nX ./a1 ./b\nd/b/b1\nX ./b1\nd/z1\nX ./z1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "find_exec_plus_ends_on_a_name_with_no_room",
+      "seq": 16100277,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/froom && printf x > /data/froom/a1 && printf x > /data/froom/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz && find /data/froom -name none -exec sh -c : sh \"$(printf '%070000d' 0)\" \"$(printf '%070000d' 0)\" {} +; echo rc=$?; find /data/froom/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz /data/froom/a1 -print -exec echo X {} + -exec sh -c \"echo \\$#; : $(printf '%0130980d' 0)\" sh {} +; echo rc=$?; find /data/froom/a1 /data/froom/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz -exec sh -c \"echo \\$#; : $(printf '%0130980d' 0)\" sh {} +; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\n/data/froom/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\nrc=1\n1\n1\nrc=0\n",
+        "stderr": "find: cannot fit single argument within argument list size limit\nfind: cannot fit single argument within argument list size limit\n"
+      }
+    },
+    {
       "id": "find_tests_after_actions_and_samefile",
       "seq": 615007,
       "targets": [

@@ -62,6 +62,83 @@ describe('find actions', () => {
     }
   })
 
+  const fullAtFour = `-exec sh -c "echo \\$#; : $(printf '%0131024d' 0)" sh {} +`
+  const cannotFit = 'find: cannot fit single argument within argument list size limit\n'
+
+  it('runs a full batch before the rows after it', async () => {
+    // findutils 4.10 runs a batch the moment the next name does not fit, in
+    // the middle of the walk: a -print ahead of the -exec shows that name
+    // before the batch's output, one after it shows the name after.
+    const ws = new Workspace({ '/a': [new RAMVFS(), MountMode.WRITE] }, { mode: MountMode.WRITE })
+    ws.createSession('s')
+    try {
+      await ws.shell('touch /a/a1 /a/a2 /a/a3 /a/a4 /a/a5 /a/a6', { sessionId: 's' })
+      const names = [1, 2, 3, 4, 5, 6].map((i) => `/a/a${String(i)}\n`)
+      const first = await ws.shell(`find /a -type f -print ${fullAtFour}`, { sessionId: 's' })
+      expect([first.stdoutText, first.stderrText, first.exitCode]).toEqual([
+        `${names.slice(0, 5).join('')}4\n${names.slice(5).join('')}2\n`,
+        '',
+        0,
+      ])
+      const after = await ws.shell(`find /a -type f ${fullAtFour} -print`, { sessionId: 's' })
+      expect([after.stdoutText, after.stderrText, after.exitCode]).toEqual([
+        `${names.slice(0, 4).join('')}4\n${names.slice(4).join('')}2\n`,
+        '',
+        0,
+      ])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('runs an -execdir batch as the walk leaves its directory', async () => {
+    // findutils 4.10 runs what -execdir gathered in one directory once a row
+    // from another directory comes, ahead of that row's -print.
+    const ws = new Workspace({ '/a': [new RAMVFS(), MountMode.WRITE] }, { mode: MountMode.WRITE })
+    ws.createSession('s')
+    try {
+      await ws.shell('mkdir -p /a/d/B && touch /a/d/a1 /a/d/B/b1 /a/d/z1', { sessionId: 's' })
+      const r = await ws.shell('cd /a && find d -print -execdir echo X {} +', { sessionId: 's' })
+      expect([r.stdoutText, r.stderrText, r.exitCode]).toEqual([
+        'd\nX ./d\nd/B\nX ./B\nd/B/b1\nX ./b1\nd/a1\nd/z1\nX ./a1 ./z1\n',
+        '',
+        0,
+      ])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('ends find on a name with no room in an empty batch', async () => {
+    // findutils 4.10 refuses a batched command whose own words fill the line
+    // before it walks, so a line with no match fails too. A name too long for
+    // an empty batch ends find there, another -exec's pending batch unrun; one
+    // that overflows a batch starts the next unchecked.
+    const ws = new Workspace({ '/a': [new RAMVFS(), MountMode.WRITE] }, { mode: MountMode.WRITE })
+    ws.createSession('s')
+    const long = `/a/${'z'.repeat(30)}`
+    const words = `"$(printf '%070000d' 0)" "$(printf '%070000d' 0)"`
+    try {
+      await ws.shell(`touch /a/a1 ${long}`, { sessionId: 's' })
+      const none = await ws.shell(`find /a -name none -exec sh -c : sh ${words} {} +`, {
+        sessionId: 's',
+      })
+      expect([none.stdoutText, none.stderrText, none.exitCode]).toEqual(['', cannotFit, 1])
+      const ended = await ws.shell(`find ${long} /a/a1 -print -exec echo X {} + ${fullAtFour}`, {
+        sessionId: 's',
+      })
+      expect([ended.stdoutText, ended.stderrText, ended.exitCode]).toEqual([
+        `${long}\n`,
+        cannotFit,
+        1,
+      ])
+      const next = await ws.shell(`find /a/a1 ${long} ${fullAtFour}`, { sessionId: 's' })
+      expect([next.stdoutText, next.stderrText, next.exitCode]).toEqual(['1\n1\n', '', 0])
+    } finally {
+      await ws.close()
+    }
+  })
+
   it("drops a deleted row's node meta", async () => {
     // A chmod that lives in the namespace overlay goes with the row, as
     // it does through `rm`, so a later file at the same name does not

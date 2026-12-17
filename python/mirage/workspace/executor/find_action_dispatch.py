@@ -93,6 +93,9 @@ from mirage.workspace.session import SessionState, env_snapshot
 logger = logging.getLogger(__name__)
 
 _CANNOT_FORK = b"find: cannot fork: Resource temporarily unavailable\n"
+_CANNOT_FIT = (
+    b"find: cannot fit single argument within argument list size limit\n"
+)
 
 
 def exec_words(action: ExecAction, paths: list[str]) -> list[str]:
@@ -954,7 +957,12 @@ async def _apply_find_actions(
     matches every earlier ``-exec`` accepted (``-exec grep -q x {} ";"
     -print``), and ``-exec echo {} ";" -print -exec echo again {} ";"``
     alternates the three per match. A batched ``-exec ... {} +``
-    collects the match at its position and runs once after the walk; an
+    collects the match at its position and runs its batch once the
+    command line is full, an ``-execdir`` batch also once a row from
+    another directory comes, ahead of that row's actions, and what is left
+    after the walk; a match too long for an empty batch ends find there
+    with exit 1, the batches still pending unrun, and a command whose own
+    words fill the line is refused before any row; an
     ``-ok`` or ``-okdir`` asks on stderr before each run (``ok_prompt``),
     reads the answer off find's own input (``ok_answer``) and runs only
     on a yes, with no standard input of its own, a no being false as a
@@ -1098,7 +1106,7 @@ async def _apply_find_actions(
     once = SharedStdin(stdin) if stdin is not None else None
     links = reader_of(vfs) if vfs is not None else None
     kept = bytearray()
-    batches: dict[int, list[tuple[str | None, list[str], int]]] = {}
+    batches: dict[int, tuple[str | None, list[str], int]] = {}
     # A batched -exec runs once its words fill one command line, as the
     # reference's do: each word and its NUL, within 128 KiB or what the
     # environment leaves of exec's 2 MiB, the command's own words included.
@@ -1108,6 +1116,19 @@ async def _apply_find_actions(
         - (0 if session is None else environment_bytes(session))
         - UNUSED_BYTES,
     )
+    if any(
+        isinstance(action, ExecAction)
+        and action.batch
+        and _command_bytes(action) > width
+        for action in expr.actions
+    ):
+        _refuse(io, _CANNOT_FIT)
+        return None
+    in_dirs = {
+        position
+        for position, action in enumerate(actions)
+        if isinstance(action, ExecAction) and action.batch and action.in_dir
+    }
     sinks: dict[str, list[bytes]] = {file: [] for file in expr.files}
     held: list[tuple[Channel, list[bytes]]] = []
     errors: list[bytes] = []
@@ -1180,11 +1201,52 @@ async def _apply_find_actions(
             await close_quietly(run.stdout)
             put(Channel.STDERR, await materialize(run.stderr))
 
+    async def batch(position: int) -> AsyncGenerator[bytes, None]:
+        nonlocal failed
+        where, paths, _ = batches.pop(position)
+        action = actions[position]
+        assert isinstance(action, ExecAction) and execute_fn is not None
+        run = await _run_exec(
+            execute_fn,
+            session,
+            session_id,
+            registry,
+            cwd,
+            stat_path,
+            links,
+            action,
+            paths,
+            once,
+            where,
+            expr.utf8,
+            sink,
+            processes,
+        )
+        try:
+            async with aclosing(ran(run)) as output:
+                async for chunk in output:
+                    yield chunk
+        finally:
+            # A batch the reader cut short died of SIGPIPE, which fails
+            # find as any failing batch does.
+            failed = failed or run.exit_code != 0
+
     async def walk() -> AsyncGenerator[bytes, None]:
         nonlocal failed, walked
         walked = True
+        stopped = False
         for match, start, places in matches:
             path = match.raw_path or match.virtual
+            if in_dirs:
+                # The reference runs a directory's -execdir batch as its
+                # walk leaves the directory, ahead of the next row's
+                # actions.
+                here = exec_dir(path)[0]
+                for position in sorted(in_dirs & batches.keys()):
+                    if batches[position][0] != here:
+                        async with aclosing(batch(position)) as output:
+                            async for chunk in output:
+                                yield chunk
             # A row runs the actions its evaluation reached; one that
             # names none (the implicit print, a row from outside a walk)
             # runs them all. A place below zero is no action: QUIT_PLACE
@@ -1229,22 +1291,37 @@ async def _apply_find_actions(
                     if action.batch:
                         # -execdir batches the rows of one directory that
                         # arrive together, as the reference's runs end where
-                        # its walk leaves a directory, and a batch ends where
+                        # its walk leaves a directory, and a batch runs once
                         # its command line is full.
-                        groups = batches.setdefault(position, [])
                         word = len(encode_text(arg)) + 1
-                        if (
-                            groups
-                            and groups[-1][0] == where
-                            and groups[-1][2] + word <= width
+                        pending = batches.get(position)
+                        if pending is None:
+                            if _command_bytes(action) + word > width:
+                                # A match too long for an empty batch ends
+                                # find there, the batches still pending
+                                # unrun.
+                                put(Channel.STDERR, _CANNOT_FIT)
+                                failed = stopped = True
+                                break
+                        elif (
+                            pending[0] == where and pending[2] + word <= width
                         ):
-                            _, args, used = groups[-1]
+                            _, args, used = pending
                             args.append(arg)
-                            groups[-1] = (where, args, used + word)
+                            batches[position] = (where, args, used + word)
+                            continue
                         else:
-                            groups.append(
-                                (where, [arg], _command_bytes(action) + word)
-                            )
+                            # A full batch runs, and the match starts the
+                            # next one even past the line, as the
+                            # reference's does.
+                            async with aclosing(batch(position)) as output:
+                                async for chunk in output:
+                                    yield chunk
+                        batches[position] = (
+                            where,
+                            [arg],
+                            _command_bytes(action) + word,
+                        )
                         continue
                     assert execute_fn is not None
                     if action.ask:
@@ -1329,41 +1406,18 @@ async def _apply_find_actions(
                     )
             else:
                 whole = True
+            if stopped:
+                break
             if size >= CHUNK_SIZE:
                 async with aclosing(flushed()) as rows:
                     async for chunk in rows:
                         yield chunk
             if quits and whole:
                 break
-        for position, action in enumerate(actions):
-            if not isinstance(action, ExecAction):
-                continue
-            for where, paths, _ in batches.get(position, []):
-                assert execute_fn is not None
-                run = await _run_exec(
-                    execute_fn,
-                    session,
-                    session_id,
-                    registry,
-                    cwd,
-                    stat_path,
-                    links,
-                    action,
-                    paths,
-                    once,
-                    where,
-                    expr.utf8,
-                    sink,
-                    processes,
-                )
-                try:
-                    async with aclosing(ran(run)) as output:
-                        async for chunk in output:
-                            yield chunk
-                finally:
-                    # A batch the reader cut short died of SIGPIPE, which
-                    # fails find as any failing batch does.
-                    failed = failed or run.exit_code != 0
+        for position in [] if stopped else sorted(batches):
+            async with aclosing(batch(position)) as output:
+                async for chunk in output:
+                    yield chunk
         async with aclosing(flushed()) as rows:
             async for chunk in rows:
                 yield chunk
