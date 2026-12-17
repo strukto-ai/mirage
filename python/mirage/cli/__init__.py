@@ -12,6 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.cli.main import app
+from typing import TYPE_CHECKING
+
+from mirage.utils.loader import lazy_exports
+
+if TYPE_CHECKING:
+    from mirage.cli.main import app
+
+_EXPORTS = {"mirage.cli.main": ("app",)}
 
 __all__ = ["app"]
+__getattr__ = lazy_exports(__name__, _EXPORTS)

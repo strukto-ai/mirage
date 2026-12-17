@@ -28,7 +28,6 @@ from urllib.parse import quote
 
 import httpx
 import typer
-import yaml
 
 from mirage.cli.client import DaemonClient, make_client
 from mirage.cli.credentials import LoginError
@@ -41,11 +40,13 @@ from mirage.cli.output import (
     handle_list,
     handle_response,
 )
-from mirage.cli.policy import keep_policy_names
-from mirage.cli.settings import header, is_local_url, resolve_workspace
-from mirage.cli.vfs import WORKSPACE
+from mirage.cli.settings import (
+    WORKSPACE,
+    header,
+    is_local_url,
+    resolve_workspace,
+)
 from mirage.utils.ids import new_workspace_id
-from mirage.utils.yaml import parse_yaml
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +78,10 @@ def resolve_config(path: Path) -> dict[str, Any]:
 
 
 def _read_document(path: Path, kind: str) -> Any:
+    import yaml  # noqa: PLC0415
+
+    from mirage.utils.yaml import parse_yaml  # noqa: PLC0415
+
     try:
         return parse_yaml(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
@@ -94,6 +99,7 @@ def load_config_argument(path: Path) -> dict[str, Any]:
     the config module the same way so a spawn that loads no config
     never pays for it.
     """
+    from mirage.cli.policy import keep_policy_names  # noqa: PLC0415
     from mirage.config import (  # noqa: PLC0415 - cold start
         _absolutize_scripts,
         _interpolate_env,

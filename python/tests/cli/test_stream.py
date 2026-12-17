@@ -313,6 +313,52 @@ async def test_the_line_ending_ends_the_client_while_stdin_stays_open(
         await runner.cleanup()
 
 
+async def test_local_stdout_is_written_before_the_line_finishes(
+    monkeypatch, tmp_path
+):
+    wrote = asyncio.Event()
+    write = stream._write
+
+    async def notify(fd, data):
+        await write(fd, data)
+        wrote.set()
+
+    async def handler(request):
+        reply = web.StreamResponse(
+            headers={"Content-Type": "application/x-ndjson"}
+        )
+        await reply.prepare(request)
+        await reply.write(record(stream="stdout", data="YQ=="))
+        await wrote.wait()
+        await reply.write(
+            record(status="done", result={"exit_code": 0}, error=None)
+        )
+        return reply
+
+    runner, port = await _serve(handler)
+    monkeypatch.setattr(stream, "_write", notify)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    try:
+        with (tmp_path / "out").open("w+b") as out:
+            monkeypatch.setattr(
+                stream, "sys", SimpleNamespace(stdout=out, stderr=out)
+            )
+            client = SimpleNamespace(
+                settings=SimpleNamespace(url=f"http://127.0.0.1:{port}"),
+                headers=dict,
+            )
+            async with asyncio.timeout(3):
+                code = await stream.stream_shell(
+                    client, "/shell?stream=true", {"command": "x"}, False
+                )
+            out.seek(0)
+            assert out.read() == b"a"
+        assert code == 0
+    finally:
+        wrote.set()
+        await runner.cleanup()
+
+
 async def test_json_collects_channels_and_preserves_metadata(
     monkeypatch, tmp_path
 ):

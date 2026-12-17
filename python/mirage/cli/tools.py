@@ -30,10 +30,8 @@ from mirage.cli.output import (
     handle_list,
     handle_response,
 )
-from mirage.cli.settings import resolve_workspace
-from mirage.cli.vfs import SESSION, WORKSPACE
-from mirage.cli.workspace import load_config_argument
-from mirage.workspace.tools.types import ToolMatch, ToolSourceSummary
+from mirage.cli.settings import SESSION, WORKSPACE, resolve_workspace
+from mirage.workspace import tools
 
 app = typer.Typer(
     help="Manage workspace tools and run them in a session.",
@@ -120,7 +118,7 @@ def json_list(source: str, option: str) -> list[Any]:
     return value
 
 
-def _format_sources(items: list[ToolSourceSummary]) -> str:
+def _format_sources(items: list["tools.ToolSourceSummary"]) -> str:
     return format_table(
         ["NAME", "KIND", "CLI", "MCP", "CODE MODE"],
         [
@@ -136,7 +134,7 @@ def _format_sources(items: list[ToolSourceSummary]) -> str:
     )
 
 
-def _format_matches(items: list[ToolMatch]) -> str:
+def _format_matches(items: list["tools.ToolMatch"]) -> str:
     matches = []
     for item in items:
         code = item.get("code_mode", {})
@@ -171,6 +169,8 @@ def add_cmd(
     workspace_id: str | None = WORKSPACE,
 ) -> None:
     """Add tools to a running workspace."""
+    from mirage.cli.workspace import load_config_argument  # noqa: PLC0415
+
     body = load_config_argument(file)
     tools = body.get("tools")
     if len(body) != 1 or not isinstance(tools, dict) or not tools:

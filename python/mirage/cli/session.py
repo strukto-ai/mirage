@@ -20,9 +20,7 @@ import typer
 
 from mirage.cli.client import make_client
 from mirage.cli.output import emit, handle_list, handle_response
-from mirage.cli.settings import resolve_workspace
-from mirage.cli.vfs import WORKSPACE
-from mirage.cli.workspace import load_profile_argument
+from mirage.cli.settings import WORKSPACE, resolve_workspace
 
 app = typer.Typer(no_args_is_help=True, help="Manage workspace sessions.")
 
@@ -186,13 +184,12 @@ def update_cmd(
         raise typer.BadParameter(
             "choose --profile, --profile-file or --default-profile"
         )
-    body = {
-        "profile": (
-            load_profile_argument(profile_file)
-            if profile_file is not None
-            else profile
-        )
-    }
+    resolved: str | dict[str, Any] | None = profile
+    if profile_file is not None:
+        from mirage.cli.workspace import load_profile_argument  # noqa: PLC0415
+
+        resolved = load_profile_argument(profile_file)
+    body = {"profile": resolved}
     path = _session_path(resolve_workspace(workspace_id), session_id)
     with make_client() as client:
         client.ensure_running(allow_spawn=False)

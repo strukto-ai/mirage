@@ -49,16 +49,76 @@ PY_HEAVY = (
     "mirage.agents",
     "mirage.environments",
     "mirage.server.app",
+    "mirage.workspace.tools.types",
+    "aiohttp",
     "fastapi",
     "aioboto3",
     "mcp",
 )
 
-# A verb's own imports, loaded inside the verb, are gated too: `shell`
-# loads the stream on every agent command, and the stream renders a
-# refusal without the policy engine.
-PY_CLI_VERBS = ("mirage.cli.stream",)
-PY_VERB_HEAVY = PY_HEAVY + ("mirage.policy.policies",)
+# Exercise dispatch in a fresh process through the real `main(["shell", ...])`
+# execution path, stubbing only daemon readiness and the HTTPX transport.
+PY_SHELL_PROBE = """
+import json
+import os
+from contextlib import redirect_stdout
+from unittest.mock import patch
+
+import httpx
+
+from mirage.cli.client import DaemonClient
+from mirage.cli.main import main
+
+try:
+    with redirect_stdout(None):
+        main(["shell", "--help"])
+except SystemExit as exc:
+    if exc.code != 0:
+        raise
+
+stream = (
+    json.dumps({"stream": "stdout", "data": "b2sK"}) + "\\n"
+    + json.dumps({"status": "done", "result": {"exit_code": 0}, "error": None})
+    + "\\n"
+).encode()
+transport = httpx.MockTransport(lambda request: httpx.Response(200, content=stream))
+client = httpx.AsyncClient(transport=transport)
+with (
+    patch.dict(
+        os.environ,
+        {"no_proxy": "*", "MIRAGE_DAEMON_URL": "http://127.0.0.1:8765"},
+    ),
+    patch.object(DaemonClient, "ensure_running", lambda self, **kw: None),
+    patch("mirage.cli.shell._has_input", return_value=False),
+    patch.object(httpx, "AsyncClient", return_value=client),
+    open(os.devnull, "w") as sink,
+    redirect_stdout(sink),
+):
+    try:
+        main(["shell", "-w", "smoke", "--json", "-c", "echo ok"])
+    except SystemExit as exc:
+        if exc.code != 0:
+            raise
+"""
+PY_VERB_HEAVY = PY_HEAVY + (
+    "mirage.policy.policies",
+    "mirage.cli.api",
+    "mirage.cli.config",
+    "mirage.cli.connections",
+    "mirage.cli.daemon",
+    "mirage.cli.login",
+    "mirage.cli.mcp",
+    "mirage.cli.policy",
+    "mirage.cli.rpc",
+    "mirage.cli.session",
+    "mirage.cli.ssh",
+    "mirage.cli.tools",
+    "mirage.cli.vfs",
+    "mirage.cli.workspace",
+    "yaml",
+    "http.server",
+    "webbrowser",
+)
 
 # `.` is the barrel and is *meant* to be heavy; `./bin/daemon` is a program,
 # not a module anyone imports for a symbol. `./api`, `./routes`, `./registry`
@@ -268,15 +328,12 @@ def check_python_cli() -> list[str]:
     """
     problems = [
         f"python {PY_CLI_ENTRY} loads {name}"
-        for name in heavy_python_modules(f"import {PY_CLI_ENTRY}")
+        for name in heavy_python_modules(f"from {PY_CLI_ENTRY} import app")
     ]
-    for verb in PY_CLI_VERBS:
-        problems += [
-            f"python {verb} loads {name}"
-            for name in heavy_python_modules(
-                f"import {PY_CLI_ENTRY}, {verb}", PY_VERB_HEAVY
-            )
-        ]
+    problems += [
+        f"python shell loads {name}"
+        for name in heavy_python_modules(PY_SHELL_PROBE, PY_VERB_HEAVY)
+    ]
     return problems
 
 
@@ -389,6 +446,8 @@ SELFTEST_PYTHON = (
 )
 SELFTEST_PYTHON_VERB = (
     ("import mirage.policy.policies", True),
+    ("import mirage.cli.workspace", True),
+    ("import yaml", True),
     ("import mirage.policy.errors", False),
 )
 

@@ -23,8 +23,7 @@ import typer
 
 from mirage.cli.client import DaemonUnreachable, make_client
 from mirage.cli.output import emit, fail
-from mirage.cli.settings import resolve_workspace
-from mirage.cli.vfs import SESSION, WORKSPACE, answer, post
+from mirage.cli.settings import SESSION, WORKSPACE, resolve_workspace
 
 app = typer.Typer(
     invoke_without_command=True, help="Run a shell line in a workspace."
@@ -97,6 +96,8 @@ def shell_cmd(
     if no_record:
         payload["record"] = False
     if explain:
+        from mirage.cli.vfs import answer, post  # noqa: PLC0415
+
         said = answer(post(workspace_id, "shell", payload, session_id, True))
         emit(said, human=None if json_output else _format_explanation)
         return

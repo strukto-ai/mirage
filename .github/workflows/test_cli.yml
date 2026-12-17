@@ -170,24 +170,20 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Both CLI smoke checks ride the job that installs both toolchains. The
-  # eleven CLI batteries ran as three jobs, each a minute and three quarters
-  # of setup for two to three minutes of batteries. They run in one now, each
-  # leg in its own order: parity's, then the ref, env and FUSE batteries,
-  # then the snapshot and store interop, whose stores are named only once
-  # the rest have run. Each battery is its own process, and nearly every one
-  # sets its own MIRAGE_HOME and clears port 8765 before it starts. The two
-  # smoke checks and cli_fuse.sh do neither, which is what the two steps that
-  # clear the port are for.
   cross:
     needs: [changes, typescript-build]
     if: ${{ !cancelled() && needs.changes.outputs.hit != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
-    name: CLI batteries
+    name: CLI batteries (${{ matrix.leg }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # Each leg has its own port 8765, default home and temporary files.
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [parity, ref-fuse, interop]
     services:
       redis:
-        image: mirror.gcr.io/library/redis:7
+        image: ${{ matrix.leg == 'interop' && 'mirror.gcr.io/library/redis:7' || '' }}
         ports:
           - 6379:6379
         # Probed each second until it first answers, then every 10 s. Docker's
@@ -209,9 +205,10 @@ jobs:
       - name: CLI battery toolchain
         uses: ./.github/actions/cli-battery-setup
         with:
-          libfuse: "true"
+          libfuse: ${{ matrix.leg != 'interop' && 'true' || 'false' }}
 
       - name: Smoke test Python CLI exit codes and authentication
+        if: matrix.leg == 'parity'
         working-directory: python
         shell: bash
         run: |
@@ -491,25 +488,18 @@ jobs:
           fi
 
       - name: Fast RAM snapshot interop (no services or daemon)
+        if: matrix.leg == 'parity'
         run: ./python/.venv/bin/python integ/snapshot_smoke.py
 
       - name: Run CLI feature parity (subshell, sessions, session modes, workspaces, fuse)
+        if: matrix.leg == 'parity'
         run: |
           bash integ/parity.sh \
             "python/.venv/bin/mirage" \
             "node typescript/packages/cli/dist/bin/mirage.js"
 
-      # The two smoke checks ran on runners of their own. Each has the CLI
-      # start its daemon on 8765 under the default home and reads the token
-      # that daemon mints there, so the second starts as the first did: with
-      # no listener on the port (parity.sh leaves its last daemon there, which
-      # the CLI would adopt and then be refused by) and no home.
-      - name: Clear the default port and home
-        run: |
-          lsof -ti:8765 | xargs -r kill -9 || true
-          rm -rf "$HOME/.mirage"
-
       - name: Smoke test TypeScript CLI exit codes and authentication
+        if: matrix.leg == 'ref-fuse'
         working-directory: typescript
         shell: bash
         run: |
@@ -782,49 +772,45 @@ jobs:
           fi
 
       - name: Run CLI ref battery (a program tree installed from a file)
+        if: matrix.leg == 'ref-fuse'
         run: |
           bash integ/cli_ref.sh \
             "python/.venv/bin/mirage" \
             "node typescript/packages/cli/dist/bin/mirage.js"
 
       - name: Run vfs ref battery (a backend mounted from a file, snapshotted and reloaded)
+        if: matrix.leg == 'ref-fuse'
         run: |
           bash integ/vfs_ref.sh \
             "python/.venv/bin/mirage" \
             "node typescript/packages/cli/dist/bin/mirage.js"
 
       - name: Run runtime ref battery (a runtime loaded from a file, both tiers)
+        if: matrix.leg == 'ref-fuse'
         run: |
           bash integ/runtime_ref.sh \
             "python/.venv/bin/mirage" \
             "node typescript/packages/cli/dist/bin/mirage.js"
 
-      # Between runtime_ref.sh and cli_fuse.sh, it gives a daemon the former
-      # left behind time to reach its 30s idle-grace self-exit.
       - name: Run CLI env battery (env block presets and managed sources)
+        if: matrix.leg == 'ref-fuse'
         run: |
           bash integ/cli_env.sh \
             "python/.venv/bin/mirage" \
             "node typescript/packages/cli/dist/bin/mirage.js"
 
-      # cli_fuse.sh is the only daemon-driving battery with no MIRAGE_HOME of
-      # its own, and the only one on 8765 with no freeport helper. If
-      # runtime_ref.sh's final `daemon stop` does not take, its daemon stays
-      # on 8765: /v1/health skips auth, so the CLI adopts the survivor rather
-      # than spawning, and every real request then 401s on a token minted
-      # under a different home -- the battery dies on errors that look
-      # nothing like FUSE. cli_env.sh runs on 9430/9440 and never clears
-      # 8765, so the port is cleared here.
+      # A surviving ref daemon on 8765 passes the CLI's health probe but
+      # rejects the default home's token used by cli_fuse.sh.
       - name: Run CLI end-to-end FUSE (two per-mount subtrees, real libfuse)
+        if: matrix.leg == 'ref-fuse'
         run: |
           lsof -ti:8765 | xargs -r kill -9 || true
           bash integ/fuse/cli_fuse.sh \
             "python/.venv/bin/mirage" \
             "node typescript/packages/cli/dist/bin/mirage.js"
 
-      # Named from here on only: the batteries above ran without a Redis URL
-      # or S3 credentials in their environment.
       - name: Name the interop round's stores
+        if: matrix.leg == 'interop'
         run: |
           {
             echo "REDIS_URL=redis://localhost:6379/0"
@@ -838,6 +824,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Start MinIO
+        if: matrix.leg == 'interop'
         run: |
           for i in $(seq 1 5); do
             docker pull cgr.dev/chainguard/minio@sha256:bd014394a80898e68c149f2311fdf8d5a2c2f3bb2c33b9327ae6d02b4b065ae1 && break
@@ -858,6 +845,7 @@ jobs:
       # missing mirage-cross reads as '' on both sides and the battery passes
       # having tested nothing.
       - name: Create MinIO buckets
+        if: matrix.leg == 'interop'
         run: |
           for i in $(seq 1 5); do
             docker pull cgr.dev/chainguard/minio-client@sha256:b8b144ab34694ecea25aa352c4be9de4c26ee2a02701521dce02ee5593c57338 && break
@@ -869,6 +857,7 @@ jobs:
             mb --ignore-existing local/mirage-cross local/mirage-state
 
       - name: Run cross-language snapshot interop (both directions)
+        if: matrix.leg == 'interop'
         run: |
           bash integ/cross.sh \
             "python/.venv/bin/mirage" \
@@ -878,6 +867,7 @@ jobs:
       # (`if [ "${STORE_S3:-0}" == "1" ]`), and without it the battery still
       # prints OK and exits 0. It has to stay on this step.
       - name: Run cross-language state store interop (both directions)
+        if: matrix.leg == 'interop'
         run: bash integ/state_store.sh
         env:
           STORE_S3: "1"
@@ -885,46 +875,29 @@ jobs:
           STORE_S3_BUCKET: mirage-state
 
       - name: Run cross-language index store interop (both directions)
+        if: matrix.leg == 'interop'
         run: bash integ/index_store.sh
 
-  # Every access (in-app, HTTP, the CLI, MCP, RPC, SSH) gives the in-app
-  # answer for every case, on both hosts, under one deployment per step:
-  # the CLI's own daemon, a token server and a JWT server. The dev step adds
-  # the CLI's lifecycle and config and the CLI command gate.
+  # Each deployment runs every access on both hosts. The dev leg also
+  # checks the CLI lifecycle, configuration and command inventory.
   access:
-    # These legs built TypeScript themselves when they were the longest and
-    # the bootstrap's queue held them back. The batteries job is the longest
-    # now and waits on the bootstrap, so a build here no longer shortened the
-    # workflow: it compiled the wasm modules three more times after every
-    # change under rust/.
-    #
-    # One job for the three deployments, which were a job each: every one
-    # spent a minute and a half on the toolchain for three and a half to five
-    # minutes of checks. A deployment is one run of the runner, as it was, in
-    # a home and on ports of its own, and each runs whatever became of the
-    # one before it, so a failure still names its deployment.
     needs: [changes, typescript-build]
     if: ${{ !cancelled() && needs.changes.outputs.hit != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
-    name: Access
+    name: Access (${{ matrix.deployment }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        deployment: [dev, token, jwt]
     steps:
       - uses: actions/checkout@v7
 
       - name: CLI battery toolchain
-        id: toolchain
         uses: ./.github/actions/cli-battery-setup
 
-      - name: Run every access on both hosts (dev)
-        run: ./python/.venv/bin/python integ/access/run.py --deployment dev --host-jobs 2 --suite-jobs 3
-
-      - name: Run every access on both hosts (token)
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: ./python/.venv/bin/python integ/access/run.py --deployment token --host-jobs 2 --suite-jobs 3
-
-      - name: Run every access on both hosts (jwt)
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: ./python/.venv/bin/python integ/access/run.py --deployment jwt --host-jobs 2 --suite-jobs 3
+      - name: Run every access on both hosts
+        run: ./python/.venv/bin/python integ/access/run.py --deployment ${{ matrix.deployment }} --host-jobs 2 --suite-jobs 3
 
   gate:
     name: cli-gate

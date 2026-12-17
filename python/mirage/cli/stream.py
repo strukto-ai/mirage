@@ -3,14 +3,16 @@ import base64
 import json
 import logging
 import os
+import ssl
 import stat
 import sys
 import urllib.parse
 from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable
-from typing import Any
+from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING, Any
 from urllib.request import getproxies_environment, proxy_bypass
 
-import aiohttp
+import httpx
 
 from mirage.cli.client import DaemonClient, request_failed
 from mirage.cli.output import error_message, exit_code_from_response
@@ -19,6 +21,9 @@ from mirage.io.cooperative import CHUNK_SIZE
 from mirage.shell.constants import INTERRUPTED_STATUS
 from mirage.types import Matched, PolicyDecision
 from mirage.workspace.tools.io_text import decision_line
+
+if TYPE_CHECKING:
+    from aiohttp import BasicAuth
 
 logger = logging.getLogger(__name__)
 
@@ -148,7 +153,7 @@ async def consume_stream(
     raise ValueError("daemon stream ended without a completion record")
 
 
-def proxy_for(url: str) -> tuple[str | None, aiohttp.BasicAuth | None]:
+def proxy_for(url: str) -> tuple[str | None, "BasicAuth | None"]:
     """The HTTP proxy the environment names for ``url`` and its
     credentials, or ``(None, None)`` to connect directly, so the line
     takes the route every other command takes through httpx: a proxy
@@ -181,7 +186,9 @@ def proxy_for(url: str) -> tuple[str | None, aiohttp.BasicAuth | None]:
     bare = proxy._replace(netloc=proxy.netloc.rpartition("@")[2]).geturl()
     if proxy.username is None:
         return bare, None
-    return bare, aiohttp.BasicAuth(
+    from aiohttp import BasicAuth  # noqa: PLC0415
+
+    return bare, BasicAuth(
         urllib.parse.unquote(proxy.username),
         urllib.parse.unquote(proxy.password or ""),
     )
@@ -211,6 +218,98 @@ def decision_of(result: dict[str, Any] | None) -> PolicyDecision | None:
     )
 
 
+@asynccontextmanager
+async def _shell_response(
+    url: str, headers: dict[str, str], payload: dict[str, Any], piped: bool
+) -> AsyncIterator[
+    tuple[int, Callable[[], Awaitable[str]], AsyncIterator[bytes]]
+]:
+    """Open the response and keep the transport alive while it is read."""
+    remote = not is_local_url(url)
+    proxy, proxy_auth = proxy_for(url)
+    if (
+        not remote
+        and not piped
+        and proxy is None
+        and url.startswith("http://")
+    ):
+        try:
+            async with (
+                httpx.AsyncClient(
+                    timeout=None,
+                    trust_env=False,
+                    verify=ssl.create_default_context(),
+                    follow_redirects=True,
+                    max_redirects=9,
+                ) as local_client,
+                local_client.stream(
+                    "POST",
+                    url,
+                    headers={"Content-Type": "application/json", **headers},
+                    content=json.dumps(payload).encode(),
+                ) as response,
+            ):
+
+                async def response_text() -> str:
+                    await response.aread()
+                    return response.text
+
+                yield (
+                    response.status_code,
+                    response_text,
+                    response.aiter_bytes(),
+                )
+        except httpx.RequestError as exc:
+            raise RuntimeError(f"daemon stream failed: {exc}") from exc
+        return
+
+    from aiohttp import (  # noqa: PLC0415
+        ClientError,
+        ClientSession,
+        ClientTimeout,
+        FormData,
+    )
+
+    body = None
+    if piped:
+        body = FormData()
+        body.add_field(
+            "request",
+            json.dumps(payload),
+            filename="request.json",
+            content_type="application/json",
+        )
+        body.add_field(
+            "stdin",
+            _stdin_chunks(),
+            filename="stdin.bin",
+            content_type="application/octet-stream",
+        )
+    try:
+        async with ClientSession(timeout=ClientTimeout(total=None)) as session:
+            async with asyncio.timeout(
+                REMOTE_OPEN_TIMEOUT_SECONDS if remote else None
+            ):
+                reply = await session.post(
+                    url,
+                    headers=headers,
+                    data=body,
+                    proxy=proxy,
+                    proxy_auth=proxy_auth,
+                    json=payload if body is None else None,
+                )
+            async with reply:
+                yield (
+                    reply.status,
+                    reply.text,
+                    reply.content.iter_chunked(CHUNK_SIZE),
+                )
+    except (ClientError, TimeoutError) as exc:
+        if remote:
+            raise request_failed(url) from exc
+        raise RuntimeError(f"daemon stream failed: {exc}") from exc
+
+
 async def stream_shell(
     client: DaemonClient,
     path: str,
@@ -232,22 +331,6 @@ async def stream_shell(
         json_output (bool): Collect bytes into one JSON result at completion.
     """
     headers = client.headers()
-    body = None
-    if piped:
-        body = aiohttp.FormData()
-        body.add_field(
-            "request",
-            json.dumps(payload),
-            filename="request.json",
-            content_type="application/json",
-        )
-        body.add_field(
-            "stdin",
-            _stdin_chunks(),
-            filename="stdin.bin",
-            content_type="application/octet-stream",
-        )
-
     stdout_fd = sys.stdout.fileno()
     stderr_fd = sys.stderr.fileno()
 
@@ -267,36 +350,17 @@ async def stream_shell(
             await _write(stderr_fd, data)
 
     url = client.settings.url.rstrip("/") + path
-    remote = not is_local_url(client.settings.url)
-    proxy, proxy_auth = proxy_for(url)
-    try:
-        async with aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(total=None),
-        ) as session:
-            async with asyncio.timeout(
-                REMOTE_OPEN_TIMEOUT_SECONDS if remote else None
-            ):
-                response = await session.post(
-                    url,
-                    headers=headers,
-                    data=body,
-                    proxy=proxy,
-                    proxy_auth=proxy_auth,
-                    json=payload if body is None else None,
-                )
-            async with response:
-                if response.status == 499:
-                    return INTERRUPTED_STATUS
-                if response.status >= 400:
-                    detail = error_message(await response.text())
-                    raise RuntimeError(f"error {response.status}: {detail}")
-                terminal = await consume_stream(
-                    response.content.iter_chunked(CHUNK_SIZE), stdout, stderr
-                )
-    except (aiohttp.ClientError, TimeoutError) as exc:
-        if remote:
-            raise request_failed(url) from exc
-        raise RuntimeError(f"daemon stream failed: {exc}") from exc
+    async with _shell_response(url, headers, payload, piped) as (
+        status,
+        response_text,
+        chunks,
+    ):
+        if status == 499:
+            return INTERRUPTED_STATUS
+        if status >= 400:
+            detail = error_message(await response_text())
+            raise RuntimeError(f"error {status}: {detail}")
+        terminal = await consume_stream(chunks, stdout, stderr)
     if terminal["status"] == "failed":
         raise RuntimeError(f"shell failed: {terminal['error']}")
     if terminal["status"] == "canceled":

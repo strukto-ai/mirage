@@ -11,3 +11,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+from typing import TYPE_CHECKING
+
+from mirage.utils.loader import lazy_exports
+
+if TYPE_CHECKING:
+    from mirage.workspace.tools.types import ToolMatch, ToolSourceSummary
+
+_EXPORTS = {"mirage.workspace.tools.types": ("ToolMatch", "ToolSourceSummary")}
+
+__all__ = ["ToolMatch", "ToolSourceSummary"]
+__getattr__ = lazy_exports(__name__, _EXPORTS)
