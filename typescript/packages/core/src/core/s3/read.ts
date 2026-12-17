@@ -149,10 +149,6 @@ export async function* readMany(
     if (raw.endsWith('/') || stripSlash(raw) === '') return null
     return s3Key(raw, config)
   }
-  const leave = (path: PathSpec, err: unknown): null => {
-    logger.debug?.(`batch read leaves ${path.virtual}: ${errorName(err)}`)
-    return null
-  }
 
   const head = async (path: PathSpec): Promise<FileRead | null> => {
     const key = keyOf(path)
@@ -224,6 +220,15 @@ export async function* readMany(
   } finally {
     await close()
   }
+}
+
+/**
+ * Log at debug level that a batch read left `path` out, naming only its
+ * error's code (`errorName`). Mirrors Python's `_leave`.
+ */
+function leave(path: PathSpec, err: unknown): null {
+  logger.debug?.(`batch read leaves ${path.virtual}: ${errorName(err)}`)
+  return null
 }
 
 /**

@@ -175,11 +175,6 @@ async def read_many(
             return None
         return s3_key(path.mount_path, config)
 
-    def leave(path: PathSpec, exc: Exception) -> None:
-        logger.debug(
-            "batch read leaves %s: %s", path.virtual, _error_name(exc)
-        )
-
     async def head(path: PathSpec) -> FileRead | None:
         key = key_of(path)
         if key is None:
@@ -187,7 +182,7 @@ async def read_many(
         try:
             meta = await DRIVER.head(conn, key)
         except Exception as exc:
-            leave(path, exc)
+            _leave(path, exc)
             return None
         if meta is None:
             return None
@@ -248,7 +243,7 @@ async def read_many(
                 object_stat(raw_path_of(path), meta_of(resp, total)),
             )
         except Exception as exc:
-            leave(path, exc)
+            _leave(path, exc)
             return None
         finally:
             refund(LINE_WINDOW - kept)
@@ -266,6 +261,17 @@ async def read_many(
         async for row in answered:
             if row is not None:
                 yield row
+
+
+def _leave(path: PathSpec, exc: BaseException) -> None:
+    """Log at debug level that a batch read left ``path`` out, naming
+    only its error's code (``_error_name``).
+
+    Args:
+        path (PathSpec): the file left out.
+        exc (BaseException): why.
+    """
+    logger.debug("batch read leaves %s: %s", path.virtual, _error_name(exc))
 
 
 def _error_name(exc: BaseException) -> str:
