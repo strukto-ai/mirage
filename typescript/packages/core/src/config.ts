@@ -1154,7 +1154,13 @@ export async function configToWorkspaceArgs(
     try {
       cliEntries = await discover(tools, sources, cfg.network ?? true, handles, host)
     } catch (error) {
-      await Promise.allSettled([...handles.values()].map((handle) => handle.close()))
+      const closed = await Promise.allSettled([...handles.values()].map((handle) => handle.close()))
+      for (const [index, result] of closed.entries()) {
+        if (result.status === 'rejected') {
+          const name = [...handles.keys()][index] ?? ''
+          logger.debug?.(`machine ${name} did not close: ${String(result.reason)}`)
+        }
+      }
       throw error
     }
   }

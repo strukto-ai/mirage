@@ -49,14 +49,17 @@ class LocalMachine(MachineHandle, PipeTransportMixin):
         super().__init__(name, {"captures": []})
         self.commands: list[str] = []
         self.stopped = 0
+        self.connected = False
 
     async def connect(self) -> None:
-        return None
+        self.connected = True
 
     async def _exec_argv(self, argv, stdin, env, cwd, output, errors):
         return RunResult(exit_code=127)
 
     async def open_pipe(self, command: str) -> MachinePipe:
+        if not self.connected:
+            raise ConnectionError(f"{self.name} is not connected")
         self.commands.append(command)
         pipe = await open_program_pipe("/bin/sh", ["-c", command])
 

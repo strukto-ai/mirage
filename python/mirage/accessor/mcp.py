@@ -338,12 +338,27 @@ async def stdio(
     write_stream, sent = anyio.create_memory_object_stream[SessionMessage](0)
     asked: set[types.RequestId] = set()
 
+    async def refuse() -> None:
+        refused = types.ErrorData(
+            code=types.INTERNAL_ERROR, message=REPLY_TOO_LARGE
+        )
+        while asked:
+            answer = types.JSONRPCError(
+                jsonrpc="2.0", id=asked.pop(), error=refused
+            )
+            await received.send(SessionMessage(answer))
+
     async def reading() -> None:
         held = b""
         async with received:
             while chunk := await pipe.reader.read(STREAM_LIMIT):
                 *lines, held = (held + chunk).split(b"\n")
-                for line in filter(bytes.strip, lines):
+                for line in lines:
+                    if len(line) > MAX_REPLY:
+                        await refuse()
+                        return
+                    if not line.strip():
+                        continue
                     try:
                         message = types.jsonrpc_message_adapter.validate_json(
                             line, by_name=False
@@ -360,14 +375,7 @@ async def stdio(
                         asked.discard(message.id)
                     await received.send(SessionMessage(message))
                 if len(held) > MAX_REPLY:
-                    refused = types.ErrorData(
-                        code=types.INTERNAL_ERROR, message=REPLY_TOO_LARGE
-                    )
-                    while asked:
-                        answer = types.JSONRPCError(
-                            jsonrpc="2.0", id=asked.pop(), error=refused
-                        )
-                        await received.send(SessionMessage(answer))
+                    await refuse()
                     return
 
     async def writing() -> None:
@@ -474,6 +482,7 @@ class MCPAccessor(Accessor):
                     f"machine {self.config.machine!r} cannot run an MCP "
                     "server's command"
                 )
+            await self.machine.ensure_connected()
             line = "exec " + shell_join([command, *(self.config.args or [])])
             async with Client(
                 stdio(self.machine, line),

@@ -505,8 +505,10 @@ async def test_a_machine_that_cannot_hold_a_command_open_refuses_it(machine):
 
 
 @pytest.mark.asyncio
-async def test_a_stdio_line_past_the_reply_cap_is_refused():
-    flood = f"head -c {MAX_REPLY + 1} /dev/zero | tr '\\0' x; cat >/dev/null"
+@pytest.mark.parametrize("end", ["", "; echo"], ids=["open", "ended"])
+async def test_a_stdio_line_past_the_reply_cap_is_refused(end):
+    fill = f"head -c {MAX_REPLY + 1} /dev/zero | tr '\\0' x"
+    flood = f"{fill}{end}; cat >/dev/null"
     config = MCPConfig(command="/bin/sh", args=["-c", flood], machine="box")
     with pytest.raises(MCPToolsError, match=REPLY_TOO_LARGE):
         await mcp_source(config, LocalMachine())
