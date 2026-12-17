@@ -19,7 +19,9 @@ import secrets
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from typing import Any
 
+from mirage.concurrency.limiter import FirstDone, owned_task
 from mirage.execution.base import ExecutionStore
 from mirage.execution.errors import WorkspaceHeldError
 from mirage.execution.job.constants import (
@@ -114,6 +116,57 @@ def _held_consoles(fields: RecordFields | None) -> set[str]:
         return set()
     listed = {entry["console"] for entry in fields.get("jobs", {}).values()}
     return listed | set(fields.get("disowned", {}))
+
+
+async def _hold_cancels(work: asyncio.Future[Any]) -> bool:
+    """Wait until ``work`` ends, holding off the cancels its caller's task
+    takes meanwhile (``uncancel``), so that ``_take_cancel`` delivers
+    them once what ``work`` set up is in place. ``work`` itself is never
+    cancelled by them.
+
+    Args:
+        work (asyncio.Future[Any]): the step a cancel must not split.
+
+    Returns:
+        bool: whether a cancel was held.
+    """
+    current = asyncio.current_task()
+    held = False
+    while not work.done():
+        try:
+            await FirstDone([work])
+        except asyncio.CancelledError:
+            if current is None:
+                raise
+            current.uncancel()
+            held = True
+    return held
+
+
+def _take_cancel(held: bool) -> None:
+    """Deliver a cancel ``_hold_cancels`` held, at the task's next wait.
+
+    Args:
+        held (bool): whether one was held.
+    """
+    current = asyncio.current_task()
+    if held and current is not None:
+        current.cancel()
+
+
+def _raise_held(held: bool) -> None:
+    """End a failed launch with the cancel ``_hold_cancels`` held, now
+    rather than at the next wait, so the caller's cleanup of the launch
+    runs to its end before the cancel goes on.
+
+    Args:
+        held (bool): whether one was held.
+
+    Raises:
+        asyncio.CancelledError: when one was held.
+    """
+    if held:
+        raise asyncio.CancelledError
 
 
 class JobTable:
@@ -426,7 +479,17 @@ class JobTable:
         ready = asyncio.Event()
 
         async def execute() -> int:
-            await ready.wait()
+            try:
+                await ready.wait()
+            except asyncio.CancelledError:
+                # A stop that reached the process once the job was in
+                # place, before the runner woke, ends the job as it says;
+                # one before then leaves the job to `submit`.
+                if job is not None and job.state == JobState.RUNNING:
+                    await _hold_cancels(
+                        owned_task(self._end_unbegun(job, process.signal or 9))
+                    )
+                raise
             if job is None:
                 return KILLED_EXIT_CODE
             if job.state != JobState.RUNNING:
@@ -454,8 +517,8 @@ class JobTable:
             traits=traits,
         )
         line, group = process.record.line, process.record.group
-        try:
-            job_id = await self._allocate(
+        allocation = owned_task(
+            self._allocate(
                 session_id,
                 _list_entry(
                     Job(
@@ -472,12 +535,21 @@ class JobTable:
                     self.daemon,
                 ),
             )
+        )
+        # The job's process exists already, as a fork's child does, so a
+        # signal the launching shell takes meanwhile (timeout's INT) waits
+        # until the job is in place and the shell has it.
+        held = await _hold_cancels(allocation)
+        try:
+            job_id = allocation.result()
         except BaseException:
-            # A cancel can land after the store took the entry but before
-            # its answer did; the entry names a job no runner will start.
+            # A cancel can reach the store's own call after it took the
+            # entry but before its answer did; the entry names a job no
+            # runner will start.
             process.terminate()
             ready.set()
             await self._remove(session_id, {name}, give_back=True)
+            _raise_held(held)
             raise
         try:
             console = JobConsole(self.store.console(name))
@@ -502,6 +574,7 @@ class JobTable:
             process.terminate()
             ready.set()
             await self._remove(session_id, {name}, give_back=True)
+            _raise_held(held)
             raise
         job.process = process
         self._jobs.setdefault(session_id, {})[job_id] = job
@@ -519,6 +592,19 @@ class JobTable:
             lambda _: plane._job_tables.pop(pid, None)
         )
         self._keep_checking()
+        try:
+            if process.task.done():
+                # A stop the launching shell passed to its children while
+                # the job registered (TERM, KILL) ended the runner before
+                # it began, so the job ends as that stop says, as `kill`
+                # ends a job that has not begun.
+                ending = owned_task(
+                    self._end_unbegun(job, process.signal or 9)
+                )
+                held = await _hold_cancels(ending) or held
+                ending.result()
+        finally:
+            _take_cancel(held)
         return job
 
     async def load(self, job: JobHandle) -> None:
@@ -1269,14 +1355,24 @@ class JobTable:
             signal (int): the signal it is stopped with.
         """
         if not process.begun:
-            await job.stop(signal)
-            await self._record_ending(job)
-            self._drop_checking()
+            await self._end_unbegun(job, signal)
             return
         job.kill(signal)
         task = asyncio.ensure_future(self._end_killed(job, process))
         self._stopping[task] = job
         task.add_done_callback(self._stopping.pop)
+
+    async def _end_unbegun(self, job: JobHandle, signal: int) -> None:
+        """End a job whose runner never entered it, at once, as killed by
+        ``signal``: no program ran that could leave its own status.
+
+        Args:
+            job (JobHandle): the job.
+            signal (int): the signal it is stopped with.
+        """
+        await job.stop(signal)
+        await self._record_ending(job)
+        self._drop_checking()
 
     async def _end_killed(
         self, job: JobHandle, process: ProcessHandle
