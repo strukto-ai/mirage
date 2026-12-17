@@ -20,30 +20,48 @@ import { parseConfigWithSchema, secretStr } from '../../vfs/secrets.ts'
 
 /**
  * How a request to the server authenticates: one header. `bearer` sends
- * `Authorization: Bearer <token>`; `header` sends `<name>: <token>`.
+ * `Authorization: Bearer <token>`; `header` sends `<name>: <token>`; `basic`
+ * sends `<username>:<token>` as basic auth.
  *
  * One flat strict object, not a union: the snapshot redaction never walks a
  * union's members, so a union would save the token.
  */
 export const MCPAuth = z
   .strictObject({
-    type: z.enum(['bearer', 'header']),
+    type: z.enum(['bearer', 'header', 'basic']),
     token: secretStr(),
     name: z.string().nullish(),
+    username: z.string().nullish(),
   })
   .superRefine((auth, ctx) => {
-    if (!HEADER_VALUE.test(auth.token)) {
+    const basic = auth.type === 'basic'
+    if (!basic && !HEADER_VALUE.test(auth.token)) {
       ctx.addIssue({
         code: 'custom',
         path: ['token'],
         message: 'the token holds a character no header carries',
       })
     }
-    if (auth.type === 'bearer' && (auth.name ?? null) !== null) {
+    const username = auth.username ?? null
+    if (basic !== (username !== null)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['username'],
+        message: basic ? 'basic auth needs a username' : `${auth.type} auth takes no username`,
+      })
+    }
+    if (username?.includes(':') === true) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['username'],
+        message: "a basic auth username cannot hold ':'",
+      })
+    }
+    if (auth.type !== 'header' && (auth.name ?? null) !== null) {
       ctx.addIssue({
         code: 'custom',
         path: ['name'],
-        message: 'bearer auth sends Authorization; it takes no name',
+        message: `${auth.type} auth sends Authorization; it takes no name`,
       })
     }
     if (auth.type === 'header') {
@@ -81,7 +99,7 @@ export const MCPConfig = z
         'Headers every request carries, such as a second key; `auth` wins over one of the same name.',
       ),
     auth: MCPAuth.nullish().describe(
-      'The one header that authenticates every request: `bearer` with a `token`, or `header` with a `name` and a `token`.',
+      'The one header that authenticates every request: `bearer` with a `token`, `header` with a `name` and a `token`, or `basic` with a `username` and a `token`.',
     ),
     oauth: OAuthConfig.nullish().describe(
       'OAuth 2 credentials traded for the bearer token every request carries: `client_id`, and `client_secret`, `refresh_token` or both.',

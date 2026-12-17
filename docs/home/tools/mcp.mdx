@@ -1,7 +1,7 @@
 ---
 title: "Connect an MCP Server"
 sidebarTitle: "MCP servers"
-description: "Register a Streamable HTTP MCP server once. Its tools become MCP tools, Code Mode functions and, optionally, a shell command, with bearer, header or OAuth auth."
+description: "Register a Streamable HTTP MCP server once. Its tools become MCP tools, Code Mode functions and, optionally, a shell command, with bearer, header, basic or OAuth auth."
 icon: /images/mcp-icon.svg
 ---
 
@@ -93,6 +93,7 @@ a server that needs none.
 | --- | --- |
 | `{type: bearer, token: T}` | `Authorization: Bearer T` |
 | `{type: header, name: N, token: T}` | `N: T` |
+| `{type: basic, username: U, token: T}` | `Authorization: Basic` and `U:T` in base64 |
 
 ```yaml
 tools:
@@ -106,7 +107,11 @@ tools:
 
 - A token can come from the environment or a
   [credential pointer](/home/service-credentials). It must be printable
-  ASCII with no space at either end.
+  ASCII with no space at either end, except under `basic`, which encodes
+  it.
+- `basic` is for a server that signs in with a key pair, such as
+  Langfuse's (`/api/public/mcp`): its public key is the `username` and its
+  secret key the `token`. The username cannot hold a `:`.
 - A server that wants more headers, such as an API key and an
   application key, takes them under `config.headers`. `auth` wins over a
   header of the same name.
@@ -165,10 +170,14 @@ mirage shell -w demo -c 'wiki --help'
 mirage shell -w demo -c 'wiki read-wiki-structure --repo-name openai/openai-agents-python'
 ```
 
-Each tool is a subcommand, its name in lower-case words joined by dashes,
+Each tool is a subcommand, its name in lower-case words joined by dashes
+(`listObservations` and `list_observations` read `list-observations`),
 and each property of its input schema a flag;
 [Shell commands](/home/tools/shell#how-arguments-become-flags) shows how
-each schema type reads. The MCP tool keeps its own name.
+each schema type reads. The MCP tool keeps its own name. A server with
+two tools that read as one subcommand stops the registration, the entry
+named first: `tools.wiki: tools 'listItems' and 'list_items' both become
+'list-items'`.
 
 | Call | Result |
 | --- | --- |

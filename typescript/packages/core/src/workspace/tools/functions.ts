@@ -38,6 +38,8 @@ import { shellJoin } from '../../shell/join.ts'
 import { type JsonValue, Limit, underCeiling } from '../../types.ts'
 import { atDeadline, hasAborted, makeAbortError, runCancellable } from '../../utils/abort.ts'
 import { getLogger } from '../../utils/log.ts'
+import { commandWord } from '../../utils/naming.ts'
+import { isRecord } from '../../utils/records.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { entryNode, leaves } from '../documentation/entry.ts'
 import { allowed } from '../documentation/render.ts'
@@ -512,14 +514,10 @@ export function functionsOf(install: CLIInstall | MCPInstall): ToolFunction[] {
   if (mcp !== null)
     return mcp.tools.map((tool) => {
       const [schema, flags] = flagSchema(tool.inputSchema)
-      return sourced(
-        tool.name,
-        [head, tool.name.replaceAll('_', '-')],
-        tool.description,
-        schema,
-        flags,
-        { tool, sourceName: key },
-      )
+      return sourced(tool.name, [head, commandWord(tool.name)], tool.description, schema, flags, {
+        tool,
+        sourceName: key,
+      })
     })
   const openapi = cli.openapi
   if (openapi !== null)
@@ -709,8 +707,10 @@ function parsed(text: string): JsonValue {
  * `claude_code` answers what the line printed, less its last newline, read
  * as JSON when it is an object or a list, and a line that fails throws its
  * error text (`FunctionError`). `codex` answers an MCP result,
- * `{content: [{type: 'text', text}], isError}`, for a line that fails too.
- * Mirrors Python's `call_function`.
+ * `{content: [{type: 'text', text}], isError}`, for a line that fails too; a
+ * line that succeeds printing a JSON object, such as an API's reply, also
+ * answers it as `structuredContent`, as an MCP server sends a structured
+ * result. Mirrors Python's `call_function`.
  */
 export async function callFunction(
   one: ToolFunction,
@@ -720,7 +720,12 @@ export async function callFunction(
   signal?: AbortSignal,
 ): Promise<JsonValue> {
   const [text, failed] = await invokeFunction(one, given, (line, call) => shell(line, call, signal))
-  if (mode === 'codex') return { content: [{ type: 'text', text }], isError: failed }
+  if (mode === 'codex') {
+    const structured = failed ? null : parsed(text)
+    return isRecord(structured)
+      ? { content: [{ type: 'text', text }], isError: failed, structuredContent: structured }
+      : { content: [{ type: 'text', text }], isError: failed }
+  }
   if (failed) throw new FunctionError(one.name, text)
   return parsed(text)
 }
@@ -733,6 +738,21 @@ function allowSetDuplicates(schema: JsonValue): void {
     if (schema.type === 'array') delete schema.uniqueItems
     for (const child of Object.values(schema)) allowSetDuplicates(child)
   }
+}
+
+/**
+ * `schema` with each required property that has a default made optional, as
+ * its command makes it: a call that leaves it out gets the default the
+ * server applies, as Langfuse's MCP applies `limit`'s.
+ */
+function optionalDefaults(schema: Record<string, JsonValue>): Record<string, JsonValue> {
+  const { required, properties } = schema
+  if (!Array.isArray(required) || !isRecord(properties)) return schema
+  const kept = required.filter((key) => {
+    const prop = typeof key === 'string' ? properties[key] : undefined
+    return !(isRecord(prop) && Object.hasOwn(prop, 'default'))
+  })
+  return kept.length === required.length ? schema : { ...schema, required: kept }
 }
 
 /** Validate structured inputs before dispatch or conversion to flags. */
@@ -750,7 +770,7 @@ async function validateArguments(
     await import('@modelcontextprotocol/client/validators/cf-worker')
   let valid
   try {
-    const schema = structuredClone(one.inputSchema)
+    const schema = optionalDefaults(structuredClone(one.inputSchema))
     if (one.pythonContainers) allowSetDuplicates(schema)
     const check = new CfWorkerJsonSchemaValidator().getValidator(schema as JsonSchemaType)
     valid = check(given).valid

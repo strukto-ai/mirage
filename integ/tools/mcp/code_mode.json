@@ -12,7 +12,7 @@
       "command": "python3 -c 'print(sorted(t[\"name\"] for t in (await tool_search(query=\"item\"))[\"tools\"]))'",
       "expect": {
         "exit": 0,
-        "stdout": "['add_item', 'describe_logo', 'echo_args', 'fail_always', 'list_items', 'paint', 'repeat_x', 'snapshot']\n",
+        "stdout": "['add_item', 'countItems', 'echo_args', 'fail_always', 'list_items', 'paint', 'repeat_x', 'snapshot']\n",
         "stderr": ""
       }
     },
@@ -72,7 +72,23 @@
       "command": "python3 -c 'print(sorted(t[\"name\"] for t in (await tool_search(query=\"item\"))[\"tools\"]))\ntry:\n    await add_item(name=\"x\")\nexcept NameError:\n    print(\"unavailable\")'",
       "expect": {
         "exit": 0,
-        "stdout": "['describe_logo', 'echo_args', 'echo_query', 'fail_always', 'list_items', 'paint', 'repeat_x', 'snapshot']\nunavailable\n",
+        "stdout": "['countItems', 'describe_logo', 'echo_args', 'fail_always', 'list_items', 'paint', 'repeat_x', 'snapshot']\nunavailable\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_code_mode_calls_a_camel_case_tool_by_its_own_name",
+      "seq": 576005,
+      "note": "Code Mode keeps the server's camelCase name, and a search for one of its words finds it.",
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml",
+        "cli-mcp-oauth"
+      ],
+      "command": "python3 -c 'print((await countItems())[\"content\"][0][\"text\"]); print([t[\"name\"] for t in (await tool_search(query=\"count\"))[\"tools\"]][:1])'",
+      "expect": {
+        "exit": 0,
+        "stdout": "2, limit 50 by default\n['countItems']\n",
         "stderr": ""
       }
     }

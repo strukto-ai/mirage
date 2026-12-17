@@ -20,7 +20,8 @@ import type { JsonValue } from '../../../types.ts'
 import { CommandSpec } from '../../spec/types.ts'
 import { commandClash, flagLeaf, flattened, inputsNote, jsonLeaf, takesFlags } from '../source.ts'
 import { CLI, CLIHandler, type CLIVerbFn, type FlagInput } from '../types.ts'
-import { callTool, causes, commandName } from './call.ts'
+import { callTool, causes } from './call.ts'
+import { commandWord } from '../../../utils/naming.ts'
 import { NAME } from './constants.ts'
 import { MCPToolsError } from './errors.ts'
 import { getPrompt, listPrompts, promptLeaves } from './prompts.ts'
@@ -39,7 +40,7 @@ export function checkNames(tools: readonly MCPTool[], others = false): void {
     throw new MCPToolsError(`the server lists more than ${String(MAX_TOOLS)} tools`)
   }
   const clash = commandClash(
-    tools.map((tool) => [tool.name, commandName(tool.name)] as const),
+    tools.map((tool) => [tool.name, commandWord(tool.name)] as const),
     'tool',
   )
   if (clash !== null) throw new MCPToolsError(clash)
@@ -53,7 +54,7 @@ export function checkNames(tools: readonly MCPTool[], others = false): void {
  * MCPToolsError when an argument has no usable option name.
  */
 export function leaf(tool: MCPTool): [CommandSpec, FlagInput[] | null] {
-  const name = commandName(tool.name)
+  const name = commandWord(tool.name)
   const schema = flattened(tool.inputSchema)
   if (!takesFlags(schema)) {
     return [
@@ -78,7 +79,7 @@ export function buildCli(source: MCPSource): CLI {
       const fn: CLIVerbFn<MCPAccessor> = (accessor, paths, texts, ctx) =>
         callTool(tool.name, inputs, accessor, paths, texts, ctx)
       return [
-        commandName(tool.name),
+        commandWord(tool.name),
         new CLIHandler({ fn, write: tool.annotations.readOnlyHint !== true }),
       ]
     }),

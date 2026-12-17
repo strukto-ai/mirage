@@ -165,7 +165,7 @@ The top-level `code_mode` setting in `workspace.yaml` picks the shape.
 
 | | `codex` (default) | `claude_code` |
 | --- | --- | --- |
-| Success | MCP `content`, optional `structuredContent` and `isError: false` | The structured value, else the text with JSON parsed |
+| Success | MCP `content` and `isError: false`, plus `structuredContent` when the call prints one JSON object, such as an API's reply | The structured value, else the text with JSON parsed |
 | Failure | `isError: true` with the error in `content` | Python raises `RuntimeError`. JavaScript throws `McpToolError`. |
 | JavaScript output | `text(value)` prints, `exit()` stops early | The last expression and anything `log(...)` prints |
 

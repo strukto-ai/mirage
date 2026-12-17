@@ -1301,8 +1301,15 @@ async def test_codex_answers_an_mcp_result_for_a_failure_too() -> None:
     read = _shell_of(0, '{"a": 1}\n', "")
     assert await call_function(ack, GIVEN, read, "codex") == {
         "content": [{"type": "text", "text": '{"a": 1}'}],
+        "structuredContent": {"a": 1},
         "isError": False,
     }
+    for printed in ("[1]\n", "done\n"):
+        plain = _shell_of(0, printed, "")
+        assert await call_function(ack, GIVEN, plain, "codex") == {
+            "content": [{"type": "text", "text": printed.rstrip("\n")}],
+            "isError": False,
+        }
     failed = _shell_of(1, "half", "ack: nope\n")
     assert await call_function(ack, GIVEN, failed, "codex") == {
         "content": [{"type": "text", "text": "ack: nope"}],

@@ -73,6 +73,15 @@ def _stem(word: str) -> str:
 
 
 def _terms(text: str) -> list[str]:
+    """Each word of ``text``, lower-cased and stemmed, camelCase and
+    acronyms split as a command name splits them (``listObservations``
+    reads ``list observations``).
+
+    Args:
+        text (str): a name, description or query.
+    """
+    text = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text)
+    text = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z]{2})", " ", text)
     return [_stem(word) for word in re.findall(r"\w+", text.lower())]
 
 

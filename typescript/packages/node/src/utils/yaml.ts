@@ -1,11 +1,12 @@
-import { Document, parse, visit } from 'yaml'
+import { parseYamlWith } from '@struktoai/mirage-core/utils/yaml'
+import { Document, isAlias, isMap, isSeq, parseDocument, visit } from 'yaml'
 
 /** YAML 1.2's `0o` octal, which YAML 1.1 quoting leaves bare and TypeScript reads as a number. */
 const OCTAL = /^0o[0-7]+$/
 
-/** Parse config scalars identically for validation and CLI transport. */
+/** Parse config scalars identically for validation and CLI transport; aliases are limited as Python limits them. */
 export function parseYaml(text: string): unknown {
-  return parse(text)
+  return parseYamlWith({ parseDocument, isAlias, isMap, isSeq }, text)
 }
 
 /**

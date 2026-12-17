@@ -380,6 +380,11 @@ function flagHelp(schema: unknown): string | null {
   return text === '' ? null : text
 }
 
+/** Whether a property's schema gives it a default. */
+function defaulted(schema: JsonValue | undefined): boolean {
+  return isRecord(schema) && Object.hasOwn(schema, 'default')
+}
+
 /**
  * A subcommand taking one option per property of its object, and how each
  * option sets its property.
@@ -393,8 +398,9 @@ function flagHelp(schema: unknown): string | null {
  * property holds that name, sends it empty; an object or any other union
  * takes JSON text, whose schemas the epilog shows; a property in `files`
  * takes a workspace file's path, repeating for a list, whose bytes the leaf
- * reads. Long options are never abbreviated. Throws when a property has no
- * usable option name.
+ * reads. A property the schema both requires and gives a default may be left
+ * out, as the server applies its default. Long options are never
+ * abbreviated. Throws when a property has no usable option name.
  */
 export function flagLeaf(
   name: string,
@@ -406,7 +412,9 @@ export function flagLeaf(
   const properties = isRecord(schema.properties) ? schema.properties : {}
   const wanted = schema.required
   const required = new Set(
-    (Array.isArray(wanted) ? wanted : []).filter((key) => typeof key === 'string'),
+    (Array.isArray(wanted) ? wanted : []).filter(
+      (key) => typeof key === 'string' && !defaulted(properties[key]),
+    ),
   )
   const taken = new Set([flagKwargName('--help')])
   const entries = Object.entries(properties)

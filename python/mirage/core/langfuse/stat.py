@@ -36,11 +36,13 @@ async def _stat_trace(
     if entry is not None:
         return entry
     data = await fetch_trace_file(accessor, match, path)
+    start = data.get("startTime")
     return FileStat(
         name=path.vfs_path.strip("/").split("/")[-1],
         type=FileType.FILE,
         content=ContentType.JSON,
         size=len(json_bytes(data)),
+        modified=start if isinstance(start, str) else None,
     )
 
 

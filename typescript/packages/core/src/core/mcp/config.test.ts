@@ -43,11 +43,21 @@ describe('MCPConfig', () => {
     { type: 'header', name: 'x-api-key:', token: 't' },
     { type: 'header', name: 'x\r\nevil: 1', token: 't' },
     { type: 'basic', token: 't' },
+    { type: 'basic', username: 'a:b', token: 't' },
+    { type: 'basic', username: 'u', name: 'x-api-key', token: 't' },
+    { type: 'bearer', username: 'u', token: 't' },
     { type: 'bearer', token: 't', extra: 1 },
   ])('refuses an auth block that cannot build one header: %j', (auth) => {
     expect(() => parseConfigWithSchema(MCPConfig, { url: 'http://x/mcp', auth })).toThrow(
       z.ZodError,
     )
+  })
+
+  it('takes basic auth with a username and keeps the token secret', () => {
+    const auth = { type: 'basic', username: 'pk-lf', token: 'sk-lf' }
+    const parsed = parseConfigWithSchema(MCPConfig, { url: 'http://x/mcp', auth }).auth
+    expect(parsed?.username).toBe('pk-lf')
+    expect(parsed?.token).toBe('sk-lf')
   })
 
   it.each(['', 's3cr3t\n', 's3cr3t\u0000', ' s3cr3t', 's3cr3t ', 's3cr3t\u007f', 'sécret'])(

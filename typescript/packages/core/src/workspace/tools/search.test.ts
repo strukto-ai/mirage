@@ -163,3 +163,22 @@ it('matches a singular query against a plural name', () => {
   expect(rank(functions, 'story').map((fn) => fn.name)).toEqual(['fetch_stories'])
   expect(rank(functions, 'statu').map((fn) => fn.name)).toEqual([])
 })
+
+it('splits a camelCase name into its words', () => {
+  // Langfuse's MCP names its tools in camelCase; read as one word,
+  // `listObservations` never matched a search for observations.
+  const tool = (name: string, description: string) => ({
+    name,
+    description,
+    inputSchema: { type: 'object' },
+    definition: undefined,
+    words: [name],
+  })
+  const functions = new Map([
+    ['listObservations', tool('listObservations', 'Find and review observations.')],
+    ['comments_create', tool('comments_create', 'Attach a comment to a trace or observation.')],
+    ['getHTTPStatus', tool('getHTTPStatus', 'Report the server.')],
+  ])
+  expect(rank(functions, 'list observations').map((fn) => fn.name)[0]).toBe('listObservations')
+  expect(rank(functions, 'http status').map((fn) => fn.name)).toEqual(['getHTTPStatus'])
+})

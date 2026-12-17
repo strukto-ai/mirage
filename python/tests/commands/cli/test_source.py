@@ -238,6 +238,29 @@ def test_flag_leaf_shows_only_the_json_options_schema():
     assert plain.epilog is None
 
 
+def test_flag_leaf_lets_a_required_property_with_a_default_be_left_out():
+    """Langfuse's MCP marks ``limit`` both required and defaulted, and
+    applies the default to a call without it; only a property with no
+    default stays required."""
+    spec, _ = flag_leaf(
+        "list-prompts",
+        "List.",
+        {
+            "type": "object",
+            "required": ["limit", "name"],
+            "properties": {
+                "limit": {"type": "integer", "default": 50},
+                "name": {"type": "string"},
+            },
+        },
+    )
+    assert [(a.names, a.required) for a in spec.arguments] == [
+        (("--limit",), False),
+        (("--name",), True),
+    ]
+    assert spec.arguments[0].help == "(default: 50)"
+
+
 def test_flag_leaf_repeats_a_scalar_that_may_also_come_as_a_list():
     spec, inputs = flag_leaf(
         "search",

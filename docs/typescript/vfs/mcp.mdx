@@ -49,7 +49,7 @@ The class ships in `@struktoai/mirage-node`; a YAML config or
   Headers every request carries, such as a second key; `auth` wins over one of the same name.
 </ResponseField>
 <ResponseField name="auth">
-  The one header that authenticates every request: `bearer` with a `token`, or `header` with a `name` and a `token`.
+  The one header that authenticates every request: `bearer` with a `token`, `header` with a `name` and a `token`, or `basic` with a `username` and a `token`.
 </ResponseField>
 <ResponseField name="oauth">
   OAuth 2 credentials traded for the bearer token every request carries: `client_id`, and `client_secret`, `refresh_token` or both.

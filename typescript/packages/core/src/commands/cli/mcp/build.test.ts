@@ -69,6 +69,21 @@ describe('buildCli', () => {
     expect(cli.spec.description).toBe('Items')
   })
 
+  it('reads a camelCase tool as dashed words and keeps its name', () => {
+    // Langfuse's MCP names its tools in camelCase; each becomes lower-case
+    // words joined by dashes, as an OpenAPI operation does. A name with no
+    // such word keeps its spelling.
+    const source: MCPSource = {
+      title: 't',
+      tools: [tool('listObservations'), tool('getV4MigrationData'), tool('日本')],
+    }
+    expect(buildCli(source).spec.subcommands.map((s) => s.name)).toEqual([
+      'list-observations',
+      'get-v4-migration-data',
+      '日本',
+    ])
+  })
+
   it('carries the compact schema and the long description in the help of a composed schema', () => {
     const other = { type: 'object', properties: { id: { type: 'string' } } }
     const composed: MCPTool = {
@@ -163,8 +178,9 @@ describe('buildCli', () => {
 
   it.each([
     [[], 'lists no tools'],
-    [['-x'], "would become the option '-x'"],
+    [['-'], "would become the option '-'"],
     [['a_b', 'a-b'], "both become 'a-b'"],
+    [['listItems', 'list_items'], "both become 'list-items'"],
   ])('refuses a tool list no CLI can be made from (%j)', (names, wording) => {
     const source = { title: 't', tools: names.map((n) => tool(n)) }
     expect(() => buildCli(source)).toThrow(MCPToolsError)

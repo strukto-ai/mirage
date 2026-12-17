@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonValue } from '../../types.ts'
+import { isRecord } from '../../utils/records.ts'
 import { compactJsonText } from '../render/json.ts'
 import { JSON_MEDIA, OCTET_MEDIA } from './constants.ts'
 import { formPairs, isForm, scalar } from './form.ts'
@@ -29,7 +30,8 @@ export function percentEncoded(value: string): string {
 
 /**
  * Split a command's JSON object into the request it describes. A required key
- * must be given, and outside a JSON body not as null; an optional null query or
+ * must be given, and outside a JSON body not as null; a required key the spec
+ * gives a default and the command leaves out is sent as that default; an optional null query or
  * header value is left out, a null body property or whole body is sent as null; each param,
  * and each form field, is written in its style (a
  * list repeats a `form` query param, joins with commas in the path or a
@@ -47,10 +49,11 @@ export function percentEncoded(value: string): string {
  */
 export function requestOf(
   operation: OpenAPIOperation,
-  args: Readonly<Record<string, JsonValue>>,
+  given: Readonly<Record<string, JsonValue>>,
   files: Readonly<Record<string, readonly (readonly [string, Uint8Array])[]>> = {},
   raw: Uint8Array | null = null,
 ): OpenAPIRequest {
+  let args = given
   const keys = new Set(operation.bindings.map((binding) => binding.key))
   for (const key of Object.keys(args)) {
     if (!keys.has(key)) throw new Error(`unknown argument '${key}'`)
@@ -64,8 +67,12 @@ export function requestOf(
           .map((binding) => binding.key),
   )
   const required = operation.inputSchema.required
+  const properties = operation.inputSchema.properties
   for (const key of Array.isArray(required) ? required.map(String) : []) {
-    if (!Object.hasOwn(args, key) || (args[key] === null && !bodies.has(key)))
+    const prop = isRecord(properties) ? properties[key] : undefined
+    if (!Object.hasOwn(args, key) && isRecord(prop) && Object.hasOwn(prop, 'default'))
+      args = { ...args, [key]: prop.default ?? null }
+    else if (!Object.hasOwn(args, key) || (args[key] === null && !bodies.has(key)))
       throw new Error(`missing '${key}'`)
   }
   let path = operation.path

@@ -57,10 +57,22 @@ function dirs(names: readonly string[]): FileStat[] {
 // A trace listing is never the directory: it is one page of root
 // observations, and a trace whose root never arrived has none. Cached as
 // complete it would prove such a trace absent while read fetches it by id.
+/**
+ * One file per trace, dated by the start of its first root observation
+ * listed, so `ls -lt` and `find -newermt` read a trace's time from the
+ * listing; a trace can hold more than one root observation.
+ */
 function traceRows(roots: readonly Record<string, unknown>[]): FileStat[] {
-  // A trace can hold more than one root observation.
-  const ids = new Set(roots.map((r) => pickString(r, 'traceId')))
-  return [...ids].map((id) => new FileStat({ name: `${id}.json`, type: FileType.FILE }))
+  const started = new Map<string, string | null>()
+  for (const root of roots) {
+    const traceId = pickString(root, 'traceId')
+    const start = root.startTime
+    if ((started.get(traceId) ?? null) === null)
+      started.set(traceId, typeof start === 'string' ? start : null)
+  }
+  return [...started].map(
+    ([id, start]) => new FileStat({ name: `${id}.json`, type: FileType.FILE, modified: start }),
+  )
 }
 
 async function listTraces(accessor: LangfuseAccessor, _match: ScopeMatch): Promise<DirListing> {

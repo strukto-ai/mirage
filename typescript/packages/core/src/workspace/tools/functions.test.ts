@@ -1147,8 +1147,15 @@ describe('callFunction', () => {
     const given = { incident_id: 'INC-1', by: 'sam' }
     expect(await callFunction(ack, given, shellOf(0, '{"a": 1}\n', ''), 'codex')).toEqual({
       content: [{ type: 'text', text: '{"a": 1}' }],
+      structuredContent: { a: 1 },
       isError: false,
     })
+    for (const printed of ['[1]\n', 'done\n']) {
+      expect(await callFunction(ack, given, shellOf(0, printed, ''), 'codex')).toEqual({
+        content: [{ type: 'text', text: printed.trimEnd() }],
+        isError: false,
+      })
+    }
     expect(await callFunction(ack, given, shellOf(1, 'half', 'ack: nope\n'), 'codex')).toEqual({
       content: [{ type: 'text', text: 'ack: nope' }],
       isError: true,

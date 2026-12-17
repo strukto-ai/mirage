@@ -16,7 +16,7 @@ import functools
 from collections.abc import Mapping, Sequence
 
 from mirage.accessor.mcp import MCPAccessor, refusal, timed_out
-from mirage.commands.cli.mcp.call import call_tool, causes, command_name
+from mirage.commands.cli.mcp.call import call_tool, causes
 from mirage.commands.cli.mcp.constants import NAME
 from mirage.commands.cli.mcp.errors import MCPToolsError
 from mirage.commands.cli.mcp.prompts import (
@@ -43,6 +43,7 @@ from mirage.commands.spec.types import CommandSpec
 from mirage.core.mcp.config import MCPConfig
 from mirage.core.mcp.constants import MAX_TOOLS
 from mirage.types import JsonValue
+from mirage.utils.naming import command_word
 
 
 def check_names(tools: Sequence[MCPTool], others: bool = False) -> None:
@@ -63,7 +64,7 @@ def check_names(tools: Sequence[MCPTool], others: bool = False) -> None:
     if len(tools) > MAX_TOOLS:
         raise MCPToolsError(f"the server lists more than {MAX_TOOLS} tools")
     clash = command_clash(
-        [(tool.name, command_name(tool.name)) for tool in tools], "tool"
+        [(tool.name, command_word(tool.name)) for tool in tools], "tool"
     )
     if clash is not None:
         raise MCPToolsError(clash)
@@ -81,7 +82,7 @@ def leaf(tool: MCPTool) -> tuple[CommandSpec, tuple[FlagInput, ...] | None]:
     Raises:
         MCPToolsError: an argument has no usable option name.
     """
-    name = command_name(tool.name)
+    name = command_word(tool.name)
     schema = flattened(tool.input_schema)
     if not takes_flags(schema):
         spec = json_leaf(
@@ -109,7 +110,7 @@ def build_cli(source: MCPSource) -> CLI:
     check_names(source.tools, source.resources or source.prompts)
     leaves = [leaf(tool) for tool in source.tools]
     handlers = {
-        command_name(tool.name): CLIHandler(
+        command_word(tool.name): CLIHandler(
             fn=functools.partial(call_tool, tool.name, inputs),
             write=tool.annotations.get("readOnlyHint") is not True,
         )

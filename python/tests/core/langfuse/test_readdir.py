@@ -129,6 +129,34 @@ async def test_readdir_traces(accessor):
 
 
 @pytest.mark.asyncio
+async def test_a_trace_is_dated_by_the_start_of_its_first_listed_root(
+    accessor,
+):
+    """``ls -lt`` and ``find -newermt`` read a trace's time from the
+    listing, which carries each root observation's start."""
+    with patch(
+        "mirage.core.langfuse.readdir.fetch_traces",
+        new_callable=AsyncMock,
+        return_value=[
+            {"traceId": "abc123", "startTime": "2026-12-16T11:08:30Z"},
+            {"traceId": "abc123", "startTime": "2026-12-16T11:09:00Z"},
+            {"traceId": "def456"},
+        ],
+    ):
+        result = await readdir(
+            accessor,
+            PathSpec(
+                vfs_path="traces", virtual="/traces", directory="/traces"
+            ),
+        )
+    rows = result.entries if isinstance(result, DirListing) else result
+    assert [(row.name, row.modified) for row in rows] == [
+        ("abc123.json", "2026-12-16T11:08:30Z"),
+        ("def456.json", None),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_readdir_sessions(accessor):
     with patch(
         "mirage.core.langfuse.readdir.fetch_sessions",

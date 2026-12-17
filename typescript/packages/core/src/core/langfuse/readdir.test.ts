@@ -132,6 +132,26 @@ describe('langfuse readdir trace window', () => {
     expect(names(entries)).toEqual(['t1.json', 't2.json'])
     expect(transport.calls[0]?.query?.isRootObservation).toBe('true')
   })
+
+  it('dates a trace by the start of its first listed root', async () => {
+    // `ls -lt` and `find -newermt` read a trace's time from the listing,
+    // which carries each root observation's start.
+    const transport = new RecordingTransport({
+      '/api/public/v2/observations': {
+        data: [
+          { traceId: 'abc123', startTime: '2026-12-16T11:08:30Z' },
+          { traceId: 'abc123', startTime: '2026-12-16T11:09:00Z' },
+          { traceId: 'def456' },
+        ],
+      },
+    })
+    const listing = await readdir(accessor(transport), spec('/traces'))
+    const rows = Array.isArray(listing) ? listing : listing.entries
+    expect(rows.map((row) => [row.name, row.modified])).toEqual([
+      ['abc123.json', '2026-12-16T11:08:30Z'],
+      ['def456.json', null],
+    ])
+  })
 })
 
 describe('langfuse readdir sessions', () => {

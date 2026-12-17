@@ -2614,7 +2614,7 @@ describe('MCP sources', () => {
         network: false,
         tools: { fx: server },
       })
-      await expect(configToWorkspaceArgs(cfg)).rejects.toThrow(/cannot list/)
+      await expect(configToWorkspaceArgs(cfg)).rejects.toThrow(/^tools\.fx: cannot list/)
       expect(fake.requests).toEqual([])
     } finally {
       await fake.close()
@@ -2735,7 +2735,9 @@ describe('an OpenAPI source', () => {
         ...block({ spec: fake.specUrl, base_url: fake.url }),
         network: false,
       })
-      await expect(configToWorkspaceArgs(cfg)).rejects.toThrow(/cannot read the spec/)
+      await expect(configToWorkspaceArgs(cfg)).rejects.toThrow(
+        /^tools\.items: cannot read the spec/,
+      )
       expect(fake.specAuth).toEqual([])
     } finally {
       await fake.close()

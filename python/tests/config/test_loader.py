@@ -2463,7 +2463,7 @@ async def test_mcp_source_obeys_the_workspace_network_during_discovery():
                 "tools": {"fx": {"source": {"mcp": fake.url}}},
             }
         )
-        with pytest.raises(MCPToolsError):
+        with pytest.raises(MCPToolsError, match=r"^tools\.fx: "):
             await discover_tools(cfg)
         assert fake.requests == []
 
@@ -2617,7 +2617,9 @@ async def test_an_openapi_spec_path_that_cannot_be_read_is_refused(tmp_path):
             {"spec": str(tmp_path / "gone.json"), "base_url": "https://x.io"}
         )
     )
-    with pytest.raises(OpenAPISpecError, match="^cannot read the spec: "):
+    with pytest.raises(
+        OpenAPISpecError, match=r"^tools\.items: cannot read the spec: "
+    ):
         await discover_tools(cfg)
 
 
@@ -2626,6 +2628,8 @@ async def test_an_openapi_spec_is_read_only_where_its_network_lets_it():
     async with served_openapi() as fake:
         block = _openapi_block({"spec": fake.spec_url, "base_url": fake.url})
         cfg = load_config({**block, "network": False})
-        with pytest.raises(OpenAPISpecError, match="cannot read the spec"):
+        with pytest.raises(
+            OpenAPISpecError, match=r"^tools\.items: cannot read the spec"
+        ):
             await discover_tools(cfg)
     assert fake.spec_auth == []

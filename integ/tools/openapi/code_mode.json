@@ -71,6 +71,22 @@
         "stdout": "True list-items: request failed: OAuthGrantError: the token endpoint answered 401: invalid_client (The OAuth client was not found.)\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "openapi_code_mode_answers_a_json_reply_as_structured_content",
+      "seq": 577005,
+      "note": "A reply that is one JSON object also comes back as structuredContent, as an MCP server sends a structured result.",
+      "targets": [
+        "cli-openapi",
+        "cli-openapi-yaml",
+        "cli-openapi-oauth"
+      ],
+      "command": "python3 -c 'r = await mcp__items__list_items(limit=2)\nprint(r[\"structuredContent\"][\"query\"])'",
+      "expect": {
+        "exit": 0,
+        "stdout": "limit=2\n",
+        "stderr": ""
+      }
     }
   ]
 }

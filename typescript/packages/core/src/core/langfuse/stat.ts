@@ -34,11 +34,13 @@ async function statTrace(
 ): Promise<FileStat> {
   if (entry !== null) return entry
   const data = await fetchTraceFile(accessor, match, path)
+  const start = data.startTime
   return new FileStat({
     name: stripSlash(path.vfsPath).split('/').pop() ?? '',
     type: FileType.FILE,
     content: ContentType.JSON,
     size: jsonBytes(data).byteLength,
+    modified: typeof start === 'string' ? start : null,
   })
 }
 

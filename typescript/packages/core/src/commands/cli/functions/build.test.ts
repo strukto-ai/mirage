@@ -185,7 +185,7 @@ describe('functionsCli', () => {
     expect(chained).toEqual([0, 'cheapest is 7.5\n', ''])
     expect(called).toEqual([
       0,
-      "{'content': [{'type': 'text', 'text': '{\"service\": \"standard\", \"price\": 20}'}], 'isError': False}\n",
+      "{'content': [{'type': 'text', 'text': '{\"service\": \"standard\", \"price\": 20}'}], 'isError': False, 'structuredContent': {'service': 'standard', 'price': 20}}\n",
       '',
     ])
   }, 30_000)

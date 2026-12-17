@@ -28,6 +28,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.core.render.json import compact_json_text
 from mirage.io.types import IOResult
 from mirage.types import JsonValue, PathSpec
+from mirage.utils.naming import command_word
 
 logger = logging.getLogger(__name__)
 
@@ -43,15 +44,6 @@ def causes(error: BaseException) -> Iterator[str]:
             yield from causes(inner)
     else:
         yield f"{type(error).__name__}: {error}"
-
-
-def command_name(tool_name: str) -> str:
-    """The subcommand a tool becomes: underscores read as dashes.
-
-    Args:
-        tool_name (str): the MCP tool name.
-    """
-    return tool_name.replace("_", "-")
 
 
 def _decoded(data: str) -> bytes | None:
@@ -187,7 +179,7 @@ async def call_tool(
         texts (list[str]): at most one JSON object; none with options.
         ctx (Context): the command context.
     """
-    command = command_name(tool)
+    command = command_word(tool)
     try:
         arguments = (
             json_object(texts)

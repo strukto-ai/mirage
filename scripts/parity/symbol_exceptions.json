@@ -790,14 +790,15 @@
    "python_only": {
     "_YamlLoader": "PyYAML needs a SafeLoader subclass to recognize exponent-only floats without changing yaml.safe_load globally; TypeScript's yaml package already uses YAML 1.2 exponent resolution. Both loaders read the shared YAML scalar fixture.",
     "_YamlDumper": "PyYAML quotes a string on dump by the dumper's resolvers, so a SafeDumper subclass shares the loader's; TypeScript sets the same rules with YAML 1.1 stringify options in dumpYaml.",
-    "MAX_ALIAS_COUNT": "PyYAML has no alias limit, so Python applies yaml@2's maxAliasCount rule to the composed nodes itself; TypeScript's yaml package applies it while parsing. A shared boundary set is refused alike on both hosts.",
-    "MAX_ALIAS_WALK": "PyYAML has no alias limit, so Python applies yaml@2's maxAliasCount rule to the composed nodes itself; TypeScript's yaml package applies it while parsing. A shared boundary set is refused alike on both hosts.",
-    "_Aliases": "PyYAML has no alias limit, so Python applies yaml@2's maxAliasCount rule to the composed nodes itself; TypeScript's yaml package applies it while parsing. A shared boundary set is refused alike on both hosts.",
-    "_EXCESSIVE": "PyYAML has no alias limit, so Python applies yaml@2's maxAliasCount rule to the composed nodes itself; TypeScript's yaml package applies it while parsing. A shared boundary set is refused alike on both hosts.",
     "_MERGE": "PyYAML flattens merge keys, again for each one in a mapping, and accepts repeated keys; yaml@2 refuses any repeated key, so Python refuses a mapping with several merge keys before construction.",
     "_one_merge": "PyYAML flattens merge keys, again for each one in a mapping, and accepts repeated keys; yaml@2 refuses any repeated key, so Python refuses a mapping with several merge keys before construction.",
-    "_children": "PyYAML has no alias limit, so Python applies yaml@2's maxAliasCount rule to the composed nodes itself; TypeScript's yaml package applies it while parsing. A shared boundary set is refused alike on both hosts.",
-    "_shares": "PyYAML has no alias limit, so Python applies yaml@2's maxAliasCount rule to the composed nodes itself; TypeScript's yaml package applies it while parsing. A shared boundary set is refused alike on both hosts."
+    "_children": "PyYAML composes an alias as the node it names, so check_expansion walks a composed node's parts through this helper; yaml@2 keeps an alias as its own node, so TypeScript's parseYamlWith hands checkExpansion a parts function that reads each alias as the node it names.",
+    "_shares": "PyYAML composes an alias as the node it names, so Python first asks whether any node appears twice (refusing repeated merge keys on the way) and walks only a document that reuses one; yaml@2 refuses repeated keys while parsing, so TypeScript walks every document."
+   },
+   "typescript_only": {
+    "YamlDocument": "Core carries no YAML parser, and node and browser each bundle their own copy of the yaml package, whose classes do not cross copies; so each host hands its parser to parseYamlWith, described by shape. Python has one PyYAML, which parse_yaml reads with directly.",
+    "YamlParser": "Core carries no YAML parser, and node and browser each bundle their own copy of the yaml package, whose classes do not cross copies; so each host hands its parser to parseYamlWith, described by shape. Python has one PyYAML, which parse_yaml reads with directly.",
+    "parseYamlWith": "Core carries no YAML parser, and node and browser each bundle their own copy of the yaml package, whose classes do not cross copies; so each host hands its parser here: node from parseYaml, browser through readYamlWith. Python has one PyYAML, which parse_yaml reads with directly."
    }
   },
   "utils/dates": {

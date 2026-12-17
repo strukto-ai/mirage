@@ -36,7 +36,9 @@ def request_of(
 ) -> OpenAPIRequest:
     """Split a command's JSON object into the request it describes.
 
-    A required key must be given, and outside a JSON body not as null; an
+    A required key must be given, and outside a JSON body not as null; a
+    required key the spec gives a default and the command leaves out is
+    sent as that default; an
     optional null query or header value is left out, a null body property
     or whole body is sent as null; each param, and each form field, is written in its
     style (a list repeats a ``form`` key, joins with commas in the path
@@ -74,8 +76,16 @@ def request_of(
         if binding.location in ("body", "body_whole") and kind == "json"
     }
     required = operation.input_schema.get("required")
+    properties = operation.input_schema.get("properties")
     for name in map(str, required) if isinstance(required, list) else ():
-        if name not in arguments or (
+        prop = properties.get(name) if isinstance(properties, dict) else None
+        if (
+            name not in arguments
+            and isinstance(prop, dict)
+            and "default" in prop
+        ):
+            arguments = {**arguments, name: prop["default"]}
+        elif name not in arguments or (
             arguments[name] is None and name not in bodies
         ):
             raise ValueError(f"missing {name!r}")

@@ -21,9 +21,11 @@
 - **`traces/`:** one `.json` file per trace: the trace's root observation,
   with its other observations (spans, generations, events) in `observations`
   and its scores in `scores`. `input` and `output` are the strings Langfuse
-  stores; `jq '.input | fromjson'` parses a JSON one.
+  stores; `jq '.input | fromjson'` parses a JSON one. A trace file is dated
+  by the trace's start, so `ls -lt` lists the newest first and
+  `find -newermt 2026-12-01` keeps the traces started since.
 - **`sessions/`:** the sessions of the traces `traces/` lists, each holding
-  its own traces.
+  its own traces, dated the same way.
 - **`prompts/`:** one folder per prompt name, one file per version (`1.json`,
   `2.json`) with the prompt content and metadata.
 - **`datasets/`:** one folder per dataset, with `items.jsonl` (its items) and

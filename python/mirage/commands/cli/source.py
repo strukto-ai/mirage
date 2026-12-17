@@ -429,6 +429,11 @@ def _flag_help(schema: JsonValue) -> str | None:
     return text or None
 
 
+def _defaulted(schema: JsonValue) -> bool:
+    """Whether a property's schema gives it a default."""
+    return isinstance(schema, dict) and "default" in schema
+
+
 def flag_leaf(
     name: str,
     description: str,
@@ -447,8 +452,9 @@ def flag_leaf(
     of it, and its ``--no-<name>``, where no other property holds that
     name, sends it empty; an object or any other union takes JSON text,
     whose schemas the epilog shows; a property in ``files`` takes a
-    workspace file's path, repeating for a list. Long options are never
-    abbreviated.
+    workspace file's path, repeating for a list. A property the schema
+    both requires and gives a default may be left out, as the server
+    applies its default. Long options are never abbreviated.
 
     Args:
         name (str): the subcommand.
@@ -469,7 +475,7 @@ def flag_leaf(
     required = {
         key
         for key in (wanted if isinstance(wanted, list) else ())
-        if isinstance(key, str)
+        if isinstance(key, str) and not _defaulted(properties.get(key))
     }
     taken = {flag_kwarg_name("--help")}
     options = _options_of(list(properties), taken)

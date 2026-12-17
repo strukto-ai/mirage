@@ -155,6 +155,28 @@ async def test_stat_unlisted_trace_raises(accessor):
 
 
 @pytest.mark.asyncio
+async def test_a_trace_is_dated_by_its_start_listed_or_fetched(accessor):
+    """A listed trace takes its date from the listing; one the bounded
+    listing left out takes it from the trace its stat fetches."""
+    fetched = {"traceId": "old", "startTime": "2026-12-01T09:00:00Z"}
+    with (
+        listed(
+            "fetch_traces",
+            [{"traceId": "new", "startTime": "2026-12-16T11:08:30Z"}],
+        ),
+        patch(
+            "mirage.core.langfuse.read.fetch_trace",
+            new_callable=AsyncMock,
+            return_value=fetched,
+        ),
+    ):
+        new = await mounted_stat(accessor, "/traces/new.json")
+        old = await mounted_stat(accessor, "/traces/old.json")
+    assert new.modified == "2026-12-16T11:08:30Z"
+    assert old.modified == "2026-12-01T09:00:00Z"
+
+
+@pytest.mark.asyncio
 async def test_stat_unlisted_prompt_version_raises(accessor):
     with listed("fetch_prompts", [{"name": "summarize", "versions": [1]}]):
         with pytest.raises(FileNotFoundError):

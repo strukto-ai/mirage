@@ -61,8 +61,12 @@ function stem(word: string): string {
   return word
 }
 
+/** Each word of `text`, lower-cased and stemmed, camelCase and acronyms split as a command name splits them (`listObservations` reads `list observations`). */
 function terms(text: string): string[] {
-  return (text.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []).map(stem)
+  const split = text
+    .replace(/(?<=[a-z0-9])(?=[A-Z])/g, ' ')
+    .replace(/(?<=[A-Z])(?=[A-Z][a-z]{2})/g, ' ')
+  return (split.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []).map(stem)
 }
 
 function schemaTerms(schema: Readonly<Record<string, JsonValue>>, depth = 0): string[] {
