@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import logging
 import re
 import time
 from collections.abc import Awaitable, Callable, Sequence
@@ -1267,6 +1268,93 @@ async def test_a_cancel_while_a_stopped_job_ends_waits_for_its_ending():
     assert stored is not None
     entry = stored["jobs"][str(job.id)]
     assert (entry["state"], entry["exit"]) == ("exited", 143)
+
+
+class _LostConsole(RAMConsoleStore):
+    """A console whose writes fail, as a Redis console whose connection
+    dropped does."""
+
+    async def append(self, channel: Channel, data: bytes) -> ConsoleChunk:
+        raise ConnectionError("console unavailable")
+
+
+class _ParkedWithLostConsoles(_ParkedListWrite):
+    """A parked job store whose consoles lose every write."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.lost: dict[str, _LostConsole] = {}
+
+    def console(self, name: str) -> ConsoleStore:
+        return self.lost.setdefault(name, _LostConsole())
+
+
+# A launch whose job its stop ended while it registered, and whose ending
+# cannot be written, ends with the held cancel at once, so the caller's
+# cleanup of the launch runs to its end before the cancel goes on.
+@pytest.mark.asyncio
+async def test_a_stopped_launch_whose_ending_fails_ends_with_its_cancel():
+    store = _ParkedWithLostConsoles()
+    table = JobTable(store)
+    cleaned = asyncio.Event()
+
+    async def launch() -> None:
+        try:
+            await table.submit("sleep 30", _run_forever, "/", session_id="s")
+        except BaseException:
+            await asyncio.sleep(0)
+            cleaned.set()
+            raise
+
+    task = asyncio.ensure_future(launch())
+    await store.parked.wait()
+    (process,) = (
+        handle
+        for handle in table.processes.live()
+        if handle.record.command == "sleep 30"
+    )
+    process.terminate(15)
+    task.cancel()
+    await asyncio.sleep(0)
+    store.gate.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert cleaned.is_set()
+
+
+class _StoppedWithLostConsoles(
+    _ParkedWithLostConsoles, _StoppedAsListWriteAnswers
+):
+    """A job store that stops the job as its list write answers, and
+    whose consoles lose every write."""
+
+
+# A runner a stop cancelled before it woke, whose job's ending cannot be
+# written, says so at debug and still ends cancelled.
+@pytest.mark.asyncio
+async def test_a_stopped_ending_that_fails_in_the_runner_is_logged(caplog):
+    caplog.set_level(logging.DEBUG, logger="mirage.execution.job.table")
+    store = _StoppedWithLostConsoles()
+    table = JobTable(store)
+    launch = asyncio.ensure_future(
+        table.submit("sleep 30", _run_forever, "/", session_id="s")
+    )
+    await store.parked.wait()
+    (process,) = (
+        handle
+        for handle in table.processes.live()
+        if handle.record.command == "sleep 30"
+    )
+    store.answered = partial(process.terminate, 15)
+    store.gate.set()
+    await launch
+    await process.join()
+    assert process.task.cancelled()
+    assert [
+        record.levelno
+        for record in caplog.records
+        if "stopped ending not kept" in record.getMessage()
+    ] == [logging.DEBUG]
 
 
 class _FailedListWrite(_ParkedListWrite):

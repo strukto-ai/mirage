@@ -486,9 +486,17 @@ class JobTable:
                 # place, before the runner woke, ends the job as it says;
                 # one before then leaves the job to `submit`.
                 if job is not None and job.state == JobState.RUNNING:
-                    await _hold_cancels(
-                        owned_task(self._end_unbegun(job, process.signal or 9))
+                    ending = owned_task(
+                        self._end_unbegun(job, process.signal or 9)
                     )
+                    await _hold_cancels(ending)
+                    failure = ending.exception()
+                    if failure is not None:
+                        logger.debug(
+                            "job %d: stopped ending not kept: %s",
+                            job.id,
+                            failure,
+                        )
                 raise
             if job is None:
                 return KILLED_EXIT_CODE
@@ -592,19 +600,19 @@ class JobTable:
             lambda _: plane._job_tables.pop(pid, None)
         )
         self._keep_checking()
-        try:
-            if process.task.done():
-                # A stop the launching shell passed to its children while
-                # the job registered (TERM, KILL) ended the runner before
-                # it began, so the job ends as that stop says, as `kill`
-                # ends a job that has not begun.
-                ending = owned_task(
-                    self._end_unbegun(job, process.signal or 9)
-                )
-                held = await _hold_cancels(ending) or held
+        if process.task.done():
+            # A stop the launching shell passed to its children while the
+            # job registered (TERM, KILL) ended the runner before it
+            # began, so the job ends as that stop says, as `kill` ends a
+            # job that has not begun.
+            ending = owned_task(self._end_unbegun(job, process.signal or 9))
+            held = await _hold_cancels(ending) or held
+            try:
                 ending.result()
-        finally:
-            _take_cancel(held)
+            except BaseException:
+                _raise_held(held)
+                raise
+        _take_cancel(held)
         return job
 
     async def load(self, job: JobHandle) -> None:

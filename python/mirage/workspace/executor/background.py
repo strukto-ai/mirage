@@ -901,6 +901,14 @@ async def handle_background(
         if handed is not None and decisions is not None
         else None
     )
+    entered = False
+
+    def revoke_unrun_grants(task: asyncio.Task[Any]) -> None:
+        if not entered and job_handed is not None and decisions is not None:
+            soon(
+                task.get_loop(),
+                decisions.revoke(session.session_id, job_handed),
+            )
 
     command = (
         get_redirects(left)[0]
@@ -921,6 +929,8 @@ async def handle_background(
     )
 
     async def _run_bg(job: JobHandle) -> tuple[IOResult, ExecutionNode]:
+        nonlocal entered
+        entered = True
         child_evaluation.frame.shell = None if in_place else job.process
         if job.process is not None:
             job.process.pipeline = piped
@@ -1094,11 +1104,13 @@ async def handle_background(
         if isinstance(exc, BlockingIOError):
             raise ExitSignal(FORK_FAILED_STATUS, stderr=FORK_FAILED) from exc
         raise
-    # A job killed before its runner starts never enters _run_bg, so its
-    # leases and its holds on readers also go when its task ends.
+    # A job stopped before its runner starts never enters _run_bg, so its
+    # leases, its holds on readers and its grants also go when its task
+    # ends.
     if job.process is not None:
         job.process.task.add_done_callback(release_job)
         job.process.task.add_done_callback(drop_unrun_holds)
+        job.process.task.add_done_callback(revoke_unrun_grants)
         bg_session.process_id = job.process.record.pid
     # `$!` is the program's own pid, once it has started and has one, and
     # a pipeline's the last stage's.

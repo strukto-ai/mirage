@@ -741,7 +741,9 @@ export async function handleBackground(
   const stopped = AbortSignal.any([killed, expiry.signal])
   childEvaluation.frame.abortSignal = stopped
   const cmdStrInner = left.text
+  let entered = false
   const runBg = async (job: JobHandle): Promise<[IOResult, ExecutionNode]> => {
+    entered = true
     childEvaluation.frame.shell = inPlace ? null : job.process
     if (job.process !== null) job.process.pipeline = piped
     // What the job writes stays in its console and goes where its shell
@@ -900,11 +902,16 @@ export async function handleBackground(
       traits: currentCaller().traits,
       ignores: ignoredSignals(session),
       // A job whose runner never begins skips runBg's finally, so its
-      // holds on readers go as its process ends.
-      ended: () =>
-        dropHolds().catch((err: unknown) => {
+      // holds on readers and its grants go as its process ends.
+      ended: async () => {
+        await dropHolds().catch((err: unknown) => {
           logger.debug?.(`job: dropping its holds on readers failed: ${String(err)}`)
-        }),
+        })
+        if (!entered && jobHanded !== null && decisions !== null)
+          await decisions.revoke(session.sessionId, jobHanded).catch((err: unknown) => {
+            logger.debug?.(`job: revoking its grants failed: ${String(err)}`)
+          })
+      },
     })
   } catch (err) {
     unfollow()
