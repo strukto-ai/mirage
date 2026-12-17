@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import re
 import subprocess
 import sys
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -84,10 +86,6 @@ stream = (
 transport = httpx.MockTransport(lambda request: httpx.Response(200, content=stream))
 client = httpx.AsyncClient(transport=transport)
 with (
-    patch.dict(
-        os.environ,
-        {"no_proxy": "*", "MIRAGE_DAEMON_URL": "http://127.0.0.1:8765"},
-    ),
     patch.object(DaemonClient, "ensure_running", lambda self, **kw: None),
     patch("mirage.cli.shell._has_input", return_value=False),
     patch.object(httpx, "AsyncClient", return_value=client),
@@ -290,8 +288,46 @@ def check_cli_sources() -> list[str]:
     return problems
 
 
+PROXY_ENV_KEYS = frozenset(
+    {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}
+)
+
+
+def isolated_cli_env(
+    home: Path, base: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """Build a hermetic subprocess environment for Python CLI probes.
+
+    Clears inherited ``MIRAGE_*`` settings, Click completion triggers, and
+    proxy variables, then points ``MIRAGE_HOME`` at an empty directory and
+    ``MIRAGE_DAEMON_URL`` at loopback with proxies bypassed.
+
+    Args:
+        home (Path): An empty temporary directory for ``MIRAGE_HOME``.
+        base (Mapping[str, str] | None): Starting environment; defaults to
+            ``os.environ``.
+
+    Returns:
+        dict[str, str]: Isolated environment variables for the probe process.
+    """
+    source = os.environ if base is None else base
+    env = {
+        key: value
+        for key, value in source.items()
+        if not key.startswith("MIRAGE_")
+        and not (key.startswith("_") and key.endswith("_COMPLETE"))
+        and key.lower() not in PROXY_ENV_KEYS
+    }
+    env["MIRAGE_HOME"] = str(home)
+    env["MIRAGE_DAEMON_URL"] = "http://127.0.0.1:8765"
+    env["no_proxy"] = "*"
+    return env
+
+
 def heavy_python_modules(
-    statement: str, heavy: tuple[str, ...] = PY_HEAVY
+    statement: str,
+    heavy: tuple[str, ...] = PY_HEAVY,
+    env: Mapping[str, str] | None = None,
 ) -> list[str]:
     """The heavy modules one python statement leaves loaded.
 
@@ -300,6 +336,8 @@ def heavy_python_modules(
     Args:
         statement (str): Python source to run, e.g. ``import x``.
         heavy (tuple[str, ...]): the module prefixes that count as heavy.
+        env (Mapping[str, str] | None): optional environment for the child
+            interpreter.
 
     Returns:
         list[str]: the loaded module names under a ``heavy`` prefix.
@@ -308,6 +346,7 @@ def heavy_python_modules(
     out = subprocess.run(
         [sys.executable, "-c", probe],
         cwd=ROOT / "python",
+        env=dict(env) if env is not None else None,
         capture_output=True,
         text=True,
         check=True,
@@ -326,14 +365,20 @@ def check_python_cli() -> list[str]:
     Returns:
         list[str]: one line per heavy module reached.
     """
-    problems = [
-        f"python {PY_CLI_ENTRY} loads {name}"
-        for name in heavy_python_modules(f"from {PY_CLI_ENTRY} import app")
-    ]
-    problems += [
-        f"python shell loads {name}"
-        for name in heavy_python_modules(PY_SHELL_PROBE, PY_VERB_HEAVY)
-    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        env = isolated_cli_env(Path(tmp))
+        problems = [
+            f"python {PY_CLI_ENTRY} loads {name}"
+            for name in heavy_python_modules(
+                f"from {PY_CLI_ENTRY} import app", env=env
+            )
+        ]
+        problems += [
+            f"python shell loads {name}"
+            for name in heavy_python_modules(
+                PY_SHELL_PROBE, PY_VERB_HEAVY, env=env
+            )
+        ]
     return problems
 
 
@@ -509,12 +554,43 @@ def selftest(tmp: Path) -> int:
         if shadowed != expected:
             failures += 1
             print(f"  barrel name {exported!r} -> {shadowed}, want {expected}")
+    clean_home = tmp / "clean_home"
+    clean_home.mkdir()
+    poisoned = {
+        "PATH": os.environ.get("PATH", ""),
+        "MIRAGE_HOME": str(tmp / "poisoned_home"),
+        "MIRAGE_CONTEXT": "missing-context",
+        "MIRAGE_TOKEN": "stale-token",
+        "MIRAGE_AUTH_TOKEN": "stale-auth-token",
+        "HTTP_PROXY": "http://127.0.0.1:1",
+        "NO_PROXY": "unrelated.local",
+        "_MIRAGE_COMPLETE": "complete_bash",
+    }
+    isolated = isolated_cli_env(clean_home, poisoned)
+    if (
+        isolated.get("MIRAGE_HOME") != str(clean_home)
+        or isolated.get("MIRAGE_DAEMON_URL") != "http://127.0.0.1:8765"
+        or isolated.get("no_proxy") != "*"
+        or any(
+            k in isolated
+            for k in (
+                "MIRAGE_CONTEXT",
+                "MIRAGE_TOKEN",
+                "MIRAGE_AUTH_TOKEN",
+                "HTTP_PROXY",
+                "NO_PROXY",
+                "_MIRAGE_COMPLETE",
+            )
+        )
+    ):
+        failures += 1
+        print(f"  isolated env kept polluted settings: {isolated!r}")
     total = (
         len(SELFTEST_IMPORTS)
         + len(SELFTEST_BARREL)
         + len(SELFTEST_PYTHON)
         + len(SELFTEST_PYTHON_VERB)
-        + 3
+        + 4
     )
     if failures:
         print(
