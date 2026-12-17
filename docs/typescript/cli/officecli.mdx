@@ -37,22 +37,9 @@ The [SKILL.md](/home/tools/shell#skill-md) an agent reads with `officecli` insta
   <Tab title="Rendered">
     **Commands**
 
-    officecli
+    Each line is a command, its subcommand count and their names. `<command> <subcommand> --help` shows a subcommand's flags.
 
-    Each entry is one subcommand's complete usage. `--help` shows the same options with longer descriptions.
-    `[ ]` optional · `(repeat)` give the flag once per value · `=v` default · `a|b` choices · `json` one quoted JSON value, its keys after the entry when the schema names them.
-    Flags are spelled exactly as shown; no abbreviations. Quote a value that contains spaces.
-
-    **officecli**
-    ```text
-    officecli help [format] [verb-or-element] [element] [--json] [--jsonl]
-      Show the OfficeCLI schema reference for docx, xlsx and pptx. format: docx, xlsx, pptx, a command, or all. verb-or-element: add, set, get, query, remove, or an element name. element: Element to inspect for the given verb. --json: Output as JSON (AI-friendly). --jsonl: Emit one JSON object per line for help all.
-    officecli create file [--force] [--json]
-      Create a blank Office document. file: Output file path (.docx, .xlsx, .pptx). --force: Overwrite an existing file. --json: Output as JSON (AI-friendly).
-    officecli raw file [part] [--start int] [--end int] [--cols str] [--json]
-      View raw XML of a document part. file: Office document path (required even with open/close mode). part: Document part or package XML path. --start: Start row number (Excel sheets only). --end: End row number (Excel sheets only). --cols: Column filter, comma-separated (Excel only). --json: Output as JSON (AI-friendly).
-    … 8 more subcommands left out of this excerpt
-    ```
+    officecli (11): help create raw get query set add remove move swap batch
   </Tab>
   <Tab title="Raw">
     ```markdown
@@ -63,20 +50,9 @@ The [SKILL.md](/home/tools/shell#skill-md) an agent reads with `officecli` insta
 
     # Commands
 
-    officecli
+    Each line is a command, its subcommand count and their names. `<command> <subcommand> --help` shows a subcommand's flags.
 
-    Each entry is one subcommand's complete usage. `--help` shows the same options with longer descriptions.
-    `[ ]` optional · `(repeat)` give the flag once per value · `=v` default · `a|b` choices · `json` one quoted JSON value, its keys after the entry when the schema names them.
-    Flags are spelled exactly as shown; no abbreviations. Quote a value that contains spaces.
-
-    ## officecli
-    officecli help [format] [verb-or-element] [element] [--json] [--jsonl]
-      Show the OfficeCLI schema reference for docx, xlsx and pptx. format: docx, xlsx, pptx, a command, or all. verb-or-element: add, set, get, query, remove, or an element name. element: Element to inspect for the given verb. --json: Output as JSON (AI-friendly). --jsonl: Emit one JSON object per line for help all.
-    officecli create file [--force] [--json]
-      Create a blank Office document. file: Output file path (.docx, .xlsx, .pptx). --force: Overwrite an existing file. --json: Output as JSON (AI-friendly).
-    officecli raw file [part] [--start int] [--end int] [--cols str] [--json]
-      View raw XML of a document part. file: Office document path (required even with open/close mode). part: Document part or package XML path. --start: Start row number (Excel sheets only). --end: End row number (Excel sheets only). --cols: Column filter, comma-separated (Excel only). --json: Output as JSON (AI-friendly).
-    … 8 more subcommands left out of this excerpt
+    officecli (11): help create raw get query set add remove move swap batch
     ```
   </Tab>
 </Tabs>

@@ -41,85 +41,25 @@ The [SKILL.md](/home/tools/shell#skill-md) an agent reads with `gh` installed.
 <div className="rounded-xl border border-gray-200 dark:border-gray-800 px-5 my-4">
 <Tabs>
   <Tab title="Rendered">
-    **Available commands**
+    **Commands**
 
-    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
+    Each line is a command, its subcommand count and their names. `<command> <subcommand> --help` shows a subcommand's flags.
 
-    **`gh`**
-
-    ```text
-    usage: gh [-h] {auth,help,version (--version),api,issue,pr,pr-artifact,repo,release,run,workflow,search,cache,gist,label,org,ruleset (rs),secret,variable} ...
-
-    GitHub CLI
-
-    commands:
-      auth                 Manage authentication
-      help                 Help about any command
-      version (--version)  Show the Mirage GitHub CLI implementation version
-      api                  Make an authenticated GitHub API request
-      issue                Manage issues
-      pr                   Manage pull requests
-      pr-artifact          Work with pull request artifacts (preview)
-      repo                 Manage repositories
-      release              Manage releases
-      run                  View workflow runs
-      workflow             Manage workflows
-      search               Search GitHub
-      cache                Manage GitHub Actions caches
-      gist                 Manage gists
-      label                Manage labels
-      org                  Manage organizations
-      ruleset (rs)         View info about repo rulesets
-      secret               Manage GitHub secrets
-      variable             Manage GitHub Actions variables
-
-    options:
-      -h, --help  Show this help and exit
-    ```
+    gh (19): auth help version api issue pr pr-artifact repo release run workflow search cache gist label org ruleset secret variable
   </Tab>
   <Tab title="Raw">
-    ````markdown
+    ```markdown
     ---
     name: workspace-commands
     description: The CLIs registered in this workspace and how to call them.
     ---
 
-    # Available commands
+    # Commands
 
-    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
+    Each line is a command, its subcommand count and their names. `<command> <subcommand> --help` shows a subcommand's flags.
 
-    ## `gh`
-
-    ```text
-    usage: gh [-h] {auth,help,version (--version),api,issue,pr,pr-artifact,repo,release,run,workflow,search,cache,gist,label,org,ruleset (rs),secret,variable} ...
-
-    GitHub CLI
-
-    commands:
-      auth                 Manage authentication
-      help                 Help about any command
-      version (--version)  Show the Mirage GitHub CLI implementation version
-      api                  Make an authenticated GitHub API request
-      issue                Manage issues
-      pr                   Manage pull requests
-      pr-artifact          Work with pull request artifacts (preview)
-      repo                 Manage repositories
-      release              Manage releases
-      run                  View workflow runs
-      workflow             Manage workflows
-      search               Search GitHub
-      cache                Manage GitHub Actions caches
-      gist                 Manage gists
-      label                Manage labels
-      org                  Manage organizations
-      ruleset (rs)         View info about repo rulesets
-      secret               Manage GitHub secrets
-      variable             Manage GitHub Actions variables
-
-    options:
-      -h, --help  Show this help and exit
+    gh (19): auth help version api issue pr pr-artifact repo release run workflow search cache gist label org ruleset secret variable
     ```
-    ````
   </Tab>
 </Tabs>
 </div>

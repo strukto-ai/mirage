@@ -35,59 +35,25 @@ The [SKILL.md](/home/tools/shell#skill-md) an agent reads with `ntn` installed.
 <div className="rounded-xl border border-gray-200 dark:border-gray-800 px-5 my-4">
 <Tabs>
   <Tab title="Rendered">
-    **Available commands**
+    **Commands**
 
-    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
+    Each line is a command, its subcommand count and their names. `<command> <subcommand> --help` shows a subcommand's flags.
 
-    **`ntn`**
-
-    ```text
-    Notion CLI (Beta)
-
-    Usage: ntn [OPTIONS] <COMMAND>
-
-    Commands:
-      api          Call the public Notion API (beta)
-      auth         Inspect authentication credentials
-      datasources  Manage data sources
-      files        Manage file uploads (beta)
-      pages        Manage pages
-      whoami       Show the authenticated Notion user
-
-    Options:
-      -h, --help  Show this help and exit
-    ```
+    ntn (6): api auth datasources files pages whoami
   </Tab>
   <Tab title="Raw">
-    ````markdown
+    ```markdown
     ---
     name: workspace-commands
     description: The CLIs registered in this workspace and how to call them.
     ---
 
-    # Available commands
+    # Commands
 
-    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
+    Each line is a command, its subcommand count and their names. `<command> <subcommand> --help` shows a subcommand's flags.
 
-    ## `ntn`
-
-    ```text
-    Notion CLI (Beta)
-
-    Usage: ntn [OPTIONS] <COMMAND>
-
-    Commands:
-      api          Call the public Notion API (beta)
-      auth         Inspect authentication credentials
-      datasources  Manage data sources
-      files        Manage file uploads (beta)
-      pages        Manage pages
-      whoami       Show the authenticated Notion user
-
-    Options:
-      -h, --help  Show this help and exit
+    ntn (6): api auth datasources files pages whoami
     ```
-    ````
   </Tab>
 </Tabs>
 </div>

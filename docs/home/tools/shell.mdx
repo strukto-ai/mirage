@@ -68,10 +68,10 @@ An operand that is not one JSON object exits 2 with `invalid JSON`,
 ## SKILL.md
 
 SKILL.md is one Markdown file that lists every command in the workspace
-and how to call each subcommand, so an agent can run one without reading
-its `--help` first. Mirage builds it from the live workspace and follows
-the session's [profile](/home/policy/overview): a command or subcommand
-the profile denies is never mentioned. Each CLI's reference shows its
+and its subcommands; the agent runs `<command> <subcommand> --help` for
+the flags of the one it calls. Mirage builds it from the live workspace
+and follows the session's [profile](/home/policy/overview): a command or
+subcommand the profile denies is never mentioned. Each CLI's reference shows its
 section, such as [Slack's](/python/cli/slack#skill-md); the mounted paths
 are in [VFS.md](/home/setup/vfs-md).
 
@@ -121,21 +121,18 @@ are in [VFS.md](/home/setup/vfs-md).
 - **A path**: the file appears in the workspace, read-only and always
   current, so the agent runs `cat /SKILL.md`.
 
-A command appears in one of two forms. When one line per subcommand can
-state its whole grammar, each line gives every flag with its value type
-(`str`, `int`, `num`, `path`, `json` or its choices), its default and
-whether it repeats, followed by the subcommand's description and the
-first sentence of each flag's help. A key at the top of the file explains
-the notation.
+A command appears in one of two forms. When each of its first-level
+subcommands answers `--help`, it takes one line: its name, how many
+subcommands it has, and their names. A key at the top of the file says
+how to read the lines.
 
 ```text
-notion API-post-search [--query str] [--sort json] [--page-size num=100]
-  Search by title. --query: The text that the API compares page and database titles against.
-  --sort {direction, timestamp}
+notion (3): API-post-search API-get-self API-retrieve-a-page
 ```
 
-Any other command, such as one that parses its own arguments or whose
-section would run past 8,000 characters, appears as its top-level
-`--help`, cut down to what the profile allows. A script with no spec
-shows only its description. Shell commands such as `ls` and `grep` are
-in VFS.md, not here.
+Any other command, such as one that parses its own arguments, whose top
+level takes options, or with a subcommand that would not answer `--help`
+(one built without it, or one the profile refuses while allowing a
+subcommand under it), appears as its `--help` pages, cut down to what the
+profile allows. A script with no spec shows only its description. Shell
+commands such as `ls` and `grep` are in VFS.md, not here.

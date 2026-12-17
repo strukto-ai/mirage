@@ -35,61 +35,25 @@ The [SKILL.md](/home/tools/shell#skill-md) an agent reads with `hf` installed.
 <div className="rounded-xl border border-gray-200 dark:border-gray-800 px-5 my-4">
 <Tabs>
   <Tab title="Rendered">
-    **Available commands**
+    **Commands**
 
-    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
+    Each line is a command, its subcommand count and their names. `<command> <subcommand> --help` shows a subcommand's flags.
 
-    **`hf`**
-
-    ```text
-    usage: hf [-h] {auth,repo,repo-files,download,upload,env,version} ...
-
-    hf command helpers
-
-    commands:
-      auth        Manage authentication (login, logout, etc.).
-      repo        Manage repos on the Hub.
-      repo-files  Manage files in a repo on the Hub.
-      download    Download files from the Hub
-      upload      Upload a file or a folder to the Hub. Recommended for single-commit uploads.
-      env         Print information about the environment.
-      version     Print information about the hf version.
-
-    options:
-      -h, --help  Show this help and exit
-    ```
+    hf (7): auth repo repo-files download upload env version
   </Tab>
   <Tab title="Raw">
-    ````markdown
+    ```markdown
     ---
     name: workspace-commands
     description: The CLIs registered in this workspace and how to call them.
     ---
 
-    # Available commands
+    # Commands
 
-    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
+    Each line is a command, its subcommand count and their names. `<command> <subcommand> --help` shows a subcommand's flags.
 
-    ## `hf`
-
-    ```text
-    usage: hf [-h] {auth,repo,repo-files,download,upload,env,version} ...
-
-    hf command helpers
-
-    commands:
-      auth        Manage authentication (login, logout, etc.).
-      repo        Manage repos on the Hub.
-      repo-files  Manage files in a repo on the Hub.
-      download    Download files from the Hub
-      upload      Upload a file or a folder to the Hub. Recommended for single-commit uploads.
-      env         Print information about the environment.
-      version     Print information about the hf version.
-
-    options:
-      -h, --help  Show this help and exit
+    hf (7): auth repo repo-files download upload env version
     ```
-    ````
   </Tab>
 </Tabs>
 </div>

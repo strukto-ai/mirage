@@ -48,7 +48,7 @@ POPPLER_EXIT = 99
 CLI_CONFIG_ENV = "MIRAGE_CLI_CONFIG"
 
 # The headings over the schemas a flag-mode and a JSON-mode leaf's help
-# ends with; /SKILL.md reads the keys of each JSON value from under them.
+# ends with.
 FLAG_SCHEMA_HEADING = "JSON options"
 JSON_SCHEMA_HEADING = "JSON arguments"
 

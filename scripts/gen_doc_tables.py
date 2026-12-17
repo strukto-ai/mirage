@@ -129,8 +129,6 @@ TOKEN = re.compile(
 CODE_SPAN = re.compile(r"(`+)(.+?)\1")
 FRONTMATTER = re.compile(r"\A---\n.*?\n---\n+", re.S)
 FENCE = re.compile(r"^`{3,}")
-# The subcommands a CLI page shows of its SKILL.md entries.
-EXCERPT = 3
 BOX = (
     '<div className="rounded-xl border border-gray-200 dark:border-gray-800 '
     'px-5 my-4">'
@@ -644,21 +642,15 @@ async def _vfs_md(name: str, config: dict[str, JsonValue]) -> str:
 
 
 def rendered(markdown: str) -> str:
-    """``markdown`` as a docs page shows it: no frontmatter, every heading
-    a bold line, so none joins the page's own outline, and a SKILL.md
-    CLI's entries one text block, so their lines stay apart.
+    """``markdown`` as a docs page shows it: no frontmatter, and every
+    heading a bold line, so none joins the page's own outline.
 
     Args:
         markdown (str): A VFS.md or SKILL.md.
     """
     lines: list[str] = []
     fence = 0
-    entry = False
-    skill = "\n# Commands\n" in markdown
     for line in FRONTMATTER.sub("", markdown).split("\n"):
-        if entry and not line:
-            lines.append("```")
-            entry = False
         run = FENCE.match(line)
         bare = line.strip()
         if not fence and run:
@@ -666,43 +658,7 @@ def rendered(markdown: str) -> str:
         elif fence and set(bare) == {"`"} and len(bare) >= fence:
             fence = 0
         elif not fence and line.startswith("#"):
-            entry = skill and re.fullmatch(r"## [^`\s]+", line) is not None
             line = f"**{line.lstrip('#').strip()}**"
-            if entry:
-                line += "\n```text"
-        lines.append(line)
-    if entry:
-        lines.append("```")
-    return "\n".join(lines)
-
-
-def excerpt(markdown: str) -> str:
-    """``markdown`` with each SKILL.md CLI's entries cut to the first
-    ``EXCERPT`` subcommands and a line counting the rest.
-
-    Args:
-        markdown (str): A SKILL.md.
-    """
-    lines: list[str] = []
-    entry = False
-    shown = hidden = 0
-    for line in markdown.split("\n"):
-        if entry and not line:
-            if hidden:
-                noun = "subcommand" if hidden == 1 else "subcommands"
-                lines.append(
-                    f"… {hidden} more {noun} left out of this excerpt"
-                )
-            entry = False
-        if entry:
-            shown += not line.startswith("  ")
-            if shown > EXCERPT:
-                hidden += not line.startswith("  ")
-                continue
-        elif "\n# Commands\n" in markdown and re.fullmatch(
-            r"## [^`\s]+", line
-        ):
-            entry, shown, hidden = True, 0, 0
         lines.append(line)
     return "\n".join(lines)
 
@@ -780,14 +736,13 @@ async def _skill_md(name: str) -> str:
 
 def skill_md(name: str, omit: frozenset[str] = frozenset()) -> Rendered:
     """Render the SKILL.md a workspace with only ``name`` installed
-    answers, its entries cut to an excerpt, rendered and raw, one tab
-    each.
+    answers, rendered and raw, one tab each.
 
     Args:
         name (str): The bundled CLI.
         omit (frozenset[str]): Nothing can be left out of a document.
     """
-    markdown = excerpt(asyncio.run(_skill_md(name)))
+    markdown = asyncio.run(_skill_md(name))
     return Rendered(tabs(markdown.rstrip("\n")), [], sorted(omit))
 
 
@@ -908,18 +863,6 @@ def selftest() -> None:
     document = "---\nname: x\n---\n\n# T\n\n```text\n# kept\n```\n\n## S"
     assert rendered(document) == "**T**\n\n```text\n# kept\n```\n\n**S**"
     assert tabs(document).count("    # kept") == 2
-    entries = "".join(f"x v{i}\n  Do {i}.\n" for i in range(5))
-    assert excerpt(f"---\n---\n\n# Commands\n\n## x\n{entries}\n") == (
-        "---\n---\n\n# Commands\n\n## x\n"
-        "x v0\n  Do 0.\nx v1\n  Do 1.\nx v2\n  Do 2.\n"
-        "… 2 more subcommands left out of this excerpt\n\n"
-    )
-    skill = (
-        "---\nname: x\n---\n\n# Commands\n\nx\n\n## x\nx run\n  Run.\n\n## `y`"
-    )
-    assert rendered(skill) == (
-        "**Commands**\n\nx\n\n**x**\n```text\nx run\n  Run.\n```\n\n**`y`**"
-    )
     table = "| `/<path>` | `gcal`, write |\n| `/<path>` | write |"
     assert MODE_CELL.sub(r"\1`<mode>` |", table, count=1) == (
         "| `/<path>` | `gcal`, `<mode>` |\n| `/<path>` | write |"

@@ -62,17 +62,8 @@ ASKS = (
 WALKS = ("grep -r", "find", "du")
 REFUSED = ("tar -c", "cp -r", "rm -r")
 
-# The longest a CLI's section of entries, heading included, may run in
-# /SKILL.md, in characters; a CLI past it keeps its help page.
-ENTRY_LIMIT = 8000
-
-# The key /SKILL.md gives before the entries.
-ENTRY_KEY = (
-    "Each entry is one subcommand's complete usage. `--help` shows the "
-    "same options with longer descriptions.\n"
-    "`[ ]` optional · `(repeat)` give the flag once per value · `=v` "
-    "default · `a|b` choices · `json` one quoted JSON value, its keys "
-    "after the entry when the schema names them.\n"
-    "Flags are spelled exactly as shown; no abbreviations. Quote a value "
-    "that contains spaces."
+# The key /SKILL.md gives before its index lines.
+INDEX_KEY = (
+    "Each line is a command, its subcommand count and their names. "
+    "`<command> <subcommand> --help` shows a subcommand's flags."
 )

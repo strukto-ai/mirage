@@ -31,8 +31,7 @@ import { GDocsVFS } from '../../vfs/gdocs/gdocs.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { SharePointVFS } from '../../vfs/sharepoint/sharepoint.ts'
 import { Workspace } from '../workspace/workspace.ts'
-import { CHANGES, ENTRY_KEY, ENTRY_LIMIT } from './constants.ts'
-import { entryOf, leaves } from './entry.ts'
+import { CHANGES, INDEX_KEY } from './constants.ts'
 import { buildCli } from '../../commands/cli/mcp/build.ts'
 import type { MCPTool } from '../../commands/cli/mcp/types.ts'
 
@@ -599,6 +598,29 @@ describe('vfsMd', () => {
   })
 })
 
+const HEAD =
+  '---\nname: workspace-commands\ndescription: The CLIs registered in this workspace and how to call them.\n---\n\n'
+
+function drive(): CLI {
+  return new CLI({
+    spec: new CommandSpec({
+      name: 'drv',
+      subcommands: [
+        new CommandSpec({
+          name: 'files',
+          subcommands: [new CommandSpec({ name: 'list' }), new CommandSpec({ name: 'delete' })],
+        }),
+        new CommandSpec({ name: 'about' }),
+      ],
+    }),
+    handlers: {
+      'files list': new CLIHandler({ fn: () => null }),
+      'files delete': new CLIHandler({ fn: () => null }),
+      about: new CLIHandler({ fn: () => null }),
+    },
+  })
+}
+
 describe('skillMd', () => {
   it('lists the CLIs the profile allows', async () => {
     const ws = new Workspace(
@@ -609,21 +631,149 @@ describe('skillMd', () => {
       ws.registerCli(
         name,
         new CLI({
-          spec: new CommandSpec({ name }),
-          handlers: { '': new CLIHandler({ fn: () => null }) },
+          spec: new CommandSpec({
+            name,
+            subcommands: [new CommandSpec({ name: 'a' }), new CommandSpec({ name: 'b' })],
+          }),
+          handlers: {
+            a: new CLIHandler({ fn: () => null }),
+            b: new CLIHandler({ fn: () => null }),
+          },
         }),
       )
-    expect(await ws.skillMd()).toBe(
-      '---\nname: workspace-commands\ndescription: The CLIs registered in this workspace and how to call them.\n---\n\n' +
-        `# Commands\n\nshown\n\n${ENTRY_KEY}\n\n## shown\nshown\n`,
-    )
+    expect(await ws.skillMd()).toBe(HEAD + `# Commands\n\n${INDEX_KEY}\n\nshown (2): a b\n`)
   })
 
-  it('keeps every page as before when no CLI has entries', async () => {
+  it('lists a nested CLI by its first level', async () => {
+    const ws = new Workspace({ '/': [new RAMVFS(), MountMode.WRITE] })
+    ws.registerCli('drv', drive())
+    expect(await ws.skillMd()).toMatch(/\n\ndrv \(2\): files about\n$/)
+    expect((await ws.shell('drv files --help')).exitCode).toBe(0)
+  })
+
+  it('lists only a first level leading to an allowed leaf', async () => {
+    const ws = new Workspace(
+      { '/': [new RAMVFS(), MountMode.WRITE] },
+      { profiles: { default: SessionProfile({ commands: { drv: { about: 'deny' } } }) } },
+    )
+    ws.registerCli('drv', drive())
+    expect(await ws.skillMd()).toMatch(/\n\ndrv \(1\): files\n$/)
+  })
+
+  it('lists a first level with any allowed leaf under it', async () => {
+    const ws = new Workspace(
+      { '/': [new RAMVFS(), MountMode.WRITE] },
+      {
+        profiles: {
+          default: SessionProfile({ commands: { drv: { files: { delete: 'deny' } } } }),
+        },
+      },
+    )
+    ws.registerCli('drv', drive())
+    expect(await ws.skillMd()).toMatch(/\n\ndrv \(2\): files about\n$/)
+  })
+
+  it('indexes a leaf the profile allows, whose --help answers', async () => {
+    const ws = new Workspace(
+      { '/': [new RAMVFS(), MountMode.WRITE] },
+      {
+        profiles: {
+          default: SessionProfile({ commands: { '*': 'deny', drv: { about: 'allow' } } }),
+        },
+      },
+    )
+    ws.registerCli('drv', drive())
+    expect(await ws.skillMd()).toMatch(/\n\ndrv \(1\): about\n$/)
+    expect((await ws.shell('drv about --help')).exitCode).toBe(0)
+  })
+
+  it('keeps the pages where a listed name refuses --help', async () => {
+    const ws = new Workspace(
+      { '/': [new RAMVFS(), MountMode.WRITE] },
+      {
+        profiles: {
+          default: SessionProfile({ commands: { '*': 'deny', drv: { files: { list: 'allow' } } } }),
+        },
+      },
+    )
+    ws.registerCli('drv', drive())
+    const skill = await ws.skillMd()
+    expect((await ws.shell('drv files --help')).exitCode).not.toBe(0)
+    expect(skill).toContain('# Available commands')
+    expect(skill).toContain('## `drv files list`')
+    expect(skill).not.toContain('delete')
+    expect(skill).not.toContain('about')
+  })
+
+  it('keeps the pages of a CLI with a child that takes no --help', async () => {
+    const ws = new Workspace({ '/': [new RAMVFS(), MountMode.WRITE] })
+    ws.registerCli(
+      'tool',
+      new CLI({
+        spec: new CommandSpec({
+          name: 'tool',
+          subcommands: [
+            new CommandSpec({ name: 'raw', addHelp: false }),
+            new CommandSpec({ name: 'plain' }),
+          ],
+        }),
+        handlers: {
+          raw: new CLIHandler({ fn: () => null }),
+          plain: new CLIHandler({ fn: () => null }),
+        },
+      }),
+    )
+    const skill = await ws.skillMd()
+    expect(skill).toContain('# Available commands')
+    expect(skill).toContain('## `tool raw`')
+    expect(skill).not.toContain('tool (')
+  })
+
+  it('keeps the pages where the profile refuses --help', async () => {
+    const ws = new Workspace(
+      { '/': [new RAMVFS(), MountMode.WRITE] },
+      { profiles: { default: SessionProfile({ commands: { drv: { about: { '-*': 'deny' } } } }) } },
+    )
+    ws.registerCli('drv', drive())
+    expect((await ws.shell('drv about --help')).exitCode).not.toBe(0)
+    const skill = await ws.skillMd()
+    expect(skill).toContain('## `drv about`')
+    expect(skill).not.toContain('drv (')
+  })
+
+  it('keeps the pages where a deeper subcommand takes no --help', async () => {
+    const ws = new Workspace({ '/': [new RAMVFS(), MountMode.WRITE] })
+    ws.registerCli(
+      'tool',
+      new CLI({
+        spec: new CommandSpec({
+          name: 'tool',
+          subcommands: [
+            new CommandSpec({
+              name: 'group',
+              subcommands: [
+                new CommandSpec({ name: 'raw', addHelp: false }),
+                new CommandSpec({ name: 'plain' }),
+              ],
+            }),
+          ],
+        }),
+        handlers: {
+          'group raw': new CLIHandler({ fn: () => null }),
+          'group plain': new CLIHandler({ fn: () => null }),
+        },
+      }),
+    )
+    const skill = await ws.skillMd()
+    expect(skill).toContain('## `tool group raw`')
+    expect(skill).not.toContain('tool (')
+  })
+
+  it('keeps the page of a CLI whose root takes options', async () => {
     const ws = new Workspace({ '/': [new RAMVFS(), MountMode.WRITE] })
     ws.registerCli('tool', TOOL)
     expect(await ws.skillMd()).toBe(
-      '---\nname: workspace-commands\ndescription: The CLIs registered in this workspace and how to call them.\n---\n\n' +
+      HEAD +
         '# Available commands\n\n' +
         'These commands are registered with this shell; `--help` after a command or subcommand shows its usage.\n\n' +
         '## `tool`\n\n```text\nusage: tool --token TOKEN [-h] {run} ...\n\n' +
@@ -632,7 +782,7 @@ describe('skillMd', () => {
     )
   })
 
-  it('gives entries beside the pages of other CLIs', async () => {
+  it('gives index lines beside the pages of other CLIs', async () => {
     const ws = new Workspace(
       { '/': [new RAMVFS(), MountMode.WRITE] },
       {
@@ -641,28 +791,23 @@ describe('skillMd', () => {
         },
       },
     )
-    ws.registerCli('fx', flagsCli(2), { url: 'http://x/mcp' })
+    ws.registerCli('fx', flagsCli(3), { url: 'http://x/mcp' })
     ws.registerCli('tool', TOOL)
-    const skill = await ws.skillMd()
-    const at = skill.indexOf('\n\n## fx\n')
-    expect(skill.slice(0, at)).toMatch(new RegExp(`# Commands\\n\\nfx · tool\\n\\n`))
-    expect(skill.slice(0, at).endsWith(ENTRY_KEY)).toBe(true)
-    expect(skill.slice(at + 8)).toMatch(
-      /^fx issue-action-0 \[--field-0 str\] \[--field-1 str\] \[--field-2 str\] \[--field-3 str\] \[--field-4 str\] \[--field-5 str\]\n {2}Do action 0 on an issue\. --field-0: The 0th field of the issue, as the API spells it\./,
+    expect(await ws.skillMd()).toContain(
+      `# Commands\n\n${INDEX_KEY}\n\n` +
+        'fx (2): issue-action-0 issue-action-2\n\n' +
+        '## `tool`\n\n```text\nusage: tool',
     )
-    expect(skill).not.toContain('issue-action-1')
-    expect(skill).toContain('\n\n## `tool`\n\n```text\nusage: tool')
   })
 
-  it('keeps the page of a CLI past the entry limit', async () => {
-    const cli = flagsCli(60)
-    const entries = [...leaves(cli.spec)].map(([path, leaf]) => entryOf(['fx', ...path], leaf))
-    expect(entries.join('\n').length).toBeGreaterThan(ENTRY_LIMIT)
+  it('gives a CLI one line however many tools it has', async () => {
     const ws = new Workspace({ '/': [new RAMVFS(), MountMode.WRITE] })
-    ws.registerCli('fx', cli, { url: 'http://x/mcp' })
+    ws.registerCli('fx', flagsCli(200), { url: 'http://x/mcp' })
     const skill = await ws.skillMd()
-    expect(skill).toContain('# Available commands')
-    expect(skill).toContain('## `fx`\n')
+    expect(skill.trimEnd().split('\n').at(-1)).toMatch(
+      /^fx \(200\): issue-action-0 issue-action-1 /,
+    )
+    expect(skill).not.toContain('--field-0')
   })
 
   it('keeps the path to an allowed leaf', async () => {

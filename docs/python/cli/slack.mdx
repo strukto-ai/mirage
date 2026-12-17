@@ -37,22 +37,9 @@ The [SKILL.md](/home/tools/shell#skill-md) an agent reads with `slack` installed
   <Tab title="Rendered">
     **Commands**
 
-    slack
+    Each line is a command, its subcommand count and their names. `<command> <subcommand> --help` shows a subcommand's flags.
 
-    Each entry is one subcommand's complete usage. `--help` shows the same options with longer descriptions.
-    `[ ]` optional · `(repeat)` give the flag once per value · `=v` default · `a|b` choices · `json` one quoted JSON value, its keys after the entry when the schema names them.
-    Flags are spelled exactly as shown; no abbreviations. Quote a value that contains spaces.
-
-    **slack**
-    ```text
-    slack send-message --channel str --text str [--thread-ts str] [--reply-broadcast]
-      Post a message to a channel or thread. --thread-ts: Reply in this thread. --reply-broadcast: Also show the thread reply in the channel.
-    slack edit-message --channel str --ts str --text str
-      Replace the text of a message.
-    slack delete-message --channel str --ts str
-      Delete a message.
-    … 17 more subcommands left out of this excerpt
-    ```
+    slack (20): send-message edit-message delete-message upload-file read-messages open-conversation list-channels schedule-message list-scheduled-messages delete-scheduled-message react reactions pin-message unpin-message list-pins member-info list-members list-files emoji-list search
   </Tab>
   <Tab title="Raw">
     ```markdown
@@ -63,20 +50,9 @@ The [SKILL.md](/home/tools/shell#skill-md) an agent reads with `slack` installed
 
     # Commands
 
-    slack
+    Each line is a command, its subcommand count and their names. `<command> <subcommand> --help` shows a subcommand's flags.
 
-    Each entry is one subcommand's complete usage. `--help` shows the same options with longer descriptions.
-    `[ ]` optional · `(repeat)` give the flag once per value · `=v` default · `a|b` choices · `json` one quoted JSON value, its keys after the entry when the schema names them.
-    Flags are spelled exactly as shown; no abbreviations. Quote a value that contains spaces.
-
-    ## slack
-    slack send-message --channel str --text str [--thread-ts str] [--reply-broadcast]
-      Post a message to a channel or thread. --thread-ts: Reply in this thread. --reply-broadcast: Also show the thread reply in the channel.
-    slack edit-message --channel str --ts str --text str
-      Replace the text of a message.
-    slack delete-message --channel str --ts str
-      Delete a message.
-    … 17 more subcommands left out of this excerpt
+    slack (20): send-message edit-message delete-message upload-file read-messages open-conversation list-channels schedule-message list-scheduled-messages delete-scheduled-message react reactions pin-message unpin-message list-pins member-info list-members list-files emoji-list search
     ```
   </Tab>
 </Tabs>

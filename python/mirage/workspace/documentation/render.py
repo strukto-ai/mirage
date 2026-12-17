@@ -29,17 +29,11 @@ from mirage.utils.hidden import is_glob, path_visible
 from mirage.workspace.documentation.constants import (
     ASKS,
     CHANGES,
-    ENTRY_KEY,
-    ENTRY_LIMIT,
+    INDEX_KEY,
     INTRO,
     READS,
     REFUSED,
     WALKS,
-)
-from mirage.workspace.documentation.entry import (
-    entry_of,
-    expressible,
-    leaves,
 )
 from mirage.workspace.documentation.types import Change
 from mirage.workspace.executor.command.reading import read_line
@@ -691,8 +685,8 @@ def cli_pages(
     it or leads to a descendant it allows, so a group's own options stay
     documented; a page lists only the children leading to an allowed
     one. A node the profile allows answers ``--help`` for what is under
-    it, so it stops there, but for a child built with no ``--help``,
-    which keeps its page.
+    it, so it stops there, but for a child whose ``--help`` would not
+    answer (``answers_help``), which keeps its page.
 
     Args:
         head (str): the CLI's installed name.
@@ -722,36 +716,100 @@ def cli_pages(
         ).rstrip()
         pages.append(f"## `{name}`\n\n{fenced(help_text, 'text')}")
     for child, found in children:
-        pages.extend(found[1:] if helps and child.add_help else found)
+        skip = helps and answers_help(
+            (*words, child.name), child, session, registry
+        )
+        pages.extend(found[1:] if skip else found)
     return pages
 
 
-def cli_entries(
-    head: str,
+def answers_help(
+    words: tuple[str, ...],
     node: CommandSpec,
     session: SessionState,
     registry: MountRegistry,
-) -> list[str]:
-    """The entries of the subcommands of one CLI the profile lets run.
+) -> bool:
+    """Whether ``<words> --help`` shows ``node``'s help page: it is built
+    with help and the profile lets that line run, flags read as
+    execution reads them.
 
     Args:
-        head (str): the CLI's installed name.
-        node (CommandSpec): the CLI's root.
+        words (tuple[str, ...]): the CLI's name and the verbs to ``node``.
+        node (CommandSpec): the subcommand.
         session (SessionState): the session the skill is for.
         registry (MountRegistry): the workspace's live CLI registry.
     """
-    return [
-        entry_of((head, *path), leaf)
-        for path, leaf in leaves(node)
-        if allowed(session, registry, session.cwd, (head, *path), node=True)
-    ]
+    return node.add_help and allowed(
+        session, registry, session.cwd, (*words, "--help")
+    )
+
+
+def help_route(
+    words: tuple[str, ...],
+    node: CommandSpec,
+    session: SessionState,
+    registry: MountRegistry,
+) -> bool | None:
+    """Whether ``node`` leads to a subcommand the profile lets run; None
+    when ``--help`` would not answer on the way to one: at ``node`` or at
+    a subcommand under it.
+
+    Args:
+        words (tuple[str, ...]): the CLI's name and the verbs to ``node``.
+        node (CommandSpec): the subcommand.
+        session (SessionState): the session the skill is for.
+        registry (MountRegistry): the workspace's live CLI registry.
+    """
+    if not node.subcommands:
+        if not allowed(session, registry, session.cwd, words, node=True):
+            return False
+    else:
+        found = [
+            help_route((*words, child.name), child, session, registry)
+            for child in node.subcommands
+        ]
+        if None in found:
+            return None
+        if not any(found):
+            return False
+    return True if answers_help(words, node, session, registry) else None
+
+
+def cli_index(
+    head: str,
+    spec: CommandSpec,
+    session: SessionState,
+    registry: MountRegistry,
+) -> list[str] | None:
+    """The first-level subcommands of one CLI that lead to one the
+    profile lets run, for its index line, empty when none does; None
+    when the CLI keeps its help pages instead: its root runs (a program
+    parsing its own arguments among them) or takes options of its own,
+    or ``--help`` would not answer on the way to a subcommand it lists.
+
+    Args:
+        head (str): the CLI's installed name.
+        spec (CommandSpec): the CLI's root.
+        session (SessionState): the session the skill is for.
+        registry (MountRegistry): the workspace's live CLI registry.
+    """
+    if spec.arguments or not spec.subcommands:
+        return None
+    names: list[str] = []
+    for child in spec.subcommands:
+        found = help_route((head, child.name), child, session, registry)
+        if found is None:
+            return None
+        if found:
+            names.append(child.name)
+    return names
 
 
 def skill_md(registry: MountRegistry, session: SessionState) -> str:
     """Render the skill: the registered CLIs the session's profile lets
-    it run, from their specs. A CLI one line per subcommand states in
-    full, within ``ENTRY_LIMIT``, gets those entries; any other keeps its
-    help pages.
+    it run, from their specs. A CLI whose first-level subcommands each
+    answer ``--help`` gets one line naming them; any other keeps its help
+    pages.
 
     Args:
         registry (MountRegistry): the workspace's live CLI registry.
@@ -761,19 +819,15 @@ def skill_md(registry: MountRegistry, session: SessionState) -> str:
         "---\nname: workspace-commands\ndescription: The CLIs registered "
         "in this workspace and how to call them.\n---"
     )
-    names: list[str] = []
+    lines: list[str] = []
     sections: list[str] = []
-    entries = False
     for head, install in sorted(registry.tools.items().items()):
         spec = install.cli.spec
-        if expressible(install.cli):
-            found = cli_entries(head, spec, session, registry)
-            section = "\n".join((f"## {head}", *found))
-            if found and len(section) <= ENTRY_LIMIT:
-                names.append(head)
-                sections.append(section)
-                entries = True
-                continue
+        names = cli_index(head, spec, session, registry)
+        if names is not None:
+            if names:
+                lines.append(f"{head} ({len(names)}): {' '.join(names)}")
+            continue
         pages = cli_pages(head, spec, spec.usage_style, session, registry)
         if not pages:
             continue
@@ -782,10 +836,9 @@ def skill_md(registry: MountRegistry, session: SessionState) -> str:
                 "This program parses its own arguments; "
                 "only its registered description is available here."
             )
-        names.append(head)
         sections.append("\n\n".join(pages))
-    if entries:
-        parts = [front, "# Commands", " · ".join(names), ENTRY_KEY]
+    if lines:
+        parts = [front, "# Commands", INDEX_KEY, "\n".join(lines)]
     elif sections:
         parts = [
             front,

@@ -27,8 +27,7 @@ import type { MountRegistry } from '../mount/registry.ts'
 import { readLine } from '../executor/command/reading.ts'
 import { unlistedService } from '../node/admission.ts'
 import type { SessionState } from '../session/session.ts'
-import { ASKS, CHANGES, ENTRY_KEY, ENTRY_LIMIT, INTRO, READS, REFUSED, WALKS } from './constants.ts'
-import { entryOf, expressible, leaves } from './entry.ts'
+import { ASKS, CHANGES, INDEX_KEY, INTRO, READS, REFUSED, WALKS } from './constants.ts'
 import type { Change } from './types.ts'
 import { lineFacts } from '../lookup/index.ts'
 import { rstripSlash } from '../../utils/slash.ts'
@@ -515,7 +514,7 @@ export function vfsMd(registry: MountRegistry, session: SessionState): string {
  * descendant it allows, so a group's own options stay documented; a page lists
  * only the children leading to an allowed one. A node the profile allows
  * answers `--help` for what is under it, so it stops there, but for a child
- * built with no `--help`, which keeps its page.
+ * whose `--help` would not answer (`answersHelp`), which keeps its page.
  */
 export function cliPages(
   head: string,
@@ -542,52 +541,92 @@ export function cliPages(
     const text = nodeHelp(name, new Spec({ ...init, subcommands: kept }), style).trimEnd()
     pages.push(`## \`${name}\`\n\n${fenced(text, 'text')}`)
   }
-  for (const [child, found] of children)
-    pages.push(...(helps && child.addHelp ? found.slice(1) : found))
+  for (const [child, found] of children) {
+    const skip = helps && answersHelp([...words, child.name], child, session, registry)
+    pages.push(...(skip ? found.slice(1) : found))
+  }
   return pages
 }
 
-/** The entries of the subcommands of one CLI the profile lets run. */
-function cliEntries(
-  head: string,
+/**
+ * Whether `<words> --help` shows `node`'s help page: it is built with help
+ * and the profile lets that line run, flags read as execution reads them.
+ * Mirrors Python's `answers_help`.
+ */
+function answersHelp(
+  words: readonly string[],
   node: CommandSpec,
   session: SessionState,
   registry: MountRegistry,
-): string[] {
-  const found: string[] = []
-  for (const [path, leaf] of leaves(node)) {
-    const words = [head, ...path]
-    if (allowed(session, registry, session.cwd, words, false, true))
-      found.push(entryOf(words, leaf))
+): boolean {
+  return node.addHelp && allowed(session, registry, session.cwd, [...words, '--help'])
+}
+
+/**
+ * Whether `node` leads to a subcommand the profile lets run; null when
+ * `--help` would not answer on the way to one: at `node` or at a subcommand
+ * under it. Mirrors Python's `help_route`.
+ */
+function helpRoute(
+  words: readonly string[],
+  node: CommandSpec,
+  session: SessionState,
+  registry: MountRegistry,
+): boolean | null {
+  if (node.subcommands.length === 0) {
+    if (!allowed(session, registry, session.cwd, words, false, true)) return false
+  } else {
+    const found = node.subcommands.map((child) =>
+      helpRoute([...words, child.name], child, session, registry),
+    )
+    if (found.includes(null)) return null
+    if (!found.includes(true)) return false
   }
-  return found
+  return answersHelp(words, node, session, registry) ? true : null
+}
+
+/**
+ * The first-level subcommands of one CLI that lead to one the profile lets
+ * run, for its index line, empty when none does; null when the CLI keeps its
+ * help pages instead: its root runs (a program parsing its own arguments
+ * among them) or takes options of its own, or `--help` would not answer on
+ * the way to a subcommand it lists. Mirrors Python's `cli_index`.
+ */
+function cliIndex(
+  head: string,
+  spec: CommandSpec,
+  session: SessionState,
+  registry: MountRegistry,
+): string[] | null {
+  if (spec.arguments.length > 0 || spec.subcommands.length === 0) return null
+  const names: string[] = []
+  for (const child of spec.subcommands) {
+    const found = helpRoute([head, child.name], child, session, registry)
+    if (found === null) return null
+    if (found) names.push(child.name)
+  }
+  return names
 }
 
 /**
  * Render the skill: the registered CLIs the session's profile lets it run,
- * from their specs. A CLI one line per subcommand states in full, within
- * `ENTRY_LIMIT`, gets those entries; any other keeps its help pages.
- * Mirrors Python's `skill_md`.
+ * from their specs. A CLI whose first-level subcommands each answer `--help`
+ * gets one line naming them; any other keeps its help pages. Mirrors
+ * Python's `skill_md`.
  */
 export function skillMd(registry: MountRegistry, session: SessionState): string {
   const front =
     '---\nname: workspace-commands\ndescription: The CLIs registered in this workspace and how to call them.\n---'
-  const names: string[] = []
+  const lines: string[] = []
   const sections: string[] = []
-  let entries = false
   for (const [head, install] of [...registry.tools.items()].sort(([a], [b]) =>
     compareCodePoints(a, b),
   )) {
     const spec = install.cli.spec
-    if (expressible(install.cli)) {
-      const found = cliEntries(head, spec, session, registry)
-      const section = [`## ${head}`, ...found].join('\n')
-      if (found.length > 0 && Array.from(section).length <= ENTRY_LIMIT) {
-        names.push(head)
-        sections.push(section)
-        entries = true
-        continue
-      }
+    const names = cliIndex(head, spec, session, registry)
+    if (names !== null) {
+      if (names.length > 0) lines.push(`${head} (${String(names.length)}): ${names.join(' ')}`)
+      continue
     }
     const pages = cliPages(head, spec, spec.usageStyle, session, registry)
     if (pages.length === 0) continue
@@ -595,11 +634,10 @@ export function skillMd(registry: MountRegistry, session: SessionState): string 
       pages.push(
         'This program parses its own arguments; only its registered description is available here.',
       )
-    names.push(head)
     sections.push(pages.join('\n\n'))
   }
   let parts: string[]
-  if (entries) parts = [front, '# Commands', names.join(' · '), ENTRY_KEY]
+  if (lines.length > 0) parts = [front, '# Commands', INDEX_KEY, lines.join('\n')]
   else if (sections.length > 0)
     parts = [
       front,
