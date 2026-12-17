@@ -14,7 +14,6 @@
 
 import { GENERAL_COMMANDS } from '../../commands/builtin/general/index.ts'
 import { GENERIC_COMMANDS } from '../../commands/builtin/generic_bind/factory.ts'
-import type { CLI } from '../../commands/cli/types.ts'
 import { nodeHelp, ownsArgv } from '../../commands/cli/walk.ts'
 import type { CommandSpec, CommandSpecInit, UsageStyle } from '../../commands/spec/types.ts'
 import { effectivePathMode } from '../../context/session_context.ts'
@@ -29,7 +28,6 @@ import { readLine } from '../executor/command/reading.ts'
 import { unlistedService } from '../node/admission.ts'
 import type { SessionState } from '../session/session.ts'
 import { ASKS, CHANGES, INDEX_KEY, INTRO, READS, REFUSED, WALKS } from './constants.ts'
-import { leaves } from './entry.ts'
 import type { Change } from './types.ts'
 import { lineFacts } from '../lookup/index.ts'
 import { rstripSlash } from '../../utils/slash.ts'
@@ -548,32 +546,50 @@ export function cliPages(
   return pages
 }
 
-/** The entries of the subcommands of one CLI the profile lets run. */
+/**
+ * Whether `node` leads to a subcommand the profile lets run; null when
+ * `--help` would not answer on the way to one: at `node` or at a subcommand
+ * under it, which has none or the profile refuses. Mirrors Python's
+ * `help_route`.
+ */
+function helpRoute(
+  words: readonly string[],
+  node: CommandSpec,
+  session: SessionState,
+  registry: MountRegistry,
+): boolean | null {
+  if (node.subcommands.length === 0) {
+    if (!allowed(session, registry, session.cwd, words, false, true)) return false
+    return node.addHelp ? true : null
+  }
+  const found = node.subcommands.map((child) =>
+    helpRoute([...words, child.name], child, session, registry),
+  )
+  if (found.includes(null)) return null
+  if (!found.includes(true)) return false
+  const answers = node.addHelp && allowed(session, registry, session.cwd, words, false, true)
+  return answers ? true : null
+}
+
 /**
  * The first-level subcommands of one CLI that lead to one the profile lets
- * run, for its index line; null when the CLI keeps its help pages instead: it
- * parses its own arguments, its root runs or takes options of its own, or a
- * listed subcommand would not answer `--help`. Mirrors Python's `cli_index`.
+ * run, for its index line, empty when none does; null when the CLI keeps its
+ * help pages instead: its root runs (a program parsing its own arguments
+ * among them) or takes options of its own, or `--help` would not answer on
+ * the way to a subcommand it lists. Mirrors Python's `cli_index`.
  */
 function cliIndex(
   head: string,
-  cli: CLI,
+  spec: CommandSpec,
   session: SessionState,
   registry: MountRegistry,
 ): string[] | null {
-  const spec = cli.spec
-  if (ownsArgv(cli) || spec.arguments.length > 0 || spec.subcommands.length === 0) return null
+  if (spec.arguments.length > 0 || spec.subcommands.length === 0) return null
   const names: string[] = []
   for (const child of spec.subcommands) {
-    const words = [head, child.name]
-    if (
-      ![...leaves(child)].some(([path]) =>
-        allowed(session, registry, session.cwd, [...words, ...path], false, true),
-      )
-    )
-      continue
-    if (!child.addHelp || !allowed(session, registry, session.cwd, words, false, true)) return null
-    names.push(child.name)
+    const found = helpRoute([head, child.name], child, session, registry)
+    if (found === null) return null
+    if (found) names.push(child.name)
   }
   return names
 }
@@ -592,12 +608,12 @@ export function skillMd(registry: MountRegistry, session: SessionState): string 
   for (const [head, install] of [...registry.tools.items()].sort(([a], [b]) =>
     compareCodePoints(a, b),
   )) {
-    const names = cliIndex(head, install.cli, session, registry)
+    const spec = install.cli.spec
+    const names = cliIndex(head, spec, session, registry)
     if (names !== null) {
       if (names.length > 0) lines.push(`${head} (${String(names.length)}): ${names.join(' ')}`)
       continue
     }
-    const spec = install.cli.spec
     const pages = cliPages(head, spec, spec.usageStyle, session, registry)
     if (pages.length === 0) continue
     if (ownsArgv(install.cli))

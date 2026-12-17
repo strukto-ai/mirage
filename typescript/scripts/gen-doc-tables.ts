@@ -48,8 +48,6 @@ const TOKEN = /\{\/\* generated: ([a-z-]+) ([\w/.-]+)(?: omit=[\w,]+)? (start|en
 const CODE_SPAN = /(`+)(.+?)\1/g
 const FRONTMATTER = /^---\n[\s\S]*?\n---\n+/
 const FENCE = /^`{3,}/
-// The subcommands a CLI page shows of its SKILL.md entries.
-const EXCERPT = 3
 const NOT_ADAPTERS = new Set(['browser', 'cli', 'cloudflare', 'core', 'node', 'server'])
 // The path a docs page mounts its VFS at: a mount goes wherever its
 // workspace puts it.
@@ -473,61 +471,17 @@ function fenced(text: string, info: string): string {
   return `${'`'.repeat(Math.max(3, ...runs))}${info}\n${text}\n${'`'.repeat(Math.max(3, ...runs))}`
 }
 
-// A VFS.md or SKILL.md as a docs page shows it: no frontmatter, every
-// heading a bold line, so none joins the page's own outline, and a SKILL.md
-// CLI's entries one text block, so their lines stay apart.
+// A VFS.md or SKILL.md as a docs page shows it: no frontmatter, and every
+// heading a bold line, so none joins the page's own outline.
 function rendered(markdown: string): string {
   const lines: string[] = []
   let fence = 0
-  let entry = false
-  const skill = markdown.includes('\n# Commands\n')
   for (let line of markdown.replace(FRONTMATTER, '').split('\n')) {
-    if (entry && line === '') {
-      lines.push('```')
-      entry = false
-    }
     const run = FENCE.exec(line)
     const bare = line.trim()
     if (fence === 0 && run !== null) fence = run[0].length
     else if (fence > 0 && /^`+$/.test(bare) && bare.length >= fence) fence = 0
-    else if (fence === 0 && line.startsWith('#')) {
-      entry = skill && /^## [^`\s]+$/.test(line)
-      line = `**${line.replace(/^#+/, '').trim()}**`
-      if (entry) line += '\n```text'
-    }
-    lines.push(line)
-  }
-  if (entry) lines.push('```')
-  return lines.join('\n')
-}
-
-// A SKILL.md with each CLI's entries cut to the first EXCERPT subcommands
-// and a line counting the rest.
-function excerpt(markdown: string): string {
-  const lines: string[] = []
-  const skill = markdown.includes('\n# Commands\n')
-  let entry = false
-  let shown = 0
-  let hidden = 0
-  for (const line of markdown.split('\n')) {
-    if (entry && line === '') {
-      if (hidden > 0)
-        lines.push(
-          `… ${String(hidden)} more ${hidden === 1 ? 'subcommand' : 'subcommands'} left out of this excerpt`,
-        )
-      entry = false
-    }
-    if (entry) {
-      if (!line.startsWith('  ')) shown += 1
-      if (shown > EXCERPT) {
-        if (!line.startsWith('  ')) hidden += 1
-        continue
-      }
-    } else if (skill && /^## [^`\s]+$/.test(line)) {
-      entry = true
-      shown = 0
-      hidden = 0
-    }
+    else if (fence === 0 && line.startsWith('#')) line = `**${line.replace(/^#+/, '').trim()}**`
     lines.push(line)
   }
   return lines.join('\n')
@@ -573,7 +527,7 @@ async function skills(): Promise<Map<string, Renderer>> {
     const ws = new Workspace({})
     ws.registerCli(name, cliSpecFor(name), CLI_SAMPLES[name] ?? null)
     try {
-      const body = tabs(excerpt(await ws.skillMd()).replace(/\n+$/, ''))
+      const body = tabs((await ws.skillMd()).replace(/\n+$/, ''))
       out.set(name, (omit) => ({ body, bare: [], unknown: [...omit] }))
     } finally {
       await ws.close()
@@ -688,16 +642,6 @@ function selftest(): void {
   }
   const document = '---\nname: x\n---\n\n# T\n\n```text\n# kept\n```\n\n## S'
   assert.equal(rendered(document), '**T**\n\n```text\n# kept\n```\n\n**S**')
-  const entries = [0, 1, 2, 3, 4].map((i) => `x v${String(i)}\n  Do ${String(i)}.\n`).join('')
-  assert.equal(
-    excerpt(`---\n---\n\n# Commands\n\n## x\n${entries}\n`),
-    '---\n---\n\n# Commands\n\n## x\nx v0\n  Do 0.\nx v1\n  Do 1.\nx v2\n  Do 2.\n' +
-      '… 2 more subcommands left out of this excerpt\n\n',
-  )
-  assert.equal(
-    rendered('---\nname: x\n---\n\n# Commands\n\nx\n\n## x\nx run\n  Run.\n\n## `y`'),
-    '**Commands**\n\nx\n\n**x**\n```text\nx run\n  Run.\n```\n\n**`y`**',
-  )
   assert.equal(tabs(document).split('    # kept').length, 3)
   assert.equal(
     '| `/<path>` | `gcal`, write |\n| `/<path>` | write |'.replace(MODE_CELL, '$1`<mode>` |'),

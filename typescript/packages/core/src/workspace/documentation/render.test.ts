@@ -660,6 +660,19 @@ describe('skillMd', () => {
     expect(await ws.skillMd()).toMatch(/\n\ndrv \(1\): files\n$/)
   })
 
+  it('lists a first level with any allowed leaf under it', async () => {
+    const ws = new Workspace(
+      { '/': [new RAMVFS(), MountMode.WRITE] },
+      {
+        profiles: {
+          default: SessionProfile({ commands: { drv: { files: { delete: 'deny' } } } }),
+        },
+      },
+    )
+    ws.registerCli('drv', drive())
+    expect(await ws.skillMd()).toMatch(/\n\ndrv \(2\): files about\n$/)
+  })
+
   it('indexes a leaf the profile allows, whose --help answers', async () => {
     const ws = new Workspace(
       { '/': [new RAMVFS(), MountMode.WRITE] },
@@ -713,6 +726,35 @@ describe('skillMd', () => {
     const skill = await ws.skillMd()
     expect(skill).toContain('# Available commands')
     expect(skill).toContain('## `tool raw`')
+    expect(skill).not.toContain('tool (')
+  })
+
+  it('keeps the pages where a deeper subcommand takes no --help', async () => {
+    const ws = new Workspace({ '/': [new RAMVFS(), MountMode.WRITE] })
+    ws.registerCli(
+      'tool',
+      new CLI({
+        spec: new CommandSpec({
+          name: 'tool',
+          subcommands: [
+            new CommandSpec({
+              name: 'group',
+              subcommands: [
+                new CommandSpec({ name: 'raw', addHelp: false }),
+                new CommandSpec({ name: 'plain' }),
+              ],
+            }),
+          ],
+        }),
+        handlers: {
+          'group raw': new CLIHandler({ fn: () => null }),
+          'group plain': new CLIHandler({ fn: () => null }),
+        },
+      }),
+    )
+    const skill = await ws.skillMd()
+    expect(skill).toContain('## `tool group raw`')
+    expect(skill).not.toContain('tool (')
   })
 
   it('keeps the page of a CLI whose root takes options', async () => {

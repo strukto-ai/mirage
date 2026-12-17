@@ -19,7 +19,6 @@ from dataclasses import replace
 
 from mirage.commands.builtin.general import COMMANDS as GENERAL_COMMANDS
 from mirage.commands.builtin.generic_bind.factory import GENERIC_COMMANDS
-from mirage.commands.cli.types import CLI
 from mirage.commands.cli.walk import node_help, owns_argv
 from mirage.commands.spec.types import CommandSpec, UsageStyle
 from mirage.context import effective_path_mode
@@ -36,7 +35,6 @@ from mirage.workspace.documentation.constants import (
     REFUSED,
     WALKS,
 )
-from mirage.workspace.documentation.entry import leaves
 from mirage.workspace.documentation.types import Change
 from mirage.workspace.executor.command.reading import read_line
 from mirage.workspace.lookup import line_facts
@@ -722,40 +720,67 @@ def cli_pages(
     return pages
 
 
+def help_route(
+    words: tuple[str, ...],
+    node: CommandSpec,
+    session: SessionState,
+    registry: MountRegistry,
+) -> bool | None:
+    """Whether ``node`` leads to a subcommand the profile lets run; None
+    when ``--help`` would not answer on the way to one: at ``node`` or at
+    a subcommand under it, which has none or the profile refuses.
+
+    Args:
+        words (tuple[str, ...]): the CLI's name and the verbs to ``node``.
+        node (CommandSpec): the subcommand.
+        session (SessionState): the session the skill is for.
+        registry (MountRegistry): the workspace's live CLI registry.
+    """
+    if not node.subcommands:
+        if not allowed(session, registry, session.cwd, words, node=True):
+            return False
+        return True if node.add_help else None
+    found = [
+        help_route((*words, child.name), child, session, registry)
+        for child in node.subcommands
+    ]
+    if None in found:
+        return None
+    if not any(found):
+        return False
+    answers = node.add_help and allowed(
+        session, registry, session.cwd, words, node=True
+    )
+    return True if answers else None
+
+
 def cli_index(
     head: str,
-    cli: CLI,
+    spec: CommandSpec,
     session: SessionState,
     registry: MountRegistry,
 ) -> list[str] | None:
     """The first-level subcommands of one CLI that lead to one the
-    profile lets run, for its index line; None when the CLI keeps its
-    help pages instead: it parses its own arguments, its root runs or
-    takes options of its own, or a listed subcommand would not answer
-    ``--help``.
+    profile lets run, for its index line, empty when none does; None
+    when the CLI keeps its help pages instead: its root runs (a program
+    parsing its own arguments among them) or takes options of its own,
+    or ``--help`` would not answer on the way to a subcommand it lists.
 
     Args:
         head (str): the CLI's installed name.
-        cli (CLI): the registered CLI.
+        spec (CommandSpec): the CLI's root.
         session (SessionState): the session the skill is for.
         registry (MountRegistry): the workspace's live CLI registry.
     """
-    spec = cli.spec
-    if owns_argv(cli) or spec.arguments or not spec.subcommands:
+    if spec.arguments or not spec.subcommands:
         return None
     names: list[str] = []
     for child in spec.subcommands:
-        words = (head, child.name)
-        if not any(
-            allowed(session, registry, session.cwd, (*words, *path), node=True)
-            for path, _ in leaves(child)
-        ):
-            continue
-        if not child.add_help or not allowed(
-            session, registry, session.cwd, words, node=True
-        ):
+        found = help_route((head, child.name), child, session, registry)
+        if found is None:
             return None
-        names.append(child.name)
+        if found:
+            names.append(child.name)
     return names
 
 
@@ -776,12 +801,12 @@ def skill_md(registry: MountRegistry, session: SessionState) -> str:
     lines: list[str] = []
     sections: list[str] = []
     for head, install in sorted(registry.tools.items().items()):
-        names = cli_index(head, install.cli, session, registry)
+        spec = install.cli.spec
+        names = cli_index(head, spec, session, registry)
         if names is not None:
             if names:
                 lines.append(f"{head} ({len(names)}): {' '.join(names)}")
             continue
-        spec = install.cli.spec
         pages = cli_pages(head, spec, spec.usage_style, session, registry)
         if not pages:
             continue

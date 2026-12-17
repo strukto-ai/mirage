@@ -671,6 +671,18 @@ async def test_skill_md_lists_only_a_first_level_leading_to_an_allowed_leaf():
 
 
 @pytest.mark.asyncio
+async def test_skill_md_lists_a_first_level_with_any_allowed_leaf_under_it():
+    ws = Workspace(
+        {"/": (RAMVFS(), MountMode.WRITE)},
+        profiles={
+            "default": {"commands": {"drv": {"files": {"delete": "deny"}}}}
+        },
+    )
+    ws.register_cli("drv", drive())
+    assert (await ws.skill_md()).endswith("\n\ndrv (2): files about\n")
+
+
+@pytest.mark.asyncio
 async def test_skill_md_indexes_a_leaf_the_profile_allows_and_its_help_answers():
     ws = Workspace(
         {"/": (RAMVFS(), MountMode.WRITE)},
@@ -858,6 +870,36 @@ async def test_skill_md_keeps_the_pages_of_a_cli_with_a_child_that_takes_no_help
     skill = await ws.skill_md()
     assert "# Available commands" in skill
     assert "## `tool raw`" in skill
+    assert "tool (" not in skill
+
+
+@pytest.mark.asyncio
+async def test_skill_md_keeps_the_pages_where_a_deeper_subcommand_takes_no_help():
+    ws = Workspace({"/": (RAMVFS(), MountMode.WRITE)})
+    ws.register_cli(
+        "tool",
+        CLI(
+            CommandSpec(
+                name="tool",
+                subcommands=(
+                    CommandSpec(
+                        name="group",
+                        subcommands=(
+                            CommandSpec(name="raw", add_help=False),
+                            CommandSpec(name="plain"),
+                        ),
+                    ),
+                ),
+            ),
+            handlers={
+                "group raw": CLIHandler(AsyncMock()),
+                "group plain": CLIHandler(AsyncMock()),
+            },
+        ),
+    )
+    skill = await ws.skill_md()
+    assert "## `tool group raw`" in skill
+    assert "tool (" not in skill
 
 
 @pytest.mark.asyncio
