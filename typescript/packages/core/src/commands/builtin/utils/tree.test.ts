@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { currentCaller } from '../../../context/session_context.ts'
 import type { ByteSource } from '../../../io/types.ts'
 import { describe, expect, it } from 'vitest'
 import type { Handed } from '../../../vfs/types.ts'
@@ -503,3 +504,48 @@ describe('a directory the mount cannot list', () => {
     }
   })
 })
+
+it('returns the first directory before a stalled sibling and aborts the wait for it', async () => {
+  const mount = new Mount()
+  const controller = new AbortController()
+  let stopped = false
+  let stalled = false
+  const read = async (path: PathSpec): Promise<Map<string, FileStat>> => {
+    if (path.virtual === '/m')
+      return new Map(['a', 'b'].map((name) => [name, new FileStat({ name, type: DIR })]))
+    if (path.virtual === '/m/b') {
+      const signal = currentCaller().fileSignal
+      if (!signal) throw new Error('missing walk signal')
+      stalled = true
+      await new Promise<void>((resolve) => {
+        signal.addEventListener(
+          'abort',
+          () => {
+            stopped = true
+            resolve()
+          },
+          { once: true },
+        )
+      })
+    }
+    return new Map([['leaf', new FileStat({ name: 'leaf', type: FILE })]])
+  }
+  const [list] = treeWalk(
+    read,
+    mount.readdir,
+    mount.stat,
+    false,
+    controller.signal,
+    undefined,
+    undefined,
+    () => 2,
+  )
+  await list(at('/m'))
+  expect(await list(at('/m/a'))).toEqual(['/m/a/leaf'])
+  expect(stalled).toBe(true)
+  const next = list(at('/m/b'))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  controller.abort()
+  await expect(next).rejects.toThrow()
+  expect(stopped).toBe(true)
+}, 1500)

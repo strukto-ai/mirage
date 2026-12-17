@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { mergeSignals } from '../../../../utils/abort.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { walkFind } from '../../../../core/generic/find.ts'
@@ -77,38 +78,43 @@ export function findWalk(
         !treeHas(argsToTree(options), ['empty', 'action', 'prune', 'quit'])
           ? mounts?.concurrentReads
           : undefined
+      const stop = concurrentReads === undefined ? undefined : new AbortController()
       const [readdir, stat] = treeWalk<string[], FileStat>(
         files.readTree,
         files.readdir,
         files.stat,
         whole,
-        files.signal,
+        mergeSignals(files.signal, stop?.signal),
         undefined,
         undefined,
         concurrentReads,
       )
       const home = bounded && mounts !== undefined ? landingRoot(mounts, links, root.virtual) : null
       const budget = new WalkBudget(root, mounts ?? null)
-      yield* walkFind(
-        root,
-        {
-          unreadable: closed,
-          unstatted,
-          readdir,
-          ...(home !== null && mounts !== undefined
-            ? { enters: (virtual: string) => landingRoot(mounts, links, virtual) === home }
-            : {}),
-          stat,
-          follow: follow ? links : null,
-          links,
-          stopped: quit,
-          reached,
-          loops,
-          listing: (read, p) => budget.listing(read, p),
-          root: start,
-        },
-        options,
-      )
+      try {
+        yield* walkFind(
+          root,
+          {
+            unreadable: closed,
+            unstatted,
+            readdir,
+            ...(home !== null && mounts !== undefined
+              ? { enters: (virtual: string) => landingRoot(mounts, links, virtual) === home }
+              : {}),
+            stat,
+            follow: follow ? links : null,
+            links,
+            stopped: quit,
+            reached,
+            loops,
+            listing: (read, p) => budget.listing(read, p),
+            root: start,
+          },
+          options,
+        )
+      } finally {
+        stop?.abort()
+      }
       for (const item of budget.stopped) stopped.push(item)
     },
     () => closed.splice(0),

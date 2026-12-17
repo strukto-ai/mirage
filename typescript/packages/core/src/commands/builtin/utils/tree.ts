@@ -13,7 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { classify } from '../../../errors/classify.ts'
-import { boundedMap } from '../../../concurrency/limiter.ts'
+import { bindCaller, currentCaller } from '../../../context/session_context.ts'
+import { abortable, mergeSignals } from '../../../utils/abort.ts'
+import { asyncContextIsolatesTasks } from '../../../utils/async_context.ts'
 import { YieldBudget } from '../../../io/yield_budget.ts'
 import { isEnotdir, isFsError } from '../../../errors/fs.ts'
 import { type FsCondition, type WalkDeclinedError, WalkLimitError } from '../../../errors/types.ts'
@@ -45,6 +47,7 @@ export type ReadTree = (
 export type WalkCall<R> = (path: PathSpec, nofollow?: boolean, limit?: number) => Promise<R>
 
 type DirectoryLevel = [Map<string, FileStat>, string[]] | null
+type SiblingReads = Map<string, Promise<LevelOutcome>>
 type LevelOutcome = { answer: DirectoryLevel } | { error: unknown }
 
 /**
@@ -371,7 +374,7 @@ export function treeWalk<D, S>(
   const roots = new Map<string, [Map<string, FileStat>, Map<string, string[]>]>()
   const levels = new Map<string, DirectoryLevel>()
   const siblings = new Map<string, string[]>()
-  const pending = new Map<string, LevelOutcome>()
+  const pending: SiblingReads = new Map()
   const asked = new Set<string>()
   const ancestors: string[] = []
   const covering = (virtual: string): [string, string] | null => {
@@ -388,45 +391,52 @@ export function treeWalk<D, S>(
     limit: number | undefined,
   ): Promise<LevelOutcome | undefined> => {
     if (readTree === undefined || concurrentReads === undefined) return
+    signal?.throwIfAborted()
     const ready = pending.get(virtual)
     if (ready !== undefined) {
       pending.delete(virtual)
-      return ready
+      return abortable(ready, signal)
     }
     const folder = virtual.slice(0, virtual.lastIndexOf('/')) || '/'
     const left = siblings.get(folder)
     if (left?.at(-1) !== virtual) return
-    const width = Math.floor(concurrentReads(virtual))
-    const size = Math.max(1, (limit === undefined ? width : Math.min(width, limit - 1)) || 1)
-    const batch = left.splice(-size).reverse()
-    if (batch.length < 2) return
-
-    signal?.throwIfAborted()
-    const outcomes = await boundedMap(
-      batch,
-      async (child): Promise<LevelOutcome> => {
-        const spec =
-          child === virtual
-            ? path
-            : new PathSpec({
-                virtual: child,
-                directory: child,
-                vfsPath: stripSlash(child),
-                resolved: false,
-              })
-        try {
-          return { answer: await level(readTree, spec, limit) }
-        } catch (error) {
-          return { error }
-        }
-      },
-      size,
-    )
-    for (const [index, child] of batch.entries()) {
-      const outcome = outcomes[index]
-      if (child !== virtual && outcome !== undefined) pending.set(child, outcome)
+    left.pop()
+    // Deeper levels share the same window with outstanding siblings.
+    const room = Math.floor(concurrentReads(virtual)) - pending.size - 1
+    const count = limit === undefined ? room : Math.min(room, limit - 2)
+    const read = (spec: PathSpec): Promise<LevelOutcome> =>
+      level(readTree, spec, limit).then(
+        (answer) => ({ answer }),
+        (error: unknown) => ({ error }),
+      )
+    const caller = currentCaller()
+    // A shared caller stack would expose the walk signal to unrelated operations.
+    const fileSignal = asyncContextIsolatesTasks
+      ? mergeSignals(caller.fileSignal, signal)
+      : undefined
+    const current = read(path)
+    for (let i = 0; i < count; i++) {
+      if (signal?.aborted) break
+      const child = left.pop()
+      if (child === undefined) break
+      const spec = new PathSpec({
+        virtual: child,
+        directory: child,
+        vfsPath: stripSlash(child),
+        resolved: false,
+      })
+      pending.set(
+        child,
+        fileSignal === undefined
+          ? read(spec)
+          : bindCaller({ ...caller, fileSignal }, () => read(spec)),
+      )
     }
-    return outcomes[0]
+    // On a shared stack, settle the batch before the walk leaves its caller frames.
+    if (!asyncContextIsolatesTasks) {
+      await Promise.all([current, ...pending.values()])
+    }
+    return abortable(current, signal)
   }
   const treeReaddir: WalkCall<D> = async (path, nofollow, limit) => {
     await budget.run()

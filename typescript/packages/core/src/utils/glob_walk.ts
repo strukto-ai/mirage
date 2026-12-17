@@ -17,7 +17,7 @@ import { dotglobActive, extglobActive, sessionVisibility } from '../context/sess
 import { pathVisible } from './hidden.ts'
 import type { FollowOperands, LinkTargetStat, SessionAccess } from '../view/types.ts'
 import { FileStat, FileType, PathSpec, type ReaddirFn, type StatFn } from '../types.ts'
-import { isFsError } from '../errors/fs.ts'
+import { isEnoent, isEnotdir, isFsError, isRefusal } from '../errors/fs.ts'
 import { GlobLimitError } from '../errors/types.ts'
 import { EXTGLOB_RE, fnmatch, patternParts, QUOTED_CHARS } from './fnmatch.ts'
 import { Glob } from '../rs/glob.ts'
@@ -574,7 +574,14 @@ export async function expandPattern<A, I>(
         ) {
           const child = `${rstripSlash(parent)}/${literal}`
           const spec = PathSpec.fromStrPath(child, rekey(path.virtual, path.vfsPath, child))
-          return (await exactStat(accessor, spec, index)) instanceof FileStat ? [child] : []
+          try {
+            return (await exactStat(accessor, spec, index)) instanceof FileStat ? [child] : []
+          } catch (error) {
+            // A directory can be listable without access to a child's metadata.
+            if (!isRefusal(error)) throw error
+            logger.debug?.(`glob: stat denied for ${child}, listing parent`)
+            signal?.throwIfAborted()
+          }
         }
         // Directory-shaped, carrying the segment as the pattern: a backend
         // whose listing for this level is a bounded window moves the window to
@@ -595,8 +602,7 @@ export async function expandPattern<A, I>(
       } catch (err) {
         // bash skips a directory it cannot open, so a pattern under one
         // matches nothing there and the word stays as typed.
-        const code = (err as { code?: string }).code
-        if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES') throw err
+        if (!isEnoent(err) && !isEnotdir(err) && !isRefusal(err)) throw err
         logger.debug?.(`glob: ${parent} yields nothing: ${String(err)}`)
         return []
       }
