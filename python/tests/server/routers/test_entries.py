@@ -531,7 +531,7 @@ async def test_types_are_read_off_the_config_schemas(client):
     assert "git" not in clis
     auth = {f["name"]: f for f in clis["mcp"]}["auth.type"]
     assert auth["group"] == "auth"
-    assert auth["options"] == ["bearer", "header"]
+    assert auth["options"] == ["bearer", "header", "basic"]
     machines = (await client.get("/v1/machines/types")).json()
     key = {f["name"]: f for f in machines["daytona"]}["api_key"]
     assert key["secret"] is True

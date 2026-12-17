@@ -173,10 +173,11 @@ function valued(option: string, text: string): string[] {
 /**
  * The words an object becomes on a subcommand that takes one option or
  * operand per property: the inverse of `flagObject`. A null property is
- * left out, but sent as `null` to an option that takes JSON; an empty list
- * is sent by the option's `--no-` spelling, and left out by an option that
- * has none. Throws for a property the subcommand does not have, or a value
- * its option cannot carry. Mirrors Python's `flag_words`.
+ * left out, but sent as `null` to an option that takes JSON, and refused
+ * for a property in `defaulted`; an empty list is sent by the option's
+ * `--no-` spelling, and left out by an option that has none. Throws for a
+ * property the subcommand does not have, or a value its option cannot
+ * carry. Mirrors Python's `flag_words`.
  *
  * @param inputs the subcommand's options that take a value, or are true
  *   and false by two spellings.
@@ -185,12 +186,15 @@ function valued(option: string, text: string): string[] {
  * @param operands the properties its operands take, in the order the line
  *   gives them.
  * @param given the object.
+ * @param defaulted the properties the schema gives a default, which a null
+ *   left out would send in its place.
  */
 export function flagWords(
   inputs: readonly FlagInput[],
   switches: Readonly<Record<string, string>>,
   operands: readonly string[],
   given: Readonly<Record<string, JsonValue>>,
+  defaulted: ReadonlySet<string> = new Set(),
 ): string[] {
   const known = new Set([...inputs.map((flag) => flag.key), ...Object.keys(switches), ...operands])
   const unknown = Object.keys(given).filter((key) => !known.has(key))
@@ -206,8 +210,10 @@ export function flagWords(
     const value = given[flag.key]
     if (value === undefined) continue
     if (value === null) {
-      if (Object.hasOwn(given, flag.key) && flag.kind === 'json')
-        words.push(...valued(flag.option, 'null'))
+      if (!Object.hasOwn(given, flag.key)) continue
+      if (flag.kind === 'json') words.push(...valued(flag.option, 'null'))
+      else if (defaulted.has(flag.key))
+        throw new Error(`${flag.option}: cannot send null; leave it out for its default`)
       continue
     }
     if (flag.negation !== null && !flag.many) {
@@ -473,10 +479,16 @@ function sourced(
   options: { tool?: MCPTool; sourceName?: string; pythonContainers?: boolean } = {},
 ): ToolFunction {
   const inputs = flags ? flagLeaf('', '', schema)[1] : null
+  const properties = isRecord(schema.properties) ? schema.properties : {}
+  const defaulted = new Set(
+    Object.entries(properties)
+      .filter(([, prop]) => isRecord(prop) && Object.hasOwn(prop, 'default'))
+      .map(([key]) => key),
+  )
   const lower =
     inputs === null
       ? jsonWords
-      : (given: Readonly<Record<string, JsonValue>>) => flagWords(inputs, {}, [], given)
+      : (given: Readonly<Record<string, JsonValue>>) => flagWords(inputs, {}, [], given, defaulted)
   return new ToolFunction(name, words, description, schema, lower, null, options.tool, options)
 }
 
@@ -690,7 +702,8 @@ export function pythonFunctions(
 }
 
 function parsed(text: string): JsonValue {
-  if (!text.startsWith('{') && !text.startsWith('[')) return text
+  const start = text.replace(/^[ \t\n\r]+/, '')
+  if (!start.startsWith('{') && !start.startsWith('[')) return text
   try {
     return JSON.parse(text) as JsonValue
   } catch (error) {
@@ -743,16 +756,19 @@ function allowSetDuplicates(schema: JsonValue): void {
 /**
  * `schema` with each required property that has a default made optional, as
  * its command makes it: a call that leaves it out gets the default the
- * server applies, as Langfuse's MCP applies `limit`'s.
+ * server applies, as Langfuse's MCP applies `limit`'s. The schema is read
+ * flattened, as the command reads it, so a property under `allOf` or
+ * behind a `$ref` counts too; one with nothing to relax stays as it was.
  */
 function optionalDefaults(schema: Record<string, JsonValue>): Record<string, JsonValue> {
-  const { required, properties } = schema
+  const flat = flattened(schema)
+  const { required, properties } = flat
   if (!Array.isArray(required) || !isRecord(properties)) return schema
   const kept = required.filter((key) => {
     const prop = typeof key === 'string' ? properties[key] : undefined
     return !(isRecord(prop) && Object.hasOwn(prop, 'default'))
   })
-  return kept.length === required.length ? schema : { ...schema, required: kept }
+  return kept.length === required.length ? schema : { ...flat, required: kept }
 }
 
 /** Validate structured inputs before dispatch or conversion to flags. */

@@ -157,8 +157,9 @@ def test_anchors_nested_too_deep_to_check_are_refused():
     [
         "a: &a\n" + "  <<: *a\n" * 30 + "  k: 0\n",
         "x: {<<: {a: 1}, <<: {b: 2}}\n",
+        "bad: {<<: {a: 1}, <<: {b: 2}}\na: &a x\nb: *a\n",
     ],
-    ids=["aliasing itself", "without aliases"],
+    ids=["aliasing itself", "without aliases", "beside a shared node"],
 )
 def test_a_mapping_merged_more_than_once_is_refused(text: str):
     with pytest.raises(yaml.YAMLError) as caught:

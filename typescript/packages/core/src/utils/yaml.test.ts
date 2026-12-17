@@ -75,6 +75,14 @@ describe('parseYamlWith', () => {
     expect(() => parse(selfAliased(uses))).toThrow('an alias names a node that holds it')
   })
 
+  it.each([
+    ['aliasing itself', `a: &a\n${'  <<: *a\n'.repeat(30)}  k: 0\n`],
+    ['without aliases', 'x: {<<: {a: 1}, <<: {b: 2}}\n'],
+    ['beside a shared node', 'bad: {<<: {a: 1}, <<: {b: 2}}\na: &a x\nb: *a\n'],
+  ])('refuses a mapping merged more than once: %s', (_, text) => {
+    expect(() => parse(text)).toThrow('Map keys must be unique')
+  })
+
   it('throws the first error the parser reports', () => {
     expect(() => parse('a: [1, 2')).toThrow()
   })

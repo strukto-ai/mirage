@@ -73,16 +73,23 @@ def _stem(word: str) -> str:
 
 
 def _terms(text: str) -> list[str]:
-    """Each word of ``text``, lower-cased and stemmed, camelCase and
-    acronyms split as a command name splits them (``listObservations``
-    reads ``list observations``).
+    """Each word of ``text``, lower-cased and stemmed, and after a word
+    that camelCase or an acronym joins, its parts, split as a command
+    name splits them: ``listObservations`` reads ``listobservations
+    list observations``, and ``OAuth`` still matches ``oauth``.
 
     Args:
         text (str): a name, description or query.
     """
-    text = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text)
-    text = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z]{2})", " ", text)
-    return [_stem(word) for word in re.findall(r"\w+", text.lower())]
+    found: list[str] = []
+    for word in re.findall(r"\w+", text):
+        split = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", word)
+        split = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z]{2})", " ", split)
+        parts = split.lower().split()
+        found.append(_stem(word.lower()))
+        if len(parts) > 1:
+            found += [_stem(part) for part in parts]
+    return found
 
 
 def _schema_terms(

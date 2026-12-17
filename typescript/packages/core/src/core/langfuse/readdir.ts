@@ -58,21 +58,35 @@ function dirs(names: readonly string[]): FileStat[] {
 // observations, and a trace whose root never arrived has none. Cached as
 // complete it would prove such a trace absent while read fetches it by id.
 /**
- * One file per trace, dated by the start of its first root observation
- * listed, so `ls -lt` and `find -newermt` read a trace's time from the
- * listing; a trace can hold more than one root observation.
+ * One file per trace, dated by `latestStart`, so `ls -lt` and
+ * `find -newermt` read a trace's time from the listing; a trace can hold
+ * more than one root observation.
  */
 function traceRows(roots: readonly Record<string, unknown>[]): FileStat[] {
-  const started = new Map<string, string | null>()
+  const grouped = new Map<string, Record<string, unknown>[]>()
   for (const root of roots) {
     const traceId = pickString(root, 'traceId')
-    const start = root.startTime
-    if ((started.get(traceId) ?? null) === null)
-      started.set(traceId, typeof start === 'string' ? start : null)
+    grouped.set(traceId, [...(grouped.get(traceId) ?? []), root])
   }
-  return [...started].map(
-    ([id, start]) => new FileStat({ name: `${id}.json`, type: FileType.FILE, modified: start }),
+  return [...grouped].map(
+    ([id, group]) =>
+      new FileStat({ name: `${id}.json`, type: FileType.FILE, modified: latestStart(group) }),
   )
+}
+
+/**
+ * The start of the latest of a trace's root observations, which dates its
+ * file. A listing (newest first, bounded only below) holds a trace's latest
+ * root whenever it holds any of its roots, so a listed trace and one
+ * fetched by id are dated alike.
+ */
+export function latestStart(roots: readonly Record<string, unknown>[]): string | null {
+  let latest: string | null = null
+  for (const root of roots) {
+    const start = root.startTime
+    if (typeof start === 'string' && (latest === null || start > latest)) latest = start
+  }
+  return latest
 }
 
 async function listTraces(accessor: LangfuseAccessor, _match: ScopeMatch): Promise<DirListing> {

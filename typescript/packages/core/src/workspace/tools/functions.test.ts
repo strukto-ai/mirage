@@ -487,6 +487,35 @@ exit()
     30_000,
   )
 
+  const paged = {
+    type: 'object',
+    properties: { limit: { type: 'integer', default: 50 } },
+    required: ['limit'],
+  }
+  const composed: [string, (typeof TOOLS)[number]['inputSchema']][] = [
+    ['behind a ref', { type: 'object', $defs: { Page: paged }, $ref: '#/$defs/Page' }],
+    ['under allOf', { type: 'object', allOf: [paged] }],
+  ]
+
+  it.each(composed)('leaves out a required argument with a default: %s', async (_, inputSchema) => {
+    // A tool exposed with no shell command takes a call as its command would:
+    // a required property with a default, read through the schema's $ref or
+    // allOf, may be left out for the server to fill.
+    const mcp = await servedMcp([...TOOLS, { name: 'page', inputSchema }])
+    const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })
+    try {
+      await ws.registerMcp('fruit', bearerConfig(mcp))
+      const result = await ws.tools.codeExecute(
+        'monty',
+        'r = await page()\nprint(r["isError"], r["content"][0]["text"])',
+      )
+      expect(result.content[0]?.text).toBe('False {}\n')
+    } finally {
+      await ws.close()
+      await mcp.close()
+    }
+  })
+
   it('unwraps native structured results, JSON text and errors in Claude Code mode', async () => {
     const mcp = await servedMcp([
       ...TOOLS,
@@ -975,6 +1004,38 @@ print((await mcp__west__list_items())["content"][0]["text"])
     }
   }, 30_000)
 
+  it('refuses a null for a defaulted plain flag', () => {
+    // A plain flag cannot carry null, and left out it would send the default
+    // in its place, so a null for a property with a default is refused rather
+    // than read as the default.
+    const doc = {
+      openapi: '3.1.0',
+      info: { title: 'p', version: '1' },
+      paths: {
+        '/prompts': {
+          get: {
+            operationId: 'listPrompts',
+            description: 'List prompts.',
+            parameters: [
+              {
+                name: 'limit',
+                in: 'query',
+                required: true,
+                schema: { type: ['integer', 'null'], default: 50 },
+              },
+            ],
+          },
+        },
+      },
+    }
+    const [listed] = functionsOf(installOf('prompts', openapiCliOf(buildSource(doc))))
+    expect(listed?.line({})).toBe('prompts list-prompts')
+    expect(listed?.line({ limit: 5 })).toBe('prompts list-prompts --limit=5')
+    expect(() => listed?.line({ limit: null })).toThrow(
+      new Error('--limit: cannot send null; leave it out for its default'),
+    )
+  })
+
   it('names an OpenAPI operation as a function of its own', () => {
     const functions = functionsOf(installOf('items', openapiCliOf(buildSource(OPENAPI_SPEC))))
     expect(functions.map((one) => [one.name, one.words])).toEqual([
@@ -1163,6 +1224,28 @@ describe('callFunction', () => {
     expect(await callFunction(ack, { nope: 1 }, shellOf(0, '', ''), 'codex')).toEqual({
       content: [{ type: 'text', text: 'pager ack: unknown argument: nope' }],
       isError: true,
+    })
+  })
+
+  it('reads an object printed after whitespace, as Codex does', async () => {
+    if (ack === undefined) throw new Error('no function')
+    const given = { incident_id: 'INC-1', by: 'sam' }
+    expect(await callFunction(ack, given, shellOf(0, '  \n{"a": 1}\n', ''), 'codex')).toEqual({
+      content: [{ type: 'text', text: '  \n{"a": 1}' }],
+      isError: false,
+      structuredContent: { a: 1 },
+    })
+  })
+
+  it('keeps a reply too deep to read as its text, as Codex does', async () => {
+    // A JSON reader can give up on deep nesting (Python's past its recursion
+    // limit); the call still succeeded, so it answers the text.
+    if (ack === undefined) throw new Error('no function')
+    const given = { incident_id: 'INC-1', by: 'sam' }
+    const deep = '['.repeat(5000) + ']'.repeat(5000)
+    expect(await callFunction(ack, given, shellOf(0, `${deep}\n`, ''), 'codex')).toEqual({
+      content: [{ type: 'text', text: deep }],
+      isError: false,
     })
   })
 })

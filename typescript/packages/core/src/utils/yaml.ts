@@ -32,9 +32,48 @@ export interface YamlDocument {
  */
 export interface YamlParser<D extends YamlDocument> {
   parseDocument: (text: string) => D
-  isAlias: (node: unknown) => node is { resolve: (doc: D) => unknown }
+  isAlias: (node: unknown) => node is { source: string }
   isMap: (node: unknown) => node is { items: readonly { key: unknown; value: unknown }[] }
   isSeq: (node: unknown) => node is { items: readonly unknown[] }
+}
+
+function anchorOf(node: unknown): string | undefined {
+  return typeof node === 'object' && node !== null && 'anchor' in node
+    ? typeof node.anchor === 'string'
+      ? node.anchor
+      : undefined
+    : undefined
+}
+
+/**
+ * The node each alias under `root` names: the latest node before it, in
+ * document order, that carries its anchor, as the yaml package resolves
+ * one. Found in one walk, where the package's own `resolve` searches the
+ * whole document for each alias.
+ */
+function aliasTargets<D extends YamlDocument>(
+  yaml: YamlParser<D>,
+  root: unknown,
+): Map<unknown, unknown> {
+  const anchors = new Map<string, unknown>()
+  const targets = new Map<unknown, unknown>()
+  const stack: unknown[] = [root]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (yaml.isAlias(node)) {
+      targets.set(node, anchors.get(node.source))
+      continue
+    }
+    const anchor = anchorOf(node)
+    if (anchor !== undefined) anchors.set(anchor, node)
+    const parts = yaml.isMap(node)
+      ? node.items.flatMap((pair) => [pair.key, pair.value])
+      : yaml.isSeq(node)
+        ? node.items
+        : []
+    for (let i = parts.length - 1; i >= 0; i -= 1) stack.push(parts[i])
+  }
+  return targets
 }
 
 /**
@@ -77,7 +116,8 @@ export function parseYamlWith<D extends YamlDocument>(yaml: YamlParser<D>, text:
   const doc = yaml.parseDocument(text)
   const [error] = doc.errors
   if (error !== undefined) throw error
-  const real = (node: unknown): unknown => (yaml.isAlias(node) ? node.resolve(doc) : node)
+  const targets = aliasTargets(yaml, doc.contents)
+  const real = (node: unknown): unknown => (yaml.isAlias(node) ? targets.get(node) : node)
   checkExpansion<unknown>(doc.contents, (node) => {
     if (yaml.isMap(node))
       return node.items.flatMap((pair) => [real(pair.key), real(pair.value) ?? pair])

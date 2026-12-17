@@ -28,6 +28,7 @@ from mcp import types
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel import Server
 from mcp.shared.exceptions import MCPError
+from sse_starlette.sse import AppStatus
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mirage.core.mcp.constants import MAX_REPLY, SKILLS_EXTENSION
@@ -618,6 +619,13 @@ async def served_mcp(
     It accepts `Authorization: Bearer fixture-token` or
     `x-api-key: fixture-key` and answers 401 otherwise.
 
+    Once stopped, the server's ``should_exit`` and sse_starlette's
+    process-wide flag are cleared: its shutdown watcher polls the server
+    whose signals it found every half second, and a poll that sees this
+    one stopped would cancel every later SSE answer in the test, such as
+    the next server's, which the client reads as "SSE stream ended
+    without a response".
+
     Args:
         tools (list[types.Tool] | None): the tool list; defaults to TOOLS.
         catalog (bool): also serve ``RESOURCES``, ``TEMPLATES`` and
@@ -649,3 +657,5 @@ async def served_mcp(
         fake.hung_delete = False
         server.should_exit = True
         await task
+        server.should_exit = False
+        AppStatus.should_exit = False

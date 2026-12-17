@@ -157,8 +157,16 @@ async def test_stat_unlisted_trace_raises(accessor):
 @pytest.mark.asyncio
 async def test_a_trace_is_dated_by_its_start_listed_or_fetched(accessor):
     """A listed trace takes its date from the listing; one the bounded
-    listing left out takes it from the trace its stat fetches."""
-    fetched = {"traceId": "old", "startTime": "2026-12-01T09:00:00Z"}
+    listing left out takes it from the trace its stat fetches, by its
+    latest root, as a listing would date it."""
+    fetched = {
+        "traceId": "old",
+        "startTime": "2026-12-01T09:00:00Z",
+        "observations": [
+            {"startTime": "2026-12-01T09:30:00Z", "isRootObservation": True},
+            {"startTime": "2026-12-01T09:40:00Z"},
+        ],
+    }
     with (
         listed(
             "fetch_traces",
@@ -173,7 +181,7 @@ async def test_a_trace_is_dated_by_its_start_listed_or_fetched(accessor):
         new = await mounted_stat(accessor, "/traces/new.json")
         old = await mounted_stat(accessor, "/traces/old.json")
     assert new.modified == "2026-12-16T11:08:30Z"
-    assert old.modified == "2026-12-01T09:00:00Z"
+    assert old.modified == "2026-12-01T09:30:00Z"
 
 
 @pytest.mark.asyncio

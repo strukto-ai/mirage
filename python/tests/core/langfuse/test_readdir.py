@@ -129,17 +129,19 @@ async def test_readdir_traces(accessor):
 
 
 @pytest.mark.asyncio
-async def test_a_trace_is_dated_by_the_start_of_its_first_listed_root(
+async def test_a_trace_is_dated_by_the_start_of_its_latest_root(
     accessor,
 ):
     """``ls -lt`` and ``find -newermt`` read a trace's time from the
-    listing, which carries each root observation's start."""
+    listing, which carries each root observation's start; the latest
+    root dates it, the one a listing holds whenever it holds the trace."""
     with patch(
         "mirage.core.langfuse.readdir.fetch_traces",
         new_callable=AsyncMock,
         return_value=[
-            {"traceId": "abc123", "startTime": "2026-12-16T11:08:30Z"},
             {"traceId": "abc123", "startTime": "2026-12-16T11:09:00Z"},
+            {"traceId": "abc123", "startTime": "2026-12-16T11:08:30Z"},
+            {"traceId": "abc123"},
             {"traceId": "def456"},
         ],
     ):
@@ -151,7 +153,7 @@ async def test_a_trace_is_dated_by_the_start_of_its_first_listed_root(
         )
     rows = result.entries if isinstance(result, DirListing) else result
     assert [(row.name, row.modified) for row in rows] == [
-        ("abc123.json", "2026-12-16T11:08:30Z"),
+        ("abc123.json", "2026-12-16T11:09:00Z"),
         ("def456.json", None),
     ]
 

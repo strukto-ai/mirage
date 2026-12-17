@@ -639,6 +639,42 @@ except RuntimeError as error:
             await ws.close()
 
 
+PAGED: dict[str, JsonValue] = {
+    "type": "object",
+    "properties": {"limit": {"type": "integer", "default": 50}},
+    "required": ["limit"],
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "object", "$defs": {"Page": PAGED}, "$ref": "#/$defs/Page"},
+        {"type": "object", "allOf": [PAGED]},
+    ],
+    ids=["behind a ref", "under allOf"],
+)
+async def test_a_function_leaves_out_a_required_argument_with_a_default(
+    schema: dict[str, JsonValue],
+) -> None:
+    """A tool exposed with no shell command takes a call as its command
+    would: a required property with a default, read through the schema's
+    ``$ref`` or ``allOf``, may be left out for the server to fill."""
+    page = types.Tool(name="page", input_schema=schema)
+    async with served_mcp([*TOOLS, page]) as mcp:
+        ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+        try:
+            await ws.register_mcp("fruit", mcp.bearer_config())
+            result = await ws.tools.code_execute(
+                "monty",
+                'r = await page()\nprint(r["isError"], r["content"][0]["text"])',
+            )
+            assert result.text == "False {}\n"
+        finally:
+            await ws.close()
+
+
 class NativePolicy(Policy):
     async def pre_execute(self, ctx: RouteContext) -> Ask | Deny | None:
         tool = ctx.commands[0].program[-1]
@@ -1123,6 +1159,44 @@ def test_an_openapi_operation_is_a_function_named_as_the_operation() -> None:
     )
 
 
+def test_a_null_for_a_defaulted_plain_flag_is_refused() -> None:
+    """A plain flag cannot carry null, and left out it would send the
+    default in its place, so a null for a property with a default is
+    refused rather than read as the default."""
+    document = {
+        "openapi": "3.1.0",
+        "info": {"title": "p", "version": "1"},
+        "paths": {
+            "/prompts": {
+                "get": {
+                    "operationId": "listPrompts",
+                    "description": "List prompts.",
+                    "parameters": [
+                        {
+                            "name": "limit",
+                            "in": "query",
+                            "required": True,
+                            "schema": {
+                                "type": ["integer", "null"],
+                                "default": 50,
+                            },
+                        }
+                    ],
+                }
+            }
+        },
+    }
+    cli = openapi_cli_of(build_source(document))
+    [listed] = functions_of(CLIInstall("prompts", cli))
+    assert listed.line({}) == "prompts list-prompts"
+    assert listed.line({"limit": 5}) == "prompts list-prompts --limit=5"
+    with pytest.raises(
+        ValueError,
+        match="^--limit: cannot send null; leave it out for its default$",
+    ):
+        listed.line({"limit": None})
+
+
 def test_a_one_item_list_stays_a_list_where_a_value_or_a_list_is_taken() -> (
     None
 ):
@@ -1320,6 +1394,30 @@ async def test_codex_answers_an_mcp_result_for_a_failure_too() -> None:
             {"type": "text", "text": "pager ack: unknown argument: nope"}
         ],
         "isError": True,
+    }
+
+
+@pytest.mark.asyncio
+async def test_codex_reads_an_object_printed_after_whitespace() -> None:
+    ack = functions_of(CLIInstall("pager", PAGER))[0]
+    padded = _shell_of(0, '  \n{"a": 1}\n', "")
+    assert await call_function(ack, GIVEN, padded, "codex") == {
+        "content": [{"type": "text", "text": '  \n{"a": 1}'}],
+        "isError": False,
+        "structuredContent": {"a": 1},
+    }
+
+
+@pytest.mark.asyncio
+async def test_codex_keeps_a_reply_too_deep_to_read_as_its_text() -> None:
+    """A JSON reader can give up on deep nesting (Python's past its
+    recursion limit); the call still succeeded, so it answers the text."""
+    ack = functions_of(CLIInstall("pager", PAGER))[0]
+    deep = "[" * 5000 + "]" * 5000
+    shell = _shell_of(0, deep + "\n", "")
+    assert await call_function(ack, GIVEN, shell, "codex") == {
+        "content": [{"type": "text", "text": deep}],
+        "isError": False,
     }
 
 

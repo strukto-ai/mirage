@@ -153,7 +153,7 @@ describe('requestOf', () => {
     expect(() => requestOf(requiredOp('post-r-id'), args)).toThrow(new Error(`missing '${key}'`))
   })
 
-  it('sends a required key with a default as that default when left out', () => {
+  const defaulted = (schema: Record<string, unknown>) => {
     const doc = {
       openapi: '3.1.0',
       info: { title: 'd', version: '1' },
@@ -162,22 +162,26 @@ describe('requestOf', () => {
           get: {
             operationId: 'listPrompts',
             description: 'List prompts.',
-            parameters: [
-              {
-                name: 'limit',
-                in: 'query',
-                required: true,
-                schema: { type: 'integer', default: 50 },
-              },
-            ],
+            parameters: [{ name: 'limit', in: 'query', required: true, schema }],
           },
         },
       },
     }
     const op = buildSource(doc).operations.find((o) => o.name === 'list-prompts')
     if (op === undefined) throw new Error('list-prompts')
+    return op
+  }
+
+  it('sends a required key with a default as that default when left out', () => {
+    const op = defaulted({ type: 'integer', default: 50 })
     expect(requestOf(op, {}).query).toEqual([['limit', '50']])
     expect(requestOf(op, { limit: 5 }).query).toEqual([['limit', '5']])
+  })
+
+  it('still misses a required query key whose default is null', () => {
+    const op = defaulted({ type: ['integer', 'null'], default: null })
+    for (const given of [{}, { limit: null }])
+      expect(() => requestOf(op, given)).toThrow(new Error("missing 'limit'"))
   })
 
   it('checks unknown keys before required ones', () => {

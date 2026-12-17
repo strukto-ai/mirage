@@ -109,8 +109,8 @@ def check_expansion(root: yaml.Node) -> None:
             node it names.
 
     Raises:
-        yaml.YAMLError: the aliases add too many nodes, or one names a
-            node that holds it.
+        yaml.YAMLError: the aliases add too many nodes, one names a
+            node that holds it, or a mapping has more than one merge key.
     """
     sizes: dict[int, int] = {}
     opened: set[int] = set()
@@ -125,6 +125,7 @@ def check_expansion(root: yaml.Node) -> None:
         elif key in opened:
             raise yaml.YAMLError(_RECURSIVE)
         elif key not in sizes:
+            _one_merge(node)
             opened.add(key)
             stack.append((node, True))
             stack.extend((child, False) for child in _children(node))

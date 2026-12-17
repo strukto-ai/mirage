@@ -800,7 +800,9 @@
    "typescript_only": {
     "YamlDocument": "Core carries no YAML parser, and node and browser each bundle their own copy of the yaml package, whose classes do not cross copies; so each host hands its parser to parseYamlWith, described by shape. Python has one PyYAML, which parse_yaml reads with directly.",
     "YamlParser": "Core carries no YAML parser, and node and browser each bundle their own copy of the yaml package, whose classes do not cross copies; so each host hands its parser to parseYamlWith, described by shape. Python has one PyYAML, which parse_yaml reads with directly.",
-    "parseYamlWith": "Core carries no YAML parser, and node and browser each bundle their own copy of the yaml package, whose classes do not cross copies; so each host hands its parser here: node from parseYaml, browser through readYamlWith. Python has one PyYAML, which parse_yaml reads with directly."
+    "parseYamlWith": "Core carries no YAML parser, and node and browser each bundle their own copy of the yaml package, whose classes do not cross copies; so each host hands its parser here: node from parseYaml, browser through readYamlWith. Python has one PyYAML, which parse_yaml reads with directly.",
+    "aliasTargets": "yaml@2 keeps an alias as its own node, and its resolve searches the whole document for each alias, so TypeScript finds every alias's node in one walk in document order; PyYAML composes an alias as the node it names, so Python has none to find.",
+    "anchorOf": "yaml@2 keeps an alias as its own node, and its resolve searches the whole document for each alias, so TypeScript finds every alias's node in one walk in document order; PyYAML composes an alias as the node it names, so Python has none to find."
    }
   },
   "utils/dates": {

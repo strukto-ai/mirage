@@ -133,14 +133,16 @@ describe('langfuse readdir trace window', () => {
     expect(transport.calls[0]?.query?.isRootObservation).toBe('true')
   })
 
-  it('dates a trace by the start of its first listed root', async () => {
+  it('dates a trace by the start of its latest root', async () => {
     // `ls -lt` and `find -newermt` read a trace's time from the listing,
-    // which carries each root observation's start.
+    // which carries each root observation's start; the latest root dates it,
+    // the one a listing holds whenever it holds the trace.
     const transport = new RecordingTransport({
       '/api/public/v2/observations': {
         data: [
-          { traceId: 'abc123', startTime: '2026-12-16T11:08:30Z' },
           { traceId: 'abc123', startTime: '2026-12-16T11:09:00Z' },
+          { traceId: 'abc123', startTime: '2026-12-16T11:08:30Z' },
+          { traceId: 'abc123' },
           { traceId: 'def456' },
         ],
       },
@@ -148,7 +150,7 @@ describe('langfuse readdir trace window', () => {
     const listing = await readdir(accessor(transport), spec('/traces'))
     const rows = Array.isArray(listing) ? listing : listing.entries
     expect(rows.map((row) => [row.name, row.modified])).toEqual([
-      ['abc123.json', '2026-12-16T11:08:30Z'],
+      ['abc123.json', '2026-12-16T11:09:00Z'],
       ['def456.json', null],
     ])
   })

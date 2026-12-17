@@ -261,6 +261,25 @@ def test_flag_leaf_lets_a_required_property_with_a_default_be_left_out():
     assert spec.arguments[0].help == "(default: 50)"
 
 
+def test_flag_leaf_keeps_a_required_file_with_a_default_required():
+    """A file's default sends no file, so a file flag stays required."""
+    spec, _ = flag_leaf(
+        "upload",
+        "Upload.",
+        {
+            "type": "object",
+            "required": ["doc"],
+            "properties": {
+                "doc": {"type": "string", "format": "binary", "default": "abc"}
+            },
+        },
+        files={"doc"},
+    )
+    assert [(a.names, a.required) for a in spec.arguments] == [
+        (("--doc",), True)
+    ]
+
+
 def test_flag_leaf_repeats_a_scalar_that_may_also_come_as_a_list():
     spec, inputs = flag_leaf(
         "search",

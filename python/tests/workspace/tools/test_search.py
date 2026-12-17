@@ -200,3 +200,15 @@ def test_rank_splits_a_camel_case_name_into_its_words() -> None:
     assert [hit.name for hit in rank(functions, "http status")] == [
         "getHTTPStatus"
     ]
+
+
+def test_rank_still_matches_a_joined_word_whole() -> None:
+    """Splitting ``OAuth`` and ``GitHub`` into parts keeps the whole word,
+    so a query that spells it in lower case still finds it."""
+    functions = {
+        "login": _tool("login", "Configure OAuth."),
+        "repos": _tool("repos", "List GitHub repositories."),
+    }
+    assert [hit.name for hit in rank(functions, "oauth")] == ["login"]
+    assert [hit.name for hit in rank(functions, "github")] == ["repos"]
+    assert [hit.name for hit in rank(functions, "OAuth")] == ["login"]

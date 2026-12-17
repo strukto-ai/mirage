@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from mirage.accessor.langfuse import LangfuseAccessor
@@ -58,20 +59,36 @@ def _dirs(names: list[str]) -> list[FileStat]:
 # observations, and a trace whose root never arrived has none. Cached as
 # complete it would prove such a trace absent while read fetches it by id.
 def _trace_rows(roots: list[dict[str, Any]]) -> list[FileStat]:
-    """One file per trace, dated by the start of its first root
-    observation listed, so ``ls -lt`` and ``find -newermt`` read a
-    trace's time from the listing; a trace can hold more than one root
-    observation."""
-    started: dict[str, str | None] = {}
+    """One file per trace, dated by ``latest_start``, so ``ls -lt`` and
+    ``find -newermt`` read a trace's time from the listing; a trace can
+    hold more than one root observation."""
+    grouped: dict[str, list[dict[str, Any]]] = {}
     for root in roots:
-        trace_id = root.get("traceId", "")
-        start = root.get("startTime")
-        if started.get(trace_id) is None:
-            started[trace_id] = start if isinstance(start, str) else None
+        grouped.setdefault(root.get("traceId", ""), []).append(root)
     return [
-        FileStat(name=f"{i}.json", type=FileType.FILE, modified=start)
-        for i, start in started.items()
+        FileStat(
+            name=f"{i}.json", type=FileType.FILE, modified=latest_start(group)
+        )
+        for i, group in grouped.items()
     ]
+
+
+def latest_start(roots: Iterable[Mapping[str, Any]]) -> str | None:
+    """The start of the latest of a trace's root observations, which
+    dates its file. A listing (newest first, bounded only below) holds a
+    trace's latest root whenever it holds any of its roots, so a listed
+    trace and one fetched by id are dated alike.
+
+    Args:
+        roots (Iterable[Mapping[str, Any]]): the trace's root
+            observations.
+    """
+    starts = [
+        start
+        for start in (root.get("startTime") for root in roots)
+        if isinstance(start, str)
+    ]
+    return max(starts, default=None)
 
 
 async def _list_traces(

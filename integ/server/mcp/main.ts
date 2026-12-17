@@ -34,9 +34,11 @@ import {
 
 // A stateless streamable-HTTP MCP server for the `mcp` CLI cases. Every
 // request is its own session, so both hosts share one instance. It takes
-// the token as a bearer or as `X-Api-Key`, the two auth types.
+// the token as a bearer, as `X-Api-Key`, or as basic auth for the user
+// `integ`, the three auth types.
 
 const TOKEN = 'integ-token'
+const BASIC = `Basic ${Buffer.from(`integ:${TOKEN}`).toString('base64')}`
 const PAGE = 2
 
 const TOOLS: Tool[] = [
@@ -384,7 +386,12 @@ async function oauth(req: IncomingMessage, res: ServerResponse): Promise<boolean
 
 async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (await oauth(req, res)) return
-  if (req.headers.authorization !== `Bearer ${TOKEN}` && req.headers['x-api-key'] !== TOKEN) {
+  const authorization = req.headers.authorization
+  if (
+    authorization !== `Bearer ${TOKEN}` &&
+    authorization !== BASIC &&
+    req.headers['x-api-key'] !== TOKEN
+  ) {
     res.writeHead(401).end('denied')
     return
   }
