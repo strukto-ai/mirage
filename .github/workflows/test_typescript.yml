@@ -124,16 +124,12 @@ jobs:
       fail-fast: false
       matrix:
         node-version: ["24"]
-        # Core took 602-777s in runs 37891950969 and 37890825370. Vitest
-        # partitions its full file collection across two runners, retaining
-        # file isolation and every test. The leg gate checks package coverage
-        # and requires a complete, non-overlapping set of shards.
-        leg: [core-1, core-2, cli, rest]
+        # Vitest partitions core by file. Every shard keeps file isolation.
+        leg: [core-1, core-2, core-3, core-4, cli, server, rest]
         include:
           - leg: cli
             typecheck: true
-            # The server and Worker tests run with CLI. This leg already
-            # builds Cloudflare for typecheck and has room alongside examples.
+          - leg: server
             examples: true
     services:
       redis:
@@ -205,7 +201,7 @@ jobs:
       # The other packages never import Cloudflare. Building it here as
       # well optimized the same SDKs twice on a cold cache.
       - name: Build the remaining packages for their unit tests
-        if: matrix.leg == 'rest'
+        if: matrix.leg == 'rest' || matrix.leg == 'server'
         working-directory: typescript
         run: pnpm -r --fail-if-no-match --filter './packages/*' --filter '!@struktoai/mirage-cloudflare' build
 
@@ -231,7 +227,9 @@ jobs:
       - name: Restore vitest's per-file durations
         uses: actions/cache/restore@v6
         with:
-          path: typescript/packages/*/node_modules/.vite/vitest
+          path: |
+            typescript/packages/*/node_modules/.vite/vitest
+            typescript/node_modules/.vite/vitest
           key: vitest-results-${{ matrix.leg }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: vitest-results-${{ matrix.leg }}-
 
@@ -263,13 +261,15 @@ jobs:
         working-directory: typescript
         env:
           MIRAGE_FUSE_BIN: ${{ github.workspace }}/rust/target/debug/mirage-fuse
-        run: pnpm run test:leg:${{ matrix.leg }} --coverage.enabled --coverage.reporter=json --coverage.include='src/**/*.ts'
+        run: pnpm run test:leg:${{ matrix.leg }} --coverage.enabled --coverage.reporter=json
 
       - name: Upload this leg's coverage
         uses: actions/upload-artifact@v7
         with:
           name: coverage-${{ matrix.leg }}
-          path: typescript/packages/*/coverage/coverage-final.json
+          path: |
+            typescript/packages/*/coverage/coverage-final.json
+            typescript/coverage/coverage-final.json
           if-no-files-found: error
           retention-days: 3
 
@@ -277,7 +277,9 @@ jobs:
         if: github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
-          path: typescript/packages/*/node_modules/.vite/vitest
+          path: |
+            typescript/packages/*/node_modules/.vite/vitest
+            typescript/node_modules/.vite/vitest
           key: vitest-results-${{ matrix.leg }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       # Each truth file owns the command it was captured against, so this
@@ -377,8 +379,7 @@ jobs:
           npm_config_fetch_retries: "5"
         run: pnpm audit --no-color
 
-  # The two core legs each run half of core's files, so a file's coverage is
-  # the sum of both legs' reports, added up here once every leg is in.
+  # Merge hits for each source file across all shards and packages.
   coverage:
     needs: test
     runs-on: ubuntu-latest

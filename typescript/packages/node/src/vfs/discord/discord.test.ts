@@ -18,7 +18,7 @@ import { mountKey } from '@struktoai/mirage-core/utils/key_prefix'
 import { DiscordConfig } from '@struktoai/mirage-core/vfs/discord/config'
 import { parseConfigWithSchema, redactedConfigDump } from '@struktoai/mirage-core/vfs/secrets'
 import { backendCommands } from '@struktoai/mirage-core/workspace/mount/backends'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { buildVfs } from '../registry.ts'
 import { DiscordVFS } from '@struktoai/mirage-core/vfs/direct/discord'
 import { serve } from '../../../../core/tests/fixtures/simworld_server.ts'
@@ -37,6 +37,12 @@ function urlOf(arg: unknown): string {
 }
 
 describe('DiscordVFS (node)', () => {
+  let origin: string
+
+  beforeAll(async () => {
+    origin = await serve('discord')
+  })
+
   it('constructs with token and exposes expected fields', () => {
     const r = new DiscordVFS({ token: 'bot-test' })
     expect(r.name).toBe(VFSName.DISCORD)
@@ -61,7 +67,7 @@ describe('DiscordVFS (node)', () => {
   })
 
   it('readdir(/<guild>/channels) calls /users/@me/guilds then /guilds/<gid>/channels', async () => {
-    const guild = new DiscordGuild(await serve('discord'))
+    const guild = new DiscordGuild(origin)
     try {
       await guild.reset()
       const out = await ops(new DiscordVFS(guild.config())).readdir(
@@ -98,7 +104,7 @@ describe('DiscordVFS (node)', () => {
   })
 
   it('sends Authorization: Bot <token> header', async () => {
-    const guild = new DiscordGuild(await serve('discord'))
+    const guild = new DiscordGuild(origin)
     try {
       await guild.reset()
       await guild.run.recordRequests('authorization')

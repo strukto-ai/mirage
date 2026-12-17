@@ -14,6 +14,7 @@
 
 import re
 import shlex
+from collections import Counter
 from typing import Any
 
 from constants import (
@@ -29,6 +30,7 @@ from constants import (
     NO_LIVE_STEP,
     NO_TEST_SCRIPT,
     NO_TEST_WHY,
+    REST_COMMAND,
     SCRIPT_UNUSED,
     STRAY_INCLUDE,
     UNCLAIMED,
@@ -78,75 +80,186 @@ def invoked_script(body: str) -> str | None:
     return words[-1] if words else None
 
 
-def audit_packages(members: dict[str, bool]) -> list[str]:
-    """Refuse a `packages/*` member that declares no `test` script.
-
-    Such a member is not merely unclaimed by a leg: `pnpm.requiredScripts`
-    makes `pnpm test` fail outright for every developer.
-
-    Args:
-        members (dict[str, bool]): package name to whether it has a test.
-
-    Returns:
-        One line per member missing a test script.
-    """
-    return [
-        NO_TEST_SCRIPT.format(name=name)
-        for name, has_test in sorted(members.items())
-        if not has_test
-    ]
-
-
-def runs_command(step: dict[str, Any], command: str) -> bool:
-    """Whether a step actually executes `command`.
-
-    Mentioning it is not running it: a shell comment, an `echo` quoting it,
-    a step turned off with `if: false` or one allowed to fail all leave the
-    text in place while nothing runs. Same shape as `check_skip_hooks.py`.
+def audit_packages(
+    members: dict[str, str | None], rest: tuple[str, ...]
+) -> list[str]:
+    """Check that consolidation skips no package-specific test commands.
 
     Args:
-        step (dict[str, Any]): one parsed workflow step.
-        command (str): the command text the step must invoke.
+        members (dict[str, str | None]): package names and test scripts.
+        rest (tuple[str, ...]): packages run directly by Vitest.
 
     Returns:
-        True when a live line of the step's `run:` invokes it.
+        One refusal per missing or bypassed script.
     """
-    if step.get("continue-on-error") is True:
-        return False
-    if str(step.get("if", "")).strip().strip("${} ").lower() == "false":
-        return False
-    script = step.get("run")
-    if not isinstance(script, str):
-        return False
-    for line in script.split("\n"):
-        text = line.lstrip()
-        if not text.startswith("#") and text.startswith("pnpm"):
-            if command in text:
-                return True
-    return False
+    problems = []
+    for name, script in sorted(members.items()):
+        if not script:
+            problems.append(NO_TEST_SCRIPT.format(name=name))
+        elif name in rest and script != "vitest run":
+            problems.append(f"{name}: rest requires exactly `vitest run`")
+    return problems
 
 
-def audit_invocation(job: dict[str, Any]) -> list[str]:
-    """Check that the job really runs the leg script the matrix selects.
+def audit_rest_config(
+    shared: dict[str, Any], packages: dict[str, dict[str, Any]]
+) -> list[str]:
+    """Check the resolved execution settings that file lists cannot prove.
 
-    Everything else here assumes the workflow invokes the selected leg and
-    lets it fail the run. Deleting the step, hardcoding one leg, disabling
-    it or marking it allowed-to-fail each leave a green gate over a job
-    that tested nothing.
+    Args:
+        shared (dict[str, Any]): consolidated Vitest settings.
+        packages (dict[str, dict[str, Any]]): standalone settings by folder.
+
+    Returns:
+        One refusal per filter, unsafe setting or lost package requirement.
+    """
+    problems = []
+    for name, config in (("rest", shared), *packages.items()):
+        for key in ("testNamePattern", "shard", "projects", "related"):
+            if config.get(key) is not None:
+                problems.append(f"{name}: {key} must be unset")
+        for key in (
+            "changed",
+            "passWithNoTests",
+            "bail",
+            "project",
+            "tagsFilter",
+            "standalone",
+            "dangerouslyIgnoreUnhandledErrors",
+        ):
+            if config.get(key):
+                problems.append(f"{name}: {key} must be disabled")
+        if config.get("isolate") is not True:
+            problems.append(f"{name}: isolate must be true")
+    for folder, config in packages.items():
+        sources = {"src/**/*.ts", *config.get("coverage.include", [])}
+        for source in sorted(sources):
+            pattern = f"packages/{folder}/{source}"
+            if pattern not in shared.get("coverage.include", []):
+                problems.append(
+                    f"rest: coverage.include must contain {pattern}"
+                )
+        # The shared hook starts lazily. Packages without it can use the
+        # same pool, and the shared deadlines may be longer than theirs.
+        if not set(config["globalSetup"]).issubset(shared["globalSetup"]):
+            problems.append(f"rest drops {folder}'s globalSetup")
+        for key in ("testTimeout", "hookTimeout"):
+            if config[key] > shared[key]:
+                problems.append(f"rest shortens {folder}'s {key}")
+        shared_workers = shared.get("maxWorkers")
+        package_workers = config.get("maxWorkers")
+        if package_workers is not None and package_workers != shared_workers:
+            problems.append(f"rest differs from {folder} on maxWorkers")
+        elif shared_workers is not None and (
+            isinstance(shared_workers, bool)
+            or not isinstance(shared_workers, int)
+            or shared_workers < 1
+        ):
+            problems.append("rest: maxWorkers must be a positive integer")
+        for key in sorted(config.keys() | shared.keys()):
+            if key in (
+                "globalSetup",
+                "testTimeout",
+                "hookTimeout",
+                "maxWorkers",
+                "coverage.include",
+            ):
+                continue
+            if config.get(key) != shared.get(key):
+                problems.append(f"rest differs from {folder} on {key}")
+    return problems
+
+
+def audit_rest_inventory(
+    standalone: list[str], consolidated: list[str]
+) -> list[str]:
+    """Compare the package collections with the consolidated collection.
+
+    Args:
+        standalone (list[str]): files collected by the individual packages.
+        consolidated (list[str]): files collected by the shared config.
+
+    Returns:
+        One line per missing, unexpected, or repeated file.
+    """
+    problems: list[str] = []
+    expected = Counter(standalone)
+    actual = Counter(consolidated)
+    for file in sorted(expected.keys() - actual.keys()):
+        problems.append(f"rest omits {file}")
+    for file in sorted(actual.keys() - expected.keys()):
+        problems.append(f"rest includes unexpected file {file}")
+    for label, counts in (
+        ("standalone collection", expected),
+        ("rest", actual),
+    ):
+        for file, count in sorted(counts.items()):
+            if count > 1:
+                problems.append(f"{label} collects {file} {count} times")
+    return problems
+
+
+def audit_invocation(job: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """Read the live matrix command and allow only coverage arguments.
 
     Args:
         job (dict[str, Any]): the parsed `test` job.
 
     Returns:
-        One line per way the invocation is absent or defanged.
+        Refusals and the exact options to pass to Vitest.
     """
     wanted = LEG_PREFIX + "${{ matrix.leg }}"
     problems: list[str] = []
     if job.get("continue-on-error") is True:
         problems.append(JOB_MAY_FAIL)
-    if not any(runs_command(step, wanted) for step in job.get("steps", [])):
+    invocations = []
+    for step in job.get("steps", []):
+        if step.get("continue-on-error") is True:
+            continue
+        if str(step.get("if", "")).strip().strip("${} ").lower() == "false":
+            continue
+        script = step.get("run")
+        if not isinstance(script, str) or wanted not in script:
+            continue
+        raw = script.strip()
+        # Actions expands the expression to one word before shell parsing.
+        command = wanted.replace(" ", "")
+        lines = raw.splitlines()
+        if len(lines) > 1:
+            live = [
+                line.strip()
+                for line in lines
+                if line.strip() and not line.lstrip().startswith("#")
+            ]
+            if any(wanted in line for line in live):
+                problems.append(
+                    f"leg invocation must be a single line: {wanted}"
+                )
+            continue
+        if raw.startswith("#"):
+            continue
+        try:
+            words = shlex.split(raw.replace(wanted, command), comments=False)
+        except ValueError as exc:
+            problems.append(f"invalid leg invocation: {exc}")
+            continue
+        if words[:2] == ["pnpm", "run"]:
+            words.pop(1)
+        if words[:2] != ["pnpm", command]:
+            continue
+        invocations.append(words[2:])
+        for arg in words[2:]:
+            if not re.fullmatch(
+                r"--coverage\.[\w.-]+(?:=[^\s#;&|<>$`()\\]+)?", arg
+            ):
+                problems.append(
+                    f"only coverage options may follow {wanted}: {arg}"
+                )
+    if not invocations:
         problems.append(NO_LIVE_STEP.format(wanted=wanted))
-    return problems
+    if len(invocations) > 1:
+        problems.append("multiple live invocations of the test leg")
+    return problems, invocations[0] if invocations else []
 
 
 def audit_gates(
@@ -279,6 +392,7 @@ def audit(
     declared: list[str],
     packages: set[str],
     known: set[str],
+    rest: tuple[str, ...] = (),
 ) -> list[str]:
     """Compare the two halves of the leg table against the workspace.
 
@@ -287,17 +401,20 @@ def audit(
         declared (list[str]): the leg names the workflow matrix runs.
         packages (set[str]): workspace members that declare a test script.
         known (set[str]): every workspace member, testable or not.
+        rest (tuple[str, ...]): packages selected by the shared config.
 
     Returns:
         One human-readable line per disagreement, empty when they agree.
     """
     problems: list[str] = []
+    if rest and REST_COMMAND not in scripts.values():
+        problems.append(f"restPackages requires exactly `{REST_COMMAND}`")
     for leg in declared:
         if leg not in scripts:
             problems.append(NO_LEG_SCRIPT.format(leg=leg, prefix=LEG_PREFIX))
     for leg in declared:
         body = scripts.get(leg)
-        if body is None:
+        if body is None or body == REST_COMMAND:
             continue
         ran = invoked_script(body)
         if ran != "test":
@@ -321,7 +438,9 @@ def audit(
             problems.append(f"leg {leg!r}: {exc}")
             shards[leg] = None
         seen: set[str] = set()
-        for token in FILTER.findall(scripts.get(leg, "")):
+        body = scripts.get(leg, "")
+        tokens = rest if body == REST_COMMAND else FILTER.findall(body)
+        for token in tokens:
             if "..." in token:
                 problems.append(CLOSURE_FILTER.format(leg=leg, token=token))
             name = package_of(token)

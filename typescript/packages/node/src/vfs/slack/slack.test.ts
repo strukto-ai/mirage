@@ -17,7 +17,7 @@ import { PathSpec, VFSName } from '@struktoai/mirage-core/types'
 import { parseConfigWithSchema, redactedConfigDump } from '@struktoai/mirage-core/vfs/secrets'
 import { SlackConfig } from '@struktoai/mirage-core/vfs/slack/config'
 import { backendCommands } from '@struktoai/mirage-core/workspace/mount/backends'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { buildVfs } from '../registry.ts'
 import { SlackVFS } from '@struktoai/mirage-core/vfs/direct/slack'
 import { serve } from '../../../../core/tests/fixtures/simworld_server.ts'
@@ -30,6 +30,12 @@ function jsonResponse(body: unknown): Response {
 }
 
 describe('SlackVFS (node)', () => {
+  let origin: string
+
+  beforeAll(async () => {
+    origin = await serve('slack')
+  })
+
   it('constructs with token and exposes expected fields', () => {
     const r = new SlackVFS({ token: 'xoxb-test' })
     expect(r.name).toBe(VFSName.SLACK)
@@ -61,7 +67,7 @@ describe('SlackVFS (node)', () => {
   })
 
   it('readdir(/channels/) calls conversations.list and returns names', async () => {
-    const workspace = new SlackWorkspace(await serve('slack'))
+    const workspace = new SlackWorkspace(origin)
     try {
       await workspace.reset()
       const out = await ops(new SlackVFS(workspace.config())).readdir(

@@ -13,11 +13,20 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+import subprocess
 import sys
+from pathlib import Path
 from typing import Any
 
 import yaml
-from audits import audit, audit_gates, audit_invocation, audit_packages
+from audits import (
+    audit,
+    audit_gates,
+    audit_invocation,
+    audit_packages,
+    audit_rest_config,
+    audit_rest_inventory,
+)
 from cases import GROUPS, Fixture
 from constants import (
     LEG_PREFIX,
@@ -26,7 +35,10 @@ from constants import (
     NO_MATRIX,
     PACKAGES,
     REPO,
+    REST_COMMAND,
+    REST_CONFIG,
     ROOT_MANIFEST,
+    TS_ROOT,
     WORKFLOW,
 )
 
@@ -90,17 +102,99 @@ def gated_steps(workflow: dict[str, Any]) -> dict[str, list[str]]:
     return gated
 
 
-def package_members() -> dict[str, bool]:
-    """Map each `typescript/packages/*` member to whether it has a test.
+def package_members() -> dict[str, tuple[str, str | None]]:
+    """Read each `typescript/packages/*` member once.
 
     Returns:
-        Package name to whether its manifest declares a `test` script.
+        Directory name to package name and its test script.
     """
-    members: dict[str, bool] = {}
+    members: dict[str, tuple[str, str | None]] = {}
     for manifest in sorted(PACKAGES.glob("*/package.json")):
         data = json.loads(manifest.read_text())
-        members[data["name"]] = "test" in data.get("scripts", {})
+        members[manifest.parent.name] = (
+            data["name"],
+            data.get("scripts", {}).get("test"),
+        )
     return members
+
+
+VITEST_INSPECT = """
+import { createVitest, parseCLI } from 'vitest/node'
+
+const { options } = parseCLI(['vitest', 'run', ...process.argv.slice(1)])
+const vitest = await createVitest('test', options)
+try {
+  // Compare execution settings separately from root-specific paths,
+  // the random API token and the file inventory.
+  const {
+    root, config, c, api, cache, attachmentsDir, include, coverage, ...settings
+  } = vitest.config
+  // Vitest automatically excludes the config and the test globs from coverage.
+  const { include: sources, exclude, ...coverageOptions } = coverage
+  settings['coverage.include'] = sources ?? []
+  settings['coverage.exclude'] = exclude.filter(
+    glob => glob !== config && !include.includes(glob)
+  )
+  settings.coverage = coverageOptions
+  const specs = await vitest.globTestSpecifications()
+  const files = specs.map(spec => spec.moduleId)
+  console.log(JSON.stringify({ files, settings }, (_, value) =>
+    value instanceof RegExp || typeof value === 'function' ? String(value) : value
+  ))
+} finally {
+  await vitest.close()
+}
+"""
+
+
+def inspect_vitest(
+    directory: Path, *options: str
+) -> tuple[list[str], dict[str, Any]]:
+    """Resolve the CI options and collect files without executing tests.
+
+    Args:
+        directory (Path): directory where Vitest loads its config.
+        *options (str): Vitest run arguments.
+
+    Returns:
+        Workspace-relative test paths and resolved execution settings.
+    """
+    where = str(directory.relative_to(REPO))
+    try:
+        result = subprocess.run(
+            [
+                "node",
+                "--input-type=module",
+                "-e",
+                VITEST_INSPECT,
+                "--",
+                *options,
+            ],
+            cwd=directory,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        detail = exc.stderr.strip() or exc.stdout.strip()
+        raise ValueError(
+            f"Vitest inspection failed in {where} (exit {exc.returncode})\n{detail}"
+        ) from exc
+    except OSError as exc:
+        raise ValueError(f"Cannot start Vitest in {where}: {exc}") from exc
+    try:
+        data = json.loads(result.stdout)
+        files = [
+            Path(file).resolve().relative_to(TS_ROOT).as_posix()
+            for file in data["files"]
+        ]
+    except (ValueError, TypeError, KeyError) as exc:
+        raise ValueError(
+            f"Invalid Vitest inventory in {where}: {exc}"
+        ) from exc
+    if not files:
+        raise ValueError(f"Vitest collected no files in {where}")
+    return files, data["settings"]
 
 
 def run_cases(label: str, cases: tuple[Fixture, ...]) -> int:
@@ -150,32 +244,58 @@ def selftest() -> int:
 def main() -> int:
     """Fail when the CI leg table and the workspace have drifted apart.
 
-    The table lives in two files -- the `test:leg:*` scripts in
-    typescript/package.json carry the package selections, and the workflow
-    matrix decides which of them ever run -- so a check that read only one
-    would pass while a whole leg's packages went untested.
+    The package scripts declare the selections, the workflow matrix
+    decides which of them run, and Vitest collects the files for the
+    consolidated leg.
 
     Returns:
-        0 when the running legs cover every package exactly once, else 1.
+        0 when the running legs cover every package exactly once and
+        the consolidated leg matches its packages' inventories, else 1.
     """
     if "--selftest" in sys.argv[1:]:
         return selftest()
 
     workflow = yaml.safe_load(WORKFLOW.read_text())
     matrix = test_matrix(workflow)
-    scripts = leg_scripts(json.loads(ROOT_MANIFEST.read_text()))
+    manifest = json.loads(ROOT_MANIFEST.read_text())
+    scripts = leg_scripts(manifest)
     declared = list(matrix["leg"])
-    members = package_members()
-    packages = {name for name, has in members.items() if has}
-    problems = audit(scripts, declared, packages, set(members))
+    folders = package_members()
+    rest_folders = manifest["restPackages"]
+    members = dict(folders.values())
+    packages = {name for name, script in members.items() if script}
+    rest = tuple(
+        folders[folder][0] if folder in folders else f"packages/{folder}"
+        for folder in rest_folders
+    )
+    problems = audit(scripts, declared, packages, set(members), rest)
     problems += audit_gates(matrix, gated_steps(workflow))
-    problems += audit_invocation(workflow["jobs"]["test"])
-    problems += audit_packages(members)
+    invocation, options = audit_invocation(workflow["jobs"]["test"])
+    problems += invocation
+    problems += audit_packages(members, rest)
+    if not problems and REST_COMMAND in scripts.values():
+        try:
+            consolidated, shared = inspect_vitest(
+                TS_ROOT, "--config", REST_CONFIG, *options
+            )
+            standalone = []
+            configs = {}
+            for folder in rest_folders:
+                files, configs[folder] = inspect_vitest(
+                    PACKAGES / folder, *options
+                )
+                standalone.extend(files)
+            problems += audit_rest_config(shared, configs)
+            problems += audit_rest_inventory(standalone, consolidated)
+            if not problems:
+                print(
+                    f"ok: rest matches all {len(consolidated)} test files "
+                    f"from {len(rest_folders)} packages exactly once"
+                )
+        except ValueError as exc:
+            problems.append(str(exc))
     if problems:
-        print(
-            f"{WORKFLOW.relative_to(REPO)} and "
-            f"{ROOT_MANIFEST.relative_to(REPO)} disagree:"
-        )
+        print("TypeScript CI test leg audit failed:")
         for problem in problems:
             print(f"  - {problem}")
         return 1

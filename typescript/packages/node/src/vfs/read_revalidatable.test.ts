@@ -680,6 +680,14 @@ function md5Hex(data: Uint8Array): string {
   return createHash('md5').update(data).digest('hex')
 }
 
+let boxOrigin: string
+let dropboxOrigin: string
+let githubOrigin: string
+let gwsOrigin: string
+let hfOrigin: string
+let hfHubOrigin: string
+let onedriveOrigin: string
+
 let s3: S3Mock
 let buckets: HfBucket[] = []
 let runs: Run[] = []
@@ -749,7 +757,7 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
     const key = KEYS[shape]
     const root = shape === 'prefixed' ? `/${PREFIX.replace(/\/+$/, '')}` : '/'
     const stored = `${root.replace(/\/+$/, '')}/${key}`
-    const dropbox = new DropboxAccount(await serve('dropbox'))
+    const dropbox = new DropboxAccount(dropboxOrigin)
     runs.push(dropbox.run)
     await dropbox.put(stored, data)
     if (shape === 'prefixed') await dropbox.put(`/${key}`, DECOY)
@@ -786,7 +794,7 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
     // instead, with a decoy at the same key outside it.
     const key = KEYS[shape]
     const stored = shape === 'prefixed' ? PREFIX + key : key
-    const box = new BoxAccount(await serve('box'))
+    const box = new BoxAccount(boxOrigin)
     runs.push(box.run)
     await box.write(stored, data)
     if (shape === 'prefixed') await box.write(key, DECOY)
@@ -823,7 +831,7 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
     // Octokit rewrites when the point request goes unencoded; the python twin
     // keeps the same key.
     const key = shape === 'nested' ? 'docs/a.txt' : 'a.txt'
-    const repo = new GitHubRepo(await serve('github'))
+    const repo = new GitHubRepo(githubOrigin)
     runs.push(repo.run)
     await repo.create({ [key]: data, 'other.txt': DECOY })
     const vfs = await buildVfs('github', {
@@ -863,7 +871,7 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
   const stored = (prefix ?? '') + key
   const drive = GRAPH[name]
   if (drive !== undefined) {
-    const graph = new GraphDrive(await serve('onedrive'), drive)
+    const graph = new GraphDrive(onedriveOrigin, drive)
     runs.push(graph.run)
     await graph.reset()
     await graph.write(stored, data)
@@ -913,7 +921,7 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
     }
   }
   if (HARNESSES[name] === 'gdrive') {
-    const drive = new GoogleAccount(await serve('gws'))
+    const drive = new GoogleAccount(gwsOrigin)
     runs.push(drive.run)
     await drive.put(key, data)
     await drive.run.recordRequests()
@@ -944,7 +952,7 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
   const gapp = GAPPS[name]
   if (gapp !== undefined) {
     const [, filename] = gapp
-    const drive = new GoogleAccount(await serve('gws'))
+    const drive = new GoogleAccount(gwsOrigin)
     runs.push(drive.run)
     // The name carries modifiedTime's day. The run's clock starts at noon,
     // so the rewrites, a second each, stay on that day and keep the name; on
@@ -978,7 +986,7 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
     // A stat or read that fell back to opendal would answer the same bytes,
     // so its reads are what the bucket's request list is watched for. The
     // bucket shares the fake's one Xet run, so it is reset, never dropped.
-    const bucket = new HfBucket(await serve('hf'))
+    const bucket = new HfBucket(hfOrigin)
     await bucket.reset()
     buckets.push(bucket)
     await bucket.put({ [stored]: data, ...(prefix === null ? {} : { [key]: DECOY }) })
@@ -1009,7 +1017,7 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
     // the oid stat stamps: a read that trusted only the oid would stamp
     // nothing. The repo is made under the family's own kind, so a request
     // built for another repo type gets no answer.
-    const repo = await madeRepo(await serve('hf-hub'), HF_FAMILY[name])
+    const repo = await madeRepo(hfHubOrigin, HF_FAMILY[name])
     runs.push(repo.run)
     await repo.commit({ [stored]: data, ...(prefix === null ? {} : { [key]: DECOY }) })
     await repo.run.recordRequests()
@@ -1254,7 +1262,7 @@ async function boxCase<T>(
   scenario: (ws: Workspace, box: BoxAccount) => Promise<T>,
   root = '',
 ): Promise<T> {
-  const box = new BoxAccount(await serve('box'))
+  const box = new BoxAccount(boxOrigin)
   runs.push(box.run)
   await deepBox(box, root)
   const vfs = await buildVfs('box', {
@@ -1272,8 +1280,15 @@ async function boxCase<T>(
 }
 
 describe('the read-token contract', () => {
-  beforeAll(() => {
+  beforeAll(async () => {
     s3 = installS3Mock(undefined, { etagSuffix: SUFFIX })
+    boxOrigin = await serve('box')
+    dropboxOrigin = await serve('dropbox')
+    githubOrigin = await serve('github')
+    gwsOrigin = await serve('gws')
+    hfOrigin = await serve('hf')
+    hfHubOrigin = await serve('hf-hub')
+    onedriveOrigin = await serve('onedrive')
   })
 
   afterAll(() => {
@@ -1422,7 +1437,7 @@ describe('the read-token contract', () => {
     // A native file has no md5 and no head revision; its token is the
     // listing's modifiedTime, and it reaches the cache only through the
     // native read's own record. Twin of the python e2e row.
-    const drive = new GoogleAccount(await serve('gws'))
+    const drive = new GoogleAccount(gwsOrigin)
     runs.push(drive.run)
     const doc = await drive.create('doc', 'application/vnd.google-apps.document')
     await appWrite(drive, 'gdocs', doc, 'v1')
@@ -1570,7 +1585,7 @@ describe('the read-token contract', () => {
   it('a dropbox fresh probe asks for the file, not its folder', async () => {
     const files: Record<string, Uint8Array> = { '/d/a.txt': SEED }
     for (let i = 0; i < 5; i++) files[`/d/f${String(i)}.txt`] = DECOY
-    const dropbox = new DropboxAccount(await serve('dropbox'))
+    const dropbox = new DropboxAccount(dropboxOrigin)
     runs.push(dropbox.run)
     for (const [path, data] of Object.entries(files)) await dropbox.put(path, data)
     const vfs = await buildVfs('dropbox', { ...DROPBOX_CONFIG, endpoint: dropbox.run.url })
@@ -1597,7 +1612,7 @@ describe('the read-token contract', () => {
     ['restricted', false],
     ['deleted', true],
   ])('a dropbox probe drops an overlay only on a miss (%s)', async (_id, gone) => {
-    const dropbox = new DropboxAccount(await serve('dropbox'))
+    const dropbox = new DropboxAccount(dropboxOrigin)
     runs.push(dropbox.run)
     await dropbox.put('/d/a.txt', SEED)
     const vfs = await buildVfs('dropbox', { ...DROPBOX_CONFIG, endpoint: dropbox.run.url })

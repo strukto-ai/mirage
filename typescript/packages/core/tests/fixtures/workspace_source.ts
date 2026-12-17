@@ -78,7 +78,11 @@ function sourceAliases(): Alias[] {
 export const WORKSPACE_SOURCE: ViteUserConfig = {
   resolve: { alias: sourceAliases() },
   test: {
-    coverage: { allowExternal: true, exclude: ['**/world/typescript/**'] },
+    coverage: {
+      include: ['src/**/*.ts'],
+      allowExternal: true,
+      exclude: ['**/world/typescript/**'],
+    },
     execArgv: V8_FLAGS,
     onUnhandledError,
   },

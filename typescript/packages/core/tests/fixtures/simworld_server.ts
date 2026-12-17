@@ -12,76 +12,24 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
 import { inject } from 'vitest'
-import { PACKAGE, RUN_TOKENS, RUN_TOKEN_ENV, command } from '@struktoai/simworld/client'
 
 export { Run, runToken } from '@struktoai/simworld/client'
 export type { JsonValue } from '@struktoai/simworld/client'
 
 declare module 'vitest' {
   export interface ProvidedContext {
-    simworldDir: string
+    simworldBroker: string
   }
 }
 
-// The worlds every test's fake starts on: the integ battery's.
-const FIXTURES = fileURLToPath(new URL('../../../../../integ/fixtures', import.meta.url))
-const START_MS = 20_000
+// Backend tests can stub fetch without intercepting their fixture setup.
+const FETCH = globalThis.fetch
 
-/**
- * The origin of one of Mirage's fakes on the integ fixtures, started once a
- * run.
- *
- * The fake is the one the integ battery runs against, on a port of its own.
- * The first test file to ask starts it and every file reads the line it
- * announces; the run's teardown (simworld_server_setup.ts) stops it. A bearer token of
- * `runToken`'s shape names its run and tenant; any other routes as before.
- * A fake that exits before it announces fails every asker at once, with its
- * status; one still starting after `START_MS` fails as slow, not as missing.
- */
+/** Get a fake's origin, starting the pooled fakes on the first request. */
 export async function serve(service: string): Promise<string> {
-  const dir = inject('simworldDir')
-  const announced = join(dir, `${service}.out`)
-  const ended = join(dir, `${service}.exit`)
-  try {
-    mkdirSync(join(dir, service))
-    const child = spawn(...command(service, FIXTURES), {
-      cwd: PACKAGE,
-      env: { ...process.env, [RUN_TOKEN_ENV]: RUN_TOKENS },
-      stdio: ['ignore', openSync(announced, 'w'), 'inherit'],
-    })
-    writeFileSync(join(dir, `${service}.pid`), String(child.pid))
-    child.on('exit', (code, signal) => {
-      try {
-        writeFileSync(ended, code === null ? `signal ${String(signal)}` : `status ${String(code)}`)
-      } catch (err) {
-        // The run's teardown stops the fake and removes the directory with it.
-        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
-      }
-    })
-    child.unref()
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
-  }
-  const name = `${service.toUpperCase().replaceAll('-', '_')}_URL=`
-  const until = Date.now() + START_MS
-  while (Date.now() < until) {
-    const line = existsSync(announced) ? readFileSync(announced, 'utf8') : ''
-    if (line.startsWith(name) && line.includes('\n')) {
-      return line.slice(name.length, line.indexOf('\n')).replace(/\/+$/, '')
-    }
-    if (existsSync(ended)) {
-      throw new Error(
-        `${service} fake exited (${readFileSync(ended, 'utf8')}) before it announced its origin; ` +
-          'run pnpm install in typescript/',
-      )
-    }
-    await delay(10)
-  }
-  throw new Error(`${service} fake did not announce its origin within ${String(START_MS / 1000)} s`)
+  const response = await FETCH(`${inject('simworldBroker')}/${encodeURIComponent(service)}`)
+  const text = await response.text()
+  if (!response.ok) throw new Error(text)
+  return text
 }
