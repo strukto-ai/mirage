@@ -37,6 +37,7 @@ import {
 import { ListSkillsResult, type ListSkillsRequest, type Skill } from '../core/mcp/types.ts'
 import type { JsonValue } from '../types.ts'
 import { abortable } from '../utils/abort.ts'
+import { encodeBase64 } from '../utils/base64.ts'
 import { VERSION } from '../version.ts'
 import { Accessor } from './base.ts'
 import { getLogger } from '../utils/log.ts'
@@ -241,7 +242,12 @@ export class MCPAccessor extends Accessor {
     const [name, value] =
       auth.type === 'bearer'
         ? ['Authorization', `Bearer ${auth.token}`]
-        : [auth.name ?? '', auth.token]
+        : auth.type === 'basic'
+          ? [
+              'Authorization',
+              `Basic ${encodeBase64(new TextEncoder().encode(`${auth.username ?? ''}:${auth.token}`))}`,
+            ]
+          : [auth.name ?? '', auth.token]
     const kept = Object.fromEntries(
       Object.entries(headers).filter(([key]) => key.toLowerCase() !== name.toLowerCase()),
     )

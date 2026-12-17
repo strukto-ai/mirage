@@ -166,7 +166,6 @@ async def test_a_server_that_never_opens_a_session_times_out(monkeypatch):
     async with served_mcp() as fake:
         cli = await mcp_cli(fake.bearer_config())
     monkeypatch.setattr("mirage.accessor.mcp.TIMEOUT", 1.0)
-    monkeypatch.setattr("mcp.client.session.DISCOVER_TIMEOUT_SECONDS", 1.5)
     ws = Workspace({"/data": RAMVFS()})
     ws.register_cli("fx", cli, {"url": f"http://127.0.0.1:{port}/mcp"})
     try:

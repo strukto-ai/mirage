@@ -37,15 +37,14 @@ class _YamlLoader(getattr(yaml, "CSafeLoader", yaml.SafeLoader)):  # type: ignor
         if node is None:
             return None
         if _shares(node):
-            _Aliases().check(node)
+            check_expansion(node)
         return self.construct_document(node)
 
 
-# yaml@2's default maxAliasCount.
-MAX_ALIAS_COUNT = 100
-# Nodes the alias check may revisit; past it the document is refused too.
-MAX_ALIAS_WALK = 1_000_000
-_EXCESSIVE = "Excessive alias count indicates a resource exhaustion attack"
+# Nodes a document's aliases may add, each read as a copy of its node.
+MAX_EXPANDED = 1_000_000
+_EXPANDS = f"the document's aliases add more than {MAX_EXPANDED} nodes"
+_RECURSIVE = "an alias names a node that holds it"
 _MERGE = "tag:yaml.org,2002:merge"
 
 
@@ -97,71 +96,40 @@ def _one_merge(node: yaml.Node) -> None:
         raise yaml.YAMLError("a mapping has more than one merge key (<<)")
 
 
-class _Aliases:
-    """yaml@2's alias limit over a composed document: an anchor is
-    refused once its uses, itself included, times the widest alias chain
-    within it pass ``MAX_ALIAS_COUNT``. A node met again in document
-    order is an alias of it."""
+def check_expansion(root: yaml.Node) -> None:
+    """Refuse a document whose aliases, each read as a copy of the node
+    it names, add more than ``MAX_EXPANDED`` nodes to the ones it holds,
+    or whose alias names a node that holds it. A block reused many times
+    adds little, as a generated OpenAPI spec reuses one security block
+    per operation, and a large document with no alias adds none; an
+    anchor of anchors (billion laughs) grows by a factor per level.
 
-    def __init__(self) -> None:
-        self.anchors: dict[int, list[int]] = {}
-        self.origin: dict[int, tuple[int, int]] = {}
-        self.walked = 0
+    Args:
+        root (yaml.Node): the composed document, where an alias is the
+            node it names.
 
-    def check(self, root: yaml.Node) -> None:
-        """Walk ``root`` in document order, counting each alias.
-
-        Args:
-            root (yaml.Node): the composed document.
-
-        Raises:
-            yaml.YAMLError: the aliases pass the limit.
-        """
-        stack: list[tuple[yaml.Node, int, int]] = [(root, 0, 0)]
-        while stack:
-            node, parent, slot = stack.pop()
-            data = self.anchors.get(id(node))
-            if data is None:
-                self.anchors[id(node)] = [1, 0]
-                self.origin[id(node)] = (parent, slot)
-                _one_merge(node)
-                children = list(enumerate(_children(node)))
-                stack.extend(
-                    (child, id(node), i) for i, child in reversed(children)
-                )
-                continue
-            data[0] += 1
-            if data[1] == 0:
-                data[1] = self._fan(node)
-            if data[0] * data[1] > MAX_ALIAS_COUNT:
-                raise yaml.YAMLError(_EXCESSIVE)
-
-    def _fan(self, node: yaml.Node) -> int:
-        """The widest alias chain within ``node``: a scalar is 1, an alias
-        its anchor's uses times that anchor's own, a collection the most
-        of its entries."""
-        if isinstance(node, yaml.ScalarNode):
-            return 1
-        widest = 0
-        stack = [
-            (child, id(node), i) for i, child in enumerate(_children(node))
-        ]
-        while stack:
-            child, parent, slot = stack.pop()
-            self.walked += 1
-            if self.walked > MAX_ALIAS_WALK:
-                raise yaml.YAMLError(_EXCESSIVE)
-            if self.origin.get(id(child), (parent, slot)) != (parent, slot):
-                count, fan = self.anchors.get(id(child), (0, 0))
-                widest = max(widest, count * fan)
-            elif isinstance(child, yaml.ScalarNode):
-                widest = max(widest, 1)
-            else:
-                stack.extend(
-                    (grand, id(child), i)
-                    for i, grand in enumerate(_children(child))
-                )
-        return widest
+    Raises:
+        yaml.YAMLError: the aliases add too many nodes, or one names a
+            node that holds it.
+    """
+    sizes: dict[int, int] = {}
+    opened: set[int] = set()
+    stack: list[tuple[yaml.Node, bool]] = [(root, False)]
+    while stack:
+        node, closing = stack.pop()
+        key = id(node)
+        if closing:
+            opened.discard(key)
+            size = 1 + sum(sizes[id(child)] for child in _children(node))
+            sizes[key] = size
+        elif key in opened:
+            raise yaml.YAMLError(_RECURSIVE)
+        elif key not in sizes:
+            opened.add(key)
+            stack.append((node, True))
+            stack.extend((child, False) for child in _children(node))
+    if sizes[id(root)] - len(sizes) > MAX_EXPANDED:
+        raise yaml.YAMLError(_EXPANDS)
 
 
 # YAML 1.2 has no timestamp type: `system_time: 2026-03-02T09:00:00Z`

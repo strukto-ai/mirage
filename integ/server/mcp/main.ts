@@ -118,6 +118,17 @@ const TOOLS: Tool[] = [
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true },
   },
+  {
+    name: 'countItems',
+    description:
+      'Count them, up to a limit; named and marked as Langfuse names and marks its tools.',
+    inputSchema: {
+      type: 'object',
+      properties: { limit: { type: 'integer', default: 50, description: 'The most to count.' } },
+      required: ['limit'],
+    },
+    annotations: { readOnlyHint: true },
+  },
 ]
 
 // The logo every image answer carries: the eight bytes of a PNG signature.
@@ -294,6 +305,10 @@ function mcpServer(): Server {
         return text('boom', true)
       case 'repeat_x':
         return text('x'.repeat(Number(args.count)))
+      case 'countItems':
+        return text(
+          args.limit === undefined ? '2, limit 50 by default' : `2, limit ${String(args.limit)}`,
+        )
       case 'paint':
         return text(`painted ${String(args.name)} ${String(args.color)}`)
       case 'snapshot':

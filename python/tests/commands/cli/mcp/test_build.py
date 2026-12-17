@@ -61,6 +61,27 @@ def test_one_subcommand_per_tool_with_dashes_for_underscores():
     assert cli.spec.description == "Items"
 
 
+def test_a_camel_case_tool_reads_as_dashed_words_and_keeps_its_name():
+    """Langfuse's MCP names its tools in camelCase; each becomes lower-case
+    words joined by dashes, as an OpenAPI operation does, and the call
+    still sends the tool's own name. A name with no such word keeps its
+    spelling."""
+    source = MCPSource(
+        title="t",
+        tools=(
+            _tool("listObservations"),
+            _tool("getV4MigrationData"),
+            _tool("日本"),
+        ),
+    )
+    cli = build_cli(source)
+    assert [s.name for s in cli.spec.subcommands] == [
+        "list-observations",
+        "get-v4-migration-data",
+        "日本",
+    ]
+
+
 def test_a_composed_schema_help_carries_the_schema_and_long_description():
     other = {"type": "object", "properties": {"id": {"type": "string"}}}
     composed = {"type": "object", "anyOf": [SCHEMA, other]}
@@ -160,8 +181,9 @@ def test_the_cli_carries_its_source_config_model_and_accessor():
     "names, wording",
     [
         ((), "lists no tools"),
-        (("-x",), "would become the option '-x'"),
+        (("-",), "would become the option '-'"),
         (("a_b", "a-b"), "both become 'a-b'"),
+        (("listItems", "list_items"), "both become 'list-items'"),
     ],
 )
 def test_a_tool_list_no_cli_can_be_made_from_is_refused(names, wording):
@@ -284,7 +306,7 @@ from tests.fixtures.mcp_server import served_mcp
 
 async def main():
     accessor.TIMEOUT = 1.0
-    async with served_mcp(legacy=True) as fake:
+    async with served_mcp() as fake:
         fake.pages, fake.page_delay, fake.hung_delete = 5, 0.4, True
         started = time.monotonic()
         try:
@@ -298,7 +320,7 @@ asyncio.run(main())
 
 
 def test_a_listing_ends_by_its_deadline_when_the_session_end_hangs():
-    # A legacy fake cut off mid-listing breaks later fakes in its process.
+    # A fake cut off mid-listing breaks later fakes in its process.
     out = subprocess.run(
         [sys.executable, "-c", HUNG_SESSION_END],
         cwd=Path(__file__).parents[4],

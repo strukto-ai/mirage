@@ -28,7 +28,7 @@ from mcp import types
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel import Server
 from mcp.shared.exceptions import MCPError
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mirage.core.mcp.constants import MAX_REPLY, SKILLS_EXTENSION
 from mirage.core.mcp.types import ListSkillsResult, Skill, SkillFile
@@ -127,16 +127,15 @@ class FakeMCP:
     grants: list[str] = field(default_factory=list)
 
     def opens(self) -> int:
-        """How many clients connected: each probes ``server/discover``
-        once, before a legacy server's ``initialize``."""
-        return sum(1 for r in self.requests if r["mcp"] == "server/discover")
+        """How many clients connected: each sends ``initialize`` once."""
+        return sum(1 for r in self.requests if r["mcp"] == "initialize")
 
     def bearer_config(self) -> dict[str, JsonValue]:
         """An MCP CLI config that reaches this server with its token."""
         return {"url": self.url, "auth": {"type": "bearer", "token": TOKEN}}
 
     def expire(self) -> None:
-        """Answer 404 to every MCP session seen so far, as a legacy server
+        """Answer 404 to every MCP session seen so far, as a server
         that restarted or timed them out does."""
         self.expired |= {r["session"] for r in self.requests if r["session"]}
 
@@ -492,7 +491,46 @@ async def _oauth(
     return True
 
 
-def _guard(app: ASGIApp, fake: FakeMCP, legacy: bool) -> ASGIApp:
+async def _body(receive: Receive) -> bytes:
+    body = b""
+    while True:
+        message = await receive()
+        body += message.get("body", b"")
+        if not message.get("more_body"):
+            return body
+
+
+def _replay(body: bytes, receive: Receive) -> Receive:
+    """A receive that hands the app ``body`` once, then the client's own
+    messages, such as its disconnect."""
+    sent = False
+
+    async def replayed() -> Message:
+        nonlocal sent
+        if sent:
+            return await receive()
+        sent = True
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    return replayed
+
+
+def _method_of(body: bytes) -> str:
+    """The JSON-RPC method a POST carries, which a client on the
+    initialize handshake sends in the body alone."""
+    try:
+        message = json.loads(body)
+    except ValueError:
+        return ""
+    if isinstance(message, list):
+        message = message[0] if message else {}
+    method = message.get("method") if isinstance(message, dict) else None
+    return method if isinstance(method, str) else ""
+
+
+def _guard(
+    app: ASGIApp, fake: FakeMCP, extensions: dict[str, JsonValue]
+) -> ASGIApp:
     async def guarded(scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await app(scope, receive, send)
@@ -502,6 +540,10 @@ def _guard(app: ASGIApp, fake: FakeMCP, legacy: bool) -> ASGIApp:
             return
         session = headers.get("mcp-session-id", "")
         mcp = headers.get("mcp-method", "")
+        if scope["method"] == "POST":
+            body = await _body(receive)
+            receive = _replay(body, receive)
+            mcp = mcp or _method_of(body)
         fake.requests.append(
             {
                 "method": scope["method"],
@@ -527,18 +569,47 @@ def _guard(app: ASGIApp, fake: FakeMCP, legacy: bool) -> ASGIApp:
             await _flood(send, fake.oversized[mcp])
         elif fake.encoding is not None and mcp == "tools/call":
             await _encoded(fake, receive, send)
-        elif legacy and mcp == "server/discover":
-            await _answer(send, 400, b"legacy")
+        elif extensions and mcp == "initialize":
+            await app(scope, receive, _declaring(send, extensions))
         else:
             await app(scope, receive, send)
 
     return guarded
 
 
+def _declaring(send: Send, extensions: dict[str, JsonValue]) -> Send:
+    """A send that adds ``extensions`` to the capabilities an
+    ``initialize`` reply declares, as servers on that handshake such as
+    Langfuse's do: the SDK's server declares them on ``server/discover``
+    alone."""
+    declared = (
+        b'"capabilities":{"extensions":'
+        + json.dumps(extensions, separators=(",", ":")).encode()
+    )
+
+    async def declaring(message: Message) -> None:
+        if message["type"] == "http.response.start":
+            message = {
+                **message,
+                "headers": [
+                    (name, value)
+                    for name, value in message.get("headers", [])
+                    if name.lower() != b"content-length"
+                ],
+            }
+        elif message["type"] == "http.response.body":
+            body = message.get("body", b"").replace(
+                b'"capabilities":{', declared + b",", 1
+            )
+            message = {**message, "body": body}
+        await send(message)
+
+    return declaring
+
+
 @asynccontextmanager
 async def served_mcp(
     tools: list[types.Tool] | None = None,
-    legacy: bool = False,
     catalog: bool = False,
     skills: bool = False,
 ) -> AsyncIterator[FakeMCP]:
@@ -549,8 +620,6 @@ async def served_mcp(
 
     Args:
         tools (list[types.Tool] | None): the tool list; defaults to TOOLS.
-        legacy (bool): refuse ``server/discover``, so a client falls back
-            to ``initialize`` and an MCP session id, as pre-2026 servers.
         catalog (bool): also serve ``RESOURCES``, ``TEMPLATES`` and
             ``PROMPTS``.
         skills (bool): also serve the catalog and declare the skills
@@ -562,7 +631,7 @@ async def served_mcp(
     ).streamable_http_app()
     server = uvicorn.Server(
         uvicorn.Config(
-            _guard(app, fake, legacy),
+            _guard(app, fake, {SKILLS_EXTENSION: {}} if skills else {}),
             host="127.0.0.1",
             port=0,
             log_level="warning",

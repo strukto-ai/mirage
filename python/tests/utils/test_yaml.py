@@ -86,26 +86,48 @@ def _self_aliased(uses: int) -> str:
     return "a: &a [" + "*a, " * uses + "0]\n"
 
 
+def _reused_block(uses: int) -> str:
+    """A spec as js-yaml writes one: an operation's security block
+    anchored once and aliased by every other operation."""
+    first = (
+        "  /p0:\n    get:\n      security: &ref_0\n        - BasicAuth: []\n"
+    )
+    rest = "".join(
+        f"  /p{i}:\n    get:\n      security: *ref_0\n" for i in range(1, uses)
+    )
+    return f"paths:\n{first}{rest}"
+
+
 @pytest.mark.parametrize(
     "text",
-    [_aliased(99), _nested(2), _self_aliased(99)],
-    ids=["99 uses", "2 levels", "99 uses within the anchor"],
+    [_aliased(1000), _reused_block(133), _nested(5)],
+    ids=["1000 uses", "a security block reused 132 times", "5 levels"],
 )
-def test_aliases_within_typescripts_limit_load(text: str):
+def test_aliases_that_add_few_nodes_load(text: str):
     assert parse_yaml(text)
 
 
+def test_a_reused_block_reads_as_its_value_everywhere():
+    doc = parse_yaml(_reused_block(133))
+    assert doc["paths"]["/p132"]["get"]["security"] == [{"BasicAuth": []}]
+
+
 @pytest.mark.parametrize(
-    "text",
-    [_aliased(100), _nested(3), _nested(9), _self_aliased(100)],
-    ids=["100 uses", "3 levels", "9 levels", "100 uses within the anchor"],
+    "text", [_nested(6), _nested(9)], ids=["6 levels", "9 levels"]
 )
-def test_aliases_past_typescripts_limit_are_refused(text: str):
+def test_aliases_adding_more_than_the_cap_are_refused(text: str):
     with pytest.raises(yaml.YAMLError) as caught:
         parse_yaml(text)
     assert str(caught.value) == (
-        "Excessive alias count indicates a resource exhaustion attack"
+        "the document's aliases add more than 1000000 nodes"
     )
+
+
+@pytest.mark.parametrize("uses", [1, 100])
+def test_an_alias_within_its_own_anchor_is_refused(uses: int):
+    with pytest.raises(yaml.YAMLError) as caught:
+        parse_yaml(_self_aliased(uses))
+    assert str(caught.value) == "an alias names a node that holds it"
 
 
 def test_a_shared_block_merged_into_many_entries_loads():

@@ -153,6 +153,33 @@ describe('requestOf', () => {
     expect(() => requestOf(requiredOp('post-r-id'), args)).toThrow(new Error(`missing '${key}'`))
   })
 
+  it('sends a required key with a default as that default when left out', () => {
+    const doc = {
+      openapi: '3.1.0',
+      info: { title: 'd', version: '1' },
+      paths: {
+        '/prompts': {
+          get: {
+            operationId: 'listPrompts',
+            description: 'List prompts.',
+            parameters: [
+              {
+                name: 'limit',
+                in: 'query',
+                required: true,
+                schema: { type: 'integer', default: 50 },
+              },
+            ],
+          },
+        },
+      },
+    }
+    const op = buildSource(doc).operations.find((o) => o.name === 'list-prompts')
+    if (op === undefined) throw new Error('list-prompts')
+    expect(requestOf(op, {}).query).toEqual([['limit', '50']])
+    expect(requestOf(op, { limit: 5 }).query).toEqual([['limit', '5']])
+  })
+
   it('checks unknown keys before required ones', () => {
     expect(() => requestOf(requiredOp('post-r-id'), { nope: 1 })).toThrow(
       new Error("unknown argument 'nope'"),

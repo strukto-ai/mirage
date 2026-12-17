@@ -181,3 +181,22 @@ def test_rank_matches_a_singular_query_against_a_plural_name() -> None:
     assert [hit.name for hit in rank(functions, "item")] == ["list_items"]
     assert [hit.name for hit in rank(functions, "story")] == ["fetch_stories"]
     assert [hit.name for hit in rank(functions, "statu")] == []
+
+
+def test_rank_splits_a_camel_case_name_into_its_words() -> None:
+    """Langfuse's MCP names its tools in camelCase; read as one word,
+    ``listObservations`` never matched a search for observations."""
+    functions = {
+        "listObservations": _tool(
+            "listObservations", "Find and review observations."
+        ),
+        "comments_create": _tool(
+            "comments_create", "Attach a comment to a trace or observation."
+        ),
+        "getHTTPStatus": _tool("getHTTPStatus", "Report the server."),
+    }
+    hits = [hit.name for hit in rank(functions, "list observations")]
+    assert hits[0] == "listObservations"
+    assert [hit.name for hit in rank(functions, "http status")] == [
+        "getHTTPStatus"
+    ]

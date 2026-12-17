@@ -10,7 +10,7 @@
       "command": "items --help",
       "expect": {
         "exit": 0,
-        "stdout": "usage: items [-h] {list-items,add-item,fail-always,echo-args,repeat-x,echo-query,paint,snapshot,describe-logo,list-resources,read-resource,list-prompts,get-prompt} ...\n\nInteg Items\n\ncommands:\n  list-items      List the items.\n  add-item        Add an item.\n  fail-always     Always fails.\n  echo-args       Echo the arguments back.\n  repeat-x        Answer with x repeated count times.\n  echo-query      Echo one query or several back.\n  paint           Paint an item; its schema is a $ref and an allOf, as Pydantic writes them.\n  snapshot        Answer with a PNG image alone.\n  describe-logo   Answer with text, the logo image and an embedded text resource.\n  list-resources  List the server's resources and resource templates, one JSON object a line.\n  read-resource   Read one resource by its URI: a listed one, or a template filled in.\n  list-prompts    List the server's prompts and the arguments each takes, one JSON object a line.\n  get-prompt      Fill one prompt and print its messages.\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as flags, except echo-args, which takes a single JSON string; a subcommand's --help shows its usage.\n",
+        "stdout": "usage: items [-h] {list-items,add-item,fail-always,echo-args,repeat-x,echo-query,paint,snapshot,describe-logo,count-items,list-resources,read-resource,list-prompts,get-prompt} ...\n\nInteg Items\n\ncommands:\n  list-items      List the items.\n  add-item        Add an item.\n  fail-always     Always fails.\n  echo-args       Echo the arguments back.\n  repeat-x        Answer with x repeated count times.\n  echo-query      Echo one query or several back.\n  paint           Paint an item; its schema is a $ref and an allOf, as Pydantic writes them.\n  snapshot        Answer with a PNG image alone.\n  describe-logo   Answer with text, the logo image and an embedded text resource.\n  count-items     Count them, up to a limit; named and marked as Langfuse names and marks its tools.\n  list-resources  List the server's resources and resource templates, one JSON object a line.\n  read-resource   Read one resource by its URI: a listed one, or a template filled in.\n  list-prompts    List the server's prompts and the arguments each takes, one JSON object a line.\n  get-prompt      Fill one prompt and print its messages.\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as flags, except echo-args, which takes a single JSON string; a subcommand's --help shows its usage.\n",
         "stderr": ""
       }
     },
@@ -332,7 +332,7 @@
       "command": "sed -n '/^## items$/,$p' /SKILL.md",
       "expect": {
         "exit": 0,
-        "stdout": "## items\nitems list-items\n  List the items.\nitems add-item --name str\n  Add an item.\nitems fail-always\n  Always fails.\nitems echo-args [JSON]\n  Echo the arguments back. JSON: the tool's arguments as one object.\n  JSON any JSON object\nitems repeat-x [--count int]\n  Answer with x repeated count times.\nitems echo-query (--query str (repeat: --query a --query b) | --no-query)\n  Echo one query or several back. --query: One query, or up to 5. --no-query: set --query to an empty list.\nitems paint --name str --color red|green|blue\n  Paint an item; its schema is a $ref and an allOf, as Pydantic writes them. --name: The item.\nitems snapshot\n  Answer with a PNG image alone.\nitems describe-logo\n  Answer with text, the logo image and an embedded text resource.\nitems list-resources\n  List the server's resources and resource templates, one JSON object a line.\nitems read-resource URI\n  Read one resource by its URI: a listed one, or a template filled in. URI: the resource's URI.\nitems list-prompts\n  List the server's prompts and the arguments each takes, one JSON object a line.\nitems get-prompt NAME [--arg str (repeat: --arg a --arg b)]\n  Fill one prompt and print its messages. NAME: the prompt's name. --arg: one argument of the prompt; repeat for each.\n",
+        "stdout": "## items\nitems list-items\n  List the items.\nitems add-item --name str\n  Add an item.\nitems fail-always\n  Always fails.\nitems echo-args [JSON]\n  Echo the arguments back. JSON: the tool's arguments as one object.\n  JSON any JSON object\nitems repeat-x [--count int]\n  Answer with x repeated count times.\nitems echo-query (--query str (repeat: --query a --query b) | --no-query)\n  Echo one query or several back. --query: One query, or up to 5. --no-query: set --query to an empty list.\nitems paint --name str --color red|green|blue\n  Paint an item; its schema is a $ref and an allOf, as Pydantic writes them. --name: The item.\nitems snapshot\n  Answer with a PNG image alone.\nitems describe-logo\n  Answer with text, the logo image and an embedded text resource.\nitems count-items [--limit int=50]\n  Count them, up to a limit; named and marked as Langfuse names and marks its tools. --limit: The most to count.\nitems list-resources\n  List the server's resources and resource templates, one JSON object a line.\nitems read-resource URI\n  Read one resource by its URI: a listed one, or a template filled in. URI: the resource's URI.\nitems list-prompts\n  List the server's prompts and the arguments each takes, one JSON object a line.\nitems get-prompt NAME [--arg str (repeat: --arg a --arg b)]\n  Fill one prompt and print its messages. NAME: the prompt's name. --arg: one argument of the prompt; repeat for each.\n",
         "stderr": ""
       }
     },
@@ -794,6 +794,49 @@
         "exit": 0,
         "stdout": "9\n",
         "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_a_camel_case_tool_reads_as_dashed_words",
+      "seq": 571114,
+      "note": "A tool named in camelCase, as Langfuse names its tools, becomes lower-case words joined by dashes, as an OpenAPI operation does. Its limit is required and has a default, so the command may leave it out and the server applies the default.",
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items count-items",
+      "expect": {
+        "exit": 0,
+        "stdout": "2, limit 50 by default\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_a_required_flag_with_a_default_takes_a_value",
+      "seq": 571115,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items count-items --limit 1",
+      "expect": {
+        "exit": 0,
+        "stdout": "2, limit 1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_a_camel_case_tool_has_no_camel_case_command",
+      "seq": 571116,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml"
+      ],
+      "command": "items countItems",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "items: 'countItems' is not a items command. See 'items --help'.\n"
       }
     }
   ]

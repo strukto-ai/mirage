@@ -18,6 +18,7 @@ import type { IndexConfig, RedisIndexConfig } from './cache/index/config.ts'
 import { SOURCE_CLIS } from './commands/cli/constants.ts'
 import { functionsCli } from './commands/cli/functions/build.ts'
 import { buildCli as buildMcpCli, mcpSource } from './commands/cli/mcp/build.ts'
+import { MCPToolsError } from './commands/cli/mcp/errors.ts'
 import { openapiCli } from './commands/cli/openapi/build.ts'
 import { OpenAPISpecError } from './core/openapi/errors.ts'
 import { loadDocument } from './core/openapi/spec.ts'
@@ -1323,14 +1324,22 @@ async function registrations(
     const config = await resolveConfigSecrets(toolSettings(block), sources, `tools.${name}.config`)
     let spec: CLI | string
     if (source.mcp !== undefined) {
-      const server = await mcpSource(config)
-      if (!shell) {
-        out[key] = [server, config, code, individual]
-        continue
+      try {
+        const server = await mcpSource(config)
+        if (!shell) {
+          out[key] = [server, config, code, individual]
+          continue
+        }
+        spec = buildMcpCli({ ...server, server: name })
+      } catch (error) {
+        throw named(name, error)
       }
-      spec = buildMcpCli({ ...server, server: name })
     } else if (source.openapi !== undefined) {
-      spec = await sourceCli(config.spec as string, config, host)
+      try {
+        spec = await sourceCli(config.spec as string, config, host)
+      } catch (error) {
+        throw named(name, error)
+      }
     } else {
       spec = await cliEntry(key, block, host)
     }
@@ -1340,6 +1349,15 @@ async function registrations(
     else out[key] = [spec, config]
   }
   return out
+}
+
+/** The same error, its message led by the tool entry it is about, so a workspace with several sources says which one failed. */
+function named(name: string, error: unknown): unknown {
+  if (error instanceof OpenAPISpecError)
+    return new OpenAPISpecError(`tools.${name}: ${error.message}`, { cause: error })
+  if (error instanceof MCPToolsError)
+    return new MCPToolsError(`tools.${name}: ${error.message}`, { cause: error })
+  return error
 }
 
 async function sourceCli(

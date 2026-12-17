@@ -57,6 +57,7 @@ from mirage.runtime.types import CodeMode, FunctionCall
 from mirage.shell.join import shell_join
 from mirage.types import JsonValue, Limit, Producer, under_ceiling
 from mirage.utils.activity import Activity
+from mirage.utils.naming import command_word
 from mirage.workspace.documentation.entry import entry_node, leaves
 from mirage.workspace.documentation.render import allowed
 from mirage.workspace.executor.command.reading import context_words, read_line
@@ -609,7 +610,7 @@ def functions_of(install: CLIInstall | MCPInstall) -> list[ToolFunction]:
             replace(
                 _sourced(
                     tool.name,
-                    (head, tool.name.replace("_", "-")),
+                    (head, command_word(tool.name)),
                     tool.description,
                     *_flag_schema(tool.input_schema),
                 ),
@@ -827,7 +828,9 @@ async def call_function(
     read as JSON when it is an object or a list, and a line that fails
     raises its error text. ``codex`` answers an MCP result,
     ``{"content": [{"type": "text", "text": ...}], "isError": ...}``, for
-    a line that fails too.
+    a line that fails too; a line that succeeds printing a JSON object,
+    such as an API's reply, also answers it as ``structuredContent``, as
+    an MCP server sends a structured result.
 
     Args:
         function (ToolFunction): the function.
@@ -840,10 +843,14 @@ async def call_function(
     """
     text, failed = await invoke_function(function, arguments, shell)
     if mode == "codex":
-        return {
+        result: dict[str, JsonValue] = {
             "content": [{"type": "text", "text": text}],
             "isError": failed,
         }
+        structured = None if failed else _parsed(text)
+        if isinstance(structured, dict):
+            result["structuredContent"] = structured
+        return result
     if failed:
         raise FunctionError(function.name, text)
     return _parsed(text)
@@ -861,6 +868,30 @@ def _allow_set_duplicates(schema: JsonValue) -> None:
             _allow_set_duplicates(item)
 
 
+def _optional_defaults(
+    schema: Mapping[str, JsonValue],
+) -> Mapping[str, JsonValue]:
+    """``schema`` with each required property that has a default made
+    optional, as its command makes it: a call that leaves it out gets the
+    default the server applies, as Langfuse's MCP applies ``limit``'s.
+
+    Args:
+        schema (Mapping[str, JsonValue]): a tool's input schema.
+    """
+    required = schema.get("required")
+    properties = schema.get("properties")
+    if not isinstance(required, list) or not isinstance(properties, dict):
+        return schema
+    kept: list[JsonValue] = []
+    for key in required:
+        prop = properties.get(key) if isinstance(key, str) else None
+        if not (isinstance(prop, dict) and "default" in prop):
+            kept.append(key)
+    if len(kept) == len(required):
+        return schema
+    return {**schema, "required": kept}
+
+
 def _validate_arguments(
     function: ToolFunction, arguments: Mapping[str, JsonValue]
 ) -> None:
@@ -873,7 +904,7 @@ def _validate_arguments(
         if unknown:
             raise ValueError(f"unknown argument: {', '.join(unknown)}")
     try:
-        schema = function.input_schema
+        schema = _optional_defaults(function.input_schema)
         if function.python_containers:
             converted = copy.deepcopy(dict(schema))
             _allow_set_duplicates(converted)

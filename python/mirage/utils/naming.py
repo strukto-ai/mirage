@@ -171,3 +171,15 @@ def slug(text: str) -> str:
     text = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", text)
     text = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z]{2})", "-", text)
     return re.sub(r"[^A-Za-z0-9]+", "-", text).strip("-").lower()
+
+
+def command_word(name: str) -> str:
+    """The subcommand an MCP tool becomes: its name as :func:`slug`
+    spells it, as an OpenAPI operation's (``listObservations`` reads
+    ``list-observations``); a name with no such word keeps its spelling,
+    underscores read as dashes.
+
+    Args:
+        name (str): the tool's name.
+    """
+    return slug(name) or name.replace("_", "-")

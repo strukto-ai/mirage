@@ -61,6 +61,7 @@ describe('MCPAccessor', () => {
   it.each([
     [{ type: 'bearer', token: 't' }, { Authorization: 'Bearer t' }],
     [{ type: 'header', name: 'x-api-key', token: 't' }, { 'x-api-key': 't' }],
+    [{ type: 'basic', username: 'pk', token: 'sk' }, { Authorization: 'Basic cGs6c2s=' }],
     [undefined, {}],
   ])('turns auth %j into one header', (auth, headers) => {
     const config = parseConfigWithSchema(MCPConfig, {

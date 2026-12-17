@@ -13,7 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { readYamlWith } from '@struktoai/mirage-core/core/openapi/spec'
-import { parse } from 'yaml'
+import { parseYamlWith } from '@struktoai/mirage-core/utils/yaml'
+import { isAlias, isMap, isSeq, parseDocument } from 'yaml'
 
 // Core carries no YAML parser, so a Worker reading only JSON specs stays small.
-readYamlWith(parse)
+readYamlWith((text) => parseYamlWith({ parseDocument, isAlias, isMap, isSeq }, text))

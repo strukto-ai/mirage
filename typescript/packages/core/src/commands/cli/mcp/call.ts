@@ -22,6 +22,7 @@ import { FlagView } from '../../spec/flag_view.ts'
 import { flagObject, jsonObject } from '../operand.ts'
 import type { FlagInput } from '../types.ts'
 import { decodeBase64 } from '../../../utils/base64.ts'
+import { commandWord } from '../../../utils/naming.ts'
 import { getLogger } from '../../../utils/log.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 
@@ -34,11 +35,6 @@ export function causes(error: unknown): string[] {
   if (error instanceof AggregateError) return error.errors.flatMap(causes)
   if (error instanceof Error) return [`${error.name}: ${error.message}`]
   return [String(error)]
-}
-
-/** The subcommand a tool becomes: underscores read as dashes. */
-export function commandName(toolName: string): string {
-  return toolName.replaceAll('_', '-')
 }
 
 /** A tool's answer as text: text blocks as they are, others as compact JSON. */
@@ -162,7 +158,7 @@ export async function callTool(
   texts: string[],
   ctx: Context,
 ): Promise<CommandOutput> {
-  const command = commandName(tool)
+  const command = commandWord(tool)
   let args: Record<string, JsonValue>
   try {
     args =

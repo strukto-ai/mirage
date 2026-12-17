@@ -127,3 +127,13 @@ export function slug(text: string): string {
     .replace(/^-+|-+$/g, '')
     .toLowerCase()
 }
+
+/**
+ * The subcommand an MCP tool becomes: its name as `slug` spells it, as an
+ * OpenAPI operation's (`listObservations` reads `list-observations`); a name
+ * with no such word keeps its spelling, underscores read as dashes. Mirrors
+ * Python's `command_word`.
+ */
+export function commandWord(name: string): string {
+  return slug(name) || name.replaceAll('_', '-')
+}

@@ -217,6 +217,22 @@ describe('flagLeaf', () => {
     expect(flagLeaf('x', 'One.', { properties: { a: { type: 'string' } } })[0].epilog).toBeNull()
   })
 
+  it('lets a required property with a default be left out', () => {
+    // Langfuse's MCP marks `limit` both required and defaulted, and applies
+    // the default to a call without it; only a property with no default
+    // stays required.
+    const [spec] = flagLeaf('list-prompts', 'List.', {
+      type: 'object',
+      required: ['limit', 'name'],
+      properties: { limit: { type: 'integer', default: 50 }, name: { type: 'string' } },
+    })
+    expect(spec.arguments.map((a) => [a.names, a.required])).toEqual([
+      [['--limit'], false],
+      [['--name'], true],
+    ])
+    expect(spec.arguments[0]?.help).toBe('(default: 50)')
+  })
+
   it('repeats a scalar that may also come as a list', () => {
     const [spec, inputs] = flagLeaf('search', 'Search.', {
       properties: {

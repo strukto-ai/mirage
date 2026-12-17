@@ -206,7 +206,8 @@ async def test_a_function_is_called_by_a_program_and_by_another_function():
     assert called == (
         0,
         "{'content': [{'type': 'text', 'text': "
-        '\'{"service": "standard", "price": 20}\'}], \'isError\': False}\n',
+        '\'{"service": "standard", "price": 20}\'}], \'isError\': False, '
+        "'structuredContent': {'service': 'standard', 'price': 20}}\n",
         "",
     )
 

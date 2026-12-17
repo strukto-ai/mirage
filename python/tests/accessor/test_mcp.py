@@ -59,9 +59,9 @@ class _Offline(Policy):
 
 @asynccontextmanager
 async def kept(
-    policy: Policy | None = None, legacy: bool = False
+    policy: Policy | None = None,
 ) -> AsyncIterator[tuple[Workspace, FakeMCP]]:
-    async with served_mcp(legacy=legacy) as fake:
+    async with served_mcp() as fake:
         config = fake.bearer_config()
         cli = await mcp_cli(config)
         ws = Workspace({"/data": RAMVFS()})
@@ -82,6 +82,10 @@ async def kept(
         (
             {"type": "header", "name": "x-api-key", "token": "t"},
             {"x-api-key": "t"},
+        ),
+        (
+            {"type": "basic", "username": "pk", "token": "sk"},
+            {"Authorization": "Basic cGs6c2s="},
         ),
         (None, {}),
     ],
@@ -143,9 +147,22 @@ async def test_a_refused_network_never_reaches_the_server(refusal):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("legacy", [False, True])
-async def test_calls_share_one_client(legacy):
-    async with kept(legacy=legacy) as (ws, fake):
+async def test_a_client_opens_with_the_initialize_handshake():
+    """A client opens with ``initialize`` and never probes
+    ``server/discover``, as the TypeScript client does: a server lists
+    its tools by the protocol its client speaks, and Langfuse's hides an
+    MCP App tool from a ``server/discover`` client, so the two hosts saw
+    different commands."""
+    async with kept() as (ws, fake):
+        assert (await ws.shell("fx list-items")).exit_code == 0
+        methods = [r["mcp"] for r in fake.requests]
+    assert "server/discover" not in methods
+    assert methods.count("initialize") == 1
+
+
+@pytest.mark.asyncio
+async def test_calls_share_one_client():
+    async with kept() as (ws, fake):
         for _ in range(3):
             assert (await ws.shell("fx list-items")).exit_code == 0
     assert fake.opens() == 1
@@ -153,7 +170,7 @@ async def test_calls_share_one_client(legacy):
 
 @pytest.mark.asyncio
 async def test_a_failed_call_drops_the_client_and_the_next_reopens():
-    async with kept(legacy=True) as (ws, fake):
+    async with kept() as (ws, fake):
         assert (await ws.shell("fx list-items")).exit_code == 0
         fake.expire()
         assert (await ws.shell("fx list-items")).exit_code == 1
@@ -163,7 +180,7 @@ async def test_a_failed_call_drops_the_client_and_the_next_reopens():
 
 @pytest.mark.asyncio
 async def test_a_failed_open_is_followed_by_a_successful_call():
-    async with kept(legacy=True) as (ws, fake):
+    async with kept() as (ws, fake):
         fake.down = True
         assert (await ws.shell("fx list-items")).exit_code == 1
         fake.down = False
@@ -172,7 +189,7 @@ async def test_a_failed_open_is_followed_by_a_successful_call():
 
 @pytest.mark.asyncio
 async def test_an_error_the_server_answered_keeps_the_client():
-    async with kept(legacy=True) as (ws, fake):
+    async with kept() as (ws, fake):
         assert (await ws.shell("fx list-items")).exit_code == 0
         with pytest.raises(MCPError):
             await ws.clis()["fx"].accessor.call_tool("no_tool", {})
@@ -282,7 +299,7 @@ async def test_a_capped_stream_refuses_bytes_after_a_compressed_body(split):
 
 @pytest.mark.asyncio
 async def test_a_dropped_client_lets_its_calls_in_flight_run_on():
-    async with kept(legacy=True) as (ws, fake):
+    async with kept() as (ws, fake):
         ws.create_session("other")
         line = asyncio.create_task(ws.shell("fx wait-forever"))
         for _ in range(500):
@@ -311,7 +328,7 @@ async def test_a_dropped_client_lets_its_calls_in_flight_run_on():
 
 @pytest.mark.asyncio
 async def test_removing_the_cli_closes_its_client():
-    async with kept(legacy=True) as (ws, fake):
+    async with kept() as (ws, fake):
         assert (await ws.shell("fx list-items")).exit_code == 0
         assert "DELETE" not in [r["method"] for r in fake.requests]
         await ws.unregister_cli("fx")
@@ -319,9 +336,8 @@ async def test_removing_the_cli_closes_its_client():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("legacy", [False, True])
-async def test_a_cancelled_call_leaves_the_client_open(legacy):
-    async with kept(legacy=legacy) as (ws, fake):
+async def test_a_cancelled_call_leaves_the_client_open():
+    async with kept() as (ws, fake):
         line = asyncio.create_task(ws.shell("fx wait-forever"))
         for _ in range(500):
             if fake.started:
@@ -391,8 +407,8 @@ async def test_a_session_held_to_another_rule_never_shares_the_client():
         ws.create_session("closed", profile={"network": False})
         fake.requests.clear()
         result = await ws.shell("fx list-items", session_id="closed")
+        assert fake.requests == []
     assert result.exit_code == 1
-    assert fake.requests == []
 
 
 @pytest.mark.asyncio

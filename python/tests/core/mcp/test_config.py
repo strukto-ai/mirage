@@ -33,12 +33,25 @@ def test_auth_is_optional():
         {"type": "header", "name": "x-api-key:", "token": "t"},
         {"type": "header", "name": "x\r\nevil: 1", "token": "t"},
         {"type": "basic", "token": "t"},
+        {"type": "basic", "username": "a:b", "token": "t"},
+        {"type": "basic", "username": "u", "name": "x-api-key", "token": "t"},
+        {"type": "bearer", "username": "u", "token": "t"},
         {"type": "bearer", "token": "t", "extra": 1},
     ],
 )
 def test_an_auth_block_that_cannot_build_one_header_is_refused(auth):
     with pytest.raises(ValidationError):
         MCPConfig(url="http://x/mcp", auth=auth)
+
+
+def test_basic_auth_takes_a_username_and_keeps_the_token_secret():
+    config = MCPConfig(
+        url="http://x/mcp",
+        auth={"type": "basic", "username": "pk-lf", "token": "sk-lf"},
+    )
+    assert config.auth is not None
+    assert config.auth.username == "pk-lf"
+    assert "sk-lf" not in repr(config)
 
 
 def test_the_token_never_prints():

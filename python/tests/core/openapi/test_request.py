@@ -172,6 +172,34 @@ def test_a_required_key_missing_or_null_outside_the_body_is_refused(
     assert str(caught.value) == f"missing {key!r}"
 
 
+DEFAULTED = {
+    "openapi": "3.1.0",
+    "info": {"title": "d", "version": "1"},
+    "paths": {
+        "/prompts": {
+            "get": {
+                "operationId": "listPrompts",
+                "description": "List prompts.",
+                "parameters": [
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": True,
+                        "schema": {"type": "integer", "default": 50},
+                    }
+                ],
+            }
+        }
+    },
+}
+
+
+def test_a_required_key_with_a_default_left_out_is_sent_as_its_default():
+    operation = _operation(DEFAULTED, "list-prompts")
+    assert request_of(operation, {}).query == (("limit", "50"),)
+    assert request_of(operation, {"limit": 5}).query == (("limit", "5"),)
+
+
 def test_a_required_key_is_checked_after_unknown_keys():
     with pytest.raises(ValueError) as caught:
         request_of(_operation(REQUIRED, "post-r-id"), {"nope": 1})

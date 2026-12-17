@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import base64
 import contextvars
 import logging
 import zlib
@@ -29,7 +30,6 @@ from typing import TypeVar
 
 import httpx2
 from mcp import Client, types
-from mcp.client.session import DISCOVER_TIMEOUT_SECONDS
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
 
@@ -311,7 +311,10 @@ class MCPAccessor(Accessor):
     rule, opens a client of its own, so its connection is judged as its
     own. A call that fails drops the kept client, unless the server
     answered it with an error: the next call reopens one, and the dropped
-    one closes once the calls running on it end.
+    one closes once the calls running on it end. Each client opens with
+    the initialize handshake, as the TypeScript client does, never the
+    newer ``server/discover``: a server lists its tools and resources by
+    the protocol a client speaks, so both hosts see the same ones.
     """
 
     def __init__(self, config: MCPConfig) -> None:
@@ -343,11 +346,13 @@ class MCPAccessor(Accessor):
         if auth is None:
             return headers
         token = auth.token.get_secret_value()
-        name, value = (
-            ("Authorization", f"Bearer {token}")
-            if auth.type == "bearer"
-            else (str(auth.name), token)
-        )
+        if auth.type == "bearer":
+            name, value = "Authorization", f"Bearer {token}"
+        elif auth.type == "basic":
+            pair = base64.b64encode(f"{auth.username}:{token}".encode())
+            name, value = "Authorization", f"Basic {pair.decode()}"
+        else:
+            name, value = str(auth.name), token
         kept = {k: v for k, v in headers.items() if k.lower() != name.lower()}
         return {**kept, name: value}
 
@@ -381,10 +386,8 @@ class MCPAccessor(Accessor):
             headers={"Accept-Encoding": "identity", **self.headers()},
             auth=None if self.grant is None else GrantAuth(self.grant),
             event_hooks=hooks,
-            # Outlasts discover plus a request, so a stall ends as the SDK's timeout.
-            timeout=httpx2.Timeout(
-                CONNECT_TIMEOUT, read=DISCOVER_TIMEOUT_SECONDS + TIMEOUT + 1
-            ),
+            # Outlasts a request, so a stall ends as the SDK's timeout.
+            timeout=httpx2.Timeout(CONNECT_TIMEOUT, read=TIMEOUT + 1),
         ) as http:
             transport = streamable_http_client(
                 self.config.url,
@@ -392,7 +395,7 @@ class MCPAccessor(Accessor):
                 max_sse_event_size=MAX_REPLY,
             )
             async with Client(
-                transport, read_timeout_seconds=TIMEOUT
+                transport, read_timeout_seconds=TIMEOUT, mode="legacy"
             ) as client:
                 yield client
 

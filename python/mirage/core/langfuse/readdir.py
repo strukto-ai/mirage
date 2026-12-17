@@ -58,9 +58,20 @@ def _dirs(names: list[str]) -> list[FileStat]:
 # observations, and a trace whose root never arrived has none. Cached as
 # complete it would prove such a trace absent while read fetches it by id.
 def _trace_rows(roots: list[dict[str, Any]]) -> list[FileStat]:
-    # A trace can hold more than one root observation.
-    ids = dict.fromkeys(r.get("traceId", "") for r in roots)
-    return [FileStat(name=f"{i}.json", type=FileType.FILE) for i in ids]
+    """One file per trace, dated by the start of its first root
+    observation listed, so ``ls -lt`` and ``find -newermt`` read a
+    trace's time from the listing; a trace can hold more than one root
+    observation."""
+    started: dict[str, str | None] = {}
+    for root in roots:
+        trace_id = root.get("traceId", "")
+        start = root.get("startTime")
+        if started.get(trace_id) is None:
+            started[trace_id] = start if isinstance(start, str) else None
+    return [
+        FileStat(name=f"{i}.json", type=FileType.FILE, modified=start)
+        for i, start in started.items()
+    ]
 
 
 async def _list_traces(

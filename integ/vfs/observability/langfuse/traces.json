@@ -181,6 +181,34 @@
         "stdout": "",
         "stderr": ""
       }
+    },
+    {
+      "id": "lf_trace_dated_by_its_start",
+      "seq": 600034,
+      "note": "A trace's file is dated by its root observation's start, which the listing carries.",
+      "targets": [
+        "langfuse"
+      ],
+      "command": "stat -c %Y /lf/traces/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1.json",
+      "expect": {
+        "exit": 0,
+        "stdout": "1767225600\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "lf_traces_list_newest_first",
+      "seq": 600035,
+      "note": "ls -t orders traces by their start, newest first, not by name.",
+      "targets": [
+        "langfuse"
+      ],
+      "command": "ls -t /lf/traces",
+      "expect": {
+        "exit": 0,
+        "stdout": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3.json\nb2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2.json\na1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1.json\n",
+        "stderr": ""
+      }
     }
   ]
 }

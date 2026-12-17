@@ -30,29 +30,43 @@ class MCPAuth(BaseModel):
     """How a request to the server authenticates: one header.
 
     Args:
-        type (Literal["bearer", "header"]): ``bearer`` sends
+        type (Literal["bearer", "header", "basic"]): ``bearer`` sends
             ``Authorization: Bearer <token>``; ``header`` sends
-            ``<name>: <token>``.
+            ``<name>: <token>``; ``basic`` sends ``<username>:<token>``
+            as basic auth.
         token (SecretStr): the credential.
         name (str | None): the header ``header`` sends; refused for
-            ``bearer``.
+            the others.
+        username (str | None): only ``basic`` takes one.
     """
 
     model_config = ConfigDict(
         frozen=True, extra="forbid", hide_input_in_errors=True
     )
 
-    type: Literal["bearer", "header"]
+    type: Literal["bearer", "header", "basic"]
     token: SecretStr
     name: str | None = None
+    username: str | None = None
 
     @model_validator(mode="after")
     def _v_header(self) -> "MCPAuth":
-        if not HEADER_VALUE.fullmatch(self.token.get_secret_value()):
+        basic = self.type == "basic"
+        if not basic and not HEADER_VALUE.fullmatch(
+            self.token.get_secret_value()
+        ):
             raise ValueError("the token holds a character no header carries")
-        if self.type == "bearer" and self.name is not None:
+        if basic != (self.username is not None):
             raise ValueError(
-                "bearer auth sends Authorization; it takes no name"
+                "basic auth needs a username"
+                if basic
+                else f"{self.type} auth takes no username"
+            )
+        if self.username is not None and ":" in self.username:
+            raise ValueError("a basic auth username cannot hold ':'")
+        if self.type != "header" and self.name is not None:
+            raise ValueError(
+                f"{self.type} auth sends Authorization; it takes no name"
             )
         if self.type == "header":
             if self.name is None:
@@ -89,7 +103,8 @@ class MCPConfig(BaseModel):
     over one of the same name."""
     auth: MCPAuth | None = None
     """The one header that authenticates every request: `bearer` with a
-    `token`, or `header` with a `name` and a `token`."""
+    `token`, `header` with a `name` and a `token`, or `basic` with a
+    `username` and a `token`."""
     oauth: OAuthConfig | None = None
     """OAuth 2 credentials traded for the bearer token every request
     carries: `client_id`, and `client_secret`, `refresh_token` or both."""

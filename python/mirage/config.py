@@ -42,6 +42,7 @@ from mirage.cache.index.config import IndexConfig, RedisIndexConfig
 from mirage.commands.cli import mcp, openapi
 from mirage.commands.cli.constants import SOURCE_CLIS
 from mirage.commands.cli.functions.build import functions_cli
+from mirage.commands.cli.mcp.errors import MCPToolsError
 from mirage.commands.cli.mcp.types import MCPSource
 from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.types import CLI, placement_error
@@ -1582,10 +1583,28 @@ async def _discover(
     if not blocks:
         return {}
     rule = narrowed(network_bound(), network)
-    return {
-        name: await run_with_network(rule, _source_cli(name, block))
-        for name, block in blocks.items()
-    }
+    built: dict[str, CLI | MCPSource] = {}
+    for name, block in blocks.items():
+        try:
+            built[name] = await run_with_network(
+                rule, _source_cli(name, block)
+            )
+        except (MCPToolsError, OpenAPISpecError) as error:
+            raise _named(name, error) from error
+    return built
+
+
+def _named(
+    name: str, error: MCPToolsError | OpenAPISpecError
+) -> MCPToolsError | OpenAPISpecError:
+    """The same error, its message led by the tool entry it is about, so
+    a workspace with several sources says which one failed.
+
+    Args:
+        name (str): the entry's name under ``tools``.
+        error (MCPToolsError | OpenAPISpecError): what building it raised.
+    """
+    return type(error)(f"tools.{name}: {error}")
 
 
 async def _source_cli(name: str, block: ToolBlock) -> CLI | MCPSource:
