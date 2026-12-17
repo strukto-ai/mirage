@@ -54,13 +54,20 @@ function parts(source: string, separator: 'and' | ','): string[] {
 }
 
 function testValue(op: string, raw: string): (value: JsonValue) => boolean {
-  if (op === 'in') {
-    if (!raw.startsWith('(') || !raw.endsWith(')')) fail(400, 'Expected values in parentheses')
-    const options = new Set(parts(raw.slice(1, -1), ',').map(literal))
-    return (value) => options.has(String(value).toLowerCase())
+  if (op === 'in' || op === '=' || op === '!=') {
+    if (op === 'in' && (!raw.startsWith('(') || !raw.endsWith(')')))
+      fail(400, 'Expected values in parentheses')
+    const values = op === 'in' ? parts(raw.slice(1, -1), ',') : [raw]
+    const hasNull = values.some((v) => /^null$/i.test(v))
+    const options = new Set(values.filter((v) => !/^null$/i.test(v)).map(literal))
+    const numbers = new Set([...options].filter((v) => v.trim() !== '').map(Number))
+    return (value) => {
+      if (value === null) return hasNull
+      if (typeof value === 'number') return numbers.has(value)
+      return options.has(String(value).toLowerCase())
+    }
   }
   const expected = literal(raw)
-  if (op === '=' || op === '!=') return (value) => String(value).toLowerCase() === expected
   if (op === '~') return (value) => String(value).toLowerCase().includes(expected)
   if (op === 'like') {
     const pattern = expected.replace(/^%|%$/g, '')
@@ -88,8 +95,9 @@ function testValue(op: string, raw: string): (value: JsonValue) => boolean {
   }
 }
 
-function field(row: Fields, name: string): JsonValue {
+function field(row: Fields, name: string, optional?: (name: string) => boolean): JsonValue {
   const key = Object.keys(row).find((k) => k.toLowerCase() === name)
+  if (!key && optional?.(name)) return null
   if (!key) fail(400, 'Unsupported query field ' + name)
   return row[key] ?? null
 }
@@ -99,6 +107,7 @@ export function filterRows<T>(
   query: string,
   toFields: (row: T) => Fields,
   operators: string[],
+  optional?: (name: string) => boolean,
 ): T[] {
   if (!query.trim()) return data
   const order = /\border\s+by\s+(\w+)(?:\s+(desc|asc))?\s*$/i.exec(query)
@@ -111,7 +120,7 @@ export function filterRows<T>(
         const name = clause[1]?.toLowerCase() ?? ''
         const test = testValue(op, clause[3]?.trim() ?? '')
         return (row: Fields) => {
-          const value = field(row, name)
+          const value = field(row, name, optional)
           const matched = Array.isArray(value) ? value.some(test) : test(value)
           return op === '!=' ? !matched : matched
         }
@@ -121,7 +130,7 @@ export function filterRows<T>(
   const results = data
     .map((item) => {
       const values = toFields(item)
-      return { item, values, sort: sort ? field(values, sort) : null }
+      return { item, values, sort: sort ? field(values, sort, optional) : null }
     })
     .filter((entry) => conditions.every((condition) => condition(entry.values)))
   if (sort) {
