@@ -136,10 +136,9 @@ function invalidRange(): Error {
  * object. The mock used to slice regardless and hand back an empty array —
  * which is the answer the ops layer produces only *after* normalizing that
  * refusal, so agreeing with the fixed code for free left the normalization
- * untested.
+ * untested. Returns the bytes a Range asks for and the Content-Range S3
+ * answers it with; a suffix range (`bytes=-N`) names the last N bytes.
  */
-// The bytes a Range asks for and the Content-Range S3 answers it with; a
-// suffix range (`bytes=-N`) names the last N bytes.
 function sliceRange(
   data: Uint8Array,
   rangeSpec: string | undefined,

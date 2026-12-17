@@ -15,6 +15,7 @@
 from collections.abc import AsyncIterator, Sequence
 
 from mirage.accessor.redis import RedisAccessor
+from mirage.core.generic.constants import LINE_WINDOW
 from mirage.core.generic.lines import leading_lines, trailing_lines
 from mirage.core.redis.dest import lookup_error
 from mirage.core.redis.stat import key_stats
@@ -99,12 +100,15 @@ async def read_many(
     inline_bytes: int | None,
 ) -> AsyncIterator[FileRead]:
     """Several files' bytes, line windows or stats, as
-    ``BaseVFS.read_many`` asks, in two round trips whatever their number:
-    their stats (``key_stats``), then the bytes of the files those size
-    within ``inline_bytes`` (``RedisStore.get_files``), which is not sent
-    when none fit. A stat needs only the first. A path that holds no
-    bytes (an empty file, a directory, a missing or misplaced name) is
-    left to the ordinary lookup, which tells them apart.
+    ``BaseVFS.read_many`` asks, in two round trips whatever their number,
+    fetching no byte a row does not keep: their stats (``key_stats``),
+    then, for the files those size within what is left of
+    ``inline_bytes``, either their bytes (``RedisStore.get_files``) or a
+    ``LINE_WINDOW`` slice from the end a line window needs
+    (``RedisStore.get_ranges``). The second is not sent when nothing
+    fits, and a stat needs only the first. A path that holds no bytes
+    (an empty file, a directory, a missing or misplaced name) is left to
+    the ordinary lookup, which tells them apart.
 
     Args:
         accessor (RedisAccessor): Redis accessor.
@@ -126,31 +130,50 @@ async def read_many(
         for path, _, stat in sized:
             yield FileRead(path, b"", stat)
         return
-    if inline_bytes is not None:
-        left = inline_bytes
-        fitting = []
-        for path, key, stat in sized:
-            size = stat.size or 0
-            if size <= left:
-                fitting.append((path, key, stat))
-                left -= size
-        sized = fitting
-    if not sized:
+    whole = first_lines is None and last_lines is None
+    left = inline_bytes
+    chosen = []
+    for path, key, stat in sized:
+        size = stat.size or 0
+        take = size if whole else min(size, LINE_WINDOW)
+        if left is not None:
+            if take > left:
+                continue
+            left -= take
+        chosen.append((path, key, stat))
+    if not chosen:
         return
-    found = await accessor.store.get_files(
-        [key for _, key, _ in sized],
-        max(stat.size or 0 for _, _, stat in sized),
-        inline_bytes,
+    names = [key for _, key, _ in chosen]
+    found: list[bytes | None] = (
+        list(
+            await accessor.store.get_files(
+                names,
+                max(stat.size or 0 for _, _, stat in chosen),
+                inline_bytes,
+            )
+        )
+        if whole
+        else list(
+            await accessor.store.get_ranges(
+                names,
+                0 if first_lines is not None else -LINE_WINDOW,
+                LINE_WINDOW,
+            )
+        )
     )
-    for (path, _, stat), data in zip(sized, found, strict=True):
-        if data is None or len(data) != stat.size:
+    for (path, _, stat), data in zip(chosen, found, strict=True):
+        size = stat.size or 0
+        if data is None or len(data) != (
+            size if whole else min(size, LINE_WINDOW)
+        ):
             continue
+        complete = len(data) == size
         lines = (
             data
-            if first_lines is None and last_lines is None
-            else leading_lines(data, first_lines, True)
+            if whole
+            else leading_lines(data, first_lines, complete)
             if first_lines is not None
-            else trailing_lines(data, last_lines or 0, True)
+            else trailing_lines(data, last_lines or 0, complete)
         )
         if lines is not None:
             yield FileRead(path, lines, stat)

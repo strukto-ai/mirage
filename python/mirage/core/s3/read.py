@@ -20,7 +20,9 @@ from typing import Any, cast
 from mirage.accessor.s3 import S3Accessor
 from mirage.cache.context import publish_read
 from mirage.concurrency.limiter import bounded_map_stream
+from mirage.core.generic.constants import LINE_WINDOW
 from mirage.core.generic.lines import leading_lines, trailing_lines
+from mirage.core.object_store.driver import ObjectMeta
 from mirage.core.object_store.stat import object_stat, proves_directory
 from mirage.core.s3.client import (
     closing_body,
@@ -29,7 +31,7 @@ from mirage.core.s3.client import (
     is_not_found,
     s3_key,
 )
-from mirage.core.s3.constants import BATCH_READS, LINE_WINDOW
+from mirage.core.s3.constants import BATCH_READS
 from mirage.core.s3.driver import DRIVER, meta_of
 from mirage.core.s3.types import S3Conn
 from mirage.errors.fs import MissingPathError, eacces, enoent
@@ -128,18 +130,20 @@ async def read_many(
     last_lines: int | None,
     inline_bytes: int | None,
 ) -> AsyncIterator[FileRead | MissingPathError]:
-    """Several objects' bytes, line windows or stats, ``BATCH_READS`` at
-    a time, as ``BaseVFS.read_many`` asks.
+    """Several objects' bytes, line windows or stats, ``BATCH_READS``
+    requests at a time, as ``BaseVFS.read_many`` asks, fetching no byte
+    a row does not keep.
 
-    Each kept row's bytes count against ``inline_bytes``: an object too
-    large for what is left is closed unread, and no request goes out once
-    nothing is left. A whole read GETs each object. A line window takes
-    ``LINE_WINDOW`` bytes from the end it needs. A stat is a HEAD; a key
-    it finds no object at is left to the ordinary lookup, since most are
-    directories (``ls``). A read of a key no object holds is a missing
-    path once no key sits below it. The mount root, a path spelled as a
-    directory, an object a window does not cover, and a failed request
-    are left out for the ordinary read to meet.
+    A whole read HEADs every object first, then GETs, in the order asked,
+    those whose sizes fit in what is left of ``inline_bytes``. A line
+    window reserves ``LINE_WINDOW`` bytes of it before a ranged GET from
+    the end it needs, and gives back what the lines do not keep. A stat
+    is a HEAD; a key it finds no object at is left to the ordinary
+    lookup, since most are directories (``ls``). A read of a key no
+    object holds is a missing path once no key sits below it. The mount
+    root, a path spelled as a directory, an object a window does not
+    cover, and a failed request are left out for the ordinary read to
+    meet.
 
     Args:
         accessor (S3Accessor): S3 accessor.
@@ -154,10 +158,7 @@ async def read_many(
     conn = S3Conn(client=client, config=config)
     left = inline_bytes
 
-    def spent() -> bool:
-        return left is not None and left <= 0
-
-    def kept(size: int) -> bool:
+    def reserved(size: int) -> bool:
         nonlocal left
         if left is None:
             return True
@@ -171,61 +172,11 @@ async def read_many(
         if left is not None:
             left += size
 
-    async def whole(path: PathSpec, key: str) -> FileRead | None:
-        if spent():
+    def key_of(path: PathSpec) -> str | None:
+        raw = raw_path_of(path)
+        if raw.endswith("/") or not raw.strip("/"):
             return None
-        resp = await client.get_object(Bucket=config.bucket, Key=key)
-        async with closing_body(resp["Body"]) as body:
-            size = int(resp["ContentLength"])
-            if not kept(size):
-                return None
-            try:
-                data = cast(bytes, await body.read())
-            except BaseException:
-                refund(size)
-                raise
-        if len(data) != size:
-            refund(size)
-            return None
-        return FileRead(
-            path, data, object_stat(raw_path_of(path), meta_of(resp, size))
-        )
-
-    async def window(path: PathSpec, key: str) -> FileRead | None:
-        if spent():
-            return None
-        span = (
-            f"bytes=0-{LINE_WINDOW - 1}"
-            if first_lines is not None
-            else f"bytes=-{LINE_WINDOW}"
-        )
-        try:
-            resp = await client.get_object(
-                Bucket=config.bucket, Key=key, Range=span
-            )
-        except Exception as exc:
-            if not is_unsatisfiable_range(exc):
-                raise
-            meta = await DRIVER.head(conn, key)
-            if meta is None or meta.size:
-                return None
-            return FileRead(path, b"", object_stat(raw_path_of(path), meta))
-        async with closing_body(resp["Body"]) as body:
-            total = _object_size(resp)
-            if total is None:
-                return None
-            data = cast(bytes, await body.read())
-        complete = len(data) == total
-        lines = (
-            leading_lines(data, first_lines, complete)
-            if first_lines is not None
-            else trailing_lines(data, cast(int, last_lines), complete)
-        )
-        if lines is None or not kept(len(lines)):
-            return None
-        return FileRead(
-            path, lines, object_stat(raw_path_of(path), meta_of(resp, total))
-        )
+        return s3_key(path.mount_path, config)
 
     async def missing(path: PathSpec, key: str) -> MissingPathError | None:
         try:
@@ -239,22 +190,97 @@ async def read_many(
             )
         return None
 
-    async def answer(path: PathSpec) -> FileRead | MissingPathError | None:
-        raw = raw_path_of(path)
-        if raw.endswith("/") or not raw.strip("/"):
+    async def head(
+        path: PathSpec,
+    ) -> tuple[PathSpec, str, ObjectMeta] | MissingPathError | None:
+        key = key_of(path)
+        if key is None:
             return None
-        key = s3_key(path.mount_path, config)
         try:
-            if first_lines == 0:
+            meta = await DRIVER.head(conn, key)
+        except Exception as exc:
+            logger.debug(
+                "batch read leaves %s: %s", path.virtual, _error_name(exc)
+            )
+            return None
+        if meta is not None:
+            return path, key, meta
+        return None if first_lines == 0 else await missing(path, key)
+
+    async def whole(item: tuple[PathSpec, str, ObjectMeta]) -> FileRead | None:
+        path, key, meta = item
+        try:
+            resp = await client.get_object(Bucket=config.bucket, Key=key)
+            async with closing_body(resp["Body"]) as body:
+                size = int(resp["ContentLength"])
+                if size != meta.size:
+                    return None
+                data = cast(bytes, await body.read())
+        except Exception as exc:
+            logger.debug(
+                "batch read leaves %s: %s", path.virtual, _error_name(exc)
+            )
+            return None
+        if len(data) != size:
+            return None
+        return FileRead(
+            path, data, object_stat(raw_path_of(path), meta_of(resp, size))
+        )
+
+    async def ranged(
+        key: str,
+    ) -> tuple[bytes, int, dict[str, Any] | None] | None:
+        span = (
+            f"bytes=0-{LINE_WINDOW - 1}"
+            if first_lines is not None
+            else f"bytes=-{LINE_WINDOW}"
+        )
+        try:
+            resp = await client.get_object(
+                Bucket=config.bucket, Key=key, Range=span
+            )
+        except Exception as exc:
+            if not is_unsatisfiable_range(exc):
+                raise
+            return b"", 0, None
+        async with closing_body(resp["Body"]) as body:
+            total = _object_size(resp)
+            if total is None:
+                return None
+            data = cast(bytes, await body.read())
+        return data, total, resp
+
+    async def window(path: PathSpec) -> FileRead | MissingPathError | None:
+        key = key_of(path)
+        if key is None or not reserved(LINE_WINDOW):
+            return None
+        kept = 0
+        try:
+            found = await ranged(key)
+            if found is None:
+                return None
+            data, total, resp = found
+            if resp is None:
                 meta = await DRIVER.head(conn, key)
-                if meta is None:
+                if meta is None or meta.size:
                     return None
                 return FileRead(
                     path, b"", object_stat(raw_path_of(path), meta)
                 )
-            if first_lines is None and last_lines is None:
-                return await whole(path, key)
-            return await window(path, key)
+            complete = len(data) == total
+            lines = (
+                leading_lines(data, first_lines, complete)
+                if first_lines is not None
+                else trailing_lines(data, cast(int, last_lines), complete)
+            )
+            if lines is None:
+                return None
+            kept = len(lines)
+            return FileRead(
+                path,
+                lines,
+                object_stat(raw_path_of(path), meta_of(resp, total)),
+            )
         except Exception as exc:
             if is_not_found(exc):
                 return await missing(path, key)
@@ -262,17 +288,53 @@ async def read_many(
                 "batch read leaves %s: %s", path.virtual, _error_name(exc)
             )
             return None
+        finally:
+            refund(LINE_WINDOW - kept)
 
     async def requested() -> AsyncIterator[PathSpec]:
         for path in {p.virtual: p for p in paths}.values():
             yield path
 
+    if first_lines is not None or last_lines is not None:
+        rows = bounded_map_stream(
+            requested(), head if first_lines == 0 else window, BATCH_READS
+        )
+        async with aclosing(rows) as answered:
+            async for row in answered:
+                if isinstance(row, tuple):
+                    path, _, meta = row
+                    yield FileRead(
+                        path, b"", object_stat(raw_path_of(path), meta)
+                    )
+                elif row is not None:
+                    yield row
+        return
+
+    found: dict[str, tuple[PathSpec, str, ObjectMeta]] = {}
     async with aclosing(
-        bounded_map_stream(requested(), answer, BATCH_READS)
-    ) as rows:
-        async for row in rows:
-            if row is not None:
+        bounded_map_stream(requested(), head, BATCH_READS)
+    ) as heads:
+        async for row in heads:
+            if isinstance(row, MissingPathError):
                 yield row
+            elif row is not None:
+                found[row[0].virtual] = row
+    fitting = [
+        item
+        for virtual in {p.virtual: p for p in paths}
+        if (item := found.get(virtual)) is not None and reserved(item[2].size)
+    ]
+
+    async def chosen() -> AsyncIterator[tuple[PathSpec, str, ObjectMeta]]:
+        for item in fitting:
+            yield item
+
+    async with aclosing(
+        bounded_map_stream(chosen(), whole, BATCH_READS)
+    ) as bodies:
+        async for read in bodies:
+            if read is not None:
+                yield read
 
 
 def _error_name(exc: BaseException) -> str:

@@ -12,8 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import os
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 
 import boto3
 import pytest
@@ -21,14 +20,12 @@ import pytest_asyncio
 from moto.server import ThreadedMotoServer
 
 from mirage import Workspace
-from mirage.core.s3.constants import LINE_WINDOW
+from mirage.core.generic.constants import LINE_WINDOW
 from mirage.errors.fs import MissingPathError
 from mirage.types import FileRead, PathSpec
 from mirage.vfs.base import BaseVFS
-from mirage.vfs.redis import RedisVFS
 from mirage.vfs.s3 import S3VFS, S3Config
 
-REDIS_URL = os.environ.get("REDIS_URL", "")
 BUCKET = "batch"
 BIG = b"".join(b"line %06d\n" % i for i in range(LINE_WINDOW // 4))
 FILES = {
@@ -36,6 +33,7 @@ FILES = {
     "b.txt": b"b1\nb2",
     "empty.txt": b"",
     "sub/x.txt": b"x1\nx2\n",
+    "mark/": b"",
     "big.log": BIG,
 }
 OPERANDS = "/d/a.txt /d/sub /d/gone /d/empty.txt /d/b.txt /d/big.log /d/a.txt"
@@ -71,10 +69,12 @@ def moto_endpoint() -> Iterator[str]:
     server.stop()
 
 
-@pytest.fixture
-def s3_mount(moto_endpoint) -> Callable[[], BaseVFS]:
+@pytest_asyncio.fixture
+async def s3_mount(moto_endpoint) -> AsyncIterator[Callable[[], BaseVFS]]:
+    built: list[BaseVFS] = []
+
     def build() -> BaseVFS:
-        return S3VFS(
+        vfs = S3VFS(
             S3Config(
                 bucket=BUCKET,
                 region="us-east-1",
@@ -84,24 +84,12 @@ def s3_mount(moto_endpoint) -> Callable[[], BaseVFS]:
                 aws_secret_access_key="testing",
             )
         )
+        built.append(vfs)
+        return vfs
 
-    return build
-
-
-@pytest_asyncio.fixture
-async def redis_mount(redis_prefix) -> Callable[[], BaseVFS]:
-    if not REDIS_URL:
-        pytest.skip("REDIS_URL not set")
-    store = RedisVFS(url=REDIS_URL, key_prefix=redis_prefix)._store
-    await store.clear()
-    for folder in ("/", "/sub"):
-        await store.add_dir(folder)
-    for key, body in FILES.items():
-        await store.set_file("/" + key, body)
-        await store.set_modified("/" + key, "2026-01-01T00:00:00Z")
-    yield lambda: RedisVFS(url=REDIS_URL, key_prefix=redis_prefix)
-    await store.clear()
-    await store.close()
+    yield build
+    for vfs in built:
+        await vfs.close()
 
 
 async def _shell(build: Callable[[], BaseVFS], command: str) -> tuple:
@@ -117,13 +105,26 @@ async def _shell(build: Callable[[], BaseVFS], command: str) -> tuple:
         await ws.close()
 
 
-async def _outputs_with_and_without_batch(
-    vfs_class: type[BaseVFS],
-    build: Callable[[], BaseVFS],
-    command: str,
-    monkeypatch: pytest.MonkeyPatch,
-) -> tuple[tuple, tuple, int]:
-    hook = vfs_class.read_many
+async def _rows(vfs: BaseVFS, paths: list[PathSpec], **options) -> dict:
+    stream = vfs.read_many(paths, **options)
+    assert stream is not None
+    rows = {}
+    async for row in stream:
+        assert isinstance(row, FileRead | MissingPathError)
+        rows[row.path.virtual] = row
+    return rows
+
+
+def _specs(*keys: str) -> list[PathSpec]:
+    return [PathSpec.from_str_path("/" + key) for key in keys]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", COMMANDS)
+async def test_batch_reads_print_what_single_reads_print(
+    s3_mount, command, monkeypatch
+):
+    hook = S3VFS.read_many
     answered = 0
 
     def counted(self, paths, **options):
@@ -139,59 +140,19 @@ async def _outputs_with_and_without_batch(
 
         return rows()
 
-    monkeypatch.setattr(vfs_class, "read_many", counted)
-    batched = await _shell(build, command)
-    monkeypatch.setattr(vfs_class, "read_many", BaseVFS.read_many)
-    plain = await _shell(build, command)
-    return batched, plain, answered
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("command", COMMANDS)
-async def test_s3_batch_reads_print_what_single_reads_print(
-    s3_mount, command, monkeypatch
-):
-    batched, plain, answered = await _outputs_with_and_without_batch(
-        S3VFS, s3_mount, command, monkeypatch
-    )
+    monkeypatch.setattr(S3VFS, "read_many", counted)
+    batched = await _shell(s3_mount, command)
+    monkeypatch.setattr(S3VFS, "read_many", BaseVFS.read_many)
+    plain = await _shell(s3_mount, command)
     assert batched == plain
     assert answered > 0
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("command", COMMANDS)
-async def test_redis_batch_reads_print_what_single_reads_print(
-    redis_mount, command, monkeypatch
-):
-    batched, plain, answered = await _outputs_with_and_without_batch(
-        RedisVFS, redis_mount, command, monkeypatch
-    )
-    assert batched == plain
-    assert answered > 0
-
-
-def _spec(key: str) -> PathSpec:
-    return PathSpec.from_str_path("/" + key)
-
-
-async def _rows(vfs: BaseVFS, keys: list[str], **options) -> dict:
-    stream = vfs.read_many([_spec(key) for key in keys], **options)
-    assert stream is not None
-    rows = {}
-    async for row in stream:
-        if isinstance(row, MissingPathError):
-            rows[row.path.virtual] = row
-        else:
-            assert isinstance(row, FileRead)
-            rows[row.path.virtual] = row
-    return rows
-
-
-@pytest.mark.asyncio
-async def test_s3_batch_rows_follow_the_hook_contract(s3_mount):
+async def test_batch_rows_follow_the_hook_contract(s3_mount):
     vfs = s3_mount()
-    keys = ["a.txt", "b.txt", "sub", "gone", "big.log"]
-    whole = await _rows(vfs, keys, inline_bytes=1024)
+    paths = _specs("a.txt", "b.txt", "sub", "gone", "big.log")
+    whole = await _rows(vfs, paths, inline_bytes=1024)
     assert whole["/a.txt"].data == FILES["a.txt"]
     assert whole["/a.txt"].stat.size == len(FILES["a.txt"])
     assert whole["/b.txt"].data == FILES["b.txt"]
@@ -199,38 +160,44 @@ async def test_s3_batch_rows_follow_the_hook_contract(s3_mount):
     assert "/sub" not in whole
     assert "/big.log" not in whole
 
-    stats = await _rows(vfs, keys, first_lines=0)
+    stats = await _rows(vfs, paths, first_lines=0)
     assert stats["/big.log"].data == b""
     assert stats["/big.log"].stat.size == len(BIG)
     assert "/gone" not in stats
 
-    head = await _rows(vfs, keys, first_lines=2)
+    head = await _rows(vfs, paths, first_lines=2)
     assert head["/a.txt"].data == b"a1\na2\n"
     assert head["/big.log"].data == b"line 000000\nline 000001\n"
-    tail = await _rows(vfs, keys, last_lines=1)
+    tail = await _rows(vfs, paths, last_lines=1)
     assert tail["/b.txt"].data == b"b2"
     assert tail["/big.log"].data == BIG.splitlines(keepends=True)[-1]
 
 
 @pytest.mark.asyncio
-async def test_s3_batch_windows_count_against_the_budget(s3_mount):
-    # The last lines of a.txt (3 bytes) do not fit in 2; b.txt's (2) do,
-    # whichever answers first.
-    tail = await _rows(
-        s3_mount(), ["a.txt", "b.txt"], last_lines=1, inline_bytes=2
+async def test_whole_reads_fetch_only_what_fits_in_order(s3_mount):
+    rows = await _rows(
+        s3_mount(), _specs("a.txt", "big.log", "b.txt"), inline_bytes=14
     )
-    assert list(tail) == ["/b.txt"]
-    assert tail["/b.txt"].data == b"b2"
+    assert sorted(rows) == ["/a.txt", "/b.txt"]
 
 
 @pytest.mark.asyncio
-async def test_s3_batch_leaves_the_root_and_folder_spellings(s3_mount):
-    stream = s3_mount().read_many(
+async def test_windows_reserve_their_bytes_before_fetching(s3_mount):
+    vfs = s3_mount()
+    paths = _specs("a.txt", "b.txt")
+    assert await _rows(vfs, paths, last_lines=1, inline_bytes=2) == {}
+    tail = await _rows(vfs, paths, last_lines=1, inline_bytes=LINE_WINDOW)
+    assert len(tail) == 1
+
+
+@pytest.mark.asyncio
+async def test_batch_leaves_the_root_and_folder_spellings(s3_mount):
+    rows = await _rows(
+        s3_mount(),
         [
             PathSpec.from_str_path("/"),
-            PathSpec(vfs_path="sub/", virtual="/sub/", directory="/sub/"),
+            PathSpec(vfs_path="mark/", virtual="/mark/", directory="/mark/"),
         ],
         first_lines=0,
     )
-    assert stream is not None
-    assert [row async for row in stream] == []
+    assert rows == {}

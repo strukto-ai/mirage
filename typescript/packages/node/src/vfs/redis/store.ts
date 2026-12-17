@@ -135,6 +135,23 @@ export class RedisStore implements RedisStoreLike {
    * @param offset first byte to read
    * @param size how many bytes, or null for the rest
    */
+  async getRanges(paths: readonly string[], offset: number, size: number): Promise<Uint8Array[]> {
+    if (paths.length === 0) return []
+    const c = await this.client()
+    const mod = (await import('redis')) as unknown as {
+      RESP_TYPES: { readonly BLOB_STRING: number }
+    }
+    const typed = c as unknown as {
+      withTypeMapping: (m: Record<number, unknown>) => {
+        getRange: (k: string, s: number, e: number) => Promise<Buffer>
+      }
+    }
+    const reader = typed.withTypeMapping({ [mod.RESP_TYPES.BLOB_STRING]: Buffer })
+    const end = offset + size - 1
+    const raws = await Promise.all(paths.map((p) => reader.getRange(this.fk(p), offset, end)))
+    return raws.map((raw) => new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength))
+  }
+
   async getFileRange(
     path: string,
     offset: number,

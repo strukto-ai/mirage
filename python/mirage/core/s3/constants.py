@@ -50,11 +50,5 @@ MD5_ETAG_STORES = frozenset(
     {"s3", "r2", "gcs", "minio", "ceph", "digitalocean", "wasabi"}
 )
 
-# How many objects a batch read asks for at once. A batch keeps few bytes
-# (``inline_bytes``), and an object read whole is sized only once its GET
-# answers, so this bounds the GETs left unread when the room runs out.
+# How many requests a batch read has in flight at once.
 BATCH_READS = 16
-
-# The bytes a batch read takes from one end of an object for a line window:
-# as many as tail reads from the end of a file at a time.
-LINE_WINDOW = 16 * 1024

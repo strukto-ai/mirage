@@ -15,6 +15,7 @@
 import { record, recordStream, startOp } from '../../observe/context.ts'
 import { VFSName } from '../../types.ts'
 import type { FileRead, PathSpec } from '../../types.ts'
+import { LINE_WINDOW } from '../generic/constants.ts'
 import { leadingLines, trailingLines } from '../generic/lines.ts'
 import { keyStats } from './stat.ts'
 import { lookupError } from './dest.ts'
@@ -94,12 +95,14 @@ export async function batchRead(
 
 /**
  * Several files' bytes, line windows or stats, as `BaseVFS.readMany` asks, in
- * two round trips whatever their number: their stats (`keyStats`), then the
- * bytes of the files those size within `inlineBytes`
- * (`RedisStoreLike.getFiles`), which is not sent when none fit. A stat needs
- * only the first. A path that holds no bytes (an empty file, a directory, a
- * missing or misplaced name) is left to the ordinary lookup, which tells them
- * apart. Mirrors Python's `read_many`.
+ * two round trips whatever their number, fetching no byte a row does not keep:
+ * their stats (`keyStats`), then, for the files those size within what is left
+ * of `inlineBytes`, either their bytes (`RedisStoreLike.getFiles`) or a
+ * `LINE_WINDOW` slice from the end a line window needs
+ * (`RedisStoreLike.getRanges`). The second is not sent when nothing fits, and
+ * a stat needs only the first. A path that holds no bytes (an empty file, a
+ * directory, a missing or misplaced name) is left to the ordinary lookup,
+ * which tells them apart. Mirrors Python's `read_many`.
  */
 export async function* readMany(
   accessor: RedisAccessor,
@@ -113,7 +116,7 @@ export async function* readMany(
     accessor.store,
     keys.map((key) => [key, false]),
   )
-  let sized = files.flatMap((path, i) => {
+  const sized = files.flatMap((path, i) => {
     const stat = stats[i] ?? null
     return stat !== null && (stat.size ?? 0) > 0 ? [{ path, key: keys[i] ?? '', stat }] : []
   })
@@ -121,32 +124,37 @@ export async function* readMany(
     for (const { path, stat } of sized) yield { path, data: new Uint8Array(), stat }
     return
   }
-  if (inlineBytes !== undefined) {
-    let left = inlineBytes
-    sized = sized.filter(({ stat }) => {
-      const size = stat.size ?? 0
-      if (size > left) return false
-      left -= size
-      return true
-    })
-  }
-  if (sized.length === 0) return
+  const whole = firstLines === undefined && lastLines === undefined
+  const expected = (size: number): number => (whole ? size : Math.min(size, LINE_WINDOW))
+  let left = inlineBytes ?? null
+  const chosen = sized.filter(({ stat }) => {
+    const take = expected(stat.size ?? 0)
+    if (left === null) return true
+    if (take > left) return false
+    left -= take
+    return true
+  })
+  if (chosen.length === 0) return
+  const names = chosen.map(({ key }) => key)
   let largest = 0
-  for (const { stat } of sized) largest = Math.max(largest, stat.size ?? 0)
-  const found = await accessor.store.getFiles(
-    sized.map(({ key }) => key),
-    largest,
-    inlineBytes ?? null,
-  )
-  for (const [i, { path, stat }] of sized.entries()) {
+  for (const { stat } of chosen) largest = Math.max(largest, stat.size ?? 0)
+  const found: readonly (Uint8Array | null)[] = whole
+    ? await accessor.store.getFiles(names, largest, inlineBytes ?? null)
+    : await accessor.store.getRanges(
+        names,
+        firstLines !== undefined ? 0 : -LINE_WINDOW,
+        LINE_WINDOW,
+      )
+  for (const [i, { path, stat }] of chosen.entries()) {
+    const size = stat.size ?? 0
     const data = found[i] ?? null
-    if (data?.byteLength !== stat.size) continue
-    const lines =
-      firstLines !== undefined
-        ? leadingLines(data, firstLines, true)
-        : lastLines !== undefined
-          ? trailingLines(data, lastLines, true)
-          : data
+    if (data?.byteLength !== expected(size)) continue
+    const complete = data.byteLength === size
+    const lines = whole
+      ? data
+      : firstLines !== undefined
+        ? leadingLines(data, firstLines, complete)
+        : trailingLines(data, lastLines ?? 0, complete)
     if (lines !== null) yield { path, data: lines, stat }
   }
 }

@@ -1042,8 +1042,8 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
     rawStream = (path) => {
       if (offered !== null && prefix === undefined && suffix === undefined)
         return heldStream(path, offered)
-      // A miss must not prefetch files the search already answered.
-      const read = searchAnswered ? vfs.dispatch : dispatch
+      // A miss must not prefetch files the request already answered.
+      const read = searchAnswered || offered !== null ? vfs.dispatch : dispatch
       return stream?.(ctx, path) ?? dispatchedStream(read, path)
     }
   }
@@ -1155,7 +1155,7 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
           offered = batch
           prefix = options?.firstLines
           suffix = options?.lastLines
-          if (prefix !== 0) ahead.answered(batch.paths)
+          if (prefix === undefined && suffix === undefined) ahead.answered(batch.paths)
         }
       },
     ),

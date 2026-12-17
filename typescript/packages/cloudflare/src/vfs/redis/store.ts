@@ -159,17 +159,25 @@ export class RedisStore implements RedisStoreLike {
     limit: number,
     room: number | null,
   ): Promise<(Uint8Array | null)[]> {
-    if (paths.length === 0) return []
-    const keys = paths.map((p) => this.fk(p))
-    const reply = await this.call(
-      'EVAL',
-      READ_FILES_SCRIPT,
-      keys.length,
-      ...keys,
-      String(limit),
-      room === null ? '' : String(room),
-    )
-    return list(reply).map((item) => bytes(item))
+    const found: (Uint8Array | null)[] = []
+    let left = room
+    for (let i = 0; i < paths.length; i += KEY_BATCH) {
+      const keys = paths.slice(i, i + KEY_BATCH).map((p) => this.fk(p))
+      const reply = await this.call(
+        'EVAL',
+        READ_FILES_SCRIPT,
+        keys.length,
+        ...keys,
+        String(limit),
+        left === null ? '' : String(Math.max(left, 0)),
+      )
+      for (const item of list(reply)) {
+        const data = bytes(item)
+        found.push(data)
+        if (left !== null && data !== null) left -= data.byteLength
+      }
+    }
+    return found
   }
 
   /**
@@ -177,6 +185,13 @@ export class RedisStore implements RedisStoreLike {
    * `GETRANGE` answers an empty string for a missing key, an empty file and
    * a window past the end alike, so `EXISTS` rides in the same round trip.
    */
+  async getRanges(paths: readonly string[], offset: number, size: number): Promise<Uint8Array[]> {
+    if (paths.length === 0) return []
+    const end = offset + size - 1
+    const replies = await this.pipeline(paths.map((p) => ['GETRANGE', this.fk(p), offset, end]))
+    return replies.map((reply) => bytes(reply) ?? new Uint8Array(0))
+  }
+
   async getFileRange(
     path: string,
     offset: number,

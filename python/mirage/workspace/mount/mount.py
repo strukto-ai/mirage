@@ -3231,8 +3231,9 @@ class MountEntry:
         inline_bytes = limit if room is None else min(limit, room)
 
         async def collect() -> list[FileEntry | MissingPathError] | None:
-            names = _parameters(type(self.vfs).read_many)
-            answer = self.vfs.read_many(
+            hook = self.vfs.read_many
+            names = _parameters(getattr(hook, "__func__", hook))
+            answer = hook(
                 list(scopes.values()),
                 first_lines=first_lines,
                 last_lines=last_lines,

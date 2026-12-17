@@ -13,6 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { randomUUID } from 'node:crypto'
+import { LINE_WINDOW } from '@struktoai/mirage-core/core/generic/constants'
+import { PathSpec } from '@struktoai/mirage-core/types'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Workspace } from '../../workspace.ts'
 import { RedisVFS } from './redis.ts'
@@ -40,6 +42,7 @@ const COMMANDS = [
   `ls -l ${OPERANDS}`,
   'cat /d/a.txt /d/b.txt /d/sub/x.txt',
   'head -n 1 /d/*.txt',
+  'tail -n 1 /d/big.log',
 ]
 
 describe.skipIf(REDIS_URL === undefined)('Redis batch reads', () => {
@@ -88,5 +91,29 @@ describe.skipIf(REDIS_URL === undefined)('Redis batch reads', () => {
     plain.readMany = () => null
     expect(await shell(batching, command)).toEqual(await shell(plain, command))
     expect(answered).toBeGreaterThan(0)
+  })
+
+  it('reads line windows of large values by range', async () => {
+    const vfs = new RedisVFS({ url: REDIS_URL ?? '', keyPrefix })
+    const spec = (key: string): PathSpec =>
+      new PathSpec({ virtual: `/${key}`, directory: `/${key}`, vfsPath: key })
+    const read = async (
+      keys: string[],
+      options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
+    ): Promise<Map<string, string>> => {
+      const stream = await vfs.readMany(keys.map(spec), options)
+      if (stream === null) throw new Error('the mount declined the batch')
+      const found = new Map<string, string>()
+      for await (const row of stream) found.set(row.path.virtual, DEC.decode(row.data))
+      return found
+    }
+    const head = await read(['a.txt', 'big.log'], {
+      firstLines: 1,
+      inlineBytes: LINE_WINDOW + (FILES['a.txt']?.byteLength ?? 0),
+    })
+    expect(head.get('/big.log')).toBe('line 000000\n')
+    expect(head.get('/a.txt')).toBe('a1\n')
+    const tail = await read(['big.log'], { lastLines: 1, inlineBytes: LINE_WINDOW })
+    expect(tail.get('/big.log')).toBe('line 004095\n')
   })
 })

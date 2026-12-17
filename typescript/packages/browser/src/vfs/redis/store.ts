@@ -363,6 +363,16 @@ export class UpstashRedisStore implements RedisStoreLike {
     return reply.map((item) => (item === null ? null : decodeBase64(expectString(item, 'EVAL'))))
   }
 
+  async getRanges(paths: readonly string[], offset: number, size: number): Promise<Uint8Array[]> {
+    if (paths.length === 0) return []
+    const end = offset + size - 1
+    const raws = await this.pipeline(
+      paths.map((p) => ['GETRANGE', this.fk(p), offset, end]),
+      true,
+    )
+    return raws.map((raw) => decodeBase64(expectString(raw ?? null, 'GETRANGE')))
+  }
+
   async getFileRange(
     path: string,
     offset: number,

@@ -1236,7 +1236,7 @@ def command_files(
                     return own
             # Prefetching a listing here would read files the search ruled out.
             return _dispatched_stream(
-                vfs.dispatch if search_answered else dispatch, path
+                vfs.dispatch if search_answered or offered else dispatch, path
             )
 
         raw_stat = stat_at
@@ -1344,7 +1344,7 @@ def command_files(
         )
         if isinstance(batch, FileBatch):
             offered, prefix, suffix = batch, first_lines, last_lines
-            if first_lines != 0:
+            if first_lines is None and last_lines is None:
                 ahead.answered(batch.paths)
 
     async def window(

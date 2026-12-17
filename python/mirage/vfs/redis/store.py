@@ -139,6 +139,31 @@ class RedisStore:
             for data in replies
         ]
 
+    async def get_ranges(
+        self, paths: list[str], offset: int, size: int
+    ) -> list[bytes]:
+        """The same byte window of each file ``paths`` names, in one
+        pipeline: ``size`` bytes from ``offset``, which counts back from
+        the end when negative. ``GETRANGE`` answers empty bytes for a
+        missing key, so a caller tells files apart before asking.
+
+        Args:
+            paths (list[str]): mount-relative paths of the files.
+            offset (int): first byte of each window.
+            size (int): how many bytes, more than zero.
+        """
+        if not paths:
+            return []
+        end = offset + size - 1
+        async with self._client.pipeline(transaction=False) as pipe:
+            for path in paths:
+                pipe.getrange(self._fk(path), offset, end)
+            replies = await pipe.execute()
+        return [
+            data if isinstance(data, bytes) else str(data).encode()
+            for data in replies
+        ]
+
     async def get_file_range(
         self, path: str, offset: int, size: int | None
     ) -> bytes | None:

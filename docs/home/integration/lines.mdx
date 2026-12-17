@@ -31,13 +31,13 @@ TypeScript: `readMany(paths, { firstLines, lastLines })`.
 | A file | `yield FileRead(path, data, stat)` |
 | Known to be missing | `yield MissingPathError(path)` |
 | A folder, or you're unsure | Skip it. Mirage calls `read` or `stat` for it. |
-| Any path, when you can't batch at all | `return None` (`null`) |
+| Any path, when you can't batch this call | `return` before the first `yield` |
 
 - `stat` describes the whole file, even when `data` is only some lines.
   It's required when `first_lines=0`.
 - An empty file is `b""`.
 - Mirage keeps up to 1 MiB of `data` from one call. Files past that are
-  thrown away and read again one by one. If your files can be large, add an
+  thrown away and read the usual way. If your files can be large, add an
   `inline_bytes=None` parameter (`inlineBytes` in TypeScript): Mirage passes
   the limit in bytes there, so you can stop before you reach it.
 

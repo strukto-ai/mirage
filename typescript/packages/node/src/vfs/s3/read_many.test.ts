@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { LINE_WINDOW } from '@struktoai/mirage-core/core/s3/constants'
+import { LINE_WINDOW } from '@struktoai/mirage-core/core/generic/constants'
 import { MissingPathError } from '@struktoai/mirage-core/errors/fs'
 import { type FileRead, PathSpec } from '@struktoai/mirage-core/types'
 import { mountKey } from '@struktoai/mirage-core/utils/key_prefix'
@@ -35,6 +35,7 @@ const FILES: Record<string, Uint8Array> = {
   'b.txt': ENC.encode('b1\nb2'),
   'empty.txt': new Uint8Array(),
   'sub/x.txt': ENC.encode('x1\nx2\n'),
+  'mark/': new Uint8Array(),
   'big.log': BIG,
 }
 const OPERANDS = '/d/a.txt /d/sub /d/gone /d/empty.txt /d/b.txt /d/big.log /d/a.txt'
@@ -149,20 +150,21 @@ describe('S3 batch reads', () => {
     )
   })
 
-  it('counts line windows against the budget', async () => {
-    // The last lines of a.txt (3 bytes) do not fit in 2; b.txt's (2) do,
-    // whichever answers first.
-    const tail = await rows(new S3VFS(CONFIG), ['a.txt', 'b.txt'], {
-      lastLines: 1,
-      inlineBytes: 2,
-    })
-    expect([...tail.keys()]).toEqual(['/b.txt'])
-    expect(DEC.decode(fileRow(tail.get('/b.txt')).data)).toBe('b2')
+  it('reads whole files only once their sizes fit, in the order asked', async () => {
+    const whole = await rows(new S3VFS(CONFIG), ['a.txt', 'big.log', 'b.txt'], { inlineBytes: 14 })
+    expect([...whole.keys()].sort()).toEqual(['/a.txt', '/b.txt'])
+  })
+
+  it('reserves a window before fetching it', async () => {
+    const vfs = new S3VFS(CONFIG)
+    expect((await rows(vfs, ['a.txt', 'b.txt'], { lastLines: 1, inlineBytes: 2 })).size).toBe(0)
+    const tail = await rows(vfs, ['a.txt', 'b.txt'], { lastLines: 1, inlineBytes: LINE_WINDOW })
+    expect(tail.size).toBe(1)
   })
 
   it('leaves the root and folder spellings to ordinary lookups', async () => {
     const root = new PathSpec({ virtual: '/', directory: '/', vfsPath: '' })
-    const folder = new PathSpec({ virtual: '/sub/', directory: '/sub/', vfsPath: 'sub/' })
+    const folder = new PathSpec({ virtual: '/mark/', directory: '/mark/', vfsPath: 'mark/' })
     const stream = await new S3VFS(CONFIG).readMany([root, folder], { firstLines: 0 })
     if (stream === null) throw new Error('the mount declined the batch')
     const found: string[] = []
