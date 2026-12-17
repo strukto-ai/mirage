@@ -2619,7 +2619,12 @@ async function openMcpMount(target: Target): Promise<Open> {
         : new MCPVFS({
             url,
             auth: { type: 'bearer', token: 'integ-token' },
-            ...(m.config as { view?: 'all' | 'skills' } | undefined),
+            ...(m.config as
+              | {
+                  view?: 'all' | 'skills'
+                  auth?: { type: 'basic'; username: string; token: string }
+                }
+              | undefined),
           })
   }
   const ws = new Workspace(mounts, WORKSPACE_OPTIONS)

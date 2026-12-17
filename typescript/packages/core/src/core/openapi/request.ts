@@ -72,7 +72,7 @@ export function requestOf(
     const prop = isRecord(properties) ? properties[key] : undefined
     if (!Object.hasOwn(args, key) && isRecord(prop) && Object.hasOwn(prop, 'default'))
       args = { ...args, [key]: prop.default ?? null }
-    else if (!Object.hasOwn(args, key) || (args[key] === null && !bodies.has(key)))
+    if (!Object.hasOwn(args, key) || (args[key] === null && !bodies.has(key)))
       throw new Error(`missing '${key}'`)
   }
   let path = operation.path

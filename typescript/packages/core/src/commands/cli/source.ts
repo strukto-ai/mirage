@@ -399,8 +399,9 @@ function defaulted(schema: JsonValue | undefined): boolean {
  * takes JSON text, whose schemas the epilog shows; a property in `files`
  * takes a workspace file's path, repeating for a list, whose bytes the leaf
  * reads. A property the schema both requires and gives a default may be left
- * out, as the server applies its default. Long options are never
- * abbreviated. Throws when a property has no usable option name.
+ * out, as the server applies its default, except a file, whose default sends
+ * no file. Long options are never abbreviated. Throws when a property has no
+ * usable option name.
  */
 export function flagLeaf(
   name: string,
@@ -413,7 +414,7 @@ export function flagLeaf(
   const wanted = schema.required
   const required = new Set(
     (Array.isArray(wanted) ? wanted : []).filter(
-      (key) => typeof key === 'string' && !defaulted(properties[key]),
+      (key) => typeof key === 'string' && (files.has(key) || !defaulted(properties[key])),
     ),
   )
   const taken = new Set([flagKwargName('--help')])

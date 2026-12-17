@@ -127,22 +127,24 @@ describe('langfuse stat of a trace the bounded listing left out', () => {
     expect(older.size).toBe(jsonBytes({ ...root, observations: [], scores: [] }).byteLength)
   })
 
-  it('dates a trace by its start, listed or fetched', async () => {
+  it('dates a trace by its latest root, listed or fetched', async () => {
     const root = {
       id: 'root',
       traceId: 'old',
       isRootObservation: true,
       startTime: '2026-12-01T09:00:00Z',
     }
+    const later = { ...root, id: 'later', startTime: '2026-12-01T09:30:00Z' }
+    const child = { id: 'child', traceId: 'old', startTime: '2026-12-01T09:40:00Z' }
     const transport = new StaticTransport({
       '/api/public/v2/observations': {
         data: [{ traceId: 'new', isRootObservation: true, startTime: '2026-12-16T11:08:30Z' }],
       },
-      '/api/public/v2/observations?traceId=old': { data: [root] },
+      '/api/public/v2/observations?traceId=old': { data: [root, later, child] },
     })
     const bounded = new LangfuseAccessor(transport, { defaultTraceLimit: 1 })
     expect((await mountedStat(bounded, '/traces/new.json')).modified).toBe('2026-12-16T11:08:30Z')
-    expect((await mountedStat(bounded, '/traces/old.json')).modified).toBe('2026-12-01T09:00:00Z')
+    expect((await mountedStat(bounded, '/traces/old.json')).modified).toBe('2026-12-01T09:30:00Z')
   })
 
   it("refuses another session's trace", async () => {

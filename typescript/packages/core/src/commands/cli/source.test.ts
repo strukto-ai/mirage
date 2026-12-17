@@ -233,6 +233,22 @@ describe('flagLeaf', () => {
     expect(spec.arguments[0]?.help).toBe('(default: 50)')
   })
 
+  it('keeps a required file with a default required', () => {
+    // A file's default sends no file, so a file flag stays required.
+    const [spec] = flagLeaf(
+      'upload',
+      'Upload.',
+      {
+        type: 'object',
+        required: ['doc'],
+        properties: { doc: { type: 'string', format: 'binary', default: 'abc' } },
+      },
+      null,
+      new Set(['doc']),
+    )
+    expect(spec.arguments.map((a) => [a.names, a.required])).toEqual([[['--doc'], true]])
+  })
+
   it('repeats a scalar that may also come as a list', () => {
     const [spec, inputs] = flagLeaf('search', 'Search.', {
       properties: {

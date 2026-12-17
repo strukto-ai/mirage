@@ -85,7 +85,7 @@ def request_of(
             and "default" in prop
         ):
             arguments = {**arguments, name: prop["default"]}
-        elif name not in arguments or (
+        if name not in arguments or (
             arguments[name] is None and name not in bodies
         ):
             raise ValueError(f"missing {name!r}")

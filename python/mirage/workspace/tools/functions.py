@@ -17,7 +17,7 @@ import functools
 import json
 import logging
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from typing import Literal
 
@@ -223,6 +223,7 @@ def flag_words(
     switches: Mapping[str, str],
     operands: Sequence[str],
     arguments: Mapping[str, JsonValue],
+    defaulted: Collection[str] = (),
 ) -> list[str]:
     """The words an object becomes on a subcommand that takes one option
     or operand per property: the inverse of ``flag_object``.
@@ -235,10 +236,13 @@ def flag_words(
         operands (Sequence[str]): the properties its operands take, in
             the order the line gives them.
         arguments (Mapping[str, JsonValue]): the object.
+        defaulted (Collection[str]): the properties the schema gives a
+            default, which a null left out would send in its place.
 
     A null property is left out, but sent as ``null`` to an option that
-    takes JSON; an empty list is sent by the option's ``--no-`` spelling,
-    and left out by an option that has none.
+    takes JSON, and refused for a property in ``defaulted``; an empty
+    list is sent by the option's ``--no-`` spelling, and left out by an
+    option that has none.
 
     Raises:
         ValueError: a property the subcommand does not have, or a value
@@ -260,8 +264,15 @@ def flag_words(
     for flag in inputs:
         value = arguments.get(flag.key)
         if value is None:
-            if flag.key in arguments and flag.kind == "json":
+            if flag.key not in arguments:
+                continue
+            if flag.kind == "json":
                 words += _valued(flag.option, "null")
+            elif flag.key in defaulted:
+                raise ValueError(
+                    f"{flag.option}: cannot send null; leave it out for "
+                    "its default"
+                )
             continue
         if flag.negation is not None and not flag.many:
             if not isinstance(value, bool):
@@ -555,8 +566,22 @@ def _sourced(
         flags (bool): its line takes options.
         python_containers (bool): the function converts JSON containers.
     """
+    properties = schema.get("properties")
+    defaulted = frozenset(
+        key
+        for key, prop in (
+            properties.items() if isinstance(properties, dict) else ()
+        )
+        if isinstance(prop, dict) and "default" in prop
+    )
     lower = (
-        functools.partial(flag_words, flag_leaf("", "", schema)[1], {}, ())
+        functools.partial(
+            flag_words,
+            flag_leaf("", "", schema)[1],
+            {},
+            (),
+            defaulted=defaulted,
+        )
         if flags
         else json_words
     )
@@ -794,11 +819,11 @@ def python_functions(
 
 
 def _parsed(text: str) -> JsonValue:
-    if text[:1] not in "{[":
+    if text.lstrip(" \t\n\r")[:1] not in ("{", "["):
         return text
     try:
         value: JsonValue = json.loads(text, parse_constant=_no_constant)
-    except ValueError as error:
+    except (ValueError, RecursionError) as error:
         logger.debug(
             "a function answered text that opens like JSON and is not: %s",
             error,
@@ -874,12 +899,16 @@ def _optional_defaults(
     """``schema`` with each required property that has a default made
     optional, as its command makes it: a call that leaves it out gets the
     default the server applies, as Langfuse's MCP applies ``limit``'s.
+    The schema is read ``flattened``, as the command reads it, so a
+    property under ``allOf`` or behind a ``$ref`` counts too; one with
+    nothing to relax stays as it was.
 
     Args:
         schema (Mapping[str, JsonValue]): a tool's input schema.
     """
-    required = schema.get("required")
-    properties = schema.get("properties")
+    flat = flattened(schema)
+    required = flat.get("required")
+    properties = flat.get("properties")
     if not isinstance(required, list) or not isinstance(properties, dict):
         return schema
     kept: list[JsonValue] = []
@@ -889,7 +918,7 @@ def _optional_defaults(
             kept.append(key)
     if len(kept) == len(required):
         return schema
-    return {**schema, "required": kept}
+    return {**flat, "required": kept}
 
 
 def _validate_arguments(

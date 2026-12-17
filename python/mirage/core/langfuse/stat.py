@@ -16,7 +16,7 @@ from mirage.accessor.langfuse import LangfuseAccessor
 from mirage.core.hierarchy.scope import ScopeMatch
 from mirage.core.hierarchy.stat import make_stat
 from mirage.core.langfuse.read import fetch_trace_file
-from mirage.core.langfuse.readdir import EXTRAS
+from mirage.core.langfuse.readdir import EXTRAS, latest_start
 from mirage.core.langfuse.scope import detect_scope
 from mirage.core.render.json import json_bytes
 from mirage.types import ContentType, FileStat, FileType, PathSpec
@@ -32,17 +32,27 @@ async def _stat_trace(
     # A trace listing stops at default_trace_limit and
     # default_from_timestamp while read fetches any trace by id, so a
     # trace the listing left out is probed the way read reaches it; the
-    # probe fetched the whole trace, so its rendered size is exact.
+    # probe fetched the whole trace, so its rendered size is exact. The
+    # file is its earliest root with the rest in `observations`, dated by
+    # its latest root, as a listing dates it.
     if entry is not None:
         return entry
     data = await fetch_trace_file(accessor, match, path)
-    start = data.get("startTime")
+    others = data.get("observations")
+    roots = [
+        data,
+        *(
+            other
+            for other in (others if isinstance(others, list) else [])
+            if isinstance(other, dict) and other.get("isRootObservation")
+        ),
+    ]
     return FileStat(
         name=path.vfs_path.strip("/").split("/")[-1],
         type=FileType.FILE,
         content=ContentType.JSON,
         size=len(json_bytes(data)),
-        modified=start if isinstance(start, str) else None,
+        modified=latest_start(roots),
     )
 
 

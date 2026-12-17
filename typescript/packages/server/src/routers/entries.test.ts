@@ -480,7 +480,7 @@ describe('entries router', () => {
     const clis = await types(app, '/v1/tools/types')
     expect(clis.git).toBeUndefined()
     const auth = clis.mcp?.find((f) => f.name === 'auth.type')
-    expect(auth).toMatchObject({ group: 'auth', options: ['bearer', 'header'] })
+    expect(auth).toMatchObject({ group: 'auth', options: ['bearer', 'header', 'basic'] })
     const machines = await types(app, '/v1/machines/types')
     const apiKey = machines.daytona?.find((f) => f.name === 'api_key')
     expect(apiKey?.secret).toBe(true)

@@ -182,3 +182,22 @@ it('splits a camelCase name into its words', () => {
   expect(rank(functions, 'list observations').map((fn) => fn.name)[0]).toBe('listObservations')
   expect(rank(functions, 'http status').map((fn) => fn.name)).toEqual(['getHTTPStatus'])
 })
+
+it('still matches a joined word whole', () => {
+  // Splitting `OAuth` and `GitHub` into parts keeps the whole word, so a
+  // query that spells it in lower case still finds it.
+  const tool = (name: string, description: string) => ({
+    name,
+    description,
+    inputSchema: { type: 'object' },
+    definition: undefined,
+    words: [name],
+  })
+  const functions = new Map([
+    ['login', tool('login', 'Configure OAuth.')],
+    ['repos', tool('repos', 'List GitHub repositories.')],
+  ])
+  expect(rank(functions, 'oauth').map((fn) => fn.name)).toEqual(['login'])
+  expect(rank(functions, 'github').map((fn) => fn.name)).toEqual(['repos'])
+  expect(rank(functions, 'OAuth').map((fn) => fn.name)).toEqual(['login'])
+})

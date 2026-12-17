@@ -2819,7 +2819,14 @@
         {
           "path": "/mcp",
           "vfs": "mcp",
-          "backend": "mcp"
+          "backend": "mcp",
+          "config": {
+            "auth": {
+              "type": "basic",
+              "username": "integ",
+              "token": "integ-token"
+            }
+          }
         },
         {
           "path": "/scratch",

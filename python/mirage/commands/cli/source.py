@@ -454,7 +454,8 @@ def flag_leaf(
     whose schemas the epilog shows; a property in ``files`` takes a
     workspace file's path, repeating for a list. A property the schema
     both requires and gives a default may be left out, as the server
-    applies its default. Long options are never abbreviated.
+    applies its default, except a file, whose default sends no file.
+    Long options are never abbreviated.
 
     Args:
         name (str): the subcommand.
@@ -475,7 +476,8 @@ def flag_leaf(
     required = {
         key
         for key in (wanted if isinstance(wanted, list) else ())
-        if isinstance(key, str) and not _defaulted(properties.get(key))
+        if isinstance(key, str)
+        and (key in files or not _defaulted(properties.get(key)))
     }
     taken = {flag_kwarg_name("--help")}
     options = _options_of(list(properties), taken)

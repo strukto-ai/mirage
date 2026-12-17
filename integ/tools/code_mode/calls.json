@@ -395,6 +395,57 @@
           }
         }
       ]
+    },
+    {
+      "id": "a_call_answers_by_the_shape_of_what_it_printed",
+      "note": "Under codex a call that prints one JSON object, after blank space too, also answers it as structuredContent; a reply nested too deep to read stays a successful text; a null a plain flag cannot carry for a property with a default is refused rather than sent as that default; search finds a joined word such as OAuth by its whole lower-case spelling.",
+      "world": {
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          }
+        },
+        "clis": {
+          "shapes": {
+            "functions": "def nested(depth: int) -> str:\n    \"\"\"Nest empty lists depth deep.\"\"\"\n    return \"[\" * depth + \"]\" * depth\n\n\ndef padded() -> str:\n    \"\"\"Answer one JSON object after blank space.\"\"\"\n    return '  {\"ok\": true}'\n\n\ndef page(limit: int | None = 50) -> str:\n    \"\"\"Read one page.\"\"\"\n    return f\"limit {limit}\"\n\n\ndef login() -> str:\n    \"\"\"Configure OAuth.\"\"\"\n    return \"signed in\"\n"
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "python3 -c 'r = await mcp__shapes__padded()\nprint(r[\"structuredContent\"], repr(r[\"content\"][0][\"text\"]))'",
+          "expect": {
+            "exit": 0,
+            "stdout": "{'ok': True} '  {\"ok\": true}'\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'r = await mcp__shapes__nested(depth=3000)\nprint(r[\"isError\"], len(r[\"content\"][0][\"text\"]), \"structuredContent\" in r)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "False 6000 False\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'print((await mcp__shapes__page())[\"content\"][0][\"text\"])\nr = await mcp__shapes__page(limit=None)\nprint(r[\"isError\"], r[\"content\"][0][\"text\"])'",
+          "expect": {
+            "exit": 0,
+            "stdout": "limit 50\nTrue shapes page: --limit: cannot send null; leave it out for its default\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'print([t[\"name\"] for t in (await tool_search(query=\"oauth\"))[\"tools\"]])'",
+          "expect": {
+            "exit": 0,
+            "stdout": "['mcp__shapes__login']\n",
+            "stderr": ""
+          }
+        }
+      ]
     }
   ]
 }

@@ -14,18 +14,21 @@
 
 import type { LangfuseAccessor } from '../../accessor/langfuse.ts'
 import { ContentType, FileStat, FileType, type PathSpec } from '../../types.ts'
+import { isRecord } from '../../utils/records.ts'
 import { stripSlash } from '../../utils/slash.ts'
 import type { ScopeMatch } from '../hierarchy/scope.ts'
 import { makeStat } from '../hierarchy/stat.ts'
 import { jsonBytes } from '../render/json.ts'
 import { fetchTraceFile } from './read.ts'
-import { EXTRAS } from './readdir.ts'
+import { EXTRAS, latestStart } from './readdir.ts'
 import { detectScope } from './scope.ts'
 
 // A trace listing stops at defaultTraceLimit and defaultFromTimestamp while
 // read fetches any trace by id, so a trace the listing left out is probed
 // the way read reaches it; the probe fetched the whole trace, so its
-// rendered size is exact. Mirrors python's `_stat_trace`.
+// rendered size is exact. The file is its earliest root with the rest in
+// `observations`, dated by its latest root, as a listing dates it. Mirrors
+// python's `_stat_trace`.
 async function statTrace(
   accessor: LangfuseAccessor,
   match: ScopeMatch,
@@ -34,13 +37,20 @@ async function statTrace(
 ): Promise<FileStat> {
   if (entry !== null) return entry
   const data = await fetchTraceFile(accessor, match, path)
-  const start = data.startTime
+  const others = Array.isArray(data.observations) ? (data.observations as unknown[]) : []
+  const roots = [
+    data,
+    ...others.filter(
+      (other): other is Record<string, unknown> =>
+        isRecord(other) && other.isRootObservation === true,
+    ),
+  ]
   return new FileStat({
     name: stripSlash(path.vfsPath).split('/').pop() ?? '',
     type: FileType.FILE,
     content: ContentType.JSON,
     size: jsonBytes(data).byteLength,
-    modified: typeof start === 'string' ? start : null,
+    modified: latestStart(roots),
   })
 }
 

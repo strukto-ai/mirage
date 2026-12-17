@@ -895,6 +895,7 @@ async def test_an_mcp_cli_loads_offline_with_its_token_redacted(
                 **saved_auth,
                 "token": REDACTED_SECRET,
                 "name": auth.get("name"),
+                "username": auth.get("username"),
             },
             "oauth": None,
         }

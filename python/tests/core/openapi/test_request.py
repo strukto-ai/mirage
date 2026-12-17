@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import copy
+
 import pytest
 
 from mirage.core.openapi.request import request_of
@@ -198,6 +200,17 @@ def test_a_required_key_with_a_default_left_out_is_sent_as_its_default():
     operation = _operation(DEFAULTED, "list-prompts")
     assert request_of(operation, {}).query == (("limit", "50"),)
     assert request_of(operation, {"limit": 5}).query == (("limit", "5"),)
+
+
+def test_a_required_query_key_whose_default_is_null_is_still_missing():
+    document = copy.deepcopy(DEFAULTED)
+    [limit] = document["paths"]["/prompts"]["get"]["parameters"]
+    limit["schema"] = {"type": ["integer", "null"], "default": None}
+    operation = _operation(document, "list-prompts")
+    for given in ({}, {"limit": None}):
+        with pytest.raises(ValueError) as caught:
+            request_of(operation, given)
+        assert str(caught.value) == "missing 'limit'"
 
 
 def test_a_required_key_is_checked_after_unknown_keys():

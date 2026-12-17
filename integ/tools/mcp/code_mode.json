@@ -85,10 +85,10 @@
         "cli-mcp-yaml",
         "cli-mcp-oauth"
       ],
-      "command": "python3 -c 'print((await countItems())[\"content\"][0][\"text\"]); print([t[\"name\"] for t in (await tool_search(query=\"count\"))[\"tools\"]][:1])'",
+      "command": "python3 -c 'print((await countItems())[\"content\"][0][\"text\"]); print(\"countItems\" in [t[\"name\"] for t in (await tool_search(query=\"count\"))[\"tools\"]])'",
       "expect": {
         "exit": 0,
-        "stdout": "2, limit 50 by default\n['countItems']\n",
+        "stdout": "2, limit 50 by default\nTrue\n",
         "stderr": ""
       }
     }
