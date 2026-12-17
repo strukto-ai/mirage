@@ -58,5 +58,10 @@ export const CUSTOM_CONDITION_SUPPORT: ConditionSupport = { put: ['absent', 'mat
 
 export const AWS_DOMAINS: readonly string[] = ['amazonaws.com', 'amazonaws.com.cn']
 
-// How many requests a batch read has in flight at once.
+// An S3 error code a debug line may carry: a short token, never free text a
+// gateway could fill with a URL or a credential.
+export const ERROR_CODE = /^[A-Za-z0-9][A-Za-z0-9.]{0,63}$/
+
+// How many requests a batch read has in flight at once, at most: sixteen line
+// windows reserve a quarter of the bytes one batch keeps.
 export const BATCH_READS = 16

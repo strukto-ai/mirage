@@ -15,19 +15,18 @@
 import type { S3Accessor } from '../../accessor/s3.ts'
 import { publishRead } from '../../cache/context.ts'
 import { boundedMapStream } from '../../concurrency/limiter.ts'
-import { eacces, enoent, MissingPathError } from '../../errors/fs.ts'
+import { eacces, enoent } from '../../errors/fs.ts'
 import { record, revisionFor, startOp } from '../../observe/context.ts'
 import type { FileRead, ReadRange } from '../../types.ts'
 import { VFSName, type PathSpec } from '../../types.ts'
 import { rawPathOf } from '../../utils/key_prefix.ts'
 import { getLogger } from '../../utils/log.ts'
 import { isUnsatisfiableRange, rangeHeader } from '../../utils/ranges.ts'
-import { rstripSlash, stripSlash } from '../../utils/slash.ts'
+import { stripSlash } from '../../utils/slash.ts'
 import { LINE_WINDOW } from '../generic/constants.ts'
 import { leadingLines, trailingLines } from '../generic/lines.ts'
-import type { ObjectMeta } from '../object_store/driver.ts'
-import { objectStat, provesDirectory } from '../object_store/stat.ts'
-import { BATCH_READS } from './constants.ts'
+import { objectStat } from '../object_store/stat.ts'
+import { BATCH_READS, ERROR_CODE } from './constants.ts'
 import { DRIVER, metaOf } from './driver.ts'
 import {
   createS3Client,
@@ -35,6 +34,7 @@ import {
   isNotFound,
   loadS3Module,
   s3Key,
+  discardBody,
   streamToBuffer,
 } from './client.ts'
 
@@ -109,23 +109,22 @@ export async function read(
 }
 
 /**
- * Several objects' bytes, line windows or stats, `BATCH_READS` requests at a
- * time, as `BaseVFS.readMany` asks, fetching no byte a row does not keep. A
- * whole read HEADs every object first, then GETs, in the order asked, those
- * whose sizes fit in what is left of `inlineBytes`. A line window reserves
- * `LINE_WINDOW` bytes of it before a ranged GET from the end it needs, and
- * gives back what the lines do not keep. A stat is a HEAD; a key it finds no
- * object at is left to the ordinary lookup, since most are directories (`ls`).
- * A read of a key no object holds is a missing path once no key sits below
- * it. The mount root, a path spelled as a directory, an object a window does
- * not cover, and a failed request are left out for the ordinary read to meet.
- * Mirrors Python's `read_many`.
+ * Several objects' line windows or stats, as `BaseVFS.readMany` asks, at most
+ * `BATCH_READS` requests at a time and never more than the mount's
+ * `concurrentReads`, fetching no byte a row does not keep. A line window
+ * reserves `LINE_WINDOW` bytes of `inlineBytes` before a ranged GET from the
+ * end it needs, and gives back what the lines do not keep. A stat is a HEAD. A
+ * key no object holds (most are directories), the mount root, a path spelled
+ * as a directory, an object a window does not cover and a failed request are
+ * left out for the ordinary read, which tells them apart. One of `firstLines`
+ * and `lastLines` is set. Mirrors Python's `read_many`.
  */
 export async function* readMany(
   accessor: S3Accessor,
   paths: readonly PathSpec[],
   options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
-): AsyncIterable<FileRead | MissingPathError> {
+  concurrentReads: number,
+): AsyncIterable<FileRead> {
   interface GetResponse {
     Body?: unknown
     ContentLength?: number
@@ -133,11 +132,6 @@ export async function* readMany(
     LastModified?: Date
     ETag?: string
     VersionId?: string
-  }
-  interface Found {
-    path: PathSpec
-    key: string
-    meta: ObjectMeta
   }
   const { firstLines, lastLines } = options
   const { conn, close } = await DRIVER.connect(accessor)
@@ -162,48 +156,19 @@ export async function* readMany(
     return null
   }
 
-  const missing = async (path: PathSpec, key: string): Promise<MissingPathError | null> => {
-    try {
-      if (!(await provesDirectory(DRIVER, conn, rstripSlash(key) + '/', path)))
-        return new MissingPathError(path)
-    } catch (err) {
-      leave(path, err)
-    }
-    return null
-  }
-
-  const head = async (path: PathSpec): Promise<Found | MissingPathError | null> => {
+  const head = async (path: PathSpec): Promise<FileRead | null> => {
     const key = keyOf(path)
     if (key === null) return null
-    let meta: ObjectMeta | null
     try {
-      meta = await DRIVER.head(conn, key)
-    } catch (err) {
-      return leave(path, err)
-    }
-    if (meta !== null) return { path, key, meta }
-    return firstLines === 0 ? null : await missing(path, key)
-  }
-
-  const whole = async ({ path, key, meta }: Found): Promise<FileRead | null> => {
-    try {
-      const resp = (await conn.send(
-        new conn.mod.GetObjectCommand({ Bucket: config.bucket, Key: key }),
-      )) as GetResponse
-      const size = resp.ContentLength ?? null
-      if (size !== meta.size) {
-        ;(resp.Body as { destroy?: () => void } | undefined)?.destroy?.()
-        return null
-      }
-      const data = await streamToBuffer(resp.Body)
-      if (data.byteLength !== size) return null
-      return { path, data, stat: objectStat(rawPathOf(path), metaOf(resp, size)) }
+      const meta = await DRIVER.head(conn, key)
+      if (meta === null) return null
+      return { path, data: new Uint8Array(), stat: objectStat(rawPathOf(path), meta) }
     } catch (err) {
       return leave(path, err)
     }
   }
 
-  const window = async (path: PathSpec): Promise<FileRead | MissingPathError | null> => {
+  const window = async (path: PathSpec): Promise<FileRead | null> => {
     const key = keyOf(path)
     if (key === null || !reserved(LINE_WINDOW)) return null
     let kept = 0
@@ -225,7 +190,7 @@ export async function* readMany(
       }
       const total = objectSize(resp)
       if (total === null) {
-        ;(resp.Body as { destroy?: () => void } | undefined)?.destroy?.()
+        await discardBody(resp.Body)
         return null
       }
       const data = await streamToBuffer(resp.Body)
@@ -238,7 +203,6 @@ export async function* readMany(
       kept = lines.byteLength
       return { path, data: lines, stat: objectStat(rawPathOf(path), metaOf(resp, total)) }
     } catch (err) {
-      if (isNotFound(err)) return await missing(path, key)
       return leave(path, err)
     } finally {
       refund(LINE_WINDOW - kept)
@@ -247,36 +211,16 @@ export async function* readMany(
 
   const requested = [...new Map(paths.map((p) => [p.virtual, p])).values()]
   // eslint-disable-next-line @typescript-eslint/require-await
-  const each = async function* <T>(items: readonly T[]) {
-    yield* items
+  const each = async function* () {
+    yield* requested
   }
   try {
-    if (firstLines !== undefined || lastLines !== undefined) {
-      if (firstLines !== 0) {
-        for await (const row of boundedMapStream(() => each(requested), window, BATCH_READS)) {
-          if (row !== null) yield row
-        }
-        return
-      }
-      for await (const row of boundedMapStream(() => each(requested), head, BATCH_READS)) {
-        if (row === null || row instanceof MissingPathError) continue
-        const { path, meta } = row
-        yield { path, data: new Uint8Array(), stat: objectStat(rawPathOf(path), meta) }
-      }
-      return
-    }
-    const found = new Map<string, Found>()
-    for await (const row of boundedMapStream(() => each(requested), head, BATCH_READS)) {
-      if (row instanceof MissingPathError) yield row
-      else if (row !== null) found.set(row.path.virtual, row)
-    }
-    const fitting: Found[] = []
-    for (const path of requested) {
-      const item = found.get(path.virtual)
-      const size = item?.meta.size ?? null
-      if (item !== undefined && size !== null && reserved(size)) fitting.push(item)
-    }
-    for await (const row of boundedMapStream(() => each(fitting), whole, BATCH_READS)) {
+    const rows = boundedMapStream(
+      each,
+      firstLines === 0 ? head : window,
+      Math.min(BATCH_READS, concurrentReads),
+    )
+    for await (const row of rows) {
       if (row !== null) yield row
     }
   } finally {
@@ -285,13 +229,15 @@ export async function* readMany(
 }
 
 /**
- * What a failed request's error is called, never its message, which a store
+ * What a failed request's error is called: its code or name when that is a
+ * short token (`ERROR_CODE`), else its type, never its message, which a store
  * may fill with the key or a credential. Mirrors Python's `_error_name`.
  */
 function errorName(err: unknown): string {
   const e = err as { name?: unknown; Code?: unknown } | null
-  if (typeof e?.Code === 'string' && e.Code !== '') return e.Code
-  if (typeof e?.name === 'string' && e.name !== '') return e.name
+  for (const code of [e?.Code, e?.name]) {
+    if (typeof code === 'string' && ERROR_CODE.test(code)) return code
+  }
   return typeof err
 }
 

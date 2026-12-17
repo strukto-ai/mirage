@@ -37,7 +37,7 @@ import { readRange as s3ReadRange, readStream as s3Stream } from '../../core/s3/
 import { truncate as s3Truncate } from '../../core/s3/truncate.ts'
 import { unlink as s3Unlink } from '../../core/s3/unlink.ts'
 import { replace as s3Replace, write as s3Write } from '../../core/s3/write.ts'
-import { eisdir, exdev, type MissingPathError } from '../../errors/fs.ts'
+import { eisdir, exdev } from '../../errors/fs.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { DirListing, FileRead, FileStat, PathSpec } from '../../types.ts'
 import { stripSlash } from '../../utils/slash.ts'
@@ -133,13 +133,13 @@ export class S3VFS extends BaseVFS<S3Accessor> {
   override readMany(
     paths: readonly PathSpec[],
     options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
-  ): BatchStream<FileRead | MissingPathError> {
-    // A presigned GET carries no Range. One whole file saves only its HEAD,
-    // and an object too large for the batch would be fetched twice.
+  ): BatchStream<FileRead> {
+    // A presigned GET carries no Range. A whole object's size is unknown until
+    // its GET answers, so one too large for the batch would be fetched for
+    // nothing.
     if (this.presigned) return null
-    const whole = options.firstLines === undefined && options.lastLines === undefined
-    if (whole && paths.length < 2) return null
-    return s3ReadMany(this.accessor, paths, options)
+    if (options.firstLines === undefined && options.lastLines === undefined) return null
+    return s3ReadMany(this.accessor, paths, options, this.concurrentReads)
   }
 
   override copyFrom(source: BaseVFS, src: PathSpec, dst: PathSpec): Promise<void> {

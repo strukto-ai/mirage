@@ -1075,6 +1075,9 @@
   "core/s3/client": {
    "python_only": {
     "is_key_gone": "Python reads a conditioned request's 404 off the botocore response (status and code) beside is_not_found; TypeScript composes isNotFoundError with isMissingBucket inline in the driver's lostCondition."
+   },
+   "typescript_only": {
+    "discardBody": "Python stops an unread body with the closing_body context manager; TypeScript has no async with, so a reader that gives up on a body calls discardBody, which cancels whichever stream the transport gave."
    }
   },
   "runtime/mixin": {

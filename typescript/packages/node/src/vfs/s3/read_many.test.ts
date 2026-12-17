@@ -16,6 +16,7 @@ import { LINE_WINDOW } from '@struktoai/mirage-core/core/generic/constants'
 import { MissingPathError } from '@struktoai/mirage-core/errors/fs'
 import { type FileRead, PathSpec } from '@struktoai/mirage-core/types'
 import { mountKey } from '@struktoai/mirage-core/utils/key_prefix'
+import { configureLogging, type LogSink } from '@struktoai/mirage-core/utils/log'
 import type { S3Config } from '@struktoai/mirage-core/vfs/direct/s3'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { installS3Mock, type S3Mock } from '../../../tests/vfs/s3/mock.ts'
@@ -37,6 +38,7 @@ const FILES: Record<string, Uint8Array> = {
   'sub/x.txt': ENC.encode('x1\nx2\n'),
   'mark/': new Uint8Array(),
   'big.log': BIG,
+  'long.txt': ENC.encode(`${'x'.repeat(LINE_WINDOW)}\n`),
 }
 const OPERANDS = '/d/a.txt /d/sub /d/gone /d/empty.txt /d/b.txt /d/big.log /d/a.txt'
 const COMMANDS = [
@@ -49,6 +51,7 @@ const COMMANDS = [
   'cat /d/a.txt /d/b.txt /d/sub/x.txt',
   'head -n 1 /d/*.txt',
 ]
+const BATCHED = ['head', 'tail', 'stat', 'ls']
 const CONFIG: S3Config = {
   bucket: BUCKET,
   region: 'us-east-1',
@@ -121,19 +124,13 @@ describe('S3 batch reads', () => {
     const plain = new S3VFS(CONFIG)
     plain.readMany = () => null
     expect(await shell(batching, command)).toEqual(await shell(plain, command))
-    expect(answered).toBeGreaterThan(0)
+    expect(answered > 0).toBe(BATCHED.some((name) => command.startsWith(name)))
   })
 
   it('answers rows as the hook contract asks', async () => {
     const vfs = new S3VFS(CONFIG)
     const keys = ['a.txt', 'b.txt', 'sub', 'gone', 'big.log']
-    const whole = await rows(vfs, keys, { inlineBytes: 1024 })
-    expect(fileRow(whole.get('/a.txt')).data).toEqual(FILES['a.txt'])
-    expect(fileRow(whole.get('/a.txt')).stat?.size).toBe(FILES['a.txt']?.byteLength)
-    expect(fileRow(whole.get('/b.txt')).data).toEqual(FILES['b.txt'])
-    expect(whole.get('/gone')).toBeInstanceOf(MissingPathError)
-    expect(whole.has('/sub')).toBe(false)
-    expect(whole.has('/big.log')).toBe(false)
+    expect(await vfs.readMany(keys.map(spec), { inlineBytes: 1024 })).toBeNull()
 
     const stats = await rows(vfs, keys, { firstLines: 0 })
     expect(fileRow(stats.get('/big.log')).data.byteLength).toBe(0)
@@ -142,17 +139,16 @@ describe('S3 batch reads', () => {
 
     const head = await rows(vfs, keys, { firstLines: 2 })
     expect(DEC.decode(fileRow(head.get('/a.txt')).data)).toBe('a1\na2\n')
+    expect(fileRow(head.get('/a.txt')).stat?.size).toBe(FILES['a.txt']?.byteLength)
     expect(DEC.decode(fileRow(head.get('/big.log')).data)).toBe('line 000000\nline 000001\n')
+    expect(head.has('/gone')).toBe(false)
+    expect(head.has('/sub')).toBe(false)
+    expect((await rows(vfs, ['long.txt'], { firstLines: 1 })).size).toBe(0)
     const tail = await rows(vfs, keys, { lastLines: 1 })
     expect(DEC.decode(fileRow(tail.get('/b.txt')).data)).toBe('b2')
     expect(DEC.decode(fileRow(tail.get('/big.log')).data)).toBe(
       `line ${String(LINE_WINDOW / 4 - 1).padStart(6, '0')}\n`,
     )
-  })
-
-  it('reads whole files only once their sizes fit, in the order asked', async () => {
-    const whole = await rows(new S3VFS(CONFIG), ['a.txt', 'big.log', 'b.txt'], { inlineBytes: 14 })
-    expect([...whole.keys()].sort()).toEqual(['/a.txt', '/b.txt'])
   })
 
   it('reserves a window before fetching it', async () => {
@@ -170,5 +166,32 @@ describe('S3 batch reads', () => {
     const found: string[] = []
     for await (const row of stream) found.push(row.path.virtual)
     expect(found).toEqual([])
+  })
+
+  it.each([
+    ['SlowDown', 'SlowDown'],
+    ['see https://x/?sig=secret', 'object'],
+  ])('leaves a failed request out and logs only a short code (%s)', async (code, logged) => {
+    const lines: string[] = []
+    const keep = (message: string): void => {
+      lines.push(message)
+    }
+    const sink: LogSink = { debug: keep, info: keep, warn: keep, error: keep }
+    const previous = configureLogging({ level: 'debug', sink })
+    try {
+      for (let i = 0; i < 2; i++) {
+        mock.before('HeadObject', () => {
+          throw Object.assign(new Error('secret'), { name: code })
+        })
+      }
+      expect((await rows(new S3VFS(CONFIG), ['a.txt', 'b.txt'], { firstLines: 0 })).size).toBe(0)
+    } finally {
+      configureLogging(previous)
+      mock.clearHooks()
+    }
+    const batch = lines.filter((line) => line.startsWith('batch read leaves'))
+    expect(batch.length).toBe(2)
+    expect(batch.every((line) => line.endsWith(logged))).toBe(true)
+    expect(lines.join('\n')).not.toContain('secret')
   })
 })
