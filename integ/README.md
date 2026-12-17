@@ -553,10 +553,11 @@ one process. They share imports and corpus validation. Each keeps its own
 workspace and ordered cases. A batch reports one combined time, and parity
 reads the target name from each result row.
 
-Two TypeScript jobs run the Nextcloud contract on separate containers,
-one alongside browser checks and one alongside office and PDF conformance.
-`Nextcloud full` runs the full Nextcloud corpus in three scenario-group
-slices per host, each against its own container, behind `nextcloud-full-gate`.
+Two TypeScript jobs (`integ-ts`) and two Python jobs (`integ-data`) run the
+Nextcloud contract on separate containers; `integ-ts` pairs slice 1 with
+browser checks and slice 2 with office and PDF conformance. `Nextcloud full`
+runs the full Nextcloud corpus in three scenario-group slices per host, each
+against its own container, behind `nextcloud-full-gate`.
 Both TiDB jobs run matching Python and TypeScript slices against a dedicated
 TiDB service per job. The first also runs events on their own services.
 One Simworld process serves the six endpoints in

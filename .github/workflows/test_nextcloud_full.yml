@@ -97,10 +97,48 @@ jobs:
   nextcloud-full-gate:
     if: ${{ always() }}
     needs: nextcloud
+    permissions:
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Require all Nextcloud slices on both hosts
         env:
+          GH_TOKEN: ${{ github.token }}
           BATTERY_RESULT: ${{ needs.nextcloud.result }}
-        run: test "$BATTERY_RESULT" = success
+        run: |
+          set -euo pipefail
+          test "$BATTERY_RESULT" = success
+
+          expected=(
+            "Nextcloud full (python, 1/3)"
+            "Nextcloud full (python, 2/3)"
+            "Nextcloud full (python, 3/3)"
+            "Nextcloud full (typescript, 1/3)"
+            "Nextcloud full (typescript, 2/3)"
+            "Nextcloud full (typescript, 3/3)"
+          )
+          jobs=""
+          for attempt in 1 2 3; do
+            if jobs="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs" --jq '.jobs[] | [.name, .status, (.conclusion // "")] | @tsv')"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "failed to query workflow attempt jobs"
+              exit 1
+            fi
+            sleep 5
+          done
+
+          missing=0
+          for leg in "${expected[@]}"; do
+            matches="$(printf '%s\n' "$jobs" | awk -F'\t' -v leg="$leg" '$1 == leg { print $2 "\t" $3 }')"
+            if [ "$matches" != $'completed\tsuccess' ]; then
+              echo "matrix leg did not complete with success: ${leg} (got: ${matches:-missing})"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            printf '%s\n' "$jobs"
+            exit 1
+          fi

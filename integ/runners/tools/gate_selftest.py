@@ -1915,6 +1915,7 @@ def selftest_slices() -> None:
     jobs = yaml.safe_load(workflow.read_text())["jobs"]
     for job, target, hosts in [
         ("integ-ts", "nextcloud", 1),
+        ("integ-data", "nextcloud", 1),
         ("integ-tidb-filesystem", "tidb-filesystem", 2),
     ]:
         battery = jobs[job]
@@ -1934,6 +1935,24 @@ def selftest_slices() -> None:
                 for step in steps
             ),
         )
+
+    gate_run = "\n".join(step.get("run", "") for step in jobs["gate"]["steps"])
+    expected_integ_legs = [
+        "integ-ts (1)",
+        "integ-ts (2)",
+        "integ-data (1/2)",
+        "integ-data (2/2)",
+        "integ-tidb-filesystem (1/2)",
+        "integ-tidb-filesystem (2/2)",
+        *[f"integ-shared-py ({shard})" for shard in range(5)],
+        *[f"integ-shared-ts ({shard})" for shard in range(5)],
+    ]
+    check(
+        "test_integ.yml: integ-gate checks every selected matrix leg",
+        "actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs"
+        in gate_run
+        and all(f'"{leg}"' in gate_run for leg in expected_integ_legs),
+    )
 
     shared_full_wf = yaml.safe_load(
         (ROOT.parent / ".github/workflows/test_shared_full.yml").read_text()
@@ -1983,6 +2002,20 @@ def selftest_slices() -> None:
         and "if" not in nc_steps[0]
         and nc_steps[0].get("env", {}).get("HOST") == "${{ matrix.host }}"
         and nc_full_wf["nextcloud-full-gate"]["needs"] == "nextcloud",
+    )
+    nc_gate = nc_full_wf["nextcloud-full-gate"]
+    nc_gate_run = "\n".join(step.get("run", "") for step in nc_gate["steps"])
+    expected_nc_legs = [
+        f"Nextcloud full ({host}, {idx}/3)"
+        for host in ("python", "typescript")
+        for idx in (1, 2, 3)
+    ]
+    check(
+        "test_nextcloud_full.yml: nextcloud-full-gate checks all 6 legs",
+        nc_gate.get("permissions", {}).get("actions") == "read"
+        and "actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs"
+        in nc_gate_run
+        and all(f'"{leg}"' in nc_gate_run for leg in expected_nc_legs),
     )
     if len(nc_steps) == 1:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2119,6 +2152,7 @@ def selftest_slices() -> None:
             "crossmount/",
         ),
         ("unix/disp/", "bash/history/", "bash/bash/"),
+        ("bash/source/", "bash/quoted/", "bash/shift/"),
         (
             "unix/head/",
             "unix/tail/",
@@ -2126,6 +2160,7 @@ def selftest_slices() -> None:
             "unix/ls/",
             "unix/diff/",
             "unix/du/",
+            "unix/readfail/",
         ),
     ]:
         check(

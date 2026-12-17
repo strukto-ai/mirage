@@ -1422,8 +1422,13 @@ jobs:
   integ-data:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.battery != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true') }}
+    name: integ-data (${{ matrix.slice }}/2)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        slice: [1, 2]
     services:
       nextcloud:
         image: mirror.gcr.io/library/nextcloud:30-apache
@@ -1439,6 +1444,7 @@ jobs:
           NEXTCLOUD_ADMIN_PASSWORD: admin123
           NEXTCLOUD_TRUSTED_DOMAINS: localhost
     env:
+      BATTERY_SLICE: ${{ matrix.slice }}/2
       NEXTCLOUD_URL: http://localhost:8080/remote.php/dav/files/admin/
       NEXTCLOUD_USERNAME: admin
       NEXTCLOUD_PASSWORD: admin123
@@ -1469,7 +1475,7 @@ jobs:
           admin-password: ${{ env.NEXTCLOUD_PASSWORD }}
 
       - name: Run declarative battery on nextcloud
-        run: ./python/.venv/bin/python integ/runners/python/main.py --target nextcloud --suite nextcloud --strict
+        run: ./python/.venv/bin/python integ/runners/python/main.py --target nextcloud --suite nextcloud --slice "$BATTERY_SLICE" --strict
 
   # TiDB Cloud Filesystem runs on the open-source drive9 server, so both
   # hosts' batteries reach the same REST API on a server built here at a
@@ -3281,14 +3287,80 @@ jobs:
           case "$results" in
             *failure*|*cancelled*) exit 1 ;;
           esac
-      - name: Require both TypeScript Nextcloud slices when selected
-        if: ${{ needs.changes.outputs.ts != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.ts == 'true') }}
-        run: test "${{ needs.integ-ts.result }}" = success
-      - name: Require the selected shared and TiDB matrices and parity
-        if: ${{ needs.changes.outputs.battery != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true') }}
+      - name: Require every selected matrix leg to complete with success
+        if: >-
+          ${{
+            (needs.changes.outputs.ts != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.ts == 'true'))
+            || (needs.changes.outputs.battery != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true'))
+          }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          CHANGES_TS: ${{ needs.changes.outputs.ts }}
+          CHANGES_BATTERY: ${{ needs.changes.outputs.battery }}
+          INTEG_TS_RESULT: ${{ needs.integ-ts.result }}
+          INTEG_SHARED_PY_RESULT: ${{ needs.integ-shared-py.result }}
+          INTEG_SHARED_TS_RESULT: ${{ needs.integ-shared-ts.result }}
+          INTEG_SHARED_PARITY_RESULT: ${{ needs.integ-shared-parity.result }}
+          SHARED_FULL_RESULT: ${{ needs.shared-full.result }}
+          INTEG_DATA_RESULT: ${{ needs.integ-data.result }}
+          INTEG_TIDB_RESULT: ${{ needs.integ-tidb-filesystem.result }}
         run: |
-          test "${{ needs.integ-shared-py.result }}" = success
-          test "${{ needs.integ-shared-ts.result }}" = success
-          test "${{ needs.integ-shared-parity.result }}" = success
-          test "${{ needs.shared-full.result }}" = success
-          test "${{ needs.integ-tidb-filesystem.result }}" = success
+          set -euo pipefail
+          expected=()
+          if [ "$CHANGES_TS" != "tested" ] && { [ "$EVENT_NAME" != "pull_request" ] || [ "$CHANGES_TS" = "true" ]; }; then
+            test "$INTEG_TS_RESULT" = success
+            expected+=(
+              "integ-ts (1)"
+              "integ-ts (2)"
+            )
+          fi
+          if [ "$CHANGES_BATTERY" != "tested" ] && { [ "$EVENT_NAME" != "pull_request" ] || [ "$CHANGES_BATTERY" = "true" ]; }; then
+            test "$INTEG_SHARED_PY_RESULT" = success
+            test "$INTEG_SHARED_TS_RESULT" = success
+            test "$INTEG_SHARED_PARITY_RESULT" = success
+            test "$SHARED_FULL_RESULT" = success
+            test "$INTEG_DATA_RESULT" = success
+            test "$INTEG_TIDB_RESULT" = success
+            expected+=(
+              "integ-data (1/2)"
+              "integ-data (2/2)"
+              "integ-tidb-filesystem (1/2)"
+              "integ-tidb-filesystem (2/2)"
+              "integ-shared-py (0)"
+              "integ-shared-py (1)"
+              "integ-shared-py (2)"
+              "integ-shared-py (3)"
+              "integ-shared-py (4)"
+              "integ-shared-ts (0)"
+              "integ-shared-ts (1)"
+              "integ-shared-ts (2)"
+              "integ-shared-ts (3)"
+              "integ-shared-ts (4)"
+            )
+          fi
+
+          jobs=""
+          for attempt in 1 2 3; do
+            if jobs="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs" --jq '.jobs[] | [.name, .status, (.conclusion // "")] | @tsv')"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "failed to query workflow attempt jobs"
+              exit 1
+            fi
+            sleep 5
+          done
+
+          missing=0
+          for leg in "${expected[@]}"; do
+            matches="$(printf '%s\n' "$jobs" | awk -F'\t' -v leg="$leg" '$1 == leg { print $2 "\t" $3 }')"
+            if [ "$matches" != $'completed\tsuccess' ]; then
+              echo "matrix leg did not complete with success: ${leg} (got: ${matches:-missing})"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            printf '%s\n' "$jobs"
+            exit 1
+          fi

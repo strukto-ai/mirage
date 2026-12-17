@@ -51,19 +51,21 @@
     "bash/errop/",
     "bash/exit/",
     "bash/param/",
+    "bash/read/",
     "bash/setopt/",
     "bash/syntax/",
-    "bash/type/"
+    "bash/type/",
+    "unix/awk/interp.json"
   ],
   "filters": [
     "unix/bc/",
     "unix/cmp/",
+    "unix/cut/",
     "unix/date/",
     "unix/expr/",
     "unix/numfmt/",
     "unix/od/",
     "unix/printf/",
-    "unix/readfail/",
     "unix/seq/",
     "unix/shuf/",
     "unix/split/",
