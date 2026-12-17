@@ -968,23 +968,38 @@ def _optional_defaults(
 def _composing(root: dict[str, JsonValue]) -> list[dict[str, JsonValue]]:
     """The schemas that make up ``root``'s object, as ``flattened`` merges
     them: itself, each ``allOf`` member and each local ``$ref`` target
-    among them."""
+    among them. A target is copied in place of the reference that reaches
+    it (``allOf`` of the copy), so relaxing it leaves the one a nested
+    property may also reference as written; a reference back to one the
+    walk came through stays a reference.
+
+    Args:
+        root (dict[str, JsonValue]): a copy of the schema, changed here.
+    """
     found: list[dict[str, JsonValue]] = []
-    seen: set[int] = set()
-    stack = [root]
+    stack: list[tuple[dict[str, JsonValue], frozenset[str]]] = [
+        (root, frozenset())
+    ]
     while stack:
-        part = stack.pop()
-        if id(part) in seen:
-            continue
-        seen.add(id(part))
+        part, through = stack.pop()
         found.append(part)
         ref = part.get("$ref")
         target = _local(root, ref) if isinstance(ref, str) else None
-        if isinstance(target, dict):
-            stack.append(target)
+        if (
+            isinstance(ref, str)
+            and ref not in through
+            and isinstance(target, dict)
+        ):
+            del part["$ref"]
+            members = part.get("allOf")
+            part["allOf"] = [
+                *(members if isinstance(members, list) else []),
+                copy.deepcopy(target),
+            ]
+            through = through | {ref}
         members = part.get("allOf")
         if isinstance(members, list):
-            stack.extend(m for m in members if isinstance(m, dict))
+            stack.extend((m, through) for m in members if isinstance(m, dict))
     return found
 
 

@@ -518,8 +518,9 @@ exit()
   })
 
   it("keeps the schema's other rules when relaxing a default", async () => {
-    // Only `required` changes: a branch's minProperties still holds, and a
-    // $ref into the branch still resolves.
+    // Only `required` changes: a branch's minProperties still holds, a $ref
+    // into the branch still resolves, and a target the root and a nested
+    // property share keeps its rule for the nested one.
     const bounded: (typeof TOOLS)[number]['inputSchema'] = {
       type: 'object',
       allOf: [{ ...paged, minProperties: 2 }],
@@ -529,10 +530,20 @@ exit()
       allOf: [paged],
       properties: { other: { $ref: '#/allOf/0/properties/limit' } },
     }
+    const shared: (typeof TOOLS)[number]['inputSchema'] = {
+      type: 'object',
+      properties: {
+        limit: { type: 'integer', default: 50 },
+        child: { $ref: '#/$defs/NeedsLimit' },
+      },
+      allOf: [{ $ref: '#/$defs/NeedsLimit' }],
+      $defs: { NeedsLimit: { type: 'object', required: ['limit'] } },
+    }
     const mcp = await servedMcp([
       ...TOOLS,
       { name: 'bounded', inputSchema: bounded },
       { name: 'linked', inputSchema: linked },
+      { name: 'shared', inputSchema: shared },
     ])
     const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })
     try {
@@ -544,9 +555,11 @@ exit()
           'print((await bounded(limit=5, extra=1))["isError"])',
           'print((await linked(limit=5, other=6))["isError"])',
           'print((await linked())["isError"])',
+          'print((await shared(limit=5, child={}))["isError"])',
+          'print((await shared(child={"limit": 1}))["isError"])',
         ].join('\n'),
       )
-      expect(result.content[0]?.text).toBe('True\nFalse\nFalse\nFalse\n')
+      expect(result.content[0]?.text).toBe('True\nFalse\nFalse\nFalse\nTrue\nFalse\n')
     } finally {
       await ws.close()
       await mcp.close()
