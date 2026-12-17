@@ -16,7 +16,6 @@ import pytest
 from dulwich.object_store import BaseObjectStore, MemoryObjectStore
 from dulwich.objects import Commit
 
-from mirage.commands.cli.builtin.git.format import short
 from mirage.commands.cli.builtin.git.summary import (
     FileStat,
     diffstat,
@@ -117,18 +116,17 @@ def test_an_unchanged_path_is_never_read():
 
 def test_report_prints_the_title_then_the_changes():
     commit = pinned_commit(b"add binary\n\nbody")
-    out = report(commit, "main", b" 1 file changed\n", 7, False)
-    assert (
-        out
-        == f"[main {short(commit.id, 7)}] add binary\n 1 file changed\n".encode()
-    )
+    shown = commit.id.decode()[:7]
+    out = report(commit, "main", b" 1 file changed\n", shown, False)
+    assert out == f"[main {shown}] add binary\n 1 file changed\n".encode()
 
 
 def test_report_marks_a_root_commit_and_a_detached_head():
     commit = pinned_commit(b"first")
+    shown = commit.id.decode()[:7]
     assert (
-        report(commit, None, b"", 7, True)
-        == f"[detached HEAD (root-commit) {short(commit.id, 7)}] first\n".encode()
+        report(commit, None, b"", shown, True)
+        == f"[detached HEAD (root-commit) {shown}] first\n".encode()
     )
 
 

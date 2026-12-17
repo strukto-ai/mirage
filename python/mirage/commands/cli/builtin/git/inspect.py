@@ -32,6 +32,7 @@ from mirage.commands.cli.builtin.git.errors import (
 from mirage.commands.cli.builtin.git.format import (
     FULL_SHA,
     abbrev_width,
+    abbreviated_ids,
     needs_decorations,
     preset_block,
     render_template,
@@ -70,7 +71,7 @@ from mirage.commands.cli.builtin.git.refs import (
     valid_branch_name,
     valid_ref_name,
 )
-from mirage.commands.cli.builtin.git.repo import Repo, config_bool
+from mirage.commands.cli.builtin.git.repo import Abbreviator, Repo, config_bool
 from mirage.commands.cli.builtin.git.revparse import (
     NEGATION,
     RANGE,
@@ -781,6 +782,11 @@ def _listed(
             short = key != "no_abbrev_commit"
     parents = fl.as_bool("parents")
     header = not fl.as_bool("no_commit_header")
+    ids = Abbreviator(repo)
+
+    def abbreviate(oid: bytes) -> str:
+        return ids.cut(oid, width)
+
     out = bytearray()
     for commit in commits:
         if graph:
@@ -788,12 +794,20 @@ def _listed(
             out.extend(graph.lead_in().encode())
         if count:
             continue
-        oid = commit.id.decode()
-        if short:
-            oid = oid[:width]
+        kept = walk.parents.get(commit.id)
+        ids.learn(
+            [
+                *([commit.id] if short else []),
+                *(
+                    []
+                    if pretty is None
+                    else abbreviated_ids(commit, pretty, short, kept)
+                ),
+            ]
+        )
+        oid = abbreviate(commit.id) if short else commit.id.decode()
         if not graph and commit.id in boundary:
             oid = "-" + oid
-        kept = walk.parents.get(commit.id)
         suffix = (
             "".join(
                 " " + p.decode()
@@ -810,7 +824,7 @@ def _listed(
             body = render_template(
                 pretty.template,
                 commit,
-                width,
+                abbreviate,
                 decor,
                 flags.date,
                 flags.mailmap,
@@ -822,7 +836,7 @@ def _listed(
                 text += body + "\n"
         else:
             block = preset_block(
-                commit, pretty.kind, width, flags.date, parents=kept
+                commit, pretty.kind, abbreviate, flags.date, parents=kept
             )
             block[0] = f"commit {oid}{suffix}"
             text = "\n".join(block) + "\n\n"

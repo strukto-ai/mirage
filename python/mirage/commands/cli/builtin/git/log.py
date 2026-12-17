@@ -39,7 +39,9 @@ from mirage.commands.cli.builtin.git.diff_output import (
 )
 from mirage.commands.cli.builtin.git.format import (
     FULL_SHA,
+    Cut,
     Decorations,
+    abbreviated_ids,
     commit_header,
     preset_block,
     render_template,
@@ -59,7 +61,7 @@ from mirage.commands.cli.builtin.git.history import (
     walked,
 )
 from mirage.commands.cli.builtin.git.objects import abbrev_for
-from mirage.commands.cli.builtin.git.repo import config_bool
+from mirage.commands.cli.builtin.git.repo import Abbreviator, config_bool
 from mirage.commands.cli.builtin.git.rows import Delta, Side
 from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.cli.builtin.git.types import Decoration
@@ -100,6 +102,7 @@ def _rendered(
     commits: list[Commit],
     flags: LogFlags,
     width: int,
+    cut: Cut,
     decor: Decorations | None,
     boundary: frozenset[bytes] = frozenset(),
     parents: Mapping[bytes, tuple[bytes, ...]] | None = None,
@@ -118,6 +121,8 @@ def _rendered(
         commits (list[Commit]): the selected commits, in print order.
         flags (LogFlags): the parsed invocation.
         width (int): abbreviated id width for this repository.
+        cut (Cut): how an id prints at a width, learned for the commits'
+            ids.
         decor (Decorations | None): ref labels when the format asked.
         boundary (frozenset[bytes]): the ``--boundary`` commits.
         parents (Mapping[bytes, tuple[bytes, ...]] | None): the parents a
@@ -130,7 +135,13 @@ def _rendered(
         (
             commit,
             commit_header(
-                commit, flags, width, decor, drawn.get(commit.id), terminator
+                commit,
+                flags,
+                width,
+                cut,
+                decor,
+                drawn.get(commit.id),
+                terminator,
             ),
         )
         for commit in commits
@@ -246,6 +257,14 @@ def _graphed(
         if fmt.kind == "oneline" and not flags.abbrev_commit
         else width
     )
+    ids = Abbreviator(repo)
+
+    def abbreviate(oid: bytes) -> str:
+        return ids.cut(oid, width)
+
+    def shortened(oid: bytes) -> str:
+        return ids.cut(oid, length)
+
     out = ""
     shown_one = False
     missing_newline = False
@@ -254,6 +273,18 @@ def _graphed(
         graph.walk(commit)
         if not step.shown:
             continue
+        merged = fmt.kind == "oneline" and len(commit.parents) > 1
+        ids.learn(
+            [
+                *abbreviated_ids(
+                    commit,
+                    fmt,
+                    flags.abbrev_commit,
+                    walk.parents.get(commit.id),
+                ),
+                *(commit.parents if merged else []),
+            ]
+        )
         bodies = (
             commit_output(repo, commit, diff, sides[commit.id])
             if sides is not None
@@ -276,24 +307,24 @@ def _graphed(
             out += graph.lead_in()
             source = ""
             if not user and parent is not None:
-                cut = length if fmt.kind == "oneline" else FULL_SHA
-                source = f" (from {parent[:cut]})"
+                digits = length if fmt.kind == "oneline" else FULL_SHA
+                source = f" (from {ids.cut(parent, digits)})"
             labels = (
-                render_template("%d", commit, width, decor)
+                render_template("%d", commit, abbreviate, decor)
                 if flags.decorate is not Decoration.NONE
                 else ""
             )
             if fmt.kind == "oneline":
                 out += (
-                    f"{render_template('%h', commit, length, decor)}"
+                    f"{render_template('%h', commit, shortened, decor)}"
                     f"{source}{labels} "
                 )
-                text = render_template("%s", commit, length, decor)
+                text = render_template("%s", commit, shortened, decor)
             elif user:
                 text = render_template(
                     fmt.template or "",
                     commit,
-                    width,
+                    abbreviate,
                     decor,
                     flags.date,
                     flags.mailmap,
@@ -303,7 +334,7 @@ def _graphed(
                 head, *rest = preset_block(
                     commit,
                     fmt.kind,
-                    width,
+                    abbreviate,
                     flags.date,
                     mailmap,
                     walk.parents.get(commit.id),
@@ -417,6 +448,21 @@ async def log(
                 commits,
                 parsed,
                 diff_flags.raw_width or abbrev_for(repo),
+                (
+                    await asyncio.to_thread(
+                        Abbreviator(repo).learn,
+                        [
+                            oid
+                            for commit in commits
+                            for oid in abbreviated_ids(
+                                commit,
+                                parsed.pretty,
+                                parsed.abbrev_commit,
+                                walk.parents.get(commit.id),
+                            )
+                        ],
+                    )
+                ).cut,
                 decor,
                 boundary,
                 walk.parents,

@@ -23,12 +23,14 @@ from mirage.commands.cli.builtin.git.constants import (
     GIT_SPACE,
     GITLINK,
 )
+from mirage.commands.cli.builtin.git.format import Cut
 from mirage.commands.cli.builtin.git.opcodes import (
     Opcode,
     group_opcodes,
     line_opcodes,
 )
 from mirage.commands.cli.builtin.git.render import quote_path
+from mirage.commands.cli.builtin.git.repo import Abbreviator
 from mirage.commands.cli.builtin.git.seen import readable
 from mirage.commands.cli.builtin.git.summary import BINARY_SNIFF, gitlink_line
 from mirage.shell.bytes import encode_text
@@ -58,14 +60,14 @@ def blob_data(repo: BaseRepo, entry: tuple[int, bytes] | None) -> bytes:
     return obj.data
 
 
-def short_oid(entry: tuple[int, bytes] | None, width: int) -> str:
+def short_oid(entry: tuple[int, bytes] | None, width: int, cut: Cut) -> str:
     """An entry's object id cut to ``width``, zeros for a missing side.
 
     Args:
         entry (tuple[int, bytes] | None): the (mode, id) pair or None.
         width (int): how many hex digits to keep.
     """
-    return (entry[1].decode() if entry else "0" * OID_HEX)[:width]
+    return cut(entry[1] if entry else b"0" * OID_HEX, width)
 
 
 def file_patch(
@@ -147,7 +149,13 @@ def file_patch(
         and old[0] == GITLINK
         and old[1].removesuffix(b"-dirty") == new[1].removesuffix(b"-dirty")
     ):
-        index = f"index {short_oid(old, width)}..{short_oid(new, width)}"
+        ids = Abbreviator(repo).learn(
+            entry[1] for entry in (old, new) if entry is not None
+        )
+        index = (
+            f"index {short_oid(old, width, ids.cut)}"
+            f"..{short_oid(new, width, ids.cut)}"
+        )
         if old and new and old[0] == new[0]:
             index += f" {old[0]:06o}"
         head.append(index)

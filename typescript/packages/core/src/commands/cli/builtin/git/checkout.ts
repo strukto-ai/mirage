@@ -45,7 +45,7 @@ import {
   UnresolvableSourceError,
 } from './errors.ts'
 import { GITLINK_MODE, HEAD } from './constants.ts'
-import { short, subject } from './format.ts'
+import { subject } from './format.ts'
 import {
   readIndex,
   refuseUnresolved,
@@ -78,7 +78,7 @@ import {
   writeRef,
 } from './refs.ts'
 import { matched, repoRelative, under as inside, visibleEntries } from './pathspec.ts'
-import { commitFacts, readBlobBytes, refOid, type Repo } from './repo.ts'
+import { commitFacts, readBlobBytes, refOid, shortId, type Repo } from './repo.ts'
 import { indexLocked, opened } from './session.ts'
 import { noteAmbiguity, refsNamed, resolveCommit } from './revparse.ts'
 import { restorePaths, sourceTree } from './restore.ts'
@@ -438,7 +438,7 @@ export async function switchTo(
 async function previousPosition(repo: Repo, head: HeadRef): Promise<string> {
   if (head.commit === null) return ''
   const commit = await commitFacts(repo, head.commit)
-  return `Previous HEAD position was ${short(head.commit, repo.abbrev)} ${subject(commit)}\n`
+  return `Previous HEAD position was ${await shortId(repo, head.commit, repo.abbrev)} ${subject(commit)}\n`
 }
 
 /**
@@ -593,7 +593,7 @@ export async function moveHead(
     const commit = await commitFacts(repo, oid)
     // Asked for by name, a detached HEAD needs no advice on how it happened.
     if (advise) note += `Note: switching to '${target}'.\n\n${DETACHED_ADVICE}\n`
-    note += `HEAD is now at ${short(oid, repo.abbrev)} ${subject(commit)}\n`
+    note += `HEAD is now at ${await shortId(repo, oid, repo.abbrev)} ${subject(commit)}\n`
   }
   if (quiet) return [null, new IOResult({ stderr: ENC.encode(warnings + warning) })]
   return [ENC.encode(out), new IOResult({ stderr: ENC.encode(note) })]
@@ -771,7 +771,7 @@ async function checkoutPaths(
   )
   let told = notes.join('')
   if (counted && !fl.asBool('quiet')) {
-    const from = treeish === null ? 'the index' : short(tree, repo.abbrev)
+    const from = treeish === null ? 'the index' : await shortId(repo, tree, repo.abbrev)
     told += `Updated ${String(updated)} path${updated === 1 ? '' : 's'} from ${from}\n`
   }
   return [null, told === '' ? new IOResult() : new IOResult({ stderr: ENC.encode(told) })]

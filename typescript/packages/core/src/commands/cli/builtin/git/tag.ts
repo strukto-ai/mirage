@@ -39,7 +39,6 @@ import {
   UnresolvedRefError,
   UsageError,
 } from './errors.ts'
-import { short } from './format.ts'
 
 import type { ReadOnlyRefusal } from './types.ts'
 import { blockingRef, deleteRef, loadRefs, TAG_PREFIX, validRefName, writeRef } from './refs.ts'
@@ -53,7 +52,7 @@ import {
   sortKeys,
   sortsNamed,
 } from './ref_list.ts'
-import { repoArgs, type Repo } from './repo.ts'
+import { repoArgs, shortId, type Repo } from './repo.ts'
 import { opened } from './session.ts'
 import { resolveObject } from './revparse.ts'
 import { checkSwitches, verbUsage, requireVfs } from './util.ts'
@@ -244,7 +243,7 @@ export async function tag(
     }
     for (const { name: each, ref, sha } of doomed) {
       await deleteRef(vfs, repo.location.commondir, ref)
-      out.push(`Deleted tag '${each}' (was ${short(sha, repo.abbrev)})\n`)
+      out.push(`Deleted tag '${each}' (was ${await shortId(repo, sha, repo.abbrev)})\n`)
     }
     return [
       ENC.encode(out.join('')),
@@ -304,7 +303,10 @@ export async function tag(
   if (held !== null) throw new RefLockError(ref, held)
   await writeRef(vfs, repo.location.commondir, ref, pointed)
   if (was === undefined) return [null, new IOResult()]
-  return [ENC.encode(`Updated tag '${name}' (was ${short(was, abbrev)})\n`), new IOResult()]
+  return [
+    ENC.encode(`Updated tag '${name}' (was ${await shortId(repo, was, abbrev)})\n`),
+    new IOResult(),
+  ]
 }
 
 /**

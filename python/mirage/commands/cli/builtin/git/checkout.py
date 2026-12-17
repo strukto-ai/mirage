@@ -16,6 +16,7 @@ import asyncio
 import posixpath
 from collections.abc import Sequence
 from dataclasses import replace
+from functools import partial
 
 from dulwich.index import IndexEntry
 from dulwich.objects import Commit, ObjectID
@@ -55,7 +56,7 @@ from mirage.commands.cli.builtin.git.errors import (
     UnknownPathspecError,
     UnresolvableSourceError,
 )
-from mirage.commands.cli.builtin.git.format import oneline, short
+from mirage.commands.cli.builtin.git.format import oneline
 from mirage.commands.cli.builtin.git.index_file import (
     read_index,
     refuse_unresolved,
@@ -100,7 +101,12 @@ from mirage.commands.cli.builtin.git.refs import (
     write_ref,
 )
 from mirage.commands.cli.builtin.git.render import tracking_lines
-from mirage.commands.cli.builtin.git.repo import Repo, open_repo
+from mirage.commands.cli.builtin.git.repo import (
+    Abbreviator,
+    Repo,
+    open_repo,
+    short_id,
+)
 from mirage.commands.cli.builtin.git.reset import restored
 from mirage.commands.cli.builtin.git.restore import restore_paths, source_tree
 from mirage.commands.cli.builtin.git.revparse import (
@@ -538,7 +544,9 @@ def previous_position(repo: BaseRepo, head: HeadRef) -> str:
     commit = repo.object_store[ObjectID(head.commit.encode())]
     if not isinstance(commit, Commit):
         return ""
-    return f"Previous HEAD position was {oneline(commit, abbrev_for(repo))}\n"
+    ids = Abbreviator(repo).learn([commit.id])
+    shown = oneline(commit, partial(ids.cut, width=abbrev_for(repo)))
+    return f"Previous HEAD position was {shown}\n"
 
 
 async def _attach(
@@ -726,7 +734,9 @@ async def move_head(
         # happened.
         if advise:
             note += f"Note: switching to '{target}'.\n\n{DETACHED_ADVICE}\n"
-        note += f"HEAD is now at {oneline(commit, abbrev_for(repo))}\n"
+        ids = await asyncio.to_thread(Abbreviator(repo).learn, [commit.id])
+        shown = oneline(commit, partial(ids.cut, width=abbrev_for(repo)))
+        note += f"HEAD is now at {shown}\n"
     if quiet:
         return None, IOResult(stderr=(warnings + warning).encode())
     return out.encode(), IOResult(stderr=note.encode())
@@ -911,7 +921,11 @@ async def _checkout_paths(
     told = "".join(notes)
     if counted and not fl.as_bool("quiet"):
         origin = (
-            "the index" if treeish is None else short(tree, abbrev_for(repo))
+            "the index"
+            if treeish is None
+            else await asyncio.to_thread(
+                short_id, repo, tree, abbrev_for(repo)
+            )
         )
         told += f"Updated {updated} path{'' if updated == 1 else 's'} from {origin}\n"
     return None, IOResult(stderr=told.encode()) if told else IOResult()

@@ -20,9 +20,7 @@ import { fnmatch } from '../../../../utils/fnmatch.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import type { CommandFnResult } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
-import { FANOUT_LEN } from './constants.ts'
 import type { GitError } from './errors.ts'
-import { short } from './format.ts'
 import { configValues } from './fs.ts'
 import { parseFlags, select } from './history.ts'
 import { readNames, readOptional } from './io.ts'
@@ -44,12 +42,13 @@ import {
 import { DETACHED_AT, DETACHED_FROM, NO_BRANCH } from './render.ts'
 import { refsNamed, rootRef, trackingRef } from './revparse.ts'
 import {
+  Abbreviator,
   commitFacts,
-  idsUnder,
   objectType,
   rawObject,
   refOid,
   repoArgs,
+  shortId,
   type Repo,
 } from './repo.ts'
 import { guarded, shownRaw, visibleObject } from './seen.ts'
@@ -374,7 +373,7 @@ async function detachedLabel(repo: Repo, target: string, moved: string): Promise
       oid = (await git.readTag({ ...repoArgs(repo), oid })).tag.object
     if (oid === moved) return only.replace(/^refs\/tags\//, '').replace(/^refs\/remotes\//, '')
   }
-  return short(moved, repo.abbrev)
+  return shortId(repo, moved, repo.abbrev)
 }
 
 /**
@@ -429,33 +428,6 @@ export function headRef(table: ReadonlyMap<string, string>): string | null {
 }
 
 /**
- * The shortest prefix of `oid` no other id shares, no shorter than `width`, the
- * length git abbreviates it to. In sorted ids the longest prefix
- * any other id shares with `oid` is shared by a neighbour of the place it sorts
- * to, so only those two are compared. An id the repository lacks (a missing
- * parent) sorts between its neighbours all the same.
- *
- * @param ids every id sharing its fanout byte, sorted
- */
-export function uniqueWidth(oid: string, width: number, ids: readonly string[]): number {
-  // Where `oid` sorts among the ids: the first index not below it.
-  let at = 0
-  for (let high = ids.length; at < high;) {
-    const mid = (at + high) >> 1
-    if (compareCodePoints(ids[mid] ?? '', oid) < 0) at = mid + 1
-    else high = mid
-  }
-  const after = ids[at] === oid ? at + 1 : at
-  let widest = width
-  for (const other of [...ids.slice(Math.max(at - 1, 0), at), ...ids.slice(after, after + 1)]) {
-    let shared = 0
-    while (shared < oid.length && oid[shared] === other[shared]) shared += 1
-    widest = Math.max(widest, shared + 1)
-  }
-  return Math.min(widest, oid.length)
-}
-
-/**
  * Widen requested prefixes against loose and packed objects, including objects
  * no selected ref reaches, without reading object contents. Each fanout bucket
  * the ids fall in is read once, so a listing of many branches costs one pass
@@ -465,15 +437,8 @@ export async function uniqueAbbreviations(
   repo: Repo,
   widths: ReadonlyMap<string, number>,
 ): Promise<Map<string, number>> {
-  const buckets = new Map<string, string[]>()
-  for (const oid of widths.keys()) {
-    const fanout = oid.slice(0, FANOUT_LEN)
-    if (!buckets.has(fanout)) buckets.set(fanout, await idsUnder(repo, fanout))
-  }
-  const unique = new Map<string, number>()
-  for (const [oid, width] of widths)
-    unique.set(oid, uniqueWidth(oid, width, buckets.get(oid.slice(0, FANOUT_LEN)) ?? []))
-  return unique
+  const ids = await new Abbreviator(repo).learn(widths.keys())
+  return new Map([...widths].map(([oid, width]) => [oid, ids.width(oid, width)]))
 }
 
 /**

@@ -27,7 +27,6 @@ from mirage.commands.cli.builtin.git.format import (
     message_block,
     oneline,
     preset_block,
-    short,
     subject,
 )
 from mirage.shell.bytes import encode_text
@@ -54,8 +53,8 @@ def _commit(
     return commit
 
 
-def test_short_id_is_seven_characters():
-    assert short(b"cdd6234342b147880f5d86c55dad6c1fbe222bfe") == "cdd6234"
+def _seven(oid: bytes) -> str:
+    return oid.decode()[:7]
 
 
 @pytest.mark.parametrize(
@@ -84,7 +83,7 @@ def test_subject_is_the_first_paragraph(message):
 def test_subject_whitespace_matches_git_2_51_2(message, title, body):
     commit = _commit(message.encode())
     assert subject(commit) == title
-    assert git_format.render_template("%s|%b|%B", commit, 7, None) == (
+    assert git_format.render_template("%s|%b|%B", commit, _seven, None) == (
         f"{title}|{body}|{message}"
     )
 
@@ -94,7 +93,7 @@ def test_subject_whitespace_matches_git_2_51_2(message, title, body):
 )
 def test_short_preset_keeps_subject_paragraph_lines(newline, blank):
     message = f"one{newline}continued{newline}{blank}{newline}body"
-    assert preset_block(_commit(message.encode()), "short", 7)[3:] == [
+    assert preset_block(_commit(message.encode()), "short", _seven)[3:] == [
         "    one",
         "    continued",
     ]
@@ -102,7 +101,7 @@ def test_short_preset_keeps_subject_paragraph_lines(newline, blank):
 
 def test_oneline_is_id_then_subject():
     commit = _commit(b"second commit\n")
-    assert oneline(commit) == f"{short(commit.id)} second commit"
+    assert oneline(commit, _seven) == f"{_seven(commit.id)} second commit"
 
 
 @pytest.mark.parametrize(
@@ -124,7 +123,7 @@ def test_display_trims_blank_edge_lines_without_changing_raw_message(ending):
     message = f" \t\ntitle\n\nbody{ending}"
     commit = _commit(message.encode())
     assert message_block(commit) == ["    title", "    ", "    body"]
-    assert git_format.render_template("%B", commit, 7, None) == message
+    assert git_format.render_template("%B", commit, _seven, None) == message
 
 
 @pytest.mark.parametrize("prefix", [False, True])
@@ -144,7 +143,7 @@ def test_display_handles_long_whitespace_runs_in_linear_time(prefix):
 
 def test_medium_has_gits_header_block():
     commit = _commit(b"first commit\n")
-    assert preset_block(commit, "medium", 7) == [
+    assert preset_block(commit, "medium", _seven) == [
         f"commit {commit.id.decode()}",
         "Author: Dev Person <dev@example.com>",
         "Date:   Fri Jan 16 11:10:00 2026 +0000",
@@ -158,7 +157,7 @@ def test_a_merge_lists_its_parents_between_id_and_author():
     # one parent, in both log and show.
     commit = _commit(b"merge side\n")
     commit.parents = [b"a" * 40, b"b" * 40]
-    assert preset_block(commit, "medium", 7)[:3] == [
+    assert preset_block(commit, "medium", _seven)[:3] == [
         f"commit {commit.id.decode()}",
         f"Merge: {'a' * 7} {'b' * 7}",
         "Author: Dev Person <dev@example.com>",
@@ -169,7 +168,8 @@ def test_a_single_parent_commit_has_no_merge_line():
     commit = _commit(b"ordinary\n")
     commit.parents = [b"a" * 40]
     assert not any(
-        line.startswith("Merge:") for line in preset_block(commit, "medium", 7)
+        line.startswith("Merge:")
+        for line in preset_block(commit, "medium", _seven)
     )
 
 
@@ -199,11 +199,6 @@ def test_the_abbreviation_never_drops_below_gits_floor():
     # Two bits of object count would ask for one hex digit; git never
     # prints fewer than seven.
     assert abbrev_length(1) == 7
-
-
-def test_short_honours_the_width_it_is_given():
-    sha = b"cdd6234342b147880f5d86c55dad6c1fbe222bfe"
-    assert short(sha, 9) == "cdd623434"
 
 
 @pytest.mark.parametrize(
@@ -245,7 +240,7 @@ def test_needs_decorations_scans_for_d_placeholders():
 def test_an_ident_without_an_email_is_all_name():
     commit = _commit(b"one\n")
     commit.author = b"nameless"
-    assert git_format.render_template("%an|%ae", commit, 7, None) == (
+    assert git_format.render_template("%an|%ae", commit, _seven, None) == (
         "nameless|"
     )
 
@@ -253,7 +248,7 @@ def test_an_ident_without_an_email_is_all_name():
 def test_render_template_expands_the_placeholder_table():
     commit = _commit(b"subject line\n\nbody text\n")
     rendered = git_format.render_template(
-        "%H|%h|%an|%ae|%at|%s|%b|%%|%x41|%n", commit, 7, None
+        "%H|%h|%an|%ae|%at|%s|%b|%%|%x41|%n", commit, _seven, None
     )
     full = commit.id.decode()
     assert rendered == (
@@ -265,7 +260,7 @@ def test_render_template_expands_the_placeholder_table():
 def test_render_template_keeps_unknown_placeholders_verbatim():
     commit = _commit(b"one\n")
     assert (
-        git_format.render_template("%q %zz %x4", commit, 7, None)
+        git_format.render_template("%q %zz %x4", commit, _seven, None)
         == "%q %zz %x4"
     )
 
@@ -273,7 +268,7 @@ def test_render_template_keeps_unknown_placeholders_verbatim():
 def test_render_template_folds_a_multiline_subject_paragraph():
     commit = _commit(b" \t\r\n\nline one\nline two\n\nbody\n")
     assert (
-        git_format.render_template("%s|%f", commit, 7, None)
+        git_format.render_template("%s|%f", commit, _seven, None)
         == "line one line two|line-one"
     )
 
@@ -282,25 +277,25 @@ def test_render_template_reads_decorations_from_the_table():
     commit = _commit(b"one\n")
     decor = {commit.id: ["HEAD -> main", "tag: v1"]}
     assert (
-        git_format.render_template("%d", commit, 7, decor)
+        git_format.render_template("%d", commit, _seven, decor)
         == " (HEAD -> main, tag: v1)"
     )
     assert (
-        git_format.render_template("%D", commit, 7, decor)
+        git_format.render_template("%D", commit, _seven, decor)
         == "HEAD -> main, tag: v1"
     )
-    assert git_format.render_template("%d", commit, 7, {}) == ""
+    assert git_format.render_template("%d", commit, _seven, {}) == ""
 
 
 def test_preset_blocks_shape_their_headers():
     commit = _commit(b"subject\n\nbody\n")
-    short_lines = git_format.preset_block(commit, "short", 7)
+    short_lines = git_format.preset_block(commit, "short", _seven)
     assert short_lines[1] == "Author: Dev Person <dev@example.com>"
     assert short_lines[-1] == "    subject"
-    full_lines = git_format.preset_block(commit, "full", 7)
+    full_lines = git_format.preset_block(commit, "full", _seven)
     assert full_lines[2] == "Commit: Dev Person <dev@example.com>"
     assert all(not line.startswith("Date:") for line in full_lines)
-    fuller_lines = git_format.preset_block(commit, "fuller", 7)
+    fuller_lines = git_format.preset_block(commit, "fuller", _seven)
     assert fuller_lines[1].startswith("Author:     ")
     assert fuller_lines[2].startswith("AuthorDate: ")
     assert fuller_lines[3].startswith("Commit:     ")
@@ -311,6 +306,6 @@ def test_render_template_names_raw_bytes_with_x():
     # %xHH is a byte, not a code point: %x80 must reach the wire as the
     # single byte 0x80, riding the shell's surrogate-escape convention.
     commit = _commit(b"subject\n")
-    rendered = git_format.render_template("a%x80b%x00c", commit, 7, None)
+    rendered = git_format.render_template("a%x80b%x00c", commit, _seven, None)
     assert rendered == "a\udc80b\x00c"
     assert encode_text(rendered) == b"a\x80b\x00c"

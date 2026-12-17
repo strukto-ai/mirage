@@ -34,6 +34,7 @@ import { toHex } from '../../../../utils/hex.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { gitBool } from './util.ts'
 import {
+  FANOUT_LEN,
   GITLINK_MODE,
   IDX_SUFFIX,
   OBJECTS_DIR,
@@ -55,6 +56,8 @@ const logger = getLogger('mirage.commands.cli.builtin.git.repo')
 const FANOUT_END = V2_HEADER + FANOUT_SIZE
 const DEC = new TextDecoder()
 const V1_OFFSET_BYTES = 4
+// The id no object has, which a missing side of a change prints.
+const NULL_OID = '0'.repeat(FULL_SHA)
 // One rewrite of each `.git/shallow` at a time, so fetches running side by
 // side keep each other's cuts: an update waits for the last one queued on its
 // path, and the path is dropped once its queue settles.
@@ -173,6 +176,82 @@ export async function idsUnder(repo: Repo, fanout: string): Promise<string[]> {
     if (fanout.length + name.length === FULL_SHA) found.add(`${fanout}${name}`)
   }
   return [...found].sort(compareCodePoints)
+}
+
+/**
+ * The shortest prefix of `oid` no other id shares, no shorter than `width`, the
+ * length git abbreviates it to. In sorted ids the longest prefix
+ * any other id shares with `oid` is shared by a neighbour of the place it sorts
+ * to, so only those two are compared. An id the repository lacks (a missing
+ * parent) sorts between its neighbours all the same.
+ *
+ * @param ids every id sharing its fanout byte, sorted
+ */
+export function uniqueWidth(oid: string, width: number, ids: readonly string[]): number {
+  // Where `oid` sorts among the ids: the first index not below it.
+  let at = 0
+  for (let high = ids.length; at < high;) {
+    const mid = (at + high) >> 1
+    if (compareCodePoints(ids[mid] ?? '', oid) < 0) at = mid + 1
+    else high = mid
+  }
+  const after = ids[at] === oid ? at + 1 : at
+  let widest = width
+  for (const other of [...ids.slice(Math.max(at - 1, 0), at), ...ids.slice(after, after + 1)]) {
+    let shared = 0
+    while (shared < oid.length && oid[shared] === other[shared]) shared += 1
+    widest = Math.max(widest, shared + 1)
+  }
+  return Math.min(widest, oid.length)
+}
+
+/** Whether `oid` is a whole id an object could have, not the null id. */
+function names(oid: string): boolean {
+  return oid.length === FULL_SHA && oid !== NULL_OID
+}
+
+/**
+ * Object ids abbreviated as git prints them (`find_unique_abbrev`): cut to a
+ * width, then lengthened until no other object, loose or packed, shares the
+ * prefix. A command learns the ids it is about to print, which reads each
+ * fanout bucket they fall in once (`idsUnder`), and then cuts them without
+ * reading anything. The null id, which names no object, prints as zeros at
+ * the width.
+ */
+export class Abbreviator {
+  private readonly buckets = new Map<string, readonly string[]>()
+
+  constructor(private readonly repo: Repo) {}
+
+  /** Read the buckets of `oids` not read yet. */
+  async learn(oids: Iterable<string>): Promise<this> {
+    for (const oid of oids) {
+      const fanout = oid.slice(0, FANOUT_LEN)
+      if (!names(oid) || this.buckets.has(fanout)) continue
+      this.buckets.set(fanout, await idsUnder(this.repo, fanout))
+    }
+    return this
+  }
+
+  /**
+   * How many digits `oid` prints with at `width`.
+   *
+   * @throws Error when its bucket was not learned
+   */
+  width(oid: string, width: number): number {
+    if (width >= oid.length || !names(oid)) return Math.min(width, oid.length)
+    const ids = this.buckets.get(oid.slice(0, FANOUT_LEN))
+    if (ids === undefined) throw new Error(`abbreviating ${oid} before learning it`)
+    return uniqueWidth(oid, width, ids)
+  }
+
+  /** `oid` as it prints at `width`, a `Cut`. */
+  readonly cut = (oid: string, width: number): string => oid.slice(0, this.width(oid, width))
+}
+
+/** One id as git prints it at `width` (`Abbreviator`). */
+export async function shortId(repo: Repo, oid: string, width: number): Promise<string> {
+  return (await new Abbreviator(repo).learn([oid])).cut(oid, width)
 }
 
 /**

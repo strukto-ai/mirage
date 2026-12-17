@@ -37,7 +37,7 @@ import { takeLock } from './io.ts'
 
 import { record } from './reflog.ts'
 import { detachHead, readHead, safeRefName, writeRef } from './refs.ts'
-import { configBool, refOid, repoArgs, type Repo } from './repo.ts'
+import { configBool, refOid, repoArgs, shortId, type Repo } from './repo.ts'
 import { deltas, shownSides, type Delta } from './rows.ts'
 import { opened } from './session.ts'
 import { reportRows } from './status.ts'
@@ -265,11 +265,10 @@ export async function commit(
   const render = async (shown: Delta[]): Promise<ByteSource> => {
     const [oldSide, newSide] = shownSides(shown, 1)[0] ?? [new Map(), new Map()]
     const body = report(
-      oid,
+      await shortId(repo, oid, repo.abbrev),
       message,
       head.branch,
       await commitSummary(repo, oldSide, newSide, fully),
-      repo.abbrev,
       before === null,
     )
     return encodeText(body)

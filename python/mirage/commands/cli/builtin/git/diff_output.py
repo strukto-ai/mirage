@@ -34,8 +34,10 @@ from mirage.commands.cli.builtin.git.errors import (
 )
 from mirage.commands.cli.builtin.git.format import (
     CommitDisplay,
+    Cut,
     Decorations,
     abbrev_width,
+    abbreviated_ids,
     commit_header,
 )
 from mirage.commands.cli.builtin.git.objects import abbrev_for
@@ -50,7 +52,7 @@ from mirage.commands.cli.builtin.git.patch import (
 from mirage.commands.cli.builtin.git.pathspec import pathspec_selects
 from mirage.commands.cli.builtin.git.pickaxe import Pickaxe, matches
 from mirage.commands.cli.builtin.git.render import quote_path
-from mirage.commands.cli.builtin.git.repo import read_config
+from mirage.commands.cli.builtin.git.repo import Abbreviator, read_config
 from mirage.commands.cli.builtin.git.rows import (
     Delta,
     Side,
@@ -582,6 +584,12 @@ def render_changes(
     summaries: list[str] = []
     patches: list[bytes] = []
     combined: set[bytes] = set()
+    ids = Abbreviator(repo).learn(
+        side[1]
+        for row in (rows if flags.raw else [])
+        for side in (row.old, row.new)
+        if side is not None
+    )
     for row in rows:
         name = row.path.decode("utf-8", errors="surrogateescape")
         origin = row.old_path.decode("utf-8", errors="surrogateescape")
@@ -612,7 +620,8 @@ def render_changes(
             )
             lines.append(
                 f":{_mode(row.old):06o} {_mode(row.new):06o} "
-                f"{short_oid(old, width)} {short_oid(new, width)} "
+                f"{short_oid(old, width, ids.cut)} "
+                f"{short_oid(new, width, ids.cut)} "
                 f"{status}{field}{paths}"
             )
         display = (
@@ -1132,6 +1141,12 @@ def commit_result(
         )
         else b""
     )
+    ids = Abbreviator(repo).learn(
+        end[1]
+        for path in (common if flags.raw and not names else [])
+        for end in (*(m[path].old for m in maps), maps[0][path].new)
+        if end is not None
+    )
     lines = []
     for path in sorted(common) if names or flags.raw else []:
         status = "".join(m[path].status for m in maps)
@@ -1152,7 +1167,7 @@ def commit_result(
                 ":" * len(maps)
                 + " ".join(f"{_mode(e):06o}" for e in ends)
                 + " "
-                + " ".join(short_oid(e, width) for e in ends)
+                + " ".join(short_oid(e, width, ids.cut) for e in ends)
                 + f" {status}{field}{shown}"
             )
     head = stat + encode_text(
@@ -1268,11 +1283,15 @@ def combined_patch(
             f"diff --{'cc' if dense else 'combined'} "
             f"{quote_path(name, False, fully)}\n"
         )
+        shown = None if work_tree else new
+        ids = Abbreviator(repo).learn(
+            entry[1] for entry in (*old, shown) if entry is not None
+        )
         out.append(
             "index "
-            + ",".join(short_oid(entry, width) for entry in old)
+            + ",".join(short_oid(entry, width, ids.cut) for entry in old)
             + ".."
-            + short_oid(None if work_tree else new, width)
+            + short_oid(shown, width, ids.cut)
             + "\n"
         )
         if moved and created:
@@ -1368,6 +1387,7 @@ def join_output(
     bodies: list[bytes | None],
     kind: str,
     width: int,
+    cut: Cut,
     flags: DiffFlags,
     empty_summary: bool = False,
 ) -> bytes:
@@ -1383,7 +1403,8 @@ def join_output(
             parent = commit.parents[index].decode()
             full = commit.id.decode()
             if kind == "oneline":
-                full, parent = full[:width], parent[:width]
+                full = cut(commit.id, width)
+                parent = cut(commit.parents[index], width)
             head = head.replace(
                 full.encode(), f"{full} (from {parent})".encode(), 1
             )
@@ -1429,8 +1450,17 @@ def commit_entry(
             prints, the commit's own when None.
     """
     width = diff.raw_width or abbrev_for(repo)
+    merged = display.pretty.kind == "oneline" and len(commit.parents) > 1
+    ids = Abbreviator(repo).learn(
+        [
+            *abbreviated_ids(
+                commit, display.pretty, display.abbrev_commit, parents
+            ),
+            *([commit.id, *commit.parents] if merged else []),
+        ]
+    )
     header = commit_header(
-        commit, display, width, decor, parents, diff.terminator
+        commit, display, width, ids.cut, decor, parents, diff.terminator
     )
     return join_output(
         commit,
@@ -1438,6 +1468,7 @@ def commit_entry(
         commit_output(repo, commit, diff, sides),
         display.pretty.kind,
         width,
+        ids.cut,
         diff,
         empty_summary,
     )

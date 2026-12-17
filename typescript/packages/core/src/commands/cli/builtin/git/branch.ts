@@ -40,7 +40,6 @@ import {
   UnmergedBranchError,
   UsageError,
 } from './errors.ts'
-import { short } from './format.ts'
 import { readOptional, writeFile } from './io.ts'
 
 import {
@@ -80,7 +79,7 @@ import {
   sortKeys,
   worktreeHeads,
 } from './ref_list.ts'
-import { configBool, repoArgs, type Repo } from './repo.ts'
+import { configBool, repoArgs, shortId, type Repo } from './repo.ts'
 import { opened } from './session.ts'
 import {
   COMMIT,
@@ -376,7 +375,7 @@ async function remove(
     throw new UnmergedBranchError(name)
   }
   await drop(repo, name)
-  return `Deleted branch ${name} (was ${short(sha, repo.abbrev)}).\n`
+  return `Deleted branch ${name} (was ${await shortId(repo, sha, repo.abbrev)}).\n`
 }
 
 /** Remove a branch's ref and its settings. */
@@ -565,7 +564,7 @@ async function deleteMerged(
   let out = ''
   for (const name of hashOrder(going.map((ref) => ref.slice(BRANCH_PREFIX.length)))) {
     const [tip, target] = resolveRef(table, `${BRANCH_PREFIX}${name}`)
-    const was = target ?? short(tip ?? '', repo.abbrev)
+    const was = target ?? (await shortId(repo, tip ?? '', repo.abbrev))
     if (dryRun) {
       out += `Would delete branch ${name} (was ${was}).\n`
       continue

@@ -5,14 +5,21 @@ import { combinedLines } from './combined.ts'
 import { GITLINK_MODE, TEMPLATE_KINDS, TERMINATED_KINDS, TREE_MODE, UNMERGED } from './constants.ts'
 import { GitError, DiffFilterError, UsageError } from './errors.ts'
 import { pathspecSelects } from './pathspec.ts'
-import { commitHeader, type CommitDisplay, type CommitFacts, type Decorations } from './format.ts'
+import {
+  abbreviatedIds,
+  commitHeader,
+  type CommitDisplay,
+  type CommitFacts,
+  type Cut,
+  type Decorations,
+} from './format.ts'
 import { blobData, DEV_NULL, filePatch, HUNK_CONTEXT, OID_HEX, shortOid } from './patch.ts'
 import { quotePath } from './render.ts'
 import { deltas, shownSides, type Delta, type Side } from './rows.ts'
 import { configValues } from './fs.ts'
 import { abbrevWidth } from './format.ts'
 import { maybeBool } from './util.ts'
-import { commitFacts, storedItems, type Repo } from './repo.ts'
+import { Abbreviator, commitFacts, storedItems, type Repo } from './repo.ts'
 import { decoded, readable, shownEntries } from './seen.ts'
 import { BINARY_SNIFF, STAT_WIDTH, diffstat, statTable, type FileStat } from './summary.ts'
 import { matches, type Pickaxe } from './pickaxe.ts'
@@ -403,6 +410,9 @@ export async function renderChanges(
   const stats: FileStat[] = [],
     patches: string[] = []
   const combined = new Set<string>()
+  const ids = await new Abbreviator(repo).learn(
+    flags.raw ? rows.flatMap((row) => [row.old?.oid ?? [], row.new?.oid ?? []].flat()) : [],
+  )
   for (const row of rows) {
     const shown = quotePath(row.path, false, fully)
     const status = row.status === 'R' ? `R${String(row.score).padStart(3, '0')}` : row.status
@@ -424,7 +434,7 @@ export async function renderChanges(
       const old = known || !flags.reversedSides ? row.old : null
       const fresh = row.status !== UNMERGED && (known || flags.reversedSides) ? row.new : null
       output.push(
-        `:${row.old?.mode ?? '000000'} ${row.new?.mode ?? '000000'} ${shortOid(old, width)} ${shortOid(fresh, width)} ${status}${field}${paths}`,
+        `:${row.old?.mode ?? '000000'} ${row.new?.mode ?? '000000'} ${shortOid(old, width, ids.cut)} ${shortOid(fresh, width, ids.cut)} ${status}${field}${paths}`,
       )
     }
     const display = row.status === 'R' ? renameName(row.oldPath, row.path, fully) : shown
@@ -891,6 +901,14 @@ export async function commitResult(
     !names && (flags.stat || flags.numstat || flags.shortstat || flags.summary)
       ? await renderChanges(repo, comparisons[0] ?? [], { ...flags, patch: false, raw: false })
       : ''
+  const ids = await new Abbreviator(repo).learn(
+    flags.raw && !names
+      ? common.flatMap((path) => {
+          const rows = maps.map((m) => changeAt(m, path))
+          return [...rows.map((r) => r.old), rows[0]?.new ?? null].flatMap((e) => e?.oid ?? [])
+        })
+      : [],
+  )
   const listing = (names || flags.raw ? common : [])
     .map((path) => {
       const rows = maps.map((m) => changeAt(m, path)),
@@ -904,7 +922,7 @@ export async function commitResult(
         ':'.repeat(maps.length) +
         ends.map((e) => e?.mode ?? '000000').join(' ') +
         ' ' +
-        ends.map((e) => shortOid(e, width)).join(' ') +
+        ends.map((e) => shortOid(e, width, ids.cut)).join(' ') +
         ` ${status}${field}${shown}${flags.terminator}`
       )
     })
@@ -977,11 +995,14 @@ async function combinedPatch(
     const deleted = fresh === null,
       created = !deleted && rows.every((r) => r.status === 'A')
     output.push(`diff --${dense ? 'cc' : 'combined'} ${quotePath(path, false, fully)}\n`)
+    const shown = workTree ? null : fresh
+    const ids = await new Abbreviator(repo).learn([...old, shown].flatMap((e) => e?.oid ?? []))
+    const width = indexWidth ?? repo.abbrev
     output.push(
       'index ' +
-        old.map((e) => shortOid(e, indexWidth ?? repo.abbrev)).join(',') +
+        old.map((e) => shortOid(e, width, ids.cut)).join(',') +
         '..' +
-        shortOid(workTree ? null : fresh, indexWidth ?? repo.abbrev) +
+        shortOid(shown, width, ids.cut) +
         '\n',
     )
     if (moved && created) output.push(`new file mode ${mode}\n`)
@@ -1052,6 +1073,7 @@ export function joinOutput(
   bodies: readonly (string | null)[],
   kind: string,
   width: number,
+  cut: Cut,
   flags: DiffFlags,
   emptySummary = false,
 ): string {
@@ -1063,8 +1085,8 @@ export function joinOutput(
     let text = head
     if (bodies.length > 1 && !TEMPLATE_KINDS.includes(kind)) {
       const length = kind === 'oneline' ? width : OID_HEX
-      const id = commit.oid.slice(0, length),
-        parent = (commit.parents[index] ?? '').slice(0, length)
+      const id = cut(commit.oid, length),
+        parent = cut(commit.parents[index] ?? '', length)
       text = text.replace(id, `${id} (from ${parent})`)
     }
     let gap = text && (body || isCombined(commit, flags)) ? line : ''
@@ -1102,7 +1124,12 @@ export async function commitEntry(
   parents: readonly string[] | null = null,
 ): Promise<string> {
   const width = diff.rawWidth ?? repo.abbrev
-  const head = commitHeader(commit, display, width, decor, parents, diff.terminator)
+  const merged = display.pretty.kind === 'oneline' && commit.parents.length > 1
+  const ids = await new Abbreviator(repo).learn([
+    ...abbreviatedIds(commit, display.pretty, display.abbrevCommit, parents),
+    ...(merged ? [commit.oid, ...commit.parents] : []),
+  ])
+  const head = commitHeader(commit, display, width, ids.cut, decor, parents, diff.terminator)
   const bodies = await commitOutput(repo, commit, diff, sides)
-  return joinOutput(commit, head, bodies, display.pretty.kind, width, diff, emptySummary)
+  return joinOutput(commit, head, bodies, display.pretty.kind, width, ids.cut, diff, emptySummary)
 }

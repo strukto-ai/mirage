@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Protocol, cast
 
@@ -209,14 +209,11 @@ def abbrev_length(packed: int) -> int:
     return max(SHORT_SHA, -(-packed.bit_length() // 2))
 
 
-def short(sha: bytes, length: int = SHORT_SHA) -> str:
-    """Abbreviate an object id the way ``--oneline`` prints it.
-
-    Args:
-        sha (bytes): hex object id.
-        length (int): how many hex digits to keep, from abbrev_length.
-    """
-    return sha.decode()[:length]
+# An id cut to a width as git prints it: lengthened until no other
+# object shares the prefix (``Abbreviator.cut``).
+Cut = Callable[[bytes, int], str]
+# An id as one command prints it, at its width (``Cut`` bound to one).
+Abbreviate = Callable[[bytes], str]
 
 
 def subject(commit: Commit) -> str:
@@ -229,14 +226,14 @@ def subject(commit: Commit) -> str:
     return _subject_folded(text)
 
 
-def oneline(commit: Commit, length: int = SHORT_SHA) -> str:
+def oneline(commit: Commit, abbreviate: Abbreviate) -> str:
     """One ``--oneline`` row: abbreviated id then subject.
 
     Args:
         commit (Commit): the commit to render.
-        length (int): how many hex digits of the id to print.
+        abbreviate (Abbreviate): how the id prints.
     """
-    return f"{short(commit.id, length)} {subject(commit)}"
+    return f"{abbreviate(commit.id)} {subject(commit)}"
 
 
 def _trim_line(line: str) -> str:
@@ -270,7 +267,9 @@ def message_block(commit: Commit) -> list[str]:
 
 
 def _merge_line(
-    commit: Commit, length: int, parents: Sequence[bytes] | None = None
+    commit: Commit,
+    abbreviate: Abbreviate,
+    parents: Sequence[bytes] | None = None,
 ) -> list[str]:
     """The ``Merge:`` line every block preset prints for a merge, which
     git puts between the id and the author for both ``log`` and
@@ -278,20 +277,20 @@ def _merge_line(
 
     Args:
         commit (Commit): the commit to render.
-        length (int): how many hex digits of a parent id to print.
+        abbreviate (Abbreviate): how a parent's id prints.
         parents (Sequence[bytes] | None): the parents to print, the
             commit's own when None.
     """
     shown = commit.parents if parents is None else parents
     if len(shown) <= 1:
         return []
-    return [f"Merge: {' '.join(short(p, length) for p in shown)}"]
+    return [f"Merge: {' '.join(abbreviate(p) for p in shown)}"]
 
 
 def preset_block(
     commit: Commit,
     kind: str,
-    length: int,
+    abbreviate: Abbreviate,
     date: DateMode = DEFAULT_DATE,
     mailmap: tuple[MailmapEntry, ...] = (),
     parents: Sequence[bytes] | None = None,
@@ -306,7 +305,7 @@ def preset_block(
     Args:
         commit (Commit): the commit to render.
         kind (str): the preset name, already validated.
-        length (int): how many hex digits of a parent id to print.
+        abbreviate (Abbreviate): how a parent's id prints.
         parents (Sequence[bytes] | None): the parents to print, the
             commit's own when None; a path-limited log prints the ones
             it kept, though raw prints the stored ones whatever the
@@ -332,7 +331,7 @@ def preset_block(
     )
     lines = [
         f"commit {commit.id.decode()}",
-        *_merge_line(commit, length, parents),
+        *_merge_line(commit, abbreviate, parents),
     ]
     if kind == "medium":
         lines.extend(
@@ -415,7 +414,7 @@ def _body(message: str) -> str:
 def render_template(
     template: str,
     commit: Commit,
-    length: int,
+    abbreviate: Abbreviate,
     decor: Decorations | None,
     date: DateMode = DEFAULT_DATE,
     mailmap: tuple[MailmapEntry, ...] = (),
@@ -434,7 +433,7 @@ def render_template(
     Args:
         template (str): the placeholder string.
         commit (Commit): the commit to render.
-        length (int): abbreviated id width for %h/%p/%t.
+        abbreviate (Abbreviate): how %h/%p/%t print an id.
         decor (Decorations | None): ref labels for %d/%D.
         notes (str): replacement for %N, kept literal by rev-list.
         parents (Sequence[bytes] | None): the parents %p/%P print, the
@@ -455,7 +454,7 @@ def render_template(
             notes
             if marker == "N"
             else _simple_placeholder(
-                marker, commit, message, length, labels, parents
+                marker, commit, message, abbreviate, labels, parents
             )
         )
         if expanded is not None:
@@ -488,7 +487,7 @@ def _simple_placeholder(
     marker: str,
     commit: Commit,
     message: str,
-    length: int,
+    abbreviate: Abbreviate,
     labels: list[str],
     parents: Sequence[bytes] | None = None,
 ) -> str | None:
@@ -498,23 +497,23 @@ def _simple_placeholder(
         marker (str): the character after ``%``.
         commit (Commit): the commit to render.
         message (str): the decoded message.
-        length (int): abbreviated id width.
+        abbreviate (Abbreviate): how an id prints.
         labels (list[str]): decoration labels for %d/%D.
         parents (Sequence[bytes] | None): the parents %p/%P print.
     """
     if marker == "H":
         return commit.id.decode()
     if marker == "h":
-        return short(commit.id, length)
+        return abbreviate(commit.id)
     if marker == "T":
         return cast(bytes, commit.tree).decode()
     if marker == "t":
-        return short(commit.tree, length)
+        return abbreviate(cast(bytes, commit.tree))
     shown = commit.parents if parents is None else parents
     if marker == "P":
         return " ".join(p.decode() for p in shown)
     if marker == "p":
-        return " ".join(short(p, length) for p in shown)
+        return " ".join(abbreviate(p) for p in shown)
     if marker == "s":
         return _subject_folded(message)
     if marker == "f":
@@ -582,10 +581,47 @@ def _ident_placeholder(
     return None
 
 
+def abbreviated_ids(
+    commit: Commit,
+    pretty: LogFormat,
+    abbrev_commit: bool,
+    parents: Sequence[bytes] | None = None,
+) -> list[bytes]:
+    """The ids ``commit_header`` prints abbreviated, which a command
+    learns before it renders (``Abbreviator.learn``): the commit's on a
+    oneline, those a template's ``%h``, ``%t`` and ``%p`` name, and a
+    merge's parents on a preset's ``Merge:`` line.
+
+    A preset prints the commit's own id whole, so a plain ``log`` learns
+    nothing. A template is read loosely: ``%%h`` learns an id it never
+    prints, which costs a read and nothing else.
+
+    Args:
+        commit (Commit): the commit to render.
+        pretty (LogFormat): how the commit renders.
+        abbrev_commit (bool): whether a oneline prints the commit's id
+            abbreviated.
+        parents (Sequence[bytes] | None): the parents the header prints,
+            the commit's own when None.
+    """
+    shown = commit.parents if parents is None else parents
+    if pretty.kind == "oneline":
+        return [commit.id] if abbrev_commit else []
+    if pretty.kind in TEMPLATE_KINDS:
+        template = pretty.template or ""
+        return [
+            *([commit.id] if "%h" in template else []),
+            *([cast(bytes, commit.tree)] if "%t" in template else []),
+            *(shown if "%p" in template else []),
+        ]
+    return [] if pretty.kind == "raw" or len(shown) <= 1 else [*shown]
+
+
 def commit_header(
     commit: Commit,
     display: CommitDisplay,
     width: int,
+    cut: Cut,
     decor: Decorations | None,
     parents: Sequence[bytes] | None = None,
     terminator: str = "\n",
@@ -604,6 +640,8 @@ def commit_header(
         commit (Commit): the commit to render.
         display (CommitDisplay): the invocation's presentation flags.
         width (int): abbreviated id width for this repository.
+        cut (Cut): how an id prints at a width, learned for the
+            commit's ids.
         decor (Decorations | None): ref labels when the format asked.
         parents (Sequence[bytes] | None): the parents to print, the
             commit's own when None.
@@ -611,19 +649,27 @@ def commit_header(
     """
     fmt = display.pretty
     decorated = display.decorate is not Decoration.NONE
+
+    def abbreviate(oid: bytes) -> str:
+        return cut(oid, width)
+
     if fmt.kind == "oneline":
         length = width if display.abbrev_commit else FULL_SHA
+
+        def shown(oid: bytes) -> str:
+            return cut(oid, length)
+
         line = (
-            render_template("%h%d %s", commit, length, decor)
+            render_template("%h%d %s", commit, shown, decor)
             if decorated
-            else oneline(commit, length)
+            else oneline(commit, shown)
         )
         return (line + terminator).encode()
     if fmt.kind in TEMPLATE_KINDS:
         rendered = render_template(
             fmt.template or "",
             commit,
-            width,
+            abbreviate,
             decor,
             display.date,
             display.mailmap,
@@ -635,11 +681,11 @@ def commit_header(
     block = preset_block(
         commit,
         fmt.kind,
-        width,
+        abbreviate,
         display.date,
         display.mailmap if display.use_mailmap else (),
         parents,
     )
     if decorated and block and block[0].startswith("commit "):
-        block[0] += render_template("%d", commit, width, decor)
+        block[0] += render_template("%d", commit, abbreviate, decor)
     return ("\n".join(block) + "\n").encode()

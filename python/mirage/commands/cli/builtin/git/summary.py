@@ -19,7 +19,6 @@ from dulwich.objects import Blob, Commit, ObjectID
 
 from mirage.commands.cli.builtin.git.constants import GITLINK
 from mirage.commands.cli.builtin.git.dates import plural
-from mirage.commands.cli.builtin.git.format import short
 from mirage.commands.cli.builtin.git.opcodes import line_opcodes
 from mirage.utils.width import text_width
 
@@ -291,7 +290,7 @@ def stat_line(files: int, insertions: int, deletions: int) -> str:
 
 
 def report(
-    commit: Commit, branch: str | None, changes: bytes, width: int, root: bool
+    commit: Commit, branch: str | None, changes: bytes, shown: str, root: bool
 ) -> bytes:
     """What ``git commit`` prints once the commit exists.
 
@@ -303,13 +302,10 @@ def report(
         branch (str | None): the branch it landed on, None when
             detached.
         changes (bytes): the rendered counts and summary lines.
-        width (int): how many hex digits to abbreviate the id to.
+        shown (str): the commit's id as it prints (``short_id``).
         root (bool): whether this is the repository's first commit.
     """
     title = commit.message.decode("utf-8", errors="replace").split("\n")[0]
     where = branch if branch is not None else "detached HEAD"
     marker = ROOT_COMMIT if root else ""
-    return (
-        f"[{where} {marker}{short(commit.id, width)}] {title}\n".encode()
-        + changes
-    )
+    return f"[{where} {marker}{shown}] {title}\n".encode() + changes

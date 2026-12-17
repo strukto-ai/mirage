@@ -16,7 +16,8 @@ import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 import { FUNCNAME_START, GIT_SPACE, GITLINK_MODE } from './constants.ts'
 import { groupOpcodes, lineOpcodes, type Opcode } from './opcodes.ts'
 import { quotePath } from './render.ts'
-import { readBlobBytes, type Repo } from './repo.ts'
+import { Abbreviator, readBlobBytes, type Repo } from './repo.ts'
+import type { Cut } from './format.ts'
 import { readable } from './seen.ts'
 import { BINARY_SNIFF, gitlinkLine } from './summary.ts'
 import type { TreeEntry } from './tree.ts'
@@ -41,9 +42,9 @@ export function byteLines(data: Uint8Array): string[] {
   return text === '' ? [] : text.split(/(?<=\n)/)
 }
 
-/** An entry's object id cut to `width`, zeros for a missing side. */
-export function shortOid(entry: TreeEntry | null, width: number): string {
-  return (entry?.oid ?? '0'.repeat(OID_HEX)).slice(0, width)
+/** An entry's object id as it prints at `width`, zeros for a missing side. */
+export function shortOid(entry: TreeEntry | null, width: number, cut: Cut): string {
+  return cut(entry?.oid ?? '0'.repeat(OID_HEX), width)
 }
 
 /**
@@ -92,11 +93,13 @@ export async function filePatch(
   // commit, and git names no ids for it.
   const commitOnly = (entry: TreeEntry | null): string | undefined =>
     entry?.oid.replace(/-dirty$/, '')
-  if (!(before?.mode === GITLINK_MODE && commitOnly(before) === commitOnly(after)))
+  if (!(before?.mode === GITLINK_MODE && commitOnly(before) === commitOnly(after))) {
+    const ids = await new Abbreviator(repo).learn([before, after].flatMap((e) => e?.oid ?? []))
     head.push(
-      `index ${shortOid(before, width)}..${shortOid(after, width)}` +
+      `index ${shortOid(before, width, ids.cut)}..${shortOid(after, width, ids.cut)}` +
         (before && before.mode === after?.mode ? ` ${after.mode}` : ''),
     )
+  }
   const old = await blobData(repo, before),
     fresh = await blobData(repo, after)
   const from = before ? source : DEV_NULL,
