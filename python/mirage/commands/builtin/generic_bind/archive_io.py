@@ -105,11 +105,14 @@ def walk_of(
             asks the mount's ``before_full_walk``.
         command (str): tar or zip.
     """
+    # tar and zip read their files once the walk has planned the archive,
+    # so the walk keeps every subtree whole for the read-ahead to follow.
     readdir, stat = tree_walk(
         files.read_tree,
         files.readdir,
         files.stat,
         files.answers("read_tree"),
+        subtree_limit=-1,
     )
     return partial(_walk_with, readdir, stat, dispatch, command)
 
@@ -175,6 +178,7 @@ def relay_walk_of(
         read_tree,
         partial(dispatched_call, dispatch, "readdir"),
         partial(dispatched_call, dispatch, "stat"),
+        subtree_limit=-1,
     )
     return partial(
         _walk_with,

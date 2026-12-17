@@ -73,27 +73,29 @@ from mirage.utils.quote import shell_quote
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.background import pump
+from mirage.workspace.executor.builtins.constants import (
+    EXEC_BYTES,
+    STANDARD_WIDTH,
+    UNUSED_BYTES,
+)
 from mirage.workspace.executor.builtins.script.script import read_script_bytes
-from mirage.workspace.executor.builtins.shared import abs_path
+from mirage.workspace.executor.builtins.shared import (
+    abs_path,
+    environment_bytes,
+)
 from mirage.workspace.executor.builtins.types import BuiltinCall, Result
 from mirage.workspace.executor.fork import fork_command
 from mirage.workspace.lookup.lookup import execs, shell_program
 from mirage.workspace.lookup.search import exec_failure, stat_by
 from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.session import SessionState
-from mirage.workspace.session.state import env_snapshot
 from mirage.workspace.types import ExecutionNode
 
 logger = logging.getLogger(__name__)
 
-# The sizes GNU findutils 4.10 reports with --show-limits on Linux with
-# an 8 MiB stack: exec takes 2 MiB of arguments and environment, 2 KiB of
-# which xargs leaves unused, and a command line holds 128 KiB unless -s
-# says otherwise. -P takes at most a C int.
-_EXEC_BYTES = 2097152
-_UNUSED_BYTES = 2048
+# The smallest argument space POSIX allows, which --show-limits reports;
+# -P takes at most a C int.
 _POSIX_FLOOR = 4096
-_STANDARD_WIDTH = 131072
 _MOST_JOBS = 2147483647
 
 _INTEGER = re.compile(r"[ \t\n\v\f\r]*[+-]?[0-9]+")
@@ -1295,13 +1297,10 @@ async def handle_xargs(
     """
     session = context.session
     parse = parse_shell_options(SHELL_SPECS["xargs"], args or [])
-    environment = sum(
-        len(encode_text(f"{name}={value}")) + 1
-        for name, value in env_snapshot(session).items()
-    )
-    room = _EXEC_BYTES - environment - _UNUSED_BYTES
-    plan = _Plan(room=room, crowded=_UNUSED_BYTES + environment >= _EXEC_BYTES)
-    plan.width = min(_STANDARD_WIDTH, room)
+    environment = environment_bytes(session)
+    room = EXEC_BYTES - environment - UNUSED_BYTES
+    plan = _Plan(room=room, crowded=UNUSED_BYTES + environment >= EXEC_BYTES)
+    plan.width = min(STANDARD_WIDTH, room)
     try:
         for name, value in parse.given:
             if name in ("help", "version"):

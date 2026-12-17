@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { callsAs, currentCaller } from '../../../context/session_context.ts'
 import { IOResult, type ByteSource } from '../../../io/types.ts'
 import { closeQuietly } from '../../../io/stream.ts'
 import { chunks } from '../../../io/cooperative.ts'
@@ -182,37 +183,54 @@ function statted(
 }
 
 /**
- * The parts' streams one after another, each bytes part a failed operand's
- * stderr line said on `io` when the output reaches it, as GNU reports an
- * operand and goes on (`cat a missing b`). A reader that stops early still
- * finds the lines it never reached on `io`, after what it read. Lines that
- * meet with no output between them are said together, so a run of them costs
- * one copy of what `io` holds. Mirrors Python's in_order.
+ * Each part's output one after another, each bytes part a failed operand's
+ * stderr line said on `io` when the output reaches it, as the reference
+ * reports an operand and goes on (`cat a missing b`). `open` makes a part's
+ * stream when the output reaches it, as the command that asked, and the stream
+ * is let go once passed, so a command holds one operand's at a time however
+ * many it names. A reader that stops early still finds the lines it never
+ * reached on `io`, after what it read. Lines that meet with no output between
+ * them are said together, so a run of them costs one copy of what `io` holds.
+ * Mirrors Python's in_order.
  */
-export async function* inOrder(
-  parts: readonly (AsyncIterable<Uint8Array> | Uint8Array)[],
+export function inOrder<T>(
+  parts: readonly (T | Uint8Array)[],
   io: IOResult,
+  open: (part: T) => AsyncIterable<Uint8Array>,
 ): AsyncIterable<Uint8Array> {
-  const lines = parts.filter((p): p is Uint8Array => p instanceof Uint8Array)
-  let reached = 0
-  let said = 0
+  return opened(parts, io, callsAs(currentCaller(), open))
+}
+
+async function* opened<T>(
+  parts: readonly (T | Uint8Array)[],
+  io: IOResult,
+  open: (part: T) => AsyncIterable<Uint8Array>,
+): AsyncIterable<Uint8Array> {
+  let lines: Uint8Array[] = []
+  let at = 0
+  let current: AsyncIterable<Uint8Array> | null = null
   try {
-    for (const part of parts) {
+    for (; at < parts.length; at++) {
+      const part = parts[at] as T | Uint8Array
       if (part instanceof Uint8Array) {
-        reached++
+        lines.push(part)
         continue
       }
-      if (said < reached) {
-        await say(io, concat(lines.slice(said, reached)))
-        said = reached
+      if (lines.length > 0) {
+        await say(io, concat(lines))
+        lines = []
       }
-      yield* part
+      current = open(part)
+      yield* current
+      current = null
     }
   } finally {
-    if (said < lines.length) await say(io, concat(lines.slice(said)))
-    for (const part of parts) {
-      if (!(part instanceof Uint8Array)) await closeQuietly(part)
+    for (let later = at + 1; later < parts.length; later++) {
+      const part = parts[later]
+      if (part instanceof Uint8Array) lines.push(part)
     }
+    if (lines.length > 0) await say(io, concat(lines))
+    if (current !== null) await closeQuietly(current)
   }
 }
 
@@ -236,7 +254,7 @@ export function atOffsets(
     start = Math.max(start, offset)
   }
   parts.push(chunks(body.subarray(start)))
-  return inOrder(parts, io)
+  return inOrder(parts, io, (part) => part)
 }
 
 /**
@@ -353,10 +371,9 @@ export function perOperand(
 ): AsyncIterable<Uint8Array> {
   if (paths.length === 0) return each(stdin ?? new Uint8Array())
   return inOrder(
-    paths.map((p) =>
-      typeof p === 'string' ? encodeText(p) : each(reportedStream(stream(p), io, p, cmdName)),
-    ),
+    paths.map((p) => (typeof p === 'string' ? encodeText(p) : p)),
     io,
+    (p) => each(reportedStream(stream(p), io, p, cmdName)),
   )
 }
 
@@ -375,5 +392,5 @@ export async function errorsFirst(
     await say(io, err)
     return [null, io]
   }
-  return [inOrder([encodeText(err), chunks(out)], io), io]
+  return [inOrder([encodeText(err), chunks(out)], io, (part) => part), io]
 }

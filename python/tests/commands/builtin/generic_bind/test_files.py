@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 
 from mirage.cache.file.config import CacheConfig
+from mirage.commands.builtin.constants import WALK_ROWS
 from mirage.commands.builtin.generic_bind.files import (
     CommandFiles,
     ReadAhead,
@@ -535,6 +536,67 @@ async def test_a_read_passing_a_report_is_left_to_the_dispatcher():
     assert (await ahead.dispatch("read", c))[0] == b"held"
     assert reads == [("/r/a", None), ("/r/b", report)]
     assert report.completed
+
+
+@pytest.mark.asyncio
+async def test_subtree_answers_past_walk_rows_go_once_read_into():
+    # What a walk's subtree answers hold is bounded however large the
+    # tree: past WALK_ROWS, those the reads have moved into go, oldest
+    # first, and one no read has reached stays for a command that reads
+    # only after its walk (tar).
+    changes = RecentChanges(ManualClock(), 1)
+    sizes = {"/r/a": WALK_ROWS + 1, "/r/b": 1, "/r/c": 1}
+    row = FileStat(name="f", type=FileType.FILE, size=1)
+
+    async def inner(
+        name: str, path: PathSpec, **options: Any
+    ) -> tuple[Any, IOResult]:
+        if name == "read_tree":
+            rows = {f"f{i}": row for i in range(sizes[path.virtual])}
+            return rows, IOResult()
+        if name == "batch_read":
+            batch = ReadBatch(
+                holds=False, held={}, changes=changes, count=changes.count
+            )
+            return batch, IOResult()
+        return b"read", IOResult()
+
+    ahead = ReadAhead(inner, [])
+    for root in ("/r/a", "/r/b"):
+        await ahead.dispatch("read_tree", _path(root))
+    assert [tree.root for tree in ahead.trees] == ["/r/a", "/r/b"]
+    await ahead.dispatch("read", _path("/r/a/f0"))
+    await ahead.dispatch("read_tree", _path("/r/c"))
+    assert [tree.root for tree in ahead.trees] == ["/r/b", "/r/c"]
+
+
+@pytest.mark.asyncio
+async def test_an_operands_stat_goes_once_its_read_begins():
+    # A batch sizes the files ahead of a read by their stats, so a command
+    # naming many operands holds the stats of those it has yet to read.
+    changes = RecentChanges(ManualClock(), 1)
+
+    async def inner(
+        name: str, path: PathSpec, **options: Any
+    ) -> tuple[Any, IOResult]:
+        if name == "stat":
+            row = FileStat(name=path.virtual, type=FileType.FILE, size=1)
+            return row, IOResult()
+        if name == "batch_read":
+            batch = ReadBatch(
+                holds=False, held={}, changes=changes, count=changes.count
+            )
+            return batch, IOResult()
+        return b"read", IOResult()
+
+    a, b = _path("/r/a"), _path("/r/b")
+    ahead = ReadAhead(inner, [a, b])
+    for path in (a, b):
+        await ahead.dispatch("stat", path)
+    await ahead.dispatch("read", a)
+    assert list(ahead.stats) == ["/r/b"]
+    await ahead.dispatch("read", b)
+    assert ahead.stats == {}
 
 
 @pytest.mark.asyncio

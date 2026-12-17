@@ -13,16 +13,24 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import gc
+from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock
 
 import pytest
 
 from mirage.commands.builtin.utils.operands import (
+    in_order,
     mount_points,
     normalized_read,
     operands_io,
     split_readable,
 )
+from mirage.context.session_context import (
+    bind_caller,
+    current_caller,
+    reset_caller,
+)
+from mirage.io import IOResult
 from mirage.io.stream import close_quietly
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.view.types import MountView
@@ -182,3 +190,67 @@ async def test_normalized_read_accepts_bytes_awaitable_and_stream():
     assert [c async for c in read(p)] == [b"bytes"]
     read = normalized_read(gives_stream)
     assert [c async for c in read(p)] == [b"st", b"ream"]
+
+
+class _Operands:
+    """Each operand's output is its name, opened when asked."""
+
+    def __init__(self) -> None:
+        self.opened: list[str] = []
+        self.closed: list[str] = []
+
+    def open(self, name: str) -> AsyncIterator[bytes]:
+        self.opened.append(name)
+        return self._body(name)
+
+    async def _body(self, name: str) -> AsyncIterator[bytes]:
+        try:
+            yield name.encode()
+        finally:
+            self.closed.append(name)
+
+
+@pytest.mark.asyncio
+async def test_in_order_opens_each_operand_when_the_output_reaches_it():
+    operands = _Operands()
+    io = IOResult()
+    line = b"cat: /x: No such file or directory\n"
+    out = in_order(["a", line, "b"], io, operands.open)
+    assert operands.opened == []
+    assert await anext(out) == b"a"
+    assert (operands.opened, io.stderr) == (["a"], None)
+    assert await anext(out) == b"b"
+    assert (operands.opened, operands.closed) == (["a", "b"], ["a"])
+    assert io.stderr == line
+
+
+@pytest.mark.asyncio
+async def test_in_order_stopped_early_opens_no_more_and_says_every_line():
+    operands = _Operands()
+    io = IOResult()
+    out = in_order(["a", "b", b"late\n"], io, operands.open)
+    assert await anext(out) == b"a"
+    await out.aclose()
+    assert (operands.opened, operands.closed) == (["a"], ["a"])
+    assert io.stderr == b"late\n"
+
+
+@pytest.mark.asyncio
+async def test_in_order_opens_an_operand_as_the_command_that_asked():
+    callers = []
+
+    async def body() -> AsyncIterator[bytes]:
+        yield b"a"
+
+    def open_part(name: str) -> AsyncIterator[bytes]:
+        callers.append(current_caller())
+        return body()
+
+    command = current_caller().changed({"command": "cat"})
+    token = bind_caller(command)
+    try:
+        out = in_order(["a"], IOResult(), open_part)
+    finally:
+        reset_caller(token)
+    assert [chunk async for chunk in out] == [b"a"]
+    assert len(callers) == 1 and callers[0] is command

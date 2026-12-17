@@ -19,8 +19,7 @@ import { IOResult } from '../../../io/types.ts'
 import type { PathSpec } from '../../../types.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import { stdinStream, streamOutput } from '../utils/stream.ts'
-import { reportedStream } from '../utils/operands.ts'
-import { asyncChain } from '../../../io/stream.ts'
+import { inOrder, reportedStream } from '../utils/operands.ts'
 import { openStream } from '../../../rs/stream.ts'
 import { byteView } from '../../../shell/bytes.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
@@ -71,7 +70,9 @@ export async function convertTabs(
     ]
   }
   const io = new IOResult()
-  const sources = paths.map((p) => reportedStream(stream(p), io, p, command))
-  const source = paths.length > 0 ? asyncChain(sources) : (ctx.stdin ?? new Uint8Array())
+  const source =
+    paths.length > 0
+      ? inOrder(paths, io, (p) => reportedStream(stream(p), io, p, command))
+      : (ctx.stdin ?? new Uint8Array())
   return [streamOutput(engine, source, ctx.signal), io]
 }

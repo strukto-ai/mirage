@@ -19,6 +19,7 @@ import { eacces, enoent } from '../../../errors/fs.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import {
   errorsFirst,
+  inOrder,
   mountPoints,
   operandStat,
   perOperand,
@@ -28,6 +29,8 @@ import {
 } from './operands.ts'
 import { mountParentReaddir, mountParentStat } from './wrap.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
+import { bindCaller, currentCaller, type Caller } from '../../../context/session_context.ts'
+import { encodeText } from '../../../shell/bytes.ts'
 
 function spec(virtual: string): PathSpec {
   return PathSpec.fromStrPath(virtual)
@@ -251,4 +254,72 @@ it('says the split lines when the command printed nothing', async () => {
     1,
     'rev: /gone: No such file\n',
   ])
+})
+
+// Each operand's output is its name, opened when asked.
+class Operands {
+  readonly opened: string[] = []
+  readonly closed: string[] = []
+
+  readonly open = (name: string): AsyncIterable<Uint8Array> => {
+    this.opened.push(name)
+    return this.body(name)
+  }
+
+  private async *body(name: string): AsyncIterable<Uint8Array> {
+    try {
+      await Promise.resolve()
+      yield encodeText(name)
+    } finally {
+      this.closed.push(name)
+    }
+  }
+}
+
+describe('inOrder', () => {
+  it('opens each operand when the output reaches it', async () => {
+    const operands = new Operands()
+    const io = new IOResult()
+    const line = encodeText('cat: /x: No such file or directory\n')
+    const out = inOrder(['a', line, 'b'], io, operands.open)[Symbol.asyncIterator]()
+    expect(operands.opened).toEqual([])
+    expect((await out.next()).value).toEqual(encodeText('a'))
+    expect(operands.opened).toEqual(['a'])
+    expect(io.stderr).toBeNull()
+    expect((await out.next()).value).toEqual(encodeText('b'))
+    expect([operands.opened, operands.closed]).toEqual([['a', 'b'], ['a']])
+    expect(io.stderr).toEqual(line)
+  })
+
+  it('stopped early opens no more and says every line', async () => {
+    const operands = new Operands()
+    const io = new IOResult()
+    const out = inOrder(['a', 'b', encodeText('late\n')], io, operands.open)[Symbol.asyncIterator]()
+    expect((await out.next()).value).toEqual(encodeText('a'))
+    await out.return?.()
+    expect([operands.opened, operands.closed]).toEqual([['a'], ['a']])
+    expect(io.stderr).toEqual(encodeText('late\n'))
+  })
+
+  it('opens an operand as the command that asked', async () => {
+    const callers: Caller[] = []
+    async function* body(): AsyncIterable<Uint8Array> {
+      await Promise.resolve()
+      yield encodeText('a')
+    }
+    const command: Caller = { ...currentCaller() }
+    const out = await bindCaller(command, () =>
+      Promise.resolve(
+        inOrder(['a'], new IOResult(), () => {
+          callers.push(currentCaller())
+          return body()
+        }),
+      ),
+    )
+    const read: Uint8Array[] = []
+    for await (const chunk of out) read.push(chunk)
+    expect(read).toEqual([encodeText('a')])
+    expect(callers).toHaveLength(1)
+    expect(callers[0]).toBe(command)
+  })
 })

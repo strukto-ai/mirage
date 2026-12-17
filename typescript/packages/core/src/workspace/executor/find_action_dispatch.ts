@@ -65,6 +65,8 @@ import type { NamespaceLinks, StatPath } from '../../view/types.ts'
 import type { EvaluationContext } from '../evaluation.ts'
 import type { ExecuteFn } from '../expand/types.ts'
 import { type Files, readerOf } from '../files.ts'
+import { EXEC_BYTES, STANDARD_WIDTH, UNUSED_BYTES } from './builtins/constants.ts'
+import { environmentBytes } from './builtins/shared.ts'
 import { forkCommand } from './fork.ts'
 import { SHELL_ONLY_BUILTINS } from '../lookup/constants.ts'
 import { lookupAll } from '../lookup/lookup.ts'
@@ -102,6 +104,15 @@ export function execWords(action: ExecAction, paths: readonly string[]): string[
     else words.push(word)
   }
   return words
+}
+
+/** The bytes a batched run's own words take of its command line, each with its NUL. */
+function commandBytes(action: ExecAction): number {
+  let bytes = 0
+  for (const word of action.argv) {
+    if (word !== EXEC_PLACEHOLDER) bytes += encodeText(word).byteLength + 1
+  }
+  return bytes
 }
 
 /** What `execvp` comes to for a head word (`programHead`). Mirrors Python's `HeadAnswer`. */
@@ -865,7 +876,14 @@ export async function applyFindActions(
   const actions: FindAction[] =
     expr.actions.length > 0 ? expr.actions.slice(0, expr.reached) : [{ kind: 'print' }]
   const caller = currentCaller()
-  const batches = new Map<number, [string | null, string[]][]>()
+  const batches = new Map<number, [string | null, string[], number][]>()
+  // A batched -exec runs once its words fill one command line, as the
+  // reference's do: each word and its NUL, within 128 KiB or what the
+  // environment leaves of exec's 2 MiB, the command's own words included.
+  const width = Math.min(
+    STANDARD_WIDTH,
+    EXEC_BYTES - (session === null ? 0 : environmentBytes(session)) - UNUSED_BYTES,
+  )
   const sinks = new Map<string, Uint8Array[]>((expr.files ?? []).map((file) => [file, []]))
   const held: [Channel, Uint8Array[]][] = []
   const errors: Uint8Array[] = []
@@ -970,11 +988,15 @@ export async function applyFindActions(
           const [where, arg] = action.inDir === true ? execDir(path) : [null, path]
           if (action.batch) {
             // -execdir batches the rows of one directory that arrive
-            // together, as the reference's runs end where its walk leaves a directory.
+            // together, as the reference's runs end where its walk leaves a
+            // directory, and a batch ends where its command line is full.
             const groups = batches.get(position) ?? []
             const last = groups.at(-1)
-            if (last?.[0] === where) last[1].push(arg)
-            else groups.push([where, [arg]])
+            const size = encodeText(arg).byteLength + 1
+            if (last?.[0] === where && last[2] + size <= width) {
+              last[1].push(arg)
+              last[2] += size
+            } else groups.push([where, [arg], commandBytes(action) + size])
             batches.set(position, groups)
             continue
           }

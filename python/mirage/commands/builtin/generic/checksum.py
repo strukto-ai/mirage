@@ -420,7 +420,7 @@ async def hash_operands(
         paths (Sequence[PathSpec | bytes]): the operands, stdin as
             ``-``, and the stderr line of each that did not read.
         read (Callable[[PathSpec], ByteSource]): an operand's bytes,
-            opened now, inside the command's cache scope.
+            opened when the output reaches it, as the command.
         algorithm (str): the digest name.
         prog (str): the command named on stderr.
         render (Callable[[bytes, str], bytes]): the line for a checksum
@@ -443,7 +443,7 @@ async def hash_operands(
         except FS_ERRORS as exc:
             await _report(io, prog, p, exc)
 
-    parts: list[AsyncIterator[bytes] | bytes] = []
+    parts: list[tuple[PathSpec, str | None] | bytes] = []
     for p in paths:
         if isinstance(p, bytes):
             parts.append(p)
@@ -459,8 +459,13 @@ async def hash_operands(
             parts.append(encode_text(fs_error_line(prog, p, exc)))
             io.exit_code = 1
             continue
-        parts.append(hashed(p, digest, b"" if digest is not None else read(p)))
-    return in_order(parts, io), io
+        parts.append((p, digest))
+
+    def open_part(part: tuple[PathSpec, str | None]) -> AsyncIterator[bytes]:
+        p, digest = part
+        return hashed(p, digest, b"" if digest is not None else read(p))
+
+    return in_order(parts, io, open_part), io
 
 
 def _asks_stored(parsed: ChecksumFlags) -> bool:

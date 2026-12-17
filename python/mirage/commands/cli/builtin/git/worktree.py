@@ -171,25 +171,30 @@ class Scanner:
         self._counted[root] = self._counted.get(root, 0) + 1
 
     async def _subtree(
-        self, path: PathSpec, level: bool = False
+        self, path: PathSpec, limit: int | None = None, level: bool = False
     ) -> dict[str, FileStat] | None:
         """A directory's whole subtree in one read, given up once it holds
-        more entries than files the walk may still count on its mount;
-        with ``level``, its one level.
+        more entries than the walk keeps at once (``limit``) or than files
+        the walk may still count on its mount; with ``level``, its one
+        level.
 
         Args:
             path (PathSpec): the directory.
+            limit (int | None): the most entries the walk keeps at once.
             level (bool): read the directory's children alone.
         """
         if level:
             return await self._read_tree(path, level=True)
-        if self._mounts is None or self._mounts.walk_limit is None:
+        mounts = self._mounts
+        if mounts is not None and mounts.walk_limit is not None:
+            walk_limit = mounts.walk_limit(path.virtual)
+            if walk_limit >= 0:
+                spent = self._counted.get(mounts.root_of(path.virtual), 0)
+                left = max(walk_limit - spent, 0) + 1
+                limit = left if limit is None else min(left, limit)
+        if limit is None:
             return await self._read_tree(path)
-        limit = self._mounts.walk_limit(path.virtual)
-        if limit < 0:
-            return await self._read_tree(path)
-        spent = self._counted.get(self._mounts.root_of(path.virtual), 0)
-        return await self._read_tree(path, limit=max(limit - spent, 0) + 1)
+        return await self._read_tree(path, limit=limit)
 
     def _whole(self, relative: str) -> bool:
         """Whether the walk reads a directory's whole subtree, which a

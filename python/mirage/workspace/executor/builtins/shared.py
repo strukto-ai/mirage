@@ -42,6 +42,8 @@ from mirage.workspace.expand.globs import expand_glob
 from mirage.workspace.expand.node import expand_subscript
 from mirage.workspace.expand.types import SubscriptFn
 from mirage.workspace.mount.namespace import Namespace
+from mirage.workspace.session import SessionState
+from mirage.workspace.session.state import env_snapshot
 from mirage.workspace.types import ExecutionNode
 
 
@@ -413,4 +415,18 @@ def subscript_expansion(call: BuiltinCall) -> SubscriptFn:
         context=call.context,
         execute_fn=call.execute_fn,
         call_stack=call.call_stack,
+    )
+
+
+def environment_bytes(session: SessionState) -> int:
+    """The bytes a session's environment takes of exec's argument space:
+    each ``name=value`` and its NUL. Mirrors TypeScript's
+    ``environmentBytes``.
+
+    Args:
+        session (SessionState): the session whose environment it is.
+    """
+    return sum(
+        len(encode_text(f"{name}={value}")) + 1
+        for name, value in env_snapshot(session).items()
     )

@@ -106,6 +106,41 @@
       }
     },
     {
+      "id": "find_exec_plus_runs_once_a_command_line_is_full",
+      "seq": 16100274,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/fbatch && for f in a1 a2 a3 a4 a5 a6; do printf x > /data/fbatch/$f; done && find /data/fbatch -type f -exec sh -c \"echo \\$#; : $(printf '%0130980d' 0)\" sh {} +",
+      "expect": {
+        "exit": 0,
+        "stdout": "4\n2\n",
+        "stderr": ""
+      }
+    },
+    {
       "id": "find_tests_after_actions_and_samefile",
       "seq": 615007,
       "targets": [

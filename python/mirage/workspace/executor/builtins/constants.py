@@ -34,3 +34,11 @@ TARGET_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(?:\[(.+)\])?\Z")
 # The largest PID operand kill and ps read as a number: the bound both hosts
 # hold exactly (bash's own is intmax_t).
 MAX_PID_OPERAND = 2**53 - 1
+
+# The sizes the reference find and xargs (findutils 4.10) report with
+# --show-limits on Linux with an 8 MiB stack: exec takes 2 MiB of
+# arguments and environment, 2 KiB of which xargs and find leave unused,
+# and a command line holds 128 KiB unless xargs -s says otherwise.
+EXEC_BYTES = 2097152
+UNUSED_BYTES = 2048
+STANDARD_WIDTH = 131072

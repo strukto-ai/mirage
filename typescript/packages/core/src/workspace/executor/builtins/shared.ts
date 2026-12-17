@@ -33,6 +33,8 @@ import { expandGlob } from '../../expand/globs.ts'
 import { expandSubscript } from '../../expand/node.ts'
 import type { SubscriptFn } from '../../expand/types.ts'
 import type { Namespace } from '../../mount/namespace/namespace.ts'
+import type { SessionState } from '../../session/session.ts'
+import { envSnapshot } from '../../session/state.ts'
 import { ExecutionNode } from '../../types.ts'
 import { optionError, parseFlags } from '../command/flags.ts'
 import type { ParsedCommand } from '../command/types.ts'
@@ -345,4 +347,16 @@ export function recordDelimiter(text: string | null): number {
  */
 export function subscriptExpansion(call: BuiltinCall): SubscriptFn {
   return (text) => expandSubscript(text, call.context, call.executeFn, call.callStack)
+}
+
+/**
+ * The bytes a session's environment takes of exec's argument space: each
+ * `name=value` and its NUL. Mirrors Python's environment_bytes.
+ */
+export function environmentBytes(session: SessionState): number {
+  let bytes = 0
+  for (const [name, value] of Object.entries(envSnapshot(session))) {
+    bytes += encodeText(`${name}=${value}`).length + 1
+  }
+  return bytes
 }

@@ -123,15 +123,15 @@ export async function cutGeneric(
         await closeStream(current)
       }
     }
-    const parts = order.map((p) => {
-      if (typeof p === 'string') return ENC.encode(p)
+    const parts = order.map((p) => (typeof p === 'string' ? ENC.encode(p) : p))
+    const opened = (p: PathSpec): AsyncIterable<Uint8Array> => {
       const reuse = fresh
       fresh = false
       return output(p, reuse)
-    })
+    }
     async function* outputs(): AsyncIterable<Uint8Array> {
       try {
-        yield* inOrder(parts, io)
+        yield* inOrder(parts, io, opened)
       } finally {
         await closeStream(engine)
       }

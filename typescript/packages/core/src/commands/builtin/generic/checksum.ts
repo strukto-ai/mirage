@@ -126,9 +126,9 @@ async function report(io: IOResult, prog: string, path: PathSpec, err: unknown):
 /**
  * One line per operand, its digest asked of `stored` (once `stat` has found a
  * file there) before the file is read; one that fails is reported where it
- * stood and the rest still print. `read` opens an operand now, inside the
- * command's cache scope; `encoding` is how the checksum is written. Mirrors
- * Python's hash_operands.
+ * stood and the rest still print. `read` opens an operand when the output
+ * reaches it; `encoding` is how the checksum is written. Mirrors Python's
+ * hash_operands.
  */
 export async function hashOperands(
   paths: readonly PathSpec[],
@@ -156,7 +156,7 @@ export async function hashOperands(
       await report(io, prog, p, err)
     }
   }
-  const parts: (AsyncIterable<Uint8Array> | Uint8Array)[] = []
+  const parts: ([PathSpec, string | null] | Uint8Array)[] = []
   for (const p of paths) {
     let digest: string | null = null
     try {
@@ -170,9 +170,11 @@ export async function hashOperands(
       io.exitCode = 1
       continue
     }
-    parts.push(hashed(p, digest, digest === null ? read(p) : new Uint8Array()))
+    parts.push([p, digest])
   }
-  return [inOrder(parts, io), io]
+  const open = ([p, digest]: [PathSpec, string | null]): AsyncIterable<Uint8Array> =>
+    hashed(p, digest, digest === null ? read(p) : new Uint8Array())
+  return [inOrder(parts, io, open), io]
 }
 
 // The last of -b, -t and --tag (which reads in binary mode), as GNU's option

@@ -19,6 +19,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from mirage.commands.builtin.constants import WALK_ROWS
 from mirage.commands.errors import UsageError
 from mirage.errors.classify import classify
 from mirage.errors.types import (
@@ -486,8 +487,13 @@ def tree_walk(
         stat (WalkCall): the walk's own stat.
         whole (bool): ask for whole subtrees; False reads one level at a
             time, for a walk a depth bounds or a single listing.
-        subtree_limit (int | None): batch size for a serial depth-first walk
-            that releases completed subtrees.
+        subtree_limit (int | None): the most entries a subtree is read
+            whole with, never more than WALK_ROWS: a folder holding more is
+            read a level at a time, and a depth-first walk keeps only the
+            subtrees it is in and their ancestors, so what it holds is
+            bounded however large the tree. -1 reads every subtree whole,
+            for a command that reads its files only after its walk (tar,
+            zip), whose read-ahead follows the order of the tree it holds.
         listing_for (Callable | None): supply a listing after completed
             subtrees are released. None requests the ordinary walk.
         reads: sibling window for a depth-limited walk that
@@ -495,6 +501,13 @@ def tree_walk(
     """
     if read_tree is None and listing_for is None:
         return readdir, stat
+    most = (
+        None
+        if subtree_limit == -1
+        else min(
+            WALK_ROWS if subtree_limit is None else subtree_limit, WALK_ROWS
+        )
+    )
     roots: dict[str, tuple[dict[str, FileStat], dict[str, list[str]]]] = {}
     levels: dict[str, DirectoryLevel] = {}
     siblings: dict[str, deque[str]] = {}
@@ -555,19 +568,18 @@ def tree_walk(
     ) -> Any:
         await budget.run()
         virtual = path.virtual.rstrip("/") or "/"
-        if subtree_limit is not None or concurrent_reads is not None:
-            while (
-                ancestors
-                and virtual != ancestors[-1]
-                and not virtual.startswith(ancestors[-1].rstrip("/") + "/")
-            ):
-                done = ancestors.pop()
-                roots.pop(done, None)
-                levels.pop(done, None)
-                siblings.pop(done, None)
-                asked.discard(done)
-            if not ancestors or ancestors[-1] != virtual:
-                ancestors.append(virtual)
+        while (
+            ancestors
+            and virtual != ancestors[-1]
+            and not virtual.startswith(ancestors[-1].rstrip("/") + "/")
+        ):
+            done = ancestors.pop()
+            roots.pop(done, None)
+            levels.pop(done, None)
+            siblings.pop(done, None)
+            asked.discard(done)
+        if not ancestors or ancestors[-1] != virtual:
+            ancestors.append(virtual)
         if listing_for is not None:
             names = listing_for(path)
             if names is not None:
@@ -583,10 +595,10 @@ def tree_walk(
             asked.add(virtual)
             bound = (
                 limit
-                if subtree_limit is None
-                else subtree_limit
+                if most is None
+                else most
                 if limit is None
-                else min(limit, subtree_limit)
+                else min(limit, most)
             )
             try:
                 found = await (
@@ -596,9 +608,7 @@ def tree_walk(
                 )
             except (WalkDeclinedError, NotADirectoryError):
                 found = None
-            if found is not None and (
-                subtree_limit is None or len(found) <= subtree_limit
-            ):
+            if found is not None and (most is None or len(found) <= most):
                 found = dict(found)
                 roots[virtual] = (found, _listings(found))
                 hit = virtual, ""
