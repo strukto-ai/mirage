@@ -32,7 +32,7 @@ import {
   type FileStat,
   type PathSpec,
   type ReadStreamFn,
-  type SearchFilter,
+  type FileSearchQuery,
   type Requirement,
 } from '../../../types.ts'
 import { READ_AHEAD_BYTES } from '../../../workspace/dispatcher/read_batch.ts'
@@ -468,24 +468,26 @@ function indexCovers(
 }
 
 /**
- * What the walks of the line's operands may search below `scope`, as a test
- * of an entry's path from `scope` and whether it is a folder. It is false
- * only for an entry no walk reaching it searches or enters, whatever else the
- * walk reads: grep's --include, --exclude and --exclude-dir, rg's `-g` globs,
- * types and --max-depth, each matched against the entry as the walk of each
- * operand above it spells and counts it, and a file its mount's `exclude`
- * names (`excluded`). A folder holding an operand is always entered, as that
- * operand's walk starts inside it. Mirrors Python's `_walk_admits`.
+ * Combine required substrings with the paths any operand may reach.
+ * Match each entry as each operand's walk spells and counts it. Always
+ * enter folders holding an operand, since its walk starts inside them.
  */
-function walkAdmits(
+function queryFor(
   f: GrepFlags | RgFlags,
   paths: readonly PathSpec[],
   cwd: string,
   excluded: ((path: string) => boolean) | null,
+  requires: Requirement | null,
   scope: PathSpec,
-): SearchFilter {
+): FileSearchQuery {
   // A complete batch still replaces the walk at -m0. Keep directory diagnostics.
-  if (f.maxCount === 0 && (!('recursive' in f) || pruneGrep(f))) return (_key, isDir) => isDir
+  if (f.maxCount === 0 && (!('recursive' in f) || pruneGrep(f))) {
+    return Object.freeze({
+      requires,
+      shouldSearchFile: () => false,
+      shouldEnterDirectory: () => true,
+    })
+  }
   const root = rstripSlash(scope.virtual)
   const inside = paths
     .filter((p) => p.virtual.startsWith(`${root}/`))
@@ -494,15 +496,18 @@ function walkAdmits(
     inside.some((below) => below === child || below.startsWith(`${child}/`))
   if ('recursive' in f) {
     const filters = f.filters
-    return (key, isDir) =>
-      isDir
-        ? dirAdmitted(key, filters) || holdsOperand(`${root}/${key}`)
-        : fileAdmitted(key, filters) && excluded?.(`${root}/${key}`) !== true
+    return Object.freeze({
+      requires,
+      shouldSearchFile: (key: string) =>
+        fileAdmitted(key, filters) && excluded?.(`${root}/${key}`) !== true,
+      shouldEnterDirectory: (key: string) =>
+        dirAdmitted(key, filters) || holdsOperand(`${root}/${key}`),
+    })
   }
   const walk = walkFilter(f, undefined, undefined, excluded)
   const depth = f.maxDepth
   const bases = paths.map((p) => [`${rstripSlash(p.virtual)}/`, p.virtual, p.rawPath] as const)
-  const admitsRg: SearchFilter = (key, isDir) => {
+  const admitsRg = (key: string, isDir: boolean) => {
     const child = `${root}/${key}`
     const name = key.slice(key.lastIndexOf('/') + 1)
     return (
@@ -516,23 +521,27 @@ function walkAdmits(
       )
     )
   }
-  return f.maxFilesize === null ? admitsRg : Object.assign(admitsRg, { maxFilesize: f.maxFilesize })
+  return Object.freeze({
+    requires,
+    shouldSearchFile: (key: string) => admitsRg(key, false),
+    shouldEnterDirectory: (key: string) => admitsRg(key, true),
+    ...(f.maxFilesize === null ? {} : { maxFilesize: f.maxFilesize }),
+  })
 }
 
 /**
  * Ask once per distinct scope, sharing one allowance across operands, with
- * what the walk may search below each (`walkAdmits`).
+ * what the walk may search below each (`queryFor`).
  */
 async function searchBatches(
   files: CommandFiles,
   dirs: readonly PathSpec[],
   links: LinkView | undefined,
-  terms: SearchTerms,
+  readsBinary: boolean,
   options: {
-    requires: Requirement | null
+    queryFor: (scope: PathSpec) => FileSearchQuery
     pruneScopes: ReadonlySet<string>
     redirected: boolean
-    admits: (scope: PathSpec) => (key: string, isDir: boolean) => boolean
   },
 ): Promise<Map<string, FileBatch>> {
   const scopes = new Map(dirs.filter((d) => searchScope(d, links)).map((d) => [d.virtual, d]))
@@ -541,11 +550,9 @@ async function searchBatches(
   const budget = Math.min(READ_AHEAD_BYTES, memoryRoom() ?? READ_AHEAD_BYTES)
   const allowance = options.redirected ? 0 : Math.floor(budget / scopes.size)
   for (const scope of scopes.values()) {
-    const batch = await files.searchFiles(scope, {
-      requires: options.requires,
+    const batch = await files.searchFiles(scope, options.queryFor(scope), {
       inline_bytes: allowance,
-      prune: options.pruneScopes.has(scope.virtual) && !terms.readsBinary,
-      admits: options.admits(scope),
+      prune: options.pruneScopes.has(scope.virtual) && !readsBinary,
     })
     if (batch !== null) batches.set(scope.virtual, batch)
   }
@@ -752,13 +759,14 @@ async function searchInputs(
     grep === null || (grepTree && !redirected)
       ? independentScopes(dirs, links, grep === null)
       : new Set<string>()
+  const requires = hints?.requires ?? null
+  const excluded = excludedBy(mounts)
   const batches =
     grouped && terms !== null
-      ? await searchBatches(files, dirs, links, terms, {
-          requires: hints?.requires ?? null,
+      ? await searchBatches(files, dirs, links, terms.readsBinary, {
           pruneScopes,
           redirected,
-          admits: (scope) => walkAdmits(f, paths, ctx.cwd.virtual, excludedBy(mounts), scope),
+          queryFor: (scope) => queryFor(f, paths, ctx.cwd.virtual, excluded, requires, scope),
         })
       : new Map<string, FileBatch>()
 

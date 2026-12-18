@@ -25,12 +25,14 @@ const SearchHints = z.object({
   ignore_case: z.boolean(),
 })
 const requirement: z.ZodType<Requirement> = z.lazy(() =>
-  z.discriminatedUnion('kind', [
-    z.object({ kind: z.literal('substring'), text: z.string() }),
-    z.object({ kind: z.literal('folded-substring'), text: z.string() }),
-    z.object({ kind: z.literal('all-of'), parts: z.array(requirement) }),
-    z.object({ kind: z.literal('any-of'), parts: z.array(requirement) }),
-  ]),
+  z
+    .discriminatedUnion('kind', [
+      z.object({ kind: z.literal('substring'), text: z.string() }),
+      z.object({ kind: z.literal('folded-substring'), text: z.string() }),
+      z.object({ kind: z.literal('all-of'), parts: z.array(requirement).readonly() }),
+      z.object({ kind: z.literal('any-of'), parts: z.array(requirement).readonly() }),
+    ])
+    .readonly(),
 )
 const HINTS = z.object({
   requires: requirement.nullish(),

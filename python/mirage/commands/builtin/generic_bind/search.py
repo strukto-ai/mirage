@@ -61,12 +61,12 @@ from mirage.io.yield_budget import YieldBudget
 from mirage.observe.context import revision_for
 from mirage.policy.errors import PolicyDenied
 from mirage.types import (
+    FileSearchQuery,
     FileStat,
     FileType,
     PathSpec,
     ReadStreamFn,
     Requirement,
-    SearchFilter,
 )
 from mirage.utils.encoding import bom_of
 from mirage.utils.filetype import get_extension, name_matches
@@ -567,22 +567,19 @@ def _index_covers(
     )
 
 
-def _walk_admits(
+def _query_for(
     f: GrepFlags | RgFlags,
     paths: list[PathSpec],
     cwd: str,
     excluded: Callable[[str], bool] | None,
+    requires: Requirement | None,
     scope: PathSpec,
-) -> Callable[[str, bool], bool]:
-    """What the walks of the line's operands may search below ``scope``,
-    as a test of an entry's path from ``scope`` and whether it is a
-    folder. It is false only for an entry no walk reaching it searches
-    or enters, whatever else the walk reads: grep's --include, --exclude
-    and --exclude-dir, rg's ``-g`` globs, types and --max-depth, each
-    matched against the entry as the walk of each operand above it spells
-    and counts it, and a file its mount's ``exclude`` names. A folder
-    holding an operand is always entered, as that operand's walk starts
-    inside it.
+) -> FileSearchQuery:
+    """Combine required substrings with the paths any operand may reach.
+
+    Match each entry as the walk of each operand above it spells and
+    counts it. Always enter a folder holding an operand, since its walk
+    starts inside that folder.
 
     Args:
         f (GrepFlags | RgFlags): the parsed flags.
@@ -591,12 +588,13 @@ def _walk_admits(
             are matched from.
         excluded (Callable[[str], bool] | None): whether a walked file's
             mount leaves it unread, by its virtual path.
+        requires (Requirement | None): necessary content conditions.
         scope (PathSpec): the folder searched.
     """
     # A complete batch can still replace the directory walk at -m0.
     # No regular file can contribute a match. Keep directory diagnostics.
     if f.max_count == 0 and (isinstance(f, RgFlags) or _prune_grep(f)):
-        return lambda _key, is_dir: is_dir
+        return FileSearchQuery(requires, should_search_file=lambda _key: False)
     root = scope.virtual.rstrip("/")
     inside = [
         p.virtual.rstrip("/")
@@ -612,16 +610,16 @@ def _walk_admits(
     if isinstance(f, GrepFlags):
         filters = f.filters
 
-        def admits_grep(key: str, is_dir: bool) -> bool:
-            if is_dir:
-                return dir_admitted(key, filters) or holds_operand(
-                    f"{root}/{key}"
-                )
-            return file_admitted(key, filters) and (
-                excluded is None or not excluded(f"{root}/{key}")
-            )
-
-        return admits_grep
+        return FileSearchQuery(
+            requires,
+            should_search_file=lambda key: (
+                file_admitted(key, filters)
+                and (excluded is None or not excluded(f"{root}/{key}"))
+            ),
+            should_enter_directory=lambda key: (
+                dir_admitted(key, filters) or holds_operand(f"{root}/{key}")
+            ),
+        )
     walk = walk_filter(f, excluded=excluded)
     depth = f.max_depth
     bases = [
@@ -643,24 +641,26 @@ def _walk_admits(
             if child.startswith(above)
         )
 
-    if f.max_filesize is not None:
-        return SearchFilter(admits_rg, f.max_filesize)
-    return admits_rg
+    return FileSearchQuery(
+        requires,
+        should_search_file=lambda key: admits_rg(key, False),
+        should_enter_directory=lambda key: admits_rg(key, True),
+        max_filesize=f.max_filesize,
+    )
 
 
 async def _search_batches(
     files: CommandFiles,
     dirs: list[PathSpec],
     links: LinkView | None,
-    terms: SearchTerms,
+    reads_binary: bool,
     *,
-    requires: Requirement | None,
     prune_scopes: set[str],
     redirected: bool,
-    admits: Callable[[PathSpec], Callable[[str, bool], bool]],
+    query_for: Callable[[PathSpec], FileSearchQuery],
 ) -> dict[str, FileBatch]:
     """Ask once per distinct scope, sharing one allowance across operands,
-    with what the walk may search below each (``_walk_admits``)."""
+    with what the walk may search below each (``_query_for``)."""
     scopes = {d.virtual: d for d in dirs if _search_scope(d, links)}
     if not scopes:
         return {}
@@ -671,10 +671,9 @@ async def _search_batches(
     for scope in scopes.values():
         batch = await files.search_files(
             scope,
-            requires=requires,
+            query_for(scope),
             inline_bytes=allowance,
-            prune=scope.virtual in prune_scopes and not terms.reads_binary,
-            admits=admits(scope),
+            prune=scope.virtual in prune_scopes and not reads_binary,
         )
         if batch is not None:
             batches[scope.virtual] = batch
@@ -958,16 +957,16 @@ async def search_inputs(
             files,
             dirs,
             links,
-            terms,
-            requires=hints.requires if hints is not None else None,
+            terms.reads_binary,
             prune_scopes=prune_scopes,
             redirected=redirected,
-            admits=partial(
-                _walk_admits,
+            query_for=partial(
+                _query_for,
                 f,
                 paths,
                 ctx.cwd.virtual,
                 excluded_by(mounts),
+                hints.requires if hints is not None else None,
             ),
         )
         if grouped and terms is not None

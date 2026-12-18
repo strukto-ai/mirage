@@ -1383,13 +1383,6 @@ export interface FileRead {
   readonly stat?: FileStat
 }
 
-/** A search's path filter with an optional size limit for walked regular files. */
-export interface SearchFilter {
-  (key: string, isDir: boolean): boolean
-  /** Largest file the walk searches, in bytes. */
-  readonly maxFilesize?: number
-}
-
 interface Substring {
   readonly kind: 'substring'
   readonly text: string
@@ -1428,6 +1421,21 @@ export interface FileSearchQuery {
   readonly shouldEnterDirectory: (key: string) => boolean
   /** Largest eligible regular file in bytes. Omit for no size limit. */
   readonly maxFilesize?: number
+}
+
+/** Direct dispatch accepts unknown arguments. The compiler decoder checks the tree. */
+export function fileSearchQueryArg(value: unknown): FileSearchQuery {
+  if (value !== null && typeof value === 'object') {
+    const q = value as Partial<FileSearchQuery>
+    if (
+      (q.requires === null || (typeof q.requires === 'object' && !Array.isArray(q.requires))) &&
+      typeof q.shouldSearchFile === 'function' &&
+      typeof q.shouldEnterDirectory === 'function' &&
+      (q.maxFilesize === undefined || typeof q.maxFilesize === 'number')
+    )
+      return q as FileSearchQuery
+  }
+  throw new TypeError('search_files() needs a FileSearchQuery')
 }
 
 /** A candidate file, or a parent directory with stat only. Mirrors Python's FileEntry. */

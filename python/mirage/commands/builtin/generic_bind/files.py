@@ -70,12 +70,12 @@ from mirage.io.types import ByteSource, IOResult
 from mirage.observe.context import revision_for
 from mirage.runtime.types import DispatchFn
 from mirage.types import (
+    FileSearchQuery,
     FileStat,
     FileType,
     PathSpec,
     ReaddirFn,
     ReadStreamFn,
-    Requirement,
     SetAttrFields,
     StatFn,
 )
@@ -1533,11 +1533,10 @@ def command_files(
 
     async def search_files(
         path: PathSpec,
+        query: FileSearchQuery,
         *,
-        requires: Requirement | None,
         inline_bytes: int,
         prune: bool,
-        admits: Callable[[str, bool], bool] | None = None,
     ) -> FileBatch | None:
         nonlocal search_answered, search_budget
         if search_budget is None:
@@ -1548,10 +1547,9 @@ def command_files(
                 "search_files",
                 path,
                 search_budget=search_budget,
-                requires=requires,
+                query=query,
                 inline_bytes=inline_bytes,
                 prune=prune,
-                **({} if admits is None else {"admits": admits}),
             ),
         )
         search_answered |= batch is not None

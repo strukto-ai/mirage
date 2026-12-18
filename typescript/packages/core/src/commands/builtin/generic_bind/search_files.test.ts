@@ -788,4 +788,61 @@ describe('file search query', () => {
     expect(kept.every(([key, isDir]) => admits(key, isDir))).toBe(true)
     expect(dropped.some(([key, isDir]) => admits(key, isDir))).toBe(false)
   })
+
+  it('builds one query per distinct scope with a shared frozen tree', async () => {
+    const db = new AdmittingSQLiteVFS()
+    const command =
+      "rg -l --max-depth 1 --max-filesize 100 'transcript|needle.zzz' /db /db/child /db/child"
+    expect(await shell(db, command)).toEqual(await shell(new SQLiteVFS(), command))
+    expect(db.searches.map(([scope]) => scope)).toEqual(['/db', '/db/child'])
+    expect(db.queries).toHaveLength(2)
+    const [root, child] = db.queries
+    if (root === undefined || child === undefined) throw new Error('missing file search query')
+    expect(root).not.toBe(child)
+    expect([root.maxFilesize, child.maxFilesize]).toEqual([100, 100])
+    expect(root.shouldSearchFile('child/b')).toBe(true)
+    expect(child.shouldSearchFile('child/b')).toBe(false)
+    expect(root.shouldEnterDirectory('child')).toBe(true)
+    expect(child.shouldEnterDirectory('child')).toBe(false)
+
+    const tree = root.requires
+    expect(child.requires).toBe(tree)
+    expect(Object.isFrozen(root)).toBe(true)
+    expect(Object.isFrozen(child)).toBe(true)
+    if (tree?.kind !== 'any-of') throw new Error('missing alternatives')
+    expect(Object.isFrozen(tree)).toBe(true)
+    expect(Object.isFrozen(tree.parts)).toBe(true)
+    const [leaf, branch] = tree.parts
+    if (leaf?.kind !== 'substring' || branch?.kind !== 'all-of') {
+      throw new Error('missing literal or conjunction')
+    }
+    expect(Object.isFrozen(leaf)).toBe(true)
+    expect(Object.isFrozen(branch)).toBe(true)
+    expect(Object.isFrozen(branch.parts)).toBe(true)
+    expect(branch.parts.every(Object.isFrozen)).toBe(true)
+  })
+
+  it.each(['grep -rl -m0 transcript /db', 'rg -l -m0 --max-filesize 1 transcript /db'])(
+    'keeps directory checks at max count zero for %s',
+    async (command) => {
+      const db = new AdmittingSQLiteVFS()
+      expect(await shell(db, command)).toEqual(['', '', 1])
+      expect(db.queries).toHaveLength(1)
+      const [query] = db.queries
+      if (query === undefined) throw new Error('missing file search query')
+      expect(query.maxFilesize).toBeUndefined()
+      expect(query.shouldEnterDirectory('child')).toBe(true)
+      expect(query.shouldSearchFile('a')).toBe(false)
+      expect(query.shouldSearchFile('child/b')).toBe(false)
+    },
+  )
+
+  it('lists files without matches for grep -rL -m0', async () => {
+    const command = 'grep -rL -m0 transcript /db'
+    const db = new AdmittingSQLiteVFS()
+    const result = await shell(db, command)
+    expect(result).toEqual(await shell(new SQLiteVFS(), command))
+    expect(result[0].trim().split('\n').sort()).toEqual(['/db/a', '/db/child/b', '/db/other'])
+    expect(db.queries).toEqual([])
+  })
 })

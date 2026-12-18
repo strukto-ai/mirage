@@ -16,7 +16,7 @@ import json
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import closing
-from dataclasses import replace
+from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 from typing import Literal
 
@@ -844,3 +844,67 @@ async def test_search_query_exposes_path_checks_and_opt_in_index(
     other = AnyKeywordSQLiteVFS()
     assert await _shell(other, command) == await _shell(SQLiteVFS(), command)
     assert other.handed == ["controls"]
+
+
+async def test_search_builds_one_query_per_distinct_scope_with_a_shared_tree() -> (
+    None
+):
+    db = AdmittingSQLiteVFS()
+    command = (
+        "rg -l --max-depth 1 --max-filesize 100 'transcript|needle.zzz' "
+        "/db /db/child /db/child"
+    )
+    assert await _shell(db, command) == await _shell(SQLiteVFS(), command)
+    assert [scope for scope, _ in db.searches] == ["/db", "/db/child"]
+    root, child = db.admitted
+    assert root is not child
+    assert root.max_filesize == child.max_filesize == 100
+    assert root.should_search_file("child/b")
+    assert not child.should_search_file("child/b")
+    assert root.should_enter_directory("child")
+    assert not child.should_enter_directory("child")
+
+    tree = root.requires
+    assert child.requires is tree
+    assert isinstance(tree, AnyOf)
+    assert isinstance(tree.parts, tuple)
+    leaf, branch = tree.parts
+    assert isinstance(leaf, Substring)
+    assert isinstance(branch, AllOf)
+    assert isinstance(branch.parts, tuple)
+    with pytest.raises(FrozenInstanceError):
+        root.requires = None
+    with pytest.raises(FrozenInstanceError):
+        tree.parts = ()
+    with pytest.raises(FrozenInstanceError):
+        leaf.text = "changed"
+    with pytest.raises(FrozenInstanceError):
+        branch.parts = ()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "grep -rl -m0 transcript /db",
+        "rg -l -m0 --max-filesize 1 transcript /db",
+    ],
+)
+async def test_search_keeps_directory_checks_when_max_count_is_zero(
+    command: str,
+) -> None:
+    db = AdmittingSQLiteVFS()
+    assert await _shell(db, command) == ("", "", 1)
+    [query] = db.admitted
+    assert query.max_filesize is None
+    assert query.should_enter_directory("child")
+    assert not query.should_search_file("a")
+    assert not query.should_search_file("child/b")
+
+
+async def test_grep_lists_files_without_matches_at_max_count_zero() -> None:
+    command = "grep -rL -m0 transcript /db"
+    db = AdmittingSQLiteVFS()
+    result = await _shell(db, command)
+    assert result == await _shell(SQLiteVFS(), command)
+    assert set(result[0].splitlines()) == {"/db/a", "/db/child/b", "/db/other"}
+    assert not db.admitted

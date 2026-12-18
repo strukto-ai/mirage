@@ -1346,22 +1346,6 @@ def word_text(word: "str | PathSpec") -> str:
 
 
 @dataclass(frozen=True, slots=True)
-class SearchFilter:
-    """A search's path filter with a size limit for walked regular files.
-
-    Args:
-        admits (Callable): whether the walk may search a path or enter a folder.
-        max_filesize (int): largest file the walk searches, in bytes.
-    """
-
-    admits: Callable[[str, bool], bool]
-    max_filesize: int
-
-    def __call__(self, key: str, is_dir: bool) -> bool:
-        return self.admits(key, is_dir)
-
-
-@dataclass(frozen=True, slots=True)
 class Substring:
     """The file must contain these exact UTF-8 bytes."""
 
@@ -1413,6 +1397,12 @@ class FileSearchQuery:
         default=lambda _key: True
     )
     max_filesize: int | None = None
+
+
+def _file_search_query_arg(value: object) -> FileSearchQuery:
+    if not isinstance(value, FileSearchQuery):
+        raise TypeError("search_files() needs a FileSearchQuery")
+    return value
 
 
 @dataclass(frozen=True, slots=True)
