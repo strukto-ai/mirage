@@ -76,8 +76,9 @@ class ReadBatch:
             the namespace's links as they stand, a new table once one
             changed; None while nothing is held.
         concurrent_reads (int | None): how many files the mounts it
-            warmed read at once, the fewest any of them does
-            (``BaseVFS.concurrent_reads``); None when it warmed none.
+            warmed, and the live sources it reads file by file, read at
+            once, the fewest any of them does
+            (``BaseVFS.concurrent_reads``); None when there are none.
     """
 
     kept: bool = False

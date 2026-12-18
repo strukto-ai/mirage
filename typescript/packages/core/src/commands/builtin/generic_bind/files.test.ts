@@ -17,7 +17,7 @@ import { currentCaller, bindCaller, setMountGate } from '../../../context/sessio
 import { eacces, enoent } from '../../../errors/fs.ts'
 import { GlobLimitError } from '../../../errors/types.ts'
 import { yieldBytes } from '../../../io/stream.ts'
-import { IOResult, materialize, OpReport } from '../../../io/types.ts'
+import { type ByteSource, IOResult, materialize, OpReport } from '../../../io/types.ts'
 import { RecentChanges } from '../../../mount/changes.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
 import { BatchedRAM, HeldRAM, readers } from '../../../test-utils.ts'
@@ -25,6 +25,7 @@ import { FileStat, FileType, Limit, MountMode, PathSpec } from '../../../types.t
 import { ManualClock } from '../../../utils/clock.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
+import type { Handed } from '../../../vfs/types.ts'
 import { type HeldFile, ReadBatch } from '../../../workspace/dispatcher/read_batch.ts'
 import { Files } from '../../../workspace/files.ts'
 import type { MountRow } from '../../../workspace/types.ts'
@@ -354,6 +355,49 @@ it.each([
   expect(DEC.decode(out.stdout)).toBe('x\n'.repeat(12))
   expect(vfs.reads).toEqual(['/r/f00'])
   expect(vfs.batches).toEqual([names.slice(1).map((name) => `/r${name}`)])
+})
+
+// A live source that reads each file on its own, two at once; the read of f02
+// waits until a read past its pair starts, or long past when one would.
+class OneByOneLiveRAM extends RAMVFS {
+  override readonly concurrentReads: number = 2
+  override readonly local: boolean = false
+  override readonly cachesReads: boolean = false
+  readonly reads: string[] = []
+  readonly waited: boolean[] = []
+
+  override async read(
+    path: PathSpec,
+    handed?: Handed,
+    offset = 0,
+    size: number | null = null,
+  ): Promise<ByteSource> {
+    this.reads.push(path.virtual)
+    if (path.virtual === '/r/f02') {
+      // Microtask turns, no timer.
+      for (let turn = 0; turn < 1000 && !this.reads.includes('/r/f03'); turn++) {
+        await Promise.resolve()
+      }
+      this.waited.push(this.reads.includes('/r/f03'))
+    }
+    return await (super.read(path, handed, offset, size) as Promise<ByteSource>)
+  }
+}
+
+// Twin of
+// test_a_live_source_read_file_by_file_holds_as_many_as_it_reads_at_once: each
+// batch holds the two files the source reads at once, so a read waits on no
+// more than the one read beside its own.
+it('holds as many files of a live source read file by file as it reads at once', async () => {
+  const vfs = new OneByOneLiveRAM()
+  const names = Array.from({ length: 6 }, (_, i) => `/f${String(i).padStart(2, '0')}`)
+  for (const name of names) vfs.store.files.set(name, ENC.encode('x\n'))
+  const ws = new Workspace({ '/r': vfs })
+  open.push(ws)
+  const out = await ws.shell('cat /r/f*')
+  expect(DEC.decode(out.stdout)).toBe('x\n'.repeat(6))
+  expect([...vfs.reads].sort()).toEqual(names.map((name) => `/r${name}`))
+  expect(vfs.waited).toEqual([false])
 })
 
 // Twin of test_a_glob_read_on_a_local_mount_is_answered_from_held_batches: the

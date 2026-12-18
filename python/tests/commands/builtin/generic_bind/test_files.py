@@ -311,6 +311,45 @@ async def test_a_glob_read_on_a_live_source_reads_ahead_its_files(cache):
     assert vfs.batches == [[f"/r{name}" for name in names[1:]]]
 
 
+class OneByOneLiveRAM(RAMVFS):
+    """A live source that reads each file on its own, two at once; the
+    read of f02 waits until a read past its pair starts, or long past
+    when one would."""
+
+    concurrent_reads = 2
+    local = False
+    caches_reads = False
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reads: list[str] = []
+        self.waited: list[bool] = []
+
+    async def read(self, path, offset=0, size=None):
+        self.reads.append(path.virtual)
+        if path.virtual == "/r/f02":
+            for _ in range(200):
+                if "/r/f03" in self.reads:
+                    break
+                await asyncio.sleep(0)
+            self.waited.append("/r/f03" in self.reads)
+        return await super().read(path, offset, size)
+
+
+@pytest.mark.asyncio
+async def test_a_live_source_read_file_by_file_holds_as_many_as_it_reads_at_once():
+    # Each batch holds the two files the source reads at once, so a read
+    # waits on no more than the one read beside its own.
+    vfs = OneByOneLiveRAM()
+    names = [f"/f{i:02}" for i in range(6)]
+    vfs._store.files.update({name: b"x\n" for name in names})
+    with Workspace({"/r/": vfs}) as ws:
+        out = await ws.shell("cat /r/f*")
+        assert await out.stdout_str() == "x\n" * 6
+    assert sorted(vfs.reads) == [f"/r{name}" for name in names]
+    assert vfs.waited == [False]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "line,reads,batches",

@@ -87,7 +87,7 @@ from mirage.commands.spec import SPECS
 from mirage.commands.spec.builtins import SearchName
 from mirage.commands.spec.flag_view import FlagBag, FlagView
 from mirage.commands.spec.types import FlagValue
-from mirage.concurrency.limiter import bounded_map
+from mirage.concurrency.limiter import bounded_map_stream
 from mirage.context.session_context import current_caller, with_caller
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.render import fs_error_line
@@ -140,11 +140,12 @@ def _admit_grep(
     )
 
 
-async def _operand_stats(
+def _operand_stats(
     paths: list[PathSpec], dispatch: DispatchFn
-) -> list[FileStat | OSError]:
-    """Each operand's own stat, not following a link, asked together, in
-    operand order: the row, or the error the stat met.
+) -> AsyncGenerator[FileStat | OSError, None]:
+    """Each operand's own stat, not following a link, asked ahead of the
+    walks, at most ``OPERAND_CONCURRENCY`` out at once, and answered in
+    operand order as each lands: the row, or the error the stat met.
 
     Args:
         paths (list[PathSpec]): the operands.
@@ -158,7 +159,11 @@ async def _operand_stats(
             return exc
         return cast(FileStat, info)
 
-    return await bounded_map(paths, stat_of, OPERAND_CONCURRENCY)
+    async def asked() -> AsyncIterator[PathSpec]:
+        for path in paths:
+            yield path
+
+    return bounded_map_stream(asked(), stat_of, OPERAND_CONCURRENCY)
 
 
 async def run_search(
@@ -407,75 +412,77 @@ async def run_search(
             and path.walk_error is None
             and not is_stdin(path)
         ]
-        # The operands' own stats go out together, each mount's waited on
-        # beside the others', before the walks take them in order; a search
+        # The operands' own stats go out ahead of the walks, each mount's
+        # beside the others', and each walk waits only for its own; a search
         # that stops at its first match (-q) asks each only when it gets
         # there, as it may never need the later ones.
-        stated = (
-            dict(
-                zip(
-                    plain,
-                    await _operand_stats(
-                        [paths[at] for at in plain], dispatch
-                    ),
-                    strict=True,
-                )
-            )
+        ahead = (
+            _operand_stats([paths[at] for at in plain], dispatch)
             if walks and len(paths) > 1 and not stops
-            else {}
+            else None
         )
-        for at, path in enumerate(paths):
-            if not walks:
-                yield OwnedScope(path)
-                continue
-            top = None if vfs is None else vfs.mount_of(path)
-            budget = WalkBudget(path, mounts)
-            original = origins[at]
-            async with aclosing(
-                owned_scopes(
-                    original or path,
-                    dispatch,
-                    vfs,
-                    admit,
-                    follow_links=bool(grep and grep.dereference),
-                    split_directory=requires_files
-                    if grep is not None
-                    else None,
-                    budget=None if rg and rg.list_files else budget,
-                    link_names=link_names,
-                    followed_root=path.virtual
-                    if original is not None
-                    else None,
-                    stat=stated.get(at),
+        asked = set(plain) if ahead is not None else set()
+        try:
+            for at, path in enumerate(paths):
+                if not walks:
+                    yield OwnedScope(path)
+                    continue
+                known = (
+                    await anext(ahead)
+                    if ahead is not None and at in asked
+                    else None
                 )
-            ) as owned:
-                async for scope in owned:
-                    info = scope.stat
-                    target = scope.resolve_hint or scope.path
-                    if (
-                        rg is not None
-                        and info is not None
-                        and info.type == FileType.DIRECTORY
-                        and requires_files is not None
-                        and requires_files(target.virtual)
-                    ):
-                        async with aclosing(
-                            planned_scopes((scope.path,), budget, top)
-                        ) as discovered:
-                            async for file in discovered:
-                                yield replace(file, scope_root=top)
-                        continue
-                    charge = (
-                        partial(budget.charge_read, target.virtual)
+                top = None if vfs is None else vfs.mount_of(path)
+                budget = WalkBudget(path, mounts)
+                original = origins[at]
+                async with aclosing(
+                    owned_scopes(
+                        original or path,
+                        dispatch,
+                        vfs,
+                        admit,
+                        follow_links=bool(grep and grep.dereference),
+                        split_directory=requires_files
                         if grep is not None
-                        and scope.walked
-                        and info is not None
-                        and info.type == FileType.DIRECTORY
-                        else None
+                        else None,
+                        budget=None if rg and rg.list_files else budget,
+                        link_names=link_names,
+                        followed_root=path.virtual
+                        if original is not None
+                        else None,
+                        stat=known,
                     )
-                    yield replace(
-                        scope, scope_root=top, charge_walk_read=charge
-                    )
+                ) as owned:
+                    async for scope in owned:
+                        info = scope.stat
+                        target = scope.resolve_hint or scope.path
+                        if (
+                            rg is not None
+                            and info is not None
+                            and info.type == FileType.DIRECTORY
+                            and requires_files is not None
+                            and requires_files(target.virtual)
+                        ):
+                            async with aclosing(
+                                planned_scopes((scope.path,), budget, top)
+                            ) as discovered:
+                                async for file in discovered:
+                                    yield replace(file, scope_root=top)
+                            continue
+                        charge = (
+                            partial(budget.charge_read, target.virtual)
+                            if grep is not None
+                            and scope.walked
+                            and info is not None
+                            and info.type == FileType.DIRECTORY
+                            else None
+                        )
+                        yield replace(
+                            scope, scope_root=top, charge_walk_read=charge
+                        )
+        finally:
+            if ahead is not None:
+                await ahead.aclose()
 
     footed = rg is not None and (rg.stats or rg.json)
     separator = run_separator(name, flags)

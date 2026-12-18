@@ -2836,10 +2836,13 @@ export class MountEntry {
     if (!this.vfs.supports('batchRead')) {
       // Each file read on its own stops being started once what was kept
       // reaches `total`, and one already fetched is kept rather than read
-      // again by its own read; `max_memory` is met as each one arrives.
-      const read =
-        (await this.readManyWhole(scopes, limit, heldBytes, total)) ??
-        (await this.readEach(scopes, limit, heldBytes, total))
+      // again by its own read; what is kept must still fit in what
+      // `max_memory` has left once they are done.
+      let read = await this.readManyWhole(scopes, limit, heldBytes, total)
+      if (read === null) {
+        read = await this.readEach(scopes, limit, heldBytes, total)
+        if (total !== null) read = inRoom(scopes, read, heldBytes)
+      }
       await this.observe(
         index,
         scopes.filter((scope) => read.has(scope.virtual)),

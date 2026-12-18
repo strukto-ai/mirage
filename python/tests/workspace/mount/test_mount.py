@@ -944,6 +944,39 @@ async def test_a_batch_read_starts_no_file_past_its_total_and_keeps_each(
     assert sorted(vfs.reads) == read
 
 
+class _Shrinking(BaseVFS):
+    """Reads one file after another; reading b fails after the workspace's
+    stores grow by 5 bytes."""
+
+    name = "shrinking"
+    local = True
+
+    def __init__(self, used: list[int]) -> None:
+        super().__init__()
+        self.used = used
+
+    async def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> ByteSource:
+        if path.virtual == "/d/b":
+            self.used[0] = 5
+            raise enoent(path.virtual)
+        return b"x" * 6
+
+
+@pytest.mark.asyncio
+async def test_a_batch_read_keeps_only_what_still_fits_once_its_reads_end():
+    # a fit when it arrived, but the stores grew while b was read: once
+    # the reads end, what is kept must fit in what is left now.
+    used = [0]
+    mount = MountEntry("/d/", _Shrinking(used))
+    budget = MemoryBudget(10, lambda: used[0])
+    kept = await run_with_memory(
+        budget, mount.batch_read(["/d/a", "/d/b"], 8, 0, 10)
+    )
+    assert kept == {}
+
+
 class _Streamed(BaseVFS):
     """Answers a whole read as a stream, 16 bytes in four chunks, each one
     a round trip after the last."""

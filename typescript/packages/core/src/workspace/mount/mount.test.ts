@@ -1888,6 +1888,28 @@ it.each([
   },
 )
 
+// Twin of test_a_batch_read_keeps_only_what_still_fits_once_its_reads_end: a
+// fit when it arrived, but the stores grew while b was read, so once the reads
+// end what is kept must fit in what is left now.
+it('keeps of a batch read only what still fits once its reads end', async () => {
+  const used = [0]
+  class Shrinking extends StubVFS {
+    override readonly local: boolean = true
+
+    override read(path: PathSpec): Promise<Uint8Array> {
+      if (path.virtual === '/d/b') {
+        used[0] = 5
+        return Promise.reject(enoent(path.virtual))
+      }
+      return Promise.resolve(new Uint8Array(6))
+    }
+  }
+  const mount = new MountEntry({ prefix: '/d/', vfs: new Shrinking() })
+  const budget = new MemoryBudget(10, () => used[0] ?? 0)
+  const kept = await runWithMemory(budget, () => mount.batchRead(['/d/a', '/d/b'], 8, 0, 10))
+  expect(kept).toEqual(new Map())
+})
+
 // Twin of test_a_batch_read_leaves_out_what_its_own_read_could_not_fit: the
 // files a batch reads must fit together, beside what the batch already holds,
 // in what the workspace has left, as one file must for its own read, so a read
