@@ -377,6 +377,7 @@ export async function resolveGlobWith<A, I>(
   signal: AbortSignal | null = callerSignal() ?? null,
   exactStat?: (accessor: A, path: PathSpec, index?: I) => Promise<FileStat>,
   concurrentReads?: (directory: string) => number,
+  statMany?: (paths: PathSpec[]) => Promise<Map<string, FileStat>>,
 ): Promise<PathSpec[]> {
   const result: PathSpec[] = []
   const vis = sessionVisibility(access)
@@ -419,6 +420,7 @@ export async function resolveGlobWith<A, I>(
           signal,
           exactStat,
           concurrentReads,
+          statMany,
         )
       ).filter((m) => pathVisible(vis, m.virtual))
       if (dirsOnly) {
@@ -518,6 +520,24 @@ export async function* globLevel<T, R>(
 }
 
 /**
+ * The stats `statMany` answers for `paths`, by virtual path; none when it
+ * cannot ask, so each path is stat'ed on its own. Mirrors Python's
+ * `_stats_together`.
+ */
+async function statsTogether(
+  statMany: (paths: PathSpec[]) => Promise<Map<string, FileStat>>,
+  paths: PathSpec[],
+): Promise<Map<string, FileStat>> {
+  try {
+    return await statMany(paths)
+  } catch (err) {
+    if (!isEnoent(err) && !isEnotdir(err) && !isRefusal(err)) throw err
+    logger.debug?.(`glob: stats together failed: ${String(err)}`)
+    return new Map()
+  }
+}
+
+/**
  * Expand a glob PathSpec segment-by-segment via readdir.
  *
  * Mirrors bash globbing: every path component containing a glob character is
@@ -526,6 +546,9 @@ export async function* globLevel<T, R>(
  * never reaches the backend as a literal `*` path segment. An intermediate
  * match that cannot be listed (a file, or a vanished entry) is skipped,
  * matching bash's directories-only descent for non-final components.
+ * `statMany` asks the stats of several files together: a fixed last name is
+ * checked under every folder of its level in one such call, and a file it
+ * leaves out by its own stat.
  */
 export async function expandPattern<A, I>(
   readdir: (accessor: A, path: PathSpec, index?: I) => Promise<string[]>,
@@ -536,6 +559,7 @@ export async function expandPattern<A, I>(
   signal: AbortSignal | null = callerSignal() ?? null,
   exactStat?: (accessor: A, path: PathSpec, index?: I) => Promise<FileStat>,
   concurrentReads?: (directory: string) => number,
+  statMany?: (paths: PathSpec[]) => Promise<Map<string, FileStat>>,
 ): Promise<PathSpec[]> {
   const prefix = path.virtual.slice(0, rstripSlash(path.virtual).length - path.vfsPath.length)
   const segments = path.vfsPath === '' ? [] : globParts(path.vfsPath, access)
@@ -551,7 +575,7 @@ export async function expandPattern<A, I>(
   // character quoted inside it is part of the name to list.
   const base = unmarkGlobs(rstripSlash(prefix + segments.slice(0, first).join('/')) || '/')
   let level = [base]
-  for (const seg of segments.slice(first)) {
+  for (const [offset, seg] of segments.slice(first).entries()) {
     const nextLevel: string[] = []
     const matcher = new Glob(
       globPattern(seg),
@@ -562,17 +586,29 @@ export async function expandPattern<A, I>(
     )
     const hasPattern = hasGlob(seg, access)
     const literal = unmarkGlobs(seg)
+    const fixed =
+      exactStat !== undefined &&
+      !hasPattern &&
+      literal !== '' &&
+      literal !== '.' &&
+      literal !== '..'
+    const known =
+      fixed && statMany !== undefined && first + offset === segments.length - 1 && level.length > 1
+        ? // A fixed last name names files: their stats are asked together.
+          await statsTogether(
+            statMany,
+            level.map((parent) => {
+              const child = `${rstripSlash(parent)}/${literal}`
+              return PathSpec.fromStrPath(child, rekey(path.virtual, path.vfsPath, child))
+            }),
+          )
+        : new Map<string, FileStat>()
     const children = async (parent: string): Promise<string[]> => {
       signal?.throwIfAborted()
       try {
-        if (
-          exactStat !== undefined &&
-          !hasPattern &&
-          literal !== '' &&
-          literal !== '.' &&
-          literal !== '..'
-        ) {
+        if (fixed) {
           const child = `${rstripSlash(parent)}/${literal}`
+          if (known.has(child)) return [child]
           const spec = PathSpec.fromStrPath(child, rekey(path.virtual, path.vfsPath, child))
           try {
             return (await exactStat(accessor, spec, index)) instanceof FileStat ? [child] : []
@@ -649,8 +685,9 @@ export async function expandPattern<A, I>(
  * points at, `follow` the line's operand resolution a typed word's matches
  * take, and `resolved` is told what each resolution answers, in order: the
  * operands a command's reads are warmed ahead of. `exactStat` answers an
- * entry's own row directly when a segment names it literally. Mirrors
- * Python's `make_resolve_glob`.
+ * entry's own row directly when a segment names it literally, and `statMany`
+ * the rows of several files together, for a fixed last name. Mirrors Python's
+ * `make_resolve_glob`.
  */
 export function makeResolveGlob(
   readdir: ReaddirFn,
@@ -662,6 +699,7 @@ export function makeResolveGlob(
   resolved?: (found: PathSpec[]) => void,
   exactStat?: StatFn,
   concurrentReads?: (directory: string) => number,
+  statMany?: (paths: PathSpec[]) => Promise<Map<string, FileStat>>,
 ): ResolveGlobFn {
   return async (paths) => {
     const found = await resolveGlobWith(
@@ -677,6 +715,7 @@ export function makeResolveGlob(
       undefined,
       exactStat === undefined ? undefined : (_accessor: null, path: PathSpec) => exactStat(path),
       concurrentReads,
+      statMany,
     )
     resolved?.(found)
     return found

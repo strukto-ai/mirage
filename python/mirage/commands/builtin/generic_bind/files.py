@@ -1488,6 +1488,21 @@ def command_files(
             dict[str, int | str], await call("setattr", path, **fields)
         )
 
+    async def stat_many(paths: list[PathSpec]) -> dict[str, FileStat]:
+        if not answers("read_many"):
+            return {}
+        batch = await call(
+            "read_many", paths[0], paths=paths[1:], first_lines=0
+        )
+        if not isinstance(batch, FileBatch):
+            return {}
+        rows: dict[str, FileStat] = {}
+        for path in paths:
+            row = await batch.stat(path)
+            if row is not None:
+                rows[path.virtual] = row
+        return rows
+
     async def read_many(
         resolved: Sequence[PathSpec],
         *,
@@ -1694,6 +1709,7 @@ def command_files(
             ahead.noted,
             concurrent_reads=mounts.concurrent_reads if mounts else None,
             exact_stat=raw_stat if not crossing and answers("stat") else None,
+            stat_many=None if crossing else stat_many,
         ),
         answers=lambda name: (
             (prefix is not None and name == "first_lines")

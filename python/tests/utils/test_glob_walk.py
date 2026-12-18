@@ -650,3 +650,31 @@ async def test_denied_exact_stat_keeps_a_listable_name(refusal):
         "/notion/pages/Demo_page__uuid1/page.md"
     ]
     assert len(CALLS) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_fixed_last_name_is_checked_under_every_folder_together():
+    asked: list[list[str]] = []
+    stated: list[str] = []
+    found = "/notion/pages/Demo_page__uuid1/page.md"
+
+    async def stat_many(paths):
+        asked.append([p.virtual for p in paths])
+        return {
+            p.virtual: FileStat(name="page.md", type=FileType.FILE)
+            for p in paths
+            if p.virtual == found
+        }
+
+    async def stat(path):
+        stated.append(path.virtual)
+        raise FileNotFoundError(path.virtual)
+
+    spec = glob_spec("/notion/pages/*/page.md", "/notion")
+    matched = await expand_pattern(
+        fake_readdir, spec, stat=stat, stat_many=stat_many
+    )
+    assert [p.virtual for p in matched] == [found]
+    assert asked == [[found, "/notion/pages/Roadmap__uuid2/page.md"]]
+    # The file the batch answered takes no stat; one it left out takes its own.
+    assert stated == ["/notion/pages/Roadmap__uuid2/page.md"]

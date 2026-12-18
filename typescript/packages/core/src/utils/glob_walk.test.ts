@@ -557,3 +557,37 @@ it.each(['EACCES', 'EPERM', 'EROFS'])(
     expect(calls).toHaveLength(2)
   },
 )
+
+// Twin of test_a_fixed_last_name_is_checked_under_every_folder_together.
+it('checks a fixed last name under every folder of its level together', async () => {
+  const asked: string[][] = []
+  const stated: string[] = []
+  const found = '/notion/pages/Demo_page__uuid1/page.md'
+  const matched = await expandPattern(
+    fakeReaddir,
+    null,
+    globSpec('/notion/pages/*/page.md', '/notion'),
+    undefined,
+    undefined,
+    null,
+    (_, path) => {
+      stated.push(path.virtual)
+      return Promise.reject(fsError(path, 'ENOENT'))
+    },
+    undefined,
+    (paths) => {
+      asked.push(paths.map((p) => p.virtual))
+      return Promise.resolve(
+        new Map(
+          paths
+            .filter((p) => p.virtual === found)
+            .map((p) => [p.virtual, new FileStat({ name: 'page.md', type: FileType.FILE })]),
+        ),
+      )
+    },
+  )
+  expect(matched.map((p) => p.virtual)).toEqual([found])
+  expect(asked).toEqual([[found, '/notion/pages/Roadmap__uuid2/page.md']])
+  // The file the batch answered takes no stat; one it left out takes its own.
+  expect(stated).toEqual(['/notion/pages/Roadmap__uuid2/page.md'])
+})
