@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { rangeReply, route } from '../../engine/index.ts'
-import type { Ctx, Reply, Route } from '../../engine/index.ts'
+import type { Ctx, Handler, Reply, Route } from '../../engine/index.ts'
 import { isAllowed } from './auth.ts'
 import { ChunkedBodyError, decodeChunked } from './chunked.ts'
 import { DEFAULT_CONTENT_TYPE, DEFAULT_MAX_KEYS, DEFAULT_REGION } from './config.ts'
@@ -59,6 +59,21 @@ import type { ErrorCode, ListEntry } from './xml.ts'
 function header(ctx: Ctx, name: string): string | undefined {
   const value = ctx.headers[name]
   return Array.isArray(value) ? value[0] : value
+}
+
+function withQueryParameters(handler: Handler, ...parameters: string[]): Handler {
+  return (ctx) => {
+    for (const name of ctx.query.keys()) {
+      if (
+        !parameters.includes(name) &&
+        !/^X-Amz-/i.test(name) &&
+        !['AWSAccessKeyId', 'Signature', 'Expires', '_run', '_tenant', 'x-id'].includes(name)
+      ) {
+        return s3Error(ctx, 'NotImplemented')
+      }
+    }
+    return handler(ctx)
+  }
 }
 
 function resource(bucket = '', key?: string): string {
@@ -119,6 +134,8 @@ function readBucket(ctx: Ctx): Reply {
   const bucket = bucketName(ctx)
   const blocked = bucketAccess(ctx, bucket, 'ListBucket')
   if (blocked !== null) return blocked
+  const operations = ['location', 'versioning', 'uploads'].filter((name) => ctx.query.has(name))
+  if (operations.length > 1) return s3Error(ctx, 'NotImplemented')
   if (ctx.query.has('location')) {
     const region = getBucket(ctx, bucket)?.region ?? DEFAULT_REGION
     return xmlReply('LocationConstraint', region === DEFAULT_REGION ? '' : region)
@@ -149,29 +166,39 @@ function listBucketObjects(ctx: Ctx, bucket: string): Reply {
   const startAfter = v2 ? ctx.query.get('start-after') : null
   const marker = v2 ? (startAfter ?? '') : (ctx.query.get('marker') ?? '')
   const maxKeys = queryInteger(ctx, 'max-keys', DEFAULT_MAX_KEYS, DEFAULT_MAX_KEYS)
-  const decodedToken = token === null ? null : Buffer.from(token, 'base64url')
+  const decodedToken = token === null ? null : Buffer.from(token, 'base64url').toString()
   if (
     maxKeys === null ||
-    (decodedToken !== null && (!token || decodedToken.toString('base64url') !== token))
+    (decodedToken !== null &&
+      (!/^[kp]./su.test(decodedToken) || Buffer.from(decodedToken).toString('base64url') !== token))
   ) {
     return s3Error(ctx, 'InvalidArgument')
   }
-  const after = decodedToken?.toString() ?? marker
+  const after = decodedToken?.slice(1) ?? marker
+  const afterPrefix = decodedToken?.startsWith('p') ?? false
   const entries: ListEntry[] = []
-  let last: string | undefined
+  let last: { name: string; rawKey: string; isPrefix: boolean } | undefined
   let truncated = false
   if (maxKeys > 0) {
     for (const row of listObjects(ctx, bucket, prefix)) {
+      if (
+        after !== '' &&
+        (compareKeys(row.key, after) <= 0 || (afterPrefix && row.key.startsWith(after)))
+      )
+        continue
       const delimiterIndex = delimiter ? row.key.indexOf(delimiter, prefix.length) : -1
       const name =
         delimiterIndex < 0 ? row.key : row.key.slice(0, delimiterIndex + delimiter.length)
-      if (name === last || (after !== '' && compareKeys(name, after) <= 0)) continue
+      if (name === last?.name) {
+        last.rawKey = row.key
+        continue
+      }
       if (entries.length === maxKeys) {
         truncated = true
         break
       }
       entries.push(delimiterIndex < 0 ? row : { prefix: name })
-      last = name
+      last = { name, rawKey: row.key, isPrefix: delimiterIndex >= 0 }
     }
   }
   return objectList({
@@ -187,7 +214,12 @@ function listBucketObjects(ctx: Ctx, bucket: string): Reply {
     marker,
     maxKeys,
     truncated,
-    ...(truncated && last !== undefined ? { nextMarker: last } : {}),
+    ...(truncated && last !== undefined
+      ? {
+          nextMarker: last.rawKey,
+          nextToken: Buffer.from((last.isPrefix ? 'p' : 'k') + last.name).toString('base64url'),
+        }
+      : {}),
   })
 }
 
@@ -322,8 +354,12 @@ function putBucketObject(ctx: Ctx): Reply {
   const blocked = bucketAccess(ctx, bucket, 'PutObject', key)
   if (blocked !== null) return blocked
   const uploadId = ctx.query.get('uploadId')
-  if (uploadId !== null) return uploadPart(ctx, bucket, key, uploadId)
   const copySource = header(ctx, 'x-amz-copy-source')
+  if (uploadId !== null) {
+    if (copySource !== undefined) return s3Error(ctx, 'NotImplemented')
+    return uploadPart(ctx, bucket, key, uploadId)
+  }
+  if (ctx.query.has('partNumber')) return s3Error(ctx, 'NotImplemented')
   if (copySource !== undefined) return copyObject(ctx, bucket, key, copySource)
   const condition = destinationCondition(ctx, bucket, key)
   if (condition !== null) return condition
@@ -334,28 +370,19 @@ function putBucketObject(ctx: Ctx): Reply {
   return { status: 200, headers: { ETag: quotedEtag(row.etag) } }
 }
 
-function decodeCopyPart(value: string): string {
-  try {
-    return decodeURIComponent(value)
-  } catch (error) {
-    if (error instanceof URIError) return value
-    throw error
-  }
-}
-
 function copyObject(ctx: Ctx, bucket: string, key: string, source: string): Reply {
   const path = source.replace(/^\//, '').split('?versionId=', 1)[0] ?? ''
   const separator = path.indexOf('/')
   if (separator < 1 || separator === path.length - 1) return s3Error(ctx, 'InvalidArgument')
-  const sourceBucket = decodeCopyPart(path.slice(0, separator))
-  const rawKey = path.slice(separator + 1)
-  const decodedKey = decodeCopyPart(rawKey)
-  const sourceKey =
-    rawKey !== decodedKey &&
-    getObjectEtag(ctx, sourceBucket, decodedKey) === null &&
-    getObjectEtag(ctx, sourceBucket, rawKey) !== null
-      ? rawKey
-      : decodedKey
+  let sourceBucket: string
+  let sourceKey: string
+  try {
+    sourceBucket = decodeURIComponent(path.slice(0, separator))
+    sourceKey = decodeURIComponent(path.slice(separator + 1))
+  } catch (error) {
+    if (error instanceof URIError) return s3Error(ctx, 'InvalidArgument')
+    throw error
+  }
 
   if (!allowed(ctx, 'GetObject', sourceBucket, sourceKey)) return s3Error(ctx, 'AccessDenied')
   if (getBucket(ctx, sourceBucket) === null) return s3Error(ctx, 'NoSuchBucket')
@@ -414,6 +441,7 @@ function postObject(ctx: Ctx): Reply {
   const blocked = bucketAccess(ctx, bucket, 'PutObject', key)
   if (blocked !== null) return blocked
   if (ctx.query.has('uploads')) {
+    if (ctx.query.has('uploadId')) return s3Error(ctx, 'NotImplemented')
     const { contentType, metadata } = objectHeaders(ctx)
     const { uploadId } = createUpload(ctx, bucket, key, contentType, metadata)
     return initiateResult(bucket, key, uploadId)
@@ -431,7 +459,7 @@ function postObject(ctx: Ctx): Reply {
   const condition = destinationCondition(ctx, bucket, key)
   if (condition !== null) return condition
   const row = completeUpload(ctx, bucket, uploadId, parts)
-  return row === null ? s3Error(ctx, 'InvalidPart') : completeResult(ctx, bucket, key, row.etag)
+  return typeof row === 'string' ? s3Error(ctx, row) : completeResult(ctx, bucket, key, row.etag)
 }
 
 function removeObject(ctx: Ctx): Reply {
@@ -460,21 +488,52 @@ function removeObject(ctx: Ctx): Reply {
 }
 
 export function s3Routes(): Route[] {
+  const read = withQueryParameters(
+    readBucket,
+    'location',
+    'versioning',
+    'uploads',
+    'prefix',
+    'delimiter',
+    'list-type',
+    'encoding-type',
+    'continuation-token',
+    'start-after',
+    'marker',
+    'max-keys',
+    'fetch-owner',
+    'key-marker',
+    'upload-id-marker',
+    'max-uploads',
+  )
+  const create = withQueryParameters(putBucket)
+  const remove = withQueryParameters(removeBucket)
+  const batchDelete = withQueryParameters(removeObjects, 'delete')
   return [
     route('GET', '/', listAll),
     route('HEAD', '/:bucket', headBucket),
     route('HEAD', '/:bucket/', headBucket),
-    route('GET', '/:bucket', readBucket),
-    route('GET', '/:bucket/', readBucket),
-    route('PUT', '/:bucket', putBucket, { write: true }),
-    route('PUT', '/:bucket/', putBucket, { write: true }),
-    route('DELETE', '/:bucket', removeBucket, { write: true }),
-    route('DELETE', '/:bucket/', removeBucket, { write: true }),
-    route('POST', '/:bucket', removeObjects, { write: true }),
-    route('POST', '/:bucket/', removeObjects, { write: true }),
-    route('GET', '/:bucket/*key', getBucketObject),
-    route('PUT', '/:bucket/*key', putBucketObject, { write: true }),
-    route('POST', '/:bucket/*key', postObject, { write: true }),
-    route('DELETE', '/:bucket/*key', removeObject, { write: true }),
+    route('GET', '/:bucket', read),
+    route('GET', '/:bucket/', read),
+    route('PUT', '/:bucket', create, { write: true }),
+    route('PUT', '/:bucket/', create, { write: true }),
+    route('DELETE', '/:bucket', remove, { write: true }),
+    route('DELETE', '/:bucket/', remove, { write: true }),
+    route('POST', '/:bucket', batchDelete, { write: true }),
+    route('POST', '/:bucket/', batchDelete, { write: true }),
+    route(
+      'GET',
+      '/:bucket/*key',
+      withQueryParameters(getBucketObject, 'uploadId', 'part-number-marker', 'max-parts'),
+    ),
+    route('PUT', '/:bucket/*key', withQueryParameters(putBucketObject, 'uploadId', 'partNumber'), {
+      write: true,
+    }),
+    route('POST', '/:bucket/*key', withQueryParameters(postObject, 'uploads', 'uploadId'), {
+      write: true,
+    }),
+    route('DELETE', '/:bucket/*key', withQueryParameters(removeObject, 'uploadId'), {
+      write: true,
+    }),
   ]
 }

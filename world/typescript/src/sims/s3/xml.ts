@@ -89,6 +89,7 @@ const ERRORS = {
     'Your previous request to create the named bucket succeeded and you already own it.',
   ],
   BucketNotEmpty: [409, 'The bucket you tried to delete is not empty'],
+  EntityTooSmall: [400, 'Your proposed upload is smaller than the minimum allowed object size.'],
   InvalidArgument: [400, 'Invalid Argument'],
   InvalidPart: [400, 'One or more of the specified parts could not be found'],
   InvalidPartOrder: [400, 'The list of parts was not in ascending order'],
@@ -97,6 +98,7 @@ const ERRORS = {
   NoSuchBucket: [404, 'The specified bucket does not exist'],
   NoSuchKey: [404, 'The specified key does not exist'],
   NoSuchUpload: [404, 'The specified multipart upload does not exist'],
+  NotImplemented: [501, 'The requested operation is not implemented'],
   PreconditionFailed: [412, 'At least one of the preconditions you specified did not hold'],
 } as const
 
@@ -244,6 +246,7 @@ export interface ObjectPage {
   startAfter: string | null
   marker: string
   nextMarker?: string
+  nextToken?: string
 }
 
 export function objectList(page: ObjectPage): Reply {
@@ -254,9 +257,7 @@ export function objectList(page: ObjectPage): Reply {
   const v2 = (): string =>
     tag('KeyCount', page.entries.length) +
     (page.token === null ? '' : tag('ContinuationToken', page.token)) +
-    (page.nextMarker === undefined
-      ? ''
-      : tag('NextContinuationToken', Buffer.from(page.nextMarker).toString('base64url'))) +
+    (page.nextToken === undefined ? '' : tag('NextContinuationToken', page.nextToken)) +
     (page.startAfter === null ? '' : tag('StartAfter', key(page.startAfter)))
   const rows = page.entries.map((row) =>
     'prefix' in row

@@ -327,12 +327,11 @@ class S3Service:
 
 
 class S3DeniedService:
-    """The bucket integ/server/s3_denied.py seeds, read as its reader.
+    """The simworld/s3 fixture bucket, read as its restricted reader.
 
-    The reader lists every key but is refused GetObject on one, which is
-    how a per-key 403 reaches a mount. The fake owns the bucket, so
-    nothing is created or removed here, and checks no signature, so any
-    secret stands in for the reader's.
+    The reader from integ/fixtures/s3/v1/policies.jsonl lists every key but
+    is refused GetObject on one, which is how a per-key 403 reaches a mount.
+    The fixture owns the bucket and accepts any secret for the reader.
     """
 
     def vfs(self, mount: dict) -> S3VFS:

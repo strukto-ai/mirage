@@ -264,6 +264,14 @@ async function copies({ client, Bucket, otherBucket }: Target): Promise<void> {
   assert.equal(await preserved.Body?.transformToString(), CONTENT)
   assert.equal(preserved.ContentType, CONTENT_TYPE)
   assert.deepEqual(preserved.Metadata, { sample: 'preserved' })
+  const percentKey = '100%41.txt'
+  const percentCopy = { Bucket, Key: 'percent-copy', CopySource: `${Bucket}/${percentKey}` }
+  await client.send(new PutObjectCommand({ Bucket, Key: percentKey, Body: 'literal key' }))
+  await rejects(client.send(new CopyObjectCommand(percentCopy)), 404, 'NoSuchKey')
+  await client.send(new PutObjectCommand({ Bucket, Key: '100A.txt', Body: 'decoded key' }))
+  await client.send(new CopyObjectCommand(percentCopy))
+  const decoded = await client.send(new GetObjectCommand(percentCopy))
+  assert.equal(await decoded.Body?.transformToString(), 'decoded key')
   const destination = { Bucket: otherBucket, Key: SPECIAL_KEY }
   const cross = await client.send(
     new CopyObjectCommand({
@@ -349,6 +357,20 @@ async function multipart({ client, Bucket }: Target): Promise<void> {
   const pending = await client.send(new CreateMultipartUploadCommand(key))
   assert(pending.UploadId)
   const aborted = { ...key, UploadId: pending.UploadId }
+  const smallParts = []
+  for (const PartNumber of [1, 2]) {
+    const { ETag } = await client.send(
+      new UploadPartCommand({ ...aborted, PartNumber, Body: second }),
+    )
+    smallParts.push({ PartNumber, ETag })
+  }
+  await rejects(
+    client.send(
+      new CompleteMultipartUploadCommand({ ...aborted, MultipartUpload: { Parts: smallParts } }),
+    ),
+    400,
+    'EntityTooSmall',
+  )
   assert.equal(
     (await client.send(new AbortMultipartUploadCommand(aborted))).$metadata.httpStatusCode,
     204,

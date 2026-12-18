@@ -16,6 +16,8 @@ import { createHash } from 'node:crypto'
 import { BYTES, all, bytes, exec, insert, one, remove, transaction } from '../../engine/index.ts'
 import type { Clock, Ctx } from '../../engine/index.ts'
 
+const MIN_PART_SIZE = 5 * 1024 * 1024
+
 interface Bucket {
   name: string
   region: string
@@ -300,14 +302,14 @@ export function completeUpload(
   bucket: string,
   uploadId: string,
   selected: SelectedPart[],
-): StoredObject | null {
+): StoredObject | 'InvalidPart' | 'EntityTooSmall' {
   return transaction(ctx.sql, () => {
     const upload = getUpload(ctx, bucket, uploadId)
-    if (upload === null) return null
+    if (upload === null) return 'InvalidPart'
 
     const digest = createHash('md5')
     const chunks: Uint8Array[] = []
-    for (const { partNumber, etag } of selected) {
+    for (const [index, { partNumber, etag }] of selected.entries()) {
       const part = one<{ content: Uint8Array; etag: string }>(
         ctx.sql,
         'SELECT content, etag FROM S3UploadPart WHERE ' + UPLOAD_ID + ' AND partNumber = ?',
@@ -316,7 +318,10 @@ export function completeUpload(
         uploadId,
         partNumber,
       )
-      if (part === null || part.etag !== etag) return null
+      if (part === null || part.etag !== etag) return 'InvalidPart'
+      if (index < selected.length - 1 && part.content.length < MIN_PART_SIZE) {
+        return 'EntityTooSmall'
+      }
       chunks.push(part.content)
       digest.update(Buffer.from(part.etag, 'hex'))
     }

@@ -128,6 +128,18 @@ async function objects(client: Client): Promise<void> {
   const range = await client.request('GET', OBJECT, 206, { Range: 'bytes=2-4' })
   assert.equal(range.body, 'cde')
   assert.equal(range.headers.get('content-range'), 'bytes 2-4/6')
+  assert.equal((await client.request('GET', OBJECT, 200, { Range: 'bytes=5-2' })).body, body)
+  for (const method of ['PUT', 'GET', 'POST', 'DELETE']) {
+    await client.error(method, OBJECT + '?tagging', 501, 'NotImplemented')
+    await client.error(method, BUCKET + '/?policy', 501, 'NotImplemented')
+  }
+  await client.error('PUT', BUCKET + '?versioning', 501, 'NotImplemented')
+  const presigned = await client.request(
+    'GET',
+    OBJECT + '?X-Amz-Signature=signature&AWSAccessKeyId=testing&Signature=signature&Expires=1',
+    200,
+  )
+  assert.equal(presigned.body, body)
   await client.error('GET', OBJECT, 416, 'InvalidRange', { Range: 'bytes=99-' })
   await client.error('PUT', OBJECT, 412, 'PreconditionFailed', { 'If-None-Match': '*' }, 'no')
   await client.error('PUT', OBJECT, 412, 'PreconditionFailed', { 'If-Match': '"wrong"' }, 'no')
@@ -185,6 +197,16 @@ async function listing(client: Client): Promise<void> {
   assert.match(v1, /<Marker>docs\/a<\/Marker>/)
   assert.match(v1, /<Key>docs\/b<\/Key>/)
   assert.doesNotMatch(v1, /<Key>docs\/a<\/Key>/)
+  for (const query of ['list-type=2&start-after=docs%2Fa', 'marker=docs%2Fa']) {
+    const page = (await client.request('GET', BUCKET + '?delimiter=%2F&' + query, 200)).body
+    assert.match(page, /<CommonPrefixes><Prefix>docs\/<\/Prefix><\/CommonPrefixes>/)
+    assert.match(page, /<Key>empty<\/Key>/)
+  }
+  const v1Page = (await client.request('GET', BUCKET + '?delimiter=%2F&max-keys=2', 200)).body
+  const marker = encodeURIComponent(tag(v1Page, 'NextMarker'))
+  const v1Next = (await client.request('GET', BUCKET + '?delimiter=%2F&marker=' + marker, 200)).body
+  assert.doesNotMatch(v1Next, /<Prefix>docs\/<\/Prefix>/)
+  assert.match(v1Next, /<Key>empty<\/Key>/)
   for (const prefix of ['%F4%8F%BF%BF', 'a%F4%8F%BF%BF']) {
     const scoped = (await client.request('GET', BUCKET + `?list-type=2&prefix=${prefix}`, 200)).body
     assert.equal([...scoped.matchAll(/<Key>/g)].length, 1)
@@ -203,9 +225,14 @@ async function mutations(client: Client): Promise<void> {
   })
   await client.error('PUT', copy, 404, 'NoSuchKey', { 'x-amz-copy-source': BUCKET + '/missing' })
   assert.equal((await client.request('GET', copy, 200)).body, 'abcdef')
-  await client.request('PUT', BUCKET + '/literal%2523', 200, {}, 'literal escape')
-  await client.request('PUT', copy, 200, { 'x-amz-copy-source': BUCKET + '/literal%23' })
-  assert.equal((await client.request('GET', copy, 200)).body, 'literal escape')
+  await client.request('PUT', BUCKET + '/encoded%23%2B', 200, {}, 'decoded key')
+  await client.request('PUT', copy, 200, {
+    'x-amz-copy-source': BUCKET + '/encoded%23%2B?versionId=null',
+  })
+  assert.equal((await client.request('GET', copy, 200)).body, 'decoded key')
+  await client.error('PUT', copy, 400, 'InvalidArgument', {
+    'x-amz-copy-source': BUCKET + '/malformed%ZZ',
+  })
   await client.request('PUT', copy, 200, source)
   await client.error('DELETE', copy, 412, 'PreconditionFailed', { 'If-Match': '"wrong"' })
   await client.request('DELETE', copy, 204, { 'If-Match': source['x-amz-copy-source-if-match'] })
@@ -245,6 +272,9 @@ async function multipart(client: Client): Promise<void> {
   const upload = path + '?uploadId=' + encodeURIComponent(id)
   assert.equal(tag((await client.request('GET', BUCKET + '?uploads', 200)).body, 'UploadId'), id)
   await client.error('PUT', path + '?uploadId=missing&partNumber=1', 404, 'NoSuchUpload', {}, 'a')
+  await client.error('PUT', upload + '&partNumber=1', 501, 'NotImplemented', {
+    'x-amz-copy-source': OBJECT,
+  })
   const first = await client.request('PUT', upload + '&partNumber=1', 200, {}, 'part one')
   const second = await client.request('PUT', upload + '&partNumber=2', 200, {}, 'part two')
   const part = (number: number, etag: string | null): string =>
@@ -271,18 +301,22 @@ async function multipart(client: Client): Promise<void> {
     { ...XML, 'If-None-Match': '*' },
     complete(parts),
   )
+  await client.error('POST', upload, 400, 'EntityTooSmall', XML, complete(parts))
+  assert.equal((await client.request('GET', path, 200)).body, 'original')
+  const largeBody = 'a'.repeat(5 * 1024 * 1024)
+  const large = await client.request('PUT', upload + '&partNumber=1', 200, {}, largeBody)
   const finished = await client.request(
     'POST',
     upload,
     200,
     { ...XML, 'If-Match': `"${md5('original')}"` },
-    complete(parts),
+    complete(part(1, large.headers.get('etag')) + part(2, second.headers.get('etag'))),
   )
-  const partHashes = Buffer.from(md5('part one') + md5('part two'), 'hex')
+  const partHashes = Buffer.from(md5(largeBody) + md5('part two'), 'hex')
   const etag = `"${createHash('md5').update(partHashes).digest('hex')}-2"`
   assert.equal(finished.headers.get('etag'), etag)
   const read = await client.request('GET', path, 200)
-  assert.equal(read.body, 'part onepart two')
+  assert.equal(read.body, largeBody + 'part two')
   assert.equal(read.headers.get('x-amz-meta-origin'), 'multipart')
   await client.error('GET', upload, 404, 'NoSuchUpload')
   const pending = tag((await client.request('POST', path + '?uploads', 200)).body, 'UploadId')

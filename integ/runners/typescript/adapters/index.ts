@@ -798,9 +798,9 @@ function deniedEnv(name: string): string {
   return value
 }
 
-// The bucket integ/server/s3_denied.py seeds, read as its reader: it lists
-// every key but is refused GetObject on one. The fake owns the bucket and
-// checks no signature, so any secret stands in for the reader's.
+// The reader from integ/fixtures/s3/v1/policies.jsonl lists every key in the
+// simworld/s3 fixture bucket but is refused GetObject on one. The fixture
+// owns the bucket and any secret stands in for the reader's.
 function openS3Denied(target: Target, options?: OpenOptions): Open {
   const build = (): MountMap => {
     const mounts: MountMap = {}
