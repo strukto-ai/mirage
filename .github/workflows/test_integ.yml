@@ -923,19 +923,6 @@ jobs:
           --health-start-interval 1s
           --health-timeout 5s
           --health-retries 5
-      nextcloud:
-        image: mirror.gcr.io/library/nextcloud:30-apache
-        ports:
-          - 8080:80
-        # The SQLite database and the files live in the data dir, and every
-        # write fsyncs there. The container dies with the job, so tmpfs loses
-        # nothing; uid 33 is the image's www-data.
-        options: --tmpfs /var/www/html/data:rw,uid=33,gid=33,mode=0770
-        env:
-          SQLITE_DATABASE: nextcloud
-          NEXTCLOUD_ADMIN_USER: admin
-          NEXTCLOUD_ADMIN_PASSWORD: admin123
-          NEXTCLOUD_TRUSTED_DOMAINS: localhost
     env:
       BATTERY_SLICE: ${{ matrix.slice }}/2
       REDIS_URL: redis://localhost:6379/0
@@ -944,7 +931,7 @@ jobs:
       S3_REGION: us-east-1
       AWS_ACCESS_KEY_ID: minio
       AWS_SECRET_ACCESS_KEY: minio123
-      NEXTCLOUD_URL: http://localhost:8080/remote.php/dav/files/admin/
+      NEXTCLOUD_URL: http://127.0.0.1:5119/remote.php/dav/files/admin/
       NEXTCLOUD_USERNAME: admin
       NEXTCLOUD_PASSWORD: admin123
     steps:
@@ -968,18 +955,22 @@ jobs:
         working-directory: typescript
         run: pnpm --filter @struktoai/mirage-core --filter @struktoai/mirage-node --filter @struktoai/mirage-browser --filter @struktoai/mirage-server build
 
-      - name: Wait for Nextcloud and tune it for the battery
-        uses: ./.github/actions/nextcloud-tune
-        # A composite step cannot carry timeout-minutes, so the bound goes on
-        # the caller, where it covers the whole action.
-        timeout-minutes: 10
-        with:
-          container-id: ${{ job.services.nextcloud.id }}
-          # Read from the job env the battery itself authenticates with, so
-          # the reset and the battery cannot disagree about the password.
-          admin-password: ${{ env.NEXTCLOUD_PASSWORD }}
+      - name: Start the Nextcloud simulator
+        working-directory: world/typescript
+        run: |
+          log=/tmp/nextcloud-sim.log
+          TMPDIR=/dev/shm nohup ./node_modules/.bin/tsx src/cli.ts serve nextcloud \
+            --port 5119 --fixture-root ../../integ/fixtures > "$log" 2>&1 &
+          pid=$!
+          for _ in $(seq 1 60); do
+            if grep -q '^NEXTCLOUD_URL=http://127[.]0[.]0[.]1:5119$' "$log"; then exit 0; fi
+            if ! kill -0 "$pid" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          cat "$log"
+          exit 1
 
-      # Each leg has its own Nextcloud. Run the browser and lifecycle
+      # Each leg has its own Nextcloud simulator. Run the browser and lifecycle
       # checks alongside one half and the office and PDF checks with the other.
       - name: Start the declarative battery on Nextcloud (background)
         run: |
@@ -1429,23 +1420,9 @@ jobs:
       fail-fast: false
       matrix:
         slice: [1, 2]
-    services:
-      nextcloud:
-        image: mirror.gcr.io/library/nextcloud:30-apache
-        ports:
-          - 8080:80
-        # The SQLite database and the files live in the data dir, and every
-        # write fsyncs there. The container dies with the job, so tmpfs loses
-        # nothing; uid 33 is the image's www-data.
-        options: --tmpfs /var/www/html/data:rw,uid=33,gid=33,mode=0770
-        env:
-          SQLITE_DATABASE: nextcloud
-          NEXTCLOUD_ADMIN_USER: admin
-          NEXTCLOUD_ADMIN_PASSWORD: admin123
-          NEXTCLOUD_TRUSTED_DOMAINS: localhost
     env:
       BATTERY_SLICE: ${{ matrix.slice }}/2
-      NEXTCLOUD_URL: http://localhost:8080/remote.php/dav/files/admin/
+      NEXTCLOUD_URL: http://127.0.0.1:5119/remote.php/dav/files/admin/
       NEXTCLOUD_USERNAME: admin
       NEXTCLOUD_PASSWORD: admin123
     steps:
@@ -1463,16 +1440,30 @@ jobs:
         working-directory: python
         run: uv sync --all-extras
 
-      - name: Wait for Nextcloud and tune it for the battery
-        uses: ./.github/actions/nextcloud-tune
-        # A composite step cannot carry timeout-minutes, so the bound goes on
-        # the caller, where it covers the whole action.
-        timeout-minutes: 10
+      - name: Set up Node and pnpm
+        uses: ./.github/actions/setup-node-pnpm
         with:
-          container-id: ${{ job.services.nextcloud.id }}
-          # Read from the job env the battery itself authenticates with, so
-          # the reset and the battery cannot disagree about the password.
-          admin-password: ${{ env.NEXTCLOUD_PASSWORD }}
+          node-version: '24'
+          build-wasm: 'false'
+
+      - name: Install dependencies for the Nextcloud simulator
+        working-directory: typescript
+        run: pnpm --filter @struktoai/simworld install --frozen-lockfile=false --ignore-scripts
+
+      - name: Start the Nextcloud simulator
+        working-directory: world/typescript
+        run: |
+          log=/tmp/nextcloud-sim.log
+          TMPDIR=/dev/shm nohup ./node_modules/.bin/tsx src/cli.ts serve nextcloud \
+            --port 5119 --fixture-root ../../integ/fixtures > "$log" 2>&1 &
+          pid=$!
+          for _ in $(seq 1 60); do
+            if grep -q '^NEXTCLOUD_URL=http://127[.]0[.]0[.]1:5119$' "$log"; then exit 0; fi
+            if ! kill -0 "$pid" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          cat "$log"
+          exit 1
 
       - name: Run declarative battery on nextcloud
         run: ./python/.venv/bin/python integ/runners/python/main.py --target nextcloud --suite nextcloud --slice "$BATTERY_SLICE" --strict
@@ -1632,6 +1623,10 @@ jobs:
           # Read from the job env the battery itself authenticates with, so
           # the reset and the battery cannot disagree about the password.
           admin-password: ${{ env.NEXTCLOUD_PASSWORD }}
+
+      - name: Nextcloud wire-conformance (real Docker vs simworld)
+        if: ${{ !cancelled() && matrix.slice == 1 }}
+        run: pnpm -C integ run nextcloud:conformance
 
       # The cross-host event cache cases read through an S3 mount.
       - name: Start MinIO for the event cache cases
@@ -2816,6 +2811,10 @@ jobs:
       - name: Assert the engine (run/tenant isolation, seeder, queue)
         working-directory: world/typescript
         run: pnpm run selftest engine
+
+      - name: Assert the nextcloud fake
+        working-directory: world/typescript
+        run: pnpm run selftest nextcloud --fixture-root ../../integ/fixtures
 
       # Same reason one fake down. Listing and search are HTTP surface with no
       # client inside mirage: the `hf` CLI has no `models ls` verb and a mount

@@ -144,6 +144,10 @@ class Mem0(ServiceConfig):
     service = "mem0"
 
 
+class Nextcloud(ServiceConfig):
+    service = "nextcloud"
+
+
 class Notion(ServiceConfig):
     service = "notion"
 

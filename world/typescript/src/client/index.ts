@@ -42,6 +42,7 @@ export {
   Linear,
   Mail,
   Mem0,
+  Nextcloud,
   Notion,
   OneDrive,
   OneNote,

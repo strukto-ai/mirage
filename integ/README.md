@@ -423,10 +423,11 @@ creates or removes it.
 ## Nextcloud contract and full runs
 
 The regular integration workflow runs `--target nextcloud --suite nextcloud`
-on both hosts. `ci/nextcloud.json` selects source directories, source files,
-or case IDs from the shared corpus, keeping its order and goldens. Every
-selector must match; unknown suites, empty selections and mismatched targets
-fail. The full command matrix still runs on RAM and disk.
+on both hosts against the Nextcloud simulator. `ci/nextcloud.json` selects
+source directories, source files, or case IDs from the shared corpus, keeping
+its order and goldens. Every selector must match; unknown suites, empty
+selections and mismatched targets fail. The full command matrix still runs on
+RAM and disk.
 
 The contract keeps all cross-mount and VFS cases and the file-operation
 families: reads, ranges, metadata, directory traversal, links, copy/move,
@@ -442,8 +443,10 @@ are omitted where later cases do not depend on them; functional removals and
 known shared-path dependencies remain. Cases still share ordered state, so
 selection changes must be checked against the live target on both hosts.
 
-`Nextcloud full` runs the entire Nextcloud corpus nightly, through its
-manual workflow entry point, and when its workflow or service tuning changes. Locally, omit `--suite nextcloud` to run the full
+The `integ-tidb-filesystem` job compares the simulator's WebDAV responses
+with the tuned Nextcloud container. `Nextcloud full` runs the entire Nextcloud
+corpus nightly, through its manual workflow entry point, and when its workflow
+or service tuning changes. Locally, omit `--suite nextcloud` to run the full
 target. The scheduled workflow keeps the real removal fence and existing
 30-minute job limit; it is not part of the PR gate.
 
@@ -512,7 +515,7 @@ A pull request runs only the jobs whose path filter matches a changed file;
 the filters live in that workflow's `changes` job, and `typescript-build`
 runs whenever a job that downloads the built packages does. The shared
 TypeScript shards use that build. `integ-ts` builds its own packages so it
-can start its long Nextcloud run early.
+can start its Nextcloud battery early.
 
 The bootstrap artifact carries both `dist` and `core/src/generated`, so
 consumers install dependencies without restoring the WebAssembly caches or
@@ -636,13 +639,13 @@ flowchart LR
     RT["python/** and typescript/**<br/>minus the runtime drop list<br/>integ/runtime, integ/fixtures/runtime,<br/>integ/tools/{code_mode,functions,mcp_stdio,script},<br/>integ/server/monty_remote"] --> runtime
     ts --> J2["integ-ts (2)"]
     battery --> J3["integ-shared-py (5) · integ-shared-ts (5)<br/>integ-shared-parity · integ-shell-coverage"]
-    battery & runtime --> SELF["integ-selftests and integ-facets with wandb<br/>one job: the self-tests, then the facets<br/>and the turbofan facets"]
+    battery & runtime --> SELF["integ-selftests and integ-facets with wandb<br/>one job: the self-tests, including Nextcloud,<br/>then the facets and the turbofan facets"]
     hosting & database --> HOST["integ-hosting<br/>interrupts: CPU · streams · disconnect · cancellation<br/>hosting: FastAPI · Fastify · Monty<br/>RAM · S3 · Redis · Slack<br/>python scenarios: metadata · lancedb · lifecycle · policy<br/>database: mongodb · postgres · chroma · qdrant on both hosts"]
     cloudflare --> CLOUDFLARE["integ-cloudflare<br/>two jobs, two workerd workers each:<br/>Drive with RAM · Drive folder with other targets"]
     NC["Nextcloud tuning and full workflow"] --> ts & battery
     SF["shared execution · backend source · storage cases<br/>runners · manifests · fakes · setup"] --> shared_full --> FULL["shared-full (Shared backends full)<br/>six targets × two hosts in three jobs · goldens · parity<br/>the shared shards skip these six"]
     battery -->|focused unless full| FULL
-    battery --> J4["integ-data<br/>integ-tidb-filesystem (2) with the event batteries"]
+    battery --> J4["integ-data (2): Nextcloud simulator<br/>integ-tidb-filesystem (2) with the event batteries<br/>and real Nextcloud conformance"]
     observability --> J6["integ-observability"]
     fuse --> J7["integ-fuse · integ-fuse-windows<br/>integ-fskit-macos"]
     runtime --> J8["integ-runtime (7 legs)<br/>integ-sandboxes: e2b · microsandbox · kubernetes"]
