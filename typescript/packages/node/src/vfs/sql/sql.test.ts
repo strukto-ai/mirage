@@ -28,7 +28,7 @@ import { materialize } from '@struktoai/mirage-core/io/types'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { recordingScope } from '@struktoai/mirage-core/observe/context'
 import { ops } from '@struktoai/mirage-core/test-utils'
-import { CapacityState, FileType, MountMode, PathSpec } from '@struktoai/mirage-core/types'
+import { CapacityState, FileType, Limit, MountMode, PathSpec } from '@struktoai/mirage-core/types'
 import { checkMutationContract } from '@struktoai/mirage-core/vfs/testing'
 import {
   SqlDialect,
@@ -878,6 +878,42 @@ it('applies the SQLite size limit before the grouped candidate cap', async () =>
     )
   } finally {
     await vfs.close()
+  }
+})
+
+// The store's one query scans every row under the scope, so it names the
+// excluded b.log and hands back its body; grep and rg still leave the file
+// out, and nothing reads it again.
+it('leaves the grouped answer for an excluded file unused', async () => {
+  const vfs = new SqlVFS()
+  const ws = new Workspace(
+    { '/work': [vfs, MountMode.WRITE, { '@all': new Limit({ exclude: ['*.log'] }) }] },
+    { mode: MountMode.WRITE },
+  )
+  try {
+    await ops(vfs).write(at('/a.txt'), enc.encode('needle\n'))
+    await ops(vfs).write(at('/b.log'), enc.encode('needle\n'))
+    for (const line of ['grep -r needle /work', 'rg needle /work']) {
+      const queries = vi.spyOn(vfs.accessor, 'query')
+      const read = vi.spyOn(vfs, 'read')
+      const result = await ws.shell(line)
+      expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+        0,
+        '/work/a.txt:needle\n',
+        '',
+      ])
+      const searches = queries.mock.calls.filter(([sql]) => sql.includes('WITH RECURSIVE scope'))
+      expect(searches).toHaveLength(1)
+      expect(read).not.toHaveBeenCalled()
+      queries.mockRestore()
+      read.mockRestore()
+      const [sql, params] = searches[0] ?? []
+      if (sql === undefined) throw new Error('no grouped search')
+      const rows = await vfs.accessor.query(sql, params)
+      expect(new Set(rows.map((row) => String(row.rel)))).toEqual(new Set(['a.txt', 'b.log']))
+    }
+  } finally {
+    await ws.close()
   }
 })
 

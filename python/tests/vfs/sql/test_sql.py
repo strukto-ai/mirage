@@ -42,6 +42,7 @@ from mirage.types import (
     FileEntry,
     FileSearchQuery,
     FileType,
+    Limit,
     MountMode,
     PathSpec,
 )
@@ -577,6 +578,45 @@ async def test_grouped_sql_search_applies_size_before_candidate_cap() -> None:
         }
     finally:
         await vfs.close()
+
+
+@pytest.mark.asyncio
+async def test_grouped_sql_search_leaves_its_answer_for_an_excluded_file_unused():
+    # The store's one query scans every row under the scope, so it names
+    # the excluded b.log and hands back its body; grep and rg still leave
+    # the file out, and nothing reads it again.
+    vfs = SqlVFS()
+    ws = Workspace(
+        {"/work": (vfs, MountMode.WRITE, {"@all": Limit(exclude=("*.log",))})},
+        mode=MountMode.WRITE,
+    )
+    try:
+        await vfs.write(at("/a.txt"), b"needle\n")
+        await vfs.write(at("/b.log"), b"needle\n")
+        for line in ("grep -r needle /work", "rg needle /work"):
+            with (
+                patch.object(
+                    vfs.accessor, "query", wraps=vfs.accessor.query
+                ) as queries,
+                patch.object(vfs, "read", wraps=vfs.read) as read,
+            ):
+                result = await ws.shell(line)
+                assert (result.exit_code, result.stdout, result.stderr) == (
+                    0,
+                    b"/work/a.txt:needle\n",
+                    None,
+                ), line
+                searches = [
+                    c
+                    for c in queries.call_args_list
+                    if "WITH RECURSIVE scope" in c[0][0]
+                ]
+                assert len(searches) == 1, line
+                read.assert_not_called()
+            rows = await vfs.accessor.query(*searches[0][0])
+            assert {str(row["rel"]) for row in rows} == {"a.txt", "b.log"}
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio
