@@ -236,6 +236,21 @@ export function rowsOf(count: number): string {
     FROM fs_data WHERE ${files} ORDER BY ino, chunk_index`
 }
 
+/** How many entries a batch of folders holds directly, counted no further
+ * than the last parameter. */
+export function childCountOf(count: number): string {
+  const slots = Array<string>(count).fill('?').join(', ')
+  return `SELECT COUNT(*) AS n FROM (SELECT 1 AS hit FROM fs_dentry
+    WHERE parent_ino IN (${slots}) LIMIT ?) capped`
+}
+
+/** The folders a batch of folders holds directly, by inode. */
+export function foldersOf(count: number): string {
+  const slots = Array<string>(count).fill('?').join(', ')
+  return `SELECT d.ino FROM fs_dentry d JOIN fs_inode i ON i.ino = d.ino
+    WHERE d.parent_ino IN (${slots}) AND i.mode = ${String(DIR)}`
+}
+
 /** Direct children of a bounded batch of parents, with their inode rows. */
 export function childrenOf(count: number): string {
   const slots = Array<string>(count).fill('?').join(', ')

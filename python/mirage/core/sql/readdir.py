@@ -15,7 +15,13 @@
 from collections import deque
 
 from mirage.accessor.sql import SqlAccessor
-from mirage.core.sql.constants import SQL, TREE_ENTRY_BYTES, children_of
+from mirage.core.sql.constants import (
+    SQL,
+    TREE_ENTRY_BYTES,
+    child_count_of,
+    children_of,
+    folders_of,
+)
 from mirage.core.sql.inode import (
     Inode,
     SyncAttr,
@@ -116,12 +122,35 @@ async def tree(
     return _tree_stats(_under(w.p), entries, attrs)
 
 
+async def _exceeds(accessor: SqlAccessor, root: Inode, limit: int) -> bool:
+    """Whether a folder holds more than ``limit`` entries below it. Each
+    batch of folders is counted, and only its folders are read, so a
+    subtree the walk goes on to list a level at a time is not read whole
+    first."""
+    pending = deque([root.ino])
+    seen = 0
+    while pending:
+        batch = [pending.popleft() for _ in range(min(len(pending), 64))]
+        counted = await accessor.query(
+            child_count_of(len(batch)), (*batch, limit - seen + 1)
+        )
+        seen += int(counted[0]["n"] or 0) if counted else 0
+        if seen > limit:
+            return True
+        rows = await accessor.query(folders_of(len(batch)), tuple(batch))
+        pending.extend(int(row["ino"] or 0) for row in rows)
+    return False
+
+
 async def _bounded_tree(
     accessor: SqlAccessor, root: Inode, prefix: str, limit: int
 ) -> dict[str, FileStat] | None:
     """Fetch only direct names in indexed batches. A wide directory never
     fills a recursive SQL queue, and deep relative paths count against room
-    before they enter the snapshot."""
+    before they enter the snapshot. A subtree past ``limit`` is declined
+    before any of its rows are read."""
+    if await _exceeds(accessor, root, limit):
+        return None
     pending = deque([(root.ino, "")])
     entries: list[tuple[str, Inode]] = []
     used = 0

@@ -338,6 +338,37 @@ async def test_subtree_limit_declines_instead_of_returning_a_partial_tree(
     ]
 
 
+# The walk lists a declined subtree a level at a time, so the decline
+# reads none of its rows first: it counts the subtree, a batch of folders
+# a turn.
+@pytest.mark.asyncio
+async def test_subtree_limit_declines_before_reading_rows(vfs: SqlVFS):
+    await vfs.mkdir(at("/folder"))
+    await vfs.mkdir(at("/folder/sub"))
+    for name in ("a", "b", "sub/c", "sub/d"):
+        await vfs.write(at(f"/folder/{name}"), name.encode())
+    asked: list[str] = []
+    query = vfs.accessor.query
+
+    async def recorded(
+        sql: str, params: Sequence[SqlValue] = ()
+    ) -> list[SqlRow]:
+        asked.append(sql)
+        return await query(sql, params)
+
+    with patch.object(vfs.accessor, "query", recorded):
+        assert await vfs.read_tree(at("/folder"), limit=4) is None
+    assert any("SELECT COUNT(*) AS n FROM" in sql for sql in asked)
+    assert not any("SELECT d.parent_ino, d.name" in sql for sql in asked)
+    assert list(await vfs.read_tree(at("/folder"), limit=5) or {}) == [
+        "a",
+        "b",
+        "sub",
+        "sub/c",
+        "sub/d",
+    ]
+
+
 @pytest.mark.asyncio
 async def test_search_keeps_chunk_edge_matches_and_bom_files(vfs: SqlVFS):
     await vfs.mkdir(at("/src"))

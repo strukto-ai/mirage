@@ -244,6 +244,21 @@ def rows_of(count: int) -> str:
     FROM fs_data WHERE {files} ORDER BY ino, chunk_index"""
 
 
+def child_count_of(count: int) -> str:
+    """How many entries a batch of folders holds directly, counted no
+    further than the last parameter."""
+    slots = ", ".join("?" for _ in range(count))
+    return f"""SELECT COUNT(*) AS n FROM (SELECT 1 AS hit FROM fs_dentry
+    WHERE parent_ino IN ({slots}) LIMIT ?) capped"""
+
+
+def folders_of(count: int) -> str:
+    """The folders a batch of folders holds directly, by inode."""
+    slots = ", ".join("?" for _ in range(count))
+    return f"""SELECT d.ino FROM fs_dentry d JOIN fs_inode i ON i.ino = d.ino
+    WHERE d.parent_ino IN ({slots}) AND i.mode = {DIR}"""
+
+
 def children_of(count: int) -> str:
     """Direct children of a bounded batch of parents, with their inode rows."""
     slots = ", ".join("?" for _ in range(count))

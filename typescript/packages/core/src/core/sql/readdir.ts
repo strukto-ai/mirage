@@ -16,7 +16,7 @@ import type { SqlAccessor } from '../../accessor/sql.ts'
 import { memoryRoom } from '../../io/memory.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
-import { SQL, TREE_ENTRY_BYTES, childrenOf } from './constants.ts'
+import { SQL, TREE_ENTRY_BYTES, childCountOf, childrenOf, foldersOf } from './constants.ts'
 import {
   inodeOf,
   inodeStat,
@@ -108,12 +108,35 @@ export async function tree(
   return treeStats(under(w.p), entries, attrs)
 }
 
+/**
+ * Whether a folder holds more than `limit` entries below it. Each batch of
+ * folders is counted, and only its folders are read, so a subtree the walk
+ * goes on to list a level at a time is not read whole first. Mirrors
+ * Python's `_exceeds`.
+ */
+async function exceeds(accessor: SqlAccessor, root: Inode, limit: number): Promise<boolean> {
+  const pending = [root.ino]
+  let seen = 0
+  for (let start = 0; start < pending.length;) {
+    const batch = pending.slice(start, start + 64)
+    start += batch.length
+    const [counted] = await accessor.query(childCountOf(batch.length), [...batch, limit - seen + 1])
+    seen += Number(counted?.n ?? 0)
+    if (seen > limit) return true
+    for (const row of await accessor.query(foldersOf(batch.length), batch)) {
+      pending.push(Number(row.ino))
+    }
+  }
+  return false
+}
+
 async function boundedTree(
   accessor: SqlAccessor,
   root: Inode,
   prefix: string,
   limit: number,
 ): Promise<Map<string, FileStat> | null> {
+  if (await exceeds(accessor, root, limit)) return null
   const pending: [number, string][] = [[root.ino, '']]
   const entries: [string, Inode][] = []
   const encoder = new TextEncoder()

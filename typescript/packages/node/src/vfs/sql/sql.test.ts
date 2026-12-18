@@ -469,6 +469,23 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     expect(Array.from(tree?.keys() ?? [])).toEqual(['a', 'b'])
   })
 
+  // The walk lists a declined subtree a level at a time, so the decline reads
+  // none of its rows first: it counts the subtree, a batch of folders a turn.
+  it('declines a subtree past the limit before reading its rows', async () => {
+    await ops(vfs).mkdir(at('/folder'))
+    await ops(vfs).mkdir(at('/folder/sub'))
+    for (const name of ['a', 'b', 'sub/c', 'sub/d'])
+      await ops(vfs).write(at(`/folder/${name}`), enc.encode(name))
+    const query = vi.spyOn(vfs.accessor, 'query')
+    expect(await vfs.readTree(at('/folder'), { limit: 4 })).toBeNull()
+    const asked = query.mock.calls.map(([sql]) => sql)
+    expect(asked.some((sql) => sql.includes('SELECT COUNT(*) AS n FROM'))).toBe(true)
+    expect(asked.some((sql) => sql.includes('SELECT d.parent_ino, d.name'))).toBe(false)
+    query.mockClear()
+    const tree = await vfs.readTree(at('/folder'), { limit: 5 })
+    expect(Array.from(tree?.keys() ?? [])).toEqual(['a', 'b', 'sub', 'sub/c', 'sub/d'])
+  })
+
   it('retains denied file diagnostics and counts for files without matches in recursive grep', async () => {
     const ws = new Workspace({ '/work': vfs }, { mode: MountMode.WRITE })
     try {
