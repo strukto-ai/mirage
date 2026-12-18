@@ -14,11 +14,18 @@
 
 import pytest
 
+from mirage.commands.cli.mcp.types import MCPTool
 from mirage.runtime.errors import FunctionError
 from mirage.types import JsonValue
 from mirage.workspace.tools.declarations import declaration
 from mirage.workspace.tools.functions import ToolFunction, json_words
-from mirage.workspace.tools.search import catalog, definitions, rank, search
+from mirage.workspace.tools.search import (
+    catalog,
+    definitions,
+    listing,
+    rank,
+    search,
+)
 
 _QUERY = "query must contain 1 to 256 characters"
 _LIMIT = "limit must be an integer from 1 to 100"
@@ -164,6 +171,23 @@ def test_definitions_answers_each_match_as_its_mcp_definition() -> None:
             }
         ]
     }
+
+
+def test_a_definition_without_a_description_gets_an_empty_one() -> None:
+    schema: dict[str, JsonValue] = {"type": "object"}
+    tool = MCPTool(
+        "ship", "", schema, {}, {"name": "ship", "inputSchema": schema}
+    )
+    fn = ToolFunction(
+        "mcp__post__ship", ("post", "ship"), "", schema, json_words, tool=tool
+    )
+    entry = {
+        "name": "mcp__post__ship",
+        "inputSchema": {"type": "object"},
+        "description": "",
+    }
+    assert definitions({fn.name: fn}, {"query": "ship"}) == {"tools": [entry]}
+    assert listing({fn.name: fn}) == [entry]
 
 
 def _tool(name: str, description: str) -> ToolFunction:

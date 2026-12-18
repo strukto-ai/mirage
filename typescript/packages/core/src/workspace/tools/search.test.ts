@@ -16,7 +16,7 @@ import { expect, it } from 'vitest'
 import { FunctionError } from '../../runtime/errors.ts'
 import type { JsonValue } from '../../types.ts'
 import { declaration } from './declarations.ts'
-import { catalog, definitions, rank, search } from './search.ts'
+import { catalog, definitions, listing, rank, search } from './search.ts'
 import { ToolFunction, jsonWords } from './functions.ts'
 
 function order(verb: string, schema: Record<string, JsonValue> = { type: 'object' }): ToolFunction {
@@ -144,6 +144,20 @@ it('answers MCP definitions for a program that is not Codex JavaScript', () => {
   expect(definitions(new Map([['ship', tool]]), { query: 'parcel' })).toEqual({
     tools: [{ name: 'ship', description: 'Send a parcel.', inputSchema: { type: 'object' } }],
   })
+})
+
+it('gives a definition without a description an empty one', () => {
+  const tool = {
+    name: 'mcp__post__ship',
+    description: '',
+    inputSchema: { type: 'object' },
+    definition: { name: 'mcp__post__ship', inputSchema: { type: 'object' } },
+    words: ['post', 'ship'],
+  }
+  const entry = { name: 'mcp__post__ship', inputSchema: { type: 'object' }, description: '' }
+  const functions = new Map([[tool.name, tool]])
+  expect(definitions(functions, { query: 'ship' })).toEqual({ tools: [entry] })
+  expect(listing(functions)).toEqual([entry])
 })
 
 it('matches a singular query against a plural name', () => {

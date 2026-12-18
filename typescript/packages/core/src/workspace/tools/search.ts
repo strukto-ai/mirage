@@ -194,9 +194,10 @@ export function search(
 }
 
 function definition(fn: Operation): JsonValue {
-  return (
-    fn.definition ?? { name: fn.name, description: fn.description, inputSchema: fn.inputSchema }
-  )
+  if (fn.definition === undefined) {
+    return { name: fn.name, description: fn.description, inputSchema: fn.inputSchema }
+  }
+  return { ...fn.definition, description: fn.definition.description ?? fn.description }
 }
 
 /** Find tools for a program, each answered as its MCP definition. */
