@@ -29,6 +29,7 @@ from mirage.policy import (
     VfsContext,
     VfsResultContext,
 )
+from mirage.policy.mixin import SessionScopedMixin
 from mirage.policy.profile import (
     PathsBlock,
     ProfilePolicy,
@@ -2172,3 +2173,179 @@ async def pre_command(ctx):
     finally:
         for each in (ws, copied, restored):
             await each.close()
+
+
+class PickLines(Policy):
+    def __init__(self, *indices: int) -> None:
+        self.indices = indices
+        self.seen: list[bytes] = []
+
+    async def post_execute(self, ctx: ExecuteResultContext) -> None:
+        assert ctx.session is not None and ctx.vfs is not None
+        if ctx.select_lines:
+            ctx.select_lines(self.pick)
+
+    async def pick(self, output: bytes) -> tuple[int, ...]:
+        self.seen.append(output)
+        return self.indices
+
+
+@pytest.mark.asyncio
+async def test_terminal_selection_runs_after_caps_and_composes() -> None:
+    first, last = PickLines(1, 0), PickLines(0)
+    ws = Workspace({"/data": RAMVFS()}, policies=[first, CapLines(), last])
+    try:
+        result = await ws.shell("seq 3", record=False)
+        assert first.seen == [b"1\n2\n"]
+        assert last.seen == [b"2\n1\n"]
+        assert await result.stdout_str() == "2\n"
+        assert "output truncated" in await result.stderr_str()
+        assert result.exit_code == 0
+        assert ws.policies.remove(first) and ws.policies.remove(last)
+        assert await (await ws.shell("seq 3")).stdout_str() == "1\n2\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_selector_alone_filters_cross_mount_search_and_stream() -> None:
+    class LastMatch(Policy):
+        async def post_execute(self, ctx: ExecuteResultContext) -> None:
+            if ctx.select_lines and ctx.producer.command in {"rg", "grep"}:
+                ctx.select_lines(lambda out: [out.count(b"\n") - 1])
+
+    ws = Workspace({"/a": RAMVFS(), "/b": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.vfs.write("/a/one", b"match\n")
+        await ws.vfs.write("/b/two", b"match\n")
+        for command in ("rg -l match /a /b", "grep -rl match /a /b"):
+            native = await (await ws.shell(command)).materialize_stdout()
+            assert len(native.splitlines()) == 2
+            policy = LastMatch()
+            ws.policies.add(policy)
+            assert ws.policies.wants("post_execute")
+            async with await ws.shell(command, stream=True) as execution:
+                data = b"".join(
+                    [event.data async for event in execution.events]
+                )
+                result = await execution.wait()
+            assert data == native.splitlines(keepends=True)[-1]
+            assert result.exit_code == 0
+            assert ws.policies.remove(policy)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_selector_does_not_change_shell_data_flow() -> None:
+    policy = PickLines(1)
+    ws = Workspace(
+        {"/data": RAMVFS()}, mode=MountMode.WRITE, policies=[policy]
+    )
+    try:
+        for line, expected in [
+            ("seq 3 | head -2", b"1\n2\n"),
+            ("seq 3 | cat", b"1\n2\n3\n"),
+            ("seq 2; seq 1", b"1\n2\n1\n"),
+            ('echo "$(seq 2)"', b"1\n2\n"),
+            ("seq 3 > /data/out", b""),
+            ("cat < /data/out", b"1\n2\n3\n"),
+            ("seq 3 2> /data/err", b"1\n2\n3\n"),
+            ("printf xyz", b"xyz"),
+            ("printf 'a\\0b\\n'", b"a\0b\n"),
+        ]:
+            result = await ws.shell(line)
+            assert result.exit_code == 0
+            assert await result.materialize_stdout() == expected
+        assert await ws.vfs.read("/data/out", raw=True) == b"1\n2\n3\n"
+        assert not policy.seen
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gate", [Boom(), CapBytesHard()])
+async def test_selector_never_receives_a_refused_result(gate: Policy) -> None:
+    policy = PickLines(0)
+    ws = Workspace({"/data": RAMVFS()}, policies=[policy, gate])
+    try:
+        result = await ws.shell("seq 4")
+        assert result.exit_code != 0 and not policy.seen
+        assert await result.materialize_stdout() == b""
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("order", [(-1,), (3,), (0, 0), (True,)])
+async def test_invalid_line_selection_fails_closed(
+    order: tuple[int, ...],
+) -> None:
+    ws = Workspace({"/data": RAMVFS()}, policies=[PickLines(*order)])
+    try:
+        result = await ws.shell("seq 3")
+        assert result.exit_code == 126
+        assert await result.materialize_stdout() == b""
+        assert result.decision and result.decision.kind == "failed"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_empty_selection_suppresses_only_stdout() -> None:
+    policy = PickLines()
+    ws = Workspace({"/data": RAMVFS()}, policies=[policy, CapLines()])
+    try:
+        result = await ws.shell("seq 3")
+        assert result.exit_code == 0
+        assert await result.materialize_stdout() == b""
+        assert "output truncated" in await result.stderr_str()
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_line_selection_obeys_session_scope_even_with_other_post_hooks() -> (
+    None
+):
+    class Scoped(PickLines, SessionScopedMixin):
+        async def wants_for(self, method: str, session_id: str) -> bool:
+            return method == "post_execute" and session_id == "agent"
+
+    selector = Scoped(1)
+    ws = Workspace({"/data": RAMVFS()}, policies=[selector])
+    try:
+        ws.create_session("agent")
+        assert ws.policies.wants("post_execute")
+        assert await ws.policies.wants_for("post_execute", "agent")
+        assert not await ws.policies.wants_for(
+            "post_execute", ws.default_session_id
+        )
+        assert (
+            await (await ws.shell("seq 3", session_id="agent")).stdout_str()
+            == "2\n"
+        )
+        ws.policies.add(CapLines())
+        assert await (await ws.shell("seq 3")).stdout_str() == "1\n2\n"
+        assert selector.seen == [b"1\n2\n3\n"]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_selection_uses_only_lf_and_never_enters_script_context() -> (
+    None
+):
+    class Select(Policy):
+        async def post_execute(self, ctx: ExecuteResultContext) -> None:
+            assert "select_lines" not in script_context(ctx)
+            if ctx.select_lines:
+                ctx.select_lines(lambda _: None)
+                ctx.select_lines(lambda _: [1, 0])
+
+    ws = Workspace({"/data": RAMVFS()}, policies=[Select()])
+    try:
+        result = await ws.shell(r"printf 'a\r\nb\vc\n'")
+        assert await result.materialize_stdout() == b"b\vc\na\r\n"
+    finally:
+        await ws.close()

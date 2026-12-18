@@ -81,3 +81,51 @@ const firstHundredLines: Policy = {
 A longer output stops at 100 lines, and stderr says
 `output truncated at limit (100 lines); ...`. A Deny here drops the
 output: exit 126 and a decision record.
+
+### Select terminal lines
+
+A host policy can register a callback in `post_execute` to reorder or
+reduce a successful command's output. For example, an agent that asks for
+a list of matching files can see the most relevant files first. A search
+index or a model can pick positions asynchronously.
+
+This example returns the last matching path for a standalone `rg -l`
+command. It counts LF bytes so it keeps the original spelling of the path.
+
+<CodeGroup>
+
+```python Python
+from mirage.policy import ExecuteResultContext, Policy
+
+class LastMatch(Policy):
+    async def post_execute(self, ctx: ExecuteResultContext) -> None:
+        if ctx.select_lines and ctx.line == "rg -l incident /data":
+            ctx.select_lines(lambda output: [output.count(b"\n") - 1])
+```
+
+```typescript TypeScript
+const lastMatch: Policy = {
+  postExecute(ctx) {
+    if (ctx.line === 'rg -l incident /data') {
+      ctx.selectLines?.(output => [output.reduce((n, b) => n + Number(b === 10), 0) - 1])
+    }
+    return null
+  },
+}
+```
+
+</CodeGroup>
+
+Mirage resolves approvals and applies the tightest output limits before
+running the callbacks. Use the callback argument for ranking. The earlier
+`ctx.output` can still contain data that a later policy will withhold.
+
+Return distinct zero-based positions in display order. Return an empty
+list to suppress stdout, or `None` in Python and `null` in TypeScript to
+keep the current order. Mirage copies the original lines and their line
+endings. The next callback sees only the remaining lines. An invalid
+position or callback error drops stdout and returns status 126.
+
+The callback runs only on complete, LF-terminated terminal output without
+NUL bytes. It skips failed commands, pipelines, redirects and command
+substitutions. Policy scripts cannot register callbacks.

@@ -17,8 +17,9 @@ import logging
 
 import pytest
 
-from mirage import RAMVFS, MountMode, Workspace
+from mirage import RAMVFS, MountMode, Policy, Workspace
 from mirage.io.types import materialize
+from mirage.policy import ExecuteResultContext
 from mirage.runtime.base import Runtime
 from mirage.runtime.mixin import LineExecutorMixin
 from mirage.runtime.python.base import PythonRuntime
@@ -293,5 +294,29 @@ async def test_a_capture_is_logged_only_while_no_route_policy_can_reach_it(
             "machine 'a' runs 'python' only when a route names it: "
             "'box', listed before it, takes it"
         )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("position", [0, 1])
+async def test_select_lines_on_a_whole_line_runtime(position: int) -> None:
+    class Choose(Policy):
+        async def post_execute(self, ctx: ExecuteResultContext) -> None:
+            if ctx.select_lines:
+                ctx.select_lines(lambda _: [position])
+
+    ws = workspace(Box("box", "python3"))
+    try:
+        ws.policies.add(Choose())
+        code, stdout, stderr = await python3(ws)
+        if position == 0:
+            assert (code, stdout, stderr) == (0, b"box\n", b"")
+        else:
+            assert (code, stdout, stderr) == (
+                126,
+                b"",
+                b"python3: Permission denied\n",
+            )
     finally:
         await ws.close()

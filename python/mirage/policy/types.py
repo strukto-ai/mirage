@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, ClassVar, Literal, NoReturn, Protocol, TypeVar
@@ -1263,6 +1263,11 @@ class NetworkResultContext(NetworkContext):
     ended: NetworkEnd = "closed"
 
 
+LineSelector = Callable[
+    [bytes], Sequence[int] | None | Awaitable[Sequence[int] | None]
+]
+
+
 @dataclass(frozen=True, slots=True)
 class ExecuteResultContext(RouteContext):
     """One finished line, as post_execute methods see it: what
@@ -1282,12 +1287,18 @@ class ExecuteResultContext(RouteContext):
             line's execution tree (``ExecutionNode.to_dict``): a leaf
             per command with its exit code, stderr and op records,
             under the operators that joined them.
+        select_lines (Callable | None): register a host callback for the
+            bounded terminal output of this command. Unavailable for
+            other output destinations. Only LF separates lines.
     """
 
     producer: Producer = Producer(command="")
     exit_code: int = 0
     output: bytes = b""
     results: dict[str, Any] = field(default_factory=dict)
+    select_lines: Callable[[LineSelector], None] | None = field(
+        default=None, compare=False, repr=False
+    )
 
 
 @dataclass(frozen=True, slots=True)

@@ -236,6 +236,21 @@ class Box extends Runtime implements LineExecutorMixin {
   }
 }
 
+it('selects terminal lines after a whole-line runtime finishes', async () => {
+  const ws = workspace(new Box('box', 'python3'))
+  try {
+    ws.policies.add({
+      postExecute(ctx) {
+        ctx.selectLines?.(() => [])
+        return null
+      },
+    })
+    expect(await python3(ws)).toEqual([0, '', ''])
+  } finally {
+    await ws.close()
+  }
+})
+
 describe('addMachine', () => {
   it.each([
     [() => [new Engine('a')], () => [new Box('b1'), new Box('b2')], ['b1', 'b2', 'a']],

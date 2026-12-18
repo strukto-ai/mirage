@@ -22,6 +22,7 @@ from typing import Any, TypeVar, overload
 
 from mirage.commands.spec import SPECS, parse_command, parse_to_kwargs
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.spec.types import WordKind
 from mirage.commands.spec.usage import operand_exit_code
 from mirage.context.session_context import (
     Caller,
@@ -59,6 +60,7 @@ from mirage.policy.types import (
     Deny,
     DryRun,
     ExecuteResultContext,
+    LineSelector,
     NetworkContext,
     NetworkResultContext,
     Outcome,
@@ -787,6 +789,69 @@ def settled(
     return compose_settled(answers, "settled")
 
 
+class LineSelection:
+    """Collect host callbacks for one terminal result."""
+
+    def __init__(self) -> None:
+        self._selectors: list[LineSelector] = []
+
+    @staticmethod
+    def for_result(ctx: ExecuteResultContext) -> "LineSelection | None":
+        if (
+            ctx.exit_code
+            or len(ctx.commands) != 1
+            or "command" not in ctx.results
+            or ctx.producer.command != ctx.commands[0].command
+            or any(w.kind is WordKind.REDIRECT for w in ctx.commands[0].words)
+        ):
+            return None
+        return LineSelection()
+
+    def register(self, select: LineSelector) -> None:
+        self._selectors.append(select)
+
+    async def apply(self, output: bytes) -> bytes | Deny:
+        """Return only original lines, in the order the host chose."""
+        if (
+            not self._selectors
+            or not output.endswith(b"\n")
+            or b"\0" in output
+        ):
+            return output
+        token = set_explaining(DryRun.DECIDING)
+        try:
+            for select in tuple(self._selectors):
+                order = select(output)
+                if inspect.isawaitable(order):
+                    order = await order
+                if order is None:
+                    continue
+                if not isinstance(order, Sequence) or isinstance(
+                    order, (str, bytes, bytearray)
+                ):
+                    raise TypeError("expected a sequence of line positions")
+                indices = tuple(order)
+                if not indices:
+                    return b""
+                parts = output.split(b"\n")
+                if any(
+                    type(i) is not int or not 0 <= i < len(parts) - 1
+                    for i in indices
+                ) or len(set(indices)) != len(indices):
+                    raise ValueError("expected distinct output line indices")
+                output = b"\n".join(parts[i] for i in indices) + b"\n"
+        except Exception as exc:
+            logger.error(
+                "post_execute line selection failed (%s)", type(exc).__name__
+            )
+            return Deny(
+                "line selection failed", policy="post_execute", failed=True
+            )
+        finally:
+            reset_caller(token)
+        return output
+
+
 class Policies:
     """Ordered policies; at every method the first Deny wins, and every
     Ask is put to the host.
@@ -1081,7 +1146,14 @@ class Policies:
             if token is None:
                 token = set_explaining(DryRun.DECIDING)
             try:
-                answered = getattr(policy, method)(ctx)
+                if (
+                    isinstance(ctx, ExecuteResultContext)
+                    and isinstance(policy, SessionScopedMixin)
+                    and not await policy.wants_for(method, ctx.session_id)
+                ):
+                    answered = None
+                else:
+                    answered = getattr(policy, method)(ctx)
                 if inspect.isawaitable(answered):
                     answered = await answered
             except Exception as exc:

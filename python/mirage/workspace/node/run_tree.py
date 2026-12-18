@@ -24,6 +24,7 @@ from mirage.io import IOResult
 from mirage.io.stream import materialize
 from mirage.policy import (
     ExecuteResultContext,
+    LineSelection,
     decision_of,
     post_execute_gate,
     render_deny,
@@ -188,20 +189,33 @@ async def run_command_tree(
     # is claimed on the line's hand-off as a pre_execute one is.
     refused, bound = None, None
     producer = io.producer or Producer(command="")
+    selection = None
     if route is not None:
         stdout = await materialize(stdout)
-        refused, bound = await post_execute_gate(
-            registry.policies,
-            ExecuteResultContext(
-                **{f.name: getattr(route, f.name) for f in fields(route)},
-                producer=producer,
-                exit_code=io.exit_code,
-                output=stdout or b"",
-                results=exec_node.to_dict(),
-            ),
-            claimant_for(ast, handed),
-            cancel,
+        result = ExecuteResultContext(
+            **{f.name: getattr(route, f.name) for f in fields(route)},
+            producer=producer,
+            exit_code=io.exit_code,
+            output=stdout or b"",
+            results=exec_node.to_dict(),
         )
+        if screen and session.terminal_output and not command_substitution:
+            selection = LineSelection.for_result(result)
+            if selection:
+                result = replace(result, select_lines=selection.register)
+        refused, bound = await post_execute_gate(
+            registry.policies, result, claimant_for(ast, handed), cancel
+        )
+    if refused is None:
+        stdout, io.stderr, io.exit_code = await guard_output(
+            stdout, io.stderr, io.exit_code, bound
+        )
+        if selection and not io.exit_code and isinstance(stdout, bytes):
+            selected = await selection.apply(stdout)
+            if isinstance(selected, bytes):
+                stdout = selected
+            else:
+                refused = selected
     if refused is not None:
         existing = await materialize(io.stderr) if io.stderr else b""
         subject = producer.command or "line"
@@ -214,9 +228,6 @@ async def run_command_tree(
             screen.put_back(b"", io.stderr)
             io.stderr = None
         return io, exec_node
-    stdout, io.stderr, io.exit_code = await guard_output(
-        stdout, io.stderr, io.exit_code, bound
-    )
     if screen is not None:
         screen.put_back(
             await materialize(stdout),

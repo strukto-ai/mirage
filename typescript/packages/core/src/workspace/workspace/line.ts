@@ -22,6 +22,7 @@ import { materialize } from '../../io/types.ts'
 import { LINE_NAME } from '../../policy/builtin/output_cap.ts'
 import {
   type Claimant,
+  LineSelection,
   postExecuteGate,
   decisionOf,
   renderDeny,
@@ -32,7 +33,7 @@ import type { Runtime } from '../../runtime/base.ts'
 import type { LineExecutorMixin } from '../../runtime/mixin.ts'
 import type { OutputFn, RunResult } from '../../runtime/types.ts'
 import { encodeText } from '../../shell/bytes.ts'
-import { Channel, type JobConsole } from '../../shell/console/index.ts'
+import { Channel, type JobConsole, Terminal } from '../../shell/console/index.ts'
 import { TIMEOUT_STATUS } from '../../shell/constants.ts'
 import { Limit, PathSpec } from '../../types.ts'
 import { makeAbortError } from '../../utils/abort.ts'
@@ -162,37 +163,53 @@ export async function runWholeLine(
       decision: null,
     }
   }
-  const [refused, bound] = await postExecuteGate(
+  const judged = {
+    ...route,
+    producer,
+    exitCode: io.exitCode,
+    output: data,
+    results: new ExecutionNode({ command, stderr, exitCode: io.exitCode }).toDict(),
+  }
+  const selection =
+    session.terminalOutput && sink instanceof Terminal && sink.reader === null
+      ? LineSelection.forResult(judged)
+      : null
+  const [decision, bound] = await postExecuteGate(
     registry.policies,
-    {
-      ...route,
-      producer,
-      exitCode: io.exitCode,
-      output: data,
-      results: new ExecutionNode({ command, stderr, exitCode: io.exitCode }).toDict(),
-    },
+    selection === null
+      ? judged
+      : { ...judged, output: new Uint8Array(data), selectLines: selection.register },
     claimant,
     signal,
   )
-  if (refused !== null) {
-    const [denyBytes, exitCode] = renderDeny(name, refused)
-    return {
-      stdout: new Uint8Array(),
-      stderr: concat([stderr, denyBytes]),
-      exitCode,
-      decision: decisionOf(refused),
+  let refused = decision
+  let errors = stderr
+  if (refused === null) {
+    const [capped, cappedErr, cappedCode] = await guardOutput(
+      data,
+      stderr.length > 0 ? stderr : null,
+      io.exitCode,
+      Limit.aggr([session.terminalOutput ? guard : null, bound]),
+    )
+    data = capped !== null ? await materialize(capped) : new Uint8Array()
+    const err = cappedErr !== null ? await materialize(cappedErr) : null
+    if (selection !== null && cappedCode === 0 && data.length > 0) {
+      const selected = await selection.apply(data)
+      if (selected instanceof Uint8Array) data = selected
+      else {
+        refused = selected
+        errors = err ?? new Uint8Array()
+      }
+    }
+    if (refused === null) {
+      return { stdout: data, stderr: err, exitCode: cappedCode, decision: null }
     }
   }
-  const [capped, cappedErr, cappedCode] = await guardOutput(
-    data,
-    stderr.length > 0 ? stderr : null,
-    io.exitCode,
-    Limit.aggr([session.terminalOutput ? guard : null, bound]),
-  )
+  const [denyBytes, exitCode] = renderDeny(name, refused)
   return {
-    stdout: capped !== null ? await materialize(capped) : new Uint8Array(),
-    stderr: cappedErr !== null ? await materialize(cappedErr) : null,
-    exitCode: cappedCode,
-    decision: null,
+    stdout: new Uint8Array(),
+    stderr: concat([errors, denyBytes]),
+    exitCode,
+    decision: decisionOf(refused),
   }
 }

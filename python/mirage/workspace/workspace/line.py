@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-from dataclasses import fields
+from dataclasses import fields, replace
 from typing import Any
 
 from mirage.commands.builtin.general.interpreter import run_output
@@ -29,6 +29,7 @@ from mirage.io.types import ByteSource, materialize
 from mirage.policy import (
     Claimant,
     ExecuteResultContext,
+    LineSelection,
     decision_of,
     post_execute_gate,
     render_deny,
@@ -39,7 +40,7 @@ from mirage.policy.types import RouteContext
 from mirage.runtime.base import Runtime
 from mirage.runtime.mixin import LineExecutorMixin
 from mirage.runtime.types import OutputFn, RunResult
-from mirage.shell.console import Channel, JobConsole
+from mirage.shell.console import Channel, JobConsole, Terminal
 from mirage.types import Limit, PathSpec, Producer
 from mirage.workspace.executor.background import pump
 from mirage.workspace.mount import MountRegistry
@@ -142,32 +143,49 @@ async def run_whole_line(
         return IOResult(exit_code=io.exit_code, stderr=io.stderr)
     data = await materialize(stdout)
     stderr = await io.materialize_stderr()
+    result = ExecuteResultContext(
+        **{f.name: getattr(route, f.name) for f in fields(route)},
+        producer=producer,
+        exit_code=io.exit_code,
+        output=data,
+        results=ExecutionNode(
+            command=command, stderr=stderr, exit_code=io.exit_code
+        ).to_dict(),
+    )
+    selection = None
+    if (
+        isinstance(sink, Terminal)
+        and sink.reader is None
+        and session.terminal_output
+    ):
+        selection = LineSelection.for_result(result)
+        if selection:
+            result = replace(result, select_lines=selection.register)
     refused, bound = await post_execute_gate(
-        registry.policies,
-        ExecuteResultContext(
-            **{f.name: getattr(route, f.name) for f in fields(route)},
-            producer=producer,
-            exit_code=io.exit_code,
-            output=data,
-            results=ExecutionNode(
-                command=command, stderr=stderr, exit_code=io.exit_code
-            ).to_dict(),
-        ),
-        claimant,
-        cancel,
+        registry.policies, result, claimant, cancel
     )
-    if refused is not None:
-        err, code = render_deny(name, refused)
-        return IOResult(
-            exit_code=code,
-            stdout=None,
-            stderr=stderr + err,
-            decision=decision_of(refused),
+    if refused is None:
+        capped, capped_err, exit_code = await guard_output(
+            data,
+            stderr or None,
+            io.exit_code,
+            Limit.aggr([guard if session.terminal_output else None, bound]),
         )
-    capped, capped_err, exit_code = await guard_output(
-        data,
-        stderr or None,
-        io.exit_code,
-        Limit.aggr([guard if session.terminal_output else None, bound]),
+        if selection and not exit_code and isinstance(capped, bytes):
+            selected = await selection.apply(capped)
+            if isinstance(selected, bytes):
+                capped = selected
+            else:
+                refused = selected
+                stderr = await materialize(capped_err)
+        if refused is None:
+            return IOResult(
+                exit_code=exit_code, stdout=capped, stderr=capped_err
+            )
+    err, code = render_deny(name, refused)
+    return IOResult(
+        exit_code=code,
+        stdout=None,
+        stderr=stderr + err,
+        decision=decision_of(refused),
     )
-    return IOResult(exit_code=exit_code, stdout=capped, stderr=capped_err)
