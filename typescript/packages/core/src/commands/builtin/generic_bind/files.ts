@@ -139,8 +139,11 @@ export interface CommandFiles {
     paths: readonly PathSpec[],
     options?: { firstLines?: number; lastLines?: number },
   ) => Promise<void>
-  /** Say the command reads every file its walks list, so they are read ahead from the first. */
-  readonly readsEvery: () => void
+  /**
+   * Say the command reads every file its walks list, or every listed file
+   * `reads` names, so they are read ahead from the first.
+   */
+  readonly readsEvery: (reads?: ((path: string) => boolean) | null) => void
   /** The last `n` lines; null when the file is to be read. */
   readonly lastLines: (path: PathSpec, n: number) => Promise<Uint8Array | null>
   /** How many lines the file holds; null when it is to be read. */
@@ -327,6 +330,7 @@ export class ReadAhead {
   private kept = true
   private holding = false
   private every = false
+  private reads: ((path: string) => boolean) | null = null
   private readonly unheld = new WeakSet<Promise<ReadBatch>>()
   private walked: Run | null = null
 
@@ -365,10 +369,16 @@ export class ReadAhead {
   /**
    * Say the command reads every file its walk lists (a search no hint
    * narrows), so a walk reads ahead from its first file, that file among
-   * them, rather than once it has read two in a row.
+   * them, rather than once it has read two in a row; or, given `reads`, every
+   * listed file it names (the ones a search left in), so a walk reads ahead
+   * over those alone.
+   *
+   * @param reads whether the walk reads a listed file, by virtual path; null
+   *   for every one.
    */
-  readsEvery(): void {
+  readsEvery(reads: ((path: string) => boolean) | null = null): void {
     this.every = true
+    this.reads = reads
     this.width = Math.max(this.width, this.warmWidth)
   }
 
@@ -482,19 +492,28 @@ export class ReadAhead {
           : this.warmWidth
         : this.paced(run, at, pending !== undefined)
     const held = this.holding || (this.every && run !== this.operands)
-    const start = Math.max(run.sent, held && pending === undefined ? at : at + 1)
+    // The file being read joins its own batch only when the batch may answer
+    // its read; a read with options of its own reads it anyway.
+    const start = Math.max(run.sent, held && pending === undefined && served ? at : at + 1)
     const ahead = this.holding ? Math.min(width, run.latest || width) : width
     if (this.kept && width > 0 && start - at <= Math.max(1, ahead >> 1) && start < this.end(run)) {
       const found = new Map<string, FileStat>()
       let names: string[] = []
-      for (const name of run.names.slice(start, Math.min(start + width, this.end(run)))) {
+      // An operand is read in the operands' run, so a walk never fetches one
+      // for its own.
+      const wanted = this.reads
+      const reads =
+        run === this.operands
+          ? null
+          : (name: string): boolean => !this.specs.has(name) && (wanted === null || wanted(name))
+      for (const name of fetchWindow(run, start, width, this.end(run), reads)) {
         if (run.warming.has(name)) break
         names.push(name)
         const row = this.stats.get(name) ?? run.rows?.get(name)
         if (row !== undefined) found.set(name, row)
       }
       if (held) names = fitting(names, found)
-      run.sent = start + names.length
+      run.sent = reads === null ? start + names.length : sentPast(run, start, names)
       while (run.sent < run.names.length && run.warming.has(run.names[run.sent] ?? '')) {
         run.sent += 1
       }
@@ -687,6 +706,38 @@ export function walkOrder(keys: Iterable<string>): string[] {
     }
     return left.length - right.length
   })
+}
+
+/**
+ * The files of `run` from `start` a read-ahead fetches: the next `width`
+ * before `end`, or with `reads`, the next `width` it names, past the ones the
+ * walk passes over unread. Mirrors Python's `_fetch_window`.
+ */
+function fetchWindow(
+  run: Run,
+  start: number,
+  width: number,
+  end: number,
+  reads: ((path: string) => boolean) | null,
+): string[] {
+  if (reads === null) return run.names.slice(start, Math.min(start + width, end))
+  const window: string[] = []
+  for (let at = start; at < end && window.length < width; at++) {
+    const name = run.names[at]
+    if (name !== undefined && reads(name)) window.push(name)
+  }
+  return window
+}
+
+/**
+ * Where a filtered window leaves `run.sent`: past the last file it sends, the
+ * files the walk passes over unread before it included. Mirrors Python's
+ * `_sent_past`.
+ */
+function sentPast(run: Run, start: number, names: readonly string[]): number {
+  const last = names.at(-1)
+  const at = last === undefined ? undefined : run.at(last)
+  return at === undefined ? start : at + 1
 }
 
 /**
@@ -1253,8 +1304,8 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
         }
       },
     ),
-    readsEvery: () => {
-      ahead.readsEvery()
+    readsEvery: (reads?: ((path: string) => boolean) | null) => {
+      ahead.readsEvery(reads ?? null)
     },
     firstLines: guard((path: PathSpec, n: number) => window(path, n, 'first_lines', prefix)),
     lastLines: guard((path: PathSpec, n: number) => window(path, n, 'last_lines', suffix)),

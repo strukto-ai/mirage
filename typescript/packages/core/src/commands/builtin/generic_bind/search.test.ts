@@ -17,6 +17,7 @@ import type { ByteSource } from '../../../io/types.ts'
 import { SessionProfile } from '../../../policy/profile.ts'
 import { MountMode, PathSpec } from '../../../types.ts'
 import { mountedPath } from '../../../utils/key_prefix.ts'
+import { compareCodePoints } from '../../../utils/sort.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import type { MountView } from '../../../view/types.ts'
@@ -447,9 +448,53 @@ it('always reads a path pinned to a revision', async () => {
   expect(await run(vfs, line, undefined, { '/d/c.txt': 'r1' })).toEqual(
     await run(new RAMVFS(), line),
   )
-  // w.bin, a name the search leaves out, is read too, and the read-ahead
-  // takes z.txt after it.
-  expect([...vfs.reads].sort()).toEqual(['d/a.txt', 'd/c.txt', 'd/sub/d.txt', 'd/w.bin', 'd/z.txt'])
+  // w.bin, a name the search leaves out, is read too; z.txt, which it rules
+  // out, is not, since the read-ahead takes only what the walk reads.
+  expect([...vfs.reads].sort(compareCodePoints)).toEqual([
+    'd/a.txt',
+    'd/c.txt',
+    'd/sub/d.txt',
+    'd/w.bin',
+  ])
+})
+
+class LiveSearchRAM extends SearchRAM {
+  override readonly local: boolean = false
+  override readonly concurrentReads: number = 4
+  running = 0
+  most = 0
+
+  constructor() {
+    super({ lines: null })
+  }
+
+  override read(
+    path: PathSpec,
+    handed?: Handed,
+    offset?: number,
+    size?: number | null,
+  ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
+    this.running += 1
+    this.most = Math.max(this.most, this.running)
+    const read = async (): Promise<ByteSource> => {
+      try {
+        await Promise.resolve()
+        return await (super.read(path, handed, offset, size) as Promise<ByteSource>)
+      } finally {
+        this.running -= 1
+      }
+    }
+    return read()
+  }
+}
+
+// Twin of test_a_live_source_reads_ahead_only_the_files_its_search_leaves_in.
+it('reads ahead on a live source only the files its search leaves in', async () => {
+  const vfs = new LiveSearchRAM()
+  const line = 'grep -r ada /d'
+  expect(await run(vfs, line)).toEqual(await run(new RAMVFS(), line))
+  expect([...vfs.reads].sort(compareCodePoints)).toEqual(['d/a.txt', 'd/sub/d.txt', 'd/w.bin'])
+  expect(vfs.most).toBeGreaterThan(1)
 })
 
 async function grepAfterEdit(vfs: RAMVFS): Promise<[string, string[]]> {

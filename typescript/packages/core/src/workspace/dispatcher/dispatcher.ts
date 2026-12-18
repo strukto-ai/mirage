@@ -2641,9 +2641,11 @@ export class Dispatcher {
    * where it reads none and only answers whether it would (`holds`), for a
    * caller that does not know yet whether its files are on such a mount and
    * reads nothing ahead there until it does. A live source, whose reads no
-   * cache keeps, is read for the caller the same way when it reads named files
-   * together (`readMany`), in one request for the batch, and is read ahead on
-   * neither otherwise.
+   * cache keeps, is read for the caller the same way: in one request for the
+   * batch when it reads named files together (`readMany`), and otherwise each
+   * file by its own read, as many at once as the mount reads at once, which
+   * asks no more of it than the reads that follow would and waits on them
+   * together; a file that runs past READ_AHEAD_BYTES is left to its own read.
    *
    * Nothing is fetched where a check could refuse a read before its backend is
    * asked: nothing in a dry run or while a coded preVfs policy speaks for the
@@ -2702,11 +2704,7 @@ export class Dispatcher {
         continue
       }
       const manager = this.filler(call, mount)
-      if (
-        mount.vfs.local ||
-        (mount.vfs.cachesReads && !mount.cachesReads) ||
-        (manager === null && mount.vfs.supports('readMany'))
-      ) {
+      if (mount.vfs.local || (mount.vfs.cachesReads && !mount.cachesReads) || manager === null) {
         if (
           !judged &&
           manager === null &&
@@ -2725,7 +2723,6 @@ export class Dispatcher {
         }
         continue
       }
-      if (manager === null) continue
       const batch = batches.get(mount.prefix) ?? [mount, manager, []]
       batch[2].push(call.path)
       batches.set(mount.prefix, batch)
@@ -2845,7 +2842,8 @@ export class Dispatcher {
     const total = READ_AHEAD_BYTES - heldBytes
     let room = total
     // A live source reads named files together (`readMany`), which bounds
-    // what it answers, so a file no row sizes joins it.
+    // what it answers, or each file by its own read, which stops past
+    // READ_AHEAD_BYTES, so a file no row sizes joins it.
     const unsized = !mount.vfs.local && !mount.vfs.cachesReads
     for (const [path, call] of pairs) {
       const row = entries.get(call.path.virtual) ?? stats.get(path.virtual) ?? null

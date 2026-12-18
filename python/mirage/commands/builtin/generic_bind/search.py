@@ -723,6 +723,8 @@ async def ruled_out(
     dirs: list[PathSpec],
     named: set[str],
     terms: SearchTerms,
+    *,
+    read_ahead: bool = False,
 ) -> Callable[[PathSpec], Awaitable[bool]] | None:
     """A test for the walked files a search for ``terms`` cannot match,
     by the search of the mount serving each of ``dirs``; None when one of
@@ -742,7 +744,10 @@ async def ruled_out(
     command on one mount asks that mount; one that walks across mounts
     (``crosses_mounts``: a CLI such as git) asks the mount each directory
     lands on, and rules out only the files of a mount that answered.
-    Mirrors TypeScript's ``ruledOut``.
+    With ``read_ahead``, a command on one mount also tells its files which
+    of the files it lists the walk reads (``reads_every``), so the files
+    the search leaves in are read ahead together. Mirrors TypeScript's
+    ``ruledOut``.
 
     Args:
         files (CommandFiles): the command's files.
@@ -750,6 +755,8 @@ async def ruled_out(
         dirs (list[PathSpec]): the directories the command walks.
         named (set[str]): the virtual paths named on the line.
         terms (SearchTerms): what the search is asked for.
+        read_ahead (bool): whether the walk reads every file the search
+            leaves in, so they may be read ahead.
     """
     vfs = ctx.vfs
     if not dirs or vfs is None:
@@ -836,6 +843,16 @@ async def ruled_out(
         )
         return held is not True
 
+    def reads(virtual: str) -> bool:
+        if _linked(links, virtual):
+            return True
+        key = mount_key(virtual, served)
+        return key.lower() in found or not _index_covers(
+            PathSpec.from_str_path(virtual), key, named, covered, left_out
+        )
+
+    if read_ahead and reader is None:
+        files.reads_every(reads)
     return misses
 
 
@@ -992,7 +1009,7 @@ async def search_inputs(
         return inputs(read)
     if terms is None and not can_group and not fixed_tree and not index_only:
         if reads_all:
-            files.reads_every()
+            files.reads_every(None)
         return inputs(read)
     # Without a query the operand walk can classify directories itself.
     probe_dirs = (
@@ -1068,7 +1085,9 @@ async def search_inputs(
     named = {p.virtual for p in paths} - {p.virtual for p in dirs}
     missed_scopes = [d for d in dirs if d.virtual not in batches]
     misses = (
-        await ruled_out(files, ctx, missed_scopes, named, fallback)
+        await ruled_out(
+            files, ctx, missed_scopes, named, fallback, read_ahead=reads_all
+        )
         if legacy_tree is None and narrows and fallback is not None
         else None
     )
@@ -1120,7 +1139,7 @@ async def search_inputs(
     pruned = listing if legacy_tree is not None or tree_batches else None
     if (terms is None and not batches) or legacy_tree is not None:
         if legacy_tree is None and reads_all:
-            files.reads_every()
+            files.reads_every(None)
         return inputs(
             read,
             listing=pruned,
@@ -1131,7 +1150,7 @@ async def search_inputs(
     needs_size = isinstance(f, RgFlags) and f.max_filesize is not None
     if not batches and misses is None and not lines:
         if reads_all:
-            files.reads_every()
+            files.reads_every(None)
         return inputs(read, refused_operands=refused_operands)
 
     covered = (

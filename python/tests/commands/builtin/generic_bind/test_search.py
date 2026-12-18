@@ -520,15 +520,44 @@ def test_a_path_pinned_to_a_revision_is_always_read():
     vfs = SearchRAM(lines=None)
     line = "grep -r ada /d"
     assert _run(vfs, line, pins={"/d/c.txt": "r1"}) == _run(RAMVFS(), line)
-    # w.bin, a name the search leaves out, is read too, and the read-ahead
-    # takes z.txt after it.
+    # w.bin, a name the search leaves out, is read too; z.txt, which it
+    # rules out, is not, since the read-ahead takes only what the walk reads.
     assert sorted(vfs.reads) == [
         "d/a.txt",
         "d/c.txt",
         "d/sub/d.txt",
         "d/w.bin",
-        "d/z.txt",
     ]
+
+
+class LiveSearchRAM(SearchRAM):
+    local = False
+    concurrent_reads = 4
+
+    def __init__(self) -> None:
+        super().__init__(lines=None)
+        self.running = 0
+        self.most = 0
+
+    async def read(self, path, offset=0, size=None):
+        self.running += 1
+        self.most = max(self.most, self.running)
+        try:
+            await asyncio.sleep(0)
+            return await super().read(path, offset, size)
+        finally:
+            self.running -= 1
+
+
+def test_a_live_source_reads_ahead_only_the_files_its_search_leaves_in():
+    # A mount that reads neither a batch nor named files together has the
+    # files its search leaves in read ahead, each by its own read, as many
+    # at once as it reads at once; the files the search rules out are not.
+    vfs = LiveSearchRAM()
+    line = "grep -r ada /d"
+    assert _run(vfs, line) == _run(RAMVFS(), line)
+    assert sorted(vfs.reads) == ["d/a.txt", "d/sub/d.txt", "d/w.bin"]
+    assert vfs.most > 1
 
 
 async def _grep_after_edit(vfs: RAMVFS) -> tuple[bytes, list[str]]:

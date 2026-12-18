@@ -597,7 +597,9 @@ async def test_declined_search_keeps_unicode_matches(
     assert await _shell(db, f"rg -il {term} /db") == ("/db/other\n", "", 0)
     assert db.searches == [("/db", (term,), True, False)]
     assert db.legacy == [hint]
-    assert db.reads == reads
+    # The read-ahead may fetch a folder's files before the walk enters the
+    # next folder, so the backend sees them in its own order.
+    assert sorted(db.reads) == reads
 
 
 async def test_grep_keeps_unicode_hints_off_the_legacy_index() -> None:
@@ -606,7 +608,7 @@ async def test_grep_keeps_unicode_hints_off_the_legacy_index() -> None:
     assert result == ("/db/other\n", "", 0)
     assert db.searches == [("/db", ("kit",), True, False)]
     assert not db.legacy
-    assert db.reads == ["a", "child/b", "other"]
+    assert sorted(db.reads) == ["a", "child/b", "other"]
 
 
 async def test_search_bounds_candidate_metadata_across_scopes() -> None:

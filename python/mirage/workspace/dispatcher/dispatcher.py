@@ -3076,9 +3076,12 @@ class Dispatcher:
         reads none and only answers whether it would (``holds``), for a
         caller that does not know yet whether its files are on such a
         mount and reads nothing ahead there until it does. A live source,
-        whose reads no cache keeps, is read for the caller the same way
-        when it reads named files together (``read_many``), in one request
-        for the batch, and is read ahead on neither otherwise.
+        whose reads no cache keeps, is read for the caller the same way:
+        in one request for the batch when it reads named files together
+        (``read_many``), and otherwise each file by its own read, as many
+        at once as the mount reads at once, which asks no more of it than
+        the reads that follow would and waits on them together; a file
+        that runs past ``READ_AHEAD_BYTES`` is left to its own read.
 
         Nothing is fetched where a check could refuse a read before its
         backend is asked: nothing in a dry run or while a coded pre_vfs
@@ -3154,7 +3157,7 @@ class Dispatcher:
             if (
                 mount.vfs.local
                 or (mount.vfs.caches_reads and not mount.caches_reads)
-                or (manager is None and mount.vfs.supports("read_many"))
+                or manager is None
             ):
                 if (
                     not judged
@@ -3170,8 +3173,6 @@ class Dispatcher:
                         to_hold.setdefault(mount.prefix, (mount, []))[
                             1
                         ].append((path, call))
-                continue
-            if manager is None:
                 continue
             batches.setdefault(mount.prefix, (mount, manager, []))[2].append(
                 call.path
@@ -3309,7 +3310,8 @@ class Dispatcher:
         total = READ_AHEAD_BYTES - held_bytes
         room = total
         # A live source reads named files together (``read_many``), which
-        # bounds what it answers, so a file no row sizes joins it.
+        # bounds what it answers, or each file by its own read, which stops
+        # past ``READ_AHEAD_BYTES``, so a file no row sizes joins it.
         unsized = not mount.vfs.local and not mount.vfs.caches_reads
         for path, call in pairs:
             row = entries.get(call.path.virtual) or stats.get(path.virtual)
