@@ -587,7 +587,7 @@ and the agent adapter packages select no job. The batteries load neither
 `server`, `cli` and `cloudflare` packages, which `core`, `node` and `browser`
 do not depend on; a change there runs only the jobs that start a server, the
 CLI or a worker. A directory of `integ/` that one job owns (`runtime` with
-`tools/{code_mode,functions,script}`, `cloudflare`, `hosting`, `interrupt`,
+`tools/{code_mode,functions,mcp_stdio,script}`, `cloudflare`, `hosting`, `interrupt`,
 `fuse`, `browser`, and `access` with `tools/sources` and `cross.sh`, which the
 CLI workflow runs) selects only that job. The shared
 shards run both hosts whenever either is selected, since their parity diff
@@ -609,7 +609,7 @@ flowchart LR
     FS["fuse and mount core modules,<br/>workspace fuse and nfs wiring<br/>integ/fuse, check_json.py"] --> fuse
     FP["shared Rust policy and glob,<br/>native and Wasm bindings,<br/>rs/policy, rs/approvals, hidden, path and session context adapters"] --> fuse
     CA["store capacity,<br/>the RAM mutators<br/>and store"] --> fuse
-    RT["python/** and typescript/**<br/>minus the runtime drop list<br/>integ/runtime, integ/fixtures/runtime,<br/>integ/tools/{code_mode,functions,script},<br/>integ/server/monty_remote"] --> runtime
+    RT["python/** and typescript/**<br/>minus the runtime drop list<br/>integ/runtime, integ/fixtures/runtime,<br/>integ/tools/{code_mode,functions,mcp_stdio,script},<br/>integ/server/monty_remote"] --> runtime
     ts --> J2["integ-ts"]
     battery --> J3["integ-shared-py (3) · integ-shared-ts (2)<br/>integ-shared-parity · integ-shell-coverage"]
     battery & runtime --> SELF["integ-selftests and integ-facets with wandb<br/>one job: the self-tests, then the facets<br/>and the turbofan facets"]
@@ -687,7 +687,7 @@ The Cloudflare filter includes the Wasm build scripts in both the core and Cloud
 | Changed                                                                                                                                                                     | Also sets                                           |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
 | python or typescript source, except the runtime drop list below                                                                                                             | runtime                                             |
-| `integ/runtime/`, `integ/tools/{code_mode,functions,script}/`, `integ/fixtures/runtime/`, `integ/server/monty_remote/`, `integ/tsconfig.json`                               | runtime                                             |
+| `integ/runtime/`, `integ/tools/{code_mode,functions,mcp_stdio,script}/`, `integ/fixtures/runtime/`, `integ/server/monty_remote/`, `integ/tsconfig.json`                     | runtime                                             |
 | Google Workspace fake and the shared server engine (`world/typescript/src/{engine,launcher,sims/gws}/`, `world/python/`), `integ/fixtures/gws/`                             | runtime                                             |
 | `integ/package.json`                                                                                                                                                        | runtime, fuse                                       |
 | the python mongodb, postgres, chroma and qdrant layers and the `search` CLI; their `integ/vfs/` cases                                                                       | database                                            |

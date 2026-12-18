@@ -105,7 +105,7 @@ HOST = "python"
 SUITE_DIR = Path(__file__).parent
 TOOLS_DIR = SUITE_DIR.parent / "tools"
 # The integ/tools folders that hold runtime suites (integ/tools/README.md).
-TOOL_SUITES = ("code_mode", "functions", "script")
+TOOL_SUITES = ("code_mode", "functions", "mcp_stdio", "script")
 DB = "mirage_integ_runtime"
 BUCKET = "mirage-integ-runtime"
 # CI runs several drivers over one list of suites (parallel.sh). They share
@@ -1249,6 +1249,8 @@ async def _build_workspace(world: dict[str, Any], run_id: str) -> Workspace:
         ws.policies.add(DecideLines(ws, **world["decide_lines"]))
     if "clis" in world:
         _install_clis(ws, world["clis"])
+    if "tools" in world:
+        await ws.add_tools(world["tools"])
     for name in world.get("builtin_clis", []):
         ws.register_cli(name, cli_spec_for(name))
     if "vfs_md" in world:
@@ -1919,7 +1921,8 @@ def _for_runtime(case: dict[str, Any], runtime: str) -> dict[str, Any] | None:
     ``runtime@host``, is what it answers differently, and the case's
     ``filesystem`` entry for it is the capabilities it declares. The
     world runs the runtime from its ``RUNTIME_ENTRY``, with the case's
-    ``entry`` captures and config laid over it.
+    ``entry`` captures and config laid over it, and a ``tools`` entry
+    that names no machine runs on the runtime's.
 
     Args:
         case (dict[str, Any]): the case as the suite spells it.
@@ -1946,6 +1949,11 @@ def _for_runtime(case: dict[str, Any], runtime: str) -> dict[str, Any] | None:
             **_machines(runtime, case),
             **world.get("machines", {}),
         }
+        if "tools" in world:
+            world["tools"] = {
+                name: {"machine": runtime, **entry}
+                for name, entry in world["tools"].items()
+            }
     variant = {
         **case,
         "id": f"{case['id']}@{runtime}",

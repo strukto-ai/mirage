@@ -32,7 +32,7 @@ ONLY_SUITES=("${@:3}")
 SUITE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INTEG_DIR="$(dirname "$SUITE_DIR")"
 # The integ/tools folders that hold runtime suites (integ/tools/README.md).
-TOOL_SUITES=(code_mode functions script)
+TOOL_SUITES=(code_mode functions mcp_stdio script)
 STRICT="${INTEG_RUNTIME_STRICT:-0}"
 
 pass=0
@@ -106,7 +106,8 @@ RUNTIMES='{
 # merged over `expect`, and the world runs the runtime on a machine of its
 # name, from its table entry with the case's `entry` laid over it, beside the
 # case's `also_machines`, each capturing what `also_entries` names for it,
-# with that entry's `config` laid over its own.
+# with that entry's `config` laid over its own; a `tools` entry that names
+# no machine runs on the runtime's.
 # INTEG_RUNTIMES (comma separated) keeps only the runtimes it names.
 runtime_variants() {
   local case_json="$1" host="$2"
@@ -160,7 +161,8 @@ runtime_variants() {
         as $machines
       | $c + {
           id: ($c.id + "@" + $r),
-          world: (($c.world // {}) | .machines = ($machines + (.machines // {}))),
+          world: (($c.world // {}) | .machines = ($machines + (.machines // {}))
+            | if .tools then .tools |= map_values({machine: $r} + .) else . end),
           steps: ($steps | map(unmark)),
           requires: (($c.requires // []) + $t.requires[$h][$r]),
           optional: ($t.optional | index($r) != null)
@@ -235,10 +237,10 @@ write_world_yaml() {
       + (if .profile then {profile: .profile} else {} end)
       + (if .machines then {machines: .machines} else {} end)
       + (if .route_policy then {route_policy: .route_policy} else {} end)
-      + (if .clis then {tools: (.clis | map_values(
+      + (if .clis or .tools then {tools: (((.clis // {}) | map_values(
           {source: (if has("functions") then {functions} else {script} end)}
           + (if has("code_mode") then {expose: {code_mode}} else {} end)
-          + del(.functions, .script, .code_mode)))} else {} end)' \
+          + del(.functions, .script, .code_mode))) + (.tools // {}))} else {} end)' \
     <<<"$world_json" > "$work/ws.yaml"
 }
 
