@@ -16,7 +16,7 @@ import { expect, it } from 'vitest'
 import { FunctionError } from '../../runtime/errors.ts'
 import type { JsonValue } from '../../types.ts'
 import { declaration } from './declarations.ts'
-import { catalog, definitions, rank, search } from './search.ts'
+import { catalog, definitions, rank, search, searchText } from './search.ts'
 import { ToolFunction, jsonWords } from './functions.ts'
 
 function order(verb: string, schema: Record<string, JsonValue> = { type: 'object' }): ToolFunction {
@@ -71,7 +71,7 @@ it('indexes keys in recursive and boolean schemas', () => {
   expect(declaration(quote)).toContain('freight?: unknown;')
 })
 
-it('resolves an exact name without returning siblings from the same server', () => {
+it('finds a tool by its full name and not its siblings', () => {
   const quote = order('quote')
   const cancel = order('cancel')
   const functions = new Map([quote, cancel].map((fn) => [fn.name, fn]))
@@ -130,7 +130,7 @@ it('reads the schema of each anyOf branch', () => {
       },
     ],
   ])
-  expect(rank(functions, 'warehouse').map((fn) => fn.name)).toEqual(['ship'])
+  expect(rank(functions, 'warehouse')).toEqual(['ship'])
 })
 
 it('answers MCP definitions for a program that is not Codex JavaScript', () => {
@@ -146,58 +146,102 @@ it('answers MCP definitions for a program that is not Codex JavaScript', () => {
   })
 })
 
-it('matches a singular query against a plural name', () => {
-  const tool = (name: string, description: string) => ({
+function tool(name: string, description: string): ToolFunction {
+  return new ToolFunction(name, [name], description, { type: 'object' }, jsonWords)
+}
+
+function calendar(
+  name: string,
+  description: string,
+  extra: Record<string, JsonValue> = {},
+): ToolFunction {
+  const schema = {
+    type: 'object',
+    properties: {
+      start_time: { type: 'string', description: 'When it starts.' },
+      attendees: { type: 'array', items: { type: 'string' } },
+    },
+  }
+  const served = {
     name,
     description,
-    inputSchema: { type: 'object' },
-    definition: undefined,
-    words: [name],
+    inputSchema: schema,
+    annotations: {},
+    definition: { name, ...extra },
+  }
+  return new ToolFunction(name, ['calendar', name], description, schema, jsonWords, null, served, {
+    sourceName: 'calendar',
   })
+}
+
+it('reads an MCP tool as Codex reads one', () => {
+  // Codex's text for an MCP tool: its qualified, called and served names, the
+  // server, title, description and argument names, without the arguments'
+  // descriptions.
+  const fn = calendar('createEvent', '  Create a calendar event. ', { title: 'Create event' })
+  expect(searchText(fn)).toBe(
+    'mcp__calendar__createEvent createEvent createEvent calendar ' +
+      'Create event Create a calendar event. attendees start_time',
+  )
+})
+
+it('reads any other tool as a Codex function', () => {
+  const fn = order('quote', {
+    type: 'object',
+    description: 'One quote.',
+    properties: {
+      to: { anyOf: [{ type: 'string', description: 'A code.' }] },
+      packages: { type: 'array', items: { type: 'number' } },
+    },
+  })
+  expect(searchText(fn)).toBe(
+    'mcp__orders__quote mcp  orders  quote Manage a shipment. One quote. to A code. packages',
+  )
+})
+
+it('ranks as Codex BM25 does', () => {
+  // The order Codex's tool search gives these three: a description that names
+  // both words outranks names that hold one of them.
+  const functions = new Map<string, ToolFunction>([
+    [
+      'listObservations',
+      calendar('listObservations', 'List observations with filters, newest first.'),
+    ],
+    ['getObservation', calendar('getObservation', 'Get one observation by its id.')],
+    ['list_items', tool('list_items', 'List the items in a list.')],
+  ])
+  expect(rank(functions, 'list observations')).toEqual([
+    'listObservations',
+    'list_items',
+    'getObservation',
+  ])
+  expect(rank(functions, 'the')).toEqual([])
+})
+
+it('stems English words', () => {
   const functions = new Map([
     ['list_items', tool('list_items', 'List everything.')],
     ['get_status', tool('get_status', 'Report the status.')],
     ['fetch_stories', tool('fetch_stories', 'Read the newest posts.')],
   ])
-  expect(rank(functions, 'item').map((fn) => fn.name)).toEqual(['list_items'])
-  expect(rank(functions, 'story').map((fn) => fn.name)).toEqual(['fetch_stories'])
-  expect(rank(functions, 'statu').map((fn) => fn.name)).toEqual([])
+  expect(rank(functions, 'item')).toEqual(['list_items'])
+  expect(rank(functions, 'story')).toEqual(['fetch_stories'])
+  expect(rank(functions, 'statu')).toEqual([])
 })
 
-it('splits a camelCase name into its words', () => {
-  // Langfuse's MCP names its tools in camelCase; read as one word,
-  // `listObservations` never matched a search for observations.
-  const tool = (name: string, description: string) => ({
-    name,
-    description,
-    inputSchema: { type: 'object' },
-    definition: undefined,
-    words: [name],
-  })
+it('reads a camelCase name as one word', () => {
+  // Codex reads `listObservations` as one word: a search for observations
+  // finds it by its description, not its name.
   const functions = new Map([
-    ['listObservations', tool('listObservations', 'Find and review observations.')],
-    ['comments_create', tool('comments_create', 'Attach a comment to a trace or observation.')],
-    ['getHTTPStatus', tool('getHTTPStatus', 'Report the server.')],
-  ])
-  expect(rank(functions, 'list observations').map((fn) => fn.name)[0]).toBe('listObservations')
-  expect(rank(functions, 'http status').map((fn) => fn.name)).toEqual(['getHTTPStatus'])
-})
-
-it('still matches a joined word whole', () => {
-  // Splitting `OAuth` and `GitHub` into parts keeps the whole word, so a
-  // query that spells it in lower case still finds it.
-  const tool = (name: string, description: string) => ({
-    name,
-    description,
-    inputSchema: { type: 'object' },
-    definition: undefined,
-    words: [name],
-  })
-  const functions = new Map([
+    ['listObservations', tool('listObservations', 'Read the spans.')],
     ['login', tool('login', 'Configure OAuth.')],
-    ['repos', tool('repos', 'List GitHub repositories.')],
   ])
-  expect(rank(functions, 'oauth').map((fn) => fn.name)).toEqual(['login'])
-  expect(rank(functions, 'github').map((fn) => fn.name)).toEqual(['repos'])
-  expect(rank(functions, 'OAuth').map((fn) => fn.name)).toEqual(['login'])
+  expect(rank(functions, 'observations')).toEqual([])
+  expect(rank(functions, 'listobservations')).toEqual(['listObservations'])
+  expect(rank(functions, 'oauth')).toEqual(['login'])
+})
+
+it('reads a lone surrogate as a replacement character', () => {
+  const functions = new Map([['ship', tool('ship', 'Send a parcel \ud800 now.')]])
+  expect(rank(functions, 'parcel \udfff')).toEqual(['ship'])
 })

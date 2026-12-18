@@ -12,7 +12,7 @@
       "command": "python3 -c 'print(sorted(t[\"name\"] for t in (await tool_search(query=\"item\"))[\"tools\"]))'",
       "expect": {
         "exit": 0,
-        "stdout": "['add_item', 'countItems', 'echo_args', 'fail_always', 'list_items', 'paint', 'repeat_x', 'snapshot']\n",
+        "stdout": "['add_item', 'echo_args', 'echo_query', 'fail_always', 'list_items', 'paint', 'repeat_x', 'snapshot']\n",
         "stderr": ""
       }
     },
@@ -72,7 +72,7 @@
       "command": "python3 -c 'print(sorted(t[\"name\"] for t in (await tool_search(query=\"item\"))[\"tools\"]))\ntry:\n    await add_item(name=\"x\")\nexcept NameError:\n    print(\"unavailable\")'",
       "expect": {
         "exit": 0,
-        "stdout": "['countItems', 'describe_logo', 'echo_args', 'fail_always', 'list_items', 'paint', 'repeat_x', 'snapshot']\nunavailable\n",
+        "stdout": "['describe_logo', 'echo_args', 'echo_query', 'fail_always', 'list_items', 'paint', 'repeat_x', 'snapshot']\nunavailable\n",
         "stderr": ""
       }
     },

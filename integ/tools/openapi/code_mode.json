@@ -11,7 +11,7 @@
       "command": "python3 -c 'print(sorted(t[\"name\"] for t in (await tool_search(query=\"item\"))[\"tools\"]))'",
       "expect": {
         "exit": 0,
-        "stdout": "['mcp__items__create_item', 'mcp__items__delete_item', 'mcp__items__get_health', 'mcp__items__list_items', 'mcp__items__put_blob', 'mcp__items__rename_item', 'mcp__items__search_items', 'mcp__items__tag_item']\n",
+        "stdout": "['mcp__items__create_item', 'mcp__items__delete_item', 'mcp__items__get_health', 'mcp__items__list_after', 'mcp__items__list_items', 'mcp__items__rename_item', 'mcp__items__search_items', 'mcp__items__tag_item']\n",
         "stderr": ""
       }
     },

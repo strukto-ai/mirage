@@ -119,7 +119,6 @@ export function searchTools(
   const all = !cli && !mcp && !codeMode
   const rows = new Map<string, ToolMatch>()
   const documents = new Map<string, Operation>()
-  const exact: ToolMatch[] = []
   for (const entry of entries) {
     const { description, inputSchema } = entry.fn
     const row: ToolMatch = { source: entry.source, description, inputSchema }
@@ -140,21 +139,17 @@ export function searchTools(
     if (entry.cli && !all && !cli) names.push(entry.cli)
     const key = [entry.source, ...new Set(names)].join('\n')
     rows.set(key, row)
-    if (names.includes(term)) exact.push(row)
-    else
-      documents.set(key, {
-        name: key,
-        description,
-        inputSchema,
-        definition: undefined,
-        words: entry.fn.words,
-      })
+    documents.set(key, {
+      name: key,
+      description,
+      inputSchema,
+      definition: undefined,
+      words: entry.fn.words,
+      tool: entry.fn.tool,
+      sourceName: entry.fn.sourceName,
+    })
   }
-  const ranked = rank(documents, term)
-  for (const fn of ranked) {
-    if (exact.length >= limit) break
-    const row = rows.get(fn.name)
-    if (row) exact.push(row)
-  }
-  return exact.slice(0, limit)
+  return rank(documents, term)
+    .slice(0, limit)
+    .flatMap((key) => rows.get(key) ?? [])
 }

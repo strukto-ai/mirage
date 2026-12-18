@@ -14,11 +14,18 @@
 
 import pytest
 
+from mirage.commands.cli.mcp.types import MCPTool
 from mirage.runtime.errors import FunctionError
 from mirage.types import JsonValue
 from mirage.workspace.tools.declarations import declaration
 from mirage.workspace.tools.functions import ToolFunction, json_words
-from mirage.workspace.tools.search import catalog, definitions, rank, search
+from mirage.workspace.tools.search import (
+    catalog,
+    definitions,
+    rank,
+    search,
+    search_text,
+)
 
 _QUERY = "query must contain 1 to 256 characters"
 _LIMIT = "limit must be an integer from 1 to 100"
@@ -86,7 +93,7 @@ def test_search_indexes_keys_in_recursive_and_boolean_schemas() -> None:
     assert "freight?: unknown;" in declaration(quote)
 
 
-def test_exact_name_does_not_return_siblings_from_the_same_server() -> None:
+def test_a_full_name_finds_that_tool_and_not_its_siblings() -> None:
     quote = _order("quote")
     cancel = _order("cancel")
     functions = {quote.name: quote, cancel.name: cancel}
@@ -148,7 +155,7 @@ def test_rank_reads_the_schema_of_each_anyof_branch() -> None:
         },
     }
     fn = ToolFunction("ship", ("ship",), "Send a parcel.", schema, json_words)
-    assert [hit.name for hit in rank({"ship": fn}, "warehouse")] == ["ship"]
+    assert rank({"ship": fn}, "warehouse") == ["ship"]
 
 
 def test_definitions_answers_each_match_as_its_mcp_definition() -> None:
@@ -172,43 +179,103 @@ def _tool(name: str, description: str) -> ToolFunction:
     )
 
 
-def test_rank_matches_a_singular_query_against_a_plural_name() -> None:
+def _calendar(name: str, description: str, **extra: JsonValue) -> ToolFunction:
+    schema: dict[str, JsonValue] = {
+        "type": "object",
+        "properties": {
+            "start_time": {"type": "string", "description": "When it starts."},
+            "attendees": {"type": "array", "items": {"type": "string"}},
+        },
+    }
+    tool = MCPTool(name, description, schema, {}, {"name": name, **extra})
+    return ToolFunction(
+        name,
+        ("calendar", name),
+        description,
+        schema,
+        json_words,
+        tool=tool,
+        source_name="calendar",
+    )
+
+
+def test_search_text_reads_an_mcp_tool_as_codex_does() -> None:
+    """Codex's text for an MCP tool: its qualified, called and served
+    names, the server, title, description and argument names, without
+    the arguments' descriptions."""
+    fn = _calendar(
+        "createEvent", "  Create a calendar event. ", title="Create event"
+    )
+    assert search_text(fn) == (
+        "mcp__calendar__createEvent createEvent createEvent calendar "
+        "Create event Create a calendar event. attendees start_time"
+    )
+
+
+def test_search_text_reads_any_other_tool_as_a_codex_function() -> None:
+    fn = _order(
+        "quote",
+        {
+            "type": "object",
+            "description": "One quote.",
+            "properties": {
+                "to": {
+                    "anyOf": [{"type": "string", "description": "A code."}]
+                },
+                "packages": {"type": "array", "items": {"type": "number"}},
+            },
+        },
+    )
+    assert search_text(fn) == (
+        "mcp__orders__quote mcp  orders  quote Manage a shipment. "
+        "One quote. to A code. packages"
+    )
+
+
+def test_rank_follows_codex_bm25() -> None:
+    """The order Codex's tool search gives these three: a description
+    that names both words outranks names that hold one of them."""
+    functions = {
+        "listObservations": _calendar(
+            "listObservations",
+            "List observations with filters, newest first.",
+        ),
+        "getObservation": _calendar(
+            "getObservation", "Get one observation by its id."
+        ),
+        "list_items": _tool("list_items", "List the items in a list."),
+    }
+    assert rank(functions, "list observations") == [
+        "listObservations",
+        "list_items",
+        "getObservation",
+    ]
+    assert rank(functions, "the") == []
+
+
+def test_rank_stems_english_words() -> None:
     functions = {
         "list_items": _tool("list_items", "List everything."),
         "get_status": _tool("get_status", "Report the status."),
         "fetch_stories": _tool("fetch_stories", "Read the newest posts."),
     }
-    assert [hit.name for hit in rank(functions, "item")] == ["list_items"]
-    assert [hit.name for hit in rank(functions, "story")] == ["fetch_stories"]
-    assert [hit.name for hit in rank(functions, "statu")] == []
+    assert rank(functions, "item") == ["list_items"]
+    assert rank(functions, "story") == ["fetch_stories"]
+    assert rank(functions, "statu") == []
 
 
-def test_rank_splits_a_camel_case_name_into_its_words() -> None:
-    """Langfuse's MCP names its tools in camelCase; read as one word,
-    ``listObservations`` never matched a search for observations."""
+def test_rank_reads_a_camel_case_name_as_one_word() -> None:
+    """Codex reads ``listObservations`` as one word: a search for
+    observations finds it by its description, not its name."""
     functions = {
-        "listObservations": _tool(
-            "listObservations", "Find and review observations."
-        ),
-        "comments_create": _tool(
-            "comments_create", "Attach a comment to a trace or observation."
-        ),
-        "getHTTPStatus": _tool("getHTTPStatus", "Report the server."),
-    }
-    hits = [hit.name for hit in rank(functions, "list observations")]
-    assert hits[0] == "listObservations"
-    assert [hit.name for hit in rank(functions, "http status")] == [
-        "getHTTPStatus"
-    ]
-
-
-def test_rank_still_matches_a_joined_word_whole() -> None:
-    """Splitting ``OAuth`` and ``GitHub`` into parts keeps the whole word,
-    so a query that spells it in lower case still finds it."""
-    functions = {
+        "listObservations": _tool("listObservations", "Read the spans."),
         "login": _tool("login", "Configure OAuth."),
-        "repos": _tool("repos", "List GitHub repositories."),
     }
-    assert [hit.name for hit in rank(functions, "oauth")] == ["login"]
-    assert [hit.name for hit in rank(functions, "github")] == ["repos"]
-    assert [hit.name for hit in rank(functions, "OAuth")] == ["login"]
+    assert rank(functions, "observations") == []
+    assert rank(functions, "listobservations") == ["listObservations"]
+    assert rank(functions, "oauth") == ["login"]
+
+
+def test_rank_reads_a_lone_surrogate_as_a_replacement_character() -> None:
+    functions = {"ship": _tool("ship", "Send a parcel \ud800 now.")}
+    assert rank(functions, "parcel \udfff") == ["ship"]

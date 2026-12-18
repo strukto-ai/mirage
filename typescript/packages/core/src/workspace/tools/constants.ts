@@ -37,3 +37,6 @@ export const MCP_TOOL_NAMES = ['tools_list', 'tools_search', 'tools_add', 'tools
 
 /** How many matches a tool search answers when no limit is given. */
 export const SEARCH_LIMIT = 8
+
+/** Prefix for generated names and disambiguated MCP tools. */
+export const PREFIX = 'mcp'

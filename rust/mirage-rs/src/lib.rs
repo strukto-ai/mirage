@@ -203,6 +203,7 @@ pub fn open(kind: &str, config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         "strings" => strings::open(config),
         "tac" => tac::open(config),
         "tar" => tar::stream::open(config),
+        "tool_search" => workspace::tools::search::open(config),
         "tr" => tr::open(config),
         "tsort" => tsort::open(config),
         "unexpand" => expand::open_unexpand(config),

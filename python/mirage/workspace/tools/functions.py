@@ -16,7 +16,6 @@ import copy
 import functools
 import json
 import logging
-import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from typing import Literal
@@ -64,7 +63,12 @@ from mirage.workspace.executor.command.reading import context_words, read_line
 from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.node.admission import resolved
 from mirage.workspace.session.session import SessionState
-from mirage.workspace.tools.constants import MCP_TOOL_NAMES, TOOL_NAMES
+from mirage.workspace.tools.constants import (
+    MCP_TOOL_NAMES,
+    PREFIX,
+    TOOL_NAMES,
+)
+from mirage.workspace.tools.declarations import identifier
 from mirage.workspace.tools.registry import tool_name
 from mirage.workspace.tools.search import catalog, definitions, search
 from mirage.workspace.tools.types import (
@@ -80,9 +84,6 @@ logger = logging.getLogger(__name__)
 # The one property of a subcommand whose arguments no schema states: its
 # words as typed.
 WORDS_KEY = "args"
-
-# Prefix for generated names and disambiguated MCP tools.
-PREFIX = "mcp"
 
 _WORDS_SCHEMA: dict[str, JsonValue] = {
     "type": "object",
@@ -183,17 +184,6 @@ class ToolFunction:
             self.words if self.opening is None else self.opening(arguments)
         )
         return (*opening, *self.lower(arguments))
-
-
-def identifier(*parts: str) -> str:
-    """The parts joined by ``__`` as one identifier of Python and of
-    JavaScript: every other character reads ``_``.
-
-    Args:
-        *parts (str): the name's parts, such as a CLI and its verbs.
-    """
-    joined = "__".join(re.sub(r"[^0-9A-Za-z_]", "_", part) for part in parts)
-    return f"_{joined}" if joined[:1].isdigit() else joined
 
 
 def _word(kind: FlagKind, option: str, value: JsonValue) -> str:

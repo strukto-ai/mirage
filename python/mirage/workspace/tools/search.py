@@ -12,15 +12,19 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import math
+import json
 import re
-from collections import Counter
 from collections.abc import Mapping
 
+from mirage.rs.stream import open_stream
 from mirage.runtime.errors import FunctionError
 from mirage.types import JsonValue
-from mirage.workspace.tools.constants import SEARCH_LIMIT
-from mirage.workspace.tools.declarations import Operation, declaration
+from mirage.workspace.tools.constants import PREFIX, SEARCH_LIMIT
+from mirage.workspace.tools.declarations import (
+    Operation,
+    declaration,
+    identifier,
+)
 
 SEARCH_DESCRIPTION = """Use `await tools.tool_search({query: "..."})` to rank tools.
 Inspect the TypeScript declaration before calling `tools[match.name](args)`.
@@ -53,114 +57,99 @@ def catalog(functions: Mapping[str, Operation]) -> list[JsonValue]:
     return entries
 
 
-def _stem(word: str) -> str:
-    """A word's plural folded to its singular, by Harman's S-stemmer, so
-    a search for ``item`` finds ``list_items``: ``ies`` to ``y``, ``es``
-    to ``e`` and a final ``s`` dropped, each where its rule allows.
-
-    Args:
-        word (str): one lowercase word.
-    """
-    if len(word) <= 3:
-        return word
-    if word.endswith("ies") and not word.endswith(("eies", "aies")):
-        return word[:-3] + "y"
-    if word.endswith("es") and not word.endswith(("aes", "ees", "oes")):
-        return word[:-1]
-    if word.endswith("s") and not word.endswith(("us", "ss")):
-        return word[:-1]
-    return word
+def _part(text: str) -> list[str]:
+    text = text.strip()
+    return [text] if text else []
 
 
-def _terms(text: str) -> list[str]:
-    """Each word of ``text``, lower-cased and stemmed, and after a word
-    that camelCase or an acronym joins, its parts, split as a command
-    name splits them: ``listObservations`` reads ``listobservations
-    list observations``, and ``OAuth`` still matches ``oauth``.
-
-    Args:
-        text (str): a name, description or query.
-    """
-    found: list[str] = []
-    for word in re.findall(r"\w+", text):
-        split = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", word)
-        split = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z]{2})", " ", split)
-        parts = split.lower().split()
-        found.append(_stem(word.lower()))
-        if len(parts) > 1:
-            found += [_stem(part) for part in parts]
-    return found
-
-
-def _schema_terms(
+def _schema_parts(
     schema: Mapping[str, JsonValue], depth: int = 0
 ) -> list[str]:
     if depth > 16:
         return []
     note = schema.get("description")
-    terms = _terms(note) if isinstance(note, str) else []
+    parts = _part(note) if isinstance(note, str) else []
     props = schema.get("properties")
     if isinstance(props, dict):
         for key, value in props.items():
-            terms.extend(_terms(key))
+            parts += _part(key)
             if isinstance(value, dict):
-                terms.extend(_schema_terms(value, depth + 1))
+                parts += _schema_parts(value, depth + 1)
     items = schema.get("items")
     if isinstance(items, dict):
-        terms.extend(_schema_terms(items, depth + 1))
+        parts += _schema_parts(items, depth + 1)
     branches = schema.get("anyOf")
     if isinstance(branches, list):
         for branch in branches:
             if isinstance(branch, dict):
-                terms.extend(_schema_terms(branch, depth + 1))
-    return terms
+                parts += _schema_parts(branch, depth + 1)
+    return parts
 
 
-def _document_terms(fn: Operation) -> Counter[str]:
-    name = fn.name.removeprefix("mcp__")
-    terms = _terms(name.replace("__", " ") + " " + name.replace("_", " "))
-    source = _terms(fn.words[0]) if fn.words else []
-    if not set(source) <= set(terms):
-        terms.extend(source)
-    terms.extend(_terms(fn.description))
-    terms.extend(_schema_terms(fn.input_schema))
-    return Counter(terms)
-
-
-def rank(functions: Mapping[str, Operation], query: str) -> list[Operation]:
-    """Rank session-visible tools with BM25 over the text Codex's tool
-    search reads (each name, the name with spaces, the source it belongs to,
-    its description and its schema's property names and descriptions),
-    plurals folded, an exact name first.
+def search_text(fn: Operation) -> str:
+    """The text Codex's tool search ranks a tool by. An MCP server's tool
+    reads as Codex reads an MCP tool: its qualified name, the name it is
+    called by, the server's own name for it, its source, title and
+    description and the names of its arguments. Any other tool reads as
+    Codex reads a function: its name, the name with spaces for
+    underscores, its description and each description and property name
+    in its schema.
 
     Args:
-        functions (Mapping[str, Operation]): tools by name.
+        fn (Operation): the tool.
+    """
+    tool = fn.tool
+    if tool is None:
+        return " ".join(
+            [
+                *_part(fn.name),
+                *_part(fn.name.replace("_", " ")),
+                *_part(fn.description),
+                *_schema_parts(fn.input_schema),
+            ]
+        )
+    source = fn.source_name or (fn.words[0] if fn.words else "")
+    title = (tool.definition or {}).get("title")
+    props = tool.input_schema.get("properties")
+    return " ".join(
+        [
+            identifier(PREFIX, source, tool.name),
+            fn.name,
+            tool.name,
+            source,
+            *(_part(title) if isinstance(title, str) else []),
+            *_part(tool.description),
+            *(sorted(props) if isinstance(props, dict) else []),
+        ]
+    )
+
+
+def _well_formed(text: str) -> str:
+    return re.sub("[\ud800-\udfff]", "�", text)
+
+
+def rank(functions: Mapping[str, Operation], query: str) -> list[str]:
+    """The keys of the tools whose search text holds a word of the query,
+    best first, as Codex's tool search ranks them: BM25 over each
+    ``search_text``, its words lower-cased, split at Unicode word
+    boundaries, stemmed in English and common words skipped. Equal
+    scores keep key order.
+
+    Args:
+        functions (Mapping[str, Operation]): tools by key.
         query (str): the trimmed query.
     """
-    if query in functions:
-        return [functions[query]]
-    terms = dict.fromkeys(_terms(query))
-    if not terms or not functions:
-        return []
-    docs = {key: _document_terms(fn) for key, fn in functions.items()}
-    average = sum(sum(doc.values()) for doc in docs.values()) / len(docs) or 1
-    weights = {
-        term: math.log(
-            (len(docs) + 1) / (sum(term in doc for doc in docs.values()) + 0.5)
-        )
-        for term in terms
-    }
-    scores = {}
-    for key, doc in docs.items():
-        length = 1.2 * (0.25 + 0.75 * sum(doc.values()) / average)
-        score = sum(
-            weights[t] * doc[t] / (doc[t] + length) for t in terms if t in doc
-        )
-        if score:
-            scores[key] = score
-    return [
-        functions[k] for k in sorted(scores, key=lambda k: (-scores[k], k))
-    ]
+    keys = sorted(functions)
+    stream = open_stream(
+        "tool_search",
+        {
+            "documents": [
+                _well_formed(search_text(functions[key])) for key in keys
+            ],
+            "query": _well_formed(query),
+        },
+    )
+    return [keys[index] for index in json.loads(stream.finish())]
 
 
 def checked(query: JsonValue, limit: JsonValue) -> tuple[str, int]:
@@ -196,7 +185,7 @@ def _ranked(
         )
     except ValueError as error:
         raise FunctionError("tool_search", f"tool_search: {error}") from None
-    return rank(functions, query)[:limit]
+    return [functions[key] for key in rank(functions, query)[:limit]]
 
 
 def search(
