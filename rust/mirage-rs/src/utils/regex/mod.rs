@@ -870,6 +870,8 @@ mod tests {
             (&["\\<foo\\>"][..], Syntax::Extended, "u"),
             (&["a(b)c\\1"][..], Syntax::Extended, "x"),
             (&["((a)\\2)\\1"][..], Syntax::Extended, ""),
+            (&["(^a)\\1"][..], Syntax::Extended, ""),
+            (&["(\\ba)\\1"][..], Syntax::Extended, ""),
             (&["\\(ab\\)\\1", "x"][..], Syntax::Basic, ""),
         ] {
             let mut regex = compile(patterns, syntax, flags);
@@ -892,6 +894,16 @@ mod tests {
         assert_eq!(regex.passes(b"ab\nxy\n", 0, 5), None);
         let mut automata = compile(&["ab"], Syntax::Extended, "");
         assert_eq!(automata.passes(b"xy\nab\n", 3, 5), Some(3));
+    }
+
+    #[test]
+    fn copies_past_their_room_read_as_any_text() {
+        let pattern = format!("({})\\1\\1", "a".repeat(5000));
+        let mut regex = compile(&[pattern.as_str()], Syntax::Extended, "");
+        let hay = format!("{}\n", "a".repeat(15000)).into_bytes();
+        let to = hay.len() - 1;
+        assert!(done(regex.matches(&hay, 0, to, &mut unlimited())));
+        assert_eq!(regex.passes(&hay, 0, to), Some(0));
     }
 
     #[test]

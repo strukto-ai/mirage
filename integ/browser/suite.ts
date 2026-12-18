@@ -563,9 +563,13 @@ const CHECKS: [string, Check][] = [
     async (ws) => {
       const controller = new AbortController()
       const running = aborted(
-        shell(ws, "printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!\\n' | grep -E '^(a*)*\\1b$'", {
-          signal: controller.signal,
-        }),
+        shell(
+          ws,
+          "printf 'acaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaad\\n' | grep -E '(a|a)*\\1c'",
+          {
+            signal: controller.signal,
+          },
+        ),
       )
       const timer = setTimeout(() => controller.abort(), 250)
       try {

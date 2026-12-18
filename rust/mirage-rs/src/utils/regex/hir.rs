@@ -3,6 +3,10 @@ use regex_syntax::hir::{self, Hir, Repetition};
 use super::class::Members;
 use super::parse::{Ast, Look, Unit};
 
+/// The most nodes the copies in one superset hold together, so building a
+/// gate costs about what compiling its pattern does.
+const COPIED: usize = 1 << 12;
+
 /// A parsed expression as regex-syntax's HIR, which the automata compile.
 /// Outside a UTF-8 locale classes and case folding are ASCII's; in one
 /// they are Unicode's, and a set or `.` matches whole characters, so it
@@ -30,19 +34,31 @@ impl Lower {
 
     /// An expression every text `ast` matches also matches, which the
     /// automata compile though `ast` needs the backtracker: a
-    /// back-reference reads as a copy of its group, one inside that copy
-    /// as any text, and under UTF-8 the word anchors, which the automata
-    /// read as ASCII's, are left out.
+    /// back-reference reads as a copy of its group with the group's
+    /// assertions left out, since it matches the text the group took
+    /// whatever stands around it; one inside that copy, or past `COPIED`
+    /// nodes of copies, reads as any text. Under UTF-8 the word anchors,
+    /// which the automata read as ASCII's, are left out too.
     pub(crate) fn superset(&self, ast: &Ast) -> Hir {
         let mut groups = Vec::new();
         groups_of(ast, &mut groups);
-        self.wider(ast, &groups, true)
+        let mut room = COPIED;
+        self.wider(ast, &groups, &mut room, false)
     }
 
-    fn wider(&self, ast: &Ast, groups: &[Option<&Ast>], copies: bool) -> Hir {
+    fn wider(
+        &self,
+        ast: &Ast,
+        groups: &[Option<(&Ast, usize)>],
+        room: &mut usize,
+        copy: bool,
+    ) -> Hir {
         match ast {
             Ast::Backref(n) => match groups.get(*n).copied().flatten() {
-                Some(group) if copies => self.wider(group, groups, false),
+                Some((group, nodes)) if !copy && nodes <= *room => {
+                    *room -= nodes;
+                    self.wider(group, groups, room, true)
+                }
                 _ => Hir::repetition(Repetition {
                     min: 0,
                     max: None,
@@ -50,28 +66,29 @@ impl Lower {
                     sub: Box::new(self.members(Members::any(self.utf8), false)),
                 }),
             },
+            Ast::Look(_) if copy => Hir::empty(),
             Ast::Look(Look::Word | Look::NotWord | Look::WordStart | Look::WordEnd)
                 if self.utf8 =>
             {
                 Hir::empty()
             }
-            Ast::Group(_, inner) => self.wider(inner, groups, copies),
+            Ast::Group(_, inner) => self.wider(inner, groups, room, copy),
             Ast::Repeat(inner, min, max) => Hir::repetition(Repetition {
                 min: *min,
                 max: *max,
                 greedy: true,
-                sub: Box::new(self.wider(inner, groups, copies)),
+                sub: Box::new(self.wider(inner, groups, room, copy)),
             }),
             Ast::Concat(items) => Hir::concat(
                 items
                     .iter()
-                    .map(|item| self.wider(item, groups, copies))
+                    .map(|item| self.wider(item, groups, room, copy))
                     .collect(),
             ),
             Ast::Alternate(items) => Hir::alternation(
                 items
                     .iter()
-                    .map(|item| self.wider(item, groups, copies))
+                    .map(|item| self.wider(item, groups, room, copy))
                     .collect(),
             ),
             other => self.ast(other),
@@ -169,23 +186,22 @@ pub(crate) fn wrap(body: Hir, word: bool, line: bool) -> Hir {
     Hir::concat(vec![Hir::look(open), body, Hir::look(close)])
 }
 
-/// Each group's expression by its number, for the copies a back-reference
-/// reads as.
-fn groups_of<'a>(ast: &'a Ast, groups: &mut Vec<Option<&'a Ast>>) {
-    match ast {
+/// Each group's expression and its nodes by its number, for the copies a
+/// back-reference reads as; the nodes `ast` holds.
+fn groups_of<'a>(ast: &'a Ast, groups: &mut Vec<Option<(&'a Ast, usize)>>) -> usize {
+    1 + match ast {
         Ast::Group(n, inner) => {
+            let nodes = groups_of(inner, groups);
             if groups.len() <= *n {
                 groups.resize(*n + 1, None);
             }
-            groups[*n] = Some(inner);
-            groups_of(inner, groups);
+            groups[*n] = Some((inner, nodes));
+            nodes
         }
         Ast::Repeat(inner, _, _) => groups_of(inner, groups),
         Ast::Concat(items) | Ast::Alternate(items) => {
-            for item in items {
-                groups_of(item, groups);
-            }
+            items.iter().map(|item| groups_of(item, groups)).sum()
         }
-        _ => {}
+        _ => 0,
     }
 }

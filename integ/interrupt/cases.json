@@ -22,7 +22,7 @@
     },
     {
       "id": "grep-backreference",
-      "command": "printf '%s\\n' 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!' | grep -E '^(a*)*\\1b$'",
+      "command": "printf '%s\\n' 'acaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaad' | grep -E '(a|a)*\\1c'",
       "canceled": true
     },
     {

@@ -873,12 +873,30 @@ impl Grep {
                     if self.budget == 0 {
                         return false;
                     }
+                    // The gate reads no further than the steps left allow, a
+                    // whole record at least, so a long run of records it
+                    // passes over still hands control back between calls.
+                    let limit = scan
+                        .test
+                        .saturating_add(usize::try_from(self.budget).unwrap_or(usize::MAX));
+                    let edge = if limit >= scan.to {
+                        scan.to
+                    } else {
+                        memrchr(term, &hay[scan.test..=limit]).map_or_else(
+                            || {
+                                scan.test
+                                    + memchr(term, &hay[scan.test..=scan.to])
+                                        .unwrap_or(scan.to - scan.test)
+                            },
+                            |line| scan.test + line,
+                        )
+                    };
                     // The records before the first the gate passes hold no
                     // match, so none of them is tested on its own.
-                    let Some(at) = self.regex.passes(hay, scan.test, scan.to) else {
-                        self.spend(scan.to + 1 - scan.test);
-                        scan.test = scan.to + 1;
-                        break None;
+                    let Some(at) = self.regex.passes(hay, scan.test, edge) else {
+                        self.spend(edge + 1 - scan.test);
+                        scan.test = edge + 1;
+                        continue;
                     };
                     let start = memrchr(term, &hay[scan.test..at])
                         .map_or(scan.test, |line| scan.test + line + 1);
@@ -1583,6 +1601,28 @@ mod tests {
         let slow = format!("ac{}d\n", "a".repeat(17));
         let (out, _, status) = grep(config, &[slow.as_bytes(), b"aac\nxaacx\nc\n"]);
         assert_eq!((out.as_str(), status), ("2\n", 0));
+    }
+
+    #[test]
+    fn a_long_run_of_lines_the_gate_passes_over_hands_back_control() {
+        let config = r#"{"patterns":["(a)\\1"],"syntax":"extended","count":true}"#;
+        let mut stream = open("grep", config.as_bytes()).expect("opens");
+        stream.begin(br#"{"label":"in"}"#).expect("begins");
+        let mut out = Vec::new();
+        stream
+            .feed("x\n".repeat(100_000).as_bytes(), &mut out)
+            .expect("feeds");
+        let mut calls = 1;
+        while stream.busy() {
+            stream.drain(&mut out).expect("drains");
+            calls += 1;
+        }
+        stream.finish(&mut out).expect("finishes");
+        while stream.busy() {
+            stream.drain(&mut out).expect("drains");
+        }
+        assert!(calls > 2, "200,000 bytes took {calls} calls");
+        assert_eq!(out, b"0\n");
     }
 
     #[test]
