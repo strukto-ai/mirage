@@ -127,6 +127,8 @@ export async function runSnapshotTests(): Promise<void> {
       clocked({ base_ms: 0, ticks: Number.MAX_SAFE_INTEGER }),
       clocked({ base_ms: 1e300, ticks: 0 }),
       clocked({ base_ms: 8.639e15, ticks: 0, running: true }),
+      clocked({ base_ms: 0, ticks: 0, pinned: false }),
+      clocked({ base_ms: 0, ticks: 0, pinned: true, running: true }),
       'garbage',
     ]) {
       const res = await load('a', bad as JsonValue)
@@ -136,6 +138,8 @@ export async function runSnapshotTests(): Promise<void> {
     const past = Date.parse('+010000-01-01T00:00:00.000Z')
     const ran = await load('e', clocked({ base_ms: past, ticks: 0, running: true }))
     assert.equal(ran.status, 200, 'a clock that ran past the year 9999 still loads')
+    const pinned = await load('f', clocked({ base_ms: 0, ticks: 0, pinned: true }))
+    assert.equal(pinned.status, 200, 'a pinned clock loads')
 
     const armed = await send(`/_run/a${FAULTS_PATH}`, 'POST', {
       plans: [{ method: 'GET', route: '/boards/:board/cards', times: 2, status: 429 }],

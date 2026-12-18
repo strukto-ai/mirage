@@ -54,7 +54,7 @@ import {
   uploadList,
   xmlReply,
 } from './xml.ts'
-import type { ErrorCode, ListEntry } from './xml.ts'
+import type { ErrorCode, ListEntry, UploadPage } from './xml.ts'
 
 function header(ctx: Ctx, name: string): string | undefined {
   const value = ctx.headers[name]
@@ -159,6 +159,12 @@ function queryInteger(ctx: Ctx, name: string, fallback: number, max: number): nu
   return Math.min(Number(value), max)
 }
 
+function requestsUrlEncoding(ctx: Ctx): boolean | null {
+  const value = ctx.query.get('encoding-type')
+  if (value === null) return false
+  return value === 'url' ? true : null
+}
+
 // SQLite BINARY sorts UTF-8 bytes, unlike JavaScript's UTF-16 string comparison.
 function compareKeys(a: string, b: string): number {
   return Buffer.compare(Buffer.from(a), Buffer.from(b))
@@ -168,7 +174,7 @@ function listBucketObjects(ctx: Ctx, bucket: string): Reply {
   const prefix = ctx.query.get('prefix') ?? ''
   const delimiter = ctx.query.get('delimiter') ?? ''
   const v2 = ctx.query.get('list-type') === '2'
-  const encoded = ctx.query.get('encoding-type') === 'url'
+  const encoded = requestsUrlEncoding(ctx)
   const token = v2 ? ctx.query.get('continuation-token') : null
   const startAfter = v2 ? ctx.query.get('start-after') : null
   const marker = v2 ? (startAfter ?? '') : (ctx.query.get('marker') ?? '')
@@ -176,6 +182,7 @@ function listBucketObjects(ctx: Ctx, bucket: string): Reply {
   const decodedToken = token === null ? null : Buffer.from(token, 'base64url').toString()
   if (
     maxKeys === null ||
+    encoded === null ||
     (decodedToken !== null &&
       (!/^[kp]./su.test(decodedToken) || Buffer.from(decodedToken).toString('base64url') !== token))
   ) {
@@ -196,6 +203,7 @@ function listBucketObjects(ctx: Ctx, bucket: string): Reply {
       const delimiterIndex = delimiter ? row.key.indexOf(delimiter, prefix.length) : -1
       const name =
         delimiterIndex < 0 ? row.key : row.key.slice(0, delimiterIndex + delimiter.length)
+      if (delimiterIndex >= 0 && after !== '' && compareKeys(name, after) <= 0) continue
       if (name === last?.name) {
         last.rawKey = row.key
         continue
@@ -230,27 +238,68 @@ function listBucketObjects(ctx: Ctx, bucket: string): Reply {
   })
 }
 
+function uploadsAfterMarker<T extends { key: string; uploadId: string }>(
+  rows: readonly T[],
+  keyMarker: string,
+  uploadIdMarker: string,
+): T[] {
+  if (keyMarker === '') return [...rows]
+  const marker =
+    uploadIdMarker === ''
+      ? -1
+      : rows.findIndex((row) => row.key === keyMarker && row.uploadId === uploadIdMarker)
+  return rows.filter(
+    (row, index) =>
+      compareKeys(row.key, keyMarker) > 0 ||
+      (marker >= 0 && row.key === keyMarker && index > marker),
+  )
+}
+
 function listBucketUploads(ctx: Ctx, bucket: string): Reply {
   const prefix = ctx.query.get('prefix') ?? ''
+  const delimiter = ctx.query.get('delimiter') ?? ''
+  const encoded = requestsUrlEncoding(ctx)
   const keyMarker = ctx.query.get('key-marker') ?? ''
   const uploadIdMarker = ctx.query.get('upload-id-marker') ?? ''
   const limit = queryInteger(ctx, 'max-uploads', DEFAULT_MAX_KEYS, DEFAULT_MAX_KEYS)
-  if (limit === null) return s3Error(ctx, 'InvalidArgument')
-  const rows = listUploads(ctx, bucket, prefix).filter(
-    (row) =>
-      compareKeys(row.key, keyMarker) > 0 ||
-      (row.key === keyMarker && uploadIdMarker !== '' && row.uploadId > uploadIdMarker),
-  )
-  const uploads = rows.slice(0, limit)
-  const next = rows.length > limit ? uploads.at(-1) : undefined
+  if (limit === null || encoded === null) return s3Error(ctx, 'InvalidArgument')
+  const rows = uploadsAfterMarker(listUploads(ctx, bucket, prefix), keyMarker, uploadIdMarker)
+  const entries: UploadPage['entries'][number][] = []
+  let last: { prefix?: string; key: string; uploadId?: string } | undefined
+  let truncated = false
+  for (const row of rows) {
+    const delimiterIndex = delimiter ? row.key.indexOf(delimiter, prefix.length) : -1
+    const group =
+      delimiterIndex < 0 ? undefined : row.key.slice(0, delimiterIndex + delimiter.length)
+    if (group !== undefined) {
+      if (keyMarker !== '' && compareKeys(group, keyMarker) <= 0) continue
+      if (group === last?.prefix) {
+        last.key = row.key
+        continue
+      }
+    }
+    if (entries.length === limit) {
+      truncated = true
+      break
+    }
+    entries.push(group === undefined ? row : { prefix: group })
+    last =
+      group === undefined
+        ? { key: row.key, uploadId: row.uploadId }
+        : { prefix: group, key: row.key }
+  }
   return uploadList({
     bucket,
     prefix,
+    delimiter,
+    encoded,
     keyMarker,
     uploadIdMarker,
     limit,
-    uploads,
-    ...(next === undefined ? {} : { next }),
+    entries,
+    ...(truncated && last !== undefined
+      ? { next: last.uploadId === undefined ? { key: last.key } : last }
+      : {}),
   })
 }
 
@@ -265,6 +314,41 @@ function mutationCondition(match: string | undefined, etag: string | null): Erro
   if (match !== undefined) {
     if (etag === null) return 'NoSuchKey'
     if (!etagMatches(match, etag)) return 'PreconditionFailed'
+  }
+  return null
+}
+
+function httpDateSeconds(value: string | undefined): number | null {
+  const ms = value === undefined ? NaN : Date.parse(value)
+  return Number.isNaN(ms) ? null : Math.floor(ms / 1000)
+}
+
+// RFC 9110 section 13.2.2's order, where an ETag condition overrides its date
+// twin. `prefix` names CopyObject's source conditions.
+function readCondition(
+  ctx: Ctx,
+  row: { etag: string; lastModified: string },
+  prefix = '',
+): 'PreconditionFailed' | 'NotModified' | null {
+  const value = (name: string): string | undefined => header(ctx, prefix + name)
+  const modified = Math.floor(Date.parse(row.lastModified) / 1000)
+  const match = value('if-match')
+  const unmodifiedSince = httpDateSeconds(value('if-unmodified-since'))
+  if (
+    match === undefined
+      ? unmodifiedSince !== null && modified > unmodifiedSince
+      : !etagMatches(match, row.etag)
+  ) {
+    return 'PreconditionFailed'
+  }
+  const noneMatch = value('if-none-match')
+  const modifiedSince = httpDateSeconds(value('if-modified-since'))
+  if (
+    noneMatch === undefined
+      ? modifiedSince !== null && modified <= modifiedSince
+      : etagMatches(noneMatch, row.etag)
+  ) {
+    return 'NotModified'
   }
   return null
 }
@@ -293,15 +377,13 @@ function getBucketObject(ctx: Ctx): Reply {
   if (uploadId !== null) return listUploadParts(ctx, bucket, key, uploadId)
   const row = getObject(ctx, bucket, key)
   if (row === null) return s3Error(ctx, 'NoSuchKey')
-  const match = header(ctx, 'if-match')
-  if (match !== undefined && !etagMatches(match, row.etag))
-    return s3Error(ctx, 'PreconditionFailed')
+  const condition = readCondition(ctx, row)
+  if (condition === 'PreconditionFailed') return s3Error(ctx, condition)
   const headers = {
     ETag: quotedEtag(row.etag),
     'Last-Modified': new Date(row.lastModified).toUTCString(),
   }
-  const noneMatch = header(ctx, 'if-none-match')
-  if (noneMatch !== undefined && etagMatches(noneMatch, row.etag)) return { status: 304, headers }
+  if (condition === 'NotModified') return { status: 304, headers }
   const range = rangeReply(ctx.headers, row.content, row.contentType)
   if (
     range.status === 416 ||
@@ -317,6 +399,10 @@ function getBucketObject(ctx: Ctx): Reply {
   }
 }
 
+function namesCurrentVersion(versionId: string | undefined): boolean {
+  return versionId === undefined || versionId === 'null'
+}
+
 function removeObjects(ctx: Ctx): Reply {
   const bucket = bucketName(ctx)
   if (!ctx.query.has('delete')) return s3Error(ctx, 'InvalidArgument')
@@ -328,6 +414,10 @@ function removeObjects(ctx: Ctx): Reply {
     const fields = tag('Key', key) + (versionId === undefined ? '' : tag('VersionId', versionId))
     if (!allowed(ctx, 'DeleteObject', bucket, key)) {
       result.push('<Error>' + fields + errorFields('AccessDenied') + '</Error>')
+      continue
+    }
+    if (!namesCurrentVersion(versionId)) {
+      result.push('<Error>' + fields + errorFields('NoSuchVersion') + '</Error>')
       continue
     }
     if (etag !== undefined) {
@@ -383,7 +473,7 @@ function putBucketObject(ctx: Ctx): Reply {
 }
 
 function copyObject(ctx: Ctx, bucket: string, key: string, source: string): Reply {
-  const path = source.replace(/^\//, '').split('?versionId=', 1)[0] ?? ''
+  const [path = '', versionId] = source.replace(/^\//, '').split('?versionId=', 2)
   const separator = path.indexOf('/')
   if (separator < 1 || separator === path.length - 1) return s3Error(ctx, 'InvalidArgument')
   let sourceBucket: string
@@ -398,14 +488,10 @@ function copyObject(ctx: Ctx, bucket: string, key: string, source: string): Repl
 
   if (!allowed(ctx, 'GetObject', sourceBucket, sourceKey)) return s3Error(ctx, 'AccessDenied')
   if (getBucket(ctx, sourceBucket) === null) return s3Error(ctx, 'NoSuchBucket')
+  if (!namesCurrentVersion(versionId)) return s3Error(ctx, 'NoSuchVersion')
   const row = getObject(ctx, sourceBucket, sourceKey)
   if (row === null) return s3Error(ctx, 'NoSuchKey')
-  const match = header(ctx, 'x-amz-copy-source-if-match')
-  const noneMatch = header(ctx, 'x-amz-copy-source-if-none-match')
-  if (
-    (match !== undefined && !etagMatches(match, row.etag)) ||
-    (noneMatch !== undefined && etagMatches(noneMatch, row.etag))
-  ) {
+  if (readCondition(ctx, row, 'x-amz-copy-source-') !== null) {
     return s3Error(ctx, 'PreconditionFailed')
   }
   const condition = destinationCondition(ctx, bucket, key)

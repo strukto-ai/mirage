@@ -125,6 +125,23 @@ async function objects(client: Client): Promise<void> {
     etag,
   )
   await client.error('GET', OBJECT, 412, 'PreconditionFailed', { 'If-Match': '"wrong"' })
+  const modified = head.headers.get('last-modified') ?? ''
+  const before = new Date(Date.parse(modified) - 1000).toUTCString()
+  for (const [method, status, headers] of [
+    ['GET', 200, { 'If-Unmodified-Since': modified }],
+    ['GET', 412, { 'If-Unmodified-Since': before }],
+    ['HEAD', 412, { 'If-Unmodified-Since': before }],
+    ['GET', 304, { 'If-Modified-Since': modified }],
+    ['HEAD', 304, { 'If-Modified-Since': modified }],
+    ['GET', 200, { 'If-Modified-Since': before }],
+    ['GET', 200, { 'If-Modified-Since': 'soon', 'If-Unmodified-Since': 'soon' }],
+    ['GET', 200, { 'If-Match': etag, 'If-Unmodified-Since': before }],
+    ['GET', 412, { 'If-Match': '"wrong"', 'If-Unmodified-Since': modified }],
+    ['GET', 200, { 'If-None-Match': '"wrong"', 'If-Modified-Since': modified }],
+    ['GET', 304, { 'If-None-Match': etag, 'If-Modified-Since': before }],
+  ] as const) {
+    await client.request(method, OBJECT, status, headers)
+  }
   const range = await client.request('GET', OBJECT, 206, { Range: 'bytes=2-4' })
   assert.equal(range.body, 'cde')
   assert.equal(range.headers.get('content-range'), 'bytes 2-4/6')
@@ -197,11 +214,19 @@ async function listing(client: Client): Promise<void> {
   assert.match(v1, /<Marker>docs\/a<\/Marker>/)
   assert.match(v1, /<Key>docs\/b<\/Key>/)
   assert.doesNotMatch(v1, /<Key>docs\/a<\/Key>/)
-  for (const query of ['list-type=2&start-after=docs%2Fa', 'marker=docs%2Fa']) {
+  for (const query of [
+    'list-type=2&start-after=docs%2Fa',
+    'marker=docs%2Fa',
+    'list-type=2&start-after=docs%2F',
+  ]) {
     const page = (await client.request('GET', BUCKET + '?delimiter=%2F&' + query, 200)).body
-    assert.match(page, /<CommonPrefixes><Prefix>docs\/<\/Prefix><\/CommonPrefixes>/)
+    assert.doesNotMatch(page, /<Prefix>docs\/<\/Prefix>/)
     assert.match(page, /<Key>empty<\/Key>/)
   }
+  const before = (
+    await client.request('GET', BUCKET + '?list-type=2&delimiter=%2F&start-after=docs', 200)
+  ).body
+  assert.match(before, /<CommonPrefixes><Prefix>docs\/<\/Prefix><\/CommonPrefixes>/)
   const v1Page = (await client.request('GET', BUCKET + '?delimiter=%2F&max-keys=2', 200)).body
   const marker = encodeURIComponent(tag(v1Page, 'NextMarker'))
   const v1Next = (await client.request('GET', BUCKET + '?delimiter=%2F&marker=' + marker, 200)).body
@@ -224,10 +249,30 @@ async function mutations(client: Client): Promise<void> {
     'x-amz-copy-source-if-none-match': source['x-amz-copy-source-if-match'],
   })
   await client.error('PUT', copy, 404, 'NoSuchKey', { 'x-amz-copy-source': BUCKET + '/missing' })
+  const modified = (await client.request('HEAD', OBJECT, 200)).headers.get('last-modified') ?? ''
+  const before = new Date(Date.parse(modified) - 1000).toUTCString()
+  const sourceOnly = { 'x-amz-copy-source': OBJECT }
+  for (const [status, conditions] of [
+    [200, { 'if-unmodified-since': modified }],
+    [412, { 'if-unmodified-since': before }],
+    [412, { 'if-modified-since': modified }],
+    [200, { 'if-modified-since': before }],
+    [200, { 'if-match': source['x-amz-copy-source-if-match'], 'if-unmodified-since': before }],
+    [200, { 'if-none-match': '"wrong"', 'if-modified-since': modified }],
+  ] as const) {
+    const headers = Object.fromEntries(
+      Object.entries(conditions).map(([name, value]) => ['x-amz-copy-source-' + name, value]),
+    )
+    await client.request('PUT', copy, status, { ...sourceOnly, ...headers })
+  }
   assert.equal((await client.request('GET', copy, 200)).body, 'abcdef')
   await client.request('PUT', BUCKET + '/encoded%23%2B', 200, {}, 'decoded key')
   await client.request('PUT', copy, 200, {
     'x-amz-copy-source': BUCKET + '/encoded%23%2B?versionId=null',
+  })
+  assert.equal((await client.request('GET', copy, 200)).body, 'decoded key')
+  await client.error('PUT', copy, 404, 'NoSuchVersion', {
+    'x-amz-copy-source': OBJECT + '?versionId=missing',
   })
   assert.equal((await client.request('GET', copy, 200)).body, 'decoded key')
   await client.error('PUT', copy, 400, 'InvalidArgument', {
@@ -251,6 +296,26 @@ async function mutations(client: Client): Promise<void> {
   assert.equal([...deleted.matchAll(/<Code>PreconditionFailed<\/Code>/g)].length, 2)
   await client.error('GET', BUCKET + '/docs/a', 404, 'NoSuchKey')
   await client.request('GET', OBJECT, 200)
+  await client.request('PUT', BUCKET + '/versioned', 200, {}, 'kept')
+  await client.request('PUT', BUCKET + '/unversioned', 200, {}, 'gone')
+  const versions = (
+    await client.request(
+      'POST',
+      BUCKET + '?delete',
+      200,
+      XML,
+      '<Delete><Object><Key>versioned</Key><VersionId>missing-version</VersionId></Object><Object><Key>unversioned</Key><VersionId>null</VersionId></Object><Object><Key>absent</Key></Object></Delete>',
+    )
+  ).body
+  assert.match(
+    versions,
+    /<Error><Key>versioned<\/Key><VersionId>missing-version<\/VersionId><Code>NoSuchVersion<\/Code>/,
+  )
+  assert.match(versions, /<Deleted><Key>unversioned<\/Key><VersionId>null<\/VersionId><\/Deleted>/)
+  assert.match(versions, /<Deleted><Key>absent<\/Key><\/Deleted>/)
+  assert.equal((await client.request('GET', BUCKET + '/versioned', 200)).body, 'kept')
+  await client.error('GET', BUCKET + '/unversioned', 404, 'NoSuchKey')
+  await client.request('DELETE', BUCKET + '/versioned', 204)
   await client.error(
     'POST',
     BUCKET + '?delete',
@@ -381,6 +446,79 @@ async function multipart(client: Client): Promise<void> {
   await client.error('POST', abort, 404, 'NoSuchUpload', XML, complete(parts))
 }
 
+const UPLOADS = '/s3-uploads'
+
+function uploadEntries(body: string): string[] {
+  return [
+    ...body.matchAll(
+      /<Upload><Key>([^<]+)<\/Key><UploadId>([^<]+)<\/UploadId>|<CommonPrefixes><Prefix>([^<]+)<\/Prefix>/g,
+    ),
+  ].map((match) => match[3] ?? `${match[1] ?? ''}:${match[2] ?? ''}`)
+}
+
+async function walkUploads(client: Client, query: string): Promise<string[]> {
+  const seen: string[] = []
+  let markers = ''
+  for (let page = 0; page < 10; page++) {
+    const path = `${UPLOADS}?uploads&max-uploads=1${query}${markers}`
+    const body = (await client.request('GET', path, 200)).body
+    const entries = uploadEntries(body)
+    assert.equal(entries.length, 1, body)
+    seen.push(...entries)
+    if (!body.includes('<IsTruncated>true</IsTruncated>')) return seen
+    const uploadId = /<NextUploadIdMarker>([^<]+)</.exec(body)?.[1]
+    assert.equal(uploadId === undefined, entries[0]?.endsWith('/'), body)
+    markers =
+      '&key-marker=' +
+      encodeURIComponent(tag(body, 'NextKeyMarker')) +
+      (uploadId === undefined ? '' : '&upload-id-marker=' + uploadId)
+  }
+  assert.fail(`upload listing did not finish: ${seen.join(', ')}`)
+}
+
+async function uploadListing(client: Client): Promise<void> {
+  await client.request('PUT', UPLOADS, 200)
+  const uploads = [
+    ['docs/a', 'u1', '2026-01-01T00:00:00.000Z'],
+    ['docs/b', 'u2', '2026-01-01T00:00:00.000Z'],
+    ['a b', 'u3', '2026-01-01T00:00:00.000Z'],
+    ['same', 'z', '2026-01-01T00:00:00.000Z'],
+    ['same', 'a', '2026-01-02T00:00:00.000Z'],
+    ['top', 'u6', '2026-01-01T00:00:00.000Z'],
+  ].map(([key, uploadId, initiated]) => ({
+    bucket: UPLOADS.slice(1),
+    uploadId,
+    key,
+    contentType: 'application/octet-stream',
+    metadata: '{}',
+    initiated,
+  }))
+  await client.json('POST', '/_world/rows', 200, JSON.stringify({ uploads }))
+  const flat = ['a b:u3', 'docs/a:u1', 'docs/b:u2', 'same:z', 'same:a', 'top:u6']
+  const grouped = ['a b:u3', 'docs/', 'same:z', 'same:a', 'top:u6']
+  assert.deepEqual(
+    uploadEntries((await client.request('GET', UPLOADS + '?uploads', 200)).body),
+    flat,
+  )
+  const delimited = (await client.request('GET', UPLOADS + '?uploads&delimiter=%2F', 200)).body
+  assert.match(delimited, /<Delimiter>\/<\/Delimiter>/)
+  assert.deepEqual(uploadEntries(delimited), grouped)
+  assert.deepEqual(await walkUploads(client, ''), flat)
+  assert.deepEqual(await walkUploads(client, '&delimiter=%2F'), grouped)
+  const missingMarker = (
+    await client.request('GET', UPLOADS + '?uploads&key-marker=same&upload-id-marker=missing', 200)
+  ).body
+  assert.deepEqual(uploadEntries(missingMarker), ['top:u6'])
+  const encoded = (
+    await client.request('GET', UPLOADS + '?uploads&encoding-type=url&prefix=a%20', 200)
+  ).body
+  assert.match(encoded, /<Prefix>a%20<\/Prefix><EncodingType>url<\/EncodingType>/)
+  assert.deepEqual(uploadEntries(encoded), ['a%20b:u3'])
+  await client.error('GET', UPLOADS + '?uploads&encoding-type=foo', 400, 'InvalidArgument')
+  await client.error('GET', UPLOADS + '?list-type=2&encoding-type=foo', 400, 'InvalidArgument')
+  await client.request('DELETE', UPLOADS, 204)
+}
+
 async function iam(client: Client): Promise<void> {
   const reader = { Authorization: 'AWS4-HMAC-SHA256 Credential=mirage-denied-reader/test' }
   const list = await client.request('GET', SEEDED + '?list-type=2', 200, reader)
@@ -413,6 +551,31 @@ async function iam(client: Client): Promise<void> {
   )
   assert.match(batch.body, /<Error><Key>rd\/a.txt<\/Key><Code>AccessDenied<\/Code>/)
   await client.request('GET', SEEDED + '/rd/b.txt', 200)
+
+  const battery = { Authorization: 'AWS4-HMAC-SHA256 Credential=testing/test' }
+  await client.request('PUT', '/s3-battery', 200, battery)
+  await client.request('PUT', '/s3-battery/own', 200, battery, 'own')
+  await client.request('DELETE', '/s3-battery/own', 204, battery)
+  await client.request('DELETE', '/s3-battery', 204, battery)
+  for (const [method, path] of [
+    ['PUT', SEEDED],
+    ['DELETE', SEEDED],
+    ['PUT', SEEDED + '/rd/a.txt'],
+    ['DELETE', SEEDED + '/rd/a.txt'],
+    ['POST', SEEDED + '/rd/a.txt?uploads'],
+    ['DELETE', SEEDED + '/rd/a.txt?uploadId=any'],
+  ] as const) {
+    await client.error(method, path, 403, 'AccessDenied', battery)
+  }
+  const batteryBatch = await client.request(
+    'POST',
+    SEEDED + '?delete',
+    200,
+    { ...XML, ...battery },
+    '<Delete><Object><Key>rd/a.txt</Key></Object></Delete>',
+  )
+  assert.match(batteryBatch.body, /<Error><Key>rd\/a.txt<\/Key><Code>AccessDenied<\/Code>/)
+  assert.equal((await client.request('GET', SEEDED + '/rd/a.txt', 200, battery)).body, 'needle a\n')
 }
 
 async function controls(client: Client): Promise<void> {
@@ -451,6 +614,16 @@ async function controls(client: Client): Promise<void> {
   )
   await run.request('GET', OBJECT, 503)
   await run.request('GET', OBJECT, 200)
+  await run.json('POST', '/reset', 200, '{"epoch":"2031-02-03T04:05:06.789Z"}')
+  await run.request('PUT', BUCKET, 200)
+  const pinned = 'Mon, 03 Feb 2031 04:05:06 GMT'
+  await run.request('PUT', OBJECT, 200, {}, 'pinned')
+  assert.equal((await run.request('HEAD', OBJECT, 200)).headers.get('last-modified'), pinned)
+  const pinnedRun = (await client.request('GET', '/_world/runs/s3-test/snapshot', 200)).body
+  await client.json('POST', '/_world/runs/s3-pinned/load', 200, pinnedRun)
+  const loaded = new Client(client.endpoint + '/_run/s3-pinned')
+  await loaded.request('PUT', OBJECT, 200, {}, 'still pinned')
+  assert.equal((await loaded.request('HEAD', OBJECT, 200)).headers.get('last-modified'), pinned)
   await run.json('POST', '/reset', 200, '{}')
   await run.request('HEAD', BUCKET, 404)
   await run.request('HEAD', SEEDED, 200)
@@ -485,6 +658,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
     await listing(client)
     await mutations(client)
     await multipart(client)
+    await uploadListing(client)
     await controls(client)
     await deleteBucketWithUpload(client)
     process.stdout.write(`s3 selftest: ${String(checks)} HTTP checks passed\n`)

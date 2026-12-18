@@ -61,6 +61,7 @@ export function snapshotOf(
         base_ms: clock.baseMs,
         ticks: clock.ticks,
         ...(clock.running === true ? { running: true as const } : {}),
+        ...(clock.pinned === true ? { pinned: true as const } : {}),
       },
       counters: st.minter.snapshot(),
       faults: st.faults.snapshot(),
@@ -102,13 +103,16 @@ function tenantOf(
 ): LoadedTenant {
   const t = exactly(raw, TENANT_FIELDS, what)
   if (typeof t.seeded !== 'boolean') throw new SnapshotError(`${what} seeded must be a boolean`)
-  const fields =
-    isObject(t.clock) && 'running' in t.clock
-      ? ['base_ms', 'running', 'ticks']
-      : ['base_ms', 'ticks']
-  const clock = exactly(t.clock, fields, `${what} clock`)
-  if (clock.running !== undefined && clock.running !== true) {
-    throw new SnapshotError(`${what} clock running must be true when present`)
+  const given = isObject(t.clock) ? Object.keys(t.clock) : []
+  const flag = ['pinned', 'running'].filter((name) => given.includes(name))
+  const clock = exactly(t.clock, ['base_ms', 'ticks', ...flag].sort(), `${what} clock`)
+  if (flag.length > 1) {
+    throw new SnapshotError(`${what} clock cannot be both running and pinned`)
+  }
+  for (const name of flag) {
+    if (clock[name] !== true) {
+      throw new SnapshotError(`${what} clock ${name} must be true when present`)
+    }
   }
   if (typeof clock.base_ms !== 'number' || !Number.isFinite(clock.base_ms)) {
     throw new SnapshotError(`${what} clock base_ms must be a number`)
@@ -146,7 +150,12 @@ function tenantOf(
   )
   return {
     seeded: t.seeded,
-    clock: { baseMs: clock.base_ms, ticks, running: clock.running === true },
+    clock: {
+      baseMs: clock.base_ms,
+      ticks,
+      running: clock.running === true,
+      pinned: clock.pinned === true,
+    },
     counters,
     plans,
     served,

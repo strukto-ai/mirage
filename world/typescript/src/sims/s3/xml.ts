@@ -98,6 +98,7 @@ const ERRORS = {
   NoSuchBucket: [404, 'The specified bucket does not exist'],
   NoSuchKey: [404, 'The specified key does not exist'],
   NoSuchUpload: [404, 'The specified multipart upload does not exist'],
+  NoSuchVersion: [404, 'The specified version does not exist.'],
   NotImplemented: [501, 'The requested operation is not implemented'],
   PreconditionFailed: [412, 'At least one of the preconditions you specified did not hold'],
 } as const
@@ -317,33 +318,38 @@ export function completeResult(ctx: Ctx, bucket: string, key: string, etag: stri
 export interface UploadPage {
   bucket: string
   prefix: string
+  delimiter: string
+  encoded: boolean
   keyMarker: string
   uploadIdMarker: string
-  next?: { key: string; uploadId: string }
+  next?: { key: string; uploadId?: string }
   limit: number
-  uploads: readonly { key: string; uploadId: string; initiated: string }[]
+  entries: readonly ({ prefix: string } | { key: string; uploadId: string; initiated: string })[]
 }
 
 export function uploadList(page: UploadPage): Reply {
-  const rows = page.uploads.map(
-    (upload) =>
-      '<Upload>' +
-      tag('Key', upload.key) +
-      tag('UploadId', upload.uploadId) +
-      OWNER +
-      tag('StorageClass', 'STANDARD') +
-      tag('Initiated', upload.initiated) +
-      '</Upload>',
+  const key = (value: string): string => (page.encoded ? encodeS3(value) : value)
+  const rows = page.entries.map((entry) =>
+    'prefix' in entry
+      ? '<CommonPrefixes>' + tag('Prefix', key(entry.prefix)) + '</CommonPrefixes>'
+      : '<Upload>' +
+        tag('Key', key(entry.key)) +
+        tag('UploadId', entry.uploadId) +
+        OWNER +
+        tag('StorageClass', 'STANDARD') +
+        tag('Initiated', entry.initiated) +
+        '</Upload>',
   )
   return xmlReply(
     'ListMultipartUploadsResult',
     tag('Bucket', page.bucket) +
-      tag('Prefix', page.prefix) +
-      tag('KeyMarker', page.keyMarker) +
+      tag('Prefix', key(page.prefix)) +
+      (page.delimiter ? tag('Delimiter', key(page.delimiter)) : '') +
+      (page.encoded ? tag('EncodingType', 'url') : '') +
+      tag('KeyMarker', key(page.keyMarker)) +
       tag('UploadIdMarker', page.uploadIdMarker) +
-      (page.next === undefined
-        ? ''
-        : tag('NextKeyMarker', page.next.key) + tag('NextUploadIdMarker', page.next.uploadId)) +
+      (page.next === undefined ? '' : tag('NextKeyMarker', key(page.next.key))) +
+      (page.next?.uploadId === undefined ? '' : tag('NextUploadIdMarker', page.next.uploadId)) +
       tag('MaxUploads', page.limit) +
       tag('IsTruncated', page.next !== undefined) +
       rows.join(''),

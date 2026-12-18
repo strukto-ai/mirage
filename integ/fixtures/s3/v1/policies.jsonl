@@ -1,3 +1,9 @@
 {"accessKeyId":"mirage-denied-reader","statementId":"list-bucket","effect":"Allow","action":"s3:ListBucket","resource":"arn:aws:s3:::mirage-integ-denied"}
 {"accessKeyId":"mirage-denied-reader","statementId":"get-rd","effect":"Allow","action":"s3:GetObject","resource":"arn:aws:s3:::mirage-integ-denied/rd/*"}
 {"accessKeyId":"mirage-denied-reader","statementId":"deny-b","effect":"Deny","action":"s3:GetObject","resource":"arn:aws:s3:::mirage-integ-denied/rd/b.txt"}
+{"accessKeyId":"testing","statementId":"allow-all","effect":"Allow","action":"s3:*","resource":"*"}
+{"accessKeyId":"testing","statementId":"deny-create-denied","effect":"Deny","action":"s3:CreateBucket","resource":"arn:aws:s3:::mirage-integ-denied"}
+{"accessKeyId":"testing","statementId":"deny-delete-denied","effect":"Deny","action":"s3:DeleteBucket","resource":"arn:aws:s3:::mirage-integ-denied"}
+{"accessKeyId":"testing","statementId":"deny-put-denied","effect":"Deny","action":"s3:PutObject","resource":"arn:aws:s3:::mirage-integ-denied/*"}
+{"accessKeyId":"testing","statementId":"deny-delete-object-denied","effect":"Deny","action":"s3:DeleteObject","resource":"arn:aws:s3:::mirage-integ-denied/*"}
+{"accessKeyId":"testing","statementId":"deny-abort-denied","effect":"Deny","action":"s3:AbortMultipartUpload","resource":"arn:aws:s3:::mirage-integ-denied/*"}

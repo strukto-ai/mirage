@@ -31,10 +31,17 @@ export async function runClockTests(): Promise<void> {
     await runtime.reset({ run: 'a', tenants: ['s1', 's2'], epoch: '2026-01-01T00:00:00Z' })
     const clock = (tenant = 's1') => runtime.state('a').of(tenant).clock
     assert.equal(clock().nowIso(), '2026-01-01T00:00:01.000Z')
+    assert.ok(clock().pinned && !clock().running, 'an explicit epoch pins the clock')
+    const pinned = clock().snapshot()
+    assert.equal(pinned.pinned, true)
+    clock('s2').load(pinned)
+    assert.ok(clock('s2').pinned, 'a pinned clock loads pinned')
+    clock('s2').setEpoch()
 
     const now = '2026-07-05T15:00:00.000Z'
     assert.equal((await set({ now })).status, 200)
     assert.ok(clock().running && !clock('s2').running)
+    assert.ok(!clock().pinned && !clock('s2').pinned, 'running or reset unpins it')
     const since = clock().nowMs() - Date.parse(now)
     assert.ok(since >= 0 && since < 60_000, `the clock runs on from the time set: ${String(since)}`)
 
@@ -56,6 +63,7 @@ export async function runClockTests(): Promise<void> {
     assert.equal((await set({ now }, 'PUT')).status, 405)
     await runtime.reset({ run: 'a', tenants: ['s1'] })
     assert.equal(clock().running, false)
+    assert.equal(clock().pinned, false)
   } finally {
     await started.close()
   }

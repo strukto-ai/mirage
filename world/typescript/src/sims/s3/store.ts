@@ -63,8 +63,10 @@ const KEY_BYTES = 'CAST(key AS BLOB) AS key'
 const UPLOAD = 'SELECT uploadId, ' + KEY_BYTES + ', contentType, metadata, initiated FROM S3Upload'
 const PART_SUMMARY = 'partNumber, length(content) AS size, etag, lastModified'
 
+// The world's clock when a run set or /reset pinned it; wall time otherwise,
+// since the default clock's tick a touch would drift ahead of real time.
 function serverNowMs(clock: Clock): number {
-  const ms = clock.running ? Date.parse(clock.lastIso(true)) : Date.now()
+  const ms = clock.running || clock.pinned ? Date.parse(clock.lastIso(true)) : Date.now()
   return Math.floor(ms / 1000) * 1000
 }
 
@@ -248,7 +250,12 @@ export function listUploads({ sql, tenant }: Ctx, bucket: string, prefix: string
   const { where, params } = keyRange(prefix)
   return all<UploadRow>(
     sql,
-    UPLOAD + ' WHERE ' + IN_BUCKET + ' AND ' + where + ' ORDER BY S3Upload.key, uploadId',
+    UPLOAD +
+      ' WHERE ' +
+      IN_BUCKET +
+      ' AND ' +
+      where +
+      ' ORDER BY S3Upload.key, initiated, uploadId',
     tenant,
     bucket,
     ...params,

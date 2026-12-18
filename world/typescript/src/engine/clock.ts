@@ -44,6 +44,8 @@ export interface ClockState {
   ticks: number
   // Whether it runs on at real speed from `baseMs`, rather than ticking.
   running?: boolean
+  // Whether /reset pinned `baseMs` to an explicit epoch.
+  pinned?: boolean
 }
 
 // Frozen at construction (i.e. per /reset) so `find -mtime` windows relative to
@@ -54,15 +56,18 @@ export class Clock {
   private baseMs: number
   private ticks = 0
   private startedMs: number | null = null
+  private pinnedEpoch: boolean
 
   constructor(epoch?: string) {
     this.baseMs = epoch === undefined ? Date.now() : Date.parse(epoch)
+    this.pinnedEpoch = epoch !== undefined
   }
 
   setEpoch(epoch?: string): void {
     this.baseMs = epoch === undefined ? Date.now() : Date.parse(epoch)
     this.ticks = 0
     this.startedMs = null
+    this.pinnedEpoch = epoch !== undefined
   }
 
   // Runs on from `nowMs` at real speed, as a simulated world's own clock does,
@@ -71,10 +76,17 @@ export class Clock {
     this.baseMs = nowMs
     this.ticks = 0
     this.startedMs = Date.now()
+    this.pinnedEpoch = false
   }
 
   get running(): boolean {
     return this.startedMs !== null
+  }
+
+  // Whether the world chose this clock's start, by /reset's epoch, rather than
+  // taking the time the reset ran at.
+  get pinned(): boolean {
+    return this.pinnedEpoch
   }
 
   private readMs(): number {
@@ -86,15 +98,15 @@ export class Clock {
   // the next tick after a load is the one the snapshot would have handed out,
   // and a running clock runs on from the time it was saved at.
   snapshot(): ClockState {
-    return this.running
-      ? { baseMs: this.readMs(), ticks: 0, running: true }
-      : { baseMs: this.baseMs, ticks: this.ticks }
+    if (this.running) return { baseMs: this.readMs(), ticks: 0, running: true }
+    return { baseMs: this.baseMs, ticks: this.ticks, ...(this.pinned ? { pinned: true } : {}) }
   }
 
   load(state: ClockState): void {
     this.baseMs = state.baseMs
     this.ticks = state.ticks
     this.startedMs = state.running === true ? Date.now() : null
+    this.pinnedEpoch = state.pinned === true
   }
 
   nowMs(): number {

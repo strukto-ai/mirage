@@ -160,6 +160,7 @@ async function conditionsAndRanges({ client, Bucket }: Target): Promise<void> {
   const matched = await client.send(new GetObjectCommand({ ...key, IfMatch: current }))
   assert.equal(matched.$metadata.httpStatusCode, 200)
   assert.equal(await matched.Body?.transformToString(), CONTENT)
+  await dateConditions(client, key, current)
   for (const [Range, contentRange, data] of [
     ['bytes=2-4', 'bytes 2-4/6', 'cde'],
     ['bytes=4-', 'bytes 4-5/6', 'ef'],
@@ -179,6 +180,57 @@ async function conditionsAndRanges({ client, Bucket }: Target): Promise<void> {
     ['empty-range', 'bytes=0-0'],
   ]) {
     await rejects(client.send(new GetObjectCommand({ Bucket, Key, Range })), 416, 'InvalidRange')
+  }
+}
+
+async function dateConditions(
+  client: S3Client,
+  key: { Bucket: string; Key: string },
+  current: string,
+): Promise<void> {
+  const modified = (await client.send(new HeadObjectCommand(key))).LastModified
+  assert(modified instanceof Date)
+  const before = new Date(modified.getTime() - 1000)
+  const status = async (send: Promise<{ $metadata: { httpStatusCode?: number } }>) => {
+    try {
+      return (await send).$metadata.httpStatusCode
+    } catch (error) {
+      assert(error instanceof S3ServiceException)
+      return error.$metadata.httpStatusCode
+    }
+  }
+  for (const [expected, conditions] of [
+    [200, { IfUnmodifiedSince: modified }],
+    [412, { IfUnmodifiedSince: before }],
+    [304, { IfModifiedSince: modified }],
+    [200, { IfModifiedSince: before }],
+    [200, { IfMatch: current, IfUnmodifiedSince: before }],
+    [304, { IfNoneMatch: current, IfModifiedSince: before }],
+  ] as const) {
+    assert.equal(
+      await status(client.send(new GetObjectCommand({ ...key, ...conditions }))),
+      expected,
+    )
+    assert.equal(
+      await status(client.send(new HeadObjectCommand({ ...key, ...conditions }))),
+      expected,
+    )
+  }
+  const copy = {
+    Bucket: key.Bucket,
+    Key: `${key.Key}-copy`,
+    CopySource: `${key.Bucket}/${key.Key}`,
+  }
+  for (const [expected, conditions] of [
+    [200, { CopySourceIfUnmodifiedSince: modified }],
+    [412, { CopySourceIfUnmodifiedSince: before }],
+    [412, { CopySourceIfModifiedSince: modified }],
+    [200, { CopySourceIfModifiedSince: before }],
+  ] as const) {
+    assert.equal(
+      await status(client.send(new CopyObjectCommand({ ...copy, ...conditions }))),
+      expected,
+    )
   }
 }
 
@@ -227,6 +279,14 @@ async function listings({ client, Bucket, missingBucket }: Target): Promise<void
     after.Contents?.map(({ Key }) => Key),
     keys.slice(2),
   )
+  const pastPrefix = await client.send(
+    new ListObjectsV2Command({ ...input, Delimiter: '/', StartAfter: keys[1] }),
+  )
+  assert.deepEqual(
+    pastPrefix.Contents?.map(({ Key }) => Key),
+    [keys[3]],
+  )
+  assert.deepEqual(pastPrefix.CommonPrefixes ?? [], [])
   const encoded = await client.send(new ListObjectsV2Command({ ...input, EncodingType: 'url' }))
   assert.equal(encoded.EncodingType, 'url')
   assert.deepEqual(
@@ -298,6 +358,12 @@ async function copies({ client, Bucket, otherBucket }: Target): Promise<void> {
     404,
     'NoSuchKey',
   )
+  await client.send(new CopyObjectCommand({ ...input, CopySource: `${CopySource}?versionId=null` }))
+  await rejects(
+    client.send(new CopyObjectCommand({ ...input, CopySource: `${CopySource}?versionId=missing` })),
+    404,
+    'NoSuchVersion',
+  )
 }
 
 async function deletes({ client, Bucket, missingBucket }: Target): Promise<void> {
@@ -327,6 +393,34 @@ async function deletes({ client, Bucket, missingBucket }: Target): Promise<void>
   }
   for (const Key of Keys)
     await rejects(client.send(new GetObjectCommand({ Bucket, Key })), 404, 'NoSuchKey')
+  for (const Key of ['delete-kept', 'delete-null'])
+    await client.send(new PutObjectCommand({ Bucket, Key, Body: CONTENT }))
+  const versions = await client.send(
+    new DeleteObjectsCommand({
+      Bucket,
+      Delete: {
+        Objects: [
+          { Key: 'delete-kept', VersionId: 'missing-version' },
+          { Key: 'delete-null', VersionId: 'null' },
+        ],
+      },
+    }),
+  )
+  assert.deepEqual(
+    versions.Errors?.map(({ Key, VersionId, Code }) => ({ Key, VersionId, Code })),
+    [{ Key: 'delete-kept', VersionId: 'missing-version', Code: 'NoSuchVersion' }],
+  )
+  assert.deepEqual(
+    versions.Deleted?.map(({ Key, VersionId }) => ({ Key, VersionId })),
+    [{ Key: 'delete-null', VersionId: 'null' }],
+  )
+  assert.equal(
+    await (
+      await client.send(new GetObjectCommand({ Bucket, Key: 'delete-kept' }))
+    ).Body?.transformToString(),
+    CONTENT,
+  )
+  await rejects(client.send(new GetObjectCommand({ Bucket, Key: 'delete-null' })), 404, 'NoSuchKey')
 }
 
 async function multipart({ client, Bucket }: Target): Promise<void> {
