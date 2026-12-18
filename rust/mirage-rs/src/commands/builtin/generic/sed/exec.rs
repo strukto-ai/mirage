@@ -883,6 +883,27 @@ impl Machine {
                 Ok(())
             }
             Phase::Take => {
+                if let Some((_, last)) = self.print_range {
+                    if self.line >= last
+                        && self.source == self.feed.index
+                        && self.feed.on_last_file()
+                    {
+                        // Nothing past `last` prints and no input after
+                        // this one waits: GNU reads the rest of the file for
+                        // nothing, so it is let go of here, once the host
+                        // finds it no named pipe. While that answer is out,
+                        // no line is taken. The line counted is the last
+                        // file's own, not one the look-ahead has moved past.
+                        match self.feed.leaves_unread(&mut self.io) {
+                            Some(true) => {
+                                self.end_of_input();
+                                return Ok(());
+                            }
+                            None => return Ok(()),
+                            Some(false) => {}
+                        }
+                    }
+                }
                 match self.take()? {
                     Poll::Pending => {}
                     Poll::Ready(None) => self.end_of_input(),
@@ -893,16 +914,6 @@ impl Machine {
                             }
                             if let Some(reader) = &mut self.feed.reader {
                                 reader.recycle(text);
-                            }
-                            if self.line >= last
-                                && self.feed.on_last_file()
-                                && self.feed.leaves_unread(&mut self.io)
-                            {
-                                // Nothing past `last` prints and no input after
-                                // this one waits: GNU reads the rest of the file
-                                // for nothing, so it is let go of here, once the
-                                // host finds it no named pipe.
-                                self.end_of_input();
                             }
                             return Ok(());
                         }
@@ -2096,7 +2107,7 @@ impl Machine {
             // Only a stop asks (`Feed::leaves_unread`): a host that cannot
             // say leaves the input to be read through.
             if let Some((index, _)) = self.feed.unread {
-                self.feed.unread = Some((index, leaves_unread(&reply)));
+                self.feed.unread = Some((index, Some(leaves_unread(&reply))));
             }
             return Ok(());
         }

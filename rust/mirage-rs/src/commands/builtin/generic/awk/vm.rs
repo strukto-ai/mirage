@@ -2263,15 +2263,24 @@ impl Machine {
             },
             Op::RecordDone => {
                 self.io.settle();
-                if self.past_last_print() && self.leaves_unread() {
+                let unread = if self.past_last_print() {
+                    self.leaves_unread()
+                } else {
+                    Some(false)
+                };
+                match unread {
                     // Nothing past here prints and no operand after this
                     // file waits: awk reads the rest for nothing, so the
                     // input is let go of here, once the host finds it no
                     // named pipe.
-                    self.phase = Phase::End;
-                    self.pc = self.code.end_pc;
-                } else {
-                    self.pc = self.code.main_pc;
+                    Some(true) => {
+                        self.phase = Phase::End;
+                        self.pc = self.code.end_pc;
+                    }
+                    // That answer comes before another record is read:
+                    // this runs again on it.
+                    None => return self.wait(0),
+                    Some(false) => self.pc = self.code.main_pc,
                 }
             }
             Op::Finish => return self.finish(),
@@ -2492,17 +2501,17 @@ impl Machine {
 
     /// Whether the rest of the last file may go unread: the host finds it
     /// a file and not a named pipe, whose writer would meet a closed
-    /// reader (`request::leaves_unread`). The host is asked once a file,
-    /// and the run waits on its answer.
-    fn leaves_unread(&mut self) -> bool {
+    /// reader (`request::leaves_unread`); None while the host's answer is
+    /// out. The host is asked once a file.
+    fn leaves_unread(&mut self) -> Option<bool> {
         match &self.io.unread {
             Some((name, unread)) if *name == self.main_name => *unread,
             _ => {
                 self.io.push(Request::Stat {
                     path: self.main_name.clone(),
                 });
-                self.io.unread = Some((self.main_name.clone(), false));
-                false
+                self.io.unread = Some((self.main_name.clone(), None));
+                None
             }
         }
     }

@@ -52,9 +52,10 @@ class RangedStore:
     end of an empty object 416. ``whole_from`` is the request from which
     it ignores Range and sends the whole object, ``caps`` the most bytes
     one ranged answer holds, ``knows_total`` whether an answer names the
-    object's size or ``*``, and ``empty_past_end`` whether a range past
-    the end gets an empty answer rather than 416, as HTTP lets a server
-    do all four."""
+    object's size or ``*``, ``empty_past_end`` whether a range past the
+    end gets an empty answer rather than 416, as HTTP lets a server do
+    all four, and ``empty_from`` the request from which an answer still
+    names its range but brings none of it, as a cut transfer does."""
 
     def __init__(self, data: bytes, etag: str = '"e1"') -> None:
         self.data = data
@@ -66,6 +67,8 @@ class RangedStore:
         self.caps: int | None = None
         self.knows_total = True
         self.empty_past_end = False
+        self.empty_from: int | None = None
+        self.total_from: int | None = None
 
     async def get_object(self, **kwargs: Any) -> dict[str, Any]:
         self.asked.append(kwargs)
@@ -91,12 +94,19 @@ class RangedStore:
         last = min(last, len(self.data) - 1)
         if self.caps is not None:
             last = min(last, first + self.caps - 1)
+        cut = self.empty_from is not None and len(self.asked) > self.empty_from
         answer: dict[str, Any] = {
-            "Body": FakeBody(self.data[first : last + 1], self),
+            "Body": FakeBody(
+                b"" if cut else self.data[first : last + 1], self
+            ),
             "ETag": self.etag,
         }
         if self.names_total:
-            total = len(self.data) if self.knows_total else "*"
+            names = self.knows_total or (
+                self.total_from is not None
+                and len(self.asked) > self.total_from
+            )
+            total = len(self.data) if names else "*"
             answer["ContentRange"] = f"bytes {first}-{last}/{total}"
         return answer
 
@@ -220,6 +230,37 @@ async def test_a_window_of_no_known_size_that_brings_nothing_ends() -> None:
     got = b"".join([c async for c in read_stream(_accessor(store), SPEC)])
     assert got == store.data
     assert _windows(store) == ["bytes=0-65535", "bytes=30000-95535"]
+
+
+# A later answer may name the size an earlier one left as `*`: the read
+# takes it from there, so a short window short of it asks for the rest.
+@pytest.mark.asyncio
+async def test_a_size_a_later_answer_names_reads_on_to_it() -> None:
+    store = RangedStore(bytes(range(250)) * 360)
+    store.caps = 30_000
+    store.knows_total = False
+    store.total_from = 1
+    got = b"".join([c async for c in read_stream(_accessor(store), SPEC)])
+    assert got == store.data
+    assert _windows(store) == [
+        "bytes=0-65535",
+        "bytes=30000-95535",
+        "bytes=60000-89999",
+    ]
+
+
+# An answer that names a range but brings none of it was cut off: the
+# read fails rather than ending there, as an append would write the
+# object back as the part read so far.
+@pytest.mark.asyncio
+async def test_an_answer_that_brings_none_of_its_range_fails() -> None:
+    store = RangedStore(bytes(range(250)) * 240)
+    store.caps = 30_000
+    store.knows_total = False
+    store.empty_from = 1
+    with pytest.raises(OSError) as failed:
+        b"".join([c async for c in read_stream(_accessor(store), SPEC)])
+    assert failed.value.errno == errno.EIO
 
 
 @pytest.mark.asyncio

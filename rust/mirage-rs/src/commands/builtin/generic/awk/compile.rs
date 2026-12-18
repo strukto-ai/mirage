@@ -994,8 +994,9 @@ fn step_pure(step: &Infix) -> bool {
 }
 
 /// The largest `NR` that `NR op k` holds for, where none past it does;
-/// none from 2^53 on, where `NR`, counted in doubles, no longer grows a
-/// record at a time, so every record after it holds too.
+/// none where `NR`, counted in doubles, would not move past it with the
+/// next record (2^53, and the doubles above it where adding one rounds
+/// back), so every record after it would hold too.
 fn below(op: Cmp, k: f64) -> Option<f64> {
     if !k.is_finite() {
         return None;

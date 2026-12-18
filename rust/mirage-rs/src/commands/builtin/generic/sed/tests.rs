@@ -1673,6 +1673,16 @@ fn a_print_range_stops_reading_its_last_file_once_past_the_range() {
 }
 
 #[test]
+fn a_print_range_reads_no_line_past_its_end_while_the_host_answers() {
+    // The host's answer on the file comes before another line is taken,
+    // so a long line past the range is never read.
+    let body = format!("line 1\nline 2\n{}\nline 4\n", "x".repeat(100_000));
+    let (run, sent) = sent_run("1,2p", &["/f"], &[("/f", &body)]);
+    assert_eq!(run.out, "line 1\nline 2\n");
+    assert!(sent < 1024, "sent {sent} of {}", body.len());
+}
+
+#[test]
 fn a_print_range_reads_a_named_pipe_through() {
     // A named pipe a disk serves stats as a file of length zero: let go of
     // early, its writer would meet a closed reader where GNU's sed reads it

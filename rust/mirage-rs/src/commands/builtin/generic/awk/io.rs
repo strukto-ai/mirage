@@ -402,8 +402,8 @@ pub(super) struct Io {
     pub(super) salvaging: bool,
     /// What the host said of the file `.0` names at a stop
     /// (`Vm::leaves_unread`): whether the run may leave the rest of it
-    /// unread.
-    pub(super) unread: Option<(Vec<u8>, bool)>,
+    /// unread, None while its answer is out.
+    pub(super) unread: Option<(Vec<u8>, Option<bool>)>,
 }
 
 pub(super) struct Retirement {
@@ -658,7 +658,7 @@ impl Io {
             // Only a stop asks (`Vm::leaves_unread`): a host that cannot
             // say leaves the file to be read through.
             if let Some((_, unread)) = self.unread.as_mut() {
-                *unread = leaves_unread(&reply);
+                *unread = Some(leaves_unread(&reply));
             }
             return Ok(());
         }
