@@ -1050,7 +1050,9 @@ export async function applyFindActions(
         // The reference runs a directory's -execdir batch as its walk leaves
         // the directory, ahead of the next row's actions.
         const [here] = execDir(path)
-        const pending = [...batches.keys()].filter((position) => inDirs.has(position))
+        const [few, many] =
+          inDirs.size < batches.size ? [[...inDirs], batches] : [[...batches.keys()], inDirs]
+        const pending = few.filter((position) => many.has(position))
         for (const position of pending.sort((a, b) => a - b)) {
           if (batches.get(position)?.[0] !== here) yield* batch(position)
         }
