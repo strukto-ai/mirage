@@ -1085,12 +1085,12 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
   const accessor = vfs.accessor as S3Accessor
   expect(vfs.readRevalidatable).toBe(true)
   expect(accessor.config.keyPrefix ?? null).toBe(prefix)
-  const before = s3.calls.get('GetObject') ?? 0
+  const before = s3.opened
   return {
     vfs,
     accessor,
     key,
-    fetches: () => (s3.calls.get('GetObject') ?? 0) - before,
+    fetches: () => s3.opened - before,
     rewrite: (next) => {
       s3.store.set('b', stored, next)
     },

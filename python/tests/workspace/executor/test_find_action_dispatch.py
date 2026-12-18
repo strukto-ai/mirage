@@ -1378,17 +1378,21 @@ async def _lines(ws: Workspace, line: str) -> tuple[str, str, int]:
 
 
 @pytest.mark.asyncio
-async def test_exec_stops_at_a_reader_that_stops() -> None:
-    # head closing its input ends find there: the child it was reading
-    # stops, and no later child runs, as `cat a b | head -n1` never
-    # opens b. GNU's find goes on and loses each later child to
-    # SIGPIPE; its own status stays 0.
+async def test_exec_runs_on_past_a_reader_that_stops() -> None:
+    # head closing its input stops the child it was reading, and find
+    # goes on as GNU's does: each later child runs, writes into the
+    # closed pipe and dies of SIGPIPE, which find reports; its own status
+    # stays 0 (findutils 4.10 on debian:stable-slim).
     ws = await _stream_ws()
     line = (
-        'find /d/a /d/b -exec sh -c \'echo "$1" >> /ran; yes "$1"\' sh {} '
-        r'\; | head -n1; echo "${PIPESTATUS[@]}"; cat /ran'
+        'find /d/a /d/b -exec sh -c \'echo "$1" >> /ran; exec yes "$1"\' '
+        r'sh {} \; | head -n1; echo "${PIPESTATUS[@]}"; cat /ran'
     )
-    assert await _lines(ws, line) == ("/d/a\n0 0\n/d/a\n", "", 0)
+    assert await _lines(ws, line) == (
+        "/d/a\n0 0\n/d/a\n/d/b\n",
+        "find: 'sh' terminated by signal 13\n" * 2,
+        0,
+    )
 
 
 @pytest.mark.asyncio
@@ -1396,8 +1400,12 @@ async def test_exec_child_stderr_survives_a_reader_that_stops() -> None:
     # A child the reader stopped still says what it wrote to stderr, as
     # GNU's child writes it straight to find's stderr.
     ws = await _stream_ws()
-    line = r"find /d/a -exec sh -c 'echo warning >&2; yes' \; | head -n1"
-    assert await _lines(ws, line) == ("y\n", "warning\n", 0)
+    line = r"find /d/a -exec sh -c 'echo warning >&2; exec yes' \; | head -n1"
+    assert await _lines(ws, line) == (
+        "y\n",
+        "warning\nfind: 'sh' terminated by signal 13\n",
+        0,
+    )
 
 
 @pytest.mark.asyncio
@@ -1406,7 +1414,11 @@ async def test_exec_batch_cut_short_fails_find() -> None:
     # GNU's does (findutils 4.10 exits 1).
     ws = await _stream_ws()
     line = 'find /d/a /d/b -exec yes {} + | head -n1; echo "${PIPESTATUS[@]}"'
-    assert await _lines(ws, line) == ("/d/a /d/b\n1 0\n", "", 0)
+    assert await _lines(ws, line) == (
+        "/d/a /d/b\n1 0\n",
+        "find: 'yes' terminated by signal 13\n",
+        0,
+    )
 
 
 @pytest.mark.asyncio
@@ -1439,13 +1451,17 @@ async def test_exec_keeps_rows_and_children_in_order() -> None:
 
 
 @pytest.mark.asyncio
-async def test_files0_from_stops_at_a_reader_that_stops() -> None:
+async def test_files0_from_runs_on_past_a_reader_that_stops() -> None:
     ws = await _stream_ws()
     line = (
         "printf '/d/a\\0/d/b\\0' | find -files0-from - -exec sh -c "
-        '\'echo "$1" >> /ran; yes "$1"\' sh {} \\; | head -n1; cat /ran'
+        '\'echo "$1" >> /ran; exec yes "$1"\' sh {} \\; | head -n1; cat /ran'
     )
-    assert await _lines(ws, line) == ("/d/a\n/d/a\n", "", 0)
+    assert await _lines(ws, line) == (
+        "/d/a\n/d/a\n/d/b\n",
+        "find: 'sh' terminated by signal 13\n" * 2,
+        0,
+    )
 
 
 @pytest.mark.asyncio

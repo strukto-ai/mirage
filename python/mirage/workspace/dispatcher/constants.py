@@ -78,6 +78,7 @@ HELD_WRITE_OPS = frozenset(
 # plain read does and is served the bytes the unit holds.
 HELD_DECLINED_OPS = READ_SHORTCUT_OPS | {
     "read_tree",
+    "walk_tree",
     "search",
     "files_containing",
     "search_files",
@@ -183,7 +184,7 @@ SETATTR_KEYS = ("mode", "uid", "gid", "atime", "mtime")
 # Ops that open their path as a directory. Under the caller's ``nofollow``
 # a link at the final name is ENOTDIR, as open(2) answers a link with
 # O_DIRECTORY | O_NOFOLLOW.
-DIRECTORY_OPEN_OPS = frozenset({"readdir", "read_tree"})
+DIRECTORY_OPEN_OPS = frozenset({"readdir", "read_tree", "walk_tree"})
 
 # Ops with lstat semantics: they act on the entry named by the path, so
 # no stat surface (dispatch, the Files facade, FUSE) may rewrite their

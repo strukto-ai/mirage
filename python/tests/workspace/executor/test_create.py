@@ -243,7 +243,8 @@ async def test_a_write_refused_unread_closes_what_feeds_it(append):
 @pytest.mark.asyncio
 async def test_an_opened_stat_asks_the_name_the_file_has_until_kept():
     # Opening asks nothing. Each ask stats the name the file has now,
-    # which a rename moves. Once kept, every ask gets what was kept.
+    # which a rename moves. Once kept, every ask gets what was kept, and
+    # the file has no name to be read by.
     asked: list[str] = []
 
     async def dispatch(op, path, **kwargs):
@@ -254,12 +255,15 @@ async def test_an_opened_stat_asks_the_name_the_file_has_until_kept():
     assert asked == []
     first = await fstat()
     fstat.where = _to_scope("/data/g")
+    named = fstat.named()
     second = await fstat()
     fstat.keep(second)
     fstat.keep(None)
     third = await fstat()
     assert asked == ["stat /data/f", "stat /data/g"]
     assert [row.size for row in (first, second, third) if row] == [1, 2, 2]
+    assert named is not None and named.virtual == "/data/g"
+    assert fstat.named() is None
 
 
 @pytest.mark.asyncio
@@ -281,3 +285,70 @@ async def test_an_opened_stat_answers_none_where_nothing_does():
 
     fstat = opened_stat(dispatch, _to_scope("/data/gone"), None)
     assert await fstat() is None
+
+
+def _measured(
+    found: FileStat, *, warm: bool = False, now: FileStat | None = None
+):
+    asked: list[str] = []
+
+    async def dispatch(op, path, **kwargs):
+        if kwargs.get("warm"):
+            asked.append("warm")
+            return (True if warm else None), None
+        if kwargs.get("fresh"):
+            asked.append("fresh")
+            return (found if now is None else now), None
+        asked.append(op)
+        return found, None
+
+    return dispatch, asked
+
+
+@pytest.mark.asyncio
+async def test_an_opened_stat_vouches_for_a_length_the_backend_still_gives():
+    found = FileStat(name="f", type=FileType.FILE, size=5, mode=0o644)
+    dispatch, asked = _measured(found)
+    fstat = opened_stat(dispatch, _to_scope("/data/f"), None)
+    assert await fstat.size() == 5
+    assert asked == ["stat", "warm", "fresh"]
+
+
+# A named pipe on a disk stats as a file of size zero with permission
+# bits; a file the cache holds reads as that copy; a listing's size can
+# be older than the file. None of them is a length to seek by.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "found,warm,now",
+    [
+        (
+            FileStat(name="p", type=FileType.FILE, size=0, mode=0o644),
+            False,
+            None,
+        ),
+        (FileStat(name="f", type=FileType.FILE, size=5), True, None),
+        (
+            FileStat(name="f", type=FileType.FILE, size=5),
+            False,
+            FileStat(name="f", type=FileType.FILE, size=8),
+        ),
+        (FileStat(name="d", type=FileType.DIRECTORY), False, None),
+        (FileStat(name="f", type=FileType.FILE, size=None), False, None),
+    ],
+)
+async def test_an_opened_stat_vouches_for_no_length_it_cannot_trust(
+    found, warm, now
+):
+    dispatch, _ = _measured(found, warm=warm, now=now)
+    fstat = opened_stat(dispatch, _to_scope("/data/f"), None)
+    assert await fstat.size() is None
+
+
+@pytest.mark.asyncio
+async def test_an_opened_stat_vouches_for_no_length_once_kept():
+    found = FileStat(name="f", type=FileType.FILE, size=5)
+    dispatch, asked = _measured(found)
+    fstat = opened_stat(dispatch, _to_scope("/data/f"), None)
+    fstat.keep(found)
+    assert await fstat.size() is None
+    assert asked == []

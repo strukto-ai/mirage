@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import os
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from typing import Any
 from urllib.parse import urlparse
 
@@ -37,6 +37,7 @@ from mirage.core.s3.read import read as _read
 from mirage.core.s3.read import read_many as _read_many
 from mirage.core.s3.readdir import readdir as _readdir
 from mirage.core.s3.readdir import tree as _tree
+from mirage.core.s3.readdir import walk as _walk
 from mirage.core.s3.rename import rename as _rename
 from mirage.core.s3.rm import rm_r as _rm_r
 from mirage.core.s3.rmdir import rmdir as _rmdir
@@ -196,6 +197,11 @@ class S3VFS(BaseVFS):
         self, path: PathSpec, limit: int | None = None
     ) -> dict[str, FileStat] | None:
         return await _tree(self.accessor, path, limit)
+
+    def walk_tree(
+        self, path: PathSpec
+    ) -> AsyncIterator[list[tuple[str, FileStat]]]:
+        return _walk(self.accessor, path)
 
     async def write(
         self, path: PathSpec, data: ByteSource, *, atomic: bool = False

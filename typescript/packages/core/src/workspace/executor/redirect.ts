@@ -30,6 +30,7 @@ import {
   strerrorOf,
 } from '../../errors/fs.ts'
 import { posixPhrase } from '../../errors/posix.ts'
+import type { BytePipe } from '../../io/pipe.ts'
 import { share, SharedInput } from '../../io/async_line_iterator.ts'
 import { chunks as byteChunks } from '../../io/cooperative.ts'
 import { PipeClosed } from '../../io/errors.ts'
@@ -106,7 +107,7 @@ import { createFile, openedStat, openRead, soleStream, writeDescription } from '
 import { drained, pump } from './background.ts'
 import { brokenPipe, writerWords } from './broken_pipe.ts'
 import { builtinError } from './builtins/shared.ts'
-import { writeErrorLine } from './statement.ts'
+import { answerClosed, writeErrorLine } from './statement.ts'
 import { ignoredSignals } from './traps.ts'
 import { getLogger } from '../../utils/log.ts'
 
@@ -370,6 +371,28 @@ export class PipeRecorder extends Recorder {
       }
       return true
     })
+  }
+
+  /**
+   * The pipe reading what the level writes on `channel` when the write goes
+   * through to the sink's own channel untouched (`forward`), which a writer
+   * drains to keep pace with its reader as it does with no redirect at all
+   * (`cmd 2>/dev/null | head`); null for a channel that goes into a file, a
+   * copied stream or the level's own record. Mirrors Python's pipe_for.
+   */
+  override pipeFor(channel: Channel): BytePipe | null {
+    const to = this.forward.get(channel)
+    if (
+      this.sink === null ||
+      to === undefined ||
+      to instanceof Inherited ||
+      this.bound.has(channel) ||
+      this.claimed.has(channel) ||
+      this.streams.has(channel)
+    ) {
+      return null
+    }
+    return this.sink.pipeFor(to)
   }
 
   override async emit(channel: Channel, data: Uint8Array): Promise<void> {
@@ -1388,8 +1411,9 @@ async function runRedirects(
     if (command === null) {
       if (captureInput && given !== UNREADABLE) await pump(recorder, Channel.STDOUT, given)
     } else {
+      let result: Awaited<ReturnType<typeof executeNode>> | undefined
       try {
-        const result = await bindCaller(
+        result = await bindCaller(
           { ...currentCaller(), enclosing: recorder, reading, streamed },
           () =>
             setRedirectPaths(command, targets, () =>
@@ -1402,14 +1426,15 @@ async function runRedirects(
               ),
             ),
         )
-        refused = result[2].refused
-        produced = producingMachine(result[1])
+        const ran = result
+        refused = ran[2].refused
+        produced = producingMachine(ran[1])
         await bindCaller(
           { ...currentCaller(), streamed, ...(produced && { machine: produced }) },
           () =>
             setRedirectPaths(command, targets, async () => {
-              await beforeDrain(recorder, result, outputs, files, name)
-              const [, execIo] = await drained(recorder, ...result)
+              await beforeDrain(recorder, ran, outputs, files, name)
+              const [, execIo] = await drained(recorder, ...ran)
               io = execIo
               await recorder.finishWriter()
             }),
@@ -1420,9 +1445,18 @@ async function runRedirects(
         // function or a group too, is the shell's, which dies, unless the
         // shell ignores PIPE: then the write fails, and the command says so
         // on its own stderr, a builtin as the shell with 1, a program in its
-        // own words with its own status (`brokenPipe`).
+        // own words with its own status (`brokenPipe`). A writer that
+        // answers the closed pipe itself (`tee -p`, xargs, whose commands are
+        // the ones that die) ends with its own answer.
         const ignored = ignoredSignals(session).has(SIGPIPE)
-        if (forked && !ignored) {
+        if (
+          result !== undefined &&
+          (await answerClosed(result[1], (channel, data) => recorder.emit(channel, data)))
+        ) {
+          io = result[1]
+          await pump(recorder, Channel.STDERR, io.stderr)
+          io.stderr = null
+        } else if (forked && !ignored) {
           io = new IOResult({ exitCode: SIGPIPE_STATUS })
         } else if (name !== '' && ignored) {
           const [stderr, status] = forked

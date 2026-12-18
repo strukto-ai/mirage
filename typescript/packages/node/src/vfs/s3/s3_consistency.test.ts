@@ -491,9 +491,9 @@ describe('S3 cache consistency (mocked)', () => {
   it.each([
     ['head -c 3', 'abc', 'bytes=0-2'],
     ['head -n 1 --bytes=4', 'abc\n', 'bytes=0-3'],
-    ['head -c 3 -n 1 -z', 'abc\ndef\n', undefined],
-    ['head -c -2', 'abc\nde', undefined],
-    ['head -c 8', 'abc\ndef\n', undefined],
+    ['head -c 3 -n 1 -z', 'abc\ndef\n', 'bytes=0-65535'],
+    ['head -c -2', 'abc\nde', 'bytes=0-65535'],
+    ['head -c 8', 'abc\ndef\n', 'bytes=0-65535'],
   ] as const)('%s requests only the selected prefix', async (command, expected, range) => {
     const data = 'abc\ndef\n'
     mock.store.set(BUCKET, 'log', ENC.encode(data))
@@ -534,6 +534,60 @@ describe('S3 cache consistency (mocked)', () => {
       ])
       expect(mock.commandCalls(HeadObjectCommand)).toBe(heads)
     } finally {
+      await ws.close()
+    }
+  })
+
+  // Twin of test_s3_tac_reads_the_lines_added_since_the_listing: a listing's
+  // row can be older than the object, so tac checks a listed length against
+  // a fresh stat before it reads where the engine asks.
+  it('tac reads the lines added since the listing', async () => {
+    mock.store.set(BUCKET, 'd/f', ENC.encode('1\n2\n'))
+    const ws = new Workspace({ '/s3/': new S3VFS(makeConfig()) }, { mode: MountMode.READ })
+    try {
+      expect((await ws.shell('ls -l /s3/d')).exitCode).toBe(0)
+      mock.store.set(BUCKET, 'd/f', ENC.encode('1\n2\n3\n'))
+      expect(DEC.decode((await ws.shell('tac /s3/d/f')).stdout)).toBe('3\n2\n1\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  // Twin of test_s3_redirected_reads_take_the_length_the_object_has_now: wc
+  // and tail seek the file a `<` opened by its length, which the redirect
+  // checks against a fresh stat.
+  it('redirected reads take the length the object has now', async () => {
+    mock.store.set(BUCKET, 'd/f', ENC.encode('1\n2\n'))
+    const ws = new Workspace({ '/s3/': new S3VFS(makeConfig()) }, { mode: MountMode.READ })
+    try {
+      expect((await ws.shell('ls -l /s3/d')).exitCode).toBe(0)
+      mock.store.set(BUCKET, 'd/f', ENC.encode('1\n2\n3\n'))
+      const io = await ws.shell('wc -c < /s3/d/f; tail -n 1 < /s3/d/f')
+      expect(DEC.decode(io.stdout)).toBe('6\n3\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  // Twin of test_s3_find_lists_no_pruned_folder: on a mount no limit caps,
+  // find walks folder by folder, as a streamed walk of the whole tree would
+  // list every object under the folder before the names past it.
+  it('find lists no pruned folder', async () => {
+    for (let n = 0; n < 500; n += 1) {
+      mock.store.set(BUCKET, `a/${String(n).padStart(3, '0')}`, ENC.encode('x'))
+    }
+    mock.store.set(BUCKET, 'z', ENC.encode('z'))
+    mock.pageSize = 100
+    const vfs = new S3VFS(makeConfig())
+    vfs.walkLimit = -1
+    const ws = new Workspace({ '/s3/': vfs }, { mode: MountMode.READ })
+    try {
+      const listings = mock.commandCalls(ListObjectsV2Command)
+      const io = await ws.shell('find /s3 -name a -prune -o -print')
+      expect(DEC.decode(io.stdout)).toBe('/s3\n/s3/c.txt\n/s3/z\n')
+      expect(mock.commandCalls(ListObjectsV2Command) - listings).toBe(1)
+    } finally {
+      mock.pageSize = null
       await ws.close()
     }
   })

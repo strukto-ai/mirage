@@ -29,10 +29,12 @@ import { type FlagValue } from '../../spec/types.ts'
 import { usageHint, wordRefusalError } from '../../spec/usage.ts'
 import { matchWord } from '../../spec/word_choice.ts'
 import { listedNames } from '../utils/files0.ts'
+import { mountsOf } from '../utils/links.ts'
+import type { MountView } from '../../../view/types.ts'
 import { chunks } from '../../../io/cooperative.ts'
 import { atOffsets } from '../utils/operands.ts'
 import { formatRecords } from '../utils/output.ts'
-import { isStdin, resolveSource, stdinStream } from '../utils/stream.ts'
+import { isStdin, regularInput, resolveSource, stdinStream } from '../utils/stream.ts'
 
 const decoder = new TextDecoder()
 
@@ -160,6 +162,21 @@ function selectedValues(counts: WcCounts, flags: WcFlags): number[] {
   if (flags.bytes) values.push(counts.bytes)
   if (flags.maxLineLength) values.push(counts.maxLineLength)
   return values
+}
+
+/** The bytes left in the regular file a redirect opened as standard input,
+ * as GNU's wc -c takes them off fstat and lseek, its offset moved to the
+ * file's end; null for other input, which is read and counted. `mounts`
+ * says what the command's mounts pin. Mirrors Python's counted_by_seek. */
+async function countedBySeek(
+  stdin: ByteSource | null | undefined,
+  mounts?: MountView,
+): Promise<number | null> {
+  const found = await regularInput(stdin, mounts)
+  if (found === null) return null
+  const [reader, offset, size] = found
+  await reader.seekTo(size)
+  return size - offset
 }
 
 /** The size of the regular file standard input was redirected from, null for
@@ -309,12 +326,9 @@ async function formatMulti(
     listedFrom === null
       ? lineCount
       : null
-  const sized =
-    parsed.bytes &&
-    !(parsed.lines || parsed.words || parsed.chars || parsed.maxLineLength) &&
-    sizeOf !== undefined
-      ? sizeOf
-      : null
+  const bytesOnly =
+    parsed.bytes && !(parsed.lines || parsed.words || parsed.chars || parsed.maxLineLength)
+  const sized = bytesOnly && sizeOf !== undefined ? sizeOf : null
   let unsized = false
   const stdinSized = paths.some((p) => isStdin(p)) ? await stdinSize(ctx.stdin) : null
   for (const [run, p] of paths.entries()) {
@@ -330,7 +344,13 @@ async function formatMulti(
     let fromMount = false
     try {
       const found = counted === null || isStdin(p) ? null : await counted(p)
-      const size = sized === null || isStdin(p) ? null : await sized(p)
+      const size = isStdin(p)
+        ? bytesOnly
+          ? await countedBySeek(ctx.stdin, mountsOf(ctx))
+          : null
+        : sized === null
+          ? null
+          : await sized(p)
       if (found !== null) {
         counts = { lines: found, words: 0, bytes: 0, chars: 0, maxLineLength: 0 }
         fromMount = true
@@ -438,8 +458,15 @@ export async function wcGeneric(
   let counts: WcCounts
   let io = new IOResult()
   let sizes = [await stdinSize(ctx.stdin)]
+  const left =
+    parsed.bytes && !(parsed.lines || parsed.words || parsed.chars || parsed.maxLineLength)
+      ? await countedBySeek(ctx.stdin, mountsOf(ctx))
+      : null
   try {
-    counts = await wc(resolveSource(ctx.stdin), ctx, parsed)
+    counts =
+      left !== null
+        ? { lines: 0, words: 0, bytes: left, chars: 0, maxLineLength: 0 }
+        : await wc(resolveSource(ctx.stdin), ctx, parsed)
   } catch (e) {
     if (!isEisdir(e) && !isEbadf(e)) throw e
     if (isUnopened(e)) sizes = []

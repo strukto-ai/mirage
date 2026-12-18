@@ -291,14 +291,17 @@ describe('inOrder', () => {
     expect(io.stderr).toEqual(line)
   })
 
-  it('stopped early opens no more and says every line', async () => {
+  // Twin of test_in_order_stopped_early_opens_no_more_and_says_no_later_line:
+  // the closed pipe ends the reference's tool before it reaches the later
+  // operands, so their lines go unsaid (`cat big missing | head -n 1`).
+  it('stopped early opens no more and says no later line', async () => {
     const operands = new Operands()
     const io = new IOResult()
     const out = inOrder(['a', 'b', encodeText('late\n')], io, operands.open)[Symbol.asyncIterator]()
     expect((await out.next()).value).toEqual(encodeText('a'))
     await out.return?.()
     expect([operands.opened, operands.closed]).toEqual([['a'], ['a']])
-    expect(io.stderr).toEqual(encodeText('late\n'))
+    expect(io.stderr).toBeNull()
   })
 
   it('opens an operand as the command that asked', async () => {

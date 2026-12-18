@@ -1456,6 +1456,10 @@
     "integ/unix/regressions.json :: recursive_grep_quiet_no_match_disk_search_reads_none": {
       "opfs": "This case pins that a disk mount's own folder scan leaves a quiet recursive grep with no file to read. RAM and OPFS have no folder search, so their walk reads every file until -q stops it, which recursive_grep_quiet_no_match pins with the same command.",
       "ram": "This case pins that a disk mount's own folder scan leaves a quiet recursive grep with no file to read. RAM and OPFS have no folder search, so their walk reads every file until -q stops it, which recursive_grep_quiet_no_match pins with the same command."
+    },
+    "integ/unix/tail/n.json :: tail_follows_a_redirected_file_the_line_moves": {
+      "hf": "The case renames the file a redirect holds open with mv, and hf has no rename op, so mv fails with `Operation not supported`, the limit mv/*.json omit hf for. hf still runs the window steps of tail_backwards_window_unterminated_suffix in this file.",
+      "hf-prefix": "The case renames the file a redirect holds open with mv, and hf-prefix has no rename op, so mv fails with `Operation not supported`, the limit mv/*.json omit hf-prefix for. hf-prefix still runs the window steps of tail_backwards_window_unterminated_suffix in this file."
     }
   }
 }

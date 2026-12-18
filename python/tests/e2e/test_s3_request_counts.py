@@ -396,9 +396,9 @@ async def test_a_warm_long_listing_batches_its_rows(redis_prefix, rows):
     [
         ("head -c 3", b"abc", "bytes=0-2"),
         ("head -n 1 --bytes=4", b"abc\n", "bytes=0-3"),
-        ("head -c 3 -n 1 -z", b"abc\ndef\n", None),
-        ("head -c -2", b"abc\nde", None),
-        ("head -c 8", b"abc\ndef\n", None),
+        ("head -c 3 -n 1 -z", b"abc\ndef\n", "bytes=0-65535"),
+        ("head -c -2", b"abc\nde", "bytes=0-65535"),
+        ("head -c 8", b"abc\ndef\n", "bytes=0-65535"),
     ],
 )
 async def test_s3_head_requests_only_the_selected_prefix(
@@ -423,5 +423,62 @@ async def test_s3_head_requests_only_the_selected_prefix(
             # A partial read must never become the file in the read cache.
             whole = await ws.shell("cat /s3/log")
             assert await whole.materialize_stdout() == data
+        finally:
+            await ws.close()
+
+
+# A listing's row can be older than the object: another writer appended
+# since. tac checks a listed length against a fresh stat before it reads
+# where the engine asks, so the lines added since are not lost.
+@pytest.mark.asyncio
+async def test_s3_tac_reads_the_lines_added_since_the_listing():
+    session = MultiBucketSession({"bucket": {"d/f": b"1\n2\n"}})
+    with _counted(session):
+        ws = Workspace({"/s3": (_s3_vfs(), MountMode.READ)})
+        try:
+            listed = await ws.shell("ls -l /s3/d")
+            assert listed.exit_code == 0
+            session._client.buckets["bucket"]["d/f"] = b"1\n2\n3\n"
+            io = await ws.shell("tac /s3/d/f")
+            assert await io.stdout_str() == "3\n2\n1\n"
+        finally:
+            await ws.close()
+
+
+# The same stale row under a redirect: wc and tail seek the file a `<`
+# opened by its length, which the redirect checks against a fresh stat,
+# so they count and print the object as its read serves it now.
+@pytest.mark.asyncio
+async def test_s3_redirected_reads_take_the_length_the_object_has_now():
+    session = MultiBucketSession({"bucket": {"d/f": b"1\n2\n"}})
+    with _counted(session):
+        ws = Workspace({"/s3": (_s3_vfs(), MountMode.READ)})
+        try:
+            listed = await ws.shell("ls -l /s3/d")
+            assert listed.exit_code == 0
+            session._client.buckets["bucket"]["d/f"] = b"1\n2\n3\n"
+            io = await ws.shell("wc -c < /s3/d/f; tail -n 1 < /s3/d/f")
+            assert await io.stdout_str() == "6\n3\n"
+        finally:
+            await ws.close()
+
+
+# A pruned folder is never listed: on a mount no limit caps, find walks
+# folder by folder, as a streamed walk of the whole tree would list every
+# object under the folder before the names past it.
+@pytest.mark.asyncio
+async def test_s3_find_lists_no_pruned_folder():
+    objects = {f"a/{n:03d}": b"x" for n in range(500)}
+    objects["z"] = b"z"
+    session = MultiBucketSession({"bucket": objects})
+    session._client.page_size = 100
+    vfs = _s3_vfs()
+    vfs.walk_limit = -1
+    with _counted(session) as counts:
+        ws = Workspace({"/s3": (vfs, MountMode.READ)})
+        try:
+            io = await ws.shell("find /s3 -name a -prune -o -print")
+            assert await io.stdout_str() == "/s3\n/s3/z\n"
+            assert counts["list"] == 1
         finally:
             await ws.close()

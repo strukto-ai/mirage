@@ -26,12 +26,33 @@ GUIDES = ROOT / "docs/home/integration"
 NODE = ROOT / "typescript/packages/node"
 
 
-def fence(page: Path, label: str) -> str:
+def fence(example: str, label: str, page: Path) -> str:
     pattern = rf"^ *```{re.escape(label)}\n(.*?)^ *``` *$"
-    blocks = re.findall(pattern, page.read_text(), re.MULTILINE | re.DOTALL)
+    blocks = re.findall(pattern, example, re.MULTILINE | re.DOTALL)
     if len(blocks) != 1:
         raise ValueError(f"{page.name}: expected one {label} block")
     return textwrap.dedent(blocks[0])
+
+
+def examples(page: Path) -> list[str]:
+    accordions = re.findall(
+        r"^ *<Accordion[^>]*>\n(.*?)^ *</Accordion>",
+        page.read_text(),
+        re.MULTILINE | re.DOTALL,
+    )
+    found = [body for body in accordions if "```text Output" in body]
+    if not found:
+        raise ValueError(f"{page.name}: expected a text Output block")
+    return found
+
+
+def script_name(example: str, language: str, suffix: str, page: Path) -> str:
+    names: list[str] = re.findall(
+        rf"^ *```{language} (\S+\.{suffix}) *$", example, re.MULTILINE
+    )
+    if len(names) != 1:
+        raise ValueError(f"{page.name}: expected one {language} script")
+    return names[0]
 
 
 def check_overview() -> None:
@@ -60,26 +81,30 @@ def main() -> None:
     with TemporaryDirectory(dir=NODE) as folder:
         for guide in ("search", "lines", "walks", "checksums"):
             page = GUIDES / f"{guide}.mdx"
-            expected = fence(page, "text Output")
-            for language, suffix, runner in (
-                ("python", "py", sys.executable),
-                ("typescript", "ts", "node"),
-            ):
-                script = Path(folder) / f"{guide}.{suffix}"
-                script.write_text(fence(page, f"{language} {script.name}"))
-                result = subprocess.run(
-                    [runner, str(script)],
-                    stdout=subprocess.PIPE,
-                    text=True,
-                    check=True,
-                    timeout=30,
-                )
-                if result.stdout != expected:
-                    raise SystemExit(
-                        f"{script.name}: expected {expected!r}, "
-                        f"got {result.stdout!r}"
+            for example in examples(page):
+                expected = fence(example, "text Output", page)
+                for language, suffix, runner in (
+                    ("python", "py", sys.executable),
+                    ("typescript", "ts", "node"),
+                ):
+                    name = script_name(example, language, suffix, page)
+                    script = Path(folder) / name
+                    script.write_text(
+                        fence(example, f"{language} {name}", page)
                     )
-                print(f"{script.name} matched the guide")
+                    result = subprocess.run(
+                        [runner, str(script)],
+                        stdout=subprocess.PIPE,
+                        text=True,
+                        check=True,
+                        timeout=30,
+                    )
+                    if result.stdout != expected:
+                        raise SystemExit(
+                            f"{script.name}: expected {expected!r}, "
+                            f"got {result.stdout!r}"
+                        )
+                    print(f"{script.name} matched the guide")
 
 
 if __name__ == "__main__":

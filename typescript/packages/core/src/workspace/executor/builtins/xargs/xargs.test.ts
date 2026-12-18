@@ -21,6 +21,8 @@ import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { MountMode } from '../../../../types.ts'
 import { Workspace } from '../../../workspace/workspace.ts'
 import { shellJoin } from '../../../../shell/join.ts'
+import type { JobConsole } from '../../../../shell/console/job_console.ts'
+import { Channel } from '../../../../shell/console/types.ts'
 import type * as BytesModule from '../../../../utils/bytes.ts'
 
 // The largest buffer `concat` builds, the one -I's filled-in text and each
@@ -109,6 +111,54 @@ describe('xargs settlement', () => {
     await (unread as AsyncIterableIterator<Uint8Array>).return?.()
     expect(held.output?.settled).toBe(true)
     expect(fake.lines).toEqual(['echo a'])
+  })
+})
+
+describe('xargs past its reader', () => {
+  // The reader leaves on the first command's output and the rest runs on: an
+  // input that then fails still leaves the stderr that settled, its failure
+  // going on after it.
+  it('says what settled when the input the reader left fails', async () => {
+    let pulls = 0
+    const input: AsyncIterable<Uint8Array> = {
+      [Symbol.asyncIterator]: () => ({
+        next: (): Promise<IteratorResult<Uint8Array>> =>
+          (pulls += 1) === 1
+            ? Promise.resolve({ done: false, value: text('a\n') })
+            : Promise.reject(new Error('input gone')),
+      }),
+    }
+    const fn = (line: string): Promise<IOResult> =>
+      Promise.resolve(
+        new IOResult({ stdout: text(`out ${line}\n`), stderr: text(`err ${line}\n`) }),
+      )
+    const context = new EvaluationContext(new SessionState({ sessionId: 'left' }))
+    const [out, io] = await handleXargs(fn, ['-n1', 'echo'], context, input)
+    const rows = (out as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()
+    const first = (await rows.next()).value as Uint8Array
+    expect(new TextDecoder().decode(first)).toBe('out echo a\n')
+    await expect(rows.return?.(undefined)).rejects.toThrow('input gone')
+    expect(new TextDecoder().decode(await materialize(io.stderr))).toBe('err echo a\n')
+  })
+
+  // A run that fails after the reader left has its stderr said once; its
+  // task hands the failure back rather than throwing it, so xargs settles.
+  it('says once the stderr of a run that fails after the reader left', async () => {
+    const fn = async (
+      _line: string,
+      opts?: { sink?: JobConsole | undefined },
+    ): Promise<IOResult> => {
+      await opts?.sink?.emit(Channel.STDOUT, text('x\n'))
+      await opts?.sink?.emit(Channel.STDERR, text('e\n'))
+      throw new Error('run gone')
+    }
+    const context = new EvaluationContext(new SessionState({ sessionId: 'torn' }))
+    const [out, io] = await handleXargs(fn, ['echo'], context, text('a\n'))
+    const rows = (out as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()
+    const first = (await rows.next()).value as Uint8Array
+    expect(new TextDecoder().decode(first)).toBe('x\n')
+    await rows.return?.(undefined)
+    expect(new TextDecoder().decode(await materialize(io.stderr))).toBe('e\n')
   })
 })
 

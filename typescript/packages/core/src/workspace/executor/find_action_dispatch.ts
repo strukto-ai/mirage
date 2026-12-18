@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { EXEC_PLACEHOLDER } from '../../commands/builtin/constants.ts'
-import { lineOutput } from '../../commands/builtin/general/interpreter.ts'
+import { lineOutput, type Relay } from '../../commands/builtin/general/interpreter.ts'
 import {
   compilePrintf,
   renderPrintf,
@@ -53,6 +53,8 @@ import type { DispatchFn } from '../../runtime/types.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import { Channel } from '../../shell/console/types.ts'
 import type { JobConsole } from '../../shell/console/index.ts'
+import { PipeConsole } from '../../shell/console/pipe.ts'
+import { SIGPIPE, SIGPIPE_STATUS } from '../../shell/constants.ts'
 import { shellJoin } from '../../shell/join.ts'
 import { type FileStat, FileType, PathSpec } from '../../types.ts'
 import { mergeSignals } from '../../utils/abort.ts'
@@ -65,9 +67,11 @@ import type { NamespaceLinks, StatPath } from '../../view/types.ts'
 import type { EvaluationContext } from '../evaluation.ts'
 import type { ExecuteFn } from '../expand/types.ts'
 import { type Files, readerOf } from '../files.ts'
+import { brokenPipe } from './broken_pipe.ts'
 import { EXEC_BYTES, STANDARD_WIDTH, UNUSED_BYTES } from './builtins/constants.ts'
 import { environmentBytes } from './builtins/shared.ts'
 import { forkCommand } from './fork.ts'
+import { ignoredSignals } from './traps.ts'
 import { SHELL_ONLY_BUILTINS } from '../lookup/constants.ts'
 import { lookupAll } from '../lookup/lookup.ts'
 import { onPath } from '../lookup/search.ts'
@@ -265,10 +269,17 @@ export async function okAnswer(stdin: SharedStdin | null, kept: Uint8Array[]): P
  * before the line runs (GNU fails in `execvp`), never from the exit status:
  * a program that exists and exits 127 keeps its own stderr and is just a
  * failed run. The run's status, read once its stdout has ended, is the
- * action's truth value. `stdin` is find's own input, one cursor shared by
- * every child, or none at all for an `-ok` run, and `where` is
- * `-execdir`'s directory as printed, which the run enters first; null runs
- * where find does.
+ * action's truth value. Once find's reader has left, the run goes on until
+ * a write of its own meets the closed pipe, as GNU's child does, and find
+ * waits for it. `stdin` is find's own input, one cursor shared by every
+ * child, or none at all for an `-ok` run, and `where` is `-execdir`'s
+ * directory as printed, which the run enters first; null runs where find
+ * does. Answers the run, and what find says of it once its output has
+ * ended: GNU's `find: 'cmd' terminated by signal 13` for a run a write
+ * into the pipe its reader left ended; nothing for any other end, nor with
+ * SIGPIPE ignored, where the run said its own failure. A run that exits
+ * 141 on its own has failed, as any other status says. Mirrors Python's
+ * _run_exec.
  */
 async function runExec(
   executeFn: ExecuteFn,
@@ -289,7 +300,11 @@ async function runExec(
   // The workspace's processes, which the run joins as a child of find's;
   // null runs the line as find's own.
   processes: ProcessTable | null = null,
-): Promise<IOResult> {
+  // find's reader has left, so the run writes into a pipe nobody reads: it
+  // runs to its end at once, and a write ends it as SIGPIPE would, or fails
+  // as its program says with SIGPIPE ignored.
+  closed = false,
+): Promise<[IOResult, () => Uint8Array]> {
   // GNU substitutes the matches into the words and only then hands them
   // to execvp, so the head looked up is the substituted one: `-exec {}
   // \;` runs each match itself.
@@ -298,10 +313,11 @@ async function runExec(
   const here = where === null ? cwd : resolvePath(where, cwd)
   const answer = await programHead(head, session, registry, here, statPath, links)
   if (answer.failure !== null) {
-    return new IOResult({
+    const failure = new IOResult({
       exitCode: 1,
       stderr: encodeText(`find: ${quoteArg(head, utf8)}: ${answer.failure}\n`),
     })
+    return [failure, () => new Uint8Array()]
   }
   // The file PATH found runs by its path, as execvp runs it.
   const ran = answer.file === null ? words : [ranFile(answer.file), ...words.slice(1)]
@@ -322,68 +338,84 @@ async function runExec(
     const process = currentCaller().process
     if (process != null) process.oneCommand = false
   }
+  const runIn = async (relay: JobConsole, stop?: AbortSignal): Promise<IOResult> => {
+    const merged = mergeSignals(signal, stop)
+    if (!forks) {
+      const run = (): Promise<IOResult> =>
+        executeFn(`( ${line} )`, {
+          sessionId: session?.sessionId ?? '',
+          stdin,
+          sink: relay,
+          ...(merged !== undefined ? { signal: merged } : {}),
+        })
+      return session === null ? run() : setProgramInvocation(session, run)
+    }
+    const held: IOResult[] = []
+    const command = async (evaluation: EvaluationContext, ended: AbortSignal): Promise<number> => {
+      const child = evaluation.session
+      const ran = await setProgramInvocation(child, () =>
+        executeFn(`( ${line} )`, {
+          sessionId: child.sessionId,
+          context: evaluation,
+          session: child,
+          stdin,
+          sink: relay,
+          signal: ended,
+        }),
+      )
+      held.push(ran)
+      return ran.exitCode
+    }
+    let code: number
+    let signaled: number | null
+    try {
+      ;[code, signaled] = await forkCommand(context, processes, line, command, true, merged ?? null)
+    } catch (error) {
+      if ((error as { code?: unknown }).code !== 'EAGAIN') throw error
+      return new IOResult({ exitCode: 1, stderr: encodeText(CANNOT_FORK) })
+    }
+    const ran = held[0] ?? new IOResult()
+    ran.exitCode = code
+    if (signaled !== null) {
+      ran.stderr = concat([
+        await materialize(ran.stderr),
+        encodeText(`find: ${quoteArg(head, utf8)} terminated by signal ${String(signaled)}\n`),
+      ])
+    }
+    return ran
+  }
+  const ignoring = session !== null && ignoredSignals(session).has(SIGPIPE)
+  const killed = encodeText(
+    `find: ${quoteArg(head, utf8)} terminated by signal ${String(SIGPIPE)}\n`,
+  )
+  if (closed) {
+    const pipe = new PipeConsole()
+    pipe.closeReader()
+    const ran = await runIn(pipe)
+    const said = concat([await pipe.snapshot(Channel.STDERR), await materialize(ran.stderr)])
+    ran.stderr = said.byteLength > 0 ? said : null
+    ran.stdout = null
+    const died = !ignoring && pipe.refused && ran.exitCode === SIGPIPE_STATUS
+    return [ran, () => (died ? killed : new Uint8Array())]
+  }
+  const relays: Relay[] = []
   const [stdout, io] = lineOutput(
-    async (relay, stop) => {
-      const merged = mergeSignals(signal, stop)
-      if (!forks) {
-        const run = (): Promise<IOResult> =>
-          executeFn(`( ${line} )`, {
-            sessionId: session?.sessionId ?? '',
-            stdin,
-            sink: relay,
-            ...(merged !== undefined ? { signal: merged } : {}),
-          })
-        return session === null ? run() : setProgramInvocation(session, run)
-      }
-      const held: IOResult[] = []
-      const command = async (
-        evaluation: EvaluationContext,
-        ended: AbortSignal,
-      ): Promise<number> => {
-        const child = evaluation.session
-        const ran = await setProgramInvocation(child, () =>
-          executeFn(`( ${line} )`, {
-            sessionId: child.sessionId,
-            context: evaluation,
-            session: child,
-            stdin,
-            sink: relay,
-            signal: ended,
-          }),
-        )
-        held.push(ran)
-        return ran.exitCode
-      }
-      let code: number
-      let signaled: number | null
-      try {
-        ;[code, signaled] = await forkCommand(
-          context,
-          processes,
-          line,
-          command,
-          true,
-          merged ?? null,
-        )
-      } catch (error) {
-        if ((error as { code?: unknown }).code !== 'EAGAIN') throw error
-        return new IOResult({ exitCode: 1, stderr: encodeText(CANNOT_FORK) })
-      }
-      const ran = held[0] ?? new IOResult()
-      ran.exitCode = code
-      if (signaled !== null) {
-        ran.stderr = concat([
-          await materialize(ran.stderr),
-          encodeText(`find: ${quoteArg(head, utf8)} terminated by signal ${String(signaled)}\n`),
-        ])
-      }
-      return ran
+    (relay, stop) => {
+      relays.push(relay)
+      return runIn(relay, stop)
     },
     0,
     sink,
+    null,
+    false,
   )
   io.stdout = stdout
-  return io
+  const death = (): Uint8Array => {
+    const refused = relays.some((relay) => relay.refused)
+    if (ignoring || !refused || io.exitCode !== SIGPIPE_STATUS) return new Uint8Array()
+    return killed
+  }
+  return [io, death]
 }
 
 /** Where a row's chain takes up once the `-delete` at `place` has failed:
@@ -681,10 +713,14 @@ export async function runListedFind(
     await sink.emit(Channel.STDERR, encodeText(said))
     said = ''
   }
+  // The line is find itself: one that runs commands goes on past a reader
+  // that left, as the walk's own output decides (`applyFindActions`).
   const [stdout, io] = lineOutput(
     (relay, signal) => execute(line, { sessionId, stdin: given, sink: relay, signal }),
     status,
     sink,
+    null,
+    !expr.actions.some((a) => a.kind === 'exec'),
   )
   io.stdout = stdout
   if (said !== '') io.stderr = encodeText(said)
@@ -779,10 +815,11 @@ function refuse(io: IOResult, line: Uint8Array): void {
  * `-printf`'s %P and %d measure a row from that start point.
  *
  * The actions run as the rows are read. A child's output passes on as the
- * child writes it, and a reader that stops early stops find there, so no
- * later action or child runs, as `cat a b | head -n1` never opens `b`;
- * GNU's find runs on and reports each later child that writes as killed by
- * SIGPIPE. What the actions say goes on stderr as they say it, before the
+ * child writes it. A reader that stops early stops a find that runs no
+ * command there, so no later action runs, as `cat a b | head -n1` never
+ * opens `b`; one that runs commands goes on as GNU's does: each later child
+ * that writes dies of SIGPIPE, which find reports, and find's own next flush
+ * ends it. What the actions say goes on stderr as they say it, before the
  * output that follows it, a child's after its own output; what `-fprint`
  * and its kind collected is written once, when the stream ends.
  *
@@ -921,6 +958,12 @@ export async function applyFindActions(
   let size = 0
   let failed = false
   let walked = false
+  // Once the reader leaves, a find that runs commands goes on as GNU's does
+  // (`output`): each later run writes into the closed pipe, and find's own
+  // next flush ends it (`died`), before a run, as its output fills or at its
+  // end, as GNU's buffered stdout does.
+  let left = false
+  let died = false
   let closing: Promise<void> | undefined
   const route = (file: string | null | undefined): Channel | Uint8Array[] => {
     if (file === null || file === undefined) return Channel.STDOUT
@@ -946,9 +989,12 @@ export async function applyFindActions(
     for (const line of errors.splice(0)) put(Channel.STDERR, line)
   }
   async function* flushed(): AsyncGenerator<Uint8Array> {
-    const taken = held.splice(0)
     size = 0
-    for (const [channel, parts] of taken) {
+    // An entry leaves `held` only once delivered, so the stderr queued behind
+    // a write find dies of still reaches it (`finalize`), as GNU's flushes its
+    // -fprintf files first.
+    for (let entry = held.shift(); entry !== undefined; entry = held.shift()) {
+      const [channel, parts] = entry
       if (channel !== Channel.STDERR) yield concat(parts)
       else if (options.sink !== undefined && hasExec)
         await options.sink.emit(Channel.STDERR, concat(parts))
@@ -957,8 +1003,12 @@ export async function applyFindActions(
   }
   async function* ran(run: IOResult): AsyncGenerator<Uint8Array> {
     try {
-      if (held.length > 0) yield* flushed()
-      if (run.stdout !== null) yield* ensureStream(run.stdout)
+      if (run.stdout !== null) {
+        for await (const chunk of ensureStream(run.stdout)) {
+          yield chunk
+          if (left) break
+        }
+      }
     } finally {
       await closeQuietly(run.stdout)
       put(Channel.STDERR, await materialize(run.stderr))
@@ -971,7 +1021,10 @@ export async function applyFindActions(
     batches.delete(position)
     signal?.throwIfAborted()
     const [where, paths] = pending
-    const run = await runExec(
+    // What find printed goes out before the run starts, as GNU's flushes its
+    // output before a fork.
+    yield* flushed()
+    const [run, death] = await runExec(
       executeFn,
       session,
       registry,
@@ -986,10 +1039,12 @@ export async function applyFindActions(
       expr.utf8,
       options.sink,
       options.processes ?? null,
+      left,
     )
     try {
       yield* ran(run)
     } finally {
+      if (left) put(Channel.STDERR, death())
       // A batch the reader cut short died of SIGPIPE, which fails find as
       // any failing batch does.
       failed ||= run.exitCode !== 0
@@ -1081,15 +1136,15 @@ export async function applyFindActions(
             whole = false
             break
           }
-          if (action.ask === true) {
-            put(Channel.STDERR, okPrompt(action, path))
-            yield* flushed()
-            if (!(await okAnswer(once, kept))) {
-              whole = false
-              break
-            }
+          if (action.ask === true) put(Channel.STDERR, okPrompt(action, path))
+          // What find printed goes out before the run starts, as GNU's flushes
+          // its output before a fork.
+          yield* flushed()
+          if (action.ask === true && !(await okAnswer(once, kept))) {
+            whole = false
+            break
           }
-          const run = await runExec(
+          const [run, death] = await runExec(
             executeFn,
             session,
             registry,
@@ -1104,8 +1159,10 @@ export async function applyFindActions(
             expr.utf8,
             options.sink,
             options.processes ?? null,
+            left,
           )
           yield* ran(run)
+          if (left) put(Channel.STDERR, death())
           if (run.exitCode !== 0) {
             whole = false
             break
@@ -1170,7 +1227,15 @@ export async function applyFindActions(
         if (channel === Channel.STDERR) io.addStderr(concat(parts))
       }
     } finally {
-      if (failed && io.exitCode === 0) io.exitCode = 1
+      if (died && session !== null && ignoredSignals(session).has(SIGPIPE)) {
+        const [said, status] = brokenPipe(['find'], session)
+        io.addStderr(said)
+        io.exitCode = status
+      } else if (died) {
+        io.exitCode = SIGPIPE_STATUS
+      } else if (failed && io.exitCode === 0) {
+        io.exitCode = 1
+      }
       state.finish()
     }
   }
@@ -1186,11 +1251,44 @@ export async function applyFindActions(
     return closing
   }
   async function* output(): AsyncGenerator<Uint8Array> {
+    let ended = false
+    let failure = false
     try {
-      yield* rows
+      for (let next = await rows.next(); next.done !== true; next = await rows.next()) {
+        yield next.value
+      }
+      ended = true
+    } catch (error) {
+      failure = true
+      throw error
     } finally {
-      await close()
+      try {
+        if (!ended && !failure && hasExec) {
+          // The reader left: the walk goes on, and find's own next flush
+          // meets the pipe it left.
+          left = true
+          const next = await rows.next()
+          died = next.done !== true
+        }
+      } finally {
+        // The result settles even when the walk the reader left fails.
+        await close()
+      }
     }
   }
-  return new OutputStream(withCaller(output(), caller), close)
+  const out = withCaller(output(), caller)
+  if (!hasExec) return new OutputStream(out, close)
+  // A run's command writes on its own time, and once the reader leaves the
+  // runs are the ones a write kills, not find. The stream's close lets the
+  // output go first, as Python's does, so it can run the rest of the walk.
+  io.closedStdout = { stderr: new Uint8Array(), exitCode: null }
+  return new OutputStream(
+    out,
+    async () => {
+      await out.return(undefined)
+      await close()
+    },
+    false,
+    true,
+  )
 }

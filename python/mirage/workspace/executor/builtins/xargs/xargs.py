@@ -53,6 +53,7 @@ from mirage.io.errors import PipeClosed
 from mirage.io.stream import OutputStream, SharedStdin, yield_bytes
 from mirage.io.types import (
     ByteSource,
+    ClosedPipe,
     DeviceInput,
     OutputState,
     materialize,
@@ -64,6 +65,7 @@ from mirage.shell.console.types import Channel
 from mirage.shell.constants import (
     CANNOT_EXECUTE_STATUS,
     NOT_FOUND_STATUS,
+    SIGPIPE,
     SIGPIPE_STATUS,
 )
 from mirage.shell.join import shell_join
@@ -73,6 +75,7 @@ from mirage.utils.quote import shell_quote
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.background import pump
+from mirage.workspace.executor.broken_pipe import broken_pipe
 from mirage.workspace.executor.builtins.constants import (
     EXEC_BYTES,
     STANDARD_WIDTH,
@@ -85,6 +88,7 @@ from mirage.workspace.executor.builtins.shared import (
 )
 from mirage.workspace.executor.builtins.types import BuiltinCall, Result
 from mirage.workspace.executor.fork import fork_command
+from mirage.workspace.executor.traps import ignored_signals
 from mirage.workspace.lookup.lookup import execs, shell_program
 from mirage.workspace.lookup.search import exec_failure, stat_by
 from mirage.workspace.mount.registry import MountRegistry
@@ -1000,24 +1004,54 @@ async def _unrunnable(
 
 
 async def _drain_child(
-    child: Awaitable[IOResult], output: IOResult, pipe: PipeConsole
-) -> None:
+    child: Awaitable[IOResult],
+    output: IOResult,
+    pipe: PipeConsole,
+    words: list[str],
+    session: SessionState,
+) -> bool:
     """Run one command into its pipe, keeping its stderr and status when
     cut short; one cut short before answering died of SIGPIPE.
+
+    A command whose write meets the pipe after xargs's reader left dies
+    of SIGPIPE, as GNU's child does; where the shell ignores SIGPIPE
+    (``trap '' PIPE``) its write fails instead, and it says so and ends
+    as that program does (``broken_pipe``). A status of 141 is taken for
+    that death only where the pipe refused a write: one that exits 141
+    on its own has failed, as any other status says.
 
     Args:
         child (Awaitable[IOResult]): the command's evaluation.
         output (IOResult): the run's result.
         pipe (PipeConsole): where the command writes.
+        words (list[str]): the command's words, argv[0] first.
+        session (SessionState): the session xargs runs in.
+
+    Returns:
+        bool: the command died of SIGPIPE.
     """
     io: IOResult | None = None
+    broke = False
     try:
         io = await child
         await pump(pipe, Channel.STDERR, io.stderr)
         await pump(pipe, Channel.STDOUT, io.stdout)
+    except PipeClosed:
+        broke = True
     finally:
         output.stderr = await pipe.snapshot(Channel.STDERR)
         output.exit_code = SIGPIPE_STATUS if io is None else io.exit_code
+    broke = pipe.closed_reader and (
+        broke or (output.exit_code == SIGPIPE_STATUS and pipe.refused)
+    )
+    if not broke:
+        return False
+    if SIGPIPE in ignored_signals(session):
+        said, output.exit_code = broken_pipe(words, session)
+        output.stderr = await materialize(output.stderr) + said
+        return False
+    output.exit_code = SIGPIPE_STATUS
+    return True
 
 
 async def _run_lines(
@@ -1034,6 +1068,7 @@ async def _run_lines(
     stdin: ByteSource | None = None,
     processes: ProcessTable | None = None,
     torn: list[IOResult],
+    left: asyncio.Event,
 ) -> AsyncGenerator[tuple[list[IOResult], int | None], None]:
     """Run the builder's command lines as they arrive, at most ``procs`` at
     a time.
@@ -1069,6 +1104,10 @@ async def _run_lines(
             entries and a path-spelled command word are followed through.
         torn (list[IOResult]): filled at teardown with the runs still
             going, for the caller to record.
+        left (asyncio.Event): set once xargs's reader has left; every
+            command running or started after it then writes into a pipe
+            whose reader is gone, as GNU's children write into the pipe
+            xargs's own reader closed.
     """
     session = context.session
     table = processes if processes is not None else ProcessTable()
@@ -1093,8 +1132,10 @@ async def _run_lines(
         failure = f"xargs: {words[0]}"
         slot = next(n for n in range(len(taken) + 1) if n not in taken)
         taken.add(slot)
+        broke = False
 
         async def command(evaluation: EvaluationContext) -> int:
+            nonlocal broke
             child = evaluation.session
             if slot_var is not None:
                 child.vars[slot_var] = ShellVar(
@@ -1102,7 +1143,9 @@ async def _run_lines(
                 )
             marked = set_program_invocation(child, failure)
             try:
-                await _drain_child(execute_fn(line, **extra), output, pipe)
+                broke = await _drain_child(
+                    execute_fn(line, **extra), output, pipe, words, child
+                )
             finally:
                 reset_caller(marked)
             return output.exit_code
@@ -1124,6 +1167,8 @@ async def _run_lines(
             return None
         finally:
             taken.discard(slot)
+        if signaled is None and broke:
+            return SIGPIPE
         return signaled
 
     async def invoke(
@@ -1147,6 +1192,8 @@ async def _run_lines(
             stopping.set()
             return results, None
         pipe = PipeConsole()
+        if left.is_set():
+            pipe.close_reader()
         io = IOResult(stdout=pipe.stream())
         results.append(io)
 
@@ -1230,6 +1277,9 @@ async def _run_lines(
     try:
         async for results, task in mapped:
             yield results, stop
+            if left.is_set():
+                for _, pipe in active.values():
+                    pipe.close_reader()
             if task is not None:
                 await task
                 del active[task]
@@ -1389,7 +1439,10 @@ async def handle_xargs(
             await source.aclose()
 
     notes = encode_text(plan.notes)
-    merged = IOResult(stderr=notes or None)
+    # xargs itself writes nothing to its stdout: once its reader leaves,
+    # the commands it runs are the ones a write kills, and xargs ends
+    # with what it makes of that (``output``).
+    merged = IOResult(stderr=notes or None, closed_stdout=ClosedPipe())
     merged.output = state = OutputState()
     node = ExecutionNode(command="xargs")
 
@@ -1397,6 +1450,7 @@ async def handle_xargs(
         stop = None
         failed = False
         torn: list[IOResult] = []
+        left = asyncio.Event()
         # Each run's stderr, said on ``merged`` only before the output that
         # follows it, so a trace still precedes its command's output and a
         # run of stderr with no output between is one piece.
@@ -1431,19 +1485,44 @@ async def handle_xargs(
             stdin=child_stdin,
             processes=processes,
             torn=torn,
+            left=left,
         )
+        # Once the reader leaves, xargs goes on as GNU's does: what it
+        # runs writes into the closed pipe and dies of it (or, with SIGPIPE
+        # ignored, fails its write), which stops xargs with 125 (or 123).
+        # A run's result is recorded once its command ended, which the
+        # next pull of ``results`` waits for.
+        unrecorded: list[IOResult] = []
         try:
             async for ios, stop in results:
+                for io in unrecorded:
+                    await record(io)
+                unrecorded.clear()
                 for io in ios:
                     async with aclosing(chunks(io.stdout or b"")) as source:
                         async for chunk in source:
+                            if left.is_set():
+                                break
                             publish()
-                            yield chunk
-                    await record(io)
+                            try:
+                                yield chunk
+                            except GeneratorExit:
+                                left.set()
+                                break
+                    if left.is_set():
+                        unrecorded.append(io)
+                    else:
+                        await record(io)
         finally:
+            # What settled is said even when the rest the reader left
+            # fails, whose error goes on after it.
             await results.aclose()
-            for io in torn:
+            # A run whose task failed after the reader left is in both.
+            for io in unrecorded:
                 await record(io)
+            for io in torn:
+                if not any(io is seen for seen in unrecorded):
+                    await record(io)
             # A reader that stops early still sees the runs it reached.
             if stop is not None:
                 merged.exit_code = stop

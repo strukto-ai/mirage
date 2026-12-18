@@ -630,6 +630,7 @@ async def tar(
     | None = None,
     zone: tzinfo = timezone.utc,
     umask: int | None = None,
+    sized: Callable[[PathSpec], Awaitable[int | None]] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Plan what the host decides and run mirage-rs's tar over it: ``-c``,
     ``-r`` and ``-u`` walk their operands and check every ``-C`` here,
@@ -663,6 +664,10 @@ async def tar(
             ``-p`` an extracted entry takes its member's permission bits
             under it, as an ordinary user's tar sets them; None leaves it
             the mode it was made with.
+        sized (Callable[[PathSpec], Awaitable[int | None]] | None): the
+            archive's length where ``stream`` reads it a range at a time,
+            so ``-t``, ``-x`` and ``-d`` open it past a member's data
+            they pass over, as GNU's tar seeks; None reads it through.
     """
     # With no -f the archive is standard input or output, which is GNU
     # tar's compiled-in default (no TAPE in the environment).
@@ -901,6 +906,7 @@ async def tar(
             dash=False,
             set_attrs=set_attrs,
             links=links,
+            sized=sized,
         )
     io = IOResult()
     return hosted_stream("tar", config, host, io), io
@@ -928,6 +934,7 @@ async def tar_generic(
     relay: bool = False,
     set_attrs: Callable[[PathSpec, SetAttrFields], Awaitable[None]]
     | None = None,
+    sized: Callable[[PathSpec], Awaitable[int | None]] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     return await tar(
         paths,
@@ -948,6 +955,7 @@ async def tar_generic(
         umask=session_umask(
             ctx.session.access() if ctx.session is not None else None
         ),
+        sized=sized,
     )
 
 

@@ -549,10 +549,14 @@ export async function tarGeneric(
   // channels so a prefix-store directory (no object of its own) is not
   // mistaken for an absent one.
   deps: {
-    stream: (p: PathSpec) => AsyncIterable<Uint8Array>
+    stream: (p: PathSpec, offset?: number, size?: number | null) => AsyncIterable<Uint8Array>
     stat: StatFn
     walk: WalkFn
     isDir: DirProbe
+    // The archive's length where `stream` reads it a range at a time, so
+    // -t, -x and -d open it past a member's data they pass over, as GNU's
+    // tar seeks; left off, it is read through.
+    sized?: (p: PathSpec) => Promise<number | null>
   },
   relay = false,
 ): Promise<CommandFnResult> {
@@ -776,7 +780,7 @@ export async function tarGeneric(
       base: byteView(rstripSlash(extractDest(directories.at(-1) ?? null, ctx.cwd.virtual))),
       refusal: refusal.map((line) => byteView(line)),
     })
-    host = new StreamHost([archive], deps.stream, ctx, false)
+    host = new StreamHost([archive], deps.stream, ctx, false, '', undefined, false, deps.sized)
   }
   const io = new IOResult()
   return [hostedStream('tar', config, host, io, ctx.signal), io]

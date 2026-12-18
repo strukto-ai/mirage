@@ -27,10 +27,12 @@ from mirage.io.types import (
     ByteSource,
     DeviceInput,
     DirectoryInput,
+    SeekableInput,
     SizedInput,
     UnreadableInput,
     materialize,
 )
+from mirage.observe.context import revision_for
 from mirage.rs.stream import OpenStream, close_stream, stream_output_chunks
 from mirage.shell.bytes import encode_text
 from mirage.shell.constants import NULL_DEVICE, PIPE_LINK, STDIN_PATHS
@@ -42,10 +44,50 @@ from mirage.types import (
     ReadStreamFn,
     StatFn,
 )
+from mirage.view.types import MountView
 
 
 async def read_stdin_async(stdin: ByteSource | None) -> bytes | None:
     return None if stdin is None else await materialize(stdin)
+
+
+async def regular_input(
+    stdin: ByteSource | None, mounts: MountView | None = None
+) -> tuple[SeekableInput, int, int] | None:
+    """Standard input where a redirect opened a regular file (``tail <
+    f``, ``wc -c < f``): the descriptor, where reading stands in the
+    file and where the file ends, so a command takes what it needs from
+    there and leaves the offset at the end, as GNU's, which seeks, does;
+    None for any other input, and for a file the line or the mount
+    serving it pins to an older version, whose length the descriptor's
+    stat does not give.
+
+    Args:
+        stdin (ByteSource | None): the command's standard input.
+        mounts (MountView | None): the command's mounts, which say what
+            they pin.
+    """
+    origin: SeekableInput | None = (
+        stdin.origin
+        if isinstance(stdin, SizedInput)
+        else stdin
+        if isinstance(stdin, SharedInput)
+        else None
+    )
+    if origin is None or (
+        origin.path is not None
+        and (
+            revision_for(origin.path) is not None
+            or (
+                mounts is not None
+                and mounts.pinned is not None
+                and mounts.pinned(origin.path)
+            )
+        )
+    ):
+        return None
+    rest = await origin.remaining()
+    return None if rest is None else (origin, *rest)
 
 
 def resolve_source(stdin: ByteSource | None) -> AsyncIterator[bytes]:
@@ -317,13 +359,22 @@ def stdin_stat(
     return probe
 
 
+# A ranged read's first window and its last: each next one four times
+# larger, so a reader that stops early costs about what it read.
+FIRST_WINDOW = 64 * 1024
+LAST_WINDOW = 1 << 20
+
+
 async def ranged_stream(
     read: ReadStreamFn, path: PathSpec, offset: int, end: int | None
 ) -> AsyncGenerator[bytes, None]:
-    """A file's bytes from ``offset`` to ``end``, read a window of at most
-    1 MiB at a time: a range-capable backend may answer a window whole.
-    With no ``end`` the windows go on until one comes back short, which
-    is where the file ends now.
+    """A file's bytes from ``offset`` to ``end``, read a window at a time:
+    ``FIRST_WINDOW`` twice (all a pipe's writer reads once its reader
+    left) and each next four times larger up to ``LAST_WINDOW``, so a
+    reader that stops early (tar past a member,
+    ``tail -c +N | head``) costs about what it read, and a range-capable
+    backend may answer a window whole. With no ``end`` the windows go on
+    until one comes back short, which is where the file ends now.
 
     Args:
         read (ReadStreamFn): ``read(path, offset=, size=)``.
@@ -331,8 +382,13 @@ async def ranged_stream(
         offset (int): the first byte.
         end (int | None): the byte past the last; None reads to the end.
     """
+    width = FIRST_WINDOW
+    grows = False
     while end is None or offset < end:
-        size = 1 << 20 if end is None else min(1 << 20, end - offset)
+        size = width if end is None else min(width, end - offset)
+        if grows:
+            width = min(width * 4, LAST_WINDOW)
+        grows = True
         got = 0
         async with aclosing(
             chunks(read(path, offset=offset, size=size))

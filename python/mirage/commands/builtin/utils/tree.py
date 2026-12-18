@@ -15,7 +15,7 @@
 import asyncio
 import logging
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -45,6 +45,9 @@ _REPORTED_BY_WALK = (
 )
 
 ReadTree = Callable[..., Awaitable[dict[str, FileStat] | None]]
+WalkTree = Callable[
+    [PathSpec], Awaitable[AsyncIterator[list[tuple[str, FileStat]]] | None]
+]
 WalkCall = Callable[..., Awaitable[Any]]
 
 

@@ -940,6 +940,7 @@ export class MountRegistry {
         workspaceLimits: this.commandLimits,
         keepsListings: mount.indexStore.ttl > 0,
         keepsBodies: mount.cachesReads && mount.read.policy === ReadPolicy.BOUNDED,
+        pinned: (path: string) => mount.revisions.has(path),
       }
     })
     return [...this.rowCache]

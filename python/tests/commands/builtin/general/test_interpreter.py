@@ -26,7 +26,7 @@ from mirage.commands.builtin.general.interpreter import (
     runtime_version,
 )
 from mirage.commands.config import Context
-from mirage.io.errors import MemoryExhausted
+from mirage.io.errors import MemoryExhausted, PipeClosed
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.types import IOResult, materialize
 from mirage.runtime.language import LanguageRuntime
@@ -240,6 +240,28 @@ async def test_line_output_writes_stderr_to_the_callers_sink_in_order():
         seen.append(("out", chunk))
     assert seen == [("out", b"o1"), ("err", b"e1"), ("out", b"o2")]
     assert io.stderr is None
+
+
+# find tells a run a write into its closed pipe ended from one that
+# exited 141 on its own by whether the relay refused a stdout write.
+@pytest.mark.asyncio
+async def test_relay_marks_only_a_refused_stdout_write():
+    said: list[bytes] = []
+
+    async def errors(chunk):
+        said.append(chunk)
+
+    relay = Relay(_refuse, errors)
+    await relay.emit(Channel.STDERR, b"e1")
+    assert not relay.refused
+    with pytest.raises(PipeClosed):
+        await relay.emit(Channel.STDOUT, b"o1")
+    assert relay.refused
+    assert said == [b"e1"]
+
+
+async def _refuse(chunk):
+    raise PipeClosed()
 
 
 async def _errs_abcd_thrice(output, errors) -> RunResult:

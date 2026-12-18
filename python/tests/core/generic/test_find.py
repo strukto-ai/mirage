@@ -1,4 +1,6 @@
+import asyncio
 import errno
+from collections.abc import AsyncIterator
 from dataclasses import replace
 from unittest.mock import AsyncMock
 
@@ -12,8 +14,9 @@ from mirage.context.session_context import (
     current_caller,
     reset_caller,
 )
-from mirage.core.generic.find import RUN_ROWS, walk_find
+from mirage.core.generic.find import RUN_ROWS, TreeCursor, walk_find
 from mirage.core.generic.types import FindArgs
+from mirage.io.yield_budget import YIELD_CALLS
 from mirage.types import FileStat, FileType, PathSpec
 
 
@@ -200,3 +203,178 @@ async def test_rows_found_before_a_failure_are_handed_over_first():
             rows.extend(run)
 
     assert rows == ["/", "/a"]
+
+
+def _streamed(
+    pulled: list[int], *batches: list[tuple[str, FileStat]]
+) -> AsyncIterator[list[tuple[str, FileStat]]]:
+    async def read() -> AsyncIterator[list[tuple[str, FileStat]]]:
+        for n, batch in enumerate(batches):
+            pulled.append(n)
+            yield batch
+
+    return read()
+
+
+def _dir(name: str) -> FileStat:
+    return FileStat(name=name, type=FileType.DIRECTORY)
+
+
+def _file(name: str, size: int = 1) -> FileStat:
+    return FileStat(name=name, type=FileType.FILE, size=size)
+
+
+async def _unlisted(path: PathSpec) -> list[str]:
+    raise AssertionError(f"listed {path.virtual}")
+
+
+async def _unstatted(path: PathSpec) -> FileStat:
+    raise AssertionError(f"statted {path.virtual}")
+
+
+@pytest.mark.asyncio
+async def test_a_streamed_walk_takes_each_directory_from_the_read():
+    cursor = TreeCursor(
+        "/r/",
+        _streamed(
+            [],
+            [("a", _dir("a")), ("a/x.txt", _file("x.txt"))],
+            [("a/y", _dir("y")), ("b.txt", _file("b.txt", 2))],
+            [("", _dir("r"))],
+        ),
+    )
+
+    rows = await _rows(
+        PathSpec.from_str_path("/r"),
+        readdir=_unlisted,
+        stat=cursor.stat(_unstatted),
+        args=FindArgs(),
+        root=_dir("r"),
+        walked=cursor.children,
+    )
+
+    assert rows == ["/r", "/r/a", "/r/a/x.txt", "/r/a/y", "/r/b.txt"]
+
+
+# A streamed read that fails as a listing would (a refusal, a prefix gone)
+# hands the walk over to the listing: what it handed on stays, the rest of
+# the directory it was reading is listed, and so is every directory after,
+# where a refusal is named for the directory it meets.
+@pytest.mark.asyncio
+async def test_a_streamed_walk_that_fails_lists_the_rest():
+    async def batches() -> AsyncIterator[list[tuple[str, FileStat]]]:
+        yield [("a", _dir("a")), ("a/x.txt", _file("x.txt"))]
+        raise PermissionError(errno.EACCES, "Permission denied", "/r")
+
+    cursor = TreeCursor("/r/", batches())
+    listing = {
+        "/r": ["/r/a/", "/r/b.txt"],
+        "/r/a": ["/r/a/x.txt", "/r/a/y/"],
+        "/r/a/y": [],
+    }
+
+    async def readdir(path: PathSpec, **kwargs) -> list[str]:
+        return listing[path.virtual.rstrip("/")]
+
+    async def stat(path: PathSpec) -> FileStat:
+        name = path.virtual.rsplit("/", 1)[-1]
+        return _file(name) if name.endswith(".txt") else _dir(name)
+
+    rows = await _rows(
+        PathSpec.from_str_path("/r"),
+        readdir=readdir,
+        stat=cursor.stat(stat),
+        args=FindArgs(),
+        root=_dir("r"),
+        walked=cursor.children,
+    )
+
+    assert rows == ["/r", "/r/a", "/r/a/x.txt", "/r/a/y", "/r/b.txt"]
+
+
+@pytest.mark.asyncio
+async def test_a_streamed_walk_passes_over_a_directory_it_does_not_enter():
+    cursor = TreeCursor(
+        "/r",
+        _streamed(
+            [],
+            [("a", _dir("a")), ("a/x.txt", _file("x.txt"))],
+            [("a/y/z.txt", _file("z.txt")), ("b.txt", _file("b.txt"))],
+        ),
+    )
+
+    rows = await _rows(
+        PathSpec.from_str_path("/r"),
+        readdir=_unlisted,
+        stat=cursor.stat(_unstatted),
+        args=FindArgs(),
+        root=_dir("r"),
+        enters=lambda virtual: virtual != "/r/a",
+        walked=cursor.children,
+    )
+
+    assert rows == ["/r", "/r/a", "/r/b.txt"]
+
+
+@pytest.mark.asyncio
+async def test_a_streamed_walk_reads_no_further_than_its_reader():
+    pulled: list[int] = []
+    cursor = TreeCursor(
+        "/r",
+        _streamed(
+            pulled,
+            [("a", _dir("a"))],
+            [("a/x.txt", _file("x.txt"))],
+            [("b", _dir("b"))],
+        ),
+    )
+    runs = walk_find(
+        PathSpec.from_str_path("/r"),
+        readdir=_unlisted,
+        stat=cursor.stat(_unstatted),
+        args=FindArgs(),
+        root=_dir("r"),
+        walked=cursor.children,
+    )
+    try:
+        assert await anext(runs) == ["/r"]
+        assert await anext(runs) == ["/r/a"]
+    finally:
+        await runs.aclose()
+        await cursor.close()
+
+    assert pulled == [0]
+
+
+@pytest.mark.asyncio
+async def test_a_streamed_walk_lets_other_work_in_while_it_passes_rows_over():
+    """Rows answered from storage come back at once and print nothing
+    while the walk passes them over, so the cursor itself must let other
+    tasks (and a cancellation) in."""
+    passed = [
+        (f"a/f{n:05d}", _file(f"f{n:05d}")) for n in range(YIELD_CALLS + 1)
+    ]
+    cursor = TreeCursor(
+        "/r",
+        _streamed([], [("a", _dir("a")), *passed, ("b.txt", _file("b.txt"))]),
+    )
+    order: list[str] = []
+
+    async def other() -> None:
+        order.append("other")
+
+    task = asyncio.get_running_loop().create_task(other())
+    rows = await _rows(
+        PathSpec.from_str_path("/r"),
+        readdir=_unlisted,
+        stat=cursor.stat(_unstatted),
+        args=FindArgs(),
+        root=_dir("r"),
+        enters=lambda virtual: virtual != "/r/a",
+        walked=cursor.children,
+    )
+    order.append("walked")
+    await task
+
+    assert rows == ["/r", "/r/a", "/r/b.txt"]
+    assert order == ["other", "walked"]

@@ -106,11 +106,11 @@
         "gdrive",
         "gdrive-folder"
       ],
-      "command": "mkdir -p /data/fwalk/a/b && printf x > /data/fwalk/a/b/x && printf c > /data/fwalk/a-c && printf t > /data/fwalk/a.txt && printf 0 > /data/fwalk/a0 && find /data/fwalk; find /data/fwalk -type f -print -quit",
+      "command": "mkdir -p /data/fwalk/a/b && printf x > /data/fwalk/a/b/x && printf c > /data/fwalk/a-c && printf t > /data/fwalk/a.txt && printf 0 > /data/fwalk/a0 && find /data/fwalk; find /data/fwalk -type f -print -quit; find /data/fwalk -name x -print -quit; find /data/fwalk -name 'a*' -print -quit; find /data/fwalk -type f | head -n 2; echo \"${PIPESTATUS[*]}\"; find /data/fwalk -name a -prune -o -type f -print; find /data/fwalk -depth -type d; find /data/fwalk ! -name 'a*'; find /data/fwalk/nosuch /data/fwalk -name x -print -quit; echo \"rc=$?\"",
       "expect": {
         "exit": 0,
-        "stdout": "/data/fwalk\n/data/fwalk/a\n/data/fwalk/a/b\n/data/fwalk/a/b/x\n/data/fwalk/a-c\n/data/fwalk/a.txt\n/data/fwalk/a0\n/data/fwalk/a/b/x\n",
-        "stderr": ""
+        "stdout": "/data/fwalk\n/data/fwalk/a\n/data/fwalk/a/b\n/data/fwalk/a/b/x\n/data/fwalk/a-c\n/data/fwalk/a.txt\n/data/fwalk/a0\n/data/fwalk/a/b/x\n/data/fwalk/a/b/x\n/data/fwalk/a\n/data/fwalk/a/b/x\n/data/fwalk/a-c\n0 0\n/data/fwalk/a-c\n/data/fwalk/a.txt\n/data/fwalk/a0\n/data/fwalk/a/b\n/data/fwalk/a\n/data/fwalk\n/data/fwalk\n/data/fwalk/a/b\n/data/fwalk/a/b/x\n/data/fwalk/a/b/x\nrc=1\n",
+        "stderr": "find: '/data/fwalk/nosuch': No such file or directory\n"
       },
       "flags": [
         "type",

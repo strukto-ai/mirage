@@ -1374,3 +1374,220 @@ fn the_memory_room_counts_what_arrays_hold_now_not_what_they_held() {
         );
     }
 }
+
+/// An awk run over files, the host sending at most 64 bytes a read, with
+/// the bytes it sent.
+fn sent_run(program: &str, operands: &[&str], files: &[(&str, &str)]) -> (Run, usize) {
+    let config = json!({"program": program, "operands": operands});
+    let mut stream = super::open(config.to_string().as_bytes()).expect("opens");
+    let mut host = Host::with(files, "");
+    host.chunk = Some(64);
+    let status = host.drive(stream.as_mut());
+    host.commit(None);
+    let sent = host.sent;
+    let run = Run {
+        out: String::from_utf8_lossy(&host.out).into_owned(),
+        err: String::from_utf8_lossy(&host.err).into_owned(),
+        merged: String::from_utf8_lossy(&host.merged).into_owned(),
+        status,
+        files: host.files,
+    };
+    (run, sent)
+}
+
+/// A file of `count` numbered lines.
+fn numbered(count: usize) -> String {
+    (1..=count).map(|n| format!("line {n}\n")).collect()
+}
+
+#[test]
+fn a_program_bounded_by_nr_stops_reading_its_last_file() {
+    // awk reads on to the end, where no rule can act any more: the answer
+    // is the same, and the rest of the file goes unread.
+    let body = numbered(10_000);
+    let files = [("f", body.as_str())];
+    for (program, want) in [
+        ("NR<=2", "line 1\nline 2\n"),
+        ("NR==3", "line 3\n"),
+        ("NR<3 {print $2}", "1\n2\n"),
+        ("BEGIN{FS=\" \"} NR>=2 && NR<=3 {print $2}", "2\n3\n"),
+        ("4>=NR && NR>2", "line 3\nline 4\n"),
+        ("NR<=2 && $1 == \"line\"", "line 1\nline 2\n"),
+        ("/line/ && length($0) > 0 && NR<=2", "line 1\nline 2\n"),
+    ] {
+        let (run, sent) = sent_run(program, &["f"], &files);
+        assert_eq!(
+            (run.out.as_str(), run.err.as_str(), run.status),
+            (want, "", 0),
+            "{program}"
+        );
+        assert!(sent < 1024, "{program}: sent {sent} of {}", body.len());
+    }
+}
+
+#[test]
+fn a_program_that_needs_the_rest_reads_it() {
+    // END, getline, a moved NR and an unbounded rule each need what is
+    // left, so the file is read through.
+    let body = numbered(1_000);
+    let files = [("f", body.as_str())];
+    for (program, want) in [
+        ("NR<=2; END{print NR}", "line 1\nline 2\n1000\n"),
+        ("NR<=1{getline; print}", "line 2\n"),
+        ("NR<=1{print; NR=0}", ""),
+        ("NR<=2 || /line 999$/", "line 1\nline 2\nline 999\n"),
+        ("NR==1{print ARGV[1]}", "f\n"),
+    ] {
+        let (run, sent) = sent_run(program, &["f"], &files);
+        if !want.is_empty() {
+            assert_eq!(run.out, want, "{program}");
+        }
+        assert!(
+            sent >= body.len(),
+            "{program}: sent {sent} of {}",
+            body.len()
+        );
+    }
+}
+
+#[test]
+fn a_bound_reads_on_where_what_runs_before_it_shows_something() {
+    // `&&` runs its left side on every record, so where only its right
+    // side bounds NR and the left side prints, fails or changes state,
+    // awk's answer needs every record, and the file is read through.
+    let body = numbered(1_000);
+    let files = [("f", body.as_str())];
+    let (run, sent) = sent_run(
+        "function emit(){print \"seen\"; return 1} emit() && NR<=2 {}",
+        &["f"],
+        &files,
+    );
+    assert_eq!(
+        (run.out, run.err.as_str(), run.status),
+        ("seen\n".repeat(1_000), "", 0)
+    );
+    assert!(sent >= body.len(), "sent {sent} of {}", body.len());
+    let (run, _) = sent_run("(1/(NR-3)) && NR<=2 {}", &["f"], &files);
+    assert_eq!(
+        (run.out.as_str(), run.err.as_str(), run.status),
+        ("", "awk: division by zero\n", 2)
+    );
+    for program in ["n++ && NR<=2 {}", "a[$1] && NR<=2 {}"] {
+        let (_, sent) = sent_run(program, &["f"], &files);
+        assert!(
+            sent >= body.len(),
+            "{program}: sent {sent} of {}",
+            body.len()
+        );
+    }
+    // A bound after the step that shows something holds only where the
+    // bound before that step does: the step still runs up to there.
+    let (run, sent) = sent_run(
+        "function emit(){print \"seen\"; return 1} NR<=5 && emit() && NR<=2 {}",
+        &["f"],
+        &files,
+    );
+    assert_eq!(
+        (run.out, run.err.as_str(), run.status),
+        ("seen\n".repeat(5), "", 0)
+    );
+    assert!(sent < 1024, "sent {sent} of {}", body.len());
+}
+
+#[test]
+fn a_program_that_sets_fs_or_rs_past_begin_reads_on() {
+    // FS and RS split and read the records after the one that sets them,
+    // and a bad one fails the run there, so a run reads on past its last
+    // print as awk does; set in BEGIN they bind every record alike.
+    let body = numbered(1_000);
+    let files = [("f", body.as_str())];
+    for program in [
+        "NR==2{FS=\"[a\"} $NF && NR<=2 {}",
+        "NR==2{RS=\"[a\"} NR<=2 {}",
+    ] {
+        let (run, _) = sent_run(program, &["f"], &files);
+        assert_eq!(
+            (run.out.as_str(), run.err.as_str(), run.status),
+            (
+                "",
+                "awk: syntax error in regular expression [a at source line 1\n",
+                2
+            ),
+            "{program}"
+        );
+    }
+    let (run, sent) = sent_run("BEGIN{FS=\",\"} NR<=2", &["f"], &files);
+    assert_eq!(run.out, "line 1\nline 2\n");
+    assert!(sent < 1024, "sent {sent} of {}", body.len());
+}
+
+#[test]
+fn a_bound_reads_on_where_a_field_before_it_may_fail() {
+    // A field or NF splits the record by FS, and an FS an operand set to a
+    // bad regex fails the run at the first split: one read before the
+    // bound runs on the records past it, so the run reads on to there.
+    let body = numbered(1_000);
+    let files = [("f", body.as_str())];
+    let (run, _) = sent_run("(NR<=2 || $1) && NR<=2 {}", &["FS=[a", "f"], &files);
+    assert_eq!(
+        (run.out.as_str(), run.err.as_str(), run.status),
+        (
+            "",
+            "awk: syntax error in regular expression [a at source line 1\n",
+            2
+        )
+    );
+    for program in ["$1 == \"line\" && NR<=2", "NF && NR<=2"] {
+        let (run, sent) = sent_run(program, &["f"], &files);
+        assert_eq!(run.out, "line 1\nline 2\n", "{program}");
+        assert!(
+            sent >= body.len(),
+            "{program}: sent {sent} of {}",
+            body.len()
+        );
+    }
+}
+
+#[test]
+fn a_bound_where_nr_stops_growing_stops_nothing() {
+    // NR counts in doubles: from 2^53 on a record adds nothing to it, so
+    // a bound there holds for every record after it, and all print.
+    let body = numbered(4);
+    let (run, _) = sent_run(
+        "NR<=9007199254740992",
+        &["NR=9007199254740992", "f"],
+        &[("f", body.as_str())],
+    );
+    assert_eq!((run.out.as_str(), run.status), (body.as_str(), 0));
+}
+
+#[test]
+fn a_bounded_program_reads_a_named_pipe_through() {
+    // A named pipe a disk serves stats as a file of length zero: let go of
+    // early, its writer would meet a closed reader where awk reads it to
+    // its end, so awk reads it through.
+    let body = numbered(1_000);
+    let config = json!({"program": "NR<=2", "operands": ["p"]});
+    let mut stream = super::open(config.to_string().as_bytes()).expect("opens");
+    let mut host = Host::with(&[("p", body.as_str())], "");
+    host.chunk = Some(64);
+    host.pipes.push("p".to_string());
+    let status = host.drive(stream.as_mut());
+    host.commit(None);
+    assert_eq!(
+        (String::from_utf8_lossy(&host.out).as_ref(), status),
+        ("line 1\nline 2\n", 0)
+    );
+    assert_eq!(host.sent, body.len());
+}
+
+#[test]
+fn a_bounded_program_still_opens_the_operands_after_its_file() {
+    // Only the last operand stops early: one after it is opened as awk
+    // opens it, so a missing one is still named and fails the run.
+    let body = numbered(100);
+    let (run, _) = sent_run("NR<=1", &["f", "nosuch"], &[("f", body.as_str())]);
+    assert_eq!(run.out, "line 1\n");
+    assert!(run.err.contains("nosuch"), "{}", run.err);
+    assert_eq!(run.status, 2);
+}

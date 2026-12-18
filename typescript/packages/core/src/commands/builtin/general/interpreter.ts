@@ -80,6 +80,10 @@ export function runOutput(
   stdin: ByteSource | null = null,
   signal?: AbortSignal,
   broken: [Uint8Array, number] | null = null,
+  // A reader that stops early stops the run; false for a run that answers the
+  // closed pipe itself and ends on its own (a find whose commands are the ones
+  // a write kills), whose status it keeps.
+  stops = true,
 ): [OutputStream, IOResult] {
   const pipe = new BytePipe()
   const stop = new AbortController()
@@ -141,12 +145,12 @@ export function runOutput(
   const close = (): Promise<void> => {
     closing ??= (async () => {
       pipe.closeReader()
-      if (task !== undefined && !settled) {
+      if (stops && task !== undefined && !settled) {
         stopped = true
         stop.abort()
       }
       if (task !== undefined) {
-        await runCancellable(task, stop.signal, grace).catch((error: unknown) => {
+        await runCancellable(task, runSignal, grace).catch((error: unknown) => {
           if (stopped || error instanceof PipeClosed) return
           logger.debug?.(`runtime output ended: ${String(error)}`)
         })
@@ -185,6 +189,8 @@ export function runOutput(
 
 /** A console that hands each chunk a line writes on as it comes. */
 export class Relay extends JobConsole {
+  private refusedWrite = false
+
   constructor(
     private readonly output: OutputFn,
     private readonly errors: OutputFn,
@@ -192,8 +198,22 @@ export class Relay extends JobConsole {
     super()
   }
 
+  /** Whether a stdout write met the output after its reader left. */
+  get refused(): boolean {
+    return this.refusedWrite
+  }
+
   override async emit(channel: Channel, data: Uint8Array): Promise<void> {
-    await (channel === Channel.STDOUT ? this.output : this.errors)(data)
+    if (channel !== Channel.STDOUT) {
+      await this.errors(data)
+      return
+    }
+    try {
+      await this.output(data)
+    } catch (error) {
+      if (error instanceof PipeClosed) this.refusedWrite = true
+      throw error
+    }
   }
 }
 
@@ -213,12 +233,15 @@ export class Relay extends JobConsole {
  *   result.
  * @param broken the stderr and status a line that ignores SIGPIPE ends with
  *   when its reader stops early.
+ * @param stops a reader that stops early stops the line; false for one that
+ *   answers the closed pipe itself (`runOutput`).
  */
 export function lineOutput(
-  run: (sink: JobConsole, signal: AbortSignal) => Promise<IOResult>,
+  run: (sink: Relay, signal: AbortSignal) => Promise<IOResult>,
   least = 0,
   sink?: JobConsole,
   broken: [Uint8Array, number] | null = null,
+  stops = true,
 ): [OutputStream, IOResult] {
   return runOutput(
     async (output, errors, signal) => {
@@ -232,6 +255,7 @@ export function lineOutput(
     null,
     undefined,
     broken,
+    stops,
   )
 }
 

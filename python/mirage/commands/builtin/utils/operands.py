@@ -242,10 +242,12 @@ def in_order[T](
     ``open_part`` makes a part's stream when the output reaches it, as
     the command that asked, and the stream is let go once passed, so a
     command holds one operand's at a time however many it names. A
-    reader that stops early still finds the lines it never reached on
-    ``io``, after what it read. Lines that meet with no output between
-    them are said together, so a run of them costs one copy of what
-    ``io`` holds. Mirrors TypeScript's ``inOrder``.
+    reader that stops early leaves the lines it never reached unsaid:
+    the closed pipe ends the reference's tool before it gets to those
+    operands (``cat big missing | head -n 1`` reports nothing). Lines
+    that meet with no output between them are said together, so a run
+    of them costs one copy of what ``io`` holds. Mirrors TypeScript's
+    ``inOrder``.
 
     Args:
         parts (Sequence[T | bytes]): each operand, or its stderr line.
@@ -262,14 +264,11 @@ async def _opened[T](
     open_part: Callable[[T], AsyncIterator[bytes]],
 ) -> AsyncIterator[bytes]:
     lines: list[bytes] = []
-    at = 0
     current: AsyncIterator[bytes] | None = None
     try:
-        while at < len(parts):
-            part = parts[at]
+        for part in parts:
             if isinstance(part, bytes):
                 lines.append(part)
-                at += 1
                 continue
             if lines:
                 await say(io, b"".join(lines))
@@ -278,11 +277,9 @@ async def _opened[T](
             async for chunk in current:
                 yield chunk
             current = None
-            at += 1
-    finally:
-        lines.extend(p for p in parts[at + 1 :] if isinstance(p, bytes))
         if lines:
             await say(io, b"".join(lines))
+    finally:
         if current is not None:
             await close_quietly(current)
 
@@ -361,8 +358,9 @@ def operand_lines(
     order: list[PathSpec | bytes], unread: Mapping[str, bytes]
 ) -> dict[int, bytes]:
     """Each stderr line of a ``split_opened`` partition by its operand's
-    index, in operand order: a command pops each as it says it, and
-    says what is left once its reader stops.
+    index, in operand order: a command pops each as it says it, and a
+    line whose operand it never reached before its reader stopped it
+    stays unsaid, as GNU's tool never gets to that operand.
 
     Args:
         order (list[PathSpec | bytes]): the partition.

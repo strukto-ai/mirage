@@ -473,11 +473,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "(mkdir -p /data/t1320eof; printf 'hello\\n' > /data/t1320eof/a.txt; tar -cf /data/t1320eof/a.tar -C /data/t1320eof a.txt; head -c 1024 /data/t1320eof/a.tar | tar -tf -; printf junk >> /data/t1320eof/a.tar; tar -tf /data/t1320eof/a.tar; rc=$?; exit $rc)",
+      "command": "(mkdir -p /data/t1320eof; printf 'hello\\n' > /data/t1320eof/a.txt; tar -cf /data/t1320eof/a.tar -C /data/t1320eof a.txt; head -c 1024 /data/t1320eof/a.tar | tar -tf -; printf junk >> /data/t1320eof/a.tar; tar -tf /data/t1320eof/a.tar; rc=$?; head -c 300000 /dev/zero > /data/t1320eof/zeros; seq 10 > /data/t1320eof/small; tar -cf /data/t1320eof/big.tar -C /data/t1320eof zeros a.txt small; tar -tf /data/t1320eof/big.tar; tar -xOf /data/t1320eof/big.tar a.txt; tar -xOf /data/t1320eof/big.tar small | tail -n 1; tar -xOf /data/t1320eof/big.tar zeros | wc -c; tar -tf /data/t1320eof/big.tar small; echo \"rc=$?\"; head -c 301056 /data/t1320eof/big.tar > /data/t1320eof/end.tar; tar -tf /data/t1320eof/end.tar; echo \"rc=$?\"; rm /data/t1320eof/zeros /data/t1320eof/small /data/t1320eof/big.tar /data/t1320eof/end.tar; exit $rc)",
       "expect": {
         "exit": 0,
-        "stdout": "a.txt\na.txt\n",
-        "stderr": ""
+        "stdout": "a.txt\na.txt\nzeros\na.txt\nsmall\nhello\n10\n300000\nsmall\nrc=0\nzeros\na.txt\nrc=2\n",
+        "stderr": "tar: Unexpected EOF in archive\ntar: Error is not recoverable: exiting now\n"
       }
     },
     {

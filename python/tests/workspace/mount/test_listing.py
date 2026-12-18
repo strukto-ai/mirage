@@ -13,12 +13,14 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+from collections.abc import AsyncIterator
 from unittest.mock import patch
 
 import pytest
 
 from mirage.cache.index.ram import ListingCheckStore, RAMIndexCacheStore
 from mirage.cache.index.scope import command_scope
+from mirage.core.object_store.readdir import walk_key
 from mirage.types import DirListing, FileStat, FileType, MountMode, PathSpec
 from mirage.utils.clock import ManualClock
 from mirage.vfs.base import BaseVFS
@@ -30,6 +32,8 @@ from mirage.workspace.mount.listing import (
     index_key,
     keep_listing,
     keep_tree,
+    kept_walk,
+    stored_walk,
 )
 
 
@@ -158,6 +162,27 @@ class Folders(BaseVFS):
                 if node["dir"]:
                     pending.append((node_id, relative))
         return found
+
+    def walk_tree(
+        self, path: PathSpec, entry: FileStat | None = None
+    ) -> AsyncIterator[list[tuple[str, FileStat]]]:
+        root = "root" if entry is None else entry.extra["id"]
+        self.calls.append(("walk", root))
+        rows: list[tuple[str, FileStat]] = []
+        pending = [(root, "")]
+        while pending:
+            folder, base = pending.pop()
+            for node_id, node in self.nodes.items():
+                if node["parent"] != folder:
+                    continue
+                relative = f"{base}/{node['name']}" if base else node["name"]
+                rows.append((relative, self.stat_of(node_id)))
+                if node["dir"]:
+                    pending.append((node_id, relative))
+        return _batches(
+            sorted(rows, key=lambda row: walk_key(row[0])),
+            [("", self.stat_of(root))],
+        )
 
     async def unlink(
         self, path: PathSpec, entry: FileStat | None = None
@@ -898,3 +923,71 @@ async def test_recovery_removes_bytes_of_a_file_the_peer_deleted(monkeypatch):
             await ws.vfs.read("/k/old")
     finally:
         await ws.close()
+
+
+async def _batches(
+    *batches: list[tuple[str, FileStat]],
+) -> AsyncIterator[list[tuple[str, FileStat]]]:
+    for batch in batches:
+        yield batch
+
+
+_WALKED = [
+    ("d", FileStat(name="d", type=FileType.DIRECTORY)),
+    ("d/a.txt", FileStat(name="a.txt", type=FileType.FILE, size=1)),
+    ("e.txt", FileStat(name="e.txt", type=FileType.FILE, size=2)),
+]
+
+
+@pytest.mark.asyncio
+async def test_a_walk_read_to_its_end_is_kept_and_answers_the_next():
+    index = RAMIndexCacheStore(ttl=600)
+    own = ("", FileStat(name="m", type=FileType.DIRECTORY))
+    handed = [
+        row
+        async for batch in kept_walk(
+            index, "/m", _batches(_WALKED[:1], _WALKED[1:], [own])
+        )
+        for row in batch
+    ]
+    assert handed == [*_WALKED, own]
+    assert await index.stored_listing("/m") == ["/m/d", "/m/e.txt"]
+    assert await index.stored_listing("/m/d") == ["/m/d/a.txt"]
+    kept = await index.stored_tree("/m")
+    assert kept is not None
+    again = [row async for batch in stored_walk(kept) for row in batch]
+    assert [rel for rel, _ in again] == ["d", "d/a.txt", "e.txt"]
+
+
+@pytest.mark.asyncio
+async def test_a_walk_left_early_or_not_vouched_for_keeps_nothing():
+    index = RAMIndexCacheStore(ttl=600)
+    walk = kept_walk(index, "/m", _batches(_WALKED[:1], _WALKED[1:]))
+    assert await anext(walk) == _WALKED[:1]
+    await walk.aclose()
+    assert await index.stored_listing("/m") is None
+    unsized = [("f.txt", FileStat(name="f.txt", type=FileType.FILE))]
+    assert [b async for b in kept_walk(index, "/m", _batches(unsized))] == [
+        unsized
+    ]
+    assert await index.stored_listing("/m") is None
+
+
+@pytest.mark.asyncio
+async def test_a_streamed_subtree_read_is_kept_and_answers_the_next():
+    store = Folders()
+    d = store.add("d")
+    sub = store.add("sub", d)
+    store.add("f.txt", d, b"f")
+    store.add("g.txt", sub, b"gg")
+    ws = _workspace(store)
+    walk, _ = await ws.dispatch("walk_tree", _at("/f/d"))
+    rows = [rel async for batch in walk for rel, _ in batch]
+    assert rows == ["f.txt", "sub", "sub/g.txt", ""]
+    assert store.calls == [("list", "root"), ("walk", d)]
+    store.calls.clear()
+    listed, _ = await ws.dispatch("readdir", _at("/f/d/sub"))
+    assert listed == ["/f/d/sub/g.txt"]
+    again, _ = await ws.dispatch("walk_tree", _at("/f/d"))
+    assert [rel async for batch in again for rel, _ in batch] == rows[:-1]
+    assert store.calls == []

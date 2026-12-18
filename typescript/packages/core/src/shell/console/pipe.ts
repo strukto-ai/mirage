@@ -95,6 +95,11 @@ export class PipeConsole extends JobConsole {
     return this.pipe.closedReader
   }
 
+  /** Whether a write met the pipe after its reader left. */
+  get refused(): boolean {
+    return this.pipe.refused
+  }
+
   readerGone(): Promise<void> {
     return this.pipe.readerGone()
   }

@@ -24,6 +24,7 @@ from mirage.io.types import (
     DeviceInput,
     DirectoryInput,
     FstatFn,
+    OpenedStat,
     PipeEnd,
     PipeStream,
     UnreadableInput,
@@ -372,6 +373,18 @@ class AsyncLineIterator:
             await close()
         self._discarded = True
 
+    async def seek_to(self, end: int) -> None:
+        """Move the offset to ``end`` without reading up to it, as an
+        lseek of a file's descriptor does: what is buffered and the rest
+        of the source are let go of, and a read from here finds the
+        input's end.
+
+        Args:
+            end (int): the new offset, the file's length.
+        """
+        await self.discard()
+        self._loaded = end
+
     async def release(self) -> None:
         """Close once no descriptor names this reader, or when the last
         job still holding it ends; a reader a failed read already closed
@@ -595,6 +608,44 @@ class SharedInput:
     async def discard(self) -> None:
         """Close the source for good, for a line that failed reading it."""
         await self.lines.discard()
+
+    async def remaining(self) -> tuple[int, int] | None:
+        """Where reading stands in the regular file a redirect opened and
+        where that file ends, as lseek and fstat tell GNU's tail and wc;
+        None for input that is no such file, or whose length its store
+        does not vouch for (``OpenedStat.size``): a pipe, a device, a
+        file of no known length."""
+        if (
+            not self.seekable
+            or self.path is None
+            or not isinstance(self.fstat, OpenedStat)
+        ):
+            return None
+        size = await self.fstat.size()
+        if size is None:
+            return None
+        return min(self.lines.position, size), size
+
+    async def seek_to(self, end: int) -> None:
+        """Move the offset to ``end`` without reading up to it
+        (``AsyncLineIterator.seek_to``), for every descriptor on this
+        open file.
+
+        Args:
+            end (int): the new offset, the file's length.
+        """
+        await self.lines.seek_to(end)
+
+    def named(self) -> str | None:
+        """The name the regular file a redirect opened has now, which a
+        command that reads it where it seeks reads it through (``tail <
+        f``): the one it was opened by, moved along a rename the line
+        makes; None once the line removed it or renamed another over it,
+        and for input that is no such file."""
+        if self.path is None or not isinstance(self.fstat, OpenedStat):
+            return None
+        where = self.fstat.named()
+        return None if where is None else where.virtual
 
 
 def share(stdin: ByteSource | None) -> ByteSource | None:

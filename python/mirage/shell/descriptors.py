@@ -166,6 +166,11 @@ def bad_descriptor_line(fd: int | str) -> bytes:
 
 
 class FileInput(SharedInput):
+    """The reader of a file a descriptor opened (``exec 3<> f``). A write
+    through its description reopens the reader where the write left the
+    offset (``description.offset``), so the reader's position counts
+    from there, and an lseek moves it from there."""
+
     def __init__(
         self,
         description: "FileDescription",
@@ -178,6 +183,23 @@ class FileInput(SharedInput):
 
     def dup(self) -> "FileInput":
         return self
+
+    async def remaining(self) -> tuple[int, int] | None:
+        """``SharedInput.remaining``, the offset counted from the file's
+        start."""
+        found = await super().remaining()
+        if found is None:
+            return None
+        size = found[1]
+        return min(self.description.offset + self.lines.position, size), size
+
+    async def seek_to(self, end: int) -> None:
+        """``SharedInput.seek_to``, ``end`` counted from the file's start.
+
+        Args:
+            end (int): the new offset, the file's length.
+        """
+        await self.lines.seek_to(max(end - self.description.offset, 0))
 
 
 @dataclass

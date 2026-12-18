@@ -9,6 +9,8 @@ import pytest
 
 from mirage.commands.builtin.generic.tail import (
     TailFlags,
+    _held,
+    _NameLost,
     parse_flags,
     tail,
     tail_generic,
@@ -319,6 +321,29 @@ async def test_tail_multi(read, n, headers, expected):
         tail_multi(_paths("/a", "/b"), read=read, n=n, show_headers=headers)
     )
     assert out == expected
+
+
+# A reader that stops early closes what tail reads before tail's own close
+# returns: a redirect's tail leaves the descriptor at the file's end as it
+# closes, and the next command reads the descriptor from there.
+@pytest.mark.asyncio
+async def test_closing_tail_closes_the_input_it_reads_first():
+    closed: list[str] = []
+
+    def read(p):
+        async def opened():
+            try:
+                yield b"a\n"
+                yield b"b\n"
+            finally:
+                closed.append(p.virtual)
+
+        return opened()
+
+    out = tail_multi(_paths("/a"), read=read, selected=True)
+    assert await anext(out) == b"a\n"
+    await out.aclose()
+    assert closed == ["/a"]
 
 
 @pytest.mark.asyncio
@@ -1474,15 +1499,22 @@ async def test_tail_checks_size_only_to_seek(flags, checks, expected):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "sized,remaining,seek",
+    "sized,remaining,windows,whole_reads",
     [
-        (True, 4, True),
-        (False, 4, False),
-        (True, 0, False),
-        (True, (1 << 20) + 1, False),
+        (True, 4, [4], 0),
+        (False, 4, [], 1),
+        (True, 0, [1], 0),
+        (
+            True,
+            (1 << 20) + 1,
+            [1 << 16, 1 << 16, 1 << 18, (1 << 19) + (1 << 17) + 1],
+            0,
+        ),
     ],
 )
-async def test_tail_skips_a_large_prefix_in_one_range(sized, remaining, seek):
+async def test_tail_seeks_past_a_large_prefix(
+    sized, remaining, windows, whole_reads
+):
     skip = 1 << 20
     data = b"x" * skip + b"y" * remaining
     fs = _Growing({"/d/log": data}, sized=sized)
@@ -1496,8 +1528,8 @@ async def test_tail_skips_a_large_prefix_in_one_range(sized, remaining, seek):
     )
     assert await _drain(stream) == data[skip:]
     assert io.exit_code == 0
-    assert fs.windows == ([remaining] if seek else [])
-    assert fs.whole_reads == (0 if seek else 1)
+    assert fs.windows == windows
+    assert fs.whole_reads == whole_reads
 
 
 @pytest.mark.asyncio
@@ -2840,3 +2872,128 @@ def test_an_integer_count_reaches_the_scan_as_its_digits():
     """A caller's flags may hold a count as an integer, which tail's scan
     reads as the digits a line would have typed."""
     assert _flags({"lines": 2}).counts.lines == 2
+
+
+@pytest.mark.asyncio
+async def test_tail_on_a_redirected_file_reads_its_end_and_leaves_it_read():
+    """GNU's tail seeks a regular file on its input to the records it
+    prints and leaves the offset at the end."""
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("seq 30000 > /data/f; seq 10 > /data/t")
+        io = await ws.shell(
+            "{ tail -n 2; echo cat:; cat; } < /data/f; "
+            "{ head -n 1 > /dev/null; tail -n 3; } < /data/t; "
+            "{ head -c 2 > /dev/null; tail -c 4; echo '|'; cat; } < /data/t; "
+            "tail -n 1 /data/t - < /data/f"
+        )
+        assert await io.stdout_str() == (
+            "29999\n30000\ncat:\n8\n9\n10\n\n10\n|\n"
+            "==> /data/t <==\n10\n\n==> standard input <==\n30000\n"
+        )
+    finally:
+        await ws.close()
+
+
+class _Unreadable(RAMVFS):
+    """A RAM mount whose ``f`` stats as a file but refuses its reads, as a
+    host file the process may not read does."""
+
+    def read(self, path, offset=0, size=None):
+        if path.virtual.endswith("/f"):
+            return _refused(path)
+        return super().read(path, offset, size)
+
+
+async def _refused(path):
+    raise eacces(path)
+
+
+# tail opens an operand before it prints from a byte past its end, as GNU's
+# does, so a file it may not read fails there rather than printing nothing
+# and exiting 0; a count of 0 opens nothing, as GNU's does not either.
+@pytest.mark.asyncio
+async def test_a_start_past_the_end_still_opens_the_file():
+    vfs = _Unreadable()
+    await vfs.write(PathSpec.from_str_path("/f"), b"abc\n")
+    ws = Workspace({"/data": vfs}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell(
+            "tail -c +100 /data/f; echo rc=$?; tail -c +2000000 /data/f; "
+            "echo rc=$?; tail -c +2 /data/f; echo rc=$?; tail -c 0 /data/f; "
+            "echo rc=$?"
+        )
+        assert await io.stdout_str() == "rc=1\nrc=1\nrc=1\nrc=0\n"
+        assert await io.stderr_str() == (
+            "tail: cannot open '/data/f' for reading: Permission denied\n" * 3
+        )
+    finally:
+        await ws.close()
+
+
+class _Moving:
+    """A descriptor whose file the line renames, then removes."""
+
+    def __init__(self) -> None:
+        self.names: list[str | None] = ["/data/f", "/data/g", None]
+
+    def named(self) -> str | None:
+        return self.names.pop(0)
+
+
+# tail reads a redirect's windows where the descriptor's file is as each is
+# asked: at its new name once the line renames it; once the line removes
+# it, a window fails where it would have started, the file then the
+# descriptor's alone.
+@pytest.mark.asyncio
+async def test_each_window_of_a_redirect_reads_where_its_file_is_now():
+    asked: list[str] = []
+
+    async def read(path, offset=0, size=None):
+        asked.append(path.virtual)
+        yield b"x" * size
+
+    window = _held(read, _Moving())
+    got = []
+    for offset in (0, 2):
+        got.append(
+            b"".join(
+                [
+                    chunk
+                    async for chunk in window(
+                        PathSpec.from_str_path("/data/f"),
+                        offset=offset,
+                        size=2,
+                    )
+                ]
+            )
+        )
+    with pytest.raises(_NameLost) as gone:
+        async for _ in window(
+            PathSpec.from_str_path("/data/f"), offset=4, size=2
+        ):
+            pass
+    assert got == [b"xx", b"xx"]
+    assert gone.value.offset == 4
+    assert asked == ["/data/f", "/data/g"]
+
+
+# A redirect's file the line removes, or renames another over, while tail
+# reads it in windows: the rest comes from the descriptor, which still
+# reads the file, so tail prints all it promised, as GNU's does.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lose", ["rm /data/big", "mv /data/other /data/big"])
+async def test_tail_reads_on_through_a_redirect_whose_file_loses_its_name(
+    lose,
+):
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell(
+            "seq 1 600000 > /data/big; echo other > /data/other; "
+            f"tail -c +1 < /data/big | {{ read -N 1 x; {lose}; cat; }} "
+            "| cksum; seq 1 600000 | tail -c +2 | cksum"
+        )
+        first, second = (await io.stdout_str()).splitlines()
+        assert first == second
+    finally:
+        await ws.close()

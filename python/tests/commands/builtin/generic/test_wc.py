@@ -742,3 +742,22 @@ async def test_wc_answers_as_gnu_coreutils_does(line, stdout, stderr, status):
         ) == (stdout, stderr, status)
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_wc_c_on_a_redirected_file_counts_from_its_offset():
+    """GNU's wc -c sizes a regular file on its input from where its
+    offset stands and leaves it at the end."""
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("seq 30000 > /data/f; seq 10 > /data/t")
+        io = await ws.shell(
+            "wc -c < /data/f; { wc -c; echo cat:; cat; } < /data/t; "
+            "{ head -c 5 > /dev/null; wc -c; } < /data/t; "
+            "wc -c /data/t - < /data/f"
+        )
+        assert await io.stdout_str() == (
+            "168894\n21\ncat:\n16\n    21 /data/t\n168894 -\n168915 total\n"
+        )
+    finally:
+        await ws.close()

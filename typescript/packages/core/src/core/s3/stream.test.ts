@@ -13,11 +13,42 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type * as ClientModule from './client.ts'
 
 import { S3Accessor } from '../../accessor/s3.ts'
 import type { S3Config } from '../../vfs/s3/config.ts'
+import { materialize } from '../../io/types.ts'
 import { PathSpec } from '../../types.ts'
-import { readRange } from './stream.ts'
+import { FIRST_WINDOW } from './constants.ts'
+import { readRange, readStream } from './stream.ts'
+
+// The SDK client a test stands in, or null for the real one.
+const fake = vi.hoisted(() => ({
+  send: null as
+    | null
+    | ((
+        cmd: { input: Record<string, unknown> },
+        options?: { abortSignal?: AbortSignal },
+      ) => Promise<unknown>),
+}))
+
+vi.mock('./client.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof ClientModule>()
+  class Command {
+    constructor(readonly input: Record<string, unknown>) {}
+  }
+  return {
+    ...actual,
+    loadS3Module: (config?: S3Config) =>
+      fake.send === null
+        ? actual.loadS3Module(config)
+        : Promise.resolve({ GetObjectCommand: Command }),
+    createS3Client: (config: S3Config) =>
+      fake.send === null
+        ? actual.createS3Client(config)
+        : Promise.resolve({ send: fake.send, destroy: () => undefined }),
+  }
+})
 
 const DEC = new TextDecoder()
 const BODY = '0123456789'
@@ -80,7 +111,287 @@ function browserAccessor(): S3Accessor {
 afterEach(() => {
   restore?.()
   restore = null
+  fake.send = null
   vi.restoreAllMocks()
+})
+
+const MIB = 1024 * 1024
+const SPEC = new PathSpec({ vfsPath: 'k.txt', virtual: '/s3/k.txt', directory: '/s3/' })
+
+/**
+ * One object, answered as S3 answers a GET: a Range gets its window and the
+ * object's size, an If-Match that misses 412, a range past the end of an
+ * empty object 416. `wholeFrom` is the request from which it ignores Range and
+ * sends the whole object, `caps` the most bytes one ranged answer holds,
+ * `knowsTotal` whether an answer names the object's size or `*`, and
+ * `emptyPastEnd` whether a range past the end gets an empty answer rather than
+ * 416, as HTTP lets a server do all four. Mirrors Python's RangedStore.
+ */
+class RangedStore {
+  readonly asked: Record<string, unknown>[] = []
+  closed = 0
+  namesTotal = true
+  wholeFrom: number | null = null
+  caps: number | null = null
+  knowsTotal = true
+  emptyPastEnd = false
+  constructor(
+    readonly data: Uint8Array,
+    public etag = '"e1"',
+  ) {}
+
+  send(cmd: { input: Record<string, unknown> }): Promise<unknown> {
+    const input = cmd.input
+    this.asked.push(input)
+    if (input.IfMatch !== undefined && input.IfMatch !== this.etag) {
+      return Promise.reject(
+        Object.assign(new Error('PreconditionFailed'), {
+          name: 'PreconditionFailed',
+          $metadata: { httpStatusCode: 412 },
+        }),
+      )
+    }
+    const spelled = input.Range as string | undefined
+    if (spelled === undefined || (this.wholeFrom !== null && this.asked.length > this.wholeFrom)) {
+      return Promise.resolve({
+        Body: this.body(this.data),
+        ETag: this.etag,
+        $metadata: { httpStatusCode: 200 },
+      })
+    }
+    const [first, wanted] = spelled.replace('bytes=', '').split('-').map(Number) as [number, number]
+    if (first >= this.data.byteLength) {
+      if (this.emptyPastEnd && this.data.byteLength > 0) {
+        return Promise.resolve({ Body: this.body(new Uint8Array(0)), ETag: this.etag })
+      }
+      return Promise.reject(
+        Object.assign(new Error('InvalidRange'), {
+          name: 'InvalidRange',
+          $metadata: { httpStatusCode: 416 },
+        }),
+      )
+    }
+    const last = Math.min(
+      wanted,
+      this.data.byteLength - 1,
+      this.caps === null ? Infinity : first + this.caps - 1,
+    )
+    return Promise.resolve({
+      Body: this.body(this.data.subarray(first, last + 1)),
+      ETag: this.etag,
+      ...(this.namesTotal
+        ? {
+            ContentRange: `bytes ${String(first)}-${String(last)}/${this.knowsTotal ? String(this.data.byteLength) : '*'}`,
+          }
+        : {}),
+    })
+  }
+
+  private body(bytes: Uint8Array): AsyncIterable<Uint8Array> {
+    const close = (): void => {
+      this.closed += 1
+    }
+    return {
+      [Symbol.asyncIterator](): AsyncIterator<Uint8Array> {
+        let at = 0
+        return {
+          next(): Promise<IteratorResult<Uint8Array>> {
+            if (at >= bytes.byteLength) return Promise.resolve({ done: true, value: undefined })
+            const piece = bytes.subarray(at, at + 65536)
+            at += 65536
+            return Promise.resolve({ done: false, value: piece })
+          },
+          return(): Promise<IteratorResult<Uint8Array>> {
+            close()
+            return Promise.resolve({ done: true, value: undefined })
+          },
+        }
+      },
+    }
+  }
+}
+
+function sdkAccessor(store: RangedStore): S3Accessor {
+  fake.send = (cmd) => store.send(cmd)
+  return new S3Accessor({
+    bucket: 'b',
+    region: 'us-east-1',
+    accessKeyId: 'k',
+    secretAccessKey: 's',
+  })
+}
+
+function windows(store: RangedStore): string[] {
+  return store.asked.flatMap((asked) => (typeof asked.Range === 'string' ? [asked.Range] : []))
+}
+
+async function drain(source: AsyncIterable<Uint8Array>): Promise<number> {
+  let total = 0
+  for await (const chunk of source) total += chunk.byteLength
+  return total
+}
+
+// Mirrors Python's tests/core/s3/test_stream.py.
+describe('core/s3 readStream asks for an object a window at a time', () => {
+  it('asks windows that grow on a whole read', async () => {
+    const store = new RangedStore(new Uint8Array(9 * MIB).fill(7))
+    expect(await drain(readStream(sdkAccessor(store), SPEC))).toBe(9 * MIB)
+    expect(windows(store)).toEqual([
+      'bytes=0-65535',
+      'bytes=65536-131071',
+      'bytes=131072-393215',
+      'bytes=393216-1441791',
+      'bytes=1441792-5636095',
+      `bytes=5636096-${String(9 * MIB - 1)}`,
+    ])
+  })
+
+  it.each([200 * 1024, 2 * FIRST_WINDOW])(
+    'reads on to the end of %i bytes an answer names no total for',
+    async (size) => {
+      const data = new Uint8Array(size).map((_, i) => i % 256)
+      const store = new RangedStore(data)
+      store.namesTotal = false
+      expect(await materialize(readStream(sdkAccessor(store), SPEC))).toEqual(data)
+      expect(windows(store)).toEqual(['bytes=0-65535', 'bytes=65536-131071', 'bytes=131072-393215'])
+    },
+  )
+
+  it('takes an answer that ignores the range as the whole read', async () => {
+    const data = new Uint8Array(3 * FIRST_WINDOW).fill(122)
+    const store = new RangedStore(data)
+    store.wholeFrom = 0
+    expect(await materialize(readStream(sdkAccessor(store), SPEC))).toEqual(data)
+    expect(store.asked).toHaveLength(1)
+  })
+
+  it('reads on from its offset when a later window is answered whole', async () => {
+    const data = new Uint8Array(3 * FIRST_WINDOW).map((_, i) => i % 256)
+    const store = new RangedStore(data)
+    store.wholeFrom = 1
+    expect(await materialize(readStream(sdkAccessor(store), SPEC))).toEqual(data)
+    expect(store.asked).toHaveLength(2)
+  })
+
+  it('asks for the rest of a known size when a window comes back short', async () => {
+    const data = new Uint8Array(60_000).map((_, i) => i % 250)
+    const store = new RangedStore(data)
+    store.caps = 30_000
+    expect(await materialize(readStream(sdkAccessor(store), SPEC))).toEqual(data)
+    expect(windows(store)).toEqual(['bytes=0-65535', 'bytes=30000-59999'])
+  })
+
+  // Twin of test_a_short_window_of_no_known_size_reads_on_to_the_end: a server
+  // may send less than a range asks and name no total (`bytes 0-29999/*`), so a
+  // short answer proves no end, and the read goes on from where its bytes stop
+  // until a range lies past the end.
+  it('reads on to the end past a short window of no known size', async () => {
+    const data = new Uint8Array(60_000).map((_, i) => i % 250)
+    const store = new RangedStore(data)
+    store.caps = 30_000
+    store.knowsTotal = false
+    expect(await materialize(readStream(sdkAccessor(store), SPEC))).toEqual(data)
+    expect(windows(store)).toEqual(['bytes=0-65535', 'bytes=30000-95535', 'bytes=60000-322143'])
+  })
+
+  // Twin of test_a_window_of_no_known_size_that_brings_nothing_ends: a server
+  // that answers a range past the end with nothing rather than 416 ends a read
+  // of no known size there.
+  it('ends the read where a window of no known size brings nothing', async () => {
+    const data = new Uint8Array(30_000).map((_, i) => i % 250)
+    const store = new RangedStore(data)
+    store.knowsTotal = false
+    store.emptyPastEnd = true
+    expect(await materialize(readStream(sdkAccessor(store), SPEC))).toEqual(data)
+    expect(windows(store)).toEqual(['bytes=0-65535', 'bytes=30000-95535'])
+  })
+
+  it('asks one window for a reader that stops early', async () => {
+    const store = new RangedStore(new Uint8Array(4 * MIB).fill(1))
+    const source = readStream(sdkAccessor(store), SPEC)[Symbol.asyncIterator]()
+    expect((await source.next()).done).toBe(false)
+    await source.return?.(undefined)
+    expect(windows(store)).toEqual([`bytes=0-${String(FIRST_WINDOW - 1)}`])
+    expect(store.closed).toBe(1)
+  })
+
+  it("names the first window's ETag in the later ones", async () => {
+    const store = new RangedStore(new Uint8Array(FIRST_WINDOW + 10).fill(2))
+    expect(await drain(readStream(sdkAccessor(store), SPEC))).toBe(FIRST_WINDOW + 10)
+    expect(store.asked[0]?.IfMatch).toBeUndefined()
+    expect(store.asked[1]?.IfMatch).toBe('"e1"')
+  })
+
+  it('fails the read of an object replaced mid-read', async () => {
+    const store = new RangedStore(new Uint8Array(FIRST_WINDOW * 2).fill(3))
+    const source = readStream(sdkAccessor(store), SPEC)[Symbol.asyncIterator]()
+    expect((await source.next()).done).toBe(false)
+    store.etag = '"e2"'
+    await expect(
+      (async () => {
+        for (let next = await source.next(); next.done !== true; next = await source.next()) {
+          // the rest of the object
+        }
+      })(),
+    ).rejects.toMatchObject({ code: 'EIO' })
+  })
+
+  it('reads an empty object empty', async () => {
+    const store = new RangedStore(new Uint8Array())
+    expect(await drain(readStream(sdkAccessor(store), SPEC))).toBe(0)
+    expect(store.asked.at(-1)?.Range).toBeUndefined()
+  })
+
+  async function readThenClose(store: RangedStore, atLeast: number): Promise<void> {
+    const source = readStream(sdkAccessor(store), SPEC)[Symbol.asyncIterator]()
+    let read = 0
+    while (read < atLeast) {
+      const next = await source.next()
+      if (next.done === true) break
+      read += next.value.byteLength
+    }
+    for (let i = 0; i < 3; i += 1) await Promise.resolve()
+    await source.return?.(undefined)
+  }
+
+  it("leaves the next window unasked for a reader in a window's first half", async () => {
+    const store = new RangedStore(new Uint8Array(8 * MIB).fill(4))
+    await readThenClose(store, 400_000)
+    expect(windows(store).at(-1)).toBe('bytes=393216-1441791')
+  })
+
+  it('lets a window asked ahead go on close', async () => {
+    const store = new RangedStore(new Uint8Array(8 * MIB).fill(4))
+    await readThenClose(store, 1_000_000)
+    expect(windows(store).at(-1)).toBe('bytes=1441792-5636095')
+    // The window read when the reader left and the one asked ahead.
+    expect(store.closed).toBe(2)
+  })
+
+  // A window asked ahead whose answer has not come is aborted when the
+  // reader leaves, so closing waits for no bytes it no longer needs.
+  it('aborts a window asked ahead that has not answered', async () => {
+    const store = new RangedStore(new Uint8Array(8 * MIB).fill(4))
+    const source = readStream(sdkAccessor(store), SPEC)[Symbol.asyncIterator]()
+    let stalled: AbortSignal | undefined
+    fake.send = (cmd, options) => {
+      if (cmd.input.Range !== 'bytes=1441792-5636095') return store.send(cmd)
+      stalled = options?.abortSignal
+      return new Promise((_resolve, reject) => {
+        stalled?.addEventListener('abort', () => {
+          reject(new DOMException('aborted', 'AbortError'))
+        })
+      })
+    }
+    let read = 0
+    while (read < 1_000_000) {
+      const next = await source.next()
+      if (next.done === true) break
+      read += next.value.byteLength
+    }
+    await source.return?.(undefined)
+    expect(stalled?.aborted).toBe(true)
+  })
 })
 
 describe('core/s3 readRange on the presigned browser path', () => {

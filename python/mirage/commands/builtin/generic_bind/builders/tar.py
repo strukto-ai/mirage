@@ -13,6 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
+from collections.abc import AsyncIterator, Awaitable, Callable
+
 from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.crossmount.utils import (
     transfer_primitives,
@@ -29,12 +31,64 @@ from mirage.commands.builtin.generic_bind.archive_io import (
     relay_is_dir_of,
     walk_of,
 )
-from mirage.commands.builtin.generic_bind.files import command_files
-from mirage.commands.builtin.utils.links import dispatch_of
+from mirage.commands.builtin.generic_bind.files import (
+    CommandFiles,
+    command_files,
+    file_size,
+)
+from mirage.commands.builtin.utils.links import dispatch_of, mounts_of
 from mirage.commands.builtin.utils.operands import normalized_read
 from mirage.commands.config import Context
 from mirage.io.types import ByteSource, IOResult
-from mirage.types import PathSpec, SetAttrFields
+from mirage.types import PathSpec, ReadStreamFn, SetAttrFields
+
+
+def _windowed(
+    read: Callable[[PathSpec], AsyncIterator[bytes]], files: CommandFiles
+) -> ReadStreamFn:
+    """The relayed whole read, with a byte window read through the
+    command's files, which take one on any mount.
+
+    Args:
+        read (Callable[[PathSpec], AsyncIterator[bytes]]): the relayed
+            whole read.
+        files (CommandFiles): the command's files.
+    """
+
+    def stream(
+        path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> AsyncIterator[bytes]:
+        if not offset and size is None:
+            return read(path)
+        return files.read(path, offset, size)
+
+    return stream
+
+
+def _archive_size(
+    files: CommandFiles, ctx: Context
+) -> Callable[[PathSpec], Awaitable[int | None]]:
+    """An archive's length where the mount that holds it reads byte
+    ranges (``file_size``), so tar opens it past what it passes over;
+    None reads it through.
+
+    Args:
+        files (CommandFiles): the command's files.
+        ctx (Context): the invocation's context.
+    """
+    mounts = mounts_of(ctx)
+    size = file_size(files, ctx, opened=True)
+
+    async def sized(path: PathSpec) -> int | None:
+        if (
+            mounts is None
+            or mounts.answers is None
+            or not mounts.answers(path.virtual, "read_range")
+        ):
+            return None
+        return await size(path)
+
+    return sized
 
 
 async def tar(
@@ -73,12 +127,13 @@ async def tar(
             resolved,
             list(texts),
             ctx,
-            prim["read_stream"],
+            _windowed(prim["read_stream"], files),
             prim["stat"],
             walk,
             relay_is_dir_of(dispatch),
             relay=True,
             set_attrs=set_attrs,
+            sized=_archive_size(files, ctx),
         )
     return await tar_generic(
         parsed,

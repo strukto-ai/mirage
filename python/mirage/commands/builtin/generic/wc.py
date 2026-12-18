@@ -1,3 +1,4 @@
+import functools
 import inspect
 from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
 from contextlib import aclosing
@@ -5,10 +6,12 @@ from dataclasses import dataclass
 from typing import Any, Callable, TypeAlias
 
 from mirage.commands.builtin.utils.files0 import listed_names
+from mirage.commands.builtin.utils.links import mounts_of
 from mirage.commands.builtin.utils.operands import at_offsets
 from mirage.commands.builtin.utils.output import format_records
 from mirage.commands.builtin.utils.stream import (
     is_stdin,
+    regular_input,
     resolve_source,
     stdin_stream,
 )
@@ -30,6 +33,7 @@ from mirage.rs.stream import open_stream
 from mirage.shell.bytes import byte_view, decode_text, encode_text
 from mirage.types import FileType, JsonValue, PathSpec, PolymorphicReadFn
 from mirage.utils.quote import shell_quote, shell_quote_always
+from mirage.view.types import MountView
 
 # The --total words in GNU's order, which is both the accepted set and
 # what `--total=x` lists back. No aliases, so one per line.
@@ -201,6 +205,27 @@ def _selected_values(
     return values
 
 
+async def counted_by_seek(
+    stdin: ByteSource | None, mounts: MountView | None = None
+) -> int | None:
+    """The bytes left in the regular file a redirect opened as standard
+    input, as GNU's wc -c takes them off fstat and lseek, its offset
+    moved to the file's end; None for other input, which is read and
+    counted.
+
+    Args:
+        stdin (ByteSource | None): the command's standard input.
+        mounts (MountView | None): the command's mounts, which say what
+            they pin.
+    """
+    found = await regular_input(stdin, mounts)
+    if found is None:
+        return None
+    reader, offset, size = found
+    await reader.seek_to(size)
+    return size - offset
+
+
 async def stdin_size(stdin: ByteSource | None) -> int | None:
     """The size of the regular file standard input was redirected from,
     None for a pipe, a device or anything else.
@@ -367,6 +392,7 @@ async def format_multi(
     stat_size: Callable[[PathSpec], Awaitable[int | None]] | None = None,
     listed_from: str | None = None,
     stdin_size: int | None = None,
+    stdin_rest: Callable[[], Awaitable[int | None]] | None = None,
 ) -> tuple[bytes, list[tuple[int, bytes]], list[PathRecord]]:
     """Format wc output for multiple already-resolved paths.
 
@@ -406,6 +432,11 @@ async def format_multi(
         stdin_size (int | None): the size of the regular file standard
             input was redirected from, which sizes a ``-`` row as a named
             file's size does; None for a stream.
+        stdin_rest (Callable[[], Awaitable[int | None]] | None): the
+            bytes standard input has left where a redirect opened a
+            regular file, its offset moved to the end, asked for bytes
+            counted alone (``counted_by_seek``); None, or an answer of
+            None, reads it.
 
     Returns:
         tuple[bytes, list[tuple[int, bytes]], list[PathRecord]]: Encoded
@@ -434,13 +465,8 @@ async def format_multi(
         and line_count is not None
         else None
     )
-    sized = (
-        size_of
-        if bytes_
-        and not (lines or words or chars or max_line_length)
-        and size_of is not None
-        else None
-    )
+    bytes_only = bytes_ and not (lines or words or chars or max_line_length)
+    sized = size_of if bytes_only and size_of is not None else None
     unsized = False
     for run, path in enumerate(paths):
         if listed_from is not None:
@@ -457,6 +483,8 @@ async def format_multi(
             size = (
                 await sized(path)
                 if sized is not None and not is_stdin(path)
+                else await stdin_rest()
+                if bytes_only and stdin_rest is not None and is_stdin(path)
                 else None
             )
             known: int | None = None
@@ -676,6 +704,9 @@ async def wc_generic(
                 if any(is_stdin(path) for path in paths)
                 else None
             ),
+            stdin_rest=functools.partial(
+                counted_by_seek, ctx.stdin, mounts_of(ctx)
+            ),
         )
         io = IOResult(exit_code=1 if notes else 0)
         io.records = records
@@ -683,8 +714,17 @@ async def wc_generic(
     source = resolve_source(ctx.stdin)
     io = IOResult()
     sizes = [await stdin_size(ctx.stdin)]
+    left = (
+        await counted_by_seek(ctx.stdin, mounts_of(ctx))
+        if parsed.bytes_ and shown_counts(parsed) == 1
+        else None
+    )
     try:
-        counts = await wc(source, flags=parsed)
+        counts = (
+            WCCounts(bytes_=left)
+            if left is not None
+            else await wc(source, flags=parsed)
+        )
     except (IsADirectoryError, BadDescriptorError) as exc:
         if is_unopened(exc):
             sizes = []

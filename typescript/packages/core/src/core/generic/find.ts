@@ -14,7 +14,9 @@
 
 import { activeCacheManager } from '../../cache/context.ts'
 import { isEntryError } from '../../errors/classify.ts'
-import { isEacces, isEnoent } from '../../errors/fs.ts'
+import { isEacces, isEnoent, isEnotdir } from '../../errors/fs.ts'
+import { closeQuietly } from '../../io/stream.ts'
+import { YieldBudget } from '../../io/yield_budget.ts'
 import { FileType, PathSpec, type FileStat } from '../../types.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
@@ -85,6 +87,10 @@ export interface WalkFindDeps {
   // The start point's stat when the caller has it, which is how a directory
   // only a mount below it makes still reports itself; absent stats it.
   root?: FileStat | null
+  // The names a directory holds as a streamed subtree read hands them on
+  // (`TreeCursor.children`), in name order, so a walk that stops early
+  // lists no further; absent lists each directory whole first.
+  walked?: (directory: string) => AsyncIterable<string>
 }
 
 export function modifiedTs(modified: string | null): number | null {
@@ -148,6 +154,94 @@ async function isEmptyEntry(
   }
   const st = known ?? (await statEntry(deps, path))
   return st !== null && st.type === FileType.FILE && st.size === 0
+}
+
+/**
+ * One streamed subtree read (`walkTree`), taken in the walk's order: a
+ * directory the walk enters hands on the names it holds as the walk asks for
+ * them, and what lies under a directory the walk left unentered (a `-prune`)
+ * is passed over. `root` is the walked directory's virtual path; `batches` the
+ * read, keyed below it, in a walk's order. Mirrors Python's `TreeCursor`.
+ */
+export class TreeCursor {
+  private readonly root: string
+  private readonly iterator: AsyncIterator<[string, FileStat][]>
+  private pending: readonly [string, FileStat][] = []
+  private at = 0
+  private readonly rows = new Map<string, FileStat>()
+  private done = false
+  private readonly budget: YieldBudget
+
+  /**
+   * Each row the cursor takes, passed over or not, spends a yield budget under
+   * `signal`, so a long read answered from stored rows lets other work and a
+   * cancellation in.
+   */
+  constructor(root: string, batches: AsyncIterable<[string, FileStat][]>, signal?: AbortSignal) {
+    this.root = rstripSlash(root)
+    this.iterator = batches[Symbol.asyncIterator]()
+    this.budget = new YieldBudget(signal)
+  }
+
+  private async head(): Promise<[string, FileStat] | undefined> {
+    while (this.at >= this.pending.length && !this.done) {
+      const step = await this.iterator.next()
+      if (step.done === true) this.done = true
+      else {
+        this.pending = step.value
+        this.at = 0
+      }
+    }
+    return this.pending[this.at]
+  }
+
+  /**
+   * The names `directory` holds, each its virtual path and a directory's with
+   * a trailing slash, in name order, as the read reaches them.
+   */
+  async *children(directory: string): AsyncGenerator<string> {
+    const below = rstripSlash(directory)
+    const prefix = below === this.root ? '' : `${below.slice(this.root.length + 1)}/`
+    for (let head = await this.head(); head !== undefined; head = await this.head()) {
+      await this.budget.run()
+      const [rel, row] = head
+      if (rel === '') {
+        this.at += 1
+        continue
+      }
+      if (!rel.startsWith(prefix)) return
+      this.at += 1
+      if (rel.includes('/', prefix.length)) continue
+      const path = `${this.root}/${rel}`
+      if (row.type === FileType.DIRECTORY) {
+        yield `${path}/`
+      } else {
+        this.rows.set(path, row)
+        yield path
+      }
+    }
+  }
+
+  /** `fallback`, answering first for a file the read handed on. */
+  stat(fallback: (spec: PathSpec) => Promise<FileStat>): (spec: PathSpec) => Promise<FileStat> {
+    return async (spec) => {
+      const row = this.rows.get(spec.virtual)
+      if (row === undefined) return fallback(spec)
+      this.rows.delete(spec.virtual)
+      return row
+    }
+  }
+
+  /** Let go of the read, listing no further. */
+  async close(): Promise<void> {
+    await closeQuietly(this.iterator)
+  }
+}
+
+/** `names` handed on one at a time. Mirrors Python's `_each`. */
+function each(names: readonly string[]): AsyncIterator<string> {
+  const left = names[Symbol.iterator]()
+  return { next: () => Promise.resolve(left.next()) }
 }
 
 // The most rows a walk hands over at once, about the 4 KiB findutils writes to
@@ -289,6 +383,50 @@ export async function* walkFind(
     }
     return [...children].sort((a, b) => compareCodePoints(rstripSlash(a), rstripSlash(b)))
   }
+  // The streamed read failed as a listing fails (refused, gone): the rest of
+  // the walk lists folder by folder, where such a failure is named for the
+  // directory it met and the walk goes on.
+  let gaveUp = false
+  // Read through a call: a directory's read may set it while another waits.
+  const givenUp = (): boolean => gaveUp
+  // A directory's names as the streamed read hands them on, then, once that
+  // read has failed, the rest of them listed (`entries`), without the ones
+  // already handed on.
+  async function* streamed(p: string, depth: number): AsyncGenerator<string> {
+    const seen = new Set<string>()
+    const walked = found.walked
+    if (!gaveUp && walked !== undefined) {
+      const names = walked(p)[Symbol.asyncIterator]()
+      try {
+        for (let next = await names.next(); next.done !== true; next = await names.next()) {
+          seen.add(rstripSlash(next.value))
+          yield next.value
+        }
+        if (!givenUp()) return
+      } catch (err) {
+        if (!isEnoent(err) && !isEnotdir(err) && !isEacces(err)) throw err
+        logger.debug?.(`find: the streamed walk at ${p} failed: ${String(err)}`)
+        gaveUp = true
+      } finally {
+        await closeQuietly(names)
+      }
+    }
+    for (const name of await entries(p, depth)) {
+      if (!seen.has(rstripSlash(name))) yield name
+    }
+  }
+  // The names a directory the walk enters holds, in name order: as the
+  // streamed read hands them on, or listed whole first.
+  const opened = async (p: string, depth: number): Promise<AsyncIterator<string>> => {
+    if (found.walked === undefined || gaveUp) return each(await entries(p, depth))
+    if (
+      (options.maxDepth != null && depth >= options.maxDepth) ||
+      (deps.enters !== undefined && !deps.enters(p)) ||
+      p === pruned
+    )
+      return each([])
+    return streamed(p, depth)
+  }
   const failures = (): number =>
     (found.unreadable?.length ?? 0) + (found.unstatted?.size ?? 0) + (found.loops?.length ?? 0)
   let run: string[] = []
@@ -310,7 +448,7 @@ export async function* walkFind(
     path: string
     depth: number
     chain: readonly (readonly [string, string])[]
-    left: string[]
+    left: AsyncIterator<string>
     judged: boolean
     known: FileStat | null
   }[] = []
@@ -319,7 +457,7 @@ export async function* walkFind(
   // it is either an error the walk would have to swallow (Box answers
   // ENOTDIR) or a wasted round trip everywhere else.
   if (start === null) {
-    const left = (await entries(rootPath, 0)).reverse()
+    const left = await opened(rootPath, 0)
     frames.push({ path: rootPath, depth: 0, chain, left, judged: false, known: null })
   } else {
     const kind = printfKind(start)
@@ -330,7 +468,7 @@ export async function* walkFind(
         yield run
         run = []
       }
-      const left = (await entries(rootPath, 0)).reverse()
+      const left = await opened(rootPath, 0)
       frames.push({ path: rootPath, depth: 0, chain, left, judged: true, known: start })
     }
   }
@@ -338,8 +476,8 @@ export async function* walkFind(
     while (frames.length > 0 && !quitted()) {
       const frame = frames[frames.length - 1]
       if (frame === undefined) break
-      const child = frame.left.pop()
-      if (child === undefined) {
+      const step = await frame.left.next()
+      if (step.done === true) {
         frames.pop()
         if (options.depthFirst === true && frame.judged) {
           if (needEmpty && run.length > 0) {
@@ -358,6 +496,7 @@ export async function* walkFind(
         }
         continue
       }
+      const child = step.value
       // Classification is stat's job (an index lookup right after the readdir
       // that populated it). The one in-band proof is a trailing slash on a cold
       // listing: no backend renders a file with one.
@@ -396,13 +535,15 @@ export async function* walkFind(
           yield run
           run = []
         }
-        const left = (await entries(trimmed, depth)).reverse()
+        const left = await opened(trimmed, depth)
         frames.push({ path: trimmed, depth, chain: inner, left, judged: true, known: found })
       }
     }
   } catch (err) {
     if (run.length > 0) yield run
     throw err
+  } finally {
+    for (const frame of frames) await closeQuietly(frame.left)
   }
   if (run.length > 0) yield run
 }

@@ -28,11 +28,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "sed -n '2,3p' /data/a.txt",
+      "command": "sed -n '2,3p' /data/a.txt; seq 30000 > /data/sed_win; sed -n 2,3p /data/sed_win; sed -n 1p /data/sed_win | wc -c; sed -n 1,3p /data/sed_win | head -n 1; echo \"${PIPESTATUS[*]}\"; sed -n 1,2p /data/b.txt /data/sed_nosuch; echo \"rc=$?\"; sed -n 1,2p /data/b.txt /data/sed_win | tail -n 1; seq 100000 | sed -n 1,3p; echo \"${PIPESTATUS[*]}\"; { sed -n 1,2p; echo cat:; cat; } < /data/a.txt; rm /data/sed_win",
       "expect": {
         "exit": 0,
-        "stdout": "world\nfoo\n",
-        "stderr": ""
+        "stdout": "world\nfoo\n2\n3\n2\n1\n0 0\n1\n2\nrc=2\n2\n1\n2\n3\n0 0\nhello\nworld\ncat:\n",
+        "stderr": "sed: can't read /data/sed_nosuch: No such file or directory\n"
       },
       "flags": [
         "n"

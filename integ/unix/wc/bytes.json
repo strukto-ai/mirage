@@ -28,10 +28,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "wc -c /data/a.txt /data/b.txt /data/empty.txt /data/binary.bin",
+      "command": "wc -c /data/a.txt /data/b.txt /data/empty.txt /data/binary.bin; wc -c < /data/a.txt; { wc -c; echo cat:; cat; } < /data/a.txt; { head -c 5 > /dev/null; wc -c; } < /data/a.txt; { head -c 100 > /dev/null; wc -c; } < /data/a.txt; { wc -c; wc -c; } < /data/a.txt; wc -c /data/b.txt - < /data/a.txt; wc -cl < /data/a.txt; seq 30000 > /data/wc_win; wc -c < /data/wc_win; rm /data/wc_win",
       "expect": {
         "exit": 0,
-        "stdout": "24 /data/a.txt\n 6 /data/b.txt\n 0 /data/empty.txt\n12 /data/binary.bin\n42 total\n",
+        "stdout": "24 /data/a.txt\n 6 /data/b.txt\n 0 /data/empty.txt\n12 /data/binary.bin\n42 total\n24\n24\ncat:\n19\n0\n24\n0\n 6 /data/b.txt\n24 -\n30 total\n 5 24\n168894\n",
         "stderr": ""
       },
       "flags": [

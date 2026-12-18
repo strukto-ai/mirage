@@ -1559,3 +1559,58 @@ fn a_hard_link_is_renamed_by_its_own_rules_and_read_from_the_root() {
     assert_eq!(status, 0);
     assert_eq!(host.files["/out/top/hard"], b"standing");
 }
+
+/// One member's header and its data, padded to a whole block.
+fn entry(name: &str, data: &[u8]) -> Vec<u8> {
+    let stamp = header::Stamp::default();
+    let mut out = header::encode(name.as_bytes(), Kind::File, data.len() as u64, b"", &stamp);
+    out.extend_from_slice(data);
+    out.resize(out.len().div_ceil(BLOCK) * BLOCK, 0);
+    out
+}
+
+#[test]
+fn a_listing_opens_the_archive_past_a_large_member() {
+    // A host that knows the archive's length opens it again past a member's
+    // data, as GNU's tar seeks a regular file, so the listing reads the
+    // headers and not the data between them.
+    let big = vec![b'x'; 600 * 1024];
+    let tar = [
+        entry("a.txt", b"one\n"),
+        entry("big.bin", &big),
+        entry("c.txt", b"three\n"),
+        vec![0; 2 * BLOCK],
+    ]
+    .concat();
+    let mut host = Host::with(&[], "");
+    let (status, out, err) = read(&mut host, &tar, json!({}));
+    assert_eq!(
+        (status, out.as_str(), err.as_str()),
+        (0, "a.txt\nbig.bin\nc.txt\n", "")
+    );
+    assert!(
+        host.sent < 300 * 1024,
+        "sent {} of {}",
+        host.sent,
+        tar.len()
+    );
+    host.sent = 0;
+    let (status, _, err) = read(&mut host, &tar, json!({"mode": "extract"}));
+    assert_eq!((status, err.as_str()), (0, ""));
+    assert_eq!(host.files["/out/big.bin"], big);
+    assert_eq!(host.files["/out/c.txt"], b"three\n");
+}
+
+#[test]
+fn a_skip_past_the_archives_end_reads_through_to_it() {
+    // A member whose data runs past the archive's end is read through, so
+    // the end it meets is the one a read meets.
+    let big = vec![b'x'; 600 * 1024];
+    let whole = [entry("a.txt", b"one\n"), entry("big.bin", &big)].concat();
+    let cut = &whole[..whole.len() - 100 * 1024];
+    let mut host = Host::with(&[], "");
+    let (status, out, err) = read(&mut host, cut, json!({}));
+    assert_eq!(status, 2);
+    assert_eq!(out, "a.txt\nbig.bin\n");
+    assert!(err.contains("Unexpected EOF in archive"), "{err}");
+}

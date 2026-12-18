@@ -17,9 +17,9 @@ import { currentCaller, bindCaller } from '../../context/session_context.ts'
 import { RAMFileCacheStore } from '../../cache/file/ram.ts'
 import { CacheManager } from '../../cache/manager.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
-import { modifiedTs, RUN_ROWS, walkFind, type WalkFindDeps } from './find.ts'
+import { modifiedTs, RUN_ROWS, TreeCursor, walkFind, type WalkFindDeps } from './find.ts'
 import type { PredNode } from './types.ts'
-import { isEnoent } from '../../errors/fs.ts'
+import { eacces, isEnoent } from '../../errors/fs.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
 import { parseFindExpression } from '../../rs/find.ts'
 import { collected } from '../../test-utils.ts'
@@ -459,5 +459,154 @@ describe('isEnoent', () => {
     expect(isEnoent(new Error('ENOENT: /x'))).toBe(false)
     expect(isEnoent('ENOENT')).toBe(false)
     expect(isEnoent(null)).toBe(false)
+  })
+})
+
+function streamed(
+  pulled: number[],
+  ...batches: [string, FileStat][][]
+): AsyncIterable<[string, FileStat][]> {
+  return (async function* () {
+    for (const [n, batch] of batches.entries()) {
+      pulled.push(n)
+      yield await Promise.resolve(batch)
+    }
+  })()
+}
+
+const dir = (name: string): FileStat => new FileStat({ name, type: FileType.DIRECTORY })
+const file = (name: string, size = 1): FileStat => new FileStat({ name, type: FileType.FILE, size })
+const unwalked: Pick<WalkFindDeps, 'readdir' | 'stat'> = {
+  readdir: (spec) => Promise.reject(new Error(`listed ${spec.virtual}`)),
+  stat: (spec) => Promise.reject(new Error(`statted ${spec.virtual}`)),
+}
+
+describe('walkFind over a streamed read', () => {
+  it('takes each directory from the read', async () => {
+    const cursor = new TreeCursor(
+      '/r/',
+      streamed(
+        [],
+        [
+          ['a', dir('a')],
+          ['a/x.txt', file('x.txt')],
+        ],
+        [
+          ['a/y', dir('y')],
+          ['b.txt', file('b.txt', 2)],
+        ],
+        [['', dir('r')]],
+      ),
+    )
+    const rows = await walk(PathSpec.fromStrPath('/r'), {
+      readdir: unwalked.readdir,
+      stat: cursor.stat(unwalked.stat),
+      root: dir('r'),
+      walked: (directory) => cursor.children(directory),
+    })
+    expect(rows).toEqual(['/r', '/r/a', '/r/a/x.txt', '/r/a/y', '/r/b.txt'])
+  })
+
+  // Twin of test_a_streamed_walk_that_fails_lists_the_rest: a streamed read
+  // that fails as a listing would hands the walk over to the listing, the
+  // names it handed on kept and not listed again.
+  it('lists the rest once the streamed read fails', async () => {
+    const cursor = new TreeCursor(
+      '/r/',
+      (async function* () {
+        yield await Promise.resolve<[string, FileStat][]>([
+          ['a', dir('a')],
+          ['a/x.txt', file('x.txt')],
+        ])
+        throw eacces(PathSpec.fromStrPath('/r'))
+      })(),
+    )
+    const listing = new Map<string, string[]>([
+      ['/r', ['/r/a/', '/r/b.txt']],
+      ['/r/a', ['/r/a/x.txt', '/r/a/y/']],
+      ['/r/a/y', []],
+    ])
+    const rows = await walk(PathSpec.fromStrPath('/r'), {
+      readdir: (spec) => Promise.resolve(listing.get(spec.virtual.replace(/\/$/, '')) ?? []),
+      stat: cursor.stat((spec) => {
+        const name = spec.virtual.slice(spec.virtual.lastIndexOf('/') + 1)
+        return Promise.resolve(name.endsWith('.txt') ? file(name) : dir(name))
+      }),
+      root: dir('r'),
+      walked: (directory) => cursor.children(directory),
+    })
+    expect(rows).toEqual(['/r', '/r/a', '/r/a/x.txt', '/r/a/y', '/r/b.txt'])
+  })
+
+  it('passes over a directory it does not enter', async () => {
+    const cursor = new TreeCursor(
+      '/r',
+      streamed(
+        [],
+        [
+          ['a', dir('a')],
+          ['a/x.txt', file('x.txt')],
+        ],
+        [
+          ['a/y/z.txt', file('z.txt')],
+          ['b.txt', file('b.txt')],
+        ],
+      ),
+    )
+    const rows = await walk(PathSpec.fromStrPath('/r'), {
+      readdir: unwalked.readdir,
+      stat: cursor.stat(unwalked.stat),
+      root: dir('r'),
+      enters: (virtual) => virtual !== '/r/a',
+      walked: (directory) => cursor.children(directory),
+    })
+    expect(rows).toEqual(['/r', '/r/a', '/r/b.txt'])
+  })
+
+  it('reads no further than its reader', async () => {
+    const pulled: number[] = []
+    const cursor = new TreeCursor(
+      '/r',
+      streamed(pulled, [['a', dir('a')]], [['a/x.txt', file('x.txt')]], [['b', dir('b')]]),
+    )
+    const runs = walkFind(PathSpec.fromStrPath('/r'), {
+      readdir: unwalked.readdir,
+      stat: cursor.stat(unwalked.stat),
+      root: dir('r'),
+      walked: (directory) => cursor.children(directory),
+    })
+    try {
+      expect((await runs.next()).value).toEqual(['/r'])
+      expect((await runs.next()).value).toEqual(['/r/a'])
+    } finally {
+      await runs.return(undefined)
+      await cursor.close()
+    }
+    expect(pulled).toEqual([0])
+  })
+
+  // Rows answered from storage come back at once and print nothing while the
+  // walk passes them over, so the cursor itself checks the command's signal.
+  // Twin of test_a_streamed_walk_lets_other_work_in_while_it_passes_rows_over.
+  it('stops passing rows over once the command is aborted', async () => {
+    const stop = new AbortController()
+    const passed: [string, FileStat][] = Array.from({ length: 64 }, (_, n) => [
+      `a/f${String(n)}`,
+      file(`f${String(n)}`),
+    ])
+    const cursor = new TreeCursor(
+      '/r',
+      streamed([], [['a', dir('a')], ...passed, ['b.txt', file('b.txt')]]),
+      stop.signal,
+    )
+    const rows = walk(PathSpec.fromStrPath('/r'), {
+      readdir: unwalked.readdir,
+      stat: cursor.stat(unwalked.stat),
+      root: dir('r'),
+      enters: (virtual) => virtual !== '/r/a',
+      walked: (directory) => cursor.children(directory),
+    })
+    stop.abort()
+    await expect(rows).rejects.toThrow()
   })
 })

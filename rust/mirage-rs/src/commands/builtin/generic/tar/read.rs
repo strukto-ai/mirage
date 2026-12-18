@@ -13,8 +13,8 @@ use super::header::{self, BLOCK, Block, Kind, Member, Pax, Rows, padding};
 use super::options::Overwrites;
 use super::transform::Scope;
 use super::{
-    Codec, Config, Exclusion, FAILED, FATAL, FEED, Mode, TRAILER, WINDOW, escaped, lines,
-    open_failure, read, trimmed,
+    Codec, Config, Exclusion, FAILED, FATAL, FEED, Mode, READ, TRAILER, WINDOW, escaped, lines,
+    open_failure, read, read_least, trimmed,
 };
 use crate::constants::MAX_LINKS;
 use crate::request::{Opening, Reply, Request};
@@ -77,11 +77,22 @@ impl Failure {
     }
 }
 
+/// The least a skip passes over beyond the bytes in hand for the archive
+/// to be opened again past it rather than read through: about one read
+/// of an object store, below which reading on costs no more.
+const SEEK_PAST: u64 = 64 * 1024;
+
 /// The archive's bytes as the host sends them.
 pub(super) struct Raw<'h> {
     host: &'h Host,
     fd: u32,
     open: Option<(Vec<u8>, Opening)>,
+    /// The operand the input reads and its place among the host's, which a
+    /// read further on opens again; none for standard input.
+    again: Option<(Vec<u8>, usize)>,
+    /// The archive's length, where the host opened it as a range and so
+    /// can open it again past what a skip passes over.
+    length: Option<u64>,
     data: Vec<u8>,
     used: usize,
     ended: bool,
@@ -91,10 +102,16 @@ pub(super) struct Raw<'h> {
 
 impl<'h> Raw<'h> {
     pub(super) fn new(host: &'h Host, open: (Vec<u8>, Opening)) -> Raw<'h> {
+        let again = match open.1 {
+            Opening::Operand(place) | Opening::Range(place, ..) => Some((open.0.clone(), place)),
+            _ => None,
+        };
         Raw {
             host,
             fd: ARCHIVE,
             open: Some(open),
+            again,
+            length: None,
             data: Vec::new(),
             used: 0,
             ended: false,
@@ -116,6 +133,18 @@ impl<'h> Raw<'h> {
         self.host.ask(Request::Close { fd: self.fd }).await;
     }
 
+    /// Open the archive again at `offset`, as a seek past what lies
+    /// before it: the input in hand is let go of, and the next read opens
+    /// a range of the same operand there.
+    async fn reopen(&mut self, offset: u64) {
+        self.close().await;
+        self.open = self
+            .again
+            .clone()
+            .map(|(name, place)| (name, Opening::Range(place, offset, None)));
+        (self.data, self.used, self.ended) = (Vec::new(), 0, false);
+    }
+
     /// The archive `config` names, its first blocks read. A backend that
     /// keys files alone has no file where a directory is, so its ENOENT
     /// there reads as EISDIR.
@@ -123,7 +152,9 @@ impl<'h> Raw<'h> {
         let opening = if config.archive == b"-" {
             (b"-".to_vec(), Opening::Name)
         } else {
-            (config.archive.clone(), Opening::Operand(1))
+            // A range from its start: a host that knows the file's length says
+            // so, which lets a skip open it again further on.
+            (config.archive.clone(), Opening::Range(1, 0, None))
         };
         let mut raw = Raw::new(host, opening);
         raw.gather(6).await;
@@ -150,8 +181,15 @@ impl<'h> Raw<'h> {
             self.used = 0;
         }
         while !self.ended && self.unused().len() < want {
-            match read(self.host, self.fd, self.open.take()).await {
-                Ok((data, end)) => {
+            // The first read of an opening asks for one window: a listing
+            // reads a header there and may open the archive again further
+            // on, so the rest of a larger read would go unused.
+            let least = if self.open.is_some() { SEEK_PAST } else { READ };
+            match read_least(self.host, self.fd, self.open.take(), least).await {
+                Ok((data, end, length)) => {
+                    if length.is_some() {
+                        self.length = length;
+                    }
                     if self.data.is_empty() {
                         self.data = data;
                     } else {
@@ -364,8 +402,40 @@ impl<'h> Input<'h> {
         true
     }
 
+    /// Pass over a member's `size` bytes of data and the rest of its last
+    /// block, opening the archive again past them where it can be
+    /// (`past`), as GNU's tar seeks a regular file, else reading through;
+    /// false when the input ends first.
     pub(super) async fn skip(&mut self, size: u64) -> bool {
-        self.copy(size, &mut Sink::Skip, None).await
+        match self.past(size) {
+            Some(past) => {
+                self.raw.reopen(past * BLOCK as u64).await;
+                (self.buf, self.at, self.taken) = (Vec::new(), 0, past);
+                true
+            }
+            None => self.copy(size, &mut Sink::Skip, None).await,
+        }
+    }
+
+    /// The block a skip of a member's `size` bytes lands on, where the
+    /// archive is opened there rather than read through: a plain archive
+    /// of known length that no decode budget counts, a skip past the
+    /// bytes in hand by more than `SEEK_PAST`, and a header to land on
+    /// before the archive's end, so a short archive is still read through
+    /// to the end it meets.
+    fn past(&self, size: u64) -> Option<u64> {
+        let length = self.raw.length?;
+        if self.codec.is_some() || self.remaining.is_some() || self.raw.again.is_none() {
+            return None;
+        }
+        let span = size.saturating_add(padding(size) as u64);
+        let held = (self.held() + self.raw.unused().len()) as u64;
+        if span <= held.saturating_add(SEEK_PAST) {
+            return None;
+        }
+        let past = self.taken.checked_add(span / BLOCK as u64)?;
+        let next = past.checked_mul(BLOCK as u64)?.checked_add(BLOCK as u64)?;
+        (next <= length).then_some(past)
     }
 
     /// A meta header's data whole; none when the input ends first.
@@ -518,7 +588,7 @@ impl Compared {
 
     async fn more(&mut self, host: &Host) {
         match read(host, COMPARED, self.open.take()).await {
-            Ok((data, end)) => {
+            Ok((data, end, _)) => {
                 self.held = data;
                 self.ended = end;
             }

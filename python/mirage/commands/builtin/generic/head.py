@@ -228,40 +228,36 @@ async def head_multi(
     unread = unread or {}
     lines = operand_lines(paths, unread)
     printed = False
-    try:
-        for i, p in enumerate(paths):
-            if isinstance(p, bytes):
+    for i, p in enumerate(paths):
+        if isinstance(p, bytes):
+            if io is not None:
+                await say(io, lines.pop(i))
+            continue
+        body: AsyncIterator[bytes] | None = None
+        first: bytes | None = None
+        if p.raw_path not in unread:
+            source = read(p)
+            if inspect.isawaitable(source):
+                source = await source
+            body = head_stream(
+                source, n=n, c=c, zero_terminated=zero_terminated
+            )
+            first = await anext(body, None)
+        try:
+            if show_headers and p.virtual not in refused:
+                yield operand_header(p, printed)
+                printed = True
+            if body is None:
                 if io is not None:
                     await say(io, lines.pop(i))
                 continue
-            body: AsyncIterator[bytes] | None = None
-            first: bytes | None = None
-            if p.raw_path not in unread:
-                source = read(p)
-                if inspect.isawaitable(source):
-                    source = await source
-                body = head_stream(
-                    source, n=n, c=c, zero_terminated=zero_terminated
-                )
-                first = await anext(body, None)
-            try:
-                if show_headers and p.virtual not in refused:
-                    yield operand_header(p, printed)
-                    printed = True
-                if body is None:
-                    if io is not None:
-                        await say(io, lines.pop(i))
-                    continue
-                if first is not None:
-                    yield first
-                async for chunk in body:
-                    yield chunk
-            finally:
-                if body is not None:
-                    await close_quietly(body)
-    finally:
-        if lines and io is not None:
-            await say(io, b"".join(lines.values()))
+            if first is not None:
+                yield first
+            async for chunk in body:
+                yield chunk
+        finally:
+            if body is not None:
+                await close_quietly(body)
 
 
 async def head_generic(

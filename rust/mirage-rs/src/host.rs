@@ -35,6 +35,9 @@ pub(crate) struct Host {
     /// Whether a `stat` reports a file's length, as a host that knows it
     /// does.
     pub(crate) sized: bool,
+    /// The files a `stat` reports as a disk's named pipe stats, a file of
+    /// length zero, whatever their reads serve.
+    pub(crate) pipes: Vec<String>,
     /// The modification times a `stat` request reports and a `utime`
     /// request sets, in seconds.
     pub(crate) mtimes: HashMap<String, i64>,
@@ -327,7 +330,9 @@ impl Host {
                 let mut kind = if self.directories.contains(&path) {
                     json!({"kind": "dir"})
                 } else if let Some(file) = self.files.get(&path) {
-                    if self.sized {
+                    if self.pipes.contains(&path) {
+                        json!({"kind": "file", "length": 0})
+                    } else if self.sized {
                         json!({"kind": "file", "length": file.len()})
                     } else {
                         json!({"kind": "file"})

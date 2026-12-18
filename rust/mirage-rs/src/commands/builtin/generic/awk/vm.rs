@@ -1783,7 +1783,8 @@ impl Machine {
                 let len = self.record.text().len();
                 self.stack.push(Value::Num(len as f64));
             }
-            Op::RecordDone => {
+            // A run that may stop early ends its records in `step`.
+            Op::RecordDone if self.code.stop_after.is_none() => {
                 self.io.settle();
                 self.pc = self.code.main_pc;
                 return true;
@@ -2262,7 +2263,16 @@ impl Machine {
             },
             Op::RecordDone => {
                 self.io.settle();
-                self.pc = self.code.main_pc;
+                if self.past_last_print() && self.leaves_unread() {
+                    // Nothing past here prints and no operand after this
+                    // file waits: awk reads the rest for nothing, so the
+                    // input is let go of here, once the host finds it no
+                    // named pipe.
+                    self.phase = Phase::End;
+                    self.pc = self.code.end_pc;
+                } else {
+                    self.pc = self.code.main_pc;
+                }
             }
             Op::Finish => return self.finish(),
         }
@@ -2460,6 +2470,43 @@ impl Machine {
     /// Read the next main-input record into `$0`, counting it in NR and
     /// FNR: Some(false) once the input is exhausted, None while it waits
     /// on the host. What the main loop and a plain getline both read.
+    /// Whether the run has read the last record any rule can act on
+    /// (`stop_after`) from its last operand, a file: what is left of it no
+    /// rule reads and no operand after it waits on, though awk would read
+    /// it through.
+    fn past_last_print(&self) -> bool {
+        let Some(bound) = self.code.stop_after else {
+            return false;
+        };
+        if self.nr < bound || self.io.main.is_none() || crate::descriptor(&self.main_name) {
+            return false;
+        }
+        let argc = to_int(
+            self.globals[ARGC as usize]
+                .scalar
+                .as_ref()
+                .map_or(0.0, Value::num),
+        );
+        (self.arg_index as i128) + 1 >= argc
+    }
+
+    /// Whether the rest of the last file may go unread: the host finds it
+    /// a file and not a named pipe, whose writer would meet a closed
+    /// reader (`request::leaves_unread`). The host is asked once a file,
+    /// and the run waits on its answer.
+    fn leaves_unread(&mut self) -> bool {
+        match &self.io.unread {
+            Some((name, unread)) if *name == self.main_name => *unread,
+            _ => {
+                self.io.push(Request::Stat {
+                    path: self.main_name.clone(),
+                });
+                self.io.unread = Some((self.main_name.clone(), false));
+                false
+            }
+        }
+    }
+
     fn next_main(&mut self, work: &mut u64) -> Result<Option<bool>, Vec<u8>> {
         Ok(self.next_main_record(work)?.map(|record| match record {
             Some(text) => {

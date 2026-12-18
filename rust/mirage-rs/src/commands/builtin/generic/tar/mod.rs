@@ -359,24 +359,29 @@ fn open_failure(config: &Config, reply: &Reply, reading: bool) -> Vec<u8> {
     out
 }
 
-/// A host read of input `fd`, opening it with `open` first: its bytes and
-/// whether they are the input's last, or the host's failure.
+/// A host read of input `fd`, opening it with `open` first: its bytes,
+/// whether they are the input's last, and the file's length where the
+/// read opened a range of it; or the host's failure.
 async fn read(
     host: &Host,
     fd: u32,
     open: Option<(Vec<u8>, Opening)>,
-) -> Result<(Vec<u8>, bool), Box<Reply>> {
-    let (reply, data) = host
-        .ask(Request::Read {
-            fd,
-            open,
-            least: READ,
-        })
-        .await;
+) -> Result<(Vec<u8>, bool, Option<u64>), Box<Reply>> {
+    read_least(host, fd, open, READ).await
+}
+
+/// `read`, the host gathering at least `least` bytes for the reply.
+async fn read_least(
+    host: &Host,
+    fd: u32,
+    open: Option<(Vec<u8>, Opening)>,
+    least: u64,
+) -> Result<(Vec<u8>, bool, Option<u64>), Box<Reply>> {
+    let (reply, data) = host.ask(Request::Read { fd, open, least }).await;
     if failed(&reply) {
         return Err(Box::new(reply));
     }
-    Ok((data, reply.end))
+    Ok((data, reply.end, reply.skipped.map(|_| reply.size)))
 }
 
 /// The most a codec stream takes a feed.

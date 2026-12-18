@@ -441,6 +441,14 @@ class NamespaceReader:
             row = owner(virtual)
             return row is not None and row.keeps_bodies
 
+        def pinned(virtual: str) -> bool:
+            row = owner(virtual)
+            return (
+                row is not None
+                and row.pinned is not None
+                and row.pinned(virtual)
+            )
+
         return MountView(
             descendants=below,
             visible_descendants=visible_below,
@@ -453,4 +461,5 @@ class NamespaceReader:
             concurrent_reads=concurrent_reads,
             keeps_listings=keeps_listings,
             keeps_bodies=keeps_bodies,
+            pinned=pinned,
         )

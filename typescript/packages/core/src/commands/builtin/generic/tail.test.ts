@@ -26,9 +26,9 @@ import {
   ReadPolicy,
 } from '../../../types.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
-import { efbig, enoent } from '../../../errors/fs.ts'
+import { eacces, efbig, enoent } from '../../../errors/fs.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
-import { parseFlags, tailGeneric as generic, type FollowFlags } from './tail.ts'
+import { held, NameLost, parseFlags, tailGeneric as generic, type FollowFlags } from './tail.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { record, startOp } from '../../../observe/context.ts'
@@ -1405,13 +1405,13 @@ it.each([
 })
 
 it.each([
-  [true, 4, true],
-  [false, 4, false],
-  [true, 0, false],
-  [true, (1 << 20) + 1, false],
+  [true, 4, [4], 0],
+  [false, 4, [], 1],
+  [true, 0, [1], 0],
+  [true, (1 << 20) + 1, [1 << 16, 1 << 16, 1 << 18, (1 << 19) + (1 << 17) + 1], 0],
 ] as const)(
-  'skips a large prefix in one range (sized %s, %i remaining)',
-  async (sized, remaining, seek) => {
+  'seeks past a large prefix (sized %s, %i remaining)',
+  async (sized, remaining, windows, wholeReads) => {
     const skip = 1 << 20
     const data = ENC.encode('x'.repeat(skip) + 'y'.repeat(remaining))
     const fs = new Growing(new Map([['/d/log', data]]), sized)
@@ -1427,8 +1427,8 @@ it.each([
     const [source, io] = result
     expect(DEC.decode(await materialize(source))).toBe('y'.repeat(remaining))
     expect(io.exitCode).toBe(0)
-    expect(fs.windows).toEqual(seek ? [remaining] : [])
-    expect(fs.wholeReads).toBe(seek ? 0 : 1)
+    expect(fs.windows).toEqual(windows)
+    expect(fs.wholeReads).toBe(wholeReads)
   },
 )
 
@@ -2171,3 +2171,100 @@ it('reads an integer count as its digits', () => {
   if (parsed instanceof IOResult) throw new Error('tail refused its flags')
   expect(parsed.counts.lines).toBe(2)
 })
+
+// Twin of test_tail_on_a_redirected_file_reads_its_end_and_leaves_it_read.
+it('reads a redirected file from its end and leaves it read', async () => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('seq 30000 > /data/f; seq 10 > /data/t')
+    const result = await ws.shell(
+      "{ tail -n 2; echo cat:; cat; } < /data/f; { head -n 1 > /dev/null; tail -n 3; } < /data/t; { head -c 2 > /dev/null; tail -c 4; echo '|'; cat; } < /data/t; tail -n 1 /data/t - < /data/f",
+    )
+    expect(new TextDecoder().decode(result.stdout)).toBe(
+      '29999\n30000\ncat:\n8\n9\n10\n\n10\n|\n==> /data/t <==\n10\n\n==> standard input <==\n30000\n',
+    )
+  } finally {
+    await ws.close()
+  }
+})
+
+/** A RAM mount whose `f` stats as a file but refuses its reads, as a host file
+ * the process may not read does. */
+class Unreadable extends RAMVFS {
+  override read(
+    path: PathSpec,
+    handed?: Handed,
+    offset = 0,
+    size: number | null = null,
+    signal?: AbortSignal,
+  ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
+    if (path.virtual.endsWith('/f')) return Promise.reject(eacces(path))
+    return super.read(path, handed, offset, size, signal)
+  }
+}
+
+// Twin of test_a_start_past_the_end_still_opens_the_file.
+it('opens the file before a start past its end', async () => {
+  const vfs = new Unreadable()
+  await vfs.write(PathSpec.fromStrPath('/f'), new TextEncoder().encode('abc\n'))
+  const ws = new Workspace({ '/data': vfs }, { mode: MountMode.WRITE })
+  try {
+    const result = await ws.shell(
+      'tail -c +100 /data/f; echo rc=$?; tail -c +2000000 /data/f; echo rc=$?; ' +
+        'tail -c +2 /data/f; echo rc=$?; tail -c 0 /data/f; echo rc=$?',
+    )
+    expect(stdoutStr(result)).toBe('rc=1\nrc=1\nrc=1\nrc=0\n')
+    expect(stderrStr(result)).toBe(
+      "tail: cannot open '/data/f' for reading: Permission denied\n".repeat(3),
+    )
+  } finally {
+    await ws.close()
+  }
+})
+
+// Twin of test_each_window_of_a_redirect_reads_where_its_file_is_now: tail
+// reads a redirect's windows where the descriptor's file is as each is asked,
+// at its new name once the line renames it; once the line removes it, a window
+// fails where it would have started, the file then the descriptor's alone.
+it("reads each window of a redirect where the descriptor's file is now", async () => {
+  const asked: string[] = []
+  const names: (string | null)[] = ['/data/f', '/data/g', null]
+  const read = async function* (p: PathSpec, _offset: number, size: number | null) {
+    asked.push(p.virtual)
+    yield await Promise.resolve(new Uint8Array(size ?? 0).fill(0x78))
+  }
+  const window = held(read, { named: () => names.shift() ?? null })
+  const got: string[] = []
+  for (const offset of [0, 2]) {
+    got.push(DEC.decode(await materialize(window(PathSpec.fromStrPath('/data/f'), offset, 2))))
+  }
+  const gone = await materialize(window(PathSpec.fromStrPath('/data/f'), 4, 2)).catch(
+    (err: unknown) => err,
+  )
+  expect(got).toEqual(['xx', 'xx'])
+  expect(gone).toBeInstanceOf(NameLost)
+  expect((gone as NameLost).offset).toBe(4)
+  expect(asked).toEqual(['/data/f', '/data/g'])
+})
+
+// Twin of test_tail_reads_on_through_a_redirect_whose_file_loses_its_name: a
+// redirect's file the line removes, or renames another over, while tail reads
+// it in windows: the rest comes from the descriptor, which still reads the
+// file, so tail prints all it promised, as GNU's does.
+it.each(['rm /data/big', 'mv /data/other /data/big'])(
+  'reads on through a redirect whose file loses its name (%s)',
+  async (lose) => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const result = await ws.shell(
+        'seq 1 600000 > /data/big; echo other > /data/other; ' +
+          `tail -c +1 < /data/big | { read -N 1 x; ${lose}; cat; } ` +
+          '| cksum; seq 1 600000 | tail -c +2 | cksum',
+      )
+      const [first, second] = stdoutStr(result).split('\n')
+      expect(first).toBe(second)
+    } finally {
+      await ws.close()
+    }
+  },
+)

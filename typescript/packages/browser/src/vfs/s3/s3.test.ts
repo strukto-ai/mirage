@@ -40,3 +40,16 @@ describe('S3VFS keyPrefix', () => {
     expect(vfs.accessor.config.keyPrefix).toBe(expected)
   })
 })
+
+// A presigned GET carries no Range, so a window there would download all the
+// bytes before it: the mount reads no ranges, and the dispatcher reads the
+// object once and cuts each window from that read.
+describe('S3VFS readsRanges', () => {
+  it('reads no ranges through presigned URLs', () => {
+    expect(new S3VFS({ bucket: 'b', presignedUrlProvider: provider }).readsRanges).toBe(false)
+  })
+
+  it('reads ranges with credentials', () => {
+    expect(new S3VFS({ bucket: 'b' }).readsRanges).toBe(true)
+  })
+})

@@ -22,6 +22,7 @@ import {
   UnreadableInput,
   type ByteSource,
   type FstatFn,
+  type SeekableInput,
 } from '../../../io/types.ts'
 import { SharedInput, type AsyncLineIterator } from '../../../io/async_line_iterator.ts'
 import { ebadf, enoent, isEbadf, isEisdir } from '../../../errors/fs.ts'
@@ -37,6 +38,8 @@ import { NULL_DEVICE, PIPE_LINK, STDIN_PATHS } from '../../../shell/constants.ts
 import { STDIN_HEADER_NAME } from './constants.ts'
 import { mergeSignals } from '../../../utils/abort.ts'
 import { chunks } from '../../../io/cooperative.ts'
+import { revisionFor } from '../../../observe/context.ts'
+import type { MountView } from '../../../view/types.ts'
 
 export async function readStdinAsync(stdin: ByteSource | null): Promise<Uint8Array | null> {
   return stdin === null ? null : materialize(stdin)
@@ -253,10 +256,42 @@ export function stdinStat(
 }
 
 /**
- * A file's bytes from `offset` to `end`, read a window of at most 1 MiB at a
- * time: a range-capable backend may answer a window whole. With no `end` the
- * windows go on until one comes back short, which is where the file ends now.
- * Mirrors Python's ranged_stream.
+ * Standard input where a redirect opened a regular file (`tail < f`,
+ * `wc -c < f`): the descriptor, where reading stands in the file and where
+ * the file ends, so a command takes what it needs from there and leaves the
+ * offset at the end, as GNU's, which seeks, does; null for any other input,
+ * and for a file the line or the mount serving it (`mounts`) pins to an older
+ * version, whose length the descriptor's stat does not give. Mirrors
+ * Python's regular_input.
+ */
+export async function regularInput(
+  stdin: ByteSource | null | undefined,
+  mounts?: MountView,
+): Promise<readonly [SeekableInput, number, number] | null> {
+  const origin =
+    stdin instanceof SizedInput ? stdin.origin : stdin instanceof SharedInput ? stdin : null
+  if (origin === null) return null
+  const where = origin.path
+  if (where !== null && (revisionFor(where) !== null || mounts?.pinned?.(where) === true)) {
+    return null
+  }
+  const rest = await origin.remaining()
+  return rest === null ? null : [origin, rest[0], rest[1]]
+}
+
+/** A ranged read's first window and its last: each next one four times
+ * larger, so a reader that stops early costs about what it read. */
+const FIRST_WINDOW = 64 * 1024
+const LAST_WINDOW = 1 << 20
+
+/**
+ * A file's bytes from `offset` to `end`, read a window at a time:
+ * FIRST_WINDOW twice (all a pipe's writer reads once its reader left) and
+ * each next four times larger up to LAST_WINDOW, so a reader that stops
+ * early (tar past a member, `tail -c +N | head`) costs
+ * about what it read, and a range-capable backend may answer a window
+ * whole. With no `end` the windows go on until one comes back short, which
+ * is where the file ends now. Mirrors Python's ranged_stream.
  */
 export async function* rangedStream(
   read: ReadStreamFn<[PathSpec, number, number | null]>,
@@ -264,8 +299,12 @@ export async function* rangedStream(
   offset: number,
   end: number | null,
 ): AsyncGenerator<Uint8Array> {
+  let width = FIRST_WINDOW
+  let grows = false
   while (end === null || offset < end) {
-    const size = end === null ? 1 << 20 : Math.min(1 << 20, end - offset)
+    const size = end === null ? width : Math.min(width, end - offset)
+    if (grows) width = Math.min(width * 4, LAST_WINDOW)
+    grows = true
     let got = 0
     for await (const part of chunks(read(path, offset, size))) {
       got += part.byteLength

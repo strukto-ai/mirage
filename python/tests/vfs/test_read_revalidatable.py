@@ -438,7 +438,7 @@ def _s3_fake(name: str, shape: str, data: bytes) -> Iterator[Fake]:
         yield Fake(
             vfs=vfs,
             key=key,
-            fetches=lambda: session._client.calls["get_object"],
+            fetches=lambda: session._client.opened,
             rewrite=rewrite,
             reach=list,
             read_mod=s3_read,

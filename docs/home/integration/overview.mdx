@@ -718,5 +718,6 @@ These **optional methods** can reduce requests to your service.
 - [`search_files`](/home/integration/search#search_files) uses an index so `grep` and `rg` can skip unrelated files.
 - [`read_many`](/home/integration/lines#read_many) batches files for `cat` or just the lines `head` and `tail` need.
 - [`read_tree`](/home/integration/walks#read_tree) lists a subtree so `find`, `du` and archive commands can skip per-folder requests.
+- [`walk_tree`](/home/integration/walks#walk_tree) streams that listing so a walk that stops early, as `find -quit` does, lists no further.
 
 For individual files, see [lines](/home/integration/lines#one-file) and [checksums](/home/integration/checksums).

@@ -64,6 +64,7 @@ class BaseVFS:
     - ``read_tree`` lists every entry and its metadata below a directory.
     - ``search_files`` finds possible content matches below a directory.
     - ``read_many`` fetches bytes for paths the command already knows.
+    - ``walk_tree`` streams ``read_tree``'s rows in a walk's order.
 
     A method marked ``@vfs_call`` is also reachable by name through the
     dispatcher. Overrides inherit the mark. An operation with no available
@@ -533,6 +534,29 @@ class BaseVFS:
             path (PathSpec): root directory, excluded from the answer.
         """
         raise enotsup(self.name, "read_tree", path)
+
+    @vfs_call(effect=Effect.READ, target=Target.DIR, subtree=True)
+    def walk_tree(
+        self,
+        path: PathSpec,
+    ) -> BatchStream[list[tuple[str, FileStat]]]:
+        """Stream a subtree as ``read_tree`` lists it, without reading
+        file contents, as the listing goes.
+
+        Hand back ``read_tree``'s rows, keyed below ``path``, a batch at a
+        time in the order a walk visits them: a directory's names sorted,
+        and a directory's own entries right after it
+        (``core.object_store.readdir.walk_key``), so a walk that stops
+        early (``find | head``, ``-quit``) lists no further. Return None
+        to leave the walk to ``read_tree`` and ``readdir``.
+
+        ``find`` takes this for an expression that reads no more than
+        names, types and paths.
+
+        Args:
+            path (PathSpec): root directory, excluded from the answer.
+        """
+        raise enotsup(self.name, "walk_tree", path)
 
     @vfs_call(effect=Effect.READ, target=Target.DIR, subtree=True)
     def search_files(

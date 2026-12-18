@@ -17,6 +17,7 @@ import logging
 from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
+    Callable,
 )
 from contextlib import aclosing
 from dataclasses import dataclass, replace
@@ -24,7 +25,7 @@ from datetime import tzinfo
 
 from mirage.commands.builtin.constants import EXEC_PLACEHOLDER
 from mirage.commands.builtin.find_printf import compile_printf, render_printf
-from mirage.commands.builtin.general.interpreter import line_output
+from mirage.commands.builtin.general.interpreter import Relay, line_output
 from mirage.commands.builtin.types import (
     ExecAction,
     FindAction,
@@ -59,13 +60,21 @@ from mirage.io.stream import (
     ensure_stream,
     materialize,
 )
-from mirage.io.types import ByteSource, IOResult, OutputState, UnreadableInput
+from mirage.io.types import (
+    ByteSource,
+    ClosedPipe,
+    IOResult,
+    OutputState,
+    UnreadableInput,
+)
 from mirage.rs.find import FindExpr
 from mirage.rs.stream import OpenStream, close_stream
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import encode_text
 from mirage.shell.console import JobConsole
+from mirage.shell.console.pipe import PipeConsole
 from mirage.shell.console.types import Channel
+from mirage.shell.constants import SIGPIPE, SIGPIPE_STATUS
 from mirage.shell.join import shell_join
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.path import resolve_path
@@ -74,6 +83,7 @@ from mirage.utils.timezone import zone_from_env
 from mirage.view.types import StatPath
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.evaluation import EvaluationContext
+from mirage.workspace.executor.broken_pipe import broken_pipe
 from mirage.workspace.executor.builtins.constants import (
     EXEC_BYTES,
     STANDARD_WIDTH,
@@ -81,6 +91,7 @@ from mirage.workspace.executor.builtins.constants import (
 )
 from mirage.workspace.executor.builtins.shared import environment_bytes
 from mirage.workspace.executor.fork import fork_command
+from mirage.workspace.executor.traps import ignored_signals
 from mirage.workspace.expand.types import ExecuteFn
 from mirage.workspace.files import Files, reader_of
 from mirage.workspace.lookup.constants import SHELL_ONLY_BUILTINS
@@ -337,7 +348,8 @@ async def _run_exec(
     utf8: bool = False,
     sink: JobConsole | None = None,
     processes: ProcessTable | None = None,
-) -> IOResult:
+    closed: bool = False,
+) -> tuple[IOResult, Callable[[], bytes]]:
     """Start one ``-exec`` invocation, its output passed on as the child
     writes it (``line_output``).
 
@@ -350,6 +362,9 @@ async def _run_exec(
     find's own (``fork_command``), and one a signal ends is GNU's
     ``find: 'cmd' terminated by signal N``, a failed run too. The run's
     status, read once its stdout has ended, is the action's truth value.
+    Once find's reader has left, the run goes on until a write of its
+    own meets the closed pipe, as GNU's child does, and find waits for
+    it.
 
     Args:
         execute_fn (ExecuteFn): runs a line in the session.
@@ -373,6 +388,18 @@ async def _run_exec(
         processes (ProcessTable | None): the workspace's processes, which
             the run joins as a child of find's; None runs the line as
             find's own.
+        closed (bool): find's reader has left, so the run writes into a
+            pipe nobody reads: it runs to its end at once, and a write
+            ends it as SIGPIPE would, or fails as its program says with
+            SIGPIPE ignored.
+
+    Returns:
+        tuple[IOResult, Callable[[], bytes]]: the run, and what find says
+        of it once its output has ended: GNU's ``find: 'cmd' terminated
+        by signal 13`` for a run a write into the pipe its reader left
+        ended; nothing for any other end, nor with SIGPIPE ignored,
+        where the run said its own failure. A run that exits 141 on its
+        own has failed, as any other status says.
     """
     # GNU substitutes the matches into the words and only then hands
     # them to execvp, so the head looked up is the substituted one:
@@ -384,12 +411,13 @@ async def _run_exec(
         head, session, registry, here, stat_path, links
     )
     if answer.failure is not None:
-        return IOResult(
+        failure = IOResult(
             exit_code=1,
             stderr=encode_text(
                 f"find: {quote_arg(head, utf8)}: {answer.failure}\n"
             ),
         )
+        return failure, lambda: b""
     shadowed = answer.shadowed
     if answer.file is not None:
         # The file PATH found runs by its path, as execvp runs it.
@@ -462,9 +490,35 @@ async def _run_exec(
             )
         return io
 
-    stdout, io = line_output(run, sink=sink)
+    ignoring = session is not None and SIGPIPE in ignored_signals(session)
+    killed = encode_text(
+        f"find: {quote_arg(head, utf8)} terminated by signal {SIGPIPE}\n"
+    )
+    if closed:
+        pipe = PipeConsole()
+        pipe.close_reader()
+        io = await run(pipe)
+        said = await pipe.snapshot(Channel.STDERR)
+        io.stderr = said + await materialize(io.stderr) or None
+        io.stdout = None
+        died = not ignoring and pipe.refused and io.exit_code == SIGPIPE_STATUS
+        return io, lambda: killed if died else b""
+    relays: list[Relay] = []
+
+    async def relayed(relay: Relay) -> IOResult:
+        relays.append(relay)
+        return await run(relay)
+
+    stdout, io = line_output(relayed, sink=sink, stops=False)
     io.stdout = stdout
-    return io
+
+    def death() -> bytes:
+        refused = any(relay.refused for relay in relays)
+        if ignoring or not refused or io.exit_code != SIGPIPE_STATUS:
+            return b""
+        return killed
+
+    return io, death
 
 
 def _past_failure(
@@ -858,7 +912,9 @@ async def run_listed_find(
     if refused and sink is not None:
         await sink.emit(Channel.STDERR, encode_text(refused))
         refused = ""
-    stdout, io = line_output(run, status, sink)
+    # The line is find itself: one that runs commands goes on past a reader
+    # that left, as the walk's own output decides (``_apply_find_actions``).
+    stdout, io = line_output(run, status, sink, stops=not expr.execs)
     io.stdout = stdout
     io.stderr = encode_text(refused) or None
     return io
@@ -1018,10 +1074,11 @@ async def _apply_find_actions(
     row from that start point.
 
     The actions run as the rows are read. A child's output passes on as
-    the child writes it, and a reader that stops early stops find there,
-    so no later action or child runs, as ``cat a b | head -n1`` never
-    opens ``b``; GNU's find runs on and reports each later child that
-    writes as killed by SIGPIPE. What the actions say goes on stderr as
+    the child writes it. A reader that stops early stops a find that runs
+    no command there, so no later action runs, as ``cat a b | head -n1``
+    never opens ``b``; one that runs commands goes on as GNU's does: each
+    later child that writes dies of SIGPIPE, which find reports, and
+    find's own next flush ends it. What the actions say goes on stderr as
     they say it, before the output that follows it, a child's after its
     own output; what ``-fprint`` and its kind collected is written once,
     when the stream ends.
@@ -1150,6 +1207,12 @@ async def _apply_find_actions(
     size = 0
     failed = False
     walked = False
+    # Once the reader leaves, a find that runs commands goes on as GNU's
+    # does (``output``): each later run writes into the closed pipe, and
+    # find's own next flush ends it (``died``), before a run, as its
+    # output fills or at its end, as GNU's buffered stdout does.
+    left = False
+    died = False
     closing: asyncio.Task[None] | None = None
 
     def route(file: str | None) -> Channel | list[bytes]:
@@ -1183,10 +1246,12 @@ async def _apply_find_actions(
 
     async def flushed() -> AsyncGenerator[bytes, None]:
         nonlocal size
-        taken = held[:]
-        held.clear()
         size = 0
-        for channel, parts in taken:
+        # An entry leaves ``held`` only once delivered, so the stderr
+        # queued behind a write find dies of still reaches it
+        # (``finalize``), as GNU's flushes its -fprintf files first.
+        while held:
+            channel, parts = held.pop(0)
             if channel is not Channel.STDERR:
                 yield b"".join(parts)
             elif sink is not None and expr.execs:
@@ -1196,13 +1261,11 @@ async def _apply_find_actions(
 
     async def ran(run: IOResult) -> AsyncGenerator[bytes, None]:
         try:
-            if held:
-                async with aclosing(flushed()) as rows:
-                    async for chunk in rows:
-                        yield chunk
             if run.stdout is not None:
                 async for chunk in ensure_stream(run.stdout):
                     yield chunk
+                    if left:
+                        break
         finally:
             await close_quietly(run.stdout)
             put(Channel.STDERR, await materialize(run.stderr))
@@ -1212,7 +1275,12 @@ async def _apply_find_actions(
         where, paths, _ = batches.pop(position)
         action = actions[position]
         assert isinstance(action, ExecAction) and execute_fn is not None
-        run = await _run_exec(
+        # What find printed goes out before the run starts, as GNU's
+        # flushes its output before a fork.
+        async with aclosing(flushed()) as rows:
+            async for chunk in rows:
+                yield chunk
+        run, death = await _run_exec(
             execute_fn,
             session,
             session_id,
@@ -1227,12 +1295,15 @@ async def _apply_find_actions(
             expr.utf8,
             sink,
             processes,
+            closed=left,
         )
         try:
             async with aclosing(ran(run)) as output:
                 async for chunk in output:
                     yield chunk
         finally:
+            if left:
+                put(Channel.STDERR, death())
             # A batch the reader cut short died of SIGPIPE, which fails
             # find as any failing batch does.
             failed = failed or run.exit_code != 0
@@ -1332,12 +1403,14 @@ async def _apply_find_actions(
                     assert execute_fn is not None
                     if action.ask:
                         put(Channel.STDERR, ok_prompt(action, path))
-                        async with aclosing(flushed()) as rows:
-                            async for chunk in rows:
-                                yield chunk
-                        if not await ok_answer(once, kept):
-                            break
-                    run = await _run_exec(
+                    # What find printed goes out before the run starts, as
+                    # GNU's flushes its output before a fork.
+                    async with aclosing(flushed()) as rows:
+                        async for chunk in rows:
+                            yield chunk
+                    if action.ask and not await ok_answer(once, kept):
+                        break
+                    run, death = await _run_exec(
                         execute_fn,
                         session,
                         session_id,
@@ -1352,10 +1425,13 @@ async def _apply_find_actions(
                         expr.utf8,
                         sink,
                         processes,
+                        closed=left,
                     )
                     async with aclosing(ran(run)) as output:
                         async for chunk in output:
                             yield chunk
+                    if left:
+                        put(Channel.STDERR, death())
                     if run.exit_code != 0:
                         break
                 elif _reads_stat(action):
@@ -1444,7 +1520,16 @@ async def _apply_find_actions(
                     io.add_stderr(b"".join(parts))
             held.clear()
         finally:
-            if failed and io.exit_code == 0:
+            if (
+                died
+                and session is not None
+                and SIGPIPE in ignored_signals(session)
+            ):
+                said, io.exit_code = broken_pipe(["find"], session)
+                io.add_stderr(said)
+            elif died:
+                io.exit_code = SIGPIPE_STATUS
+            elif failed and io.exit_code == 0:
                 io.exit_code = 1
             state.finish()
 
@@ -1455,11 +1540,27 @@ async def _apply_find_actions(
         await closing
 
     async def output() -> AsyncIterator[bytes]:
+        nonlocal left, died
         try:
             async with aclosing(walk()) as rows:
                 async for chunk in rows:
-                    yield chunk
+                    if left:
+                        # find's own write meets the pipe its reader left.
+                        died = True
+                        break
+                    try:
+                        yield chunk
+                    except GeneratorExit:
+                        if not expr.execs:
+                            raise
+                        left = True
         finally:
             await close()
 
-    return OutputStream(with_caller(output(), caller), close)
+    if expr.execs:
+        # A run's command writes on its own time, and once the reader
+        # leaves the runs are the ones a write kills, not find.
+        io.closed_stdout = ClosedPipe()
+    return OutputStream(
+        with_caller(output(), caller), close, paced=bool(expr.execs)
+    )

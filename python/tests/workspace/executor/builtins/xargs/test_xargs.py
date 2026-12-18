@@ -8,6 +8,7 @@ from mirage.context import reset_caller
 from mirage.io import IOResult
 from mirage.io.pipe import CAPACITY
 from mirage.io.stream import materialize
+from mirage.shell.console.types import Channel
 from mirage.shell.join import shell_join
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.builtins.xargs import (
@@ -127,6 +128,56 @@ async def test_the_result_settles_once_the_output_is_done():
     await unread.aclose()
     assert held.output is not None and held.output.settled
     assert shell.lines == ["echo a"]
+
+
+# The reader leaves on the first command's output and the rest runs on: an
+# input that then fails still leaves the stderr that settled, its failure
+# going on after it.
+@pytest.mark.asyncio
+async def test_what_settled_is_said_when_the_input_the_reader_left_fails():
+    out, io, _ = await stream_xargs(
+        _out_and_err,
+        ["-n1", "echo"],
+        EvaluationContext(make_session()),
+        _fails_after_a(),
+    )
+    assert await anext(out) == b"out echo a\n"
+    with pytest.raises(RuntimeError, match="input gone"):
+        await out.aclose()
+    assert await materialize(io.stderr) == b"err echo a\n"
+
+
+# A run that fails after the reader left is both a result that settled and
+# one teardown tore down: its stderr is said once, its failure goes on.
+@pytest.mark.asyncio
+async def test_a_run_that_fails_after_the_reader_left_is_said_once():
+    out, io, _ = await stream_xargs(
+        _out_then_fails,
+        ["echo"],
+        EvaluationContext(make_session()),
+        b"a",
+    )
+    assert await anext(out) == b"x\n"
+    with pytest.raises(RuntimeError, match="run gone"):
+        await out.aclose()
+    assert await materialize(io.stderr) == b"e\n"
+
+
+async def _out_then_fails(line, session_id, stdin=None, sink=None) -> IOResult:
+    await sink.emit(Channel.STDOUT, b"x\n")
+    await sink.emit(Channel.STDERR, b"e\n")
+    raise RuntimeError("run gone")
+
+
+async def _out_and_err(line, session_id, stdin=None, sink=None) -> IOResult:
+    return IOResult(
+        stdout=f"out {line}\n".encode(), stderr=f"err {line}\n".encode()
+    )
+
+
+async def _fails_after_a():
+    yield b"a\n"
+    raise RuntimeError("input gone")
 
 
 @pytest.mark.asyncio
@@ -1054,7 +1105,10 @@ async def _fails_past_the_pipe(line, **kwargs):
 
 
 @pytest.mark.asyncio
-async def test_early_close_keeps_a_cut_short_childs_status_and_stderr():
+async def test_early_close_kills_a_childs_next_write():
+    # The reader leaves after the first chunk: the child's next write
+    # meets the closed pipe and kills it, as SIGPIPE kills GNU's child, so
+    # xargs says so and exits 125; what the child said stays.
     out, io, _ = await stream_xargs(
         _fails_past_the_pipe,
         ["echo"],
@@ -1063,8 +1117,10 @@ async def test_early_close_keeps_a_cut_short_childs_status_and_stderr():
     )
     await anext(out)
     await out.aclose()
-    assert io.exit_code == 123
-    assert await io.materialize_stderr() == b"oops\n"
+    assert io.exit_code == 125
+    assert await io.materialize_stderr() == (
+        b"oops\nxargs: echo: terminated by signal 13\n"
+    )
 
 
 UNMATCHED_SINGLE = (

@@ -8,7 +8,7 @@ use super::text::no_memory;
 use super::text::{RecordSearch, Regexes, take_record};
 use super::value::{INLINE, Text};
 use crate::constants::{FLUSH, KEPT, MAX_HELD};
-use crate::request::{Opening, Reply, Request, WriteMode, bytes};
+use crate::request::{Opening, Reply, Request, WriteMode, bytes, leaves_unread};
 use crate::{Held, descriptor};
 
 /// Values keyed by byte strings, in the order the keys were first inserted.
@@ -400,6 +400,10 @@ pub(super) struct Io {
     /// A failure a reply reported, which ends the run when it resumes.
     pub(super) fatal: Option<Vec<u8>>,
     pub(super) salvaging: bool,
+    /// What the host said of the file `.0` names at a stop
+    /// (`Vm::leaves_unread`): whether the run may leave the rest of it
+    /// unread.
+    pub(super) unread: Option<(Vec<u8>, bool)>,
 }
 
 pub(super) struct Retirement {
@@ -650,6 +654,14 @@ impl Io {
         let Some(request) = self.in_flight.take() else {
             return Err("no request is waiting".into());
         };
+        if let Request::Stat { .. } = request {
+            // Only a stop asks (`Vm::leaves_unread`): a host that cannot
+            // say leaves the file to be read through.
+            if let Some((_, unread)) = self.unread.as_mut() {
+                *unread = leaves_unread(&reply);
+            }
+            return Ok(());
+        }
         if let Some(fatal) = &reply.fatal {
             self.fail([b"awk: ".as_slice(), &bytes(fatal)].concat());
             return Ok(());

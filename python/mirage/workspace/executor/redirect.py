@@ -38,6 +38,7 @@ from mirage.io import IOResult
 from mirage.io.async_line_iterator import SharedInput, share
 from mirage.io.cooperative import chunks as byte_chunks
 from mirage.io.errors import PipeClosed
+from mirage.io.pipe import BytePipe
 from mirage.io.spool import spooled_pair
 from mirage.io.stream import async_chain, discard_streams, materialize
 from mirage.io.types import (
@@ -119,7 +120,10 @@ from mirage.workspace.executor.create import (
     sole_stream,
     write_description,
 )
-from mirage.workspace.executor.statement import write_error_line
+from mirage.workspace.executor.statement import (
+    answer_closed,
+    write_error_line,
+)
 from mirage.workspace.executor.traps import ignored_signals
 from mirage.workspace.mount.registry import DEV_PREFIX
 from mirage.workspace.session.session import SessionState
@@ -443,6 +447,28 @@ class PipeRecorder(Recorder):
                         raise
                     self._failed(file, writer, exc)
             return True
+
+    def pipe_for(self, channel: Channel) -> BytePipe | None:
+        """The pipe reading what the level writes on ``channel`` when the
+        write goes through to the sink's own channel untouched
+        (``forward``), which a writer drains to keep pace with its reader
+        as it does with no redirect at all (``cmd 2>/dev/null | head``);
+        None for a channel that goes into a file, a copied stream or the
+        level's own record.
+
+        Args:
+            channel (Channel): the stream written.
+        """
+        to = self.forward.get(channel)
+        if (
+            self.sink is None
+            or not isinstance(to, Channel)
+            or channel in self.bound
+            or channel in self.claimed
+            or channel in self.streams
+        ):
+            return None
+        return self.sink.pipe_for(to)
 
     async def emit(self, channel: Channel, data: bytes) -> None:
         # An `exec` the command runs points a channel the redirect claimed
@@ -1786,6 +1812,9 @@ async def _handle_redirect(
                 await pump(recorder, Channel.STDOUT, inputs[0])
             io = IOResult()
         else:
+            result: (
+                tuple[ByteSource | None, IOResult, ExecutionNode] | None
+            ) = None
             try:
                 result = await execute_node(
                     command,
@@ -1819,9 +1848,17 @@ async def _handle_redirect(
                 # unless the shell ignores PIPE: then the write fails, and
                 # the command says so on its own stderr, a builtin as the
                 # shell with 1, a program in its own words with its own
-                # status (`broken_pipe`).
+                # status (`broken_pipe`). A writer that answers the closed
+                # pipe itself (``tee -p``, xargs, whose commands are the
+                # ones that die) ends with its own answer.
                 ignored = SIGPIPE in ignored_signals(session)
-                if forked and not ignored:
+                if result is not None and await answer_closed(
+                    result[1], recorder.emit
+                ):
+                    io = result[1]
+                    await pump(recorder, Channel.STDERR, io.stderr)
+                    io.stderr = None
+                elif forked and not ignored:
                     io = IOResult(exit_code=SIGPIPE_STATUS)
                 elif name and ignored:
                     stderr, status = (

@@ -45,6 +45,8 @@ export type ReadTree = (
   level?: boolean,
 ) => Promise<Map<string, FileStat> | null>
 
+export type WalkTree = (path: PathSpec) => Promise<AsyncIterable<[string, FileStat][]> | null>
+
 export type WalkCall<R> = (path: PathSpec, nofollow?: boolean, limit?: number) => Promise<R>
 
 type DirectoryLevel = [Map<string, FileStat>, string[]] | null

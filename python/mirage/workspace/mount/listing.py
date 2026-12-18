@@ -12,10 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 from mirage.cache.index.store import IndexCacheStore
 from mirage.cache.index.warm import entry_or_warm
+from mirage.core.object_store.readdir import walk_key
+from mirage.io.stream import close_quietly
 from mirage.types import DirListing, FileStat, FileType, PathSpec
 
 
@@ -215,3 +217,50 @@ async def keep_tree(
                 await index.set_dir(folder, rows)
             else:
                 await index.refill_dir(folder, rows, refill)
+
+
+async def stored_walk(
+    tree: dict[str, FileStat],
+) -> AsyncIterator[list[tuple[str, FileStat]]]:
+    """A subtree read the index keeps, handed on as ``walk_tree`` hands on
+    a listing: in a walk's order, the directory's own row left out.
+
+    Args:
+        tree (dict[str, FileStat]): the kept read, keyed below its
+            directory.
+    """
+    rows = sorted(
+        ((rel, row) for rel, row in tree.items() if rel),
+        key=lambda item: walk_key(item[0]),
+    )
+    if rows:
+        yield rows
+
+
+async def kept_walk(
+    index: IndexCacheStore,
+    key: str,
+    batches: AsyncIterator[list[tuple[str, FileStat]]],
+    refill: str | None = None,
+) -> AsyncIterator[list[tuple[str, FileStat]]]:
+    """A streamed subtree read handed on as it comes, and kept as the
+    listings it proves (``keep_tree``) once its backend vouched for it
+    as a whole read: its last row is the directory's own, under ``""``,
+    as a ``read_tree`` answer names it.
+
+    Args:
+        index (IndexCacheStore): the mount's index.
+        key (str): the directory's key.
+        batches (AsyncIterator[list[tuple[str, FileStat]]]): the read.
+        refill (str | None): the index's refill token, taken before the
+            read began.
+    """
+    seen: dict[str, FileStat] = {}
+    try:
+        async for batch in batches:
+            seen.update(batch)
+            yield batch
+    finally:
+        await close_quietly(batches)
+    if "" in seen:
+        await keep_tree(index, key, seen, refill)

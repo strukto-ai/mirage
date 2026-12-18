@@ -107,6 +107,7 @@ export interface VFSOptions<A extends Accessor = Accessor> {
  * - `readTree` lists every entry and its metadata below a directory.
  * - `searchFiles` finds possible content matches below a directory.
  * - `readMany` fetches bytes for paths the command already knows.
+ * - `walkTree` streams `readTree`'s rows in a walk's order.
  *
  * A method marked `@vfsCall` is also reachable by name through the
  * dispatcher. Overrides inherit the mark. An operation with no available
@@ -517,6 +518,21 @@ export class BaseVFS<A extends Accessor = Accessor> {
   @vfsCall({ effect: Effect.READ, target: Target.DIR, subtree: true })
   readTree(path: PathSpec, _handed?: Handed): Promise<Map<string, FileStat> | null> {
     return Promise.reject(enotsup(this.name, 'readTree', path))
+  }
+
+  /**
+   * Stream a subtree as `readTree` lists it, without reading file
+   * contents, as the listing goes: `readTree`'s rows, keyed below `path`, a
+   * batch at a time in the order a walk visits them (a directory's names
+   * sorted, a directory's own entries right after it: `walkKey` in
+   * core/object_store/readdir), so a walk that stops early (`find | head`,
+   * `-quit`) lists no further. Return null to leave the walk to `readTree`
+   * and `readdir`. `find` takes this for an expression that reads no more
+   * than names, types and paths. Mirrors Python's `walk_tree`.
+   */
+  @vfsCall({ effect: Effect.READ, target: Target.DIR, subtree: true })
+  walkTree(path: PathSpec, _handed?: Handed): BatchStream<[string, FileStat][]> {
+    return Promise.reject(enotsup(this.name, 'walkTree', path))
   }
 
   /**

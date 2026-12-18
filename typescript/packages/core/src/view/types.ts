@@ -115,6 +115,10 @@ export interface MountView {
   // asking the backend first, so the bytes may be older than a stat taken
   // beside the read.
   keepsBodies?(path: string): boolean
+  // Whether the mount serving a path pins it to an older version (a
+  // restore's revisions), so the length its stat gives need not be the
+  // bytes its read serves.
+  pinned?(path: string): boolean
 }
 
 // The session-plane facts a command may consult, as one injected object.

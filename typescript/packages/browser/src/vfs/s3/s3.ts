@@ -32,6 +32,12 @@ export class S3VFS extends CoreS3VFS {
   // stat and read both stamp the ETag, so the gate compares like with
   // like. Inherited by every S3AliasVFS provider.
   override readonly readRevalidatable: boolean = true
+  /**
+   * Not through presigned URLs: a presigned GET carries no Range, so a window
+   * would download everything before it; there the dispatcher reads the object
+   * once and cuts each window from that read.
+   */
+  override readonly readsRanges: boolean = true
   readonly config: S3Config
   override readonly accessor: S3Accessor
 
@@ -48,6 +54,7 @@ export class S3VFS extends CoreS3VFS {
     }
     this.config = cfg
     this.accessor = new S3Accessor(this.config)
+    this.readsRanges = cfg.presignedUrlProvider === undefined
   }
 
   // Without this, two mounts of one bucket at different prefixes are two

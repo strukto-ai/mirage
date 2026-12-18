@@ -14,6 +14,8 @@
 
 import type { IndexCacheStore } from '../../cache/index/store.ts'
 import { entryOrWarm } from '../../cache/index/warm.ts'
+import { walkKey } from '../../core/object_store/readdir.ts'
+import { closeQuietly } from '../../io/stream.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { DirListing, FileStat, FileType, type PathSpec } from '../../types.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
@@ -163,4 +165,52 @@ export async function keepTree(
       else await index.refillDir(folder, rows, refill)
     }
   }
+}
+
+/**
+ * A subtree read the index keeps, handed on as `walkTree` hands on a listing:
+ * in a walk's order, the directory's own row left out. Mirrors Python's
+ * `stored_walk`.
+ */
+export function storedWalk(
+  tree: ReadonlyMap<string, FileStat>,
+): AsyncIterable<[string, FileStat][]> {
+  const rows = [...tree]
+    .filter(([rel]) => rel !== '')
+    .sort(([a], [b]) => compareCodePoints(walkKey(a), walkKey(b)))
+  const batches = rows.length > 0 ? [rows] : []
+  return {
+    [Symbol.asyncIterator]: () => {
+      const left = batches[Symbol.iterator]()
+      return { next: () => Promise.resolve(left.next()) }
+    },
+  }
+}
+
+/**
+ * A streamed subtree read handed on as it comes, and kept as the listings it
+ * proves (`keepTree`) once its backend vouched for it as a whole read: its last
+ * row is the directory's own, under `''`, as a `readTree` answer names it.
+ * `refill` is the index's refill token, taken before the read began. Mirrors
+ * Python's `kept_walk`.
+ */
+export async function* keptWalk(
+  index: IndexCacheStore,
+  key: string,
+  batches: AsyncIterable<[string, FileStat][]>,
+  refill: string | null = null,
+): AsyncGenerator<[string, FileStat][]> {
+  const seen = new Map<string, FileStat>()
+  const iterator = batches[Symbol.asyncIterator]()
+  try {
+    for (;;) {
+      const step = await iterator.next()
+      if (step.done === true) break
+      for (const [rel, row] of step.value) seen.set(rel, row)
+      yield step.value
+    }
+  } finally {
+    await closeQuietly(iterator)
+  }
+  if (seen.has('')) await keepTree(index, key, seen, refill)
 }

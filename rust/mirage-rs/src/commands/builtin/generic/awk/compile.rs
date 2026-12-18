@@ -138,6 +138,9 @@ pub(super) struct Code {
     pub(super) ranges: usize,
     /// Whether any rule but BEGIN needs the input.
     pub(super) reads_input: bool,
+    /// The last record any rule can act on (`stop_after`); none when no
+    /// such bound holds.
+    pub(super) stop_after: Option<f64>,
     pub(super) main_pc: usize,
     pub(super) record_done_pc: usize,
     pub(super) end_pc: usize,
@@ -851,9 +854,253 @@ pub(super) fn compile(program: &Program) -> Code {
             .rules
             .iter()
             .any(|rule| rule.kind != RuleKind::Begin),
+        stop_after: stop_after(program),
         main_pc,
         record_done_pc,
         end_pc,
         finish_pc,
+    }
+}
+
+/// The last record any rule can act on, where every rule but BEGIN is a
+/// pattern an `NR` comparison bounds (`NR<=2`, `NR==5`, `NR>=3 && NR<4`)
+/// and nothing past BEGIN moves `NR`, sets `FS` or `RS` (which split and
+/// read the records past it, where a bad one fails the run), reads input
+/// itself, or touches the operands: past it nothing prints, so a run on a
+/// last file operand may stop there (`Vm::past_last_print`); none for any
+/// other program, END's included.
+fn stop_after(program: &Program) -> Option<f64> {
+    let mut bound: Option<f64> = None;
+    for rule in &program.rules {
+        match rule.kind {
+            RuleKind::Begin => {}
+            RuleKind::Pattern => {
+                let pattern = rule.pattern.as_ref()?;
+                if !expr_stays(pattern, true) {
+                    return None;
+                }
+                let limit = upper_bound(pattern)?;
+                bound = Some(bound.map_or(limit, |seen| seen.max(limit)));
+            }
+            _ => return None,
+        }
+        if !rule.action.as_ref().is_none_or(|body| {
+            body.iter()
+                .all(|stmt| stays(stmt, rule.kind != RuleKind::Begin))
+        }) {
+            return None;
+        }
+    }
+    if !program
+        .functions
+        .iter()
+        .all(|function| function.body.iter().all(|stmt| stays(stmt, true)))
+    {
+        return None;
+    }
+    bound
+}
+
+/// The largest `NR` a pattern holds for, where past it the pattern is
+/// false and what its evaluation still runs shows nothing (`pure`). The
+/// parser chains operators flat, each step applied to what the chain
+/// holds so far, so the bound is folded the same way: a comparison of
+/// `NR` and a number opens it, `&&` keeps the bound it has, and takes its
+/// right side's (the lesser, where both have one) just where the chain
+/// before it is `pure`, since that part still runs on every record the
+/// chain's own bound lets through (`emit() && NR<=2` prints on each, and
+/// `NR<=5 && emit() && NR<=2` on the first five); `||` keeps the greater
+/// where both have one, and any other step leaves none.
+fn upper_bound(pattern: &Expr) -> Option<f64> {
+    let Expr::Chain(first, steps) = pattern else {
+        return None;
+    };
+    let mut steps = steps.iter().peekable();
+    let mut clean = pure(first);
+    let mut bound = match steps.peek() {
+        Some(Infix::Compare(op, right)) => {
+            let held = match (first.as_ref(), right) {
+                (Expr::Var(name), Expr::Num(k)) if name == b"NR" => below(*op, *k),
+                (Expr::Num(k), Expr::Var(name)) if name == b"NR" => below(flipped(*op), *k),
+                _ => None,
+            };
+            clean = clean && pure(right);
+            steps.next();
+            held
+        }
+        _ => upper_bound(first),
+    };
+    for step in steps {
+        bound = match step {
+            Infix::Logical(true, right) => match (bound, upper_bound(right)) {
+                (Some(left), Some(right)) if clean => Some(left.min(right)),
+                (Some(left), _) => Some(left),
+                (None, Some(right)) if clean => Some(right),
+                _ => None,
+            },
+            Infix::Logical(false, right) => match (bound, upper_bound(right)) {
+                (Some(left), Some(right)) => Some(left.max(right)),
+                _ => None,
+            },
+            _ => return None,
+        };
+        clean = clean && step_pure(step);
+    }
+    bound
+}
+
+/// Whether evaluating an expression shows nothing, so a run may skip it:
+/// it prints nothing, fails on nothing and changes nothing. A call,
+/// assignment, `getline` or array element (which naming makes) may do
+/// any of those, as may a division by anything but a nonzero number, a
+/// dynamic regex, a field but `$0` and `NF` (which split the record by
+/// `FS`, where an `FS` an operand set to a bad regex fails the run), and
+/// every builtin but `index`, `int`, `length`, `substr`, `tolower` and
+/// `toupper`.
+fn pure(expr: &Expr) -> bool {
+    match expr {
+        Expr::Num(_) | Expr::Str(_) | Expr::Regex(_) => true,
+        Expr::Var(name) => name != b"NF",
+        Expr::Field(inner) => matches!(inner.as_ref(), Expr::Num(n) if *n == 0.0),
+        Expr::Unary(_, inner) | Expr::Not(inner) => pure(inner),
+        Expr::Chain(first, steps) => pure(first) && steps.iter().all(step_pure),
+        Expr::Builtin(name, args) => {
+            matches!(
+                *name,
+                b"index" | b"int" | b"length" | b"substr" | b"tolower" | b"toupper"
+            ) && args.iter().all(pure)
+        }
+        Expr::In(keys, _) => keys.iter().all(pure),
+        Expr::Index(..)
+        | Expr::Assign(..)
+        | Expr::IncDec(..)
+        | Expr::Call(..)
+        | Expr::Getline(..) => false,
+    }
+}
+
+/// `pure` for one step of an operator chain.
+fn step_pure(step: &Infix) -> bool {
+    match step {
+        Infix::Arith(op, right) => {
+            pure(right)
+                && (!matches!(op, b'/' | b'%') || matches!(right, Expr::Num(n) if *n != 0.0))
+        }
+        Infix::Concat(right) | Infix::Compare(_, right) | Infix::Logical(_, right) => pure(right),
+        Infix::Match(_, right) => matches!(right, Expr::Regex(_)),
+        Infix::Cond(then, other) => pure(then) && pure(other),
+        Infix::In(_) => true,
+    }
+}
+
+/// The largest `NR` that `NR op k` holds for, where none past it does;
+/// none from 2^53 on, where `NR`, counted in doubles, no longer grows a
+/// record at a time, so every record after it holds too.
+fn below(op: Cmp, k: f64) -> Option<f64> {
+    if !k.is_finite() {
+        return None;
+    }
+    let bound = match op {
+        Cmp::Lt => k.ceil() - 1.0,
+        Cmp::Le | Cmp::Eq => k.floor(),
+        _ => return None,
+    };
+    (bound + 1.0 > bound).then_some(bound)
+}
+
+/// `k op NR` as `NR op k` reads.
+fn flipped(op: Cmp) -> Cmp {
+    match op {
+        Cmp::Lt => Cmp::Gt,
+        Cmp::Le => Cmp::Ge,
+        Cmp::Gt => Cmp::Lt,
+        Cmp::Ge => Cmp::Le,
+        other => other,
+    }
+}
+
+/// Whether `NR` or `FNR` is what an expression names, as a target moves.
+fn counts_records(expr: &Expr) -> bool {
+    matches!(expr, Expr::Var(name) if name == b"NR" || name == b"FNR")
+}
+
+/// Whether an expression names `FS` or `RS`, which decide how the records
+/// after this one are split and read.
+fn splits_records(expr: &Expr) -> bool {
+    matches!(expr, Expr::Var(name) if name == b"FS" || name == b"RS")
+}
+
+/// Whether a statement leaves the record count, the input and the
+/// operands as they are: it reads no input itself (`getline`), moves no
+/// `NR` or `FNR`, and touches no `ARGV` or `ARGC`; and, where it runs
+/// while records are read (`reading`, past BEGIN), sets no `FS` or `RS`.
+fn stays(stmt: &Stmt, reading: bool) -> bool {
+    let each = |stmt: &Stmt| stays(stmt, reading);
+    let expr = |expr: &Expr| expr_stays(expr, reading);
+    match stmt {
+        Stmt::Block(body) => body.iter().all(each),
+        Stmt::Expr(value) => expr(value),
+        Stmt::Print(_, args, redirect) => {
+            args.iter().all(expr) && redirect.as_ref().is_none_or(|(_, to)| expr(to))
+        }
+        Stmt::If(cond, then, other) => {
+            expr(cond) && each(then) && other.as_deref().is_none_or(each)
+        }
+        Stmt::While(cond, body) | Stmt::Do(body, cond) => expr(cond) && each(body),
+        Stmt::For(init, cond, step, body) => {
+            init.as_deref().is_none_or(each)
+                && cond.as_ref().is_none_or(expr)
+                && step.as_deref().is_none_or(each)
+                && each(body)
+        }
+        Stmt::ForIn(var, array, body) => {
+            !matches!(var.as_slice(), b"NR" | b"FNR")
+                && !(reading && matches!(var.as_slice(), b"FS" | b"RS"))
+                && array != b"ARGV"
+                && each(body)
+        }
+        Stmt::Next | Stmt::NextFile | Stmt::Break | Stmt::Continue => true,
+        Stmt::Exit(value) | Stmt::Return(value) => value.as_ref().is_none_or(expr),
+        Stmt::Delete(array, keys) => {
+            array != b"ARGV" && keys.as_ref().is_none_or(|keys| keys.iter().all(expr))
+        }
+    }
+}
+
+/// `stays` for an expression.
+fn expr_stays(expr: &Expr, reading: bool) -> bool {
+    let each = |expr: &Expr| expr_stays(expr, reading);
+    let moves = |target: &Expr| counts_records(target) || (reading && splits_records(target));
+    match expr {
+        Expr::Num(_) | Expr::Str(_) | Expr::Regex(_) => true,
+        Expr::Var(name) => name != b"ARGV" && name != b"ARGC",
+        Expr::Field(inner) | Expr::Unary(_, inner) | Expr::Not(inner) => each(inner),
+        Expr::Index(array, keys) => array != b"ARGV" && keys.iter().all(each),
+        Expr::Assign(target, _, value) => !moves(target) && each(target) && each(value),
+        Expr::Chain(first, steps) => {
+            each(first) && steps.iter().all(|step| step_stays(step, reading))
+        }
+        Expr::IncDec(_, _, target) => !moves(target) && each(target),
+        Expr::Call(_, args) => args.iter().all(each),
+        Expr::Builtin(name, args) => {
+            let sets = matches!(*name, b"sub" | b"gsub") && args.get(2).is_some_and(moves);
+            !sets && args.iter().all(each)
+        }
+        Expr::In(keys, array) => array != b"ARGV" && keys.iter().all(each),
+        Expr::Getline(..) => false,
+    }
+}
+
+/// `stays` for one step of an operator chain.
+fn step_stays(step: &Infix, reading: bool) -> bool {
+    let each = |expr: &Expr| expr_stays(expr, reading);
+    match step {
+        Infix::Arith(_, right)
+        | Infix::Concat(right)
+        | Infix::Compare(_, right)
+        | Infix::Match(_, right)
+        | Infix::Logical(_, right) => each(right),
+        Infix::Cond(then, other) => each(then) && each(other),
+        Infix::In(array) => array != b"ARGV",
     }
 }

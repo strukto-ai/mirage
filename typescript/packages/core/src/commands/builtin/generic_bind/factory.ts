@@ -57,7 +57,7 @@ export function rechunked(
   if (stdin instanceof SharedInput && stdin.directory !== null) return stdin.directory
   const pieces = chunks(stdin, signal, split)
   if (stdin instanceof SharedInput && stdin.fstat !== null) {
-    return new SizedInput(pieces, stdin.fstat, stdin.path)
+    return new SizedInput(pieces, stdin.fstat, stdin.path, stdin)
   }
   return pieces
 }

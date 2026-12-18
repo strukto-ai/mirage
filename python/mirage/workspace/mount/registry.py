@@ -1404,6 +1404,7 @@ class MountRegistry:
                 keeps_listings=m.index_store.ttl > 0,
                 keeps_bodies=m.caches_reads
                 and m.read.policy is ReadPolicy.BOUNDED,
+                pinned=m.revisions.__contains__,
             )
             for m in self._mounts
         ]

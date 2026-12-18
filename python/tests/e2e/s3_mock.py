@@ -124,6 +124,24 @@ def _slice_range(data: bytes, range_spec: str) -> bytes:
     return data[start : end + 1]
 
 
+def _content_range(data: bytes, range_spec: str) -> str | None:
+    """The Content-Range S3 answers a ranged GET with: the bytes sent and
+    the object's size, ``*`` for a range that lies past the end.
+
+    Args:
+        data (bytes): the whole object.
+        range_spec (str): the request's Range header.
+    """
+    if not range_spec.startswith("bytes="):
+        return None
+    bounds = range_spec.removeprefix("bytes=").split("-", 1)
+    start = int(bounds[0]) if bounds[0] else 0
+    end = min(int(bounds[1]) if bounds[1] else len(data) - 1, len(data) - 1)
+    if start > end:
+        return f"bytes */{len(data)}"
+    return f"bytes {start}-{end}/{len(data)}"
+
+
 class _MultiBucketPaginator:
     def __init__(
         self,
@@ -166,6 +184,9 @@ class MultiBucketS3Client:
         # NOT the MD5 of the content.
         self.etag_suffix = etag_suffix
         self.calls: Counter[str] = Counter()
+        # Reads opened: a GET with no Range or one from byte 0, the first
+        # window of a streamed read.
+        self.opened = 0
         # Per (method, bucket): every request, listings included.
         self.bucket_calls: Counter[tuple[str, str]] = Counter()
         # Keys DeleteObjects refuses, reported under "Errors" in a 200.
@@ -253,9 +274,12 @@ class MultiBucketS3Client:
         Key: str,
         Range: str | None = None,
         VersionId: str | None = None,
+        IfMatch: str | None = None,
     ) -> dict:
         self.calls["get_object"] += 1
         self.bucket_calls["get_object", Bucket] += 1
+        if Range is None or Range.startswith("bytes=0-"):
+            self.opened += 1
         await self._enter("get_object", Key, {})
         vid_for_resp = self._track(Bucket, Key)
         if VersionId is not None:
@@ -271,10 +295,16 @@ class MultiBucketS3Client:
             if Key not in objects:
                 raise _mock_s3_error("NoSuchKey")
             data = objects[Key]
+        self._require(data, IfMatch)
         etag = self._etag(data)
+        resp: dict = {"ETag": f'"{etag}"'}
         if Range is not None:
+            spelled = _content_range(data, Range)
             data = _slice_range(data, Range)
-        resp: dict = {"Body": _AsyncMockBody(data), "ETag": f'"{etag}"'}
+            if spelled is not None:
+                resp["ContentRange"] = spelled
+                resp["ResponseMetadata"] = {"HTTPStatusCode": 206}
+        resp["Body"] = _AsyncMockBody(data)
         if vid_for_resp is not None:
             resp["VersionId"] = vid_for_resp
         return resp

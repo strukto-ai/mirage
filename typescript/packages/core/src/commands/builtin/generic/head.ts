@@ -171,44 +171,37 @@ async function* headMulti(
   io: IOResult,
   signal?: AbortSignal,
 ): AsyncIterable<Uint8Array> {
-  const said = operandLines(paths, unread)
   let printed = false
-  try {
-    for (const [i, p] of paths.entries()) {
-      if (typeof p === 'string') {
-        await say(io, p)
-        said.delete(i)
+  for (const p of paths) {
+    if (typeof p === 'string') {
+      await say(io, p)
+      continue
+    }
+    // A directory opened: its header prints, then its read fails.
+    const body = unread.has(p.rawPath)
+      ? null
+      : headStream(stream(p), lines, bytesMode, zeroTerminated, signal)
+    try {
+      // The first pull opens the file, and `stream` names in `refused` one
+      // whose open it refused, which prints no header, as GNU opens a file
+      // before it heads it.
+      const first = await body?.next()
+      if (showHeaders && !refused.has(p.virtual)) {
+        yield operandHeader(p, printed)
+        printed = true
+      }
+      if (body === null) {
+        await say(io, unread.get(p.rawPath) ?? '')
         continue
       }
-      // A directory opened: its header prints, then its read fails.
-      const body = unread.has(p.rawPath)
-        ? null
-        : headStream(stream(p), lines, bytesMode, zeroTerminated, signal)
-      try {
-        // The first pull opens the file, and `stream` names in `refused` one
-        // whose open it refused, which prints no header, as GNU opens a file
-        // before it heads it.
-        const first = await body?.next()
-        if (showHeaders && !refused.has(p.virtual)) {
-          yield operandHeader(p, printed)
-          printed = true
-        }
-        if (body === null) {
-          await say(io, unread.get(p.rawPath) ?? '')
-          said.delete(i)
-          continue
-        }
-        if (first === undefined || first.done === true) continue
-        yield first.value
-        for (let next = await body.next(); next.done !== true; next = await body.next()) {
-          yield next.value
-        }
-      } finally {
-        await closeQuietly(body)
+      if (first === undefined || first.done === true) continue
+      yield first.value
+      for (let next = await body.next(); next.done !== true; next = await body.next()) {
+        yield next.value
       }
+    } finally {
+      await closeQuietly(body)
     }
-  } finally {
-    if (said.size > 0) await say(io, [...said.values()].join(''))
   }
 }
 

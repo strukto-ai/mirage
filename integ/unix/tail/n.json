@@ -155,10 +155,10 @@
     {
       "id": "tail_backwards_window_unterminated_suffix",
       "seq": 17010002,
-      "command": "printf '%17000s' x > /data/stream_tail; printf '\\nlast' >> /data/stream_tail; tail -n 1 /data/stream_tail; echo; tail -n 2 /data/stream_tail | wc -c; tail -c 4 /data/stream_tail; echo; rm /data/stream_tail",
+      "command": "printf '%17000s' x > /data/stream_tail; printf '\\nlast' >> /data/stream_tail; tail -n 1 /data/stream_tail; echo; tail -n 2 /data/stream_tail | wc -c; tail -c 4 /data/stream_tail; echo; { tail -n 1; echo '|cat:'; cat; } < /data/stream_tail; seq 30000 > /data/tail_win; seq 10 > /data/tail_ten; { tail -n 2; echo cat:; cat; } < /data/tail_win; { head -n 1 > /dev/null; tail -n 3; } < /data/tail_ten; { head -n 9 > /dev/null; tail -n 3; } < /data/tail_ten; { head -c 2 > /dev/null; tail -c 4; echo '|'; cat; } < /data/tail_ten; { head -c 2 > /dev/null; tail -c +3; echo '|'; cat; } < /data/tail_ten; { head -n 2 > /dev/null; tail -n +7; echo cat:; cat; } < /data/tail_ten; tail -n 2 - < /data/tail_win; tail -n 1 /data/tail_ten - < /data/tail_win; tail -n 2 < /data/no_nl.txt; echo '|'; tail -c 30 < /data/tail_win | od -c | head -n 2; rm /data/tail_win /data/tail_ten; rm /data/stream_tail",
       "expect": {
         "exit": 0,
-        "stdout": "last\n17005\nlast\n",
+        "stdout": "last\n17005\nlast\nlast|cat:\n29999\n30000\ncat:\n8\n9\n10\n10\n\n10\n|\n3\n4\n5\n6\n7\n8\n9\n10\n|\n9\n10\ncat:\n29999\n30000\n==> /data/tail_ten <==\n10\n\n==> standard input <==\n30000\nno trailing newline|\n0000000   2   9   9   9   6  \\n   2   9   9   9   7  \\n   2   9   9   9\n0000020   8  \\n   2   9   9   9   9  \\n   3   0   0   0   0  \\n\n",
         "stderr": ""
       },
       "targets": [
@@ -186,6 +186,39 @@
         "gdrive-folder",
         "box"
       ]
+    },
+    {
+      "id": "tail_follows_a_redirected_file_the_line_moves",
+      "seq": 17010003,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'old\\n' > /data/tail_f; { read -N1 x; mv /data/tail_f /data/tail_moved; printf 'new\\n' > /data/tail_f; tail -c3; } < /data/tail_f; { read -N1 x; rm /data/tail_f; tail -c3; } < /data/tail_f; printf 'other\\n' > /data/tail_g; { read -N1 x; mv /data/tail_g /data/tail_moved; tail -n1; } < /data/tail_moved; rm /data/tail_moved",
+      "expect": {
+        "exit": 0,
+        "stdout": "ld\new\nld\n",
+        "stderr": ""
+      }
     }
   ]
 }

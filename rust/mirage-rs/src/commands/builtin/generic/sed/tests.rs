@@ -1628,3 +1628,90 @@ fn a_byte_y_names_twice_takes_the_last() {
     );
     assert_eq!(run.out, "a\n");
 }
+
+/// A file of `count` numbered lines, and its text.
+fn numbered(count: usize) -> String {
+    (1..=count).map(|n| format!("line {n}\n")).collect()
+}
+
+/// A sed run over files, the host sending at most `chunk` bytes a read,
+/// with the bytes it sent.
+fn sent_run(script: &str, operands: &[&str], files: &[(&str, &str)]) -> (Run, usize) {
+    let config =
+        json!({"pieces": expressions(&[script]), "inputs": operands, "quiet": true, "cwd": "/"});
+    let mut host = Host::with(files, "");
+    host.chunk = Some(64);
+    let mut stream = super::open(config.to_string().as_bytes()).expect("opens");
+    let status = host.drive(stream.as_mut());
+    let sent = host.sent;
+    let run = Run {
+        out: String::from_utf8_lossy(&host.out).into_owned(),
+        err: String::from_utf8_lossy(&host.err).into_owned(),
+        status,
+        files: host.files,
+        links: host.links,
+        stdin: String::from_utf8_lossy(&host.stdin).into_owned(),
+        drains: host.drains,
+    };
+    (run, sent)
+}
+
+#[test]
+fn a_print_range_stops_reading_its_last_file_once_past_the_range() {
+    // GNU reads on to the end, where nothing more prints: the answer is
+    // the same, and the rest of the file goes unread.
+    let body = numbered(10_000);
+    let (run, sent) = sent_run("2,3p", &["/f"], &[("/f", &body)]);
+    assert_eq!(
+        (run.out.as_str(), run.err.as_str(), run.status),
+        ("line 2\nline 3\n", "", 0)
+    );
+    assert!(sent < 1024, "sent {sent} of {}", body.len());
+    let (run, sent) = sent_run("5p", &["/f"], &[("/f", &body)]);
+    assert_eq!(run.out, "line 5\n");
+    assert!(sent < 1024, "sent {sent}");
+}
+
+#[test]
+fn a_print_range_reads_a_named_pipe_through() {
+    // A named pipe a disk serves stats as a file of length zero: let go of
+    // early, its writer would meet a closed reader where GNU's sed reads it
+    // to its end, so sed reads it through.
+    let body = numbered(10_000);
+    let config =
+        json!({"pieces": expressions(&["2,3p"]), "inputs": ["/p"], "quiet": true, "cwd": "/"});
+    let mut host = Host::with(&[("/p", &body)], "");
+    host.chunk = Some(64);
+    host.pipes.push("/p".to_string());
+    let mut stream = super::open(config.to_string().as_bytes()).expect("opens");
+    let status = host.drive(stream.as_mut());
+    assert_eq!(
+        (String::from_utf8_lossy(&host.out).as_ref(), status),
+        ("line 2\nline 3\n", 0)
+    );
+    assert_eq!(host.sent, body.len());
+}
+
+#[test]
+fn a_print_range_still_opens_the_files_after_the_one_it_ends_in() {
+    // A later operand is opened as GNU's sed opens it, so a missing one is
+    // still named and fails the run; only the last file stops early.
+    let body = numbered(100);
+    let (run, _) = sent_run("1,2p", &["/f", "/nosuch"], &[("/f", &body)]);
+    assert_eq!(run.out, "line 1\nline 2\n");
+    assert!(run.err.contains("can't read /nosuch"), "{}", run.err);
+    assert_eq!(run.status, 2);
+}
+
+#[test]
+fn a_print_range_reads_standard_input_through() {
+    // Standard input is shared: what sed reads of it the next command does
+    // not, so a pipe's writer is never cut short.
+    let body = numbered(100);
+    let run = run_host(
+        json!({"pieces": expressions(&["1,2p"]), "quiet": true, "cwd": "/"}),
+        Host::with(&[], &body),
+    );
+    assert_eq!(run.out, "line 1\nline 2\n");
+    assert_eq!(run.stdin, "");
+}

@@ -21,7 +21,7 @@ import * as kp from '../../utils/key_prefix.ts'
 import { rawPathOf } from '../../utils/key_prefix.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
-import type { ObjectStoreDriver, ReaddirFn, TreeFn } from './driver.ts'
+import type { ObjectStoreDriver, ReaddirFn, TreeFn, WalkFn } from './driver.ts'
 import { provesDirectory } from './stat.ts'
 import { getLogger } from '../../utils/log.ts'
 
@@ -230,5 +230,163 @@ export function makeTree<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>)
       new FileStat({ name: own.slice(own.lastIndexOf('/') + 1) || '/', type: FileType.DIRECTORY }),
     )
     return found
+  }
+}
+
+/**
+ * The key a walk's order sorts a subtree's entries by, a directory's names
+ * sorted and each directory's own entries right after it: the names with `/`
+ * before every other character. Mirrors Python's `walk_key`.
+ */
+export function walkKey(rel: string): string {
+  return rel.replaceAll('/', '\0')
+}
+
+/**
+ * The key a listing in code point order must reach before an entry takes its
+ * place in a walk's order: past every key that could still sort ahead of it
+ * once `/` sorts first (`a/` keys come after `a.txt` but walk before it), and,
+ * for a file, past every key it could prefix, which would make its name a
+ * directory, as a readdir lists it. Mirrors Python's `_settles_at`.
+ */
+function settlesAt(rel: string, isDir: boolean): string {
+  for (let at = 0; at < rel.length; at++) {
+    if ((rel[at] ?? '') < '/') return `${rel.slice(0, at)}0`
+  }
+  return isDir ? rel : `${rel}0`
+}
+
+/**
+ * Build `walkTree` over one driver: the recursive listing `readTree` takes,
+ * handed on as its pages arrive, in a walk's order (`walkKey`), a batch at a
+ * time, so a walk that stops early lists no further. Rows are `readTree`'s: a
+ * file as the listing gives it, a directory, a marker or a key prefix alike by
+ * its name. A name that is both a file and a prefix is the directory a readdir
+ * lists; a key with an empty segment names no entry, though the segments before
+ * it name directories, as a readdir lists them. A
+ * listing read to its end that holds neither, nor a file of no size, and names
+ * at least the directory's marker ends with the directory's own row under
+ * `''`, as `readTree` answers it: that row vouches for the walk as a whole
+ * read, which the mount keeps. Mirrors Python's `make_walk`.
+ */
+export function makeWalk<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>): WalkFn<A> {
+  return async function* walk(accessor, path) {
+    const kpfx = driver.keyPrefixOf(accessor)
+    const stem = rstripSlash(kp.apply(kpfx, path.mountPath))
+    const prefix = kp.applyDir(kpfx, path.mountPath)
+    const dirs = new Set<string>()
+    const files = new Map<string, FileStat>()
+    const held: [order: string, settles: string, placed: number, rel: string, row: FileStat][] = []
+    let placed = 0
+    let listed = false
+    let whole = true
+    const earlier = (i: number, j: number): boolean => {
+      const a = held[i]
+      const b = held[j]
+      if (a === undefined || b === undefined) return false
+      const order = compareCodePoints(a[0], b[0])
+      if (order !== 0) return order < 0
+      const settles = compareCodePoints(a[1], b[1])
+      return settles !== 0 ? settles < 0 : a[2] < b[2]
+    }
+    const swap = (i: number, j: number): void => {
+      const a = held[i]
+      const b = held[j]
+      if (a === undefined || b === undefined) return
+      held[i] = b
+      held[j] = a
+    }
+    const place = (rel: string, row: FileStat, isDir: boolean): void => {
+      held.push([walkKey(rel), settlesAt(rel, isDir), placed++, rel, row])
+      for (let at = held.length - 1; at > 0 && earlier(at, (at - 1) >> 1); at = (at - 1) >> 1) {
+        swap(at, (at - 1) >> 1)
+      }
+    }
+    const take = (): void => {
+      const last = held.pop()
+      if (last === undefined || held.length === 0) return
+      held[0] = last
+      for (let at = 0; ;) {
+        const left = 2 * at + 1
+        let least = at
+        if (left < held.length && earlier(left, least)) least = left
+        if (left + 1 < held.length && earlier(left + 1, least)) least = left + 1
+        if (least === at) return
+        swap(at, least)
+        at = least
+      }
+    }
+    const directory = (rel: string): void => {
+      if (dirs.has(rel)) return
+      if (files.delete(rel)) whole = false
+      dirs.add(rel)
+      const name = rel.slice(rel.lastIndexOf('/') + 1)
+      place(rel, new FileStat({ name, type: FileType.DIRECTORY }), true)
+    }
+    const settled = (reached: string | null): [string, FileStat][] => {
+      const out: [string, FileStat][] = []
+      for (
+        let top = held[0];
+        top !== undefined && (reached === null || compareCodePoints(top[1], reached) <= 0);
+        top = held[0]
+      ) {
+        take()
+        const [, , , rel, row] = top
+        if (row.type === FileType.FILE && files.get(rel) !== row) continue
+        files.delete(rel)
+        out.push([rel, row])
+      }
+      return out
+    }
+    const { conn, close } = await driver.connect(accessor)
+    try {
+      for await (const entry of driver.listSubtree(conn, stem)) {
+        if (!entry.key.startsWith(prefix)) continue
+        listed = true
+        const key = entry.key.slice(prefix.length)
+        const rel = rstripSlash(key)
+        const parts = rel.split('/')
+        if (rel === '') continue
+        if (parts.includes('')) {
+          whole = false
+          for (let depth = 1; depth <= parts.indexOf(''); depth++) {
+            directory(parts.slice(0, depth).join('/'))
+          }
+          const batch = settled(key)
+          if (batch.length > 0) yield batch
+          continue
+        }
+        for (let depth = 1; depth < parts.length; depth++) {
+          directory(parts.slice(0, depth).join('/'))
+        }
+        if (key.endsWith('/')) directory(rel)
+        else if (dirs.has(rel)) whole = false
+        else {
+          whole &&= entry.size !== undefined
+          const name = parts[parts.length - 1] ?? rel
+          const row = new FileStat({
+            name,
+            size: entry.size ?? null,
+            modified: entry.modified !== undefined && entry.modified !== '' ? entry.modified : null,
+            fingerprint: entry.fingerprint ?? null,
+            type: FileType.FILE,
+            content: contentTypeForPath(name),
+          })
+          files.set(rel, row)
+          place(rel, row, false)
+        }
+        const batch = settled(key)
+        if (batch.length > 0) yield batch
+      }
+    } finally {
+      await close()
+    }
+    const batch = settled(null)
+    if (batch.length > 0) yield batch
+    if (listed && whole) {
+      const own = rstripSlash(path.mountPath)
+      const name = own.slice(own.lastIndexOf('/') + 1) || '/'
+      yield [['', new FileStat({ name, type: FileType.DIRECTORY })]]
+    }
   }
 }

@@ -430,6 +430,17 @@ def tree_reads_stat(node: PredNode) -> bool:
     )
 
 
+def tree_deletes(node: PredNode) -> bool:
+    """Whether the expression holds a ``-delete``.
+
+    Args:
+        node (PredNode): the predicate tree.
+    """
+    return any(
+        isinstance(n, Action) and n.kind == "delete" for n in _nodes(node)
+    )
+
+
 def tree_reads_link(node: PredNode) -> bool:
     """Whether a test reads what is on the other side of a link
     (``-xtype``, and the access tests a live link answers through).
