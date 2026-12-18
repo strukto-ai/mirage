@@ -84,6 +84,10 @@ class MCPConfig(BaseModel):
         url (str | None): the server's streamable-HTTP endpoint.
         command (str | None): the program that serves MCP over stdio.
         args (list[str] | None): its arguments, each passed as one word.
+        cwd (str | None): the folder on the machine it starts in; None
+            for where the machine starts a command.
+        env (dict[str, SecretStr] | None): its environment, over the
+            machine's own ``env``.
         machine (str | None): the named machine that runs ``command``.
         headers (dict[str, SecretStr] | None): headers every request
             carries, such as a second key; auth wins over one of the same
@@ -107,6 +111,12 @@ class MCPConfig(BaseModel):
     runs."""
     args: list[str] | None = None
     """The command's arguments, each passed as one word."""
+    cwd: str | None = None
+    """The folder on the machine the command starts in; unset, it starts
+    where the machine starts a command."""
+    env: dict[str, SecretStr] | None = None
+    """The command's environment, such as its token, over the machine's
+    own `env`."""
     machine: str | None = None
     """The named machine that runs `command`, never the host."""
     headers: dict[str, SecretStr] | None = None
@@ -132,8 +142,15 @@ class MCPConfig(BaseModel):
         if (self.url is None) == (self.command is None):
             raise ValueError("set url or command, not both")
         if self.command is None:
-            if self.args is not None or self.machine is not None:
-                raise ValueError("args and machine go with a command")
+            if (self.args, self.cwd, self.env, self.machine) != (
+                None,
+                None,
+                None,
+                None,
+            ):
+                raise ValueError(
+                    "args, cwd, env and machine go with a command"
+                )
         else:
             if not self.command.strip():
                 raise ValueError("command must not be empty")
@@ -151,7 +168,7 @@ class MCPConfig(BaseModel):
 class MCPMountConfig(MCPConfig):
     """An MCP server mounted as files: the server, reached by its URL,
     and what the mount shows of it. A mount runs no command, so it takes
-    no ``command``, ``args`` or ``machine``.
+    no ``command``, ``args``, ``cwd``, ``env`` or ``machine``.
 
     Args:
         url (str): the server's streamable-HTTP endpoint.
@@ -164,6 +181,8 @@ class MCPMountConfig(MCPConfig):
     """The server's Streamable HTTP endpoint."""
     command: None = None
     args: None = None
+    cwd: None = None
+    env: None = None
     machine: None = None
     view: Literal["all", "skills"] = "all"
     """What the mount shows: `all`, the `resources/` and `skills/`

@@ -12,6 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   INVALID_PARAMS,
   INVALID_REQUEST,
@@ -381,6 +384,27 @@ describe('MCPAccessor with oauth', () => {
 })
 
 describe('a command a machine runs', () => {
+  it("starts in its cwd with its env over the machine's", async () => {
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), 'mcp-stdio-')))
+    const report =
+      'printf "%s\\n%s\\n%s\\n%s\\n" "$(pwd -P)" "$TOKEN" "$PLACE" "$BASE" >seen; exec "$0" "$@"'
+    const machine = new LocalMachine('box', null, { PLACE: 'machine', BASE: 'b' })
+    const config = parseConfigWithSchema(MCPConfig, {
+      command: '/bin/sh',
+      args: ['-c', report, STDIO_SERVER.command, ...STDIO_SERVER.args],
+      cwd: folder,
+      env: { TOKEN: 't-1', PLACE: 'server' },
+      machine: 'box',
+    })
+    try {
+      const source = await mcpSource(config, machine)
+      expect(source.tools.map((tool) => tool.name)).toEqual(['shout'])
+      expect(readFileSync(join(folder, 'seen'), 'utf8')).toBe(`${folder}\nt-1\nserver\nb\n`)
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+
   it('serves MCP over its stdin and stdout', async () => {
     const machine = new LocalMachine()
     const config = parseConfigWithSchema(MCPConfig, { ...STDIO_SERVER, machine: 'box' })

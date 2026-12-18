@@ -13,19 +13,32 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 
 from mirage.machine.types import MachinePipe
 
 
 class PipeTransportMixin(ABC):
     """A machine that holds a command's stdin and stdout open, byte for
-    byte: what a ``mount_type`` serves the workspace through."""
+    byte: what a ``mount_type`` serves the workspace through, and what
+    an MCP server's command speaks over."""
 
     @abstractmethod
-    async def open_pipe(self, command: str) -> MachinePipe:
+    async def open_pipe(
+        self,
+        command: str,
+        env: Mapping[str, str] | None = None,
+        cwd: str | None = None,
+    ) -> MachinePipe:
         """Start a command in the machine with its stdin and stdout held
-        open, for a ``mount_type``'s SFTP.
+        open, its environment and working directory set as the machine's
+        exec sets a run's.
 
         Args:
             command (str): the shell command.
+            env (Mapping[str, str] | None): the merged environment; None
+                for none.
+            cwd (str | None): the working directory, passed through
+                verbatim; None starts it where the machine starts a
+                command, as a ``mount_type``'s helper is.
         """

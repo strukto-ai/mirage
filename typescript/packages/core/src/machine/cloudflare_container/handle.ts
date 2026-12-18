@@ -438,10 +438,16 @@ export class ContainerMachine extends MachineHandle<ContainerConfig> implements 
     }
   }
 
-  async openPipe(command: string): Promise<MachinePipe> {
+  async openPipe(
+    command: string,
+    env: Record<string, string> = {},
+    cwd: string | null = null,
+  ): Promise<MachinePipe> {
     if (this.container === undefined) throw new Error(NO_CONTAINER)
+    const argv = ['/bin/sh', '-c', command]
+    const run = cwd === null ? argv : ['/bin/sh', '-c', EXEC_PRELUDE, 'sh', cwd, ...argv]
     const proc = piped(
-      await this.container.exec(['/bin/sh', '-c', command], PIPES).catch((error: unknown) => {
+      await this.container.exec(run, { env, ...PIPES }).catch((error: unknown) => {
         this.disconnected()
         throw stopped(error)
       }),

@@ -113,11 +113,23 @@ describe('an MCP server a machine runs', () => {
     ])
   })
 
+  it('takes the folder and the environment its command starts with', () => {
+    const config = parseConfigWithSchema(MCPConfig, {
+      command: 'server',
+      machine: 'box',
+      cwd: '/srv',
+      env: { TOKEN: 's3cr3t' },
+    })
+    expect([config.cwd, config.env]).toEqual(['/srv', { TOKEN: 's3cr3t' }])
+  })
+
   it.each([
     [{}, 'set url or command'],
     [{ url: 'http://x/mcp', command: 'server', machine: 'box' }, 'set url or command'],
     [{ url: 'http://x/mcp', machine: 'box' }, 'go with a command'],
     [{ url: 'http://x/mcp', args: ['-v'] }, 'go with a command'],
+    [{ url: 'http://x/mcp', cwd: '/srv' }, 'go with a command'],
+    [{ url: 'http://x/mcp', env: { A: '1' } }, 'go with a command'],
     [{ command: 'server' }, 'named machine'],
     [{ command: 'server', machine: ' ' }, 'named machine'],
     [{ command: ' ', machine: 'box' }, 'must not be empty'],
@@ -131,5 +143,14 @@ describe('an MCP server a machine runs', () => {
     expect(() =>
       parseConfigWithSchema(MCPMountConfig, { command: 'server', machine: 'box' }),
     ).toThrow(/"url"/)
+  })
+
+  it.each([
+    ['cwd', '/srv'],
+    ['env', { A: '1' }],
+  ])('takes no %s when mounted', (field, value) => {
+    expect(() =>
+      parseConfigWithSchema(MCPMountConfig, { url: 'http://x/mcp', [field]: value }),
+    ).toThrow(field)
   })
 })

@@ -16,7 +16,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { materialize, type ByteSource } from '@struktoai/mirage-core/io/types'
-import { wrapLine } from '@struktoai/mirage-core/machine/constants'
+import { pipeLine, wrapLine } from '@struktoai/mirage-core/machine/constants'
 import { ConnectionLostError } from '@struktoai/mirage-core/machine/errors'
 import { buildMachine } from '@struktoai/mirage-core/machine/registry'
 import type { OutputFn, RunAnswer, RunResult } from '@struktoai/mirage-core/runtime/types'
@@ -334,6 +334,28 @@ describe.skipIf(process.platform === 'win32')('KubernetesMachine pipe', () => {
         'cat 2>/dev/null | { (exec sshfs x y); kill "$$"; }',
         '',
       ])
+    } finally {
+      process.env.PATH = path
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('runs its command in its cwd with its env', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'fake-kubectl-'))
+    const fake = join(dir, 'kubectl')
+    await writeFile(fake, `#!/bin/sh\nprintf '%s\\n' "$@" > "$0.args"\nexec cat\n`, { mode: 0o755 })
+    const path = process.env.PATH
+    process.env.PATH = `${dir}:${path ?? ''}`
+    try {
+      const machine = new KubernetesMachine('box', { pod: 'p' })
+      const pipe = await machine.openPipe('exec server', { TOKEN: 't' }, '/srv')
+      pipe.writer.end()
+      for await (const chunk of pipe.reader) void chunk
+      await pipe.stop()
+      const line = pipeLine('exec server', { TOKEN: 't' }, '/srv')
+      expect((await readFile(`${fake}.args`, 'utf8')).split('\n').at(-2)).toBe(
+        `cat 2>/dev/null | { (${line}); kill "$$"; }`,
+      )
     } finally {
       process.env.PATH = path
       await rm(dir, { recursive: true, force: true })

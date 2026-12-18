@@ -802,7 +802,9 @@ def decode_output(text: str) -> bytes:
     return bytes(out)
 
 
-def wrap_line(argv: Sequence[str], env: Mapping[str, str], cwd: str) -> str:
+def wrap_line(
+    argv: Sequence[str], env: Mapping[str, str], cwd: str | None
+) -> str:
     """The command line for a machine whose exec takes one (ssh, e2b,
     daytona): cwd, env, then the argv.
 
@@ -820,19 +822,44 @@ def wrap_line(argv: Sequence[str], env: Mapping[str, str], cwd: str) -> str:
     Args:
         argv (Sequence[str]): the program and its arguments.
         env (Mapping[str, str]): the merged environment.
-        cwd (str): the working directory, passed through verbatim.
+        cwd (str | None): the working directory, passed through
+            verbatim; None keeps the one the exec starts in.
     """
-    parts = [
-        "/bin/sh",
-        "-c",
-        single_quote(EXEC_PRELUDE),
-        "sh",
-        single_quote(cwd),
-    ]
+    parts = (
+        []
+        if cwd is None
+        else [
+            "/bin/sh",
+            "-c",
+            single_quote(EXEC_PRELUDE),
+            "sh",
+            single_quote(cwd),
+        ]
+    )
     parts += ["env"]
     parts += [single_quote(f"{key}={value}") for key, value in env.items()]
     parts += [single_quote(word) for word in argv]
     return " ".join(parts)
+
+
+def pipe_line(
+    command: str, env: Mapping[str, str] | None, cwd: str | None
+) -> str:
+    """The line a held-open command runs as on a machine whose exec takes
+    one (ssh, e2b, kubernetes), set up as ``wrap_line`` sets a run's. A
+    command that sets no environment and no working directory runs as
+    given, as a ``mount_type``'s helper does.
+
+    Args:
+        command (str): the shell command.
+        env (Mapping[str, str] | None): the merged environment; None for
+            none.
+        cwd (str | None): the working directory, passed through
+            verbatim; None keeps the one the exec starts in.
+    """
+    if not env and cwd is None:
+        return command
+    return wrap_line(("/bin/sh", "-c", command), env or {}, cwd)
 
 
 # What the stop line exits with when no process carries the run's id: the

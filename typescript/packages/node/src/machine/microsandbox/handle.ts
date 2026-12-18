@@ -245,12 +245,16 @@ export class MicrosandboxMachine extends ProgramMachine<MicrosandboxConfig> {
     )
   }
 
-  override async openPipe(command: string): Promise<MachinePipe> {
+  override async openPipe(
+    command: string,
+    env: Record<string, string> = {},
+    cwd: string | null = null,
+  ): Promise<MachinePipe> {
     await this.reach()
     const [head, tail] = this.execWords()
     return openProgramPipe(
       this.program,
-      execArgs([...head, '--stream'], tail, {}, null, ['/bin/sh', '-c', command]),
+      execArgs([...head, '--stream'], tail, env, cwd, ['/bin/sh', '-c', command]),
     )
   }
 }

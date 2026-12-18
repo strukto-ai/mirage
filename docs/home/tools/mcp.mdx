@@ -110,15 +110,42 @@ tools:
 - The machine must hold a program's stdin and stdout open: `docker`,
   `e2b`, `cloudflare_container`, `ssh`, `kubernetes`, `smolvm`,
   `apple_container` and `microsandbox` do; `boxd` and `daytona` do not.
-- A command takes no `config`. The server sees the environment the machine
-  starts a process with, such as a container image's `ENV`; the `env` of
-  its `machines:` entry does not reach it. Its traffic goes over the
-  machine's network, so the workspace's `network` setting does not apply
-  to it.
+- The server's traffic goes over the machine's network, so the
+  workspace's `network` setting does not apply to it.
+
+A server that reads a token from its environment gets it under
+`config.env`, and `cwd` under `source.mcp` sets the folder it starts in:
+
+```yaml
+tools:
+  github:
+    source:
+      mcp:
+        command: npx
+        args: [-y, "@modelcontextprotocol/server-github"]
+        cwd: /workspace
+    machine: sandbox
+    config:
+      env:
+        GITHUB_PERSONAL_ACCESS_TOKEN: {from: env, key: GITHUB_TOKEN}
+```
+
+- The server starts in the environment a program run on the machine
+  gets: the machine's own environment, such as a container image's
+  `ENV`, then the `env` of its `machines:` entry, then `config.env`. A
+  name set twice takes the later value.
+- A value under `config.env` can come from the environment or a
+  [credential pointer](/home/service-credentials). Snapshots redact it,
+  so a restore takes it again, as it takes a token. `config.env` is the
+  only key a command's `config` takes.
+- `cwd` is a folder on the machine. Without it the server starts where
+  the machine starts a command, such as `/` under `docker` or the login
+  folder over `ssh`. A folder the machine lacks stops the server before it
+  answers.
 
 The SDKs take the same entry in `add_tools` (`addTools`).
 `register_mcp` (`registerMcp`) takes the command as its config:
-`{"command": "npx", "args": [...], "machine": "sandbox"}`.
+`{"command": "npx", "args": [...], "cwd": "/workspace", "env": {...}, "machine": "sandbox"}`.
 
 ## Authentication
 

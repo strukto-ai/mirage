@@ -115,11 +115,15 @@ export abstract class ProgramMachine<C extends MachineConfig = MachineConfig>
     return this.execProgram(execArgs(head, tail, env, cwd, argv), stdin, output, errors, signal)
   }
 
-  openPipe(command: string): Promise<MachinePipe> {
+  openPipe(
+    command: string,
+    env: Record<string, string> = {},
+    cwd: string | null = null,
+  ): Promise<MachinePipe> {
     const [head, tail] = this.execWords()
     return openProgramPipe(
       this.program,
-      execArgs(head, tail, {}, null, ['/bin/sh', '-c', command]),
+      execArgs(head, tail, env, cwd, ['/bin/sh', '-c', command]),
       this.extraInput(),
     )
   }

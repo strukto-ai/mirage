@@ -23,6 +23,7 @@ from collections.abc import (
     AsyncIterator,
     Awaitable,
     Callable,
+    Mapping,
     Sequence,
 )
 from contextlib import asynccontextmanager
@@ -319,6 +320,8 @@ _STOPS: set[asyncio.Task[None]] = set()
 async def stdio(
     machine: PipeTransportMixin,
     command: str,
+    env: Mapping[str, str] | None = None,
+    cwd: str | None = None,
     shared: bool = False,
     deadline: float | None = None,
 ) -> AsyncIterator[
@@ -338,12 +341,15 @@ async def stdio(
     Args:
         machine (PipeTransportMixin): the machine that runs it.
         command (str): the shell command that serves MCP.
+        env (Mapping[str, str] | None): its merged environment.
+        cwd (str | None): the folder it starts in; None for where the
+            machine starts a command.
         shared (bool): hold every line together to one ``MAX_REPLY``
             cap, as a listing's pages share one.
         deadline (float | None): the loop time past which waiting for
             the command to stop gives up.
     """
-    pipe = await machine.open_pipe(command)
+    pipe = await machine.open_pipe(command, env, cwd)
     received, read_stream = anyio.create_memory_object_stream[
         SessionMessage | Exception
     ](0)
@@ -455,7 +461,7 @@ class MCPAccessor(Accessor):
         """Args:
         config (MCPConfig): the server's URL and auth, or its command.
         machine (MachineHandle | None): the machine that runs
-            ``config.command``.
+            ``config.command``, in its own ``env`` under the server's.
         """
         self.config = config
         self.machine = machine
@@ -514,8 +520,17 @@ class MCPAccessor(Accessor):
                 )
             await self.machine.ensure_connected()
             line = "exec " + shell_join([command, *(self.config.args or [])])
+            env = {
+                **self.machine.config.env,
+                **{
+                    key: value.get_secret_value()
+                    for key, value in (self.config.env or {}).items()
+                },
+            }
             async with Client(
-                stdio(self.machine, line, shared, deadline),
+                stdio(
+                    self.machine, line, env, self.config.cwd, shared, deadline
+                ),
                 read_timeout_seconds=TIMEOUT,
                 mode="legacy",
             ) as client:

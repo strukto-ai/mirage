@@ -14,13 +14,19 @@
 
 import asyncio
 import logging
+from collections.abc import Mapping
 from functools import cached_property
 from typing import Any, cast
 
 from mirage.context.session_context import current_caller
 from mirage.io.stream import feed
 from mirage.io.types import ByteSource
-from mirage.machine.constants import is_run, stop_signal, wrap_line
+from mirage.machine.constants import (
+    is_run,
+    pipe_line,
+    stop_signal,
+    wrap_line,
+)
 from mirage.machine.errors import ConnectionLostError
 from mirage.machine.handle import MachineHandle
 from mirage.machine.mixin import PipeTransportMixin
@@ -185,9 +191,16 @@ class SSHMachine(MachineHandle, PipeTransportMixin):
             raise ConnectionLostError("the channel closed with no exit status")
         return RunResult(exit_code=128 - code if code < 0 else code)
 
-    async def open_pipe(self, command: str) -> MachinePipe:
+    async def open_pipe(
+        self,
+        command: str,
+        env: Mapping[str, str] | None = None,
+        cwd: str | None = None,
+    ) -> MachinePipe:
         process = await self._conn.create_process(
-            command, encoding=None, stderr=asyncio.subprocess.DEVNULL
+            pipe_line(command, env, cwd),
+            encoding=None,
+            stderr=asyncio.subprocess.DEVNULL,
         )
 
         async def stop() -> None:

@@ -24,12 +24,16 @@ export const PIPE_TRANSPORT: unique symbol = Symbol.for('mirage.pipeTransport')
 export interface PipeTransport {
   readonly [PIPE_TRANSPORT]: true
   /**
-   * Start a command in the machine with its stdin and stdout held open,
-   * for a `mountType`'s SFTP.
+   * Start a command in the machine with its stdin and stdout held open, its
+   * environment and working directory set as the machine's exec sets a
+   * run's.
    *
    * @param command the shell command.
+   * @param env the merged environment; none when unset.
+   * @param cwd the working directory, passed through verbatim; null starts
+   *   it where the machine starts a command, as a `mountType`'s helper is.
    */
-  openPipe(command: string): Promise<MachinePipe>
+  openPipe(command: string, env?: Record<string, string>, cwd?: string | null): Promise<MachinePipe>
 }
 
 /** Whether this machine carries the pipe transport. */

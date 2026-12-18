@@ -967,6 +967,39 @@ async def test_an_mcp_command_runs_on_the_loaded_workspace_s_machine(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_an_mcp_command_s_env_is_hidden_and_given_back_on_load(
+    tmp_path,
+):
+    path = tmp_path / "snap.tar"
+    server = stdio_server(tmp_path)
+    ws = Workspace({"/data": RAMVFS()}, machines={"box": LocalMachine()})
+    await ws.add_tools(
+        {
+            "loud": {
+                "source": {"mcp": server},
+                "machine": "box",
+                "config": {"env": {"TOKEN": "s3cr3t"}},
+                "expose": {"cli": "loud"},
+            }
+        }
+    )
+    await ws.snapshot(str(path))
+    await ws.close()
+    assert b"s3cr3t" not in path.read_bytes()
+    with pytest.raises(ValueError, match=r"fresh configs for: \['loud'\]"):
+        await Workspace.load(str(path), machines={"box": LocalMachine()})
+    config = {**server, "machine": "box", "env": {"TOKEN": "s3cr3t"}}
+    restored = await Workspace.load(
+        str(path), machines={"box": LocalMachine()}, tools={"loud": config}
+    )
+    try:
+        result = await restored.shell("loud shout --text hi")
+    finally:
+        await restored.close()
+    assert (result.exit_code, result.stdout) == (0, b"HI\n")
+
+
+@pytest.mark.asyncio
 async def test_a_copy_of_an_mcp_cli_still_authenticates():
     async with served_mcp() as fake:
         config = fake.bearer_config()

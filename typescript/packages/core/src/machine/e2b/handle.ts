@@ -33,6 +33,7 @@ import {
   MACHINE_START_POLL_SECONDS,
   notRunningHint,
   PIPE_UNSENT_BYTES,
+  pipeLine,
   PROCESS,
   runTag,
   stopSignal,
@@ -778,7 +779,11 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
     }
   }
 
-  async openPipe(command: string): Promise<MachinePipe> {
+  async openPipe(
+    command: string,
+    env: Record<string, string> = {},
+    cwd: string | null = null,
+  ): Promise<MachinePipe> {
     if (this.sandbox === null) throw new Error('e2b sandbox not connected')
     const sdk = await this.ensureSdk()
     let feed: ReadableStreamDefaultController<Uint8Array> | null = null
@@ -908,7 +913,10 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
       await waiting
     }
     try {
-      await this.sandbox.pty.sendInput(handle.pid, ENC.encode(`${PTY_RAW}${command}\n`))
+      await this.sandbox.pty.sendInput(
+        handle.pid,
+        ENC.encode(`${PTY_RAW}${pipeLine(command, env, cwd)}\n`),
+      )
     } catch (err) {
       await stop().catch((stopErr: unknown) => {
         logger.debug?.(`e2b: stopping the PTY for ${command} failed ${String(stopErr)}`)

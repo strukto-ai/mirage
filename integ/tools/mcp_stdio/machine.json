@@ -22,7 +22,7 @@
                 "command": "sh",
                 "args": [
                   "-c",
-                  "while IFS= read -r line; do\n  id=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"id\": *\\([0-9][0-9]*\\).*/\\1/p')\n  case $line in\n  *'\"initialize\"'*)\n    version=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"protocolVersion\": *\"\\([^\"]*\\)\".*/\\1/p')\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"%s\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"box\",\"version\":\"1.0.0\"}}}\\n' \"$id\" \"$version\" ;;\n  *'\"tools/list\"'*)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"shout\",\"description\":\"Upper-case some text.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},\"required\":[\"text\"]}},{\"name\":\"fail\",\"description\":\"Always refuse.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}}\\n' \"$id\" ;;\n  *'\"name\":\"shout\"'*)\n    text=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"text\": *\"\\([^\"]*\\)\".*/\\1/p' | tr a-z A-Z)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"%s\"}]}}\\n' \"$id\" \"$text\" ;;\n  *'\"name\":\"fail\"'*)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"refused\"}],\"isError\":true}}\\n' \"$id\" ;;\n  esac\ndone\n"
+                  "while IFS= read -r line; do\n  id=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"id\": *\\([0-9][0-9]*\\).*/\\1/p')\n  case $line in\n  *'\"initialize\"'*)\n    version=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"protocolVersion\": *\"\\([^\"]*\\)\".*/\\1/p')\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"%s\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"box\",\"version\":\"1.0.0\"}}}\\n' \"$id\" \"$version\" ;;\n  *'\"tools/list\"'*)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"shout\",\"description\":\"Upper-case some text.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},\"required\":[\"text\"]}},{\"name\":\"fail\",\"description\":\"Always refuse.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"where\",\"description\":\"Say where the server runs.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}}\\n' \"$id\" ;;\n  *'\"name\":\"shout\"'*)\n    text=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"text\": *\"\\([^\"]*\\)\".*/\\1/p' | tr a-z A-Z)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"%s\"}]}}\\n' \"$id\" \"$text\" ;;\n  *'\"name\":\"fail\"'*)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"refused\"}],\"isError\":true}}\\n' \"$id\" ;;\n  *'\"name\":\"where\"'*)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"%s %s\"}]}}\\n' \"$id\" \"$(pwd)\" \"$GREETING\" ;;\n  esac\ndone\n"
                 ]
               }
             },
@@ -65,7 +65,7 @@
                 "command": "sh",
                 "args": [
                   "-c",
-                  "while IFS= read -r line; do\n  id=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"id\": *\\([0-9][0-9]*\\).*/\\1/p')\n  case $line in\n  *'\"initialize\"'*)\n    version=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"protocolVersion\": *\"\\([^\"]*\\)\".*/\\1/p')\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"%s\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"box\",\"version\":\"1.0.0\"}}}\\n' \"$id\" \"$version\" ;;\n  *'\"tools/list\"'*)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"shout\",\"description\":\"Upper-case some text.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},\"required\":[\"text\"]}},{\"name\":\"fail\",\"description\":\"Always refuse.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}}\\n' \"$id\" ;;\n  *'\"name\":\"shout\"'*)\n    text=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"text\": *\"\\([^\"]*\\)\".*/\\1/p' | tr a-z A-Z)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"%s\"}]}}\\n' \"$id\" \"$text\" ;;\n  *'\"name\":\"fail\"'*)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"refused\"}],\"isError\":true}}\\n' \"$id\" ;;\n  esac\ndone\n"
+                  "while IFS= read -r line; do\n  id=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"id\": *\\([0-9][0-9]*\\).*/\\1/p')\n  case $line in\n  *'\"initialize\"'*)\n    version=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"protocolVersion\": *\"\\([^\"]*\\)\".*/\\1/p')\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"%s\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"box\",\"version\":\"1.0.0\"}}}\\n' \"$id\" \"$version\" ;;\n  *'\"tools/list\"'*)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"shout\",\"description\":\"Upper-case some text.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},\"required\":[\"text\"]}},{\"name\":\"fail\",\"description\":\"Always refuse.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"where\",\"description\":\"Say where the server runs.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}}\\n' \"$id\" ;;\n  *'\"name\":\"shout\"'*)\n    text=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"text\": *\"\\([^\"]*\\)\".*/\\1/p' | tr a-z A-Z)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"%s\"}]}}\\n' \"$id\" \"$text\" ;;\n  *'\"name\":\"fail\"'*)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"refused\"}],\"isError\":true}}\\n' \"$id\" ;;\n  *'\"name\":\"where\"'*)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"%s %s\"}]}}\\n' \"$id\" \"$(pwd)\" \"$GREETING\" ;;\n  esac\ndone\n"
                 ]
               }
             },
@@ -108,7 +108,7 @@
                 "command": "sh",
                 "args": [
                   "-c",
-                  "while IFS= read -r line; do\n  id=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"id\": *\\([0-9][0-9]*\\).*/\\1/p')\n  case $line in\n  *'\"initialize\"'*)\n    version=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"protocolVersion\": *\"\\([^\"]*\\)\".*/\\1/p')\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"%s\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"box\",\"version\":\"1.0.0\"}}}\\n' \"$id\" \"$version\" ;;\n  *'\"tools/list\"'*)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"shout\",\"description\":\"Upper-case some text.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},\"required\":[\"text\"]}},{\"name\":\"fail\",\"description\":\"Always refuse.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}}\\n' \"$id\" ;;\n  *'\"name\":\"shout\"'*)\n    text=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"text\": *\"\\([^\"]*\\)\".*/\\1/p' | tr a-z A-Z)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"%s\"}]}}\\n' \"$id\" \"$text\" ;;\n  *'\"name\":\"fail\"'*)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"refused\"}],\"isError\":true}}\\n' \"$id\" ;;\n  esac\ndone\n"
+                  "while IFS= read -r line; do\n  id=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"id\": *\\([0-9][0-9]*\\).*/\\1/p')\n  case $line in\n  *'\"initialize\"'*)\n    version=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"protocolVersion\": *\"\\([^\"]*\\)\".*/\\1/p')\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"%s\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"box\",\"version\":\"1.0.0\"}}}\\n' \"$id\" \"$version\" ;;\n  *'\"tools/list\"'*)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"shout\",\"description\":\"Upper-case some text.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},\"required\":[\"text\"]}},{\"name\":\"fail\",\"description\":\"Always refuse.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"where\",\"description\":\"Say where the server runs.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}}\\n' \"$id\" ;;\n  *'\"name\":\"shout\"'*)\n    text=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"text\": *\"\\([^\"]*\\)\".*/\\1/p' | tr a-z A-Z)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"%s\"}]}}\\n' \"$id\" \"$text\" ;;\n  *'\"name\":\"fail\"'*)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"refused\"}],\"isError\":true}}\\n' \"$id\" ;;\n  *'\"name\":\"where\"'*)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"%s %s\"}]}}\\n' \"$id\" \"$(pwd)\" \"$GREETING\" ;;\n  esac\ndone\n"
                 ]
               }
             },
@@ -151,7 +151,7 @@
                 "command": "sh",
                 "args": [
                   "-c",
-                  "while IFS= read -r line; do\n  id=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"id\": *\\([0-9][0-9]*\\).*/\\1/p')\n  case $line in\n  *'\"initialize\"'*)\n    version=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"protocolVersion\": *\"\\([^\"]*\\)\".*/\\1/p')\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"%s\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"box\",\"version\":\"1.0.0\"}}}\\n' \"$id\" \"$version\" ;;\n  *'\"tools/list\"'*)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"shout\",\"description\":\"Upper-case some text.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},\"required\":[\"text\"]}},{\"name\":\"fail\",\"description\":\"Always refuse.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}}\\n' \"$id\" ;;\n  *'\"name\":\"shout\"'*)\n    text=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"text\": *\"\\([^\"]*\\)\".*/\\1/p' | tr a-z A-Z)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"%s\"}]}}\\n' \"$id\" \"$text\" ;;\n  *'\"name\":\"fail\"'*)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"refused\"}],\"isError\":true}}\\n' \"$id\" ;;\n  esac\ndone\n"
+                  "while IFS= read -r line; do\n  id=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"id\": *\\([0-9][0-9]*\\).*/\\1/p')\n  case $line in\n  *'\"initialize\"'*)\n    version=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"protocolVersion\": *\"\\([^\"]*\\)\".*/\\1/p')\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"%s\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"box\",\"version\":\"1.0.0\"}}}\\n' \"$id\" \"$version\" ;;\n  *'\"tools/list\"'*)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"shout\",\"description\":\"Upper-case some text.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},\"required\":[\"text\"]}},{\"name\":\"fail\",\"description\":\"Always refuse.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"where\",\"description\":\"Say where the server runs.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}}\\n' \"$id\" ;;\n  *'\"name\":\"shout\"'*)\n    text=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"text\": *\"\\([^\"]*\\)\".*/\\1/p' | tr a-z A-Z)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"%s\"}]}}\\n' \"$id\" \"$text\" ;;\n  *'\"name\":\"fail\"'*)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"refused\"}],\"isError\":true}}\\n' \"$id\" ;;\n  *'\"name\":\"where\"'*)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"%s %s\"}]}}\\n' \"$id\" \"$(pwd)\" \"$GREETING\" ;;\n  esac\ndone\n"
                 ]
               }
             },
@@ -166,7 +166,56 @@
           "command": "box --help",
           "expect": {
             "exit": 0,
-            "stdout": "usage: box [-h] {shout,fail} ...\n\nbox\n\ncommands:\n  shout  Upper-case some text.\n  fail   Always refuse.\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as flags; its --help lists them.\n",
+            "stdout": "usage: box [-h] {shout,fail,where} ...\n\nbox\n\ncommands:\n  shout  Upper-case some text.\n  fail   Always refuse.\n  where  Say where the server runs.\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as flags; its --help lists them.\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "the_server_starts_in_its_cwd_with_its_env",
+      "runtimes": [
+        "docker",
+        "ssh",
+        "e2b",
+        "smolvm",
+        "microsandbox",
+        "apple_container",
+        "kubernetes"
+      ],
+      "entry": {
+        "captures": []
+      },
+      "world": {
+        "tools": {
+          "box": {
+            "source": {
+              "mcp": {
+                "command": "sh",
+                "args": [
+                  "-c",
+                  "while IFS= read -r line; do\n  id=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"id\": *\\([0-9][0-9]*\\).*/\\1/p')\n  case $line in\n  *'\"initialize\"'*)\n    version=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"protocolVersion\": *\"\\([^\"]*\\)\".*/\\1/p')\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"%s\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"box\",\"version\":\"1.0.0\"}}}\\n' \"$id\" \"$version\" ;;\n  *'\"tools/list\"'*)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"shout\",\"description\":\"Upper-case some text.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},\"required\":[\"text\"]}},{\"name\":\"fail\",\"description\":\"Always refuse.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"where\",\"description\":\"Say where the server runs.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}}\\n' \"$id\" ;;\n  *'\"name\":\"shout\"'*)\n    text=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"text\": *\"\\([^\"]*\\)\".*/\\1/p' | tr a-z A-Z)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"%s\"}]}}\\n' \"$id\" \"$text\" ;;\n  *'\"name\":\"fail\"'*)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"refused\"}],\"isError\":true}}\\n' \"$id\" ;;\n  *'\"name\":\"where\"'*)\n    printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"%s %s\"}]}}\\n' \"$id\" \"$(pwd)\" \"$GREETING\" ;;\n  esac\ndone\n"
+                ],
+                "cwd": "/etc"
+              }
+            },
+            "expose": {
+              "cli": "box"
+            },
+            "config": {
+              "env": {
+                "GREETING": "hi"
+              }
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "box where",
+          "expect": {
+            "exit": 0,
+            "stdout": "/etc hi\n",
             "stderr": ""
           }
         }

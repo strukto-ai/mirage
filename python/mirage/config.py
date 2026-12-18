@@ -323,8 +323,8 @@ class ToolSource(TypedDict, total=False):
 
 
 def stdio_command(source: Mapping[str, Any] | str) -> dict[str, Any] | None:
-    """An MCP source a machine runs over stdio, as its ``command`` and
-    ``args``; None for any other source.
+    """An MCP source a machine runs over stdio, as its ``command``,
+    ``args`` and ``cwd`` when set; None for any other source.
 
     Args:
         source (Mapping[str, Any] | str): a tool block's source.
@@ -335,14 +335,19 @@ def stdio_command(source: Mapping[str, Any] | str) -> dict[str, Any] | None:
     ref = None if isinstance(source, str) else source.get("mcp")
     if not isinstance(ref, dict) or "command" not in ref:
         return None
-    if set(ref) - {"command", "args"}:
-        raise ValueError("an MCP server's command takes only command and args")
+    if set(ref) - {"command", "args", "cwd"}:
+        raise ValueError(
+            "an MCP server's command takes only command, args and cwd"
+        )
     command, args = ref["command"], ref.get("args", [])
     if not isinstance(command, str) or not command.strip():
         raise ValueError("an MCP server's command must not be empty")
     if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
         raise ValueError("an MCP server's args must be a list of strings")
-    return {"command": command, "args": list(args)}
+    if not isinstance(ref.get("cwd", ""), str):
+        raise ValueError("an MCP server's cwd must be a string")
+    found = {"command": command, "args": list(args)}
+    return found if "cwd" not in ref else {**found, "cwd": ref["cwd"]}
 
 
 class ToolExposure(TypedDict, total=False):
@@ -400,10 +405,14 @@ class ToolBlock(BaseModel):
                 raise ValueError(
                     "an MCP server's command requires a named sandbox machine"
                 )
-            if self.runtime is not None or self.config:
+            if self.runtime is not None:
+                raise ValueError("an MCP server's command takes no runtime")
+            if set(self.config) - {"env"}:
                 raise ValueError(
-                    "an MCP server's command takes no runtime or config"
+                    "an MCP server's command takes only env in config"
                 )
+            if not isinstance(self.config.get("env", {}), dict):
+                raise ValueError("env must be a mapping")
             return self
         refused = placement_error(
             self.machine, self.runtime, "script" in source
@@ -459,7 +468,7 @@ def tool_settings(block: ToolBlock) -> dict[str, Any]:
         )
     stdio = stdio_command(block.source)
     if stdio is not None:
-        return {**stdio, "machine": block.machine}
+        return {**block.config, **stdio, "machine": block.machine}
     if "mcp" in block.source:
         return {**block.config, "url": block.source["mcp"]}
     if "openapi" in block.source:

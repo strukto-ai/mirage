@@ -14,7 +14,7 @@
 
 import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import { requireId } from '@struktoai/mirage-core/machine/config'
-import { notRunningHint, wrapLine } from '@struktoai/mirage-core/machine/constants'
+import { notRunningHint, pipeLine, wrapLine } from '@struktoai/mirage-core/machine/constants'
 import { ConnectionLostError } from '@struktoai/mirage-core/machine/errors'
 import { registerMachine } from '@struktoai/mirage-core/machine/registry'
 import type { MachinePipe } from '@struktoai/mirage-core/machine/types'
@@ -232,11 +232,15 @@ export class KubernetesMachine extends ProgramMachine<KubernetesConfig> {
     return done
   }
 
-  override openPipe(command: string): Promise<MachinePipe> {
+  override openPipe(
+    command: string,
+    env: Record<string, string> = {},
+    cwd: string | null = null,
+  ): Promise<MachinePipe> {
     const [head, tail] = this.execWords()
     return openProgramPipe(
       this.program,
-      [...head, ...tail, '/bin/sh', '-c', ownStdin(command)],
+      [...head, ...tail, '/bin/sh', '-c', ownStdin(pipeLine(command, env, cwd))],
       this.extraInput(),
     )
   }

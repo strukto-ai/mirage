@@ -20,7 +20,7 @@ import pytest
 
 from mirage.io.types import materialize
 from mirage.machine import program
-from mirage.machine.constants import wrap_line
+from mirage.machine.constants import pipe_line, wrap_line
 from mirage.machine.errors import ConnectionLostError
 from mirage.machine.kubernetes import KubernetesMachine
 from mirage.machine.kubernetes.handle import ExitLineFilter, exit_report_start
@@ -366,6 +366,23 @@ async def test_a_pipe_holds_kubectl_exec_open_byte_for_byte(monkeypatch):
     payload = bytes(range(256))
     pipe.writer.write(payload)
     assert await pipe.reader.readexactly(len(payload)) == payload
+    await pipe.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_pipe_runs_its_command_in_its_cwd_with_its_env(monkeypatch):
+    spawned: list[tuple[str, ...]] = []
+    spawn = program._spawn
+
+    async def as_cat(executable, args, **kwargs):
+        spawned.append((executable, *args))
+        return await spawn("cat", [], **kwargs)
+
+    monkeypatch.setattr(program, "_spawn", as_cat)
+    machine = KubernetesMachine("box", config={"pod": "p"})
+    pipe = await machine.open_pipe("exec server", {"TOKEN": "t"}, "/srv")
+    line = pipe_line("exec server", {"TOKEN": "t"}, "/srv")
+    assert spawned[0][-1] == f'cat 2>/dev/null | {{ ({line}); kill "$$"; }}'
     await pipe.stop()
 
 

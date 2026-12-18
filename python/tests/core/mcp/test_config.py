@@ -186,6 +186,19 @@ def test_a_command_runs_on_a_named_machine():
     )
 
 
+def test_a_command_takes_a_folder_and_an_environment_it_hides():
+    config = MCPConfig(
+        command="server",
+        machine="box",
+        cwd="/srv",
+        env={"TOKEN": "s3cr3t"},
+    )
+    assert config.cwd == "/srv"
+    assert config.env is not None
+    assert config.env["TOKEN"].get_secret_value() == "s3cr3t"
+    assert "s3cr3t" not in repr(config)
+
+
 @pytest.mark.parametrize(
     ("fields", "wording"),
     [
@@ -196,6 +209,8 @@ def test_a_command_runs_on_a_named_machine():
         ),
         ({"url": "http://x/mcp", "machine": "box"}, "go with a command"),
         ({"url": "http://x/mcp", "args": ["-v"]}, "go with a command"),
+        ({"url": "http://x/mcp", "cwd": "/srv"}, "go with a command"),
+        ({"url": "http://x/mcp", "env": {"A": "1"}}, "go with a command"),
         ({"command": "server"}, "named machine"),
         ({"command": "server", "machine": " "}, "named machine"),
         ({"command": " ", "machine": "box"}, "must not be empty"),
@@ -221,3 +236,10 @@ def test_a_server_is_a_url_or_a_command_on_a_machine(fields, wording):
 def test_a_mounted_server_needs_a_url():
     with pytest.raises(ValidationError, match="url\n  Field required"):
         MCPMountConfig(command="server", machine="box")
+
+
+@pytest.mark.parametrize("field", ["cwd", "env"])
+def test_a_mounted_server_takes_no_command_setting(field):
+    value = "/srv" if field == "cwd" else {"A": "1"}
+    with pytest.raises(ValidationError, match=field):
+        MCPMountConfig.model_validate({"url": "http://x/mcp", field: value})

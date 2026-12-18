@@ -100,6 +100,16 @@ export const MCPConfig = z
       .array(z.string())
       .nullish()
       .describe("The command's arguments, each passed as one word."),
+    cwd: z
+      .string()
+      .nullish()
+      .describe(
+        'The folder on the machine the command starts in; unset, it starts where the machine starts a command.',
+      ),
+    env: z
+      .record(z.string(), secretStr())
+      .nullish()
+      .describe("The command's environment, such as its token, over the machine's own `env`."),
     machine: z
       .string()
       .nullish()
@@ -128,8 +138,12 @@ export const MCPConfig = z
     if (((config.url ?? null) === null) === (command === null)) {
       refuse('set url or command, not both')
     } else if (command === null) {
-      if ((config.args ?? null) !== null || (config.machine ?? null) !== null) {
-        refuse('args and machine go with a command')
+      if (
+        [config.args, config.cwd, config.env, config.machine].some(
+          (value) => (value ?? null) !== null,
+        )
+      ) {
+        refuse('args, cwd, env and machine go with a command')
       } else if (auth !== null && oauth !== null) {
         refuse('set auth or oauth, not both')
       }
@@ -148,13 +162,15 @@ export type MCPConfig = ConfigOf<typeof MCPConfig>
  * An MCP server mounted as files: the server, reached by its URL, and what the
  * mount shows of it. `view: all` shows `resources/` and `skills/`;
  * `view: skills` shows only the skills, each one's directory at the mount's
- * root. A mount runs no command, so it takes no `command`, `args` or
- * `machine`.
+ * root. A mount runs no command, so it takes no `command`, `args`, `cwd`,
+ * `env` or `machine`.
  */
 export const MCPMountConfig = MCPConfig.safeExtend({
   url: z.string().describe("The server's Streamable HTTP endpoint."),
   command: z.null().nullish(),
   args: z.null().nullish(),
+  cwd: z.null().nullish(),
+  env: z.null().nullish(),
   machine: z.null().nullish(),
   view: z
     .enum(['all', 'skills'])
