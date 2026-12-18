@@ -2078,6 +2078,15 @@
             "stderr": "",
             "backend_counts": {"read_many": 0, "batch_files": 0, "read": 0}
           }
+        },
+        {
+          "command": "grep -c '[' /db/a /db/b",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "grep: Invalid regular expression\n",
+            "backend_counts": {"read_many": 0, "batch_files": 0, "read": 0}
+          }
         }
       ]
     }

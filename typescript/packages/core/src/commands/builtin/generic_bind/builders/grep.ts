@@ -15,9 +15,7 @@
 import { searchBinding } from '../search.ts'
 
 import { prefixAggregate } from '../../aggregators.ts'
-import { facts, grepGeneric, readsEveryOperand } from '../../generic/grep.ts'
-import { specOf } from '../../../spec/builtins.ts'
-import { FlagView } from '../../../spec/flag_view.ts'
+import { facts, grepGeneric } from '../../generic/grep.ts'
 import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, resolveOrEmpty } from '../files.ts'
@@ -25,7 +23,6 @@ import { commandFiles, resolveOrEmpty } from '../files.ts'
 const grep: CommandFn = async (_accessor, paths, texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
-  if (readsEveryOperand(new FlagView(ctx.flags, specOf('grep')))) await files.readMany(resolved)
   return grepGeneric(
     'grep',
     resolved,
@@ -35,6 +32,7 @@ const grep: CommandFn = async (_accessor, paths, texts, ctx) => {
     files.readdir,
     files.read,
     searchBinding(files, resolved, ctx),
+    files.readMany,
   )
 }
 

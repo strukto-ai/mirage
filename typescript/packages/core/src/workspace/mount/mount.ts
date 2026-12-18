@@ -2829,6 +2829,7 @@ export class MountEntry {
     heldBytes: number,
     total: number | null = null,
   ): Promise<Map<string, Uint8Array>> {
+    if (total !== null && total <= 0) return new Map()
     const index = this.index
     if (!this.vfs.supports('batchRead')) {
       let read = await this.readManyWhole(scopes, limit, heldBytes, total)
@@ -2872,7 +2873,9 @@ export class MountEntry {
    * A file it leaves out, reports missing, answers past `limit`, or that does
    * not fit beside the files before it (`inRoom`) is left to its own read.
    * Each file kept is recorded as its own whole read records it, with the
-   * version its row carries, so a read cache it warms keeps that version.
+   * version and revision its row carries, so a read cache it warms keeps that
+   * version and a snapshot pins that revision. With no room left it asks the
+   * store for nothing.
    * Mirrors Python's `_read_many_whole`.
    */
   private async readManyWhole(
@@ -2885,6 +2888,7 @@ export class MountEntry {
     const free = memoryRoom()
     let budget = free === null ? limit * scopes.length : Math.max(0, free - heldBytes)
     if (total !== null) budget = Math.min(budget, total)
+    if (budget <= 0) return new Map()
     const timer = startOp()
     const stream = await this.vfs.readMany(scopes, { inlineBytes: budget })
     if (stream === null) return null
@@ -2896,16 +2900,18 @@ export class MountEntry {
       false,
     )
     const found = new Map<string, Uint8Array>()
-    const versions = new Map<string, string | null>()
+    const versions = new Map<string, FileStat | undefined>()
     for (const row of rows) {
       if (!('content' in row) || row.content.length > limit) continue
       found.set(row.path.virtual, row.content)
-      versions.set(row.path.virtual, row.stat?.fingerprint ?? null)
+      versions.set(row.path.virtual, row.stat)
     }
     const read = inRoom(scopes, found, heldBytes, total)
     for (const [virtual, data] of read) {
+      const stat = versions.get(virtual)
       record('read', virtual, this.vfs.name, data.byteLength, timer, {
-        fingerprint: versions.get(virtual) ?? null,
+        fingerprint: stat?.fingerprint ?? null,
+        revision: stat?.revision ?? null,
       })
     }
     return read

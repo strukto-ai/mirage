@@ -15,17 +15,11 @@
 
 from mirage.accessor.base import Accessor
 from mirage.commands.builtin.aggregators import prefix_aggregate
-from mirage.commands.builtin.generic.grep import (
-    facts,
-    grep_generic,
-    reads_every_operand,
-)
+from mirage.commands.builtin.generic.grep import facts, grep_generic
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.builtin.generic_bind.search import search_binding
 from mirage.commands.config import Context
-from mirage.commands.spec import SPECS
-from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -38,8 +32,6 @@ async def grep(
 ) -> tuple[ByteSource | None, IOResult]:
     files = command_files(ctx, paths)
     resolved = await files.resolve_glob(paths) if paths else []
-    if reads_every_operand(FlagView(ctx.flags, spec=SPECS["grep"])):
-        await files.read_many(resolved)
     return await grep_generic(
         resolved,
         texts,
@@ -49,6 +41,7 @@ async def grep(
         read=files.read,
         stdin=ctx.stdin,
         binding=search_binding(files, resolved, ctx),
+        read_many=files.read_many,
     )
 
 

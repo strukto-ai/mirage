@@ -173,7 +173,7 @@ def recurses(fl: FlagView) -> bool:
         return False
 
 
-def reads_every_operand(fl: FlagView) -> bool:
+def _reads_every_operand(fl: FlagView) -> bool:
     """Whether grep reads each file operand it names, so a binding may
     fetch them together before the matcher runs: not when it walks the
     directories it meets (``recurses``), stops at its first match (-q),
@@ -354,6 +354,7 @@ async def grep_generic(
     read: PolymorphicReadFn,
     stdin: ByteSource | None = None,
     binding: SearchBinding | None = None,
+    read_many: Callable[[Sequence[PathSpec]], Awaitable[None]] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     # Pattern files use the ordinary reader. Rebind only file reads after
     # compilation so every '-' keeps the same stdin cursor.
@@ -381,6 +382,14 @@ async def grep_generic(
     stream, warning = open_grep(
         stream_config(f, None if never_match else pattern, utf8, lookup=lookup)
     )
+    # The named operands are fetched together only once the pattern has
+    # compiled, so a line grep refuses reads none of them.
+    if read_many is not None and _reads_every_operand(fl):
+        try:
+            await read_many(paths)
+        except BaseException:
+            stream.close()
+            raise
     refused_operands: frozenset[str] = frozenset()
     if binding is not None:
         try:

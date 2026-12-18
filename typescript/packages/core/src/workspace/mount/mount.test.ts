@@ -1947,11 +1947,14 @@ it('a batch read keeps what fits in the room left once it is done', async () => 
 // A store that reads named files together and no batch, each row carrying
 // the file's version.
 class ReadsMany extends StubVFS {
+  asked = 0
+
   constructor(private readonly files: Record<string, Uint8Array>) {
     super()
   }
 
   override readMany(paths: readonly PathSpec[]): Promise<AsyncIterable<FileRead>> {
+    this.asked += 1
     return Promise.resolve(this.rows(paths))
   }
 
@@ -1967,6 +1970,7 @@ class ReadsMany extends StubVFS {
           type: FileType.FILE,
           size: data.length,
           fingerprint: `v-${path.vfsPath}`,
+          revision: `r-${path.vfsPath}`,
         }),
       }
     }
@@ -1977,25 +1981,32 @@ class ReadsMany extends StubVFS {
 // fits the per-file limit; with a total of 1000 bytes, /m/b no longer fits
 // beside /m/a, and /m/c after it still does.
 it('a read-many batch keeps only what fits its total', async () => {
-  const mount = new MountEntry({
-    prefix: '/m/',
-    vfs: new ReadsMany({ a: new Uint8Array(600), b: new Uint8Array(600), c: new Uint8Array(1) }),
+  const vfs = new ReadsMany({
+    a: new Uint8Array(600),
+    b: new Uint8Array(600),
+    c: new Uint8Array(1),
   })
+  const mount = new MountEntry({ prefix: '/m/', vfs })
   const paths = ['/m/a', '/m/b', '/m/c']
   expect([...(await mount.batchRead(paths, 1000)).keys()].sort()).toEqual(paths)
   expect([...(await mount.batchRead(paths, 1000, 0, 1000)).keys()].sort()).toEqual(['/m/a', '/m/c'])
+  // With no room left the store is not asked at all.
+  expect(await mount.batchRead(paths, 1000, 0, 0)).toEqual(new Map())
+  expect(vfs.asked).toBe(2)
 })
 
-// Twin of test_a_read_many_batch_records_each_file_with_its_version.
+// Twin of test_a_read_many_batch_records_each_file_with_its_version: the
+// fingerprint keeps the cache's copy checkable; the revision pins a snapshot to
+// what was read.
 it('a read-many batch records each file with its version', async () => {
   const mount = new MountEntry({
     prefix: '/m/',
     vfs: new ReadsMany({ a: new Uint8Array([97]), b: new Uint8Array([98]) }),
   })
   const [, records] = await recordingScope(() => mount.batchRead(['/m/a', '/m/b'], 1000))
-  expect(records.map((r) => [r.op, r.path, r.fingerprint])).toEqual([
-    ['read', '/m/a', 'v-a'],
-    ['read', '/m/b', 'v-b'],
+  expect(records.map((r) => [r.op, r.path, r.fingerprint, r.revision])).toEqual([
+    ['read', '/m/a', 'v-a', 'r-a'],
+    ['read', '/m/b', 'v-b', 'r-b'],
   ])
 })
 

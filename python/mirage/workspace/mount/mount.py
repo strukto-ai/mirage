@@ -3485,6 +3485,8 @@ class MountEntry:
             total (int | None): the most bytes the files kept may come
                 to together, None for no bound but ``max_memory``.
         """
+        if total is not None and total <= 0:
+            return {}
         if not self.vfs.supports("batch_read"):
             read = await self._read_many_whole(
                 scopes, limit, held_bytes, total
@@ -3535,8 +3537,9 @@ class MountEntry:
         missing, answers past ``limit``, or that does not fit beside the
         files before it (``_in_room``) is left to its own read. Each file
         kept is recorded as its own whole read records it, with the
-        version its row carries, so a read cache it warms keeps that
-        version.
+        version and revision its row carries, so a read cache it warms
+        keeps that version and a snapshot pins that revision. With no
+        room left it asks the store for nothing.
 
         Args:
             scopes (list[PathSpec]): the files, keyed below the mount.
@@ -3553,6 +3556,8 @@ class MountEntry:
         )
         if total is not None:
             budget = min(budget, total)
+        if budget <= 0:
+            return {}
         timer = start_op()
         rows = await self._read_many(
             {s.virtual: s for s in scopes}, budget, None, None, budget
@@ -3560,7 +3565,7 @@ class MountEntry:
         if rows is None:
             return None
         found: dict[str, bytes] = {}
-        versions: dict[str, str | None] = {}
+        versions: dict[str, FileStat | None] = {}
         for row in rows:
             if (
                 isinstance(row, FileEntry)
@@ -3568,18 +3573,18 @@ class MountEntry:
                 and len(row.content) <= limit
             ):
                 found[row.path.virtual] = row.content
-                versions[row.path.virtual] = (
-                    row.stat.fingerprint or None if row.stat else None
-                )
+                versions[row.path.virtual] = row.stat
         read = _in_room(scopes, found, held_bytes, total)
         for virtual, data in read.items():
+            stat = versions[virtual]
             record(
                 "read",
                 virtual,
                 str(self.vfs.name),
                 len(data),
                 timer,
-                fingerprint=versions[virtual],
+                fingerprint=stat.fingerprint or None if stat else None,
+                revision=stat.revision or None if stat else None,
             )
         return read
 

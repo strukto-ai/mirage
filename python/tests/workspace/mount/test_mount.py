@@ -1067,6 +1067,7 @@ class _ReadsMany(BaseVFS):
     def __init__(self, files: dict[str, bytes]) -> None:
         super().__init__()
         self.files = files
+        self.asked = 0
 
     async def read(
         self, path: PathSpec, offset: int = 0, size: int | None = None
@@ -1080,6 +1081,8 @@ class _ReadsMany(BaseVFS):
         first_lines: int | None = None,
         last_lines: int | None = None,
     ) -> AsyncIterator[FileRead]:
+        self.asked += 1
+
         async def rows() -> AsyncIterator[FileRead]:
             for path in paths:
                 data = self.files[path.vfs_path]
@@ -1091,6 +1094,7 @@ class _ReadsMany(BaseVFS):
                         type=FileType.FILE,
                         size=len(data),
                         fingerprint=f"v-{path.vfs_path}",
+                        revision=f"r-{path.vfs_path}",
                     ),
                 )
 
@@ -1101,26 +1105,32 @@ class _ReadsMany(BaseVFS):
 async def test_a_read_many_batch_keeps_only_what_fits_its_total() -> None:
     # Each file fits the per-file limit; with a total of 1000 bytes, /m/b no
     # longer fits beside /m/a, and /m/c after it still does.
-    mount = MountEntry(
-        "/m/", _ReadsMany({"a": b"a" * 600, "b": b"b" * 600, "c": b"c"})
-    )
+    vfs = _ReadsMany({"a": b"a" * 600, "b": b"b" * 600, "c": b"c"})
+    mount = MountEntry("/m/", vfs)
     paths = ["/m/a", "/m/b", "/m/c"]
     assert sorted(await mount.batch_read(paths, 1000)) == paths
     assert sorted(await mount.batch_read(paths, 1000, 0, 1000)) == [
         "/m/a",
         "/m/c",
     ]
+    # With no room left the store is not asked at all.
+    assert await mount.batch_read(paths, 1000, 0, 0) == {}
+    assert vfs.asked == 2
 
 
 @pytest.mark.asyncio
 async def test_a_read_many_batch_records_each_file_with_its_version() -> None:
+    # The fingerprint keeps the cache's copy checkable; the revision pins a
+    # snapshot to what was read.
     mount = MountEntry("/m/", _ReadsMany({"a": b"a\n", "b": b"b\n"}))
     scope = RecordingScope()
     try:
         await mount.batch_read(["/m/a", "/m/b"], 1000)
     finally:
         scope.close()
-    assert [(r.op, r.path, r.fingerprint) for r in scope.records] == [
-        ("read", "/m/a", "v-a"),
-        ("read", "/m/b", "v-b"),
+    assert [
+        (r.op, r.path, r.fingerprint, r.revision) for r in scope.records
+    ] == [
+        ("read", "/m/a", "v-a", "r-a"),
+        ("read", "/m/b", "v-b", "r-b"),
     ]
