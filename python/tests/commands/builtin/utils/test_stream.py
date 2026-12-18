@@ -13,9 +13,11 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+from dataclasses import replace
 
 import pytest
 
+from mirage import RAMVFS, MountMode, Workspace
 from mirage.commands.builtin.utils.stream import (
     is_stdin,
     operand_label,
@@ -167,3 +169,55 @@ async def test_concurrent_close_cancels_a_pending_input_read():
         b"YWJj",
     )
     assert b"".join([part async for part in fresh]) == b"abc"
+
+
+class _PinnedRAM(RAMVFS):
+    """A RAM mount whose ``f`` stats at its current length, six bytes,
+    while its read serves the older version a line pins, three."""
+
+    async def stat(self, path):
+        info = await super().stat(path)
+        return replace(info, size=6) if path.virtual.endswith("/f") else info
+
+
+# A file pinned to an older version (a restore's revisions) reads that
+# version, but the descriptor's stat gives today's length: a seek from it
+# would count bytes the version does not hold, so the redirect is read
+# through instead.
+@pytest.mark.asyncio
+async def test_a_pinned_redirect_is_read_through():
+    vfs = _PinnedRAM()
+    await vfs.write(PathSpec.from_str_path("/f"), b"abc")
+    ws = Workspace({"/data": vfs}, mode=MountMode.WRITE)
+    try:
+        ws._registry.mount_for("/data/f").revisions["/data/f"] = "v1"
+        io = await ws.shell("wc -c < /data/f; tail -c 2 < /data/f")
+        assert await io.stdout_str() == "3\nbc"
+    finally:
+        await ws.close()
+
+
+class _PipeRAM(RAMVFS):
+    """A RAM mount whose ``p`` stats as a disk's named pipe does, a file
+    of size zero with permission bits, while its read serves what the
+    pipe's writer sends, three bytes."""
+
+    async def stat(self, path):
+        info = await super().stat(path)
+        if path.virtual.endswith("/p"):
+            return replace(info, size=0, mode=0o644)
+        return info
+
+
+# A redirect from such a pipe is read through: a seek by its stat would
+# count nothing and print nothing, and leave its writer unread.
+@pytest.mark.asyncio
+async def test_a_redirect_from_a_pipe_stat_as_a_file_is_read_through():
+    vfs = _PipeRAM()
+    await vfs.write(PathSpec.from_str_path("/p"), b"abc")
+    ws = Workspace({"/data": vfs}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell("wc -c < /data/p; tail -c 2 < /data/p")
+        assert await io.stdout_str() == "3\nbc"
+    finally:
+        await ws.close()

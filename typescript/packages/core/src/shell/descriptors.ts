@@ -186,6 +186,12 @@ export function outputTarget(output: string | FileDescription | null): string | 
   return output.lost ? null : output.where.virtual
 }
 
+/**
+ * The reader of a file a descriptor opened (`exec 3<> f`). A write through its
+ * description reopens the reader where the write left the offset
+ * (`description.offset`), so the reader's position counts from there, and an
+ * lseek moves it from there. Mirrors Python's FileInput.
+ */
 export class FileInput extends SharedInput {
   constructor(
     readonly description: FileDescription,
@@ -197,6 +203,19 @@ export class FileInput extends SharedInput {
   }
   override dup(): this {
     return this
+  }
+
+  /** `SharedInput.remaining`, the offset counted from the file's start. */
+  override async remaining(): Promise<readonly [number, number] | null> {
+    const found = await super.remaining()
+    if (found === null) return null
+    const size = found[1]
+    return [Math.min(this.description.offset + this.lines.position, size), size]
+  }
+
+  /** `SharedInput.seekTo`, `end` counted from the file's start. */
+  override seekTo(end: number): Promise<void> {
+    return this.lines.seekTo(Math.max(end - this.description.offset, 0))
   }
 }
 

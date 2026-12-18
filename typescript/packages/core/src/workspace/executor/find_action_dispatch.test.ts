@@ -13,8 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
+import { applyFindActions } from './find_action_dispatch.ts'
+import { parseFindExpression } from '../../rs/find.ts'
+import { IOResult } from '../../io/types.ts'
+import { MountMode, PathSpec } from '../../types.ts'
+import { MountRegistry } from '../mount/registry.ts'
+import type { ExecuteFn } from '../expand/types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
-import { MountMode } from '../../types.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { SharedStdin } from '../../io/stream.ts'
 import { Channel, JobConsole } from '../../shell/console/index.ts'
@@ -520,26 +525,24 @@ describe('-exec streams its children output', () => {
     }
   }
 
-  it('stops at a reader that stops', async () => {
-    // head closing its input ends find there: the child it was reading
-    // stops, and no later child runs, as `cat a b | head -n1` never opens
-    // b. GNU's find goes on and loses each later child to SIGPIPE; its own
-    // status stays 0.
+  it('runs on past a reader that stops', async () => {
+    // head closing its input stops the child it was reading, and find goes on
+    // as GNU's does: each later child runs, writes into the closed pipe and
+    // dies of SIGPIPE, which find reports; its own status stays 0
+    // (findutils 4.10 on debian:stable-slim).
     expect(
       await lines(
-        `find /d/a /d/b -exec sh -c 'echo "$1" >> /ran; yes "$1"' sh {} \\; | head -n1; echo "\${PIPESTATUS[@]}"; cat /ran`,
+        `find /d/a /d/b -exec sh -c 'echo "$1" >> /ran; exec yes "$1"' sh {} \\; | head -n1; echo "\${PIPESTATUS[@]}"; cat /ran`,
       ),
-    ).toEqual(['/d/a\n0 0\n/d/a\n', '', 0])
+    ).toEqual(['/d/a\n0 0\n/d/a\n/d/b\n', "find: 'sh' terminated by signal 13\n".repeat(2), 0])
   })
 
   it('keeps the stderr of a child a reader stopped', async () => {
     // A child the reader stopped still says what it wrote to stderr, as GNU's
     // child writes it straight to find's stderr.
-    expect(await lines(`find /d/a -exec sh -c 'echo warning >&2; yes' \\; | head -n1`)).toEqual([
-      'y\n',
-      'warning\n',
-      0,
-    ])
+    expect(
+      await lines(`find /d/a -exec sh -c 'echo warning >&2; exec yes' \\; | head -n1`),
+    ).toEqual(['y\n', "warning\nfind: 'sh' terminated by signal 13\n", 0])
   })
 
   it('fails find on a batch cut short', async () => {
@@ -547,7 +550,7 @@ describe('-exec streams its children output', () => {
     // GNU's does (findutils 4.10 exits 1).
     expect(
       await lines('find /d/a /d/b -exec yes {} + | head -n1; echo "${PIPESTATUS[@]}"'),
-    ).toEqual(['/d/a /d/b\n1 0\n', '', 0])
+    ).toEqual(['/d/a /d/b\n1 0\n', "find: 'yes' terminated by signal 13\n", 0])
   })
 
   it("says a child's stderr after its own output", async () => {
@@ -566,12 +569,40 @@ describe('-exec streams its children output', () => {
     ).toEqual(['/d/a\nran /d/a\n/d/a\n/d/b\nran /d/b\n/d/b\n', '', 0])
   })
 
-  it('stops -files0-from at a reader that stops', async () => {
+  it('settles when the walk a reader left is aborted', async () => {
+    // The reader leaves on the first run's output, and the walk goes on to
+    // the next row, which meets the invocation's abort: find still closes,
+    // so its result settles rather than waiting on a walk that failed.
+    const stop = new AbortController()
+    const executeFn: ExecuteFn = async (_line, opts) => {
+      await opts.sink?.emit(Channel.STDOUT, new TextEncoder().encode('ran\n'))
+      stop.abort()
+      return new IOResult()
+    }
+    const io = new IOResult({
+      records: ['/d/a', '/d/b'].map((path) => ({ path: PathSpec.fromStrPath(path), run: 0 })),
+    })
+    const stdout = await applyFindActions(
+      new Uint8Array(),
+      io,
+      parseFindExpression(['-exec', 'run', '{}', ';']),
+      new MountRegistry({ '/': new RAMVFS() }, MountMode.WRITE),
+      '/',
+      { executeFn, signal: stop.signal },
+    )
+    const rows = (stdout as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()
+    const first = (await rows.next()).value as Uint8Array
+    expect(new TextDecoder().decode(first)).toBe('ran\n')
+    await expect(rows.return?.(undefined)).rejects.toThrow()
+    expect(io.output?.settled).toBe(true)
+  })
+
+  it('runs -files0-from on past a reader that stops', async () => {
     expect(
       await lines(
-        `printf '/d/a\\0/d/b\\0' | find -files0-from - -exec sh -c 'echo "$1" >> /ran; yes "$1"' sh {} \\; | head -n1; cat /ran`,
+        `printf '/d/a\\0/d/b\\0' | find -files0-from - -exec sh -c 'echo "$1" >> /ran; exec yes "$1"' sh {} \\; | head -n1; cat /ran`,
       ),
-    ).toEqual(['/d/a\n/d/a\n', '', 0])
+    ).toEqual(['/d/a\n/d/a\n/d/b\n', "find: 'sh' terminated by signal 13\n".repeat(2), 0])
   })
 })
 

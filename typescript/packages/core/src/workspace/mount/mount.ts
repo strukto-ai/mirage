@@ -155,6 +155,8 @@ import {
   indexKey,
   keepListing,
   keepTree,
+  keptWalk,
+  storedWalk,
   unprovenMiss,
 } from './listing.ts'
 import { coerceReadPolicy } from './read_policy.ts'
@@ -1142,6 +1144,8 @@ export class MountEntry {
         ]
       case 'read_tree':
         return [(scope, _args, kw) => vfs.readTree(scope, handedOf(kw))]
+      case 'walk_tree':
+        return [(scope, _args, kw) => vfs.walkTree(scope, handedOf(kw))]
       case 'search':
         return [(scope, args, kw) => vfs.search(scope, args[0] as SearchQuery, handedOf(kw))]
       case 'search_files':
@@ -1865,6 +1869,10 @@ export class MountEntry {
     const index = kwargs.index ?? this.index
     const answer = async (): Promise<unknown> => {
       let found: Handed | null = null
+      if (name === 'walk_tree' && this.lists && !this.namesOnly) {
+        const tree = await index.storedTree(indexKey(this.prefix, scope))
+        if (tree !== null) return storedWalk(tree)
+      }
       if (this.lists && STORED_OPS.has(name)) {
         let stored = await this.stored(name, scope, index)
         if (stored === null && name === 'readdir') {
@@ -1877,7 +1885,7 @@ export class MountEntry {
       }
       for (const call of levels) {
         const refill =
-          this.lists && (name === 'readdir' || name === 'read_tree')
+          this.lists && (name === 'readdir' || name === 'read_tree' || name === 'walk_tree')
             ? await index.refillToken()
             : null
         const generation = this.cacheManager?.generation
@@ -1960,6 +1968,9 @@ export class MountEntry {
       const tree = result as Map<string, FileStat>
       await keepTree(index, key, tree, refill)
       return new Map([...tree].filter(([path]) => path !== ''))
+    }
+    if (name === 'walk_tree' && !this.namesOnly) {
+      return keptWalk(index, key, result as AsyncIterable<[string, FileStat][]>, refill)
     }
     return result
   }

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::task::Poll;
 
-use crate::request::{Opening, Reply, Request, WriteMode, bytes};
+use crate::request::{Opening, Reply, Request, WriteMode, bytes, leaves_unread};
 use crate::utils::regex::posix::{Posix, Spans, Walk};
 use crate::utils::regex::{STEPS, Step};
 
@@ -893,6 +893,16 @@ impl Machine {
                             }
                             if let Some(reader) = &mut self.feed.reader {
                                 reader.recycle(text);
+                            }
+                            if self.line >= last
+                                && self.feed.on_last_file()
+                                && self.feed.leaves_unread(&mut self.io)
+                            {
+                                // Nothing past `last` prints and no input after
+                                // this one waits: GNU reads the rest of the file
+                                // for nothing, so it is let go of here, once the
+                                // host finds it no named pipe.
+                                self.end_of_input();
                             }
                             return Ok(());
                         }
@@ -2082,6 +2092,14 @@ impl Machine {
     /// Take the host's answer to the request in flight.
     pub(super) fn answer(&mut self, reply: &[u8], data: &[u8]) -> Result<(), String> {
         let (request, reply) = self.io.answer(reply)?;
+        if let Request::Stat { .. } = request {
+            // Only a stop asks (`Feed::leaves_unread`): a host that cannot
+            // say leaves the input to be read through.
+            if let Some((index, _)) = self.feed.unread {
+                self.feed.unread = Some((index, leaves_unread(&reply)));
+            }
+            return Ok(());
+        }
         if let Some(fatal) = &reply.fatal {
             self.notes.stderr.extend_from_slice(b"sed: ");
             self.notes.stderr.extend_from_slice(&bytes(fatal));

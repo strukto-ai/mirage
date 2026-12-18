@@ -13,7 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { FileStat, FileType, PathSpec } from '../../../types.ts'
+import { FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
+import { RAMVFS } from '../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { openStream } from '../../../rs/stream.ts'
 import { materialize } from '../../../io/types.ts'
 import { asyncChain, yieldBytes } from '../../../io/stream.ts'
@@ -222,4 +224,58 @@ it('propagates caller cancellation during a pending read', async () => {
   await output.return?.()
   expect(closed).toBe(1)
   expect(native.live).toBe(false)
+})
+
+/** A RAM mount whose `f` stats at its current length, six bytes, while its
+ * read serves the older version a line pins, three. */
+class PinnedRAM extends RAMVFS {
+  override async stat(path: PathSpec): Promise<FileStat> {
+    const info = await super.stat(path)
+    return path.virtual.endsWith('/f')
+      ? new FileStat({ name: info.name, type: info.type, size: 6 })
+      : info
+  }
+}
+
+// Twin of test_a_pinned_redirect_is_read_through: a line pinned to an older
+// version of a file reads that version, but the descriptor's stat gives
+// today's length, so the redirect is read through instead of sought.
+it('reads a pinned redirect through', async () => {
+  const vfs = new PinnedRAM()
+  await vfs.write(PathSpec.fromStrPath('/f'), new TextEncoder().encode('abc'))
+  const ws = new Workspace({ '/data': vfs }, { mode: MountMode.WRITE })
+  try {
+    ws.registry.mountFor('/data/f').revisions.set('/data/f', 'v1')
+    const result = await ws.shell('wc -c < /data/f; tail -c 2 < /data/f')
+    expect(new TextDecoder().decode(result.stdout)).toBe('3\nbc')
+  } finally {
+    await ws.close()
+  }
+})
+
+/** A RAM mount whose `p` stats as a disk's named pipe does, a file of size
+ * zero with permission bits, while its read serves what the pipe's writer
+ * sends, three bytes. */
+class PipeRAM extends RAMVFS {
+  override async stat(path: PathSpec): Promise<FileStat> {
+    const info = await super.stat(path)
+    return path.virtual.endsWith('/p')
+      ? new FileStat({ name: info.name, type: info.type, size: 0, mode: 0o644 })
+      : info
+  }
+}
+
+// Twin of test_a_redirect_from_a_pipe_stat_as_a_file_is_read_through: a seek
+// by such a pipe's stat would count nothing and print nothing, and leave its
+// writer unread, so the redirect is read through.
+it('reads a redirect from a pipe stat as a file through', async () => {
+  const vfs = new PipeRAM()
+  await vfs.write(PathSpec.fromStrPath('/p'), new TextEncoder().encode('abc'))
+  const ws = new Workspace({ '/data': vfs }, { mode: MountMode.WRITE })
+  try {
+    const result = await ws.shell('wc -c < /data/p; tail -c 2 < /data/p')
+    expect(new TextDecoder().decode(result.stdout)).toBe('3\nbc')
+  } finally {
+    await ws.close()
+  }
 })

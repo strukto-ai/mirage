@@ -54,14 +54,19 @@ class OpenedStat:
             name.
         where (PathSpec): the name the redirect opened, its links
             followed.
+        measure (Callable[[PathSpec], Awaitable[int | None]] | None): the
+            length a command may seek by at a name (``size``); None
+            vouches for none, so every command reads the file through.
     """
 
     def __init__(
         self,
         stat: Callable[[PathSpec], Awaitable[FileStat | None]],
         where: PathSpec,
+        measure: Callable[[PathSpec], Awaitable[int | None]] | None = None,
     ) -> None:
         self._stat = stat
+        self._measure = measure
         self.where = where
         self._kept = False
         self._found: FileStat | None = None
@@ -81,6 +86,21 @@ class OpenedStat:
         """
         if not self._kept:
             self._found, self._kept = found, True
+
+    def named(self) -> PathSpec | None:
+        """The name the file has now, which a command that reads it by
+        name reads it through: the one it was opened by, moved along a
+        rename the line makes; None once it has none (``keep``)."""
+        return None if self._kept else self.where
+
+    async def size(self) -> int | None:
+        """The file's length for a command that seeks past what it does
+        not read (``wc -c < f``, ``tail < f``), as ``measure`` vouches
+        for it at the name the file has now; None to read the file
+        through, and once it has no name (``keep``)."""
+        if self._kept or self._measure is None:
+            return None
+        return await self._measure(self.where)
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,6 +237,21 @@ class PipeStream(AsyncIterator[bytes]):
             await closer()
 
 
+class SeekableInput(Protocol):
+    """A descriptor on the regular file a redirect opened, which says
+    where reading stands and moves to the end without reading the
+    rest, as lseek does (``SharedInput``).
+    """
+
+    path: str | None
+
+    async def remaining(self) -> tuple[int, int] | None: ...
+
+    async def seek_to(self, end: int) -> None: ...
+
+    def named(self) -> str | None: ...
+
+
 class SizedInput(AsyncIterator[bytes]):
     """Standard input read from a regular file, cut into pieces on its way
     to a command, which still answers the file's stat as ``fstat`` does
@@ -227,6 +262,9 @@ class SizedInput(AsyncIterator[bytes]):
         fstat (FstatFn): the file's stat.
         path (str | None): the file, its links resolved, which descriptor
             0's own link names; None when nothing says which.
+        origin (SeekableInput | None): the descriptor the pieces are
+            cut from, which a command that seeks reads instead
+            (``tail < f``, ``wc -c < f``); None when there is none.
     """
 
     def __init__(
@@ -234,10 +272,12 @@ class SizedInput(AsyncIterator[bytes]):
         stream: AsyncIterator[bytes],
         fstat: FstatFn,
         path: str | None = None,
+        origin: SeekableInput | None = None,
     ) -> None:
         self._stream = stream
         self.fstat = fstat
         self.path = path
+        self.origin = origin
 
     async def __anext__(self) -> bytes:
         return await anext(self._stream)

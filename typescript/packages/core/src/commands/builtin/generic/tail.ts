@@ -12,7 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { isStdin, operandHeader, rangedStream, showsHeaders } from '../utils/stream.ts'
+import {
+  isStdin,
+  operandHeader,
+  rangedStream,
+  regularInput,
+  resolveSource,
+  showsHeaders,
+} from '../utils/stream.ts'
 import { stdinStream, stdinStat } from '../utils/stream.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView, typedText } from '../../spec/flag_view.ts'
@@ -20,7 +27,7 @@ import { REFUSED } from '../../spec/constants.ts'
 import type { FlagValue, ParsedFlagValue } from '../../spec/types.ts'
 import { closeQuietly, OutputStream, sliceStream } from '../../../io/stream.ts'
 import { abortable, hasAborted } from '../../../utils/abort.ts'
-import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
+import { IOResult, materialize, type ByteSource, type SeekableInput } from '../../../io/types.ts'
 import {
   FileType,
   PathSpec,
@@ -31,7 +38,15 @@ import {
 } from '../../../types.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import type { SessionProcesses } from '../../../execution/process/session.ts'
-import { enoent, fsStrerror, isEisdir, isFsError, isReadFailure } from '../../../errors/fs.ts'
+import {
+  enoent,
+  fsStrerror,
+  isEisdir,
+  isEnoent,
+  isFsError,
+  isReadFailure,
+} from '../../../errors/fs.ts'
+import { getLogger } from '../../../utils/log.ts'
 import { shellQuote } from '../../../utils/quote.ts'
 import { operandLines, reportFsError, say, splitOpened } from '../utils/operands.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
@@ -40,13 +55,15 @@ import { checkMemory, memoryRoom } from '../../../io/memory.ts'
 import { encodeText } from '../../../shell/bytes.ts'
 import { posixPhrase } from '../../../errors/posix.ts'
 import { revisionFor } from '../../../observe/context.ts'
-import { dispatchOf } from '../utils/links.ts'
+import { dispatchOf, mountsOf } from '../utils/links.ts'
 import { STDIN_HEADER_NAME } from '../utils/constants.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { loopRefused, refused, scan } from '../../../rs/scan.ts'
 import { openStream, closeStream } from '../../../rs/stream.ts'
 import { YieldBudget } from '../../../io/yield_budget.ts'
 import { progress } from '../../../rs/select.ts'
+
+const logger = getLogger('mirage.commands.builtin.generic.tail')
 
 /**
  * `-n`/`-c` split by the end they count from. A leading `+` counts forward
@@ -296,6 +313,235 @@ async function* polledRead(dispatch: DispatchFn, p: PathSpec): AsyncGenerator<Ui
 
 const MAX_WINDOW = 1 << 20
 
+/**
+ * The last `n` records of a file's bytes from `low` to `size`, found reading
+ * windows back from the end, each twice the last up to `MAX_WINDOW`, and
+ * streamed from where they start; null when a window comes back short, the
+ * file changing under the read, for the caller to read it whole. The windows
+ * read past on the way are handed on again while they and the next fit in
+ * `MAX_WINDOW` and the workspace's memory room; past that, the bytes after
+ * the records are read again. Mirrors Python's _records_from_end.
+ */
+async function recordsFromEnd(
+  readRange: ReadStreamFn<[PathSpec, number, number | null]>,
+  path: PathSpec,
+  low: number,
+  size: number,
+  n: number,
+  terminator: number,
+): Promise<AsyncIterable<Uint8Array> | null> {
+  let end = size
+  let window = CHUNK_SIZE
+  let held: Uint8Array[] | null = []
+  const budget = new YieldBudget()
+  const selector = await openStream('select', {
+    mode: 'reverse',
+    unit: 'records',
+    count: String(n),
+    terminator,
+  })
+  try {
+    while (end > low) {
+      await budget.run()
+      const start = Math.max(low, end - window)
+      if (held !== null) {
+        const room = memoryRoom()
+        if (size - start > MAX_WINDOW || (room !== null && size - start > room)) held = null
+      }
+      const data = await materialize(readRange(path, start, end - start))
+      if (data.byteLength !== end - start) return null
+      let selected: number | null = null
+      for (let stop = data.byteLength; stop > 0; stop -= CHUNK_SIZE) {
+        const offset = Math.max(0, stop - CHUNK_SIZE)
+        selector.feed(data.subarray(offset, stop))
+        while (selector.busy()) {
+          const paused = budget.run()
+          if (paused !== undefined) await paused
+          selector.drain()
+        }
+        if (selector.done()) {
+          selected = offset + progress(selector).consumed
+          break
+        }
+        const paused = budget.run()
+        if (paused !== undefined) await paused
+      }
+      if (selected !== null || start === low) {
+        return recordsThen(data.subarray(selected ?? 0), held, readRange, path, end, size)
+      }
+      end = start
+      window = Math.min(window * 2, MAX_WINDOW)
+      held?.push(data)
+    }
+    return recordsThen(new Uint8Array(), null, readRange, path, size, size)
+  } finally {
+    await closeStream(selector)
+  }
+}
+
+/** What a backward read found, then the bytes after its window: the windows
+ * it read past (`held`, last first), or read again when it let them go
+ * (null). Mirrors Python's _records_then. */
+async function* recordsThen(
+  found: Uint8Array,
+  held: readonly Uint8Array[] | null,
+  readRange: ReadStreamFn<[PathSpec, number, number | null]>,
+  path: PathSpec,
+  end: number,
+  size: number,
+): AsyncGenerator<Uint8Array> {
+  yield* chunks(found)
+  if (held !== null && held.length > 0) {
+    for (const part of held.slice().reverse()) yield* chunks(part)
+  } else if (end < size) {
+    yield* rangedStream(readRange, path, end, size)
+  }
+}
+
+/**
+ * What a window of standard input's file throws once its name no longer leads
+ * to the file tail measured (`held`): the line removed it or renamed another
+ * over it, or the name holds less than it did. The bytes before `offset` were
+ * read; the rest is the descriptor's alone. Mirrors Python's _NameLost.
+ */
+export class NameLost extends Error {
+  constructor(
+    readonly offset: number,
+    options?: ErrorOptions,
+  ) {
+    super(`standard input's file lost its name at ${String(offset)}`, options)
+  }
+}
+
+/**
+ * Standard input where a redirect opened a regular file, tailed as GNU's tail
+ * seeks one: what the counts keep of the file from where reading stands to its
+ * end, read there alone, and the offset left at the end; null to read it
+ * through: counts that run forward (`-n +N`), input that is no such file, a
+ * mount that reads no byte ranges, and a file that changes under the read or
+ * loses its name before the records are found; one the line renames is read
+ * at its new name, as a descriptor holds its file wherever the name goes, and
+ * one that loses its name once they are found is read on through the
+ * descriptor (`leftAtEnd`). Mirrors Python's _tail_input.
+ */
+async function tailInput(
+  ctx: Context,
+  read: ReadStreamFn<[PathSpec, number, number | null]> | null,
+  counts: TailCounts,
+): Promise<AsyncIterable<Uint8Array> | null> {
+  if (read === null || counts.fromLine !== null) return null
+  const mounts = mountsOf(ctx)
+  const found = await regularInput(ctx.stdin, mounts)
+  const where = found?.[0].named() ?? null
+  if (found === null || where === null || !mounts?.answers(where, 'read_range')) {
+    return null
+  }
+  const [stdin, offset, size] = found
+  const path = PathSpec.fromStrPath(where)
+  const windows = held(read, stdin)
+  let source: AsyncIterable<Uint8Array> | null
+  if (counts.fromByte !== null) {
+    const start = Math.min(size, offset + Math.max(0, counts.fromByte - 1))
+    source = rangedStream(windows, path, start, size)
+  } else if (counts.byteCount !== null) {
+    const start = Math.max(offset, size - Math.abs(counts.byteCount))
+    source = rangedStream(windows, path, start, size)
+  } else {
+    try {
+      source = await recordsFromEnd(
+        windows,
+        path,
+        offset,
+        size,
+        Math.abs(counts.lines ?? 10),
+        counts.terminator ?? 10,
+      )
+    } catch (err) {
+      if (!(err instanceof NameLost)) throw err
+      logger.debug?.(`tail reads ${where} through: it lost its name`, err.cause)
+      return null
+    }
+    if (source === null) return null
+  }
+  return leftAtEnd(source, ctx.stdin ?? null, stdin, offset, size)
+}
+
+/**
+ * `read` at the name standard input's file has as each window is asked, not
+ * the one it had when tail began: a rename the line makes meanwhile moves it,
+ * as a descriptor holds its file wherever the name goes. A window throws
+ * `NameLost` where the name no longer leads to the file: the line removed it
+ * or renamed another over it, its read finds nothing there (a removal
+ * elsewhere in the line), or it comes back short of the length tail measured.
+ * Mirrors Python's _held.
+ */
+export function held(
+  read: ReadStreamFn<[PathSpec, number, number | null]>,
+  stdin: Pick<SeekableInput, 'named'>,
+): ReadStreamFn<[PathSpec, number, number | null]> {
+  return async function* (_path: PathSpec, offset: number, size: number | null) {
+    const name = stdin.named()
+    if (name === null) throw new NameLost(offset)
+    let got = 0
+    try {
+      for await (const part of chunks(read(PathSpec.fromStrPath(name), offset, size))) {
+        got += part.byteLength
+        yield part
+      }
+    } catch (err) {
+      if (!isEnoent(err)) throw err
+      throw new NameLost(offset + got, { cause: err })
+    }
+    if (size !== null && got < size) throw new NameLost(offset + got)
+  }
+}
+
+/** A tail of standard input, then its offset at the file's end, as the tail
+ * that seeks there leaves it, however the reader left. A file that loses its
+ * name partway (`NameLost`) is read on through the descriptor to its end, as
+ * GNU's reads the file it holds whatever its name: what tail promised comes
+ * whole, or the descriptor's own read fails. `given` is standard input as the
+ * command has it, which reads the descriptor on from `offset`, where reading
+ * stood when tail began. Mirrors Python's _left_at_end. */
+async function* leftAtEnd(
+  source: AsyncIterable<Uint8Array>,
+  given: ByteSource | null,
+  stdin: SeekableInput,
+  offset: number,
+  size: number,
+): AsyncGenerator<Uint8Array> {
+  let through = false
+  try {
+    try {
+      yield* source
+    } catch (err) {
+      if (!(err instanceof NameLost)) throw err
+      logger.debug?.(
+        `tail reads standard input on from ${String(err.offset)}: its file lost its name`,
+        err.cause,
+      )
+      through = true
+      yield* readOn(given, err.offset - offset)
+    }
+  } finally {
+    if (!through) await stdin.seekTo(size)
+  }
+}
+
+/** Standard input read on from where it stands to its end, past its first
+ * `skip` bytes. Mirrors Python's _read_on. */
+async function* readOn(given: ByteSource | null, skip: number): AsyncGenerator<Uint8Array> {
+  let left = skip
+  for await (const part of chunks(resolveSource(given))) {
+    if (left >= part.byteLength) {
+      left -= part.byteLength
+      continue
+    }
+    yield left > 0 ? part.subarray(left) : part
+    left = 0
+  }
+}
+
 async function* tailFile(
   path: PathSpec,
   read: ReadStreamFn,
@@ -304,9 +550,42 @@ async function* tailFile(
   lastLines: ((p: PathSpec, n: number) => Promise<Uint8Array | null>) | undefined,
   counts: TailCounts,
   box?: { end: number },
+  sought?: () => Promise<AsyncIterable<Uint8Array> | null>,
 ): AsyncGenerator<Uint8Array> {
   const n = counts.lines ?? 10
   const fromEnd = counts.fromLine === null && counts.fromByte === null
+  if (isStdin(path) && sought !== undefined) {
+    const found = await sought()
+    if (found !== null) {
+      yield* found
+      return
+    }
+  }
+  // A print from a byte (`-c +N`) is read from that byte on. +N is
+  // one-based. Seek only past at least a window: a nearer start costs about
+  // as much read through, and needs no size.
+  if (
+    !isStdin(path) &&
+    counts.fromByte !== null &&
+    counts.fromByte > MAX_WINDOW &&
+    readRange !== null &&
+    revisionFor(path.virtual) === null
+  ) {
+    const size = await sizeOf(path)
+    if (size !== null && size > 0) {
+      if (box !== undefined) box.end = size
+      const offset = counts.fromByte - 1
+      if (offset >= size) {
+        // Nothing to print, but the file opens first, as GNU's does, so one
+        // that may not be read fails as it would: its last byte is read for
+        // that.
+        await materialize(rangedStream(readRange, path, size - 1, size))
+        return
+      }
+      yield* rangedStream(readRange, path, offset, size)
+      return
+    }
+  }
   if (!isStdin(path) && fromEnd) {
     if (counts.byteCount === null && (counts.terminator ?? 10) === 10 && lastLines !== undefined) {
       const answer = await lastLines(path, Math.abs(n))
@@ -325,83 +604,19 @@ async function* tailFile(
           return
         }
         if (n === 0) return
-        let end = size
-        let window = CHUNK_SIZE
-        let suffix: Uint8Array[] | null = []
-        const budget = new YieldBudget()
-        const selector = await openStream('select', {
-          mode: 'reverse',
-          unit: 'records',
-          count: String(Math.abs(n)),
-          terminator: counts.terminator ?? 10,
-        })
-        try {
-          while (end > 0) {
-            await budget.run()
-            const start = Math.max(0, end - window)
-            // The suffix and the next window must fit together. Once
-            // they do not, stream the suffix back instead.
-            if (suffix !== null) {
-              const room = memoryRoom()
-              if (size - start > MAX_WINDOW || (room !== null && size - start > room)) suffix = null
-            }
-            const data = await materialize(readRange(path, start, end - start))
-            if (data.byteLength !== end - start) break
-            let selected: number | null = null
-            for (let stop = data.byteLength; stop > 0; stop -= CHUNK_SIZE) {
-              const offset = Math.max(0, stop - CHUNK_SIZE)
-              selector.feed(data.subarray(offset, stop))
-              while (selector.busy()) {
-                const paused = budget.run()
-                if (paused !== undefined) await paused
-                selector.drain()
-              }
-              if (selector.done()) {
-                selected = offset + progress(selector).consumed
-                break
-              }
-              const paused = budget.run()
-              if (paused !== undefined) await paused
-            }
-            if (selected !== null || start === 0) {
-              const offset = selected ?? 0
-              yield* chunks(data.subarray(offset))
-              if (suffix !== null) {
-                for (const part of suffix.reverse()) yield* chunks(part)
-              } else {
-                yield* rangedStream(readRange, path, end, size)
-              }
-              return
-            }
-            end = start
-            window = Math.min(window * 2, MAX_WINDOW)
-            suffix?.push(data)
-          }
-        } finally {
-          await closeStream(selector)
+        const found = await recordsFromEnd(
+          readRange,
+          path,
+          0,
+          size,
+          Math.abs(n),
+          counts.terminator ?? 10,
+        )
+        if (found !== null) {
+          yield* found
+          return
         }
       }
-    }
-  } else if (
-    counts.fromByte !== null &&
-    counts.fromByte > MAX_WINDOW &&
-    box === undefined &&
-    readRange !== null &&
-    !isStdin(path) &&
-    revisionFor(path.virtual) === null
-  ) {
-    // +N is one-based. Skip at least a window, and only seek when a
-    // single bounded request can serve everything left in the file.
-    const offset = counts.fromByte - 1
-    const size = await sizeOf(path)
-    if (
-      size !== null &&
-      size > offset &&
-      size - offset <= MAX_WINDOW &&
-      size - offset <= (memoryRoom() ?? Infinity)
-    ) {
-      yield* rangedStream(readRange, path, offset, size)
-      return
     }
   }
   if (box !== undefined && fromEnd && Math.abs(counts.byteCount ?? n) === 0) {
@@ -496,55 +711,45 @@ async function* tailMulti(
   selected = false,
   ends = false,
 ): AsyncIterable<Uint8Array> {
-  const said = operandLines(paths, unread)
   let printed = 0
-  try {
-    for (const [i, p] of paths.entries()) {
-      if (typeof p === 'string') {
-        await say(io, p)
-        said.delete(i)
-        continue
+  for (const p of paths) {
+    if (typeof p === 'string') {
+      await say(io, p)
+      continue
+    }
+    let pending = showHeaders ? operandHeader(p, printed > 0) : null
+    if (unread.has(p.rawPath)) {
+      if (pending !== null) {
+        yield pending
+        printed++
       }
-      let pending = showHeaders ? operandHeader(p, printed > 0) : null
-      if (unread.has(p.rawPath)) {
+      await say(io, unread.get(p.rawPath) ?? '')
+      continue
+    }
+    const source = read(p)
+    try {
+      for await (const part of selected ? chunks(source) : tail(source, counts)) {
         if (pending !== null) {
           yield pending
-          printed++
+          pending = null
         }
-        await say(io, unread.get(p.rawPath) ?? '')
-        said.delete(i)
-        continue
+        yield part
       }
-      const source = read(p)
-      try {
-        for await (const part of selected ? chunks(source) : tail(source, counts)) {
-          if (pending !== null) {
-            yield pending
-            pending = null
-          }
-          yield part
-        }
-        if (pending !== null) yield pending
+      if (pending !== null) yield pending
+      printed++
+    } catch (err) {
+      if (!isFsError(err)) throw err
+      await reportFsError(io, 'tail', p, err)
+      if (pending !== null && isReadFailure(err)) {
+        yield pending
         printed++
-      } catch (err) {
-        if (!isFsError(err)) throw err
-        await reportFsError(io, 'tail', p, err)
-        if (pending !== null && isReadFailure(err)) {
-          yield pending
-          printed++
-        }
-        // A read error in a one-pass print ends tail (readEnds), the later
-        // operands unsaid.
-        if (ends && isReadFailure(err)) {
-          said.clear()
-          return
-        }
-      } finally {
-        await closeQuietly(source)
       }
+      // A read error in a one-pass print ends tail (readEnds), the later
+      // operands unsaid.
+      if (ends && isReadFailure(err)) return
+    } finally {
+      await closeQuietly(source)
     }
-  } finally {
-    if (said.size > 0) await say(io, [...said.values()].join(''))
   }
 }
 
@@ -1145,7 +1350,10 @@ export async function tailGeneric(
       return [
         tailMulti(
           order,
-          (p) => tailFile(p, stream, seekSize, readRange, lastLines, counts),
+          (p) =>
+            tailFile(p, stream, seekSize, readRange, lastLines, counts, undefined, () =>
+              tailInput(ctx, readRange, counts),
+            ),
           counts,
           showHeaders,
           unreadLines,
@@ -1198,8 +1406,9 @@ export async function tailGeneric(
   }
 
   async function* output(): AsyncIterable<Uint8Array> {
+    const found = await tailInput(ctx, readRange, counts)
     if (vFlag && !qFlag) yield operandHeader(null)
-    yield* tail(ctx.stdin ?? new Uint8Array(), counts)
+    yield* found ?? tail(ctx.stdin ?? new Uint8Array(), counts)
   }
   return [output(), new IOResult({ stderr: warnings === '' ? null : encodeText(warnings) })]
 }

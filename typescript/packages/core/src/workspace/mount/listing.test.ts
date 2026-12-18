@@ -22,8 +22,18 @@ import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { BaseVFS } from '../../vfs/base.ts'
 import type { Handed } from '../../vfs/types.ts'
 import { type Clock, ManualClock } from '../../utils/clock.ts'
+import { compareCodePoints } from '../../utils/sort.ts'
+import { walkKey } from '../../core/object_store/readdir.ts'
 import { Workspace } from '../workspace/workspace.ts'
-import { beyondWindow, entryAt, indexKey, keepListing, keepTree } from './listing.ts'
+import {
+  beyondWindow,
+  entryAt,
+  indexKey,
+  keepListing,
+  keepTree,
+  keptWalk,
+  storedWalk,
+} from './listing.ts'
 
 interface Node {
   name: string
@@ -42,6 +52,7 @@ class Folders extends BaseVFS {
     write: ['entry', 'parent'],
     mkdir: ['parent'],
     readTree: ['entry'],
+    walkTree: ['entry'],
     unlink: ['entry'],
     rename: ['entry', 'dstParent', 'dstEntry'],
   } as const
@@ -158,6 +169,31 @@ class Folders extends BaseVFS {
       }
     }
     return Promise.resolve(found)
+  }
+
+  override walkTree(
+    _path: PathSpec,
+    handed?: IndexCacheStore | Handed,
+  ): AsyncIterable<[string, FileStat][]> {
+    const entry = (handed as Handed | undefined)?.entry ?? null
+    const root = entry === null ? 'root' : (entry.extra.id as string)
+    this.calls.push(['walk', root])
+    const rows: [string, FileStat][] = []
+    const pending: [string, string][] = [[root, '']]
+    for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+      const [folder, base] = next
+      for (const [id, node] of this.nodes) {
+        if (node.parent !== folder) continue
+        const relative = base === '' ? node.name : `${base}/${node.name}`
+        rows.push([relative, this.statOf(id)])
+        if (node.dir) pending.push([id, relative])
+      }
+    }
+    rows.sort(([a], [b]) => compareCodePoints(walkKey(a), walkKey(b)))
+    rows.push(['', this.statOf(root)])
+    return (async function* () {
+      yield await Promise.resolve(rows)
+    })()
   }
 
   override unlink(path: PathSpec, handed?: IndexCacheStore | Handed): Promise<void> {
@@ -945,4 +981,86 @@ it('recovery removes bytes of a file the peer deleted', async () => {
   } finally {
     await ws.close()
   }
+})
+
+describe('a streamed subtree read', () => {
+  async function* batches(...items: [string, FileStat][][]): AsyncGenerator<[string, FileStat][]> {
+    for (const batch of items) yield await Promise.resolve(batch)
+  }
+  const walked: [string, FileStat][] = [
+    ['d', new FileStat({ name: 'd', type: FileType.DIRECTORY })],
+    ['d/a.txt', new FileStat({ name: 'a.txt', type: FileType.FILE, size: 1 })],
+    ['e.txt', new FileStat({ name: 'e.txt', type: FileType.FILE, size: 2 })],
+  ]
+
+  it('is kept once its backend vouched for it and answers the next', async () => {
+    const index = new RAMIndexCacheStore({ ttl: 600 })
+    const own: [string, FileStat] = ['', new FileStat({ name: 'm', type: FileType.DIRECTORY })]
+    const handed: [string, FileStat][] = []
+    for await (const batch of keptWalk(
+      index,
+      '/m',
+      batches(walked.slice(0, 1), walked.slice(1), [own]),
+    )) {
+      handed.push(...batch)
+    }
+    expect(handed).toEqual([...walked, own])
+    expect(await index.storedListing('/m')).toEqual(['/m/d', '/m/e.txt'])
+    expect(await index.storedListing('/m/d')).toEqual(['/m/d/a.txt'])
+    const kept = await index.storedTree('/m')
+    expect(kept).not.toBeNull()
+    const again: string[] = []
+    for await (const batch of storedWalk(kept ?? new Map())) {
+      again.push(...batch.map(([rel]) => rel))
+    }
+    expect(again).toEqual(['d', 'd/a.txt', 'e.txt'])
+  })
+
+  it('keeps nothing when left early or not vouched for', async () => {
+    const index = new RAMIndexCacheStore({ ttl: 600 })
+    const walk = keptWalk(index, '/m', batches(walked.slice(0, 1), walked.slice(1)))
+    expect((await walk.next()).value).toEqual(walked.slice(0, 1))
+    await walk.return(undefined)
+    expect(await index.storedListing('/m')).toBeNull()
+    const unsized: [string, FileStat][] = [
+      ['f.txt', new FileStat({ name: 'f.txt', type: FileType.FILE })],
+    ]
+    const handed: [string, FileStat][][] = []
+    for await (const batch of keptWalk(index, '/m', batches(unsized))) handed.push(batch)
+    expect(handed).toEqual([unsized])
+    expect(await index.storedListing('/m')).toBeNull()
+  })
+})
+
+describe('a streamed subtree read through a mount', () => {
+  async function rels(walk: unknown): Promise<string[]> {
+    const out: string[] = []
+    for await (const batch of walk as AsyncIterable<[string, FileStat][]>) {
+      out.push(...batch.map(([rel]) => rel))
+    }
+    return out
+  }
+
+  it('is kept and answers the next', async () => {
+    const store = new Folders()
+    const d = store.add('d')
+    const sub = store.add('sub', d)
+    store.add('f.txt', d, ENC.encode('f'))
+    store.add('g.txt', sub, ENC.encode('gg'))
+    const ws = workspace(store)
+    try {
+      const rows = await rels(await ws.dispatch('walk_tree', '/f/d'))
+      expect(rows).toEqual(['f.txt', 'sub', 'sub/g.txt', ''])
+      expect(store.calls).toEqual([
+        ['list', 'root'],
+        ['walk', d],
+      ])
+      store.calls.length = 0
+      expect(await ws.dispatch('readdir', '/f/d/sub')).toEqual(['/f/d/sub/g.txt'])
+      expect(await rels(await ws.dispatch('walk_tree', '/f/d'))).toEqual(rows.slice(0, -1))
+      expect(store.calls).toEqual([])
+    } finally {
+      await ws.close()
+    }
+  })
 })

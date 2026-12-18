@@ -56,6 +56,7 @@ class BytePipe:
         self._bytes = 0
         self._ended = False
         self._reader_closed = False
+        self._refused = False
         self._reading = False
         self._delivered = 0
         self._given = 0
@@ -70,6 +71,11 @@ class BytePipe:
     @property
     def closed_reader(self) -> bool:
         return self._reader_closed
+
+    @property
+    def refused(self) -> bool:
+        """Whether a write met the pipe after its reader left."""
+        return self._refused
 
     @property
     def capacity(self) -> int:
@@ -123,6 +129,7 @@ class BytePipe:
                 self._changed.clear()
                 await self._changed.wait()
             if self._reader_closed or self._ended:
+                self._refused = self._refused or self._reader_closed
                 raise PipeClosed(start)
             self._chunks.append(chunk)
             self._bytes += len(chunk)

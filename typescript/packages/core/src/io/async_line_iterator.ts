@@ -23,6 +23,7 @@ import {
   DeviceInput,
   DirectoryInput,
   type FstatFn,
+  type OpenedStat,
   type PipeEnd,
   PipeStream,
   UnreadableInput,
@@ -166,6 +167,17 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
   /** Close the source and drop what it buffered, for input a failed line abandoned. */
   discard(): Promise<void> {
     return this.close()
+  }
+
+  /**
+   * Move the offset to `end` without reading up to it, as an lseek of a
+   * file's descriptor does: what is buffered and the rest of the source
+   * are let go of, and a read from here finds the input's end. Mirrors
+   * Python's seek_to.
+   */
+  async seekTo(end: number): Promise<void> {
+    await this.discard()
+    this.pulled = end
   }
 
   /**
@@ -552,6 +564,39 @@ export class SharedInput implements AsyncIterableIterator<Uint8Array> {
   /** Close the source for good, for a line that failed reading it. */
   discard(): Promise<void> {
     return this.lines.discard()
+  }
+
+  /**
+   * Where reading stands in the regular file a redirect opened and where
+   * that file ends, as lseek and fstat tell GNU's tail and wc; null for
+   * input that is no such file, or whose length its store does not vouch
+   * for (`OpenedStat.size`): a pipe, a device, a file of no known length.
+   * Mirrors Python's remaining.
+   */
+  async remaining(): Promise<readonly [number, number] | null> {
+    if (!this.seekable || this.path === null) return null
+    const opened = this.fstat as Partial<OpenedStat> | null
+    if (opened?.size === undefined) return null
+    const size = await opened.size()
+    if (size === null) return null
+    return [Math.min(this.lines.position, size), size]
+  }
+
+  /** Move the offset to `end` without reading up to it, for every
+   * descriptor on this open file. Mirrors Python's seek_to. */
+  seekTo(end: number): Promise<void> {
+    return this.lines.seekTo(end)
+  }
+
+  /** The name the regular file a redirect opened has now, which a command
+   * that reads it where it seeks reads it through (`tail < f`): the one it
+   * was opened by, moved along a rename the line makes; null once the line
+   * removed it or renamed another over it, and for input that is no such
+   * file. Mirrors Python's named. */
+  named(): string | null {
+    if (this.path === null) return null
+    const opened = this.fstat as Partial<OpenedStat> | null
+    return opened?.named?.()?.virtual ?? null
   }
 }
 

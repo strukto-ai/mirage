@@ -22,7 +22,12 @@ import {
   quitFired,
   startBasename,
   timeTestsFailing,
+  treeDeletes,
+  treeHasEmpty,
+  treeHasPrune,
   treeHasTime,
+  treeReadsLink,
+  treeReadsStat,
   unrespellRaw,
 } from '../../../core/generic/find_eval.ts'
 import { type FindArgs, type PredNode } from '../../../core/generic/types.ts'
@@ -196,6 +201,34 @@ export function execdirRefusal(
     }
   }
   return null
+}
+
+/**
+ * Whether a walk of these options can take a streamed subtree read
+ * (`walkTree`): one no `-maxdepth`, `-L` or `-xdev` bounds, whose expression
+ * reads no more than names, types and paths, so a listing's rows answer every
+ * test, that deletes nothing as it goes, and that prunes nothing: a stream
+ * lists a pruned folder whole before the names past it, where the listing
+ * path never opens it (a `-prune` under `-depth` prunes nothing). Mirrors
+ * Python's `_streams`.
+ */
+export function streams(options: FindArgs, follows: boolean, bounded: boolean): boolean {
+  if (follows || bounded || options.maxDepth != null) return false
+  if (
+    options.minSize != null ||
+    options.maxSize != null ||
+    options.mtimeMin != null ||
+    options.mtimeMax != null
+  )
+    return false
+  const shape = argsToTree(options)
+  return !(
+    treeHasEmpty(shape) ||
+    treeReadsStat(shape) ||
+    treeReadsLink(shape) ||
+    treeDeletes(shape) ||
+    (treeHasPrune(shape) && options.depthFirst !== true)
+  )
 }
 
 export function findGeneric(

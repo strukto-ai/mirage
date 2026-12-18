@@ -187,6 +187,8 @@ from mirage.workspace.mount.listing import (
     index_key,
     keep_listing,
     keep_tree,
+    kept_walk,
+    stored_walk,
     unproven_miss,
 )
 from mirage.workspace.mount.read_policy import coerce_read_policy
@@ -2808,6 +2810,8 @@ class MountEntry:
         if name == "read_tree" and isinstance(result, dict):
             await keep_tree(index, key, result, refill)
             return {path: row for path, row in result.items() if path}
+        if name == "walk_tree" and not self._names_only:
+            return kept_walk(index, key, result, refill)
         return result
 
     async def _run(
@@ -3011,6 +3015,16 @@ class MountEntry:
                 with host_io():
                     async with self._listing_lock(name, scope, index):
                         handed: dict[str, FileStat | None] | None = None
+                        if (
+                            name == "walk_tree"
+                            and self._lists
+                            and not self._names_only
+                        ):
+                            kept = await index.stored_tree(
+                                index_key(self.prefix, scope)
+                            )
+                            if kept is not None:
+                                return stored_walk(kept)
                         if name in STORED_OPS and self._lists:
                             stored = await self._stored(name, scope, index)
                             if stored is None and name == "readdir":
@@ -3026,7 +3040,8 @@ class MountEntry:
                         for fn in levels:
                             refill = (
                                 await index.refill_token()
-                                if name in {"readdir", "read_tree"}
+                                if name
+                                in {"readdir", "read_tree", "walk_tree"}
                                 and self._lists
                                 else None
                             )

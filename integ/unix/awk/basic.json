@@ -273,11 +273,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "awk 'NR>=2 && NR<=4' /data/a.txt",
+      "command": "awk 'NR>=2 && NR<=4' /data/a.txt; seq 30000 > /data/awk_win; awk 'NR<=2' /data/awk_win; awk 'NR==3, NR==4' /data/awk_win; awk 'NR<3 {print FILENAME, $0}' /data/awk_win /data/b.txt; awk 'NR<=2' /data/b.txt /data/awk_nosuch; echo \"rc=$?\"; awk 'NR<=4' /data/b.txt /data/awk_win | tail -n 1; seq 100000 | awk 'NR<=2'; echo \"${PIPESTATUS[*]}\"; { awk 'NR<=2'; echo cat:; cat; } < /data/a.txt; awk 'function emit(){print \"seen\"; return 1} emit() && NR<=2 {}' /data/awk_win | wc -l; awk 'function emit(){print \"seen\"; return 1} NR<=5 && emit() && NR<=2 {}' /data/awk_win | wc -l; awk 'NR<=9007199254740992' NR=9007199254740992 /data/awk_win | wc -l; rm /data/awk_win",
       "expect": {
         "exit": 0,
-        "stdout": "world\nfoo\nbar\n",
-        "stderr": ""
+        "stdout": "world\nfoo\nbar\n1\n2\n3\n4\n/data/awk_win 1\n/data/awk_win 2\n1\n2\nrc=2\n1\n1\n2\n0 0\nhello\nworld\ncat:\n30000\n5\n30000\n",
+        "stderr": "awk: cannot open \"/data/awk_nosuch\" (No such file or directory)\n"
       }
     },
     {

@@ -352,3 +352,19 @@ it.each([
     await ws.close()
   }
 })
+
+// Twin of test_wc_c_on_a_redirected_file_counts_from_its_offset.
+it('counts a redirected file from its offset', async () => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('seq 30000 > /data/f; seq 10 > /data/t')
+    const result = await ws.shell(
+      'wc -c < /data/f; { wc -c; echo cat:; cat; } < /data/t; { head -c 5 > /dev/null; wc -c; } < /data/t; wc -c /data/t - < /data/f',
+    )
+    expect(new TextDecoder().decode(result.stdout)).toBe(
+      '168894\n21\ncat:\n16\n    21 /data/t\n168894 -\n168915 total\n',
+    )
+  } finally {
+    await ws.close()
+  }
+})

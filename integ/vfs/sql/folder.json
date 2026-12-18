@@ -20,6 +20,13 @@
       "targets": ["sql-folder"],
       "command": "mkdir -p /work/review/sub && echo Needle > /db/outside && echo other > /work/review/a && printf 'first\nNeedle\n' > /work/review/sub/b && grep -rinF needle /work/review",
       "expect": { "exit": 0, "stdout": "/work/review/sub/b:2:Needle\n", "stderr": "" }
+    },
+    {
+      "id": "sql_folder_reads_files_from_the_end_and_stops_early",
+      "seq": 4,
+      "targets": ["sql-folder"],
+      "command": "mkdir -p /work/lz && seq 30000 > /work/lz/big && seq 10 > /work/lz/small && (cd /work/lz && tac small | head -n 2; tac big | tail -n 1; { tail -n 2; echo cat:; cat; } < big; wc -c < big; { head -c 2 > /dev/null; wc -c; } < small; mkdir -p t/a && touch t/a/f1 t/f2 t/a.txt; find t -name f1 -print -quit; find t | sort; head -c 300000 /dev/zero > zeros && tar -cf a.tar zeros small && tar -tf a.tar && tar -xOf a.tar small | tail -n 1; sed -n 2,3p big; awk 'NR<=2' big; sed -n 1,2p small nosuch; echo \"rc=$?\"); rm -r /work/lz",
+      "expect": { "exit": 0, "stdout": "10\n9\n1\n29999\n30000\ncat:\n168894\n19\nt/a/f1\nt\nt/a\nt/a.txt\nt/a/f1\nt/f2\nzeros\nsmall\n10\n2\n3\n1\n2\n1\n2\nrc=2\n", "stderr": "sed: can't read nosuch: No such file or directory\n" }
     }
   ]
 }

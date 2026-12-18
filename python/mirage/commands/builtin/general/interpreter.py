@@ -56,6 +56,7 @@ def run_output(
     errors: OutputFn | None = None,
     stdin: ByteSource | None = None,
     broken: tuple[bytes, int] | None = None,
+    stops: bool = True,
 ) -> CommandOutput:
     """A runtime run as a command's output, handed over as it runs.
 
@@ -88,6 +89,10 @@ def run_output(
             output ends.
         broken (tuple[bytes, int] | None): the stderr and status a run
             that ignores SIGPIPE ends with when its reader stops early.
+        stops (bool): a reader that stops early stops the run; False
+            for a run that answers the closed pipe itself and ends on
+            its own (a find whose commands are the ones a write kills),
+            whose status it keeps.
     """
     pipe = BytePipe()
     caller = current_caller()
@@ -139,7 +144,7 @@ def run_output(
     async def finalize() -> None:
         pipe.close_reader()
         if task is not None:
-            if not task.done() and not settled:
+            if stops and not task.done() and not settled:
                 task.cancel()
             try:
                 await task
@@ -194,18 +199,30 @@ class Relay(JobConsole):
         super().__init__()
         self._output = output
         self._errors = errors
+        self._refused = False
+
+    @property
+    def refused(self) -> bool:
+        """Whether a stdout write met the output after its reader left."""
+        return self._refused
 
     async def emit(self, channel: Channel, data: bytes) -> None:
-        await (self._output if channel == Channel.STDOUT else self._errors)(
-            data
-        )
+        if channel != Channel.STDOUT:
+            await self._errors(data)
+            return
+        try:
+            await self._output(data)
+        except PipeClosed:
+            self._refused = True
+            raise
 
 
 def line_output(
-    run: Callable[[JobConsole], Awaitable[IOResult]],
+    run: Callable[[Relay], Awaitable[IOResult]],
     least: int = 0,
     sink: JobConsole | None = None,
     broken: tuple[bytes, int] | None = None,
+    stops: bool = True,
 ) -> CommandOutput:
     """A nested line run as a command's output, through ``run_output``:
     the line writes into a ``Relay`` as it runs, what it returned rather
@@ -215,7 +232,7 @@ def line_output(
     ``find -files0-from`` and a wrapper builtin run their program.
 
     Args:
-        run (Callable[[JobConsole], Awaitable[IOResult]]): runs the line,
+        run (Callable[[Relay], Awaitable[IOResult]]): runs the line,
             given the console it writes into.
         least (int): the lowest status the line ends with.
         sink (JobConsole | None): where the caller's statement writes,
@@ -223,6 +240,8 @@ def line_output(
             (``run_output``); None lands it on the result.
         broken (tuple[bytes, int] | None): the stderr and status a line
             that ignores SIGPIPE ends with when its reader stops early.
+        stops (bool): a reader that stops early stops the line; False
+            for one that answers the closed pipe itself (``run_output``).
     """
 
     async def program(output: OutputFn, errors: OutputFn) -> RunResult:
@@ -241,6 +260,7 @@ def line_output(
         program,
         errors=None if sink is None else partial(sink.emit, Channel.STDERR),
         broken=broken,
+        stops=stops,
     )
 
 

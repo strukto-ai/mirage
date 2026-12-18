@@ -1,5 +1,11 @@
 import logging
-from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
+from collections import deque
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+)
 from dataclasses import replace
 from functools import partial
 from typing import Any
@@ -12,6 +18,8 @@ from mirage.core.generic.find_eval import (
     printf_kind,
 )
 from mirage.errors.classify import is_entry_error
+from mirage.io.stream import close_quietly
+from mirage.io.yield_budget import YieldBudget
 from mirage.types import FileStat, FileType, PathSpec, ReaddirFn
 from mirage.utils.dates import in_mtime_window, iso_timestamp
 from mirage.utils.hidden import path_visible
@@ -98,6 +106,102 @@ async def _is_empty_entry(
     return st is not None and st.type is FileType.FILE and st.size == 0
 
 
+class TreeCursor:
+    """One streamed subtree read (``walk_tree``), taken in the walk's
+    order: a directory the walk enters hands on the names it holds as
+    the walk asks for them, and what lies under a directory the walk
+    left unentered (a ``-prune``) is passed over. Each row it takes,
+    passed over or not, spends a yield budget, so a long read answered
+    from stored rows lets other tasks and a cancellation in.
+
+    Args:
+        root (str): the walked directory's virtual path.
+        batches (AsyncIterator[list[tuple[str, FileStat]]]): the read,
+            keyed below ``root``, in a walk's order.
+    """
+
+    def __init__(
+        self,
+        root: str,
+        batches: AsyncIterator[list[tuple[str, FileStat]]],
+    ) -> None:
+        self._root = root.rstrip("/")
+        self._batches = batches
+        self._pending: deque[tuple[str, FileStat]] = deque()
+        self._rows: dict[str, FileStat] = {}
+        self._done = False
+        self._budget = YieldBudget()
+
+    async def _head(self) -> tuple[str, FileStat] | None:
+        while not self._pending and not self._done:
+            batch = await anext(self._batches, None)
+            if batch is None:
+                self._done = True
+            else:
+                self._pending.extend(batch)
+        return self._pending[0] if self._pending else None
+
+    async def children(self, directory: str) -> AsyncIterator[str]:
+        """The names ``directory`` holds, each its virtual path and a
+        directory's with a trailing slash, in name order, as the read
+        reaches them.
+
+        Args:
+            directory (str): a directory the walk entered.
+        """
+        below = directory.rstrip("/")
+        prefix = (
+            "" if below == self._root else below[len(self._root) + 1 :] + "/"
+        )
+        while (head := await self._head()) is not None:
+            await self._budget.run()
+            rel, row = head
+            if not rel:
+                self._pending.popleft()
+                continue
+            if not rel.startswith(prefix):
+                return
+            self._pending.popleft()
+            if "/" in rel[len(prefix) :]:
+                continue
+            path = f"{self._root}/{rel}"
+            if row.type is FileType.DIRECTORY:
+                yield path + "/"
+            else:
+                self._rows[path] = row
+                yield path
+
+    def stat(
+        self, fallback: Callable[[PathSpec], Awaitable[FileStat]]
+    ) -> Callable[[PathSpec], Awaitable[FileStat]]:
+        """``fallback``, answering first for a file the read handed on.
+
+        Args:
+            fallback (Callable[[PathSpec], Awaitable[FileStat]]): the
+                walk's own stat.
+        """
+
+        async def stat(path: PathSpec) -> FileStat:
+            row = self._rows.pop(path.virtual, None)
+            return row if row is not None else await fallback(path)
+
+        return stat
+
+    async def close(self) -> None:
+        """Let go of the read, listing no further."""
+        await close_quietly(self._batches)
+
+
+async def _each(names: list[str]) -> AsyncIterator[str]:
+    """``names`` handed on one at a time.
+
+    Args:
+        names (list[str]): a listing in name order.
+    """
+    for name in names:
+        yield name
+
+
 async def walk_find(
     search_path: PathSpec,
     *,
@@ -115,6 +219,7 @@ async def walk_find(
     links: LinkView | None = None,
     stopped: list[str] | None = None,
     reached: dict[str, tuple[int, ...]] | None = None,
+    walked: Callable[[str], AsyncIterator[str]] | None = None,
 ) -> AsyncGenerator[list[str], None]:
     """Walk readdir/stat under one start point, yielding the entries the
     expression keeps as the walk reaches them, a run at a time.
@@ -175,6 +280,11 @@ async def walk_find(
         reached (dict[str, tuple[int, ...]] | None): receives, for each
             entry an action reached, the places of the actions it
             reached, in order.
+        walked (Callable[[str], AsyncIterator[str]] | None): the names
+            a directory holds as a streamed subtree read hands them on
+            (``TreeCursor.children``), in name order, so a walk that
+            stops early lists no further; None lists each directory
+            whole first.
     """
     stat = partial(followed_stat, stat, follow)
     root_path = (
@@ -321,6 +431,53 @@ async def walk_find(
             return []
         return sorted(children, key=lambda child: child.rstrip("/"))
 
+    # The streamed read failed as a listing fails (refused, gone): the rest
+    # of the walk lists folder by folder, where such a failure is named
+    # for the directory it met and the walk goes on.
+    gave_up = False
+
+    async def streamed(p: str, depth: int) -> AsyncIterator[str]:
+        """A directory's names as the streamed read hands them on, then,
+        once that read has failed, the rest of them listed (``entries``),
+        without the ones already handed on."""
+        nonlocal gave_up
+        seen: set[str] = set()
+        if not gave_up and walked is not None:
+            names = walked(p)
+            try:
+                async for name in names:
+                    seen.add(name.rstrip("/"))
+                    yield name
+                if not gave_up:
+                    return
+            except (
+                PermissionError,
+                FileNotFoundError,
+                NotADirectoryError,
+            ) as exc:
+                logger.debug(
+                    "find: the streamed walk at %s failed: %s", p, exc
+                )
+                gave_up = True
+            finally:
+                await close_quietly(names)
+        for name in await entries(p, depth):
+            if name.rstrip("/") not in seen:
+                yield name
+
+    async def opened(p: str, depth: int) -> AsyncIterator[str]:
+        """The names a directory the walk enters holds, in name order:
+        as the streamed read hands them on, or listed whole first."""
+        if walked is None or gave_up:
+            return _each(await entries(p, depth))
+        if (
+            (args.maxdepth is not None and depth >= args.maxdepth)
+            or (enters is not None and not enters(p))
+            or p == pruned
+        ):
+            return _each([])
+        return streamed(p, depth)
+
     def failures() -> int:
         return sum(
             len(met)
@@ -341,7 +498,7 @@ async def walk_find(
             str,
             int,
             tuple[tuple[str, str], ...],
-            Iterator[str],
+            AsyncIterator[str],
             bool,
             FileStat | None,
         ]
@@ -356,7 +513,7 @@ async def walk_find(
                 root_path,
                 0,
                 chain,
-                iter(await entries(root_path, 0)),
+                await opened(root_path, 0),
                 False,
                 None,
             )
@@ -375,7 +532,7 @@ async def walk_find(
                     root_path,
                     0,
                     chain,
-                    iter(await entries(root_path, 0)),
+                    await opened(root_path, 0),
                     True,
                     start,
                 )
@@ -383,7 +540,7 @@ async def walk_find(
     try:
         while frames and not quit:
             p, depth, above, left, judged, known = frames[-1]
-            child = next(left, None)
+            child = await anext(left, None)
             if child is None:
                 frames.pop()
                 if args.depth_first and judged:
@@ -436,7 +593,7 @@ async def walk_find(
                         trimmed,
                         depth + 1,
                         inner,
-                        iter(await entries(trimmed, depth + 1)),
+                        await opened(trimmed, depth + 1),
                         True,
                         found,
                     )
@@ -445,6 +602,9 @@ async def walk_find(
         if run:
             yield run
         raise
+    finally:
+        for frame in frames:
+            await close_quietly(frame[3])
     if run:
         yield run
 

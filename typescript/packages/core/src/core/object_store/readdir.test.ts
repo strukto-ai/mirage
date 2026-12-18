@@ -14,6 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { DirListing, type FileStat, FileType } from '../../types.ts'
+import { compareCodePoints } from '../../utils/sort.ts'
 import {
   codeOf,
   FakeAccessor,
@@ -21,7 +22,7 @@ import {
   makeDriver,
   spec,
 } from '../../../tests/core/object_store/fakes.ts'
-import { makeReaddir, makeTree } from './readdir.ts'
+import { makeReaddir, makeTree, makeWalk, walkKey } from './readdir.ts'
 
 const accessor = new FakeAccessor()
 
@@ -194,4 +195,155 @@ it('reads a cut listing on until a kept file proves a directory', async () => {
     ['a', FileType.FILE],
     ['b', FileType.DIRECTORY],
   ])
+})
+
+async function walked(
+  walk: ReturnType<typeof makeWalk<FakeAccessor, FakeStore>>,
+  path: string,
+): Promise<[string, FileStat][]> {
+  const out: [string, FileStat][] = []
+  for await (const batch of walk(accessor, spec(path))) out.push(...batch)
+  return out
+}
+
+describe('object_store makeWalk', () => {
+  it("hands on entries in a walk's order", async () => {
+    const names = ['a.txt', 'a/b', 'a-b/c', 'a b', 'dir/sub/f.txt', 'dir.txt', 'z']
+    const store = new FakeStore(Object.fromEntries(names.map((name) => [name, 'x'])))
+    const found = await walked(makeWalk(makeDriver(store)), '/')
+    const own = found.pop()
+    expect([own?.[0], own?.[1].type]).toEqual(['', FileType.DIRECTORY])
+    const rels = found.map(([rel]) => rel)
+    expect(rels).toEqual([
+      'a',
+      'a/b',
+      'a b',
+      'a-b',
+      'a-b/c',
+      'a.txt',
+      'dir',
+      'dir/sub',
+      'dir/sub/f.txt',
+      'dir.txt',
+      'z',
+    ])
+    expect(rels).toEqual([...rels].sort((x, y) => compareCodePoints(walkKey(x), walkKey(y))))
+    const kinds = new Map(found.map(([rel, row]) => [rel, row.type]))
+    expect(kinds.get('a')).toBe(FileType.DIRECTORY)
+    expect(kinds.get('dir/sub')).toBe(FileType.DIRECTORY)
+    expect(kinds.get('a.txt')).toBe(FileType.FILE)
+    expect(new Map(found).get('dir/sub/f.txt')?.size).toBe(1)
+  })
+
+  it('vouches for a marker-only directory', async () => {
+    const store = new FakeStore({ 'dir/': '' })
+    const found = await walked(makeWalk(makeDriver(store)), '/dir')
+    expect(found.map(([rel, row]) => [rel, row.name, row.type])).toEqual([
+      ['', 'dir', FileType.DIRECTORY],
+    ])
+  })
+
+  it('names nothing for a missing directory', async () => {
+    const store = new FakeStore({ 'other/a': 'x' })
+    expect(await walked(makeWalk(makeDriver(store)), '/dir')).toEqual([])
+  })
+
+  it('lists a name that is a key and a prefix as a directory', async () => {
+    const store = new FakeStore({ 'dir/a': 'f', 'dir/a/b.txt': 'x', 'dir/c': 'y' })
+    const found = await walked(makeWalk(makeDriver(store)), '/dir')
+    expect(found.map(([rel, row]) => [rel, row.type])).toEqual([
+      ['a', FileType.DIRECTORY],
+      ['a/b.txt', FileType.FILE],
+      ['c', FileType.FILE],
+    ])
+  })
+
+  it('lists a spaced file its prefix made a directory', async () => {
+    const store = new FakeStore({ 'a b': 'f', 'a b/c': 'x', 'a b.txt': 'y' })
+    const found = await walked(makeWalk(makeDriver(store)), '/')
+    expect(found.map(([rel, row]) => [rel, row.type])).toEqual([
+      ['a b', FileType.DIRECTORY],
+      ['a b/c', FileType.FILE],
+      ['a b.txt', FileType.FILE],
+    ])
+  })
+
+  // A key with an empty segment names no entry, but the segments before it
+  // are the directories a readdir lists, a file of that name included.
+  it.each<[string, Record<string, string>, [string, FileType][]]>([
+    [
+      'marker',
+      { 'dir/empty/': '', 'dir/x.txt': 'x', 'dir/a//b.txt': 'y' },
+      [
+        ['a', FileType.DIRECTORY],
+        ['empty', FileType.DIRECTORY],
+        ['x.txt', FileType.FILE],
+      ],
+    ],
+    ['file', { 'dir/a': 'f', 'dir/a//b.txt': 'y' }, [['a', FileType.DIRECTORY]]],
+    [
+      'nested',
+      { 'dir/a/b//c.txt': 'y', 'dir/a/z.txt': 'z' },
+      [
+        ['a', FileType.DIRECTORY],
+        ['a/b', FileType.DIRECTORY],
+        ['a/z.txt', FileType.FILE],
+      ],
+    ],
+  ])('names the directories above an empty segment (%s)', async (_, objects, rows) => {
+    const found = await walked(makeWalk(makeDriver(new FakeStore(objects))), '/dir')
+    expect(found.map(([rel, row]) => [rel, row.type])).toEqual(rows)
+  })
+
+  it('lists no further than its reader reads', async () => {
+    const store = new FakeStore(
+      Object.fromEntries(
+        Array.from({ length: 2000 }, (_, n) => [`many/f${String(n).padStart(4, '0')}.txt`, 'x']),
+      ),
+    )
+    const pulled: string[] = []
+    const base = makeDriver(store)
+    const walk = makeWalk({
+      ...base,
+      listSubtree: async function* (conn, stem) {
+        for await (const entry of base.listSubtree(conn, stem)) {
+          pulled.push(entry.key)
+          yield entry
+        }
+      },
+    })
+    const batches = walk(accessor, spec('/many'))[Symbol.asyncIterator]()
+    const first = await batches.next()
+    await batches.return?.()
+    if (first.done === true) throw new Error('the walk handed on no batch')
+    expect(first.value[0]?.[0]).toBe('f0000.txt')
+    expect(pulled.length).toBeLessThan(10)
+  })
+
+  // Keys under an empty segment name no entry, but the directory above them
+  // still takes its place as soon as the listing passes it.
+  it('hands on a directory above empty segments early', async () => {
+    const store = new FakeStore(
+      Object.fromEntries(
+        Array.from({ length: 2000 }, (_, n) => [`dir/a//f${String(n).padStart(4, '0')}`, 'x']),
+      ),
+    )
+    const pulled: string[] = []
+    const base = makeDriver(store)
+    const walk = makeWalk({
+      ...base,
+      listSubtree: async function* (conn, stem) {
+        for await (const entry of base.listSubtree(conn, stem)) {
+          pulled.push(entry.key)
+          yield entry
+        }
+      },
+    })
+    const batches = walk(accessor, spec('/dir'))[Symbol.asyncIterator]()
+    const first = await batches.next()
+    await batches.return?.()
+    if (first.done === true) throw new Error('the walk handed on no batch')
+    expect(first.value.map(([rel, row]) => [rel, row.type])).toEqual([['a', FileType.DIRECTORY]])
+    expect(pulled.length).toBeLessThan(10)
+  })
 })

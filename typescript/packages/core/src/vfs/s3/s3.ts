@@ -28,7 +28,7 @@ import { create as s3Create } from '../../core/s3/create.ts'
 import { exists as s3Exists } from '../../core/s3/exists.ts'
 import { mkdir as s3Mkdir } from '../../core/s3/mkdir.ts'
 import { readMany as s3ReadMany } from '../../core/s3/read.ts'
-import { readdir as s3Readdir, tree as s3Tree } from '../../core/s3/readdir.ts'
+import { readdir as s3Readdir, tree as s3Tree, walk as s3Walk } from '../../core/s3/readdir.ts'
 import { rename as s3Rename } from '../../core/s3/rename.ts'
 import { rmR as s3RmR } from '../../core/s3/rm.ts'
 import { rmdir as s3Rmdir } from '../../core/s3/rmdir.ts'
@@ -109,6 +109,10 @@ export class S3VFS extends BaseVFS<S3Accessor> {
 
   override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
     return s3Tree(this.accessor, path, handed?.limit)
+  }
+
+  override walkTree(path: PathSpec): AsyncIterable<[string, FileStat][]> {
+    return s3Walk(this.accessor, path)
   }
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {

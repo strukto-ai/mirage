@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
-import { MemoryExhausted } from '../../../io/errors.ts'
+import { MemoryExhausted, PipeClosed } from '../../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../../io/memory.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
 import { Channel } from '../../../shell/console/index.ts'
@@ -234,6 +234,40 @@ describe('runOutput', () => {
     }
   })
 
+  // A run its reader does not stop goes on past the reader, but the caller's
+  // own abort still bounds the wait for it.
+  it('lets its reader go when a run it does not stop ignores the abort', async () => {
+    vi.useFakeTimers()
+    try {
+      const caller = new AbortController()
+      const [stdout, io] = runOutput(
+        async (output) => {
+          await output(ENC.encode('a'))
+          return new Promise<RunResult>(() => undefined)
+        },
+        null,
+        undefined,
+        null,
+        caller.signal,
+        null,
+        false,
+      )
+      expect(DEC.decode((await stdout.next()).value as Uint8Array)).toBe('a')
+      let released = false
+      const closing = stdout.return().then(() => {
+        released = true
+      })
+      await vi.advanceTimersByTimeAsync(STOP_WAIT_SECONDS * 1000)
+      expect(released).toBe(false)
+      caller.abort()
+      await vi.advanceTimersByTimeAsync(ABORT_JOIN_MS)
+      await closing
+      expect(io.output?.settled).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps each stderr write as it was written', async () => {
     const [stdout, io] = runOutput(async (_output, errors) => {
       const scratch = ENC.encode('one\n')
@@ -299,6 +333,24 @@ describe('runOutput', () => {
       ['out', 'o2'],
     ])
     expect(io.stderr).toBeNull()
+  })
+
+  // find tells a run a write into its closed pipe ended from one that exited
+  // 141 on its own by whether the relay refused a stdout write.
+  it('marks only a refused stdout write on the relay', async () => {
+    const said: string[] = []
+    const relay = new Relay(
+      () => Promise.reject(new PipeClosed()),
+      (chunk) => {
+        said.push(DEC.decode(chunk))
+        return Promise.resolve()
+      },
+    )
+    await relay.emit(Channel.STDERR, ENC.encode('e1'))
+    expect(relay.refused).toBe(false)
+    await expect(relay.emit(Channel.STDOUT, ENC.encode('o1'))).rejects.toBeInstanceOf(PipeClosed)
+    expect(relay.refused).toBe(true)
+    expect(said).toEqual(['e1'])
   })
 
   it('keeps what the result already said on stderr', async () => {

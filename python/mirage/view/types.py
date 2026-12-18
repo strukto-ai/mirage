@@ -239,6 +239,10 @@ class MountView:
     # stat taken beside the read.
     keeps_bodies: Callable[[str], bool] | None = None
     concurrent_reads: Callable[[str], int] | None = None
+    # Whether the mount serving a path pins it to an older version (a
+    # restore's revisions), so the length its stat gives need not be the
+    # bytes its read serves.
+    pinned: Callable[[str], bool] | None = None
 
 
 @runtime_checkable

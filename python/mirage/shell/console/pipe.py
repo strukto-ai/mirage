@@ -103,6 +103,11 @@ class PipeConsole(JobConsole):
     def closed_reader(self) -> bool:
         return self._pipe.closed_reader
 
+    @property
+    def refused(self) -> bool:
+        """Whether a write met the pipe after its reader left."""
+        return self._pipe.refused
+
     async def reader_gone(self) -> None:
         await self._pipe.reader_gone()
 

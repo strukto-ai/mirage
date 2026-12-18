@@ -360,6 +360,46 @@ async def _stat_of(dispatch: DispatchFn, scope: PathSpec) -> FileStat | None:
     return stat if isinstance(stat, FileStat) else None
 
 
+async def _length_of(dispatch: DispatchFn, scope: PathSpec) -> int | None:
+    """The length of the file a redirect opened, for a command that seeks
+    past what it does not read (``wc -c < f``, ``tail < f``) as GNU's
+    seeks by fstat's; None to read the file through: anything but a
+    regular file of known size; one of size zero on a store that keeps
+    permission bits, where a named pipe stats as a file; one the file
+    cache holds, whose read serves that copy and not the one the stat
+    describes; and one whose size moved since the stat (a listing the
+    index holds), checked against a stat asked of the backend now, as
+    ``file_size`` checks a named operand.
+
+    Args:
+        dispatch (DispatchFn): VFS op dispatcher.
+        scope (PathSpec): the name the file has now.
+    """
+    found = await _stat_of(dispatch, scope)
+    if (
+        found is None
+        or found.type is not FileType.FILE
+        or found.size is None
+        or (found.mode is not None and found.size == 0)
+    ):
+        return None
+    try:
+        held, _ = await dispatch("read", scope, filetype=None, warm=True)
+        if held is True:
+            return None
+        now, _ = await dispatch("stat", scope, fresh=True)
+    except Exception as exc:
+        if isinstance(exc, SyncModeNotImplementedError) or is_aborting(exc):
+            raise
+        logger.debug(
+            "redirect length check failed at %s: %s", scope.raw_path, exc
+        )
+        return None
+    if not isinstance(now, FileStat) or now.size != found.size:
+        return None
+    return found.size
+
+
 def opened_stat(
     dispatch: DispatchFn,
     scope: PathSpec,
@@ -367,7 +407,8 @@ def opened_stat(
 ) -> OpenedStat:
     """What fstat answers for the file a ``<`` or ``<>`` has just
     opened: the file's own stat, wherever the line renames it and after
-    it removes it (``OpenedStat``).
+    it removes it, and the length a command may seek by (``OpenedStat``,
+    ``_length_of``).
 
     Args:
         dispatch (DispatchFn): VFS op dispatcher.
@@ -378,6 +419,7 @@ def opened_stat(
     return OpenedStat(
         partial(_stat_of, dispatch),
         PathSpec.from_str_path(followed_target(scope, follow)),
+        partial(_length_of, dispatch),
     )
 
 

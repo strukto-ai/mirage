@@ -46,7 +46,11 @@ from mirage.commands.builtin.utils.links import (
 )
 from mirage.commands.builtin.utils.paths import is_implicit_dir
 from mirage.commands.builtin.utils.stream import is_stdin
-from mirage.commands.builtin.utils.tree import ReadTree, defer_subtrees
+from mirage.commands.builtin.utils.tree import (
+    ReadTree,
+    WalkTree,
+    defer_subtrees,
+)
 from mirage.commands.config import Context
 from mirage.context import session_visibility
 from mirage.context.session_context import awaits_as, current_caller
@@ -54,7 +58,11 @@ from mirage.core.generic import find_eval
 from mirage.core.generic import types as find_types
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import eacces, eisdir, enoent, is_confirmed_missing
-from mirage.errors.types import DotWalkError, WalkDeclinedError
+from mirage.errors.types import (
+    DotWalkError,
+    OperationNotSupportedError,
+    WalkDeclinedError,
+)
 from mirage.io.cooperative import chunks
 from mirage.io.stream import close_quietly, ensure_stream
 from mirage.io.types import ByteSource, IOResult
@@ -138,6 +146,9 @@ class CommandFiles:
             None when the file is to be polled.
         read_tree (Callable): every entry under a path, keyed below it;
             None when the directory is to be walked.
+        walk_tree (Callable): ``read_tree``'s entries streamed in a
+            walk's order as the listing goes; None when the directory
+            is to be walked.
         files_containing (Callable): the files under a path that may
             contain ``text``; None when the search cannot answer for
             every file.
@@ -182,6 +193,7 @@ class CommandFiles:
         [PathSpec, int, float], Awaitable[AsyncIterator[bytes] | None]
     ]
     read_tree: ReadTree
+    walk_tree: WalkTree
     files_containing: Callable[..., Awaitable[list[PathSpec] | None]]
     search_files: Callable[..., Awaitable[FileBatch | None]]
     lines_containing: Callable[..., Awaitable[ByteSource | None]]
@@ -832,6 +844,61 @@ def dispatched_read_tree(
         )
 
     return read_tree
+
+
+def dispatched_walk_tree(
+    dispatch: DispatchFn,
+    mounts: MountView | None,
+    landing: Callable[[str], str] | None,
+) -> WalkTree:
+    """The ``walk_tree`` a walk through the dispatcher takes, asked only
+    where the mount a subtree lands on answers one and no mount sits
+    below it, whose root the listing would not name; elsewhere, and
+    where the dispatcher declines it (a path rule or a hide below, a
+    unit holding files there), None, and the walk lists instead.
+
+    Args:
+        dispatch (DispatchFn): the walk's dispatcher.
+        mounts (MountView | None): the mount boundaries; None takes no
+            shortcut.
+        landing (Callable[[str], str] | None): where a path lands,
+            every link above its final name followed; None for a walk
+            whose paths name their own place.
+    """
+
+    async def walk_tree(
+        path: PathSpec,
+    ) -> AsyncIterator[list[tuple[str, FileStat]]] | None:
+        try:
+            at = path.virtual if landing is None else landing(path.virtual)
+        except CycleError as exc:
+            logger.debug(
+                "following the links above %s failed: %s", path.virtual, exc
+            )
+            return None
+        if (
+            mounts is None
+            or mounts.answers is None
+            or not mounts.answers(at, "walk_tree")
+            or bool(mounts.descendants(at))
+        ):
+            return None
+        try:
+            return cast(
+                AsyncIterator[list[tuple[str, FileStat]]] | None,
+                await dispatched_call(
+                    dispatch, "walk_tree", path, nofollow=True
+                ),
+            )
+        except (
+            WalkDeclinedError,
+            OperationNotSupportedError,
+            NotADirectoryError,
+        ) as exc:
+            logger.debug("no streamed walk of %s: %s", path.virtual, exc)
+            return None
+
+    return walk_tree
 
 
 async def _dispatched_stream(
@@ -1539,6 +1606,11 @@ def command_files(
         checksum=checksum,
         follow=follow,
         read_tree=read_tree,
+        walk_tree=dispatched_walk_tree(
+            dispatch,
+            None if crossing else mount_view(vfs),
+            None if table is None else functools.partial(link_location, table),
+        ),
         files_containing=files_containing,
         search_files=search_files,
         lines_containing=lines_containing,

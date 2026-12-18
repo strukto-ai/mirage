@@ -48,6 +48,7 @@ export class BytePipe {
   private bytes = 0
   private ended = false
   private readerClosed = false
+  private refusedWrite = false
   private reading = false
   private waiting = false
   private delivered = 0
@@ -62,6 +63,11 @@ export class BytePipe {
 
   get closedReader(): boolean {
     return this.readerClosed
+  }
+
+  /** Whether a write met the pipe after its reader left. */
+  get refused(): boolean {
+    return this.refusedWrite
   }
 
   /**
@@ -130,7 +136,10 @@ export class BytePipe {
       while (this.bytes + length > this.capacity && !this.readerClosed && !this.ended)
         await this.changed(signal)
       if (signal?.aborted === true) throw makeAbortError(signal)
-      if (this.readerClosed || this.ended) throw new PipeClosed(start)
+      if (this.readerClosed || this.ended) {
+        this.refusedWrite ||= this.readerClosed
+        throw new PipeClosed(start)
+      }
       const piece = data.subarray(start, start + length)
       const lent = SEALED.has(data.buffer) && data.buffer.byteLength <= 2 * this.capacity
       const chunk = lent ? piece : new Uint8Array(piece)

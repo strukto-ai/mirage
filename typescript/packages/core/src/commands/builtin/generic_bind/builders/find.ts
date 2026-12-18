@@ -15,15 +15,19 @@
 import { mergeSignals } from '../../../../utils/abort.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { specOf } from '../../../spec/builtins.ts'
-import { walkFind } from '../../../../core/generic/find.ts'
+import { TreeCursor, walkFind } from '../../../../core/generic/find.ts'
 import { argsToTree, treeHas } from '../../../../core/generic/find_eval.ts'
-import { facts, findGeneric } from '../../generic/find.ts'
+import { facts, findGeneric, streams } from '../../generic/find.ts'
 import { landingRoot, linksOf, mountsOf } from '../../utils/links.ts'
 import { WalkBudget, treeWalk } from '../../utils/tree.ts'
-import type { FileStat, PathSpec } from '../../../../types.ts'
+import { FileType, type FileStat, type PathSpec } from '../../../../types.ts'
 import type { CommandFn, CommandFnResult, Context } from '../../../config.ts'
 import { type GenericCommand } from '../adapter.ts'
 import { type CommandFiles, commandFiles, resolveOrEmpty } from '../files.ts'
+import { isEacces, isEnoent, isEnotdir } from '../../../../errors/fs.ts'
+import { getLogger } from '../../../../utils/log.ts'
+
+const logger = getLogger('mirage.commands.builtin.generic_bind.builders.find')
 
 const find: CommandFn = async (_accessor, paths, texts, ctx) => {
   const files = commandFiles(ctx, paths)
@@ -38,7 +42,12 @@ export const BUILDER: GenericCommand = {
 
 /**
  * Walk readdir/stat for find. An unbounded walk can use a whole `readTree`
- * answer. A depth-bounded walk reads only the levels it enters.
+ * answer. A depth-bounded walk reads only the levels it enters. A walk whose
+ * expression a listing's rows answer (`streams`) takes the mount's `walkTree`
+ * instead where no link stands below the start point and no `walkLimit` caps
+ * it, so `find | head` and `-quit` list no further than they read. A capped
+ * walk lists each folder whole, as far as the limit lets it, which a stream
+ * read in the walk's order cannot do without reading the folders it skips.
  */
 export function findWalk(
   files: CommandFiles,
@@ -91,6 +100,24 @@ export function findWalk(
       )
       const home = bounded && mounts !== undefined ? landingRoot(mounts, links, root.virtual) : null
       const budget = new WalkBudget(root, mounts ?? null)
+      let batches: Awaited<ReturnType<CommandFiles['walkTree']>> = null
+      if (
+        streams(options, follow, bounded) &&
+        files.answers('walk_tree') &&
+        start?.type === FileType.DIRECTORY &&
+        (links === null || links.subtree(root.virtual).length === 0) &&
+        budget.listingLimit(root.virtual) === null
+      ) {
+        try {
+          batches = await files.walkTree(root)
+        } catch (err) {
+          if (!isEnoent(err) && !isEnotdir(err) && !isEacces(err)) throw err
+          // Listed folder by folder instead, where the failure is named for
+          // the directory it meets.
+          logger.debug?.(`find: no streamed walk of ${root.virtual}: ${String(err)}`)
+        }
+      }
+      const cursor = batches === null ? null : new TreeCursor(root.virtual, batches, files.signal)
       try {
         yield* walkFind(
           root,
@@ -101,7 +128,7 @@ export function findWalk(
             ...(home !== null && mounts !== undefined
               ? { enters: (virtual: string) => landingRoot(mounts, links, virtual) === home }
               : {}),
-            stat,
+            stat: cursor === null ? stat : cursor.stat(stat),
             follow: follow ? links : null,
             links,
             stopped: quit,
@@ -109,11 +136,15 @@ export function findWalk(
             loops,
             listing: (read, p) => budget.listing(read, p),
             root: start,
+            ...(cursor === null
+              ? {}
+              : { walked: (directory: string) => cursor.children(directory) }),
           },
           options,
         )
       } finally {
         stop?.abort()
+        await cursor?.close()
       }
       for (const item of budget.stopped) stopped.push(item)
     },

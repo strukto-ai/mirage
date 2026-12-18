@@ -1,6 +1,7 @@
 import asyncio
 import functools
 import inspect
+import logging
 import math
 from collections.abc import (
     AsyncGenerator,
@@ -14,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from mirage.commands.builtin.utils.constants import STDIN_HEADER_NAME
-from mirage.commands.builtin.utils.links import dispatch_of
+from mirage.commands.builtin.utils.links import dispatch_of, mounts_of
 from mirage.commands.builtin.utils.operands import (
     operand_lines,
     operands_io,
@@ -26,6 +27,7 @@ from mirage.commands.builtin.utils.stream import (
     is_stdin,
     operand_header,
     ranged_stream,
+    regular_input,
     resolve_source,
     shows_headers,
     stdin_stat,
@@ -47,7 +49,12 @@ from mirage.io.stream import (
     close_quietly,
     slice_stream,
 )
-from mirage.io.types import ByteSource, IOResult, materialize
+from mirage.io.types import (
+    ByteSource,
+    IOResult,
+    SeekableInput,
+    materialize,
+)
 from mirage.io.yield_budget import YieldBudget
 from mirage.observe.context import revision_for
 from mirage.rs.errors import StreamRefusal
@@ -66,6 +73,8 @@ from mirage.types import (
     StatFn,
 )
 from mirage.utils.quote import shell_quote
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -392,72 +401,68 @@ async def tail_multi(
     unread = unread or {}
     lines = operand_lines(paths, unread)
     printed = 0
-    try:
-        for i, p in enumerate(paths):
-            if isinstance(p, bytes):
-                if io is not None:
-                    await say(io, lines.pop(i))
-                continue
-            header = b""
-            if show_headers:
-                # The blank line goes before a printed block, not an operand:
-                # a file after one that printed nothing starts without it.
-                header = operand_header(p, printed > 0)
-            pending = header
-            if p.raw_path in unread:
-                if pending:
-                    yield pending
-                    printed += 1
-                if io is not None:
-                    await say(io, lines.pop(i))
-                continue
-            # A stream opens on its first read, so the header waits for that
-            # read: an operand whose open is refused prints no header, as
-            # tailGeneric's whole read does.
-            try:
-                source = read(p)
-                if inspect.isawaitable(source):
-                    source = await source
-                output = (
-                    chunks(source)
-                    if selected
-                    else tail(
-                        source,
-                        n=n,
-                        c=c,
-                        from_line=from_line,
-                        from_byte=from_byte,
-                        terminator=terminator,
-                    )
+    for i, p in enumerate(paths):
+        if isinstance(p, bytes):
+            if io is not None:
+                await say(io, lines.pop(i))
+            continue
+        header = b""
+        if show_headers:
+            # The blank line goes before a printed block, not an operand:
+            # a file after one that printed nothing starts without it.
+            header = operand_header(p, printed > 0)
+        pending = header
+        if p.raw_path in unread:
+            if pending:
+                yield pending
+                printed += 1
+            if io is not None:
+                await say(io, lines.pop(i))
+            continue
+        # A stream opens on its first read, so the header waits for that
+        # read: an operand whose open is refused prints no header, as
+        # tailGeneric's whole read does.
+        try:
+            source = read(p)
+            if inspect.isawaitable(source):
+                source = await source
+            output = (
+                chunks(source)
+                if selected
+                else tail(
+                    source,
+                    n=n,
+                    c=c,
+                    from_line=from_line,
+                    from_byte=from_byte,
+                    terminator=terminator,
                 )
-                async for chunk in output:
+            )
+            async with aclosing(output) as parts:
+                async for chunk in parts:
                     if pending:
                         yield pending
                         pending = b""
                     yield chunk
-            except FS_ERRORS as exc:
-                if io is None:
-                    raise
-                # A read that fails once the stat passed (a table past its
-                # read cap) is reported, and the next operand still prints.
-                # The open succeeded, so a read failure still heads it; the
-                # report lands first, as a reader may stop at the header.
-                await report_fs_error(io, "tail", p, exc)
-                if pending and isinstance(exc, READ_FAILURES):
-                    yield pending
-                    pending = b""
-                if read_ends and isinstance(exc, READ_FAILURES):
-                    lines.clear()
-                    return
-            else:
-                if pending:
-                    yield pending
-                    pending = b""
-            if header and not pending:
-                printed += 1
-    finally:
-        if lines and io is not None:
-            await say(io, b"".join(lines.values()))
+        except FS_ERRORS as exc:
+            if io is None:
+                raise
+            # A read that fails once the stat passed (a table past its
+            # read cap) is reported, and the next operand still prints.
+            # The open succeeded, so a read failure still heads it; the
+            # report lands first, as a reader may stop at the header.
+            await report_fs_error(io, "tail", p, exc)
+            if pending and isinstance(exc, READ_FAILURES):
+                yield pending
+                pending = b""
+            if read_ends and isinstance(exc, READ_FAILURES):
+                return
+        else:
+            if pending:
+                yield pending
+                pending = b""
+        if header and not pending:
+            printed += 1
 
 
 def _note(io: IOResult, message: str) -> None:
@@ -513,6 +518,303 @@ def _past(
     return slice_stream(_counted(read(path), seen), offset, size)
 
 
+async def _records_from_end(
+    read_range: Callable[..., Any],
+    path: PathSpec,
+    low: int,
+    size: int,
+    n: int,
+    terminator: int,
+) -> AsyncGenerator[bytes, None] | None:
+    """The last ``n`` records of a file's bytes from ``low`` to ``size``,
+    found reading windows back from the end, each twice the last up to
+    ``MAX_WINDOW``, and streamed from where they start; None when a
+    window comes back short, the file changing under the read, for the
+    caller to read it whole. The windows read past on the way are handed
+    on again while they and the next fit in ``MAX_WINDOW`` and the
+    workspace's memory room; past that, the bytes after the records are
+    read again.
+
+    Args:
+        read_range (Callable[..., Any]): ``read_range(path, offset=,
+            size=)``.
+        path (PathSpec): the file.
+        low (int): the first byte the records may start at.
+        size (int): the file's length.
+        n (int): how many records, more than none.
+        terminator (int): the byte that ends a record.
+    """
+    end = size
+    window = CHUNK_SIZE
+    held: list[bytes] | None = []
+    budget = YieldBudget()
+    selector = open_stream(
+        "select",
+        {
+            "mode": "reverse",
+            "unit": "records",
+            "count": str(n),
+            "terminator": terminator,
+        },
+    )
+    try:
+        while end > low:
+            await budget.run()
+            start = max(low, end - window)
+            if held is not None:
+                room = memory_room()
+                if size - start > MAX_WINDOW or (
+                    room is not None and size - start > room
+                ):
+                    held = None
+            data = await materialize(
+                read_range(path, offset=start, size=end - start)
+            )
+            if len(data) != end - start:
+                return None
+            selected: int | None = None
+            for stop in range(len(data), 0, -CHUNK_SIZE):
+                offset = max(0, stop - CHUNK_SIZE)
+                selector.feed(data[offset:stop])
+                while selector.busy():
+                    await budget.run()
+                    selector.drain()
+                if selector.done():
+                    selected = offset + progress(selector).consumed
+                    break
+                await budget.run()
+            if selected is not None or start == low:
+                first = selected if selected is not None else 0
+                return _records_then(
+                    data[first:], held, read_range, path, end, size
+                )
+            end = start
+            window = min(window * 2, MAX_WINDOW)
+            if held is not None:
+                held.append(data)
+            del data
+        return _records_then(b"", None, read_range, path, size, size)
+    finally:
+        await close_stream(selector)
+
+
+async def _records_then(
+    found: bytes,
+    held: list[bytes] | None,
+    read_range: Callable[..., Any],
+    path: PathSpec,
+    end: int,
+    size: int,
+) -> AsyncGenerator[bytes, None]:
+    """What a backward read found, then the bytes after its window: the
+    windows it read past, or read again when it let them go.
+
+    Args:
+        found (bytes): the found records' first window, from where they
+            start.
+        held (list[bytes] | None): the windows read past, last first;
+            None when they were let go.
+        read_range (Callable[..., Any]): the file's byte-window reader.
+        path (PathSpec): the file.
+        end (int): where that window ended.
+        size (int): the file's length.
+    """
+    async for part in chunks(found):
+        yield part
+    if held:
+        for window in reversed(held):
+            async for part in chunks(window):
+                yield part
+    elif end < size:
+        async with aclosing(
+            ranged_stream(read_range, path, end, size)
+        ) as rest:
+            async for part in rest:
+                yield part
+
+
+class _NameLost(Exception):
+    """What a window of standard input's file raises once its name no
+    longer leads to the file tail measured (``_held``): the line removed
+    it or renamed another over it, or the name holds less than it did.
+    The bytes before ``offset`` were read; the rest is the descriptor's
+    alone.
+
+    Args:
+        offset (int): where in the file the bytes read end.
+    """
+
+    def __init__(self, offset: int) -> None:
+        super().__init__(offset)
+        self.offset = offset
+
+
+async def _tail_input(
+    ctx: Context, read: ReadStreamFn | None, counts: TailCounts
+) -> AsyncGenerator[bytes, None] | None:
+    """Standard input where a redirect opened a regular file, tailed as
+    GNU's tail seeks one: what the counts keep of the file from where
+    reading stands to its end, read there alone, and the offset left at
+    the end; None to read it through: counts that run forward (``-n
+    +N``), input that is no such file, a mount that reads no byte ranges,
+    and a file that changes under the read or loses its name before the
+    records are found; one the line renames is read at its new name, as
+    a descriptor holds its file wherever the name goes, and one that
+    loses its name once they are found is read on through the
+    descriptor (``_left_at_end``).
+
+    Args:
+        ctx (Context): the invocation, its standard input and mounts.
+        read (ReadStreamFn | None): the byte-window reader, ``read(path,
+            offset=, size=)``; None reads standard input through.
+        counts (TailCounts): what tail keeps.
+    """
+    if read is None or counts.from_line is not None:
+        return None
+    mounts = mounts_of(ctx)
+    found = await regular_input(ctx.stdin, mounts)
+    name = None if found is None else found[0].named()
+    if (
+        found is None
+        or name is None
+        or mounts is None
+        or mounts.answers is None
+        or not mounts.answers(name, "read_range")
+    ):
+        return None
+    stdin, offset, size = found
+    where = PathSpec.from_str_path(name)
+    held = _held(read, stdin)
+    source: AsyncGenerator[bytes, None] | None
+    if counts.from_byte is not None:
+        start = min(size, offset + max(0, counts.from_byte - 1))
+        source = ranged_stream(held, where, start, size)
+    elif counts.byte_count is not None:
+        start = max(offset, size - abs(counts.byte_count))
+        source = ranged_stream(held, where, start, size)
+    else:
+        n = counts.lines if counts.lines is not None else 10
+        try:
+            source = await _records_from_end(
+                held, where, offset, size, abs(n), counts.terminator
+            )
+        except _NameLost as gone:
+            logger.debug(
+                "tail reads %s through: it lost its name: %r",
+                name,
+                gone.__cause__,
+            )
+            return None
+        if source is None:
+            return None
+    return _left_at_end(source, ctx.stdin, stdin, offset, size)
+
+
+def _held(read: ReadStreamFn, stdin: SeekableInput) -> ReadStreamFn:
+    """``read`` at the name standard input's file has as each window is
+    asked, not the one it had when tail began: a rename the line makes
+    meanwhile moves it, as a descriptor holds its file wherever the name
+    goes. A window fails with ``_NameLost`` where the name no longer
+    leads to the file: the line removed it or renamed another over it,
+    its read finds nothing there (a removal elsewhere in the line), or it
+    comes back short of the length tail measured.
+
+    Args:
+        read (ReadStreamFn): the byte-window reader.
+        stdin (SeekableInput): the descriptor.
+    """
+
+    async def window(
+        path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> AsyncIterator[bytes]:
+        name = stdin.named()
+        if name is None:
+            raise _NameLost(offset)
+        got = 0
+        try:
+            async with aclosing(
+                chunks(
+                    read(
+                        PathSpec.from_str_path(name),
+                        offset=offset,
+                        size=size,
+                    )
+                )
+            ) as source:
+                async for chunk in source:
+                    got += len(chunk)
+                    yield chunk
+        except FileNotFoundError as exc:
+            raise _NameLost(offset + got) from exc
+        if size is not None and got < size:
+            raise _NameLost(offset + got)
+
+    return window
+
+
+async def _left_at_end(
+    source: AsyncGenerator[bytes, None],
+    given: ByteSource | None,
+    stdin: SeekableInput,
+    offset: int,
+    size: int,
+) -> AsyncGenerator[bytes, None]:
+    """A tail of standard input, then its offset at the file's end, as
+    the tail that seeks there leaves it, however the reader left. A file
+    that loses its name partway (``_NameLost``) is read on through the
+    descriptor to its end, as GNU's reads the file it holds whatever its
+    name: what tail promised comes whole, or the descriptor's own read
+    fails.
+
+    Args:
+        source (AsyncGenerator[bytes, None]): what tail prints.
+        given (ByteSource | None): standard input as the command has it,
+            which reads the descriptor on from ``offset``.
+        stdin (SeekableInput): the descriptor.
+        offset (int): where reading stood when tail began.
+        size (int): the file's length.
+    """
+    through = False
+    try:
+        try:
+            async with aclosing(source) as parts:
+                async for part in parts:
+                    yield part
+        except _NameLost as gone:
+            logger.debug(
+                "tail reads standard input on from %d: its file lost its "
+                "name: %r",
+                gone.offset,
+                gone.__cause__,
+            )
+            through = True
+            async with aclosing(_read_on(given, gone.offset - offset)) as rest:
+                async for part in rest:
+                    yield part
+    finally:
+        if not through:
+            await stdin.seek_to(size)
+
+
+async def _read_on(
+    given: ByteSource | None, skip: int
+) -> AsyncGenerator[bytes, None]:
+    """Standard input read on from where it stands to its end, past its
+    first ``skip`` bytes.
+
+    Args:
+        given (ByteSource | None): standard input.
+        skip (int): the bytes already printed from where it stands.
+    """
+    async with aclosing(chunks(resolve_source(given))) as source:
+        async for part in source:
+            if skip >= len(part):
+                skip -= len(part)
+                continue
+            yield part[skip:] if skip else part
+            skip = 0
+
+
 async def _tail_file(
     path: PathSpec,
     *,
@@ -522,9 +824,12 @@ async def _tail_file(
     last_lines: Callable[[PathSpec, int], Awaitable[bytes | None]] | None,
     counts: TailCounts,
     box: list[int] | None = None,
+    sought: Callable[[], Awaitable[AsyncGenerator[bytes, None] | None]]
+    | None = None,
 ) -> AsyncGenerator[bytes, None]:
     """One operand's tail, a count from the end read backwards in windows
-    where the backend reads ranges and the size is known.
+    where the backend reads ranges and the size is known, and a print
+    from a byte (``-c +N``) read from that byte on.
 
     Args:
         path (PathSpec): the operand.
@@ -538,6 +843,41 @@ async def _tail_file(
     """
     n = counts.lines if counts.lines is not None else 10
     from_end = counts.from_line is None and counts.from_byte is None
+    if is_stdin(path) and sought is not None:
+        found = await sought()
+        if found is not None:
+            async with aclosing(found) as source:
+                async for part in source:
+                    yield part
+            return
+    if (
+        not is_stdin(path)
+        and counts.from_byte is not None
+        and counts.from_byte > MAX_WINDOW
+        and read_range is not None
+        and revision_for(path.virtual) is None
+    ):
+        # +N is one-based. Seek only past at least a window: a nearer
+        # start costs about as much read through, and needs no size.
+        size = await size_of(path)
+        if size:
+            if box is not None:
+                box[0] = size
+            offset = counts.from_byte - 1
+            if offset >= size:
+                # Nothing to print, but the file opens first, as GNU's
+                # does, so one that may not be read fails as it would: its
+                # last byte is read for that.
+                await materialize(
+                    ranged_stream(read_range, path, size - 1, size)
+                )
+                return
+            async with aclosing(
+                ranged_stream(read_range, path, offset, size)
+            ) as source:
+                async for part in source:
+                    yield part
+            return
     if not is_stdin(path) and from_end:
         if (
             counts.byte_count is None
@@ -566,96 +906,14 @@ async def _tail_file(
                     return
                 if n == 0:
                     return
-                end = size
-                window = CHUNK_SIZE
-                suffix: list[bytes] | None = []
-                budget = YieldBudget()
-                selector = open_stream(
-                    "select",
-                    {
-                        "mode": "reverse",
-                        "unit": "records",
-                        "count": str(abs(n)),
-                        "terminator": counts.terminator,
-                    },
+                found = await _records_from_end(
+                    read_range, path, 0, size, abs(n), counts.terminator
                 )
-                try:
-                    while end > 0:
-                        await budget.run()
-                        start = max(0, end - window)
-                        # The suffix and the next window must fit together.
-                        # Once they do not, stream the suffix back instead.
-                        if suffix is not None:
-                            room = memory_room()
-                            if size - start > MAX_WINDOW or (
-                                room is not None and size - start > room
-                            ):
-                                suffix = None
-                        data = await materialize(
-                            read_range(path, offset=start, size=end - start)
-                        )
-                        if len(data) != end - start:
-                            # The forward fallback owns the whole answer.
-                            suffix = None
-                            del data
-                            break
-                        selected: int | None = None
-                        for stop in range(len(data), 0, -CHUNK_SIZE):
-                            offset = max(0, stop - CHUNK_SIZE)
-                            selector.feed(data[offset:stop])
-                            while selector.busy():
-                                await budget.run()
-                                selector.drain()
-                            if selector.done():
-                                selected = offset + progress(selector).consumed
-                                break
-                            await budget.run()
-                        if selected is not None or start == 0:
-                            offset = selected if selected is not None else 0
-                            async for part in chunks(data[offset:]):
-                                yield part
-                            if suffix:
-                                for part in reversed(suffix):
-                                    async for chunk in chunks(part):
-                                        yield chunk
-                            elif end < size:
-                                async with aclosing(
-                                    ranged_stream(read_range, path, end, size)
-                                ) as source:
-                                    async for part in source:
-                                        yield part
-                            return
-                        end = start
-                        window = min(window * 2, MAX_WINDOW)
-                        if suffix is not None:
-                            suffix.append(data)
-                        del data
-                finally:
-                    await close_stream(selector)
-    elif (
-        counts.from_byte is not None
-        and counts.from_byte > MAX_WINDOW
-        and box is None
-        and read_range is not None
-        and not is_stdin(path)
-        and revision_for(path.virtual) is None
-    ):
-        # +N is one-based. Skip at least a window, and only seek when a
-        # single bounded request can serve everything left in the file.
-        offset = counts.from_byte - 1
-        size = await size_of(path)
-        room = memory_room()
-        if (
-            size is not None
-            and 0 < size - offset <= MAX_WINDOW
-            and (room is None or size - offset <= room)
-        ):
-            async with aclosing(
-                ranged_stream(read_range, path, offset, size)
-            ) as source:
-                async for part in source:
-                    yield part
-            return
+                if found is not None:
+                    async with aclosing(found) as source:
+                        async for part in source:
+                            yield part
+                    return
     count = counts.byte_count if counts.byte_count is not None else n
     if box is not None and from_end and count == 0:
         # Nothing to print, but the follow starts at the file's end.
@@ -1346,6 +1604,7 @@ async def tail_generic(
         info = await stat(path)
         return info.size if info.type == FileType.FILE else None
 
+    seek = functools.partial(_tail_input, ctx, read_range, parsed.counts)
     stream = stdin_stream(stream, ctx.stdin)
     counts = parsed.counts
     n = counts.lines if counts.lines is not None else 10
@@ -1480,6 +1739,7 @@ async def tail_generic(
                 read_range=read_range,
                 last_lines=last_lines,
                 counts=counts,
+                sought=seek,
             ),
             selected=True,
             n=counts.lines,
@@ -1492,14 +1752,18 @@ async def tail_generic(
             io=io,
             read_ends=_read_ends(counts),
         ), io
-    source = resolve_source(ctx.stdin)
-    body: AsyncIterator[bytes] = tail(
-        source,
-        n=counts.lines,
-        c=counts.byte_count,
-        from_line=counts.from_line,
-        from_byte=counts.from_byte,
-        terminator=counts.terminator,
+    found = await seek()
+    body: AsyncIterator[bytes] = (
+        found
+        if found is not None
+        else tail(
+            resolve_source(ctx.stdin),
+            n=counts.lines,
+            c=counts.byte_count,
+            from_line=counts.from_line,
+            from_byte=counts.from_byte,
+            terminator=counts.terminator,
+        )
     )
     if parsed.verbose and not parsed.quiet:
         # -v heads a stdin nobody named with the name it gives `-`.

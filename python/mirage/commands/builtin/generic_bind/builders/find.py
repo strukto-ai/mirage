@@ -62,6 +62,7 @@ async def find_walk(
         stat=files.stat,
         read_tree=files.read_tree,
         whole=files.answers("read_tree"),
+        walk_tree=files.walk_tree if files.answers("walk_tree") else None,
     )
 
 

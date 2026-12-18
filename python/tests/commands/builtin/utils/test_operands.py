@@ -224,15 +224,17 @@ async def test_in_order_opens_each_operand_when_the_output_reaches_it():
     assert io.stderr == line
 
 
+# The closed pipe ends the reference's tool before it reaches the later
+# operands, so their lines go unsaid (`cat big missing | head -n 1`).
 @pytest.mark.asyncio
-async def test_in_order_stopped_early_opens_no_more_and_says_every_line():
+async def test_in_order_stopped_early_opens_no_more_and_says_no_later_line():
     operands = _Operands()
     io = IOResult()
     out = in_order(["a", "b", b"late\n"], io, operands.open)
     assert await anext(out) == b"a"
     await out.aclose()
     assert (operands.opened, operands.closed) == (["a"], ["a"])
-    assert io.stderr == b"late\n"
+    assert io.stderr is None
 
 
 @pytest.mark.asyncio

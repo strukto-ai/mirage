@@ -327,6 +327,11 @@ export function treeReadsStat(node: PredNode): boolean {
   ])
 }
 
+/** Whether the expression holds a `-delete`. Mirrors Python's `tree_deletes`. */
+export function treeDeletes(node: PredNode): boolean {
+  return nodes(node).some((n) => n.op === 'action' && n.kind === 'delete')
+}
+
 /**
  * Whether a test reads what is on the other side of a link (`-xtype`, and
  * the access tests a live link answers through).

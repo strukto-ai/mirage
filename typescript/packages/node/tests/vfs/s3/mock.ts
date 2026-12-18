@@ -227,6 +227,9 @@ export interface S3Mock {
   store: S3MockStore
   /** How many times each command has been sent since the last reset. */
   calls: Map<string, number>
+  /** Reads opened: a GetObject with no Range or one from byte 0, the first
+   * window of a streamed read. */
+  readonly opened: number
   reset(): void
   restore(): void
   // How many times one command has been sent, and a way to zero that count
@@ -277,7 +280,11 @@ export function installS3Mock(
   const etag = (data: Uint8Array): string => `"${md5Hex(data)}${suffix}"`
   const requests: [string, Record<string, string>][] = []
   const hooks = new Map<string, (() => void | Promise<void>)[]>()
-  const state: { tripwire: boolean; pageSize: number | null } = { tripwire: false, pageSize: null }
+  const state: { tripwire: boolean; pageSize: number | null; opened: number } = {
+    tripwire: false,
+    pageSize: null,
+    opened: 0,
+  }
   const undeletable = new Set<string>()
   const enter = async (op: string, key: string, sent: Record<string, string>): Promise<void> => {
     requests.push([op, sent])
@@ -303,17 +310,23 @@ export function installS3Mock(
 
   mock
     .on(GetObjectCommand)
-    .callsFake(async (input: { Bucket: string; Key: string; Range?: string }) => {
+    .callsFake(async (input: { Bucket: string; Key: string; Range?: string; IfMatch?: string }) => {
       count('GetObject')
+      if (input.Range === undefined || input.Range.startsWith('bytes=0-')) state.opened += 1
       await enter('GetObject', input.Key, {})
       const data = store.get(input.Bucket, input.Key)
       if (data === undefined) throw notFound()
+      if (input.IfMatch !== undefined && bare(input.IfMatch) !== bare(etag(data))) {
+        throw preconditionFailed()
+      }
       const { sliced, contentRange } = sliceRange(data, input.Range)
       // The whole object's ETag, never the slice's, as S3 returns on GetObject.
       return Promise.resolve({
         Body: mockBody(sliced),
         ContentLength: sliced.byteLength,
-        ...(contentRange !== undefined ? { ContentRange: contentRange } : {}),
+        ...(contentRange !== undefined
+          ? { ContentRange: contentRange, $metadata: { httpStatusCode: 206 } }
+          : {}),
         ETag: etag(data),
       })
     })
@@ -474,6 +487,9 @@ export function installS3Mock(
       hooks.clear()
     },
     undeletable,
+    get opened() {
+      return state.opened
+    },
     get pageSize() {
       return state.pageSize
     },
@@ -488,6 +504,7 @@ export function installS3Mock(
     },
     reset: () => {
       calls.clear()
+      state.opened = 0
       requests.length = 0
       mock.reset()
     },

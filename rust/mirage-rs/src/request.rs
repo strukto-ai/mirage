@@ -719,6 +719,14 @@ pub(crate) fn failed(reply: &Reply) -> bool {
     reply.error.is_some() || reply.fatal.is_some()
 }
 
+/// Whether a stat's answer finds a file a run may leave unread past where
+/// it stops: a file not of length zero, as a named pipe on a disk stats,
+/// whose writer would meet a closed reader where awk or sed reads it to
+/// its end; one whose length the host does not know is no such pipe.
+pub(crate) fn leaves_unread(reply: &Reply) -> bool {
+    !failed(reply) && reply.kind.as_deref() == Some("file") && reply.length != Some(0)
+}
+
 /// A host reply's failure text as bytes.
 pub(crate) fn failure_text(reply: &Reply) -> Vec<u8> {
     bytes(

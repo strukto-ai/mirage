@@ -333,6 +333,9 @@ pub(super) struct Feed {
     pub(super) resolving: Option<Follow>,
     /// Whether the input `advance` moved to waits to open.
     opening: bool,
+    /// What the host said of input `.0` at a stop (`leaves_unread`):
+    /// whether the run may leave the rest of it unread.
+    pub(super) unread: Option<(usize, bool)>,
 }
 
 impl Feed {
@@ -346,6 +349,7 @@ impl Feed {
             delimiter,
             follow,
             resolving: None,
+            unread: None,
             opening: false,
         }
     }
@@ -427,6 +431,36 @@ impl Feed {
     pub(super) fn on_descriptor(&self) -> bool {
         self.index
             .is_some_and(|index| descriptor(&self.inputs[index].name))
+    }
+
+    /// Whether the input read now is the last one and a file, not
+    /// standard input or a descriptor: what it holds past here no
+    /// reader after sed shares, no writer waits to hand on, and no input
+    /// after it waits to open.
+    pub(super) fn on_last_file(&self) -> bool {
+        self.index.is_some_and(|index| {
+            index + 1 == self.range.end && !descriptor(&self.inputs[index].name)
+        })
+    }
+
+    /// Whether the rest of the input read now may go unread, the last file
+    /// (`on_last_file`) the host finds a file and not a named pipe, whose
+    /// writer would meet a closed reader (`request::leaves_unread`). The
+    /// host is asked once an input, and the run waits on its answer.
+    pub(super) fn leaves_unread(&mut self, io: &mut Io) -> bool {
+        let Some(index) = self.index else {
+            return false;
+        };
+        match self.unread {
+            Some((asked, unread)) if asked == index => unread,
+            _ => {
+                io.push(Request::Stat {
+                    path: self.inputs[index].name.clone(),
+                });
+                self.unread = Some((index, false));
+                false
+            }
+        }
     }
 
     /// Move to the next input, which `open` opens.

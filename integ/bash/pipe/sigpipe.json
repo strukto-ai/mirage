@@ -28,11 +28,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "head -c 200000 /dev/zero | head -c 1 >/dev/null; echo \"${PIPESTATUS[*]}\"; head -c 40000 /dev/zero | head -c 1 >/dev/null; echo \"${PIPESTATUS[*]}\"; cat /dev/zero | head -c 1 >/dev/null; echo \"${PIPESTATUS[*]}\"",
+      "command": "head -c 200000 /dev/zero | head -c 1 >/dev/null; echo \"${PIPESTATUS[*]}\"; head -c 40000 /dev/zero | head -c 1 >/dev/null; echo \"${PIPESTATUS[*]}\"; cat /dev/zero | head -c 1 >/dev/null; echo \"${PIPESTATUS[*]}\"; mkdir -p /data/sp6 && head -c 100000 /dev/zero > /data/sp6/big && printf 'a\\n' > /data/sp6/small; cat /data/sp6/big /data/sp6/nosuch | head -c 1 >/dev/null; echo \"${PIPESTATUS[*]}\"; head -c 100000 /data/sp6/big /data/sp6/nosuch | head -c 1 >/dev/null; echo \"${PIPESTATUS[*]}\"; tail -c 100000 /data/sp6/big /data/sp6/nosuch | head -c 1 >/dev/null; echo \"${PIPESTATUS[*]}\"; cat /data/sp6/small /data/sp6/nosuch | head -c 1 >/dev/null; echo \"${PIPESTATUS[*]}\"; rm -r /data/sp6",
       "expect": {
         "exit": 0,
-        "stdout": "141 0\n0 0\n141 0\n",
-        "stderr": ""
+        "stdout": "141 0\n0 0\n141 0\n141 0\n141 0\n141 0\n1 0\n",
+        "stderr": "cat: /data/sp6/nosuch: No such file or directory\n"
       }
     },
     {
@@ -98,11 +98,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "seq 100000 | head -1 >/dev/null; echo \"${PIPESTATUS[*]}\"; printf '%s\\n' $(seq 30000) | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"; timeout 5 seq 100000 | head -1 >/dev/null; echo \"${PIPESTATUS[*]}\"; timeout 5 false | true; echo \"${PIPESTATUS[*]}\"; (trap '' PIPE; for w in yes 'seq 100000' 'nice seq 100000' 'env seq 100000' 'timeout 5 seq 100000'; do $w | head -1 >/dev/null; echo \"${PIPESTATUS[*]}\"; done)",
+      "command": "seq 100000 | head -1 >/dev/null; echo \"${PIPESTATUS[*]}\"; printf '%s\\n' $(seq 30000) | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"; timeout 5 seq 100000 | head -1 >/dev/null; echo \"${PIPESTATUS[*]}\"; timeout 5 false | true; echo \"${PIPESTATUS[*]}\"; (trap '' PIPE; for w in yes 'seq 100000' 'nice seq 100000' 'env seq 100000' 'timeout 5 seq 100000'; do $w | head -1 >/dev/null; echo \"${PIPESTATUS[*]}\"; done); seq 3000 | xargs -n1 echo | head -n1; echo \"${PIPESTATUS[*]}\"; seq 100000 | xargs echo | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"; seq 10 | xargs echo | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"; seq 3 | xargs -n1 true | head -n1; echo \"${PIPESTATUS[*]}\"; (trap '' PIPE; seq 5 | xargs -n1 echo | head -n1 >/dev/null; echo \"${PIPESTATUS[*]}\") 2>&1; printf 'a\\nb\\nc\\n' | xargs -n1 sh -c 'if [ $0 = a ]; then echo first; else exit 141; fi' | head -n1; echo \"${PIPESTATUS[*]}\"; seq 3000 | xargs -n1 echo 2>&1 | head -n1; echo \"${PIPESTATUS[*]}\"",
       "expect": {
         "exit": 0,
-        "stdout": "141 0\n141 0\n141 0\n1 0\n1 0\n1 0\n1 0\n1 0\n1 0\n",
-        "stderr": "yes: standard output: Broken pipe\nseq: write error: Broken pipe\nseq: write error: Broken pipe\nseq: write error: Broken pipe\nseq: write error: Broken pipe\n"
+        "stdout": "141 0\n141 0\n141 0\n1 0\n1 0\n1 0\n1 0\n1 0\n1 0\n1\n0 125 0\n141 125 0\n0 0 0\n0 0 0\necho: write error: Broken pipe\necho: write error: Broken pipe\necho: write error: Broken pipe\necho: write error: Broken pipe\n0 123 0\nfirst\n0 123 0\n1\n0 141 0\n",
+        "stderr": "yes: standard output: Broken pipe\nseq: write error: Broken pipe\nseq: write error: Broken pipe\nseq: write error: Broken pipe\nseq: write error: Broken pipe\nxargs: echo: terminated by signal 13\nxargs: echo: terminated by signal 13\n"
       }
     },
     {
@@ -175,6 +175,41 @@
         "stderr": ""
       },
       "note": "GNU bash 5.2.37 in debian:stable-slim prints \"141 141 0\" for the 200000-byte line every time. The 40000-byte line races in bash: tr most often finishes inside the 64 KiB pipe buffer before head exits (\"0 0 0\", 38 of 40 runs) and sometimes writes after it (\"0 141 0\"). Mirage takes the common answer: a writer whose reader left goes on into the room its pipe had, counting the chunk the reader took last as unread, and dies of SIGPIPE only past it."
+    },
+    {
+      "id": "pipe_find_exec_runs_on_past_its_reader",
+      "seq": 1400009,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/sp9 && touch /data/sp9/a /data/sp9/b /data/sp9/c /data/sp9/d && : > /data/sp9.ran && (cd /data/sp9 && find . -type f -exec echo {} \\; 2>/data/sp9.err | head -n1 >/dev/null; echo \"${PIPESTATUS[*]}\"; cat /data/sp9.err; find . -type f -exec true \\; -print | head -n1 >/dev/null; echo \"${PIPESTATUS[*]}\"; (trap '' PIPE; find . -type f -exec true \\; -print | head -n1 >/dev/null; echo \"${PIPESTATUS[*]}\") 2>&1; printf './a\\0./b\\0' | find -files0-from - -exec sh -c 'echo \"$1\" >> /data/sp9.ran; exec yes \"$1\"' sh {} \\; 2>/dev/null | head -n1; cat /data/sp9.ran; find . -type f -exec seq 1 200000 \\; 2>/data/sp9.err | head -n1; find . -type f -exec sh -c 'seq 1 200000; true' \\; -exec sh -c 'exit 141' \\; 2>>/data/sp9.err | head -n1; echo \"${PIPESTATUS[*]}\"; find . -type f -exec sh -c 'seq 1 200000; true' \\; -exec sh -c 'exit 141' sh {} + 2>>/data/sp9.err | head -n1; echo \"${PIPESTATUS[*]}\"; find . -name a -exec sh -c 'seq 1 200000; echo after >&2' \\; 2>>/data/sp9.err | head -n1; cat /data/sp9.err; find ./a ./b -print -fprintf /dev/stderr 'notice %f\\n' -exec seq 1 200000 \\; 2>/data/sp9.err | head -n1; echo \"${PIPESTATUS[*]}\"; cat /data/sp9.err; find ./a ./b ./c -exec sh -c 'seq 1 200000; true' \\; -print -fprintf /dev/stderr 'notice %f\\n' 2>/data/sp9.err | head -n1; echo \"${PIPESTATUS[*]}\"; cat /data/sp9.err; find . -type f -exec rm -v {} \\; 2>/dev/null | head -n1 >/dev/null; echo \"${PIPESTATUS[*]}\"); ls /data/sp9 2>/dev/null | wc -l; rm -rf /data/sp9 /data/sp9.err /data/sp9.ran",
+      "expect": {
+        "exit": 0,
+        "stdout": "0 0\nfind: 'echo' terminated by signal 13\nfind: 'echo' terminated by signal 13\nfind: 'echo' terminated by signal 13\n141 0\nfind: 'standard output': Broken pipe\nfind: write error\n1 0\n./a\n./a\n./b\n1\n1\n0 0\n1\n1 0\n1\nfind: 'seq' terminated by signal 13\nfind: 'seq' terminated by signal 13\nfind: 'seq' terminated by signal 13\nfind: 'seq' terminated by signal 13\nafter\n./a\n141 0\nnotice a\nfind: 'seq' terminated by signal 13\nnotice b\n1\n141 0\nnotice a\n0 0\n0\n",
+        "stderr": ""
+      }
     }
   ]
 }

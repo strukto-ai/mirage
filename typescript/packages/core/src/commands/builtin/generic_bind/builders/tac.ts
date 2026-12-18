@@ -15,7 +15,14 @@
 import type { CommandFn } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { GenericCommand } from '../adapter.ts'
-import { commandFiles, dirAwareStat, dirAwareStream, resolveOrEmpty } from '../files.ts'
+import {
+  type CommandFiles,
+  commandFiles,
+  dirAwareStat,
+  dirAwareStream,
+  fileSize,
+  resolveOrEmpty,
+} from '../files.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { IOResult, materialize, type ByteSource } from '../../../../io/types.ts'
@@ -27,21 +34,118 @@ import {
   serveRequests,
   type OpenStream,
   type RequestHost,
+  type Served,
 } from '../../../../rs/stream.ts'
 import { byteView, utf8Locale } from '../../../../shell/bytes.ts'
 import { concat } from '../../../../utils/bytes.ts'
-import { resolveSource, stdinStat, stdinStream } from '../../utils/stream.ts'
-import { errorsFirst, operandsIo, reportedStream, splitReadable } from '../../utils/operands.ts'
+import { getLogger } from '../../../../utils/log.ts'
+import { fsError, isFsError } from '../../../../errors/fs.ts'
+import { isStdin, rangedStream, resolveSource, stdinStat, stdinStream } from '../../utils/stream.ts'
+import {
+  errorsFirst,
+  operandsIo,
+  reportFsError,
+  reportedStream,
+  splitReadable,
+} from '../../utils/operands.ts'
+
+const logger = getLogger('mirage.commands.builtin.generic_bind.builders.tac')
 
 const ENC = new TextEncoder()
 
-/** Each input reversed in turn: held whole, which the engine reads back a
- * block at a time and has written out a record at a time. Running out of
- * memory ends the run, exit 1. Mirrors Python's _reversed. */
+/** The first window a ranged operand is read in, the engine's own block, and
+ * the last: each next one four times larger, as an object store's reads
+ * grow. */
+const FIRST_WINDOW = 64 * 1024
+const LAST_WINDOW = 8 * 1024 * 1024
+
+/** A ranged operand's read failed; the operand ends there. Mirrors Python's
+ * _Unread. */
+export class Unread extends Error {
+  constructor(readonly error: unknown) {
+    super(String(error))
+  }
+}
+
+/** A file read where the engine asks, from its end back, as GNU's tac reads
+ * a regular file: each read is answered from a window of the file that ends
+ * where the read does, the first size twice (all a pipe's writer reads once
+ * its reader left) and every next window four times the last up to
+ * LAST_WINDOW, so a reader that takes the last records costs about their
+ * bytes, and a whole reversal a few reads. Mirrors Python's _Ranged. */
+export class Ranged implements RequestHost {
+  private start: number
+  private held: Uint8Array = new Uint8Array()
+  private width = FIRST_WINDOW
+  private grows = false
+
+  constructor(
+    private readonly read: CommandFiles['read'],
+    readonly path: PathSpec,
+    size: number,
+    readonly errors: ByteSpool,
+  ) {
+    this.start = size
+  }
+
+  private holds(offset: number, end: number): boolean {
+    return this.start <= offset && end <= this.start + this.held.byteLength
+  }
+
+  async serve(request: Readonly<Record<string, unknown>>): Promise<Served> {
+    const [offset, size] = [Number(request.offset), Number(request.size)]
+    const end = offset + size
+    if (request.op === 'emit') {
+      if (this.holds(offset, end)) {
+        return { reply: {}, output: this.held.slice(offset - this.start, end - this.start) }
+      }
+      return { reply: {}, output: this.emitted(offset, end) }
+    }
+    if (!this.holds(offset, end)) {
+      const first = Math.max(0, end - Math.max(size, this.width))
+      if (this.grows) this.width = Math.min(this.width * 4, LAST_WINDOW)
+      this.grows = true
+      let held: Uint8Array
+      try {
+        held = await materialize(rangedStream(this.read, this.path, first, end))
+      } catch (err) {
+        if (!isFsError(err)) throw err
+        throw new Unread(err)
+      }
+      // The file is shorter than its stat said: it changed.
+      if (held.byteLength !== end - first) throw new Unread(fsError(this.path, 'EIO'))
+      this.start = first
+      this.held = held
+    }
+    return { reply: {}, data: this.held.slice(offset - this.start, end - this.start) }
+  }
+
+  private async *emitted(offset: number, end: number): AsyncGenerator<Uint8Array> {
+    let sent = 0
+    try {
+      for await (const chunk of rangedStream(this.read, this.path, offset, end)) {
+        sent += chunk.byteLength
+        yield chunk
+      }
+    } catch (err) {
+      if (!isFsError(err)) throw err
+      throw new Unread(err)
+    }
+    // The file is shorter than its stat said: it changed.
+    if (sent !== end - offset) throw new Unread(fsError(this.path, 'EIO'))
+  }
+}
+
+/** Each input reversed in turn: a file of known length read where the
+ * engine asks (Ranged), any other held whole first; a ranged read that fails
+ * ends its file, reported as a read that fails is, and the next input goes
+ * on; running out of memory ends the run, exit 1. Mirrors Python's
+ * _reversed. */
 async function* reversed(
   engine: OpenStream,
-  sources: readonly ByteSource[],
+  inputs: readonly (ByteSource | [PathSpec, number])[],
   io: IOResult,
+  read: CommandFiles['read'],
   signal?: AbortSignal,
 ): AsyncIterable<Uint8Array> {
   const errors = new ByteSpool()
@@ -55,14 +159,25 @@ async function* reversed(
     },
   }
   try {
-    for (const source of sources) {
-      spool = new ByteSpool()
-      try {
-        await spool.fill(source)
-        engine.begin({ size: spool.size })
-        yield* serveRequests(engine, host, signal)
-      } finally {
-        await spool.close()
+    for (const given of inputs) {
+      if (Array.isArray(given)) {
+        const [path, size] = given
+        engine.begin({ size })
+        try {
+          yield* serveRequests(engine, new Ranged(read, path, size, errors), signal)
+        } catch (err) {
+          if (!(err instanceof Unread)) throw err
+          await reportFsError(io, 'tac', path, err.error)
+        }
+      } else {
+        spool = new ByteSpool()
+        try {
+          await spool.fill(given)
+          engine.begin({ size: spool.size })
+          yield* serveRequests(engine, host, signal)
+        } finally {
+          await spool.close()
+        }
       }
       if (engine.status() !== 0) break
     }
@@ -115,11 +230,44 @@ const tac: CommandFn = async (_accessor, paths, _texts, ctx) => {
   }
   const stream = stdinStream(dirAwareStream(files, ctx), ctx.stdin)
   const io = new IOResult()
-  const sources =
-    readable.length > 0
-      ? readable.map((path) => reportedStream(stream(path), io, path, 'tac'))
-      : [resolveSource(ctx.stdin)]
-  return errorsFirst([reversed(engine, sources, io, ctx.signal), io], err)
+  const ranged = files.answers('read_range')
+  const sizeOf = fileSize(files, ctx, true)
+  const inputs: (ByteSource | [PathSpec, number])[] = []
+  try {
+    for (const path of readable) {
+      let size: number | null
+      try {
+        size = await rangedSize(path, sizeOf, ranged)
+      } catch (error) {
+        if (!isFsError(error)) throw error
+        // The operand went since it was checked: read whole, its read fails
+        // in its turn, as one that fails does.
+        logger.debug?.(`tac: ${path.virtual} went before it was measured`, error)
+        size = null
+      }
+      inputs.push(size !== null ? [path, size] : reportedStream(stream(path), io, path, 'tac'))
+    }
+  } catch (error) {
+    await closeStream(engine)
+    throw error
+  }
+  if (inputs.length === 0) inputs.push(resolveSource(ctx.stdin))
+  return errorsFirst([reversed(engine, inputs, io, files.read, ctx.signal), io], err)
+}
+
+/** A file operand's length where it can be read where tac asks, null for
+ * one read whole first: standard input, a backend that reads no byte
+ * ranges, and what `fileSize` gives no size for (a device or a pipe, a file
+ * of no known length, a version the line pins, one the read cache holds, an
+ * empty file a store with permission bits may still refuse, a length that
+ * moved since the listing). Mirrors Python's _ranged_size. */
+async function rangedSize(
+  path: PathSpec,
+  sizeOf: (p: PathSpec) => Promise<number | null>,
+  ranged: boolean,
+): Promise<number | null> {
+  if (!ranged || isStdin(path)) return null
+  return sizeOf(path)
 }
 
 export const BUILDER: GenericCommand = {

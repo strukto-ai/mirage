@@ -12,10 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
 
+from mirage.core.object_store.readdir import walk_key
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.ram import RAMVFS
@@ -185,3 +187,85 @@ async def test_a_walk_hands_its_listing_the_limit(line):
     with Workspace({"/ram/": vfs}) as ws:
         await ws.shell(line)
     assert vfs.asked == [3]
+
+
+class WalkedRAM(RAMVFS):
+    """A RAM mount that streams its subtree a row at a time, noting each
+    row a walk pulls, with no walk limit unless a test sets one."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.walk_limit = -1
+        self.pulled: list[str] = []
+        self._store.dirs.update({"/d", "/d/a"})
+        for name in ("/d/a/x", "/d/b", "/d/c"):
+            self._store.files[name] = b"x"
+
+    def walk_tree(
+        self, path: PathSpec
+    ) -> AsyncIterator[list[tuple[str, FileStat]]]:
+        return self._rows(path.mount_path.rstrip("/") + "/")
+
+    async def _rows(
+        self, below: str
+    ) -> AsyncIterator[list[tuple[str, FileStat]]]:
+        rows = [
+            (
+                key[len(below) :],
+                FileStat(name=key.rsplit("/", 1)[-1], type=FileType.DIRECTORY),
+            )
+            for key in self._store.dirs
+            if key.startswith(below)
+        ] + [
+            (
+                key[len(below) :],
+                FileStat(
+                    name=key.rsplit("/", 1)[-1],
+                    type=FileType.FILE,
+                    size=len(data),
+                ),
+            )
+            for key, data in self._store.files.items()
+            if key.startswith(below)
+        ]
+        for rel, row in sorted(rows, key=lambda item: walk_key(item[0])):
+            self.pulled.append(rel)
+            yield [(rel, row)]
+
+
+@pytest.mark.asyncio
+async def test_find_takes_a_streamed_walk_no_further_than_it_reads():
+    vfs = WalkedRAM()
+    with Workspace({"/ram/": vfs}) as ws:
+        io = await ws.shell("find /ram/d -name b -print -quit")
+        assert await io.stdout_str() == "/ram/d/b\n"
+        assert vfs.pulled == ["a", "a/x", "b"]
+        io = await ws.shell("find /ram/d -type f")
+        assert await io.stdout_str() == "/ram/d/a/x\n/ram/d/b\n/ram/d/c\n"
+
+
+@pytest.mark.asyncio
+async def test_find_lists_a_pruning_walk_folder_by_folder():
+    """A stream would hand every row under a pruned folder before the
+    names past it; a walk that prunes lists folder by folder, never
+    opening the folder it prunes."""
+    vfs = WalkedRAM()
+    with Workspace({"/ram/": vfs}) as ws:
+        io = await ws.shell("find /ram/d -name a -prune -o -print")
+        assert await io.stdout_str() == "/ram/d\n/ram/d/b\n/ram/d/c\n"
+        assert vfs.pulled == []
+        io = await ws.shell("find /ram/d -depth -name a -prune -o -print")
+        assert vfs.pulled == ["a", "a/x", "b", "c"]
+
+
+@pytest.mark.asyncio
+async def test_find_lists_a_capped_walk_folder_by_folder():
+    """A stream read in the walk's order would read all of a skipped
+    folder to reach the next name, so a walk the limit caps lists each
+    folder instead, as far as the limit lets it."""
+    vfs = WalkedRAM()
+    vfs.walk_limit = 2
+    with Workspace({"/ram/": vfs}) as ws:
+        io = await ws.shell("find /ram/d -name b -print -quit")
+        assert await io.stdout_str() == "/ram/d/b\n"
+        assert vfs.pulled == []

@@ -37,6 +37,11 @@ export type TreeFn<A extends Accessor> = (
   limit?: number,
 ) => Promise<Map<string, FileStat> | null>
 
+export type WalkFn<A extends Accessor> = (
+  accessor: A,
+  path: PathSpec,
+) => AsyncIterable<[string, FileStat][]>
+
 export type StatFn<A extends Accessor> = (accessor: A, path: PathSpec) => Promise<FileStat>
 
 export type ExistsFn<A extends Accessor> = (accessor: A, path: PathSpec) => Promise<boolean>

@@ -707,13 +707,13 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "( echo abcdef >/data/f; exec 3<>/data/f; exec 4<&3; read -u3 -N2 x; printf XY >&4; read -u3 rest; echo $x:$rest; cat /data/f; : >/data/fnew; exec 5<>/data/fnew; test -e /data/fnew && echo made; exec 5>&-; rm /data/fnew; (exec 1<>/data/f; echo XY); cat /data/f; (exec 0<>/data/f; read -n 1 c; echo Z >&0; echo got=$c); cat /data/f )",
+      "command": "( echo abcdef >/data/f; exec 3<>/data/f; exec 4<&3; read -u3 -N2 x; printf XY >&4; read -u3 rest; echo $x:$rest; cat /data/f; : >/data/fnew; exec 5<>/data/fnew; test -e /data/fnew && echo made; exec 5>&-; rm /data/fnew; (exec 1<>/data/f; echo XY); cat /data/f; (exec 0<>/data/f; read -n 1 c; echo Z >&0; echo got=$c); cat /data/f; printf abc >/data/fseek; exec 6<>/data/fseek; printf X >&6; wc -c <&6; printf Y >&6; cat /data/fseek; echo; printf abc >/data/fseek; exec 7<>/data/fseek; printf X >&7; tail -n 1 <&7; echo; printf Y >&7; cat /data/fseek; echo; exec 6>&- 7>&-; rm /data/fseek )",
       "expect": {
         "exit": 0,
-        "stdout": "ab:ef\nabXYef\nmade\nXY\nYef\ngot=X\nXZ\nYef\n",
+        "stdout": "ab:ef\nabXYef\nmade\nXY\nYef\ngot=X\nXZ\nYef\n2\nXbcY\nbc\nXbcY\n",
         "stderr": ""
       },
-      "note": "Pinned on Debian stable-slim: Bash 5.2.37; UTF-8 reads use C.UTF-8. The temporary fifth descriptor uses an existing file so the case isolates shared offsets. Separate read-write creation cases cover missing targets."
+      "note": "Pinned on Debian stable-slim: Bash 5.2.37; UTF-8 reads use C.UTF-8. The temporary fifth descriptor uses an existing file so the case isolates shared offsets. Separate read-write creation cases cover missing targets. wc -c and tail on a read-write descriptor count from its offset and leave it at the end, where the next write lands."
     },
     {
       "id": "shared_fd_read_shared_offset",

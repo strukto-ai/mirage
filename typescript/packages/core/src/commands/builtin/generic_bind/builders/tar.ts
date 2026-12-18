@@ -18,9 +18,29 @@ import { facts, matched, parseFlags, tarGeneric } from '../../generic/tar/tar.ts
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
-import { commandFiles, resolveOrEmpty } from '../files.ts'
+import { commandFiles, fileSize, resolveOrEmpty, type CommandFiles } from '../files.ts'
 import { isDirOf, relayIsDirOf, walkOf } from '../archive_io.ts'
-import { dispatchOf } from '../../utils/links.ts'
+import { dispatchOf, mountsOf } from '../../utils/links.ts'
+import type { Context } from '../../../config.ts'
+
+/** The relayed whole read, with a byte window read through the command's
+ * files, which take one on any mount. Mirrors Python's _windowed. */
+function windowed(
+  read: (p: PathSpec) => AsyncIterable<Uint8Array>,
+  files: CommandFiles,
+): (p: PathSpec, offset?: number, size?: number | null) => AsyncIterable<Uint8Array> {
+  return (p, offset = 0, size = null) =>
+    offset === 0 && size === null ? read(p) : files.read(p, offset, size)
+}
+
+/** An archive's length where the mount that holds it reads byte ranges
+ * (fileSize), so tar opens it past what it passes over; null reads it
+ * through. Mirrors Python's _archive_size. */
+function archiveSize(files: CommandFiles, ctx: Context): (p: PathSpec) => Promise<number | null> {
+  const mounts = mountsOf(ctx)
+  const size = fileSize(files, ctx, true)
+  return async (p) => (mounts?.answers(p.virtual, 'read_range') === true ? size(p) : null)
+}
 
 const tar: CommandFn = async (_accessor, paths, texts, ctx) => {
   const typed = parseFlags(ctx.flags)
@@ -49,10 +69,11 @@ const tar: CommandFn = async (_accessor, paths, texts, ctx) => {
       texts,
       ctx,
       {
-        stream: fileStreamOp(dispatch),
+        stream: windowed(fileStreamOp(dispatch), files),
         stat: statOp(dispatch),
         walk,
         isDir: relayIsDirOf(dispatch),
+        sized: archiveSize(files, ctx),
       },
       true,
     )

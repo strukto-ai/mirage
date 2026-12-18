@@ -363,10 +363,42 @@ async function statOf(dispatch: DispatchFn, scope: PathSpec): Promise<FileStat |
   return stat instanceof FileStat ? stat : null
 }
 
+/** The length of the file a redirect opened, for a command that seeks past
+ * what it does not read (`wc -c < f`, `tail < f`) as GNU's seeks by fstat's;
+ * null to read the file through: anything but a regular file of known size;
+ * one of size zero on a store that keeps permission bits, where a named
+ * pipe stats as a file; one the file cache holds, whose read serves that
+ * copy and not the one the stat describes; and one whose size moved since
+ * the stat (a listing the index holds), checked against a stat asked of the
+ * backend now, as `fileSize` checks a named operand. Mirrors Python's
+ * _length_of. */
+async function lengthOf(dispatch: DispatchFn, scope: PathSpec): Promise<number | null> {
+  const found = await statOf(dispatch, scope)
+  if (
+    found?.type !== FileType.FILE ||
+    found.size === null ||
+    (found.mode !== null && found.size === 0)
+  ) {
+    return null
+  }
+  let now: unknown
+  try {
+    const [held] = await dispatch('read', scope, [], { filetype: null, warm: true })
+    if (held === true) return null
+    ;[now] = await dispatch('stat', scope, [], { fresh: true })
+  } catch (err) {
+    if (isAborting(err) || err instanceof SyncModeNotImplementedError) throw err
+    logger.debug?.(`redirect length check failed at ${scope.rawPath}: ${String(err)}`)
+    return null
+  }
+  return now instanceof FileStat && now.size === found.size ? found.size : null
+}
+
 /** What fstat answers for the file a `<` or `<>` has just opened: the
- * file's own stat, wherever the line renames it and after it removes it
- * (`OpenedStat`). `follow` resolves a path's links, which name the file the
- * open reached. Mirrors Python's opened_stat. */
+ * file's own stat, wherever the line renames it and after it removes it,
+ * and the length a command may seek by (`OpenedStat`, `lengthOf`). `follow`
+ * resolves a path's links, which name the file the open reached. Mirrors
+ * Python's opened_stat. */
 export function openedStat(
   dispatch: DispatchFn,
   scope: PathSpec,
@@ -381,6 +413,9 @@ export function openedStat(
       keep: (found: FileStat | null): void => {
         kept ??= { found }
       },
+      named: (): PathSpec | null => (kept === null ? opened.where : null),
+      size: (): Promise<number | null> =>
+        kept === null ? lengthOf(dispatch, opened.where) : Promise.resolve(null),
     },
   )
   return opened

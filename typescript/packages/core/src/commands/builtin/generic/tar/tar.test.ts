@@ -1913,3 +1913,15 @@ it('matched follows only flags read with their operands', () => {
   expect(matched(bare, [1])).toEqual(bare)
   expect(matched(typed, [])).toEqual(typed)
 })
+
+it('lists and extracts past a large member', async () => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    const result = await ws.shell(
+      'head -c 300000 /dev/zero > /data/zeros; seq 10 > /data/small; tar -cf /data/a.tar -C /data zeros small && tar -tf /data/a.tar && tar -xOf /data/a.tar small | tail -n 1 && tar -xOf /data/a.tar zeros | wc -c',
+    )
+    expect(new TextDecoder().decode(result.stdout)).toBe('zeros\nsmall\n10\n300000\n')
+  } finally {
+    await ws.close()
+  }
+})

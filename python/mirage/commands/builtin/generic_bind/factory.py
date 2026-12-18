@@ -64,7 +64,7 @@ def rechunked(stdin: ByteSource) -> ByteSource:
         return stdin.directory
     pieces = chunks(stdin)
     if isinstance(stdin, SharedInput) and stdin.fstat is not None:
-        return SizedInput(pieces, stdin.fstat, stdin.path)
+        return SizedInput(pieces, stdin.fstat, stdin.path, stdin)
     return pieces
 
 

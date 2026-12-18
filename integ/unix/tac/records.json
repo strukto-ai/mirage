@@ -28,10 +28,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "tac /data/a.txt | head -n 2",
+      "command": "tac /data/a.txt | head -n 2; seq 30000 > /data/tac_win; tac /data/tac_win | head -n 2; echo \"${PIPESTATUS[*]}\"; tac /data/tac_win | md5sum; seq 30000 | tac | md5sum; tac /data/tac_win | tail -n 1; tac /data/a.txt /data/tac_win | sed -n '5,7p'; rm /data/tac_win",
       "expect": {
         "exit": 0,
-        "stdout": "baz\nbar\n",
+        "stdout": "baz\nbar\n30000\n29999\n141 0\n0682c0cc4861f22634f26bef4dd9dd3a  -\n0682c0cc4861f22634f26bef4dd9dd3a  -\n1\nhello\n30000\n29999\n",
         "stderr": ""
       },
       "flags": []
@@ -102,11 +102,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "tac /data/no_nl.txt",
+      "command": "tac /data/no_nl.txt; echo '|'; printf '\\n\\nx' > /data/tac_ends; tac /data/tac_ends | od -c; printf 'only' > /data/tac_one; tac /data/tac_one; echo '|'; tac /data/empty.txt; echo \"rc=$?\"; tac /data/tac_nosuch /data/tac_one; echo \"|rc=$?\"; rm /data/tac_ends /data/tac_one",
       "expect": {
         "exit": 0,
-        "stdout": "no trailing newline",
-        "stderr": ""
+        "stdout": "no trailing newline|\n0000000   x  \\n  \\n\n0000003\nonly|\nrc=0\nonly|rc=1\n",
+        "stderr": "tac: failed to open '/data/tac_nosuch' for reading: No such file or directory\n"
       },
       "flags": []
     },

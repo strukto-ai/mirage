@@ -21,6 +21,7 @@ import {
   isConfirmedMissing,
   isDotWalkError,
   isEnoent,
+  isEnotdir,
   isFsError,
 } from '../../../errors/fs.ts'
 import { ensureStream } from '../../../io/stream.ts'
@@ -52,7 +53,7 @@ import {
 import { WALK_ROWS } from '../constants.ts'
 import { isImplicitDir } from '../utils/paths.ts'
 import { isStdin } from '../utils/stream.ts'
-import { type ReadTree, deferSubtrees } from '../utils/tree.ts'
+import { type ReadTree, type WalkTree, deferSubtrees } from '../utils/tree.ts'
 import { treeHas } from '../../../core/generic/find_eval.ts'
 import { callerStream } from './dispatch.ts'
 import { getLogger } from '../../../utils/log.ts'
@@ -142,6 +143,8 @@ export interface CommandFiles {
   ) => Promise<AsyncIterable<Uint8Array> | null>
   /** Every entry under `path`, keyed below it; null when the directory is to be walked. */
   readonly readTree: ReadTree
+  /** `readTree`'s entries streamed in a walk's order as the listing goes; null when the directory is to be walked. */
+  readonly walkTree: WalkTree
   /** The files under `path` that may contain `text`; null when the search cannot answer for every file. */
   readonly filesContaining: (
     path: PathSpec,
@@ -765,6 +768,53 @@ export function dispatchedReadTree(
   }
 }
 
+/**
+ * The `walkTree` a walk through the dispatcher takes, asked only where the
+ * mount a subtree lands on answers one and no mount sits below it, whose root
+ * the listing would not name; elsewhere, and where the dispatcher declines it
+ * (a path rule or a hide below, a unit holding files there), null, and the
+ * walk lists instead. `mounts` is the boundary view (`mountView(files)`),
+ * undefined to take no shortcut; `landing` where a path lands, every link
+ * above its final name followed, null for a walk whose paths name their own
+ * place. Mirrors Python's `dispatched_walk_tree`.
+ */
+export function dispatchedWalkTree(
+  dispatch: DispatchFn,
+  mounts: MountView | undefined,
+  landing: ((virtual: string) => string) | null,
+): WalkTree {
+  return async (path) => {
+    let at: string
+    try {
+      at = landing === null ? path.virtual : landing(path.virtual)
+    } catch (err) {
+      if (!(err instanceof CycleError)) throw err
+      logger.debug?.(`following the links above ${path.virtual} failed: ${String(err)}`)
+      return null
+    }
+    if (
+      mounts === undefined ||
+      !mounts.answers(at, 'walk_tree') ||
+      mounts.descendants(at).length > 0
+    )
+      return null
+    try {
+      return (await dispatchedCall(dispatch, 'walk_tree', path, [], {
+        nofollow: true,
+      })) as AsyncIterable<[string, FileStat][]> | null
+    } catch (err) {
+      if (
+        (err as Partial<WalkDeclinedError>).declined !== true &&
+        (err as { code?: unknown }).code !== 'ENOTSUP' &&
+        !isEnotdir(err)
+      )
+        throw err
+      logger.debug?.(`no streamed walk of ${path.virtual}: ${String(err)}`)
+      return null
+    }
+  }
+}
+
 /** A command's streamed read of the stored bytes, or a window of them, at the
  * dispatcher, opened at the first pull as a backend stream is. */
 async function* dispatchedStream(
@@ -1204,6 +1254,13 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
         (await call('follow', path, [n, interval])) as AsyncIterable<Uint8Array> | null,
     ),
     readTree: guard(readTree),
+    walkTree: guard(
+      dispatchedWalkTree(
+        dispatch,
+        crossing ? undefined : mountView(vfs),
+        table === undefined ? null : (virtual) => linkLocation(table, virtual),
+      ),
+    ),
     filesContaining: async (path, text, opts) => {
       if (opts.prune && (crossing || reading?.stream != null)) return null
       if (

@@ -188,10 +188,11 @@ function statted(
  * reports an operand and goes on (`cat a missing b`). `open` makes a part's
  * stream when the output reaches it, as the command that asked, and the stream
  * is let go once passed, so a command holds one operand's at a time however
- * many it names. A reader that stops early still finds the lines it never
- * reached on `io`, after what it read. Lines that meet with no output between
- * them are said together, so a run of them costs one copy of what `io` holds.
- * Mirrors Python's in_order.
+ * many it names. A reader that stops early leaves the lines it never reached
+ * unsaid: the closed pipe ends the reference's tool before it gets to those
+ * operands (`cat big missing | head -n 1` reports nothing). Lines that meet
+ * with no output between them are said together, so a run of them costs one
+ * copy of what `io` holds. Mirrors Python's in_order.
  */
 export function inOrder<T>(
   parts: readonly (T | Uint8Array)[],
@@ -207,11 +208,9 @@ async function* opened<T>(
   open: (part: T) => AsyncIterable<Uint8Array>,
 ): AsyncIterable<Uint8Array> {
   let lines: Uint8Array[] = []
-  let at = 0
   let current: AsyncIterable<Uint8Array> | null = null
   try {
-    for (; at < parts.length; at++) {
-      const part = parts[at] as T | Uint8Array
+    for (const part of parts) {
       if (part instanceof Uint8Array) {
         lines.push(part)
         continue
@@ -224,12 +223,8 @@ async function* opened<T>(
       yield* current
       current = null
     }
-  } finally {
-    for (let later = at + 1; later < parts.length; later++) {
-      const part = parts[later]
-      if (part instanceof Uint8Array) lines.push(part)
-    }
     if (lines.length > 0) await say(io, concat(lines))
+  } finally {
     if (current !== null) await closeQuietly(current)
   }
 }
@@ -296,8 +291,9 @@ export async function splitOpened(
 
 /**
  * Each stderr line of a splitOpened partition by its operand's index, in
- * operand order: a command takes each as it says it, and says what is left
- * once its reader stops. Mirrors Python's operand_lines.
+ * operand order: a command takes each as it says it, and a line whose
+ * operand it never reached before its reader stopped it stays unsaid, as
+ * GNU's tool never gets to that operand. Mirrors Python's operand_lines.
  */
 export function operandLines(
   order: readonly (PathSpec | string)[],

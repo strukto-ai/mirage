@@ -3041,3 +3041,19 @@ def test_matched_follows_only_flags_read_with_their_operands():
     bare = TarFlags(create=True, unused=("--exclude 'x'",))
     assert matched(bare, [1]) == bare
     assert matched(typed, []) == typed
+
+
+@pytest.mark.asyncio
+async def test_lists_and_extracts_past_a_large_member():
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell(
+            "head -c 300000 /dev/zero > /data/zeros; seq 10 > /data/small; "
+            "tar -cf /data/a.tar -C /data zeros small && "
+            "tar -tf /data/a.tar && "
+            "tar -xOf /data/a.tar small | tail -n 1 && "
+            "tar -xOf /data/a.tar zeros | wc -c"
+        )
+        assert await io.stdout_str() == "zeros\nsmall\n10\n300000\n"
+    finally:
+        await ws.close()

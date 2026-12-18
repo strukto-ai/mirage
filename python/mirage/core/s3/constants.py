@@ -46,6 +46,19 @@ PART_SIZE = 8 * 1024 * 1024
 PART_DOUBLING = 1024
 MAX_PARTS = 10000
 
+# A streamed read asks for its object a window at a time (``read_stream``):
+# the first is small, so a reader that stops early (``head``, ``grep -q``)
+# costs about what it read, and so is the second, which is all a pipe's
+# writer opens once its reader left (it runs on through the pipe's room,
+# about one window, and one pull past it). Each next one is WINDOW_GROWTH
+# times larger up to LAST_WINDOW, so a whole read costs a few more
+# requests and no more bytes. From PREFETCH_WINDOW on, the next window is
+# asked for once half of the current one is read.
+FIRST_WINDOW = 64 * 1024
+WINDOW_GROWTH = 4
+LAST_WINDOW = 8 * 1024 * 1024
+PREFETCH_WINDOW = 1024 * 1024
+
 # The stores whose ETag is an object's MD5 for a single-part upload kept
 # unencrypted, so md5sum can take it instead of reading the object.
 MD5_ETAG_STORES = frozenset(

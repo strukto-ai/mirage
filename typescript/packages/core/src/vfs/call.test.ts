@@ -110,6 +110,7 @@ const BUILT_INS = {
   stat: [Effect.METADATA, Target.ANY, false, false],
   truncate: [Effect.WRITE, Target.FILE, true, false],
   unlink: [Effect.REMOVE, Target.FILE, false, false],
+  walk_tree: [Effect.READ, Target.DIR, false, true],
   write: [Effect.WRITE, Target.FILE, true, false],
 } as const
 

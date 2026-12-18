@@ -94,6 +94,109 @@ and `FileStat` as values. Mirage applies `-name`.
 An empty mapping means an empty directory. Return `None` (`null`) for
 per-folder listings. Report listing errors just as `readdir` does.
 
+## `walk_tree`
+
+```bash
+find /notes -name '*.md' -print -quit
+```
+
+Yield `read_tree`'s entries a batch at a time, in the order a walk visits
+them: each folder's entries sorted by name, and a folder's own entries right
+after it (sort keys with `/` before every other character). `find` pulls a
+batch only when it needs the next entry, so a walk that stops early, as
+`find -quit` does, lists no further. S3 mounts stream their recursive
+listing this way.
+
+<Accordion title="Run the example">
+  This subclass hands `find` one entry at a time and prints each entry it
+  pulls. `find` never pulls `todo.md`. `walk_limit = -1` lifts the walk
+  limit, which `find` needs before it takes the walk.
+
+  <Tabs>
+    <Tab title="Python" icon="/images/python-logo.svg">
+      ```python walk_tree.py
+      import asyncio
+
+      from mirage import PathSpec, RAMVFS, Workspace
+
+
+      class Notes(RAMVFS):
+          walk_limit = -1
+
+          async def walk_tree(self, path):
+              tree = await super().read_tree(path)
+              for key in sorted(tree, key=lambda k: k.replace("/", "\0")):
+                  print("Walk:", key)
+                  yield [(key, tree[key])]
+
+
+      async def main():
+          notes = Notes()
+          await notes.mkdir(PathSpec.from_str_path("/guides"))
+          for name in ("/guides/start.md", "/todo.md"):
+              await notes.write(PathSpec.from_str_path(name), b"Hello")
+          ws = Workspace({"/notes": notes})
+          try:
+              result = await ws.shell("find /notes -name '*.md' -print -quit")
+              print(await result.stdout_str(), end="")
+          finally:
+              await ws.close()
+
+
+      asyncio.run(main())
+      ```
+    </Tab>
+    <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+      ```typescript walk_tree.ts
+      import { type FileStat, PathSpec, RAMVFS, Workspace } from '@struktoai/mirage-node'
+
+      const walkKey = (key: string) => key.replaceAll('/', '\0')
+
+      class Notes extends RAMVFS {
+        override walkLimit = -1
+
+        override async *walkTree(path: PathSpec): AsyncGenerator<[string, FileStat][]> {
+          const tree = (await super.readTree(path)) ?? new Map<string, FileStat>()
+          const keys = [...tree.keys()].sort((a, b) => (walkKey(a) < walkKey(b) ? -1 : 1))
+          for (const key of keys) {
+            console.log('Walk:', key)
+            yield [[key, tree.get(key)!]]
+          }
+        }
+      }
+
+      const notes = new Notes()
+      await notes.mkdir(PathSpec.fromStrPath('/guides'))
+      for (const name of ['/guides/start.md', '/todo.md']) {
+        await notes.write(PathSpec.fromStrPath(name), new TextEncoder().encode('Hello'))
+      }
+      const ws = new Workspace({ '/notes': notes })
+      try {
+        const result = await ws.shell("find /notes -name '*.md' -print -quit")
+        process.stdout.write(result.stdoutText)
+      } finally {
+        await ws.close()
+      }
+      ```
+    </Tab>
+  </Tabs>
+
+  ```text Output
+  Walk: guides
+  Walk: guides/start.md
+  /notes/guides/start.md
+  ```
+</Accordion>
+
+`find` takes the walk when no [walk limit](/home/integration/search#walk_limit)
+caps it (`walk_limit: -1`) and its expression reads only names, types and
+paths: no `-maxdepth`, `-L`, `-xdev`, `-empty`, `-delete`, `-xtype`, and no
+test that reads a file's stat such as `-size`, `-mtime` or `-perm`. A capped
+walk lists each folder whole instead, as far as the limit lets it. Return `None`
+(`null`) to leave the walk to `read_tree` and `readdir`. To have Mirage keep
+a walk read to its end, as it keeps a `read_tree` answer, end it with the
+folder's own row under `""`.
+
 ## Which commands use the tree?
 
 - `find`, `du`, `ls -R`, `dir -R`, `vdir -R`, `tree` and `rg --files` can use the tree.

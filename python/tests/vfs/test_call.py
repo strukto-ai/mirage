@@ -146,6 +146,7 @@ BUILT_INS = {
     "stat": (Effect.METADATA, Target.ANY, False),
     "truncate": (Effect.WRITE, Target.FILE, True),
     "unlink": (Effect.REMOVE, Target.FILE, False),
+    "walk_tree": (Effect.READ, Target.DIR, False, True),
     "write": (Effect.WRITE, Target.FILE, True),
 }
 

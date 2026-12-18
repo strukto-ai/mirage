@@ -12,7 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import heapq
+import itertools
 import logging
+from collections.abc import AsyncIterator
 from functools import partial
 
 from mirage.core.object_store.driver import (
@@ -22,6 +25,7 @@ from mirage.core.object_store.driver import (
     ReaddirFn,
     TreeEntry,
     TreeFn,
+    WalkFn,
 )
 from mirage.core.object_store.stat import proves_directory
 from mirage.errors.fs import eacces, listing_error
@@ -259,3 +263,150 @@ def make_tree(driver: ObjectStoreDriver[A, C]) -> TreeFn[A]:
         return found
 
     return tree
+
+
+def walk_key(rel: str) -> str:
+    """The order a walk visits a subtree's entries in, a directory's names
+    sorted and each directory's own entries right after it: the byte
+    order of the names with ``/`` before every other byte.
+
+    Args:
+        rel (str): an entry's path below the walk's root.
+    """
+    return rel.replace("/", "\0")
+
+
+def _settles_at(rel: str, is_dir: bool) -> str:
+    """The key a listing in byte order must reach before an entry takes
+    its place in a walk's order: past every key that could still sort
+    ahead of it once ``/`` sorts first (``a/`` keys come after ``a.txt``
+    but walk before it), and, for a file, past every key it could prefix,
+    which would make its name a directory, as a readdir lists it.
+
+    Args:
+        rel (str): the entry's path below the walk's root.
+        is_dir (bool): the entry is a directory.
+    """
+    cut = next((at for at, char in enumerate(rel) if char < "/"), None)
+    if cut is not None:
+        return rel[:cut] + "0"
+    return rel if is_dir else rel + "0"
+
+
+def make_walk(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
+    """Build ``walk_tree`` over one driver: the recursive listing
+    ``read_tree`` takes, handed on as its pages arrive, in a walk's order.
+
+    Args:
+        driver (ObjectStoreDriver): the store's native surface.
+    """
+
+    async def walk(
+        accessor: A, path: PathSpec
+    ) -> AsyncIterator[list[tuple[str, FileStat]]]:
+        """Every entry under ``path``, keyed below it, in a walk's order
+        (``walk_key``), a batch at a time as the listing goes, so a walk
+        that stops early lists no further. Rows are ``read_tree``'s: a
+        file as the listing gives it, a directory, a marker or a key
+        prefix alike by its name. A name that is both a file and a prefix
+        is the directory a readdir lists; a key with an empty segment
+        names no entry, though the segments before it name directories,
+        as a readdir lists them. A listing read to its end that
+        holds neither, nor a file of no size, and names at least the
+        directory's marker ends with the directory's own row under
+        ``""``, as ``read_tree`` answers it: that row vouches for the
+        walk as a whole read, which the mount keeps.
+
+        Args:
+            accessor (Accessor): backend accessor.
+            path (PathSpec): the directory.
+        """
+        kpfx = driver.key_prefix_of(accessor)
+        stem = kp.apply(kpfx, path.mount_path).rstrip("/")
+        prefix = kp.apply_dir(kpfx, path.mount_path)
+        dirs: set[str] = set()
+        files: dict[str, FileStat] = {}
+        held: list[tuple[str, str, int, str, FileStat]] = []
+        placed = itertools.count()
+        listed = False
+        whole = True
+
+        def place(rel: str, row: FileStat, is_dir: bool) -> None:
+            heapq.heappush(
+                held,
+                (
+                    walk_key(rel),
+                    _settles_at(rel, is_dir),
+                    next(placed),
+                    rel,
+                    row,
+                ),
+            )
+
+        def directory(rel: str) -> None:
+            nonlocal whole
+            if rel in dirs:
+                return
+            if files.pop(rel, None) is not None:
+                whole = False
+            dirs.add(rel)
+            name = rel.rsplit("/", 1)[-1]
+            place(rel, FileStat(name=name, type=FileType.DIRECTORY), True)
+
+        def settled(reached: str | None) -> list[tuple[str, FileStat]]:
+            out: list[tuple[str, FileStat]] = []
+            while held and (reached is None or held[0][1] <= reached):
+                _, _, _, rel, row = heapq.heappop(held)
+                if row.type is FileType.FILE and files.get(rel) is not row:
+                    continue
+                files.pop(rel, None)
+                out.append((rel, row))
+            return out
+
+        async with driver.connect(accessor) as conn:
+            async for entry in driver.list_subtree(conn, stem):
+                if not entry.key.startswith(prefix):
+                    continue
+                listed = True
+                key = entry.key[len(prefix) :]
+                rel = key.rstrip("/")
+                parts = rel.split("/")
+                if not rel:
+                    continue
+                if "" in parts:
+                    whole = False
+                    for depth in range(1, parts.index("") + 1):
+                        directory("/".join(parts[:depth]))
+                    batch = settled(key)
+                    if batch:
+                        yield batch
+                    continue
+                for depth in range(1, len(parts)):
+                    directory("/".join(parts[:depth]))
+                if key.endswith("/"):
+                    directory(rel)
+                elif rel in dirs:
+                    whole = False
+                else:
+                    whole = whole and entry.size is not None
+                    row = FileStat(
+                        name=parts[-1],
+                        size=entry.size,
+                        modified=entry.modified or None,
+                        fingerprint=entry.fingerprint,
+                        type=FileType.FILE,
+                        content=content_type_for_path(parts[-1]),
+                    )
+                    files[rel] = row
+                    place(rel, row, False)
+                batch = settled(key)
+                if batch:
+                    yield batch
+        batch = settled(None)
+        if batch:
+            yield batch
+        if listed and whole:
+            name = path.mount_path.rstrip("/").rsplit("/", 1)[-1] or "/"
+            yield [("", FileStat(name=name, type=FileType.DIRECTORY))]
+
+    return walk

@@ -50,6 +50,9 @@ export interface MountRow {
    * asking the backend first (reads cached under `read: bounded`), so a read
    * may answer bytes older than a stat taken beside it. */
   readonly keepsBodies?: boolean
+  /** Whether the mount pins a path to an older version (a restore's
+   * revisions), whose length a stat does not give. */
+  readonly pinned?: (path: string) => boolean
 }
 
 export class ExecutionNode {

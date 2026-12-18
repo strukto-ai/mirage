@@ -168,7 +168,7 @@ async fn file(
     };
     // The first read opens the file, and a file that does not open is left
     // out whole.
-    let (mut data, mut end) = match read(host, fd, open.take()).await {
+    let (mut data, mut end, _) = match read(host, fd, open.take()).await {
         Ok(read) => read,
         Err(reply) => return (0, Some(Trouble::Left(cannot(b"open", &reply)))),
     };
@@ -183,7 +183,7 @@ async fn file(
         if end {
             break;
         }
-        (data, end) = match read(host, fd, None).await {
+        (data, end, _) = match read(host, fd, None).await {
             Ok(read) => read,
             Err(reply) => {
                 trouble = Some(Trouble::Said(cannot(b"read", &reply), FAILED));

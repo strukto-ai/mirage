@@ -38,6 +38,15 @@ export type FstatFn = () => Promise<FileStat | null>
 export type OpenedStat = FstatFn & {
   where: PathSpec
   readonly keep: (found: FileStat | null) => void
+  /** The name the file has now, which a command that reads it by name reads
+   * it through: the one it was opened by, moved along a rename the line
+   * makes; null once it has none (`keep`). */
+  readonly named: () => PathSpec | null
+  /** The file's length for a command that seeks past what it does not read
+   * (`wc -c < f`, `tail < f`), as the store vouches for it at the name the
+   * file has now; null to read the file through, and once it has no name
+   * (`keep`). */
+  readonly size: () => Promise<number | null>
 }
 
 export interface OutputEvent {
@@ -144,11 +153,27 @@ export class UnreadableInput implements AsyncIterableIterator<Uint8Array> {
  * descriptor 0's own link does (`path`, null when nothing says which).
  * Mirrors Python's SizedInput.
  */
+/**
+ * A descriptor on the regular file a redirect opened, which says where
+ * reading stands and moves to the end without reading the rest, as lseek
+ * does (SharedInput). Mirrors Python's SeekableInput.
+ */
+export interface SeekableInput {
+  readonly path: string | null
+  remaining(): Promise<readonly [number, number] | null>
+  seekTo(end: number): Promise<void>
+  named(): string | null
+}
+
 export class SizedInput implements AsyncIterable<Uint8Array> {
+  /** `origin` is the descriptor the pieces are cut from, which a command
+   * that seeks reads instead (`tail < f`, `wc -c < f`); null when there is
+   * none. */
   constructor(
     private readonly stream: AsyncIterable<Uint8Array>,
     readonly fstat: FstatFn,
     readonly path: string | null = null,
+    readonly origin: SeekableInput | null = null,
   ) {}
 
   [Symbol.asyncIterator](): AsyncIterator<Uint8Array> {

@@ -71,6 +71,7 @@ describe('dispatcher op sets', () => {
       'rm_r',
       'search',
       'search_files',
+      'walk_tree',
     ]
     expect(sorted(SUBTREE_OPS)).toEqual(subtree)
     expect(sorted(NATIVE_WALK_OPS)).toEqual(

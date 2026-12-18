@@ -229,7 +229,8 @@ describe('openedStat', () => {
   it('asks the name the file has until kept', async () => {
     // Mirrors test_an_opened_stat_asks_the_name_the_file_has_until_kept.
     // Opening asks nothing. Each ask stats the name the file has now, which a
-    // rename moves. Once kept, every ask gets what was kept.
+    // rename moves. Once kept, every ask gets what was kept, and the file has
+    // no name to be read by.
     const asked: string[] = []
     const dispatch: DispatchFn = (op, path) => {
       asked.push(`${op} ${path.virtual}`)
@@ -240,12 +241,15 @@ describe('openedStat', () => {
     expect(asked).toEqual([])
     const first = await fstat()
     fstat.where = PathSpec.fromStrPath('/data/g')
+    const named = fstat.named()
     const second = await fstat()
     fstat.keep(second)
     fstat.keep(null)
     const third = await fstat()
     expect(asked).toEqual(['stat /data/f', 'stat /data/g'])
     expect([first?.size, second?.size, third?.size]).toEqual([1, 2, 2])
+    expect(named?.virtual).toBe('/data/g')
+    expect(fstat.named()).toBeNull()
   })
 
   it('names the file its links lead to', () => {
@@ -262,5 +266,73 @@ describe('openedStat', () => {
       Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))
     const fstat = openedStat(dispatch, SCOPE, null)
     expect(await fstat()).toBeNull()
+  })
+
+  function measured(
+    found: FileStat,
+    warm = false,
+    now: FileStat | null = null,
+  ): [DispatchFn, string[]] {
+    const asked: string[] = []
+    const dispatch: DispatchFn = (op, _path, _args, kwargs) => {
+      let answer: unknown = found
+      if (kwargs?.warm === true) {
+        asked.push('warm')
+        answer = warm ? true : null
+      } else if (kwargs?.fresh === true) {
+        asked.push('fresh')
+        answer = now ?? found
+      } else {
+        asked.push(op)
+      }
+      return Promise.resolve<[unknown, IOResult]>([answer, new IOResult()])
+    }
+    return [dispatch, asked]
+  }
+
+  it('vouches for a length the backend still gives', async () => {
+    // Mirrors test_an_opened_stat_vouches_for_a_length_the_backend_still_gives.
+    const [dispatch, asked] = measured(
+      new FileStat({ name: 'f', type: FileType.FILE, size: 5, mode: 0o644 }),
+    )
+    expect(await openedStat(dispatch, SCOPE, null).size()).toBe(5)
+    expect(asked).toEqual(['stat', 'warm', 'fresh'])
+  })
+
+  it.each([
+    [
+      'a named pipe a disk stats as a file',
+      new FileStat({ name: 'p', type: FileType.FILE, size: 0, mode: 0o644 }),
+      false,
+      null,
+    ],
+    [
+      'a file the cache holds',
+      new FileStat({ name: 'f', type: FileType.FILE, size: 5 }),
+      true,
+      null,
+    ],
+    [
+      'a listed size older than the file',
+      new FileStat({ name: 'f', type: FileType.FILE, size: 5 }),
+      false,
+      new FileStat({ name: 'f', type: FileType.FILE, size: 8 }),
+    ],
+    ['a directory', new FileStat({ name: 'd', type: FileType.DIRECTORY }), false, null],
+    ['a file of no known size', new FileStat({ name: 'f', type: FileType.FILE }), false, null],
+  ])('vouches for no length of %s', async (_what, found, warm, now) => {
+    // Mirrors test_an_opened_stat_vouches_for_no_length_it_cannot_trust.
+    const [dispatch] = measured(found, warm, now)
+    expect(await openedStat(dispatch, SCOPE, null).size()).toBeNull()
+  })
+
+  it('vouches for no length once kept', async () => {
+    // Mirrors test_an_opened_stat_vouches_for_no_length_once_kept.
+    const found = new FileStat({ name: 'f', type: FileType.FILE, size: 5 })
+    const [dispatch, asked] = measured(found)
+    const fstat = openedStat(dispatch, SCOPE, null)
+    fstat.keep(found)
+    expect(await fstat.size()).toBeNull()
+    expect(asked).toEqual([])
   })
 })

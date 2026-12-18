@@ -1,3 +1,4 @@
+import logging
 from collections.abc import (
     AsyncIterator,
     Awaitable,
@@ -26,6 +27,7 @@ from mirage.commands.builtin.utils.tree import (
     ReadTree,
     SiblingReads,
     WalkBudget,
+    WalkTree,
     tree_walk,
 )
 from mirage.commands.config import Context
@@ -35,7 +37,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.core.generic import find_eval
 from mirage.core.generic import types as find_types
-from mirage.core.generic.find import modified_ts, walk_find
+from mirage.core.generic.find import TreeCursor, modified_ts, walk_find
 from mirage.core.generic.find_eval import printf_kind
 from mirage.errors.constants import MISS_ERRORS
 from mirage.errors.fs import fs_strerror, strerror_of, walk_refusal
@@ -53,6 +55,8 @@ from mirage.types import (
 )
 from mirage.utils.path import respell_one, respell_raw
 from mirage.utils.quote import quote_arg
+
+logger = logging.getLogger(__name__)
 
 
 def parse_find_args(
@@ -301,6 +305,42 @@ def execdir_refusal(
     return None
 
 
+def _streams(args: find_types.FindArgs, follows: bool, bounded: bool) -> bool:
+    """Whether a walk of these options can take a streamed subtree read
+    (``walk_tree``): one no ``-maxdepth``, ``-L`` or ``-xdev`` bounds, whose
+    expression reads no more than names, types and paths, so a listing's
+    rows answer every test, that deletes nothing as it goes, and that
+    prunes nothing: a stream lists a pruned folder whole before the names
+    past it, where the listing path never opens it (a ``-prune`` under
+    ``-depth`` prunes nothing).
+
+    Args:
+        args (find_types.FindArgs): the parsed expression.
+        follows (bool): ``-L``.
+        bounded (bool): ``-xdev`` or ``-mount``.
+    """
+    if follows or bounded or args.maxdepth is not None:
+        return False
+    if any(
+        bound is not None
+        for bound in (
+            args.min_size,
+            args.max_size,
+            args.mtime_min,
+            args.mtime_max,
+        )
+    ):
+        return False
+    shape = find_eval.args_to_tree(args)
+    return not (
+        find_eval.tree_has_empty(shape)
+        or find_eval.tree_reads_stat(shape)
+        or find_eval.tree_reads_link(shape)
+        or find_eval.tree_deletes(shape)
+        or (find_eval.tree_has_prune(shape) and not args.depth_first)
+    )
+
+
 async def find_generic(
     paths: list[PathSpec],
     texts: list[str],
@@ -310,6 +350,7 @@ async def find_generic(
     stat: Callable[..., Awaitable[FileStat]],
     read_tree: ReadTree | None = None,
     whole: bool = False,
+    walk_tree: WalkTree | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Run find by walking readdir/stat; mirrors findGeneric.
 
@@ -327,6 +368,16 @@ async def find_generic(
         stat (Callable): Bound overlaid stat called as ``stat(p)``.
         read_tree (ReadTree | None): directory rows supplied by the dispatcher.
         whole (bool): the mount can answer an unbounded subtree.
+        walk_tree (WalkTree | None): the mount's subtree read streamed
+            in a walk's order, taken for a walk whose expression reads
+            no more than a listing gives (``_streams``) where no link
+            stands below the start point and no ``walk_limit`` caps
+            it, so ``find | head`` and ``-quit`` list no further than
+            they read; None, or an answer of None, walks with
+            ``readdir`` and ``stat``. A capped walk lists each folder
+            whole, as far as the limit lets it, which a stream read in
+            the walk's order cannot do without reading the folders it
+            skips.
     """
     parsed = parse_flags(ctx.flags)
     flags = FlagView(ctx.flags, spec=SPECS["find"])
@@ -366,6 +417,9 @@ async def find_generic(
         else tree_walk(
             read_tree, readdir, stat, whole and args.maxdepth is None
         )
+    )
+    streams = walk_tree is not None and _streams(
+        args, bool(parsed.follow), bounded
     )
     records: list[PathRecord] = []
     io = IOResult(records=records)
@@ -542,10 +596,38 @@ async def find_generic(
                     reads=reads,
                 )
             )
+            batches = None
+            if (
+                walk_tree is not None
+                and streams
+                and start is not None
+                and start.type == FileType.DIRECTORY
+                and (links is None or not links.subtree(search.virtual))
+                and budget.listing_limit(search.virtual) is None
+            ):
+                try:
+                    batches = await walk_tree(search)
+                except (
+                    PermissionError,
+                    FileNotFoundError,
+                    NotADirectoryError,
+                ) as exc:
+                    # Listed folder by folder instead, where the failure
+                    # is named for the directory it meets.
+                    logger.debug(
+                        "find: no streamed walk of %s: %s", search.virtual, exc
+                    )
+            cursor = (
+                None
+                if batches is None
+                else TreeCursor(search.virtual, batches)
+            )
             walked = walk_find(
                 search,
                 readdir=list_dir,
-                stat=entry_stat,
+                stat=(
+                    entry_stat if cursor is None else cursor.stat(entry_stat)
+                ),
                 args=args,
                 follow=links if parsed.follow else None,
                 unreadable=unreadable,
@@ -557,29 +639,40 @@ async def find_generic(
                 links=links,
                 stopped=stopped,
                 reached=reached,
+                walked=None if cursor is None else cursor.children,
             )
             # GNU names a directory it may not open in the walk's own
             # order, after the directory's own row, and exits 1 like a
             # start point it could not read.
-            async with aclosing(reads), aclosing(walked) as runs:
-                async for keys in runs:
-                    rows = [
-                        (
-                            respell_one(key, search.virtual, search.raw_path),
-                            reached.pop(key, None),
+            try:
+                async with aclosing(reads), aclosing(walked) as runs:
+                    async for keys in runs:
+                        rows = [
+                            (
+                                respell_one(
+                                    key, search.virtual, search.raw_path
+                                ),
+                                reached.pop(key, None),
+                            )
+                            for key in keys
+                        ]
+                        if rows:
+                            yield "".join(
+                                f"{row}\n" for row, _ in rows
+                            ).encode()
+                        records.extend(
+                            PathRecord(
+                                _matched_path(row, search),
+                                run,
+                                actions=actions,
+                            )
+                            for row, actions in rows
                         )
-                        for key in keys
-                    ]
-                    if rows:
-                        yield "".join(f"{row}\n" for row, _ in rows).encode()
-                    records.extend(
-                        PathRecord(
-                            _matched_path(row, search), run, actions=actions
-                        )
-                        for row, actions in rows
-                    )
-                    for line in met():
-                        say(line)
+                        for line in met():
+                            say(line)
+            finally:
+                if cursor is not None:
+                    await cursor.close()
             for line in met():
                 say(line)
             for line in budget.stopped:
