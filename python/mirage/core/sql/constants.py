@@ -269,29 +269,12 @@ def children_of(count: int) -> str:
 
 
 def candidate_files(
-    ignore_case: bool,
-    count: int = 1,
-    grouped: bool = False,
+    matches: str,
+    grouped: bool,
     *,
     size_limited: bool = False,
 ) -> str:
-    """SQLite candidate files, including matches split across two storage rows."""
-
-    # Fold only the few bytes at each edge for a split match.
-    def folded(blob: str) -> str:
-        return f"CAST(lower({blob}) AS BLOB)" if ignore_case else blob
-
-    # SQLite folds BLOBs as database-encoded text. Keep every populated
-    # file when that encoding cannot represent ASCII as single bytes.
-    binary = (
-        "CAST('A' AS BLOB) <> X'41' OR instr(b.data, X'00') > 0 OR "
-        if ignore_case
-        else ""
-    )
-    # Group each alternative so SQLite's expression depth stays below 100.
-    literal = f"""(instr({folded("b.data")}, ?) > 0 OR
-       (length(b.data) = ? AND instr({folded("substr(b.data, ?)")}, ?) > 0) OR
-       (b.chunk_index > 0 AND instr({folded("substr(b.data, 1, ?)")}, ?) > 0))"""
+    """SQLite candidate rows for a SQL predicate on each file in scope."""
     # Resolve the mount folder and query path in this snapshot. A NULL
     # relative path distinguishes a missing scope from an empty directory.
     tree = f"""WITH RECURSIVE scope(ino, rest) AS (
@@ -308,11 +291,6 @@ def candidate_files(
       UNION ALL
       SELECT d.ino, t.rel || '/' || d.name, d.name
       FROM tree t JOIN fs_dentry d ON d.parent_ino = t.ino)"""
-    matches = f"""EXISTS (
-      SELECT 1 FROM fs_data b WHERE b.ino = t.ino AND
-      ({" OR ".join([literal] * count)} OR
-       {binary}
-       (b.chunk_index = 0 AND substr(b.data, 1, 1) IN (X'FE', X'FF'))))"""
     if not grouped:
         return f"""{tree} SELECT t.rel FROM tree t WHERE {matches}
         UNION ALL SELECT NULL WHERE NOT EXISTS (SELECT 1 FROM folder) LIMIT ?"""

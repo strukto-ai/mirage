@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SqlAccessor } from '../../accessor/sql.ts'
-import type { FileEntry, FileSearchQuery, PathSpec } from '../../types.ts'
+import type { FileEntry, FileSearchQuery, Leaf, PathSpec, Requirement } from '../../types.ts'
 import { norm } from '../../utils/path.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { mountedPath } from '../../utils/key_prefix.ts'
@@ -28,17 +28,48 @@ const MAX_CANDIDATES = 512
 // inline allowance, where a partial search answer would read each separately.
 const MAX_GROUPED = 64
 
-/**
- * SQLite can rule out a file from its BLOBs without bringing them into the
- * isolate. A printable ASCII needle at most one chunk wide crosses at most
- * one boundary, so either its first or its second half is in a single row.
- * A UTF-16 BOM may change the bytes rg matches. Keep those files as well.
- */
+function literalMatch(fold: boolean): string {
+  const folded = (blob: string): string => (fold ? `CAST(lower(${blob}) AS BLOB)` : blob)
+  return `(instr(${folded('b.data')}, ?) > 0 OR
+       (length(b.data) = ? AND instr(${folded('substr(b.data, ?)')}, ?) > 0) OR
+       (b.chunk_index > 0 AND instr(${folded('substr(b.data, 1, ?)')}, ?) > 0))`
+}
+
+/** Look for any of these leaves in one pass over a file's chunk rows. */
+function chunkMatches(terms: readonly Leaf[], literals: Leaf[]): string {
+  literals.push(...terms)
+  const predicates = terms.map((term) => literalMatch(term.kind === 'folded-substring'))
+  if (terms.some((term) => term.kind === 'folded-substring')) {
+    // SQLite folds BLOBs as database-encoded text and may stop at a NUL.
+    predicates.push("CAST('A' AS BLOB) <> X'41' OR instr(b.data, X'00') > 0")
+  }
+  // Keep potential UTF-16 files for rg's BOM decoding.
+  predicates.push("(b.chunk_index = 0 AND substr(b.data, 1, 1) IN (X'FE', X'FF'))")
+  return `EXISTS (
+      SELECT 1 FROM fs_data b WHERE b.ino = t.ino AND
+      (${predicates.join(' OR ')}))`
+}
+
+function matchesRequirement(requires: Requirement, literals: Leaf[]): string {
+  if ('text' in requires) return chunkMatches([requires], literals)
+  // Each AND child gets its own file predicate since its bytes may be in
+  // different chunk rows. OR siblings that are leaves share one scan.
+  const alternatives: Leaf[] = []
+  const predicates: string[] = []
+  const anyOf = requires.kind === 'any-of'
+  for (const part of requires.parts) {
+    if (anyOf && 'text' in part) alternatives.push(part)
+    else predicates.push(matchesRequirement(part, literals))
+  }
+  if (alternatives.length) predicates.push(chunkMatches(alternatives, literals))
+  return `(${predicates.join(anyOf ? ' OR ' : ' AND ')})`
+}
+
+/** Find possible matches in SQLite chunk rows. */
 async function candidates(
   accessor: SqlAccessor,
   path: PathSpec,
-  texts: readonly string[],
-  ignoreCase: boolean,
+  requires: Requirement | null,
   inlineBytes: number | null,
   maxFilesize?: number,
 ): Promise<SqlRow[] | null> {
@@ -47,29 +78,25 @@ async function candidates(
     grouped && maxFilesize !== undefined && maxFilesize >= 0 && Number.isSafeInteger(maxFilesize)
   if (
     accessor.driver.dialect !== SqlDialect.SQLITE ||
-    !texts.length ||
-    6 * texts.length + 5 + Number(sizeLimited) > MAX_PARAMS
+    requires == null ||
+    (grouped && accessor.synced())
   )
     return null
-  const literals = new Set<string>()
-  for (const text of texts) {
-    if (!text || /[^ -~]/.test(text)) return null
-    // ASCII i, k and s have locale or Unicode fold partners outside SQLite's ASCII lower().
-    const literal = ignoreCase
-      ? text
-          .toLowerCase()
-          .split(/[iks]/)
-          .reduce((a, b) => (a.length >= b.length ? a : b))
-      : text
-    if (!literal) return null
-    literals.add(literal)
-  }
-  if (grouped && accessor.synced()) return null
+  const literals: Leaf[] = []
+  const matches = matchesRequirement(requires, literals)
+  if (
+    6 * literals.length + 5 + Number(sizeLimited) > MAX_PARAMS ||
+    literals.some((term) => !term.text || /[^ -~]/.test(term.text))
+  )
+    return null
   const chunkSize = await accessor.chunkSize()
   const names = [...accessor.rootNames, ...namesOf(norm(path.mountPath))]
   const params: SqlValue[] = [names.map((name) => name + '/').join('')]
   if (sizeLimited) params.push(maxFilesize)
-  for (const literal of literals) {
+  for (const term of literals) {
+    const literal = term.kind === 'folded-substring' ? term.text.toLowerCase() : term.text
+    // A needle no longer than a chunk spans at most two rows. One of
+    // its halves must appear in full.
     const needle = new TextEncoder().encode(literal.slice(0, chunkSize))
     const cut = Math.ceil(needle.length / 2)
     const first = needle.subarray(0, cut)
@@ -83,7 +110,7 @@ async function candidates(
     const small = Math.min(room, 8 * chunkSize)
     params.push(small, small, room)
   }
-  const sql = candidateFiles(ignoreCase, literals.size, grouped, sizeLimited)
+  const sql = candidateFiles(matches, grouped, sizeLimited)
   const rows = await accessor.query(sql, params)
   return rows[0]?.rel === null ? null : rows
 }
@@ -94,7 +121,18 @@ export async function filesContaining(
   text: string,
   ignoreCase: boolean,
 ): Promise<PathSpec[] | null> {
-  const rows = await candidates(accessor, path, [text], ignoreCase, null)
+  if (!text || /[^ -~]/.test(text)) return null
+  let requires: Leaf = { kind: 'substring', text }
+  if (ignoreCase) {
+    // Legacy search also covers matchers whose folds go beyond ASCII.
+    const literal = text
+      .toLowerCase()
+      .split(/[iks]/)
+      .reduce((a, b) => (a.length >= b.length ? a : b))
+    if (!literal) return null
+    requires = { kind: 'folded-substring', text: literal }
+  }
+  const rows = await candidates(accessor, path, requires, null)
   if (rows === null || rows.length > MAX_CANDIDATES) return null
   const base = rstripSlash(path.mountPath)
   return rows.map((row) => mountedPath(path, `${base}/${String(row.rel)}`))
@@ -107,14 +145,7 @@ export async function searchFiles(
   query: FileSearchQuery,
   inlineBytes: number,
 ): Promise<AsyncIterable<FileEntry> | null> {
-  const rows = await candidates(
-    accessor,
-    path,
-    query.texts,
-    query.ignoreCase,
-    inlineBytes,
-    query.maxFilesize,
-  )
+  const rows = await candidates(accessor, path, query.requires, inlineBytes, query.maxFilesize)
   if (rows === null) return null
   const files = new Map<string, SqlRow[]>()
   for (const row of rows) {

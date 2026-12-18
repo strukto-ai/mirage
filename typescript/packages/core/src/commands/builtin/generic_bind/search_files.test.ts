@@ -17,8 +17,16 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { describe, expect, it, vi } from 'vitest'
 import { StreamModule } from '../../../rs/stream.ts'
 import { enoent } from '../../../errors/fs.ts'
-import { type FileEntry, FileStat, FileType, Limit, type PathSpec } from '../../../types.ts'
+import {
+  type FileEntry,
+  FileStat,
+  FileType,
+  Limit,
+  type PathSpec,
+  type Requirement,
+} from '../../../types.ts'
 import { ManualClock } from '../../../utils/clock.ts'
+import { literalGroups } from '../../../utils/file_search.ts'
 import { mountedPath, normalize } from '../../../utils/key_prefix.ts'
 import { BaseVFS } from '../../../vfs/base.ts'
 import type { Handed } from '../../../vfs/types.ts'
@@ -44,6 +52,38 @@ const FIXTURE = JSON.parse(
   ),
 ) as Fixture
 const CASES = FIXTURE.commands
+const FOLDED_TRANSCRIPT = allOf(foldedSubstring('tran'), foldedSubstring('cript'))
+const FOLDED_RECONCILIATION = foldedSubstring('reconciliation')
+const REQUIREMENTS = {
+  rg: anyOf(FOLDED_TRANSCRIPT, FOLDED_RECONCILIATION),
+  grep: foldedSubstring('transcript'),
+  grepAlternatives: anyOf(foldedSubstring('transcript'), FOLDED_RECONCILIATION),
+  column: substring('transcript'),
+  word: FOLDED_TRANSCRIPT,
+}
+const LITERAL_REQUIREMENTS = [
+  foldedSubstring('needle'),
+  foldedSubstring('itten'),
+  FOLDED_TRANSCRIPT,
+  anyOf(FOLDED_TRANSCRIPT, FOLDED_RECONCILIATION, FOLDED_TRANSCRIPT),
+  allOf(foldedSubstring('next|relea'), foldedSubstring('e')),
+]
+
+function substring(text: string): Requirement {
+  return { kind: 'substring', text }
+}
+
+function foldedSubstring(text: string): Requirement {
+  return { kind: 'folded-substring', text }
+}
+
+function allOf(...parts: Requirement[]): Requirement {
+  return { kind: 'all-of', parts }
+}
+
+function anyOf(...parts: Requirement[]): Requirement {
+  return { kind: 'any-of', parts }
+}
 const DIRECTORIES = new Map([
   ['', new FileStat({ name: '/', type: FileType.DIRECTORY })],
   ['child', new FileStat({ name: 'child', type: FileType.DIRECTORY })],
@@ -53,8 +93,10 @@ function fileStat(key: string, size: number | null): FileStat {
   return new FileStat({ name: key.slice(key.lastIndexOf('/') + 1), type: FileType.FILE, size })
 }
 
-function ftsQuery(texts: readonly string[]): string {
-  return texts.map((text) => `"${text.replaceAll('"', '""')}"`).join(' OR ')
+function ftsQuery(groups: readonly (readonly string[])[]): string {
+  return groups
+    .map((group) => `(${group.map((text) => `"${text.replaceAll('"', '""')}"`).join(' AND ')})`)
+    .join(' OR ')
 }
 
 interface Options {
@@ -146,7 +188,7 @@ interface SearchRow {
 
 class IndexedSQLiteVFS extends SQLiteVFS {
   override readonly searchCoversTree: boolean
-  readonly searches: [string, readonly string[], boolean, boolean][] = []
+  readonly searches: [string, Requirement | null][] = []
   readonly legacy: string[] = []
   readonly yielded: string[] = []
   activeCursors = 0
@@ -158,27 +200,30 @@ class IndexedSQLiteVFS extends SQLiteVFS {
 
   override searchFiles(
     scope: PathSpec,
-    { texts, ignoreCase, wholeWord }: Parameters<BaseVFS['searchFiles']>[1],
+    { requires }: Parameters<BaseVFS['searchFiles']>[1],
     { inlineBytes }: Parameters<BaseVFS['searchFiles']>[2],
   ): Promise<AsyncIterable<FileEntry> | null> {
-    this.searches.push([scope.virtual, texts, ignoreCase, wholeWord])
-    if (this.options.decline === true || texts.some((text) => text.length < 3)) {
-      return Promise.resolve(null)
-    }
+    this.searches.push([scope.virtual, requires])
+    const groups = literalGroups(requires)
+    if (this.options.decline === true || groups === null) return Promise.resolve(null)
+    const indexable = groups.map((group) =>
+      group.map((leaf) => leaf.text).filter((text) => Array.from(text).length >= 3),
+    )
+    if (indexable.some((group) => group.length === 0)) return Promise.resolve(null)
     const remaining = Math.min(inlineBytes, this.options.inlineCap ?? inlineBytes)
-    return Promise.resolve(this.candidates(scope, texts, remaining))
+    return Promise.resolve(this.candidates(scope, ftsQuery(indexable), remaining))
   }
 
   private async *candidates(
     scope: PathSpec,
-    texts: readonly string[],
+    match: string,
     remaining: number,
   ): AsyncIterable<FileEntry> {
     this.activeCursors += 1
     try {
       const rows = this.select(FIXTURE.rankSql).iterate(
         remaining,
-        ftsQuery(texts),
+        match,
         normalize(scope.vfsPath),
       ) as Iterable<SearchRow>
       let first = true
@@ -219,7 +264,11 @@ class IndexedSQLiteVFS extends SQLiteVFS {
   override filesContaining(path: PathSpec, text: string): Promise<PathSpec[] | null> {
     this.legacy.push(text)
     if (text.length < 3) return Promise.resolve(null)
-    const rows = this.select(FIXTURE.rankSql).all(0, ftsQuery([text]), normalize(path.vfsPath)) as {
+    const rows = this.select(FIXTURE.rankSql).all(
+      0,
+      ftsQuery([[text]]),
+      normalize(path.vfsPath),
+    ) as {
       path: string
     }[]
     return Promise.resolve(rows.map((row) => mountedPath(path, `/${row.path}`)))
@@ -300,18 +349,7 @@ describe('grouped search through Workspace.shell', () => {
     expect(new Set(paths)).toEqual(
       new Set(name === 'column' ? ['/db/child/b'] : ['/db/a', '/db/child/b']),
     )
-    expect(db.searches).toHaveLength(1)
-    const [scope, terms, ignoreCase, wholeWord] = db.searches[0] ?? []
-    expect([scope, ignoreCase, wholeWord]).toEqual([
-      '/db',
-      name !== 'column',
-      name === 'column' || name === 'word',
-    ])
-    expect(terms).toEqual(
-      name === 'rg' || name === 'grepAlternatives'
-        ? ['transcript', 'reconciliation']
-        : ['transcript'],
-    )
+    expect(db.searches).toEqual([['/db', REQUIREMENTS[name as keyof typeof REQUIREMENTS]]])
     expect(db.selects).toEqual([FIXTURE.rankSql])
     expect([db.listings, db.reads, db.legacy]).toEqual([[], [], []])
     expect(db.stats.filter((key) => key !== '')).toEqual([])
@@ -378,20 +416,27 @@ describe('grouped search through Workspace.shell', () => {
     },
   )
 
-  it.each(FIXTURE.literals)('uses complete literals for %s', async (command, texts) => {
+  it.each(
+    FIXTURE.literals.map(([command], index) => [command, LITERAL_REQUIREMENTS[index]] as const),
+  )('uses safe literal requirements for %s', async (command, requires) => {
     const db = new IndexedSQLiteVFS()
     const result = await shell(db, command)
     expect(result).toEqual(await shell(new SQLiteVFS(), command))
     expect(result[0]).not.toBe('')
     expect(result[2]).toBe(0)
-    expect(db.searches).toEqual([['/db', texts, true, false]])
+    expect(db.searches).toEqual([['/db', requires]])
     expect(db.selects).toEqual([FIXTURE.rankSql])
     expect([db.legacy, db.listings, db.reads]).toEqual([[], [], []])
   })
 
-  it.each(FIXTURE.regexCases)(
+  it.each(
+    FIXTURE.regexCases.map(
+      ([command, texts, , stdout, code, reads]) =>
+        [command, texts !== null, stdout, code, reads] as const,
+    ),
+  )(
     'matches the same scan with grouped regex fragments for %s',
-    async (command, texts, ignoreCase, stdout, code, reads) => {
+    async (command, dispatched, stdout, code, reads) => {
       const indexed = new IndexedSQLiteVFS()
       const ordinary = new SQLiteVFS()
       seedRegexDocuments(indexed)
@@ -400,11 +445,23 @@ describe('grouped search through Workspace.shell', () => {
       expect(result).toEqual(await shell(ordinary, command))
       expect(result).toEqual([stdout, '', code])
       expect(indexed.legacy).toEqual([])
-      if (texts === null) {
+      if (!dispatched) {
         expect(indexed.searches).toEqual([])
         expect(indexed.listings.length).toBeGreaterThan(0)
       } else {
-        expect(indexed.searches).toEqual([['/db', texts, ignoreCase, false]])
+        expect(indexed.searches).toHaveLength(1)
+        const [scope, requires] = indexed.searches[0] ?? []
+        expect(scope).toBe('/db')
+        expect(requires).toBeDefined()
+        expect(requires).not.toBeNull()
+        if (command === "rg --sort path -c 'no.show|needle.xy' /db") {
+          expect(requires).toEqual(
+            anyOf(
+              allOf(substring('no'), substring('show')),
+              allOf(substring('needle'), substring('xy')),
+            ),
+          )
+        }
         expect(indexed.selects.filter((sql) => sql === FIXTURE.rankSql)).toHaveLength(1)
         expect(indexed.listings).toEqual([])
         expect(indexed.reads).toEqual(reads)
@@ -419,7 +476,9 @@ describe('grouped search through Workspace.shell', () => {
     if (example === undefined) throw new Error('Missing grouped regex example')
     const [command, texts, , stdout, code] = example
     expect(await shell(db, command)).toEqual([stdout, '', code])
-    expect(db.searches).toEqual([['/db', texts, false, false]])
+    expect(db.searches).toEqual([
+      ['/db', anyOf(allOf(substring('no'), substring('show')), substring('needle'))],
+    ])
     expect(db.legacy).toEqual(texts)
     expect([...db.reads].sort()).toEqual([
       'other',
@@ -437,7 +496,7 @@ describe('grouped search through Workspace.shell', () => {
       const db = new IndexedSQLiteVFS()
       const command = `rg --no-unicode -wl '${pattern}' /db`
       expect(await shell(db, command)).toEqual(['/db/other\n', '', 0])
-      expect(db.searches).toEqual([['/db', ['NEEDLE'], false, false]])
+      expect(db.searches).toEqual([['/db', substring('NEEDLE')]])
       expect([db.listings, db.reads]).toEqual([[], []])
     },
   )
@@ -482,7 +541,7 @@ describe('grouped search through Workspace.shell', () => {
       expect(result.slice(1)).toEqual(['', 0])
       expect(db.listings).toEqual(['', 'child'])
       if (useIndex) {
-        expect(db.searches).toEqual([['/db', ['Transcript'], false, false]])
+        expect(db.searches).toEqual([['/db', substring('Transcript')]])
         // FTS also returns child/b, whose lowercase transcript fails rg.
         expect([...db.yielded].sort()).toEqual(['a', 'child/b', 'nul-hit'])
         expect(db.reads).toEqual(['payload.bin'])
@@ -496,9 +555,7 @@ describe('grouped search through Workspace.shell', () => {
   it('falls back to legacy on a decline and trusts an empty result', async () => {
     const db = new IndexedSQLiteVFS({ decline: true })
     expect(await shell(db, CASES.rg)).toEqual(await shell(new SQLiteVFS(), CASES.rg))
-    expect(db.searches).toHaveLength(1)
-    const terms = db.searches[0]?.[1] ?? []
-    expect(terms).toEqual(['transcript', 'reconciliation'])
+    expect(db.searches).toEqual([['/db', REQUIREMENTS.rg]])
     expect(db.legacy).toEqual(['cript', 'reconciliation'])
     expect(db.selects.filter((sql) => sql === FIXTURE.rankSql)).toHaveLength(db.legacy.length)
 
@@ -540,7 +597,7 @@ describe('grouped search through Workspace.shell', () => {
   ])('keeps Unicode matches when grouped search declines $term', async ({ term, hint, reads }) => {
     const db = new IndexedSQLiteVFS({ decline: true })
     expect(await shell(db, `rg -il ${term} /db`)).toEqual(['/db/other\n', '', 0])
-    expect(db.searches).toEqual([['/db', [term], true, false]])
+    expect(db.searches).toEqual([['/db', foldedSubstring(hint)]])
     expect(db.legacy).toEqual([hint])
     expect(db.reads).toEqual(reads)
   })
@@ -548,7 +605,7 @@ describe('grouped search through Workspace.shell', () => {
   it('never sends Unicode-only grep hints to the legacy index', async () => {
     const db = new IndexedSQLiteVFS({ decline: true })
     expect(await shell(db, 'LC_ALL=C.UTF-8 grep -ril kit /db')).toEqual(['/db/other\n', '', 0])
-    expect(db.searches).toEqual([['/db', ['kit'], true, false]])
+    expect(db.searches).toEqual([['/db', foldedSubstring('it')]])
     expect(db.legacy).toEqual([])
     expect(db.reads).toEqual(['a', 'child/b', 'other'])
   })

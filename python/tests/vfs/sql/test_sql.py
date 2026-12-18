@@ -38,13 +38,17 @@ from mirage.core.sql.pwrite import pwrite
 from mirage.io.stream import materialize
 from mirage.observe.context import RecordingScope
 from mirage.types import (
+    AllOf,
+    AnyOf,
     CapacityState,
     FileEntry,
     FileSearchQuery,
     FileType,
+    FoldedSubstring,
     Limit,
     MountMode,
     PathSpec,
+    Substring,
 )
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.ram import RAMVFS
@@ -458,9 +462,9 @@ async def test_grouped_sql_search_at_the_bind_limit(vfs: SqlVFS) -> None:
         hits = await vfs.search_files(
             at("/src"),
             FileSearchQuery(
-                tuple(f"term{i:02}" for i in range(count)),
-                whole_word=False,
-                ignore_case=True,
+                AnyOf(
+                    tuple(FoldedSubstring(f"term{i:02}") for i in range(count))
+                ),
             ),
             controls=FileSearchControls(100),
         )
@@ -494,7 +498,7 @@ async def test_grouped_sql_search_resolves_scope_with_hits() -> None:
             hits = await vfs.search_files(
                 at("/src"),
                 FileSearchQuery(
-                    ("match", "other"), whole_word=False, ignore_case=False
+                    AnyOf((Substring("match"), Substring("other")))
                 ),
                 controls=FileSearchControls(100),
             )
@@ -553,6 +557,37 @@ async def test_grouped_sql_search_reuses_complete_small_hits() -> None:
 
 
 @pytest.mark.asyncio
+async def test_regex_requirements_keep_sql_search_below_the_candidate_cap() -> (
+    None
+):
+    vfs = SqlVFS()
+    ws = Workspace({"/work": vfs}, mode=MountMode.WRITE)
+    try:
+        await vfs.batch_write(
+            [(at(f"/miss{i}"), b"filler") for i in range(65)]
+        )
+        await vfs.write(at("/a"), b"needle")
+        await vfs.write(at("/b"), b"fillerXzzz")
+        await vfs.write(at("/reversed"), b"zzz filler")
+        with (
+            patch.object(vfs, "read_tree", wraps=vfs.read_tree) as tree,
+            patch.object(
+                vfs, "files_containing", wraps=vfs.files_containing
+            ) as legacy,
+        ):
+            result = await ws.shell("rg -l 'needle|filler.zzz' /work")
+            assert (result.exit_code, result.stdout, result.stderr) == (
+                0,
+                b"/work/a\n/work/b\n",
+                None,
+            )
+            tree.assert_not_called()
+            legacy.assert_not_called()
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_grouped_sql_search_applies_size_before_candidate_cap() -> None:
     vfs = SqlVFS()
     try:
@@ -564,9 +599,7 @@ async def test_grouped_sql_search_applies_size_before_candidate_cap() -> None:
         hits = await vfs.search_files(
             at("/"),
             FileSearchQuery(
-                ("needle",),
-                whole_word=False,
-                ignore_case=False,
+                Substring("needle"),
                 max_filesize=6,
             ),
             controls=FileSearchControls(14),
@@ -630,9 +663,10 @@ async def test_grouped_sql_search_bounded_inline_bytes() -> None:
         async def search(
             limit: int, texts: tuple[str, ...] = ("ABCDEF", "second")
         ) -> AsyncIterator[FileEntry] | None:
+            parts = tuple(Substring(text) for text in texts)
             return await vfs.search_files(
                 at("/"),
-                FileSearchQuery(texts, whole_word=False, ignore_case=False),
+                FileSearchQuery(parts[0] if len(parts) == 1 else AnyOf(parts)),
                 controls=FileSearchControls(limit),
             )
 
@@ -659,6 +693,62 @@ async def test_grouped_sql_search_bounded_inline_bytes() -> None:
             [(at(f"/file{i}"), b"second") for i in range(80)]
         )
         assert await search(200) is None
+    finally:
+        await vfs.close()
+
+
+@pytest.mark.asyncio
+async def test_sql_search_intersects_chunks_by_file_before_the_candidate_cap() -> (
+    None
+):
+    vfs = SqlVFS()
+    try:
+        await vfs.batch_write(
+            [(at(f"/decoy{i}"), b"FILLER") for i in range(65)]
+        )
+        await vfs.write(at("/b"), b"needle")
+        data = b"." * (CS - 3) + b"FILLER" + b"." * (CS - 3) + b"zzz"
+        await vfs.write(at("/d"), data)
+        await vfs.write(at("/wrong-case"), b"FILLER.ZZZ")
+        await vfs.write(at("/.rgignore"), b"hidden\n")
+        requires = AnyOf(
+            (
+                Substring("needle"),
+                AllOf((FoldedSubstring("filler"), Substring("zzz"))),
+            )
+        )
+        hits = await vfs.search_files(
+            at("/"),
+            FileSearchQuery(requires),
+            controls=FileSearchControls(3 * CS),
+        )
+        assert hits is not None
+        assert {hit.path.virtual: hit.content async for hit in hits} == {
+            "/b": b"needle",
+            "/d": data,
+            "/.rgignore": b"hidden\n",
+        }
+        await vfs.write(
+            at("/bom"), b"\xff\xfe" + "FILLER.zzz".encode("utf-16-le")
+        )
+        await vfs.write(at("/nul"), b"\0FILLER.zzz")
+        hits = await vfs.search_files(
+            at("/"), FileSearchQuery(requires), controls=FileSearchControls(0)
+        )
+        assert hits is not None
+        assert {hit.path.virtual async for hit in hits} == {
+            "/b",
+            "/d",
+            "/.rgignore",
+            "/bom",
+            "/nul",
+        }
+        assert (
+            await vfs.search_files(
+                at("/"), FileSearchQuery(None), controls=FileSearchControls(0)
+            )
+            is None
+        )
     finally:
         await vfs.close()
 

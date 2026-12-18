@@ -28,7 +28,13 @@ import { ensureStream } from '../../../io/stream.ts'
 import { type ByteSource, IOResult } from '../../../io/types.ts'
 import { revisionFor } from '../../../observe/context.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
-import { FileStat, FileType, PathSpec, type SetAttrFields } from '../../../types.ts'
+import {
+  FileStat,
+  FileType,
+  PathSpec,
+  type Requirement,
+  type SetAttrFields,
+} from '../../../types.ts'
 import { hasAborted, makeAbortError } from '../../../utils/abort.ts'
 import { makeResolveGlob, type ResolveGlobFn } from '../../../utils/glob_walk.ts'
 import { moveReveals } from '../../../utils/hidden.ts'
@@ -156,9 +162,7 @@ export interface CommandFiles {
   readonly searchFiles: (
     path: PathSpec,
     options: {
-      texts: readonly string[]
-      whole_word: boolean
-      ignore_case: boolean
+      requires: Requirement | null
       inline_bytes: number
       prune: boolean
       admits?: (key: string, isDir: boolean) => boolean

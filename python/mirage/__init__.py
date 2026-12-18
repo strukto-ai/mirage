@@ -90,6 +90,8 @@ if TYPE_CHECKING:
     )
     from mirage.secrets.registry import known_sources, register_secrets
     from mirage.types import (
+        AllOf,
+        AnyOf,
         ContentType,
         DriftPolicy,
         FileEntry,
@@ -97,16 +99,21 @@ if TYPE_CHECKING:
         FileSearchQuery,
         FileStat,
         FileType,
+        FoldedSubstring,
+        Leaf,
         Limit,
         MountBackend,
         MountMode,
         PathSpec,
         ReadPolicy,
         ReadSpec,
+        Requirement,
         SearchQuery,
+        Substring,
         VFSName,
         WritePolicy,
     )
+    from mirage.utils.file_search import literal_groups
     from mirage.utils.glob_walk import make_resolve_glob
     from mirage.utils.ids import new_session_id, new_workspace_id, uuid7
     from mirage.utils.log import configure_logging
@@ -157,7 +164,14 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     ),
     "mirage.errors.fs": ("MissingPathError",),
     "mirage.vfs.types": ("FileSearchControls",),
+    "mirage.utils.file_search": ("literal_groups",),
     "mirage.types": (
+        "AllOf",
+        "AnyOf",
+        "FoldedSubstring",
+        "Leaf",
+        "Requirement",
+        "Substring",
         "FileEntry",
         "FileSearchQuery",
         "FileRead",
@@ -248,6 +262,13 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
 }
 
 __all__ = [
+    "AllOf",
+    "AnyOf",
+    "FoldedSubstring",
+    "Leaf",
+    "Requirement",
+    "Substring",
+    "literal_groups",
     "ShellExecution",
     "IOConfig",
     "MutationFixture",

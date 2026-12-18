@@ -24,7 +24,16 @@ from mirage.core.sql.constants import (
 from mirage.core.sql.data import fill_bytes
 from mirage.core.sql.inode import inode_of, inode_stat, is_file
 from mirage.core.sql.path import names_of
-from mirage.types import FileEntry, FileSearchQuery, PathSpec
+from mirage.types import (
+    AnyOf,
+    FileEntry,
+    FileSearchQuery,
+    FoldedSubstring,
+    Leaf,
+    PathSpec,
+    Requirement,
+    Substring,
+)
 from mirage.utils.key_prefix import mounted_path
 from mirage.utils.path import norm
 from mirage.vfs.sql.types import SqlDialect, SqlRow, SqlValue
@@ -35,49 +44,93 @@ MAX_CANDIDATES = 512
 MAX_GROUPED = 64
 
 
+def _literal_match(fold: bool) -> str:
+    def folded(blob: str) -> str:
+        return f"CAST(lower({blob}) AS BLOB)" if fold else blob
+
+    return f"""(instr({folded("b.data")}, ?) > 0 OR
+       (length(b.data) = ? AND instr({folded("substr(b.data, ?)")}, ?) > 0) OR
+       (b.chunk_index > 0 AND instr({folded("substr(b.data, 1, ?)")}, ?) > 0))"""
+
+
+def _chunk_matches(terms: list[Leaf], literals: list[Leaf]) -> str:
+    """Look for any of these leaves in one pass over a file's chunk rows."""
+    literals.extend(terms)
+    predicates = [
+        _literal_match(isinstance(term, FoldedSubstring)) for term in terms
+    ]
+    if any(isinstance(term, FoldedSubstring) for term in terms):
+        # SQLite folds BLOBs as database-encoded text and may stop at a NUL.
+        predicates.append(
+            "CAST('A' AS BLOB) <> X'41' OR instr(b.data, X'00') > 0"
+        )
+    # Keep potential UTF-16 files for rg's BOM decoding.
+    predicates.append(
+        "(b.chunk_index = 0 AND substr(b.data, 1, 1) IN (X'FE', X'FF'))"
+    )
+    return f"""EXISTS (
+      SELECT 1 FROM fs_data b WHERE b.ino = t.ino AND
+      ({" OR ".join(predicates)}))"""
+
+
+def _matches_requirement(requires: Requirement, literals: list[Leaf]) -> str:
+    if isinstance(requires, Leaf):
+        return _chunk_matches([requires], literals)
+    # Each AND child gets its own file predicate since its bytes may be in
+    # different chunk rows. OR siblings that are leaves share one scan.
+    alternatives: list[Leaf] = []
+    predicates: list[str] = []
+    any_of = isinstance(requires, AnyOf)
+    for part in requires.parts:
+        if any_of and isinstance(part, Leaf):
+            alternatives.append(part)
+        else:
+            predicates.append(_matches_requirement(part, literals))
+    if alternatives:
+        predicates.append(_chunk_matches(alternatives, literals))
+    joiner = " OR " if any_of else " AND "
+    return f"({joiner.join(predicates)})"
+
+
 async def _candidates(
     accessor: SqlAccessor,
     path: PathSpec,
-    texts: tuple[str, ...],
-    ignore_case: bool,
+    requires: Requirement | None,
     inline_bytes: int | None,
     *,
     max_filesize: int | None = None,
 ) -> list[SqlRow] | None:
-    """Find possible matches in SQLite chunk rows. A printable ASCII needle
-    no longer than a chunk spans at most two rows. One of its halves must
-    appear in full. Keep potential UTF-16 files for rg's BOM decoding.
-    """
+    """Find possible matches in SQLite chunk rows."""
     grouped = inline_bytes is not None
     size_limited = (
         grouped and max_filesize is not None and 0 <= max_filesize < 2**53
     )
     if (
         accessor.driver.dialect != SqlDialect.SQLITE
-        or not texts
-        or 6 * len(texts) + 5 + size_limited > MAX_PARAMS
+        or requires is None
+        or (grouped and accessor.synced())
     ):
         return None
-    literals: dict[str, None] = {}
-    for text in texts:
-        if not text or not text.isascii() or not text.isprintable():
-            return None
-        literal = (
-            max(re.split("[iks]", text.lower()), key=len)
-            if ignore_case
-            else text
-        )
-        if not literal:
-            return None
-        literals[literal] = None
-    if grouped and accessor.synced():
+    literals: list[Leaf] = []
+    matches = _matches_requirement(requires, literals)
+    if 6 * len(literals) + 5 + size_limited > MAX_PARAMS or any(
+        not term.text or not term.text.isascii() or not term.text.isprintable()
+        for term in literals
+    ):
         return None
     chunk_size = await accessor.chunk_size()
     names = (*accessor.root_names, *names_of(norm(path.mount_path)))
     params: list[SqlValue] = ["".join(f"{name}/" for name in names)]
     if size_limited:
         params.append(max_filesize)
-    for literal in literals:
+    for term in literals:
+        literal = (
+            term.text.lower()
+            if isinstance(term, FoldedSubstring)
+            else term.text
+        )
+        # A needle no longer than a chunk spans at most two rows. One of
+        # its halves must appear in full.
         needle = literal[:chunk_size].encode("ascii")
         cut = (len(needle) + 1) // 2
         first = needle[:cut]
@@ -89,9 +142,7 @@ async def _candidates(
         room = min(READ_RUN_BYTES, inline_bytes)
         small = min(room, 8 * chunk_size)
         params.extend((small, small, room))
-    sql = candidate_files(
-        ignore_case, len(literals), grouped, size_limited=size_limited
-    )
+    sql = candidate_files(matches, grouped, size_limited=size_limited)
     rows = await accessor.query(sql, params)
     return None if rows and rows[0]["rel"] is None else rows
 
@@ -100,7 +151,16 @@ async def files_containing(
     accessor: SqlAccessor, path: PathSpec, text: str, ignore_case: bool
 ) -> list[PathSpec] | None:
     """Find paths which may contain a single literal."""
-    rows = await _candidates(accessor, path, (text,), ignore_case, None)
+    if not text or not text.isascii() or not text.isprintable():
+        return None
+    requires: Leaf = Substring(text)
+    if ignore_case:
+        # Legacy search also covers matchers whose folds go beyond ASCII.
+        literal = max(re.split("[iks]", text.lower()), key=len)
+        if not literal:
+            return None
+        requires = FoldedSubstring(literal)
+    rows = await _candidates(accessor, path, requires, None)
     if rows is None or len(rows) > MAX_CANDIDATES:
         return None
     base = path.mount_path.rstrip("/")
@@ -117,8 +177,7 @@ async def search_files(
     rows = await _candidates(
         accessor,
         path,
-        query.texts,
-        query.ignore_case,
+        query.requires,
         inline_bytes,
         max_filesize=query.max_filesize,
     )

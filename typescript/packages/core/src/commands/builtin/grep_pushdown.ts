@@ -15,7 +15,7 @@
 import * as z from 'zod'
 
 import type { OpenStream } from '../../rs/stream.ts'
-import type { ReaddirFn, ReadStreamFn, StatFn } from '../../types.ts'
+import type { Requirement, ReaddirFn, ReadStreamFn, StatFn } from '../../types.ts'
 import type { GrepFlags } from './grep_binary.ts'
 import type { RgFlags } from './rg_search.ts'
 
@@ -24,7 +24,19 @@ const SearchHints = z.object({
   whole_word: z.boolean(),
   ignore_case: z.boolean(),
 })
-const HINTS = z.object({ grouped: SearchHints.nullable(), legacy: SearchHints.nullable() })
+const requirement: z.ZodType<Requirement> = z.lazy(() =>
+  z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('substring'), text: z.string() }),
+    z.object({ kind: z.literal('folded-substring'), text: z.string() }),
+    z.object({ kind: z.literal('all-of'), parts: z.array(requirement) }),
+    z.object({ kind: z.literal('any-of'), parts: z.array(requirement) }),
+  ]),
+)
+const HINTS = z.object({
+  requires: requirement.nullish(),
+  grouped: SearchHints.nullable(),
+  legacy: SearchHints.nullable(),
+})
 const DEC = new TextDecoder()
 export type SearchHints = z.infer<typeof SearchHints>
 export type CompiledHints = z.infer<typeof HINTS>

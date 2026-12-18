@@ -17,8 +17,16 @@ import { close as fsClose, fstat as fsFstat, open as fsOpen, read as fsRead } fr
 import { constants, lstat, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { DiskAccessor } from '../../accessor/disk.ts'
-import type { FileEntry, FileSearchQuery, FileStat, PathSpec } from '@struktoai/mirage-core/types'
+import type {
+  FileEntry,
+  FileSearchQuery,
+  FileStat,
+  Leaf,
+  PathSpec,
+  Requirement,
+} from '@struktoai/mirage-core/types'
 import { wallNs } from '@struktoai/mirage-core/utils/dates'
+import { literalGroups } from '@struktoai/mirage-core/utils/file_search'
 import { mountedPath } from '@struktoai/mirage-core/utils/key_prefix'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
@@ -37,51 +45,59 @@ export const CHUNK = 1 << 20
 // Never through a link, and never waiting on a FIFO that replaced a file.
 const OPEN_FILE = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
 
-// The letters whose case folds reach ASCII, as UTF-8 read one byte a
-// character, with the letter each counts as when case is ignored: grep and rg
-// fold ı to i, ſ to s and the Kelvin sign to k, and İ lowers to i.
-const FOLDS: readonly (readonly [string, string])[] = [
-  ['\u00c4\u00b0', 'i'],
-  ['\u00c4\u00b1', 'i'],
-  ['\u00c5\u00bf', 's'],
-  ['\u00e2\u0084\u00aa', 'k'],
-]
+interface Literal {
+  readonly bytes: string
+  readonly fold: boolean
+}
+type Groups = readonly (readonly Literal[])[]
 
-/**
- * The bytes a file holds when it may match one of `texts`, one character a
- * byte: each text as UTF-8, or under `ignoreCase` printable ASCII lowered.
- * Null when a text yields none. Mirrors Python's `_literals`.
- */
-function literals(texts: readonly string[], ignoreCase: boolean): string[] | null {
-  const found = new Set<string>()
-  for (const text of texts) {
-    if (!text) return null
-    if (!ignoreCase) found.add(Buffer.from(text, 'utf8').toString('latin1'))
-    else if (/^[ -~]+$/.test(text)) found.add(text.toLowerCase())
-    else return null
-  }
-  return found.size ? [...found] : null
+/** Encode the bounded groups once for the byte scan. */
+function literals(requires: Requirement | null): Groups | null {
+  const groups = literalGroups(requires)
+  if (groups === null) return null
+  const encoded = new Map<Leaf, Literal>()
+  return groups.map((group) =>
+    group.map((leaf) => {
+      const known = encoded.get(leaf)
+      if (known !== undefined) return known
+      const utf8 = Buffer.from(leaf.text, 'utf8')
+      const fold = leaf.kind === 'folded-substring'
+      const literal = { bytes: fold ? folded(utf8) : utf8.toString('latin1'), fold }
+      encoded.set(leaf, literal)
+      return literal
+    }),
+  )
 }
 
-/**
- * `window` as a search ignoring case compares it: each letter whose case folds
- * reach ASCII rewritten as that letter, then lowered. Mirrors Python's
- * `_folded`.
- */
-function folded(window: Buffer): string {
-  let text = window.toString('latin1')
-  for (const [letter, ascii] of FOLDS) text = text.replaceAll(letter, ascii)
-  return text.toLowerCase()
+/** Lower ASCII letters, preserving every other byte. */
+function folded(data: Buffer): string {
+  return data.toString('latin1').replace(/[^\u0080-\u00ff]+/g, (ascii) => ascii.toLowerCase())
+}
+
+/** Record this window's hits and check whether any group is complete. */
+function matches(window: Buffer, groups: Groups, found: Set<Literal>): boolean {
+  const missed = new Set<Literal>()
+  let foldedWindow: string | undefined
+  for (const group of groups) {
+    for (const literal of group) {
+      if (found.has(literal) || missed.has(literal)) continue
+      const present = literal.fold
+        ? (foldedWindow ??= folded(window)).includes(literal.bytes)
+        : window.includes(literal.bytes, 0, 'latin1')
+      ;(present ? found : missed).add(literal)
+    }
+    if (group.every((literal) => found.has(literal))) return true
+  }
+  return false
 }
 
 /**
  * Whether the open file may match, and its bytes when they come to no more
- * than `keep`. It may match when it holds one of `needles`, a match across two
- * reads included, or starts with a UTF-16 byte order mark, which rg decodes
- * before it matches. Under `ignoreCase` a match may take up to three bytes a
- * letter (`folded`). Reading stops at the first match unless the bytes are
- * still wanted, and each read is sized from `size`, so a small file costs no
- * full chunk. The file is read through its descriptor: a FileHandle's
+ * than `keep`. It may match when all literals in any group occur in the file,
+ * including across read boundaries, or when it starts with a UTF-16 byte
+ * order mark, which rg decodes before it matches. Reading stops once a group
+ * is complete unless the bytes are still wanted. Each read is sized from
+ * `size`, so a small file costs no full chunk. A FileHandle's
  * bookkeeping costs more than the read of a small file. The walk decides a
  * file, which is then a candidate without its bytes, once it has grown past
  * `size`, once a read of a file longer than a chunk finds a NUL byte before
@@ -90,22 +106,20 @@ function folded(window: Buffer): string {
  *
  * @param fd the open file
  * @param size its size when opened
- * @param needles the bytes, one character a byte, one of which a match holds,
- *   lowered under `ignoreCase`
- * @param ignoreCase whether the file's bytes are folded (`folded`) before they
- *   are compared
+ * @param groups alternative groups of literals
  * @param keep the most bytes worth returning
  * @param signal the search's abort signal
  */
 async function holds(
   fd: number,
   size: number,
-  needles: readonly string[],
-  ignoreCase: boolean,
+  groups: Groups,
   keep: number,
   signal?: AbortSignal,
 ): Promise<[boolean, Uint8Array | null]> {
-  const overlap = (ignoreCase ? 3 : 1) * Math.max(...needles.map((needle) => needle.length)) - 1
+  const overlap =
+    Math.max(...groups.flatMap((group) => group.map((literal) => literal.bytes.length))) - 1
+  const found = new Set<Literal>()
   let parts: Buffer[] | null = []
   let held = 0
   let tail = Buffer.alloc(0)
@@ -132,12 +146,7 @@ async function holds(
     }
     if (!hit) {
       const window = tail.byteLength ? Buffer.concat([tail, got]) : got
-      if (ignoreCase) {
-        const text = folded(window)
-        hit = needles.some((needle) => text.includes(needle))
-      } else {
-        hit = needles.some((needle) => window.includes(needle, 0, 'latin1'))
-      }
+      hit = matches(window, groups, found)
       tail = Buffer.from(window.subarray(Math.max(window.byteLength - overlap, 0)))
     }
     if (hit && parts === null) break
@@ -234,7 +243,7 @@ async function over(
 }
 
 /**
- * The entries below the folder `spec` a search for `needles` may match, each
+ * The entries below the folder `spec` a search for `groups` may match, each
  * with its path from that folder, or null when the search cannot answer for
  * every file there.
  *
@@ -259,8 +268,8 @@ async function over(
  *
  * @param accessor the mount's disk handle
  * @param spec the folder searched
- * @param needles the bytes, one character a byte, one of which a match holds
- * @param query case, path and size checks
+ * @param groups alternative groups of literals
+ * @param query path and size checks
  * @param limit the mount's walk limit; -1 for none
  * @param keep the most bytes of candidates to return
  * @param width how many files are read at once (`concurrentReads`)
@@ -270,7 +279,7 @@ async function over(
 async function scan(
   accessor: DiskAccessor,
   spec: PathSpec,
-  needles: readonly string[],
+  groups: Groups,
   query: FileSearchQuery,
   limit: number,
   keep: number,
@@ -317,7 +326,7 @@ async function scan(
         if (marker || query.maxFilesize === undefined || size <= query.maxFilesize) {
           share = size <= room ? size : 0
           room -= share
-          ;[hit, data] = await holds(fd, size, needles, query.ignoreCase, share, signal)
+          ;[hit, data] = await holds(fd, size, groups, share, signal)
           if (hit || marker) info = await described()
         }
       } finally {
@@ -403,13 +412,12 @@ export async function searchFiles(
   width: number,
   signal?: AbortSignal,
 ): Promise<AsyncIterable<FileEntry> | null> {
-  const { texts, ignoreCase } = query
-  const needles = literals(texts, ignoreCase)
-  if (needles === null) return null
+  const groups = literals(query.requires)
+  if (groups === null) return null
   const found = await scan(
     accessor,
     scope,
-    needles,
+    groups,
     query,
     limit,
     Math.max(inlineBytes, 0),

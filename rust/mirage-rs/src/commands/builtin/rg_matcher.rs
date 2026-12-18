@@ -17,6 +17,7 @@ use regex_automata::{Anchored, Input, MatchErrorKind, MatchKind, PatternID, Span
 
 use crate::utils::pcre::{self, Pcre};
 use crate::utils::regex::hints::SearchHints;
+use crate::utils::regex::requirement::Requirement;
 
 use crate::StreamError;
 
@@ -173,6 +174,7 @@ pub(crate) struct Program {
     cr_selects: bool,
     record_context: bool,
     pub(crate) required_terms: Option<SearchHints>,
+    pub(crate) requires: Option<Requirement>,
 }
 
 impl Program {
@@ -189,6 +191,7 @@ impl Program {
                 pcre: None,
                 pcre_groups: 0,
                 required_terms: None,
+                requires: None,
                 multiline: false,
                 cr_selects: false,
                 record_context: false,
@@ -237,6 +240,7 @@ impl Program {
             reverse,
             non_matching_bytes: non_matching,
             lookup_terms: required_terms,
+            hir,
             literal_filters: filters,
         } = builder.build_nfa(patterns, captures).map_err(|err| {
             let mut message = err.to_string();
@@ -304,6 +308,7 @@ impl Program {
                 && options.null_data
                 && non_matching.contains(terminator)
                 && !non_matching.contains(b'\n'),
+            requires: Requirement::from_hir(&hir),
             required_terms: required_terms.map(|(texts, whole_word, ignore_case)| SearchHints {
                 texts,
                 whole_word,
@@ -388,6 +393,7 @@ impl Program {
             cr_selects: false,
             record_context,
             required_terms,
+            requires: None,
         })
     }
 

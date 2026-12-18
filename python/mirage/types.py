@@ -1362,22 +1362,50 @@ class SearchFilter:
 
 
 @dataclass(frozen=True, slots=True)
+class Substring:
+    """The file must contain these exact UTF-8 bytes."""
+
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class FoldedSubstring:
+    """Compare UTF-8 bytes after folding ASCII A–Z on both sides."""
+
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class AllOf:
+    """Every part must occur in the same file, in any order."""
+
+    parts: tuple["Requirement", ...]
+
+
+@dataclass(frozen=True, slots=True)
+class AnyOf:
+    """At least one part must occur in the file."""
+
+    parts: tuple["Requirement", ...]
+
+
+Leaf: TypeAlias = Substring | FoldedSubstring
+Requirement: TypeAlias = Leaf | AllOf | AnyOf
+
+
+@dataclass(frozen=True, slots=True)
 class FileSearchQuery:
     """What to search for and which files are eligible.
 
-    Matching rules, literal hints and file filters belong here. The mount
-    chooses how to find candidates. Always keep ignore files and repository
-    markers. Mirage verifies each candidate.
+    Every matching file satisfies ``requires``. None rules out nothing.
+    Keep uncertain files, ignore files and repository markers. Mirage
+    verifies candidates against the original pattern.
 
-    Look for any of the literal strings in ``texts``. Pass paths relative
-    to the search scope to the file and directory checks. False lets the
-    mount skip the file or the entire subtree. ``max_filesize`` limits
-    regular files by size in bytes. None means no size limit.
+    Pass paths relative to the scope to both checks. False lets the mount
+    skip the file or subtree. ``max_filesize`` limits regular files in bytes.
     """
 
-    texts: tuple[str, ...]
-    whole_word: bool
-    ignore_case: bool
+    requires: Requirement | None
     should_search_file: Callable[[str], bool] = field(
         default=lambda _key: True
     )

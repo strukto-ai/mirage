@@ -43,6 +43,7 @@ from mirage.types import (
     HiddenPaths,
     MountMode,
     PathSpec,
+    Substring,
     Visibility,
 )
 from mirage.utils.clock import ManualClock
@@ -99,7 +100,7 @@ async def search(ws: Workspace, scope: str) -> FileBatch:
     batch, _ = await ws.dispatch(
         "search_files",
         PathSpec.from_str_path(scope),
-        texts=("apple",),
+        requires=Substring("apple"),
         inline_bytes=1024,
         prune=True,
     )
@@ -563,7 +564,9 @@ async def test_batch_declines_or_raises() -> None:
     try:
         path = PathSpec.from_str_path("/other/a")
         assert (await ws.dispatch("read_many", path))[0] is None
-        result, _ = await ws.dispatch("search_files", path, texts=("apple",))
+        result, _ = await ws.dispatch(
+            "search_files", path, requires=Substring("apple")
+        )
         assert result is None
         with pytest.raises(ValueError, match="invalid batch"):
             await ws.dispatch("read_many", PathSpec.from_str_path("/db/bad"))

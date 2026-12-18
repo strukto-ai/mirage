@@ -429,6 +429,11 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     };
     let legacy = words.or_else(|| SearchHints::substrings(compiled.needles?, config.ignore_case));
     let search = SearchMetadata::for_index(compiled.grouped, legacy, config.can_use_word_index());
+    let search = if config.lookup == Lookup::Grouped {
+        search.with_requirements(compiled.requires, config.utf8)
+    } else {
+        search
+    };
     let mut stderr = Vec::new();
     for warning in compiled.warnings {
         stderr.extend_from_slice(b"grep: warning: ");
@@ -1172,6 +1177,55 @@ mod tests {
         serde_json::from_slice(&out).unwrap()
     }
 
+    fn legacy_metadata(config: Value) -> Value {
+        let mut hints = metadata(config);
+        hints.as_object_mut().unwrap().remove("requires");
+        hints
+    }
+
+    #[test]
+    fn grep_compiles_requirements_from_basic_and_extended_alternation() {
+        let expected = json!({
+            "kind":"any-of",
+            "parts":[
+                {"kind":"substring", "text":"needle"},
+                {"kind":"all-of", "parts":[
+                    {"kind":"substring", "text":"filler"},
+                    {"kind":"substring", "text":"zzz"}
+                ]},
+                {"kind":"substring", "text":"third"}
+            ]
+        });
+        for (syntax, pattern) in [
+            ("basic", r"needle\|filler.zzz"),
+            ("extended", "needle|filler.zzz"),
+        ] {
+            let mut config =
+                json!({"syntax":syntax, "patterns":[pattern, "third"], "lookup":"grouped"});
+            assert_eq!(metadata(config.clone())["requires"], expected);
+            config["lookup"] = json!("legacy");
+            assert!(metadata(config).get("requires").is_none());
+        }
+    }
+
+    #[test]
+    fn grep_keeps_safe_fragments_of_unicode_caseless_patterns() {
+        let config = json!({
+            "patterns":["needle|Kit"], "syntax":"extended", "ignore_case":true, "utf8":true, "lookup":"grouped"
+        });
+        let hints = metadata(config);
+        let parts = hints["requires"]["parts"].as_array().unwrap();
+        assert_eq!(
+            parts[0],
+            json!({"kind":"folded-substring", "text":"needle"})
+        );
+        assert!(
+            ["t", "it"]
+                .iter()
+                .any(|text| parts[1] == json!({"kind":"folded-substring", "text":text}))
+        );
+    }
+
     #[test]
     fn caseless_grouped_hints_follow_greps_dialect_and_folds() {
         for (syntax, terms) in [
@@ -1186,7 +1240,7 @@ mod tests {
                 "ignore_case": true,
                 "lookup": "grouped",
             });
-            let hints = metadata(config);
+            let hints = legacy_metadata(config);
             assert_eq!(hints["legacy"], Value::Null);
             assert_eq!(
                 hints["grouped"],
@@ -1213,17 +1267,20 @@ mod tests {
         let substring = json!({"texts": ["alpha"], "whole_word": false, "ignore_case": true});
         let word = json!({"texts": ["alpha"], "whole_word": true, "ignore_case": true});
         assert_eq!(
-            metadata(config.clone()),
+            legacy_metadata(config.clone()),
             json!({"grouped":null, "legacy":substring})
         );
         config["word"] = json!(true);
         assert_eq!(
-            metadata(config.clone()),
+            legacy_metadata(config.clone()),
             json!({"grouped":word, "legacy":substring})
         );
         config["patterns"] = json!(["ALPHA", "alpha"]);
         config["syntax"] = json!("fixed");
-        assert_eq!(metadata(config), json!({"grouped":null, "legacy":word}));
+        assert_eq!(
+            legacy_metadata(config),
+            json!({"grouped":null, "legacy":word})
+        );
     }
 
     #[test]
@@ -1235,7 +1292,7 @@ mod tests {
             ("grouped", "foo!", true, false),
             ("grouped", "alpha", true, true),
         ] {
-            let hints = metadata(json!({
+            let hints = legacy_metadata(json!({
                 "patterns":[text], "syntax":"fixed", "word":true,
                 "ignore_case":true, "utf8":utf8, "lookup":lookup,
             }));
@@ -1253,10 +1310,10 @@ mod tests {
             "ignore_case": true,
             "word": true,
         });
-        assert_eq!(metadata(config.clone()), json!({"positioned": null}));
+        assert_eq!(legacy_metadata(config.clone()), json!({"positioned": null}));
         config["lookup"] = json!("grouped");
         assert_eq!(
-            metadata(config.clone()),
+            legacy_metadata(config.clone()),
             json!({
                 "grouped": null,
                 "legacy": {"texts": ["alpha"], "whole_word": false, "ignore_case": true}
@@ -1265,14 +1322,14 @@ mod tests {
         for pattern in ["alpha|", "alpha|a.", "ÿÿ|alpha", "alpha|a*"] {
             config["patterns"] = json!([pattern]);
             assert_eq!(
-                metadata(config.clone())["grouped"],
+                legacy_metadata(config.clone())["grouped"],
                 Value::Null,
                 "{pattern}"
             );
         }
         config["patterns"] = json!(["Go", "Go"]);
         assert_eq!(
-            metadata(config.clone()),
+            legacy_metadata(config.clone()),
             json!({
                 "grouped": null,
                 "legacy": {"texts": ["go"], "whole_word": true, "ignore_case": true}
@@ -1281,7 +1338,7 @@ mod tests {
         config["syntax"] = json!("perl");
         config["patterns"] = json!(["alpha(?=!)"]);
         assert_eq!(
-            metadata(config)["legacy"],
+            legacy_metadata(config)["legacy"],
             json!({"texts": ["alpha"], "whole_word": false, "ignore_case": true})
         );
     }

@@ -36,7 +36,7 @@ file's bytes, as SQL, disk, SSH and machine mounts do, sets it empty.
       import sqlite3
       from contextlib import closing
 
-      from mirage import FileEntry, PathSpec, RAMVFS, Workspace
+      from mirage import FileEntry, PathSpec, RAMVFS, Workspace, literal_groups
 
 
       class Notes(RAMVFS):
@@ -45,7 +45,11 @@ file's bytes, as SQL, disk, SSH and machine mounts do, sets it empty.
               self.db = db
 
           def search_files(self, scope, query, *, controls):
-              texts = query.texts
+              groups = literal_groups(query.requires)
+              if not groups:
+                  return None
+              # One required substring per alternative gives a safe superset.
+              texts = [group[0].text for group in groups]
               unsupported = any(len(t) < 3 or not t.isascii() for t in texts)
               if scope.vfs_path or unsupported:
                   return None
@@ -87,23 +91,35 @@ file's bytes, as SQL, disk, SSH and machine mounts do, sets it empty.
     <Tab title="TypeScript" icon="/images/typescript-logo.svg">
       ```typescript search.ts
       import { DatabaseSync } from 'node:sqlite'
-      import { PathSpec, RAMVFS, Workspace } from '@struktoai/mirage-node'
-      import type { FileSearchControls, FileSearchQuery } from '@struktoai/mirage-node'
+      import { literalGroups, PathSpec, RAMVFS, Workspace } from '@struktoai/mirage-node'
+      import type { FileSearchControls, FileSearchQuery, Leaf, Requirement } from '@struktoai/mirage-node'
+
+      function ftsQuery(requires: Requirement | null) {
+        const groups = literalGroups(requires)
+        if (!groups?.length) return null
+        const supported = (leaf: Leaf) =>
+          leaf.text.length >= 3 && /^[\x20-\x7e]+$/.test(leaf.text)
+        const terms = []
+        for (const group of groups) {
+          // One required substring per alternative gives a safe superset.
+          const term = group.find(supported)
+          if (!term) return null
+          terms.push('"' + term.text.replaceAll('"', '""') + '"')
+        }
+        return terms.join(' OR ')
+      }
 
       class Notes extends RAMVFS {
         readonly db = new DatabaseSync(':memory:')
 
         override searchFiles(
           scope: PathSpec,
-          { texts }: FileSearchQuery,
+          { requires }: FileSearchQuery,
           _controls: FileSearchControls,
         ) {
-          const unsupported = texts.some(
-            t => t.length < 3 || /[^\x00-\x7f]/.test(t)
-          )
-          if (scope.vfsPath || unsupported) return null
-          const terms = texts.map(t => '"' + t.replaceAll('"', '""') + '"')
-          return this.hits(scope, terms.join(' OR '))
+          const expression = ftsQuery(requires)
+          if (scope.vfsPath || !expression) return null
+          return this.hits(scope, expression)
         }
 
         async *hits(scope: PathSpec, query: string) {
@@ -156,12 +172,13 @@ for metadata requested through `handed.searchFiles`. In Python, request
 metadata by naming the keyword parameters.
 
 <Accordion title="Can my index answer this query?">
-  - Match any literal in `texts`. Extra files are safe. Missing files hide matches.
-  - `whole_word` (`wholeWord`) allows a word index for literals with `-w` or `-x`. Otherwise `invoice`
-    must also find `invoices`.
-  - `ignore_case` (`ignoreCase`, `-i`) includes Unicode variants such as `ſ`
-    and `K`. Include text `rg` can decode, such as UTF-16 with a byte-order
-    mark, or decline.
+  - `query.requires` describes what a matching file must contain. A missing
+    requirement permits every file. Extra candidates are safe.
+  - `literal_groups` (`literalGroups`) returns alternatives. A file may match
+    if it contains all the substrings in any one group, in any order.
+    Folded substrings compare ASCII letters without regard to case.
+  - Include files whose encoding you cannot check, such as UTF-16 with a
+    byte-order mark, or decline.
   - `query.should_search_file("a/b.txt")` (`shouldSearchFile`) checks
     whether the walk may search a file. `query.should_enter_directory("a")`
     (`shouldEnterDirectory`) checks whether the walk may enter a directory.

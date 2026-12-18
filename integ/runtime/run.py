@@ -50,9 +50,11 @@ from mirage import (  # noqa: E402
     FileRead,
     FileSearchControls,
     FileSearchQuery,
+    FoldedSubstring,
     MountMode,
     ProcessExecutorMixin,
     Workspace,
+    literal_groups,
 )
 from mirage.cache.file.config import CacheConfig  # noqa: E402
 from mirage.commands.cli.functions import functions_cli  # noqa: E402
@@ -919,40 +921,62 @@ class IndexedRAMVFS(RAMVFS):
         *,
         controls: FileSearchControls,
     ) -> AsyncIterator[FileEntry] | None:
-        texts = query.texts
-        ignore_case = query.ignore_case
+        groups = literal_groups(query.requires)
         inline_bytes = controls.inline_bytes
-        flags = ("i" if ignore_case else "") + (
-            "w" if query.whole_word else ""
+        terms = [
+            [(leaf.text, isinstance(leaf, FoldedSubstring)) for leaf in group]
+            for group in groups or ()
+        ]
+        uniformly_folded = bool(terms) and all(
+            fold for group in terms for _, fold in group
         )
-        mode = f" -{flags}" if flags else ""
+        condition = "|".join(
+            "&".join(
+                ("~" if fold and not uniformly_folded else "")
+                + (
+                    json.dumps(text, ensure_ascii=False)
+                    if re.search(r'[~&|"]', text)
+                    else text
+                )
+                for text, fold in group
+            )
+            for group in terms
+        )
+        mode = " -i" if uniformly_folded else ""
         self.asked.append(
-            f"search_files {scope.virtual}{mode} {'|'.join(texts)}"
+            f"search_files {scope.virtual}{mode} {condition or '*'}"
         )
-        if scope.virtual == self.decline_search or any(
-            len(text) < 3 for text in texts
-        ):
+        short = (
+            len(terms) == 1 and len(terms[0]) == 1 and len(terms[0][0][0]) < 3
+        )
+        if scope.virtual == self.decline_search or not terms or short:
             return None
-        terms = tuple(t.casefold() if ignore_case else t for t in texts)
         if self.inline_cap is not None:
             inline_bytes = min(inline_bytes, self.inline_cap)
-        return self._candidates(scope, terms, ignore_case, inline_bytes)
+        needles = [
+            [
+                (text.encode().lower() if fold else text.encode(), fold)
+                for text, fold in group
+            ]
+            for group in terms
+        ]
+        return self._candidates(scope, needles, inline_bytes)
 
     async def _candidates(
         self,
         scope: PathSpec,
-        terms: tuple[str, ...],
-        ignore_case: bool,
+        groups: list[list[tuple[bytes, bool]]],
         remaining: int,
     ) -> AsyncIterator[FileEntry]:
         prefix = scope.mount_path.rstrip("/") + "/"
         for key, data in self._store.files.items():
             if not key.startswith(prefix):
                 continue
-            body = data.decode()
-            if ignore_case:
-                body = body.casefold()
-            if any(term in body for term in terms):
+            folded = data.lower()
+            if data.startswith((b"\xff\xfe", b"\xfe\xff")) or any(
+                all(term in (folded if fold else data) for term, fold in group)
+                for group in groups
+            ):
                 path = mounted_path(scope, key)
                 content = data if len(data) <= remaining else None
                 remaining -= len(content or b"")

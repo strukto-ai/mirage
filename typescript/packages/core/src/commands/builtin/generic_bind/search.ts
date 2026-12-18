@@ -33,6 +33,7 @@ import {
   type PathSpec,
   type ReadStreamFn,
   type SearchFilter,
+  type Requirement,
 } from '../../../types.ts'
 import { READ_AHEAD_BYTES } from '../../../workspace/dispatcher/read_batch.ts'
 import type { FileBatch } from '../../../workspace/dispatcher/search_batch.ts'
@@ -528,6 +529,7 @@ async function searchBatches(
   links: LinkView | undefined,
   terms: SearchTerms,
   options: {
+    requires: Requirement | null
     pruneScopes: ReadonlySet<string>
     redirected: boolean
     admits: (scope: PathSpec) => (key: string, isDir: boolean) => boolean
@@ -540,9 +542,7 @@ async function searchBatches(
   const allowance = options.redirected ? 0 : Math.floor(budget / scopes.size)
   for (const scope of scopes.values()) {
     const batch = await files.searchFiles(scope, {
-      texts: terms.texts,
-      whole_word: terms.wholeWord,
-      ignore_case: terms.ignoreCase,
+      requires: options.requires,
       inline_bytes: allowance,
       prune: options.pruneScopes.has(scope.virtual) && !terms.readsBinary,
       admits: options.admits(scope),
@@ -755,6 +755,7 @@ async function searchInputs(
   const batches =
     grouped && terms !== null
       ? await searchBatches(files, dirs, links, terms, {
+          requires: hints?.requires ?? null,
           pruneScopes,
           redirected,
           admits: (scope) => walkAdmits(f, paths, ctx.cwd.virtual, excludedBy(mounts), scope),

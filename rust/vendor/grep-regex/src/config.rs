@@ -228,6 +228,10 @@ impl ConfiguredHIR {
         &self.hir
     }
 
+    pub(crate) fn into_hir(self) -> Hir {
+        self.hir
+    }
+
     /// Convert this HIR to a regex that can be used for matching.
     pub(crate) fn to_regex(&self) -> Result<Regex, Error> {
         let meta = Regex::config()

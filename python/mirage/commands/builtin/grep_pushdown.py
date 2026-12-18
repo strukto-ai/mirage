@@ -14,14 +14,24 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import TypeAdapter
+from pydantic import PlainValidator, TypeAdapter
 
 from mirage.commands.builtin.grep_binary import GrepFlags
 from mirage.commands.builtin.rg_search import RgFlags
 from mirage.rs.stream import OpenStream
-from mirage.types import ReaddirFn, ReadStreamFn, StatFn
+from mirage.types import (
+    AllOf,
+    AnyOf,
+    FoldedSubstring,
+    JsonValue,
+    ReaddirFn,
+    ReadStreamFn,
+    Requirement,
+    StatFn,
+    Substring,
+)
 
 SearchLookup = Literal["none", "legacy", "grouped"]
 
@@ -33,12 +43,28 @@ class SearchHints:
     ignore_case: bool
 
 
+def _requirement(value: JsonValue) -> Requirement:
+    match value:
+        case {"kind": "substring", "text": str(text)}:
+            return Substring(text)
+        case {"kind": "folded-substring", "text": str(text)}:
+            return FoldedSubstring(text)
+        case {"kind": ("all-of" | "any-of") as kind, "parts": list(parts)}:
+            children = tuple(_requirement(part) for part in parts)
+            return AllOf(children) if kind == "all-of" else AnyOf(children)
+        case _:
+            raise ValueError("Invalid search requirement")
+
+
 @dataclass(frozen=True, slots=True)
 class CompiledHints:
     """A grouped index can use the legacy hints when no stronger query exists."""
 
     grouped: SearchHints | None
     legacy: SearchHints | None
+    requires: Annotated[Requirement, PlainValidator(_requirement)] | None = (
+        None
+    )
 
 
 @dataclass(frozen=True, slots=True)

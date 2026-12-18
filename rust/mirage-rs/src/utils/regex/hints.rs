@@ -5,6 +5,7 @@ use serde::Serialize;
 
 use super::class::word_char;
 use super::parse::{Ast, Unit};
+use super::requirement::Requirement;
 
 /// Whole literals for caseless UTF-8 grep. The grouped index covers Unicode
 /// simple folds.
@@ -43,6 +44,8 @@ pub(crate) struct SearchHints {
 pub(crate) struct SearchMetadata {
     pub(crate) grouped: Option<SearchHints>,
     pub(crate) legacy: Option<SearchHints>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) requires: Option<Requirement>,
 }
 
 impl SearchMetadata {
@@ -57,7 +60,22 @@ impl SearchMetadata {
         Self {
             grouped: grouped.filter(|hints| Some(hints) != legacy.as_ref()),
             legacy,
+            requires: None,
         }
+    }
+
+    pub(crate) fn with_requirements(
+        mut self,
+        requires: Option<Requirement>,
+        unicode: bool,
+    ) -> Self {
+        self.requires = requires.or_else(|| {
+            self.grouped
+                .iter()
+                .chain(self.legacy.iter())
+                .find_map(|hints| Requirement::from_hints(&hints.texts, hints.ignore_case, unicode))
+        });
+        self
     }
 }
 

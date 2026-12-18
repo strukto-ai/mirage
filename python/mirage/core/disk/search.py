@@ -26,8 +26,16 @@ from mirage.core.disk.utils import (
     resolve_inside_sync,
     shown_target,
 )
-from mirage.types import FileEntry, FileSearchQuery, FileStat, PathSpec
+from mirage.types import (
+    FileEntry,
+    FileSearchQuery,
+    FileStat,
+    FoldedSubstring,
+    PathSpec,
+    Requirement,
+)
 from mirage.utils.dates import wall_ns
+from mirage.utils.file_search import literal_groups
 from mirage.utils.key_prefix import mounted_path
 
 logger = logging.getLogger(__name__)
@@ -44,66 +52,66 @@ _OPEN_FILE = (
 )
 
 
-# The letters whose case folds reach ASCII, as UTF-8, with the letter each
-# counts as when case is ignored: grep and rg fold ı to i, ſ to s and the
-# Kelvin sign to k, and İ lowers to i.
-_FOLDS = (
-    (b"\xc4\xb0", b"i"),
-    (b"\xc4\xb1", b"i"),
-    (b"\xc5\xbf", b"s"),
-    (b"\xe2\x84\xaa", b"k"),
-)
+_Literal = tuple[bytes, bool]
+_Groups = tuple[tuple[_Literal, ...], ...]
 
 
-def _literals(texts: tuple[str, ...], ignore_case: bool) -> list[bytes] | None:
-    """The bytes a file holds when it may match one of ``texts``: each
-    text as UTF-8, or under ``ignore_case`` printable ASCII lowered. None
-    when a text yields no such bytes.
-
-    Args:
-        texts (tuple[str, ...]): the alternative texts.
-        ignore_case (bool): whether ASCII letters compare without case.
-    """
-    found: dict[bytes, None] = {}
-    for text in texts:
-        if not text:
-            return None
-        if not ignore_case:
-            found[text.encode("utf-8", "surrogateescape")] = None
-        elif text.isascii() and text.isprintable():
-            found[text.lower().encode("ascii")] = None
-        else:
-            return None
-    return list(found) or None
+def _literals(requires: Requirement | None) -> _Groups | None:
+    """Encode the bounded groups once for the byte scan."""
+    groups = literal_groups(requires)
+    if groups is None:
+        return None
+    return tuple(
+        tuple(
+            (_folded(leaf.text.encode()), True)
+            if isinstance(leaf, FoldedSubstring)
+            else (leaf.text.encode(), False)
+            for leaf in group
+        )
+        for group in groups
+    )
 
 
 def _folded(data: bytes) -> bytes:
-    """``data`` as a search ignoring case compares it: each letter whose
-    case folds reach ASCII rewritten as that letter, then lowered.
-
-    Args:
-        data (bytes): raw file bytes.
-    """
-    for letter, ascii_letter in _FOLDS:
-        data = data.replace(letter, ascii_letter)
+    """Lower ASCII letters, preserving every other byte."""
     return data.lower()
+
+
+def _matches(window: bytes, groups: _Groups, found: set[_Literal]) -> bool:
+    """Record this window's hits and check whether any group is complete."""
+    missed: set[_Literal] = set()
+    folded: bytes | None = None
+    for group in groups:
+        for literal in group:
+            if literal in found or literal in missed:
+                continue
+            needle, fold = literal
+            if fold:
+                if folded is None:
+                    folded = _folded(window)
+                present = needle in folded
+            else:
+                present = needle in window
+            (found if present else missed).add(literal)
+        if all(literal in found for literal in group):
+            return True
+    return False
 
 
 def _holds(
     fd: int,
     size: int,
-    literals: list[bytes],
-    ignore_case: bool,
+    groups: _Groups,
     keep: int,
     stop: threading.Event,
 ) -> tuple[bool, bytes | None]:
     """Whether the open file may match, and its bytes when they come to
-    no more than ``keep``. It may match when it holds one of ``literals``,
-    a match across two reads included, or starts with a UTF-16 byte order
-    mark, which rg decodes before it matches. Under ``ignore_case`` a
-    match may take up to three bytes a letter (``_folded``). Reading stops
-    at the first match unless the bytes are still wanted, and each read is
-    sized from ``size``, so a small file costs no full chunk.
+    no more than ``keep``. It may match when all literals in any group
+    occur in the file, including across read boundaries, or when it starts
+    with a UTF-16 byte order mark, which rg decodes before it matches.
+    Reading stops once a group is complete unless the bytes are still
+    wanted. Each read is sized from ``size``, so a small file costs no full
+    chunk.
 
     The walk decides a file, which is then a candidate without its
     bytes, once it has grown past ``size``, once a read of a file longer
@@ -113,14 +121,12 @@ def _holds(
     Args:
         fd (int): the open file, at its start.
         size (int): its size when opened.
-        literals (list[bytes]): the bytes one of which a match holds,
-            lowered under ``ignore_case``.
-        ignore_case (bool): whether the file's bytes are folded
-            (``_folded``) before they are compared.
+        groups (_Groups): alternative groups of literals.
         keep (int): the most bytes worth returning.
         stop (threading.Event): set when the search is abandoned.
     """
-    overlap = (3 if ignore_case else 1) * max(map(len, literals)) - 1
+    overlap = max(len(needle) for group in groups for needle, _ in group) - 1
+    found: set[_Literal] = set()
     parts: list[bytes] | None = []
     held = 0
     tail = b""
@@ -142,8 +148,7 @@ def _holds(
                 parts = None
         if not hit:
             window = tail + chunk
-            seen = _folded(window) if ignore_case else window
-            hit = any(literal in seen for literal in literals)
+            hit = _matches(window, groups, found)
             tail = window[-overlap:] if overlap else b""
         if hit and parts is None:
             break
@@ -241,13 +246,13 @@ def _over(fd: int, limit: int, stop: threading.Event) -> bool:
 def _scan(
     accessor: DiskAccessor,
     spec: PathSpec,
-    literals: list[bytes],
+    groups: _Groups,
     query: FileSearchQuery,
     limit: int,
     keep: int,
     stop: threading.Event,
 ) -> list[tuple[str, FileStat | None, bytes | None]] | None:
-    """The entries below the folder ``spec`` a search for ``literals`` may
+    """The entries below the folder ``spec`` a search for ``groups`` may
     match, each with its path from that folder, or None when the search
     cannot answer for every file there.
 
@@ -270,8 +275,8 @@ def _scan(
     Args:
         accessor (DiskAccessor): the mount's disk handle.
         spec (PathSpec): the folder searched.
-        literals (list[bytes]): the bytes one of which a match holds.
-        query (FileSearchQuery): case, path and size checks.
+        groups (_Groups): alternative groups of literals.
+        query (FileSearchQuery): path and size checks.
         limit (int): the mount's walk limit; -1 for none.
         keep (int): the most bytes of candidates to return.
         stop (threading.Event): set when the search is abandoned.
@@ -334,8 +339,7 @@ def _scan(
                     hit, data = _holds(
                         opened,
                         st.st_size,
-                        literals,
-                        query.ignore_case,
+                        groups,
                         st.st_size if st.st_size <= room else 0,
                         stop,
                     )
@@ -371,8 +375,8 @@ async def search_files(
     limit: int,
 ) -> AsyncIterator[FileEntry] | None:
     """Return candidate paths with complete bodies that fit the inline budget."""
-    literals = _literals(query.texts, query.ignore_case)
-    if literals is None:
+    groups = _literals(query.requires)
+    if groups is None:
         return None
     stop = threading.Event()
     try:
@@ -380,7 +384,7 @@ async def search_files(
             _scan,
             accessor,
             scope,
-            literals,
+            groups,
             query,
             limit,
             max(inline_bytes, 0),

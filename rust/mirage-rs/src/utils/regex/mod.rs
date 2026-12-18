@@ -4,6 +4,7 @@ pub(crate) mod hints;
 mod hir;
 pub(crate) mod parse;
 pub(crate) mod posix;
+pub(crate) mod requirement;
 mod search;
 mod step;
 pub(crate) mod stream;
@@ -21,6 +22,7 @@ use self::hints::SearchHints;
 use self::hir::Lower;
 use self::parse::has_raw_byte;
 use self::parse::{Ast, Dialect, TOO_BIG};
+use self::requirement::Requirement;
 pub(crate) use self::search::RecordScan;
 pub(crate) use self::step::Step;
 use crate::utils::pcre::{self, Pcre};
@@ -117,6 +119,7 @@ pub(crate) struct Compiled {
     pub(crate) warnings: Vec<&'static str>,
     pub(crate) needles: Option<Vec<Vec<u8>>>,
     pub(crate) grouped: Option<SearchHints>,
+    pub(crate) requires: Option<Requirement>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
@@ -217,7 +220,8 @@ impl Engine {
         options: &Options,
         extents: bool,
         dialect: Dialect,
-    ) -> Result<Engine, &'static str> {
+        extract_requirements: bool,
+    ) -> Result<(Engine, Option<Requirement>), &'static str> {
         let word = options.word && !options.line;
         let lower = Lower {
             ignore_case: options.ignore_case,
@@ -241,13 +245,19 @@ impl Engine {
         };
         let mut hirs = Vec::new();
         let mut programs = Vec::new();
+        let mut required = requirement::Alternatives::new(extract_requirements, asts.len());
         for &ast in asts {
-            if ast.has_backref()
-                || (options.utf8 && (has_raw_byte(ast) || word || ast.has_word_look()))
-            {
+            let unsupported = ast.has_backref() || (options.utf8 && has_raw_byte(ast));
+            if unsupported || (options.utf8 && (word || ast.has_word_look())) {
                 programs.push(Program::new(ast, word, options.line, shape)?);
+                // Word checks constrain a match without changing the bytes
+                // its literals consume. Backreferences and raw UTF-8 bytes
+                // cannot be lowered here.
+                required.push(|| (!unsupported).then(|| lower.pattern(ast, false, options.line)));
             } else {
-                hirs.push(lower.pattern(ast, word, options.line));
+                let hir = lower.pattern(ast, word, options.line);
+                required.push(|| Some(&hir));
+                hirs.push(hir);
             }
         }
         let automata = if hirs.is_empty() {
@@ -255,11 +265,14 @@ impl Engine {
         } else {
             Some(Automata::new(&hirs, options.terminator, extents)?)
         };
-        Ok(Engine {
-            automata,
-            programs,
-            resume: None,
-        })
+        Ok((
+            Engine {
+                automata,
+                programs,
+                resume: None,
+            },
+            required.finish(),
+        ))
     }
 
     /// Where the backtracked programs start, after the automata's answer:
@@ -414,7 +427,13 @@ impl Regex {
         }
         let differs = options.extents && extents.iter().any(Option::is_some);
         let select_asts: Vec<&Ast> = selects.iter().collect();
-        let select = Engine::new(&select_asts, options, options.extents && !differs, dialect)?;
+        let (select, requires) = Engine::new(
+            &select_asts,
+            options,
+            options.extents && !differs,
+            dialect,
+            lookup == Lookup::Grouped,
+        )?;
         let needles = (lookup != Lookup::None)
             .then(|| posix::needles(&select_asts, options.ignore_case, options.utf8))
             .flatten();
@@ -429,7 +448,7 @@ impl Regex {
                 .zip(&extents)
                 .map(|(select, extent)| extent.as_ref().unwrap_or(select))
                 .collect();
-            Some(Engine::new(&asts, options, true, dialect)?)
+            Some(Engine::new(&asts, options, true, dialect, false)?.0)
         } else {
             None
         };
@@ -446,6 +465,7 @@ impl Regex {
             warnings,
             needles,
             grouped,
+            requires,
         })
     }
 
@@ -483,6 +503,7 @@ impl Regex {
             warnings: Vec::new(),
             needles,
             grouped: None,
+            requires: None,
         })
     }
 

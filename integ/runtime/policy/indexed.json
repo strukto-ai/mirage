@@ -1,7 +1,7 @@
 {
   "cases": [
     {
-      "id": "indexed_rg_uses_full_literals_before_the_walk_limit",
+      "id": "indexed_rg_uses_requirements_before_the_walk_limit",
       "world": {
         "track_reads": true,
         "mounts": {
@@ -38,7 +38,7 @@
             "exit": 0,
             "stdout": "/db/f\n/db/g\n",
             "stderr": "",
-            "native_calls": ["stat /db", "search_files /db -i needles"],
+            "native_calls": ["stat /db", "search_files /db -i needle"],
             "backend_counts": {"search_files": 1, "search_hits": 2, "read": 0}
           }
         },
@@ -48,7 +48,7 @@
             "exit": 0,
             "stdout": "/db/f\n",
             "stderr": "",
-            "native_calls": ["stat /db", "search_files /db -iw needles"],
+            "native_calls": ["stat /db", "search_files /db -i needle"],
             "backend_counts": {"search_files": 1, "search_hits": 2, "read": 0}
           }
         },
@@ -58,8 +58,8 @@
             "exit": 1,
             "stdout": "",
             "stderr": "",
-            "native_calls": ["stat /db", "search_files /db -i missing"],
-            "backend_counts": {"search_files": 1, "search_hits": 0, "read": 0}
+            "native_calls": ["stat /db", "search_files /db -i mi&ing"],
+            "backend_counts": {"search_files": 1, "search_hits": 1, "read": 0}
           }
         },
         {
@@ -68,7 +68,7 @@
             "exit": 0,
             "stdout": "/db/c:reconciliation\n/db/d:Transcript\n",
             "stderr": "",
-            "native_calls": ["stat /db", "search_files /db -i transcript|reconciliation"],
+            "native_calls": ["stat /db", "search_files /db -i tran&cript|reconciliation"],
             "backend_counts": {"search_files": 1, "search_hits": 2, "read": 0}
           }
         },
@@ -78,7 +78,7 @@
             "exit": 0,
             "stdout": "/db/c:reconciliation\n/db/d:Transcript\n",
             "stderr": "",
-            "native_calls": ["stat /db", "search_files /db -i transcript|reconciliation"],
+            "native_calls": ["stat /db", "search_files /db -i tran&cript|reconciliation"],
             "backend_counts": {"search_files": 1, "search_hits": 2, "read": 0}
           }
         },
@@ -404,8 +404,8 @@
             "exit": 0,
             "stdout": "/db/a:ſigned\n/db/b:Kit\n",
             "stderr": "",
-            "native_calls": ["stat /db", "search_files /db -i signed|kit"],
-            "backend_counts": {"search_files": 1, "search_hits": 2, "read": 0}
+            "native_calls": ["stat /db", "search_files /db -i gned|t", "stat /db/scan"],
+            "backend_counts": {"search_files": 1, "search_hits": 3, "read": 0}
           }
         }
       ]
@@ -417,7 +417,7 @@
         "mounts": {
           "/db": {
             "vfs": "indexed",
-            "files": {"a": "ſigned\n", "b": "Kit\nKIT\n", "c": "needle\u0085ſ\nNEEDLEſ\nfoo--bar\n"},
+            "files": {"a": "ſigned\n", "b": "Kit\nKIT\nKitten\n", "c": "needle\u0085ſ\nNEEDLEſ\nfoo--bar\n"},
             "walk_limit": 0,
             "search_limit": 3
           }
@@ -430,7 +430,7 @@
             "exit": 0,
             "stdout": "/db/a\n/db/b\n",
             "stderr": "",
-            "native_calls": ["stat /db", "search_files /db -i signed|kit"],
+            "native_calls": ["stat /db", "search_files /db -i igned|it"],
             "backend_counts": {"search_files": 1, "search_hits": 2, "read": 0}
           }
         },
@@ -450,17 +450,17 @@
             "exit": 0,
             "stdout": "/db/c\n",
             "stderr": "",
-            "native_calls": ["stat /db", "search_files /db -iw needle"],
+            "native_calls": ["stat /db", "search_files /db -i needle|needle"],
             "backend_counts": {"search_files": 1, "search_hits": 1, "read": 0}
           }
         },
         {
-          "command": "rg -PSl kit /db",
+          "command": "rg -PSl kitten /db",
           "expect": {
             "exit": 0,
             "stdout": "/db/b\n",
             "stderr": "",
-            "native_calls": ["stat /db", "search_files /db -i kit"],
+            "native_calls": ["stat /db", "search_files /db -i tten"],
             "backend_counts": {"search_files": 1, "search_hits": 1, "read": 0}
           }
         },
@@ -490,7 +490,7 @@
             "exit": 0,
             "stdout": "/db/c\n",
             "stderr": "",
-            "native_calls": ["stat /db", "search_files /db -i needle\u0085s"],
+            "native_calls": ["stat /db", "search_files /db -i needle\u0085"],
             "backend_counts": {"search_files": 1, "search_hits": 1, "read": 0}
           }
         }
@@ -516,7 +516,7 @@
             "exit": 0,
             "stdout": "/db/a:Transcript\n/db/b:reconciliation\n",
             "stderr": "",
-            "native_calls": ["stat /db", "search_files /db -i transcript|reconciliation"],
+            "native_calls": ["stat /db", "search_files /db -i tran&cript|reconciliation"],
             "backend_counts": {"search_files": 1, "search_hits": 2, "read": 0}
           }
         },
@@ -536,7 +536,7 @@
             "exit": 2,
             "stdout": "/db/a:Transcript\n/db/b:reconciliation\n",
             "stderr": "rg: /db: stopped after 2 files (search_limit); narrow the path\n",
-            "native_calls": ["stat /db", "search_files /db -i transcript|reconciliation|transfer"],
+            "native_calls": ["stat /db", "search_files /db -i tran&cript|reconciliation|tran&fer"],
             "backend_counts": {"search_files": 1, "search_hits": 3, "read": 0}
           }
         },
@@ -1076,7 +1076,7 @@
             "exit": 0,
             "stdout": "/db/a.txt\n/db/b.log\n/db/c.txt\n",
             "stderr": "",
-            "native_calls": ["stat /db", "search_files /db -i needle|absent"],
+            "native_calls": ["stat /db", "search_files /db -i needle|ab&ent|needle"],
             "backend_counts": {"search_files": 1, "search_hits": 3, "read_tree": 0, "read": 0}
           }
         },
@@ -1086,14 +1086,14 @@
             "exit": 1,
             "stdout": "",
             "stderr": "",
-            "native_calls": ["stat /db", "search_files /db -i needle|absent"],
+            "native_calls": ["stat /db", "search_files /db -i \"needle|ab\"&ent"],
             "backend_counts": {"search_files": 1, "search_hits": 0, "read_tree": 0, "read": 0}
           }
         },
         {
           "command": "rg -ilx needle /db",
           "expect": {
-            "native_calls": ["stat /db", "search_files /db -iw needle"],
+            "native_calls": ["stat /db", "search_files /db -i needle"],
             "exit": 0,
             "stdout": "/db/a.txt\n",
             "stderr": "",
@@ -1260,7 +1260,7 @@
             "exit": 0,
             "stdout": "/db/a.txt\n",
             "stderr": "",
-            "native_calls": ["stat /db", "search_files /db -w needle"],
+            "native_calls": ["stat /db", "search_files /db needle"],
             "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 0, "read": 0}
           }
         },
@@ -1430,7 +1430,7 @@
             "exit": 1,
             "stdout": "",
             "stderr": "",
-            "native_calls": ["stat /db", "search_files /db -iw ne", "read_tree /db"],
+            "native_calls": ["stat /db", "search_files /db -i ne", "read_tree /db"],
             "backend_counts": {"search_files": 1, "search_hits": 0, "read_tree": 1, "read": 3}
           }
         },

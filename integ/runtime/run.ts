@@ -79,6 +79,7 @@ import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
 import { isPlainObject } from '@struktoai/mirage-core/utils/records'
 import {
   EXTERNAL_COMMANDS,
+  literalGroups,
   PROCESS_EXECUTOR,
   type ProcessExecutorMixin,
 } from '@struktoai/mirage-core'
@@ -852,6 +853,10 @@ class ShortcutRAMVFS extends RAMVFS {
   }
 }
 
+function foldAscii(text: string): string {
+  return text.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
+}
+
 /** A complete index with no legacy file or line search shortcuts. */
 class IndexedRAMVFS extends RAMVFS {
   override readonly searchCoversTree = true
@@ -917,30 +922,57 @@ class IndexedRAMVFS extends RAMVFS {
 
   override searchFiles(
     scope: PathSpec,
-    { texts, ignoreCase, wholeWord }: Parameters<BaseVFS['searchFiles']>[1],
+    { requires }: Parameters<BaseVFS['searchFiles']>[1],
     { inlineBytes }: Parameters<BaseVFS['searchFiles']>[2],
   ): AsyncIterable<FileEntry> | null {
-    const flags = (ignoreCase ? 'i' : '') + (wholeWord ? 'w' : '')
-    const mode = flags ? ` -${flags}` : ''
-    this.asked.push(`search_files ${scope.virtual}${mode} ${texts.join('|')}`)
-    if (scope.virtual === this.declineSearch || texts.some((text) => [...text].length < 3))
-      return null
-    const terms = texts.map(
-      (text) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), ignoreCase ? 'iu' : 'u'),
+    const groups = literalGroups(requires)
+    const uniformlyFolded =
+      groups !== null &&
+      groups.every((group) => group.every((leaf) => leaf.kind === 'folded-substring'))
+    const condition = groups
+      ?.map((group) =>
+        group
+          .map((leaf) => {
+            const marker = leaf.kind === 'folded-substring' && !uniformlyFolded ? '~' : ''
+            return marker + (/[~&|"]/.test(leaf.text) ? JSON.stringify(leaf.text) : leaf.text)
+          })
+          .join('&'),
+      )
+      .join('|')
+    const mode = uniformlyFolded ? ' -i' : ''
+    this.asked.push(`search_files ${scope.virtual}${mode} ${condition || '*'}`)
+    const group = groups?.length === 1 ? groups[0] : undefined
+    const leaf = group?.length === 1 ? group[0] : undefined
+    const short = leaf !== undefined && [...leaf.text].length < 3
+    if (scope.virtual === this.declineSearch || groups === null || short) return null
+    const needles = groups.map((group) =>
+      group.map((leaf) => {
+        const bytes = Buffer.from(leaf.text).toString('latin1')
+        const fold = leaf.kind === 'folded-substring'
+        return { text: fold ? foldAscii(bytes) : bytes, fold }
+      }),
     )
-    return this.candidates(scope, terms, Math.min(inlineBytes, this.inlineCap))
+    return this.candidates(scope, needles, Math.min(inlineBytes, this.inlineCap))
   }
 
   private async *candidates(
     scope: PathSpec,
-    terms: readonly RegExp[],
+    groups: readonly (readonly { text: string; fold: boolean }[])[],
     remaining: number,
   ): AsyncIterable<FileEntry> {
     const prefix = rstripSlash(scope.mountPath) + '/'
     for (const [key, data] of this.store.files) {
       if (!key.startsWith(prefix)) continue
-      const body = DEC.decode(data)
-      if (!terms.some((term) => term.test(body))) continue
+      const body = Buffer.from(data).toString('latin1')
+      const folded = foldAscii(body)
+      const bom = body.startsWith('\xff\xfe') || body.startsWith('\xfe\xff')
+      if (
+        !bom &&
+        !groups.some((group) =>
+          group.every(({ text, fold }) => (fold ? folded : body).includes(text)),
+        )
+      )
+        continue
       const path = mountedPath(scope, key)
       const stat = await super.stat(path)
       const inline = data.byteLength <= remaining

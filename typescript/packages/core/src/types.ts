@@ -1390,18 +1390,38 @@ export interface SearchFilter {
   readonly maxFilesize?: number
 }
 
+interface Substring {
+  readonly kind: 'substring'
+  readonly text: string
+}
+interface FoldedSubstring {
+  readonly kind: 'folded-substring'
+  readonly text: string
+}
+interface AllOf {
+  readonly kind: 'all-of'
+  readonly parts: readonly Requirement[]
+}
+interface AnyOf {
+  readonly kind: 'any-of'
+  readonly parts: readonly Requirement[]
+}
+
+/** Match UTF-8 bytes exactly or fold ASCII A–Z on both sides. */
+export type Leaf = Substring | FoldedSubstring
+
+/** All parts in the same file in any order, or any one of the parts. */
+export type Requirement = Leaf | AllOf | AnyOf
+
 /**
  * What to search for and which files are eligible.
  *
- * Matching rules, literal hints and file filters belong here. The mount
- * chooses how to find candidates. Always keep ignore files and repository
- * markers. Mirage verifies each candidate.
+ * Keep uncertain files, ignore files and repository markers. Mirage
+ * verifies candidates against the original pattern.
  */
 export interface FileSearchQuery {
-  /** Look for any of these literal strings. */
-  readonly texts: readonly string[]
-  readonly wholeWord: boolean
-  readonly ignoreCase: boolean
+  /** Every matching file satisfies this condition. Null rules out nothing. */
+  readonly requires: Requirement | null
   /** False lets the mount skip this file. Pass a path relative to the search scope. */
   readonly shouldSearchFile: (key: string) => boolean
   /** False lets the mount skip this entire subtree. Pass a path relative to the search scope. */

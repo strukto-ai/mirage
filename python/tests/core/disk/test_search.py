@@ -24,7 +24,18 @@ from mirage.accessor.disk import DiskAccessor
 from mirage.core.disk import search as disk_search
 from mirage.core.disk.search import CHUNK, MAX_CANDIDATES, search_files
 from mirage.core.disk.stat import stat
-from mirage.types import FileEntry, FileSearchQuery, PathSpec
+from mirage.types import (
+    AllOf,
+    AnyOf,
+    FileEntry,
+    FileSearchQuery,
+    FoldedSubstring,
+    PathSpec,
+    Requirement,
+    Substring,
+)
+
+_NEEDLE_GROUPS: disk_search._Groups = (((b"NEEDLE", False),),)
 
 
 def _tree(root: Path) -> None:
@@ -58,7 +69,9 @@ async def _named(
     found = await search_files(
         DiskAccessor(root),
         PathSpec.from_str_path("/src"),
-        FileSearchQuery((text,), whole_word=False, ignore_case=ignore_case),
+        FileSearchQuery(
+            FoldedSubstring(text) if ignore_case else Substring(text)
+        ),
         0,
         limit,
     )
@@ -72,8 +85,7 @@ async def _named(
 def _unread(
     fd: int,
     size: int,
-    literals: list[bytes],
-    ignore_case: bool,
+    groups: disk_search._Groups,
     keep: int,
     stop: threading.Event,
 ) -> tuple[bool, bytes | None]:
@@ -82,8 +94,7 @@ def _unread(
     Args:
         fd (int): the open file.
         size (int): its size when opened.
-        literals (list[bytes]): the bytes searched for.
-        ignore_case (bool): whether case is ignored.
+        groups (disk_search._Groups): the alternative groups of literals.
         keep (int): the most bytes worth returning.
         stop (threading.Event): set when the search is abandoned.
     """
@@ -107,15 +118,21 @@ async def test_a_search_names_every_file_that_may_hold_the_text(tmp_path):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "text, ignore_case",
-    [("", False), ("é", True), ("a\tb", True)],
-)
-async def test_a_text_the_search_cannot_derive_reads_every_file(
-    tmp_path, text, ignore_case
+async def test_search_without_a_requirement_declines_before_reading(
+    tmp_path, monkeypatch
 ):
     _tree(tmp_path)
-    assert await _named(tmp_path, text, ignore_case) is None
+    monkeypatch.setattr(disk_search, "_holds", _unread)
+    assert (
+        await search_files(
+            DiskAccessor(tmp_path),
+            PathSpec.from_str_path("/src"),
+            FileSearchQuery(None),
+            0,
+            -1,
+        )
+        is None
+    )
 
 
 @pytest.mark.asyncio
@@ -125,7 +142,7 @@ async def test_a_scope_that_is_no_folder_reads_every_file(tmp_path, scope):
     found = await search_files(
         DiskAccessor(tmp_path),
         PathSpec.from_str_path(scope),
-        FileSearchQuery(("NEEDLE",), whole_word=False, ignore_case=False),
+        FileSearchQuery(Substring("NEEDLE")),
         0,
         -1,
     )
@@ -141,18 +158,46 @@ async def test_a_case_sensitive_text_is_searched_as_utf8(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_a_caseless_search_folds_the_letters_that_reach_ascii(tmp_path):
-    (tmp_path / "src").mkdir()
-    match = "diſK preſſure".encode()
-    for cut in (13, 15, 17):
-        (tmp_path / "src" / f"f{cut}").write_bytes(
-            b"." * (CHUNK - cut) + match + b"\n"
-        )
-    (tmp_path / "src" / "miss").write_bytes(b"disk pres sure\n")
-    assert await _named(tmp_path, "Disk Pressure", ignore_case=True) == [
-        "/src/f13",
-        "/src/f15",
-        "/src/f17",
+async def test_folded_substring_compares_only_ascii_letters(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "mixed").write_bytes("É\tSa".encode())
+    (src / "lower").write_bytes("é\tsa".encode())
+    (src / "long-s").write_bytes("É\tſa".encode())
+    assert await _named(tmp_path, "É\tSA", ignore_case=True) == ["/src/mixed"]
+
+
+@pytest.mark.asyncio
+async def test_groups_match_in_any_order_and_across_reads(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "split").write_bytes(b"Prefix" + b"." * (CHUNK - 8) + b"sUfFiX")
+    (src / "reversed").write_bytes(b"suffix Prefix")
+    (src / "first-only").write_bytes(b"Prefix")
+    (src / "second-only").write_bytes(b"other SUFFIX")
+    (src / "wrong-case").write_bytes(b"prefix suffix")
+    (src / "alternate").write_bytes(b"Alternate")
+    (src / "wide").write_bytes("Suffix".encode("utf-16"))
+    found = await search_files(
+        DiskAccessor(tmp_path),
+        PathSpec.from_str_path("/src"),
+        FileSearchQuery(
+            AnyOf(
+                (
+                    AllOf((Substring("Prefix"), FoldedSubstring("Suffix"))),
+                    Substring("Alternate"),
+                )
+            )
+        ),
+        0,
+        -1,
+    )
+    assert found is not None
+    assert sorted([entry.path.virtual async for entry in found]) == [
+        "/src/alternate",
+        "/src/reversed",
+        "/src/split",
+        "/src/wide",
     ]
 
 
@@ -194,7 +239,7 @@ def test_a_file_grown_past_its_opened_size_is_left_to_the_walk(
     try:
         monkeypatch.setattr(os, "read", counting)
         found = disk_search._holds(
-            fd, 10, [b"absent"], False, 1 << 30, threading.Event()
+            fd, 10, (((b"absent", False),),), 1 << 30, threading.Event()
         )
     finally:
         monkeypatch.undo()
@@ -213,9 +258,7 @@ def test_a_large_file_reaching_a_nul_before_a_match_is_left_to_the_walk(
     fd = os.open(path, os.O_RDONLY)
     try:
         assert (
-            disk_search._holds(
-                fd, size, [b"NEEDLE"], False, 0, threading.Event()
-            )
+            disk_search._holds(fd, size, _NEEDLE_GROUPS, 0, threading.Event())
             == found
         )
     finally:
@@ -242,8 +285,8 @@ def test_a_scan_told_to_stop_answers_nothing(tmp_path):
         disk_search._scan(
             DiskAccessor(tmp_path),
             PathSpec.from_str_path("/src"),
-            [b"NEEDLE"],
-            FileSearchQuery(("NEEDLE",), whole_word=False, ignore_case=False),
+            _NEEDLE_GROUPS,
+            FileSearchQuery(Substring("NEEDLE")),
             -1,
             0,
             stop,
@@ -264,20 +307,19 @@ def test_only_files_that_fit_the_room_left_keep_their_bytes(
     def recording(
         fd: int,
         size: int,
-        literals: list[bytes],
-        ignore_case: bool,
+        groups: disk_search._Groups,
         keep: int,
         stop: threading.Event,
     ) -> tuple[bool, bytes | None]:
         handed.append(keep)
-        return holds(fd, size, literals, ignore_case, keep, stop)
+        return holds(fd, size, groups, keep, stop)
 
     monkeypatch.setattr(disk_search, "_holds", recording)
     found = disk_search._scan(
         DiskAccessor(tmp_path),
         PathSpec.from_str_path("/src"),
-        [b"NEEDLE"],
-        FileSearchQuery(("NEEDLE",), whole_word=False, ignore_case=False),
+        _NEEDLE_GROUPS,
+        FileSearchQuery(Substring("NEEDLE")),
         -1,
         3 * CHUNK,
         threading.Event(),
@@ -295,8 +337,8 @@ def test_a_file_that_does_not_match_leaves_its_room_to_the_next(tmp_path):
     found = disk_search._scan(
         DiskAccessor(tmp_path),
         PathSpec.from_str_path("/src"),
-        [b"NEEDLE"],
-        FileSearchQuery(("NEEDLE",), whole_word=False, ignore_case=False),
+        _NEEDLE_GROUPS,
+        FileSearchQuery(Substring("NEEDLE")),
         -1,
         100,
         threading.Event(),
@@ -351,8 +393,8 @@ def test_a_count_told_to_stop_takes_no_further_entry(tmp_path, monkeypatch):
         disk_search._scan(
             DiskAccessor(tmp_path),
             PathSpec.from_str_path("/src"),
-            [b"NEEDLE"],
-            FileSearchQuery(("NEEDLE",), whole_word=False, ignore_case=False),
+            _NEEDLE_GROUPS,
+            FileSearchQuery(Substring("NEEDLE")),
             10,
             0,
             stop,
@@ -390,8 +432,8 @@ def test_a_scan_told_to_stop_mid_walk_enters_no_further_folder(
         disk_search._scan(
             DiskAccessor(tmp_path),
             PathSpec.from_str_path("/src"),
-            [b"NEEDLE"],
-            FileSearchQuery(("NEEDLE",), whole_word=False, ignore_case=False),
+            _NEEDLE_GROUPS,
+            FileSearchQuery(Substring("NEEDLE")),
             limit,
             0,
             stop,
@@ -437,9 +479,7 @@ async def test_size_limit_skips_body_reads_but_keeps_ignore_files(
         DiskAccessor(tmp_path),
         PathSpec.from_str_path("/src"),
         FileSearchQuery(
-            ("NEEDLE",),
-            whole_word=False,
-            ignore_case=False,
+            Substring("NEEDLE"),
             should_search_file=lambda key: key != "excluded",
             max_filesize=limit,
         ),
@@ -471,13 +511,12 @@ async def test_entries_the_walk_never_searches_are_left_out_unread(
     def refusing(
         fd: int,
         size: int,
-        literals: list[bytes],
-        ignore_case: bool,
+        groups: disk_search._Groups,
         keep: int,
         stop: threading.Event,
     ) -> tuple[bool, bytes | None]:
         assert size != 7777, "a file the walk never searches was read"
-        return holds(fd, size, literals, ignore_case, keep, stop)
+        return holds(fd, size, groups, keep, stop)
 
     monkeypatch.setattr(disk_search, "_holds", refusing)
     asked: list[tuple[str, bool]] = []
@@ -492,9 +531,7 @@ async def test_entries_the_walk_never_searches_are_left_out_unread(
         DiskAccessor(tmp_path),
         PathSpec.from_str_path("/src"),
         FileSearchQuery(
-            ("NEEDLE",),
-            whole_word=False,
-            ignore_case=False,
+            Substring("NEEDLE"),
             should_search_file=lambda key: admits(key, False),
             should_enter_directory=lambda key: admits(key, True),
         ),
@@ -566,8 +603,7 @@ async def test_a_folder_swapped_for_a_link_mid_search_is_refused(
     def swapping(
         fd: int,
         size: int,
-        literals: list[bytes],
-        ignore_case: bool,
+        groups: disk_search._Groups,
         keep: int,
         stop: threading.Event,
     ) -> tuple[bool, bytes | None]:
@@ -575,7 +611,7 @@ async def test_a_folder_swapped_for_a_link_mid_search_is_refused(
         if not sub.is_symlink():
             sub.rename(root / "src" / "moved")
             sub.symlink_to(elsewhere)
-        return holds(fd, size, literals, ignore_case, keep, stop)
+        return holds(fd, size, groups, keep, stop)
 
     monkeypatch.setattr(disk_search, "_holds", swapping)
     assert await _named(root, "NEEDLE") is None
@@ -597,13 +633,12 @@ async def test_hidden_entries_and_folders_holding_ignore_files_are_left_unread(
     def refusing(
         fd: int,
         size: int,
-        literals: list[bytes],
-        ignore_case: bool,
+        groups: disk_search._Groups,
         keep: int,
         stop: threading.Event,
     ) -> tuple[bool, bytes | None]:
         assert size != 7777, "a hidden or ignored file was read"
-        return holds(fd, size, literals, ignore_case, keep, stop)
+        return holds(fd, size, groups, keep, stop)
 
     monkeypatch.setattr(disk_search, "_holds", refusing)
     assert await _named(tmp_path, "NEEDLE") == [
@@ -630,12 +665,12 @@ async def test_grouped_search_keeps_small_bytes_with_stats_and_markers(
     accessor = DiskAccessor(tmp_path)
 
     async def search(
-        inline_bytes: int, texts: tuple[str, ...] = ("NEEDLE",)
+        inline_bytes: int, requires: Requirement = Substring("NEEDLE")
     ) -> dict[str, FileEntry]:
         found = await search_files(
             accessor,
             PathSpec.from_str_path("/src"),
-            FileSearchQuery(texts, whole_word=False, ignore_case=False),
+            FileSearchQuery(requires),
             inline_bytes,
             -1,
         )
@@ -667,4 +702,6 @@ async def test_grouped_search_keeps_small_bytes_with_stats_and_markers(
     small = await search(100)
     assert small["/src/a.txt"].content == b"one NEEDLE here"
     assert small["/src/edge"].content is None
-    assert "/src/miss" in await search(100, ("NEEDLE", "other"))
+    assert "/src/miss" in await search(
+        100, AnyOf((Substring("NEEDLE"), Substring("other")))
+    )

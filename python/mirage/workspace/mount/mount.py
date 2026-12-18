@@ -2891,9 +2891,7 @@ class MountEntry:
             kwargs = kwargs.copy()
             admits = kwargs.pop("admits", None)
             query = FileSearchQuery(
-                texts=kwargs.pop("texts"),
-                whole_word=kwargs.pop("whole_word", False),
-                ignore_case=kwargs.pop("ignore_case", False),
+                requires=kwargs.pop("requires"),
                 should_search_file=lambda key: (
                     admits is None or admits(key, False)
                 ),

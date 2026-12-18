@@ -65,6 +65,7 @@ from mirage.types import (
     FileType,
     PathSpec,
     ReadStreamFn,
+    Requirement,
     SearchFilter,
 )
 from mirage.utils.encoding import bom_of
@@ -653,6 +654,7 @@ async def _search_batches(
     links: LinkView | None,
     terms: SearchTerms,
     *,
+    requires: Requirement | None,
     prune_scopes: set[str],
     redirected: bool,
     admits: Callable[[PathSpec], Callable[[str, bool], bool]],
@@ -669,9 +671,7 @@ async def _search_batches(
     for scope in scopes.values():
         batch = await files.search_files(
             scope,
-            texts=terms.texts,
-            whole_word=terms.whole_word,
-            ignore_case=terms.ignore_case,
+            requires=requires,
             inline_bytes=allowance,
             prune=scope.virtual in prune_scopes and not terms.reads_binary,
             admits=admits(scope),
@@ -959,6 +959,7 @@ async def search_inputs(
             dirs,
             links,
             terms,
+            requires=hints.requires if hints is not None else None,
             prune_scopes=prune_scopes,
             redirected=redirected,
             admits=partial(

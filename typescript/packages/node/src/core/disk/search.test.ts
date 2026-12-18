@@ -19,7 +19,7 @@ import type * as Fs from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { FileEntry, FileSearchQuery } from '@struktoai/mirage-core/types'
+import type { FileEntry, FileSearchQuery, Requirement } from '@struktoai/mirage-core/types'
 import { DiskAccessor } from '../../accessor/disk.ts'
 import { spec, tmpRoot } from '../../../tests/test-utils.ts'
 import { CHUNK, MAX_CANDIDATES, searchFiles } from './search.ts'
@@ -27,9 +27,7 @@ import { stat } from './stat.ts'
 
 function query(options: Partial<FileSearchQuery> = {}): FileSearchQuery {
   return {
-    texts: ['NEEDLE'],
-    wholeWord: false,
-    ignoreCase: false,
+    requires: { kind: 'substring', text: 'NEEDLE' },
     shouldSearchFile: () => true,
     shouldEnterDirectory: () => true,
     ...options,
@@ -75,7 +73,14 @@ async function named(
   { ignoreCase = false, limit = -1, width = 8 } = {},
 ): Promise<string[] | null> {
   return paths(
-    await searchFiles(on, spec('/src'), query({ texts: [text], ignoreCase }), 0, limit, width),
+    await searchFiles(
+      on,
+      spec('/src'),
+      query({ requires: { kind: ignoreCase ? 'folded-substring' : 'substring', text } }),
+      0,
+      limit,
+      width,
+    ),
   )
 }
 
@@ -91,13 +96,11 @@ describe('core/disk/search', () => {
     ])
   })
 
-  it.each([
-    ['', false],
-    ['é', true],
-    ['a\tb', true],
-  ])('reads every file for a text it cannot derive: %j', async (text, ignoreCase) => {
+  it('declines a search without a requirement', async () => {
     await tree(root)
-    expect(await named(accessor, text, { ignoreCase })).toBeNull()
+    expect(
+      await searchFiles(accessor, spec('/src'), query({ requires: null }), 0, -1, 8),
+    ).toBeNull()
   })
 
   it('searches a case-sensitive text as UTF-8', async () => {
@@ -107,20 +110,44 @@ describe('core/disk/search', () => {
     expect(await named(accessor, 'Müller\tz')).toEqual(['/src/de'])
   })
 
-  it('folds the letters that reach ASCII when case is ignored', async () => {
-    await mkdir(join(root, 'src'))
-    const match = Buffer.from('diſK preſſure')
-    for (const cut of [13, 15, 17]) {
-      await writeFile(
-        join(root, 'src', `f${String(cut)}`),
-        Buffer.concat([Buffer.alloc(CHUNK - cut, '.'), match, Buffer.from('\n')]),
-      )
+  it('folds only ASCII letters', async () => {
+    const src = join(root, 'src')
+    await mkdir(src)
+    await writeFile(join(src, 'mixed'), 'É\tSa')
+    await writeFile(join(src, 'lower'), 'é\tsa')
+    await writeFile(join(src, 'long-s'), 'É\tſa')
+    expect(await named(accessor, 'É\tSA', { ignoreCase: true })).toEqual(['/src/mixed'])
+  })
+
+  it('matches groups in any order and across reads', async () => {
+    const src = join(root, 'src')
+    await mkdir(src)
+    await writeFile(join(src, 'split'), 'Prefix' + '.'.repeat(CHUNK - 8) + 'sUfFiX')
+    await writeFile(join(src, 'reversed'), 'suffix Prefix')
+    await writeFile(join(src, 'first-only'), 'Prefix')
+    await writeFile(join(src, 'second-only'), 'other SUFFIX')
+    await writeFile(join(src, 'wrong-case'), 'prefix suffix')
+    await writeFile(join(src, 'alternate'), 'Alternate')
+    await writeFile(join(src, 'wide'), Buffer.from('﻿Suffix', 'utf16le'))
+    const requires: Requirement = {
+      kind: 'any-of',
+      parts: [
+        {
+          kind: 'all-of',
+          parts: [
+            { kind: 'substring', text: 'Prefix' },
+            { kind: 'folded-substring', text: 'Suffix' },
+          ],
+        },
+        { kind: 'substring', text: 'Alternate' },
+      ],
     }
-    await writeFile(join(root, 'src', 'miss'), 'disk pres sure\n')
-    expect(await named(accessor, 'Disk Pressure', { ignoreCase: true })).toEqual([
-      '/src/f13',
-      '/src/f15',
-      '/src/f17',
+    const found = await searchFiles(accessor, spec('/src'), query({ requires }), 0, -1, 8)
+    expect(await paths(found)).toEqual([
+      '/src/alternate',
+      '/src/reversed',
+      '/src/split',
+      '/src/wide',
     ])
   })
 
@@ -543,9 +570,16 @@ describe('core/disk/search', () => {
     await writeFile(join(src, 'deep', '.ignore'), '')
     const search = async (
       inlineBytes: number,
-      texts: string[] = ['NEEDLE'],
+      requires: Requirement = { kind: 'substring', text: 'NEEDLE' },
     ): Promise<Map<string, FileEntry>> => {
-      const found = await searchFiles(accessor, spec('/src'), query({ texts }), inlineBytes, -1, 8)
+      const found = await searchFiles(
+        accessor,
+        spec('/src'),
+        query({ requires }),
+        inlineBytes,
+        -1,
+        8,
+      )
       if (found === null) throw new Error('the grouped search declined')
       const entries = new Map<string, FileEntry>()
       for await (const entry of found) entries.set(entry.path.virtual, entry)
@@ -579,7 +613,17 @@ describe('core/disk/search', () => {
     const small = await search(100)
     expect(small.get('/src/a.txt')?.content).toEqual(new TextEncoder().encode('one NEEDLE here'))
     expect(small.get('/src/edge')?.content).toBeUndefined()
-    expect((await search(100, ['NEEDLE', 'other'])).has('/src/miss')).toBe(true)
+    expect(
+      (
+        await search(100, {
+          kind: 'any-of',
+          parts: [
+            { kind: 'substring', text: 'NEEDLE' },
+            { kind: 'substring', text: 'other' },
+          ],
+        })
+      ).has('/src/miss'),
+    ).toBe(true)
   })
 
   it('leaves the room a file that does not match took to the next', async () => {

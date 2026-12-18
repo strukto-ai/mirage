@@ -3094,6 +3094,7 @@ impl Rg {
             None
         };
         SearchMetadata::for_index(grouped, legacy, unicode_word)
+            .with_requirements(self.program.requires.clone(), config.unicode)
     }
 
     fn search_busy(&self) -> bool {
@@ -3654,10 +3655,59 @@ mod tests {
         serde_json::from_slice(&out).unwrap()
     }
 
+    fn legacy_metadata(config: Value) -> Value {
+        let mut hints = metadata(config);
+        hints.as_object_mut().unwrap().remove("requires");
+        hints
+    }
+
+    #[test]
+    fn rg_compiles_requirements_before_reducing_the_match_to_prefix_hints() {
+        let hints = metadata(json!({"pattern":"needle|filler.zzz\nthird"}));
+        assert_eq!(
+            hints["requires"],
+            json!({
+                "kind":"any-of", "parts":[
+                    {"kind":"substring", "text":"needle"},
+                    {"kind":"all-of", "parts":[
+                        {"kind":"substring", "text":"filler"},
+                        {"kind":"substring", "text":"zzz"}
+                    ]},
+                    {"kind":"substring", "text":"third"}
+                ]
+            })
+        );
+        assert_eq!(
+            hints["legacy"]["texts"],
+            json!(["needle", "filler", "third"])
+        );
+    }
+
+    #[test]
+    fn rg_compiles_scoped_ascii_folds_and_weakens_unproved_branches() {
+        let hints = metadata(json!({"pattern":"(?-i:needle)|(?i:filler)"}));
+        assert_eq!(
+            hints["requires"],
+            json!({"kind":"any-of", "parts":[
+                {"kind":"substring", "text":"needle"},
+                {"kind":"folded-substring", "text":"filler"}
+            ]})
+        );
+        assert!(
+            metadata(json!({"pattern":r"needle|\d+"}))
+                .get("requires")
+                .is_none()
+        );
+        assert_eq!(
+            metadata(json!({"pattern":r"(needle|\d+).*tail"}))["requires"],
+            json!({"kind":"substring", "text":"tail"})
+        );
+    }
+
     #[test]
     fn rg_hints_keep_caseless_literals_and_safe_legacy_alternatives() {
         let mut config = json!({"pattern": "kit|signed|kit", "smart_case": true});
-        let hints = metadata(config.clone());
+        let hints = legacy_metadata(config.clone());
         assert_eq!(
             hints["grouped"],
             json!({"texts": ["kit", "signed"], "whole_word": false, "ignore_case": true})
@@ -3668,7 +3718,7 @@ mod tests {
         );
         config["pattern"] = json!("Needles");
         assert_eq!(
-            metadata(config.clone()),
+            legacy_metadata(config.clone()),
             json!({
                 "grouped": null,
                 "legacy": {"texts": ["Needles"], "whole_word": false, "ignore_case": false}
@@ -3677,17 +3727,17 @@ mod tests {
         config["pattern"] = json!("kit|signed\nkit|signed");
         config["fixed_string"] = json!(true);
         assert_eq!(
-            metadata(config)["grouped"],
+            legacy_metadata(config)["grouped"],
             json!({"texts": ["kit|signed"], "whole_word": false, "ignore_case": true})
         );
     }
 
     #[test]
     fn rg_does_not_send_multiline_literals_to_a_line_index() {
-        let hints = metadata(json!({"pattern": r"ada here\nnothing", "multiline": true}));
+        let hints = legacy_metadata(json!({"pattern": r"ada here\nnothing", "multiline": true}));
         assert_eq!(hints, json!({"grouped": null, "legacy": null}));
 
-        let hints = metadata(json!({
+        let hints = legacy_metadata(json!({
             "pattern": r"alpha.*water\nfall|bravo.*water\nfall",
             "multiline": true
         }));
@@ -3697,12 +3747,13 @@ mod tests {
     #[test]
     fn rg_keeps_word_lookups_safe_for_both_indexes() {
         for engine in ["default", "pcre2"] {
-            let hints = metadata(json!({"pattern":"foo-", "whole_word":true, "engine":engine}));
+            let hints =
+                legacy_metadata(json!({"pattern":"foo-", "whole_word":true, "engine":engine}));
             for query in ["grouped", "legacy"] {
                 assert_ne!(hints[query]["whole_word"], true);
             }
             assert_eq!(
-                metadata(
+                legacy_metadata(
                     json!({"pattern":"Go", "whole_word":true, "unicode":false, "engine":engine})
                 ),
                 json!({"grouped":null, "legacy":null})
@@ -3719,32 +3770,32 @@ mod tests {
             r"query\|other",
             "(?i)query",
         ] {
-            let hints = metadata(json!({"pattern": pattern, "ignore_case": true}));
+            let hints = legacy_metadata(json!({"pattern": pattern, "ignore_case": true}));
             assert_eq!(hints["grouped"], Value::Null, "{pattern}");
         }
         assert_eq!(
-            metadata(json!({"pattern": "NEEDLE", "whole_word": true, "unicode": false})),
+            legacy_metadata(json!({"pattern": "NEEDLE", "whole_word": true, "unicode": false})),
             json!({
                 "grouped": null,
                 "legacy": {"texts": ["NEEDLE"], "whole_word": false, "ignore_case": false}
             })
         );
         assert_eq!(
-            metadata(json!({"pattern": "Go", "engine": "pcre2", "whole_word": true})),
+            legacy_metadata(json!({"pattern": "Go", "engine": "pcre2", "whole_word": true})),
             json!({
                 "grouped": null,
                 "legacy": {"texts": ["Go"], "whole_word": true, "ignore_case": false}
             })
         );
         assert_eq!(
-            metadata(json!({"pattern": "kit", "engine": "pcre2", "ignore_case": true})),
+            legacy_metadata(json!({"pattern": "kit", "engine": "pcre2", "ignore_case": true})),
             json!({
                 "grouped": {"texts": ["kit"], "whole_word": false, "ignore_case": true},
                 "legacy": null
             })
         );
         assert_eq!(
-            metadata(json!({"pattern": "NEEDLE", "never_match": true})),
+            legacy_metadata(json!({"pattern": "NEEDLE", "never_match": true})),
             json!({"grouped": null, "legacy": null})
         );
     }
@@ -3759,7 +3810,7 @@ mod tests {
             ("x.reconciliation.y.zed", vec!["reconciliation"]),
             ("no.東京", vec!["東京"]),
         ] {
-            let hints = metadata(json!({"pattern": pattern}));
+            let hints = legacy_metadata(json!({"pattern": pattern}));
             assert_eq!(
                 hints,
                 json!({
@@ -3770,21 +3821,21 @@ mod tests {
             );
         }
         assert_eq!(
-            metadata(json!({"pattern": "no.show|needle", "whole_word": true})),
+            legacy_metadata(json!({"pattern": "no.show|needle", "whole_word": true})),
             json!({
                 "grouped": null,
                 "legacy": {"texts": ["show", "needle"], "ignore_case": false, "whole_word": false}
             })
         );
         assert_eq!(
-            metadata(json!({"pattern": "no.show|needle", "ignore_case": true})),
+            legacy_metadata(json!({"pattern": "no.show|needle", "ignore_case": true})),
             json!({
                 "grouped": null,
                 "legacy": {"texts": ["how", "needle"], "ignore_case": true, "whole_word": false}
             })
         );
         assert_eq!(
-            metadata(json!({"pattern": "prefix.muchlongersuffix"})),
+            legacy_metadata(json!({"pattern": "prefix.muchlongersuffix"})),
             json!({
                 "grouped": null,
                 "legacy": {"texts": ["prefix"], "ignore_case": false, "whole_word": false}
@@ -3804,17 +3855,17 @@ mod tests {
             json!({"pattern": "no.show|needle.xy", "null_data": true}),
         ] {
             assert_eq!(
-                metadata(config.clone()),
+                legacy_metadata(config.clone()),
                 json!({"grouped": null, "legacy": null}),
                 "{config}"
             );
         }
         assert_eq!(
-            metadata(json!({"pattern": "no.show|needle", "multiline": true}))["legacy"],
+            legacy_metadata(json!({"pattern": "no.show|needle", "multiline": true}))["legacy"],
             json!({"texts": ["show", "needle"], "ignore_case": false, "whole_word": false})
         );
         assert_eq!(
-            metadata(json!({"pattern": "no.show|needle", "engine": "pcre2"}))["grouped"],
+            legacy_metadata(json!({"pattern": "no.show|needle", "engine": "pcre2"}))["grouped"],
             Value::Null
         );
     }

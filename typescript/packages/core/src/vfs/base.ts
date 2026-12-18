@@ -555,9 +555,8 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * candidates are checked by the command. Throw on failure.
    *
    * @param scope directory on this mount. Use mountedPath(scope, '/' + key).
-   * @param query match any of the alternative literals in `texts`. With
-   *   `ignoreCase`, include all Unicode simple case variants (including ſ for
-   *   s and K for k) or decline. `wholeWord` requests whole-word matches.
+   * @param query use `requires` to rule out files. A missing requirement
+   *   permits every file.
    *   Path checks take keys relative to the scope. Keep `.git`, `.gitignore`,
    *   `.ignore` and `.rgignore` regardless of the checks.
    * @param controls aggregate inline byte budget, signal and requested metadata.

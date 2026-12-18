@@ -82,7 +82,7 @@ function hit(
 
 async function search(ws: Workspace, scope: string): Promise<FileBatch> {
   const batch = await ws.dispatch('search_files', scope, [], {
-    texts: ['apple'],
+    requires: { kind: 'substring', text: 'apple' },
     inline_bytes: 1024,
     prune: true,
   })
@@ -504,7 +504,9 @@ it('handles unsupported mounts and surfaces backend bugs', async () => {
   try {
     await expect(ws.dispatch('read_many', '/other/a')).resolves.toBeNull()
     await expect(
-      ws.dispatch('search_files', '/other/a', [], { texts: ['apple'] }),
+      ws.dispatch('search_files', '/other/a', [], {
+        requires: { kind: 'substring', text: 'apple' },
+      }),
     ).resolves.toBeNull()
     await expect(ws.dispatch('read_many', '/db/bad')).rejects.toThrow('invalid batch')
   } finally {

@@ -26,14 +26,20 @@ from mirage.cache.index.store import IndexCacheStore
 from mirage.errors.fs import enoent
 from mirage.rs.stream import OpenStream
 from mirage.types import (
+    AllOf,
+    AnyOf,
     FileEntry,
     FileSearchQuery,
     FileStat,
     FileType,
+    FoldedSubstring,
     Limit,
     PathSpec,
+    Requirement,
+    Substring,
 )
 from mirage.utils.clock import ManualClock
+from mirage.utils.file_search import literal_groups
 from mirage.utils.key_prefix import mounted_path, normalize
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.types import FileSearchControls
@@ -48,6 +54,17 @@ FIXTURE = json.loads(
     ).read_text()
 )
 CASES = FIXTURE["commands"]
+FOLDED_TRANSCRIPT = AllOf((FoldedSubstring("tran"), FoldedSubstring("cript")))
+FOLDED_RECONCILIATION = FoldedSubstring("reconciliation")
+REQUIREMENTS = {
+    "rg": AnyOf((FOLDED_TRANSCRIPT, FOLDED_RECONCILIATION)),
+    "grep": FoldedSubstring("transcript"),
+    "grepAlternatives": AnyOf(
+        (FoldedSubstring("transcript"), FOLDED_RECONCILIATION)
+    ),
+    "column": Substring("transcript"),
+    "word": FOLDED_TRANSCRIPT,
+}
 DIRECTORIES = {
     "": FileStat(name="/", type=FileType.DIRECTORY),
     "child": FileStat(name="child", type=FileType.DIRECTORY),
@@ -58,8 +75,13 @@ def _file_stat(key: str, size: int | None) -> FileStat:
     return FileStat(name=key.rsplit("/", 1)[-1], type=FileType.FILE, size=size)
 
 
-def _fts_query(texts: tuple[str, ...]) -> str:
-    return " OR ".join('"' + text.replace('"', '""') + '"' for text in texts)
+def _fts_query(groups: tuple[tuple[str, ...], ...]) -> str:
+    return " OR ".join(
+        "("
+        + " AND ".join('"' + text.replace('"', '""') + '"' for text in group)
+        + ")"
+        for group in groups
+    )
 
 
 class SQLiteVFS(BaseVFS):
@@ -169,7 +191,7 @@ class IndexedSQLiteVFS(SQLiteVFS):
         self.fail = fail
         self.inline_cap = inline_cap
         self.metadata = metadata
-        self.searches: list[tuple[str, tuple[str, ...], bool, bool]] = []
+        self.searches: list[tuple[str, Requirement | None]] = []
         self.legacy: list[str] = []
         self.yielded: list[str] = []
         self.active_cursors = 0
@@ -181,21 +203,25 @@ class IndexedSQLiteVFS(SQLiteVFS):
         *,
         controls: FileSearchControls,
     ) -> AsyncIterator[FileEntry] | None:
-        texts = query.texts
-        self.searches.append(
-            (scope.virtual, texts, query.ignore_case, query.whole_word)
+        self.searches.append((scope.virtual, query.requires))
+        groups = literal_groups(query.requires)
+        if self.decline or groups is None:
+            return None
+        indexable = tuple(
+            tuple(leaf.text for leaf in group if len(leaf.text) >= 3)
+            for group in groups
         )
-        if self.decline or any(len(text) < 3 for text in texts):
+        if any(not group for group in indexable):
             return None
         remaining = (
             controls.inline_bytes
             if self.inline_cap is None
             else min(controls.inline_bytes, self.inline_cap)
         )
-        return self._candidates(scope, texts, remaining)
+        return self._candidates(scope, _fts_query(indexable), remaining)
 
     async def _candidates(
-        self, scope: PathSpec, texts: tuple[str, ...], remaining: int
+        self, scope: PathSpec, match: str, remaining: int
     ) -> AsyncIterator[FileEntry]:
         self.active_cursors += 1
         try:
@@ -203,7 +229,7 @@ class IndexedSQLiteVFS(SQLiteVFS):
                 self.select(
                     FIXTURE["rankSql"],
                     remaining,
-                    _fts_query(texts),
+                    match,
                     normalize(scope.vfs_path),
                 )
             ) as cursor:
@@ -253,7 +279,7 @@ class IndexedSQLiteVFS(SQLiteVFS):
             self.select(
                 FIXTURE["rankSql"],
                 0,
-                _fts_query((text,)),
+                _fts_query(((text,),)),
                 normalize(path.vfs_path),
             )
         ) as cursor:
@@ -311,14 +337,7 @@ async def test_grouped_search_matches_the_shell_with_one_select(
     assert {
         line.split(":", 1)[0] for line in stdout.splitlines()
     } == expected_paths
-    [(scope, terms, ignore_case, whole_word)] = db.searches
-    assert scope == "/db" and ignore_case == (name != "column")
-    assert whole_word == (name in {"column", "word"})
-    assert terms == (
-        ("transcript", "reconciliation")
-        if name in {"rg", "grepAlternatives"}
-        else ("transcript",)
-    )
+    assert db.searches == [("/db", REQUIREMENTS[name])]
     assert db.selects == [FIXTURE["rankSql"]]
     assert not db.listings and not db.reads and not db.legacy
     assert set(db.stats) <= {""}
@@ -390,15 +409,31 @@ async def test_search_limit_keeps_explicit_walk_bounds(override: bool) -> None:
             await workspace.close()
 
 
-@pytest.mark.parametrize("command, texts", FIXTURE["literals"])
-async def test_grouped_rg_uses_complete_literals(
-    command: str, texts: list[str]
+@pytest.mark.parametrize(
+    ("case", "requires"),
+    zip(
+        FIXTURE["literals"],
+        (
+            FoldedSubstring("needle"),
+            FoldedSubstring("itten"),
+            FOLDED_TRANSCRIPT,
+            AnyOf(
+                (FOLDED_TRANSCRIPT, FOLDED_RECONCILIATION, FOLDED_TRANSCRIPT)
+            ),
+            AllOf((FoldedSubstring("next|relea"), FoldedSubstring("e"))),
+        ),
+        strict=True,
+    ),
+)
+async def test_grouped_rg_uses_safe_literal_requirements(
+    case: tuple[str, list[str]], requires: Requirement
 ) -> None:
+    command, _ = case
     db = IndexedSQLiteVFS()
     result = await _shell(db, command)
     assert result == await _shell(SQLiteVFS(), command)
     assert result[0] and result[2] == 0
-    assert db.searches == [("/db", tuple(texts), True, False)]
+    assert db.searches == [("/db", requires)]
     assert db.selects == [FIXTURE["rankSql"]]
     assert not db.legacy and not db.listings and not db.reads
 
@@ -412,12 +447,15 @@ def _seed_regex_documents(vfs: SQLiteVFS) -> None:
 
 
 @pytest.mark.parametrize(
-    "command,texts,ignore_case,stdout,code,reads", FIXTURE["regexCases"]
+    ("command", "dispatched", "stdout", "code", "reads"),
+    [
+        (command, texts is not None, stdout, code, reads)
+        for command, texts, _, stdout, code, reads in FIXTURE["regexCases"]
+    ],
 )
 async def test_grouped_regex_fragments_match_the_same_scan(
     command: str,
-    texts: list[str] | None,
-    ignore_case: bool,
+    dispatched: bool,
     stdout: str,
     code: int,
     reads: list[str],
@@ -430,10 +468,18 @@ async def test_grouped_regex_fragments_match_the_same_scan(
     assert result == await _shell(ordinary, command)
     assert result == (stdout, "", code)
     assert not indexed.legacy
-    if texts is None:
+    if not dispatched:
         assert not indexed.searches and indexed.listings
     else:
-        assert indexed.searches == [("/db", tuple(texts), ignore_case, False)]
+        [(scope, requires)] = indexed.searches
+        assert scope == "/db" and requires is not None
+        if command == "rg --sort path -c 'no.show|needle.xy' /db":
+            assert requires == AnyOf(
+                (
+                    AllOf((Substring("no"), Substring("show"))),
+                    AllOf((Substring("needle"), Substring("xy"))),
+                )
+            )
         assert indexed.selects.count(FIXTURE["rankSql"]) == 1
         assert not indexed.listings
         assert indexed.reads == reads
@@ -444,7 +490,17 @@ async def test_declined_regex_search_narrows_through_legacy_index() -> None:
     _seed_regex_documents(db)
     command, texts, _, stdout, code, _ = FIXTURE["regexCases"][0]
     assert await _shell(db, command) == (stdout, "", code)
-    assert db.searches == [("/db", tuple(texts), False, False)]
+    assert db.searches == [
+        (
+            "/db",
+            AnyOf(
+                (
+                    AllOf((Substring("no"), Substring("show"))),
+                    Substring("needle"),
+                )
+            ),
+        )
+    ]
     assert db.legacy == texts
     assert sorted(db.reads) == [
         "other",
@@ -461,7 +517,7 @@ async def test_rg_ascii_word_boundary_uses_substrings(pattern: str) -> None:
     db = IndexedSQLiteVFS()
     command = f"rg --no-unicode -wl '{pattern}' /db"
     assert await _shell(db, command) == ("/db/other\n", "", 0)
-    assert db.searches == [("/db", ("NEEDLE",), False, False)]
+    assert db.searches == [("/db", Substring("NEEDLE"))]
     assert not db.listings and not db.reads
 
 
@@ -520,7 +576,7 @@ async def test_rg_text_mode_keeps_misses_without_reading_them(
     assert result[1:] == ("", 0)
     assert db.listings == ["", "child"]
     if use_index:
-        assert db.searches == [("/db", ("Transcript",), False, False)]
+        assert db.searches == [("/db", Substring("Transcript"))]
         # FTS also returns child/b, whose lowercase transcript fails rg.
         assert sorted(db.yielded) == ["a", "child/b", "nul-hit"]
         assert db.reads == ["payload.bin"]
@@ -534,8 +590,7 @@ async def test_decline_falls_back_to_legacy_but_empty_results_do_not() -> None:
     assert await _shell(db, CASES["rg"]) == await _shell(
         SQLiteVFS(), CASES["rg"]
     )
-    [(_, terms, _, _)] = db.searches
-    assert terms == ("transcript", "reconciliation")
+    assert db.searches == [("/db", REQUIREMENTS["rg"])]
     assert db.legacy == ["cript", "reconciliation"]
     assert db.selects.count(FIXTURE["rankSql"]) == len(db.legacy)
 
@@ -588,7 +643,7 @@ async def test_declined_search_keeps_unicode_matches(
 ) -> None:
     db = IndexedSQLiteVFS(decline=True)
     assert await _shell(db, f"rg -il {term} /db") == ("/db/other\n", "", 0)
-    assert db.searches == [("/db", (term,), True, False)]
+    assert db.searches == [("/db", FoldedSubstring(hint))]
     assert db.legacy == [hint]
     assert db.reads == reads
 
@@ -597,7 +652,7 @@ async def test_grep_keeps_unicode_hints_off_the_legacy_index() -> None:
     db = IndexedSQLiteVFS(decline=True)
     result = await _shell(db, "LC_ALL=C.UTF-8 grep -ril kit /db")
     assert result == ("/db/other\n", "", 0)
-    assert db.searches == [("/db", ("kit",), True, False)]
+    assert db.searches == [("/db", FoldedSubstring("it"))]
     assert not db.legacy
     assert db.reads == ["a", "child/b", "other"]
 

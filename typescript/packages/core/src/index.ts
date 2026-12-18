@@ -71,7 +71,16 @@ export {
   VFSName,
   WritePolicy,
 } from './types.ts'
-export type { FileEntry, FileRead, FileSearchQuery, ReadSpec, SearchQuery } from './types.ts'
+export type {
+  FileEntry,
+  FileRead,
+  FileSearchQuery,
+  Leaf,
+  ReadSpec,
+  Requirement,
+  SearchQuery,
+} from './types.ts'
+export { literalGroups } from './utils/file_search.ts'
 export type { FileSearchControls } from './vfs/types.ts'
 export { configureLogging } from './utils/log.ts'
 export type { LogSink } from './utils/log.ts'

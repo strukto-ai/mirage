@@ -29,6 +29,8 @@ pub struct CompiledNfa {
     /// Conservative UTF-8 texts one of which every match contains, for
     /// backend lookup, with whole-word and ASCII-fold flags.
     pub lookup_terms: Option<LiteralTexts>,
+    /// The exact matcher's normalized expression.
+    pub hir: Hir,
     /// Optional acceleration derived from the exact matcher's normalized HIR.
     pub literal_filters: LiteralFilters,
 }
@@ -286,6 +288,7 @@ impl RegexMatcherBuilder {
             non_matching_bytes: chir.non_matching_bytes(),
             lookup_terms,
             literal_filters,
+            hir: chir.into_hir(),
         })
     }
 

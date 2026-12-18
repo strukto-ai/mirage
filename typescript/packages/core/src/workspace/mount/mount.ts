@@ -94,7 +94,7 @@ import {
 import type { OpRecord } from '../../observe/record.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import { NOT_FOUND_STATUS } from '../../shell/constants.ts'
-import type { DirListing } from '../../types.ts'
+import type { DirListing, Requirement } from '../../types.ts'
 import {
   DEFAULT_READ_SPEC,
   FileChangeKind,
@@ -240,7 +240,7 @@ function taken(name: string, kwargs: OpKwargs): void {
     write: ['atomic'],
     mkdir: ['parents'],
     truncate: ['no_create'],
-    search_files: ['texts', 'whole_word', 'ignore_case', 'inline_bytes', 'search_budget', 'admits'],
+    search_files: ['requires', 'inline_bytes', 'search_budget', 'admits'],
     files_containing: ['whole_word', 'ignore_case'],
     lines_containing: ['ignore_case'],
     before_full_walk: ['files'],
@@ -1157,9 +1157,7 @@ export class MountEntry {
             return vfs.searchFiles(
               scope,
               {
-                texts: kw.texts as readonly string[],
-                wholeWord: kw.whole_word === true,
-                ignoreCase: kw.ignore_case === true,
+                requires: kw.requires as Requirement | null,
                 shouldSearchFile: (key) => admits === undefined || admits(key, false),
                 shouldEnterDirectory: (key) => admits === undefined || admits(key, true),
                 ...(maxFilesize === undefined ? {} : { maxFilesize }),
