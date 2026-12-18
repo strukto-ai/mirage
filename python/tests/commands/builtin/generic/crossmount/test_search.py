@@ -743,3 +743,19 @@ async def test_a_search_across_mounts_stats_its_operands_together():
         assert counts[1] == 2
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_operands_that_share_a_path_keep_their_own_stats():
+    # /a/f/../f names /a/f too, but walks through a file: only it fails.
+    ws = Workspace({"/a": RAMVFS(), "/b": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("echo needle > /a/f; echo needle > /b/g")
+        result = await ws.shell("grep -r needle /a/f /a/f/../f /b/g")
+        assert (result.exit_code, result.stdout, result.stderr) == (
+            2,
+            b"/a/f:needle\n/b/g:needle\n",
+            b"grep: /a/f/../f: Not a directory\n",
+        )
+    finally:
+        await ws.close()

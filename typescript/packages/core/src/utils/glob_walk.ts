@@ -577,13 +577,6 @@ export async function expandPattern<A, I>(
   let level = [base]
   for (const [offset, seg] of segments.slice(first).entries()) {
     const nextLevel: string[] = []
-    const matcher = new Glob(
-      globPattern(seg),
-      extglobActive(access),
-      !dotglobActive(access),
-      'shell',
-      signal ?? undefined,
-    )
     const hasPattern = hasGlob(seg, access)
     const literal = unmarkGlobs(seg)
     const fixed =
@@ -603,6 +596,15 @@ export async function expandPattern<A, I>(
             }),
           )
         : new Map<string, FileStat>()
+    // Made after the stats are asked, so a batch that fails leaves no matcher
+    // to close.
+    const matcher = new Glob(
+      globPattern(seg),
+      extglobActive(access),
+      !dotglobActive(access),
+      'shell',
+      signal ?? undefined,
+    )
     const children = async (parent: string): Promise<string[]> => {
       signal?.throwIfAborted()
       try {

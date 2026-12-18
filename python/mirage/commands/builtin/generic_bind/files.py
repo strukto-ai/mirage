@@ -29,7 +29,7 @@ from collections.abc import (
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from itertools import islice, takewhile
+from itertools import takewhile
 from typing import Any, cast
 
 from mirage.commands.builtin.constants import WALK_ROWS
@@ -549,7 +549,9 @@ class ReadAhead:
                     name not in self.specs and (wanted is None or wanted(name))
                 )
             )
-            window = _fetch_window(run, start, width, self._end(run), reads)
+            window, scanned = _fetch_window(
+                run, start, width, self._end(run), reads
+            )
             found = {
                 n: row
                 for n in window
@@ -561,7 +563,7 @@ class ReadAhead:
             run.sent = (
                 start + len(names)
                 if reads is None
-                else _sent_past(run, start, names)
+                else _sent_past(run, start, names, window, scanned)
             )
             while (
                 run.sent < len(run.names)
@@ -763,10 +765,10 @@ def _fetch_window(
     width: int,
     end: int,
     reads: Callable[[str], bool] | None,
-) -> list[str]:
-    """The files of ``run`` from ``start`` a read-ahead fetches: the next
-    ``width`` before ``end``, or with ``reads``, the next ``width`` it
-    names, past the ones the walk passes over unread.
+) -> tuple[list[str], int]:
+    """The files of ``run`` from ``start`` a read-ahead fetches, and where
+    its scan stopped: the next ``width`` before ``end``, or with ``reads``,
+    the next ``width`` it names, past the ones the walk passes over unread.
 
     Args:
         run (_Run): the run read ahead in.
@@ -777,26 +779,37 @@ def _fetch_window(
             listed file; None for every one.
     """
     if reads is None:
-        return run.names[start : min(start + width, end)]
+        stop = min(start + width, end)
+        return run.names[start:stop], stop
     window: list[str] = []
-    for name in islice(run.names, start, end):
-        if len(window) == width:
-            break
+    at = start
+    while at < end and len(window) < width:
+        name = run.names[at]
+        at += 1
         if reads(name):
             window.append(name)
-    return window
+    return window, at
 
 
-def _sent_past(run: _Run, start: int, names: list[str]) -> int:
+def _sent_past(
+    run: _Run, start: int, names: list[str], window: list[str], scanned: int
+) -> int:
     """Where a filtered window leaves ``run.sent``: past the last file it
-    sends, the files the walk passes over unread before it included.
+    sends, the files the walk passes over unread before it included; past
+    the whole scan when it found none to send, so no later read scans them
+    again; and at ``start`` when a batch already fetching, or the room,
+    held back what it found.
 
     Args:
         run (_Run): the run read ahead in.
         start (int): where the window started.
         names (list[str]): the files sent, in run order.
+        window (list[str]): the files the scan found.
+        scanned (int): where the scan stopped.
     """
-    at = run.at(names[-1]) if names else None
+    if not names:
+        return start if window else scanned
+    at = run.at(names[-1])
     return start if at is None else at + 1
 
 

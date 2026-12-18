@@ -15,7 +15,9 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SlackAccessor } from '../../accessor/slack.ts'
 import { ALL_COMMANDS } from '../../policy/builtin/output_cap.ts'
-import { Limit, MountMode } from '../../types.ts'
+import { Limit, MountMode, type PathSpec } from '../../types.ts'
+import { compareCodePoints } from '../../utils/sort.ts'
+import type { Handed } from '../../vfs/types.ts'
 import { SlackVFS } from '../../vfs/slack/slack.ts'
 import { Mount } from '../../workspace/mount/spec.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
@@ -112,8 +114,25 @@ describe('searchMessages', () => {
 
 class SearchSlackVFS extends SlackVFS {
   override readonly name = 'slack'
+  // Days a read-ahead fetches together, which take no getHistoryJsonl.
+  readonly batched: string[] = []
+
   constructor(override readonly accessor: SlackAccessor) {
     super()
+  }
+
+  override batchRead(
+    paths: PathSpec[],
+    limit: number,
+    handed?: readonly Handed[],
+  ): Promise<Map<string, Uint8Array>> {
+    for (const path of paths) {
+      const parts = path.vfsPath.replace(/^\/+|\/+$/g, '').split('/')
+      if (parts.at(-1) === 'chat.jsonl' && parts.length >= 3) {
+        this.batched.push(`${(parts.at(-3) ?? '').split('__').at(-1) ?? ''}/${parts.at(-2) ?? ''}`)
+      }
+    }
+    return super.batchRead(paths, limit, handed)
   }
 }
 
@@ -123,9 +142,10 @@ async function onSlack(line: string, walkLimit = 1000, options: SlackOptions = {
   vi.mocked(getHistoryJsonl).mockClear()
   await workspace.record()
   const limits = { [ALL_COMMANDS]: new Limit({ walkLimit }) }
+  const vfs = new SearchSlackVFS(workspace.accessor(options))
   const ws = new Workspace(
     {
-      '/slack': new Mount(new SearchSlackVFS(workspace.accessor(options)), {
+      '/slack': new Mount(vfs, {
         mode: MountMode.READ,
         commandLimits: limits,
       }),
@@ -134,10 +154,10 @@ async function onSlack(line: string, walkLimit = 1000, options: SlackOptions = {
   )
   try {
     const result = await ws.shell(line)
-    const reads = vi
-      .mocked(getHistoryJsonl)
-      .mock.calls.map(([, channel, day]) => `${channel}/${day}`)
-      .sort()
+    const reads = [
+      ...vi.mocked(getHistoryJsonl).mock.calls.map(([, channel, day]) => `${channel}/${day}`),
+      ...vfs.batched,
+    ].sort(compareCodePoints)
     return [DEC.decode(result.stdout), result.exitCode, reads, await workspace.searches()]
   } finally {
     await ws.close()

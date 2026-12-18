@@ -670,3 +670,19 @@ it('stats the operands of a search across mounts together', async () => {
     await ws.close()
   }
 })
+
+// Twin of test_operands_that_share_a_path_keep_their_own_stats.
+it('keeps the own stat of operands that share a path', async () => {
+  const ws = new Workspace({ '/a': new RAMVFS(), '/b': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('echo needle > /a/f; echo needle > /b/g')
+    const result = await ws.shell('grep -r needle /a/f /a/f/../f /b/g')
+    expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+      2,
+      '/a/f:needle\n/b/g:needle\n',
+      'grep: /a/f/../f: Not a directory\n',
+    ])
+  } finally {
+    await ws.close()
+  }
+})

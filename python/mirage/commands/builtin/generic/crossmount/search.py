@@ -142,9 +142,9 @@ def _admit_grep(
 
 async def _operand_stats(
     paths: list[PathSpec], dispatch: DispatchFn
-) -> dict[str, FileStat | OSError]:
-    """Each operand's own stat, not following a link, asked together, by
-    virtual path: the row, or the error the stat met.
+) -> list[FileStat | OSError]:
+    """Each operand's own stat, not following a link, asked together, in
+    operand order: the row, or the error the stat met.
 
     Args:
         paths (list[PathSpec]): the operands.
@@ -158,11 +158,7 @@ async def _operand_stats(
             return exc
         return cast(FileStat, info)
 
-    answers = await bounded_map(paths, stat_of, OPERAND_CONCURRENCY)
-    return {
-        path.virtual: answer
-        for path, answer in zip(paths, answers, strict=True)
-    }
+    return await bounded_map(paths, stat_of, OPERAND_CONCURRENCY)
 
 
 async def run_search(
@@ -396,35 +392,43 @@ async def run_search(
             return
         requires_files = context.requires_file_scopes
         walks = rg is not None or (grep is not None and grep.recursive)
-        origins = {
-            path.virtual: operand_origin(path)
+        # By position: two operands may share a path (a dotted spelling,
+        # two links to one target), each with its own origin and stat.
+        origins = [
+            operand_origin(path)
             if grep is not None and operand_origin is not None
             else None
             for path in paths
-        }
+        ]
+        plain = [
+            at
+            for at, path in enumerate(paths)
+            if origins[at] is None
+            and path.walk_error is None
+            and not is_stdin(path)
+        ]
         # The operands' own stats go out together, each mount's waited on
         # beside the others', before the walks take them in order.
         stated = (
-            await _operand_stats(
-                [
-                    path
-                    for path in paths
-                    if origins[path.virtual] is None
-                    and path.walk_error is None
-                    and not is_stdin(path)
-                ],
-                dispatch,
+            dict(
+                zip(
+                    plain,
+                    await _operand_stats(
+                        [paths[at] for at in plain], dispatch
+                    ),
+                    strict=True,
+                )
             )
             if walks and len(paths) > 1
             else {}
         )
-        for path in paths:
+        for at, path in enumerate(paths):
             if not walks:
                 yield OwnedScope(path)
                 continue
             top = None if vfs is None else vfs.mount_of(path)
             budget = WalkBudget(path, mounts)
-            original = origins[path.virtual]
+            original = origins[at]
             async with aclosing(
                 owned_scopes(
                     original or path,
@@ -440,7 +444,7 @@ async def run_search(
                     followed_root=path.virtual
                     if original is not None
                     else None,
-                    stat=stated.get(path.virtual),
+                    stat=stated.get(at),
                 )
             ) as owned:
                 async for scope in owned:

@@ -903,6 +903,43 @@ async def test_a_batch_read_without_one_on_the_vfs_reads_each_file():
     assert read == {"/d/a": b"a\n", "/d/e": b""}
 
 
+class _CountedRAM(RAMVFS):
+    """A RAM mount that counts its reads, local or a store read at once."""
+
+    concurrent_reads = 4
+
+    def __init__(self, local: bool) -> None:
+        super().__init__()
+        self.local = local
+        self.reads: list[str] = []
+
+    async def read(self, path, offset=0, size=None):
+        self.reads.append(path.virtual)
+        # A turn, so the reads of a store read at once overlap.
+        await asyncio.sleep(0)
+        return await super().read(path, offset, size)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "local, read",
+    [(True, ["/d/a", "/d/b"]), (False, ["/d/a", "/d/b", "/d/c"])],
+    ids=["one-at-a-time", "at-once"],
+)
+async def test_a_batch_read_starts_no_file_past_its_total_and_keeps_each(
+    local, read
+):
+    # Read one after another, the batch starts no file once what it kept
+    # reaches its total; read at once, each file fetched is kept, so none
+    # is read again by its own read.
+    vfs = _CountedRAM(local)
+    vfs._store.files.update({f"/{name}": b"x" * 6 for name in "abc"})
+    mount = MountEntry("/d/", vfs)
+    kept = await mount.batch_read(["/d/a", "/d/b", "/d/c"], 8, 0, 10)
+    assert sorted(kept) == read
+    assert sorted(vfs.reads) == read
+
+
 class _Streamed(BaseVFS):
     """Answers a whole read as a stream, 16 bytes in four chunks, each one
     a round trip after the last."""

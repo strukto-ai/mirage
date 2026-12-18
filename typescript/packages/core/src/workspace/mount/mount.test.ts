@@ -24,6 +24,7 @@ import { commandRecords, recordStream, revisionFor, recordingScope } from '../..
 import { readVersioned } from '../../cache/context.ts'
 import { ANY_WRITE } from '../../cache/types.ts'
 import type { Handed } from '../../vfs/types.ts'
+import { compareCodePoints } from '../../utils/sort.ts'
 import { eacces, eloop, enoent } from '../../errors/fs.ts'
 import { BaseVFS } from '../../vfs/base.ts'
 import { type FileRead, FileStat, FileType, MountMode, PathSpec } from '../../types.ts'
@@ -1845,6 +1846,44 @@ it('reads each file of a batch read the VFS has none of', async () => {
     ]),
   )
 })
+
+// Twin of test_a_batch_read_starts_no_file_past_its_total_and_keeps_each.
+it.each([
+  ['one at a time', true, ['/d/a', '/d/b']],
+  ['at once', false, ['/d/a', '/d/b', '/d/c']],
+] as const)(
+  'starts no file of a batch read past its total and keeps each, %s',
+  async (_name, local, read) => {
+    class CountedRAM extends RAMVFS {
+      override readonly local: boolean
+      override readonly concurrentReads: number = 4
+      readonly reads: string[] = []
+
+      constructor(isLocal: boolean) {
+        super()
+        this.local = isLocal
+      }
+
+      override async read(
+        path: PathSpec,
+        handed?: Handed,
+        offset = 0,
+        size: number | null = null,
+      ): Promise<ByteSource> {
+        this.reads.push(path.virtual)
+        // A task turn, so the reads of a store read at once overlap.
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        return await (super.read(path, handed, offset, size) as Promise<ByteSource>)
+      }
+    }
+    const vfs = new CountedRAM(local)
+    for (const name of ['a', 'b', 'c']) vfs.store.files.set(`/${name}`, new Uint8Array(6))
+    const mount = new MountEntry({ prefix: '/d/', vfs })
+    const kept = await mount.batchRead(['/d/a', '/d/b', '/d/c'], 8, 0, 10)
+    expect([...kept.keys()].sort(compareCodePoints)).toEqual([...read])
+    expect([...vfs.reads].sort(compareCodePoints)).toEqual([...read])
+  },
+)
 
 // Twin of test_a_batch_read_leaves_out_what_its_own_read_could_not_fit: the
 // files a batch reads must fit together, beside what the batch already holds,

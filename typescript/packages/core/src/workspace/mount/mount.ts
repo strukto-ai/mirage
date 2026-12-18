@@ -2817,8 +2817,10 @@ export class MountEntry {
    * left beside `heldBytes`, and at most `total`); what it answers is kept only as far as it fits
    * in what is left once it is done (`inRoom`), since the stores may have
    * grown while it read. A VFS with no batch read has each file read as its
-   * own whole read reads it (`readEach`), and one longer than `limit`, one
-   * that does not fit in what is left, or one that fails is left out. A VFS
+   * own whole read reads it (`readEach`), no further one started once those
+   * kept come to `total` and none fetched let go for that, and one longer than
+   * `limit`, one that does not fit in what `max_memory` has left, or one that
+   * fails is left out. A VFS
    * that reads named files together (`readMany`) but has no batch read
    * answers them in one request instead. Either way the index is observed
    * once. Mirrors Python's `_batch_read`.
@@ -2832,11 +2834,12 @@ export class MountEntry {
     if (total !== null && total <= 0) return new Map()
     const index = this.index
     if (!this.vfs.supports('batchRead')) {
-      let read = await this.readManyWhole(scopes, limit, heldBytes, total)
-      if (read === null) {
-        read = await this.readEach(scopes, limit, heldBytes)
-        if (total !== null) read = inRoom(scopes, read, heldBytes, total)
-      }
+      // Each file read on its own stops being started once what was kept
+      // reaches `total`, and one already fetched is kept rather than read
+      // again by its own read; `max_memory` is met as each one arrives.
+      const read =
+        (await this.readManyWhole(scopes, limit, heldBytes, total)) ??
+        (await this.readEach(scopes, limit, heldBytes, total))
       await this.observe(
         index,
         scopes.filter((scope) => read.has(scope.virtual)),
@@ -2929,20 +2932,24 @@ export class MountEntry {
    * already counted; one longer than `limit` bytes, one that does not fit, or
    * one whose read fails, is left out for its own read to meet: its chunks are
    * dropped and the room they took goes back at once, while its source is still
-   * closing, so a refusal never holds up the other reads. Mirrors Python's
-   * `_read_each`.
+   * closing, so a refusal never holds up the other reads. Once the files kept
+   * come to `total`, no further read is started; one already under way is kept
+   * when it lands. Mirrors Python's `_read_each`.
    */
   private async readEach(
     scopes: readonly PathSpec[],
     limit: number,
     heldBytes: number,
+    total: number | null = null,
   ): Promise<Map<string, Uint8Array>> {
     const counted = this.vfs instanceof RAMVFS
     const read = new Map<string, Uint8Array>()
     let built = heldBytes
+    let kept = 0
     const pending = scopes[Symbol.iterator]()
     const readRest = async (): Promise<void> => {
       for (const scope of pending) {
+        if (total !== null && kept >= total) return
         const parts: Uint8Array[] = []
         let size = 0
         let whole = false
@@ -2964,6 +2971,7 @@ export class MountEntry {
                 built += found.byteLength
               }
               read.set(scope.virtual, found)
+              kept += found.byteLength
             }
             continue
           }
@@ -2985,7 +2993,10 @@ export class MountEntry {
             size += chunk.byteLength
             parts.push(chunk)
           }
-          if (whole) read.set(scope.virtual, concat(parts))
+          if (whole) {
+            read.set(scope.virtual, concat(parts))
+            kept += size
+          }
         } catch (err) {
           logger.debug?.(`batch read leaves ${scope.virtual} to its own read: ${String(err)}`)
         } finally {

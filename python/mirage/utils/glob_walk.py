@@ -536,11 +536,6 @@ async def expand_pattern(
     level = [base]
     for depth, seg in enumerate(segments[first:], start=first):
         next_level: list[str] = []
-        matcher = Glob(
-            glob_pattern(seg),
-            extglob_active(access),
-            not dotglob_active(access),
-        )
         pattern = has_glob(seg, access)
         literal = unmark_globs(seg)
         fixed = (
@@ -565,6 +560,13 @@ async def expand_pattern(
                     )
                 ],
             )
+        # Made after the stats are asked, so a batch that fails leaves no
+        # matcher to close.
+        matcher = Glob(
+            glob_pattern(seg),
+            extglob_active(access),
+            not dotglob_active(access),
+        )
 
         async def children(parent: str) -> list[str]:
             try:

@@ -602,6 +602,28 @@ it('drops a subtree answer past WALK_ROWS once the reads move into it', async ()
   expect(roots()).toEqual(['/r/b', '/r/c'])
 })
 
+// Twin of test_a_filtered_walk_tests_each_file_it_passes_over_once: a walk
+// that reads none of its listed files scans past them once.
+it('tests each file a filtered walk passes over once', async () => {
+  const row = new FileStat({ name: 'f', type: FileType.FILE, size: 1 })
+  const names = Array.from({ length: 100 }, (_, i) => `f${String(i).padStart(3, '0')}`)
+  const inner: DispatchFn = (name) =>
+    Promise.resolve(
+      name === 'read_tree'
+        ? [new Map(names.map((key) => [key, row] as const)), new IOResult()]
+        : [ENC.encode('read'), new IOResult()],
+    )
+  const tested: string[] = []
+  const ahead = new ReadAhead(inner, [])
+  await ahead.dispatch('read_tree', at('/r/a'))
+  ahead.readsEvery((name) => {
+    tested.push(name)
+    return false
+  })
+  for (const name of names) await ahead.dispatch('read', at(`/r/a/${name}`))
+  expect(tested).toHaveLength(100)
+})
+
 // A cached index answers a bounded subtree read whole, which the walk declines,
 // so the read-ahead holds no more of it than the walk does; an unbounded read
 // (tar's) is held whatever its size.

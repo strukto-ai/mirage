@@ -506,14 +506,16 @@ export class ReadAhead {
         run === this.operands
           ? null
           : (name: string): boolean => !this.specs.has(name) && (wanted === null || wanted(name))
-      for (const name of fetchWindow(run, start, width, this.end(run), reads)) {
+      const [window, scanned] = fetchWindow(run, start, width, this.end(run), reads)
+      for (const name of window) {
         if (run.warming.has(name)) break
         names.push(name)
         const row = this.stats.get(name) ?? run.rows?.get(name)
         if (row !== undefined) found.set(name, row)
       }
       if (held) names = fitting(names, found)
-      run.sent = reads === null ? start + names.length : sentPast(run, start, names)
+      run.sent =
+        reads === null ? start + names.length : sentPast(run, start, names, window, scanned)
       while (run.sent < run.names.length && run.warming.has(run.names[run.sent] ?? '')) {
         run.sent += 1
       }
@@ -709,9 +711,10 @@ export function walkOrder(keys: Iterable<string>): string[] {
 }
 
 /**
- * The files of `run` from `start` a read-ahead fetches: the next `width`
- * before `end`, or with `reads`, the next `width` it names, past the ones the
- * walk passes over unread. Mirrors Python's `_fetch_window`.
+ * The files of `run` from `start` a read-ahead fetches, and where its scan
+ * stopped: the next `width` before `end`, or with `reads`, the next `width` it
+ * names, past the ones the walk passes over unread. Mirrors Python's
+ * `_fetch_window`.
  */
 function fetchWindow(
   run: Run,
@@ -719,24 +722,38 @@ function fetchWindow(
   width: number,
   end: number,
   reads: ((path: string) => boolean) | null,
-): string[] {
-  if (reads === null) return run.names.slice(start, Math.min(start + width, end))
+): [string[], number] {
+  if (reads === null) {
+    const stop = Math.min(start + width, end)
+    return [run.names.slice(start, stop), stop]
+  }
   const window: string[] = []
-  for (let at = start; at < end && window.length < width; at++) {
+  let at = start
+  while (at < end && window.length < width) {
     const name = run.names[at]
+    at += 1
     if (name !== undefined && reads(name)) window.push(name)
   }
-  return window
+  return [window, at]
 }
 
 /**
  * Where a filtered window leaves `run.sent`: past the last file it sends, the
- * files the walk passes over unread before it included. Mirrors Python's
- * `_sent_past`.
+ * files the walk passes over unread before it included; past the whole scan
+ * when it found none to send, so no later read scans them again; and at
+ * `start` when a batch already fetching, or the room, held back what it found.
+ * Mirrors Python's `_sent_past`.
  */
-function sentPast(run: Run, start: number, names: readonly string[]): number {
+function sentPast(
+  run: Run,
+  start: number,
+  names: readonly string[],
+  window: readonly string[],
+  scanned: number,
+): number {
   const last = names.at(-1)
-  const at = last === undefined ? undefined : run.at(last)
+  if (last === undefined) return window.length > 0 ? start : scanned
+  const at = run.at(last)
   return at === undefined ? start : at + 1
 }
 

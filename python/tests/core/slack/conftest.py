@@ -18,7 +18,7 @@ import pytest
 
 import mirage.core.slack.read as read_mod
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
-from mirage.types import Limit, MountMode
+from mirage.types import FileStat, Limit, MountMode, PathSpec
 from mirage.vfs.slack.slack import SlackVFS
 from mirage.workspace.workspace import Workspace
 from tests.fixtures.slack_workspace import SlackWorkspace, slack_workspace
@@ -49,6 +49,23 @@ def slack(slack_workspace: SlackWorkspace, monkeypatch):
 
     monkeypatch.setattr(read_mod, "get_history_jsonl", counted)
 
+    class CountedSlackVFS(SlackVFS):
+        # Days a read-ahead fetches together, which take no
+        # get_history_jsonl.
+        async def batch_read(
+            self,
+            paths: list[PathSpec],
+            limit: int,
+            entries: list[FileStat | None] | None = None,
+            parents: list[FileStat | None] | None = None,
+        ) -> dict[str, bytes]:
+            for path in paths:
+                parts = path.vfs_path.strip("/").split("/")
+                if parts[-1] == "chat.jsonl" and len(parts) >= 3:
+                    channel = parts[-3].rsplit("__", 1)[-1]
+                    reads.append(f"{channel}/{parts[-2]}")
+            return await super().batch_read(paths, limit, entries, parents)
+
     async def run(line: str, walk_limit: int | None = None, **config: Any):
         reads.clear()
         await slack_workspace.record()
@@ -57,7 +74,7 @@ def slack(slack_workspace: SlackWorkspace, monkeypatch):
             if walk_limit is None
             else {ALL_COMMANDS: Limit(walk_limit=walk_limit)}
         )
-        vfs = SlackVFS(slack_workspace.config(**config))
+        vfs = CountedSlackVFS(slack_workspace.config(**config))
         ws = Workspace(
             {"/slack": (vfs, MountMode.READ, limits)}, mode=MountMode.READ
         )
