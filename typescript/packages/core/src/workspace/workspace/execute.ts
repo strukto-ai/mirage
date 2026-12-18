@@ -1423,6 +1423,7 @@ async function runOnLineRuntime(
               runWholeLine(
                 lineRuntime,
                 command,
+                rootNode,
                 stdin,
                 effectiveSession,
                 env.registry,

@@ -22,7 +22,6 @@ from typing import Any, TypeVar, overload
 
 from mirage.commands.spec import SPECS, parse_command, parse_to_kwargs
 from mirage.commands.spec.flag_view import FlagView
-from mirage.commands.spec.types import WordKind
 from mirage.commands.spec.usage import operand_exit_code
 from mirage.context.session_context import (
     Caller,
@@ -796,13 +795,15 @@ class LineSelection:
         self._selectors: list[LineSelector] = []
 
     @staticmethod
-    def for_result(ctx: ExecuteResultContext) -> "LineSelection | None":
+    def for_result(
+        ctx: ExecuteResultContext, command: str | None
+    ) -> "LineSelection | None":
         if (
             ctx.exit_code
             or len(ctx.commands) != 1
             or "command" not in ctx.results
             or ctx.producer.command != ctx.commands[0].command
-            or any(w.kind is WordKind.REDIRECT for w in ctx.commands[0].words)
+            or command != ctx.producer.command
         ):
             return None
         return LineSelection()

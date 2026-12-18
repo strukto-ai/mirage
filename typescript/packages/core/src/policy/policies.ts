@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { FlagView, parseCommand, SPECS, WordKind } from '../commands/spec/index.ts'
+import { FlagView, parseCommand, SPECS } from '../commands/spec/index.ts'
 import { parseToKwargs } from '../commands/spec/parser.ts'
 import { operandExitCode } from '../commands/spec/usage.ts'
 import {
@@ -538,14 +538,13 @@ export class LineSelection {
   private readonly selectors: LineSelector[] = []
 
   /** A successful standalone command can select lines on its terminal. */
-  static forResult(ctx: ExecuteResultContext): LineSelection | null {
-    const command = ctx.commands[0]
+  static forResult(ctx: ExecuteResultContext, command: string | null): LineSelection | null {
     if (
       ctx.exitCode !== 0 ||
       ctx.commands.length !== 1 ||
-      command?.command !== ctx.producer.command ||
+      ctx.commands[0]?.command !== ctx.producer.command ||
       !('command' in ctx.results) ||
-      command.words?.some((word) => word.kind === WordKind.REDIRECT)
+      command !== ctx.producer.command
     )
       return null
     return new LineSelection()

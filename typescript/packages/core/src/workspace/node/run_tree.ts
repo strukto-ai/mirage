@@ -25,6 +25,7 @@ import { encodeText } from '../../shell/bytes.ts'
 import type { CallStack } from '../../shell/call_stack.ts'
 import { Terminal } from '../../shell/console/index.ts'
 import { inputSubstitutionRedirect } from '../../shell/helpers.ts'
+import { terminalCommand } from '../../shell/parse/names.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
 import { PathSpec } from '../../types.ts'
 import { mergeSignals } from '../../utils/abort.ts'
@@ -179,7 +180,7 @@ export async function runCommandTree(
         }
   const selection =
     judged !== null && screen !== null && session.terminalOutput && !commandSubstitution
-      ? LineSelection.forResult(judged)
+      ? LineSelection.forResult(judged, terminalCommand(node))
       : null
   const [decision, bound] =
     judged === null

@@ -964,6 +964,24 @@ describe('postExecute line selection', () => {
     }
   })
 
+  it('skips dynamic substitutions and redirects but accepts environment prefixes', async () => {
+    const select = vi.fn(() => [1])
+    const ws = executableWorkspace(undefined, [choose(select)])
+    try {
+      await ws.shell('cmd=seq')
+      expect((await ws.shell('echo "$($cmd 2)"')).stdoutText).toBe('1\n2\n')
+      expect((await ws.shell('seq 2 2>&1')).stdoutText).toBe('1\n2\n')
+      expect((await ws.shell("cat <<< $'a\\nb'")).stdoutText).toBe('a\nb\n')
+      expect((await ws.shell('seq 2 2> "/data/$cmd"')).stdoutText).toBe('1\n2\n')
+      expect(select).not.toHaveBeenCalled()
+      expect((await ws.shell('LC_ALL=C seq 2')).stdoutText).toBe('2\n')
+      const literal = await ws.shell("printf '%s\\n' first '$(seq 2) 2>&1'")
+      expect(literal.stdoutText).toBe('$(seq 2) 2>&1\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('uses the selector session scope even when a second policy sees every line', async () => {
     class Scoped implements Policy, SessionScopedMixin {
       readonly [SESSION_SCOPED] = true as const
@@ -1088,6 +1106,7 @@ describe('postExecute line selection', () => {
       const r = await ws.shell('echo secret')
       expect(r.exitCode).toBe(126)
       expect(r.stdoutText).toBe('')
+      expect(r.decision?.kind).toBe('failed')
       expect(messages).toHaveLength(1)
       expect(messages[0]).not.toContain('private')
     } finally {

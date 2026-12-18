@@ -1089,6 +1089,7 @@ async def _run_on_line_runtime(
                 run_whole_line(
                     line_runtime,
                     command,
+                    ast,
                     stdin,
                     effective_session,
                     ws.registry,

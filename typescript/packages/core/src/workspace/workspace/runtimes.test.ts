@@ -12,13 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Context } from '../../commands/config.ts'
 import { Runtime } from '../../runtime/base.ts'
 import { LINE_EXECUTOR, type LineExecutorMixin } from '../../runtime/mixin.ts'
 import { PythonRuntime } from '../../runtime/python/base.ts'
 import type { OutputFn, Program, RunResult } from '../../runtime/types.ts'
-import { MountMode } from '../../types.ts'
+import { Limit, MountMode } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from './workspace.ts'
 import { onLog } from '../../test-utils.ts'
@@ -237,19 +237,59 @@ class Box extends Runtime implements LineExecutorMixin {
 }
 
 it('selects terminal lines after a whole-line runtime finishes', async () => {
-  const ws = workspace(new Box('box', 'python3'))
+  const ws = workspace(new Box('box', '@line'))
   try {
     ws.policies.add({
       postExecute(ctx) {
-        ctx.selectLines?.(() => [])
+        if (ctx.producer.command === 'python3') ctx.selectLines?.(() => [])
         return null
       },
     })
     expect(await python3(ws)).toEqual([0, '', ''])
+    const prefixed = await ws.shell('LC_ALL=C python3 -c x')
+    expect(prefixed.exitCode).toBe(0)
+    expect(prefixed.stdoutText).toBe('')
+    expect((await ws.shell('python3 -c x 2>&1')).stdoutText).toBe('box\n')
+    expect((await ws.shell('python3 -c "$($cmd 2)"')).stdoutText).toBe('box\n')
   } finally {
     await ws.close()
   }
 })
+
+it.each(['python3', '@line'])(
+  'gives the selector only the remaining line budget for %s',
+  async (capture) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    const started = latch()
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      {
+        mode: MountMode.EXEC,
+        machines: [new Box('box', capture)],
+        commandLimits: { '@line': new Limit({ timeoutSeconds: 1 }) },
+      },
+    )
+    try {
+      ws.policies.add({
+        postExecute(ctx) {
+          vi.advanceTimersByTime(750)
+          ctx.selectLines?.(() => {
+            started.open()
+            return new Promise<number[]>((resolve) => setTimeout(resolve, 500, [0]))
+          })
+          return null
+        },
+      })
+      const result = python3(ws)
+      await started.promise
+      await vi.advanceTimersByTimeAsync(500)
+      expect(await result).toEqual([124, '', 'line: timed out after 1s\n'])
+    } finally {
+      vi.useRealTimers()
+      await ws.close()
+    }
+  },
+)
 
 describe('addMachine', () => {
   it.each([

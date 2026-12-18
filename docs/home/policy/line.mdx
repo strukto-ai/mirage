@@ -127,5 +127,8 @@ endings. The next callback sees only the remaining lines. An invalid
 position or callback error drops stdout and returns status 126.
 
 The callback runs only on complete, LF-terminated terminal output without
-NUL bytes. It skips failed commands, pipelines, redirects and command
-substitutions. Policy scripts cannot register callbacks.
+NUL bytes. An environment prefix such as `LC_ALL=C` keeps the command
+eligible. Mirage skips failed commands, pipelines, redirects, and command
+or process substitutions. The callback shares the line's timeout. If it
+expires, Mirage withholds stdout and returns status 124. Policy scripts
+cannot register callbacks.

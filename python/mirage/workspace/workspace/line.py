@@ -24,6 +24,7 @@ from mirage.commands.builtin.utils.limit import (
 )
 from mirage.commands.config import Context
 from mirage.context import expire_caller
+from mirage.errors.types import CommandTimeoutError
 from mirage.io import IOResult
 from mirage.io.types import ByteSource, materialize
 from mirage.policy import (
@@ -40,7 +41,11 @@ from mirage.policy.types import RouteContext
 from mirage.runtime.base import Runtime
 from mirage.runtime.mixin import LineExecutorMixin
 from mirage.runtime.types import OutputFn, RunResult
+from mirage.shell.bytes import encode_text
 from mirage.shell.console import Channel, JobConsole, Terminal
+from mirage.shell.constants import TIMEOUT_STATUS
+from mirage.shell.parse.names import terminal_command
+from mirage.shell.types import TSNodeLike
 from mirage.types import Limit, PathSpec, Producer
 from mirage.workspace.executor.background import pump
 from mirage.workspace.mount import MountRegistry
@@ -52,6 +57,7 @@ from mirage.workspace.workspace.utils import command_name
 async def run_whole_line(
     runtime: LineExecutorMixin[Any],
     command: str,
+    ast: TSNodeLike,
     stdin: ByteSource | None,
     session: SessionState,
     registry: MountRegistry,
@@ -75,6 +81,7 @@ async def run_whole_line(
         runtime (LineExecutorMixin): the runtime that captured the
             whole line.
         command (str): the raw command line.
+        ast (TSNodeLike): the line as parsed for admission.
         stdin (ByteSource | None): bytes piped into the line.
         session (SessionState): session supplying cwd and env.
         registry (MountRegistry): the workspace's mounts, every one of
@@ -93,7 +100,10 @@ async def run_whole_line(
         start (float | None): the loop time the line's budget began.
     """
     assert isinstance(runtime, Runtime)
-    name = command_name(command)
+    if timeout is not None and start is None:
+        start = asyncio.get_running_loop().time()
+    parsed = terminal_command(ast) if route is not None else None
+    name = parsed or command_name(command)
     mounts = registry.mounts()
     guard = resolve_limit(
         name,
@@ -158,7 +168,7 @@ async def run_whole_line(
         and sink.reader is None
         and session.terminal_output
     ):
-        selection = LineSelection.for_result(result)
+        selection = LineSelection.for_result(result, parsed)
         if selection:
             result = replace(result, select_lines=selection.register)
     refused, bound = await post_execute_gate(
@@ -172,7 +182,20 @@ async def run_whole_line(
             Limit.aggr([guard if session.terminal_output else None, bound]),
         )
         if selection and not exit_code and isinstance(capped, bytes):
-            selected = await selection.apply(capped)
+            try:
+                selected = await run_with_timeout(
+                    selection.apply(capped),
+                    timeout,
+                    LINE_NAME,
+                    start,
+                    expire_caller,
+                )
+            except CommandTimeoutError as exc:
+                stderr = await materialize(capped_err)
+                return IOResult(
+                    exit_code=TIMEOUT_STATUS,
+                    stderr=stderr + encode_text(f"{exc}\n"),
+                )
             if isinstance(selected, bytes):
                 capped = selected
             else:

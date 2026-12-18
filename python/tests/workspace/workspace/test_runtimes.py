@@ -17,7 +17,7 @@ import logging
 
 import pytest
 
-from mirage import RAMVFS, MountMode, Policy, Workspace
+from mirage import RAMVFS, Limit, MountMode, Policy, Workspace
 from mirage.io.types import materialize
 from mirage.policy import ExecuteResultContext
 from mirage.runtime.base import Runtime
@@ -306,7 +306,7 @@ async def test_select_lines_on_a_whole_line_runtime(position: int) -> None:
             if ctx.select_lines:
                 ctx.select_lines(lambda _: [position])
 
-    ws = workspace(Box("box", "python3"))
+    ws = workspace(Box("box", "@line"))
     try:
         ws.policies.add(Choose())
         code, stdout, stderr = await python3(ws)
@@ -318,5 +318,61 @@ async def test_select_lines_on_a_whole_line_runtime(position: int) -> None:
                 b"",
                 b"python3: Permission denied\n",
             )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_whole_line_selection_uses_parsed_command() -> None:
+    class Select(Policy):
+        async def post_execute(self, ctx: ExecuteResultContext) -> None:
+            if ctx.select_lines and ctx.producer.command == "python3":
+                ctx.select_lines(lambda _: [])
+
+    ws = workspace(Box("box", "@line"))
+    try:
+        ws.policies.add(Select())
+        result = await ws.shell("LC_ALL=C python3 -c x")
+        assert result.exit_code == 0
+        assert await result.stdout_str() == ""
+        for line in ("python3 -c x 2>&1", 'python3 -c "$($cmd 2)"'):
+            assert await (await ws.shell(line)).stdout_str() == "box\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("capture", ["python3", "@line"])
+async def test_selector_has_only_the_remaining_line_budget(
+    capture: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loop = asyncio.get_running_loop()
+    now = loop.time()
+    monkeypatch.setattr(loop, "time", lambda: now)
+
+    async def select(_: bytes) -> list[int]:
+        nonlocal now
+        ready = asyncio.Event()
+        loop.call_later(0.5, ready.set)
+        now += 0.5
+        await ready.wait()
+        return [0]
+
+    class Select(Policy):
+        async def post_execute(self, ctx: ExecuteResultContext) -> None:
+            nonlocal now
+            now += 0.75
+            if ctx.select_lines:
+                ctx.select_lines(select)
+
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[Box("box", capture)],
+        policies=[Select()],
+        command_limits={"@line": Limit(timeout_seconds=1)},
+    )
+    try:
+        assert await python3(ws) == (124, b"", b"line: timed out after 1s\n")
     finally:
         await ws.close()

@@ -166,6 +166,24 @@ export function literalText(node: TSNodeLike): string | null {
   return null
 }
 
+/** Name of a single foreground command with no redirected or nested IO. */
+export function terminalCommand(root: TSNodeLike): string | null {
+  const statements = root.namedChildren.filter((c) => c.type !== 'comment')
+  const command = statements[0]
+  if (statements.length !== 1 || command?.type !== 'command') return null
+  if (root.children.some((c) => c.type === '&')) return null
+  for (const node of walkTree(command)) {
+    if (
+      node.type.endsWith('_redirect') ||
+      node.type === 'command_substitution' ||
+      node.type === 'process_substitution'
+    )
+      return null
+  }
+  const name = command.childForFieldName?.('name')
+  return name == null ? null : commandHead(name)
+}
+
 export function commandArgs(node: TSNodeLike): TSNodeLike[] {
   const nameNode = node.childForFieldName?.('name') ?? null
   return node.namedChildren.filter(

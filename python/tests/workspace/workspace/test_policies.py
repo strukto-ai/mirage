@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import errno
+import logging
 from dataclasses import FrozenInstanceError, fields, replace
 
 import pytest
@@ -2248,6 +2249,11 @@ async def test_selector_does_not_change_shell_data_flow() -> None:
             ("seq 3 | cat", b"1\n2\n3\n"),
             ("seq 2; seq 1", b"1\n2\n1\n"),
             ('echo "$(seq 2)"', b"1\n2\n"),
+            ("cmd=seq", b""),
+            ('echo "$($cmd 2)"', b"1\n2\n"),
+            ("seq 2 2>&1", b"1\n2\n"),
+            (r"cat <<< $'a\nb'", b"a\nb\n"),
+            ('seq 2 2> "/data/$cmd"', b"1\n2\n"),
             ("seq 3 > /data/out", b""),
             ("cat < /data/out", b"1\n2\n3\n"),
             ("seq 3 2> /data/err", b"1\n2\n3\n"),
@@ -2259,6 +2265,9 @@ async def test_selector_does_not_change_shell_data_flow() -> None:
             assert await result.materialize_stdout() == expected
         assert await ws.vfs.read("/data/out", raw=True) == b"1\n2\n3\n"
         assert not policy.seen
+        assert await (await ws.shell("LC_ALL=C seq 2")).stdout_str() == "2\n"
+        literal = await ws.shell(r"printf '%s\n' first '$(seq 2) 2>&1'")
+        assert await literal.stdout_str() == "$(seq 2) 2>&1\n"
     finally:
         await ws.close()
 
@@ -2287,6 +2296,28 @@ async def test_invalid_line_selection_fails_closed(
         assert result.exit_code == 126
         assert await result.materialize_stdout() == b""
         assert result.decision and result.decision.kind == "failed"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_selector_failure_does_not_log_exception_text(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class Broken(PickLines):
+        async def pick(self, output: bytes) -> tuple[int, ...]:
+            raise RuntimeError("private")
+
+    ws = Workspace({"/data": RAMVFS()}, policies=[Broken()])
+    try:
+        result = await ws.shell("echo secret")
+        assert result.exit_code == 126
+        assert await result.materialize_stdout() == b""
+        assert result.decision and result.decision.kind == "failed"
+        assert [(r.name, r.levelno) for r in caplog.records] == [
+            ("mirage.policy.policies", logging.ERROR)
+        ]
+        assert "private" not in caplog.text
     finally:
         await ws.close()
 

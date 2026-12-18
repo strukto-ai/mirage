@@ -34,6 +34,7 @@ from mirage.shell.barrier import BarrierPolicy, apply_barrier
 from mirage.shell.call_stack import CallStack
 from mirage.shell.console import Terminal
 from mirage.shell.helpers import get_text, input_substitution_redirect
+from mirage.shell.parse.names import terminal_command
 from mirage.types import PathSpec, Producer
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.builtins.scope import _to_scope
@@ -200,7 +201,7 @@ async def run_command_tree(
             results=exec_node.to_dict(),
         )
         if screen and session.terminal_output and not command_substitution:
-            selection = LineSelection.for_result(result)
+            selection = LineSelection.for_result(result, terminal_command(ast))
             if selection:
                 result = replace(result, select_lines=selection.register)
         refused, bound = await post_execute_gate(

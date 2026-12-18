@@ -35,6 +35,8 @@ import type { OutputFn, RunResult } from '../../runtime/types.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import { Channel, type JobConsole, Terminal } from '../../shell/console/index.ts'
 import { TIMEOUT_STATUS } from '../../shell/constants.ts'
+import { terminalCommand } from '../../shell/parse/names.ts'
+import type { TSNodeLike } from '../../shell/types.ts'
 import { Limit, PathSpec } from '../../types.ts'
 import { makeAbortError } from '../../utils/abort.ts'
 import { concat } from '../../utils/bytes.ts'
@@ -63,6 +65,7 @@ import { commandName } from './utils.ts'
 export async function runWholeLine(
   runtime: Runtime & LineExecutorMixin,
   command: string,
+  rootNode: TSNodeLike,
   stdin: ByteSource | null,
   session: SessionState,
   registry: MountRegistry,
@@ -77,9 +80,10 @@ export async function runWholeLine(
   // holds it.
   timeout: number | null = null,
   // When the line's budget began (`performance.now()`).
-  start?: number,
+  start = performance.now(),
 ) {
-  const name = commandName(command)
+  const parsed = route === null ? null : terminalCommand(rootNode)
+  const name = parsed ?? commandName(command)
   const mounts = registry.allMounts()
   const guard = resolveLimit(
     name,
@@ -172,7 +176,7 @@ export async function runWholeLine(
   }
   const selection =
     session.terminalOutput && sink instanceof Terminal && sink.reader === null
-      ? LineSelection.forResult(judged)
+      ? LineSelection.forResult(judged, parsed)
       : null
   const [decision, bound] = await postExecuteGate(
     registry.policies,
@@ -194,11 +198,22 @@ export async function runWholeLine(
     data = capped !== null ? await materialize(capped) : new Uint8Array()
     const err = cappedErr !== null ? await materialize(cappedErr) : null
     if (selection !== null && cappedCode === 0 && data.length > 0) {
-      const selected = await selection.apply(data)
-      if (selected instanceof Uint8Array) data = selected
-      else {
-        refused = selected
-        errors = err ?? new Uint8Array()
+      try {
+        const selected = await runWithTimeout(selection.apply(data), timeout, LINE_NAME, start)
+        if (selected instanceof Uint8Array) data = selected
+        else {
+          refused = selected
+          errors = err ?? new Uint8Array()
+        }
+      } catch (error) {
+        if (!(error instanceof CommandTimeoutError)) throw error
+        expireCaller()
+        return {
+          stdout: new Uint8Array(),
+          stderr: concat([err ?? new Uint8Array(), encodeText(`${error.message}\n`)]),
+          exitCode: TIMEOUT_STATUS,
+          decision: null,
+        }
       }
     }
     if (refused === null) {

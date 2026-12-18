@@ -179,6 +179,28 @@ def literal_text(node: TSNodeLike) -> str | None:
     return None
 
 
+def terminal_command(root: TSNodeLike) -> str | None:
+    """Name of a single foreground command with no redirected or nested IO.
+
+    Args:
+        root (TSNodeLike): the parsed line before expansion.
+    """
+    statements = [c for c in root.named_children if c.type != "comment"]
+    if len(statements) != 1 or statements[0].type != "command":
+        return None
+    if any(c.type == "&" for c in root.children):
+        return None
+    command = statements[0]
+    for node in walk_tree(command):
+        if node.type.endswith("_redirect") or node.type in (
+            "command_substitution",
+            "process_substitution",
+        ):
+            return None
+    name = command.child_by_field_name("name")
+    return command_head(name) if name is not None else None
+
+
 def command_args(node: TSNodeLike) -> list[TSNodeLike]:
     """A command node's argument children: no name, prefixes, redirects.
 
