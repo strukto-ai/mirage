@@ -357,6 +357,13 @@ Filter `ALL_TOOLS` by name or description to find deferred tools.
 )
 
 
+_CODEX_PYTHON = (
+    "Each call runs in a fresh interpreter, so import asyncio and json in "
+    "every program and read earlier values with load(key). ALL_TOOLS lists "
+    "the enabled tools as {name, description, inputSchema} entries; filter "
+    "it by name or description to find deferred tools."
+)
+
 _RUNS: dict[CodeRuntime, str] = {
     "monty": "Python (Monty subset). Use print(value) for output.",
     "quickjs": "JavaScript (QuickJS).",
@@ -432,6 +439,8 @@ def code_execute_description(
     for runtime in runtimes:
         prefix = f"{runtime} runs " if len(runtimes) > 1 else ""
         lines.append(prefix + _RUNS[runtime])
+        if runtime == "monty" and mode == "codex":
+            lines.append(_CODEX_PYTHON)
         if runtime == "quickjs":
             lines.append(
                 "Return the last expression. Use log(...) for more output."

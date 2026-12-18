@@ -47,7 +47,7 @@ import { contextWords, readLine } from '../executor/command/reading.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
 import { MCP_TOOL_NAMES, TOOL_NAMES } from './constants.ts'
-import { catalog, definitions, search } from './search.ts'
+import { catalog, definitions, listing, search } from './search.ts'
 import { toolName } from './registry.ts'
 import type { Activity } from '../../utils/activity.ts'
 import type { CLIInstall, CLIInvocation, CLIShell, MCPInstall } from './types.ts'
@@ -1141,7 +1141,7 @@ export function boundFunctions(
   python: boolean,
 ): { functions: Record<string, FunctionCall>; catalog?: () => JsonValue } {
   const calls = Object.create(null) as Record<string, FunctionCall>
-  const codex = !python && registry.codeMode === 'codex'
+  const codex = registry.codeMode === 'codex'
   const entries = visibleFunctions(
     registry,
     session,
@@ -1150,8 +1150,10 @@ export function boundFunctions(
   const functions = python ? pythonFunctions(entries) : entries
   for (const [name, one] of functions) calls[name] = bound(one, shell, registry, session)
   const visible = () => visibleFunctions(registry, session, functions)
-  calls.tool_search = (given) => Promise.resolve((codex ? search : definitions)(visible(), given))
-  return { functions: calls, ...(codex ? { catalog: () => catalog(visible()) } : {}) }
+  const found = python || !codex ? definitions : search
+  calls.tool_search = (given) => Promise.resolve(found(visible(), given))
+  if (!codex) return { functions: calls }
+  return { functions: calls, catalog: () => (python ? listing : catalog)(visible()) }
 }
 
 function bound(

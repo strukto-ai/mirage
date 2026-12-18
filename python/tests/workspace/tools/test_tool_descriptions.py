@@ -124,6 +124,22 @@ def test_codex_js_defers_declarations_to_the_live_catalog() -> None:
     python = shared.code_execute_description(table, ("monty",), "codex")
     assert "result['content']" in python
     assert "result.content" not in python
+    for part in (
+        "fresh interpreter",
+        "import asyncio and json",
+        "load(key)",
+        "ALL_TOOLS lists",
+        "{name, description, inputSchema}",
+    ):
+        assert part in python
+    both = shared.code_execute_description(
+        table, ("monty", "quickjs"), "codex"
+    )
+    assert python in both
+    for runtimes in (("monty",), ("monty", "quickjs")):
+        said = shared.code_execute_description(table, runtimes, "claude_code")
+        assert "fresh interpreter" not in said
+        assert "ALL_TOOLS" not in said
     claude = shared.code_execute_description(
         table, ("quickjs",), "claude_code"
     )

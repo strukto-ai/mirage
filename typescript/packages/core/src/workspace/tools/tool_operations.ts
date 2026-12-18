@@ -85,7 +85,7 @@ export interface SessionLike {
     args: Readonly<Record<string, JsonValue>>,
     signal?: AbortSignal,
   ): Promise<Record<string, JsonValue>>
-  cliFunctions(target: 'code' | 'mcp'): ReadonlyMap<string, ToolFunction>
+  cliFunctions(target: 'code' | 'mcp' | 'codex'): ReadonlyMap<string, ToolFunction>
   codeMachine(runtime: CodeRuntime): string
   shell(command: string, options?: SessionExecuteOptions): Promise<ExecuteResult>
   glob(pattern: string): Promise<string[]>
@@ -406,7 +406,7 @@ export class MirageToolOperations {
     return {
       name: 'code_execute',
       description: codeExecuteDescription(
-        this.session.cliFunctions('code'),
+        this.session.cliFunctions(this.session.codeMode === 'codex' ? 'codex' : 'code'),
         runtimes,
         this.session.codeMode,
       ),

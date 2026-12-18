@@ -66,13 +66,12 @@ without a tool list in its task prompt.
 [Try the local weather example](/home/examples/code-mode) to compare
 this setup with a direct MCP call.
 
-To find the orders tools inside a program, filter `ALL_TOOLS` on QuickJS.
+To find the orders tools inside a program, filter `ALL_TOOLS`.
 For the Python example, enable Monty and pass `code_mode(session, "monty")`.
 
 <CodeGroup>
 ```python Python · Monty
-matches = await tool_search(query="orders")
-print([tool["name"] for tool in matches["tools"]])
+print([tool["name"] for tool in ALL_TOOLS if "orders" in tool["name"]])
 ```
 ```typescript TypeScript · QuickJS
 text(ALL_TOOLS.filter(t => t.name.includes("orders")).map(t => t.name))

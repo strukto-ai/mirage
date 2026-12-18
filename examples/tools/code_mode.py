@@ -60,8 +60,8 @@ import asyncio
 import json
 
 results = await asyncio.gather(
-    get_weather(city="Tokyo"),
-    get_weather(city="Paris"),
+    mcp__weather__get_weather(city="Tokyo"),
+    mcp__weather__get_weather(city="Paris"),
 )
 readings = []
 for result in results:
@@ -79,7 +79,9 @@ print(a["city"], "minus", b["city"], "=", a["celsius"] - b["celsius"], "°C")
 """
 
 WIKI = """
-result = await read_wiki_structure(repoName="openai/openai-agents-python")
+result = await mcp__deepwiki__read_wiki_structure(
+    repoName="openai/openai-agents-python"
+)
 body = result["content"][0]["text"]
 if result["isError"]:
     raise RuntimeError(body)

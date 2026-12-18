@@ -3,7 +3,7 @@
     {
       "id": "mcp_code_mode_finds_the_servers_tools_by_their_names",
       "seq": 576000,
-      "note": "In Code Mode an MCP server's tools keep the names the server gives them.",
+      "note": "Under code_mode codex, a Python program names each of an MCP server's tools mcp__<install>__<tool>, as JavaScript does.",
       "targets": [
         "cli-mcp",
         "cli-mcp-yaml",
@@ -12,7 +12,7 @@
       "command": "python3 -c 'print(sorted(t[\"name\"] for t in (await tool_search(query=\"item\"))[\"tools\"]))'",
       "expect": {
         "exit": 0,
-        "stdout": "['add_item', 'countItems', 'echo_args', 'fail_always', 'list_items', 'paint', 'repeat_x', 'snapshot']\n",
+        "stdout": "['mcp__items__add_item', 'mcp__items__countItems', 'mcp__items__echo_args', 'mcp__items__fail_always', 'mcp__items__list_items', 'mcp__items__paint', 'mcp__items__repeat_x', 'mcp__items__snapshot']\n",
         "stderr": ""
       }
     },
@@ -24,7 +24,7 @@
         "cli-mcp-yaml",
         "cli-mcp-oauth"
       ],
-      "command": "python3 -c 'r = await list_items()\nprint(r[\"isError\"], r[\"content\"][0][\"text\"])'",
+      "command": "python3 -c 'r = await mcp__items__list_items()\nprint(r[\"isError\"], r[\"content\"][0][\"text\"])'",
       "expect": {
         "exit": 0,
         "stdout": "False apple\nbanana\n",
@@ -39,7 +39,7 @@
         "cli-mcp-yaml",
         "cli-mcp-oauth"
       ],
-      "command": "python3 -c 'r = await echo_args(text=\"hi\", count=2)\nprint(r[\"content\"][0][\"text\"])'",
+      "command": "python3 -c 'r = await mcp__items__echo_args(text=\"hi\", count=2)\nprint(r[\"content\"][0][\"text\"])'",
       "expect": {
         "exit": 0,
         "stdout": "{\"count\":2,\"text\":\"hi\"}\n",
@@ -54,7 +54,7 @@
         "cli-mcp-yaml",
         "cli-mcp-oauth"
       ],
-      "command": "python3 -c 'r = await fail_always()\nprint(r[\"isError\"], r[\"content\"][0][\"text\"])'",
+      "command": "python3 -c 'r = await mcp__items__fail_always()\nprint(r[\"isError\"], r[\"content\"][0][\"text\"])'",
       "expect": {
         "exit": 0,
         "stdout": "True boom\n",
@@ -64,31 +64,47 @@
     {
       "id": "mcp_code_mode_leaves_out_a_tool_the_profile_denies",
       "seq": 576004,
-      "note": "The guarded profile denies items add-item, so the program has no add_item and search leaves it out.",
+      "note": "The guarded profile denies items add-item, so the program has no mcp__items__add_item and neither search nor ALL_TOOLS lists it.",
       "targets": [
         "cli-mcp"
       ],
       "session": "guarded",
-      "command": "python3 -c 'print(sorted(t[\"name\"] for t in (await tool_search(query=\"item\"))[\"tools\"]))\ntry:\n    await add_item(name=\"x\")\nexcept NameError:\n    print(\"unavailable\")'",
+      "command": "python3 -c 'print(sorted(t[\"name\"] for t in (await tool_search(query=\"item\"))[\"tools\"]))\ntry:\n    await mcp__items__add_item(name=\"x\")\nexcept NameError:\n    print(\"unavailable\")\nprint(\"mcp__items__add_item\" in [t[\"name\"] for t in ALL_TOOLS])'",
       "expect": {
         "exit": 0,
-        "stdout": "['countItems', 'describe_logo', 'echo_args', 'fail_always', 'list_items', 'paint', 'repeat_x', 'snapshot']\nunavailable\n",
+        "stdout": "['mcp__items__countItems', 'mcp__items__describe_logo', 'mcp__items__echo_args', 'mcp__items__fail_always', 'mcp__items__list_items', 'mcp__items__paint', 'mcp__items__repeat_x', 'mcp__items__snapshot']\nunavailable\nFalse\n",
         "stderr": ""
       }
     },
     {
       "id": "mcp_code_mode_calls_a_camel_case_tool_by_its_own_name",
       "seq": 576005,
-      "note": "Code Mode keeps the server's camelCase name, and a search for one of its words finds it.",
+      "note": "Code Mode keeps the server's camelCase name after the mcp__items__ prefix, and a search for one of its words finds it.",
       "targets": [
         "cli-mcp",
         "cli-mcp-yaml",
         "cli-mcp-oauth"
       ],
-      "command": "python3 -c 'print((await countItems())[\"content\"][0][\"text\"]); print(\"countItems\" in [t[\"name\"] for t in (await tool_search(query=\"count\"))[\"tools\"]])'",
+      "command": "python3 -c 'print((await mcp__items__countItems())[\"content\"][0][\"text\"]); print(\"mcp__items__countItems\" in [t[\"name\"] for t in (await tool_search(query=\"count\"))[\"tools\"]])'",
       "expect": {
         "exit": 0,
         "stdout": "2, limit 50 by default\nTrue\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_code_mode_lists_every_tool_in_all_tools",
+      "seq": 576006,
+      "note": "Under code_mode codex, ALL_TOOLS lists each tool a Python program can call by name, with the JSON schema its search hit gives.",
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml",
+        "cli-mcp-oauth"
+      ],
+      "command": "python3 -c 'names = [t[\"name\"] for t in ALL_TOOLS]\nprint(names == sorted(names), [n for n in names if \"count\" in n.lower()])\n(hit,) = (await tool_search(query=\"countItems\", limit=1))[\"tools\"]\nprint([t for t in ALL_TOOLS if t[\"name\"] == hit[\"name\"]] == [hit], \"inputSchema\" in hit)'",
+      "expect": {
+        "exit": 0,
+        "stdout": "True ['mcp__items__countItems']\nTrue True\n",
         "stderr": ""
       }
     }

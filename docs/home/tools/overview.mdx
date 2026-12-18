@@ -33,7 +33,7 @@ An agent can reach the same operation in three ways:
 | --- | --- |
 | [Shell command](/home/tools/shell) | runs `wiki read-wiki-structure --repo-name openai/openai-agents-python` in the workspace shell |
 | [MCP tool](/home/tools/mcp-tools) | calls `read_wiki_structure` from its MCP client's tool list |
-| [Code Mode function](/home/tools/code-mode) | calls `await read_wiki_structure(repoName="openai/openai-agents-python")` inside a Python or JavaScript program |
+| [Code Mode function](/home/tools/code-mode) | calls `await mcp__deepwiki__read_wiki_structure(repoName="openai/openai-agents-python")` inside a Python or JavaScript program |
 
 Which ways a tool gets depends on its source:
 
@@ -96,7 +96,7 @@ Each tab reads the same repository outline:
   <Tab title="Code Mode" icon="code">
     ```bash
     mirage workspace tools code_execute -w demo <<'PY'
-    reply = await read_wiki_structure(repoName="openai/openai-agents-python")
+    reply = await mcp__deepwiki__read_wiki_structure(repoName="openai/openai-agents-python")
     print(reply["content"][0]["text"][:200])
     PY
     ```

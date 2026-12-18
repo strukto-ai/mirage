@@ -3824,8 +3824,8 @@ export class Session {
     return toolCatalog(this.ws.registry, this.state, this.codeRuntimes())
   }
 
-  /** The functions this session can discover, as in SKILL.md. */
-  cliFunctions(target: 'code' | 'mcp'): ReadonlyMap<string, ToolFunction> {
+  /** The functions this session can discover, as in SKILL.md, for programs, MCP or Codex programs. */
+  cliFunctions(target: 'code' | 'mcp' | 'codex'): ReadonlyMap<string, ToolFunction> {
     let session: SessionState
     try {
       session = this.state
