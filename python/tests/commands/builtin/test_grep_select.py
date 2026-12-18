@@ -56,12 +56,16 @@ def test_parse_file_globs_reads_dests_in_typed_order():
     )
 
 
+def _root(path: str) -> str:
+    return "/models" if path.startswith("/models/") else "/data"
+
+
 def _mounts(exclude) -> MountView:
     return MountView(
         descendants=lambda path: [],
         visible_descendants=lambda path: [],
         is_root=lambda path: False,
-        root_of=lambda path: "/",
+        root_of=_root,
         exclude=exclude,
     )
 
@@ -75,6 +79,20 @@ def test_excluded_by_asks_the_mount_serving_each_file():
     assert excluded("/models/w.bin")
     assert not excluded("/data/w.bin")
     assert not excluded("/models/readme.md")
+
+
+def test_excluded_by_looks_up_each_mounts_patterns_once():
+    asked: list[str] = []
+
+    def exclude(path: str) -> tuple[str, ...]:
+        asked.append(path)
+        return ("*.bin",) if path.startswith("/models/") else ()
+
+    excluded = excluded_by(_mounts(exclude))
+    assert excluded is not None
+    paths = [f"/models/w{i}.bin" for i in range(3)] + ["/data/a.bin"] * 2
+    assert [excluded(p) for p in paths] == [True, True, True, False, False]
+    assert asked == ["/models/w0.bin", "/data/a.bin"]
 
 
 def test_excluded_by_needs_a_mount_view_that_answers():

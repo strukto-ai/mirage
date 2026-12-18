@@ -72,7 +72,7 @@ describe('excludedBy', () => {
     descendants: () => [],
     visibleDescendants: () => [],
     isRoot: () => false,
-    rootOf: () => '/',
+    rootOf: (path) => (path.startsWith('/models/') ? '/models' : '/data'),
     answers: () => false,
     searchable: () => null,
     ...(exclude === undefined ? {} : { exclude }),
@@ -83,6 +83,26 @@ describe('excludedBy', () => {
     expect(excluded?.('/models/w.bin')).toBe(true)
     expect(excluded?.('/data/w.bin')).toBe(false)
     expect(excluded?.('/models/readme.md')).toBe(false)
+  })
+
+  // Twin of test_excluded_by_looks_up_each_mounts_patterns_once.
+  it("looks up each mount's patterns once", () => {
+    const asked: string[] = []
+    const excluded = excludedBy(
+      mounts((path) => {
+        asked.push(path)
+        return path.startsWith('/models/') ? ['*.bin'] : []
+      }),
+    )
+    const paths = [
+      '/models/w0.bin',
+      '/models/w1.bin',
+      '/models/w2.bin',
+      '/data/a.bin',
+      '/data/a.bin',
+    ]
+    expect(paths.map((path) => excluded?.(path))).toEqual([true, true, true, false, false])
+    expect(asked).toEqual(['/models/w0.bin', '/data/a.bin'])
   })
 
   it('needs a mount view that answers', () => {
