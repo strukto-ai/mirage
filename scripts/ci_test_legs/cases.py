@@ -383,6 +383,96 @@ SHARD_CASES = (
         )
     ),
 )
+
+REST_SHARDS = {
+    "a": CLEAN["a"],
+    "rest-1": f"{REST_COMMAND} --shard=1/2",
+    "rest-2": f"{REST_COMMAND} --shard=2/2",
+}
+REST_SHARD_CASES = (
+    LegCase(
+        name="two rest shards cover the shared collection",
+        scripts=REST_SHARDS,
+        declared=list(REST_SHARDS),
+        rest=(NODE, DSH),
+        tested=BOTH | {DSH},
+        known=BOTH | {DSH},
+    ),
+    LegCase(
+        name="space-separated rest shard flag",
+        scripts={**REST_SHARDS, "rest-2": f"{REST_COMMAND} --shard 2/2"},
+        declared=list(REST_SHARDS),
+        rest=(NODE,),
+    ),
+    LegCase(
+        name="matrix omits one rest shard",
+        scripts=REST_SHARDS,
+        declared=["a", "rest-1"],
+        rest=(NODE,),
+        expect="every shard exactly once",
+    ),
+    LegCase(
+        name="matrix omits both rest shards",
+        scripts={**REST_SHARDS, **CLEAN},
+        rest=(NODE,),
+        expect="restPackages requires exactly",
+    ),
+    LegCase(
+        name="one rest shard uses a different Vitest config",
+        scripts={
+            **REST_SHARDS,
+            "rest-2": "vitest run --config other.config.ts --shard=2/2",
+        },
+        declared=list(REST_SHARDS),
+        rest=(NODE,),
+        expect="leg 'rest-2': rest must run",
+    ),
+    LegCase(
+        name="filtered and rest legs attempt complementary shards",
+        scripts={
+            "a": f"--filter {CORE} --filter {NODE} run test --shard=1/2",
+            "b": REST_SHARDS["rest-2"],
+        },
+        rest=(CORE, NODE),
+        expect="claimed by more than one leg family",
+    ),
+    *(
+        LegCase(
+            name=f"rest shard coverage: {label}",
+            scripts={**REST_SHARDS, "rest-2": f"{REST_COMMAND}{suffix}"},
+            declared=list(REST_SHARDS),
+            rest=(NODE,),
+            expect="every shard exactly once",
+        )
+        for label, suffix in (
+            ("duplicate", " --shard=1/2"),
+            ("inconsistent totals", " --shard=2/3"),
+            ("mixed with unsharded invocation", ""),
+        )
+    ),
+    *(
+        LegCase(
+            name=f"invalid rest shard: {flags}",
+            scripts={**REST_SHARDS, "rest-2": f"{REST_COMMAND} {flags}"},
+            declared=list(REST_SHARDS),
+            rest=(NODE,),
+            expect=f"leg 'rest-2': {message}",
+        )
+        for flags, message in (
+            ("--shard=0/2", "--shard needs"),
+            ("--shard=3/2", "--shard needs"),
+            ("--shard=1/0", "--shard needs"),
+            ("--shard=one/two", "expected --shard"),
+            ("--shard", "may pass only --shard"),
+            ("--shard=1/2 --shard=2/2", "may pass only --shard"),
+            ("--shard=2/2 --testNamePattern=unit", "may pass only --shard"),
+            ("--shard=2/2 --project=unit", "may pass only --shard"),
+            ("--shard=2/2 --exclude=src/**", "may pass only --shard"),
+            ("--shard=2/2 src/file.test.ts", "may pass only --shard"),
+            ("--shard=2/2 && true", "may pass only --shard"),
+        )
+    ),
+)
 GATE_CASES = (
     GateCase(
         name="every gated key is set",
@@ -637,6 +727,7 @@ INVENTORY_CASES = (
 GROUPS: tuple[tuple[str, tuple[Fixture, ...]], ...] = (
     ("leg table", LEG_CASES),
     ("shard coverage", SHARD_CASES),
+    ("rest shard coverage", REST_SHARD_CASES),
     ("matrix gates", GATE_CASES),
     ("invocation", INVOCATION_CASES),
     ("packages", PACKAGE_CASES),

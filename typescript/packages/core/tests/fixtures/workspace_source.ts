@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 
 import type { ViteUserConfig } from 'vitest/config'
 
+import { BalancedSequencer } from './balanced_sequencer.ts'
 import { onUnhandledError } from './unhandled_error.ts'
 import { V8_FLAGS } from './v8_flags.ts'
 
@@ -78,6 +79,7 @@ function sourceAliases(): Alias[] {
 export const WORKSPACE_SOURCE: ViteUserConfig = {
   resolve: { alias: sourceAliases() },
   test: {
+    sequence: { sequencer: BalancedSequencer },
     coverage: {
       include: ['src/**/*.ts'],
       allowExternal: true,

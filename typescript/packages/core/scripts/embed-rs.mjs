@@ -4,7 +4,6 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { optimizeWasm } from './optimize-wasm.mjs'
 
 const workspace = fileURLToPath(new URL('../../../../rust/', import.meta.url))
 const target = 'wasm32-unknown-unknown'
@@ -26,6 +25,52 @@ const kept = process.env.MIRAGE_WASM_CACHE
 // optimization runs on one core, so the four built one after another took the
 // sum of their times on a machine with cores to spare.
 const targets = process.env.CARGO_TARGET_DIR ?? join(workspace, 'target')
+
+const MODULES = {
+  mirage_rs: {
+    crate: 'mirage-rs-wasm',
+    build: [
+      '--release',
+      '--config',
+      'profile.release.package."*".opt-level=2',
+      '--',
+      '-C',
+      'opt-level=2',
+    ],
+    small: [
+      'lzma-rust2',
+      'libbz2-rs-sys',
+      'bzip2',
+      'regex-syntax',
+      'fancy-regex',
+      'bit-set',
+      'bit-vec',
+      'mail-parser',
+      'libm',
+      'num-bigint',
+      'num-integer',
+      'num-traits',
+      'encoding_rs',
+      'serde_json',
+      'similar',
+    ],
+  },
+  mirage_shell: {
+    crate: 'mirage-shell-wasm',
+    build: ['--release', '--', '-C', 'opt-level=3'],
+    small: [],
+  },
+  mirage_gh: {
+    crate: 'mirage-gh-wasm',
+    build: ['--profile', 'wasm-size'],
+    small: [],
+  },
+  mirage_pdf: {
+    crate: 'mirage-pdf-wasm',
+    build: ['--release'],
+    small: ['regex', 'regex-automata', 'regex-syntax', 'aho-corasick'],
+  },
+}
 
 // Run cargo for its JSON messages; its diagnostics go straight to the terminal.
 function cargo(args) {
@@ -98,8 +143,9 @@ async function compile(crate, name, build, small) {
 
 // After linking, so a Worker carrying every module stays within 64 MiB. Uncapped,
 // one-caller inlining built a 612 KB function whose TurboFan tier-up took 270 MB (#2677).
-function shrink(source) {
-  return optimizeWasm(source, [
+async function shrink(source) {
+  const { optimizeWasmAsync } = await import('./optimize-wasm.mjs')
+  return optimizeWasmAsync(source, [
     '-Oz',
     '--enable-simd',
     '--one-caller-inline-max-function-size=1000',
@@ -107,7 +153,7 @@ function shrink(source) {
 }
 
 // Write the files a module's `#mirage-*-wasm` import names.
-async function embed(crate, name, build, small = []) {
+async function embed(name, { crate, build, small }) {
   const cached = kept && join(kept, `${name}.wasm`)
   let wasm
   if (cached && existsSync(cached)) {
@@ -180,50 +226,6 @@ export default module
 `
 }
 
-// Every module is given the chance to finish, so one run reports each that
-// does not build and leaves no cargo running behind it.
-const outcomes = await Promise.allSettled([
-  embed(
-    'mirage-rs-wasm',
-    'mirage_rs',
-    ['--release', '--config', 'profile.release.package."*".opt-level=2', '--', '-C', 'opt-level=2'],
-    [
-      'lzma-rust2',
-      'libbz2-rs-sys',
-      'bzip2',
-      'regex-syntax',
-      'fancy-regex',
-      'bit-set',
-      'bit-vec',
-      'mail-parser',
-      'libm',
-      'num-bigint',
-      'num-integer',
-      'num-traits',
-      'encoding_rs',
-      'serde_json',
-      'similar',
-    ],
-  ),
-  embed('mirage-shell-wasm', 'mirage_shell', ['--release', '--', '-C', 'opt-level=3']),
-  embed('mirage-gh-wasm', 'mirage_gh', ['--profile', 'wasm-size']),
-  embed(
-    'mirage-pdf-wasm',
-    'mirage_pdf',
-    ['--release'],
-    ['regex', 'regex-automata', 'regex-syntax', 'aho-corasick'],
-  ),
-])
-const failures = new Set(
-  outcomes
-    .filter((outcome) => outcome.status === 'rejected')
-    .map((outcome) => outcome.reason.message),
-)
-if (failures.size > 0) {
-  for (const failure of failures) console.error(failure)
-  process.exit(1)
-}
-
 /** A module of no code holding `bytes` at address 0 of its exported `memory`, their length its exported `len`. */
 function dataModule(bytes) {
   const uleb = (n) => {
@@ -259,21 +261,51 @@ function dataModule(bytes) {
   return wasm
 }
 
-// officecli's help catalog, which only that CLI loads and hands to its help stream.
-writeModule(
-  'mirage_office_catalog',
-  dataModule(
-    readFileSync(join(workspace, 'mirage-rs/src/commands/cli/builtin/office/help/catalog.bin')),
-  ),
-)
+async function main(args) {
+  if (args.length > 0) {
+    const [flag, name] = args
+    if (flag !== '--only' || args.length !== 2) {
+      throw new Error(`Usage: embed-rs.mjs [--only <${Object.keys(MODULES).join('|')}>]`)
+    }
+    if (!Object.hasOwn(MODULES, name)) throw new Error(`Unknown wasm module: ${name}`)
+    await embed(name, MODULES[name])
+    return
+  }
 
-writeModule(
-  'mirage_ast_grep',
-  shrink(
-    gunzipSync(
-      readFileSync(
-        join(workspace, '../python/mirage/commands/cli/builtin/ast_grep/engine.wasm.gz'),
+  // Report every failed module and wait for all Cargo processes to finish.
+  const outcomes = await Promise.allSettled(
+    Object.entries(MODULES).map(([name, spec]) => embed(name, spec)),
+  )
+  const failures = new Set(
+    outcomes
+      .filter((outcome) => outcome.status === 'rejected')
+      .map((outcome) => outcome.reason.message),
+  )
+  if (failures.size > 0) throw new Error([...failures].join('\n'))
+
+  // officecli's help catalog, which only that CLI loads and hands to its help stream.
+  writeModule(
+    'mirage_office_catalog',
+    dataModule(
+      readFileSync(join(workspace, 'mirage-rs/src/commands/cli/builtin/office/help/catalog.bin')),
+    ),
+  )
+
+  writeModule(
+    'mirage_ast_grep',
+    await shrink(
+      gunzipSync(
+        readFileSync(
+          join(workspace, '../python/mirage/commands/cli/builtin/ast_grep/engine.wasm.gz'),
+        ),
       ),
     ),
-  ),
-)
+  )
+}
+
+try {
+  await main(process.argv.slice(2))
+} catch (error) {
+  console.error(error.message)
+  process.exitCode = 1
+}
