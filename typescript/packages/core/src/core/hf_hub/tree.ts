@@ -179,7 +179,10 @@ export function truncated(repoId: string): HfHubError {
   return new HfHubError(`hf: ${repoId}: listing exceeds ${String(MAX_TREE_PAGES)} pages`, 0)
 }
 
-/** Follow the cursor from one page to the last, folding as it goes. */
+/**
+ * Follow the cursor from one page to the last, folding as it goes. Returns the
+ * cursor left unfollowed when `limit` ran out, '' when the walk reached the end.
+ */
 export async function walkPages(
   accessor: HfHubAccessor,
   url: string,
