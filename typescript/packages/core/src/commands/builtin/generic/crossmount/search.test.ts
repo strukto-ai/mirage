@@ -16,13 +16,14 @@ import { expect, it, vi } from 'vitest'
 import { generic } from '../../generic_bind/factory.ts'
 import { command as registerCommand } from '../../../config.ts'
 import { Argument, CommandSpec } from '../../../spec/types.ts'
-import { IOResult, materialize } from '../../../../io/types.ts'
+import { IOResult, materialize, type ByteSource } from '../../../../io/types.ts'
 import { enotdir } from '../../../../errors/fs.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import type { VfsContext } from '../../../../policy/types.ts'
 import { SessionProfile } from '../../../../policy/profile.ts'
 import { FileStat, FileType, Limit, MountMode, PathSpec } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
+import type { Handed } from '../../../../vfs/types.ts'
 import { NamespaceReader } from '../../../../workspace/dispatcher/reader.ts'
 import { Mount } from '../../../../workspace/mount/spec.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
@@ -707,6 +708,60 @@ it('asks no later operand ahead in a quiet search across mounts', async () => {
     const result = await ws.shell('grep -rq needle /a/f /b/d')
     expect(result.exitCode).toBe(0)
     expect(later.asked).toEqual([])
+  } finally {
+    await ws.close()
+  }
+})
+
+class ReadFlagRAM extends RAMVFS {
+  constructor(private readonly seen: [boolean]) {
+    super()
+  }
+
+  override read(
+    path: PathSpec,
+    handed?: Handed,
+    offset = 0,
+    size: number | null = null,
+    signal?: AbortSignal,
+  ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
+    this.seen[0] = true
+    return super.read(path, handed, offset, size, signal)
+  }
+}
+
+class LateStatRAM extends RAMVFS {
+  constructor(
+    private readonly seen: [boolean],
+    readonly waited: boolean[],
+  ) {
+    super()
+  }
+
+  override async stat(path: PathSpec): Promise<FileStat> {
+    if (path.virtual === '/b/d') {
+      // Microtask turns, no timer: until the earlier operand is read, or long
+      // past when it would be.
+      for (let turn = 0; turn < 1000 && !this.seen[0]; turn++) await Promise.resolve()
+      this.waited.push(this.seen[0])
+    }
+    return await super.stat(path)
+  }
+}
+
+// Twin of test_a_search_across_mounts_walks_an_operand_before_later_stats_land.
+it('walks an operand of a search across mounts before later stats land', async () => {
+  const seen: [boolean] = [false]
+  const late = new LateStatRAM(seen, [])
+  const ws = new Workspace({ '/a': new ReadFlagRAM(seen), '/b': late }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('echo needle > /a/f; mkdir /b/d; echo needle > /b/d/g')
+    seen[0] = false
+    late.waited.length = 0
+    const result = await ws.shell('grep -r needle /a/f /b/d')
+    expect(result.exitCode).toBe(0)
+    expect(result.stdoutText).toBe('/a/f:needle\n/b/d/g:needle\n')
+    expect(late.waited).toEqual([true])
   } finally {
     await ws.close()
   }

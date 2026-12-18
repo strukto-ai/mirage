@@ -347,6 +347,9 @@ class ReadAhead:
     There a read reads ahead up to ``READ_AHEAD_HELD`` files, the file
     being read among them, so a directory's first file is no read of its
     own, and no more than the sizes it knows fit in ``READ_AHEAD_BYTES``;
+    on a live source that reads each file on its own, no more than it
+    reads at once, so a read waits on no more than the reads that went
+    out beside its own;
     the batch after goes once half of that one is read, so a run holds at
     most two at a time; no file is in two batches.
 
@@ -380,6 +383,7 @@ class ReadAhead:
         self.trees: deque[_Tree] = deque(maxlen=LISTINGS)
         self.width = 0
         self.warm_width = READ_AHEAD
+        self.held_width = READ_AHEAD_HELD
         self.kept = True
         self.holding = False
         self.every = False
@@ -521,7 +525,7 @@ class ReadAhead:
         if run is not self.operands:
             self._entered(run, path.virtual.rpartition("/")[0] or "/")
         width = (
-            (READ_AHEAD_HELD if self.holding else self.warm_width)
+            (self.held_width if self.holding else self.warm_width)
             if run is self.operands
             else self._paced(run, at, pending is not None)
         )
@@ -594,6 +598,8 @@ class ReadAhead:
         batch = await asyncio.shield(pending)
         if batch.concurrent_reads is not None:
             self.warm_width = batch.concurrent_reads
+            if batch.holds:
+                self.held_width = min(READ_AHEAD_HELD, batch.concurrent_reads)
         # A mount that keeps a read cache warms it instead of holding bytes.
         if not batch.holds:
             self.every = False
@@ -635,7 +641,7 @@ class ReadAhead:
             del run.warming[name]
         if hit:
             self.width = min(
-                READ_AHEAD_HELD if self.holding else self.warm_width,
+                self.held_width if self.holding else self.warm_width,
                 max(1, self.width) * 2,
             )
         elif passed:

@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+from collections.abc import AsyncIterator, Awaitable
 from contextlib import aclosing
 from typing import Any
 
@@ -28,7 +29,7 @@ from mirage.commands.builtin.generic_bind import generic
 from mirage.commands.config import Command
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.errors.fs import enotdir
-from mirage.io.types import IOResult
+from mirage.io.types import ByteSource, IOResult
 from mirage.policy.base import Policy
 from mirage.policy.types import VfsContext
 from mirage.types import FileStat, FileType, Limit, PathSpec
@@ -787,5 +788,57 @@ async def test_a_quiet_search_across_mounts_asks_no_later_operand_ahead():
         result = await ws.shell("grep -rq needle /a/f /b/d")
         assert result.exit_code == 0
         assert later.asked == []
+    finally:
+        await ws.close()
+
+
+class ReadFlagRAM(RAMVFS):
+    def __init__(self, seen: list[bool]) -> None:
+        super().__init__()
+        self.seen = seen
+
+    def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> Awaitable[ByteSource] | AsyncIterator[bytes]:
+        self.seen[0] = True
+        return super().read(path, offset, size)
+
+
+class LateStatRAM(RAMVFS):
+    def __init__(self, seen: list[bool], waited: list[bool]) -> None:
+        super().__init__()
+        self.seen = seen
+        self.waited = waited
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        if path.virtual == "/b/d":
+            # Scheduler turns, no time: until the earlier operand is read,
+            # or long past when it would be.
+            for _ in range(200):
+                if self.seen[0]:
+                    break
+                await asyncio.sleep(0)
+            self.waited.append(self.seen[0])
+        return await super().stat(path)
+
+
+@pytest.mark.asyncio
+async def test_a_search_across_mounts_walks_an_operand_before_later_stats_land():
+    # The later operand's stat is out while the earlier one is searched:
+    # the earlier mount's results wait on no later mount.
+    seen = [False]
+    waited: list[bool] = []
+    ws = Workspace(
+        {"/a": ReadFlagRAM(seen), "/b": LateStatRAM(seen, waited)},
+        mode=MountMode.WRITE,
+    )
+    try:
+        await ws.shell("echo needle > /a/f; mkdir /b/d; echo needle > /b/d/g")
+        seen[0] = False
+        waited.clear()
+        result = await ws.shell("grep -r needle /a/f /b/d")
+        assert result.exit_code == 0
+        assert await result.stdout_str() == "/a/f:needle\n/b/d/g:needle\n"
+        assert waited == [True]
     finally:
         await ws.close()

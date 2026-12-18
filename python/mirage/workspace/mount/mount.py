@@ -3502,9 +3502,11 @@ class MountEntry:
             if read is None:
                 # Each read stops being started once what was kept reaches
                 # ``total``, and a file already fetched is kept rather than
-                # read again by its own read; ``max_memory`` is met as each
-                # one arrives.
+                # read again by its own read; what is kept must still fit in
+                # what ``max_memory`` has left once they are done.
                 read = await self._read_each(scopes, limit, held_bytes, total)
+                if total is not None:
+                    read = _in_room(scopes, read, held_bytes)
             await self._observe(
                 self.index, [s for s in scopes if s.virtual in read]
             )

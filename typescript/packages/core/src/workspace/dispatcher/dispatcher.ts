@@ -2646,6 +2646,9 @@ export class Dispatcher {
    * file by its own read, as many at once as the mount reads at once, which
    * asks no more of it than the reads that follow would and waits on them
    * together; a file that runs past READ_AHEAD_BYTES is left to its own read.
+   * The answer's `concurrentReads` then says how many that is, so the caller
+   * asks for no more at a time and a read waits on no more than the reads that
+   * went out beside its own.
    *
    * Nothing is fetched where a check could refuse a read before its backend is
    * asked: nothing in a dry run or while a coded preVfs policy speaks for the
@@ -2679,6 +2682,7 @@ export class Dispatcher {
     const links = this.namespace.symlinkTargets()
     const judged = await this.policies.wantsFor('postVfs', this.sessionId())
     let holdable = false
+    const alone: number[] = []
     const reading = caller ?? this.caller ?? currentCaller()
     const redirected = new Set(reading.streamed.map(([file]) => this.followed(file.where.virtual)))
     const stage = reading.stage?.open === true ? reading.stage : null
@@ -2715,6 +2719,12 @@ export class Dispatcher {
           !mount.holdsLivePipe(call.path.virtual, this.access)
         ) {
           holdable = true
+          if (
+            !mount.vfs.local &&
+            !(mount.vfs.supports('batchRead') || mount.vfs.supports('readMany'))
+          ) {
+            alone.push(mount.vfs.concurrentReads)
+          }
           if (hold) {
             const group = toHold.get(mount.prefix) ?? [mount, []]
             group[1].push([path, call])
@@ -2744,8 +2754,8 @@ export class Dispatcher {
       links: held.size > 0 ? links : null,
       currentLinks: held.size > 0 ? () => this.namespace.symlinkTargets() : null,
       concurrentReads:
-        batches.size > 0
-          ? Math.min(...[...batches.values()].map(([mount]) => mount.vfs.concurrentReads))
+        batches.size > 0 || alone.length > 0
+          ? Math.min(...[...batches.values()].map(([mount]) => mount.vfs.concurrentReads), ...alone)
           : null,
     })
     if (batches.size === 0) return answer

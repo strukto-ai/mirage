@@ -311,8 +311,10 @@ interface Tree {
  * opens no other; the read that lands on such a batch reads ahead from itself
  * instead. There a read reads ahead up to READ_AHEAD_HELD files, the file
  * being read among them, so a directory's first file is no read of its own,
- * and no more than the sizes it knows fit in READ_AHEAD_BYTES; the batch after
- * goes once half of that one is read, so a run holds at most two at a time;
+ * and no more than the sizes it knows fit in READ_AHEAD_BYTES; on a live
+ * source that reads each file on its own, no more than it reads at once, so a
+ * read waits on no more than the reads that went out beside its own; the batch
+ * after goes once half of that one is read, so a run holds at most two at a time;
  * no file is in two batches.
  *
  * It sits in the command's dispatcher (`dispatch`), which every whole read,
@@ -327,6 +329,7 @@ export class ReadAhead {
   private readonly trees: Tree[] = []
   private width = 0
   private warmWidth = READ_AHEAD
+  private heldWidth = READ_AHEAD_HELD
   private kept = true
   private holding = false
   private every = false
@@ -488,7 +491,7 @@ export class ReadAhead {
     const width =
       run === this.operands
         ? this.holding
-          ? READ_AHEAD_HELD
+          ? this.heldWidth
           : this.warmWidth
         : this.paced(run, at, pending !== undefined)
     const held = this.holding || (this.every && run !== this.operands)
@@ -542,7 +545,10 @@ export class ReadAhead {
     }
     if (pending === undefined) return null
     const batch = await pending
-    if (batch.concurrentReads !== null) this.warmWidth = batch.concurrentReads
+    if (batch.concurrentReads !== null) {
+      this.warmWidth = batch.concurrentReads
+      if (batch.holds) this.heldWidth = Math.min(READ_AHEAD_HELD, batch.concurrentReads)
+    }
     // A mount that keeps a read cache warms it instead of holding bytes.
     if (!batch.holds) this.every = false
     if (!batch.kept && !batch.holds) {
@@ -581,7 +587,7 @@ export class ReadAhead {
     for (const name of passed) run.warming.delete(name)
     if (hit) {
       this.width = Math.min(
-        this.holding ? READ_AHEAD_HELD : this.warmWidth,
+        this.holding ? this.heldWidth : this.warmWidth,
         Math.max(1, this.width) * 2,
       )
     } else if (passed.length > 0) this.width = 0

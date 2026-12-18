@@ -39,7 +39,7 @@ import type { LineRegex } from '../../../../rs/regex.ts'
 import { dirAdmitted, excludedBy, fileAdmitted } from '../../grep_select.ts'
 import { isStdin } from '../../utils/stream.ts'
 import { OPERAND_CONCURRENCY } from '../../constants.ts'
-import { boundedMap } from '../../../../concurrency/limiter.ts'
+import { boundedMapStream } from '../../../../concurrency/limiter.ts'
 import { IncompatibleSearchGrammar } from '../../../errors.ts'
 import { specOf, type SearchName } from '../../../spec/builtins.ts'
 import { FlagView, flagOccurrences } from '../../../spec/flag_view.ts'
@@ -98,16 +98,22 @@ function admitGrep(
  * use its metadata walker, then delegate each selected file. Content
  * always stays with the registered handler. */
 /**
- * Each operand's own stat, not following a link, asked together, in operand
- * order: the row, or the error the stat met. Mirrors Python's
+ * Each operand's own stat, not following a link, asked ahead of the walks, at
+ * most `OPERAND_CONCURRENCY` out at once, and answered in operand order as each
+ * lands: the row, or the error the stat met. Mirrors Python's
  * `_operand_stats`.
  */
-async function operandStats(
+function operandStats(
   paths: readonly PathSpec[],
   dispatch: DispatchFn,
-): Promise<(FileStat | Error)[]> {
-  return await boundedMap(
-    paths,
+  signal: AbortSignal | undefined,
+): AsyncGenerator<FileStat | Error> {
+  // eslint-disable-next-line @typescript-eslint/require-await
+  const asked = async function* (): AsyncGenerator<PathSpec> {
+    yield* paths
+  }
+  return boundedMapStream(
+    asked,
     async (path): Promise<FileStat | Error> => {
       try {
         const [info] = await dispatch('stat', path, [], { nofollow: true })
@@ -118,6 +124,7 @@ async function operandStats(
       }
     },
     OPERAND_CONCURRENCY,
+    signal,
   )
 }
 
@@ -312,64 +319,68 @@ export async function runSearch(
         path !== undefined && origins[at] === undefined && path.walkError === null && !isStdin(path)
       )
     })
-    // The operands' own stats go out together, each mount's waited on beside
-    // the others', before the walks take them in order; a search that stops at
+    // The operands' own stats go out ahead of the walks, each mount's beside
+    // the others', and each walk waits only for its own; a search that stops at
     // its first match (-q) asks each only when it gets there, as it may never
     // need the later ones.
-    const stated = new Map<number, FileStat | Error>()
-    if (walks && paths.length > 1 && !stops) {
-      const answers = await operandStats(
-        plain.flatMap((at) => paths[at] ?? []),
-        dispatch,
-      )
-      for (const [index, at] of plain.entries()) {
-        const answer = answers[index]
-        if (answer !== undefined) stated.set(at, answer)
-      }
-    }
-    for (const [at, path] of paths.entries()) {
-      if (!walks || isStdin(path)) {
-        yield { path, walked: false }
-        continue
-      }
-      const top = files?.mountOf(path) ?? undefined
-      const budget = new WalkBudget(path, mountView(files) ?? null)
-      const original = origins[at]
-      for await (const scope of ownedScopes(
-        original ?? path,
-        dispatch,
-        files,
-        admit,
-        false,
-        grep?.dereference === true,
-        [],
-        grep === null ? undefined : requiresFiles,
-        rg?.listFiles === true ? undefined : budget,
-        linkNames,
-        original === undefined ? undefined : path.virtual,
-        stated.get(at),
-      )) {
-        const target = scope.resolveHint ?? scope.path
-        if (
-          rg !== null &&
-          scope.stat?.type === FileType.DIRECTORY &&
-          requiresFiles?.(target.virtual) === true
-        ) {
-          for await (const file of plannedScopes([scope.path], budget, top)) {
-            yield top === undefined ? file : { ...file, scopeRoot: top }
-          }
+    const ahead =
+      walks && paths.length > 1 && !stops
+        ? operandStats(
+            plain.flatMap((at) => paths[at] ?? []),
+            dispatch,
+            signal,
+          )
+        : null
+    const asked = new Set(ahead === null ? [] : plain)
+    try {
+      for (const [at, path] of paths.entries()) {
+        if (!walks || isStdin(path)) {
+          yield { path, walked: false }
           continue
         }
-        const chargeWalkRead =
-          grep !== null && scope.walked && scope.stat?.type === FileType.DIRECTORY
-            ? budget.chargeRead.bind(budget, target.virtual)
-            : undefined
-        yield {
-          ...scope,
-          ...(top === undefined ? {} : { scopeRoot: top }),
-          ...(chargeWalkRead === undefined ? {} : { chargeWalkRead }),
+        const next = ahead !== null && asked.has(at) ? await ahead.next() : undefined
+        const known = next === undefined || next.done === true ? undefined : next.value
+        const top = files?.mountOf(path) ?? undefined
+        const budget = new WalkBudget(path, mountView(files) ?? null)
+        const original = origins[at]
+        for await (const scope of ownedScopes(
+          original ?? path,
+          dispatch,
+          files,
+          admit,
+          false,
+          grep?.dereference === true,
+          [],
+          grep === null ? undefined : requiresFiles,
+          rg?.listFiles === true ? undefined : budget,
+          linkNames,
+          original === undefined ? undefined : path.virtual,
+          known,
+        )) {
+          const target = scope.resolveHint ?? scope.path
+          if (
+            rg !== null &&
+            scope.stat?.type === FileType.DIRECTORY &&
+            requiresFiles?.(target.virtual) === true
+          ) {
+            for await (const file of plannedScopes([scope.path], budget, top)) {
+              yield top === undefined ? file : { ...file, scopeRoot: top }
+            }
+            continue
+          }
+          const chargeWalkRead =
+            grep !== null && scope.walked && scope.stat?.type === FileType.DIRECTORY
+              ? budget.chargeRead.bind(budget, target.virtual)
+              : undefined
+          yield {
+            ...scope,
+            ...(top === undefined ? {} : { scopeRoot: top }),
+            ...(chargeWalkRead === undefined ? {} : { chargeWalkRead }),
+          }
         }
       }
+    } finally {
+      await ahead?.return(undefined)
     }
   }
   const footed = rg !== null && (rg.stats === true || rg.json === true)

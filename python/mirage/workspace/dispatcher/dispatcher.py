@@ -3081,7 +3081,10 @@ class Dispatcher:
         (``read_many``), and otherwise each file by its own read, as many
         at once as the mount reads at once, which asks no more of it than
         the reads that follow would and waits on them together; a file
-        that runs past ``READ_AHEAD_BYTES`` is left to its own read.
+        that runs past ``READ_AHEAD_BYTES`` is left to its own read. The
+        answer's ``concurrent_reads`` then says how many that is, so the
+        caller asks for no more at a time and a read waits on no more
+        than the reads that went out beside its own.
 
         Nothing is fetched where a check could refuse a read before its
         backend is asked: nothing in a dry run or while a coded pre_vfs
@@ -3121,6 +3124,7 @@ class Dispatcher:
         links = self._namespace.symlink_targets()
         judged = await policies.wants_for("post_vfs", _session_id(caller))
         holdable = False
+        alone: list[int] = []
         redirected = {
             self._followed(file.where.virtual) for file, _ in caller.streamed
         }
@@ -3169,6 +3173,11 @@ class Dispatcher:
                     and not mount.holds_live_pipe(call.path.virtual)
                 ):
                     holdable = True
+                    if not mount.vfs.local and not (
+                        mount.vfs.supports("batch_read")
+                        or mount.vfs.supports("read_many")
+                    ):
+                        alone.append(mount.vfs.concurrent_reads)
                     if hold:
                         to_hold.setdefault(mount.prefix, (mount, []))[
                             1
@@ -3190,7 +3199,10 @@ class Dispatcher:
             links=links if held else None,
             current_links=self._namespace.symlink_targets if held else None,
             concurrent_reads=min(
-                (m.vfs.concurrent_reads for m, _, _ in batches.values()),
+                [
+                    *(m.vfs.concurrent_reads for m, _, _ in batches.values()),
+                    *alone,
+                ],
                 default=None,
             ),
         )
