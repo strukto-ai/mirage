@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import base64
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -19,8 +20,40 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from simworld import S3, Data, Dataset
+from simworld import S3, Data, Dataset, HuggingFace
 from simworld.world import document_of
+
+
+@pytest.mark.asyncio
+async def test_hub_deadline_includes_the_response_body() -> None:
+    with pytest.raises(ValueError, match="timeout_ms"):
+        HuggingFace(timeout_ms=0)
+    started = asyncio.Event()
+    closed = asyncio.Event()
+
+    async def stall(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+            b"Content-Length: 50\r\n\r\n{"
+        )
+        await writer.drain()
+        started.set()
+        await reader.read()
+        writer.close()
+        await writer.wait_closed()
+        closed.set()
+
+    async with await asyncio.start_server(stall, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        hub = HuggingFace(endpoint=f"http://127.0.0.1:{port}", timeout_ms=1000)
+        async with asyncio.timeout(5):
+            with pytest.raises(TimeoutError):
+                await hub.keys("team/bench")
+            await closed.wait()
+        assert started.is_set()
 
 
 @pytest.mark.asyncio

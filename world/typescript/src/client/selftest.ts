@@ -12,8 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { rejects, throws } from 'node:assert/strict'
+import { ok, rejects, throws } from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -216,6 +218,31 @@ async function accountControls(root: string): Promise<void> {
     await slack.response('POST', '/api/chat.postMessage', { status: 429 })
     check('a fault targets the only seeded tenant', (await postMessage(slack.url, 'eng')) === 429)
     check('the next post succeeds', (await postMessage(slack.url, 'eng')) === 200)
+    const run = new Run(slack.origin, {})
+    try {
+      await run.reset({ world: { accounts: { eng: worlds.slack } } })
+      await run.beforeNext([['POST', '/api/chat.postMessage']], () =>
+        run.reset({ world: { accounts: { ops: worlds.slack } } }),
+      )
+      check(
+        'a held request keeps its original account when a second account is seeded',
+        (await postMessage(run.url, 'eng')) === 200 &&
+          (await run.account('eng').rows('messages', { text: 'incident' })).length === 1 &&
+          (await run.account('ops').rows('messages', { text: 'incident' })).length === 0,
+      )
+      const channels = [{ tenant: 'ops', id: 'C9', name: 'wrong', created: 1, kind: 'channel' }]
+      await rejects(
+        run.reset({ world: { accounts: { eng: { channels } } } }),
+        /row names tenant ops/,
+      )
+      check(
+        'a rejected account reset leaves both accounts intact',
+        (await run.account('ops').rows('channels', { id: 'C9' })).length === 0 &&
+          (await run.account('eng').rows('messages', { text: 'incident' })).length === 1,
+      )
+    } finally {
+      await run.close()
+    }
     check(
       'rows select the same tenant',
       (await slack.state.get('messages', { text: 'incident' })).length === 1,
@@ -279,6 +306,30 @@ async function accountControls(root: string): Promise<void> {
   } finally {
     await world.stop()
   }
+}
+
+async function hubDeadline(): Promise<void> {
+  throws(() => new HuggingFace({ timeoutMs: 0 }), RangeError)
+  let downloading = false
+  await using server = createServer((req, res) => {
+    if (req.url?.includes('/revision/')) res.end(JSON.stringify({ sha: 'a'.repeat(40) }))
+    else if (req.url?.includes('/tree/')) res.end(JSON.stringify([{ type: 'file', path: 'data' }]))
+    else {
+      downloading = true
+      res.write('partial')
+      res.setTimeout(5000, () => res.destroy())
+    }
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  ok(address && typeof address !== 'string')
+  const hub = new HuggingFace({
+    endpoint: 'http://127.0.0.1:' + String(address.port),
+    timeoutMs: 1000,
+  })
+  await rejects(hub.read('team/bench'), { name: /^(Timeout|Abort)Error$/ })
+  check('Hub deadline covers a stalled file body', downloading)
 }
 
 async function hubDataset(): Promise<void> {
@@ -633,6 +684,7 @@ async function tasks(): Promise<void> {
     await accountData(root)
     await datasets(root)
     await hubDataset()
+    await hubDeadline()
     await s3Dataset()
     await removeResponses(root)
 

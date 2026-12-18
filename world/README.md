@@ -317,6 +317,9 @@ repository. Pass `token` for a private repository or `endpoint` for a local
 Hub simulator. The connector resolves a branch or tag to one commit on
 first use and reuses that commit for the repository. The default is
 `main`. Specify a commit SHA to reproduce a run with a fresh connector.
+Each directory listing or read has a five-minute deadline covering revision
+lookup, pagination, and response bodies. Set `timeout_ms` in Python or
+`timeoutMs` in TypeScript to change it in milliseconds.
 
 `S3` uses the caller's async Python client or the AWS SDK v3 JavaScript
 `S3` instance with `listObjectsV2` and `getObject`. Keep the client open

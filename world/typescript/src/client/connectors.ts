@@ -120,17 +120,27 @@ function encoded(path: string): string {
 export class HuggingFace implements Connector {
   readonly #endpoint: string
   readonly #revision: string
+  readonly #timeoutMs: number
   readonly #headers: Record<string, string>
   readonly #commits = new Map<string, Promise<string>>()
 
-  constructor(options: { endpoint?: string; revision?: string; token?: string } = {}) {
+  constructor(
+    options: { endpoint?: string; revision?: string; token?: string; timeoutMs?: number } = {},
+  ) {
+    this.#timeoutMs = options.timeoutMs ?? 300_000
+    if (
+      !Number.isInteger(this.#timeoutMs) ||
+      this.#timeoutMs < 1 ||
+      this.#timeoutMs > 2_147_483_647
+    )
+      throw new RangeError('timeoutMs must be an integer from 1 to 2147483647')
     this.#endpoint = rstripSlash(options.endpoint ?? 'https://huggingface.co')
     this.#revision = encodeURIComponent(relativePath(options.revision ?? 'main'))
     this.#headers = options.token ? { Authorization: 'Bearer ' + options.token } : {}
   }
 
-  private async request(url: string): Promise<Response> {
-    const response = await fetch(url, { headers: this.#headers })
+  private async request(url: string, signal: AbortSignal): Promise<Response> {
+    const response = await fetch(url, { headers: this.#headers, signal })
     if (!response.ok) {
       await response.body?.cancel()
       throw new Error('Hub dataset request failed with status ' + String(response.status))
@@ -138,19 +148,19 @@ export class HuggingFace implements Connector {
     return response
   }
 
-  private async resolve(repo: string): Promise<string> {
+  private async resolve(repo: string, signal: AbortSignal): Promise<string> {
     const url =
       this.#endpoint + '/api/datasets/' + repo + '/revision/' + this.#revision + '?expand=sha'
-    const { sha } = (await (await this.request(url)).json()) as { sha?: string }
+    const { sha } = (await (await this.request(url, signal)).json()) as { sha?: string }
     if (!sha || !/^[0-9a-fA-F]{40}$/.test(sha))
       throw new Error('Hub dataset has no valid commit SHA')
     return sha
   }
 
-  private commit(repo: string): Promise<string> {
+  private commit(repo: string, signal: AbortSignal): Promise<string> {
     let sha = this.#commits.get(repo)
     if (!sha) {
-      sha = this.resolve(repo).catch((error: unknown) => {
+      sha = this.resolve(repo, signal).catch((error: unknown) => {
         this.#commits.delete(repo)
         throw error
       })
@@ -164,6 +174,7 @@ export class HuggingFace implements Connector {
     sha: string,
     prefix: string,
     directories: boolean,
+    signal: AbortSignal,
   ): AsyncGenerator<string> {
     const suffix = prefix ? '/' + encoded(prefix.slice(0, -1)) : ''
     const url = new URL(this.#endpoint + '/api/datasets/' + repo + '/tree/' + sha + suffix)
@@ -171,7 +182,7 @@ export class HuggingFace implements Connector {
     const kind = directories ? 'directory' : 'file'
     const seen = new Set<string>()
     for (;;) {
-      const response = await this.request(url.toString())
+      const response = await this.request(url.toString(), signal)
       const rows = (await response.json()) as { type: string; path: string }[]
       for (const row of rows) {
         if (row.type === kind) yield relativeName(row.path, prefix)
@@ -187,19 +198,21 @@ export class HuggingFace implements Connector {
 
   async keys(root: string): Promise<string[]> {
     const [repo, prefix] = location(root, 'hf://datasets/', 2)
-    const sha = await this.commit(repo)
+    const signal = AbortSignal.timeout(this.#timeoutMs)
+    const sha = await this.commit(repo, signal)
     const names: string[] = []
-    for await (const name of this.entries(repo, sha, prefix, true)) names.push(name)
+    for await (const name of this.entries(repo, sha, prefix, true, signal)) names.push(name)
     return ordered(names)
   }
 
   async read(root: string): Promise<Record<string, Uint8Array>> {
     const [repo, prefix] = location(root, 'hf://datasets/', 2)
-    const sha = await this.commit(repo)
+    const signal = AbortSignal.timeout(this.#timeoutMs)
+    const sha = await this.commit(repo, signal)
     const base = this.#endpoint + '/datasets/' + repo + '/resolve/' + sha + '/'
     const files = new Map<string, Uint8Array>()
-    for await (const name of this.entries(repo, sha, prefix, false)) {
-      const response = await this.request(base + encoded(prefix + name))
+    for await (const name of this.entries(repo, sha, prefix, false, signal)) {
+      const response = await this.request(base + encoded(prefix + name), signal)
       files.set(name, new Uint8Array(await response.arrayBuffer()))
     }
     if (!files.size) throw new Error('no files under the selected Hub directory')
