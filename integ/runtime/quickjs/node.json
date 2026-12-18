@@ -231,6 +231,22 @@
             "stdout": "true true\n",
             "stderr": ""
           }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); const fd = fs.openSync('/data/t.txt'); try { fs.writeSync(1, Buffer.alloc(2), 0, 1.5) } catch (e) { console.log(e.code, e.message) } console.log(fs.readSync(fd, Buffer.alloc(4), 0, 1.5, 0))\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "ERR_OUT_OF_RANGE The value of \"length\" is out of range. It must be an integer. Received 1.5\n1\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); fs.writeFileSync('/data/g.txt', 'xyz'); const fd = fs.openSync('/data/g.txt'); fs.renameSync('/data/g.txt', '/data/g-moved'); fs.mkdirSync('/data/g.txt'); console.log(fs.fstatSync(fd).size)\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "3\n",
+            "stderr": ""
+          }
         }
       ]
     },
@@ -365,6 +381,30 @@
             "stdout": "open ready error boom close\n",
             "stderr": ""
           }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); for (const o of [{ start: 3, end: 1 }, { highWaterMark: -1 }]) try { fs.createReadStream('/data/d.csv', o) } catch (e) { console.log(e.code, e.message) } try { fs.createWriteStream('/data/d.csv', { start: -1 }) } catch (e) { console.log(e.code) } console.log(fs.readFileSync('/data/d.csv', 'utf8').length)\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "ERR_OUT_OF_RANGE The value of \"start\" is out of range. It must be <= \"end\" (here: 1). Received 3\nERR_INVALID_ARG_VALUE The property 'options.highWaterMark' is invalid. Received -1\nERR_OUT_OF_RANGE\n13\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); const ev = []; const fd = fs.openSync('/data/d.csv'); const r = fs.createReadStream(null, { fd, autoClose: false }); r.on('data', () => {}); r.on('end', () => { ev.push('end ' + fs.fstatSync(fd).size); r.destroy() }); r.on('close', () => { try { fs.fstatSync(fd) } catch (e) { ev.push('closed ' + e.code) } console.log(ev.join(' | ')) })\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "end 13 | closed EBADF\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); const ev = []; const s = fs.createReadStream('/data/d.csv'); for (const n of ['open', 'ready', 'end', 'close']) s.on(n, () => ev.push(n)); (async () => { for await (const c of s) ev.push('chunk ' + c.length); setTimeout(() => console.log(ev.join(' ')), 10) })()\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "open ready chunk 13 end close\n",
+            "stderr": ""
+          }
         }
       ]
     },
@@ -417,6 +457,14 @@
           "expect": {
             "exit": 0,
             "stdout": "line line line end rl-close\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'), readline = require('readline'); const s = fs.createReadStream('/data/d.csv'); let seen = 0; s.on('data', (c) => (seen += c.length)); (async () => { const lines = []; for await (const l of readline.createInterface({ input: s })) lines.push(l); console.log(lines.join('|'), seen) })()\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "id,v|1,a|2,b 13\n",
             "stderr": ""
           }
         }

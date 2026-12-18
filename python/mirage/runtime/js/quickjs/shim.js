@@ -817,14 +817,15 @@
     check(r, 'close')
   }
   // The size the descriptor's own file has now, by a seek to its end and
-  // back, 0 where it has none to give (a pipe, a device).
-  function sizeOf(fd) {
+  // back; null where no seek answers (a pipe, a device, a directory).
+  function seekSize(fd) {
     const here = os.seek(fd, 0, std.SEEK_CUR)
-    if (here < 0) return 0
+    if (here < 0) return null
     const end = os.seek(fd, 0, std.SEEK_END)
     os.seek(fd, here, std.SEEK_SET)
-    return end < 0 ? 0 : end
+    return end < 0 ? null : end
   }
+  const sizeOf = (fd) => seekSize(fd) ?? 0
   // The rest of an open file, read as node reads it: in reads up to the
   // size stat gives, or chunk by chunk to the end where it gives none.
   function readAll(fd, size) {
@@ -879,6 +880,11 @@
     e.code = 'ERR_OUT_OF_RANGE'
     return raise(e)
   }
+  // A position as node takes one: a whole number from 0 up.
+  function checkPosition(name, value) {
+    if (!Number.isInteger(value)) throw outOfRange(name, 'an integer', value)
+    if (value < 0 || value > Number.MAX_SAFE_INTEGER) throw outOfRange(name, OFFSET_BOUND, value)
+  }
   // At a position, a read or write that leaves the descriptor's own
   // position where it was, as pread and pwrite do; at none, one at that
   // position.
@@ -902,8 +908,8 @@
     }
     const bytes = view(buffer)
     const from = offset === undefined || offset === null ? 0 : offset
-    const size = length === undefined || length === null ? bytes.byteLength - from : length
-    if (from < 0) throw outOfRange('offset', OFFSET_BOUND, from)
+    checkPosition('offset', from)
+    const size = (length === undefined || length === null ? bytes.byteLength - from : length) | 0
     if (size === 0) return 0
     if (size < 0) throw outOfRange('length', '>= 0', size)
     if (from + size > bytes.byteLength) {
@@ -928,12 +934,13 @@
       }
       from = offset === undefined || offset === null ? 0 : offset
       size = length === undefined || length === null ? bytes.byteLength - from : length
-      if (from < 0) throw outOfRange('offset', OFFSET_BOUND, from)
+      checkPosition('offset', from)
       if (from > bytes.byteLength) throw outOfRange('offset', '<= ' + bytes.byteLength, from)
       if (size > bytes.byteLength - from) {
         throw outOfRange('length', '<= ' + (bytes.byteLength - from), size)
       }
       if (size < 0) throw outOfRange('length', '>= 0', size)
+      if (!Number.isInteger(size)) throw outOfRange('length', 'an integer', size)
     }
     const at = bytes.byteOffset + from
     // stdout and stderr go through the files console prints to, so what
@@ -1086,9 +1093,10 @@
     fstatSync(fd) {
       const at = opened.get(fd)
       if (at === undefined) throw failure(8, 'fstat')
-      const st = lookup(os.stat, 'fstat', at)
-      const own = kind(st.mode) === os.S_IFREG ? { size: sizeOf(fd) } : {}
-      return new Stats(Object.assign({}, st, own))
+      const [st, errno] = os.stat(at)
+      if (errno !== 0) throw failure(errno, 'fstat')
+      const size = seekSize(fd)
+      return new Stats(size === null ? st : Object.assign({}, st, { size }))
     },
     realpathSync(file) {
       if (os.realpath) return lookup(os.realpath, 'realpath', file)
@@ -1326,10 +1334,13 @@
   // source (TAKE) and reads it itself, and a failure then reaches it
   // there, so the stream no longer ends the run with one; the stream still
   // ends once input has, and closes a turn later, as node's does under
-  // readline. afterOpen holds a destroyed stream's close until its open is
-  // announced.
+  // readline, its data listeners hearing what readline reads. afterOpen
+  // holds a read and a close until the open is announced. A stream that
+  // lingers (autoClose false) keeps its source at its end or a failure, and
+  // closes only once destroyed; release(explicit) lets the source go, which
+  // a destroy always does.
   const TAKE = Symbol('take')
-  function readableStream(stream, source, release, afterOpen = (fn) => fn()) {
+  function readableStream(stream, source, release, afterOpen = (fn) => fn(), lingers = false) {
     let decoder = null
     let buffered = null
     let ended = false
@@ -1341,12 +1352,20 @@
     let resumeScheduled = false
     let iterating = false
     let finished = false
+    let closed = false
     let taken = false
+    const close = () =>
+      afterOpen(() => {
+        if (!closed) {
+          closed = true
+          events.emit('close')
+        }
+      })
     const finish = () => {
       if (!finished) {
         finished = true
         events.emit('end')
-        events.emit('close')
+        if (!lingers) close()
       }
     }
     // A failure goes to the error listeners and, with none and no reader
@@ -1355,11 +1374,11 @@
     const fail = (e) => {
       if (finished) return
       finished = true
-      if (release !== undefined) release()
+      if (release !== undefined) release(false)
       if (!events.has('error') && !taken) throw e
       afterOpen(() => {
         events.emit('error', e)
-        events.emit('close')
+        if (!lingers) close()
       })
     }
     // The next chunk as the encoding reads it, null once input has ended.
@@ -1373,10 +1392,14 @@
         taken = true
         return () => {
           const chunk = source()
-          if (chunk === null && !finished) {
+          if (chunk !== null) {
+            if (events.has('data')) events.emit('data', decoder === null ? chunk : decoder(chunk))
+          } else if (!finished) {
+            const tail = decoder === null || !events.has('data') ? '' : decoder(null)
+            if (tail.length) events.emit('data', tail)
             finished = true
             events.emit('end')
-            os.setTimeout(() => events.emit('close'), 0)
+            if (!lingers) os.setTimeout(close, 0)
           }
           return chunk
         }
@@ -1419,19 +1442,23 @@
         return dest
       },
       destroy(error) {
-        if (!finished) {
-          if (error) queueMicrotask(() => fail(error))
-          else {
-            finished = true
-            if (release !== undefined) release()
-            queueMicrotask(() => afterOpen(() => events.emit('close')))
+        if (closed) return stream
+        const failing = error && !finished
+        finished = true
+        if (release !== undefined) release(true)
+        queueMicrotask(() => {
+          if (failing) {
+            if (!events.has('error') && !taken) throw error
+            afterOpen(() => events.emit('error', error))
           }
-        }
+          close()
+        })
         return stream
       },
       // A loop that stops early destroys the stream, as in node.
       async *[Symbol.asyncIterator]() {
         iterating = true
+        await new Promise((resolve) => afterOpen(resolve))
         try {
           const held = buffered
           buffered = null
@@ -1464,7 +1491,7 @@
         }
         readableListening = waiting
         resumeScheduled = false
-        if (iterating || finished || (waiting ? buffered !== null : flowing !== true)) {
+        if (iterating || finished || taken || (waiting ? buffered !== null : flowing !== true)) {
           return false
         }
         let value = buffered
@@ -1508,6 +1535,25 @@
     e.code = 'ERR_INVALID_ARG_VALUE'
     throw raise(e)
   }
+  // A read stream's range and chunk size, refused as node's are before
+  // anything opens.
+  function readRange(o) {
+    if (o.start !== undefined) checkPosition('start', o.start)
+    if (o.end !== undefined && o.end !== Infinity) {
+      checkPosition('end', o.end)
+      if (o.start !== undefined && o.start > o.end) {
+        throw outOfRange('start', '<= "end" (here: ' + o.end + ')', o.start)
+      }
+    }
+    const hwm = o.highWaterMark
+    if (hwm !== undefined && !(Number.isInteger(hwm) && hwm >= 0)) {
+      const e = new TypeError(
+        "The property 'options.highWaterMark' is invalid. Received " + inspect(hwm),
+      )
+      e.code = 'ERR_INVALID_ARG_VALUE'
+      throw raise(e)
+    }
+  }
   function destroyed(method) {
     const e = new Error('Cannot call ' + method + ' after a stream was destroyed')
     e.code = 'ERR_STREAM_DESTROYED'
@@ -1546,34 +1592,36 @@
   function createReadStream(file, options) {
     const o = fromOptions(options)
     streamEncoding(o)
+    readRange(o)
     const size = o.highWaterMark || 65536
     const own = o.fd === undefined || o.fd === null
     const stream = { path: file, bytesRead: 0, pending: own }
     let [fd, failed] = streamFd(file, o, 'r')
     let position = o.start === undefined ? null : o.start
     let left = o.end === undefined ? Infinity : o.end - (o.start || 0) + 1
-    const release = () => {
+    let drained = false
+    const release = (explicit) => {
+      if (fd === null || (!explicit && o.autoClose === false)) return
       const was = fd
       fd = null
-      if (was !== null && o.autoClose !== false) {
-        if (o[OWNER] !== undefined) o[OWNER].fd = -1
-        fs.closeSync(was)
-      }
+      if (o[OWNER] !== undefined) o[OWNER].fd = -1
+      fs.closeSync(was)
     }
     const source = () => {
       if (failed !== null) throw failed
-      if (fd === null) return null
+      if (fd === null || drained) return null
       const want = Math.min(size, left)
       let n = 0
       const buffer = new ArrayBuffer(want)
       try {
         if (want > 0) n = fs.readSync(fd, new Uint8Array(buffer), 0, want, position)
       } catch (e) {
-        release()
+        release(false)
         throw e
       }
       if (n === 0) {
-        release()
+        drained = true
+        release(false)
         return null
       }
       if (position !== null) position += n
@@ -1582,8 +1630,12 @@
       return new Buffer(buffer, 0, n)
     }
     let announced = null
-    const { events, fail } = readableStream(stream, source, release, (fn) =>
-      announced.afterOpen(fn),
+    const { events, fail } = readableStream(
+      stream,
+      source,
+      release,
+      (fn) => announced.afterOpen(fn),
+      o.autoClose === false,
     )
     announced = opening(stream, events, own && failed === null ? fd : null)
     if (o.encoding) stream.setEncoding(o.encoding)
@@ -1604,6 +1656,7 @@
   function createWriteStream(file, options) {
     const o = fromOptions(options)
     streamEncoding(o)
+    if (o.start !== undefined) checkPosition('start', o.start)
     const own = o.fd === undefined || o.fd === null
     const stream = { path: file, bytesWritten: 0, pending: own }
     let [fd, failed] = streamFd(file, o, 'w')
@@ -1616,18 +1669,28 @@
     let outcome
     let ending = false
     let done = false
+    let destroying = false
+    let closed = false
     let scheduled = false
     const events = emitter(stream, () => false)
     const { afterOpen, announce } = opening(stream, events, own && failed === null ? fd : null)
     const disown = () => {
       if (o[OWNER] !== undefined) o[OWNER].fd = -1
     }
-    const close = () => {
+    // At its end or a failure a stream closes its descriptor unless told
+    // not to (autoClose false); a destroy closes it either way, as node's.
+    const keeps = (explicit) => !explicit && o.autoClose === false
+    const close = (explicit) => {
+      if (fd === null || keeps(explicit)) return
       const was = fd
       fd = null
-      if (was !== null && o.autoClose !== false) {
-        disown()
-        fs.closeSync(was)
+      disown()
+      fs.closeSync(was)
+    }
+    const closeEvent = () => {
+      if (!closed) {
+        closed = true
+        events.emit('close')
       }
     }
     // Every write and end still waiting hears how the stream ended, as
@@ -1647,22 +1710,34 @@
       done = true
       tearDown(e, batch)
     }
-    const tearDown = (e, batch) => {
+    const tearDown = (e, batch, explicit) => {
       if (batch !== undefined) queue = batch.concat(queue)
       // The failure is the one to report, as node's is: a close after it
       // that fails too gives way to it.
-      if (fd !== null && o.autoClose !== false) {
+      if (fd !== null && !keeps(explicit)) {
         disown()
         os.close(fd)
         opened.delete(fd)
+        fd = null
       }
-      fd = null
-      if (!events.has('error')) throw e
+      report(e, explicit)
+    }
+    // A failure the callbacks still waiting hear first; with no error
+    // listener it then ends the run, as node's uncaught error does.
+    const report = (e, explicit) => {
+      if (!events.has('error')) {
+        outcome = e
+        for (const [, cb] of queue) if (cb) cb(e)
+        for (const cb of enders) cb(e)
+        queue = []
+        enders = []
+        throw e
+      }
       conclude(e, e)
       queueMicrotask(() =>
         afterOpen(() => {
           events.emit('error', e)
-          events.emit('close')
+          if (!keeps(explicit)) closeEvent()
         }),
       )
     }
@@ -1735,7 +1810,7 @@
             flush()
             if (done) return
             try {
-              close()
+              close(false)
             } catch (e) {
               return fail(e)
             }
@@ -1744,25 +1819,36 @@
             for (const then of enders) then(null)
             enders = []
             events.emit('finish')
-            events.emit('close')
+            if (!keeps(false)) closeEvent()
           }, 0)
         }
         return stream
       },
       close(cb) {
         if (typeof cb === 'function') stream.once('close', cb)
+        if (keeps(false)) stream.once('finish', () => stream.destroy())
         return stream.end()
       },
+      // A close the destroy makes that fails is reported as the stream's
+      // failure, its descriptor already gone.
       destroy(error) {
-        if (!done) {
-          done = true
-          if (error) queueMicrotask(() => tearDown(error))
-          else {
-            conclude(destroyed('write'), destroyed('end'))
-            close()
-            os.setTimeout(() => afterOpen(() => events.emit('close')), 0)
-          }
+        if (destroying || closed) return stream
+        destroying = true
+        const settled = done
+        done = true
+        if (error && !settled) {
+          queueMicrotask(() => tearDown(error, undefined, true))
+          return stream
         }
+        let refused = null
+        try {
+          close(true)
+        } catch (e) {
+          refused = e
+        }
+        if (!settled) conclude(destroyed('write'), destroyed('end'))
+        if (refused !== null) queueMicrotask(() => report(refused, true))
+        else os.setTimeout(() => afterOpen(closeEvent), 0)
         return stream
       },
     })

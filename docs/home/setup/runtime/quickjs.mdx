@@ -337,7 +337,7 @@ loads files by path: JavaScript as CommonJS, and JSON parsed. `process`,
     | Other modules, such as `http`, `child_process` and `os` | ✗ |
     | `import` of `node:` modules in an ES module | ✗; `require()` works in both modes |
     | Streams | Of files and stdin only; no `stream` module. A write stream's `write()` never asks the writer to wait (no `drain`) |
-    | `fs.fstatSync()` | Takes the size from the descriptor and the rest from the path it was opened at; not stdin, stdout or stderr |
+    | `fs.fstatSync()` | Takes the size from the descriptor and the rest from the path it was opened at, so it fails with `ENOENT` once nothing is at that path; not stdin, stdout or stderr |
     | `process.exitCode` at the end of a run | Read by `process.exit()` only |
     | `process.nextTick()` | Runs in turn with promise jobs, not ahead of them |
     | Waiting on stdin | Holds the engine until input arrives, so timers wait while a read does |
