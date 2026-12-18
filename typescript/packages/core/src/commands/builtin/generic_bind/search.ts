@@ -31,7 +31,7 @@ import { PolicyDenied } from '../../../policy/errors.ts'
 import {
   FileType,
   type FileStat,
-  type PathSpec,
+  PathSpec,
   type ReadStreamFn,
   type FileSearchQuery,
 } from '../../../types.ts'
@@ -609,7 +609,10 @@ async function searchBatches(
  * refuses reports `Permission denied`. A command on one mount
  * asks that mount; one that walks across mounts (`crossesMounts`: a CLI such
  * as git) asks the mount each directory lands on, and rules out only the
- * files of a mount that answered. Mirrors Python's `ruled_out`.
+ * files of a mount that answered. With `readAhead`, a command on one mount
+ * also tells its files which of the files it lists the walk reads
+ * (`readsEvery`), so the files the search leaves in are read ahead together.
+ * Mirrors Python's `ruled_out`.
  */
 export async function ruledOut(
   files: CommandFiles,
@@ -617,6 +620,7 @@ export async function ruledOut(
   dirs: readonly PathSpec[],
   named: ReadonlySet<string>,
   terms: SearchTerms,
+  readAhead = false,
 ): Promise<((path: PathSpec) => Promise<boolean>) | null> {
   const [first] = dirs
   const vfs = ctx.vfs
@@ -642,6 +646,16 @@ export async function ruledOut(
   const served = mountRoot(ctx)
   const covered = mountsOf(ctx)?.searchable(first.virtual) ?? null
   const leftOut = mountsOf(ctx)?.unsearchable?.(first.virtual) ?? []
+  if (readAhead && reader === null) {
+    files.readsEvery((virtual) => {
+      if (linked(links, virtual)) return true
+      const key = mountKey(virtual, served)
+      return (
+        found.has(key.toLowerCase()) ||
+        !indexCovers(PathSpec.fromStrPath(virtual), key, named, covered, leftOut)
+      )
+    })
+  }
   return async (path) => {
     if (linked(links, path.virtual)) return false
     // A hit and a searchable glob are keyed below the mount, as its backend
@@ -855,7 +869,7 @@ async function searchInputs(
   const missedScopes = dirs.filter((d) => !batches.has(d.virtual))
   const misses =
     legacyListing === null && narrows && fallback !== null
-      ? await ruledOut(files, ctx, missedScopes, named, fallback)
+      ? await ruledOut(files, ctx, missedScopes, named, fallback, readsAll)
       : null
 
   const refusedOperands = new Set<string>()

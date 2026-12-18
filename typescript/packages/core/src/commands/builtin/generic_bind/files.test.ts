@@ -337,13 +337,14 @@ class LiveRAM extends BatchedRAM {
   override readonly cachesReads: boolean = false
 }
 
-// Twin of test_a_glob_read_on_a_live_source_reads_nothing_ahead: a live source
-// has each file read as the command reads it, so what it hands out is never
-// older than the read, in a workspace with a cache or with none.
+// Twin of test_a_glob_read_on_a_live_source_reads_ahead_its_files: a live
+// source is read ahead as a mount that holds its data is, the files after the
+// first going out together, each handed out once, in a workspace with a cache
+// or with none.
 it.each([
   ['none', {}],
   ['kept', { cache: {} }],
-])('reads nothing ahead on a live source with %s cache', async (_name, options) => {
+])('reads ahead on a live source with %s cache', async (_name, options) => {
   const vfs = new LiveRAM()
   const names = Array.from({ length: 12 }, (_, i) => `/f${String(i).padStart(2, '0')}`)
   for (const name of names) vfs.store.files.set(name, ENC.encode('x\n'))
@@ -351,8 +352,8 @@ it.each([
   open.push(ws)
   const out = await ws.shell('cat /r/f*')
   expect(DEC.decode(out.stdout)).toBe('x\n'.repeat(12))
-  expect(vfs.reads).toEqual(names.map((name) => `/r${name}`))
-  expect(vfs.batches).toEqual([])
+  expect(vfs.reads).toEqual(['/r/f00'])
+  expect(vfs.batches).toEqual([names.slice(1).map((name) => `/r${name}`)])
 })
 
 // Twin of test_a_glob_read_on_a_local_mount_is_answered_from_held_batches: the

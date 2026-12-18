@@ -29,7 +29,7 @@ from collections.abc import (
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from itertools import takewhile
+from itertools import islice, takewhile
 from typing import Any, cast
 
 from mirage.commands.builtin.constants import WALK_ROWS
@@ -140,7 +140,8 @@ class CommandFiles:
             individual opens, optionally for a line window alone, or for
             each file's stat alone (``first_lines=0``).
         reads_every (Callable): say the command reads every file its
-            walks list, so they are read ahead from the first.
+            walks list, or every listed file a test names, so they are
+            read ahead from the first.
         first_lines (Callable): the first ``n`` lines; None when the file
             is to be read, as it is when the read cache holds it.
         last_lines (Callable): the last ``n`` lines; None when the file
@@ -192,7 +193,7 @@ class CommandFiles:
         [PathSpec, SetAttrFields], Awaitable[dict[str, int | str]]
     ]
     read_many: Callable[..., Awaitable[None]]
-    reads_every: Callable[[], None]
+    reads_every: Callable[[Callable[[str], bool] | None], None]
     first_lines: Callable[[PathSpec, int], Awaitable[bytes | None]]
     last_lines: Callable[[PathSpec, int], Awaitable[bytes | None]]
     line_count: Callable[[PathSpec], Awaitable[int | None]]
@@ -382,18 +383,26 @@ class ReadAhead:
         self.kept = True
         self.holding = False
         self.every = False
+        self.reads: Callable[[str], bool] | None = None
         self.unheld: weakref.WeakSet[asyncio.Future[ReadBatch]] = (
             weakref.WeakSet()
         )
         self.walked: _Run | None = None
         self.noted(list(paths))
 
-    def reads_every(self) -> None:
+    def reads_every(self, reads: Callable[[str], bool] | None = None) -> None:
         """Say the command reads every file its walk lists (a search no
         hint narrows), so a walk reads ahead from its first file, that file
-        among them, rather than once it has read two in a row.
+        among them, rather than once it has read two in a row; or, given
+        ``reads``, every listed file it names (the ones a search left in),
+        so a walk reads ahead over those alone.
+
+        Args:
+            reads (Callable[[str], bool] | None): whether the walk reads a
+                listed file, by virtual path; None for every one.
         """
         self.every = True
+        self.reads = reads
         self.width = max(self.width, self.warm_width)
 
     def noted(self, found: list[PathSpec]) -> None:
@@ -517,7 +526,11 @@ class ReadAhead:
             else self._paced(run, at, pending is not None)
         )
         held = self.holding or (self.every and run is not self.operands)
-        start = max(run.sent, at if held and pending is None else at + 1)
+        # The file being read joins its own batch only when the batch may
+        # answer its read; a read with options of its own reads it anyway.
+        start = max(
+            run.sent, at if held and pending is None and served else at + 1
+        )
         ahead = min(width, run.latest or width) if self.holding else width
         if (
             self.kept
@@ -526,7 +539,17 @@ class ReadAhead:
             and start < self._end(run)
         ):
             rows = run.rows or {}
-            window = run.names[start : min(start + width, self._end(run))]
+            # An operand is read in the operands' run, so a walk never
+            # fetches one for its own.
+            wanted = self.reads
+            reads = (
+                None
+                if run is self.operands
+                else lambda name: (
+                    name not in self.specs and (wanted is None or wanted(name))
+                )
+            )
+            window = _fetch_window(run, start, width, self._end(run), reads)
             found = {
                 n: row
                 for n in window
@@ -535,7 +558,11 @@ class ReadAhead:
             names = list(takewhile(lambda n: n not in run.warming, window))
             if held:
                 names = _fitting(names, found)
-            run.sent = start + len(names)
+            run.sent = (
+                start + len(names)
+                if reads is None
+                else _sent_past(run, start, names)
+            )
             while (
                 run.sent < len(run.names)
                 and run.names[run.sent] in run.warming
@@ -728,6 +755,49 @@ def walk_order(keys: Iterable[str]) -> list[str]:
         keys (Iterable[str]): the files' paths below the directory.
     """
     return sorted(keys, key=lambda key: key.split("/"))
+
+
+def _fetch_window(
+    run: _Run,
+    start: int,
+    width: int,
+    end: int,
+    reads: Callable[[str], bool] | None,
+) -> list[str]:
+    """The files of ``run`` from ``start`` a read-ahead fetches: the next
+    ``width`` before ``end``, or with ``reads``, the next ``width`` it
+    names, past the ones the walk passes over unread.
+
+    Args:
+        run (_Run): the run read ahead in.
+        start (int): where the window starts.
+        width (int): how many files it holds.
+        end (int): where the run's batches stop.
+        reads (Callable[[str], bool] | None): whether the walk reads a
+            listed file; None for every one.
+    """
+    if reads is None:
+        return run.names[start : min(start + width, end)]
+    window: list[str] = []
+    for name in islice(run.names, start, end):
+        if len(window) == width:
+            break
+        if reads(name):
+            window.append(name)
+    return window
+
+
+def _sent_past(run: _Run, start: int, names: list[str]) -> int:
+    """Where a filtered window leaves ``run.sent``: past the last file it
+    sends, the files the walk passes over unread before it included.
+
+    Args:
+        run (_Run): the run read ahead in.
+        start (int): where the window started.
+        names (list[str]): the files sent, in run order.
+    """
+    at = run.at(names[-1]) if names else None
+    return start if at is None else at + 1
 
 
 def _fitting(names: list[str], rows: Mapping[str, FileStat]) -> list[str]:

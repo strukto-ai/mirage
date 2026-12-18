@@ -29,6 +29,7 @@ import {
 } from '../../../types.ts'
 import { ManualClock } from '../../../utils/clock.ts'
 import { mountedPath, normalize } from '../../../utils/key_prefix.ts'
+import { compareCodePoints } from '../../../utils/sort.ts'
 import { BaseVFS } from '../../../vfs/base.ts'
 import type { FileSearchControls, Handed } from '../../../vfs/types.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
@@ -559,7 +560,9 @@ describe('grouped search through Workspace.shell', () => {
     expect(await shell(db, `rg -il ${term} /db`)).toEqual(['/db/other\n', '', 0])
     expect(db.searches).toEqual([['/db', [term], true, false]])
     expect(db.legacy).toEqual([hint])
-    expect(db.reads).toEqual(reads)
+    // The read-ahead may fetch a folder's files before the walk enters the
+    // next folder, so the backend sees them in its own order.
+    expect([...db.reads].sort(compareCodePoints)).toEqual(reads)
   })
 
   it('never sends Unicode-only grep hints to the legacy index', async () => {
@@ -567,7 +570,7 @@ describe('grouped search through Workspace.shell', () => {
     expect(await shell(db, 'LC_ALL=C.UTF-8 grep -ril kit /db')).toEqual(['/db/other\n', '', 0])
     expect(db.searches).toEqual([['/db', ['kit'], true, false]])
     expect(db.legacy).toEqual([])
-    expect(db.reads).toEqual(['a', 'child/b', 'other'])
+    expect([...db.reads].sort(compareCodePoints)).toEqual(['a', 'child/b', 'other'])
   })
 
   it('closes a failed cursor without publishing or retrying hits', async () => {

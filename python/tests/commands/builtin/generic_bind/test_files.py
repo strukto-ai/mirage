@@ -296,10 +296,10 @@ async def test_a_glob_read_with_no_cache_reads_each_file_once():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cache", [None, CacheConfig()], ids=["none", "kept"])
-async def test_a_glob_read_on_a_live_source_reads_nothing_ahead(cache):
-    # A live source, whose reads no cache keeps, has each file read as the
-    # command reads it, so what it hands out is never older than the read,
-    # in a workspace with a cache or with none.
+async def test_a_glob_read_on_a_live_source_reads_ahead_its_files(cache):
+    # A live source, whose reads no cache keeps, is read ahead as a mount
+    # that holds its data is: the files after the first go out together,
+    # each handed out once, in a workspace with a cache or with none.
     vfs = BatchedRAM()
     vfs.caches_reads = False
     names = [f"/f{i:02}" for i in range(12)]
@@ -307,8 +307,8 @@ async def test_a_glob_read_on_a_live_source_reads_nothing_ahead(cache):
     with Workspace({"/r/": vfs}, cache=cache) as ws:
         out = await ws.shell("cat /r/f*")
         assert await out.stdout_str() == "x\n" * 12
-    assert vfs.reads == [f"/r{name}" for name in names]
-    assert vfs.batches == []
+    assert vfs.reads == ["/r/f00"]
+    assert vfs.batches == [[f"/r{name}" for name in names[1:]]]
 
 
 @pytest.mark.asyncio
