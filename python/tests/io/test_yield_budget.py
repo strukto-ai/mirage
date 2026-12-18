@@ -69,6 +69,34 @@ def test_a_budget_built_outside_a_loop_starts_at_its_first_run():
     assert run_on_held_loop(main) == []
 
 
+def test_a_turn_another_budget_took_starts_this_one_over():
+    # A Worker's clock stands still while a task computes and jumps at a
+    # turn: a turn one stage of a pipe took leaves the next one's
+    # interval spent.
+    budget = budget_mod.YIELD_SWITCHES * sys.getswitchinterval()
+
+    async def main(loop: HeldLoop) -> list[str]:
+        first, second = YieldBudget(), YieldBudget()
+        ran: list[str] = []
+        await first.run()
+        await second.run()
+        loop.now += budget * 5
+
+        def tick(name: str) -> None:
+            ran.append(name)
+            loop.now += 1e-3
+
+        loop.call_soon(tick, "first")
+        await first.run()
+        loop.call_soon(tick, "second")
+        await second.run()
+        held = list(ran)
+        await asyncio.sleep(0)
+        return held
+
+    assert run_on_held_loop(main) == ["first"]
+
+
 async def spin_until_a_turn(loop: HeldLoop) -> list[int]:
     point = YieldBudget()
     ran: list[int] = []

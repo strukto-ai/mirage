@@ -18,6 +18,9 @@ export const FIRST_CALLS = 16
 // How many callers wait for what they started to run first.
 let firstRuns = 0
 
+// How many turns of the loop have ended, whichever caller took them.
+let turnsTaken = 0
+
 /**
  * One turn of the loop, not Promise.resolve()'s microtask continuation: the
  * microtask queue drains first, and timers and I/O due by now run. A nested
@@ -26,17 +29,21 @@ let firstRuns = 0
  */
 function turn(): Promise<void> {
   return new Promise<void>((resolve) => {
+    const taken = (): void => {
+      turnsTaken += 1
+      resolve()
+    }
     const { setImmediate: immediate } = globalThis as {
       setImmediate?: (callback: () => void) => unknown
     }
     if (immediate !== undefined) {
-      immediate(resolve)
+      immediate(taken)
       return
     }
     const channel = new MessageChannel()
     channel.port1.onmessage = () => {
       channel.port1.close()
-      resolve()
+      taken()
     }
     channel.port2.postMessage(null)
   })
@@ -75,12 +82,18 @@ export async function runFirst(): Promise<void> {
  * The interval is read on `performance.now()`, the clock fake timers replace
  * along with the timer its yield waits on; where that clock stands still while
  * a task computes, the call bound is what lets a busy line be cancelled.
+ * A turn any caller takes gives timers and I/O their chance for every
+ * consumer, so each budget starts over at its next run after one. A Worker's
+ * clock stands still while a task computes and jumps at each turn: were each
+ * budget to wait for its own, the stages of a pipe, which run in alternation,
+ * would each find the interval spent at every run and take a turn apiece.
  * While something started runs first (`runFirst`) a budget's first runs do
  * not yield.
  */
 export class YieldBudget {
   private nextYield: number | null = null
   private calls = 0
+  private turns = 0
 
   constructor(
     private readonly signal?: AbortSignal,
@@ -90,11 +103,13 @@ export class YieldBudget {
   run(): Promise<void> | undefined {
     this.signal?.throwIfAborted()
     this.check?.()
-    this.calls += 1
-    if (this.nextYield === null) {
+    if (this.nextYield === null || this.turns !== turnsTaken) {
+      this.turns = turnsTaken
+      this.calls = 1
       this.nextYield = performance.now() + YIELD_INTERVAL
       return
     }
+    this.calls += 1
     if (firstRuns > 0 && this.calls <= FIRST_CALLS) return
     if (performance.now() < this.nextYield && this.calls < YIELD_CALLS) return
     return this.yield()
@@ -102,6 +117,7 @@ export class YieldBudget {
 
   private async yield(): Promise<void> {
     await turn()
+    this.turns = turnsTaken
     this.calls = 0
     this.nextYield = performance.now() + YIELD_INTERVAL
     this.signal?.throwIfAborted()
