@@ -60,6 +60,8 @@ function makeBridge(): {
       return Promise.resolve(undefined)
     }
     if (op === 'read') return Promise.resolve(files.get(path) ?? new Uint8Array())
+    // A mount that keeps no listings answers no subtree.
+    if (op === 'read_tree') return Promise.resolve(null)
     const prefix = path
     const entries: string[] = []
     const dirs = new Set<string>()
