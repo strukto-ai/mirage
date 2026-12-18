@@ -1436,18 +1436,13 @@ export interface FileSearchQuery {
   readonly modes?: readonly SearchMode[] | null
 }
 
-function stringList(value: unknown): value is string[] {
-  if (!Array.isArray(value)) return false
-  // Iteration visits holes in arrays supplied by JavaScript callers.
-  for (const entry of value) {
-    if (typeof entry !== 'string') return false
-  }
-  return true
-}
-
 function validOriginals(q: Partial<FileSearchQuery>): boolean {
   if (q.patterns == null && q.syntax == null && q.modes == null) return true
-  if (!stringList(q.patterns) || q.patterns.length === 0) return false
+  if (!Array.isArray(q.patterns) || q.patterns.length === 0) return false
+  // Iteration visits holes in arrays supplied by JavaScript callers.
+  for (const pattern of q.patterns) {
+    if (typeof pattern !== 'string') return false
+  }
   if (q.syntax == null || !Object.values(SearchSyntax).includes(q.syntax)) return false
   if (!Array.isArray(q.modes)) return false
   let previous = ''
@@ -1464,15 +1459,19 @@ export function fileSearchQueryArg(value: unknown): FileSearchQuery {
   if (value !== null && typeof value === 'object') {
     const q = value as Partial<FileSearchQuery>
     if (
-      stringList(q.texts) &&
+      Array.isArray(q.texts) &&
       typeof q.wholeWord === 'boolean' &&
       typeof q.ignoreCase === 'boolean' &&
       validOriginals(q) &&
       typeof q.shouldSearchFile === 'function' &&
       typeof q.shouldEnterDirectory === 'function' &&
       (q.maxFilesize === undefined || typeof q.maxFilesize === 'number')
-    )
+    ) {
+      for (const text of q.texts) {
+        if (typeof text !== 'string') throw new TypeError('search_files() needs a FileSearchQuery')
+      }
       return q as FileSearchQuery
+    }
   }
   throw new TypeError('search_files() needs a FileSearchQuery')
 }
