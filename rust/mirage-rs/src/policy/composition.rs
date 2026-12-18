@@ -238,7 +238,7 @@ fn merge_limit(
             } else {
                 Value::from("truncate")
             }
-        } else if field == "exclude" && old.is_array() && value.is_array() {
+        } else if field == "exclude" && value.is_array() {
             let mut globs = old.as_array().cloned().unwrap_or_default();
             for glob in value.as_array().into_iter().flatten() {
                 if !globs.contains(glob) {
@@ -1182,11 +1182,19 @@ mod tests {
     fn exclude_patterns_join_across_limits_each_once() {
         let fields = |value: Value| value.as_object().cloned().unwrap();
         let mut into = Map::new();
-        merge_limit(&mut into, fields(json!({"exclude":["*.bin","*.h5"]}))).unwrap();
+        merge_limit(
+            &mut into,
+            fields(json!({"exclude":["*.bin","*.bin","*.h5"]})),
+        )
+        .unwrap();
+        assert_eq!(into["exclude"], json!(["*.bin", "*.h5"]));
         merge_limit(&mut into, fields(json!({"exclude":["*.h5","*.npy"]}))).unwrap();
         merge_limit(&mut into, fields(json!({"exclude":null}))).unwrap();
         assert_eq!(into["exclude"], json!(["*.bin", "*.h5", "*.npy"]));
         assert!(merge_limit(&mut Map::new(), fields(json!({"exclude":[1]}))).is_err());
         assert!(merge_limit(&mut Map::new(), fields(json!({"exclude":"*.bin"}))).is_err());
+        let mut empty = Map::new();
+        merge_limit(&mut empty, fields(json!({"exclude":[]}))).unwrap();
+        assert_eq!(empty["exclude"], json!([]));
     }
 }
