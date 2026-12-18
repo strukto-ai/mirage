@@ -577,10 +577,7 @@ class Walker {
           ruled,
         )
       }
-    } else if (
-      s.type === FileType.FILE &&
-      this.walk.admitsFile(candidate, name, s, files, link)
-    ) {
+    } else if (s.type === FileType.FILE && this.walk.admitsFile(candidate, name, s, files, link)) {
       yield {
         virtual: target,
         shown,
