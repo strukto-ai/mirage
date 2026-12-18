@@ -678,6 +678,23 @@ describe('E2BMachine started by Mirage', () => {
     await machine.destroy()
     expect(FakeMachine.killed.map(([id]) => id)).toEqual(['sb-new-1', 'sb-new-1'])
   })
+  it.each(['connect', 'close'] as const)(
+    'keeps a sandbox started before the workspace had memory, at the next %s',
+    async (then) => {
+      // A config's discovery connects the machine before the workspace
+      // exists; the workspace's memory keeps that sandbox once it has it.
+      const machine = new FakedE2BMachine('box', { apiKey: 'k' })
+      await machine.connect()
+      const memory = new MapMemory()
+      machine.bindMemory(memory)
+      expect(memory.kept.size).toBe(0)
+      await (then === 'connect' ? machine.connect() : machine.close())
+      expect([...memory.kept]).toEqual([['box', 'sb-new-1']])
+      const again = startable(memory)
+      await again.connect()
+      expect([FakeMachine.created.length, again.instance]).toEqual([1, 'sb-new-1'])
+    },
+  )
   it("starts from E2B's base template when the config names none", async () => {
     await startable(new MapMemory()).connect()
     expect(FakeMachine.created.map(([template]) => template)).toEqual(['base'])

@@ -215,9 +215,11 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
         # What joins each open pipe again after a pause: its program, frozen
         # with the sandbox's memory, still runs.
         self._pipes: set[Callable[[], Awaitable[None]]] = set()
-        # Whether the sandbox Mirage started here is one the workspace
-        # failed to remember and that could not be killed either: the next
-        # connect saves it.
+        # Whether the sandbox Mirage started here is one the workspace has
+        # not remembered: started before the handle had the workspace's
+        # memory, as a config's discovery starts one, or one it failed to
+        # remember and could not kill either. The next connect, or the
+        # close, saves it (``_keep``).
         self._unsaved = False
         # The E2B timeout of the sandbox Mirage started, which says when it
         # pauses.
@@ -265,9 +267,7 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
                 self._sandbox = await sandbox.connect(
                     self._sandbox_id, **params
                 )
-                if self._unsaved and self._memory is not None:
-                    await self._memory.remember(self.name, self._sandbox_id)
-                self._unsaved = False
+                await self._keep()
                 self._reached = True
                 await self._rejoin()
                 return
@@ -303,13 +303,34 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
             raise
         self._sandbox_id = self._sandbox.sandbox_id
         self._started_here = True
-        if self._memory is not None:
+        if self._memory is None:
+            self._unsaved = True
+        else:
             try:
                 await self._memory.remember(self.name, self._sandbox_id)
             except Exception:
                 await self._settle_start(start, await self._drop_unkept())
                 raise
         self._reached = True
+
+    async def _keep(self) -> None:
+        """Remember the sandbox Mirage started here that the workspace has
+        not, once the handle has the workspace's memory."""
+        if (
+            self._unsaved
+            and self._memory is not None
+            and self._sandbox_id is not None
+        ):
+            await self._memory.remember(self.name, self._sandbox_id)
+            self._unsaved = False
+
+    async def close(self) -> None:
+        """Remember a sandbox started before the workspace had its memory,
+        so a later build reaches it, then close as any machine does."""
+        try:
+            await self._keep()
+        finally:
+            await super().close()
 
     async def _settle_start(
         self, start: MachineStart, made_nothing: bool
