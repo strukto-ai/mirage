@@ -28,6 +28,27 @@ set -uo pipefail
 
 PY_CLI="${1:?python mirage cli command}"
 TS_CLI="${2:?typescript mirage cli command}"
+PY_LANES="${INTEG_RUNTIME_CLI_PY_LANES:-2}"
+TS_LANES="${INTEG_RUNTIME_CLI_TS_LANES:-2}"
+PORT_BASE="${INTEG_RUNTIME_CLI_PORT_BASE:-8791}"
+for var in PY_LANES TS_LANES PORT_BASE; do
+  value="${!var}"
+  if [[ ! "$value" =~ ^[0-9]+$ ]]; then
+    echo "$var must be a nonnegative decimal integer" >&2
+    exit 2
+  fi
+  # Strip leading zeros and reject oversized values before Bash arithmetic.
+  value="${value#"${value%%[!0]*}"}"
+  if [ "${#value}" -gt 5 ]; then
+    echo "$var exceeds the port range" >&2
+    exit 2
+  fi
+  printf -v "$var" '%d' "$((10#${value:-0}))"
+done
+if ((PY_LANES + TS_LANES == 0 || PORT_BASE < 1 || PORT_BASE + PY_LANES + TS_LANES - 1 > 65535)); then
+  echo "At least one CLI lane is required, with ports in 1..65535" >&2
+  exit 2
+fi
 ONLY_SUITES=("${@:3}")
 SUITE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INTEG_DIR="$(dirname "$SUITE_DIR")"
@@ -524,9 +545,8 @@ run_host() {
     fi
     # Whichever of the host's lanes reaches a suite first runs it: mkdir
     # either creates the claim or fails because another lane already did.
-    # Any other failure would drop the suite from both lanes, so it counts.
-    # Each attempt lands in claims.log, which the end checks for a suite two
-    # lanes were both granted.
+    # Any other failure can drop the suite, so it counts. Each attempt lands
+    # in claims.log to detect a suite granted to multiple lanes.
     claim="$RESULT_DIR/claims/$host-${suite//\//-}"
     mkdir "$claim" 2>/dev/null
     granted=$?
@@ -623,7 +643,12 @@ run_host() {
       trap - EXIT
     fi
     echo "suite $host/$suite $((SECONDS - suite_t0))s"
-  done 3< <(cd "$INTEG_DIR" && find runtime "${TOOL_SUITES[@]/#/tools/}" -name '*.json' | sort)
+  done 3< <(
+    cd "$INTEG_DIR" &&
+      find runtime "${TOOL_SUITES[@]/#/tools/}" -name '*.json' |
+      sort |
+      awk '$0 == "runtime/sandbox/mounts.json" { print; next } { rest[n++] = $0 } END { for (i = 0; i < n; i++) print rest[i] }'
+  )
 
   $cli daemon stop >/dev/null 2>&1 </dev/null || true
   sleep 1
@@ -647,16 +672,20 @@ run_host() {
 RESULT_DIR="$(mktemp -d "/tmp/rt-cli-results.XXXXXX")"
 mkdir "$RESULT_DIR/claims"
 : > "$RESULT_DIR/claims.log"
-LANES=(0 1)
+hosts=(python typescript)
+clis=("$PY_CLI" "$TS_CLI")
+lane_counts=("$PY_LANES" "$TS_LANES")
 
 pids=()
-for lane in "${LANES[@]}"; do
-  (run_host "$PY_CLI" "python" $((8791 + 2 * lane)) "$lane") \
-    > "$RESULT_DIR/python.$lane.log" 2>&1 &
-  pids+=($!)
-  (run_host "$TS_CLI" "typescript" $((8792 + 2 * lane)) "$lane") \
-    > "$RESULT_DIR/typescript.$lane.log" 2>&1 &
-  pids+=($!)
+port="$PORT_BASE"
+for i in "${!hosts[@]}"; do
+  host="${hosts[i]}"
+  for ((lane = 0; lane < lane_counts[i]; lane++)); do
+    (run_host "${clis[i]}" "$host" "$port" "$lane") \
+      > "$RESULT_DIR/$host.$lane.log" 2>&1 &
+    pids+=($!)
+    port=$((port + 1))
+  done
 done
 for pid in "${pids[@]}"; do
   wait "$pid"
@@ -664,18 +693,19 @@ done
 
 # Printed per lane rather than interleaved, which is what makes a failure
 # readable: the lanes would otherwise write over each other's lines.
-for host in python typescript; do
-  for lane in "${LANES[@]}"; do
+for i in "${!hosts[@]}"; do
+  host="${hosts[i]}"
+  for ((lane = 0; lane < lane_counts[i]; lane++)); do
     echo "=== $host (lane $lane) ==="
     cat "$RESULT_DIR/$host.$lane.log"
   done
 done
 
-# A suite runs in one lane. Two lanes granted the same one still pass, as
+# A suite runs in one lane. Multiple lanes granted the same one still pass, as
 # each case's workspace id carries its lane, so the warning and the claim
 # attempts behind it are what show it.
 for doubled in $(awk '$5 == "granted" {print $2 "/" $3}' "$RESULT_DIR/claims.log" | sort | uniq -d); do
-  echo "::warning::$doubled was granted to both lanes"
+  echo "::warning::$doubled was granted to multiple lanes"
   awk -v s="$doubled" '$2 "/" $3 == s' "$RESULT_DIR/claims.log"
 done
 
@@ -683,8 +713,9 @@ pass=0
 fail=0
 skipped=0
 failures=()
-for host in python typescript; do
-  for lane in "${LANES[@]}"; do
+for i in "${!hosts[@]}"; do
+  host="${hosts[i]}"
+  for ((lane = 0; lane < lane_counts[i]; lane++)); do
     if [ ! -s "$RESULT_DIR/$host.$lane.tally" ]; then
       failures+=("$host lane $lane: no tally written (it died before finishing)")
       fail=$((fail + 1))

@@ -556,11 +556,12 @@ one process. They share imports and corpus validation. Each keeps its own
 workspace and ordered cases. A batch reports one combined time, and parity
 reads the target name from each result row.
 
-Two TypeScript jobs (`integ-ts`) and two Python jobs (`integ-data`) run the
-Nextcloud contract on separate containers; `integ-ts` pairs slice 1 with
-browser checks and slice 2 with office and PDF conformance. `Nextcloud full`
-runs the full Nextcloud corpus in three scenario-group slices per host, each
-against its own container, behind `nextcloud-full-gate`.
+`integ-ts` runs the full TypeScript Nextcloud contract, with OfficeCLI and PDF
+conformance in a separate background process. The foreground runs the browser,
+lifecycle, and other TypeScript checks. `integ-data` runs both Python Nextcloud
+slices in parallel on one runner, using separate simulators on ports `5119` and
+`5120`. `Nextcloud full` runs the full Nextcloud corpus in three scenario-group
+slices per host, each against its own container, behind `nextcloud-full-gate`.
 Both TiDB jobs run matching Python and TypeScript slices against a dedicated
 TiDB service per job. The first also runs events on their own services.
 One Simworld process serves the six endpoints in
@@ -579,18 +580,31 @@ still runs every supported target.
 each existing runtime job. It waits for both even after a failure, then runs
 TypeScript's `backend/mongodb`, whose database Python also drops and seeds,
 and `sandbox/mounts`, which mounts fixed paths in their shared Docker container.
-The `integ/runtime/**` filter covers the driver; the gate selftest checks its
-overlap, exact suite coverage, database and mount serialization, duplicate
-launch detection and failure propagation.
-The runtime suites run in seven jobs, split at whole-suite boundaries by
-each suite's measured time. The last takes every suite no other job names.
+The runtime filter covers the driver and `integ/scripts/**`. The gate selftest
+checks its overlap, exact suite coverage, database and mount serialization,
+duplicate launch detection and failure propagation.
+`integ-runtime` splits the suites across ten legs (`a` through `j`) by measured
+suite time. Leg `j` takes the unclaimed suites and starts MongoDB. MinIO and
+the Docker and SSH sandbox services start during Python and Node setup on
+the legs that need them. The CLI driver starts `sandbox/mounts` first when
+selected. Leg `h` runs one Python CLI lane and three TypeScript CLI lanes.
 The CLI runner seeds each workspace with one `workspace tools write --files`
 call before running the case's shell commands.
-Both SDK hosts and both CLI daemons keep every existing runtime/backend
-combination, including fresh-interpreter cases and the oldest supported
-Pyodide check. The suite partition gate rejects missing, duplicate and unknown
-assignments. The existing timeout limits, strict checks and coverage floors
-stay unchanged.
+Both SDK hosts and both CLI daemons run the supported runtime and backend
+combinations, including fresh-interpreter cases and the oldest supported
+Pyodide check. The suite partition check rejects missing, duplicate, and
+unknown assignments.
+
+`integ-sandboxes` runs E2B, Kubernetes and microsandbox in parallel on one
+runner. Each provider runs its supported SDK and CLI hosts in sequence,
+with one CLI lane per host and separate port ranges per provider. The kind
+cluster starts during dependency setup. The runtime and sandbox jobs share
+a cache for the `mirage-fuse` binary built with Cargo's `ci` profile.
+
+`integ-gate` checks the selected job results and queries the current workflow
+attempt for exactly one successful result per expected job. This covers
+`integ-ts`, `integ-data`, the shared shards, both TiDB filesystem slices, all
+ten runtime legs, and `integ-sandboxes` when their filters select them.
 
 The Nextcloud CI container also lowers its Argon2id memory cost from 8 MiB to
 256 KiB for its public fixture credentials. A local before/after run of the
@@ -636,8 +650,8 @@ flowchart LR
     FS["fuse and mount core modules,<br/>workspace fuse and nfs wiring<br/>integ/fuse, check_json.py"] --> fuse
     FP["shared Rust policy and glob,<br/>native and Wasm bindings,<br/>rs/policy, rs/approvals, hidden, path and session context adapters"] --> fuse
     CA["store capacity,<br/>the RAM mutators<br/>and store"] --> fuse
-    RT["python/** and typescript/**<br/>minus the runtime drop list<br/>integ/runtime, integ/fixtures/runtime,<br/>integ/tools/{code_mode,functions,mcp_stdio,script},<br/>integ/server/monty_remote"] --> runtime
-    ts --> J2["integ-ts (2)"]
+    RT["python/** and typescript/**<br/>minus the runtime drop list<br/>integ/runtime, integ/fixtures/runtime, integ/scripts,<br/>integ/tools/{code_mode,functions,mcp_stdio,script},<br/>integ/server/monty_remote"] --> runtime
+    ts --> J2["integ-ts (1)<br/>full Nextcloud contract and CLI conformance"]
     battery --> J3["integ-shared-py (5) · integ-shared-ts (5)<br/>integ-shared-parity · integ-shell-coverage"]
     battery & runtime --> SELF["integ-selftests and integ-facets with wandb<br/>one job: the self-tests, including Nextcloud,<br/>then the facets and the turbofan facets"]
     hosting & database --> HOST["integ-hosting<br/>interrupts: CPU · streams · disconnect · cancellation<br/>hosting: FastAPI · Fastify · Monty<br/>RAM · S3 · Redis · Slack<br/>python scenarios: metadata · lancedb · lifecycle · policy<br/>database: mongodb · postgres · chroma · qdrant on both hosts"]
@@ -645,10 +659,13 @@ flowchart LR
     NC["Nextcloud tuning and full workflow"] --> ts & battery
     SF["shared execution · backend source · storage cases<br/>runners · manifests · fakes · setup"] --> shared_full --> FULL["shared-full (Shared backends full)<br/>six targets × two hosts in three jobs · goldens · parity<br/>the shared shards skip these six"]
     battery -->|focused unless full| FULL
-    battery --> J4["integ-data (2): Nextcloud simulator<br/>integ-tidb-filesystem (2) with the event batteries<br/>and real Nextcloud conformance"]
+    battery --> J4["integ-data (1)<br/>two parallel Nextcloud slices"]
+    battery --> TIDB["integ-tidb-filesystem (2)<br/>event batteries and real Nextcloud conformance"]
     observability --> J6["integ-observability"]
     fuse --> J7["integ-fuse · integ-fuse-windows<br/>integ-fskit-macos"]
-    runtime --> J8["integ-runtime (7 legs)<br/>integ-sandboxes: e2b · microsandbox · kubernetes"]
+    runtime --> J8["integ-runtime (a–j)"] & SB["integ-sandboxes (1)<br/>E2B · Kubernetes · microsandbox in parallel"]
+    FUSE_CACHE["mirage-fuse cache · Cargo ci profile"] --> J8 & SB
+    J2 & J3 & J4 & TIDB & J8 & SB --> GATE["integ-gate<br/>checks jobs in the current attempt"]
 ```
 
 The same wiring from the side of a change. Every library file under
