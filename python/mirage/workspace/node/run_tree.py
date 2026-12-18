@@ -12,12 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 from dataclasses import fields, replace
 from functools import partial
 from typing import Any
 
 from mirage.commands.builtin.utils.limit import guard_output
 from mirage.context import reset_caller, set_admission
+from mirage.errors.types import CommandTimeoutError
 from mirage.execution.context import new_line_id
 from mirage.execution.line.handle import LineHandle
 from mirage.io import IOResult
@@ -223,9 +225,14 @@ async def run_command_tree(
             stdout, io.stderr, io.exit_code, bound
         )
         if selection and not io.exit_code and isinstance(stdout, bytes):
-            selected = await selection.apply(
-                stdout, context.frame.line_timeout, budget_start
-            )
+            try:
+                selected = await selection.apply(
+                    stdout, context.frame.line_timeout, budget_start
+                )
+            except (asyncio.CancelledError, CommandTimeoutError):
+                if screen is not None and isinstance(io.stderr, bytes):
+                    screen.put_back(b"", io.stderr)
+                raise
             if isinstance(selected, bytes):
                 stdout = selected
             else:

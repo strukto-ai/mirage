@@ -210,9 +210,14 @@ export async function runCommandTree(
     io.stderr = guardedErr
     io.exitCode = guardedCode
     if (selection !== null && guardedCode === 0 && materialized?.length) {
-      const selected = await selection.apply(materialized, context.frame.lineTimeout, budgetStart)
-      if (selected instanceof Uint8Array) materialized = selected
-      else refused = selected
+      try {
+        const selected = await selection.apply(materialized, context.frame.lineTimeout, budgetStart)
+        if (selected instanceof Uint8Array) materialized = selected
+        else refused = selected
+      } catch (error) {
+        if (guardedErr instanceof Uint8Array) screen?.putBack(new Uint8Array(), guardedErr)
+        throw error
+      }
     }
   }
   if (refused !== null) {

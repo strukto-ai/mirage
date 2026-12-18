@@ -822,6 +822,7 @@ class LineSelection:
             or b"\0" in output
         ):
             return output
+        failure: str | None = None
         token = set_explaining(DryRun.DECIDING)
         try:
             for select in tuple(self._selectors):
@@ -846,12 +847,7 @@ class LineSelection:
                     raise ValueError("expected distinct output line indices")
                 output = b"\n".join(parts[i] for i in indices) + b"\n"
         except Exception as exc:
-            logger.error(
-                "post_execute line selection failed (%s)", type(exc).__name__
-            )
-            return Deny(
-                "line selection failed", policy="post_execute", failed=True
-            )
+            failure = type(exc).__name__
         finally:
             reset_caller(token)
         if (
@@ -861,6 +857,11 @@ class LineSelection:
             and asyncio.get_running_loop().time() >= start + timeout
         ):
             raise CommandTimeoutError(LINE_NAME, timeout)
+        if failure is not None:
+            logger.error("post_execute line selection failed (%s)", failure)
+            return Deny(
+                "line selection failed", policy="post_execute", failed=True
+            )
         return output
 
 

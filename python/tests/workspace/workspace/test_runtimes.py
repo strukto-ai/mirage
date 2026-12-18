@@ -192,6 +192,7 @@ class Box(Runtime, LineExecutorMixin):
     """A line executor on another machine, as a sandbox is."""
 
     reach = "remote"
+    stderr = b""
 
     def __init__(self, name: str, *captures: str) -> None:
         super().__init__(captures=captures or ("@external",))
@@ -199,6 +200,8 @@ class Box(Runtime, LineExecutorMixin):
 
     async def run_line(self, engine, paths, texts, ctx, output, errors):
         await output(f"{self.name}\n".encode())
+        if self.stderr:
+            await errors(self.stderr)
         return RunResult(exit_code=0)
 
 
@@ -374,9 +377,9 @@ async def test_observer_preserves_whole_line_limits() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("capture", ["python3", "@line"])
-@pytest.mark.parametrize("sync", [True, False])
+@pytest.mark.parametrize("mode", ["async", "sync", "invalid", "raise"])
 async def test_selector_has_only_the_remaining_line_budget(
-    capture: str, sync: bool, monkeypatch: pytest.MonkeyPatch
+    capture: str, mode: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     loop = asyncio.get_running_loop()
     now = loop.time()
@@ -385,7 +388,9 @@ async def test_selector_has_only_the_remaining_line_budget(
     def select_sync(_: bytes) -> list[int]:
         nonlocal now
         now += 0.5
-        return [0]
+        if mode == "raise":
+            raise RuntimeError("late selector")
+        return [1] if mode == "invalid" else [0]
 
     async def select_async(_: bytes) -> list[int]:
         nonlocal now
@@ -400,16 +405,27 @@ async def test_selector_has_only_the_remaining_line_budget(
             nonlocal now
             now += 0.75
             if ctx.select_lines:
-                ctx.select_lines(select_sync if sync else select_async)
+                ctx.select_lines(
+                    select_async if mode == "async" else select_sync
+                )
 
+    box = Box("box", capture)
+    box.stderr = b"runtime warning\n"
     ws = Workspace(
         {"/": RAMVFS()},
         mode=MountMode.EXEC,
-        machines=[Box("box", capture)],
+        machines=[box],
         policies=[Select()],
         command_limits={"@line": Limit(timeout_seconds=1)},
     )
     try:
-        assert await python3(ws) == (124, b"", b"line: timed out after 1s\n")
+        result = await ws.shell("python3 -c x")
+        assert result.exit_code == 124
+        assert result.decision is None
+        assert await result.stdout_str() == ""
+        assert (
+            await result.stderr_str()
+            == "runtime warning\nline: timed out after 1s\n"
+        )
     finally:
         await ws.close()

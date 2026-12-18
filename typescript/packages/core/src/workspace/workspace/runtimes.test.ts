@@ -216,6 +216,7 @@ describe('removeMachine', () => {
 class Box extends Runtime implements LineExecutorMixin {
   readonly [LINE_EXECUTOR] = true as const
   override readonly reach = 'remote'
+  stderr = ''
 
   constructor(
     readonly name: string,
@@ -230,8 +231,10 @@ class Box extends Runtime implements LineExecutorMixin {
     _t: unknown,
     _ctx: unknown,
     output: OutputFn,
+    errors: OutputFn,
   ): Promise<RunResult> {
     await output(ENC.encode(`${this.name}\n`))
+    if (this.stderr) await errors(ENC.encode(this.stderr))
     return { exitCode: 0 }
   }
 }
@@ -286,17 +289,23 @@ it('preserves whole-line limits when a policy only observes output', async () =>
 it.each([
   ['python3', 'async'],
   ['python3', 'sync'],
+  ['python3', 'invalid'],
+  ['python3', 'raise'],
   ['@line', 'async'],
   ['@line', 'sync'],
+  ['@line', 'invalid'],
+  ['@line', 'raise'],
 ])('gives the %s %s selector only the remaining line budget', async (capture, mode) => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   const clock = vi.spyOn(performance, 'now')
   const started = latch()
+  const box = new Box('box', capture)
+  box.stderr = 'runtime warning\n'
   const ws = new Workspace(
     { '/': new RAMVFS() },
     {
       mode: MountMode.EXEC,
-      machines: [new Box('box', capture)],
+      machines: [box],
       commandLimits: { '@line': new Limit({ timeoutSeconds: 1 }) },
     },
   )
@@ -307,19 +316,24 @@ it.each([
         ctx.selectLines?.(() => null)
         ctx.selectLines?.(() => {
           started.open()
-          if (mode === 'sync') {
+          if (mode !== 'async') {
             clock.mockReturnValue(performance.now() + 500)
-            return [0]
+            if (mode === 'raise') throw new Error('late selector')
+            return mode === 'invalid' ? [1] : [0]
           }
           return new Promise<number[]>((resolve) => setTimeout(resolve, 500, [0]))
         })
         return null
       },
     })
-    const result = python3(ws)
+    const pending = ws.shell('python3 -c x')
     await started.promise
     if (mode === 'async') await vi.advanceTimersByTimeAsync(500)
-    expect(await result).toEqual([124, '', 'line: timed out after 1s\n'])
+    const result = await pending
+    expect(result.exitCode).toBe(124)
+    expect(result.decision).toBeNull()
+    expect(result.stdoutText).toBe('')
+    expect(result.stderrText).toBe('runtime warning\nline: timed out after 1s\n')
   } finally {
     clock.mockRestore()
     vi.useRealTimers()

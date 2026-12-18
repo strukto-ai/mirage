@@ -594,7 +594,6 @@ export class LineSelection {
           data = concat(parts)
         } catch {
           if (hasAborted(signal)) throw makeAbortError(signal)
-          logger.error?.('post_execute line selection failed')
           return {
             kind: 'deny',
             reason: 'line selection failed',
@@ -609,7 +608,6 @@ export class LineSelection {
       ? setExplaining(DryRun.DECIDING, select)
       : select())
     if (
-      selected instanceof Uint8Array &&
       start !== undefined &&
       timeout !== null &&
       timeout > 0 &&
@@ -617,6 +615,7 @@ export class LineSelection {
     ) {
       throw new CommandTimeoutError(LINE_NAME, timeout)
     }
+    if (!(selected instanceof Uint8Array)) logger.error?.('post_execute line selection failed')
     return selected
   }
 }
