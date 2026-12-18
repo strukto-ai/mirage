@@ -122,6 +122,7 @@ const REGISTRY: Record<string, () => Promise<Service>> = {
   linear: async () => serviceOf((await import('../sims/linear/sim.ts')).linearSim),
   mail: async () => serviceOf((await import('../sims/mail/sim.ts')).mailSim),
   mem0: async () => serviceOf((await import('../sims/mem0/sim.ts')).mem0Sim),
+  nextcloud: async () => serviceOf((await import('../sims/nextcloud/sim.ts')).nextcloudSim),
   notion: async () => serviceOf((await import('../sims/notion/sim.ts')).notionSim),
   onedrive: async () => serviceOf((await import('../sims/onedrive/sim.ts')).onedriveSim),
   onenote: async () => serviceOf((await import('../sims/onenote/sim.ts')).onenoteSim),

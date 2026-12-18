@@ -125,6 +125,10 @@ export class Mem0 extends ServiceConfig {
   readonly service = 'mem0'
 }
 
+export class Nextcloud extends ServiceConfig {
+  readonly service = 'nextcloud'
+}
+
 export class Notion extends ServiceConfig {
   readonly service = 'notion'
 }
