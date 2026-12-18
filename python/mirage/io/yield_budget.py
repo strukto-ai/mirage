@@ -25,12 +25,19 @@ _first_runs: "WeakKeyDictionary[asyncio.AbstractEventLoop, int]" = (
     WeakKeyDictionary()
 )
 
+# How many turns each loop has taken, whichever caller took them.
+_turns_taken: "WeakKeyDictionary[asyncio.AbstractEventLoop, int]" = (
+    WeakKeyDictionary()
+)
+
 
 async def turn() -> None:
     """Take one turn of the loop: a positive delay lets due timers run
     before the task resumes.
     """
     await asyncio.sleep(0.000001)
+    loop = asyncio.get_running_loop()
+    _turns_taken[loop] = _turns_taken.get(loop, 0) + 1
 
 
 async def run_first() -> None:
@@ -81,7 +88,12 @@ class YieldBudget:
     the call bound is what lets a busy line be cancelled, and both
     bounds fall at the same points on every run, whatever the host's
     speed. On the system clock a run is rarely cheap enough for the
-    call bound to come first. While something started runs first
+    call bound to come first. A turn any caller takes on the loop gives
+    timers and I/O their chance for every consumer, so each budget starts
+    over at its next run after one: the stages of a pipe run in
+    alternation, and on a clock that stands still while a task computes
+    and jumps at each turn, as a Worker's does, each would otherwise find
+    the interval spent at every run. While something started runs first
     (``run_first``) a budget's first runs do not yield.
     """
 
@@ -89,18 +101,23 @@ class YieldBudget:
         self._interval = YIELD_SWITCHES * sys.getswitchinterval()
         self._next_yield: float | None = None
         self._calls = 0
+        self._turns_taken = 0
 
     async def run(self) -> None:
         loop = asyncio.get_running_loop()
-        self._calls += 1
-        if self._next_yield is None:
+        turns = _turns_taken.get(loop, 0)
+        if self._next_yield is None or self._turns_taken != turns:
+            self._turns_taken = turns
+            self._calls = 1
             self._next_yield = loop.time() + self._interval
             return
+        self._calls += 1
         if self._calls <= FIRST_CALLS and loop in _first_runs:
             return
         if loop.time() < self._next_yield and self._calls < YIELD_CALLS:
             return
         await turn()
+        self._turns_taken = _turns_taken.get(loop, 0)
         self._calls = 0
         self._next_yield = loop.time() + self._interval
 

@@ -43,6 +43,24 @@ describe('YieldBudget', () => {
     expect(budget.run()).toBeUndefined()
   })
 
+  // A Worker's clock stands still while a task computes and jumps at a turn:
+  // a turn one stage of a pipe took leaves the next stage's interval spent.
+  it('starts over after a turn another budget took', async () => {
+    let now = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const first = new YieldBudget()
+    const second = new YieldBudget()
+    expect(first.run()).toBeUndefined()
+    expect(second.run()).toBeUndefined()
+    now += YIELD_INTERVAL * 5
+    const turn = first.run()
+    expect(turn).toBeInstanceOf(Promise)
+    await turn
+    expect(second.run()).toBeUndefined()
+    now += YIELD_INTERVAL
+    expect(second.run()).toBeInstanceOf(Promise)
+  })
+
   // What a caller started runs first: on a clock past the interval at every
   // read, its budget's first runs do not yield, and the next one does, so a
   // busy start still hands the caller its turn back.
