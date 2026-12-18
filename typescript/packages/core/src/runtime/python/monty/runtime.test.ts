@@ -924,6 +924,27 @@ describe('MontyRuntime', () => {
     }
   }, 30_000)
 
+  it('lands every file past one whose client fails', async () => {
+    // A file whose landing fails with any error is reported, and the files
+    // after it still land (python's
+    // test_monty_lands_every_file_past_one_whose_client_fails).
+    const { dispatch, files } = makeBridge({})
+    const failingA: BridgeDispatchFn = (op, path, ...rest) =>
+      op === 'pwrite' && path === '/s3/a.txt'
+        ? Promise.reject(new Error('upstream 502 Bad Gateway'))
+        : dispatch(op, path, ...rest)
+    const result = await run(
+      make(failingA),
+      "a = open('/s3/a.txt', 'w')\n" +
+        "b = open('/s3/b.txt', 'w')\n" +
+        "a.write('A')\n" +
+        "b.write('B')\n",
+    )
+    expect(result.exitCode).toBe(1)
+    expect(text(result.stderr)).toBe('monty: /s3/a.txt: upstream 502 Bad Gateway\n')
+    expect(text(files.get('/s3/b.txt') ?? null)).toBe('B')
+  }, 30_000)
+
   it('lands what a run wrote when its output fails', async () => {
     // A sink that rejects ends the run with its error, and the file the
     // program held open still lands (python's

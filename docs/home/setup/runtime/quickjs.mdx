@@ -321,7 +321,7 @@ loads files by path: JavaScript as CommonJS, and JSON parsed. `process`,
   <Accordion title="Support" id="node-support">
     | Module or global | Support |
     | --- | --- |
-    | `fs` | `readFileSync`, `writeFileSync`, `appendFileSync`, `copyFileSync`, `existsSync`, `accessSync`, `statSync`, `lstatSync`, `readdirSync` (with `withFileTypes` and `recursive`), `opendirSync`, `realpathSync`, `mkdirSync` (with `recursive`), `rmSync`, `rmdirSync`, `unlinkSync`, `renameSync`, the descriptor calls `openSync`, `readSync`, `writeSync`, `fstatSync` and `closeSync`, each also as a callback, `createReadStream` and `createWriteStream` (with `pipe()`), and `fs.constants`; errors carry Node's `code`, `syscall`, `path`, message and Linux `errno` |
+    | `fs` | `readFileSync`, `writeFileSync`, `appendFileSync`, `copyFileSync`, `existsSync`, `accessSync`, `statSync`, `lstatSync`, `readdirSync` (with `withFileTypes` and `recursive`), `opendirSync`, `realpathSync`, `mkdirSync` (with `recursive`), `rmSync`, `rmdirSync`, `unlinkSync`, `renameSync`, the descriptor calls `openSync`, `readSync`, `writeSync`, `fstatSync` and `closeSync`, each also as a callback, `createReadStream` and `createWriteStream` (with `pipe()`), and `fs.constants`; errors carry Node's `code`, `syscall`, message and Linux `errno`, and `path` where Node's names one (not a descriptor's error, a directory `readFileSync` reads or a failed `opendirSync`) |
     | `fs/promises`, `fs.promises` | The same calls but the descriptor ones, as promises, and `open()`, whose file handle reads, writes, `readFile`, `writeFile`, `appendFile`, `stat`, `readLines` and `close` |
     | `path` | POSIX: `join`, `resolve`, `normalize`, `dirname`, `basename`, `extname`, `relative`, `isAbsolute`, `parse`, `format`, `sep`, `delimiter` |
     | `process` | `argv`, `env`, `cwd()`, `chdir()`, `exit()`, `nextTick()`, `stdout.write()`, `stderr.write()`, and `stdin` as events (`data`, `end`, `readable`), `read()`, `pipe()` and `for await`, each chunk as it arrives |
@@ -337,7 +337,7 @@ loads files by path: JavaScript as CommonJS, and JSON parsed. `process`,
     | Other modules, such as `http`, `child_process` and `os` | ✗ |
     | `import` of `node:` modules in an ES module | ✗; `require()` works in both modes |
     | Streams | Of files and stdin only; no `stream` module. A write stream's `write()` never asks the writer to wait (no `drain`) |
-    | `fs.fstatSync()` | Stats the path the descriptor was opened at; not stdin, stdout or stderr |
+    | `fs.fstatSync()` | Takes the size from the descriptor and the rest from the path it was opened at; not stdin, stdout or stderr |
     | `process.exitCode` at the end of a run | Read by `process.exit()` only |
     | `process.nextTick()` | Runs in turn with promise jobs, not ahead of them |
     | Waiting on stdin | Holds the engine until input arrives, so timers wait while a read does |

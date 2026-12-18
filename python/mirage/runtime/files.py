@@ -39,7 +39,14 @@ from mirage.context.session_context import (
     run_landing,
 )
 from mirage.core.generic.rewrite import append_through_spool
-from mirage.errors.fs import ebadf, einval, eloop, exdev, numbered
+from mirage.errors.fs import (
+    ebadf,
+    einval,
+    eloop,
+    exdev,
+    is_aborting,
+    numbered,
+)
 from mirage.errors.types import OperationNotSupportedError
 from mirage.io import IOResult, OpReport
 from mirage.io.types import ByteSource
@@ -1041,6 +1048,8 @@ class RuntimeFiles:
         try:
             found = await self._read(path, level=True)
         except Exception as exc:
+            if is_aborting(exc):
+                raise
             # A level read stops at a link, as a subtree read does; the
             # entries' own stats answer for the listing then.
             logger.debug("runtime files: no level read of %s: %s", path, exc)

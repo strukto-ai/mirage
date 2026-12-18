@@ -588,6 +588,35 @@ async def test_monty_a_cancel_during_the_runs_end_joins_its_landing(
     assert "/s3/a.txt" in said and "Permission denied" in said
 
 
+class FailingOneFileDispatch(FakeDispatch):
+    """A mount whose client fails, not with an OSError, on one file."""
+
+    async def __call__(self, op, path, **kwargs):
+        if op == "pwrite" and path.virtual == "/s3/a.txt":
+            raise RuntimeError("upstream 502 Bad Gateway")
+        return await super().__call__(op, path, **kwargs)
+
+
+def test_monty_lands_every_file_past_one_whose_client_fails():
+    """A file whose landing fails with any error is reported, and the
+    files after it still land."""
+    dispatch = FailingOneFileDispatch({})
+    runtime = MontyRuntime()
+    runtime.bind(WorkspaceBinding(dispatch, PrefixResolver(lambda: [])))
+    result = asyncio.run(
+        _run(
+            runtime,
+            "a = open('/s3/a.txt', 'w')\n"
+            "b = open('/s3/b.txt', 'w')\n"
+            "a.write('A')\n"
+            "b.write('B')\n",
+        )
+    )
+    assert result.exit_code == 1
+    assert result.stderr == b"monty: /s3/a.txt: upstream 502 Bad Gateway\n"
+    assert dispatch.files["/s3/b.txt"] == b"B"
+
+
 def test_monty_lands_what_a_run_wrote_when_its_output_fails():
     """A sink that fails ends the run with its error, and the file the
     program held open still lands."""

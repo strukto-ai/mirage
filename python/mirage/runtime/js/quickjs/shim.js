@@ -166,11 +166,15 @@
       return looseText(bytes, start, end)
     }
   }
-  function encodingName(encoding) {
+  function knownEncoding(encoding) {
     const e = String(encoding).toLowerCase()
     if (e === 'utf8' || e === 'utf-8') return 'utf8'
     if (e === 'latin1' || e === 'binary') return 'latin1'
-    if (['ascii', 'base64', 'base64url', 'hex'].includes(e)) return e
+    return ['ascii', 'base64', 'base64url', 'hex'].includes(e) ? e : null
+  }
+  function encodingName(encoding) {
+    const e = knownEncoding(encoding)
+    if (e !== null) return e
     const err = new TypeError('Unknown encoding: ' + encoding)
     err.code = 'ERR_UNKNOWN_ENCODING'
     throw raise(err)
@@ -700,6 +704,7 @@
   }
   // An open directory read an entry at a time, as node's fs.Dir.
   const LEFT = Symbol('left')
+  const BASE = Symbol('base')
   function dirClosed() {
     const e = new Error('Directory handle was closed')
     e.code = 'ERR_DIR_CLOSED'
@@ -722,12 +727,13 @@
     constructor(path, left) {
       this.path = path
       Object.defineProperty(this, LEFT, { value: left, writable: true })
+      Object.defineProperty(this, BASE, { value: posix.resolve(path) })
     }
     readSync() {
       if (this[LEFT] === null) throw dirClosed()
       const name = this[LEFT].shift()
       if (name === undefined) return null
-      const [st] = lstat(posix.join(this.path, name))
+      const [st] = lstat(posix.join(this[BASE], name))
       return new Dirent(name, this.path, st ? st.mode : 0)
     }
     read(done) {
@@ -759,7 +765,7 @@
     O_TRUNC: 512,
     O_APPEND: 1024,
   }
-  const FLAGS = {}
+  const FLAGS = Object.create(null)
   for (const [names, bits] of [
     ['r rs sr', O.O_RDONLY],
     ['r+ rs+ sr+', O.O_RDWR],
@@ -794,24 +800,30 @@
       : typeof mode === 'string'
         ? parseInt(mode, 8)
         : mode
-  // Each descriptor openSync hands out, by the path it opened: the engine
-  // has no fstat, so fstat stats the path.
+  // Each descriptor openSync hands out, by the path it opened, resolved
+  // where it opened: the engine has no fstat, so fstat stats that path.
   const opened = new Map()
   function openFd(file, flags, mode) {
     const fd = os.open(String(file), flagsOf(flags), modeOf(mode, 0o666))
     if (fd < 0) throw failure(-fd, 'open', file)
-    opened.set(fd, String(file))
+    opened.set(fd, posix.resolve(String(file)))
     return fd
   }
+  // The host lets a descriptor go even when its close fails (a write it
+  // held that would not land), so it is forgotten either way.
   function closeFd(fd) {
-    check(os.close(fd), 'close')
+    const r = os.close(fd)
     opened.delete(fd)
+    check(r, 'close')
   }
-  // The size a descriptor's file has now, 0 when it has none to give.
+  // The size the descriptor's own file has now, by a seek to its end and
+  // back, 0 where it has none to give (a pipe, a device).
   function sizeOf(fd) {
-    const at = opened.get(fd)
-    const [st] = at === undefined ? [null] : os.stat(at)
-    return st !== null && kind(st.mode) === os.S_IFREG ? st.size : 0
+    const here = os.seek(fd, 0, std.SEEK_CUR)
+    if (here < 0) return 0
+    const end = os.seek(fd, 0, std.SEEK_END)
+    os.seek(fd, here, std.SEEK_SET)
+    return end < 0 ? 0 : end
   }
   // The rest of an open file, read as node reads it: in reads up to the
   // size stat gives, or chunk by chunk to the end where it gives none.
@@ -840,7 +852,7 @@
     const fd = os.open(String(file), os.O_RDONLY)
     if (fd < 0) throw failure(-fd, 'open', file)
     try {
-      return readAll(fd, kind(st.mode) === os.S_IFREG ? st.size : 0)
+      return readAll(fd, kind(st.mode) === os.S_IFREG ? sizeOf(fd) : 0)
     } finally {
       os.close(fd)
     }
@@ -858,6 +870,13 @@
     )
     e.code = 'ERR_INVALID_ARG_TYPE'
     throw raise(e)
+  }
+  function outOfRange(name, bound, received) {
+    const e = new RangeError(
+      'The value of "' + name + '" is out of range. It must be ' + bound + '. Received ' + received,
+    )
+    e.code = 'ERR_OUT_OF_RANGE'
+    return raise(e)
   }
   // At a position, a read or write that leaves the descriptor's own
   // position where it was, as pread and pwrite do; at none, one at that
@@ -883,6 +902,12 @@
     const bytes = view(buffer)
     const from = offset === undefined || offset === null ? 0 : offset
     const size = length === undefined || length === null ? bytes.byteLength - from : length
+    if (size === 0) return 0
+    if (from < 0) throw outOfRange('offset', '>= 0', from)
+    if (size < 0) throw outOfRange('length', '>= 0', size)
+    if (from + size > bytes.byteLength) {
+      throw outOfRange('length', '<= ' + (bytes.byteLength - from), size)
+    }
     return onFd(fd, position, 'read', () =>
       os.read(fd, bytes.buffer, bytes.byteOffset + from, size),
     )
@@ -902,6 +927,11 @@
       }
       from = offset === undefined || offset === null ? 0 : offset
       size = length === undefined || length === null ? bytes.byteLength - from : length
+      if (from > bytes.byteLength) throw outOfRange('offset', '<= ' + bytes.byteLength, from)
+      if (size > bytes.byteLength - from) {
+        throw outOfRange('length', '<= ' + (bytes.byteLength - from), size)
+      }
+      if (size < 0) throw outOfRange('length', '>= 0', size)
     }
     const at = bytes.byteOffset + from
     // stdout and stderr go through the files console prints to, so what
@@ -1054,7 +1084,9 @@
     fstatSync(fd) {
       const at = opened.get(fd)
       if (at === undefined) throw failure(8, 'fstat')
-      return new Stats(lookup(os.stat, 'fstat', at))
+      const st = lookup(os.stat, 'fstat', at)
+      const own = kind(st.mode) === os.S_IFREG ? { size: sizeOf(fd) } : {}
+      return new Stats(Object.assign({}, st, own))
     },
     realpathSync(file) {
       if (os.realpath) return lookup(os.realpath, 'realpath', file)
@@ -1165,7 +1197,9 @@
     const found = fs.existsSync(file)
     queueMicrotask(() => done(found))
   }
-  // fs/promises' open: a descriptor whose calls answer promises.
+  // fs/promises' open: a descriptor whose calls answer promises. A stream
+  // of one holds it as its OWNER, and closing its descriptor closes it.
+  const OWNER = Symbol('owner')
   class FileHandle {
     constructor(fd) {
       this.fd = fd
@@ -1192,14 +1226,15 @@
       return fs.fstatSync(this.fd)
     }
     async close() {
-      if (this.fd !== -1) closeFd(this.fd)
+      const fd = this.fd
       this.fd = -1
+      if (fd !== -1) closeFd(fd)
     }
     createReadStream(options) {
-      return fs.createReadStream(null, Object.assign({}, options, { fd: this.fd }))
+      return fs.createReadStream(null, Object.assign({}, options, { fd: this.fd, [OWNER]: this }))
     }
     createWriteStream(options) {
-      return fs.createWriteStream(null, Object.assign({}, options, { fd: this.fd }))
+      return fs.createWriteStream(null, Object.assign({}, options, { fd: this.fd, [OWNER]: this }))
     }
     readLines(options) {
       return readline.createInterface({
@@ -1287,9 +1322,12 @@
   // and each file createReadStream opens. release lets go of what source
   // reads from, once the stream fails or is destroyed. readline takes
   // source (TAKE) and reads it itself, and a failure then reaches it
-  // there, so the stream no longer ends the run with one.
+  // there, so the stream no longer ends the run with one; the stream still
+  // ends once input has, and closes a turn later, as node's does under
+  // readline. afterOpen holds a destroyed stream's close until its open is
+  // announced.
   const TAKE = Symbol('take')
-  function readableStream(stream, source, release) {
+  function readableStream(stream, source, release, afterOpen = (fn) => fn()) {
     let decoder = null
     let buffered = null
     let ended = false
@@ -1329,7 +1367,15 @@
     Object.defineProperty(stream, TAKE, {
       value: () => {
         taken = true
-        return source
+        return () => {
+          const chunk = source()
+          if (chunk === null && !finished) {
+            finished = true
+            events.emit('end')
+            os.setTimeout(() => events.emit('close'), 0)
+          }
+          return chunk
+        }
       },
     })
     Object.assign(stream, {
@@ -1374,7 +1420,7 @@
           else {
             finished = true
             if (release !== undefined) release()
-            queueMicrotask(() => events.emit('close'))
+            queueMicrotask(() => afterOpen(() => events.emit('close')))
           }
         }
         return stream
@@ -1446,6 +1492,40 @@
   readableStream(input, stdinChunk)
   const fromOptions = (options) =>
     typeof options === 'string' ? { encoding: options } : options || {}
+  // An encoding a stream's options name, refused before anything opens,
+  // as node's is.
+  function streamEncoding(o) {
+    if (o.encoding === undefined || o.encoding === null || knownEncoding(o.encoding) !== null) {
+      return
+    }
+    const e = new TypeError(
+      "The argument 'encoding' is invalid encoding. Received " + inspect(o.encoding),
+    )
+    e.code = 'ERR_INVALID_ARG_VALUE'
+    throw raise(e)
+  }
+  function destroyed(method) {
+    const e = new Error('Cannot call ' + method + ' after a stream was destroyed')
+    e.code = 'ERR_STREAM_DESTROYED'
+    return e
+  }
+  // The open a stream that opened its own file announces a turn later, as
+  // node's does, and what waits for it: a stream destroyed before then
+  // still announces its open, with its descriptor, and closes after.
+  function opening(stream, events, fd) {
+    let waiting = fd === null ? null : []
+    const afterOpen = (fn) => (waiting === null ? fn() : waiting.push(fn))
+    const announce = () => {
+      if (waiting === null) return
+      stream.pending = false
+      events.emit('open', fd)
+      events.emit('ready')
+      const then = waiting
+      waiting = null
+      for (const fn of then) fn()
+    }
+    return { afterOpen, announce }
+  }
   // The descriptor a stream opens at file, or the one options hands it,
   // and the open's failure, which the stream reports once it is listened
   // to, as node's reports its open.
@@ -1461,15 +1541,20 @@
   // start to end (end read too), its descriptor closed after the last.
   function createReadStream(file, options) {
     const o = fromOptions(options)
+    streamEncoding(o)
     const size = o.highWaterMark || 65536
-    const stream = { path: file, bytesRead: 0, pending: true }
+    const own = o.fd === undefined || o.fd === null
+    const stream = { path: file, bytesRead: 0, pending: own }
     let [fd, failed] = streamFd(file, o, 'r')
     let position = o.start === undefined ? null : o.start
     let left = o.end === undefined ? Infinity : o.end - (o.start || 0) + 1
     const release = () => {
       const was = fd
       fd = null
-      if (was !== null && o.autoClose !== false) fs.closeSync(was)
+      if (was !== null && o.autoClose !== false) {
+        if (o[OWNER] !== undefined) o[OWNER].fd = -1
+        fs.closeSync(was)
+      }
     }
     const source = () => {
       if (failed !== null) throw failed
@@ -1492,7 +1577,11 @@
       stream.bytesRead += n
       return new Buffer(buffer, 0, n)
     }
-    const { events, fail } = readableStream(stream, source, release)
+    let announced = null
+    const { events, fail } = readableStream(stream, source, release, (fn) =>
+      announced.afterOpen(fn),
+    )
+    announced = opening(stream, events, own && failed === null ? fd : null)
     if (o.encoding) stream.setEncoding(o.encoding)
     stream.close = (done) => {
       if (typeof done === 'function') stream.once('close', done)
@@ -1500,11 +1589,7 @@
     }
     os.setTimeout(() => {
       if (failed !== null) fail(failed)
-      else if (o.fd === undefined || o.fd === null) {
-        stream.pending = false
-        events.emit('open', fd)
-        events.emit('ready')
-      }
+      else announced.announce()
     }, 0)
     return stream
   }
@@ -1514,39 +1599,68 @@
   // finishes.
   function createWriteStream(file, options) {
     const o = fromOptions(options)
-    const stream = { path: file, bytesWritten: 0, pending: true }
+    streamEncoding(o)
+    const own = o.fd === undefined || o.fd === null
+    const stream = { path: file, bytesWritten: 0, pending: own }
     let [fd, failed] = streamFd(file, o, 'w')
     let position = o.start === undefined ? null : o.start
     let queue = []
     let queued = 0
+    // The end callbacks still waiting, and how the stream ended once it has
+    // (null for a finish), which an end after that hears.
+    let enders = []
+    let outcome
     let ending = false
     let done = false
     let scheduled = false
     const events = emitter(stream, () => false)
+    const { afterOpen, announce } = opening(stream, events, own && failed === null ? fd : null)
+    const disown = () => {
+      if (o[OWNER] !== undefined) o[OWNER].fd = -1
+    }
     const close = () => {
       const was = fd
       fd = null
-      if (was !== null && o.autoClose !== false) fs.closeSync(was)
+      if (was !== null && o.autoClose !== false) {
+        disown()
+        fs.closeSync(was)
+      }
     }
-    const fail = (e) => {
+    // Every write and end still waiting hears how the stream ended, as
+    // node's callbacks do, before its error or close.
+    const conclude = (wrote, ended) => {
+      outcome = ended
+      for (const [, cb] of queue) if (cb) queueMicrotask(() => cb(wrote))
+      for (const cb of enders) queueMicrotask(() => cb(ended))
+      queue = []
+      queued = 0
+      enders = []
+    }
+    // batch is the writes a flush took that failed with it.
+    const fail = (e, batch) => {
       if (done) return
       done = true
-      for (const [, cb] of queue) if (cb) queueMicrotask(() => cb(e))
-      queue = []
+      if (batch !== undefined) queue = batch.concat(queue)
       // The failure is the one to report, as node's is: a close after it
       // that fails too gives way to it.
       if (fd !== null && o.autoClose !== false) {
+        disown()
         os.close(fd)
         opened.delete(fd)
       }
       fd = null
       if (!events.has('error')) throw e
-      events.emit('error', e)
-      events.emit('close')
+      conclude(e, e)
+      queueMicrotask(() =>
+        afterOpen(() => {
+          events.emit('error', e)
+          events.emit('close')
+        }),
+      )
     }
     const flush = () => {
       scheduled = false
-      if (done || queue.length === 0) return
+      if (done || failed !== null || queue.length === 0) return
       const list = queue
       queue = []
       queued = 0
@@ -1557,7 +1671,7 @@
           n = fs.writeSync(fd, bytes, at, bytes.byteLength - at, where)
         }
       } catch (e) {
-        return fail(e)
+        return fail(e, list)
       }
       if (position !== null) position += bytes.byteLength
       stream.bytesWritten += bytes.byteLength
@@ -1569,24 +1683,28 @@
           cb = encoding
           encoding = undefined
         }
+        const callback = typeof cb === 'function' ? cb : null
         if (ending) {
           const e = new Error('write after end')
           e.code = 'ERR_STREAM_WRITE_AFTER_END'
           queueMicrotask(() => {
-            if (typeof cb === 'function') cb(e)
+            if (callback !== null) callback(e)
             fail(e)
           })
           return false
         }
-        if (failed === null) {
-          const bytes = bytesFor(chunk, encoding || o.encoding)
-          queue.push([bytes, typeof cb === 'function' ? cb : null])
-          queued += bytes.byteLength
-          if (queued >= 65536) flush()
-          else if (!scheduled) {
-            scheduled = true
-            os.setTimeout(flush, 0)
-          }
+        if (done) {
+          if (callback !== null) queueMicrotask(() => callback(destroyed('write')))
+          return false
+        }
+        const bytes = bytesFor(chunk, encoding || o.encoding)
+        queue.push([bytes, callback])
+        queued += bytes.byteLength
+        if (failed !== null) return true
+        if (queued >= 65536) flush()
+        else if (!scheduled) {
+          scheduled = true
+          os.setTimeout(flush, 0)
         }
         return true
       },
@@ -1599,8 +1717,11 @@
           encoding = undefined
         }
         if (chunk !== undefined && chunk !== null) stream.write(chunk, encoding)
-        if (typeof cb === 'function') stream.once('finish', cb)
-        if (!ending) {
+        if (typeof cb === 'function') {
+          if (done) queueMicrotask(() => cb(outcome))
+          else enders.push(cb)
+        }
+        if (!ending && !done) {
           ending = true
           os.setTimeout(() => {
             flush()
@@ -1611,6 +1732,9 @@
               return fail(e)
             }
             done = true
+            outcome = null
+            for (const then of enders) then(null)
+            enders = []
             events.emit('finish')
             events.emit('close')
           }, 0)
@@ -1623,12 +1747,12 @@
       },
       destroy(error) {
         if (!done) {
-          queue = []
           if (error) queueMicrotask(() => fail(error))
           else {
             done = true
+            conclude(destroyed('write'), destroyed('end'))
             close()
-            queueMicrotask(() => events.emit('close'))
+            os.setTimeout(() => afterOpen(() => events.emit('close')), 0)
           }
         }
         return stream
@@ -1636,11 +1760,7 @@
     })
     os.setTimeout(() => {
       if (failed !== null) fail(failed)
-      else if (o.fd === undefined || o.fd === null) {
-        stream.pending = false
-        events.emit('open', fd)
-        events.emit('ready')
-      }
+      else announce()
     }, 0)
     return stream
   }

@@ -33,6 +33,7 @@ from mirage.types import (
     FileType,
     PathSpec,
 )
+from mirage.utils.abort import MirageAbortError
 from mirage.utils.dates import ns_to_iso
 from mirage.utils.stat_view import (
     CHAR_MODE,
@@ -334,6 +335,24 @@ def test_readdir_stats_each_entry_when_the_level_read_fails():
     ]
     assert asked == [("/data", {"level": True})]
     assert vfs.stat_calls == ["/data/a.txt"]
+
+
+def test_readdir_stops_at_an_abort_its_level_read_meets():
+    # An abort is the caller's outcome, not a failed level read: the
+    # listing stops there instead of stat'ing each entry.
+    async def aborted(path, **kwargs):
+        raise MirageAbortError()
+
+    vfs = ListingVFS(
+        listing=["/data/a.txt"],
+        stats={
+            "/data/a.txt": FileStat(name="a.txt", size=4, type=FileType.FILE),
+        },
+        read_tree=aborted,
+    )
+    with pytest.raises(MirageAbortError):
+        vfs.wait(vfs.readdir("/data/"))
+    assert vfs.stat_calls == []
 
 
 def test_readdir_names_only_stats_nothing():

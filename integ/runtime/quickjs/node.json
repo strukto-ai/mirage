@@ -152,7 +152,7 @@
     },
     {
       "id": "fs_descriptors",
-      "note": "openSync hands out a descriptor that readSync, writeSync, fstatSync and closeSync take, at its own position or at one given (as pread and pwrite read and write), with node's flags; a call on a descriptor names no path, and writeSync to 1 keeps its place among console's lines.",
+      "note": "openSync hands out a descriptor that readSync, writeSync, fstatSync and closeSync take, at its own position or at one given (as pread and pwrite read and write), with node's flags; a call on a descriptor names no path, and writeSync to 1 keeps its place among console's lines. A read or write past the view it is handed is out of range, a flag must be one of node's own names, and fstatSync's size is the descriptor's own, wherever the run's directory or the name has gone since.",
       "world": {
         "machines": {
           "quickjs": {
@@ -199,12 +199,28 @@
             "stdout": "ello!\nout\nend\n",
             "stderr": ""
           }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); const fd = fs.openSync('/data/t.txt'); const v = Buffer.alloc(8).subarray(0, 2); try { fs.readSync(fd, v, 0, 3, 0) } catch (e) { console.log(e.code, e.message) } try { fs.writeSync(1, v, 3, 0) } catch (e) { console.log(e.code, e.message) } try { fs.openSync('/data/t.txt', 'constructor') } catch (e) { console.log(e.code) }\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "ERR_OUT_OF_RANGE The value of \"length\" is out of range. It must be <= 2. Received 3\nERR_OUT_OF_RANGE The value of \"offset\" is out of range. It must be <= 2. Received 3\nERR_INVALID_ARG_VALUE\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); process.chdir('/data'); const fd = fs.openSync('t.txt'); fs.mkdirSync('/data/d'); fs.writeFileSync('/data/d/t.txt', 'bb'); process.chdir('/data/d'); console.log(fs.fstatSync(fd).size); fs.writeFileSync('/data/y', 'yy'); fs.renameSync('/data/y', '/data/t.txt'); console.log(fs.fstatSync(fd).size, fs.readFileSync(fd, 'utf8'))\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "6\n6 Jello!\n",
+            "stderr": ""
+          }
         }
       ]
     },
     {
       "id": "fs_streams",
-      "note": "createReadStream reads the file in chunks of its highWaterMark, from start to end, with node's events in node's order; createWriteStream lands what it is written once it ends, pipe joins a read stream to a write stream or to stdout, and an open that fails goes to the error listener.",
+      "note": "createReadStream reads the file in chunks of its highWaterMark, from start to end, with node's events in node's order; createWriteStream lands what it is written once it ends, pipe joins a read stream to a write stream or to stdout, and an open that fails goes to the error listener. A stream destroyed before its open still announces the open, then closes; a stream handed a descriptor is not pending; every write and end callback hears how the stream ended, before its error; a write after destroy is refused; a FileHandle's stream closes the handle with its descriptor; and a bad encoding is refused before anything opens.",
       "world": {
         "machines": {
           "quickjs": {
@@ -277,12 +293,52 @@
             "stdout": "ERR_STREAM_WRITE_AFTER_END\n",
             "stderr": ""
           }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); const ev = []; const r = fs.createReadStream('/data/d.csv'); for (const n of ['open', 'ready', 'close']) r.on(n, (x) => ev.push(n + ':' + typeof x)); r.on('close', () => console.log(ev.join(' '))); r.destroy()\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "open:number ready:undefined close:undefined\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); const ev = []; const w = fs.createWriteStream(null, { fd: fs.openSync('/data/d.csv') }); console.log(w.pending); w.on('error', (e) => ev.push('error ' + e.code)); w.on('close', () => console.log(ev.join(' | '))); w.write('x', (e) => ev.push('write ' + e.code)); w.end((e) => ev.push('end ' + e.code))\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "false\nwrite EBADF | end EBADF | error EBADF\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); const ev = []; const w = fs.createWriteStream('/data/w2.txt'); w.write('a', (e) => ev.push('a ' + e.code)); w.destroy(); console.log(w.write('b', (e) => ev.push('b ' + e.code))); w.on('close', () => console.log(ev.join(' | ')))\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "false\na ERR_STREAM_DESTROYED | b ERR_STREAM_DESTROYED\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"(async () => { const h = await require('fs/promises').open('/data/d.csv'); try { for await (const l of h.readLines()) l } finally { await h.close(); console.log('closed') } })()\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "closed\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"try { require('fs').createReadStream('/data/d.csv', { encoding: 'bogus' }) } catch (e) { console.log(e.code, e.message) }\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "ERR_INVALID_ARG_VALUE The argument 'encoding' is invalid encoding. Received 'bogus'\n",
+            "stderr": ""
+          }
         }
       ]
     },
     {
       "id": "readline_reads_a_file",
-      "note": "readline reads the input stream handed to it a line at a time, as line events or in a for await loop, and a FileHandle's readLines does the same; a file that cannot open fails the loop.",
+      "note": "readline reads the input stream handed to it a line at a time, as line events or in a for await loop, and a FileHandle's readLines does the same; a file that cannot open fails the loop. The input stream still ends, then closes, after readline reads it.",
       "world": {
         "machines": {
           "quickjs": {
@@ -321,6 +377,14 @@
           "expect": {
             "exit": 0,
             "stdout": "caught ENOENT\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'), readline = require('readline'); const ev = []; const s = fs.createReadStream('/data/d.csv'); s.on('end', () => ev.push('end')); s.on('close', () => console.log(ev.join(' '))); const rl = readline.createInterface({ input: s }); rl.on('line', () => ev.push('line')); rl.on('close', () => ev.push('rl-close'))\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "line line line end rl-close\n",
             "stderr": ""
           }
         }

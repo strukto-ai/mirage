@@ -654,7 +654,7 @@ class MontyFs(AbstractOS):
         for key, writer in writers.items():
             try:
                 await self._files.close(writer.fh)
-            except (OSError, ValueError, NotImplementedError) as exc:
+            except Exception as exc:
                 lost.append(f"{key}: {exc}")
         return lost
 
