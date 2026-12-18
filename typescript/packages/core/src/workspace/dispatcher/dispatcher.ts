@@ -30,6 +30,7 @@ import { expectOffset } from '../../core/generic/rewrite.ts'
 import { OwnRead, type Measured } from '../../cache/types.ts'
 import { WriteBatch, type WriteSeat } from '../../cache/write_batch.ts'
 import type { CacheManager } from '../../cache/manager.ts'
+import { ConcurrencyLimiter } from '../../concurrency/limiter.ts'
 import {
   dispatchStat,
   entryKind,
@@ -162,7 +163,7 @@ import { sliceWindow } from '../../utils/ranges.ts'
 import { concat } from '../../utils/bytes.ts'
 import { type RemnantChannel, removeRemnants, visibleBelow } from '../../utils/remnants.ts'
 import { rstripSlash } from '../../utils/slash.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
+import { compareCodePoints, compareComponents } from '../../utils/sort.ts'
 import type { BaseVFS } from '../../vfs/base.ts'
 import { declared } from '../../vfs/call.ts'
 import { WRITE_EFFECTS } from '../../vfs/constants.ts'
@@ -201,7 +202,7 @@ import {
   UNLINKING_OPS,
   XATTR_OPS,
 } from './constants.ts'
-import { type HeldFile, READ_AHEAD_BYTES, ReadBatch } from './read_batch.ts'
+import { type HeldFile, READ_AHEAD_BYTES, READ_AHEAD_HELD, ReadBatch } from './read_batch.ts'
 import { FileBatch } from './search_batch.ts'
 import { sees } from './reader.ts'
 import { LentPayload, memoryAnswered, primed, served, withMemory } from './stream.ts'
@@ -670,6 +671,33 @@ function readWindow(kwargs: OpKwargs | undefined): [number, number | null] {
     typeof kwargs?.offset === 'number' ? kwargs.offset : 0,
     typeof kwargs?.size === 'number' ? kwargs.size : null,
   ]
+}
+
+/**
+ * Warm the read cache with one file's own read, holding a permit of the
+ * mount's `limiter` while it reads. Mirrors Python's `_fill_alone`.
+ */
+async function fillAlone(
+  manager: CacheManager,
+  mount: MountEntry,
+  path: PathSpec,
+  limiter: ConcurrencyLimiter,
+  access: SessionAccess | undefined,
+): Promise<void> {
+  const release = await limiter.acquire()
+  try {
+    const filetype = getExtension(path.virtual)
+    await manager.fill(path, () =>
+      mount.call('read', path.virtual, [], filetype === null ? {} : { filetype }, access),
+    )
+  } finally {
+    release()
+  }
+}
+
+/** A search hit's row without its bytes, once they are served or let go. */
+function withoutContent(entry: FileEntry): FileEntry {
+  return entry.stat === undefined ? { path: entry.path } : { path: entry.path, stat: entry.stat }
 }
 
 /** A read's kwargs with its range dropped: the whole file. */
@@ -1723,43 +1751,11 @@ export class Dispatcher {
     await mount.ensureReady()
     const mark = declared(mount.vfs.constructor, 'read') ?? CALLS.get('read')
     if (mark === undefined) throw new Error('missing read call definition')
-    const gate = caller.ruleGate
     const admitted = new Map<string, Call>()
     for (const path of paths) {
-      const { virtual } = path
-      if (
-        admitted.has(virtual) ||
-        virtual.endsWith('/') ||
-        path.rawPath.endsWith('/') ||
-        path.walkError !== null ||
-        path.dotted !== null ||
-        !path.resolved ||
-        this.namespace.tryMountFor(virtual) !== mount ||
-        this.tableAnswers('read', virtual, {}) ||
-        gate?.scopes(virtual) === true ||
-        !this.batchReadable(virtual, mount, caller)
-      )
-        continue
-      try {
-        const call = await this.walk(
-          'read',
-          path,
-          [],
-          { filetype: null },
-          gate,
-          undefined,
-          issuer,
-          caller,
-        )
-        this.follow(call)
-        if (call.path.virtual !== virtual || this.rendersRead(call, mount)) continue
-        await this.refuseCrossMount(call, mount)
-        await this.admit(call, this.boundary(mount), mark)
-        admitted.set(virtual, call)
-      } catch (err) {
-        if (!isFsError(err)) throw err
-        logger.debug?.('read-ahead passes over ' + virtual, err)
-      }
+      if (admitted.has(path.virtual)) continue
+      const call = await this.batchReadCall(path, mount, caller, issuer, mark)
+      if (call !== null) admitted.set(path.virtual, call)
     }
     const call = admitted.values().next().value
     const names = [...admitted.keys()]
@@ -1786,6 +1782,54 @@ export class Dispatcher {
     } catch (err) {
       if (!isFsError(err) && !(err instanceof MemoryExhausted)) throw err
       logger.debug?.('read-ahead on ' + mount.prefix + ' dropped', err)
+      return null
+    }
+  }
+
+  /**
+   * The read of `path` a grouped request to `mount` may fetch bytes for,
+   * walked and admitted now, or null to leave the path to its own read.
+   */
+  private async batchReadCall(
+    path: PathSpec,
+    mount: MountEntry,
+    caller: Caller,
+    issuer: symbol | undefined,
+    mark: VfsCall,
+  ): Promise<Call | null> {
+    const { virtual } = path
+    const gate = caller.ruleGate
+    if (
+      virtual.endsWith('/') ||
+      path.rawPath.endsWith('/') ||
+      path.walkError !== null ||
+      path.dotted !== null ||
+      !path.resolved ||
+      this.namespace.tryMountFor(virtual) !== mount ||
+      this.tableAnswers('read', virtual, {}) ||
+      gate?.scopes(virtual) === true ||
+      !this.batchReadable(virtual, mount, caller)
+    )
+      return null
+    try {
+      const call = await this.walk(
+        'read',
+        path,
+        [],
+        { filetype: null },
+        gate,
+        undefined,
+        issuer,
+        caller,
+      )
+      this.follow(call)
+      if (call.path.virtual !== virtual || this.rendersRead(call, mount)) return null
+      await this.refuseCrossMount(call, mount)
+      await this.admit(call, this.boundary(mount), mark)
+      return call
+    } catch (err) {
+      if (!isFsError(err)) throw err
+      logger.debug?.('read-ahead passes over ' + virtual, err)
       return null
     }
   }
@@ -1848,10 +1892,31 @@ export class Dispatcher {
     const prefix = rstripSlash(mount.prefix)
     const scope = explicit ? prefix || '/' : call.path.virtual
     const changes = this.namespace.registry.changes
-    const count = changes.count
-    const links = this.namespace.symlinkTargets()
+    let count = changes.count
+    let links = this.namespace.symlinkTargets()
     const searcher = (call.caller ?? currentCaller()).session
-    const result = (await collect()) as (FileEntry | MissingPathError)[] | null
+    let result = (await collect()) as (FileEntry | MissingPathError)[] | null
+    if (
+      result !== null &&
+      !explicit &&
+      changes.reachedSince(count, [scope]) &&
+      this.policies.generation === policyGeneration &&
+      sessionVisibility(this.access) === call.vis &&
+      !mount.retiring &&
+      this.namespace.tryMountFor(scope) === mount &&
+      !(await this.policies.wantsFor('preVfs', this.sessionId())) &&
+      !(await this.policies.wantsFor('postVfs', this.sessionId()))
+    ) {
+      // A change under the scope landed while the mount searched (a write,
+      // a cache drop), so the answer cannot prune the walk. Ask once more,
+      // which costs one search where the walk reads every file, as long as
+      // the search is still admitted as it was (no policy, hide or mount
+      // changed since) and no file policy applies to the session now, which
+      // a fresh search would have to answer to.
+      count = changes.count
+      links = this.namespace.symlinkTargets()
+      result = (await collect()) as (FileEntry | MissingPathError)[] | null
+    }
     if (result === null || this.namespace.tryMountFor(scope) !== mount) return null
 
     const held = new Map<string, FileEntry | MissingPathError | null>()
@@ -1932,11 +1997,175 @@ export class Dispatcher {
       !this.batchRedirected(scope, currentCaller()) &&
       candidatesCurrent()
 
-    const read = async (path: PathSpec): Promise<Uint8Array | null> => {
+    // File hits a search named without their bytes, read together when the
+    // command reaches the first of them: the hit it asks for, then the ones
+    // after it in name order, the order a walk reads them in, as many as a
+    // held read-ahead reads (READ_AHEAD_HELD files whose known sizes fit in
+    // READ_AHEAD_BYTES) and the reader may still read (`ahead`, the files its
+    // walk limit leaves). Each is admitted as its own read would be before
+    // its bytes are fetched, and none is fetched while a file policy watches
+    // reads; a hit left out is read on its own. The bytes of one such read
+    // are held until served, and let go when the next one starts.
+    const unread = new Set<string>()
+    if (
+      !explicit &&
+      mount.vfs.supports('readMany') &&
+      mount.vfs.supports('read') &&
+      !mount.cachesReads &&
+      !keepsVersions(mount.write) &&
+      mount.read.policy !== ReadPolicy.FRESH
+    ) {
+      for (const [virtual, entry] of held) {
+        if (
+          entry !== null &&
+          !(entry instanceof MissingPathError) &&
+          entry.content === undefined &&
+          entry.stat?.type !== FileType.DIRECTORY
+        )
+          unread.add(virtual)
+      }
+    }
+    const readMark = declared(mount.vfs.constructor, 'read') ?? CALLS.get('read')
+    // The hits in walk order (`walkOrder`: depth first, each folder's entries
+    // by name), ordered once: each fetch looks on from its first hit, and back
+    // from `earliest`, before which no hit is unread, so a fetch never sorts
+    // what is left.
+    const order = [...unread].sort(compareComponents)
+    const position = new Map(order.map((name, at) => [name, at]))
+    let earliest = 0
+    const walkFrom = function* (first: string): Generator<string> {
+      const at = position.get(first) ?? order.length
+      yield first
+      for (let later = at + 1; later < order.length; later++) yield order[later] ?? ''
+      while (earliest < at && !unread.has(order[earliest] ?? '')) earliest += 1
+      for (let before = earliest; before < at; before++) yield order[before] ?? ''
+    }
+    const fetched: string[] = []
+    let fetching: Promise<void> = Promise.resolve()
+    const knownSize = (virtual: string): number | null => {
+      const entry = held.get(virtual)
+      return entry == null || entry instanceof MissingPathError ? null : (entry.stat?.size ?? null)
+    }
+    const fetchingCaller = async (): Promise<Caller | null> => {
+      const caller = this.readCaller()
+      if (
+        caller === undefined ||
+        readMark === undefined ||
+        this.explaining() !== null ||
+        (await this.policies.wantsFor('preVfs', this.sessionId())) ||
+        (await this.policies.wantsFor('postVfs', this.sessionId()))
+      )
+        return null
+      return caller
+    }
+    const window = async (
+      first: PathSpec,
+      caller: Caller,
+      mark: VfsCall,
+      ahead: number | null,
+      generation: number,
+    ): Promise<string[]> => {
+      const chosen: string[] = []
+      let left = READ_AHEAD_BYTES
+      const most = ahead === null ? READ_AHEAD_HELD : Math.min(READ_AHEAD_HELD, ahead + 1)
+      for (const name of walkFrom(first.virtual)) {
+        if (chosen.length === most) break
+        if (name !== first.virtual && !unread.has(name)) continue
+        const size = knownSize(name)
+        if (size !== null && size > left) {
+          if (size <= READ_AHEAD_BYTES) break
+          unread.delete(name)
+          continue
+        }
+        const path = name === first.virtual ? first : PathSpec.fromStrPath(name)
+        if (
+          !candidatesCurrent(path) ||
+          (await this.batchReadCall(path, mount, caller, undefined, mark)) === null
+        ) {
+          unread.delete(name)
+          continue
+        }
+        chosen.push(name)
+        left -= size ?? 0
+      }
+      // The admissions above awaited: what they admitted holds only while no
+      // policy landed and each hit is still current. The generation is
+      // compared after the awaited check, so a policy added while it ran is
+      // seen too.
+      if ((await fetchingCaller()) === null || this.policies.generation !== generation) return []
+      return chosen.filter((name) =>
+        candidatesCurrent(name === first.virtual ? first : PathSpec.fromStrPath(name)),
+      )
+    }
+    const fetch = async (first: PathSpec, ahead: number | null): Promise<void> => {
+      for (const virtual of fetched) {
+        const entry = held.get(virtual)
+        if (entry != null && !(entry instanceof MissingPathError) && entry.content !== undefined) {
+          held.set(virtual, withoutContent(entry))
+          unread.add(virtual)
+          earliest = Math.min(earliest, position.get(virtual) ?? earliest)
+        }
+      }
+      fetched.length = 0
+      const generation = this.policies.generation
+      const caller = await fetchingCaller()
+      if (caller === null || readMark === undefined) {
+        unread.clear()
+        return
+      }
+      unread.delete(first.virtual)
+      const names = await window(first, caller, readMark, ahead, generation)
+      // Awaiting the window yields, so the generation is compared once more
+      // right before the mount is asked.
+      if (names.length === 0 || this.policies.generation !== generation) return
+      let rows: (FileEntry | MissingPathError)[] | null = null
+      try {
+        rows = await mount.readMany(names, READ_AHEAD_BYTES, {})
+      } catch (err) {
+        if (!isFsError(err) && !(err instanceof MemoryExhausted)) throw err
+        logger.debug?.(`hits on ${scope} read one by one`, err)
+      }
+      let kept = 0
+      for (const row of rows ?? []) {
+        if (row instanceof MissingPathError || row.content === undefined) continue
+        const entry = held.get(row.path.virtual)
+        if (entry == null || entry instanceof MissingPathError || entry.content !== undefined)
+          continue
+        // The read's own row describes the bytes it answered, which may be
+        // newer than the search's.
+        const stat = row.stat ?? entry.stat
+        held.set(row.path.virtual, {
+          path: entry.path,
+          ...(stat === undefined ? {} : { stat }),
+          content: row.content,
+        })
+        unread.delete(row.path.virtual)
+        fetched.push(row.path.virtual)
+        kept += 1
+      }
+      if (kept === 0) unread.clear()
+    }
+
+    const read = async (
+      path: PathSpec,
+      ahead: number | null = null,
+    ): Promise<Uint8Array | null> => {
+      if (unread.has(path.virtual)) {
+        const turn = fetching.then(() =>
+          unread.has(path.virtual) ? fetch(path, ahead) : undefined,
+        )
+        fetching = turn.catch(() => undefined)
+        await turn
+      }
       const entry = held.get(path.virtual)
       if (entry == null || (!(entry instanceof MissingPathError) && entry.content === undefined))
         return null
       const answer = await this.batchHit('read', path, entry, mount, candidatesCurrent)
+      const at = fetched.indexOf(path.virtual)
+      if (at >= 0 && !(entry instanceof MissingPathError)) {
+        fetched.splice(at, 1)
+        held.set(path.virtual, withoutContent(entry))
+      }
       return answer instanceof Uint8Array ? answer : null
     }
 
@@ -2548,23 +2777,16 @@ export class Dispatcher {
         })
         // Each fill takes its generation, and the place its records start,
         // before the one request goes out: a write landing while it runs
-        // keeps none of it.
-        const fills = wanted.map((p) => {
-          const filetype = getExtension(p.virtual)
-          return manager.fill(
-            p,
-            together
-              ? () => answered(answers, p.virtual)
-              : () =>
-                  mount.call(
-                    'read',
-                    p.virtual,
-                    [],
-                    filetype === null ? {} : { filetype },
-                    this.access,
-                  ),
-          )
-        })
+        // keeps none of it. One read per file goes out at most as many at
+        // once as the mount reads at once, as its own batch read would.
+        const limiter = new ConcurrencyLimiter(
+          mount.vfs.local ? 1 : Math.max(1, mount.vfs.concurrentReads),
+        )
+        const fills = wanted.map((p) =>
+          together
+            ? manager.fill(p, () => answered(answers, p.virtual))
+            : fillAlone(manager, mount, p, limiter, this.access),
+        )
         if (together) {
           settle(
             mount.batchRead(

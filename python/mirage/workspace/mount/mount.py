@@ -66,6 +66,7 @@ from mirage.commands.builtin.generic.grep import (
     parse_flags as parse_grep_flags,
 )
 from mirage.commands.builtin.generic.grep import search_target_admitted
+from mirage.commands.builtin.grep_select import file_admitted
 from mirage.commands.builtin.utils.links import dispatch_of, link_view
 from mirage.commands.builtin.utils.paths import (
     dispatch_stat,
@@ -1418,22 +1419,37 @@ class MountEntry:
             stat_path (StatPath | None): the dispatcher's stat.
             resolve_hint (PathSpec | None): effective target for suffix selection.
         """
-        admit = (
-            functools.partial(
-                search_target_admitted,
-                parse_grep_flags(
-                    FlagView(flags, spec=SPECS[name]), never_match=False
-                ),
+        grep = (
+            parse_grep_flags(
+                FlagView(flags, spec=SPECS[name]), never_match=False
             )
             if name == "grep"
             else None
+        )
+        # An operand's stat decides whether grep searches it only when grep
+        # skips a kind of entry or its name filters refuse the name;
+        # otherwise every kind is searched and the stat would change nothing.
+        decides = (
+            grep is not None
+            and bool(paths)
+            and (
+                grep.skip_directories
+                or grep.skip_devices
+                or not file_admitted(
+                    paths[0].raw_path or paths[0].virtual, grep.filters
+                )
+            )
         )
         handlers = await self._pick_handlers(
             name,
             paths,
             stat_path,
-            probe=True,
-            admit=admit,
+            probe=decides,
+            admit=(
+                functools.partial(search_target_admitted, grep)
+                if decides and grep is not None
+                else None
+            ),
             resolve_hint=resolve_hint,
         )
         if handlers is None or not paths:

@@ -1416,7 +1416,10 @@ export type SearchMode = (typeof SearchMode)[keyof typeof SearchMode]
  * markers. Mirage verifies each candidate.
  */
 export interface FileSearchQuery {
-  /** Match any literal. With no literals, use the original patterns or decline. */
+  /**
+   * Match any literal. With no literals, use the original patterns or
+   * decline; an empty answer then reads the files, as a decline does.
+   */
   readonly texts: readonly string[]
   readonly wholeWord: boolean
   readonly ignoreCase: boolean

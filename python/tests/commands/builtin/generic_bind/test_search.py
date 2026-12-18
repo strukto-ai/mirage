@@ -21,10 +21,12 @@ import pytest
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.index import NULL_INDEX
 from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
+from mirage.commands.builtin.generic_bind.search import capped_reads
 from mirage.commands.cli.builtin.git import GIT
-from mirage.types import MountMode
+from mirage.types import MountMode, PathSpec
 from mirage.utils.key_prefix import mounted_path
 from mirage.vfs.ram import RAMVFS
+from mirage.view.types import MountView
 from mirage.workspace import Workspace
 
 TREE = {
@@ -823,3 +825,35 @@ def test_rg_truncated_literal_prefix_never_requests_a_whole_word():
         b"",
         0,
     )
+
+
+async def _no_bytes(path: PathSpec) -> AsyncIterator[bytes]:
+    yield b""
+
+
+def test_capped_reads_answers_the_files_the_walk_may_still_read() -> None:
+    mounts = MountView(
+        descendants=lambda _: [],
+        visible_descendants=lambda _: [],
+        is_root=lambda _: False,
+        root_of=lambda _: "/db/",
+        walk_limit=lambda _: 3,
+    )
+    walked = PathSpec.from_str_path("/db")
+    a, b = (PathSpec.from_str_path(f"/db/{key}") for key in "ab")
+    _, charge = capped_reads(_no_bytes, [walked], mounts)
+    assert charge(a, False) == 2
+    assert charge(a, False) == 2
+    assert charge(b, False) == 1
+    shared: list[tuple[PathSpec, int, int, bool]] = []
+    _, charge = capped_reads(
+        _no_bytes,
+        [walked],
+        mounts,
+        charge_walk_read=lambda d, limit, count, separate: shared.append(
+            (d, limit, count, separate)
+        ),
+    )
+    # What is left of an allowance other walks share is not known here.
+    assert charge(a, False) == 0
+    assert shared == [(walked, 3, 0, False)]

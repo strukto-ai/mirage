@@ -218,8 +218,11 @@ class FileBatch:
         paths (frozenset[str]): canonical virtual names of candidate files.
         candidates_current (Callable[[PathSpec], bool]): whether the
             candidate snapshot still applies to a file.
-        read (Callable[[PathSpec], Awaitable[bytes | None]]): return stored
-            bytes through the read boundary, if the batch supplied them.
+        read (Callable[..., Awaitable[bytes | None]]): return stored
+            bytes for a path through the read boundary, if the batch
+            supplied them; a second argument, how many more of its files
+            the reader may still read (None for no cap), bounds what is
+            fetched ahead with them.
         stat (Callable[[PathSpec], Awaitable[FileStat | None]]): return a row
             through the stat boundary, if the batch supplied one.
         _can_prune (Callable[[], bool]): whether traversal may omit all misses.
@@ -227,7 +230,7 @@ class FileBatch:
 
     paths: frozenset[str]
     candidates_current: Callable[[PathSpec], bool]
-    read: Callable[[PathSpec], Awaitable[bytes | None]]
+    read: Callable[..., Awaitable[bytes | None]]
     stat: Callable[[PathSpec], Awaitable[FileStat | None]]
     _can_prune: Callable[[], bool]
 

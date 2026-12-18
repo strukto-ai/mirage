@@ -315,7 +315,10 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * the workspace's, replaces it when the VFS is mounted.
    */
   walkLimit: number = WALK_LIMIT
-  /** Backend default for searchFiles candidates. Null shares walkLimit. */
+  /**
+   * Backend default for searchFiles candidates. Null shares walkLimit.
+   * Explicit command limits, being more specific, replace either default.
+   */
   searchLimit: number | null = null
   /**
    * Extensions whose `read` is a rendering rather than the stored bytes,

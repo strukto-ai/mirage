@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -31,6 +32,7 @@ from mirage.context import (
 from mirage.errors.fs import MissingPathError, enoent
 from mirage.observe.context import RecordingScope
 from mirage.policy import Policy, VfsResultContext
+from mirage.policy.mixin import SessionScopedMixin
 from mirage.shell.descriptors import FileDescription
 from mirage.types import (
     FileChangeKind,
@@ -49,6 +51,7 @@ from mirage.utils.clock import ManualClock
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.types import FileSearchControls
 from mirage.workspace import Workspace
+from mirage.workspace.dispatcher.read_batch import READ_AHEAD_BYTES
 from mirage.workspace.dispatcher.search_batch import FileBatch
 from mirage.workspace.session import SessionState
 
@@ -434,12 +437,410 @@ async def test_search_observes_writes_during_candidate_collection(
     mount.before_yield = change_files
     try:
         result = await ws.shell(f"{command} -i apple /db")
-        assert mount.searches == 1
+        # The writes land while the mount searches, so it is asked once more.
+        assert mount.searches == 2
         assert (
             await result.stdout_str() == "/db/a:apple NEW\n/db/b:apple added\n"
         )
         assert result.exit_code == 0
     finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_asks_again_when_a_cache_drop_lands_while_it_runs() -> (
+    None
+):
+    mount = IndexedRAM([hit("/db/a", "a", b"apple\n")])
+    mount._store.files.set_many([("/a", b"apple\n"), ("/b", b"other\n")])
+    ws = Workspace({"/db": mount})
+    drops: list[None] = []
+
+    async def drop_once() -> None:
+        if not drops:
+            drops.append(None)
+            await ws.registry.drop_caches()
+
+    mount.before_yield = drop_once
+    try:
+        result = await ws.shell("rg -l apple /db")
+        assert mount.searches == 2
+        assert await result.stdout_str() == "/db/a\n"
+        assert result.exit_code == 0
+    finally:
+        await ws.close()
+
+
+class BareHits(IndexedRAM):
+    def __init__(self, hits: list[FileEntry], data: dict[str, bytes]) -> None:
+        super().__init__(hits)
+        self.data = data
+        self.groups: list[list[str]] = []
+        self.error: OSError | None = None
+        self.revision: str | None = None
+
+    async def read_many(
+        self, paths: Sequence[PathSpec], **kwargs: Any
+    ) -> AsyncIterator[FileRead | MissingPathError]:
+        self.groups.append([p.virtual for p in paths])
+        if self.error is not None:
+            raise self.error
+        for path in paths:
+            data = self.data.get(path.virtual)
+            if data is None:
+                yield MissingPathError(path)
+                continue
+            stat = (
+                None
+                if self.revision is None
+                else FileStat(
+                    name=path.virtual.rsplit("/", 1)[-1],
+                    type=FileType.FILE,
+                    size=len(data),
+                    revision=self.revision,
+                )
+            )
+            yield FileRead(path, data, stat)
+
+
+def bare(key: str, size: int = 6, revision: str | None = None) -> FileEntry:
+    return FileEntry(
+        PathSpec.from_str_path(f"/db/{key}", vfs_path=key),
+        FileStat(
+            name=key.rsplit("/", 1)[-1],
+            type=FileType.FILE,
+            size=size,
+            revision=revision,
+        ),
+    )
+
+
+@pytest.mark.asyncio
+async def test_search_reads_hits_without_bytes_together() -> None:
+    a, b, c, d = (PathSpec.from_str_path(f"/db/{key}") for key in "abcd")
+    mount = BareHits(
+        [bare(key) for key in "abcd"],
+        {path.virtual: b"apple\n" for path in (a, b, c)},
+    )
+    ws = Workspace({"/db": mount})
+    token = set_current_session(SessionState(session_id="search"))
+    try:
+        batch = await search(ws, "/db")
+        assert await batch.read(b) == b"apple\n"
+        # d is gone: reading it asks once more, with the bytes the first
+        # read held but did not serve yet, and the walk reads it alone.
+        assert await batch.read(d) is None
+        assert await batch.read(a) == b"apple\n"
+        assert await batch.read(c) == b"apple\n"
+        assert await batch.read(d) is None
+        assert mount.groups == [
+            [b.virtual, c.virtual, d.virtual, a.virtual],
+            [d.virtual, a.virtual, c.virtual],
+        ]
+    finally:
+        reset_caller(token)
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_leaves_hits_to_single_reads_when_the_batch_fails(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    a, b = (PathSpec.from_str_path(f"/db/{key}") for key in "ab")
+    mount = BareHits([bare("a"), bare("b")], {})
+    mount.error = PermissionError("denied")
+    ws = Workspace({"/db": mount})
+    token = set_current_session(SessionState(session_id="search"))
+    try:
+        batch = await search(ws, "/db")
+        with caplog.at_level(
+            logging.DEBUG, logger="mirage.workspace.dispatcher.dispatcher"
+        ):
+            assert await batch.read(a) is None
+            assert await batch.read(b) is None
+        assert mount.groups == [[a.virtual, b.virtual]]
+        assert [
+            (rec.levelno, rec.getMessage())
+            for rec in caplog.records
+            if rec.name == "mirage.workspace.dispatcher.dispatcher"
+        ] == [(logging.DEBUG, "hits on /db read one by one: denied")]
+    finally:
+        reset_caller(token)
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_reads_hits_in_windows_a_held_read_ahead_fits() -> None:
+    names = [f"f{index:02}" for index in range(70)]
+    large = b"apple\n".ljust(600_000, b".")
+    data = {f"/db/{name}": b"apple\n" for name in names}
+    data.update({"/db/mx": large, "/db/my": large})
+    mount = BareHits(
+        [bare(name) for name in names]
+        + [bare("big", READ_AHEAD_BYTES + 1)]
+        + [bare(name, len(large)) for name in ("mx", "my")],
+        data,
+    )
+    ws = Workspace({"/db": mount})
+    token = set_current_session(SessionState(session_id="search"))
+    try:
+        batch = await search(ws, "/db")
+        for name in [*names, "mx", "my"]:
+            path = PathSpec.from_str_path(f"/db/{name}")
+            assert await batch.read(path) == data[path.virtual]
+        # No window holds big, so its own read reads it.
+        assert await batch.read(PathSpec.from_str_path("/db/big")) is None
+        assert mount.groups == [
+            [f"/db/{name}" for name in names[:64]],
+            [f"/db/{name}" for name in names[64:]] + ["/db/mx"],
+            ["/db/my"],
+        ]
+    finally:
+        reset_caller(token)
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_fetches_no_hit_bytes_while_a_policy_watches_reads() -> (
+    None
+):
+    a = PathSpec.from_str_path("/db/a")
+    mount = BareHits([bare("a")], {a.virtual: b"apple\n"})
+    ws = Workspace({"/db": mount})
+    token = set_current_session(SessionState(session_id="search"))
+
+    class InspectReads(Policy):
+        async def post_vfs(self, ctx: VfsResultContext) -> None:
+            return None
+
+    try:
+        batch = await search(ws, "/db")
+        ws.policies.add(InspectReads())
+        assert await batch.read(a) is None
+        assert mount.groups == []
+    finally:
+        reset_caller(token)
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_keeps_the_row_a_hit_read_answers_with() -> None:
+    a = PathSpec.from_str_path("/db/a")
+    mount = BareHits([bare("a", revision="v1")], {a.virtual: b"apple v2\n"})
+    mount.revision = "v2"
+    ws = Workspace({"/db": mount})
+    token = set_current_session(SessionState(session_id="search"))
+    try:
+        scope = RecordingScope()
+        try:
+            batch = await search(ws, "/db")
+            assert await batch.read(a) == b"apple v2\n"
+        finally:
+            scope.close()
+        reads = [rec for rec in scope.records if rec.op == "read"]
+        assert [(rec.path, rec.revision) for rec in reads] == [
+            (a.virtual, "v2")
+        ]
+    finally:
+        reset_caller(token)
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_asks_no_more_once_a_policy_lands_while_it_runs() -> None:
+    mount = IndexedRAM([hit("/db/a", "a", b"apple\n")])
+    mount._store.files.set_many([("/a", b"apple\n"), ("/b", b"other\n")])
+    ws = Workspace({"/db": mount})
+
+    class InspectReads(Policy):
+        async def post_vfs(self, ctx: VfsResultContext) -> None:
+            return None
+
+    async def drop_and_watch() -> None:
+        if mount.searches == 1:
+            await ws.registry.drop_caches()
+            ws.policies.add(InspectReads())
+
+    mount.before_yield = drop_and_watch
+    try:
+        result = await ws.shell("rg -l apple /db")
+        assert mount.searches == 1
+        assert await result.stdout_str() == "/db/a\n"
+        assert result.exit_code == 0
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_fetches_no_hit_past_the_walk_limit() -> None:
+    names = [f"f{index}" for index in range(6)]
+    mount = BareHits(
+        [bare(name) for name in names],
+        {f"/db/{name}": b"apple\n" for name in names},
+    )
+    mount.walk_limit = 3
+    ws = Workspace({"/db": mount})
+    try:
+        result = await ws.shell("grep -rl apple /db")
+        assert (
+            result.exit_code,
+            await result.stdout_str(),
+            await result.stderr_str(),
+        ) == (
+            2,
+            "/db/f0\n/db/f1\n/db/f2\n",
+            "grep: /db: stopped after 3 files (walk_limit); narrow the path\n",
+        )
+        # The walk stops at its third file, so no read reaches past it.
+        assert mount.groups == [["/db/f0", "/db/f1", "/db/f2"]]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_fetches_hits_in_the_order_the_walk_reads_them() -> None:
+    keys = ["a/one", "a.txt", "b.txt"]
+    mount = BareHits(
+        [bare(key) for key in keys],
+        {f"/db/{key}": b"apple\n" for key in keys},
+    )
+    mount._store.dirs.add("/a")
+    mount._store.files.set_many([(f"/{key}", b"apple\n") for key in keys])
+    mount.walk_limit = 2
+    ws = Workspace({"/db": mount})
+    try:
+        result = await ws.shell("grep -rl apple /db")
+        assert (
+            result.exit_code,
+            await result.stdout_str(),
+            await result.stderr_str(),
+        ) == (
+            2,
+            "/db/a/one\n/db/a.txt\n",
+            "grep: /db: stopped after 2 files (walk_limit); narrow the path\n",
+        )
+        # A walk reads a/one before a.txt, though a.txt sorts first.
+        assert mount.groups == [["/db/a/one", "/db/a.txt"]]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_asks_no_more_once_a_policy_speaks_for_the_session() -> (
+    None
+):
+    class Later(Policy, SessionScopedMixin):
+        def __init__(self) -> None:
+            super().__init__()
+            self.on = False
+
+        async def wants_for(self, method: str, session_id: str) -> bool:
+            return self.on and method == "post_vfs"
+
+        async def post_vfs(self, ctx: VfsResultContext) -> None:
+            return None
+
+    later = Later()
+    mount = IndexedRAM([hit("/db/a", "a", b"apple\n")])
+    mount._store.files.set_many([("/a", b"apple\n"), ("/b", b"other\n")])
+    ws = Workspace({"/db": mount}, policies=[later])
+
+    async def drop_and_speak() -> None:
+        if mount.searches == 1 and not later.on:
+            later.on = True
+            await ws.registry.drop_caches()
+
+    mount.before_yield = drop_and_speak
+    try:
+        result = await ws.shell("rg -l apple /db")
+        assert mount.searches == 1
+        assert await result.stdout_str() == "/db/a\n"
+        assert result.exit_code == 0
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_fetches_nothing_once_a_policy_lands_during_selection() -> (
+    None
+):
+    a = PathSpec.from_str_path("/db/a")
+    mount = BareHits(
+        [bare(key) for key in "abc"],
+        {f"/db/{key}": b"apple\n" for key in "abc"},
+    )
+    ws = Workspace({"/db": mount})
+    token = set_current_session(SessionState(session_id="search"))
+    dispatcher = ws._dispatcher
+    admit = dispatcher._batch_read_call
+    admitted: list[str] = []
+
+    class InspectReads(Policy):
+        async def post_vfs(self, ctx: VfsResultContext) -> None:
+            return None
+
+    async def admitting(path: PathSpec, *args: Any) -> Any:
+        admitted.append(path.virtual)
+        if len(admitted) == 2:
+            ws.policies.add(InspectReads())
+        return await admit(path, *args)
+
+    try:
+        batch = await search(ws, "/db")
+        with patch.object(dispatcher, "_batch_read_call", admitting):
+            assert await batch.read(a) is None
+        assert admitted == ["/db/a", "/db/b", "/db/c"]
+        assert mount.groups == []
+    finally:
+        reset_caller(token)
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_fetches_nothing_once_a_policy_lands_after_the_last_check() -> (
+    None
+):
+    a = PathSpec.from_str_path("/db/a")
+    mount = BareHits(
+        [bare(key) for key in "abc"],
+        {f"/db/{key}": b"apple\n" for key in "abc"},
+    )
+    ws = Workspace({"/db": mount})
+    token = set_current_session(SessionState(session_id="search"))
+    dispatcher = ws._dispatcher
+    policies = ws.policies
+    admit = dispatcher._batch_read_call
+    ask = policies.wants_for
+    admitted: list[str] = []
+    landed: list[str] = []
+
+    class InspectReads(Policy):
+        async def post_vfs(self, ctx: VfsResultContext) -> None:
+            return None
+
+    async def admitting(path: PathSpec, *args: Any) -> Any:
+        admitted.append(path.virtual)
+        return await admit(path, *args)
+
+    async def asking(method: str, session_id: str, *args: Any) -> bool:
+        wanted = await ask(method, session_id, *args)
+        # The last check answers no, and a policy lands right after it.
+        if method == "post_vfs" and len(admitted) == 3 and not landed:
+            landed.append(method)
+            policies.add(InspectReads())
+        return wanted
+
+    try:
+        batch = await search(ws, "/db")
+        with (
+            patch.object(dispatcher, "_batch_read_call", admitting),
+            patch.object(policies, "wants_for", asking),
+        ):
+            assert await batch.read(a) is None
+        assert landed == ["post_vfs"]
+        assert mount.groups == []
+    finally:
+        reset_caller(token)
         await ws.close()
 
 

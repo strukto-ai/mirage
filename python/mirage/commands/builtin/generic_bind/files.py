@@ -82,7 +82,11 @@ from mirage.utils.glob_walk import ResolveGlobFn, make_resolve_glob
 from mirage.utils.hidden import move_reveals
 from mirage.utils.path import CycleError
 from mirage.view.types import MountView, SessionAccess
-from mirage.workspace.dispatcher.read_batch import READ_AHEAD_BYTES, ReadBatch
+from mirage.workspace.dispatcher.read_batch import (
+    READ_AHEAD_BYTES,
+    READ_AHEAD_HELD,
+    ReadBatch,
+)
 from mirage.workspace.dispatcher.search_batch import BatchCollector, FileBatch
 
 logger = logging.getLogger(__name__)
@@ -135,6 +139,8 @@ class CommandFiles:
         read_many (Callable): offer resolved files together before their
             individual opens, optionally for a line window alone, or for
             each file's stat alone (``first_lines=0``).
+        reads_every (Callable): say the command reads every file its
+            walks list, so they are read ahead from the first.
         first_lines (Callable): the first ``n`` lines; None when the file
             is to be read, as it is when the read cache holds it.
         last_lines (Callable): the last ``n`` lines; None when the file
@@ -186,6 +192,7 @@ class CommandFiles:
         [PathSpec, SetAttrFields], Awaitable[dict[str, int | str]]
     ]
     read_many: Callable[..., Awaitable[None]]
+    reads_every: Callable[[], None]
     first_lines: Callable[[PathSpec, int], Awaitable[bytes | None]]
     last_lines: Callable[[PathSpec, int], Awaitable[bytes | None]]
     line_count: Callable[[PathSpec], Awaitable[int | None]]
@@ -249,11 +256,6 @@ _CROSSING_CALLS = frozenset({"write", "pwrite", "unlink", "mkdir", "truncate"})
 # How many files a whole read warms ahead of itself (``ReadAhead``) until
 # a batch says how many its mount reads at once (``concurrent_reads``).
 READ_AHEAD = 8
-
-# How many files a whole read reads ahead on a mount whose bytes the
-# read-ahead hands over (``ReadBatch``): one that holds its data locally,
-# or a store in a workspace that keeps no reads.
-READ_AHEAD_HELD = 64
 
 # The options of a read a held file answers: the whole stored bytes,
 # whether streamed or not. A read that passes a report is left to the
@@ -379,11 +381,20 @@ class ReadAhead:
         self.warm_width = READ_AHEAD
         self.kept = True
         self.holding = False
+        self.every = False
         self.unheld: weakref.WeakSet[asyncio.Future[ReadBatch]] = (
             weakref.WeakSet()
         )
         self.walked: _Run | None = None
         self.noted(list(paths))
+
+    def reads_every(self) -> None:
+        """Say the command reads every file its walk lists (a search no
+        hint narrows), so a walk reads ahead from its first file, that file
+        among them, rather than once it has read two in a row.
+        """
+        self.every = True
+        self.width = max(self.width, self.warm_width)
 
     def noted(self, found: list[PathSpec]) -> None:
         """Learn the operands a glob resolved to, in order.
@@ -505,9 +516,8 @@ class ReadAhead:
             if run is self.operands
             else self._paced(run, at, pending is not None)
         )
-        start = max(
-            run.sent, at if self.holding and pending is None else at + 1
-        )
+        held = self.holding or (self.every and run is not self.operands)
+        start = max(run.sent, at if held and pending is None else at + 1)
         ahead = min(width, run.latest or width) if self.holding else width
         if (
             self.kept
@@ -523,7 +533,7 @@ class ReadAhead:
                 if (row := self.stats.get(n) or rows.get(n)) is not None
             }
             names = list(takewhile(lambda n: n not in run.warming, window))
-            if self.holding:
+            if held:
                 names = _fitting(names, found)
             run.sent = start + len(names)
             while (
@@ -542,9 +552,9 @@ class ReadAhead:
                 ]
                 stats = {n: found[n] for n in names if n in found}
                 task = asyncio.ensure_future(
-                    _warm(self.inner, specs, stats, self.holding)
+                    _warm(self.inner, specs, stats, held)
                 )
-                if not self.holding:
+                if not held:
                     self.unheld.add(task)
                 for name in names:
                     run.warming[name] = task
@@ -555,6 +565,9 @@ class ReadAhead:
         batch = await asyncio.shield(pending)
         if batch.concurrent_reads is not None:
             self.warm_width = batch.concurrent_reads
+        # A mount that keeps a read cache warms it instead of holding bytes.
+        if not batch.holds:
+            self.every = False
         if not batch.kept and not batch.holds:
             self.kept = False
             self.trees.clear()
@@ -1524,6 +1537,11 @@ def command_files(
                 prune=prune,
             ),
         )
+        # With no literals an empty answer proves nothing: a mount that
+        # matches only literals finds none in an empty list, so the walk
+        # reads the files as when it declines.
+        if batch is not None and not query.texts and not batch.paths:
+            return None
         search_answered |= batch is not None
         return batch
 
@@ -1581,6 +1599,7 @@ def command_files(
         truncate=truncate,
         set_attrs=set_attrs,
         read_many=read_many,
+        reads_every=ahead.reads_every,
         first_lines=lambda path, n: window(path, n, "first_lines", prefix),
         last_lines=lambda path, n: window(path, n, "last_lines", suffix),
         line_count=line_count,

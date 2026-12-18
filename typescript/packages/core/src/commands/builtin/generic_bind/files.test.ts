@@ -371,11 +371,16 @@ it('answers a glob read on a local mount from held batches', async () => {
   expect(vfs.batches).toEqual([names.slice(1).map((name) => `/r${name}`)])
 })
 
+// A search no hint narrows reads every file it lists, so it warms from its
+// first file; one whose --include leaves files out warms nothing it skips.
 it.each([
   [
     'grep -rc x /r/d',
-    ['00', '01'],
-    [['02'], ['03', '04'], ['05', '06', '07', '08'], ['09', '10', '11']],
+    [],
+    [
+      ['00', '01', '02', '03', '04', '05', '06', '07'],
+      ['08', '09', '10', '11'],
+    ],
   ],
   ["grep -rc --include='f0[05]' x /r/d", ['00', '05'], []],
 ])('warms ahead of a walk only while it reads what it lists: %s', async (line, reads, batches) => {
@@ -398,10 +403,9 @@ it.each([
 it.each([
   [
     'grep -rc x /r/d',
-    ['00', '01'],
+    [],
     [
-      ['02', '03'],
-      ['04', '05', '06', '07'],
+      ['00', '01', '02', '03', '04', '05', '06', '07'],
       ['08', '09', '10', '11'],
     ],
   ],
@@ -493,8 +497,8 @@ it('reads ahead into the next directory below a subtree answer', async () => {
   const out = DEC.decode((await ws.shell('grep -rc x /r/d')).stdout)
   expect(out.split(':1\n').length - 1).toBe(12)
   const at = (from: number, to?: number): string[] => names.slice(from, to).map((n) => `/r${n}`)
-  expect(vfs.reads).toEqual(at(0, 2))
-  expect(vfs.batches).toEqual([at(2, 3), at(3, 5), at(5, 9), at(9)])
+  expect(vfs.reads).toEqual([])
+  expect(vfs.batches).toEqual([at(0, 8), at(8)])
 })
 
 // A remote mount that reads sixteen of its files at once.

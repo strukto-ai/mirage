@@ -42,7 +42,11 @@ import { CycleError } from '../../../utils/path.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import type { MountView, SessionAccess } from '../../../view/types.ts'
-import { READ_AHEAD_BYTES, ReadBatch } from '../../../workspace/dispatcher/read_batch.ts'
+import {
+  READ_AHEAD_BYTES,
+  READ_AHEAD_HELD,
+  ReadBatch,
+} from '../../../workspace/dispatcher/read_batch.ts'
 import { type FileBatch, BatchCollector } from '../../../workspace/dispatcher/search_batch.ts'
 import type { Context } from '../../config.ts'
 import { chunks } from '../../../io/cooperative.ts'
@@ -135,6 +139,8 @@ export interface CommandFiles {
     paths: readonly PathSpec[],
     options?: { firstLines?: number; lastLines?: number },
   ) => Promise<void>
+  /** Say the command reads every file its walks list, so they are read ahead from the first. */
+  readonly readsEvery: () => void
   /** The last `n` lines; null when the file is to be read. */
   readonly lastLines: (path: PathSpec, n: number) => Promise<Uint8Array | null>
   /** How many lines the file holds; null when it is to be read. */
@@ -219,11 +225,6 @@ const CROSSING_CALLS: ReadonlySet<string> = new Set([
 // How many files a whole read warms ahead of itself (`ReadAhead`) until a
 // batch says how many its mount reads at once (`concurrentReads`).
 const READ_AHEAD = 8
-
-// How many files a whole read reads ahead on a mount whose bytes the
-// read-ahead hands over (`ReadBatch`): one that holds its data locally, or a
-// store in a workspace that keeps no reads.
-const READ_AHEAD_HELD = 64
 
 // The options of a read a held file answers: the whole stored bytes, whether
 // streamed or not. A read that passes a report is left to the dispatcher,
@@ -325,6 +326,7 @@ export class ReadAhead {
   private warmWidth = READ_AHEAD
   private kept = true
   private holding = false
+  private every = false
   private readonly unheld = new WeakSet<Promise<ReadBatch>>()
   private walked: Run | null = null
 
@@ -358,6 +360,16 @@ export class ReadAhead {
         run.names.push(path.virtual)
       }
     }
+  }
+
+  /**
+   * Say the command reads every file its walk lists (a search no hint
+   * narrows), so a walk reads ahead from its first file, that file among
+   * them, rather than once it has read two in a row.
+   */
+  readsEvery(): void {
+    this.every = true
+    this.width = Math.max(this.width, this.warmWidth)
   }
 
   /**
@@ -469,7 +481,8 @@ export class ReadAhead {
           ? READ_AHEAD_HELD
           : this.warmWidth
         : this.paced(run, at, pending !== undefined)
-    const start = Math.max(run.sent, this.holding && pending === undefined ? at : at + 1)
+    const held = this.holding || (this.every && run !== this.operands)
+    const start = Math.max(run.sent, held && pending === undefined ? at : at + 1)
     const ahead = this.holding ? Math.min(width, run.latest || width) : width
     if (this.kept && width > 0 && start - at <= Math.max(1, ahead >> 1) && start < this.end(run)) {
       const found = new Map<string, FileStat>()
@@ -480,7 +493,7 @@ export class ReadAhead {
         const row = this.stats.get(name) ?? run.rows?.get(name)
         if (row !== undefined) found.set(name, row)
       }
-      if (this.holding) names = fitting(names, found)
+      if (held) names = fitting(names, found)
       run.sent = start + names.length
       while (run.sent < run.names.length && run.warming.has(run.names[run.sent] ?? '')) {
         run.sent += 1
@@ -497,8 +510,8 @@ export class ReadAhead {
           const row = found.get(name)
           if (row !== undefined) stats.set(name, row)
         }
-        const task = warm(this.inner, specs, stats, this.holding)
-        if (!this.holding) this.unheld.add(task)
+        const task = warm(this.inner, specs, stats, held)
+        if (!held) this.unheld.add(task)
         for (const name of names) run.warming.set(name, task)
         if (start === at && run.warming.get(path.virtual) === task) {
           pending = task
@@ -509,6 +522,8 @@ export class ReadAhead {
     if (pending === undefined) return null
     const batch = await pending
     if (batch.concurrentReads !== null) this.warmWidth = batch.concurrentReads
+    // A mount that keeps a read cache warms it instead of holding bytes.
+    if (!batch.holds) this.every = false
     if (!batch.kept && !batch.holds) {
       this.kept = false
       this.trees.length = 0
@@ -1238,6 +1253,9 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
         }
       },
     ),
+    readsEvery: () => {
+      ahead.readsEvery()
+    },
     firstLines: guard((path: PathSpec, n: number) => window(path, n, 'first_lines', prefix)),
     lastLines: guard((path: PathSpec, n: number) => window(path, n, 'last_lines', suffix)),
     lineCount: guard(async (path: PathSpec) => (await call('line_count', path)) as number | null),
@@ -1299,6 +1317,10 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
           ...run,
           search_budget: searchBudget,
         })) as FileBatch | null
+        // With no literals an empty answer proves nothing: a mount that
+        // matches only literals finds none in an empty list, so the walk
+        // reads the files as when it declines.
+        if (batch !== null && query.texts.length === 0 && batch.paths.size === 0) return null
         searchAnswered ||= batch !== null
         return batch
       },

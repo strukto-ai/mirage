@@ -32,6 +32,7 @@ import {
   parseFlags as grepFlags,
   searchTargetAdmitted,
 } from '../../commands/builtin/generic/grep.ts'
+import { fileAdmitted } from '../../commands/builtin/grep_select.ts'
 import {
   dispatchStat,
   linkFollow,
@@ -2177,9 +2178,21 @@ export class MountEntry {
     if (path === undefined) return this.pickHandlers(cmdName, paths, ctx)
     if (ctx.vfs?.mountOf(resolveHint ?? path) === null) throw enoent(path)
     const grep = cmdName === 'grep' ? grepFlags(new FlagView(flags, specOf(cmdName))) : null
-    const admit = (entry: FileStat | null): boolean =>
-      grep === null || entry === null || searchTargetAdmitted(grep, path, entry)
-    const handlers = await this.pickHandlers(cmdName, paths, ctx, admit, resolveHint)
+    // An operand's stat decides whether grep searches it only when grep skips
+    // a kind of entry or its name filters refuse the name; otherwise every
+    // kind is searched and the stat would change nothing.
+    const decides =
+      grep !== null &&
+      (grep.skipDirectories === true ||
+        grep.skipDevices === true ||
+        !fileAdmitted(path.rawPath || path.virtual, grep.filters))
+    const admit = decides
+      ? (entry: FileStat | null): boolean =>
+          entry === null || searchTargetAdmitted(grep, path, entry)
+      : undefined
+    // A search's stat keeps a link loop an error, as Python's does, so a
+    // looping operand reaches the caller, which defers it to the run.
+    const handlers = await this.pickHandlers(cmdName, paths, ctx, admit, resolveHint, false)
     if (handlers === null) return null
     for (const cmd of handlers) {
       if (this.commandRefusal(cmdName, cmd, flags, ctx.session?.access()) !== null) break
@@ -2210,11 +2223,12 @@ export class MountEntry {
     ctx: Partial<Context>,
     admit?: (entry: FileStat | null) => boolean,
     resolveHint: PathSpec | null = null,
+    loopsMissing = admit === undefined,
   ): Promise<Command[] | null> {
     const first = paths[0]
     const target = resolveHint ?? first
     let extension = target === undefined ? null : getExtension(target.virtual)
-    const statPath = vfsStatPath(ctx.vfs, admit === undefined)
+    const statPath = vfsStatPath(ctx.vfs, loopsMissing)
     const needsType =
       extension !== null &&
       extension !== '' &&

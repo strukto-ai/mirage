@@ -208,7 +208,7 @@ def capped_reads(
     mounts: MountView | None,
     links: LinkView | None = None,
     charge_walk_read: WalkCharge | None = None,
-) -> tuple[ReadStreamFn, Callable[[PathSpec, bool], None]]:
+) -> tuple[ReadStreamFn, Callable[[PathSpec, bool], int | None]]:
     """A read that stops each walk at its mount's ``walk_limit``.
 
     A file counts once against the deepest walked operand above it, so a
@@ -216,7 +216,9 @@ def capped_reads(
     raises WalkLimitError in its place, and grep or rg stops walking the
     directory. The charge is returned too, for a file whose matching
     lines the mount's search hands over in place of a read; a file the
-    search rules out is never read, so it costs nothing.
+    search rules out is never read, so it costs nothing. It answers how
+    many more files the walk may read under that operand, None for no
+    cap, so what the search hands over is never fetched past the limit.
 
     Args:
         stream (ReadStreamFn): the bound read op.
@@ -256,9 +258,9 @@ def capped_reads(
     taken: dict[tuple[str, bool], int] = {}
     charged: set[str] = set()
 
-    def charge(path: PathSpec, indexed: bool) -> None:
-        if path.virtual in named or path.virtual in charged:
-            return
+    def charge(path: PathSpec, indexed: bool) -> int | None:
+        if path.virtual in named:
+            return None
         for d in capped:
             if path.virtual.startswith(d.virtual.rstrip("/") + "/"):
                 separate = indexed and d.virtual in indexed_limits
@@ -267,13 +269,20 @@ def capped_reads(
                 limit = (indexed_limits if separate else limits).get(
                     d.virtual, -1
                 )
+                if path.virtual not in charged:
+                    if charge_walk_read is not None:
+                        charge_walk_read(d, limit, count, separate)
+                    elif 0 <= limit <= count:
+                        raise WalkLimitError(d, limit, indexed=separate)
+                    count += 1
+                    taken[key] = count
+                    charged.add(path.virtual)
+                # A shared allowance (``charge_walk_read``) spans other
+                # walks, so what is left of it is not known here.
                 if charge_walk_read is not None:
-                    charge_walk_read(d, limit, count, separate)
-                elif 0 <= limit <= count:
-                    raise WalkLimitError(d, limit, indexed=separate)
-                taken[key] = count + 1
-                charged.add(path.virtual)
-                return
+                    return 0
+                return None if limit < 0 else max(0, limit - count)
+        return None
 
     if not capped:
         return stream, charge
@@ -880,6 +889,14 @@ async def search_inputs(
         isinstance(f, RgFlags)
         and (f.stats or f.json or f.sort not in (None, "none"))
     )
+    # A search no hint narrows reads every file its walk lists, unless it
+    # stops at the first match or a name rule leaves files out.
+    reads_all = not early and (
+        not (f.filters.file_globs or f.filters.exclude_dir)
+        if isinstance(f, GrepFlags)
+        else not (f.globs or f.iglobs or f.type_selections)
+        and f.max_filesize is None
+    )
     room = memory_room() if grep else None
     subtree_limit = (
         max(1, min(1024, room // 4096))
@@ -974,6 +991,8 @@ async def search_inputs(
     ):
         return inputs(read)
     if terms is None and not can_group and not fixed_tree and not index_only:
+        if reads_all:
+            files.reads_every()
         return inputs(read)
     # Without a query the operand walk can classify directories itself.
     probe_dirs = (
@@ -1100,6 +1119,8 @@ async def search_inputs(
 
     pruned = listing if legacy_tree is not None or tree_batches else None
     if (terms is None and not batches) or legacy_tree is not None:
+        if legacy_tree is None and reads_all:
+            files.reads_every()
         return inputs(
             read,
             listing=pruned,
@@ -1109,6 +1130,8 @@ async def search_inputs(
     drops_mark = isinstance(f, RgFlags) and f.encoding != "none"
     needs_size = isinstance(f, RgFlags) and f.max_filesize is not None
     if not batches and misses is None and not lines:
+        if reads_all:
+            files.reads_every()
         return inputs(read, refused_operands=refused_operands)
 
     covered = (
@@ -1162,8 +1185,8 @@ async def search_inputs(
                 return None
             if path.virtual in batch.paths:
                 # The ordinary fallback uses the same idempotent read charge.
-                charge(path, batch.candidates_current(path))
-                return await batch.read(path)
+                ahead = charge(path, batch.candidates_current(path))
+                return await batch.read(path, ahead)
             key = mount_key(path.virtual, home)
             if (
                 _index_covers(path, key, named, covered, left_out)

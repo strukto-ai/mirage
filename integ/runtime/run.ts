@@ -201,6 +201,9 @@ interface MountSpecJson {
   search_limit?: number
   decline_search?: string
   inline_cap?: number
+  // An index written for literals alone: with no texts it answers from them,
+  // finding nothing, rather than declining.
+  answers_empty_texts?: boolean
   generated_files?: number
   cache_reads?: boolean
   // Names, spelled as `files` spells them, whose stat and read fail the
@@ -858,6 +861,7 @@ class IndexedRAMVFS extends RAMVFS {
   override readonly searchLimit: number | null
   private readonly declineSearch: string | undefined
   private readonly inlineCap: number
+  private readonly answersEmptyTexts: boolean
   readonly asked: string[] = []
   readonly results = { search_hits: 0, batch_files: 0, tree_entries: 0 }
 
@@ -867,6 +871,7 @@ class IndexedRAMVFS extends RAMVFS {
     this.searchLimit = spec.search_limit ?? null
     this.declineSearch = spec.decline_search
     this.inlineCap = spec.inline_cap ?? Infinity
+    this.answersEmptyTexts = spec.answers_empty_texts ?? false
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
@@ -924,7 +929,7 @@ class IndexedRAMVFS extends RAMVFS {
     const mode = flags ? ` -${flags}` : ''
     this.asked.push(`search_files ${scope.virtual}${mode} ${texts.join('|') || '*'}`)
     if (
-      texts.length === 0 ||
+      (texts.length === 0 && !this.answersEmptyTexts) ||
       scope.virtual === this.declineSearch ||
       texts.some((text) => [...text].length < 3)
     )

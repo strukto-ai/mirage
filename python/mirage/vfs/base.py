@@ -248,7 +248,7 @@ class BaseVFS:
     walk_limit: int = WALK_LIMIT
 
     # Default for candidates from search_files. None shares walk_limit.
-    # Explicit command limits take precedence over either backend default.
+    # Explicit command limits, being more specific, replace either default.
     search_limit: int | None = None
 
     # Extensions whose ``read`` is a rendering rather than the stored

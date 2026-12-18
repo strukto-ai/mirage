@@ -271,6 +271,8 @@ function linked(links: LinkView | undefined, virtual: string): boolean {
  * place, and grep or rg stops walking the directory. The charge is returned
  * too, for a file whose matching lines the mount's search hands over in place
  * of a read; a file the search rules out is never read, so it costs nothing.
+ * It answers how many more files the walk may read under that operand, null
+ * for no cap, so what the search hands over is never fetched past the limit.
  * Mirrors Python's `capped_reads`.
  */
 export function cappedReads(
@@ -279,7 +281,7 @@ export function cappedReads(
   mounts: MountView | undefined,
   links?: LinkView,
   chargeWalkRead?: WalkCharge,
-): [ReadStreamFn, (p: PathSpec, indexed: boolean) => void] {
+): [ReadStreamFn, (p: PathSpec, indexed: boolean) => number | null] {
   const limits = new Map<string, number>()
   const indexedLimits = new Map<string, number>()
   if (mounts?.walkLimit !== undefined) {
@@ -308,20 +310,27 @@ export function cappedReads(
   const taken = new Map<string, number>()
   const indexedTaken = new Map<string, number>()
   const charged = new Set<string>()
-  const charge = (p: PathSpec, indexed: boolean): void => {
-    if (named.has(p.virtual) || charged.has(p.virtual)) return
+  const charge = (p: PathSpec, indexed: boolean): number | null => {
+    if (named.has(p.virtual)) return null
     for (const d of capped) {
       if (!p.virtual.startsWith(`${rstripSlash(d.virtual)}/`)) continue
       const separate = indexed && indexedLimits.has(d.virtual)
       const limit = (separate ? indexedLimits : limits).get(d.virtual) ?? -1
       const counts = separate ? indexedTaken : taken
-      const count = counts.get(d.virtual) ?? 0
-      if (chargeWalkRead !== undefined) chargeWalkRead(d, limit, count, separate)
-      else if (limit >= 0 && count >= limit) throw new WalkLimitError(d, limit, separate)
-      counts.set(d.virtual, count + 1)
-      charged.add(p.virtual)
-      return
+      let count = counts.get(d.virtual) ?? 0
+      if (!charged.has(p.virtual)) {
+        if (chargeWalkRead !== undefined) chargeWalkRead(d, limit, count, separate)
+        else if (limit >= 0 && count >= limit) throw new WalkLimitError(d, limit, separate)
+        count += 1
+        counts.set(d.virtual, count)
+        charged.add(p.virtual)
+      }
+      // A shared allowance (chargeWalkRead) spans other walks, so what is
+      // left of it is not known here.
+      if (chargeWalkRead !== undefined) return 0
+      return limit < 0 ? null : Math.max(0, limit - count)
     }
+    return null
   }
   if (capped.length === 0) return [stream, charge]
   return [
@@ -703,6 +712,16 @@ async function searchInputs(
       rg !== null &&
       (rg.stats === true || rg.json === true || (rg.sort !== null && rg.sort !== 'none'))
     )
+  // A search no hint narrows reads every file its walk lists, unless it
+  // stops at the first match or a name rule leaves files out.
+  const readsAll =
+    !early &&
+    ('recursive' in f
+      ? f.filters.fileGlobs.length === 0 && f.filters.excludeDir.length === 0
+      : f.globs.length === 0 &&
+        f.iglobs.length === 0 &&
+        f.typeSelections.length === 0 &&
+        f.maxFilesize === null)
   const room = grep === null ? null : memoryRoom()
   const subtreeLimit =
     room !== null && room <= 32 * 1024 * 1024
@@ -777,7 +796,10 @@ async function searchInputs(
     (terms === null || terms.readsBinary || (grep !== null && !grepTree))
   )
     return inputs(stream)
-  if (terms === null && !canGroup && !fixedTree && indexOnly.size === 0) return inputs(stream)
+  if (terms === null && !canGroup && !fixedTree && indexOnly.size === 0) {
+    if (readsAll) files.readsEvery()
+    return inputs(stream)
+  }
   // Without a query the operand walk can classify directories itself.
   const probeDirs = canGroup || terms !== null || fixedTree || paths.length === 1
   const dirs =
@@ -877,12 +899,16 @@ async function searchInputs(
     return cachedTree === null ? null : (cachedTree.get(path.virtual) ?? [])
   }
   const pruned = legacyListing !== null || treeBatches.size > 0 ? listing : undefined
-  if ((terms === null && batches.size === 0) || legacyListing !== null)
+  if ((terms === null && batches.size === 0) || legacyListing !== null) {
+    if (legacyListing === null && readsAll) files.readsEvery()
     return inputs(stream, undefined, pruned, refusedOperands)
+  }
 
   const dropsMark = rg !== null && rg.encoding !== 'none'
-  if (batches.size === 0 && misses === null && !lines)
+  if (batches.size === 0 && misses === null && !lines) {
+    if (readsAll) files.readsEvery()
     return inputs(stream, undefined, undefined, refusedOperands)
+  }
 
   const covered = mounts?.searchable(dirs[0]?.virtual ?? first.virtual) ?? null
   const leftOut = mounts?.unsearchable?.(dirs[0]?.virtual ?? first.virtual) ?? []
@@ -912,8 +938,8 @@ async function searchInputs(
       if (writes(path)) return null
       if (batch.paths.has(path.virtual)) {
         // The ordinary fallback uses the same idempotent read charge.
-        charge(path, batch.candidatesCurrent(path))
-        return await batch.read(path)
+        const ahead = charge(path, batch.candidatesCurrent(path))
+        return await batch.read(path, ahead)
       }
       const key = mountKey(path.virtual, home)
       if (

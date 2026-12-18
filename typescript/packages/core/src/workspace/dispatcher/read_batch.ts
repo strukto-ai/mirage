@@ -22,6 +22,11 @@ import type { RecentChanges } from '../../mount/changes.ts'
 // what passes this itself.
 export const READ_AHEAD_BYTES = 1 << 20
 
+// How many files a whole read reads ahead on a mount whose bytes the
+// read-ahead hands over (`ReadBatch`): one that holds its data locally, or a
+// store in a workspace that keeps no reads.
+export const READ_AHEAD_HELD = 64
+
 /**
  * A file a read-ahead read for its caller: the virtual path the read reached,
  * links followed, and the file's stored bytes. Mirrors Python's `HeldFile`.

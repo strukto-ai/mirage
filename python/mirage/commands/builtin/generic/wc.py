@@ -22,6 +22,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import usage_hint, word_refusal_error
 from mirage.commands.spec.word_choice import WordMatch, match_word
+from mirage.concurrency.limiter import bounded_map
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror, is_unopened
 from mirage.errors.render import ZERO_LENGTH_NAME, fs_error_line
@@ -393,6 +394,7 @@ async def format_multi(
     listed_from: str | None = None,
     stdin_size: int | None = None,
     stdin_rest: Callable[[], Awaitable[int | None]] | None = None,
+    mounts: MountView | None = None,
 ) -> tuple[bytes, list[tuple[int, bytes]], list[PathRecord]]:
     """Format wc output for multiple already-resolved paths.
 
@@ -437,6 +439,8 @@ async def format_multi(
             regular file, its offset moved to the end, asked for bytes
             counted alone (``counted_by_seek``); None, or an answer of
             None, reads it.
+        mounts (MountView | None): the command's mounts, which say how
+            many stats their mount takes at once.
 
     Returns:
         tuple[bytes, list[tuple[int, bytes]], list[PathRecord]]: Encoded
@@ -468,6 +472,46 @@ async def format_multi(
     bytes_only = bytes_ and not (lines or words or chars or max_line_length)
     sized = size_of if bytes_only and size_of is not None else None
     unsized = False
+    # Sizes taken from stats are asked together, as many as the mount
+    # takes at once, so operands no batch read answered (missing ones)
+    # cost one round.
+    together = (
+        mounts.concurrent_reads(paths[0].virtual)
+        if paths and mounts is not None and mounts.concurrent_reads is not None
+        else 1
+    )
+    presized: list[tuple[int | None, BaseException | None] | None] | None = (
+        None
+    )
+    if (
+        sized is not None
+        and listed_from is None
+        and len(paths) > 1
+        and together > 1
+    ):
+        size_of_path = sized
+
+        async def size_or_error(
+            path: PathSpec,
+        ) -> tuple[int | None, BaseException | None] | None:
+            if is_stdin(path):
+                return None
+            try:
+                return await size_of_path(path), None
+            except FS_ERRORS as exc:
+                return None, exc
+
+        presized = await bounded_map(paths, size_or_error, together)
+
+    async def size_at(run: int, path: PathSpec) -> int | None:
+        early = None if presized is None else presized[run]
+        if early is None:
+            return None if sized is None else await sized(path)
+        size, error = early
+        if error is not None:
+            raise error
+        return size
+
     for run, path in enumerate(paths):
         if listed_from is not None:
             refusal = _listed_refusal(listed_from, path, run)
@@ -481,7 +525,7 @@ async def format_multi(
                 else None
             )
             size = (
-                await sized(path)
+                await size_at(run, path)
                 if sized is not None and not is_stdin(path)
                 else await stdin_rest()
                 if bytes_only and stdin_rest is not None and is_stdin(path)
@@ -707,6 +751,7 @@ async def wc_generic(
             stdin_rest=functools.partial(
                 counted_by_seek, ctx.stdin, mounts_of(ctx)
             ),
+            mounts=mounts_of(ctx),
         )
         io = IOResult(exit_code=1 if notes else 0)
         io.records = records

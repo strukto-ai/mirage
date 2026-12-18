@@ -1378,7 +1378,8 @@ class FileSearchQuery:
     ``syntax`` and ``modes`` describe how to match them. All three are None
     when withheld. An empty modes tuple means the syntax defaults.
 
-    A literal index can decline when ``texts`` is empty. Keep ignore files
+    A literal index can decline when ``texts`` is empty; an empty answer
+    then reads the files, as a decline does. Keep ignore files
     and repository markers. Mirage verifies each candidate.
 
     Look for any of the literal strings in ``texts``. Pass paths relative

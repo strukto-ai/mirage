@@ -23,6 +23,7 @@ from mirage.commands.builtin.generic_bind import generic
 from mirage.commands.config import Command, command
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.errors.fs import eloop
 from mirage.io.types import ByteSource, IOResult
 from mirage.policy.base import Policy
 from mirage.policy.types import CommandContext, Deny
@@ -156,6 +157,43 @@ async def test_search_rechecks_registration_at_the_native_call(ws_two_mounts):
         b"grep: incompatible command grammar for /b/file\n",
     )
     assert calls == ["first"]
+
+
+class LoopRAM(RAMVFS):
+    async def stat(self, path: PathSpec) -> FileStat:
+        if path.virtual.endswith("/loop.log"):
+            raise eloop(path)
+        return await super().stat(path)
+
+
+@pytest.mark.asyncio
+async def test_search_leaves_an_operand_whose_stat_loops_to_its_own_error():
+    async def private(accessor, paths, texts, ctx):
+        raise AssertionError("the .log handler ran")
+
+    ws = Workspace(
+        {"/private": LoopRAM(), "/public": RAMVFS()}, mode=MountMode.WRITE
+    )
+    try:
+        ws.mount("/private").register(generic("grep"))
+        ws.mount("/private").register(
+            Command(
+                "grep",
+                spec=CommandSpec(),
+                vfs=None,
+                filetype=".log",
+                fn=private,
+            )
+        )
+        await ws.shell("echo hit > /public/input")
+        result = await ws.shell("grep hit /private/loop.log /public/input")
+        assert (result.exit_code, result.stdout, result.stderr) == (
+            2,
+            b"/public/input:hit\n",
+            b"grep: /private/loop.log: Too many levels of symbolic links\n",
+        )
+    finally:
+        await ws.close()
 
 
 def test_ws_mounts_returns_all(ws):
