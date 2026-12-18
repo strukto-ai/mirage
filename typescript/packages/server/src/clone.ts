@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { stdioCommand } from '@struktoai/mirage-core/config'
 import { vfsStateRequiresOverride } from '@struktoai/mirage-core/vfs/secrets'
 import { reusableTools, toStateDict } from '@struktoai/mirage-core/workspace/snapshot/state'
 import type { ToolOverrides } from '@struktoai/mirage-core/workspace/snapshot/state'
@@ -47,6 +48,7 @@ export interface OverrideShape {
       source?: Record<string, unknown>
       expose?: Record<string, unknown>
       config?: Record<string, unknown>
+      machine?: string
     }
   >
   /** The time the new workspace's clock starts at, in place of the recorded one. */
@@ -75,7 +77,9 @@ export function overrideTools(override: OverrideShape | null | undefined): ToolO
     if (!isPlainObject(source) || !isPlainObject(expose))
       throw new Error('override tool source and expose must be mappings')
     const config: Record<string, unknown> = { ...entry.config }
-    if ('mcp' in source) config.url = source.mcp
+    const stdio = stdioCommand(source)
+    if (stdio !== null) Object.assign(config, stdio, { machine: entry.machine ?? null })
+    else if ('mcp' in source) config.url = source.mcp
     if ('openapi' in source) config.spec = source.openapi
     out[name] = config
   }

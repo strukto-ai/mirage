@@ -679,20 +679,24 @@ interface ToolSource {
 }
 
 /**
- * An MCP source a machine runs over stdio, as its `command` and `args`; null
- * for any other source. Mirrors Python's `stdio_command`.
+ * An MCP source a machine runs over stdio, as its `command`, `args` and `cwd`
+ * when set; null for any other source. Mirrors Python's `stdio_command`.
  */
-function stdioCommand(source: unknown): { command: string; args: string[] } | null {
+export function stdioCommand(
+  source: unknown,
+): { command: string; args: string[]; cwd?: string } | null {
   const ref = isPlainObject(source) ? source.mcp : undefined
   if (!isPlainObject(ref) || !('command' in ref)) return null
-  if (Object.keys(ref).some((key) => key !== 'command' && key !== 'args'))
-    throw new Error("an MCP server's command takes only command and args")
-  const { command, args = [] } = ref
+  if (Object.keys(ref).some((key) => !['command', 'args', 'cwd'].includes(key)))
+    throw new Error("an MCP server's command takes only command, args and cwd")
+  const { command, args = [], cwd = '' } = ref
   if (typeof command !== 'string' || command.trim() === '')
     throw new Error("an MCP server's command must not be empty")
   if (!Array.isArray(args) || !args.every((arg) => typeof arg === 'string'))
     throw new Error("an MCP server's args must be a list of strings")
-  return { command, args: [...args] }
+  if (typeof cwd !== 'string') throw new Error("an MCP server's cwd must be a string")
+  const found = { command, args: [...args] }
+  return 'cwd' in ref ? { ...found, cwd } : found
 }
 
 interface ToolExposure {
@@ -830,8 +834,11 @@ export function checkTools(tools: unknown, machines: ReadonlySet<string>): void 
     if (stdioCommand(source) !== null) {
       if (!machine.trim() || machine === HOST || machine === IN_PROCESS || !machines.has(machine))
         throw new Error(`${at}: an MCP server's command requires a named sandbox machine`)
-      if (runtime !== null || Object.keys(config).length)
-        throw new Error(`${at}: an MCP server's command takes no runtime or config`)
+      if (runtime !== null) throw new Error(`${at}: an MCP server's command takes no runtime`)
+      if (Object.keys(config).some((field) => field !== 'env'))
+        throw new Error(`${at}: an MCP server's command takes only env in config`)
+      if (config.env !== undefined && !isPlainObject(config.env))
+        throw new Error(`${at}: env must be a mapping`)
       continue
     }
     if ('program' in source) {
@@ -1305,7 +1312,7 @@ function toolSettings({
   machine = IN_PROCESS,
 }: ToolBlock<ToolSource>): Record<string, unknown> {
   const stdio = stdioCommand(source)
-  if (stdio !== null) return { ...stdio, machine }
+  if (stdio !== null) return { ...config, ...stdio, machine }
   if (
     isConfigPointer(source.mcp) ||
     isConfigPointer(source.openapi) ||

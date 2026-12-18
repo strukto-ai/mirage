@@ -22,6 +22,7 @@ from mirage import RAMVFS, MountMode, Workspace
 from mirage.execution.machine.types import FindingState, MachineState
 from mirage.io.types import materialize
 from mirage.machine import program
+from mirage.machine.constants import EXEC_PRELUDE
 from mirage.machine.docker import DockerMachine
 from mirage.machine.types import MachinePipe
 from mirage.runtime.types import RunResult
@@ -293,6 +294,41 @@ async def test_a_pipe_holds_docker_exec_open_byte_for_byte(monkeypatch):
     payload = bytes(range(256))
     pipe.writer.write(payload)
     assert await pipe.reader.readexactly(256) == payload
+    await pipe.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_pipe_takes_its_env_and_cwd_as_a_run_does(monkeypatch):
+    spawned: list[tuple[str, ...]] = []
+    spawn = program._spawn
+
+    async def as_cat(executable, args, **kwargs):
+        spawned.append((executable, *args))
+        return await spawn("cat", [], **kwargs)
+
+    monkeypatch.setattr(program, "_spawn", as_cat)
+    runtime = DockerMachine("box", config={"container": "cid-42"})
+    pipe = await runtime.open_pipe("exec server", {"TOKEN": "t"}, "/srv")
+    assert spawned == [
+        (
+            "docker",
+            "exec",
+            "-i",
+            "-w",
+            "/",
+            "-e",
+            "TOKEN=t",
+            "cid-42",
+            "/bin/sh",
+            "-c",
+            EXEC_PRELUDE,
+            "sh",
+            "/srv",
+            "/bin/sh",
+            "-c",
+            "exec server",
+        )
+    ]
     await pipe.stop()
 
 

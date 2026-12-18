@@ -784,17 +784,41 @@ export function decodeOutput(text: string): Uint8Array {
  *
  * @param argv the program and its arguments.
  * @param env the merged environment.
- * @param cwd the working directory, passed through verbatim.
+ * @param cwd the working directory, passed through verbatim; null keeps the
+ *   one the exec starts in.
  */
 export function wrapLine(
   argv: readonly string[],
   env: Record<string, string>,
-  cwd: string,
+  cwd: string | null,
 ): string {
-  const parts = ['/bin/sh', '-c', singleQuote(EXEC_PRELUDE), 'sh', singleQuote(cwd), 'env']
+  const parts =
+    cwd === null ? [] : ['/bin/sh', '-c', singleQuote(EXEC_PRELUDE), 'sh', singleQuote(cwd)]
+  parts.push('env')
   for (const [key, value] of Object.entries(env)) parts.push(singleQuote(`${key}=${value}`))
   for (const word of argv) parts.push(singleQuote(word))
   return parts.join(' ')
+}
+
+/**
+ * The line a held-open command runs as on a machine whose exec takes one
+ * (ssh, e2b, kubernetes), set up as `wrapLine` sets a run's and replacing the
+ * shell that reads it, so the command's end ends the pipe as an e2b PTY's
+ * does. A command that sets no environment and no working directory runs as
+ * given, as a `mountType`'s helper does.
+ *
+ * @param command the shell command.
+ * @param env the merged environment.
+ * @param cwd the working directory, passed through verbatim; null keeps the
+ *   one the exec starts in.
+ */
+export function pipeLine(
+  command: string,
+  env: Record<string, string> = {},
+  cwd: string | null = null,
+): string {
+  if (Object.keys(env).length === 0 && cwd === null) return command
+  return `exec ${wrapLine(['/bin/sh', '-c', command], env, cwd)}`
 }
 
 // What the stop line exits with when no process carries the run's id: the

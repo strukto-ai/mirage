@@ -1063,6 +1063,15 @@ def test_sandbox_program_requires_explicit_code_mode():
             "source": {"mcp": {"command": "server", "args": "-v"}},
             "machine": "box",
         },
+        {
+            "source": {"mcp": {"command": "server", "cwd": 1}},
+            "machine": "box",
+        },
+        {
+            "source": {"mcp": {"command": "server"}},
+            "machine": "box",
+            "config": {"env": "TOKEN=t"},
+        },
     ],
 )
 def test_bad_tool_is_rejected_before_discovery(block):
@@ -1109,6 +1118,29 @@ async def test_an_mcp_command_is_listed_on_the_machine_it_names(tmp_path):
     assert [tool.name for tool in source.tools] == ["shout"]
     assert settings == {**server, "machine": "box"}
     assert len(machine.commands) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_mcp_command_takes_its_cwd_and_its_env_from_config(tmp_path):
+    server = stdio_server(tmp_path)
+    entries = await build_tool_entries(
+        {
+            "local": {
+                "source": {"mcp": {**server, "cwd": str(tmp_path)}},
+                "machine": "box",
+                "config": {"env": {"TOKEN": "t"}},
+            }
+        },
+        machines={"box": LocalMachine()},
+        secrets={},
+        network=False,
+    )
+    assert entries["local"][1] == {
+        **server,
+        "cwd": str(tmp_path),
+        "env": {"TOKEN": "t"},
+        "machine": "box",
+    }
 
 
 @pytest.mark.asyncio

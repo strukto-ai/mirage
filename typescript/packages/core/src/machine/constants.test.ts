@@ -63,6 +63,7 @@ import {
   signalLine,
   stopLine,
   tagCgroup,
+  pipeLine,
   wrapLine,
 } from './constants.ts'
 import { HANGUP_SIGNAL } from '../execution/job/constants.ts'
@@ -310,6 +311,32 @@ it("keeps Mirage's folder private and off every workspace prefix", () => {
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+describe('pipeLine', () => {
+  it.each([
+    [undefined, null, 'exec sftp'],
+    [{}, null, 'exec sftp'],
+    [{ A: '1' }, null, "exec env 'A=1' '/bin/sh' '-c' 'exec sftp'"],
+    [{}, '/w', `exec ${PRELUDE}'/w' env '/bin/sh' '-c' 'exec sftp'`],
+  ])('runs as given unless it sets env or cwd (%j, %j)', (env, cwd, line) => {
+    expect(pipeLine('exec sftp', env, cwd)).toBe(line)
+  })
+
+  it('replaces the shell that reads it', () => {
+    const line = `${pipeLine('echo in', { A: '1' })}\necho after`
+    expect(spawnSync('/bin/sh', ['-c', line]).stdout.toString()).toBe('in\n')
+  })
+
+  it('starts its command in cwd with env', () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'mirage-pipe-')))
+    try {
+      const line = pipeLine('printf "%s %s" "$(pwd -P)" "$A"', { A: '1' }, dir)
+      expect(spawnSync('/bin/sh', ['-c', line]).stdout.toString()).toBe(`${dir} 1`)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('wrapLine', () => {

@@ -15,7 +15,7 @@
 import asyncio
 import logging
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 
 from mirage.context.session_context import current_caller
 from mirage.io.stream import feed
@@ -477,11 +477,19 @@ class ContainerMachine(MachineHandle, PipeTransportMixin):
             if self._relay is not None:
                 await self._relay.close()
 
-    async def open_pipe(self, command: str) -> MachinePipe:
+    async def open_pipe(
+        self,
+        command: str,
+        env: Mapping[str, str] | None = None,
+        cwd: str | None = None,
+    ) -> MachinePipe:
         if self._container is None:
             raise RuntimeError(NO_CONTAINER)
         try:
-            proc = await self._container.exec(["/bin/sh", "-c", command], {})
+            argv = ["/bin/sh", "-c", command]
+            if cwd is not None:
+                argv = ["/bin/sh", "-c", EXEC_PRELUDE, "sh", cwd, *argv]
+            proc = await self._container.exec(argv, dict(env or {}))
         except Exception as exc:
             self._disconnected()
             raise stopped(exc) from exc

@@ -16,7 +16,7 @@ import asyncio
 import logging
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from functools import cached_property
 from typing import Any, cast
 
@@ -34,6 +34,7 @@ from mirage.machine.constants import (
     encode_output,
     is_run,
     not_running_hint,
+    pipe_line,
     run_tag,
     stop_signal,
     wrap_line,
@@ -778,7 +779,12 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
             await asyncio.shield(self.stop(tag, 15))
             raise
 
-    async def open_pipe(self, command: str) -> MachinePipe:
+    async def open_pipe(
+        self,
+        command: str,
+        env: Mapping[str, str] | None = None,
+        cwd: str | None = None,
+    ) -> MachinePipe:
         reader = asyncio.StreamReader()
         head = bytearray()
         started = False
@@ -913,7 +919,8 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
 
         try:
             await self._sandbox.pty.send_stdin(
-                handle.pid, f"{PTY_RAW}{command}\n".encode()
+                handle.pid,
+                f"{PTY_RAW}{pipe_line(command, env, cwd)}\n".encode(),
             )
         except BaseException as exc:
             try:

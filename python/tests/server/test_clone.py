@@ -426,6 +426,27 @@ def test_override_tools_use_source_names_with_or_without_cli_aliases():
     ) == {"deepwiki": {"token": "new"}}
 
 
+def test_an_override_runs_an_mcp_command_on_its_machine():
+    tools = {
+        "box": {
+            "source": {
+                "mcp": {"command": "npx", "args": ["srv"], "cwd": "/srv"}
+            },
+            "machine": "sandbox",
+            "config": {"env": {"TOKEN": "t"}},
+        }
+    }
+    assert override_tools({"tools": tools}) == {
+        "box": {
+            "command": "npx",
+            "args": ["srv"],
+            "cwd": "/srv",
+            "env": {"TOKEN": "t"},
+            "machine": "sandbox",
+        }
+    }
+
+
 class LiveRAM(RAMVFS):
     """A RAM VFS that asks to be handed back live."""
 

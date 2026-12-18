@@ -14,6 +14,7 @@
 
 import asyncio
 import logging
+from collections.abc import Mapping
 from contextvars import ContextVar
 from typing import Any
 
@@ -256,7 +257,12 @@ class MicrosandboxMachine(ProgramMachine):
             errors,
         )
 
-    async def open_pipe(self, command: str) -> MachinePipe:
+    async def open_pipe(
+        self,
+        command: str,
+        env: Mapping[str, str] | None = None,
+        cwd: str | None = None,
+    ) -> MachinePipe:
         """Hold a byte-preserving msb stream open for guest sshfs."""
         await self._reach()
         head, tail = self.exec_words()
@@ -265,8 +271,8 @@ class MicrosandboxMachine(ProgramMachine):
             exec_args(
                 (*head, "--stream"),
                 tail,
-                {},
-                None,
+                env or {},
+                cwd,
                 ("/bin/sh", "-c", command),
             ),
         )

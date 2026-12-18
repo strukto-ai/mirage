@@ -511,6 +511,33 @@ async def test_a_stop_past_the_session_deadline_still_ends_the_server(
 
 
 @pytest.mark.asyncio
+async def test_a_server_starts_in_its_cwd_with_its_env_over_the_machine_s(
+    tmp_path,
+):
+    server = stdio_server(tmp_path)
+    report = (
+        'printf "%s\\n%s\\n%s\\n%s\\n" "$(pwd -P)" "$TOKEN" "$PLACE" "$BASE"'
+        ' >seen; exec "$0" "$@"'
+    )
+    config = MCPConfig(
+        command="/bin/sh",
+        args=["-c", report, server["command"], *server["args"]],
+        cwd=str(tmp_path),
+        env={"TOKEN": "t-1", "PLACE": "server"},
+        machine="box",
+    )
+    machine = LocalMachine(env={"PLACE": "machine", "BASE": "b"})
+    source = await mcp_source(config, machine)
+    assert [tool.name for tool in source.tools] == ["shout"]
+    assert (tmp_path / "seen").read_text().splitlines() == [
+        str(tmp_path.resolve()),
+        "t-1",
+        "server",
+        "b",
+    ]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "machine", [PlainMachine(), None], ids=["plain", "none"]
 )

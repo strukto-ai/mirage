@@ -16,6 +16,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
+import { pipeLine } from '../../src/machine/constants.ts'
 import { MachineHandle } from '../../src/machine/handle.ts'
 import { PIPE_TRANSPORT, type PipeTransport } from '../../src/machine/mixin.ts'
 import type { MachinePipe } from '../../src/machine/types.ts'
@@ -31,7 +32,8 @@ export const STDIO_SERVER = {
  * A machine whose commands run on this host, each one's stdin and stdout
  * held open; `commands` keeps what it was asked to run and `stopped` counts
  * the ones stopped. With `held`, a stop waits for that promise before it
- * ends its command, as a provider's stop waits before its final kill.
+ * ends its command, as a provider's stop waits before its final kill; `env`
+ * is the machine's own, as a `machines:` entry sets it.
  */
 export class LocalMachine extends MachineHandle implements PipeTransport {
   static override readonly provider = 'local'
@@ -43,8 +45,9 @@ export class LocalMachine extends MachineHandle implements PipeTransport {
   constructor(
     name = 'box',
     readonly held: Promise<void> | null = null,
+    env: Record<string, string> = {},
   ) {
-    super(name, { captures: [] })
+    super(name, { captures: [], env })
   }
 
   connect(): Promise<void> {
@@ -56,10 +59,16 @@ export class LocalMachine extends MachineHandle implements PipeTransport {
     return Promise.resolve({ exitCode: 127 })
   }
 
-  openPipe(command: string): Promise<MachinePipe> {
+  openPipe(
+    command: string,
+    env: Record<string, string> = {},
+    cwd: string | null = null,
+  ): Promise<MachinePipe> {
     if (!this.connected) return Promise.reject(new Error(`${this.name} is not connected`))
     this.commands.push(command)
-    const child = spawn('/bin/sh', ['-c', command], { stdio: ['pipe', 'pipe', 'ignore'] })
+    const child = spawn('/bin/sh', ['-c', pipeLine(command, env, cwd)], {
+      stdio: ['pipe', 'pipe', 'ignore'],
+    })
     const exited = once(child, 'exit')
     return Promise.resolve({
       reader: Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,

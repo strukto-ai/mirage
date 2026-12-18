@@ -12,8 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Mapping
+
 from mirage.io.types import ByteSource
-from mirage.machine.constants import not_running_hint, wrap_line
+from mirage.machine.constants import not_running_hint, pipe_line, wrap_line
 from mirage.machine.errors import ConnectionLostError
 from mirage.machine.kubernetes.config import KubernetesConfig
 from mirage.machine.kubernetes.constants import (
@@ -217,10 +219,21 @@ class KubernetesMachine(ProgramMachine):
             )
         return done
 
-    async def open_pipe(self, command: str) -> MachinePipe:
+    async def open_pipe(
+        self,
+        command: str,
+        env: Mapping[str, str] | None = None,
+        cwd: str | None = None,
+    ) -> MachinePipe:
         head, tail = self.exec_words()
         return await open_program_pipe(
             self.program,
-            [*head, *tail, "/bin/sh", "-c", own_stdin(command)],
+            [
+                *head,
+                *tail,
+                "/bin/sh",
+                "-c",
+                own_stdin(pipe_line(command, env, cwd)),
+            ],
             self._extra_input(),
         )

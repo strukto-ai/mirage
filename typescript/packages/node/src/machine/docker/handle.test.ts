@@ -15,6 +15,7 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { EXEC_PRELUDE } from '@struktoai/mirage-core/machine/constants'
 import { buildMachine } from '@struktoai/mirage-core/machine/registry'
 import type { MachinePipe } from '@struktoai/mirage-core/machine/types'
 import type { OutputFn, RunResult } from '@struktoai/mirage-core/runtime/types'
@@ -273,6 +274,34 @@ describe.skipIf(process.platform === 'win32')('DockerMachine pipe', () => {
         '/bin/sh',
         '-c',
         'exec sshfs x y',
+        '',
+      ])
+    })
+  })
+
+  it('takes its env and cwd as a run does', async () => {
+    await withFakeDocker(`#!/bin/sh\nprintf '%s\\n' "$@" > "$0.args"\nexec cat\n`, async (fake) => {
+      const runtime = new DockerMachine('box', { container: 'cid-42' })
+      const pipe = await runtime.openPipe('exec server', { TOKEN: 't' }, '/srv')
+      pipe.writer.end()
+      for await (const chunk of pipe.reader) void chunk
+      await pipe.stop()
+      expect((await readFile(`${fake}.args`, 'utf8')).split('\n')).toEqual([
+        'exec',
+        '-i',
+        '-w',
+        '/',
+        '-e',
+        'TOKEN=t',
+        'cid-42',
+        '/bin/sh',
+        '-c',
+        EXEC_PRELUDE,
+        'sh',
+        '/srv',
+        '/bin/sh',
+        '-c',
+        'exec server',
         '',
       ])
     })

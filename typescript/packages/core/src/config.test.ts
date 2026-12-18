@@ -446,4 +446,41 @@ describe('an MCP server a machine runs', () => {
     expect(settings).toEqual({ ...STDIO_SERVER, machine: 'box' })
     expect(machine.commands).toHaveLength(1)
   })
+
+  it('takes its cwd from the source and its env from config', async () => {
+    const entries = await buildToolEntries(
+      {
+        local: {
+          source: { mcp: { ...STDIO_SERVER, cwd: '/' } },
+          machine: 'box',
+          config: { env: { TOKEN: 't' } },
+        },
+      },
+      new Map([['box', new LocalMachine()]]),
+      {},
+      false,
+    )
+    expect(entries.local?.[1]).toEqual({
+      ...STDIO_SERVER,
+      cwd: '/',
+      env: { TOKEN: 't' },
+      machine: 'box',
+    })
+  })
+
+  it.each([
+    [{ mcp: { command: 'server', cwd: 1 } }, {}, 'cwd must be a string'],
+    [{ mcp: { command: 'server', env: {} } }, {}, 'only command, args and cwd'],
+    [{ mcp: { command: 'server' } }, { env: 'TOKEN=t' }, 'env must be a mapping'],
+    [{ mcp: { command: 'server' } }, { auth: {} }, 'only env in config'],
+  ])('refuses source %j with config %j', async (source, config, message) => {
+    await expect(
+      buildToolEntries(
+        { local: { source, machine: 'box', config } },
+        new Map([['box', new LocalMachine()]]),
+        {},
+        false,
+      ),
+    ).rejects.toThrow(message)
+  })
 })

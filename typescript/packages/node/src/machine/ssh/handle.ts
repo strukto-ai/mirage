@@ -29,7 +29,7 @@ import { loadOptionalPeer } from '@struktoai/mirage-core/utils/optional_peer'
 import type { SshSdk } from './sdk.ts'
 import { SSHMachineConfig } from './config.ts'
 import { pipeWriter } from '../program.ts'
-import { isRun, stopSignal, wrapLine } from '@struktoai/mirage-core/machine/constants'
+import { isRun, pipeLine, stopSignal, wrapLine } from '@struktoai/mirage-core/machine/constants'
 import { makeAbortError } from '@struktoai/mirage-core/utils/abort'
 import { feed } from '@struktoai/mirage-core/io/stream'
 import type { ByteSource } from '@struktoai/mirage-core/io/types'
@@ -237,28 +237,35 @@ export class SSHMachine extends MachineHandle<SSHMachineConfig> implements PipeT
     })
   }
 
-  openPipe(command: string): Promise<MachinePipe> {
+  openPipe(
+    command: string,
+    env: Record<string, string> = {},
+    cwd: string | null = null,
+  ): Promise<MachinePipe> {
     const client = this.client
     if (client === null) return Promise.reject(new Error('ssh runtime not connected'))
     return new Promise((resolve, reject) => {
-      client.exec(command, (error: Error | undefined, stream: ClientChannel) => {
-        if (error !== undefined) {
-          reject(error)
-          return
-        }
-        stream.stderr.resume()
-        const exited = once(stream, 'close').catch((err: unknown) => {
-          logger.debug?.(`ssh helper closed ${String(err)}`)
-        })
-        resolve({
-          reader: Readable.toWeb(stream) as ReadableStream<Uint8Array>,
-          writer: pipeWriter(stream),
-          stop: async () => {
-            stream.close()
-            await exited
-          },
-        })
-      })
+      client.exec(
+        pipeLine(command, env, cwd),
+        (error: Error | undefined, stream: ClientChannel) => {
+          if (error !== undefined) {
+            reject(error)
+            return
+          }
+          stream.stderr.resume()
+          const exited = once(stream, 'close').catch((err: unknown) => {
+            logger.debug?.(`ssh helper closed ${String(err)}`)
+          })
+          resolve({
+            reader: Readable.toWeb(stream) as ReadableStream<Uint8Array>,
+            writer: pipeWriter(stream),
+            stop: async () => {
+              stream.close()
+              await exited
+            },
+          })
+        },
+      )
     })
   }
 

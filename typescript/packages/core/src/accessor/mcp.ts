@@ -165,11 +165,15 @@ export function withGrant(inner: FetchLike, grant: GrantTokenManager): FetchLike
  * transport, opening at most until `signal` fires (one that opens later is
  * stopped), and stops when the transport closes or its output ends; every
  * close waits for that one stop, and output that ends reports the close once
- * the stop is done or `TIMEOUT` has passed. Mirrors Python's `stdio`.
+ * the stop is done or `TIMEOUT` has passed. The command runs in `env`, its
+ * merged environment, from `cwd`, or where the machine starts a command when
+ * null. Mirrors Python's `stdio`.
  */
 export function stdio(
   machine: PipeTransport,
   command: string,
+  env: Record<string, string> = {},
+  cwd: string | null = null,
   shared = false,
   signal?: AbortSignal,
 ): Transport {
@@ -179,7 +183,7 @@ export function stdio(
   const transport: Transport = {
     async start() {
       const sdk = await import('@modelcontextprotocol/client')
-      const opening = machine.openPipe(command)
+      const opening = machine.openPipe(command, env, cwd)
       let opened: MachinePipe
       try {
         opened = await abortable(opening, signal)
@@ -406,7 +410,8 @@ export class MCPAccessor extends Accessor {
       }
       await machine.ensureConnected(signal)
       const line = `exec ${shellJoin([command, ...(this.config.args ?? [])])}`
-      transport = stdio(machine, line, shared, signal)
+      const env = { ...machine.config.env, ...this.config.env }
+      transport = stdio(machine, line, env, this.config.cwd ?? null, shared, signal)
     } else {
       const capped = replyCap(shared)
       transport = new StreamableHTTPClientTransport(new URL(this.config.url ?? ''), {

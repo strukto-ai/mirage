@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import logging
+from collections.abc import Mapping
 from typing import ClassVar
 
 from mirage.io.types import ByteSource
@@ -125,10 +126,15 @@ class ProgramMachine(MachineHandle, PipeTransportMixin):
             exec_args(head, tail, env, cwd, argv), stdin, output, errors
         )
 
-    async def open_pipe(self, command: str) -> MachinePipe:
+    async def open_pipe(
+        self,
+        command: str,
+        env: Mapping[str, str] | None = None,
+        cwd: str | None = None,
+    ) -> MachinePipe:
         head, tail = self.exec_words()
         return await open_program_pipe(
             self.program,
-            exec_args(head, tail, {}, None, ("/bin/sh", "-c", command)),
+            exec_args(head, tail, env or {}, cwd, ("/bin/sh", "-c", command)),
             self._extra_input(),
         )

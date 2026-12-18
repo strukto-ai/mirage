@@ -14,9 +14,11 @@
 
 import asyncio
 import sys
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 
+from mirage.machine.constants import pipe_line
 from mirage.machine.handle import MachineHandle
 from mirage.machine.mixin import PipeTransportMixin
 from mirage.machine.program import open_program_pipe
@@ -44,14 +46,18 @@ class LocalMachine(MachineHandle, PipeTransportMixin):
     stdout held open; ``commands`` keeps what it was asked to run and
     ``stopped`` counts the ones stopped, and ``ended`` is set once one
     is. With ``held``, a stop waits for that event before it ends its
-    command, as a provider's stop waits before its final kill."""
+    command, as a provider's stop waits before its final kill; ``env``
+    is the machine's own, as a ``machines:`` entry sets it."""
 
     provider = "local"
 
     def __init__(
-        self, name: str = "box", held: asyncio.Event | None = None
+        self,
+        name: str = "box",
+        held: asyncio.Event | None = None,
+        env: dict[str, str] | None = None,
     ) -> None:
-        super().__init__(name, {"captures": []})
+        super().__init__(name, {"captures": [], "env": env or {}})
         self.commands: list[str] = []
         self.stopped = 0
         self.connected = False
@@ -64,11 +70,18 @@ class LocalMachine(MachineHandle, PipeTransportMixin):
     async def _exec_argv(self, argv, stdin, env, cwd, output, errors):
         return RunResult(exit_code=127)
 
-    async def open_pipe(self, command: str) -> MachinePipe:
+    async def open_pipe(
+        self,
+        command: str,
+        env: Mapping[str, str] | None = None,
+        cwd: str | None = None,
+    ) -> MachinePipe:
         if not self.connected:
             raise ConnectionError(f"{self.name} is not connected")
         self.commands.append(command)
-        pipe = await open_program_pipe("/bin/sh", ["-c", command])
+        pipe = await open_program_pipe(
+            "/bin/sh", ["-c", pipe_line(command, env, cwd)]
+        )
 
         async def stop() -> None:
             if self.held is not None:
