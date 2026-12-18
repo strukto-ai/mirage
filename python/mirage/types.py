@@ -1399,7 +1399,7 @@ class FileSearchQuery:
     max_filesize: int | None = None
 
 
-def _file_search_query_arg(value: object) -> FileSearchQuery:
+def _file_search_query_arg(value: FileSearchQuery | None) -> FileSearchQuery:
     if not isinstance(value, FileSearchQuery):
         raise TypeError("search_files() needs a FileSearchQuery")
     return value
