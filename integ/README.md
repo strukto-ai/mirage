@@ -444,11 +444,14 @@ known shared-path dependencies remain. Cases still share ordered state, so
 selection changes must be checked against the live target on both hosts.
 
 The `integ-tidb-filesystem` job compares the simulator's WebDAV responses
-with the tuned Nextcloud container. `Nextcloud full` runs the entire Nextcloud
-corpus nightly, through its manual workflow entry point, and when its workflow
-or service tuning changes. Locally, omit `--suite nextcloud` to run the full
-target. The scheduled workflow keeps the real removal fence and existing
-30-minute job limit; it is not part of the PR gate.
+with the tuned Nextcloud container. `Nextcloud full` runs the entire unsliced
+Nextcloud corpus in parallel on Python and TypeScript, each with its own
+simulator instance. Both batteries share one 30-minute job limit. A separate
+job with its own 30-minute limit runs the simulator selftest and checks wire
+conformance against a live tuned Nextcloud container. Both jobs are required
+by `nextcloud-full-gate`. The workflow runs nightly, on manual dispatch, and
+when its workflow or service tuning changes. The removal fence stays active.
+Locally, omit `--suite nextcloud` to run the full target.
 
 ## Shared backend contract and full runs
 
@@ -560,8 +563,11 @@ reads the target name from each result row.
 conformance in a separate background process. The foreground runs the browser,
 lifecycle, and other TypeScript checks. `integ-data` runs both Python Nextcloud
 slices in parallel on one runner, using separate simulators on ports `5119` and
-`5120`. `Nextcloud full` runs the full Nextcloud corpus in three scenario-group
-slices per host, each against its own container, behind `nextcloud-full-gate`.
+`5120`. `Nextcloud full` runs the unsliced corpus on both hosts in parallel
+against separate simulator instances. Both batteries share one 30-minute job
+limit. The simulator selftest and live wire conformance against a tuned
+Nextcloud container run in a separate job with its own 30-minute limit. Both
+jobs are required by `nextcloud-full-gate`. The removal fence stays active.
 Both TiDB jobs run matching Python and TypeScript slices against a dedicated
 TiDB service per job. The first also runs events on their own services.
 One Simworld process serves the six endpoints in
