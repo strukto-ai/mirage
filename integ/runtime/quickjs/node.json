@@ -78,7 +78,7 @@
     },
     {
       "id": "fs_errors_carry_node_codes",
-      "note": "An error fs raises has node's code, syscall, path and Linux errno, and an uncaught one points at the caller's line and column rather than the shim's frames.",
+      "note": "An error fs raises has node's code, syscall, path, Linux errno and the words node uses, and an uncaught one points at the caller's line and column rather than the shim's frames.",
       "world": {
         "machines": {
           "quickjs": {
@@ -109,6 +109,14 @@
             "stdout": "",
             "stderr": "Error: ENOENT: no such file or directory, open '/data/none'\n    at <eval> (<evalScript>:1:14)\n\n"
           }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); fs.mkdirSync('/data/d'); for (const f of [() => fs.readFileSync('/data/d'), () => fs.mkdirSync('/data/d'), () => fs.opendirSync('/data/none')]) try { f() } catch (e) { console.log(e.message, e.path) }\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "EISDIR: illegal operation on a directory, read undefined\nEEXIST: file already exists, mkdir '/data/d' /data/d\nENOENT: no such file or directory, opendir undefined\n",
+            "stderr": ""
+          }
         }
       ]
     },
@@ -137,6 +145,366 @@
           "expect": {
             "exit": 0,
             "stdout": "first\ncb null 52\npromise ENOENT\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "fs_descriptors",
+      "note": "openSync hands out a descriptor that readSync, writeSync, fstatSync and closeSync take, at its own position or at one given (as pread and pwrite read and write), with node's flags; a call on a descriptor names no path, and writeSync to 1 keeps its place among console's lines. A read or write past the view it is handed is out of range, a flag must be one of node's own names, and fstatSync's size is the descriptor's own, wherever the run's directory or the name has gone since.",
+      "world": {
+        "machines": {
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "files": {}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "node -e \"const fs = require('fs'); const fd = fs.openSync('/data/t.txt', 'w+'); console.log(fs.writeSync(fd, 'hello'), fs.writeSync(fd, 'J', 0)); const b = Buffer.alloc(8); console.log(fs.readSync(fd, b, 0, 8, 0), b.toString('utf8', 0, 5)); console.log(fs.readSync(fd, b, { position: 1, length: 3 }), fs.readSync(fd, b), fs.fstatSync(fd).size); fs.closeSync(fd)\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "5 1\n5 Jello\n3 0 5\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); const fd = fs.openSync('/data/t.txt', 'a'); fs.writeSync(fd, '!'); fs.closeSync(fd); try { fs.closeSync(fd) } catch (e) { console.log(e.message, e.syscall, e.path) } try { fs.openSync('/data/t.txt', 'wx') } catch (e) { console.log(e.message) } try { fs.openSync('/data/t.txt', 'rw') } catch (e) { console.log(e.code, e.message) }\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "EBADF: bad file descriptor, close close undefined\nEEXIST: file already exists, open '/data/t.txt'\nERR_INVALID_ARG_VALUE The argument 'flags' is invalid. Received 'rw'\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "cat /data/t.txt",
+          "expect": {
+            "exit": 0,
+            "stdout": "Jello!",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); const fd = fs.openSync('/data/t.txt'); fs.readSync(fd, Buffer.alloc(1)); console.log(fs.readFileSync(fd, 'utf8')); fs.writeSync(1, 'out\\n'); console.log('end')\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "ello!\nout\nend\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); const fd = fs.openSync('/data/t.txt'); const v = Buffer.alloc(8).subarray(0, 2); try { fs.readSync(fd, v, 0, 3, 0) } catch (e) { console.log(e.code, e.message) } try { fs.writeSync(1, v, 3, 0) } catch (e) { console.log(e.code, e.message) } try { fs.openSync('/data/t.txt', 'constructor') } catch (e) { console.log(e.code) }\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "ERR_OUT_OF_RANGE The value of \"length\" is out of range. It must be <= 2. Received 3\nERR_OUT_OF_RANGE The value of \"offset\" is out of range. It must be <= 2. Received 3\nERR_INVALID_ARG_VALUE\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); process.chdir('/data'); const fd = fs.openSync('t.txt'); fs.mkdirSync('/data/d'); fs.writeFileSync('/data/d/t.txt', 'bb'); process.chdir('/data/d'); console.log(fs.fstatSync(fd).size); fs.writeFileSync('/data/y', 'yy'); fs.renameSync('/data/y', '/data/t.txt'); console.log(fs.fstatSync(fd).size, fs.readFileSync(fd, 'utf8'))\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "6\n6 Jello!\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); const fd = fs.openSync('/data/t.txt'); const v = Buffer.from('xab').subarray(1); try { fs.writeSync(1, v, -1, 1) } catch (e) { console.log(e.code, e.message) } try { fs.readSync(fd, v, -1, 0, 0) } catch (e) { console.log(e.code) }\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "ERR_OUT_OF_RANGE The value of \"offset\" is out of range. It must be >= 0 && <= 9007199254740991. Received -1\nERR_OUT_OF_RANGE\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); fs.mkdirSync('/data/one'); fs.writeFileSync('/data/one/f', 'x'); fs.mkdirSync('/data/e/one/f', { recursive: true }); fs.mkdirSync('/data/e/t.txt'); process.chdir('/data'); const fd = fs.openSync('t.txt'); const dir = fs.opendirSync('one'); process.chdir('/data/e'); console.log(fs.fstatSync(fd).isFile(), dir.readSync().isFile()); dir.closeSync(); fs.closeSync(fd)\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "true true\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); const fd = fs.openSync('/data/t.txt'); try { fs.writeSync(1, Buffer.alloc(2), 0, 1.5) } catch (e) { console.log(e.code, e.message) } console.log(fs.readSync(fd, Buffer.alloc(4), 0, 1.5, 0))\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "ERR_OUT_OF_RANGE The value of \"length\" is out of range. It must be an integer. Received 1.5\n1\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); fs.writeFileSync('/data/g.txt', 'xyz'); const fd = fs.openSync('/data/g.txt'); fs.renameSync('/data/g.txt', '/data/g-moved'); fs.mkdirSync('/data/g.txt'); console.log(fs.fstatSync(fd).size)\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "3\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "fs_streams",
+      "note": "createReadStream reads the file in chunks of its highWaterMark, from start to end, with node's events in node's order; createWriteStream lands what it is written once it ends, pipe joins a read stream to a write stream or to stdout, and an open that fails goes to the error listener. A stream destroyed before its open still announces the open, then closes; a stream handed a descriptor is not pending; every write and end callback hears how the stream ended, before its error; a write after destroy is refused; a FileHandle's stream closes the handle with its descriptor; and a bad encoding is refused before anything opens.",
+      "world": {
+        "machines": {
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "files": {
+              "d.csv": "id,v\n1,a\n2,b\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "node -e \"const fs = require('fs'); const ev = []; const r = fs.createReadStream('/data/d.csv', { encoding: 'utf8', highWaterMark: 8 }); for (const n of ['open', 'ready', 'end', 'close']) r.on(n, () => ev.push(n)); r.on('data', (c) => ev.push(JSON.stringify(c))); r.on('close', () => console.log(ev.join(' '), r.bytesRead))\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "open ready \"id,v\\n1,a\" \"\\n2,b\\n\" end close 13\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); (async () => { let s = ''; for await (const c of fs.createReadStream('/data/d.csv', { start: 5, end: 8 })) s += c; console.log(JSON.stringify(s)) })()\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "\"1,a\\n\"\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); fs.createReadStream('/data/d.csv').pipe(fs.createWriteStream('/data/copy.csv')).on('finish', () => { const w = fs.createWriteStream('/data/n.txt'); for (let i = 0; i < 3; i++) w.write(i + '\\n'); w.end('end\\n', () => console.log(w.bytesWritten)) })\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "10\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "cat /data/copy.csv /data/n.txt",
+          "expect": {
+            "exit": 0,
+            "stdout": "id,v\n1,a\n2,b\n0\n1\n2\nend\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"require('fs').createReadStream('/data/d.csv').pipe(process.stdout)\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "id,v\n1,a\n2,b\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"require('fs').createReadStream('/data/none').on('error', (e) => console.log(e.code, e.syscall)).on('close', () => console.log('close'))\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "ENOENT open\nclose\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const w = require('fs').createWriteStream('/data/w.txt'); w.on('error', (e) => console.log(e.code)); w.end('a'); w.write('b')\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "ERR_STREAM_WRITE_AFTER_END\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); const ev = []; const r = fs.createReadStream('/data/d.csv'); for (const n of ['open', 'ready', 'close']) r.on(n, (x) => ev.push(n + ':' + typeof x)); r.on('close', () => console.log(ev.join(' '))); r.destroy()\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "open:number ready:undefined close:undefined\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); const ev = []; const w = fs.createWriteStream(null, { fd: fs.openSync('/data/d.csv') }); console.log(w.pending); w.on('error', (e) => ev.push('error ' + e.code)); w.on('close', () => console.log(ev.join(' | '))); w.write('x', (e) => ev.push('write ' + e.code)); w.end((e) => ev.push('end ' + e.code))\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "false\nwrite EBADF | end EBADF | error EBADF\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); const ev = []; const w = fs.createWriteStream('/data/w2.txt'); w.write('a', (e) => ev.push('a ' + e.code)); w.destroy(); console.log(w.write('b', (e) => ev.push('b ' + e.code))); w.on('close', () => console.log(ev.join(' | ')))\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "false\na ERR_STREAM_DESTROYED | b ERR_STREAM_DESTROYED\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"(async () => { const h = await require('fs/promises').open('/data/d.csv'); try { for await (const l of h.readLines()) l } finally { await h.close(); console.log('closed') } })()\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "closed\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"try { require('fs').createReadStream('/data/d.csv', { encoding: 'bogus' }) } catch (e) { console.log(e.code, e.message) }\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "ERR_INVALID_ARG_VALUE The argument 'encoding' is invalid encoding. Received 'bogus'\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); const ev = []; const w = fs.createWriteStream('/data/w3.txt'); w.on('error', (e) => ev.push('error ' + e.message)); w.on('close', () => console.log(ev.join(' | '))); w.destroy(new Error('boom')); ev.push(String(w.write('x', (e) => ev.push('write ' + e.code))))\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "false | write ERR_STREAM_DESTROYED | error boom\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); const ev = []; const r = fs.createReadStream('/data/d.csv'); for (const n of ['open', 'ready', 'error', 'close']) r.on(n, (x) => ev.push(n === 'error' ? 'error ' + x.message : n)); r.on('close', () => console.log(ev.join(' '))); r.destroy(new Error('boom'))\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "open ready error boom close\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); for (const o of [{ start: 3, end: 1 }, { highWaterMark: -1 }]) try { fs.createReadStream('/data/d.csv', o) } catch (e) { console.log(e.code, e.message) } try { fs.createWriteStream('/data/d.csv', { start: -1 }) } catch (e) { console.log(e.code) } console.log(fs.readFileSync('/data/d.csv', 'utf8').length)\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "ERR_OUT_OF_RANGE The value of \"start\" is out of range. It must be <= \"end\" (here: 1). Received 3\nERR_INVALID_ARG_VALUE The property 'options.highWaterMark' is invalid. Received -1\nERR_OUT_OF_RANGE\n13\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); const ev = []; const fd = fs.openSync('/data/d.csv'); const r = fs.createReadStream(null, { fd, autoClose: false }); r.on('data', () => {}); r.on('end', () => { ev.push('end ' + fs.fstatSync(fd).size); r.destroy() }); r.on('close', () => { try { fs.fstatSync(fd) } catch (e) { ev.push('closed ' + e.code) } console.log(ev.join(' | ')) })\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "end 13 | closed EBADF\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); const ev = []; const s = fs.createReadStream('/data/d.csv'); for (const n of ['open', 'ready', 'end', 'close']) s.on(n, () => ev.push(n)); (async () => { for await (const c of s) ev.push('chunk ' + c.length); setTimeout(() => console.log(ev.join(' ')), 10) })()\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "open ready chunk 13 end close\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "readline_reads_a_file",
+      "note": "readline reads the input stream handed to it a line at a time, as line events or in a for await loop, and a FileHandle's readLines does the same; a file that cannot open fails the loop. The input stream still ends, then closes, after readline reads it.",
+      "world": {
+        "machines": {
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "files": {
+              "d.csv": "id,v\n1,a\n2,b\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "node -e \"const fs = require('fs'), readline = require('readline'); const rl = readline.createInterface({ input: fs.createReadStream('/data/d.csv') }); const lines = []; rl.on('line', (l) => lines.push(l)); rl.on('close', () => console.log(lines.join('|')))\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "id,v|1,a|2,b\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"(async () => { const h = await require('fs/promises').open('/data/d.csv'); let n = 0; for await (const l of h.readLines()) n += l.length; console.log(n) })()\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "10\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'), readline = require('readline'); (async () => { try { for await (const l of readline.createInterface({ input: fs.createReadStream('/data/none') })) console.log(l) } catch (e) { console.log('caught', e.code) } })()\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "caught ENOENT\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'), readline = require('readline'); const ev = []; const s = fs.createReadStream('/data/d.csv'); s.on('end', () => ev.push('end')); s.on('close', () => console.log(ev.join(' '))); const rl = readline.createInterface({ input: s }); rl.on('line', () => ev.push('line')); rl.on('close', () => ev.push('rl-close'))\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "line line line end rl-close\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'), readline = require('readline'); const s = fs.createReadStream('/data/d.csv'); let seen = 0; s.on('data', (c) => (seen += c.length)); (async () => { const lines = []; for await (const l of readline.createInterface({ input: s })) lines.push(l); console.log(lines.join('|'), seen) })()\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "id,v|1,a|2,b 13\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "readdir_walks_a_tree",
+      "note": "readdirSync's recursive option reads the tree a directory at a time in the order it meets them, as node's does, and opendirSync hands out entries one at a time until it is closed.",
+      "world": {
+        "machines": {
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "files": {
+              "a.txt": "a",
+              "sub/b.txt": "b",
+              "sub/deep/c.txt": "c"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "node -e \"const fs = require('fs'); console.log(fs.readdirSync('/data', { recursive: true }).join(' ')); console.log(fs.readdirSync('/data/sub', { recursive: true, withFileTypes: true }).map((d) => d.parentPath + ':' + d.name + ':' + d.isDirectory()).join(' '))\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "a.txt sub sub/b.txt sub/deep sub/deep/c.txt\n/data/sub:b.txt:false /data/sub:deep:true /data/sub/deep:c.txt:false\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); (async () => { const names = []; for await (const d of await fs.promises.opendir('/data')) names.push(d.name + (d.isDirectory() ? '/' : '')); console.log(names.sort().join(' ')); const dir = fs.opendirSync('/data/sub'); console.log([dir.readSync().name, dir.readSync().name].sort().join(' '), dir.readSync()); dir.closeSync(); try { dir.readSync() } catch (e) { console.log(e.code) } })()\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "a.txt sub/\nb.txt deep null\nERR_DIR_CLOSED\n",
             "stderr": ""
           }
         }

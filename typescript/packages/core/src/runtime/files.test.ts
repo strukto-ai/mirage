@@ -247,6 +247,38 @@ describe('RuntimeFiles transport', () => {
     }
   })
 
+  // A level read only spares the per-entry stats: one that fails for any
+  // reason leaves the listing to them, as a mount that keeps no listings
+  // does.
+  it('stats each entry when the level read fails', async () => {
+    const dispatch = vi.fn<BridgeDispatchFn>((op) => {
+      if (op === 'readdir') return Promise.resolve(['/ram/a.txt'])
+      return Promise.resolve(new FileStat({ name: 'a.txt', size: 4, type: FileType.FILE }))
+    })
+    const readTree = vi.fn(() => Promise.reject(new Error('unexpected op read_tree')))
+    const files = new RuntimeFiles(dispatch, undefined, null, null, null, [], readTree)
+    expect(await files.readdir('/ram/')).toEqual([
+      { path: '/ram/a.txt', size: 4, isDir: false, mode: FILE_MODE, mtimeMs: 0 },
+    ])
+    expect(readTree).toHaveBeenCalledTimes(1)
+    expect(dispatch.mock.calls.map(([op]) => op)).toEqual(['readdir', 'stat'])
+  })
+
+  // An abort is the caller's outcome, not a failed level read: the listing
+  // stops there instead of stat'ing each entry.
+  it('stops at an abort its level read meets', async () => {
+    const dispatch = vi.fn<BridgeDispatchFn>((op) => {
+      if (op === 'readdir') return Promise.resolve(['/ram/a.txt'])
+      return Promise.resolve(new FileStat({ name: 'a.txt', size: 4, type: FileType.FILE }))
+    })
+    const readTree = vi.fn(() =>
+      Promise.reject(Object.assign(new Error('execute aborted'), { name: 'AbortError' })),
+    )
+    const files = new RuntimeFiles(dispatch, undefined, null, null, null, [], readTree)
+    await expect(files.readdir('/ram/')).rejects.toThrow('execute aborted')
+    expect(dispatch.mock.calls.map(([op]) => op)).toEqual(['readdir'])
+  })
+
   it('still fails when the listing itself fails', async () => {
     const dispatch = vi.fn<BridgeDispatchFn>(() => Promise.reject(new Error('401 Unauthorized')))
     await expect(new RuntimeFiles(dispatch).readdir('/ram/')).rejects.toThrow('401 Unauthorized')

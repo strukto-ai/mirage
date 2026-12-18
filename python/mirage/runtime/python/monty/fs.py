@@ -14,13 +14,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time as _time
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime, tzinfo
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
+from mirage.concurrency.limiter import owned_task
 from mirage.errors import FsCondition, classify
 from mirage.io.memory import check_memory
 from mirage.runtime.files import RuntimeFiles
@@ -55,6 +57,22 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+@dataclass(slots=True)
+class _Writer:
+    """A file the guest opened to write: its handle on the run's core,
+    which holds what it wrote until that lands.
+
+    Args:
+        fh (int): the core's handle.
+        end (int): where the next append lands, the bytes it holds.
+        dirty (bool): it holds writes that have not landed.
+    """
+
+    fh: int
+    end: int
+    dirty: bool = False
+
+
 class MontyFs(AbstractOS):
     """Monty's OS callbacks: every path a guest names is the workspace's.
 
@@ -71,10 +89,11 @@ class MontyFs(AbstractOS):
     clocks answer from it.
 
     Monty hands the callbacks whole-file calls: an open, then reads of the
-    whole file and appends of each new write. So an open applies its
-    mode's effect on the mount (``RuntimeFiles.open``, closed again at
-    once) and nothing else, and each write after it ships only its own
-    bytes.
+    whole file and appends of each new write, and no close. So an open
+    that only reads is a stat, and an open that writes holds a handle on
+    the run's core that keeps each write after it, landed before the
+    guest's next other file call and at the run's end (``finish``), as
+    a process's buffered writes land at a flush and at its exit.
 
     Monty calls its handler on the loop and awaits a coroutine answer,
     so each file call is a coroutine there, as the TypeScript twin's
@@ -101,6 +120,15 @@ class MontyFs(AbstractOS):
         # Whether the engine's own clock, UTC at the host's time, would
         # answer wrong: a session's TZ or a workspace's system_time.
         self.answers_clock = self.clock is not None or TZ_VAR in environ
+        # The files the guest holds open to write, by path, since monty
+        # names a file by its path alone and says nothing at a close.
+        self._writers: dict[str, _Writer] = {}
+        # The row an open that only reads stat'd, for the read after it,
+        # until a call changes a file.
+        self._opened: dict[str, VFSStat] = {}
+        # The run's end's landing of what the guest still holds open,
+        # once started, which an interruption joins.
+        self._finishing: asyncio.Task[list[str]] | None = None
 
     def datetime_now(self, tz: tzinfo | None = None) -> datetime:
         # A naive now is the session's wall clock, its TZ or UTC.
@@ -160,6 +188,7 @@ class MontyFs(AbstractOS):
     async def _row(self, path: PurePosixPath) -> VFSStat | None:
         if self._files is None:
             return None
+        await self._settle()
         with as_guest_error(str(path)):
             return await self._files.view_stat(str(path))
 
@@ -185,6 +214,7 @@ class MontyFs(AbstractOS):
         """
         if self._files is None:
             return False
+        await self._settle()
         with as_guest_error(str(path)):
             try:
                 await self._files.readlink(str(path))
@@ -207,6 +237,7 @@ class MontyFs(AbstractOS):
 
     async def path_iterdir(self, path: PurePosixPath) -> list[PurePosixPath]:
         files = self._structure(path)
+        await self._settle()
         with as_guest_error(str(path)):
             entries = await files.readdir(str(path), classify=False)
         return child_paths(path, [entry.path for entry in entries])
@@ -221,13 +252,19 @@ class MontyFs(AbstractOS):
     ) -> list[tuple[str, bool, bool, bool]]:
         """The subtree under `path` in one call, for walk, scandir and glob.
 
-        One listing per directory, each entry kinded by the stat that
-        listing already made, so a walk costs what `find` costs instead
-        of the three probes per entry monty's default asks. The glob's
-        pattern is only a hint, since monty filters the tree itself. A
-        directory below `path` that will not list reads as empty, as it
-        does on monty's own mounts; a tree past SCAN_MAX_ENTRIES raises
-        RuntimeError, because a walk would swallow an OSError.
+        The read `find` takes: the whole subtree in one answer where the
+        mount serving it gives one (``RuntimeFiles.subtree``), else one
+        listing per directory, each entry kinded by the row that read
+        already holds, so a walk costs what `find` costs instead of the
+        three probes per entry monty's default asks. A directory no
+        subtree read covers is listed: one a mount sits below, whose
+        mounts below may then be read whole, and one a followed link
+        reaches, since a subtree read stops at a link. The glob's
+        pattern is only a hint, since monty filters the tree
+        itself. A directory below `path` that will not list reads as
+        empty, as it does on monty's own mounts; a tree past
+        SCAN_MAX_ENTRIES raises RuntimeError, because a walk would
+        swallow an OSError.
 
         Args:
             path (PurePosixPath): the directory to scan, or a file to
@@ -240,24 +277,30 @@ class MontyFs(AbstractOS):
         root = await self._row(path)
         if root is None:
             raise guest_error(FsCondition.ENOENT, str(path))
-        tree = [
-            (
-                "",
-                is_dir_row(root),
-                is_regular_row(root),
-                await self.path_is_symlink(path),
-            )
-        ]
+        linked = await self.path_is_symlink(path)
+        tree = [("", is_dir_row(root), is_regular_row(root), linked)]
+        whole = max_depth is None
         if max_depth is None and follow_symlinks:
             max_depth = SCAN_LINK_DEPTH
-        pending = [(path, "", 0)] if is_dir_row(root) else []
+        # A subtree read is tried where its answer can change, where the
+        # scan starts and at a mount's root, so one that declined (a tree
+        # past the limit) is not asked again for every directory below.
+        pending = [(path, "", 0, not linked)] if is_dir_row(root) else []
+        held: dict[str, list[VFSEntry]] = {}
         while pending:
-            directory, relative, depth = pending.pop()
+            directory, relative, depth, fresh = pending.pop()
             if max_depth is not None and depth >= max_depth:
                 continue
             try:
                 with as_guest_error(str(directory)):
-                    rows = await files.readdir(str(directory))
+                    rows = await self._listing(
+                        files,
+                        held,
+                        str(directory),
+                        SCAN_MAX_ENTRIES - len(tree) + 1
+                        if whole and fresh
+                        else None,
+                    )
             except OSError as exc:
                 if depth == 0:
                     raise
@@ -275,8 +318,52 @@ class MontyFs(AbstractOS):
                         f"directory scan exceeded {SCAN_MAX_ENTRIES} entries"
                     )
                 if is_dir and (follow_symlinks or not row.is_link):
-                    pending.append((directory / name, entry, depth + 1))
+                    child = directory / name
+                    pending.append(
+                        (
+                            child,
+                            entry,
+                            depth + 1,
+                            not row.is_link
+                            and files.mount_of(str(child)) == str(child),
+                        )
+                    )
         return tree
+
+    @staticmethod
+    async def _listing(
+        files: RuntimeFiles,
+        held: dict[str, list[VFSEntry]],
+        directory: str,
+        limit: int | None,
+    ) -> list[VFSEntry]:
+        """A scanned directory's entries: from a subtree already read,
+        else from one read of its whole subtree when the scan goes to the
+        bottom (``limit``), else from its listing.
+
+        Args:
+            files (RuntimeFiles): the execution's file API.
+            held (dict[str, list[VFSEntry]]): the directories a subtree
+                read answered for and the scan has not reached yet.
+            directory (str): the directory's guest path.
+            limit (int | None): the most entries the scan can still
+                use, None for a scan that stops at a depth.
+        """
+        rows = held.pop(directory, None)
+        if rows is not None:
+            return rows
+        if limit is not None:
+            try:
+                tree = await files.subtree(directory, limit)
+            except OSError as exc:
+                logger.debug(
+                    "monty scan: %s did not read whole: %s", directory, exc
+                )
+                tree = None
+            if tree is not None:
+                held.update(tree)
+                return held.pop(directory)
+        return await files.readdir(directory)
 
     async def _kind(
         self, files: RuntimeFiles, path: PurePosixPath, row: VFSEntry
@@ -311,6 +398,23 @@ class MontyFs(AbstractOS):
     async def path_open(
         self, path: PurePosixPath, mode: str
     ) -> MontyFileHandle:
+        """Open a file: a stat for one that only reads, a handle on the
+        run's core for one that writes.
+
+        Monty reads a file whole in one call after the open, so an open
+        that only reads needs no handle: its stat answers whether the
+        file is there and not a directory, which a mount that cannot
+        size or date its files answers too, and the read that follows
+        keeps the row for its memory check. An open that writes holds a
+        handle on the run's core (``_Writer``), its mode's effect
+        landing at once, and every write after it waits on the handle
+        until the guest's next other file call or the run's end, as a
+        process's buffered writes wait for a flush.
+
+        Args:
+            path (PurePosixPath): the guest path.
+            mode (str): the open's mode.
+        """
         # Built first: a malformed mode must raise before any effect
         # lands on the mount.
         file_handle: type[MontyFileHandle] = (
@@ -319,14 +423,28 @@ class MontyFs(AbstractOS):
         handle = file_handle(str(path), mode)
         files = self._files_for(path)
         parsed = parse_mode(mode)
-        with as_guest_error(str(path)):
-            fh = await files.open(str(path), parsed)
+        key = str(path)
+        await self._settle()
+        if not parsed.writable:
+            row = await self._row(path)
+            if row is None:
+                raise guest_error(FsCondition.ENOENT, key)
+            if is_dir_row(row):
+                raise guest_error(FsCondition.EISDIR, key)
+            self._opened[key] = row
+            return handle
+        self._opened.clear()
+        await self._land(key)
+        with as_guest_error(key):
+            fh = await files.open(key, parsed)
             try:
                 size = (await files.fstat(fh)).size if parsed.append else 0
-            finally:
+            except BaseException:
                 await files.close(fh)
+                raise
+        self._writers[key] = _Writer(fh, size)
         if parsed.append:
-            return file_handle(str(path), mode, position=size)
+            return file_handle(key, mode, position=size)
         return handle
 
     async def path_read_text(
@@ -338,14 +456,17 @@ class MontyFs(AbstractOS):
         self, path: PurePosixPath | MontyFileHandle
     ) -> bytes:
         # Monty reads a file whole, read(1) included, so one past the
-        # workspace's memory room is refused before it is fetched.
+        # workspace's memory room is refused before it is fetched; the
+        # row its open stat'd answers that, so the read is one call.
         target = path_from_arg(path)
         files = self._files_for(target)
-        try:
-            row = await self._row(target)
-        except OSError as exc:
-            logger.debug("monty read: %s did not stat: %s", target, exc)
-            row = None
+        await self._settle()
+        row = self._opened.pop(str(target), None)
+        if row is None:
+            try:
+                row = await self._row(target)
+            except OSError as exc:
+                logger.debug("monty read: %s did not stat: %s", target, exc)
         with as_guest_error(str(target)):
             check_memory(row.size if row is not None else 0)
             data = await files.read(str(target))
@@ -363,6 +484,8 @@ class MontyFs(AbstractOS):
     ) -> int:
         target = path_from_arg(path)
         files = self._files_for(target)
+        self._opened.clear()
+        await self._settle()
         with as_guest_error(str(target)):
             await files.write(str(target), bytes(data))
         return len(data)
@@ -378,10 +501,12 @@ class MontyFs(AbstractOS):
     ) -> int:
         """Send only the appended bytes; monty hands an append nothing else.
 
-        Re-sending everything written so far turns a write loop
-        quadratic, so a mount with its own append op carries just these
-        bytes, and the adapter falls back to a whole-file write only for
-        the mount without one.
+        A file the guest opened to write keeps them on its handle, so a
+        write loop lands once, the way each mount lands a file (one PUT
+        on an object store). Without one, a mount with its own append
+        op carries just these bytes, and the adapter falls back to a
+        whole-file write only for the mount without one, since
+        re-sending everything written so far turns a loop quadratic.
 
         Args:
             path (PurePosixPath | MontyFileHandle): the file.
@@ -389,6 +514,14 @@ class MontyFs(AbstractOS):
         """
         target = path_from_arg(path)
         files = self._files_for(target)
+        self._opened.clear()
+        writer = self._writers.get(str(target))
+        if writer is not None:
+            await self._write_held(
+                files, str(target), writer, writer.end, data
+            )
+            return len(data)
+        await self._settle()
         with as_guest_error(str(target)):
             await files.append(str(target), bytes(data))
         return len(data)
@@ -398,15 +531,15 @@ class MontyFs(AbstractOS):
     ) -> int:
         """Write only these bytes, where monty says they go.
 
-        Monty hands a binary write its position and nothing else, and
-        resending the file for each turns a write loop quadratic. So
-        does a positioned write on a mount with no op for one, which
-        reads and rewrites the file: bytes that start at the end go as
-        an append, which more mounts carry as these bytes alone. Bytes
-        that start past the end are refused, as the engine asks, or one
-        byte at a huge offset would grow the file by the whole offset;
-        an empty write lands nowhere, so it is never refused for where
-        it starts.
+        A file the guest opened to write takes them on its handle.
+        Without one, resending the file for each turns a write loop
+        quadratic. So does a positioned write on a mount with no op for
+        one, which reads and rewrites the file: bytes that start at the
+        end go as an append, which more mounts carry as these bytes
+        alone. Bytes that start past the end are refused, as the engine
+        asks, or one byte at a huge offset would grow the file by the
+        whole offset; an empty write lands nowhere, so it is never
+        refused for where it starts.
 
         Args:
             path (PurePosixPath | MontyFileHandle): the file.
@@ -415,6 +548,14 @@ class MontyFs(AbstractOS):
         """
         target = path_from_arg(path)
         files = self._files_for(target)
+        self._opened.clear()
+        writer = self._writers.get(str(target))
+        if writer is not None:
+            if data and offset > writer.end:
+                raise ValueError("write offset is past the end of the file")
+            await self._write_held(files, str(target), writer, offset, data)
+            return len(data)
+        await self._settle()
         mode = replace(parse_mode("wb"), truncate=False, create=False)
         with as_guest_error(str(target)):
             fh = await files.open(str(target), mode)
@@ -429,6 +570,93 @@ class MontyFs(AbstractOS):
         if data and offset > size:
             raise ValueError("write offset is past the end of the file")
         return len(data)
+
+    @staticmethod
+    async def _write_held(
+        files: RuntimeFiles,
+        key: str,
+        writer: _Writer,
+        offset: int,
+        data: bytes,
+    ) -> None:
+        """Write through the handle a guest's open holds, which keeps the
+        bytes until they land.
+
+        Args:
+            files (RuntimeFiles): the execution's file API.
+            key (str): the guest path.
+            writer (_Writer): the open's handle.
+            offset (int): where the bytes go.
+            data (bytes): the bytes.
+        """
+        if not data:
+            return
+        with as_guest_error(key):
+            await files.pwrite(writer.fh, offset, bytes(data))
+        writer.end = max(writer.end, offset + len(data))
+        writer.dirty = True
+
+    async def _settle(self) -> None:
+        """Land what the guest's open files hold before a call of any
+        other kind, so it sees what it wrote, as a read after a flush
+        does. A landing that fails raises here, as CPython raises at
+        the call that flushes, and lets that handle go.
+        """
+        files = self._files
+        if files is None:
+            return
+        for key, writer in list(self._writers.items()):
+            if not writer.dirty:
+                continue
+            try:
+                with as_guest_error(key):
+                    await files.fsync(writer.fh)
+            except OSError:
+                del self._writers[key]
+                await files.discard(writer.fh)
+                raise
+            writer.dirty = False
+
+    async def _land(self, key: str) -> None:
+        """Land and let go the handle an earlier open of ``key`` holds,
+        before an open that replaces it.
+
+        Args:
+            key (str): the guest path.
+        """
+        writer = self._writers.pop(key, None)
+        if writer is None or self._files is None:
+            return
+        with as_guest_error(key):
+            await self._files.close(writer.fh)
+
+    def finish(self) -> asyncio.Task[list[str]]:
+        """The landing of every file the guest still holds open to
+        write, as a process's exit flushes its files, the handles let
+        go: one task, started on the first ask, which the run's end and
+        its interruption both join, so a wait cut short leaves no file
+        behind.
+
+        Returns:
+            asyncio.Task[list[str]]: one line per file whose writes
+            could not land.
+        """
+        if self._finishing is None:
+            self._finishing = owned_task(self._land_all())
+        return self._finishing
+
+    async def _land_all(self) -> list[str]:
+        self._opened.clear()
+        writers, self._writers = self._writers, {}
+        if self._files is None:
+            return []
+        lost: list[str] = []
+        for key, writer in writers.items():
+            try:
+                await self._files.close(writer.fh)
+            except Exception as exc:
+                lost.append(f"{key}: {exc}")
+        return lost
 
     async def path_mkdir(
         self, path: PurePosixPath, parents: bool, exist_ok: bool
@@ -459,11 +687,14 @@ class MontyFs(AbstractOS):
 
     async def path_rmdir(self, path: PurePosixPath) -> None:
         files = self._files_for(path)
+        await self._settle()
         with as_guest_error(str(path)):
             await files.rmdir(str(path))
 
     async def path_unlink(self, path: PurePosixPath) -> None:
         files = self._files_for(path)
+        self._opened.clear()
+        await self._settle()
         with as_guest_error(str(path)):
             await files.unlink(str(path))
 
@@ -483,5 +714,7 @@ class MontyFs(AbstractOS):
             target (PurePosixPath): the destination path.
         """
         files = self._files_for(path)
+        self._opened.clear()
+        await self._settle()
         with as_guest_error(str(path), str(target)):
             await files.rename(str(path), str(target))

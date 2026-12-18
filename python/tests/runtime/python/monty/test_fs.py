@@ -14,12 +14,15 @@
 
 import asyncio
 import errno
+import logging
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 import pytest
 
 import mirage.runtime.python.monty.fs as monty_fs
+import mirage.vfs.ram.ram as ram_vfs
 from mirage import RAMVFS, DiskVFS, MountMode, Workspace
 from mirage.commands.config import Context
 from mirage.errors.types import OperationNotSupportedError
@@ -27,6 +30,7 @@ from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.types import materialize
 from mirage.runtime.binding import WorkspaceBinding, answer_of
+from mirage.runtime.files import RuntimeFiles
 from mirage.runtime.python import MontyRuntime
 from mirage.runtime.resolver import PrefixResolver
 from mirage.runtime.types import RunAnswer
@@ -46,6 +50,7 @@ class FakeDispatch:
         devices: set[str] | None = None,
         refuse_readdir: bool = False,
         refuse_readlink: bool = False,
+        serves_tree: bool = False,
     ) -> None:
         self.files = files
         self.supports_append = supports_append
@@ -57,10 +62,35 @@ class FakeDispatch:
         # deny rule on readdir alone leaves behind.
         self.refuse_readdir = refuse_readdir
         self.refuse_readlink = refuse_readlink
+        # A backend that lists a subtree in one call, as S3 and SQL do.
+        self.serves_tree = serves_tree
         self.writes: list[tuple[str, bytes]] = []
         self.appends: list[tuple[str, bytes]] = []
+        self.pwrites: list[tuple[str, int, bytes]] = []
+        self.trees: list[tuple[str, bool]] = []
         self.dirs: list[str] = []
         self.ops: list[str] = []
+
+    def _tree(self, virtual: str, level: bool) -> dict[str, FileStat]:
+        """Every entry below ``virtual`` (one level when ``level``),
+        keyed below it, each with its row."""
+        prefix = virtual.rstrip("/") + "/"
+        found: dict[str, FileStat] = {}
+        for p, data in self.files.items():
+            if not p.startswith(prefix):
+                continue
+            parts = p[len(prefix) :].split("/")
+            for depth in range(1, len(parts)):
+                key = "/".join(parts[:depth])
+                found[key] = FileStat(
+                    name=prefix + key, type=FileType.DIRECTORY
+                )
+            found["/".join(parts)] = FileStat(
+                name=p, size=len(data), type=FileType.FILE
+            )
+        if level:
+            return {k: v for k, v in found.items() if "/" not in k}
+        return found
 
     async def __call__(self, op, path, **kwargs):
         if kwargs.get("admit_only"):
@@ -118,6 +148,23 @@ class FakeDispatch:
             data = kwargs["data"]
             self.files[virtual] = self.files.get(virtual, b"") + data
             self.appends.append((virtual, data))
+            return None, None
+        if op == "read_tree":
+            self.trees.append((virtual, bool(kwargs.get("level"))))
+            if not self.serves_tree:
+                raise OperationNotSupportedError(
+                    errno.ENOTSUP, "no op 'read_tree'", virtual
+                )
+            return self._tree(virtual, kwargs.get("level", False)), None
+        if op == "pwrite":
+            data = await materialize(kwargs["data"])
+            offset = kwargs["offset"]
+            held = self.files.get(virtual, b"")
+            held = held.ljust(offset, b"\0")
+            self.files[virtual] = (
+                held[:offset] + data + held[offset + len(data) :]
+            )
+            self.pwrites.append((virtual, offset, data))
             return None, None
         if op == "create":
             self.files[virtual] = b""
@@ -298,12 +345,19 @@ def test_monty_append_falls_back_when_the_mount_has_no_append_op():
     assert [p for p, _ in dispatch.writes] == ["/s3/log.txt", "/s3/log.txt"]
 
 
-def test_monty_binary_write_at_the_end_sends_only_the_new_bytes():
-    """A binary write that starts at the end is an append to the mount.
+@pytest.mark.parametrize(
+    ("mode", "parts"),
+    [("wb", "[b'a', b'b', b'c']"), ("w", "['a', 'b', 'c']")],
+)
+def test_monty_write_loop_lands_once(mode, parts):
+    """A write loop on one open file reaches the mount once.
 
-    Monty hands a binary write its position, and a mount with an append
-    op and no positioned write reads and rewrites the whole file for one,
-    so a write loop sent that way is quadratic against the backend.
+    Monty hands every write on (a binary one with its position, a text
+    one as an append) and says nothing at a close, so sending each on
+    costs a backend call per write, and on a mount with no append or
+    positioned write of its own (S3) a read and a rewrite of the whole
+    file per write. The open's handle keeps them until they land, as a
+    process's buffered file does.
     """
     dispatch = FakeDispatch({})
     runtime = MontyRuntime()
@@ -311,19 +365,280 @@ def test_monty_binary_write_at_the_end_sends_only_the_new_bytes():
     result = asyncio.run(
         _run(
             runtime,
-            "with open('/s3/out.bin', 'wb') as f:\n"
-            "    for part in [b'a', b'b', b'c']:\n"
+            f"with open('/s3/out.bin', '{mode}') as f:\n"
+            f"    for part in {parts}:\n"
             "        f.write(part)",
         )
     )
     assert result.exit_code == 0, result.stderr
     assert dispatch.files["/s3/out.bin"] == b"abc"
-    assert dispatch.appends == [
-        ("/s3/out.bin", b"a"),
-        ("/s3/out.bin", b"b"),
-        ("/s3/out.bin", b"c"),
+    assert dispatch.pwrites == [("/s3/out.bin", 0, b"abc")]
+    assert dispatch.appends == []
+
+
+def test_monty_reads_what_it_wrote_before_the_file_lands():
+    """A call after a write sees it, as a read after a flush does: what
+    the open's handle holds lands before the guest's next other call."""
+    dispatch = FakeDispatch({})
+    runtime = MontyRuntime()
+    runtime.bind(WorkspaceBinding(dispatch, PrefixResolver(lambda: [])))
+    result = asyncio.run(
+        _run(
+            runtime,
+            "import os\n"
+            "f = open('/s3/out.txt', 'w')\n"
+            "f.write('one')\n"
+            "print(open('/s3/out.txt').read(), os.path.getsize('/s3/out.txt'))\n"
+            "f.write('two')\n"
+            "print(open('/s3/out.txt').read())",
+        )
+    )
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout == b"one 3\nonetwo\n"
+    assert dispatch.files["/s3/out.txt"] == b"onetwo"
+
+
+class RefusingPwriteDispatch(FakeDispatch):
+    """A mount that takes an open's create and refuses its writes."""
+
+    async def __call__(self, op, path, **kwargs):
+        if op == "pwrite":
+            raise PermissionError(
+                errno.EACCES, "Permission denied", path.virtual
+            )
+        return await super().__call__(op, path, **kwargs)
+
+
+def test_monty_reports_a_file_that_cannot_land_at_the_runs_end():
+    """Writes still held at the end land as the process's exit lands
+    them; one that cannot fails the run and names the file, as a
+    process's failed flush at exit does."""
+    dispatch = RefusingPwriteDispatch({})
+    runtime = MontyRuntime()
+    runtime.bind(WorkspaceBinding(dispatch, PrefixResolver(lambda: [])))
+    result = asyncio.run(
+        _run(
+            runtime,
+            "f = open('/s3/out.txt', 'w')\nf.write('x')\nprint('done')",
+        )
+    )
+    assert result.stdout == b"done\n"
+    assert result.exit_code == 1
+    assert result.stderr.startswith(b"monty: /s3/out.txt: ")
+    assert b"Permission denied" in result.stderr
+
+
+def test_monty_raises_a_landing_that_fails_at_the_next_call():
+    """A landing made for the guest's next call raises there, as
+    CPython raises at the call that flushes."""
+    dispatch = RefusingPwriteDispatch({})
+    runtime = MontyRuntime()
+    runtime.bind(WorkspaceBinding(dispatch, PrefixResolver(lambda: [])))
+    result = asyncio.run(
+        _run(
+            runtime,
+            "import os\n"
+            "f = open('/s3/out.txt', 'w')\n"
+            "f.write('x')\n"
+            "try:\n"
+            "    os.path.exists('/s3/other')\n"
+            "except OSError as exc:\n"
+            "    print('OSError', exc)",
+        )
+    )
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout == (
+        b"OSError [Errno 13] Permission denied: '/s3/out.txt'\n"
+    )
+
+
+class OnceRefusingPwriteDispatch(FakeDispatch):
+    """A mount that refuses the first write it is sent and takes the rest."""
+
+    refused = False
+
+    async def __call__(self, op, path, **kwargs):
+        if op == "pwrite" and not self.refused:
+            self.refused = True
+            raise PermissionError(
+                errno.EACCES, "Permission denied", path.virtual
+            )
+        return await super().__call__(op, path, **kwargs)
+
+
+def test_monty_a_refused_landing_never_lands_later():
+    """The handle whose landing was refused goes without landing again,
+    so the bytes the guest was told failed never reach the file, as a
+    failed fsync leaves nothing for close to write."""
+    dispatch = OnceRefusingPwriteDispatch({})
+    runtime = MontyRuntime()
+    runtime.bind(WorkspaceBinding(dispatch, PrefixResolver(lambda: [])))
+    result = asyncio.run(
+        _run(
+            runtime,
+            "import os\n"
+            "f = open('/s3/out.txt', 'w')\n"
+            "f.write('x')\n"
+            "try:\n"
+            "    os.path.exists('/s3/other')\n"
+            "except OSError as exc:\n"
+            "    print(type(exc).__name__)",
+        )
+    )
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout == b"PermissionError\n"
+    assert dispatch.files["/s3/out.txt"] == b""
+    assert dispatch.pwrites == []
+
+
+@pytest.mark.asyncio
+async def test_monty_lands_what_an_interrupted_run_wrote(monkeypatch):
+    """A run cut off while it holds a file open still lands what it
+    wrote there, as a killed process's writes reach its files."""
+    wrote = asyncio.Event()
+    pwrite = RuntimeFiles.pwrite
+
+    async def watched(self, *args, **kwargs):
+        await pwrite(self, *args, **kwargs)
+        wrote.set()
+
+    monkeypatch.setattr(RuntimeFiles, "pwrite", watched)
+    ws = Workspace(
+        {"/data": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        code = (
+            "f = open('/data/out.txt', 'w')\n"
+            "f.write('kept')\n"
+            "while True:\n"
+            "    pass\n"
+        )
+        run = asyncio.ensure_future(
+            ws.shell('python3 -c "$CODE"', env={"CODE": code})
+        )
+        await asyncio.wait_for(wrote.wait(), 30)
+        run.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await run
+        result = await ws.shell("cat /data/out.txt")
+        assert await result.stdout_str() == "kept"
+    finally:
+        await ws.close()
+
+
+class RefusingOneFileDispatch(FakeDispatch):
+    """A mount that refuses the writes to one file and takes the rest."""
+
+    async def __call__(self, op, path, **kwargs):
+        if op == "pwrite" and path.virtual == "/s3/a.txt":
+            raise PermissionError(
+                errno.EACCES, "Permission denied", path.virtual
+            )
+        return await super().__call__(op, path, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_monty_a_cancel_during_the_runs_end_joins_its_landing(
+    monkeypatch, caplog
+):
+    """A cancel that reaches a run while its end lands the files the
+    guest held joins that landing: a file it had not reached yet still
+    lands, and one that cannot is reported."""
+    closing = asyncio.Event()
+    go = asyncio.Event()
+    close = RuntimeFiles.close
+
+    async def held(self, fh):
+        if not closing.is_set():
+            closing.set()
+            await go.wait()
+        await close(self, fh)
+
+    monkeypatch.setattr(RuntimeFiles, "close", held)
+    dispatch = RefusingOneFileDispatch({})
+    runtime = MontyRuntime()
+    runtime.bind(WorkspaceBinding(dispatch, PrefixResolver(lambda: [])))
+    run = asyncio.ensure_future(
+        _run(
+            runtime,
+            "a = open('/s3/a.txt', 'w')\n"
+            "b = open('/s3/b.txt', 'w')\n"
+            "a.write('A')\n"
+            "b.write('B')\n",
+        )
+    )
+    await asyncio.wait_for(closing.wait(), 30)
+    with caplog.at_level(
+        logging.WARNING, logger="mirage.runtime.python.monty.execution"
+    ):
+        run.cancel()
+        await asyncio.sleep(0)
+        go.set()
+        with pytest.raises(asyncio.CancelledError):
+            await run
+    assert dispatch.files == {"/s3/a.txt": b"", "/s3/b.txt": b"B"}
+    warned = [
+        r
+        for r in caplog.records
+        if r.name == "mirage.runtime.python.monty.execution"
     ]
-    assert dispatch.writes == []
+    assert [r.levelno for r in warned] == [logging.WARNING]
+    said = warned[0].getMessage()
+    assert said.startswith("monty: an interrupted run's file did not land: ")
+    assert "/s3/a.txt" in said and "Permission denied" in said
+
+
+class FailingOneFileDispatch(FakeDispatch):
+    """A mount whose client fails, not with an OSError, on one file."""
+
+    async def __call__(self, op, path, **kwargs):
+        if op == "pwrite" and path.virtual == "/s3/a.txt":
+            raise RuntimeError("upstream 502 Bad Gateway")
+        return await super().__call__(op, path, **kwargs)
+
+
+def test_monty_lands_every_file_past_one_whose_client_fails():
+    """A file whose landing fails with any error is reported, and the
+    files after it still land."""
+    dispatch = FailingOneFileDispatch({})
+    runtime = MontyRuntime()
+    runtime.bind(WorkspaceBinding(dispatch, PrefixResolver(lambda: [])))
+    result = asyncio.run(
+        _run(
+            runtime,
+            "a = open('/s3/a.txt', 'w')\n"
+            "b = open('/s3/b.txt', 'w')\n"
+            "a.write('A')\n"
+            "b.write('B')\n",
+        )
+    )
+    assert result.exit_code == 1
+    assert result.stderr == b"monty: /s3/a.txt: upstream 502 Bad Gateway\n"
+    assert dispatch.files["/s3/b.txt"] == b"B"
+
+
+def test_monty_lands_what_a_run_wrote_when_its_output_fails():
+    """A sink that fails ends the run with its error, and the file the
+    program held open still lands."""
+    dispatch = FakeDispatch({})
+    runtime = MontyRuntime()
+    runtime.bind(WorkspaceBinding(dispatch, PrefixResolver(lambda: [])))
+
+    async def broken(_data):
+        raise BrokenPipeError(errno.EPIPE, "Broken pipe")
+
+    code = "f = open('/s3/out.txt', 'w')\nf.write('kept')\nprint('x')"
+    with pytest.raises(BrokenPipeError):
+        asyncio.run(
+            runtime.execute(
+                [],
+                [],
+                Context(flags={"c": code}),
+                output=broken,
+                errors=broken,
+            )
+        )
+    assert dispatch.files["/s3/out.txt"] == b"kept"
 
 
 @pytest.mark.asyncio
@@ -439,6 +754,76 @@ def test_monty_walk_lists_each_directory_once():
     )
     assert dispatch.ops.count("readdir") == 3
     assert dispatch.ops.count("readlink") == 1
+
+
+async def _walk_counting(monkeypatch) -> tuple[str, Counter[str]]:
+    calls: Counter[str] = Counter()
+    for name in ("_readdir", "_tree", "_stat"):
+        found = getattr(ram_vfs, name)
+
+        def counted(*args, _found=found, _name=name, **kwargs):
+            calls[_name] += 1
+            return _found(*args, **kwargs)
+
+        monkeypatch.setattr(ram_vfs, name, counted)
+    ws = Workspace(
+        {"/data": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        await ws.shell(
+            "mkdir -p /data/sub/deep && echo a > /data/a.txt"
+            " && echo b > /data/sub/b.txt && echo c > /data/sub/deep/c.txt"
+        )
+        calls.clear()
+        code = (
+            "import os\n"
+            "from pathlib import Path\n"
+            "print([(d, ds, fs) for d, ds, fs in os.walk('/data')])\n"
+            "print(sorted(str(p) for p in Path('/data').rglob('*.txt')))"
+        )
+        result = await ws.shell('python3 -c "$CODE"', env={"CODE": code})
+        return await result.stdout_str(), calls
+    finally:
+        await ws.close()
+
+
+def test_monty_walk_reads_a_subtree_once_where_the_mount_answers_one(
+    monkeypatch,
+):
+    """A walk to the bottom takes the read `find` takes: the whole
+    subtree in one answer, so no directory is listed and no entry
+    stat'd, and the tree comes back as the listings gave it."""
+    out, calls = asyncio.run(_walk_counting(monkeypatch))
+    assert out == (
+        "[('/data', ['sub'], ['a.txt']), ('/data/sub', ['deep'], ['b.txt']),"
+        " ('/data/sub/deep', [], ['c.txt'])]\n"
+        "['/data/a.txt', '/data/sub/b.txt', '/data/sub/deep/c.txt']\n"
+    )
+    assert calls["_tree"] == 2
+    assert calls["_readdir"] == 0
+
+
+def test_monty_glob_to_a_depth_lists_instead_of_reading_the_subtree():
+    """A scan that stops at a depth lists the directories it reaches,
+    each classified by the mount's own listing, rather than reading a
+    whole subtree for the levels it uses."""
+    dispatch = FakeDispatch(
+        {"/s3/a/x.txt": b"x", "/s3/a/deep/y.txt": b"y"}, serves_tree=True
+    )
+    dispatch.dirs.extend(["/s3", "/s3/a", "/s3/a/deep"])
+    runtime = MontyRuntime()
+    runtime.bind(WorkspaceBinding(dispatch, PrefixResolver(lambda: [])))
+    result = asyncio.run(
+        _run(
+            runtime,
+            "from pathlib import Path\n"
+            "print(sorted(str(p) for p in Path('/s3').glob('*/*.txt')))",
+        )
+    )
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout == b"['/s3/a/x.txt']\n"
+    assert all(level for _, level in dispatch.trees)
+    assert "stat" not in dispatch.ops[dispatch.ops.index("readdir") :]
 
 
 def test_monty_scan_kinds_an_entry_the_listing_could_not_stat():
@@ -597,6 +982,29 @@ def test_monty_refuses_a_file_past_the_memory_room_before_reading_it():
     assert "read" not in dispatch.ops
 
 
+def test_monty_reads_by_a_fresh_row_once_a_call_changed_the_file():
+    """The row an open stat'd answers its read only until a call
+    changes a file: a file past the memory room, replaced by one that
+    fits before the read, is read."""
+    dispatch = FakeDispatch({"/s3/big.bin": b"x" * 2_000_000})
+    runtime = MontyRuntime()
+    runtime.bind(WorkspaceBinding(dispatch, PrefixResolver(lambda: ["/s3/"])))
+    result = asyncio.run(
+        run_with_memory(
+            MemoryBudget(1_000_000, lambda: 0),
+            _run(
+                runtime,
+                "from pathlib import Path\n"
+                "f = open('/s3/big.bin', 'rb')\n"
+                "Path('/s3/big.bin').write_bytes(b'small')\n"
+                "print(f.read())",
+            ),
+        )
+    )
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout == b"b'small'\n"
+
+
 class UnsizedDispatch(FakeDispatch):
     """A mount that does not know a file's size until it is read."""
 
@@ -604,6 +1012,19 @@ class UnsizedDispatch(FakeDispatch):
         if op == "stat" and path.virtual in self.files:
             return FileStat(name=path.virtual, type=FileType.FILE), None
         return await super().__call__(op, path, **kwargs)
+
+
+def test_monty_reads_an_unsized_file_once():
+    """An open that only reads is a stat, which a mount that cannot size
+    its files answers too, so the file is fetched by the read alone and
+    never a second time to size it at the open."""
+    dispatch = UnsizedDispatch({"/s3/a.json": b'{"x": 1}'})
+    runtime = MontyRuntime()
+    runtime.bind(WorkspaceBinding(dispatch, PrefixResolver(lambda: ["/s3/"])))
+    result = asyncio.run(_run(runtime, "print(open('/s3/a.json').read())"))
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout == b'{"x": 1}\n'
+    assert dispatch.ops.count("read") == 1
 
 
 def test_monty_refuses_an_unsized_file_past_the_memory_room_once_read():

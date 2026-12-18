@@ -123,6 +123,8 @@ class CountingDispatch:
                 if p.startswith(prefix)
             }
             return sorted(names), None
+        if op == "read_tree":
+            return None, None
         if op == "write":
             self.files[virtual] = bytes(payload)
             return None, None

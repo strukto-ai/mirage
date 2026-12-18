@@ -17,10 +17,17 @@ import dataclasses
 import logging
 from collections.abc import Awaitable, Callable, Coroutine, Iterator
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, TypeVar, cast
 
 from mirage.bridge.sync import collecting, run_async_from_sync, soon
-from mirage.commands.builtin.utils.links import link_view
+from mirage.commands.builtin.generic_bind.files import dispatched_read_tree
+from mirage.commands.builtin.utils.links import (
+    link_location,
+    link_view,
+    mount_view,
+)
+from mirage.commands.builtin.utils.tree import ReadTree
 from mirage.commands.config import Context
 from mirage.concurrency.limiter import ConcurrencyLimiter
 from mirage.context.session_context import (
@@ -32,7 +39,14 @@ from mirage.context.session_context import (
     run_landing,
 )
 from mirage.core.generic.rewrite import append_through_spool
-from mirage.errors.fs import ebadf, einval, eloop, exdev, numbered
+from mirage.errors.fs import (
+    ebadf,
+    einval,
+    eloop,
+    exdev,
+    is_aborting,
+    numbered,
+)
 from mirage.errors.types import OperationNotSupportedError
 from mirage.io import IOResult, OpReport
 from mirage.io.types import ByteSource
@@ -78,6 +92,28 @@ def _listed(raw: str, links: set[str]) -> VFSEntry:
     """
     linked = entry_name(raw) in links
     return VFSEntry(path=raw, size=0, is_dir=raw.endswith("/"), is_link=linked)
+
+
+def _entry(path: str, st: VFSStat, link: bool) -> VFSEntry:
+    """One listing row classified by its stat.
+
+    Args:
+        path (str): the entry's path, as the listing spelled it.
+        st (VFSStat): the entry's row.
+        link (bool): the namespace holds a link at the entry.
+    """
+    return VFSEntry(
+        path=path,
+        size=st.size,
+        is_dir=st.is_dir,
+        is_link=link,
+        mode=st.mode,
+        mtime_ns=st.mtime_ns or 0,
+        rdev=st.rdev,
+        atime_ns=st.atime_ns,
+        uid=st.uid,
+        gid=st.gid,
+    )
 
 
 def stat_row(fs: FileStat) -> VFSStat:
@@ -291,6 +327,10 @@ class RuntimeFiles:
             calls on the core now, which its every dispatch checks; a
             call with none (a run's end landing what it wrote) passes,
             however the run ended.
+        read_tree (ReadTree | None): a subtree, or one level of it, in
+            one read where the mount serving it answers one, as a walk
+            through the dispatcher asks (``dispatched_read_tree``); None
+            lists and stats entry by entry.
     """
 
     def __init__(
@@ -303,6 +343,7 @@ class RuntimeFiles:
         caller: Caller | None = None,
         owner: asyncio.Task[Any] | None = None,
         live: list[asyncio.Task[Any]] | None = None,
+        read_tree: ReadTree | None = None,
     ) -> None:
         self._dispatch = dispatch
         self._loop = loop
@@ -312,6 +353,7 @@ class RuntimeFiles:
         self._caller = caller
         self._owner = owner
         self._live = [] if live is None else live
+        self._read_tree = read_tree
         self._no_append: set[str] = set()
         self._pending: set[asyncio.Task[Any]] = set()
         self._aborted = False
@@ -385,6 +427,12 @@ class RuntimeFiles:
             caller,
             owner,
             live,
+            dispatched_read_tree(
+                guarded,
+                mount_view(ctx.vfs),
+                None if links is None else partial(link_location, links),
+                True,
+            ),
         )
 
     def walked(self, path: str, *, follow: bool = True) -> str:
@@ -687,6 +735,16 @@ class RuntimeFiles:
         """
         await self._on_core(lambda core: core.release(fh), lands=True)
 
+    async def discard(self, fh: int) -> None:
+        """Let an open handle go without landing what it holds, after a
+        landing of it failed and was raised, so the refused bytes never
+        land later, as a failed fsync(2) leaves none for close(2).
+
+        Args:
+            fh (int): the core's handle.
+        """
+        await self._on_core(lambda core: core.release(fh, False), lands=True)
+
     def prefixes(self) -> list[str]:
         """The workspace mount prefixes, longest first, slash-normalized.
 
@@ -924,10 +982,21 @@ class RuntimeFiles:
         )
         rows = [_listed(raw, links) for raw in listing]
         if classify:
+            # The mount's own listing with each child's row, where it
+            # keeps one, classifies the whole directory in one call; a
+            # link's row there is the link's own, so a link is still
+            # stat'd for what it reaches.
+            level = await self._level(path)
+            for i, row in enumerate(rows):
+                st = None if row.is_link else level.get(entry_name(row.path))
+                if st is not None and not row.is_dir and not is_link(st):
+                    rows[i] = _entry(row.path, stat_row(st), False)
             # A fixed set of workers, not a task per entry, so a wide
             # directory costs the cap's worth of tasks, never its width.
             pending = [
-                (i, row) for i, row in enumerate(rows) if not row.is_dir
+                (i, row)
+                for i, row in enumerate(rows)
+                if not row.is_dir and row.mode is None
             ]
             queue = iter(pending)
             workers = min(LISTING_ENTRY_CONCURRENCY, len(pending))
@@ -966,18 +1035,85 @@ class RuntimeFiles:
                 exc,
             )
             return row
-        return VFSEntry(
-            path=row.path,
-            size=st.size,
-            is_dir=st.is_dir,
-            is_link=row.is_link,
-            mode=st.mode,
-            mtime_ns=st.mtime_ns or 0,
-            rdev=st.rdev,
-            atime_ns=st.atime_ns,
-            uid=st.uid,
-            gid=st.gid,
-        )
+        return _entry(row.path, st, row.is_link)
+
+    async def _level(self, path: str) -> dict[str, FileStat]:
+        """One directory's children, each with its row, from the mount's
+        own listing; empty where the mount keeps none, and its entries
+        are then stat'd one by one.
+
+        Args:
+            path (str): guest-absolute directory path.
+        """
+        try:
+            found = await self._read(path, level=True)
+        except Exception as exc:
+            if is_aborting(exc):
+                raise
+            # A level read stops at a link, as a subtree read does; the
+            # entries' own stats answer for the listing then.
+            logger.debug("runtime files: no level read of %s: %s", path, exc)
+            return {}
+        return found or {}
+
+    async def _read(
+        self, path: str, /, **kwargs: Any
+    ) -> dict[str, FileStat] | None:
+        """One ``read_tree`` of ``path``; None where none answers.
+
+        Args:
+            path (str): guest-absolute directory path.
+        """
+        if self._read_tree is None:
+            return None
+        read_tree = self._read_tree
+
+        async def read() -> dict[str, FileStat] | None:
+            return await read_tree(
+                PathSpec.from_str_path(path, cwd="/"), **kwargs
+            )
+
+        try:
+            return await self._hop(read())
+        except OperationNotSupportedError as exc:
+            logger.debug("runtime files: no read_tree at %s: %s", path, exc)
+            return None
+
+    async def subtree(
+        self, path: str, limit: int
+    ) -> dict[str, list[VFSEntry]] | None:
+        """Every directory under ``path``, ``path`` included, with the
+        entries it lists, each classified by its row, in one read where
+        the mount serving the subtree answers one (``read_tree``, the
+        read ``find`` and ``du`` take); None where it answers none, a
+        mount sits below, or the subtree holds more than ``limit``
+        entries, and the walk then lists it directory by directory.
+
+        Each directory's entries come in name order, as a walk lists
+        them. A link is the link's own row and lists nothing, since a
+        subtree read stops at one.
+
+        Args:
+            path (str): guest-absolute directory path.
+            limit (int): the most entries the walk can still use.
+        """
+        found = await self._read(path, limit=limit)
+        if found is None:
+            return None
+        base = path.rstrip("/")
+        root = base or "/"
+        held: dict[str, list[VFSEntry]] = {root: []}
+        for key in sorted(found):
+            row = found[key]
+            link = is_link(row)
+            parent = key.rpartition("/")[0]
+            at = f"{base}/{key}"
+            held.setdefault(f"{base}/{parent}" if parent else root, []).append(
+                _entry(at, stat_row(row), link)
+            )
+            if is_dir(row) and not link:
+                held.setdefault(at, [])
+        return held
 
     async def truncate(self, path: str, length: int = 0) -> None:
         if length < 0:

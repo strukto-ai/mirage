@@ -2040,7 +2040,7 @@ class MountCore:
                 ctx.data = same
         return row
 
-    async def release(self, fh: int) -> None:
+    async def release(self, fh: int, land: bool = True) -> None:
         """Land a handle's buffered writes and let it go.
 
         The handle goes even when the landing fails, as close(2) releases
@@ -2051,14 +2051,20 @@ class MountCore:
 
         Args:
             fh (int): the handle to release.
+            land (bool): land what it holds first. False drops it, for a
+                handle whose landing already failed and was reported,
+                whose bytes a failed fsync(2) leaves for no close(2) to
+                write.
         """
         ctx = self._handles.get(fh)
         released = asyncio.get_running_loop().create_future()
         self._releasing.add(released)
         try:
-            if ctx is not None:
+            if ctx is not None and land:
                 # The FSKit shim sends RELEASE with no FLUSH before it.
                 await self._settle(ctx, last=True)
+            elif ctx is not None:
+                ctx.write_buf, ctx.buffered_bytes = [], 0
         finally:
             self._handles.pop(fh)
             spool = None

@@ -25,7 +25,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from mirage.concurrency.limiter import owned_task
+from mirage.concurrency.limiter import owned_task, settle
 from mirage.context.session_context import current_caller
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import memory_budget, memory_room
@@ -306,8 +306,25 @@ class MontyExecution:
                 await prints.stop()
                 code = 1
                 note = f"MemoryError: {prints.exhausted}\n".encode()
+            # What the program still held open to write lands as its
+            # exit would land it; a file that cannot is the run's error.
+            # Shielded: a cancel here joins the same landing below.
+            lost = await asyncio.shield(fs.finish())
+            if lost:
+                note += "".join(
+                    f"{self.name}: {line}\n" for line in lost
+                ).encode()
+                code = code or 1
         except BaseException:
             await prints.stop()
+            # What the program wrote still lands, as a killed process's
+            # writes do; nobody else hears of one that cannot.
+            for line in await settle(fs.finish()):
+                logger.warning(
+                    "%s: an interrupted run's file did not land: %s",
+                    self.name,
+                    line,
+                )
             raise
         if note:
             await errors(note)

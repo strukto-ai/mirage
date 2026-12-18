@@ -2,7 +2,7 @@
   "cases": [
     {
       "id": "a_write_past_the_mount_capacity_is_edquot",
-      "note": "The guest sees an ordinary OSError carrying CPython's EDQUOT, 122, with the operand, as it sees any other mount refusal.",
+      "note": "The guest sees an ordinary OSError carrying CPython's EDQUOT, 122, with the operand, as it sees any other mount refusal. Monty says nothing at a close, so what the file held lands, and is refused, at the guest's next file call, as CPython's lands at the close.",
       "runtimes": [
         "monty"
       ],
@@ -22,7 +22,7 @@
       "steps": [
         {
           "program": {
-            "python": "try:\n    f = open('/data/x', 'w')\n    f.write('x' * 100)\n    f.close()\nexcept OSError as e:\n    print(e)"
+            "python": "try:\n    with open('/data/x', 'w') as f:\n        f.write('x' * 100)\n    open('/data/x').read()\nexcept OSError as e:\n    print(e)"
           },
           "expect": {
             "exit": 0,

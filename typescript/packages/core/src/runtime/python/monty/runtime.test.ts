@@ -25,10 +25,12 @@ import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { ContentType, FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { PrefixResolver } from '../../resolver.ts'
+import { RuntimeFiles } from '../../files.ts'
 import { context } from '../../../../tests/workspace/fixtures/context.ts'
 import { materialize } from '../../../io/types.ts'
 import { bindOver, runContext } from '../../../../tests/runtime/fixtures/bridge.ts'
 import { MemoryBudget, runWithMemory } from '../../../io/memory.ts'
+import { captureLogs } from '../../../test-utils.ts'
 import { buildEntry, buildRuntime } from '../../table.ts'
 import type * as MontyModule from '@pydantic/monty'
 import { remoteUrl, type MontyConfig } from './config.ts'
@@ -70,12 +72,14 @@ function makeBridge(
   writes: [string, Uint8Array][]
   mutations: string[]
   appends: [string, Uint8Array][]
+  pwrites: [string, number, Uint8Array][]
 } {
   const files = new Map(Object.entries(seed))
   const dirs = new Set<string>()
   const writes: [string, Uint8Array][] = []
   const mutations: string[] = []
   const appends: [string, Uint8Array][] = []
+  const pwrites: [string, number, Uint8Array][] = []
   const dispatch: BridgeDispatchFn = (op, path, bytes, dst, attrs) => {
     if (attrs?.admitOnly) return Promise.resolve(undefined)
     if (op === 'read') {
@@ -116,6 +120,17 @@ function makeBridge(
       merged.set(data, cur.length)
       files.set(path, merged)
       appends.push([path, data])
+      return Promise.resolve(undefined)
+    }
+    if (op === 'pwrite') {
+      const data = bytes ?? new Uint8Array()
+      const offset = attrs?.offset ?? 0
+      const cur = files.get(path) ?? new Uint8Array()
+      const merged = new Uint8Array(Math.max(cur.length, offset + data.length))
+      merged.set(cur, 0)
+      merged.set(data, offset)
+      files.set(path, merged)
+      pwrites.push([path, offset, data])
       return Promise.resolve(undefined)
     }
     if (op === 'mkdir' || op === 'rmdir' || op === 'unlink') {
@@ -167,7 +182,7 @@ function makeBridge(
     }
     return Promise.resolve(entries)
   }
-  return { dispatch, files, writes, mutations, appends }
+  return { dispatch, files, writes, mutations, appends, pwrites }
 }
 
 async function interpret(
@@ -586,6 +601,26 @@ describe('MontyRuntime', () => {
     expect(text(result.stdout)).toBe('MemoryError memory exhausted\n')
   }, 30_000)
 
+  it('reads by a fresh row once a call changed the file', async () => {
+    // The row an open stat'd answers its read only until a call changes a
+    // file: a file past the memory room, replaced by one that fits before
+    // the read, is read (python's
+    // test_monty_reads_by_a_fresh_row_once_a_call_changed_the_file).
+    const { dispatch } = makeBridge({ '/s3/big.bin': new Uint8Array(2_000_000) })
+    const rt = make(dispatch, () => ['/s3/'])
+    const result = await runWithMemory(new MemoryBudget(1_000_000, () => 0), () =>
+      run(
+        rt,
+        'from pathlib import Path\n' +
+          "f = open('/s3/big.bin', 'rb')\n" +
+          "Path('/s3/big.bin').write_bytes(b'small')\n" +
+          'print(f.read())',
+      ),
+    )
+    expect(text(result.stderr)).toBe('')
+    expect(text(result.stdout)).toBe("b'small'\n")
+  }, 30_000)
+
   it('a missing virtual file surfaces as an error without poisoning the runtime', async () => {
     const { dispatch } = makeBridge({ '/s3/a.txt': new Uint8Array([1]) })
     const rt = make(dispatch)
@@ -620,26 +655,33 @@ describe('MontyRuntime', () => {
     expect(writes).toEqual([])
   }, 30_000)
 
-  it('a binary write at the end carries the delta as an append', async () => {
-    // Monty hands a binary write its position, and a mount with an append
-    // op and no positioned write reads and rewrites the whole file for
-    // one (python's test_monty_binary_write_at_the_end_sends_only_the_new_bytes).
-    const { dispatch, appends, writes, files } = makeBridge({})
-    const result = await run(
-      make(dispatch),
-      "with open('/s3/out.bin', 'wb') as f:\n" +
-        "    for part in [b'a', b'b', b'c']:\n" +
-        '        f.write(part)',
-    )
-    expect(result.exitCode).toBe(0)
-    expect(text(files.get('/s3/out.bin') ?? new Uint8Array())).toBe('abc')
-    expect(appends.map(([p, b]) => [p, text(b)])).toEqual([
-      ['/s3/out.bin', 'a'],
-      ['/s3/out.bin', 'b'],
-      ['/s3/out.bin', 'c'],
-    ])
-    expect(writes).toEqual([])
-  }, 30_000)
+  it.each([
+    ['wb', "[b'a', b'b', b'c']"],
+    ['w', "['a', 'b', 'c']"],
+  ])(
+    'a write loop on one open file (%s) lands once',
+    async (mode, parts) => {
+      // Monty hands every write on (a binary one with its position, a text
+      // one as an append) and says nothing at a close, so sending each on
+      // costs a backend call per write, and on a mount with no append or
+      // positioned write of its own (S3) a read and a rewrite of the whole
+      // file per write. The open's handle keeps them until they land, as a
+      // process's buffered file does (python's test_monty_write_loop_lands_once).
+      const { dispatch, appends, writes, files, pwrites } = makeBridge({})
+      const result = await run(
+        make(dispatch),
+        `with open('/s3/out.bin', '${mode}') as f:\n` +
+          `    for part in ${parts}:\n` +
+          '        f.write(part)',
+      )
+      expect(result.exitCode).toBe(0)
+      expect(text(files.get('/s3/out.bin') ?? new Uint8Array())).toBe('abc')
+      expect(pwrites.map(([p, at, b]) => [p, at, text(b)])).toEqual([['/s3/out.bin', 0, 'abc']])
+      expect(appends).toEqual([])
+      expect(writes).toEqual([])
+    },
+    30_000,
+  )
 
   it('append falls back to whole-file writes when the mount has no append op', async () => {
     const { dispatch, appends, writes, files } = makeBridge(
@@ -735,6 +777,218 @@ describe('MontyRuntime', () => {
     const late = await run(timedOut, 'print(1)')
     expect(late.exitCode).toBe(1)
     expect(text(late.stderr)).toBe('monty: worker timed out\n')
+  }, 30_000)
+
+  it('reads what it wrote before the file lands', async () => {
+    // A call after a write sees it, as a read after a flush does: what the
+    // open's handle holds lands before the guest's next other call
+    // (python's test_monty_reads_what_it_wrote_before_the_file_lands).
+    const { dispatch, files } = makeBridge({})
+    const result = await run(
+      make(dispatch),
+      'from pathlib import Path\n' +
+        "f = open('/s3/out.txt', 'w')\n" +
+        "f.write('one')\n" +
+        "print(open('/s3/out.txt').read(), Path('/s3/out.txt').stat().st_size)\n" +
+        "f.write('two')\n" +
+        "print(open('/s3/out.txt').read())",
+    )
+    expect(text(result.stderr)).toBe('')
+    expect(text(result.stdout)).toBe('one 3\nonetwo\n')
+    expect(text(files.get('/s3/out.txt') ?? new Uint8Array())).toBe('onetwo')
+  }, 30_000)
+
+  // A mount that takes an open's create and refuses its writes.
+  const refusingPwrite = (dispatch: BridgeDispatchFn): BridgeDispatchFn =>
+    vi.fn<BridgeDispatchFn>((op, ...rest) =>
+      op === 'pwrite'
+        ? Promise.reject(Object.assign(new Error('Permission denied'), { code: 'EACCES' }))
+        : dispatch(op, ...rest),
+    )
+
+  it("reports a file that cannot land at the run's end", async () => {
+    // Writes still held at the end land as the process's exit lands them;
+    // one that cannot fails the run and names the file (python's
+    // test_monty_reports_a_file_that_cannot_land_at_the_runs_end).
+    const { dispatch } = makeBridge({})
+    const result = await run(
+      make(refusingPwrite(dispatch)),
+      "f = open('/s3/out.txt', 'w')\nf.write('x')\nprint('done')",
+    )
+    expect(text(result.stdout)).toBe('done\n')
+    expect(result.exitCode).toBe(1)
+    expect(text(result.stderr)).toMatch(/^monty: \/s3\/out\.txt: .*Permission denied/)
+  }, 30_000)
+
+  it('raises a landing that fails at the next call', async () => {
+    // A landing made for the guest's next call raises there, as CPython
+    // raises at the call that flushes (python's
+    // test_monty_raises_a_landing_that_fails_at_the_next_call).
+    const { dispatch } = makeBridge({})
+    const result = await run(
+      make(refusingPwrite(dispatch)),
+      'import os\n' +
+        "f = open('/s3/out.txt', 'w')\n" +
+        "f.write('x')\n" +
+        'try:\n' +
+        "    os.path.exists('/s3/other')\n" +
+        'except OSError as exc:\n' +
+        "    print('OSError', exc)",
+    )
+    expect(text(result.stderr)).toBe('')
+    expect(text(result.stdout)).toBe("OSError [Errno 13] Permission denied: '/s3/out.txt'\n")
+  }, 30_000)
+
+  it('never lands a refused landing later', async () => {
+    // The handle whose landing was refused goes without landing again, so
+    // the bytes the guest was told failed never reach the file, as a failed
+    // fsync leaves nothing for close to write (python's
+    // test_monty_a_refused_landing_never_lands_later).
+    const { dispatch, files, pwrites } = makeBridge({})
+    let refused = false
+    const onceRefusing: BridgeDispatchFn = (op, ...rest) => {
+      if (op !== 'pwrite' || refused) return dispatch(op, ...rest)
+      refused = true
+      return Promise.reject(Object.assign(new Error('Permission denied'), { code: 'EACCES' }))
+    }
+    const result = await run(
+      make(onceRefusing),
+      'import os\n' +
+        "f = open('/s3/out.txt', 'w')\n" +
+        "f.write('x')\n" +
+        'try:\n' +
+        "    os.path.exists('/s3/other')\n" +
+        'except OSError as exc:\n' +
+        '    print(type(exc).__name__)',
+    )
+    expect(text(result.stderr)).toBe('')
+    expect(text(result.stdout)).toBe('PermissionError\n')
+    expect(files.get('/s3/out.txt')).toEqual(new Uint8Array())
+    expect(pwrites).toEqual([])
+  }, 30_000)
+
+  it("joins its end's landing when it is cancelled during it", async () => {
+    // A cancel that reaches a run while its end lands the files the guest
+    // held joins that landing: a file it had not reached yet still lands,
+    // and one that cannot is reported (python's
+    // test_monty_a_cancel_during_the_runs_end_joins_its_landing). The first
+    // close waits at a gate; the spy's later calls are the real close.
+    const { dispatch, files } = makeBridge({})
+    const refusingA: BridgeDispatchFn = (op, path, ...rest) =>
+      op === 'pwrite' && path === '/s3/a.txt'
+        ? Promise.reject(Object.assign(new Error('Permission denied'), { code: 'EACCES' }))
+        : dispatch(op, path, ...rest)
+    let reached = (): void => undefined
+    const closing = new Promise<void>((resolve) => {
+      reached = resolve
+    })
+    let go = (): void => undefined
+    const gate = new Promise<void>((resolve) => {
+      go = resolve
+    })
+    const held = vi.spyOn(RuntimeFiles.prototype, 'close')
+    held.mockImplementationOnce(async function (this: RuntimeFiles, fd: number) {
+      reached()
+      await gate
+      await RuntimeFiles.prototype.close.call(this, fd)
+    })
+    const logs = captureLogs()
+    try {
+      const stop = new AbortController()
+      const result = interpret(
+        make(refusingA),
+        {
+          code:
+            "a = open('/s3/a.txt', 'w')\n" +
+            "b = open('/s3/b.txt', 'w')\n" +
+            "a.write('A')\n" +
+            "b.write('B')\n",
+        },
+        { signal: stop.signal },
+      )
+      await closing
+      stop.abort()
+      go()
+      expect((await result).exitCode).toBe(1)
+      expect(text(files.get('/s3/b.txt') ?? null)).toBe('B')
+      const warned = logs.records.filter(
+        (r) => r.name === 'mirage.runtime.python.monty.execution' && r.level === 'warn',
+      )
+      expect(warned).toHaveLength(1)
+      expect(warned[0]?.message).toMatch(
+        /^monty: an interrupted run's file did not land: \/s3\/a\.txt: .*Permission denied/,
+      )
+    } finally {
+      logs.restore()
+      held.mockRestore()
+    }
+  }, 30_000)
+
+  it('lands every file past one whose client fails', async () => {
+    // A file whose landing fails with any error is reported, and the files
+    // after it still land (python's
+    // test_monty_lands_every_file_past_one_whose_client_fails).
+    const { dispatch, files } = makeBridge({})
+    const failingA: BridgeDispatchFn = (op, path, ...rest) =>
+      op === 'pwrite' && path === '/s3/a.txt'
+        ? Promise.reject(new Error('upstream 502 Bad Gateway'))
+        : dispatch(op, path, ...rest)
+    const result = await run(
+      make(failingA),
+      "a = open('/s3/a.txt', 'w')\n" +
+        "b = open('/s3/b.txt', 'w')\n" +
+        "a.write('A')\n" +
+        "b.write('B')\n",
+    )
+    expect(result.exitCode).toBe(1)
+    expect(text(result.stderr)).toBe('monty: /s3/a.txt: upstream 502 Bad Gateway\n')
+    expect(text(files.get('/s3/b.txt') ?? null)).toBe('B')
+  }, 30_000)
+
+  it('lands what a run wrote when its output fails', async () => {
+    // A sink that rejects ends the run with its error, and the file the
+    // program held open still lands (python's
+    // test_monty_lands_what_a_run_wrote_when_its_output_fails).
+    const { dispatch, files } = makeBridge({})
+    const rt = make(dispatch)
+    const engine = await rt.engine()
+    const broken = (): Promise<void> => Promise.reject(new Error('Broken pipe'))
+    await expect(
+      rt.interpret(
+        engine,
+        {
+          args: [],
+          stdin: null,
+          code: "f = open('/s3/out.txt', 'w')\nf.write('kept')\nprint('x')",
+        },
+        runContext(rt, {}),
+        broken,
+        broken,
+      ),
+    ).rejects.toThrow('Broken pipe')
+    expect(text(files.get('/s3/out.txt') ?? null)).toBe('kept')
+  }, 30_000)
+
+  it('reads an unsized file once', async () => {
+    // An open that only reads is a stat, which a mount that cannot size its
+    // files answers too, so the file is fetched by the read alone (python's
+    // test_monty_reads_an_unsized_file_once).
+    const { dispatch } = makeBridge({ '/s3/a.json': new TextEncoder().encode('{"x": 1}') })
+    const ops: string[] = []
+    const unsized: BridgeDispatchFn = (op, path, ...rest) => {
+      ops.push(op)
+      if (op === 'stat' && path === '/s3/a.json') {
+        return Promise.resolve(new FileStat({ name: path, type: FileType.FILE }))
+      }
+      return dispatch(op, path, ...rest)
+    }
+    const result = await run(
+      make(unsized, () => ['/s3/']),
+      "print(open('/s3/a.json').read())",
+    )
+    expect(text(result.stderr)).toBe('')
+    expect(text(result.stdout)).toBe('{"x": 1}\n')
+    expect(ops.filter((op) => op === 'read')).toEqual(['read'])
   }, 30_000)
 
   it('has the monty name', () => {
@@ -860,6 +1114,97 @@ describe('Workspace with the monty runtime', () => {
       expect(new TextDecoder().decode(io.stdout)).toBe("b'abc'\n1\nb'aZc'\n")
       expect(io.exitCode).toBe(0)
     } finally {
+      await ws.close()
+    }
+  }, 30_000)
+
+  // A walk to the bottom takes the read `find` takes: the whole subtree in
+  // one answer, so no directory is listed, and the tree comes back as the
+  // listings gave it. Mirrors Python's
+  // test_monty_walk_reads_a_subtree_once_where_the_mount_answers_one.
+  it('reads a subtree once to walk it where the mount answers one', async () => {
+    const ram = new RAMVFS()
+    const ws = new Workspace(
+      { '/data': ram },
+      { mode: MountMode.EXEC, machines: [buildRuntime('monty')] },
+    )
+    try {
+      await ws.shell(
+        'mkdir -p /data/sub/deep && echo a > /data/a.txt' +
+          ' && echo b > /data/sub/b.txt && echo c > /data/sub/deep/c.txt',
+      )
+      const tree = vi.spyOn(ram, 'readTree')
+      const listing = vi.spyOn(ram, 'readdir')
+      const code = [
+        'import os',
+        'from pathlib import Path',
+        'print([(d, ds, fs) for d, ds, fs in os.walk("/data")])',
+        'print(sorted(str(p) for p in Path("/data").rglob("*.txt")))',
+      ].join('\n')
+      const io = await ws.shell(`python3 -c '${code}'`)
+      expect(new TextDecoder().decode(io.stderr)).toBe('')
+      expect(new TextDecoder().decode(io.stdout)).toBe(
+        "[('/data', ['sub'], ['a.txt']), ('/data/sub', ['deep'], ['b.txt'])," +
+          " ('/data/sub/deep', [], ['c.txt'])]\n" +
+          "['/data/a.txt', '/data/sub/b.txt', '/data/sub/deep/c.txt']\n",
+      )
+      expect(tree).toHaveBeenCalledTimes(2)
+      expect(listing).not.toHaveBeenCalled()
+    } finally {
+      await ws.close()
+    }
+  }, 30_000)
+
+  // A scan that stops at a depth lists the directories it reaches rather
+  // than reading a whole subtree for the levels it uses. Mirrors Python's
+  // test_monty_glob_to_a_depth_lists_instead_of_reading_the_subtree.
+  it('lists to a depth instead of reading the subtree', async () => {
+    const ram = new RAMVFS()
+    const ws = new Workspace(
+      { '/data': ram },
+      { mode: MountMode.EXEC, machines: [buildRuntime('monty')] },
+    )
+    try {
+      await ws.shell(
+        'mkdir -p /data/a/deep && echo x > /data/a/x.txt && echo y > /data/a/deep/y.txt',
+      )
+      const tree = vi.spyOn(ram, 'readTree')
+      const code =
+        'from pathlib import Path\nprint(sorted(str(p) for p in Path("/data").glob("*/*.txt")))'
+      const io = await ws.shell(`python3 -c '${code}'`)
+      expect(new TextDecoder().decode(io.stdout)).toBe("['/data/a/x.txt']\n")
+      expect(tree).not.toHaveBeenCalled()
+    } finally {
+      await ws.close()
+    }
+  }, 30_000)
+
+  // A run cut off while it holds a file open still lands what it wrote
+  // there, as a killed process's writes reach its files. Mirrors Python's
+  // test_monty_lands_what_an_interrupted_run_wrote.
+  it('lands what an interrupted run wrote', async () => {
+    const ws = new Workspace(
+      { '/data': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [buildRuntime('monty')] },
+    )
+    const watched = vi.spyOn(RuntimeFiles.prototype, 'pwrite')
+    try {
+      const stop = new AbortController()
+      const code = 'f = open("/data/out.txt", "w")\nf.write("kept")\nwhile True:\n    pass'
+      const run = ws.shell(`python3 -c '${code}'`, { signal: stop.signal })
+      await vi.waitFor(
+        () => {
+          expect(watched).toHaveBeenCalled()
+        },
+        { timeout: 20_000 },
+      )
+      await watched.mock.results[0]?.value
+      stop.abort()
+      await run.catch(() => undefined)
+      const io = await ws.shell('cat /data/out.txt')
+      expect(new TextDecoder().decode(io.stdout)).toBe('kept')
+    } finally {
+      watched.mockRestore()
       await ws.close()
     }
   }, 30_000)

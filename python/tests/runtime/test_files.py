@@ -33,6 +33,7 @@ from mirage.types import (
     FileType,
     PathSpec,
 )
+from mirage.utils.abort import MirageAbortError
 from mirage.utils.dates import ns_to_iso
 from mirage.utils.stat_view import (
     CHAR_MODE,
@@ -47,12 +48,13 @@ from mirage.vfs.ram import RAMVFS
 class ListingVFS(RuntimeFiles):
     """Core double for the readdir lifting: canned listing and stats."""
 
-    def __init__(self, listing, stats, links=()):
+    def __init__(self, listing, stats, links=(), read_tree=None):
         names = set(links)
         super().__init__(
             dispatch=None,
             loop=None,
             resolver=PrefixResolver(lambda: [], lambda _dir: names),
+            read_tree=read_tree,
         )
         self._listing = list(listing)
         self._stats = dict(stats)
@@ -303,6 +305,54 @@ def test_readdir_keeps_the_listing_when_one_stat_fails(caplog):
         "runtime files: readdir /data/: stat /data/bad.txt: "
         "upstream 502 Bad Gateway"
     ]
+
+
+def test_readdir_stats_each_entry_when_the_level_read_fails():
+    # A level read only spares the per-entry stats: one that fails for
+    # any reason leaves the listing to them, as a mount that keeps no
+    # listings does.
+    asked = []
+
+    async def refusing(path, **kwargs):
+        asked.append((path.virtual, kwargs))
+        raise ValueError("unexpected op read_tree")
+
+    vfs = ListingVFS(
+        listing=["/data/a.txt"],
+        stats={
+            "/data/a.txt": FileStat(name="a.txt", size=4, type=FileType.FILE),
+        },
+        read_tree=refusing,
+    )
+    assert vfs.wait(vfs.readdir("/data/")) == [
+        VFSEntry(
+            path="/data/a.txt",
+            size=4,
+            is_dir=False,
+            mode=FILE_MODE,
+            mtime_ns=0,
+        ),
+    ]
+    assert asked == [("/data", {"level": True})]
+    assert vfs.stat_calls == ["/data/a.txt"]
+
+
+def test_readdir_stops_at_an_abort_its_level_read_meets():
+    # An abort is the caller's outcome, not a failed level read: the
+    # listing stops there instead of stat'ing each entry.
+    async def aborted(path, **kwargs):
+        raise MirageAbortError()
+
+    vfs = ListingVFS(
+        listing=["/data/a.txt"],
+        stats={
+            "/data/a.txt": FileStat(name="a.txt", size=4, type=FileType.FILE),
+        },
+        read_tree=aborted,
+    )
+    with pytest.raises(MirageAbortError):
+        vfs.wait(vfs.readdir("/data/"))
+    assert vfs.stat_calls == []
 
 
 def test_readdir_names_only_stats_nothing():
