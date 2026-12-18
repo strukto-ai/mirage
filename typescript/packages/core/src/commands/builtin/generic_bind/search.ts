@@ -20,6 +20,7 @@ import { YieldBudget } from '../../../io/yield_budget.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { bomOf } from '../../../utils/encoding.ts'
 import { getExtension, nameMatches } from '../../../utils/filetype.ts'
+import { globLevel } from '../../../utils/glob_walk.ts'
 import { CycleError, globPrefixMatch, parent, respellOne } from '../../../utils/path.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
@@ -209,19 +210,29 @@ async function holdsLine(found: ByteSource): Promise<boolean> {
   return false
 }
 
-// The operands that stat as directories, the scopes a walk covers.
+// The operands that stat as directories, the scopes a walk covers, each stat
+// asked together with the others its mount takes at once
+// (`concurrentReads`, one at a time without it). Mirrors Python's
+// `_directories`.
 async function directories(
   files: CommandFiles,
   paths: readonly PathSpec[],
   missing: Map<string, unknown>,
+  concurrentReads: ((path: string) => number) | undefined,
 ): Promise<PathSpec[]> {
-  const found: PathSpec[] = []
-  for (const path of paths) {
-    let info: FileStat
+  const kind = async (path: PathSpec): Promise<[PathSpec, FileStat | null, unknown]> => {
     try {
-      info = await files.stat(path)
+      return [path, await files.stat(path), null]
     } catch (err) {
       if (!isFsError(err)) throw err
+      return [path, null, err]
+    }
+  }
+  const width =
+    concurrentReads === undefined ? undefined : (path: PathSpec) => concurrentReads(path.virtual)
+  const found: PathSpec[] = []
+  for await (const [path, info, err] of globLevel(paths, kind, width)) {
+    if (info === null) {
       if (isConfirmedMissing(err, path)) missing.set(path.virtual, err)
       logger.debug?.(`search scope ${path.virtual}: ${String(err)}`)
       continue
@@ -742,7 +753,9 @@ async function searchInputs(
   // Without a query the operand walk can classify directories itself.
   const probeDirs = terms !== null || fixedTree || paths.length === 1
   const dirs =
-    probeDirs && walked && (grouped || narrows) ? await directories(files, paths, missing) : []
+    probeDirs && walked && (grouped || narrows)
+      ? await directories(files, paths, missing, mounts?.concurrentReads)
+      : []
   const root = paths.length === 1 ? dirs[0] : undefined
   const redirected = currentCaller().outputFile !== null
   // rg prunes only through a grouped answer, which the dispatcher refuses for

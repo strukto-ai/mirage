@@ -26,7 +26,7 @@ import { ANY_WRITE } from '../../cache/types.ts'
 import type { Handed } from '../../vfs/types.ts'
 import { eacces, enoent } from '../../errors/fs.ts'
 import { BaseVFS } from '../../vfs/base.ts'
-import { FileStat, FileType, MountMode, PathSpec } from '../../types.ts'
+import { type FileRead, FileStat, FileType, MountMode, PathSpec } from '../../types.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { MountEntry } from './mount.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
@@ -1942,6 +1942,81 @@ it('a batch read keeps what fits in the room left once it is done', async () => 
   const budget = new MemoryBudget(32, () => vfs.held)
   const got = await runWithMemory(budget, () => mount.batchRead(['/g/a', '/g/b', '/g/c'], 64, 16))
   expect([...got.keys()]).toEqual(['/g/a', '/g/c'])
+})
+
+// A store that reads named files together and no batch, each row carrying
+// the file's version.
+class ReadsMany extends StubVFS {
+  asked = 0
+
+  constructor(private readonly files: Record<string, Uint8Array>) {
+    super()
+  }
+
+  override readMany(paths: readonly PathSpec[]): Promise<AsyncIterable<FileRead>> {
+    this.asked += 1
+    return Promise.resolve(this.rows(paths))
+  }
+
+  private async *rows(paths: readonly PathSpec[]): AsyncIterable<FileRead> {
+    for (const path of paths) {
+      await Promise.resolve()
+      const data = this.files[path.vfsPath] ?? new Uint8Array(0)
+      yield {
+        path,
+        data,
+        stat: new FileStat({
+          name: path.vfsPath,
+          type: FileType.FILE,
+          size: data.length,
+          fingerprint: `v-${path.vfsPath}`,
+          revision: `r-${path.vfsPath}`,
+        }),
+      }
+    }
+  }
+}
+
+// Twin of test_a_read_many_batch_keeps_only_what_fits_its_total: each file
+// fits the per-file limit; with a total of 1000 bytes, /m/b no longer fits
+// beside /m/a, and /m/c after it still does.
+it('a read-many batch keeps only what fits its total', async () => {
+  const vfs = new ReadsMany({
+    a: new Uint8Array(600),
+    b: new Uint8Array(600),
+    c: new Uint8Array(1),
+  })
+  const mount = new MountEntry({ prefix: '/m/', vfs })
+  const paths = ['/m/a', '/m/b', '/m/c']
+  expect([...(await mount.batchRead(paths, 1000)).keys()].sort()).toEqual(paths)
+  expect([...(await mount.batchRead(paths, 1000, 0, 1000)).keys()].sort()).toEqual(['/m/a', '/m/c'])
+  // With no room left the store is not asked at all.
+  expect(await mount.batchRead(paths, 1000, 0, 0)).toEqual(new Map())
+  expect(vfs.asked).toBe(2)
+})
+
+// Twin of test_a_read_many_batch_skips_a_file_past_its_limit_first: /m/a is
+// past the per-file limit, so it takes none of the 2000 bytes the batch may
+// hold and /m/b still fits.
+it('a read-many batch skips a file past its limit first', async () => {
+  const vfs = new ReadsMany({ a: new Uint8Array(1500), b: new Uint8Array(600) })
+  const mount = new MountEntry({ prefix: '/m/', vfs })
+  expect([...(await mount.batchRead(['/m/a', '/m/b'], 1000)).keys()]).toEqual(['/m/b'])
+})
+
+// Twin of test_a_read_many_batch_records_each_file_with_its_version: the
+// fingerprint keeps the cache's copy checkable; the revision pins a snapshot to
+// what was read.
+it('a read-many batch records each file with its version', async () => {
+  const mount = new MountEntry({
+    prefix: '/m/',
+    vfs: new ReadsMany({ a: new Uint8Array([97]), b: new Uint8Array([98]) }),
+  })
+  const [, records] = await recordingScope(() => mount.batchRead(['/m/a', '/m/b'], 1000))
+  expect(records.map((r) => [r.op, r.path, r.fingerprint, r.revision])).toEqual([
+    ['read', '/m/a', 'v-a', 'r-a'],
+    ['read', '/m/b', 'v-b', 'r-b'],
+  ])
 })
 
 class SearchInputsRAM extends RAMVFS {

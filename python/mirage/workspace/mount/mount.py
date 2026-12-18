@@ -125,7 +125,9 @@ from mirage.machine.sync.upper import MachineChanges
 from mirage.observe.context import (
     RecordingScope,
     command_records,
+    record,
     recording_active,
+    start_op,
     with_mount_context,
 )
 from mirage.observe.record import OpRecord
@@ -498,23 +500,30 @@ async def _as_stream(
 
 
 def _in_room(
-    scopes: list[PathSpec], read: dict[str, bytes], held_bytes: int
+    scopes: list[PathSpec],
+    read: dict[str, bytes],
+    held_bytes: int,
+    total: int | None = None,
 ) -> dict[str, bytes]:
     """The files of a batch read that fit together, in ``scopes``' order,
     in what the workspace's ``max_memory`` has left beside ``held_bytes``
-    now; one that does not fit is left out for its own read to meet, and
-    a smaller one after it may still fit.
+    now, and in ``total`` where given; one that does not fit is left out
+    for its own read to meet, and a smaller one after it may still fit.
 
     Args:
         scopes (list[PathSpec]): the files the batch asked for, in order.
         read (dict[str, bytes]): what the batch read, by virtual path.
         held_bytes (int): the bytes the batch already holds.
+        total (int | None): the most bytes the files kept may come to
+            together, None for no bound but ``max_memory``.
     """
     room = memory_room()
-    if room is None:
+    left = None if room is None else room - held_bytes
+    if total is not None:
+        left = total if left is None else min(left, total)
+    if left is None:
         return read
     kept: dict[str, bytes] = {}
-    left = room - held_bytes
     for spec in scopes:
         data = read.get(spec.virtual)
         if data is None or spec.virtual in kept or len(data) > left:
@@ -3277,23 +3286,8 @@ class MountEntry:
         inline_bytes = limit if room is None else min(limit, room)
 
         async def collect() -> list[FileEntry | MissingPathError] | None:
-            hook = self.vfs.read_many
-            names = _parameters(getattr(hook, "__func__", hook))
-            answer = hook(
-                list(scopes.values()),
-                first_lines=first_lines,
-                last_lines=last_lines,
-                **(
-                    {"inline_bytes": inline_bytes}
-                    if names is None or "inline_bytes" in names
-                    else {}
-                ),
-            )
-            stream = await answer if inspect.isawaitable(answer) else answer
-            if stream is None:
-                return None
-            return await BatchCollector().reads(
-                stream, scopes, limit, whole, rows_only
+            return await self._read_many(
+                scopes, limit, first_lines, last_lines, inline_bytes
             )
 
         async with self.use():
@@ -3314,6 +3308,54 @@ class MountEntry:
             if not scopes:
                 return None
             return await self._framed(collect)
+
+    async def _read_many(
+        self,
+        scopes: dict[str, PathSpec],
+        limit: int,
+        first_lines: int | None,
+        last_lines: int | None,
+        inline_bytes: int,
+        each: int | None = None,
+    ) -> list[FileEntry | MissingPathError] | None:
+        """The VFS's ``read_many`` answer for ``scopes``, only its
+        unambiguous rows, or None when it declines.
+
+        Args:
+            scopes (dict[str, PathSpec]): the files by virtual path, keyed
+                below the mount.
+            limit (int): maximum bytes to hold.
+            first_lines (int | None): requested prefix.
+            last_lines (int | None): requested suffix.
+            inline_bytes (int): the budget handed to a ``read_many`` that
+                takes it.
+            each (int | None): the most bytes one file may answer with,
+                None for no bound; a longer one is left out before it
+                counts toward ``limit``.
+        """
+        hook = self.vfs.read_many
+        names = _parameters(getattr(hook, "__func__", hook))
+        answer = hook(
+            list(scopes.values()),
+            first_lines=first_lines,
+            last_lines=last_lines,
+            **(
+                {"inline_bytes": inline_bytes}
+                if names is None or "inline_bytes" in names
+                else {}
+            ),
+        )
+        stream = await answer if inspect.isawaitable(answer) else answer
+        if stream is None:
+            return None
+        return await BatchCollector().reads(
+            stream,
+            scopes,
+            limit,
+            first_lines is None and last_lines is None,
+            first_lines == 0,
+            each=each,
+        )
 
     async def _listed_size(self, scope: PathSpec) -> int | None:
         """The file's size from the stored listings, or None.
@@ -3344,7 +3386,11 @@ class MountEntry:
             return True
 
     async def batch_read(
-        self, paths: list[str], limit: int, held_bytes: int = 0
+        self,
+        paths: list[str],
+        limit: int,
+        held_bytes: int = 0,
+        total: int | None = None,
     ) -> dict[str, bytes]:
         """Read several whole files on this mount, in one request where
         its VFS reads a batch and one file after another otherwise.
@@ -3358,11 +3404,13 @@ class MountEntry:
             limit (int): the most bytes worth fetching for one file.
             held_bytes (int): the bytes the batch this read is for
                 already holds, which what it builds must fit beside.
+            total (int | None): the most bytes the files kept may come
+                to together, None for no bound but ``max_memory``.
         """
         async with self.use():
             return await self._framed(
                 lambda: self._batch_read(
-                    [self._scope(p) for p in paths], limit, held_bytes
+                    [self._scope(p) for p in paths], limit, held_bytes, total
                 ),
             )
 
@@ -3414,27 +3462,44 @@ class MountEntry:
             reset_caller(token)
 
     async def _batch_read(
-        self, scopes: list[PathSpec], limit: int, held_bytes: int
+        self,
+        scopes: list[PathSpec],
+        limit: int,
+        held_bytes: int,
+        total: int | None = None,
     ) -> dict[str, bytes]:
         """The VFS's batch read, handed what is at each path and at its
         folder as the stored listings name them, and the bytes the files
         may come to together (``room``: what the workspace's
-        ``max_memory`` has left beside ``held_bytes``), where it takes
-        them; what it answers is kept only as far as it fits in what is
-        left once it is done (``_in_room``), since the stores may have
-        grown while it read. A VFS with no batch read has each file read
-        as its own whole read reads it (``_read_each``), and one longer
-        than ``limit``, one that does not fit in what is left, or one that
-        fails is left out. Either way the index is observed once.
+        ``max_memory`` has left beside ``held_bytes``, and at most
+        ``total``), where it takes them; what it answers is kept only as
+        far as it fits in what is left once it is done (``_in_room``),
+        since the stores may have grown while it read. A VFS with no batch
+        read has each file read as its own whole read reads it
+        (``_read_each``), and one longer than ``limit``, one that does not
+        fit in what is left, or one that fails is left out. A VFS that
+        reads named files together (``read_many``) but has no batch read
+        answers them in one request instead. Either way the index is
+        observed once.
 
         Args:
             scopes (list[PathSpec]): the files, keyed below the mount.
             limit (int): the most bytes worth fetching for one file.
             held_bytes (int): the bytes the batch this read is for
                 already holds, which what it builds must fit beside.
+            total (int | None): the most bytes the files kept may come
+                to together, None for no bound but ``max_memory``.
         """
+        if total is not None and total <= 0:
+            return {}
         if not self.vfs.supports("batch_read"):
-            read = await self._read_each(scopes, limit, held_bytes)
+            read = await self._read_many_whole(
+                scopes, limit, held_bytes, total
+            )
+            if read is None:
+                read = await self._read_each(scopes, limit, held_bytes)
+                if total is not None:
+                    read = _in_room(scopes, read, held_bytes, total)
             await self._observe(
                 self.index, [s for s in scopes if s.virtual in read]
             )
@@ -3452,14 +3517,81 @@ class MountEntry:
             ]
         if names is None or "room" in names:
             room = memory_room()
-            kwargs["room"] = None if room is None else room - held_bytes
+            left = None if room is None else room - held_bytes
+            if total is not None:
+                left = total if left is None else min(left, total)
+            kwargs["room"] = left
         result = _in_room(
-            scopes, await fn(scopes, limit, **kwargs), held_bytes
+            scopes, await fn(scopes, limit, **kwargs), held_bytes, total
         )
         await self._observe(
             self.index, [s for s in scopes if s.virtual in result]
         )
         return result
+
+    async def _read_many_whole(
+        self,
+        scopes: list[PathSpec],
+        limit: int,
+        held_bytes: int,
+        total: int | None = None,
+    ) -> dict[str, bytes] | None:
+        """Each file's whole bytes from one ``read_many`` request, by
+        virtual path, for a VFS that reads named files together; None
+        when it has none or declines. A file it leaves out, reports
+        missing, answers past ``limit``, or that does not fit beside the
+        files before it (``_in_room``) is left to its own read. Each file
+        kept is recorded as its own whole read records it, with the
+        version and revision its row carries, so a read cache it warms
+        keeps that version and a snapshot pins that revision. With no
+        room left it asks the store for nothing.
+
+        Args:
+            scopes (list[PathSpec]): the files, keyed below the mount.
+            limit (int): the most bytes worth holding for one file.
+            held_bytes (int): the bytes the batch already holds.
+            total (int | None): the most bytes the files kept may come
+                to together, None for no bound but ``max_memory``.
+        """
+        if not self.vfs.supports("read_many"):
+            return None
+        room = memory_room()
+        budget = (
+            limit * len(scopes) if room is None else max(0, room - held_bytes)
+        )
+        if total is not None:
+            budget = min(budget, total)
+        if budget <= 0:
+            return {}
+        timer = start_op()
+        rows = await self._read_many(
+            {s.virtual: s for s in scopes}, budget, None, None, budget, limit
+        )
+        if rows is None:
+            return None
+        found: dict[str, bytes] = {}
+        versions: dict[str, FileStat | None] = {}
+        for row in rows:
+            if (
+                isinstance(row, FileEntry)
+                and row.content is not None
+                and len(row.content) <= limit
+            ):
+                found[row.path.virtual] = row.content
+                versions[row.path.virtual] = row.stat
+        read = _in_room(scopes, found, held_bytes, total)
+        for virtual, data in read.items():
+            stat = versions[virtual]
+            record(
+                "read",
+                virtual,
+                str(self.vfs.name),
+                len(data),
+                timer,
+                fingerprint=stat.fingerprint or None if stat else None,
+                revision=stat.revision or None if stat else None,
+            )
+        return read
 
     async def _read_each(
         self, scopes: list[PathSpec], limit: int, held_bytes: int

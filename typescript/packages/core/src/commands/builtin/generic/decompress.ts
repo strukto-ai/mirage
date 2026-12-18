@@ -46,7 +46,7 @@ import {
 import { MONTHS, STDIN_OPERAND } from '../utils/constants.ts'
 import { pathExists } from '../utils/copy.ts'
 import type { LinkResolver } from '../utils/links.ts'
-import { descendantPath, isImplicitDir } from '../utils/paths.ts'
+import { descendantPath } from '../utils/paths.ts'
 import { stdinStream } from '../utils/stream.ts'
 import { beforeFullWalk } from '../utils/tree.ts'
 import { rstripChars } from '../../../utils/text.ts'
@@ -349,25 +349,15 @@ export async function keepAttributes(
   }
 }
 
-/** Whether -r walks into `path`: a directory, or a prefix a keyed backend
- * lists; a path that cannot be told is opened as a file, which reports why. */
-async function isDirectory(stat: StatFn, readdir: ReaddirFn, path: PathSpec): Promise<boolean> {
-  let miss: unknown
+/** Whether -r walks into `path`: a directory, a prefix a keyed backend's
+ * stat describes included; a path that cannot be told is opened as a file,
+ * which reports why. */
+async function isDirectory(stat: StatFn, path: PathSpec): Promise<boolean> {
   try {
     return (await stat(path)).type === FileType.DIRECTORY
   } catch (err) {
     if (!isFsError(err)) throw err
-    if (!isEnoent(err)) {
-      logger.debug?.(`gzip: no stat for ${path.virtual}: ${String(err)}`)
-      return false
-    }
-    miss = err
-  }
-  try {
-    return await isImplicitDir(readdir, path, miss)
-  } catch (err) {
-    if (!isFsError(err)) throw err
-    logger.debug?.(`gzip: no listing for ${path.virtual}: ${String(err)}`)
+    logger.debug?.(`gzip: no stat for ${path.virtual}: ${String(err)}`)
     return false
   }
 }
@@ -396,7 +386,7 @@ export async function* walked(
     }
     for (const name of names) {
       const child = descendantPath(root, rstripSlash(name))
-      if (await isDirectory(stat, readdir, child)) yield* below(stat, readdir, root, child)
+      if (await isDirectory(stat, child)) yield* below(stat, readdir, root, child)
       else yield child
     }
   }
@@ -407,7 +397,7 @@ export async function* walked(
       stat === undefined ||
       readdir === undefined ||
       path.rawPath === '-' ||
-      !(await isDirectory(stat, readdir, path))
+      !(await isDirectory(stat, path))
     ) {
       yield [path, false]
       continue
@@ -426,7 +416,7 @@ export async function askBeforeWalks(
 ): Promise<void> {
   if (stat === undefined || readdir === undefined) return
   for (const path of paths)
-    if (path.rawPath !== '-' && (await isDirectory(stat, readdir, path)))
+    if (path.rawPath !== '-' && (await isDirectory(stat, path)))
       await beforeFullWalk(dispatch, path, 'gzip')
 }
 

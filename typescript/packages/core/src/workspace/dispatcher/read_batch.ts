@@ -18,7 +18,8 @@ import type { RecentChanges } from '../../mount/changes.ts'
 // The most bytes a read-ahead fetches for one file, as its listing sizes it,
 // and the most one held batch holds. A larger file is left to the read that
 // names it, and so is a file the listing does not size, unless its store reads
-// a batch (`batchRead`), which leaves out what passes this itself.
+// a batch (`batchRead`) or named files together (`readMany`), which leaves out
+// what passes this itself.
 export const READ_AHEAD_BYTES = 1 << 20
 
 /**

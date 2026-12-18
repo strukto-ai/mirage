@@ -224,8 +224,8 @@ export async function dirRules(
  * The parent ignore stack for `root`, up to its mount root. With
  * parents off a repository above still counts, so a `.gitignore` below it
  * applies, as the ignore crate keeps its parents' `.git` while it drops
- * their rules. Each is listed once, so a file no listing names costs no
- * read. Mirrors Python's root_stack.
+ * their rules. Each is listed once, all of them together, so a file no
+ * listing names costs no read. Mirrors Python's root_stack.
  */
 export async function rootStack(
   root: string,
@@ -241,8 +241,10 @@ export async function rootStack(
     dir = dir.slice(0, dir.lastIndexOf('/')) || '/'
     above.push(dir)
   }
-  for (const dir of above.reverse()) {
-    const names = await reader.names(dir)
+  above.reverse()
+  const listed = await Promise.all(above.map((dir) => reader.names(dir)))
+  for (const [i, dir] of above.entries()) {
+    const names = listed[i] ?? null
     if (names === null) continue
     if (!sources.parents) {
       if (names.has(GIT_DIR))

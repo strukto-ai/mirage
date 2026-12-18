@@ -15,12 +15,12 @@
 import type { LinkView, ReaddirPath, StatPath } from '../../../view/types.ts'
 import type { Files } from '../../../workspace/files.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
-import { FileStat, FileType, LINK_TARGET_KEY, PathSpec, type StatFn } from '../../../types.ts'
+import type { FileStat } from '../../../types.ts'
+import { FileType, LINK_TARGET_KEY, PathSpec, type StatFn } from '../../../types.ts'
 import {
   dotWalkError,
   eexist,
   enoent,
-  isConfirmedMissing,
   isDotWalkError,
   isMissError,
   isMissingPath,
@@ -31,7 +31,6 @@ import { respelled } from '../../../utils/key_prefix.ts'
 import {
   CycleError,
   dotPrefixes,
-  gnuBasename,
   norm,
   parent,
   posixNormpath,
@@ -45,55 +44,28 @@ import { getLogger } from '../../../utils/log.ts'
 
 const logger = getLogger('mirage.commands.builtin.utils.paths')
 
-// What a path is, asked on both channels a backend can answer on.
+// What a path is, as its stat answers; null when nothing is there.
 //
-// A point lookup alone cannot decide. On a prefix store a directory is not
-// an object, it is the set of keys under it, so stat misses what readdir
-// would list. Absence therefore takes *both* channels coming back empty,
-// which is the only evidence that nothing is there.
-//
-// The listing has to be non-empty to count: those stores answer a missing
-// path with [] rather than raising, and cannot hold an empty directory
-// anyway (one with no keys under it does not exist). Measured across every
-// integ target: an implicit directory answers here, a missing path does not.
-// That holds only while a backend's readdir refuses a path it cannot prove:
-// postgres answered tables/views under any first segment, and every absent
-// schema read as a directory here.
+// A stat's miss is absence, as a lookup's ENOENT is: a store's stat describes
+// a directory that deeper keys imply (a prefix store probes the prefix), so
+// no listing is asked.
 //
 // A link loop in the path is absence too: the walk reaches nothing there,
 // which is the question this answers, and a diagnostic that has to name
-// the errno asks missCondition. A miss the dispatcher confirmed needs no
-// listing: the store said the key holds no directory either. Mirrors
-// Python's resolve_path_stat.
+// the errno asks missCondition. Mirrors Python's resolve_path_stat.
 export async function resolvePathStat(
   dispatch: DispatchFn,
   path: PathSpec,
   loopsMissing = true,
 ): Promise<FileStat | null> {
-  let stat: FileStat | null = null
   try {
     const [s] = await dispatch('stat', path)
-    stat = s as FileStat | null
-  } catch (exc) {
-    if (!isMissError(exc) && !(loopsMissing && (exc as { code?: string }).code === 'ELOOP'))
-      throw exc
-    if (isConfirmedMissing(exc, path)) return null
-  }
-  if (stat !== null) return stat
-  let entries: unknown
-  try {
-    const [raw] = await dispatch('readdir', path)
-    entries = raw
+    return s as FileStat | null
   } catch (exc) {
     if (!isMissError(exc) && !(loopsMissing && (exc as { code?: string }).code === 'ELOOP'))
       throw exc
     return null
   }
-  if (!Array.isArray(entries) || entries.length === 0) return null
-  return new FileStat({
-    name: gnuBasename(rstripSlash(path.virtual)),
-    type: FileType.DIRECTORY,
-  })
 }
 
 // Stat via dispatch in the shape the generics' probes take: destKind and
@@ -230,53 +202,6 @@ export async function nearestAncestor(stat: StatFn, path: PathSpec): Promise<[st
   return ['/', true]
 }
 
-// Whether a path that failed with ENOENT is an implicit directory. Keyed
-// backends (RAM/Redis/S3) have no directory entries: stat/read of a prefix
-// that only exists through deeper keys raises ENOENT. The operand's own
-// readdir cannot serve as the probe: synthetic hierarchies fabricate
-// children for any name (postgres answers tables/views for a missing
-// schema) and database backends raise driver errors for missing tables.
-// The parent listing is authoritative instead: the operand is an implicit
-// directory only if its parent's readdir lists it. When the operand is the
-// mount root there is no parent to list, so its own readdir decides (root
-// listings are real in every backend). A listing that misses is a negative
-// probe (the original ENOENT stands); any other failure propagates, as
-// Python's MISS_ERRORS catch lets it. A miss the dispatcher confirmed lists
-// nothing: the store said the key holds no directory either. `miss` is the
-// stat's failure. Mirrors Python's `is_implicit_dir`.
-export async function isImplicitDir(
-  readdir: (path: PathSpec) => Promise<string[]>,
-  path: PathSpec,
-  miss: unknown,
-): Promise<boolean> {
-  if (isConfirmedMissing(miss, path)) return false
-  const target = norm(path.virtual)
-  const key = stripSlash(path.vfsPath)
-  if (!key) {
-    try {
-      const entries = await readdir(path)
-      return entries.length > 0
-    } catch (err) {
-      if (!isMissError(err) && !isMissingPath(err)) throw err
-      return false
-    }
-  }
-  const parentKey = key.includes('/') ? key.slice(0, key.lastIndexOf('/')) : ''
-  const parentVirtual = parent(target)
-  const parentPath = new PathSpec({
-    virtual: parentVirtual,
-    directory: parentVirtual,
-    vfsPath: parentKey,
-  })
-  try {
-    const entries = await readdir(parentPath)
-    return entries.some((entry) => norm(entry) === target)
-  } catch (err) {
-    if (!isMissError(err) && !isMissingPath(err)) throw err
-    return false
-  }
-}
-
 /**
  * Whether a failed or empty read was a read of a directory.
  *
@@ -286,27 +211,20 @@ export async function isImplicitDir(
  * ENOENT because a directory there is a set of keys rather than an object,
  * and sftp answers with an error carrying no errno at all.
  *
- * Three ways the answer can be yes, in probe-cost order. The code itself
- * costs nothing. The stat is one call, and a stat that ANSWERS ends the
- * cascade either way: a file is a file, and the later probe only makes
- * sense for a path stat could not see. Reaching past a successful stat
- * read a rule-refused file as a directory, because its parent's listing
- * names it. The parent listing is one call and is the only thing that can
- * tell a missing key from a prefix that exists only through deeper keys.
+ * Two ways the answer can be yes, in probe-cost order. The code itself costs
+ * nothing. The stat is one call and decides, as a lookup does: the store
+ * describes a directory deeper keys imply, so a stat that finds nothing means
+ * nothing is there.
  *
  * A no leaves the original error untouched, so nothing is swallowed: the
- * caller rethrows what the backend said. Both probes are broad for that
- * same reason: a probe that fails is a negative probe, never an error to
- * surface. Surfacing one would replace the read's error with one from a
- * call the user never made, and it is the read that failed.
- * `isImplicitDir` narrows to a miss because for its other caller the stat
- * IS the operation; here it is a probe, so the wider catch belongs on this
- * side of the call, and each failure it absorbs is logged. Mirrors Python's
- * `read_hit_a_dir`.
+ * caller rethrows what the backend said. The probe is broad for that same
+ * reason: a probe that fails is a negative probe, never an error to surface.
+ * Surfacing one would replace the read's error with one from a call the user
+ * never made, and it is the read that failed; each failure it absorbs is
+ * logged. Mirrors Python's `read_hit_a_dir`.
  */
 export async function readHitADir(
   stat: (path: PathSpec) => Promise<FileStat>,
-  readdir: (path: PathSpec) => Promise<string[]>,
   path: PathSpec,
   err: unknown,
 ): Promise<boolean> {
@@ -314,23 +232,12 @@ export async function readHitADir(
   // The path did not resolve at all, which no reading turns into a
   // directory; its parent may well list the name it simplifies to.
   if (isDotWalkError(err)) return false
-  let missed: unknown
   try {
     return (await stat(path)).type === FileType.DIRECTORY
   } catch (probe) {
     logger.debug?.(`read probe: stat ${path.virtual} failed: ${String(probe)}`)
-    // Only a stat that finds nothing leaves room for a directory of deeper
-    // keys. One that fails otherwise (an upstream error) proves nothing, and
-    // the parent listing would name the file whose backend failed.
-    if (!isMissError(probe) && !isMissingPath(probe)) return false
-    missed = probe
+    return false
   }
-  try {
-    if (await isImplicitDir(readdir, path, missed)) return true
-  } catch (probe) {
-    logger.debug?.(`read probe: listing ${path.virtual} failed: ${String(probe)}`)
-  }
-  return false
 }
 
 // The condition a create at an absent path meets in its parent chain: null

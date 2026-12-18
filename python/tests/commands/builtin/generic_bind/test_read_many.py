@@ -198,22 +198,25 @@ async def test_dropped_rows_fall_back(issue: str) -> None:
     result = await _run(vfs, "cat /db/b /db/a /db/empty")
     assert result == ("three\nfourone\ntwo\n", "", 0)
     assert "b" in vfs.reads
-    assert ("a" in vfs.reads) == (issue in {"decline", "fail"})
-    assert vfs.closed == int(issue != "decline")
+    # After a failed batch the read-ahead asks again for the files left to
+    # their own reads, and its batch answers a.
+    assert ("a" in vfs.reads) == (issue == "decline")
+    assert vfs.closed == {"decline": 0, "fail": 2}.get(issue, 1)
 
 
 @pytest.mark.parametrize(
-    ("line", "output"),
+    ("line", "output", "groups"),
     [
-        ("cat /db/a /db/b", "one\ntwo\nthree\nfour"),
-        ("wc -c /db/a /db/b", " 8 /db/a\n10 /db/b\n18 total\n"),
+        ("cat /db/a /db/b", "one\ntwo\nthree\nfour", 2),
+        ("wc -c /db/a /db/b", " 8 /db/a\n10 /db/b\n18 total\n", 1),
     ],
 )
 async def test_a_batch_past_max_memory_falls_back(
-    line: str, output: str
+    line: str, output: str, groups: int
 ) -> None:
     """A batch whose rows do not fit in what the workspace has left is
-    declined, so each file is read on its own as without one."""
+    declined, and so is the read-ahead's for the files a read then reads
+    whole, so each file is read on its own as without one."""
     vfs = GroupedVFS("bulky")
     workspace = Workspace({"/db": vfs}, max_memory=32 * 1024)
     try:
@@ -225,7 +228,7 @@ async def test_a_batch_past_max_memory_falls_back(
         ) == (output, "", 0)
     finally:
         await workspace.close()
-    assert len(vfs.groups) == 1 and vfs.closed == 1
+    assert len(vfs.groups) == groups
 
 
 async def test_missing_path_and_declined_window() -> None:
@@ -295,7 +298,7 @@ async def test_ambiguous_missing_batch_falls_back(issue: str) -> None:
         1,
     )
     assert vfs.stats == ["missing"]
-    assert vfs.listings == [""]
+    assert vfs.listings == []
 
 
 class ConfirmedVFS(GroupedVFS):
@@ -558,6 +561,6 @@ async def test_missing_batch_defers_to_live_vfs_policy(hook: str) -> None:
         assert result.exit_code == 1
         assert not vfs.groups
         assert vfs.stats == ["missing"]
-        assert vfs.listings == [""]
+        assert vfs.listings == []
     finally:
         await ws.close()

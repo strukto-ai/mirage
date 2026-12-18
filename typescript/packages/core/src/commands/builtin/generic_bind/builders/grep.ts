@@ -32,6 +32,7 @@ const grep: CommandFn = async (_accessor, paths, texts, ctx) => {
     files.readdir,
     files.read,
     searchBinding(files, resolved, ctx),
+    files.readMany,
   )
 }
 

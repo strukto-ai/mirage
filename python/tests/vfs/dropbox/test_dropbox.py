@@ -135,7 +135,7 @@ async def test_a_file_created_after_the_listing_is_found(line, after, dropbox):
 @pytest.mark.parametrize(
     "setup, line, code, routes",
     [
-        ("", "cat /dbx/missing", 1, ["get_metadata", "list_folder"]),
+        ("", "cat /dbx/missing", 1, ["get_metadata"]),
         (
             "",
             "cat /dbx/f* /dbx/missing",
@@ -160,10 +160,10 @@ async def test_a_file_created_after_the_listing_is_found(line, after, dropbox):
 async def test_a_miss_asks_dropbox_only_past_an_earlier_listing(
     setup, line, code, routes, dropbox
 ):
-    # With no listing stored a miss asks by path, and cat's directory probe
-    # lists the parent. A listing this command fetched for its own glob is
-    # live evidence of absence; one an earlier line left behind is not, and
-    # the miss asks once by path.
+    # With no listing stored a miss asks by path once: the stat's miss is
+    # final, so nothing lists the parent. A listing this command fetched for
+    # its own glob is live evidence of absence; one an earlier line left
+    # behind is not, and the miss asks once by path.
     await dropbox.put("/f", b"one\n")
     ws = _workspace(dropbox.run.url)
     try:

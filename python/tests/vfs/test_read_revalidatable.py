@@ -2230,9 +2230,9 @@ def test_a_box_file_under_a_trashed_mount_root_is_gone(box_origin):
     assert code == 1
     assert out == b""
     assert "No such file or directory" in err
-    # The root's listing 404s each time: the probe's walk, cat's own stat,
-    # then the parent listing cat's missing-operand path asks for.
-    assert log == [_info(fid)] + [_items(root)] * 3
+    # The root's listing 404s each time: the probe's walk, then cat's own
+    # stat, whose miss is final.
+    assert log == [_info(fid)] + [_items(root)] * 2
 
 
 def test_a_box_file_the_user_lost_info_access_to_is_checked_by_the_walk(

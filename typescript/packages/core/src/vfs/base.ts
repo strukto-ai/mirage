@@ -414,8 +414,10 @@ export class BaseVFS<A extends Accessor = Accessor> {
   }
 
   /**
-   * Describe a path or reject with ENOENT. Throw MissingPathError only if
-   * no file or directory exists, including one implied by deeper keys.
+   * Describe a path or reject with ENOENT. Describe a directory implied by
+   * deeper keys as a directory. A miss is final, as a lookup's ENOENT is:
+   * reject with ENOENT (or MissingPathError) only if no file or directory
+   * exists.
    */
   @vfsCall({ effect: Effect.METADATA })
   stat(path: PathSpec, _handed?: Handed): Promise<FileStat> {

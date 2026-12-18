@@ -88,7 +88,9 @@ import type { MountSyncConfig } from '../../machine/sync/types.ts'
 import {
   activeRecords,
   commandRecords,
+  record,
   recordingScope,
+  startOp,
   withMountContext,
 } from '../../observe/context.ts'
 import type { OpRecord } from '../../observe/record.ts'
@@ -275,23 +277,27 @@ async function* asStream(
 
 /**
  * The files of a batch read that fit together, in `scopes`' order, in what
- * the workspace's `max_memory` has left beside `heldBytes` now; one that does
- * not fit is left out for its own read to meet, and a smaller one after it
- * may still fit. Mirrors Python's `_in_room`.
+ * the workspace's `max_memory` has left beside `heldBytes` now, and in `total`
+ * where given; one that does not fit is left out for its own read to meet,
+ * and a smaller one after it may still fit. Mirrors Python's `_in_room`.
  *
  * @param scopes the files the batch asked for, in order
  * @param read what the batch read, by virtual path
  * @param heldBytes the bytes the batch already holds
+ * @param total the most bytes the files kept may come to together, null for
+ *   no bound but `max_memory`
  */
 function inRoom(
   scopes: readonly PathSpec[],
   read: Map<string, Uint8Array>,
   heldBytes: number,
+  total: number | null = null,
 ): Map<string, Uint8Array> {
   const room = memoryRoom()
-  if (room === null) return read
+  let left = room === null ? null : room - heldBytes
+  if (total !== null) left = left === null ? total : Math.min(left, total)
+  if (left === null) return read
   const kept = new Map<string, Uint8Array>()
-  let left = room - heldBytes
   for (const scope of scopes) {
     const data = read.get(scope.virtual)
     if (data === undefined || kept.has(scope.virtual) || data.byteLength > left) continue
@@ -2770,11 +2776,14 @@ export class MountEntry {
    * @param limit the most bytes worth fetching for one file.
    * @param heldBytes the bytes the batch this read is for already holds,
    *   which what it builds must fit beside.
+   * @param total the most bytes the files kept may come to together, null
+   *   for no bound but `max_memory`.
    */
   async batchRead(
     paths: readonly string[],
     limit: number,
     heldBytes = 0,
+    total: number | null = null,
   ): Promise<Map<string, Uint8Array>> {
     return this.use(() =>
       this.framed(() =>
@@ -2782,6 +2791,7 @@ export class MountEntry {
           paths.map((p) => this.scope(p)),
           limit,
           heldBytes,
+          total,
         ),
       ),
     )
@@ -2804,21 +2814,29 @@ export class MountEntry {
    * The VFS's batch read, handed what is at each path and at its folder as
    * the stored listings name them, where it declares them, and the bytes the
    * files may come to together (`room`: what the workspace's `max_memory` has
-   * left beside `heldBytes`); what it answers is kept only as far as it fits
+   * left beside `heldBytes`, and at most `total`); what it answers is kept only as far as it fits
    * in what is left once it is done (`inRoom`), since the stores may have
    * grown while it read. A VFS with no batch read has each file read as its
    * own whole read reads it (`readEach`), and one longer than `limit`, one
-   * that does not fit in what is left, or one that fails is left out. Either
-   * way the index is observed once. Mirrors Python's `_batch_read`.
+   * that does not fit in what is left, or one that fails is left out. A VFS
+   * that reads named files together (`readMany`) but has no batch read
+   * answers them in one request instead. Either way the index is observed
+   * once. Mirrors Python's `_batch_read`.
    */
   private async batchReadScopes(
     scopes: PathSpec[],
     limit: number,
     heldBytes: number,
+    total: number | null = null,
   ): Promise<Map<string, Uint8Array>> {
+    if (total !== null && total <= 0) return new Map()
     const index = this.index
     if (!this.vfs.supports('batchRead')) {
-      const read = await this.readEach(scopes, limit, heldBytes)
+      let read = await this.readManyWhole(scopes, limit, heldBytes, total)
+      if (read === null) {
+        read = await this.readEach(scopes, limit, heldBytes)
+        if (total !== null) read = inRoom(scopes, read, heldBytes, total)
+      }
       await this.observe(
         index,
         scopes.filter((scope) => read.has(scope.virtual)),
@@ -2834,16 +2852,70 @@ export class MountEntry {
       handed.push(one)
     }
     const free = memoryRoom()
+    let room = free === null ? null : free - heldBytes
+    if (total !== null) room = room === null ? total : Math.min(room, total)
     const result = inRoom(
       scopes,
-      await this.vfs.batchRead(scopes, limit, handed, free === null ? null : free - heldBytes),
+      await this.vfs.batchRead(scopes, limit, handed, room),
       heldBytes,
+      total,
     )
     await this.observe(
       index,
       scopes.filter((scope) => result.has(scope.virtual)),
     )
     return result
+  }
+
+  /**
+   * Each file's whole bytes from one `readMany` request, by virtual path, for
+   * a VFS that reads named files together; null when it has none or declines.
+   * A file it leaves out, reports missing, answers past `limit`, or that does
+   * not fit beside the files before it (`inRoom`) is left to its own read.
+   * Each file kept is recorded as its own whole read records it, with the
+   * version and revision its row carries, so a read cache it warms keeps that
+   * version and a snapshot pins that revision. With no room left it asks the
+   * store for nothing.
+   * Mirrors Python's `_read_many_whole`.
+   */
+  private async readManyWhole(
+    scopes: readonly PathSpec[],
+    limit: number,
+    heldBytes: number,
+    total: number | null = null,
+  ): Promise<Map<string, Uint8Array> | null> {
+    if (!this.vfs.supports('readMany')) return null
+    const free = memoryRoom()
+    let budget = free === null ? limit * scopes.length : Math.max(0, free - heldBytes)
+    if (total !== null) budget = Math.min(budget, total)
+    if (budget <= 0) return new Map()
+    const timer = startOp()
+    const stream = await this.vfs.readMany(scopes, { inlineBytes: budget })
+    if (stream === null) return null
+    const rows = await new BatchCollector().reads(
+      stream,
+      new Map(scopes.map((scope) => [scope.virtual, scope])),
+      budget,
+      true,
+      false,
+      limit,
+    )
+    const found = new Map<string, Uint8Array>()
+    const versions = new Map<string, FileStat | undefined>()
+    for (const row of rows) {
+      if (!('content' in row) || row.content.length > limit) continue
+      found.set(row.path.virtual, row.content)
+      versions.set(row.path.virtual, row.stat)
+    }
+    const read = inRoom(scopes, found, heldBytes, total)
+    for (const [virtual, data] of read) {
+      const stat = versions.get(virtual)
+      record('read', virtual, this.vfs.name, data.byteLength, timer, {
+        fingerprint: stat?.fingerprint ?? null,
+        revision: stat?.revision ?? null,
+      })
+    }
+    return read
   }
 
   /**

@@ -54,7 +54,9 @@ export class BatchCollector {
   /**
    * Keep only unambiguous answers for the requested files. `whole` says the
    * answer must cover the whole file; `rowsOnly` says the request asked for no
-   * lines, so a file answers with the stat the backend gave and no bytes.
+   * lines, so a file answers with the stat the backend gave and no bytes;
+   * `each` is the most bytes one file may answer with, null for no bound, and
+   * a longer one is left out before it counts toward `limit`.
    */
   async reads(
     stream: AsyncIterable<FileRead | MissingPathError>,
@@ -62,6 +64,7 @@ export class BatchCollector {
     limit: number,
     whole: boolean,
     rowsOnly: boolean,
+    each: number | null = null,
   ): Promise<(FileEntry | MissingPathError)[]> {
     const seen = new Set<string>()
     const duplicates = new Set<string>()
@@ -100,6 +103,7 @@ export class BatchCollector {
       if (
         stat.type !== FileType.FILE ||
         size > left ||
+        (each !== null && size > each) ||
         (whole && stat.size !== null && stat.size !== size) ||
         (stat.size !== null && stat.size < size)
       )

@@ -88,12 +88,12 @@ describe('dropbox listing miss', () => {
     expect(await text('/n')).toBe(after)
   })
 
-  // With no listing stored a miss asks by path, and cat's directory probe
-  // lists the parent. A listing this command fetched for its own glob is live
-  // evidence of absence; one an earlier line left behind is not, and the miss
-  // asks once by path.
+  // With no listing stored a miss asks by path once: the stat's miss is
+  // final, so nothing lists the parent. A listing this command fetched for its
+  // own glob is live evidence of absence; one an earlier line left behind is
+  // not, and the miss asks once by path.
   it.each([
-    ['cold', '', 'cat /dbx/missing', 1, ['get_metadata', 'list_folder']],
+    ['cold', '', 'cat /dbx/missing', 1, ['get_metadata']],
     [
       'glob-in-this-command',
       '',

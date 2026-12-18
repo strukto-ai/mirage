@@ -14,7 +14,7 @@
 
 import asyncio
 import errno
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from types import MappingProxyType
 from unittest.mock import AsyncMock
 
@@ -44,7 +44,7 @@ from mirage.observe.context import (
     command_records,
     record_stream,
 )
-from mirage.types import FileStat, FileType, MountMode, PathSpec
+from mirage.types import FileRead, FileStat, FileType, MountMode, PathSpec
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
@@ -1059,3 +1059,87 @@ async def test_a_batch_read_keeps_what_fits_in_the_room_left_once_it_is_done():
         budget, mount.batch_read(["/g/a", "/g/b", "/g/c"], 64, 16)
     )
     assert got == {"/g/a": b"a" * 4, "/g/c": b"c" * 2}
+
+
+class _ReadsMany(BaseVFS):
+    name = "reads_many"
+
+    def __init__(self, files: dict[str, bytes]) -> None:
+        super().__init__()
+        self.files = files
+        self.asked = 0
+
+    async def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> bytes:
+        return self.files[path.vfs_path][offset:][:size]
+
+    async def read_many(
+        self,
+        paths: Sequence[PathSpec],
+        *,
+        first_lines: int | None = None,
+        last_lines: int | None = None,
+    ) -> AsyncIterator[FileRead]:
+        self.asked += 1
+
+        async def rows() -> AsyncIterator[FileRead]:
+            for path in paths:
+                data = self.files[path.vfs_path]
+                yield FileRead(
+                    path,
+                    data,
+                    FileStat(
+                        name=path.vfs_path,
+                        type=FileType.FILE,
+                        size=len(data),
+                        fingerprint=f"v-{path.vfs_path}",
+                        revision=f"r-{path.vfs_path}",
+                    ),
+                )
+
+        return rows()
+
+
+@pytest.mark.asyncio
+async def test_a_read_many_batch_keeps_only_what_fits_its_total() -> None:
+    # Each file fits the per-file limit; with a total of 1000 bytes, /m/b no
+    # longer fits beside /m/a, and /m/c after it still does.
+    vfs = _ReadsMany({"a": b"a" * 600, "b": b"b" * 600, "c": b"c"})
+    mount = MountEntry("/m/", vfs)
+    paths = ["/m/a", "/m/b", "/m/c"]
+    assert sorted(await mount.batch_read(paths, 1000)) == paths
+    assert sorted(await mount.batch_read(paths, 1000, 0, 1000)) == [
+        "/m/a",
+        "/m/c",
+    ]
+    # With no room left the store is not asked at all.
+    assert await mount.batch_read(paths, 1000, 0, 0) == {}
+    assert vfs.asked == 2
+
+
+@pytest.mark.asyncio
+async def test_a_read_many_batch_skips_a_file_past_its_limit_first() -> None:
+    # /m/a is past the per-file limit, so it takes none of the 2000 bytes the
+    # batch may hold and /m/b still fits.
+    vfs = _ReadsMany({"a": b"a" * 1500, "b": b"b" * 600})
+    mount = MountEntry("/m/", vfs)
+    assert list(await mount.batch_read(["/m/a", "/m/b"], 1000)) == ["/m/b"]
+
+
+@pytest.mark.asyncio
+async def test_a_read_many_batch_records_each_file_with_its_version() -> None:
+    # The fingerprint keeps the cache's copy checkable; the revision pins a
+    # snapshot to what was read.
+    mount = MountEntry("/m/", _ReadsMany({"a": b"a\n", "b": b"b\n"}))
+    scope = RecordingScope()
+    try:
+        await mount.batch_read(["/m/a", "/m/b"], 1000)
+    finally:
+        scope.close()
+    assert [
+        (r.op, r.path, r.fingerprint, r.revision) for r in scope.records
+    ] == [
+        ("read", "/m/a", "v-a", "r-a"),
+        ("read", "/m/b", "v-b", "r-b"),
+    ]

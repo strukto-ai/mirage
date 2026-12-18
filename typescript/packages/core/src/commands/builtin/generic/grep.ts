@@ -138,6 +138,23 @@ export function recurses(fl: FlagView): boolean {
 }
 
 /**
+ * Whether grep reads each file operand it names, so a binding may fetch
+ * them together before the matcher runs: not when it walks the directories
+ * it meets (`recurses`), stops at its first match (-q), or reads no line
+ * (-m 0). Mirrors Python's `_reads_every_operand`.
+ */
+function readsEveryOperand(fl: FlagView): boolean {
+  if (recurses(fl) || fl.asBool('quiet')) return false
+  try {
+    return maxCount(fl) !== 0
+  } catch (err) {
+    if (!(err instanceof UsageError)) throw err
+    logger.debug?.(`grep reads nothing past a refused count: ${err.message}`)
+    return false
+  }
+}
+
+/**
  * The line between context groups; null under --no-group-separator. The two
  * options set one variable, so the later one wins.
  */
@@ -256,6 +273,7 @@ export async function grepGeneric(
   readdir: ReaddirFn,
   stream: ReadStreamFn,
   binding?: SearchBinding,
+  readMany?: (paths: readonly PathSpec[]) => Promise<void>,
 ): Promise<CommandFnResult> {
   // Pattern files use the ordinary reader. Only file reads change after
   // compilation, so all '-' operands keep the same stdin cursor.
@@ -301,6 +319,16 @@ export async function grepGeneric(
   } catch (error) {
     if (!(error instanceof UsageError)) throw error
     return [null, new IOResult({ exitCode: 2, stderr: ENC.encode(error.message + '\n') })]
+  }
+  // The named operands grep searches are fetched together only once the
+  // pattern has compiled, so a line grep refuses reads none of them.
+  if (readMany !== undefined && readsEveryOperand(fl)) {
+    try {
+      await readMany(paths.filter((p) => fileAdmitted(p.rawPath || p.virtual, f.filters)))
+    } catch (error) {
+      searcher.close()
+      throw error
+    }
   }
   let refusedOperands: ReadonlySet<string> = new Set()
   if (binding !== undefined) {

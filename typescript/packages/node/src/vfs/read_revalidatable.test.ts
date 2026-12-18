@@ -2001,9 +2001,9 @@ describe('the read-token contract', () => {
         expect(code).toBe(1)
         expect(out).toEqual(new Uint8Array(0))
         expect(err).toContain('No such file or directory')
-        // The root's listing 404s each time: the probe's walk, cat's own
-        // stat, then the parent listing cat's missing-operand path asks for.
-        expect(await box.run.requests()).toEqual([info(fid), ...Array<string>(3).fill(items(root))])
+        // The root's listing 404s each time: the probe's walk, then cat's own
+        // stat, whose miss is final.
+        expect(await box.run.requests()).toEqual([info(fid), ...Array<string>(2).fill(items(root))])
       }, 'r/')
     })
 

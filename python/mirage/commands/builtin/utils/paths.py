@@ -17,6 +17,7 @@ import posixpath
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from functools import partial
+from typing import cast
 
 from mirage.commands.spec.flag_view import FlagBag
 from mirage.commands.spec.types import FlagValue
@@ -26,7 +27,6 @@ from mirage.errors.fs import (
     eexist,
     eloop,
     enoent,
-    is_confirmed_missing,
 )
 from mirage.errors.render import operand_spelling
 from mirage.errors.types import DotWalkError, DotWalkLoop, FsCondition
@@ -36,7 +36,6 @@ from mirage.types import (
     FileStat,
     FileType,
     PathSpec,
-    ReaddirFn,
     StatFn,
 )
 from mirage.utils.path import (
@@ -106,53 +105,27 @@ async def dispatch_stat(dispatch: DispatchFn, path: PathSpec) -> FileStat:
 async def resolve_path_stat(
     dispatch: DispatchFn, path: PathSpec, *, preserve_loop: bool = False
 ) -> FileStat | None:
-    """What a path is, asked on both channels a backend can answer on.
+    """What a path is, as its stat answers; None when nothing is there.
 
-    A point lookup alone cannot decide. On a prefix store a directory is
-    not an object, it is the set of keys under it, so ``stat`` misses
-    what ``readdir`` would list. Absence therefore takes *both* channels
-    coming back empty, which is the only evidence that nothing is there.
-
-    The listing has to be non-empty to count: those stores answer a
-    missing path with ``[]`` rather than raising, and cannot hold an
-    empty directory anyway (one with no keys under it does not exist).
-    Measured across every integ target: an implicit directory answers
-    here, a missing path does not. That holds only while a backend's
-    readdir refuses a path it cannot prove: postgres answered
-    ``tables``/``views`` under any first segment, and every absent
-    schema read as a directory here.
+    A stat's miss is absence, as a lookup's ENOENT is: a store's stat
+    describes a directory that deeper keys imply (a prefix store probes
+    the prefix), so no listing is asked.
 
     A link loop in the path is absence too: the walk reaches nothing
     there, which is the question this answers, and a diagnostic that has
-    to name the errno asks ``miss_condition``. A miss the dispatcher
-    confirmed needs no listing: the store said the key holds no
-    directory either.
+    to name the errno asks ``miss_condition``.
 
     Args:
         dispatch (DispatchFn): op dispatcher.
         path (PathSpec): path to resolve.
         preserve_loop (bool): propagate ELOOP rather than treating it as absent.
     """
-    stat: FileStat | None
     absent = MISS_ERRORS if preserve_loop else _ABSENT
     try:
         stat, _ = await dispatch("stat", path)
-    except absent as exc:
-        if is_confirmed_missing(exc, path):
-            return None
-        stat = None
-    if stat is not None:
-        return stat
-    try:
-        entries, _ = await dispatch("readdir", path)
     except absent:
         return None
-    if not entries:
-        return None
-    return FileStat(
-        name=posixpath.basename(path.virtual.rstrip("/")),
-        type=FileType.DIRECTORY,
-    )
+    return cast(FileStat | None, stat)
 
 
 async def _stat_through(
@@ -325,54 +298,8 @@ async def nearest_ancestor(stat: StatFn, path: PathSpec) -> tuple[str, bool]:
     return "/", True
 
 
-async def is_implicit_dir(
-    readdir: ReaddirFn, path: PathSpec, miss: BaseException
-) -> bool:
-    """Whether a path that failed stat with ENOENT is an implicit directory.
-
-    Keyed backends (RAM/Redis/S3) have no directory entries: stat of a
-    prefix that only exists through deeper keys raises ENOENT. The operand's
-    own readdir cannot serve as the probe: synthetic hierarchies fabricate
-    children for any name (postgres answers ``tables/views`` for a missing
-    schema) and database backends raise driver errors for missing tables.
-    The parent listing is authoritative instead: the operand is an implicit
-    directory only if its parent's readdir lists it. When the operand is
-    the mount root there is no parent to list, so its own readdir decides
-    (root listings are real in every backend). A listing that misses is a
-    negative probe (the original ENOENT stands); any other failure
-    propagates. A miss the dispatcher confirmed lists nothing: the store
-    said the key holds no directory either.
-
-    Args:
-        readdir (ReaddirFn): the caller's listing.
-        path (PathSpec): The operand whose stat raised ENOENT.
-        miss (BaseException): that stat's failure.
-    """
-    if is_confirmed_missing(miss, path):
-        return False
-    target = norm(path.virtual)
-    key = path.vfs_path.strip("/")
-    if not key:
-        try:
-            entries = await readdir(path)
-        except MISS_ERRORS:
-            return False
-        return bool(entries)
-    parent_key = key.rsplit("/", 1)[0] if "/" in key else ""
-    parent_virtual = parent(target)
-    parent_path = PathSpec(
-        virtual=parent_virtual, directory=parent_virtual, vfs_path=parent_key
-    )
-    try:
-        entries = await readdir(parent_path)
-    except MISS_ERRORS:
-        return False
-    return any(norm(entry) == target for entry in entries)
-
-
 async def read_hit_a_dir(
     stat: StatFn,
-    readdir: ReaddirFn,
     path: PathSpec,
     exc: BaseException | None,
 ) -> bool:
@@ -385,29 +312,21 @@ async def read_hit_a_dir(
     there is a set of keys rather than an object, and sftp answers with
     an opaque non-OSError.
 
-    Three ways the answer can be yes, in probe-cost order. The errno
-    itself costs nothing. The stat is one call, and a stat that ANSWERS
-    ends the cascade either way: a file is a file, and the later probe
-    only makes sense for a path stat could not see. Reaching past a
-    successful stat read a rule-refused file as a directory, because its
-    parent's listing names it. The parent listing is one call and is the
-    only thing that can tell a missing key from a prefix that exists only
-    through deeper keys.
+    Two ways the answer can be yes, in probe-cost order. The errno itself
+    costs nothing. The stat is one call and decides, as a lookup does:
+    the store describes a directory deeper keys imply, so a stat that
+    finds nothing means nothing is there.
 
     A no leaves the original error untouched, so nothing is swallowed:
-    the caller re-raises what the backend said. Both probes are broad for
+    the caller re-raises what the backend said. The probe is broad for
     that same reason: a probe that fails is a negative probe, never an
     error to surface. Surfacing one would replace the read's error with
-    one from a call the user never made, and it is the read that failed.
-    ``is_implicit_dir`` narrows to MISS_ERRORS because for its other
-    caller the stat IS the operation; here it is a probe, so the wider
-    catch belongs on this side of the call, and each failure it absorbs
-    is logged.
+    one from a call the user never made, and it is the read that failed;
+    each failure it absorbs is logged.
 
     Args:
         stat (StatFn): the entry at a path itself, as lstat answers;
             raises when nothing is there.
-        readdir (ReaddirFn): the caller's listing.
         path (PathSpec): the path whose read failed.
         exc (BaseException | None): the failure, or None for an empty read.
     """
@@ -421,21 +340,8 @@ async def read_hit_a_dir(
         st = await stat(path)
     except Exception as probe:
         logger.debug("read probe: stat %s failed: %s", path.virtual, probe)
-        # Only a stat that finds nothing leaves room for a directory of
-        # deeper keys. One that fails otherwise (an upstream error) proves
-        # nothing, and the parent listing would name the file whose
-        # backend failed.
-        if not isinstance(probe, MISS_ERRORS):
-            return False
-        missed = probe
-    else:
-        return st.type == FileType.DIRECTORY
-    try:
-        if await is_implicit_dir(readdir, path, missed):
-            return True
-    except Exception as probe:
-        logger.debug("read probe: listing %s failed: %s", path.virtual, probe)
-    return False
+        return False
+    return st.type == FileType.DIRECTORY
 
 
 async def absent_dest_error(

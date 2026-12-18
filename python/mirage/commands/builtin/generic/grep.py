@@ -173,6 +173,24 @@ def recurses(fl: FlagView) -> bool:
         return False
 
 
+def _reads_every_operand(fl: FlagView) -> bool:
+    """Whether grep reads each file operand it names, so a binding may
+    fetch them together before the matcher runs: not when it walks the
+    directories it meets (``recurses``), stops at its first match (-q),
+    or reads no line (-m 0).
+
+    Args:
+        fl (FlagView): spec-validated view over the raw flag kwargs.
+    """
+    if recurses(fl) or fl.as_bool("quiet"):
+        return False
+    try:
+        return max_count(fl) != 0
+    except UsageError as exc:
+        logger.debug("grep reads nothing past a refused count: %s", exc)
+        return False
+
+
 def group_separator(fl: FlagView) -> bytes | None:
     """The line between context groups; None under --no-group-separator.
 
@@ -335,6 +353,7 @@ async def grep_generic(
     read: PolymorphicReadFn,
     stdin: ByteSource | None = None,
     binding: SearchBinding | None = None,
+    read_many: Callable[[Sequence[PathSpec]], Awaitable[None]] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     # Pattern files use the ordinary reader. Rebind only file reads after
     # compilation so every '-' keeps the same stdin cursor.
@@ -362,6 +381,20 @@ async def grep_generic(
     stream, warning = open_grep(
         stream_config(f, None if never_match else pattern, utf8, lookup=lookup)
     )
+    # The named operands grep searches are fetched together only once the
+    # pattern has compiled, so a line grep refuses reads none of them.
+    if read_many is not None and _reads_every_operand(fl):
+        try:
+            await read_many(
+                [
+                    p
+                    for p in paths
+                    if file_admitted(p.raw_path or p.virtual, f.filters)
+                ]
+            )
+        except BaseException:
+            stream.close()
+            raise
     refused_operands: frozenset[str] = frozenset()
     if binding is not None:
         try:

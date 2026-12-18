@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import logging
 import posixpath
 from collections.abc import AsyncIterator, Callable
@@ -375,8 +376,8 @@ async def root_stack(
     """The parent ignore stack for ``root``, up to its mount root. With
     parents off a repository above still counts, so a ``.gitignore`` below
     it applies, as the ignore crate keeps its parents' ``.git`` while it
-    drops their rules. Each is listed once, so a file no listing names
-    costs no read.
+    drops their rules. Each is listed once, all of them together, so a
+    file no listing names costs no read.
 
     Args:
         root (str): the walk's root.
@@ -393,8 +394,9 @@ async def root_stack(
     while dir_ not in ("/", boundary):
         dir_ = posixpath.dirname(dir_) or "/"
         above.append(dir_)
-    for dir_ in reversed(above):
-        names = await reader.names(dir_)
+    above.reverse()
+    listed = await asyncio.gather(*(reader.names(dir_) for dir_ in above))
+    for dir_, names in zip(above, listed, strict=True):
         if names is None:
             continue
         if not sources.parents:

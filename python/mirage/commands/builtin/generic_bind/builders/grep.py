@@ -41,6 +41,7 @@ async def grep(
         read=files.read,
         stdin=ctx.stdin,
         binding=search_binding(files, resolved, ctx),
+        read_many=files.read_many,
     )
 
 
