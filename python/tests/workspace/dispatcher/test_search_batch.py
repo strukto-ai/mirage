@@ -797,6 +797,54 @@ async def test_search_fetches_nothing_once_a_policy_lands_during_selection() -> 
 
 
 @pytest.mark.asyncio
+async def test_search_fetches_nothing_once_a_policy_lands_after_the_last_check() -> (
+    None
+):
+    a = PathSpec.from_str_path("/db/a")
+    mount = BareHits(
+        [bare(key) for key in "abc"],
+        {f"/db/{key}": b"apple\n" for key in "abc"},
+    )
+    ws = Workspace({"/db": mount})
+    token = set_current_session(SessionState(session_id="search"))
+    dispatcher = ws._dispatcher
+    policies = ws.policies
+    admit = dispatcher._batch_read_call
+    ask = policies.wants_for
+    admitted: list[str] = []
+    landed: list[str] = []
+
+    class InspectReads(Policy):
+        async def post_vfs(self, ctx: VfsResultContext) -> None:
+            return None
+
+    async def admitting(path: PathSpec, *args: Any) -> Any:
+        admitted.append(path.virtual)
+        return await admit(path, *args)
+
+    async def asking(method: str, session_id: str, *args: Any) -> bool:
+        wanted = await ask(method, session_id, *args)
+        # The last check answers no, and a policy lands right after it.
+        if method == "post_vfs" and len(admitted) == 3 and not landed:
+            landed.append(method)
+            policies.add(InspectReads())
+        return wanted
+
+    try:
+        batch = await search(ws, "/db")
+        with (
+            patch.object(dispatcher, "_batch_read_call", admitting),
+            patch.object(policies, "wants_for", asking),
+        ):
+            assert await batch.read(a) is None
+        assert landed == ["post_vfs"]
+        assert mount.groups == []
+    finally:
+        reset_caller(token)
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_search_leaves_denied_reads_to_the_walk() -> None:
     mount = IndexedRAM([hit("/db/a", "a")])
     mount._store.files.set_many([("/a", b"apple\n"), ("/b", b"other\n")])

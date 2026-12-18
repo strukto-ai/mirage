@@ -20,6 +20,7 @@ import { genericReading } from '../../commands/builtin/generic_bind/factory.ts'
 import { SESSION_SCOPED, type SessionScopedMixin } from '../../policy/mixin.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import type { Policy } from '../../policy/base.ts'
+import type { PolicyMethod } from '../../policy/types.ts'
 import { bindCaller, currentCaller, setCurrentSession } from '../../context/session_context.ts'
 import { eacces, enoent, MissingPathError } from '../../errors/fs.ts'
 import { recordingScope } from '../../observe/context.ts'
@@ -757,6 +758,49 @@ it('fetches nothing once a policy lands while the hits are admitted', async () =
     expect(mount.groups).toEqual([])
   } finally {
     spy.mockRestore()
+    await ws.close()
+  }
+})
+
+it('fetches nothing once a policy lands after the last check', async () => {
+  const a = PathSpec.fromStrPath('/db/a')
+  const mount = new BareHits(
+    ['a', 'b', 'c'].map((key) => bare(key)),
+    new Map(['a', 'b', 'c'].map((key) => [`/db/${key}`, 'apple\n'])),
+  )
+  const ws = new Workspace({ '/db': mount })
+  const dispatcher = (ws as unknown as { dispatcher: { batchReadCall: BatchReadCall } }).dispatcher
+  const admit = dispatcher.batchReadCall.bind(dispatcher)
+  const ask = ws.policies.wantsFor.bind(ws.policies)
+  const admitted: string[] = []
+  const landed: string[] = []
+  const admitting = vi
+    .spyOn(dispatcher, 'batchReadCall')
+    .mockImplementation(async (path: PathSpec, ...rest: BatchReadRest) => {
+      admitted.push(path.virtual)
+      return await admit(path, ...rest)
+    })
+  const asking = vi
+    .spyOn(ws.policies, 'wantsFor')
+    .mockImplementation(async (method: PolicyMethod, sessionId: string) => {
+      const wanted = await ask(method, sessionId)
+      // The last check answers no, and a policy lands right after it.
+      if (method === 'postVfs' && admitted.length === 3 && landed.length === 0) {
+        landed.push(method)
+        ws.policies.add({ postVfs: () => Promise.resolve(null) })
+      }
+      return wanted
+    })
+  try {
+    await setCurrentSession(new SessionState({ sessionId: 'search' }), async () => {
+      const batch = await search(ws, '/db')
+      await expect(batch.read(a)).resolves.toBeNull()
+    })
+    expect(landed).toEqual(['postVfs'])
+    expect(mount.groups).toEqual([])
+  } finally {
+    admitting.mockRestore()
+    asking.mockRestore()
     await ws.close()
   }
 })

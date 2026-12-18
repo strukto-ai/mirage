@@ -2568,9 +2568,12 @@ class Dispatcher:
                 chosen.append(name)
                 left -= size or 0
             # The admissions above awaited: what they admitted holds only
-            # while no policy landed and each hit is still current.
-            if policies.generation != generation or not await fetchable(
-                caller
+            # while no policy landed and each hit is still current. The
+            # generation is compared after the awaited check, so a policy
+            # added while it ran is seen too.
+            if (
+                not await fetchable(caller)
+                or policies.generation != generation
             ):
                 return []
             return [
@@ -2599,7 +2602,7 @@ class Dispatcher:
                 return
             unread.discard(first.virtual)
             names = await window(first, caller, ahead, generation)
-            if not names:
+            if not names or policies.generation != generation:
                 return
             try:
                 rows = await mount.read_many(

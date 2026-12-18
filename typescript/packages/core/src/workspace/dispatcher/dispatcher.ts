@@ -2089,8 +2089,10 @@ export class Dispatcher {
         left -= size ?? 0
       }
       // The admissions above awaited: what they admitted holds only while no
-      // policy landed and each hit is still current.
-      if (this.policies.generation !== generation || (await fetchingCaller()) === null) return []
+      // policy landed and each hit is still current. The generation is
+      // compared after the awaited check, so a policy added while it ran is
+      // seen too.
+      if ((await fetchingCaller()) === null || this.policies.generation !== generation) return []
       return chosen.filter((name) =>
         candidatesCurrent(name === first.virtual ? first : PathSpec.fromStrPath(name)),
       )
@@ -2113,7 +2115,9 @@ export class Dispatcher {
       }
       unread.delete(first.virtual)
       const names = await window(first, caller, readMark, ahead, generation)
-      if (names.length === 0) return
+      // Awaiting the window yields, so the generation is compared once more
+      // right before the mount is asked.
+      if (names.length === 0 || this.policies.generation !== generation) return
       let rows: (FileEntry | MissingPathError)[] | null = null
       try {
         rows = await mount.readMany(names, READ_AHEAD_BYTES, {})
