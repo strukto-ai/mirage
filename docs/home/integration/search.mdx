@@ -173,6 +173,18 @@ metadata by naming the keyword parameters.
     the walk searches, in bytes. Keep `.git`, `.gitignore`, `.ignore` and
     `.rgignore` for ignore discovery.
   - Inversion and output modes such as `rg --stats` can require a walk.
+
+  Use `patterns` only when your index supports the syntax and every active mode.
+  This index supports ripgrep regexes with optional case folding.
+
+  ```ts
+  import { SearchMode, SearchSyntax, type FileSearchQuery } from '@struktoai/mirage-node'
+
+  function canUsePatterns(query: FileSearchQuery) {
+    if (query.syntax !== SearchSyntax.RIPGREP || !query.modes) return false
+    return query.modes.every(mode => mode === SearchMode.INSENSITIVE)
+  }
+  ```
 </Accordion>
 
 <Accordion title="Can I skip the directory listing too?">
