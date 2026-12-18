@@ -48,6 +48,7 @@ export {
   OneDrive,
   OneNote,
   Outlook,
+  S3Storage,
   Salesforce,
   Slack,
   Stripe,

@@ -2074,12 +2074,16 @@ def selftest_slices() -> None:
             ),
         )
 
+    shared_shard_counts = {"integ-shared-py": 5, "integ-shared-ts": 4}
+    expected_shared_legs = [
+        f"{job} ({shard})"
+        for job, count in shared_shard_counts.items()
+        for shard in range(count)
+    ]
     expected_integ_legs = [
         "integ-ts",
         "integ-data",
         "integ-tidb-filesystem",
-        *[f"integ-shared-py ({shard})" for shard in range(5)],
-        *[f"integ-shared-ts ({shard})" for shard in range(5)],
         *[f"integ-runtime ({leg})" for leg in "abcdefghij"],
         "integ-sandboxes",
     ]
@@ -2087,7 +2091,9 @@ def selftest_slices() -> None:
         "test_integ.yml: integ-gate checks every selected job in its inventory",
         "actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs"
         in gate_run
-        and all(f'"{leg}"' in gate_run for leg in expected_integ_legs),
+        and all(f'"{leg}"' in gate_run for leg in expected_integ_legs)
+        and re.findall(r'"(integ-shared-(?:py|ts) \(\d+\))"', gate_run)
+        == expected_shared_legs,
     )
 
     shared_full_wf = yaml.safe_load(
@@ -2293,7 +2299,7 @@ def selftest_slices() -> None:
         and len(parity_skip) == 1
         and "integ-shared-parity" in jobs["gate"]["needs"],
     )
-    for name in ("integ-shared-py", "integ-shared-ts"):
+    for name, count in shared_shard_counts.items():
         job = jobs[name]
         shard_step = next(
             (
@@ -2305,10 +2311,10 @@ def selftest_slices() -> None:
         )
         shard_tokens = shard_step.split()
         check(
-            f"{name}: five shards feed parity with matching scope",
+            f"{name}: {count} shards feed parity with matching scope",
             name in parity["needs"]
             and name in jobs["gate"]["needs"]
-            and job["strategy"]["matrix"]["shard"] == list(range(5))
+            and job["strategy"]["matrix"]["shard"] == list(range(count))
             and "--slice-targets" in shard_tokens
             and flag_values(shard_tokens, "--facet") == parity_facets
             and flag_values(shard_tokens, "--allow-skip") == parity_allow

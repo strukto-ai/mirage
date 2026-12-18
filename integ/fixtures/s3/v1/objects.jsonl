@@ -1,0 +1,3 @@
+{"bucket":"mirage-integ-denied","key":"rd/a.txt","content":"bmVlZGxlIGEK","contentType":"text/plain","etag":"5202229d2780c1189567ca643384208e","lastModified":"2026-01-01T00:00:00.000Z","metadata":{}}
+{"bucket":"mirage-integ-denied","key":"rd/b.txt","content":"bmVlZGxlIGIK","contentType":"text/plain","etag":"c6e536686f8ad63bd791c4ea8a78c828","lastModified":"2026-01-01T00:00:00.000Z","metadata":{}}
+{"bucket":"mirage-integ-denied","key":"rd/c.txt","content":"bmVlZGxlIGMK","contentType":"text/plain","etag":"d856f6827e07042eb9efda2581a85720","lastModified":"2026-01-01T00:00:00.000Z","metadata":{}}

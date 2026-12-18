@@ -412,13 +412,37 @@ observable shell side, the name reading as gone to `cat`, `stat`, `test` and
 `ls`, a rewrite starting fresh and `mv` not resurrecting trashed revisions,
 is `vfs/gridfs/trash.json` in the battery.
 
-Stores the fakes do not own are namespaced per run by the runner's adapters
-and torn down after: S3 buckets `mirage-integ-<run>-...` (moto in-process by
-default), a Mongo database `mirage_integ_<run>`, redis key prefixes, and temp
-dirs for ssh. The s3-denied target's bucket is the exception: its fake,
-`server/s3_denied.py`, seeds it and then enforces IAM on a moto of its own, so
-the runner reads it with the restricted credentials the fake prints and never
-creates or removes it.
+The runners namespace and tear down each run's S3 buckets
+(`mirage-integ-<run>-...`), Mongo databases (`mirage_integ_<run>`), Redis key
+prefixes, and SFTP temporary directories.
+
+## S3 integration and wire conformance
+
+The shared CI battery uses `simworld/s3` on both hosts for `s3`,
+`s3-prefix`, `s3-walled`, `s3-denied`, `s3-exec`, and
+`object-storage-prefix`. The simulator loads `fixtures/s3/v1`, which
+seeds the `mirage-integ-denied` bucket and its restricted reader. That
+target reads the seeded bucket with `mirage-denied-reader` and leaves it
+in place.
+
+Start the simulator in a terminal.
+
+```bash
+cd world/typescript
+pnpm run world serve s3 --port 5120 --fixture-root ../../integ/fixtures
+```
+
+For the battery, set `S3_ENDPOINT` and `S3_DENIED_ENDPOINT` to
+`http://127.0.0.1:5120`, `S3_REGION` to `us-east-1`, and
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` to `testing`. Set
+`S3_DENIED_BUCKET=mirage-integ-denied` and
+`S3_DENIED_ACCESS_KEY_ID=mirage-denied-reader`.
+
+`s3_conformance.ts` runs the same S3 wire and `S3VFS` assertions against
+a disposable simulator and live MinIO. Point `S3_ENDPOINT` at MinIO and
+export its region and AWS credentials, then run
+`pnpm -C integ run s3:conformance` from the repository root. CI reuses the
+MinIO container from the event cache tests.
 
 ## Nextcloud contract and full runs
 
@@ -669,8 +693,8 @@ flowchart LR
     CA["store capacity,<br/>the RAM mutators<br/>and store"] --> fuse
     RT["python/** and typescript/**<br/>minus the runtime drop list<br/>integ/runtime, integ/fixtures/runtime, integ/scripts,<br/>integ/tools/{code_mode,functions,mcp_stdio,script},<br/>integ/server/monty_remote"] --> runtime
     ts --> J2["integ-ts (1)<br/>full Nextcloud contract and CLI conformance"]
-    battery --> J3["integ-shared-py (5) · integ-shared-ts (5)<br/>integ-shared-parity · integ-shell-coverage"]
-    battery & runtime --> SELF["integ-selftests and integ-facets with wandb<br/>one job: the self-tests, including Nextcloud and Drive9,<br/>then the facets and the turbofan facets"]
+    battery --> J3["integ-shared-py (5) · integ-shared-ts (4)<br/>integ-shared-parity · integ-shell-coverage"]
+    battery & runtime --> SELF["integ-selftests and integ-facets with wandb<br/>one job: the self-tests, including Nextcloud, Drive9 and S3,<br/>then the facets and the turbofan facets"]
     hosting & database --> HOST["integ-hosting<br/>interrupts: CPU · streams · disconnect · cancellation<br/>hosting: FastAPI · Fastify · Monty<br/>RAM · S3 · Redis · Slack<br/>python scenarios: metadata · lancedb · lifecycle · policy<br/>database: mongodb · postgres · chroma · qdrant on both hosts"]
     cloudflare --> CLOUDFLARE["integ-cloudflare<br/>two jobs, two workerd workers each:<br/>Drive with RAM · Drive folder with other targets"]
     NC["Nextcloud tuning and full workflow"] --> ts & battery
@@ -1053,8 +1077,7 @@ The core facet also needs redis and mongo on their default ports (CI uses a
 `mongo:7.0` service container; `docker run -d -p 27017:27017 mongo:7.0` matches
 it) and `MIRAGE_WASI_HOME` pointing at the CPython WASI build for the
 scripted target. If a pinned port is taken locally, copy `ci/fakes.json` and
-move that one entry. The s3-denied target needs its own fake: run
-`./python/.venv/bin/python integ/server/s3_denied.py --port 5002` and export
-the `S3_DENIED_*` lines it prints, or add `s3-denied` to `--allow-skip`.
+move that one entry. For the S3 targets, start the simulator as described
+in [S3 integration and wire conformance](#s3-integration-and-wire-conformance).
 
 Generated-document cases live in `session/documents.json`. The shared runner applies `session_profiles` (create or update) and `documents` (kind, exact path, optional session) before the shell command. The cases run on RAM, disk, S3, S3 with a prefix, Redis, and registered Git and Airtable CLIs. The `session_admin` suite in `access/cases.json` checks the in-app, HTTP and CLI getters and bindings and a live profile change on both hosts. FUSE core and kernel probes hold an open document handle across profile changes, check rendered sizes and read-only behavior, and read session-scoped skills.

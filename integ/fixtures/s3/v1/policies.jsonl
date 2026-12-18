@@ -1,0 +1,3 @@
+{"accessKeyId":"mirage-denied-reader","statementId":"list-bucket","effect":"Allow","action":"s3:ListBucket","resource":"arn:aws:s3:::mirage-integ-denied"}
+{"accessKeyId":"mirage-denied-reader","statementId":"get-rd","effect":"Allow","action":"s3:GetObject","resource":"arn:aws:s3:::mirage-integ-denied/rd/*"}
+{"accessKeyId":"mirage-denied-reader","statementId":"deny-b","effect":"Deny","action":"s3:GetObject","resource":"arn:aws:s3:::mirage-integ-denied/rd/b.txt"}

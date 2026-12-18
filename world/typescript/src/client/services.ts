@@ -149,6 +149,10 @@ export class Outlook extends ServiceConfig {
   readonly service = 'outlook'
 }
 
+export class S3Storage extends ServiceConfig {
+  readonly service = 's3'
+}
+
 export class Salesforce extends ServiceConfig {
   readonly service = 'salesforce'
 }

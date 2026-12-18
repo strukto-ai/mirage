@@ -168,6 +168,10 @@ class Outlook(ServiceConfig):
     service = "outlook"
 
 
+class S3Storage(ServiceConfig):
+    service = "s3"
+
+
 class Salesforce(ServiceConfig):
     service = "salesforce"
 
