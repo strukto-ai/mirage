@@ -436,8 +436,12 @@ describe('a command a machine runs', () => {
     await expect(mcpSource(config, new LocalMachine())).rejects.toThrow(REPLY_TOO_LARGE)
   })
 
-  it('lets go of a stalled stop at its deadline', async () => {
-    const machine = new LocalMachine('box', true)
+  it('ends the command after a stop that outlives its deadline', async () => {
+    let release = (): void => undefined
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const machine = new LocalMachine('box', held)
     const config = parseConfigWithSchema(MCPConfig, { ...STDIO_SERVER, machine: 'box' })
     const deadline = new AbortController()
     const tools = await new MCPAccessor(config, machine).session(async (client) => {
@@ -446,6 +450,8 @@ describe('a command a machine runs', () => {
       return listed.tools
     }, deadline.signal)
     expect(tools.map((tool) => tool.name)).toEqual(['shout'])
+    expect(machine.stopped).toBe(0)
+    release()
     await vi.waitFor(() => {
       expect(machine.stopped).toBe(1)
     })

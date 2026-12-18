@@ -493,14 +493,20 @@ async def test_a_command_a_machine_runs_serves_mcp_over_its_stdio(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_a_stalled_stop_is_let_go_at_the_session_deadline(tmp_path):
-    machine = LocalMachine(stalls=True)
+async def test_a_stop_past_the_session_deadline_still_ends_the_server(
+    tmp_path,
+):
+    held = asyncio.Event()
+    machine = LocalMachine(held=held)
     config = MCPConfig(**stdio_server(tmp_path), machine="box")
     accessor = MCPAccessor(config, machine)
     async with asyncio.timeout(30):
         deadline = asyncio.get_running_loop().time()
         async with accessor.session(deadline=deadline) as client:
             listed = await client.list_tools()
+        assert machine.stopped == 0
+        held.set()
+        await machine.ended.wait()
     assert [tool.name for tool in listed.tools] == ["shout"]
 
 

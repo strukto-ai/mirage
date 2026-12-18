@@ -312,6 +312,9 @@ def reply_cap(
     return cap
 
 
+_STOPS: set[asyncio.Task[None]] = set()
+
+
 @asynccontextmanager
 async def stdio(
     machine: PipeTransportMixin,
@@ -329,7 +332,8 @@ async def stdio(
     that, every request still unanswered fails with ``REPLY_TOO_LARGE``
     and the transport ends. The command starts when the block opens and
     stops when it ends, waited on until ``deadline``, or for at most
-    ``TIMEOUT`` without one.
+    ``TIMEOUT`` without one; a stop still running then goes on in
+    ``_STOPS``, so a provider's stop still reaches its final kill.
 
     Args:
         machine (PipeTransportMixin): the machine that runs it.
@@ -388,6 +392,12 @@ async def stdio(
                     await refuse()
                     return
 
+    async def stop() -> None:
+        try:
+            await pipe.stop()
+        except Exception as error:
+            logger.debug("MCP server did not stop: %s", error)
+
     async def writing() -> None:
         async with sent:
             async for message in sent:
@@ -405,13 +415,16 @@ async def stdio(
         try:
             yield read_stream, write_stream
         finally:
+            stopping = asyncio.create_task(stop())
+            _STOPS.add(stopping)
+            stopping.add_done_callback(_STOPS.discard)
             end = (
                 anyio.current_time() + TIMEOUT
                 if deadline is None
                 else deadline
             )
             with anyio.CancelScope(deadline=end, shield=True) as bounded:
-                await pipe.stop()
+                await asyncio.shield(stopping)
             if bounded.cancelled_caught:
                 logger.debug("MCP server did not stop in time")
             group.cancel_scope.cancel()
