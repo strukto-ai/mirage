@@ -1466,22 +1466,16 @@ jobs:
         timeout-minutes: 20
         run: integ/scripts/background.sh wait nextcloud-1
 
-  # TiDB Cloud Filesystem runs on the open-source drive9 server, so both
-  # hosts' batteries reach the same REST API on a server built here at a
-  # pinned commit over a local TiDB, with large files on its local object
-  # store. Both hosts run in the background while the event tests poll
-  # their own services. Neither event delivery nor the Notion cases touch
-  # drive9. Wait for both batteries even if another step fails.
+  # Both TiDB Filesystem batteries run on the Drive9 simulator while the
+  # pinned Drive9 server starts for wire conformance. The event and Notion
+  # cases use their own services. Wait for both batteries even if another
+  # step fails.
   integ-tidb-filesystem:
     needs: [changes, typescript-build]
     if: ${{ !cancelled() && needs.changes.outputs.battery != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true') }}
-    name: integ-tidb-filesystem (${{ matrix.slice }}/2)
+    name: integ-tidb-filesystem
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        slice: [1, 2]
     services:
       tidb:
         image: mirror.gcr.io/pingcap/tidb:v8.5.6
@@ -1501,14 +1495,43 @@ jobs:
           NEXTCLOUD_ADMIN_PASSWORD: admin123
           NEXTCLOUD_TRUSTED_DOMAINS: localhost
     env:
-      BATTERY_SLICE: ${{ matrix.slice }}/2
       DRIVE9_REF: 1f1ff16fcd4a66142b9d315575650cc4e52978c7
-      TIDB_FILESYSTEM_HOST: http://127.0.0.1:9009
+      REAL_DRIVE9_URL: http://127.0.0.1:9009
       NEXTCLOUD_URL: http://localhost:8080/remote.php/dav/files/admin/
       NEXTCLOUD_USERNAME: admin
       NEXTCLOUD_PASSWORD: admin123
     steps:
       - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/integ-battery-setup
+        with:
+          services: none
+          typescript-build-artifact: integ-typescript-dist
+
+      - name: Start the Drive9 simulator
+        working-directory: world/typescript
+        run: |
+          log="$RUNNER_TEMP/drive9-sim.log"
+          TMPDIR=/dev/shm nohup ./node_modules/.bin/tsx src/cli.ts serve drive9 \
+            --port 5120 --fixture-root ../../integ/fixtures > "$log" 2>&1 &
+          pid=$!
+          for _ in $(seq 1 60); do
+            if grep -q '^DRIVE9_URL=http://127[.]0[.]0[.]1:5120$' "$log"; then exit 0; fi
+            if ! kill -0 "$pid" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          cat "$log"
+          exit 1
+
+      - name: Start the declarative batteries on TiDB Filesystem (background)
+        env:
+          TIDB_FILESYSTEM_HOST: http://127.0.0.1:5120
+          TIDB_FILESYSTEM_TOKEN: drive9-integ-token
+        run: |
+          integ/scripts/background.sh start tidb-filesystem-ts \
+            'cd integ && pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts --target tidb-filesystem --strict'
+          integ/scripts/background.sh start tidb-filesystem-py \
+            './python/.venv/bin/python integ/runners/python/main.py --target tidb-filesystem --strict'
 
       - name: Check out drive9
         uses: actions/checkout@v7
@@ -1546,46 +1569,38 @@ jobs:
           done
           dsn='root@tcp(127.0.0.1:4000)/test?parseTime=true'
           DRIVE9_LISTEN_ADDR=127.0.0.1:9009 \
-          DRIVE9_PUBLIC_URL="$TIDB_FILESYSTEM_HOST" \
+          DRIVE9_PUBLIC_URL="$REAL_DRIVE9_URL" \
           DRIVE9_TENANT_PROVIDER=local \
           DRIVE9_LOCAL_DSN="$dsn" DRIVE9_META_DSN="$dsn" DRIVE9_LOCAL_MYSQL_DSN="$dsn" \
           DRIVE9_LOCAL_EMBEDDING_MODE=app \
           DRIVE9_S3_DIR="$RUNNER_TEMP/drive9-s3" \
             nohup drive9/bin/drive9-server > "$RUNNER_TEMP/drive9.log" 2>&1 &
           for _ in $(seq 60); do
-            curl -sf "$TIDB_FILESYSTEM_HOST/healthz" > /dev/null && break
+            curl -sf "$REAL_DRIVE9_URL/healthz" > /dev/null && break
             sleep 1
           done
-          token=$(curl -sf -X POST "$TIDB_FILESYSTEM_HOST/v1/provision" | jq -r .api_key)
+          token=$(curl -sf -X POST "$REAL_DRIVE9_URL/v1/provision" | jq -er '.api_key | strings | select(length > 0)')
           echo "::add-mask::$token"
-          echo "TIDB_FILESYSTEM_TOKEN=$token" >> "$GITHUB_ENV"
+          echo "REAL_DRIVE9_TOKEN=$token" >> "$GITHUB_ENV"
           for _ in $(seq 60); do
-            curl -sf -H "Authorization: Bearer $token" "$TIDB_FILESYSTEM_HOST/v1/status" \
+            curl -sf -H "Authorization: Bearer $token" "$REAL_DRIVE9_URL/v1/status" \
               | jq -e '.status == "active"' > /dev/null && exit 0
             sleep 1
           done
-          tail -50 "$RUNNER_TEMP/drive9.log"
           exit 1
 
-      - uses: ./.github/actions/integ-battery-setup
-        with:
-          services: none
-          typescript-build-artifact: integ-typescript-dist
-
-      - name: Run declarative battery on tidb-filesystem (typescript, background)
+      - name: TiDB Filesystem wire-conformance
+        env:
+          TIDB_FILESYSTEM_HOST: ${{ env.REAL_DRIVE9_URL }}
+          TIDB_FILESYSTEM_TOKEN: ${{ env.REAL_DRIVE9_TOKEN }}
         run: |
-          integ/scripts/background.sh start tidb-filesystem-ts \
-            'cd integ && pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts --target tidb-filesystem --slice "$BATTERY_SLICE" --strict'
-
-      - name: Run declarative battery on tidb-filesystem (python, background)
-        run: |
-          integ/scripts/background.sh start tidb-filesystem-py \
-            './python/.venv/bin/python integ/runners/python/main.py --target tidb-filesystem --slice "$BATTERY_SLICE" --strict'
+          ./python/.venv/bin/python integ/tidb_filesystem_conformance.py
+          pnpm -C integ run tidb-filesystem:conformance
 
       # Each sim announces its URL after binding its own port. A missing URL
       # would silently skip the corresponding event cases.
       - name: Start the Notion and event servers
-        if: ${{ !cancelled() && matrix.slice == 1 }}
+        if: ${{ !cancelled() }}
         working-directory: world/typescript
         run: |
           log="$RUNNER_TEMP/events-fakes.log"
@@ -1605,13 +1620,13 @@ jobs:
           done
 
       - name: Run notion integ (mock server, JSON harness)
-        if: ${{ !cancelled() && matrix.slice == 1 }}
+        if: ${{ !cancelled() }}
         env:
           NOTION_ENABLED: "1"
         run: ./python/.venv/bin/python integ/runners/python/main.py --target notion --strict
 
       - name: Wait for Nextcloud and tune it for the battery
-        if: ${{ !cancelled() && matrix.slice == 1 }}
+        if: ${{ !cancelled() }}
         uses: ./.github/actions/nextcloud-tune
         # A composite step cannot carry timeout-minutes, so the bound goes on
         # the caller, where it covers the whole action.
@@ -1623,12 +1638,12 @@ jobs:
           admin-password: ${{ env.NEXTCLOUD_PASSWORD }}
 
       - name: Nextcloud wire-conformance (real Docker vs simworld)
-        if: ${{ !cancelled() && matrix.slice == 1 }}
+        if: ${{ !cancelled() }}
         run: pnpm -C integ run nextcloud:conformance
 
       # The cross-host event cache cases read through an S3 mount.
       - name: Start MinIO for the event cache cases
-        if: ${{ !cancelled() && matrix.slice == 1 }}
+        if: ${{ !cancelled() }}
         run: |
           docker run -d --name minio-events -p 9000:9000 \
             -e MINIO_ROOT_USER=minio -e MINIO_ROOT_PASSWORD=minio123 \
@@ -1647,7 +1662,7 @@ jobs:
             mb --ignore-existing local/mirage-events
 
       - name: Event cache invalidation (both hosts)
-        if: ${{ !cancelled() && matrix.slice == 1 }}
+        if: ${{ !cancelled() }}
         env:
           S3_ENDPOINT: http://localhost:9000
           S3_BUCKET: mirage-events
@@ -1659,13 +1674,13 @@ jobs:
           pnpm -C integ exec tsx events/cache/run.ts
 
       - name: Airtable pings (both hosts)
-        if: ${{ !cancelled() && matrix.slice == 1 }}
+        if: ${{ !cancelled() }}
         run: |
           ./python/.venv/bin/python integ/events/airtable/run.py
           pnpm -C integ exec tsx events/airtable/run.ts
 
       - name: Run events battery
-        if: ${{ !cancelled() && matrix.slice == 1 }}
+        if: ${{ !cancelled() }}
         env:
           EVENTS_RESULTS_FILE: /tmp/events-battery-results.txt
         run: ./python/.venv/bin/python integ/events/run.py
@@ -1676,7 +1691,7 @@ jobs:
       # artifact is, so the transcript is uploaded here. `always()` is the
       # whole point: the run worth reading is the one that just failed.
       - name: Upload events battery results
-        if: always() && matrix.slice == 1
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: events-battery-results
@@ -1692,9 +1707,15 @@ jobs:
         if: ${{ !cancelled() }}
         run: integ/scripts/background.sh wait tidb-filesystem-ts
 
-      - name: Show the drive9 log
+      - name: Show the Drive9 logs
         if: failure()
-        run: tail -200 "$RUNNER_TEMP/drive9.log"
+        run: |
+          for log in "$RUNNER_TEMP/drive9-sim.log" "$RUNNER_TEMP/drive9.log"; do
+            if [ -f "$log" ]; then
+              echo "=== $log ==="
+              tail -200 "$log"
+            fi
+          done
 
   integ-fuse:
     needs: [changes, typescript-build]
@@ -2895,6 +2916,10 @@ jobs:
         working-directory: world/typescript
         run: pnpm run selftest nextcloud --fixture-root ../../integ/fixtures
 
+      - name: Assert the Drive9 fake
+        working-directory: world/typescript
+        run: pnpm run selftest drive9 --fixture-root ../../integ/fixtures
+
       # Same reason one fake down. Listing and search are HTTP surface with no
       # client inside mirage: the `hf` CLI has no `models ls` verb and a mount
       # never calls /api/models, so no corpus case can send the request and the
@@ -3365,7 +3390,7 @@ jobs:
           case "$results" in
             *failure*|*cancelled*) exit 1 ;;
           esac
-      - name: Require every selected matrix leg to complete with success
+      - name: Require selected integration jobs to complete with success
         if: >-
           ${{
             (needs.changes.outputs.ts != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.ts == 'true'))
@@ -3409,8 +3434,7 @@ jobs:
             test "$INTEG_TIDB_RESULT" = success
             expected+=(
               "integ-data"
-              "integ-tidb-filesystem (1/2)"
-              "integ-tidb-filesystem (2/2)"
+              "integ-tidb-filesystem"
               "integ-shared-py (0)"
               "integ-shared-py (1)"
               "integ-shared-py (2)"
@@ -3455,10 +3479,10 @@ jobs:
           done
 
           missing=0
-          for leg in "${expected[@]}"; do
-            matches="$(printf '%s\n' "$jobs" | awk -F'\t' -v leg="$leg" '$1 == leg { print $2 "\t" $3 }')"
+          for job in "${expected[@]}"; do
+            matches="$(printf '%s\n' "$jobs" | awk -F'\t' -v job="$job" '$1 == job { print $2 "\t" $3 }')"
             if [ "$matches" != $'completed\tsuccess' ]; then
-              echo "matrix leg did not complete with success: ${leg} (got: ${matches:-missing})"
+              echo "job did not complete with success: ${job} (got: ${matches:-missing})"
               missing=1
             fi
           done

@@ -17,6 +17,7 @@
     "notion:atlas": "tsx notion_atlas.ts",
     "runtime": "tsx runtime/run.ts",
     "slack:atlas": "tsx slack_atlas.ts",
+    "tidb-filesystem:conformance": "tsx tidb_filesystem_conformance.ts",
     "tvly:conformance": "tsx tvly_conformance.ts",
     "typecheck": "node ../typescript/node_modules/typescript7/bin/tsc -p tsconfig.check.json",
     "wandb:integ": "tsx wandb/run.ts",

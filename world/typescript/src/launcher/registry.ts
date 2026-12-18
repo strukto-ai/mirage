@@ -110,6 +110,7 @@ const REGISTRY: Record<string, () => Promise<Service>> = {
   databricks: async () => serviceOf((await import('../sims/databricks/sim.ts')).databricksSim),
   dify: async () => serviceOf((await import('../sims/dify/sim.ts')).difySim),
   discord: async () => serviceOf((await import('../sims/discord/sim.ts')).discordSim),
+  drive9: async () => serviceOf((await import('../sims/drive9/sim.ts')).drive9Sim),
   dropbox: async () => serviceOf((await import('../sims/dropbox/sim.ts')).dropboxSim),
   gcs: async () => serviceOf((await import('../sims/gcs/sim.ts')).gcsSim),
   github: async () => serviceOf((await import('../sims/github/sim.ts')).githubSim),
