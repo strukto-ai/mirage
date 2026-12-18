@@ -17,7 +17,9 @@ from typing import Final
 from mirage.cache.types import ConditionSupport
 
 CONDITION_SUPPORT: ConditionSupport = {
-    kind: frozenset({"match"}) for kind in ("put", "copy", "delete")
+    "put": frozenset({"absent", "match"}),
+    "copy": frozenset({"match"}),
+    "delete": frozenset({"match"}),
 }
 
 BOX_TOKEN_URL = "https://api.box.com/oauth2/token"

@@ -59,7 +59,7 @@ export const TRASH_FOLDER_ID = '1'
 export const UNLIMITED_SPACE = 999_999_999_999_999
 
 export const CONDITION_SUPPORT: ConditionSupport = {
-  put: ['match'],
+  put: ['absent', 'match'],
   copy: ['match'],
   delete: ['match'],
 }

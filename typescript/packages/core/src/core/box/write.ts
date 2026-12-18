@@ -96,6 +96,9 @@ export async function replace(
 ): Promise<FileStat | null> {
   try {
     requireSupported(CONDITION_SUPPORT, 'box', request.path, 'put', request.condition)
+    if (pathParts(request.path).length === 0 || handed.entry?.type === FileType.DIRECTORY) {
+      throw eisdir(request.path.virtual)
+    }
   } catch (error) {
     await closeQuietly(request.body)
     throw error
@@ -125,12 +128,15 @@ async function uploadPrepared(
   requireSupported(CONDITION_SUPPORT, 'box', path, 'put', cond)
   const timer = startOp()
   // What is there now: the listed row can be older than the path's file, and
-  // older than the read a held version came from.
-  const existing =
-    writesConditioned(path) || cond.kind !== 'any'
+  // older than the read a held version came from. A create needs no look: it
+  // goes out as a new file, which Box refuses while one by that name is there.
+  const creates = cond.kind === 'absent'
+  const existing = creates
+    ? null
+    : writesConditioned(path) || cond.kind !== 'any'
       ? await liveItem(accessor, path, itemOf(handed.entry))
       : await liveItemOf(accessor, path, handed.entry)
-  const etag = await nativeCondition(path, cond, liveOf(existing), 'put')
+  const etag = creates ? null : await nativeCondition(path, cond, liveOf(existing), 'put')
   let reply: unknown
   try {
     if (existing?.type === 'file') {

@@ -79,16 +79,37 @@ function text(bytes: Uint8Array): string {
 }
 
 describe('dropbox write', () => {
-  it('refuses a create-only write it cannot condition', async () => {
-    await account.run.recordRequests()
+  // A create stores the file only while nothing is at the path: add mode with
+  // no renaming, strictly, so the same bytes there clash too (Dropbox's
+  // files/upload reference).
+  it('uploads a create in add mode', async () => {
+    await account.run.recordRequests('dropbox-api-arg')
+    await replace(account.accessor(), {
+      path: spec('/new.txt'),
+      body: ENC.encode('ours'),
+      condition: { kind: 'absent' },
+    })
+    const sent = await account.run.headers('POST', UPLOAD_ROUTE)
+    expect(sent).toHaveLength(1)
+    const arg = JSON.parse(sent[0]?.['dropbox-api-arg'] ?? '{}') as Record<string, unknown>
+    expect([arg.mode, arg.autorename, arg.strict_conflict]).toEqual(['add', false, true])
+    expect(text(await account.read('/new.txt'))).toBe('ours')
+  })
+
+  // Dropbox answers add mode's clash with a 409 path/conflict: the file
+  // another writer made first stays, and the write is stale.
+  it('refuses a create another writer beat', async () => {
+    await account.run.answerNext('POST', UPLOAD_ROUTE, 409, {
+      error_summary: 'path/conflict/file/..',
+      error: {},
+    })
     await expect(
       replace(account.accessor(), {
         path: spec('/new.txt'),
         body: ENC.encode('ours'),
         condition: { kind: 'absent' },
       }),
-    ).rejects.toMatchObject({ code: 'ENOTSUP' })
-    expect(await account.run.bodies('POST', UPLOAD_ROUTE)).toEqual([])
+    ).rejects.toMatchObject({ code: 'STALE_WRITE' })
     expect(await account.names()).toEqual([])
   })
 
@@ -145,12 +166,16 @@ describe('dropbox write', () => {
     expect(text(await account.read('/a.txt'))).toBe('later')
   })
 
-  it('closes an already-started body when create-only is unsupported', async () => {
+  // The name is spelled otherwise there, which refuses the write before its
+  // body is read.
+  it('closes an already-started body it refuses', async () => {
     const chunk = new Uint8Array([9])
     let closed = false
+    const pulled: string[] = []
     async function* source(): AsyncGenerator<Uint8Array> {
       try {
         yield await Promise.resolve(chunk)
+        pulled.push('second')
         yield chunk
       } finally {
         closed = true
@@ -158,11 +183,12 @@ describe('dropbox write', () => {
     }
     const body = source()
     await body.next()
+    await account.run.answerNext('POST', METADATA_ROUTE, 200, { '.tag': 'file', name: 'A.txt' })
     await account.run.recordRequests()
     await expect(
-      replace(account.accessor(), { path: spec('/a.txt'), body, condition: { kind: 'absent' } }),
-    ).rejects.toMatchObject({ code: 'ENOTSUP' })
-    expect(closed).toBe(true)
+      replace(account.accessor(), { path: spec('/a.txt'), body, condition: { kind: 'any' } }),
+    ).rejects.toMatchObject({ code: 'ENOENT' })
+    expect([closed, pulled]).toEqual([true, []])
     expect(await account.run.bodies('POST', UPLOAD_ROUTE)).toEqual([])
   })
 

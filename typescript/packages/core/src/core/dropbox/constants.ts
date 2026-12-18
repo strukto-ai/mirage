@@ -44,7 +44,7 @@ export const TAKEN = 'to/conflict'
 export const TAKEN_BY_FOLDER = 'to/conflict/folder'
 
 export const CONDITION_SUPPORT: ConditionSupport = {
-  put: ['match'],
+  put: ['absent', 'match'],
   copy: ['match'],
   delete: ['match'],
 }

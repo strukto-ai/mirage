@@ -186,7 +186,10 @@
         "opfs",
         "s3",
         "s3-prefix",
-        "ssh"
+        "ssh",
+        "dropbox",
+        "dropbox-root",
+        "box"
       ],
       "command": "(cd /data; ( exec > exto.txt; ); ( exec >> extn.txt; ); echo old > extk.txt; ( exec >> extk.txt; ); test -e exto.txt && test -e extn.txt && cat extk.txt)",
       "expect": {
@@ -522,16 +525,13 @@
         "gridfs-prefix",
         "hf",
         "hf-prefix",
-        "dropbox",
-        "dropbox-root",
         "onedrive",
         "sharepoint",
         "sharepoint-prefix",
         "nextcloud",
         "tidb-filesystem",
         "gdrive",
-        "gdrive-folder",
-        "box"
+        "gdrive-folder"
       ],
       "command": "(cd /data; ( exec > exto.txt; ); ( exec >> extn.txt; ); echo append=$?; test ! -e extn.txt && echo absent; echo old > extk.txt; ( exec >> extk.txt; ); test -e exto.txt && cat extk.txt)",
       "expect": {
