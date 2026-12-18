@@ -128,6 +128,28 @@ export function walkBound(
   return found?.walkLimit ?? -1
 }
 
+/**
+ * The files a recursive grep or rg leaves unread on `mount`: the `exclude` of
+ * `command`, resolved as resolveLimit resolves every bound; none when no layer
+ * names it. Mirrors Python's exclude_bound.
+ */
+export function excludeBound(
+  mount: LimitMount,
+  command: string | null = null,
+  workspaceLimits: Readonly<Record<string, Limit>> = {},
+  profileLimits: Readonly<Record<string, Limit>> = {},
+): readonly string[] {
+  const found = resolveLimit(
+    command ?? ALL_COMMANDS,
+    [mount],
+    null,
+    null,
+    workspaceLimits,
+    profileLimits,
+  )
+  return found?.exclude ?? []
+}
+
 /** The owner-wide walk bound, above every handler and backend default. */
 export function configuredWalkBound(
   mount: LimitMount,
@@ -174,6 +196,7 @@ const WIRE_FIELDS: readonly (readonly [
   ['max_bytes', 'maxBytes'],
   ['timeout_seconds', 'timeoutSeconds'],
   ['walk_limit', 'walkLimit'],
+  ['exclude', 'exclude'],
   ['on_exceed', 'onExceed'],
 ]
 
@@ -188,9 +211,24 @@ export function parseCommandLimits(raw: unknown): Record<string, Limit> {
       throw new Error(`command_limits.${name} must be a mapping`)
     const block = value as Record<string, unknown>
     for (const key of Object.keys(block)) {
-      if (!['max_lines', 'max_bytes', 'timeout_seconds', 'walk_limit', 'on_exceed'].includes(key))
+      if (
+        ![
+          'max_lines',
+          'max_bytes',
+          'timeout_seconds',
+          'walk_limit',
+          'exclude',
+          'on_exceed',
+        ].includes(key)
+      )
         throw new Error(`command_limits.${name}: unknown field ${key}`)
     }
+    const exclude = block.exclude
+    if (
+      exclude != null &&
+      (!Array.isArray(exclude) || !exclude.every((glob) => typeof glob === 'string'))
+    )
+      throw new Error(`command_limits.${name}.exclude must be a list of patterns or null`)
     for (const key of ['max_lines', 'max_bytes', 'timeout_seconds', 'walk_limit']) {
       const v = block[key]
       if (v != null && typeof v !== 'number')
@@ -225,7 +263,13 @@ export function commandLimitsToJSON(
       Object.fromEntries(
         WIRE_FIELDS.filter(([, field]) => limit.fieldsSet.has(field)).map(([key, field]) => [
           key,
-          field === 'onExceed' ? limit.onExceed : limit[field],
+          field === 'onExceed'
+            ? limit.onExceed
+            : field === 'exclude'
+              ? limit.exclude === null
+                ? null
+                : [...limit.exclude]
+              : limit[field],
         ]),
       ),
     ]),

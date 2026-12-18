@@ -115,8 +115,8 @@ function walkOf(flags: Record<string, FlagValue> = {}): WalkFilter {
 
 // Which walked files rg searches: a dot file only on request or when a glob
 // or type keeps it, a negated glob outranking a type, nothing past
-// --max-filesize, and a binary extension only under -a, --binary or -uuu.
-// Mirrors test_rg_scan.py's TestWalkFilter.
+// --max-filesize, a binary extension as any file, and nothing its mount's
+// exclude names. Mirrors test_rg_scan.py's TestWalkFilter.
 describe('WalkFilter', () => {
   it('leaves a dot file out unless asked for it', () => {
     expect(walkOf().admitsFile('.hidden', '.hidden', null)).toBe(false)
@@ -150,12 +150,23 @@ describe('WalkFilter', () => {
     ])
   })
 
-  it('walks a binary extension only on request', () => {
-    expect(walkOf().admitsFile('m.gguf', 'm.gguf', null)).toBe(false)
-    expect(walkOf({ text: true }).admitsFile('m.gguf', 'm.gguf', null)).toBe(true)
-    expect(walkOf({ binary: true }).admitsFile('m.gguf', 'm.gguf', null)).toBe(true)
-    expect(walkOf({ unrestricted: 3 }).admitsFile('m.gguf', 'm.gguf', null)).toBe(true)
-    expect(walkOf({ text: true, no_text: true }).admitsFile('m.gguf', 'm.gguf', null)).toBe(false)
+  // ripgrep tells a binary file by its bytes, never by its name.
+  it('walks a binary extension as any file', () => {
+    expect(walkOf().admitsFile('m.gguf', 'm.gguf', null)).toBe(true)
+    expect(walkOf({ text: true, no_text: true }).admitsFile('m.gguf', 'm.gguf', null)).toBe(true)
+  })
+
+  it('leaves out a file its mount excludes', () => {
+    const walk = walkFilter(
+      parseFlags(new FlagView({}, specOf('rg'))),
+      undefined,
+      undefined,
+      (path) => path.endsWith('.gguf'),
+    )
+    expect(walk.admitsFile('m.gguf', 'm.gguf', null, undefined, '/m.gguf')).toBe(false)
+    expect(walk.mayAdmit('m.gguf', 'm.gguf', false, '/m.gguf')).toBe(false)
+    expect(walk.admitsFile('a.txt', 'a.txt', null, undefined, '/a.txt')).toBe(true)
+    expect(walk.mayAdmit('models', 'models', true, '/models.gguf')).toBe(true)
   })
 
   it('may admit all but what no other rule keeps', () => {
@@ -166,8 +177,7 @@ describe('WalkFilter', () => {
     expect(walkOf({ type: ['py'], glob: ['!b.py'] }).mayAdmit('b.py', 'b.py', false)).toBe(false)
     expect(walkOf().mayAdmit('.env', '.env', false)).toBe(true)
     expect(walkOf().admitsFile('.env', '.env', null)).toBe(false)
-    expect(walkOf().mayAdmit('m.gguf', 'm.gguf', false)).toBe(false)
-    expect(walkOf({ binary: true }).mayAdmit('m.gguf', 'm.gguf', false)).toBe(true)
+    expect(walkOf().mayAdmit('m.gguf', 'm.gguf', false)).toBe(true)
     const ignoring = walkFilter(
       parseFlags(new FlagView({}, specOf('rg'))),
       undefined,

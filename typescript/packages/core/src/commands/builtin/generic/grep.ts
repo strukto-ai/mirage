@@ -39,13 +39,12 @@ import type { CommandFnResult, Context } from '../../config.ts'
 import { matcherSyntax, patternWarnings, resolvePattern } from '../grep_pattern.ts'
 import { compiledHints, type SearchBinding } from '../grep_pushdown.ts'
 import { exitCodeFor } from '../grep_scan.ts'
-import { BINARY_EXTENSIONS, getExtension } from '../../../utils/filetype.ts'
 import { nameEnd, type GrepFlags } from '../grep_binary.ts'
 import { openGrep, streamConfig, streamInput } from '../grep_stream.ts'
 import { OutputStream } from '../../../io/stream.ts'
 import type { OpenStream } from '../../../rs/stream.ts'
 import type { LineRegex } from '../../../rs/regex.ts'
-import { fileAdmitted, dirAdmitted, parseFileGlobs } from '../grep_select.ts'
+import { excludedBy, fileAdmitted, dirAdmitted, parseFileGlobs } from '../grep_select.ts'
 import { resolveSource } from '../utils/stream.ts'
 import { SharedInput } from '../../../io/async_line_iterator.ts'
 import { UsageError } from '../../errors.ts'
@@ -373,6 +372,7 @@ export async function grepGeneric(
     }
   }
   const mounts = mountsOf(ctx)
+  const excluded = excludedBy(mounts)
   const rd = mountParentReaddir((p: string) => readdir(toPathspec(p)), mounts, mountRoot(ctx))
   const st = mountParentStat((p: string) => stat(toPathspec(p)), mounts)
   // The walk meets links as entries: -r leaves them, -R reads what each one
@@ -484,7 +484,7 @@ export async function grepGeneric(
     }
     if (walked && info.type !== FileType.FILE) return
     if (!searchTargetAdmitted(f, p, info)) return
-    if (walked && !f.filters.text && BINARY_EXTENSIONS.has(getExtension(p.virtual) ?? '')) return
+    if (walked && excluded?.(p.virtual) === true) return
     if (guarded && writes(p)) {
       warn(`grep: ${p.rawPath}: input file is also the output`)
       return

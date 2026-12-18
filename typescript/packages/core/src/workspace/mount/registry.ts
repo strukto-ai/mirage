@@ -930,6 +930,7 @@ export class MountRegistry {
         visible: (sessionId: string | null) => mount.visible === null || mount.visible(sessionId),
         calls: mount.calls,
         searchable: vfs.searchable,
+        unsearchable: vfs.unsearchable,
         walkLimit: vfs.walkLimit,
         searchLimit: vfs.searchLimit,
         concurrentReads: Math.max(1, vfs.concurrentReads),

@@ -18,7 +18,6 @@ import { fsStrerror, isWalkError } from '../../errors/fs.ts'
 import { classify } from '../../errors/classify.ts'
 import { posixErrno } from '../../errors/posix.ts'
 import { gnuBasename, respellOne } from '../../utils/path.ts'
-import { BINARY_EXTENSIONS, getExtension } from '../../utils/filetype.ts'
 import type { FileTypes } from './rg_filetypes.ts'
 import {
   type DirRules,
@@ -43,9 +42,9 @@ const logger = getLogger('mirage.commands.builtin.rg_scan')
  * order: a `-g` glob decides first and outranks everything after it, then
  * `-t`/`-T`, and a dot entry is left out unless a glob or a `-t` type kept
  * it or `--hidden` is on. A file is also left out past `--max-filesize`,
- * and for a binary extension unless `-a`/`--binary` asked for it. A name on
- * the line is never filtered: only walked entries are. `maxDepth` is the
- * deepest entry kept (1 is the operand's own children).
+ * and when its mount's `exclude` names it. A name on the line is never
+ * filtered: only walked entries are. `maxDepth` is the deepest entry kept
+ * (1 is the operand's own children).
  */
 export class WalkFilter {
   constructor(
@@ -54,9 +53,10 @@ export class WalkFilter {
     readonly hidden: boolean,
     readonly maxDepth: number | null,
     readonly maxFilesize: number | null,
-    readonly binary: boolean,
     // --ignore-file's rules, applied after the -g globs and before -t types.
     readonly ignores: IgnoreRules = new IgnoreRules(),
+    // Whether a walked file's mount leaves it unread, by its virtual path.
+    readonly excluded: ((path: string) => boolean) | null = null,
   ) {}
 
   // Whether a walked entry is kept (a directory: descended). `candidate`
@@ -82,26 +82,32 @@ export class WalkFilter {
   // Whether the walk can keep an entry, whatever the ignore files,
   // --ignore-file's rules, the dot rule and --max-filesize say of it: false
   // only for an entry a `-g` glob drops, a file whose types leave it out, or
-  // a binary-extension file the walk skips.
-  mayAdmit(candidate: string, name: string, isDir: boolean): boolean {
+  // a file its mount's `exclude` names (`path`, its virtual path).
+  mayAdmit(candidate: string, name: string, isDir: boolean, path?: string): boolean {
     const verdict = this.overrides.verdict(candidate, isDir)
     if (verdict === Verdict.IGNORE) return false
     if (isDir) return true
     if (verdict === Verdict.NONE && this.types.verdict(name, false) === Verdict.IGNORE) return false
-    return this.binary || !BINARY_EXTENSIONS.has(getExtension(name) ?? '')
+    return !this.excludes(path)
   }
 
-  // Whether a walked file is searched, its stat read when the walk has one.
+  // Whether a walked file is searched, its stat read when the walk has one;
+  // `path` is its virtual path, which `excluded` reads.
   admitsFile(
     candidate: string,
     name: string,
     stat: FileStat | null,
     files = Verdict.NONE,
+    path?: string,
   ): boolean {
     if (!this.admits(candidate, name, false, files)) return false
     const size = stat?.size ?? null
     if (this.maxFilesize !== null && size !== null && size > this.maxFilesize) return false
-    return this.binary || !BINARY_EXTENSIONS.has(getExtension(name) ?? '')
+    return !this.excludes(path)
+  }
+
+  private excludes(path: string | undefined): boolean {
+    return path !== undefined && this.excluded?.(path) === true
   }
 }
 
@@ -502,7 +508,10 @@ class Walker {
             logical,
           )
         }
-      } else if (s.type === FileType.FILE && this.walk.admitsFile(candidate, name, s, files)) {
+      } else if (
+        s.type === FileType.FILE &&
+        this.walk.admitsFile(candidate, name, s, files, child)
+      ) {
         yield {
           virtual: child,
           shown,
@@ -568,7 +577,10 @@ class Walker {
           ruled,
         )
       }
-    } else if (s.type === FileType.FILE && this.walk.admitsFile(candidate, name, s, files)) {
+    } else if (
+      s.type === FileType.FILE &&
+      this.walk.admitsFile(candidate, name, s, files, target)
+    ) {
       yield {
         virtual: target,
         shown,

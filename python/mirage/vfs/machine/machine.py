@@ -91,6 +91,8 @@ class MachineVFS(BaseVFS):
 
     accessor: MachineAccessor
     name: str = VFSName.MACHINE
+    # Its search greps every file's bytes on the machine.
+    unsearchable: tuple[str, ...] = ()
     # Programs change these files behind Mirage's back.
     caches_reads: bool = False
     index_ttl: float = 0

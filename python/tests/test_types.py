@@ -98,6 +98,27 @@ def test_aggr_all_truncate_stays_truncate():
     assert out.on_exceed is OnExceed.TRUNCATE
 
 
+def test_aggr_joins_every_exclude_pattern_once():
+    a = Limit(exclude=("*.bin", "*.h5"))
+    b = Limit(exclude=("*.h5", "*.npy"))
+    out = Limit.aggr([a, b, Limit(max_lines=3)])
+    assert out is not None
+    assert out.exclude == ("*.bin", "*.h5", "*.npy")
+
+
+def test_a_layer_naming_exclude_replaces_the_layers_below():
+    # The most specific layer naming the field wins, as for every bound,
+    # and an empty list lifts what the layers below it name.
+    command = Limit(exclude=("*.npy",))
+    mount = Limit(exclude=("*.bin",), walk_limit=5)
+    out = Limit.layered([command, mount])
+    assert out is not None
+    assert (out.exclude, out.walk_limit) == (("*.npy",), 5)
+    lifted = Limit.layered([Limit(exclude=()), mount])
+    assert lifted is not None
+    assert lifted.exclude == ()
+
+
 def test_every_field_declares_an_aggr_rule():
     for name, field in Limit.model_fields.items():
         assert any(isinstance(m, Aggr) for m in field.metadata), (

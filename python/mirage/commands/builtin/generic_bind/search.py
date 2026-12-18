@@ -32,7 +32,11 @@ from mirage.commands.builtin.grep_pushdown import (
     SearchInputs,
     SearchLookup,
 )
-from mirage.commands.builtin.grep_select import dir_admitted, file_admitted
+from mirage.commands.builtin.grep_select import (
+    dir_admitted,
+    excluded_by,
+    file_admitted,
+)
 from mirage.commands.builtin.rg_glob import walk_candidate
 from mirage.commands.builtin.rg_search import RgFlags
 from mirage.commands.builtin.types import SearchTerms
@@ -64,7 +68,7 @@ from mirage.types import (
     SearchFilter,
 )
 from mirage.utils.encoding import bom_of
-from mirage.utils.filetype import BINARY_EXTENSIONS, get_extension
+from mirage.utils.filetype import get_extension, name_matches
 from mirage.utils.key_prefix import mount_key
 from mirage.utils.path import (
     CycleError,
@@ -551,16 +555,13 @@ def _index_covers(
     key: str,
     named: set[str],
     globs: tuple[str, ...] | None,
-    terms: SearchTerms,
+    unsearchable: tuple[str, ...],
 ) -> bool:
     """Whether a directory index can rule out this file on a miss."""
     return (
         path.virtual not in named
         and revision_for(path.virtual) is None
-        and not (
-            terms.reads_binary
-            and get_extension(path.virtual) in BINARY_EXTENSIONS
-        )
+        and not name_matches(path.virtual, unsearchable)
         and (globs is None or any(glob_prefix_match(key, g) for g in globs))
     )
 
@@ -569,15 +570,16 @@ def _walk_admits(
     f: GrepFlags | RgFlags,
     paths: list[PathSpec],
     cwd: str,
+    excluded: Callable[[str], bool] | None,
     scope: PathSpec,
 ) -> Callable[[str, bool], bool]:
     """What the walks of the line's operands may search below ``scope``,
     as a test of an entry's path from ``scope`` and whether it is a
     folder. It is false only for an entry no walk reaching it searches
-    or enters, whatever else the walk reads: grep's --include, --exclude,
-    --exclude-dir and binary-extension skip, and rg's ``-g`` globs, types,
-    binary-extension skip and --max-depth, each matched against the entry
-    as the walk of each operand above it spells and counts it. A folder
+    or enters, whatever else the walk reads: grep's --include, --exclude
+    and --exclude-dir, rg's ``-g`` globs, types and --max-depth, each
+    matched against the entry as the walk of each operand above it spells
+    and counts it, and a file its mount's ``exclude`` names. A folder
     holding an operand is always entered, as that operand's walk starts
     inside it.
 
@@ -586,6 +588,8 @@ def _walk_admits(
         paths (list[PathSpec]): the line's operands.
         cwd (str): the session's working directory, which rg's globs
             are matched from.
+        excluded (Callable[[str], bool] | None): whether a walked file's
+            mount leaves it unread, by its virtual path.
         scope (PathSpec): the folder searched.
     """
     # A complete batch can still replace the directory walk at -m0.
@@ -613,11 +617,11 @@ def _walk_admits(
                     f"{root}/{key}"
                 )
             return file_admitted(key, filters) and (
-                filters.text or get_extension(key) not in BINARY_EXTENSIONS
+                excluded is None or not excluded(f"{root}/{key}")
             )
 
         return admits_grep
-    walk = walk_filter(f)
+    walk = walk_filter(f, excluded=excluded)
     depth = f.max_depth
     bases = [
         (p.virtual.rstrip("/") + "/", p.virtual, p.raw_path) for p in paths
@@ -632,6 +636,7 @@ def _walk_admits(
                 walk_candidate(respell_one(child, base, shown), cwd),
                 name,
                 is_dir,
+                child,
             )
             for above, base, shown in bases
             if child.startswith(above)
@@ -744,6 +749,11 @@ async def ruled_out(
         if mounts is not None and mounts.searchable is not None
         else None
     )
+    left_out = (
+        mounts.unsearchable(dirs[0].virtual)
+        if mounts is not None and mounts.unsearchable is not None
+        else ()
+    )
     dispatch = vfs.dispatch
     reader = reader_of(vfs) if crossing else None
 
@@ -754,6 +764,7 @@ async def ruled_out(
         # backend answers them.
         home = served
         searchable = covered
+        unsearchable = left_out
         if crossing and view is not None:
             root = view.root_of(path.virtual)
             if root not in asked:
@@ -764,9 +775,14 @@ async def ruled_out(
                 if view.searchable is not None
                 else None
             )
+            unsearchable = (
+                view.unsearchable(path.virtual)
+                if view.unsearchable is not None
+                else ()
+            )
         key = mount_key(path.virtual, home)
         if key.lower() in found or not _index_covers(
-            path, key, named, searchable, terms
+            path, key, named, searchable, unsearchable
         ):
             return False
         if reader is None:
@@ -945,7 +961,13 @@ async def search_inputs(
             terms,
             prune_scopes=prune_scopes,
             redirected=redirected,
-            admits=partial(_walk_admits, f, paths, ctx.cwd.virtual),
+            admits=partial(
+                _walk_admits,
+                f,
+                paths,
+                ctx.cwd.virtual,
+                excluded_by(mounts),
+            ),
         )
         if grouped and terms is not None
         else {}
@@ -1044,6 +1066,11 @@ async def search_inputs(
         if batches and mounts is not None and mounts.searchable is not None
         else None
     )
+    left_out = (
+        mounts.unsearchable(dirs[0].virtual)
+        if batches and mounts is not None and mounts.unsearchable is not None
+        else ()
+    )
     home = mount_root(ctx)
     writes = own_output(ctx)
     scopes_by_depth = [
@@ -1089,7 +1116,7 @@ async def search_inputs(
                 return await batch.read(path)
             key = mount_key(path.virtual, home)
             if (
-                _index_covers(path, key, named, covered, terms)
+                _index_covers(path, key, named, covered, left_out)
                 and batch.candidates_current(path)
                 and not await files.is_warm(path)
                 and batch.candidates_current(path)

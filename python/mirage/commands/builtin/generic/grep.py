@@ -25,6 +25,7 @@ from mirage.commands.builtin.grep_scan import exit_code_for
 from mirage.commands.builtin.grep_select import (
     WalkFilters,
     dir_admitted,
+    excluded_by,
     file_admitted,
     parse_file_globs,
 )
@@ -74,7 +75,6 @@ from mirage.types import (
     PathSpec,
     PolymorphicReadFn,
 )
-from mirage.utils.filetype import BINARY_EXTENSIONS, get_extension
 from mirage.utils.path import respell_one
 from mirage.view.namespace_view import followed_stat
 
@@ -423,6 +423,7 @@ async def grep_generic(
         ), io
 
     mounts = mounts_of(ctx)
+    excluded = excluded_by(mounts)
     rd = mount_parent_readdir(
         lambda path: readdir(to_pathspec(path)), mounts, mount_root(ctx)
     )
@@ -536,11 +537,7 @@ async def grep_generic(
             return
         if walked and info.type != FileType.FILE:
             return
-        if (
-            walked
-            and not f.filters.text
-            and get_extension(p.virtual) in BINARY_EXTENSIONS
-        ):
+        if walked and excluded is not None and excluded(p.virtual):
             return
         if not search_target_admitted(f, p, info):
             return

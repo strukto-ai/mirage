@@ -44,7 +44,8 @@ async def _no_answer(path, query, index=NULL_INDEX):
 class SearchRAM(RAMVFS):
     """A RAM mount whose search answers by substring, counting reads.
 
-    Like a real index it never covers a binary-extension file. ``lines``
+    Like a real index it never covers a binary-extension file, unless
+    ``index_binary``, which also declares it covers every name. ``lines``
     answers as "bytes", "stream" or "decline" (None for every file), or
     is None for no line search; ``upper`` spells hits in another case,
     and ``resource`` adds the ``search`` command's search, which grep and
@@ -57,9 +58,13 @@ class SearchRAM(RAMVFS):
         lines: str | None = "bytes",
         upper: bool = False,
         resource: bool = False,
+        index_binary: bool = False,
     ) -> None:
         super().__init__()
         self.lines, self.upper = lines, upper
+        self.index_binary = index_binary
+        if index_binary:
+            self.unsearchable = ()
         self.reads: list[str] = []
         self.asked: list[tuple[str, bool]] = []
         self.pulled: list[bytes] = []
@@ -83,7 +88,8 @@ class SearchRAM(RAMVFS):
         return [
             mounted_path(path, key.upper() if self.upper else key)
             for key, data in self._store.files.items()
-            if _holds(data, text, ignore_case) and not key.endswith(".bin")
+            if _holds(data, text, ignore_case)
+            and (self.index_binary or not key.endswith(".bin"))
         ]
 
     async def lines_containing(
@@ -234,7 +240,7 @@ def test_a_search_never_changes_what_grep_and_rg_print(line, mount):
     ],
 )
 def test_complete_legacy_index_preserves_the_walk_answer(line, queries, walk):
-    vfs = SearchRAM(lines=None)
+    vfs = SearchRAM(lines=None, index_binary=True)
     vfs.search_covers_tree = True
     listed = []
     original = vfs.read_tree
@@ -250,7 +256,7 @@ def test_complete_legacy_index_preserves_the_walk_answer(line, queries, walk):
 
 
 def test_a_declined_alternative_cannot_hide_an_unindexed_match():
-    vfs = SearchRAM(lines=None)
+    vfs = SearchRAM(lines=None, index_binary=True)
     vfs.search_covers_tree = True
     original = vfs.files_containing
 
@@ -401,24 +407,25 @@ EVERY = "a.txt b.txt c.txt sub/d.txt w.bin z.txt"
     [
         # Only the files holding the text are read; -c and -L still print
         # the rest from the walk. A regex asks the text every match holds.
-        ("grep -rc ada /d", "files", "a.txt sub/d.txt", "ada"),
-        ("rg -lw ada /d", "files", "a.txt sub/d.txt", "ada -w"),
-        ("rg -x bob /d", "files", "b.txt", "bob -w"),
-        ("grep -rE 'conn.*refused' /d", "files", "b.txt", "refused"),
-        ("grep -rP 'conn.*refused' /d", "files", "b.txt", "refused"),
+        ("grep -rc ada /d", "files", "a.txt sub/d.txt w.bin", "ada"),
+        ("rg -lw ada /d", "files", "a.txt sub/d.txt w.bin", "ada -w"),
+        ("rg -x bob /d", "files", "b.txt w.bin", "bob -w"),
+        ("grep -rE 'conn.*refused' /d", "files", "b.txt w.bin", "refused"),
+        ("grep -rP 'conn.*refused' /d", "files", "b.txt w.bin", "refused"),
         # A caseless -P line keeps its literals' hints past a \s.
-        ("grep -riP 'WAS\\s+REFUSED' /d", "files", "b.txt", "refused"),
-        ("rg -iP 'CONN\\s+WA' /d", "files", "b.txt", "conn"),
+        ("grep -riP 'WAS\\s+REFUSED' /d", "files", "b.txt w.bin", "refused"),
+        ("rg -iP 'CONN\\s+WA' /d", "files", "b.txt w.bin", "conn"),
         # --engine auto running the default engine asks what it would.
         (
             "rg --engine auto -w '(?i:ADA)' /d",
             "files",
-            "a.txt sub/d.txt",
+            "a.txt sub/d.txt w.bin",
             "ada -w",
         ),
-        ("rg --engine auto café /d", "files", "", "café"),
-        # -a reads the binary-extension file no search vouches for, and a
-        # named file is read whatever the search said (twice, as GNU does).
+        ("rg --engine auto café /d", "files", "w.bin", "café"),
+        # A file the search leaves out (``unsearchable``) is read whatever
+        # it answered, -a or not, and a named file is read whatever the
+        # search said (twice, as GNU does).
         (
             "grep -ra ada /d",
             "files",
@@ -428,15 +435,15 @@ EVERY = "a.txt b.txt c.txt sub/d.txt w.bin z.txt"
         (
             "grep -r ada /d /d/c.txt",
             "files",
-            "a.txt c.txt c.txt sub/d.txt",
+            "a.txt c.txt c.txt sub/d.txt w.bin",
             "ada",
         ),
-        ("grep -r ada /d", "upper", "a.txt sub/d.txt", "ada"),
-        ("grep -r ada /d", "resource", "a.txt sub/d.txt", "ada"),
+        ("grep -r ada /d", "upper", "a.txt sub/d.txt w.bin", "ada"),
+        ("grep -r ada /d", "resource", "a.txt sub/d.txt w.bin", "ada"),
         # Lines stand in for a file; -n reads a file holding one.
         ("grep -r ada /d", "lines", "", ""),
-        ("grep -rn ada /d", "lines", "a.txt sub/d.txt", ""),
-        ("grep -rn ada /d", "stream", "a.txt sub/d.txt", ""),
+        ("grep -rn ada /d", "lines", "a.txt sub/d.txt w.bin", ""),
+        ("grep -rn ada /d", "stream", "a.txt sub/d.txt w.bin", ""),
         ("grep -r ada /d", "decline", EVERY, ""),
         ("grep -rn ada /d", "decline", EVERY, ""),
         ("grep -rv ada /d", "both", None, ""),
@@ -464,7 +471,7 @@ EVERY = "a.txt b.txt c.txt sub/d.txt w.bin z.txt"
             EVERY,
             "",
         ),
-        ("rg -U ada /d", "lines", "a.txt sub/d.txt", ""),
+        ("rg -U ada /d", "lines", "a.txt sub/d.txt w.bin", ""),
         ("rg --files /d", "both", "", ""),
     ],
 )
@@ -491,7 +498,7 @@ def test_what_a_search_reads_and_asks(line, mount, reads, asked):
                 "d/z.txt",
             ],
         ),
-        (("d/*.txt",), ["d/a.txt", "d/sub/d.txt"]),
+        (("d/*.txt",), ["d/a.txt", "d/sub/d.txt", "d/w.bin"]),
     ],
 )
 def test_a_file_the_search_does_not_cover_is_always_read(searchable, reads):
@@ -511,7 +518,15 @@ def test_a_path_pinned_to_a_revision_is_always_read():
     vfs = SearchRAM(lines=None)
     line = "grep -r ada /d"
     assert _run(vfs, line, pins={"/d/c.txt": "r1"}) == _run(RAMVFS(), line)
-    assert sorted(vfs.reads) == ["d/a.txt", "d/c.txt", "d/sub/d.txt"]
+    # w.bin, a name the search leaves out, is read too, and the read-ahead
+    # takes z.txt after it.
+    assert sorted(vfs.reads) == [
+        "d/a.txt",
+        "d/c.txt",
+        "d/sub/d.txt",
+        "d/w.bin",
+        "d/z.txt",
+    ]
 
 
 async def _grep_after_edit(vfs: RAMVFS) -> tuple[bytes, list[str]]:
@@ -535,8 +550,10 @@ def test_a_cached_file_is_always_read():
     # copy, so a file edited since it was cached is read, not ruled out.
     narrowed, reads = asyncio.run(_grep_after_edit(SearchRAM(lines=None)))
     scanned, _ = asyncio.run(_grep_after_edit(RAMVFS()))
-    assert narrowed == scanned == b"/d/a.txt\n/d/c.txt\n/d/sub/d.txt\n"
-    assert reads == ["d/a.txt", "d/sub/d.txt"]
+    assert (
+        narrowed == scanned == b"/d/a.txt\n/d/c.txt\n/d/sub/d.txt\n/d/w.bin\n"
+    )
+    assert reads == ["d/a.txt", "d/sub/d.txt", "d/w.bin"]
 
 
 def test_a_hidden_path_keeps_the_search_and_loses_its_hits():
@@ -566,13 +583,14 @@ def test_a_deny_rule_on_a_file_keeps_the_search_on(line):
     # The search still narrows under the rule. The refused c.txt holds no
     # match, so the search rules it out, and that answer meets the rule as
     # the read it stands in for: it reports Permission denied, exit 2, as a
-    # full scan does, and only the files holding the text are read.
+    # full scan does, and only the files holding the text are read, with
+    # w.bin, a name the search leaves out.
     vfs, deny = SearchRAM(lines=None), ("/d/c.txt",)
     out, err, code = _run(vfs, line, deny=deny)
     assert (out, err, code) == _run(RAMVFS(), line, deny=deny)
     assert (b"/d/c.txt: Permission denied" in err, code) == (True, 2)
     assert vfs.asked == [("ada", False)]
-    assert sorted(vfs.reads) == ["d/a.txt", "d/sub/d.txt"]
+    assert sorted(vfs.reads) == ["d/a.txt", "d/sub/d.txt", "d/w.bin"]
 
 
 @pytest.mark.parametrize(
@@ -638,9 +656,10 @@ def test_rg_closes_a_streamed_answer_it_stops_inside():
 @pytest.mark.parametrize(
     "limit, out",
     [
-        # The search leaves a.txt and sub/d.txt, the only files read, so a
-        # limit of two lets the walk finish and one stops it at sub/d.txt.
-        (2, None),
+        # The search leaves a.txt and sub/d.txt, and w.bin, a name it leaves
+        # out: the only files read, so a limit of three lets the walk finish
+        # and one stops it at sub/d.txt.
+        (3, None),
         (
             1,
             (
@@ -657,7 +676,7 @@ def test_only_the_files_a_search_leaves_count_to_the_limit(limit, out):
     vfs.walk_limit = limit
     line = "grep -r ada /d"
     assert _run(vfs, line) == (_run(RAMVFS(), line) if out is None else out)
-    assert sorted(vfs.reads) == ["d/a.txt", "d/sub/d.txt"][:limit]
+    assert sorted(vfs.reads) == ["d/a.txt", "d/sub/d.txt", "d/w.bin"][:limit]
 
 
 @pytest.mark.parametrize(

@@ -69,7 +69,7 @@ from mirage.commands.builtin.generic.rg import (
 )
 from mirage.commands.builtin.grep_binary import GrepFlags
 from mirage.commands.builtin.grep_pattern import compile_pattern, pattern_arg
-from mirage.commands.builtin.grep_select import dir_admitted
+from mirage.commands.builtin.grep_select import dir_admitted, excluded_by
 from mirage.commands.builtin.rg_scan import Haystack, walk_error_line
 from mirage.commands.builtin.rg_search import RgFlags, Totals, split_footer
 from mirage.commands.builtin.rg_stream import format_totals, open_rg
@@ -96,7 +96,6 @@ from mirage.rs.regex import LineRegex
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import byte_view, encode_text
 from mirage.types import FileStat, FileType, PathSpec
-from mirage.utils.filetype import BINARY_EXTENSIONS, get_extension
 from mirage.workspace.files import Files
 
 
@@ -123,16 +122,18 @@ class SearchContext:
     operand_origin: OperandOrigin | None = None
 
 
-def _admit_grep(flags: GrepFlags, path: PathSpec, info: FileStat) -> bool:
+def _admit_grep(
+    flags: GrepFlags,
+    path: PathSpec,
+    info: FileStat,
+    excluded: Callable[[str], bool] | None,
+) -> bool:
     if info.type == FileType.DIRECTORY:
         return dir_admitted(path.virtual, flags.filters)
     return (
         info.type == FileType.FILE
         and search_target_admitted(flags, path, info)
-        and (
-            flags.filters.text
-            or get_extension(path.virtual) not in BINARY_EXTENSIONS
-        )
+        and (excluded is None or not excluded(path.virtual))
     )
 
 
@@ -239,17 +240,18 @@ async def run_search(
         for p in paths
     ]
 
-    walk = walk_filter(rg, None, ignores) if rg is not None else None
+    excluded = excluded_by(mount_view(vfs, command=name))
+    walk = walk_filter(rg, None, ignores, excluded) if rg is not None else None
 
     def admit(path: PathSpec, info: FileStat) -> bool:
         if grep is not None:
-            return _admit_grep(grep, path, info)
+            return _admit_grep(grep, path, info, excluded)
         assert walk is not None
         name = path.virtual.rsplit("/", 1)[-1]
         if info.type == FileType.DIRECTORY:
             return walk.admits(path.virtual, name, True)
         return info.type == FileType.FILE and walk.admits_file(
-            path.virtual, name, info
+            path.virtual, name, info, path=path.virtual
         )
 
     async def readdir(virtual: str) -> list[str]:

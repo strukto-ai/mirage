@@ -44,7 +44,7 @@ from mirage.types import (
 )
 from mirage.vfs.call import vfs_call
 from mirage.vfs.capacity import StorageUsage
-from mirage.vfs.constants import WALK_LIMIT
+from mirage.vfs.constants import UNSEARCHABLE, WALK_LIMIT
 from mirage.vfs.secrets import redacted_config_dump
 from mirage.vfs.types import (
     BatchStream,
@@ -216,7 +216,13 @@ class BaseVFS:
     # what is below it); None for every file. grep and rg read any other
     # file whatever the answer, as a full scan would.
     searchable: tuple[str, ...] | None = None
-    # Search covers every ordinary file, including files in nested directories.
+    # The file names its search leaves out, as globs matched against a
+    # file's name: grep and rg read such a file whatever the answer, as a
+    # full scan would. A backend whose search reads every file's bytes
+    # leaves none out.
+    unsearchable: tuple[str, ...] = UNSEARCHABLE
+    # Search covers every ordinary file, binary ones included, and files in
+    # nested directories.
     # Omitted entries have no per-file access failures. With search_files
     # this also promises that skipping other entries preserves traversal
     # order and diagnostics, with no ignore files or repository markers

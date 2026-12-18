@@ -17,6 +17,7 @@ from typing import TypedDict, cast
 from mirage.commands.builtin.grep_pattern import resolve_pattern
 from mirage.commands.builtin.grep_pushdown import SearchBinding, compiled_hints
 from mirage.commands.builtin.grep_scan import exit_code_for
+from mirage.commands.builtin.grep_select import excluded_by
 from mirage.commands.builtin.rg_filetypes import (
     FileTypes,
     TypeChange,
@@ -484,6 +485,7 @@ def walk_filter(
     f: RgFlags,
     types: FileTypes | None = None,
     ignores: IgnoreRules | None = None,
+    excluded: Callable[[str], bool] | None = None,
 ) -> WalkFilter:
     """What the walk keeps, the globs and types compiled.
 
@@ -491,6 +493,8 @@ def walk_filter(
         f (RgFlags): the parsed flags.
         types (FileTypes | None): the type matcher when already built.
         ignores (IgnoreRules | None): --ignore-file's rules, once read.
+        excluded (Callable[[str], bool] | None): whether a walked file's
+            mount leaves it unread, by its virtual path.
 
     Raises:
         UsageError: a glob or a type ripgrep refuses.
@@ -503,8 +507,8 @@ def walk_filter(
         f.hidden,
         f.max_depth,
         f.max_filesize,
-        f.binary,
         ignores if ignores is not None else IgnoreRules(),
+        excluded,
     )
 
 
@@ -746,7 +750,10 @@ async def rg_generic(
     types = FileTypes(f.type_changes, f.type_selections)
     notes: list[str] = []
     walk = walk_filter(
-        f, types, await ignore_rules(fl, dispatch_of(ctx), notes)
+        f,
+        types,
+        await ignore_rules(fl, dispatch_of(ctx), notes),
+        excluded_by(mounts_of(ctx)),
     )
     pat: RgProgram | None = None
     if not f.list_files:

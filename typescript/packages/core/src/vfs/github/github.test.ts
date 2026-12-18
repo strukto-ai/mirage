@@ -216,10 +216,10 @@ async function run(vfs: GitHubVFS | RAMVFS, line: string, limit?: number): Promi
   }
 }
 
-function ram(): RAMVFS {
+function ram(files: Record<string, string> = REPO): RAMVFS {
   const vfs = new RAMVFS()
   const enc = new TextEncoder()
-  for (const [key, data] of Object.entries(REPO)) {
+  for (const [key, data] of Object.entries(files)) {
     const parts = key.split('/')
     for (let depth = 1; depth < parts.length; depth++) {
       vfs.store.dirs.add(`/${parts.slice(0, depth).join('/')}`)
@@ -429,13 +429,13 @@ describe('grep and rg over code search', () => {
     },
   )
 
-  // Code search never indexes a big file, so the answer names it; the walk
-  // skips a binary extension without -a, so it is not a read to cap.
-  it('does not count a binary the walk skips toward the cap', async () => {
+  // Code search never indexes a binary file, so the walk reads each one it
+  // finds, whatever the answer, and counts it toward the cap.
+  it('reads a binary file the walk finds and counts it toward the cap', async () => {
     const weights = { 'w0.bin': REPO['big.txt'] ?? '', 'w1.bin': REPO['big.txt'] ?? '' }
+    const files = { ...REPO, ...weights }
     const line = 'grep -rw import /gh'
-    const got = await onGithub(line, { files: { ...REPO, ...weights }, walkLimit: 3 })
-    expect(got).toEqual(await run(ram(), line))
+    expect(await onGithub(line, { files, walkLimit: 5 })).toEqual(await run(ram(files), line))
     expect(await repo.count('search')).toBe(1)
   })
 

@@ -12,7 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { nameMatches } from '../../utils/filetype.ts'
 import { fnmatch } from '../../utils/fnmatch.ts'
+import type { MountView } from '../../view/types.ts'
 import type { FlagView } from '../spec/flag_view.ts'
 
 /**
@@ -89,4 +91,16 @@ export function dirAdmitted(path: string, filters: WalkFilters): boolean {
   const trimmed = path.endsWith('/') ? path.slice(0, -1) : path
   const base = trimmed.slice(trimmed.lastIndexOf('/') + 1)
   return !filters.excludeDir.some((glob) => fnmatch(base, glob))
+}
+
+/**
+ * A walked file's test against its mount's `exclude`: whether the patterns
+ * the mount names for the command running match the file's name. Null when
+ * no mount names any. Mirrors Python's `excluded_by`.
+ */
+export function excludedBy(
+  mounts: MountView | null | undefined,
+): ((path: string) => boolean) | null {
+  if (mounts?.exclude === undefined) return null
+  return (path) => nameMatches(path, mounts.exclude?.(path) ?? [])
 }

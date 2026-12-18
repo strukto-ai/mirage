@@ -823,13 +823,13 @@ def test_include_filters_an_explicit_operand_in_silence(env):
     assert not result.stderr
 
 
-def test_dash_a_reads_binary_extensions_in_the_walk(env):
+def test_the_walk_reads_binary_extensions_as_any_file(env):
+    # A file's name never keeps the walk from reading it, -a or not; only
+    # its mount's exclude does.
     _seed(env)
     env.create_file("data.parquet", b"score binary\n")
-    without = env.run("grep -r score /data")
-    assert "data.parquet" not in without
-    with_a = env.run("grep -ra score /data")
-    assert "/data/data.parquet:score binary" in with_a
+    assert "/data/data.parquet:score binary" in env.run("grep -r score /data")
+    assert "/data/data.parquet:score binary" in env.run("grep -ra score /data")
 
 
 def test_dash_a_is_accepted_on_an_explicit_operand(env):

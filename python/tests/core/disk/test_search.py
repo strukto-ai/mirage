@@ -223,24 +223,15 @@ def test_a_large_file_reaching_a_nul_before_a_match_is_left_to_the_walk(
 
 
 @pytest.mark.asyncio
-async def test_a_binary_extension_is_a_candidate_unread(tmp_path, monkeypatch):
+async def test_a_binary_extension_is_read_as_any_file(tmp_path):
+    # A file's name never keeps the search from reading it: one holding
+    # the text is a candidate and one without it is not.
     _tree(tmp_path)
-    (tmp_path / "src" / "w.npy").write_bytes(b"x" * 7777)
-    holds = disk_search._holds
-
-    def refusing(
-        fd: int,
-        size: int,
-        literals: list[bytes],
-        ignore_case: bool,
-        keep: int,
-        stop: threading.Event,
-    ) -> tuple[bool, bytes | None]:
-        assert size != 7777, "a binary-extension file was read"
-        return holds(fd, size, literals, ignore_case, keep, stop)
-
-    monkeypatch.setattr(disk_search, "_holds", refusing)
-    assert "/src/w.npy" in (await _named(tmp_path, "NEEDLE") or [])
+    (tmp_path / "src" / "w.npy").write_bytes(b"NEEDLE in an array")
+    (tmp_path / "src" / "x.npy").write_bytes(b"x" * 7777)
+    named = await _named(tmp_path, "NEEDLE") or []
+    assert "/src/w.npy" in named
+    assert "/src/x.npy" not in named
 
 
 def test_a_scan_told_to_stop_answers_nothing(tmp_path):

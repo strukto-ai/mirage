@@ -28,7 +28,6 @@ from mirage.core.disk.utils import (
 )
 from mirage.types import FileEntry, FileSearchQuery, FileStat, PathSpec
 from mirage.utils.dates import wall_ns
-from mirage.utils.filetype import BINARY_EXTENSIONS, get_extension
 from mirage.utils.key_prefix import mounted_path
 
 logger = logging.getLogger(__name__)
@@ -252,8 +251,7 @@ def _scan(
     match, each with its path from that folder, or None when the search
     cannot answer for every file there.
 
-    Every regular file is read but those ``_walk`` leaves unread, those
-    with a binary extension, which the walk reads only under -a, and
+    Every regular file is read but those ``_walk`` leaves unread and
     those the query excludes by name or size. A folder it excludes is
     skipped with its contents. A file left unread, a host
     link the mount shows, and an entry that is neither a regular file
@@ -315,11 +313,7 @@ def _scan(
                 and not query.should_search_file(rel)
             ):
                 continue
-            elif (
-                unread
-                or not entry.is_file(follow_symlinks=False)
-                or get_extension(entry.name) in BINARY_EXTENSIONS
-            ):
+            elif unread or not entry.is_file(follow_symlinks=False):
                 if (
                     not entry.is_symlink()
                     or shown_target(root, host / rel) is not None

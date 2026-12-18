@@ -26,7 +26,6 @@ from mirage.core.github.pushdown import (
 from mirage.core.github.repo import ensure_default_branch, ensure_ref
 from mirage.core.github.tree import ensure_tree
 from mirage.types import PathSpec
-from mirage.utils.filetype import BINARY_EXTENSIONS, get_extension
 from mirage.utils.key_prefix import mount_key, mount_prefix_of, raw_path_of
 
 logger = logging.getLogger(__name__)
@@ -204,11 +203,4 @@ async def files_containing(
     ):
         return None
     narrowed = await narrow_paths(accessor, text, under)
-    if narrowed is None:
-        return None
-    texts = [
-        p
-        for p in narrowed
-        if get_extension(p.virtual) not in BINARY_EXTENSIONS
-    ]
-    return texts or None
+    return narrowed or None

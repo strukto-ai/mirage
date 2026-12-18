@@ -77,6 +77,7 @@ import {
 import { OutputStream, ensureStream } from '../../../io/stream.ts'
 import { STDIN_OPERAND } from '../utils/constants.ts'
 import { type LinkResolver, linkResolver, mountsOf, dispatchOf, mountRoot } from '../utils/links.ts'
+import { excludedBy } from '../grep_select.ts'
 import { formatRecords } from '../utils/output.ts'
 import { isStdin, stdinStream } from '../utils/stream.ts'
 import { concat } from '../../../utils/bytes.ts'
@@ -376,15 +377,20 @@ export function parseFlags(fl: FlagView): RgFlags {
 
 // What the walk keeps, the globs and types compiled; a glob or a type
 // ripgrep refuses throws its words.
-export function walkFilter(f: RgFlags, types?: FileTypes, ignores?: IgnoreRules): WalkFilter {
+export function walkFilter(
+  f: RgFlags,
+  types?: FileTypes,
+  ignores?: IgnoreRules,
+  excluded: ((path: string) => boolean) | null = null,
+): WalkFilter {
   return new WalkFilter(
     new Overrides(f.globs, f.iglobs, f.globCaseInsensitive),
     types ?? new FileTypes(f.typeChanges, f.typeSelections),
     f.hidden,
     f.maxDepth,
     f.maxFilesize,
-    f.binary,
     ignores ?? new IgnoreRules(),
+    excluded,
   )
 }
 
@@ -566,7 +572,12 @@ export async function rgGeneric(
   if (listing !== null) return listing
   const types = new FileTypes(f.typeChanges, f.typeSelections)
   const notes: string[] = []
-  const walk = walkFilter(f, types, await ignoreRules(fl, dispatchOf(ctx), notes))
+  const walk = walkFilter(
+    f,
+    types,
+    await ignoreRules(fl, dispatchOf(ctx), notes),
+    excludedBy(mountsOf(ctx)),
+  )
   let pat: RgProgram | null = null
   if (!f.listFiles) {
     const resolution = await resolvePattern('rg', texts, fl, stream)

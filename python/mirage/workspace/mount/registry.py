@@ -1395,6 +1395,7 @@ class MountRegistry:
                 anchor=m is self._anchor,
                 visible=m.visible,
                 searchable=m.vfs.searchable,
+                unsearchable=m.vfs.unsearchable,
                 walk_limit=m.vfs.walk_limit,
                 search_limit=m.vfs.search_limit,
                 command_limits=m.command_limits,

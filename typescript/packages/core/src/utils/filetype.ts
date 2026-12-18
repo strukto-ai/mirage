@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { ContentType } from '../types.ts'
+import { fnmatchcase } from './fnmatch.ts'
 
 // The rendering hint by extension, what `content_type_for_path` answers for
 // a file whose backend knows nothing better. Mirrors CONTENT_BY_EXTENSION in
@@ -124,38 +125,17 @@ export const COMPOUND_EXTENSIONS: ReadonlySet<string> = new Set([
   '.gmail.json',
 ])
 
-// Extensions a recursive grep skips without reading. Two families, and
-// the second is load-bearing for any remote mount: the columnar formats
-// were here first, and the model-weight formats joined them because a
-// `grep -r` over a Hugging Face model repo otherwise downloads every
-// checkpoint in it to search bytes that cannot contain a text match --
-// 41 GB of transfer for one grep of openai/gpt-oss-20b. GNU has no such
-// list (it sniffs the bytes it has already read off local disk), so this
-// is a deliberate divergence that only costs a network fetch, and `-a`
-// turns it off exactly as GNU's own binary handling does.
-export const BINARY_EXTENSIONS: ReadonlySet<string> = new Set([
-  '.parquet',
-  '.orc',
-  '.feather',
-  '.arrow',
-  '.ipc',
-  '.hdf5',
-  '.h5',
-  '.safetensors',
-  '.gguf',
-  '.ggml',
-  '.bin',
-  '.pt',
-  '.pth',
-  '.ckpt',
-  '.onnx',
-  '.npy',
-  '.npz',
-  '.msgpack',
-  '.tflite',
-  '.pb',
-  '.model',
-])
+/**
+ * Whether a path's file name matches one of `globs`, shell patterns matched
+ * case sensitively against the name alone, as grep's `--exclude` matches a
+ * file it finds below a folder. Mirrors Python's `name_matches`.
+ */
+export function nameMatches(path: string, globs: readonly string[]): boolean {
+  if (globs.length === 0) return false
+  const trimmed = path.replace(/\/+$/, '')
+  const name = trimmed.slice(trimmed.lastIndexOf('/') + 1)
+  return globs.some((glob) => fnmatchcase(name, glob))
+}
 
 /** A path's extension with its dot, a compound one whole. Mirrors Python's `get_extension`. */
 export function getExtension(path: string | null): string | null {

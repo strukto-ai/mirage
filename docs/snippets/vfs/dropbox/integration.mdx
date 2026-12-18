@@ -12,9 +12,10 @@ its 10,000-match limit or returns no results.
 - Dropbox indexes extracted text. It can miss recent edits, Office files,
   PDFs, archives, text near the end of large files and words it splits
   differently (`foo.bar`).
-- `grep -a` (`--binary-files=text`) also checks files with binary extensions
-  such as `.pdf` or `.zip`, even when Dropbox omits them. `grep -I` skips
-  binary files.
+- `grep` and `rg` read every file whose name the index may leave out
+  (columnar data and model weights such as `.parquet` or `.safetensors`),
+  whatever it answers. A mount's [`exclude`](/home/integration/search#exclude)
+  leaves the files it names unread. `grep -I` skips binary files.
 
 To bypass the index, set [`walk_limit`](/home/integration/search#walk_limit)
 to `-1` on `"@all"`. This also removes the walk limit.

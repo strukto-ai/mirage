@@ -16,7 +16,6 @@ import { ensureDefaultBranch, ensureRef } from './repo.ts'
 import { ensureTree } from './tree.ts'
 import type { GitHubAccessor } from '../../accessor/github.ts'
 import { PathSpec } from '../../types.ts'
-import { BINARY_EXTENSIONS, getExtension } from '../../utils/filetype.ts'
 import { mountKey, mountPrefixOf, rawPathOf } from '../../utils/key_prefix.ts'
 import { lstripSlash, stripSlash } from '../../utils/slash.ts'
 import type { GitHubTransport } from './client.ts'
@@ -159,7 +158,5 @@ export async function filesContaining(
     return null
   }
   const narrowed = await narrowPaths(accessor, text, under)
-  if (narrowed === null) return null
-  const texts = narrowed.filter((p) => !BINARY_EXTENSIONS.has(getExtension(p.virtual) ?? ''))
-  return texts.length > 0 ? texts : null
+  return narrowed !== null && narrowed.length > 0 ? narrowed : null
 }

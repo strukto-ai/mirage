@@ -19,7 +19,7 @@ import type { ByteSource } from '../../../io/types.ts'
 import { YieldBudget } from '../../../io/yield_budget.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { bomOf } from '../../../utils/encoding.ts'
-import { BINARY_EXTENSIONS, getExtension } from '../../../utils/filetype.ts'
+import { getExtension, nameMatches } from '../../../utils/filetype.ts'
 import { CycleError, globPrefixMatch, parent, respellOne } from '../../../utils/path.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
@@ -45,7 +45,7 @@ import { OPERAND_CONCURRENCY } from '../constants.ts'
 import type { GrepFlags } from '../grep_binary.ts'
 import { UsageError } from '../../errors.ts'
 import { isImplicitCwd, walkFilter, type RgFlags } from '../generic/rg.ts'
-import { dirAdmitted, fileAdmitted } from '../grep_select.ts'
+import { dirAdmitted, excludedBy, fileAdmitted } from '../grep_select.ts'
 import { walkCandidate } from '../rg_glob.ts'
 import type {
   CompiledHints,
@@ -456,12 +456,12 @@ function indexCovers(
   key: string,
   named: ReadonlySet<string>,
   globs: readonly string[] | null,
-  terms: SearchTerms,
+  unsearchable: readonly string[],
 ): boolean {
   return (
     !named.has(path.virtual) &&
     revisionFor(path.virtual) === null &&
-    !(terms.readsBinary && BINARY_EXTENSIONS.has(getExtension(path.virtual) ?? '')) &&
+    !nameMatches(path.virtual, unsearchable) &&
     (globs === null || globs.some((glob) => globPrefixMatch(key, glob)))
   )
 }
@@ -470,16 +470,17 @@ function indexCovers(
  * What the walks of the line's operands may search below `scope`, as a test
  * of an entry's path from `scope` and whether it is a folder. It is false
  * only for an entry no walk reaching it searches or enters, whatever else the
- * walk reads: grep's --include, --exclude, --exclude-dir and binary-extension
- * skip, and rg's `-g` globs, types, binary-extension skip and --max-depth,
- * each matched against the entry as the walk of each operand above it spells
- * and counts it. A folder holding an operand is always entered, as that
+ * walk reads: grep's --include, --exclude and --exclude-dir, rg's `-g` globs,
+ * types and --max-depth, each matched against the entry as the walk of each
+ * operand above it spells and counts it, and a file its mount's `exclude`
+ * names (`excluded`). A folder holding an operand is always entered, as that
  * operand's walk starts inside it. Mirrors Python's `_walk_admits`.
  */
 function walkAdmits(
   f: GrepFlags | RgFlags,
   paths: readonly PathSpec[],
   cwd: string,
+  excluded: ((path: string) => boolean) | null,
   scope: PathSpec,
 ): SearchFilter {
   // A complete batch still replaces the walk at -m0. Keep directory diagnostics.
@@ -495,10 +496,9 @@ function walkAdmits(
     return (key, isDir) =>
       isDir
         ? dirAdmitted(key, filters) || holdsOperand(`${root}/${key}`)
-        : fileAdmitted(key, filters) &&
-          (filters.text || !BINARY_EXTENSIONS.has(getExtension(key) ?? ''))
+        : fileAdmitted(key, filters) && excluded?.(`${root}/${key}`) !== true
   }
-  const walk = walkFilter(f)
+  const walk = walkFilter(f, undefined, undefined, excluded)
   const depth = f.maxDepth
   const bases = paths.map((p) => [`${rstripSlash(p.virtual)}/`, p.virtual, p.rawPath] as const)
   const admitsRg: SearchFilter = (key, isDir) => {
@@ -511,7 +511,7 @@ function walkAdmits(
           child.startsWith(above) &&
           (depth === null ||
             child.slice(above.length).split('/').length - 1 + Number(isDir) < depth) &&
-          walk.mayAdmit(walkCandidate(respellOne(child, base, shown), cwd), name, isDir),
+          walk.mayAdmit(walkCandidate(respellOne(child, base, shown), cwd), name, isDir, child),
       )
     )
   }
@@ -600,6 +600,7 @@ export async function ruledOut(
   const asked = new Set(crossing ? [...scopes.keys()].map((path) => view?.rootOf(path)) : [])
   const served = mountRoot(ctx)
   const covered = mountsOf(ctx)?.searchable(first.virtual) ?? null
+  const leftOut = mountsOf(ctx)?.unsearchable?.(first.virtual) ?? []
   return async (path) => {
     if (linked(links, path.virtual)) return false
     // A hit and a searchable glob are keyed below the mount, as its backend
@@ -608,7 +609,8 @@ export async function ruledOut(
     if (crossing && !asked.has(root)) return false
     const key = mountKey(path.virtual, root === undefined ? served : rstripSlash(root))
     const searchable = crossing ? (view?.searchable(path.virtual) ?? null) : covered
-    if (found.has(key.toLowerCase()) || !indexCovers(path, key, named, searchable, terms))
+    const unsearchable = crossing ? (view?.unsearchable?.(path.virtual) ?? []) : leftOut
+    if (found.has(key.toLowerCase()) || !indexCovers(path, key, named, searchable, unsearchable))
       return false
     if (reader === null) return !(await files.isWarm(path))
     // Git reads the rendering, which a stored-byte index cannot rule out.
@@ -755,7 +757,7 @@ async function searchInputs(
       ? await searchBatches(files, dirs, links, terms, {
           pruneScopes,
           redirected,
-          admits: (scope) => walkAdmits(f, paths, ctx.cwd.virtual, scope),
+          admits: (scope) => walkAdmits(f, paths, ctx.cwd.virtual, excludedBy(mounts), scope),
         })
       : new Map<string, FileBatch>()
 
@@ -830,12 +832,12 @@ async function searchInputs(
   if (terms === null || legacyListing !== null)
     return inputs(stream, undefined, pruned, refusedOperands)
 
-  const asked = terms
   const dropsMark = rg !== null && rg.encoding !== 'none'
   if (batches.size === 0 && misses === null && !lines)
     return inputs(stream, undefined, undefined, refusedOperands)
 
   const covered = mounts?.searchable(dirs[0]?.virtual ?? first.virtual) ?? null
+  const leftOut = mounts?.unsearchable?.(dirs[0]?.virtual ?? first.virtual) ?? []
   const home = mountRoot(ctx)
   const writes = ownOutput(ctx)
   const scopesByDepth = [...batches]
@@ -867,7 +869,7 @@ async function searchInputs(
       }
       const key = mountKey(path.virtual, home)
       if (
-        indexCovers(path, key, named, covered, asked) &&
+        indexCovers(path, key, named, covered, leftOut) &&
         batch.candidatesCurrent(path) &&
         !(await files.isWarm(path)) &&
         batch.candidatesCurrent(path)

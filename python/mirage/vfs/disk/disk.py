@@ -89,6 +89,7 @@ class DiskVFS(BaseVFS):
     # answers search_files alone: a files_containing asked after a declined
     # search_files would read the same files to decline again.
     search_covers_tree: bool = True
+    unsearchable: tuple[str, ...] = ()
 
     def __init__(
         self,

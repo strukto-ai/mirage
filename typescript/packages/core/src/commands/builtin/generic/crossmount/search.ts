@@ -36,10 +36,9 @@ import {
 import type { GrepFlags } from '../../grep_binary.ts'
 import { patternArg, compilePattern } from '../../grep_pattern.ts'
 import type { LineRegex } from '../../../../rs/regex.ts'
-import { dirAdmitted, fileAdmitted } from '../../grep_select.ts'
+import { dirAdmitted, excludedBy, fileAdmitted } from '../../grep_select.ts'
 import { isStdin } from '../../utils/stream.ts'
 import { IncompatibleSearchGrammar } from '../../../errors.ts'
-import { BINARY_EXTENSIONS, getExtension } from '../../../../utils/filetype.ts'
 import { specOf, type SearchName } from '../../../spec/builtins.ts'
 import { FlagView, flagOccurrences } from '../../../spec/flag_view.ts'
 import type { FlagValue } from '../../../spec/types.ts'
@@ -79,12 +78,17 @@ export interface SearchContext {
   readonly operandOrigin?: OperandOrigin | undefined
 }
 
-function admitGrep(flags: GrepFlags, path: PathSpec, stat: FileStat): boolean {
+function admitGrep(
+  flags: GrepFlags,
+  path: PathSpec,
+  stat: FileStat,
+  excluded: ((path: string) => boolean) | null,
+): boolean {
   if (stat.type === FileType.DIRECTORY) return dirAdmitted(path.virtual, flags.filters)
   return (
     stat.type === FileType.FILE &&
     fileAdmitted(path.virtual, flags.filters) &&
-    (flags.filters.text || !BINARY_EXTENSIONS.has(getExtension(path.virtual) ?? ''))
+    excluded?.(path.virtual) !== true
   )
 }
 
@@ -158,13 +162,17 @@ export async function runSearch(
   // -q stops at the first match, but --stats and --json count every file.
   const stops = quiet && !(rg !== null && (rg.stats === true || rg.json === true))
   const owners = paths.map((p) => mountView(files)?.rootOf(p.virtual))
-  const walk = rg === null ? null : walkFilter(rg, undefined, ignores ?? undefined)
+  const excluded = excludedBy(mountView(files, false, name))
+  const walk = rg === null ? null : walkFilter(rg, undefined, ignores ?? undefined, excluded)
   const admit = (path: PathSpec, stat: FileStat): boolean => {
-    if (grep !== null) return admitGrep(grep, path, stat)
+    if (grep !== null) return admitGrep(grep, path, stat, excluded)
     if (walk === null) throw new Error(`No traversal filter for ${name}`)
     const base = path.virtual.split('/').at(-1) ?? ''
     if (stat.type === FileType.DIRECTORY) return walk.admits(path.virtual, base, true)
-    return stat.type === FileType.FILE && walk.admitsFile(path.virtual, base, stat)
+    return (
+      stat.type === FileType.FILE &&
+      walk.admitsFile(path.virtual, base, stat, undefined, path.virtual)
+    )
   }
   const readdir = async (virtual: string): Promise<string[]> => {
     const [data] = await dispatch('readdir', PathSpec.fromStrPath(virtual))

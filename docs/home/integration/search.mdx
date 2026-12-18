@@ -18,6 +18,13 @@ Query `/notes` once for **either** word. Yield a `FileEntry` with the mounted
 Return `None` (`null`) before streaming if the index is stale or incomplete.
 An empty stream means no matches.
 
+A search index that leaves some files out says so with `unsearchable`: the
+file names, as shell patterns such as `*.parquet`, that a miss in its answer
+cannot rule out. `grep` and `rg` read those files whatever the search
+answers. The default lists binary formats a content index rarely holds
+(columnar data and model weights); a backend whose search reads every
+file's bytes, as SQL, disk, SSH and machine mounts do, sets it empty.
+
 <Accordion title="Run a SQLite search">
   SQLite FTS5 indexes three ASCII notes. Short or non-ASCII terms fall back
   to normal reads. Run `python search.py` or `node search.ts` (Node 24).
@@ -160,9 +167,10 @@ metadata by naming the keyword parameters.
     (`shouldEnterDirectory`) checks whether the walk may enter a directory.
     Both take paths relative to `scope`. The checks account for flags such
     as `--include`, `--exclude`, `--exclude-dir`, `-g`, `--iglob`, `-t`,
-    `-T` and `--max-depth`. When set, `query.max_filesize` (`maxFilesize`)
-    is the largest regular file the walk searches, in bytes. Keep `.git`,
-    `.gitignore`, `.ignore` and `.rgignore` for ignore discovery.
+    `-T` and `--max-depth`, and the mount's [`exclude`](#exclude). When
+    set, `query.max_filesize` (`maxFilesize`) is the largest regular file
+    the walk searches, in bytes. Keep `.git`, `.gitignore`, `.ignore` and
+    `.rgignore` for ignore discovery.
   - Mirage combines patterns from `-e` and `-f` before searching. An empty pattern file adds no patterns.
   - Mirage skips the index for `grep -rv`, `rg --stats` and patterns
     without a safe literal.
@@ -226,6 +234,31 @@ bypasses indexes that can miss results.
 
   Codex [`fs/walk`](/home/agents/codex#exec-server-forward) returns `truncated: true`.
 </Accordion>
+
+## `exclude`
+
+`grep -r` and `rg` read every file they find, as GNU grep and ripgrep do, a
+model checkpoint or a Parquet file included. On a mount where reading such
+files costs too much, name them in `exclude`: shell patterns matched against
+a file's name, as grep's `--exclude` matches the files it finds below a
+folder.
+
+```yaml
+mounts:
+  /models:
+    vfs: hf_models
+    command_limits:
+      "@all":
+        exclude: ["*.safetensors", "*.gguf", "*.bin"]
+```
+
+- Only the files a walk finds are left unread. A file named on the line,
+  `grep import /models/config.json`, is read as usual.
+- Nothing is excluded unless a mount, the workspace or a profile names it.
+  Each entry follows the [limit rules](/home/limits#command-output): the
+  most specific entry that sets `exclude` wins, and `exclude: []` lifts
+  the patterns of the entries below it.
+- `-a` does not change it, as it does not change grep's own `--exclude`.
 
 ### `search_limit`
 

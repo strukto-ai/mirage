@@ -46,6 +46,8 @@ class MountRow:
         searchable (tuple[str, ...] | None): the mount VFS's
             ``searchable`` globs, the files its ``files_containing``
             answers for; None for every file.
+        unsearchable (tuple[str, ...]): the mount VFS's
+            ``unsearchable`` names, which its search leaves out.
         walk_limit (int): the mount VFS's ``walk_limit``, -1
             for no cap.
         search_limit (int | None): backend limit for indexed candidates,
@@ -78,6 +80,7 @@ class MountRow:
     anchor: bool = False
     visible: Callable[[str | None], bool] | None = None
     searchable: tuple[str, ...] | None = None
+    unsearchable: tuple[str, ...] = ()
     walk_limit: int = -1
     search_limit: int | None = None
     command_limits: Mapping[str, Limit] = field(default_factory=dict)

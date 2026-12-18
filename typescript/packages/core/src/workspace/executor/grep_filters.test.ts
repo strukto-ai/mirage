@@ -50,11 +50,14 @@ describe('grep --include/--exclude/--exclude-dir and -a', () => {
 
   it('a later include overrides an earlier exclude', async () => {
     // GNU 3.11 resolves the two kinds by line order, so the reversed
-    // spelling searches what the previous test skipped.
+    // spelling searches what the previous test skipped, and a file no rule
+    // names (data.parquet) is searched, as the first rule is an exclude.
     const ws = makeWs()
     const io = await ws.shell("grep -r --exclude='notes.*' --include='*.tex' score /")
     expect(io.exitCode).toBe(0)
-    expect(stdoutStr(io)).toBe('/notes.tex:score 9\n/sub/inner.tex:score 7\n')
+    expect(stdoutStr(io)).toBe(
+      '/data.parquet:score binary\n/notes.tex:score 9\n/sub/inner.tex:score 7\n',
+    )
   })
 
   it('the same pattern resolves by line order', async () => {
@@ -113,12 +116,12 @@ describe('grep --include/--exclude/--exclude-dir and -a', () => {
     expect(stderrStr(io)).toBe('')
   })
 
-  it('-a reads binary extensions in the walk', async () => {
+  // A file's name never keeps the walk from reading it, -a or not; only its
+  // mount's exclude does.
+  it('reads binary extensions in the walk as any file', async () => {
     const ws = makeWs()
-    const without = await ws.shell('grep -r score /')
-    expect(stdoutStr(without)).not.toContain('data.parquet')
-    const withA = await ws.shell('grep -ra score /')
-    expect(stdoutStr(withA)).toContain('/data.parquet:score binary')
+    expect(stdoutStr(await ws.shell('grep -r score /'))).toContain('/data.parquet:score binary')
+    expect(stdoutStr(await ws.shell('grep -ra score /'))).toContain('/data.parquet:score binary')
   })
 
   it('-a is accepted on an explicit operand', async () => {

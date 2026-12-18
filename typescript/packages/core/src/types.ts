@@ -408,6 +408,13 @@ function tightestWalk(values: (number | null)[]): number | null {
   return present.length > 0 ? -1 : null
 }
 
+/** Every pattern any limit names, each once, in the order they first come. Mirrors Python's `_every_pattern`. */
+function everyPattern(values: (readonly string[] | null)[]): readonly string[] | null {
+  const present = values.filter((v): v is readonly string[] => v !== null)
+  if (present.length === 0) return null
+  return [...new Set(present.flat())]
+}
+
 /**
  * The most any workspace a host serves may set, which no config, profile
  * document or snapshot passes: a value past a ceiling, or one that lifts
@@ -446,7 +453,10 @@ export function underCeiling(
  * discriminant; `aggr` is the composition law (AND to the tightest
  * per bound, ANY on error mode) and `layered` the resolution law (each
  * field from the most specific layer that sets it). `walkLimit` caps the
- * entries one walk lists on a mount, -1 for no cap.
+ * entries one walk lists on a mount, -1 for no cap. `exclude` names the
+ * files a recursive grep or rg leaves unread: shell patterns matched against
+ * a file's name, as grep's `--exclude` matches the files it finds below a
+ * folder.
  */
 export class Limit {
   readonly kind = 'limit' as const
@@ -454,19 +464,21 @@ export class Limit {
   readonly maxLines: number | null
   readonly timeoutSeconds: number | null
   readonly walkLimit: number | null
+  readonly exclude: readonly string[] | null
   /** The fields the limit names, null among them; the rest inherit. Mirrors Python's model_fields_set. */
   readonly fieldsSet: ReadonlySet<keyof NonNullable<ConstructorParameters<typeof Limit>[0]>>
   private readonly exceed: OnExceed | null
 
   constructor(
     init: Partial<
-      Pick<Limit, 'maxBytes' | 'maxLines' | 'timeoutSeconds' | 'walkLimit' | 'onExceed'>
+      Pick<Limit, 'maxBytes' | 'maxLines' | 'timeoutSeconds' | 'walkLimit' | 'exclude' | 'onExceed'>
     > = {},
   ) {
     const maxBytes = init.maxBytes ?? null
     const maxLines = init.maxLines ?? null
     const timeoutSeconds = init.timeoutSeconds ?? null
     const walkLimit = init.walkLimit ?? null
+    const exclude = init.exclude ?? null
     if (maxBytes !== null && (!Number.isInteger(maxBytes) || maxBytes < 0)) {
       throw new TypeError(`maxBytes must be a non-negative integer, got ${String(maxBytes)}`)
     }
@@ -481,10 +493,17 @@ export class Limit {
     if (walkLimit !== null && (!Number.isInteger(walkLimit) || walkLimit < -1)) {
       throw new TypeError(`walkLimit must be an integer of at least -1, got ${String(walkLimit)}`)
     }
+    if (
+      exclude !== null &&
+      (!Array.isArray(exclude) || !exclude.every((glob) => typeof glob === 'string'))
+    ) {
+      throw new TypeError(`exclude must be a list of patterns, got ${String(exclude)}`)
+    }
     this.maxBytes = maxBytes
     this.maxLines = maxLines
     this.timeoutSeconds = timeoutSeconds
     this.walkLimit = walkLimit
+    this.exclude = exclude === null ? null : Object.freeze([...exclude])
     this.exceed = init.onExceed ?? null
     this.fieldsSet = new Set(
       (Object.keys(init) as (keyof NonNullable<ConstructorParameters<typeof Limit>[0]>)[]).filter(
@@ -548,6 +567,7 @@ const LIMIT_FIELDS: readonly (keyof NonNullable<ConstructorParameters<typeof Lim
   'maxLines',
   'timeoutSeconds',
   'walkLimit',
+  'exclude',
   'onExceed',
 ]
 
@@ -566,6 +586,7 @@ const LIMIT_AGGR: {
   maxLines: (present) => minBound(present.map((s) => s.maxLines)),
   timeoutSeconds: (present) => minPositive(present.map((s) => s.timeoutSeconds)),
   walkLimit: (present) => tightestWalk(present.map((s) => s.walkLimit)),
+  exclude: (present) => everyPattern(present.map((s) => s.exclude)),
   onExceed: (present) => preferError(present.map((s) => s.onExceed)),
 }
 

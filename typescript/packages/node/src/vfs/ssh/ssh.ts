@@ -55,6 +55,8 @@ export class SSHVFS extends BaseVFS {
   // file; reads are the same raw bytes.
   override readonly sizesAlwaysKnown: boolean = true
   override readonly indexTtl: number = 60
+  // Its search greps every file's bytes on the host.
+  override readonly unsearchable: readonly string[] = []
   readonly config: SSHConfig
   override readonly accessor: SSHAccessor
 

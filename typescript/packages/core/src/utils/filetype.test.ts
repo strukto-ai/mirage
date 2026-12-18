@@ -27,6 +27,7 @@ import {
   contentTypeForPath,
   getExtension,
   mimeTypeFor,
+  nameMatches,
 } from './filetype.ts'
 
 const FIXTURE = fileURLToPath(
@@ -109,5 +110,16 @@ describe('getExtension', () => {
     [null, null],
   ])('reads %s as %s', (path, extension) => {
     expect(getExtension(path)).toBe(extension)
+  })
+})
+
+// Twin of test_name_matches_reads_the_file_name_alone.
+describe('nameMatches', () => {
+  it('reads the file name alone', () => {
+    expect(nameMatches('/models/m.safetensors', ['*.safetensors'])).toBe(true)
+    expect(nameMatches('a/b/data.parquet/', ['*.parquet'])).toBe(true)
+    expect(nameMatches('/models.bin/readme.md', ['*.bin'])).toBe(false)
+    expect(nameMatches('/a/B.BIN', ['*.bin'])).toBe(false)
+    expect(nameMatches('/a/b.bin', [])).toBe(false)
   })
 })

@@ -43,10 +43,12 @@ interface Mount {
   lines?: 'bytes' | 'stream' | 'decline' | null
   upper?: boolean
   resource?: boolean
+  indexBinary?: boolean
 }
 
 // A RAM mount whose search answers by substring, counting reads. Like a real
-// index it never covers a binary-extension file. Mirrors Python's SearchRAM.
+// index it never covers a binary-extension file, unless `indexBinary`, which
+// also declares it covers every name. Mirrors Python's SearchRAM.
 class SearchRAM extends RAMVFS {
   reads: string[] = []
   asked: [string, boolean][] = []
@@ -59,6 +61,7 @@ class SearchRAM extends RAMVFS {
     if (mount.files === false) Object.assign(this, { filesContaining: undefined })
     if (mount.lines === null) Object.assign(this, { linesContaining: undefined })
     if (mount.resource === true) Object.assign(this, { search: () => Promise.resolve(null) })
+    if (mount.indexBinary === true) Object.assign(this, { unsearchable: [] })
   }
 
   override read(
@@ -79,7 +82,9 @@ class SearchRAM extends RAMVFS {
     this.asked.push([text, opts.wholeWord])
     const found = [...this.store.files]
       .filter(
-        ([key, data]) => holds(DEC.decode(data), text, opts.ignoreCase) && !key.endsWith('.bin'),
+        ([key, data]) =>
+          holds(DEC.decode(data), text, opts.ignoreCase) &&
+          (this.mount.indexBinary === true || !key.endsWith('.bin')),
       )
       .map(([key]) => mountedPath(scope, this.mount.upper === true ? key.toUpperCase() : key))
     return Promise.resolve(found)
@@ -232,7 +237,7 @@ it.each([
 ] as const)(
   'keeps the walk answer with a complete legacy index: %s',
   async (line, queries, walk) => {
-    const vfs = new SearchRAM({ lines: null })
+    const vfs = new SearchRAM({ lines: null, indexBinary: true })
     Object.assign(vfs, { searchCoversTree: true })
     const listed = vi.spyOn(vfs, 'readTree')
     expect(await run(vfs, line)).toEqual(await run(new RAMVFS(), line))
@@ -243,7 +248,7 @@ it.each([
 )
 
 it('does not hide a match when the index declines one alternative', async () => {
-  const vfs = new SearchRAM({ lines: null })
+  const vfs = new SearchRAM({ lines: null, indexBinary: true })
   const original = vfs.filesContaining.bind(vfs)
   Object.assign(vfs, {
     searchCoversTree: true,
@@ -377,22 +382,22 @@ const EVERY = 'a.txt b.txt c.txt sub/d.txt w.bin z.txt'
 
 // Twin of test_what_a_search_reads_and_asks.
 it.each<[string, string, string | null, string]>([
-  ['grep -rc ada /d', 'files', 'a.txt sub/d.txt', 'ada'],
-  ['rg -lw ada /d', 'files', 'a.txt sub/d.txt', 'ada -w'],
-  ['rg -x bob /d', 'files', 'b.txt', 'bob -w'],
-  ["grep -rE 'conn.*refused' /d", 'files', 'b.txt', 'refused'],
-  ["grep -rP 'conn.*refused' /d", 'files', 'b.txt', 'refused'],
-  ["grep -riP 'WAS\\s+REFUSED' /d", 'files', 'b.txt', 'refused'],
-  ["rg -iP 'CONN\\s+WA' /d", 'files', 'b.txt', 'conn'],
-  ["rg --engine auto -w '(?i:ADA)' /d", 'files', 'a.txt sub/d.txt', 'ada -w'],
-  ['rg --engine auto café /d', 'files', '', 'café'],
+  ['grep -rc ada /d', 'files', 'a.txt sub/d.txt w.bin', 'ada'],
+  ['rg -lw ada /d', 'files', 'a.txt sub/d.txt w.bin', 'ada -w'],
+  ['rg -x bob /d', 'files', 'b.txt w.bin', 'bob -w'],
+  ["grep -rE 'conn.*refused' /d", 'files', 'b.txt w.bin', 'refused'],
+  ["grep -rP 'conn.*refused' /d", 'files', 'b.txt w.bin', 'refused'],
+  ["grep -riP 'WAS\\s+REFUSED' /d", 'files', 'b.txt w.bin', 'refused'],
+  ["rg -iP 'CONN\\s+WA' /d", 'files', 'b.txt w.bin', 'conn'],
+  ["rg --engine auto -w '(?i:ADA)' /d", 'files', 'a.txt sub/d.txt w.bin', 'ada -w'],
+  ['rg --engine auto café /d', 'files', 'w.bin', 'café'],
   ['grep -ra ada /d', 'files', 'a.txt sub/d.txt w.bin', 'ada'],
-  ['grep -r ada /d /d/c.txt', 'files', 'a.txt c.txt c.txt sub/d.txt', 'ada'],
-  ['grep -r ada /d', 'upper', 'a.txt sub/d.txt', 'ada'],
-  ['grep -r ada /d', 'resource', 'a.txt sub/d.txt', 'ada'],
+  ['grep -r ada /d /d/c.txt', 'files', 'a.txt c.txt c.txt sub/d.txt w.bin', 'ada'],
+  ['grep -r ada /d', 'upper', 'a.txt sub/d.txt w.bin', 'ada'],
+  ['grep -r ada /d', 'resource', 'a.txt sub/d.txt w.bin', 'ada'],
   ['grep -r ada /d', 'lines', '', ''],
-  ['grep -rn ada /d', 'lines', 'a.txt sub/d.txt', ''],
-  ['grep -rn ada /d', 'stream', 'a.txt sub/d.txt', ''],
+  ['grep -rn ada /d', 'lines', 'a.txt sub/d.txt w.bin', ''],
+  ['grep -rn ada /d', 'stream', 'a.txt sub/d.txt w.bin', ''],
   ['grep -r ada /d', 'decline', EVERY, ''],
   ['grep -rn ada /d', 'decline', EVERY, ''],
   ['grep -rv ada /d', 'both', null, ''],
@@ -404,7 +409,7 @@ it.each<[string, string, string | null, string]>([
   ['rg --stats ada /d | grep -v second', 'both', EVERY, ''],
   ['rg -z ada /d', 'both', EVERY, ''],
   ["rg -U 'ada here\\nnothing' /d", 'both', EVERY, ''],
-  ['rg -U ada /d', 'lines', 'a.txt sub/d.txt', ''],
+  ['rg -U ada /d', 'lines', 'a.txt sub/d.txt w.bin', ''],
   ['rg -q --files-without-match ada /d', 'files', null, 'ada'],
   ['rg --files /d', 'both', '', ''],
 ])('%s (%s) reads and asks what it should', async (line, mount, reads, asked) => {
@@ -423,7 +428,7 @@ it.each<[string, string, string | null, string]>([
 // Where every text file is read, the read-ahead reads w.bin with them.
 it.each([
   [['d/sub'], ['d/a.txt', 'd/b.txt', 'd/c.txt', 'd/sub/d.txt', 'd/w.bin', 'd/z.txt']],
-  [['d/*.txt'], ['d/a.txt', 'd/sub/d.txt']],
+  [['d/*.txt'], ['d/a.txt', 'd/sub/d.txt', 'd/w.bin']],
 ])('always reads a file outside searchable %j', async (searchable, reads) => {
   const vfs = new SearchRAM({ lines: null })
   Object.assign(vfs, { searchable })
@@ -440,7 +445,9 @@ it('always reads a path pinned to a revision', async () => {
   expect(await run(vfs, line, undefined, { '/d/c.txt': 'r1' })).toEqual(
     await run(new RAMVFS(), line),
   )
-  expect([...vfs.reads].sort()).toEqual(['d/a.txt', 'd/c.txt', 'd/sub/d.txt'])
+  // w.bin, a name the search leaves out, is read too, and the read-ahead
+  // takes z.txt after it.
+  expect([...vfs.reads].sort()).toEqual(['d/a.txt', 'd/c.txt', 'd/sub/d.txt', 'd/w.bin', 'd/z.txt'])
 })
 
 async function grepAfterEdit(vfs: RAMVFS): Promise<[string, string[]]> {
@@ -469,10 +476,10 @@ it('always reads a cached file', async () => {
   const [narrowed, reads] = await grepAfterEdit(new SearchRAM({ lines: null }))
   const [scanned] = await grepAfterEdit(new RAMVFS())
   expect([narrowed, scanned]).toEqual([
-    '/d/a.txt\n/d/c.txt\n/d/sub/d.txt\n',
-    '/d/a.txt\n/d/c.txt\n/d/sub/d.txt\n',
+    '/d/a.txt\n/d/c.txt\n/d/sub/d.txt\n/d/w.bin\n',
+    '/d/a.txt\n/d/c.txt\n/d/sub/d.txt\n/d/w.bin\n',
   ])
-  expect(reads).toEqual(['d/a.txt', 'd/sub/d.txt'])
+  expect(reads).toEqual(['d/a.txt', 'd/sub/d.txt', 'd/w.bin'])
 })
 
 // Twin of test_a_hidden_path_is_walked_without_the_search.
@@ -509,7 +516,7 @@ it.each(['grep -r ada /d', 'grep -rc ada /d', 'grep -rl ada /d', 'rg ada /d'])(
     expect([out, err, code]).toEqual(await run(new RAMVFS(), line, undefined, {}, deny))
     expect([err.includes('/d/c.txt: Permission denied'), code]).toEqual([true, 2])
     expect(vfs.asked).toEqual([['ada', false]])
-    expect([...vfs.reads].sort()).toEqual(['d/a.txt', 'd/sub/d.txt'])
+    expect([...vfs.reads].sort()).toEqual(['d/a.txt', 'd/sub/d.txt', 'd/w.bin'])
   },
 )
 
@@ -551,10 +558,10 @@ it('closes a streamed answer rg stops inside', async () => {
 })
 
 // Twin of test_only_the_files_a_search_leaves_count_to_the_limit: the search
-// leaves a.txt and sub/d.txt, the only files read, so a limit of two lets the
-// walk finish and one stops it at sub/d.txt.
+// leaves a.txt and sub/d.txt, and w.bin, a name it leaves out: the only files
+// read, so a limit of three lets the walk finish and one stops it at sub/d.txt.
 it.each<[number, [string, string, number] | null]>([
-  [2, null],
+  [3, null],
   [
     1,
     ['/d/a.txt:ada here\n', 'grep: /d: stopped after 1 files (walk_limit); narrow the path\n', 2],
@@ -564,7 +571,7 @@ it.each<[number, [string, string, number] | null]>([
   vfs.walkLimit = limit
   const line = 'grep -r ada /d'
   expect(await run(vfs, line)).toEqual(out ?? (await run(new RAMVFS(), line)))
-  expect([...vfs.reads].sort()).toEqual(['d/a.txt', 'd/sub/d.txt'].slice(0, limit))
+  expect([...vfs.reads].sort()).toEqual(['d/a.txt', 'd/sub/d.txt', 'd/w.bin'].slice(0, limit))
 })
 
 it.each<[string, string[]]>([

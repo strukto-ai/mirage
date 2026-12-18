@@ -326,24 +326,15 @@ describe('core/disk/search', () => {
     expect(await named(accessor, 'NEEDLE')).toEqual(['/src/large'])
   })
 
-  it('names a binary-extension file unread', async () => {
+  // A file's name never keeps the search from reading it: one holding the
+  // text is a candidate and one without it is not.
+  it('reads a binary-extension file as any file', async () => {
     await tree(root)
-    await writeFile(join(root, 'src', 'w.npy'), 'NEEDLE')
-    const found = await searchFiles(
-      accessor,
-      spec('/src'),
-      query({ texts: ['absent'] }),
-      1 << 20,
-      -1,
-      8,
-    )
-    if (found === null) throw new Error('the grouped search declined')
-    const entries: FileEntry[] = []
-    for await (const entry of found) entries.push(entry)
-    expect(entries.map((entry) => [entry.path.virtual, entry.stat, entry.content])).toEqual([
-      ['/src/w.npy', undefined, undefined],
-      ['/src/wide', expect.anything(), expect.anything()],
-    ])
+    await writeFile(join(root, 'src', 'w.npy'), 'NEEDLE in an array')
+    await writeFile(join(root, 'src', 'x.npy'), 'x'.repeat(7777))
+    const found = await named(accessor, 'NEEDLE')
+    expect(found).toContain('/src/w.npy')
+    expect(found).not.toContain('/src/x.npy')
   })
 
   it('answers nothing once its signal is aborted', async () => {
