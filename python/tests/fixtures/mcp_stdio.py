@@ -42,18 +42,21 @@ app.run("stdio")
 class LocalMachine(MachineHandle, PipeTransportMixin):
     """A machine whose commands run on this host, each one's stdin and
     stdout held open; ``commands`` keeps what it was asked to run and
-    ``stopped`` counts the ones stopped. With ``stalls``, a stop never
-    returns once its command ends, as over an SSH channel whose peer
-    never closes it."""
+    ``stopped`` counts the ones stopped, and ``ended`` is set once one
+    is. With ``held``, a stop waits for that event before it ends its
+    command, as a provider's stop waits before its final kill."""
 
     provider = "local"
 
-    def __init__(self, name: str = "box", stalls: bool = False) -> None:
+    def __init__(
+        self, name: str = "box", held: asyncio.Event | None = None
+    ) -> None:
         super().__init__(name, {"captures": []})
         self.commands: list[str] = []
         self.stopped = 0
         self.connected = False
-        self.stalls = stalls
+        self.held = held
+        self.ended = asyncio.Event()
 
     async def connect(self) -> None:
         self.connected = True
@@ -68,10 +71,11 @@ class LocalMachine(MachineHandle, PipeTransportMixin):
         pipe = await open_program_pipe("/bin/sh", ["-c", command])
 
         async def stop() -> None:
+            if self.held is not None:
+                await self.held.wait()
             await pipe.stop()
             self.stopped += 1
-            if self.stalls:
-                await asyncio.Event().wait()
+            self.ended.set()
 
         return replace(pipe, stop=stop)
 
