@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from mirage import Workspace
+from mirage.config import stdio_command
 from mirage.secrets.config import SecretSource
 from mirage.secrets.sources import resolve_config_secrets, resolve_sources_for
 from mirage.shell.constants import BIN_PREFIX
@@ -81,7 +82,10 @@ def override_tools(override: dict[str, Any] | None) -> dict[str, Any]:
                 "override tool source and expose must be mappings"
             )
         config = dict(entry.get("config", {}))
-        if "mcp" in source:
+        stdio = stdio_command(source)
+        if stdio is not None:
+            config.update(stdio, machine=entry.get("machine"))
+        elif "mcp" in source:
             config["url"] = source["mcp"]
         if "openapi" in source:
             config["spec"] = source["openapi"]

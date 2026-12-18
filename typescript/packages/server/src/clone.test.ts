@@ -160,6 +160,25 @@ describe('cloneWorkspaceWithOverride', () => {
     })
   })
 
+  it('runs an MCP command on its machine', () => {
+    const tools = {
+      box: {
+        source: { mcp: { command: 'npx', args: ['srv'], cwd: '/srv' } },
+        machine: 'sandbox',
+        config: { env: { TOKEN: 't' } },
+      },
+    }
+    expect(overrideTools({ tools })).toEqual({
+      box: {
+        command: 'npx',
+        args: ['srv'],
+        cwd: '/srv',
+        env: { TOKEN: 't' },
+        machine: 'sandbox',
+      },
+    })
+  })
+
   it('keeps the recorded system_time without one', () => {
     expect(overrideSystemTime(null)).toBeUndefined()
     expect(overrideSystemTime({ mounts: {} })).toBeUndefined()
