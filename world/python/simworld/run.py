@@ -309,10 +309,11 @@ class Account:
         body: dict[str, Any] = {"routes": [list(r) for r in routes]}
         if query is not None:
             body["query"] = query
-        armed = await self.call("POST", "/_world/holds", json=body)
+        owner = self.account() if isinstance(self, Run) else self
+        armed = await owner.call("POST", "/_world/holds", json=body)
         hold = f"/_world/holds/{armed['hold']}"
         self.changes.append(
-            asyncio.create_task(self._change_when_held(hold, change, status))
+            asyncio.create_task(owner._change_when_held(hold, change, status))
         )
 
     async def _change_when_held(
@@ -470,7 +471,7 @@ class Run(Account):
                     "multiple accounts, pass account= to world.service()"
                 )
             if not self._seeded:
-                return self
+                return Account(self.url, self._state)
             name = self._seeded[0]
         if not TENANT_RE.fullmatch(name):
             raise ValueError(f"invalid account name: {name!r}")

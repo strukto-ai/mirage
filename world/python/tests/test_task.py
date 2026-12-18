@@ -543,6 +543,29 @@ async def test_a_fault_targets_the_only_seeded_tenant(chat: Path) -> None:
         await world.stop()
 
 
+@pytest.mark.asyncio
+async def test_hold_keeps_its_account_during_a_scoped_reset(
+    chat: Path,
+) -> None:
+    async with World(slack=simworld.Slack(chat, account="eng")) as world:
+        run = world.runs["slack"]
+
+        async def add_account() -> None:
+            await run.reset(world={"accounts": {"ops": chat}})
+
+        await run.before_next([("POST", "/api/chat.postMessage")], add_account)
+        assert await post_message(run.url, "eng") == 200
+        assert (
+            len(
+                await run.account("eng").rows("messages", {"text": "incident"})
+            )
+            == 1
+        )
+        assert not await run.account("ops").rows(
+            "messages", {"text": "incident"}
+        )
+
+
 async def post_message(url: str, tenant: str) -> int:
     """Post through the Slack API as the agent.
 

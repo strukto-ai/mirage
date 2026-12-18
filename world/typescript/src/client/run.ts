@@ -294,11 +294,12 @@ export class Account {
     status?: number,
     query?: string,
   ): Promise<void> {
-    const armed = await this.call<{ hold: number }>('POST', '/_world/holds', {
+    const owner = this instanceof Run ? this.account() : this
+    const armed = await owner.call<{ hold: number }>('POST', '/_world/holds', {
       json: query === undefined ? { routes } : { routes, query },
     })
     const hold = `/_world/holds/${String(armed.hold)}`
-    const changed = this.changeWhenHeld(hold, change, status)
+    const changed = owner.changeWhenHeld(hold, change, status)
     // Handled here so a change that throws is not an unhandled rejection
     // meanwhile; close() throws it.
     changed.catch(() => undefined)
@@ -434,7 +435,7 @@ export class Run extends Account {
       throw new Error('multiple accounts, pass { account } to world.service()')
     }
     const selected = name ?? this.seeded[0]
-    if (selected === undefined) return this
+    if (selected === undefined) return new Account(this.url, this.state)
     checkName('account', selected)
     if (this.seeded.length && !this.seeded.includes(selected))
       throw new Error(`unknown account: ${selected}`)

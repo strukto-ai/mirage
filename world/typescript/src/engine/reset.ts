@@ -162,6 +162,7 @@ export async function applyReset(
       const rows = seedFixture(sql, account?.tables ?? tables, {
         tenant,
         tenantKind: sim.config.tenantKind,
+        sameTenant: account !== undefined,
         ...(sim.seedRoots === undefined ? {} : { roots: sim.seedRoots }),
       })
       await sim.afterRows?.(sql, tenant, {

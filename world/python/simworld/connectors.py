@@ -15,6 +15,7 @@
 import asyncio
 import re
 from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from typing import Any, Protocol
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -127,6 +128,7 @@ class HuggingFace:
         revision (str): branch, tag or commit, resolved once per repository.
         token (str | None): optional Hub access token.
         endpoint (str): Hub origin or a simulator's run URL.
+        timeout_ms (int): deadline in milliseconds for each listing or read.
     """
 
     def __init__(
@@ -135,12 +137,30 @@ class HuggingFace:
         revision: str = "main",
         token: str | None = None,
         endpoint: str = "https://huggingface.co",
+        timeout_ms: int = 300_000,
     ) -> None:
+        if type(timeout_ms) is not int or not 1 <= timeout_ms <= 2_147_483_647:
+            raise ValueError(
+                "timeout_ms must be an integer from 1 to 2147483647"
+            )
+        self._timeout = timeout_ms / 1000
         self._revision = quote(relative_path(revision), safe="")
         self._endpoint = endpoint.rstrip("/")
         self._headers = {"Authorization": f"Bearer {token}"} if token else {}
         self._commits: dict[str, str] = {}
         self._lock = asyncio.Lock()
+
+    @asynccontextmanager
+    async def _session(self) -> AsyncIterator[aiohttp.ClientSession]:
+        async with (
+            asyncio.timeout(self._timeout),
+            aiohttp.ClientSession(
+                headers=self._headers,
+                raise_for_status=_hub_status,
+                timeout=aiohttp.ClientTimeout(total=None),
+            ) as http,
+        ):
+            yield http
 
     async def _commit(self, http: aiohttp.ClientSession, repo: str) -> str:
         async with self._lock:
@@ -189,9 +209,7 @@ class HuggingFace:
     async def keys(self, root: str) -> list[str]:
         """List immediate directories from the pinned commit."""
         repo, prefix = _location(root, "hf://datasets/", 2)
-        async with aiohttp.ClientSession(
-            headers=self._headers, raise_for_status=_hub_status
-        ) as http:
+        async with self._session() as http:
             sha = await self._commit(http, repo)
             return sorted(
                 [
@@ -206,9 +224,7 @@ class HuggingFace:
         """Download only the selected directory from the pinned commit."""
         repo, prefix = _location(root, "hf://datasets/", 2)
         files: dict[str, bytes] = {}
-        async with aiohttp.ClientSession(
-            headers=self._headers, raise_for_status=_hub_status
-        ) as http:
+        async with self._session() as http:
             sha = await self._commit(http, repo)
             base = f"{self._endpoint}/datasets/{repo}/resolve/{sha}"
             async for name in self._entries(
