@@ -575,7 +575,10 @@ it('reads search hits in windows a held read-ahead fits', async () => {
       const batch = await search(ws, '/db')
       for (const name of [...names, 'mx', 'my']) {
         const path = PathSpec.fromStrPath(`/db/${name}`)
-        await expect(batch.read(path)).resolves.toEqual(encode(data.get(path.virtual) ?? ''))
+        const bytes = await batch.read(path)
+        // Compared as text: a deep compare of each byte of the large files
+        // is slow under coverage.
+        expect(bytes === null ? null : new TextDecoder().decode(bytes)).toBe(data.get(path.virtual))
       }
       // No window holds big, so its own read reads it.
       await expect(batch.read(PathSpec.fromStrPath('/db/big'))).resolves.toBeNull()
