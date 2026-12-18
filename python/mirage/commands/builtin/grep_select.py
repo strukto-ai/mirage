@@ -119,16 +119,24 @@ def dir_admitted(path: str, filters: WalkFilters) -> bool:
 def excluded_by(mounts: MountView | None) -> Callable[[str], bool] | None:
     """A walked file's test against its mount's ``exclude``: whether the
     patterns the mount names for the command running match the file's
-    name. None when no mount names any.
+    name. Each mount's patterns are looked up once, by the root serving
+    the file, so a walk pays a lookup a mount rather than a file. None
+    when the mounts carry no ``exclude``.
 
     Args:
         mounts (MountView | None): the command's mounts.
     """
-    lookup = None if mounts is None else mounts.exclude
-    if lookup is None:
+    if mounts is None or mounts.exclude is None:
         return None
+    lookup = mounts.exclude
+    root_of = mounts.root_of
+    known: dict[str, tuple[str, ...]] = {}
 
     def excluded(path: str) -> bool:
-        return name_matches(path, lookup(path))
+        root = root_of(path)
+        globs = known.get(root)
+        if globs is None:
+            globs = known[root] = lookup(path)
+        return bool(globs) and name_matches(path, globs)
 
     return excluded

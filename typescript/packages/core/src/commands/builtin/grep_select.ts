@@ -95,12 +95,23 @@ export function dirAdmitted(path: string, filters: WalkFilters): boolean {
 
 /**
  * A walked file's test against its mount's `exclude`: whether the patterns
- * the mount names for the command running match the file's name. Null when
- * no mount names any. Mirrors Python's `excluded_by`.
+ * the mount names for the command running match the file's name. Each
+ * mount's patterns are looked up once, by the root serving the file, so a
+ * walk pays a lookup a mount rather than a file. Null when the mounts carry
+ * no `exclude`. Mirrors Python's `excluded_by`.
  */
 export function excludedBy(
   mounts: MountView | null | undefined,
 ): ((path: string) => boolean) | null {
   if (mounts?.exclude === undefined) return null
-  return (path) => nameMatches(path, mounts.exclude?.(path) ?? [])
+  const known = new Map<string, readonly string[]>()
+  return (path) => {
+    const root = mounts.rootOf(path)
+    let globs = known.get(root)
+    if (globs === undefined) {
+      globs = mounts.exclude?.(path) ?? []
+      known.set(root, globs)
+    }
+    return globs.length > 0 && nameMatches(path, globs)
+  }
 }
