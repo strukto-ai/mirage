@@ -239,7 +239,7 @@
         "box"
       ],
       "session_profiles": {
-        "skip": {
+        "loop-test": {
           "command_limits": {
             "@all": {
               "exclude": [
@@ -249,7 +249,7 @@
           }
         }
       },
-      "session": "skip",
+      "session": "loop-test",
       "command": "mkdir -p /data/gexa && echo 'score binary' > /data/gexa/d.parquet && echo 'score text' > /data/gexa/t.txt && grep -r score /data/gexa; rg score /data/gexa; grep score /data/gexa/d.parquet; rg score /data/gexa/d.parquet; rm -rf /data/gexa",
       "expect": {
         "exit": 0,
@@ -286,7 +286,7 @@
         "box"
       ],
       "session_profiles": {
-        "greponly": {
+        "loop-test": {
           "command_limits": {
             "grep": {
               "exclude": [
@@ -296,7 +296,7 @@
           }
         }
       },
-      "session": "greponly",
+      "session": "loop-test",
       "command": "mkdir -p /data/gexb && echo 'score binary' > /data/gexb/d.parquet && echo 'score text' > /data/gexb/t.txt && grep -r score /data/gexb; rg score /data/gexb | sort; rm -rf /data/gexb",
       "expect": {
         "exit": 0,
