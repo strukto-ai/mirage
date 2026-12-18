@@ -632,3 +632,41 @@ it.each([
     }
   },
 )
+
+class InFlightStatRAM extends RAMVFS {
+  constructor(private readonly counts: [number, number]) {
+    super()
+  }
+
+  override async stat(path: PathSpec): Promise<FileStat> {
+    this.counts[0] += 1
+    this.counts[1] = Math.max(this.counts[1], this.counts[0])
+    try {
+      // A task turn lets the other operand's stat reach its mount too.
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      return await super.stat(path)
+    } finally {
+      this.counts[0] -= 1
+    }
+  }
+}
+
+// Twin of test_a_search_across_mounts_stats_its_operands_together.
+it('stats the operands of a search across mounts together', async () => {
+  const counts: [number, number] = [0, 0]
+  const ws = new Workspace(
+    { '/a': new InFlightStatRAM(counts), '/b': new InFlightStatRAM(counts) },
+    { mode: MountMode.WRITE },
+  )
+  try {
+    const result = await ws.shell('grep -r needle /a/nope /b/nope')
+    expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+      2,
+      '',
+      'grep: /a/nope: No such file or directory\ngrep: /b/nope: No such file or directory\n',
+    ])
+    expect(counts[1]).toBe(2)
+  } finally {
+    await ws.close()
+  }
+})

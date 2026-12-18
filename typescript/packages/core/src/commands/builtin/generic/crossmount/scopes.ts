@@ -104,7 +104,9 @@ export function crossesOwners(
 
 /** Lazily partition an operand into maximal scopes with one owner.
  * Expand directories that reach mount boundaries or need per-file routing.
- * Listings come through the dispatcher so shadowed entries stay hidden. */
+ * Listings come through the dispatcher so shadowed entries stay hidden.
+ * `known` is what a stat of `path` itself, not following a link, already
+ * answered (the row, or the error it met), so it is not asked again. */
 export async function* ownedScopes(
   path: PathSpec,
   dispatch: DispatchFn,
@@ -117,6 +119,7 @@ export async function* ownedScopes(
   budget?: WalkBudget,
   linkNames?: LinkNames,
   followedRoot?: string,
+  known?: FileStat | Error,
 ): AsyncIterable<OwnedScope> {
   if (path.walkError !== null || isStdin(path)) {
     yield { path, walked }
@@ -132,10 +135,16 @@ export async function* ownedScopes(
     if (resolver !== null) target = resolver.target(target)
     const stopped = budget?.stoppedAt(target) === true
     if (stopped && !crossesOwners(target, vfs, followLinks, budget, linkNames)) return
-    const [info] = await dispatch('stat', path, [], {
-      nofollow: walked || followedRoot === undefined,
-    })
-    let stat = info as FileStat
+    if (known instanceof Error) throw known
+    let stat: FileStat
+    if (known !== undefined && !walked && followedRoot === undefined) {
+      stat = known
+    } else {
+      const [info] = await dispatch('stat', path, [], {
+        nofollow: walked || followedRoot === undefined,
+      })
+      stat = info as FileStat
+    }
     if (resolver !== null && stat.type === FileType.SYMLINK) stat = await resolver.stat(target)
     if (walked && !admit(path, stat)) return
     if (target !== path.virtual) {

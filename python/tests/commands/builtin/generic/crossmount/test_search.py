@@ -706,3 +706,40 @@ async def test_native_grep_with_only_a_backend_limit_stops_before_later_branches
         assert "/a/dir/sub" not in listed
     finally:
         await ws.close()
+
+
+class InFlightStatRAM(RAMVFS):
+    def __init__(self, counts: list[int]) -> None:
+        super().__init__()
+        self.counts = counts
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        self.counts[0] += 1
+        self.counts[1] = max(self.counts[1], self.counts[0])
+        try:
+            await asyncio.sleep(0)
+            return await super().stat(path)
+        finally:
+            self.counts[0] -= 1
+
+
+@pytest.mark.asyncio
+async def test_a_search_across_mounts_stats_its_operands_together():
+    # One running stat and the most at once: the two mounts' missing
+    # folders are checked together, then reported in operand order.
+    counts = [0, 0]
+    ws = Workspace(
+        {"/a": InFlightStatRAM(counts), "/b": InFlightStatRAM(counts)},
+        mode=MountMode.WRITE,
+    )
+    try:
+        result = await ws.shell("grep -r needle /a/nope /b/nope")
+        assert (result.exit_code, result.stdout, result.stderr) == (
+            2,
+            b"",
+            b"grep: /a/nope: No such file or directory\n"
+            b"grep: /b/nope: No such file or directory\n",
+        )
+        assert counts[1] == 2
+    finally:
+        await ws.close()

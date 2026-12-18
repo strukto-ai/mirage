@@ -151,6 +151,7 @@ async def owned_scopes(
     budget: WalkBudget | None = None,
     link_names: LinkNames | None = None,
     followed_root: str | None = None,
+    stat: FileStat | OSError | None = None,
 ) -> AsyncGenerator[OwnedScope, None]:
     """Yield maximal scopes with one owner, without reading file contents.
 
@@ -171,6 +172,9 @@ async def owned_scopes(
         budget (WalkBudget | None): Budget for grep files dispatched separately.
         link_names (LinkNames | None): The invocation's link prefix lookup.
         followed_root (str | None): Effective path under an explicit operand alias.
+        stat (FileStat | OSError | None): what a stat of ``path`` itself,
+            not following a link, already answered, so it is not asked
+            again; None to ask.
     """
     if path.walk_error is not None or is_stdin(path):
         yield OwnedScope(path, walked)
@@ -190,10 +194,15 @@ async def owned_scopes(
             target, vfs, follow_links, budget, link_names
         ):
             return
-        info, _ = await dispatch(
-            "stat", path, nofollow=walked or followed_root is None
-        )
-        info = cast(FileStat, info)
+        if isinstance(stat, OSError):
+            raise stat
+        if stat is not None and not walked and followed_root is None:
+            info = stat
+        else:
+            info, _ = await dispatch(
+                "stat", path, nofollow=walked or followed_root is None
+            )
+            info = cast(FileStat, info)
         if resolver is not None and info.type == FileType.SYMLINK:
             info = await resolver.stat(target)
         if walked and not admit(path, info):
