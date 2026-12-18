@@ -110,7 +110,7 @@ import {
   type Producer,
   ReadPolicy,
   type ReadSpec,
-  type SearchFilter,
+  fileSearchQueryArg,
   type SearchQuery,
   type SetAttrFields,
   WritePolicy,
@@ -242,7 +242,7 @@ function taken(name: string, kwargs: OpKwargs): void {
     write: ['atomic'],
     mkdir: ['parents'],
     truncate: ['no_create'],
-    search_files: ['texts', 'whole_word', 'ignore_case', 'inline_bytes', 'search_budget', 'admits'],
+    search_files: ['inline_bytes', 'search_budget'],
     files_containing: ['whole_word', 'ignore_case'],
     lines_containing: ['ignore_case'],
     before_full_walk: ['files'],
@@ -1156,26 +1156,12 @@ export class MountEntry {
         return [(scope, args, kw) => vfs.search(scope, args[0] as SearchQuery, handedOf(kw))]
       case 'search_files':
         return [
-          (scope, _args, kw) => {
-            const admits = typeof kw.admits === 'function' ? (kw.admits as SearchFilter) : undefined
-            const maxFilesize = admits?.maxFilesize
-            return vfs.searchFiles(
-              scope,
-              {
-                texts: kw.texts as readonly string[],
-                wholeWord: kw.whole_word === true,
-                ignoreCase: kw.ignore_case === true,
-                shouldSearchFile: (key) => admits === undefined || admits(key, false),
-                shouldEnterDirectory: (key) => admits === undefined || admits(key, true),
-                ...(maxFilesize === undefined ? {} : { maxFilesize }),
-              },
-              {
-                inlineBytes: Number(kw.inline_bytes),
-                handed: handedOf(kw),
-                signal: callerSignal(),
-              },
-            )
-          },
+          (scope, args, kw) =>
+            vfs.searchFiles(scope, fileSearchQueryArg(args.length === 1 ? args[0] : undefined), {
+              inlineBytes: Number(kw.inline_bytes),
+              handed: handedOf(kw),
+              signal: callerSignal(),
+            }),
         ]
       case 'files_containing':
         return [

@@ -103,7 +103,9 @@ if TYPE_CHECKING:
         PathSpec,
         ReadPolicy,
         ReadSpec,
+        SearchMode,
         SearchQuery,
+        SearchSyntax,
         VFSName,
         WritePolicy,
     )
@@ -158,6 +160,8 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     "mirage.errors.fs": ("MissingPathError",),
     "mirage.vfs.types": ("FileSearchControls",),
     "mirage.types": (
+        "SearchMode",
+        "SearchSyntax",
         "FileEntry",
         "FileSearchQuery",
         "FileRead",
@@ -248,6 +252,8 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
 }
 
 __all__ = [
+    "SearchMode",
+    "SearchSyntax",
     "ShellExecution",
     "IOConfig",
     "MutationFixture",

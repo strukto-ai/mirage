@@ -28,7 +28,13 @@ import { ensureStream } from '../../../io/stream.ts'
 import { type ByteSource, IOResult } from '../../../io/types.ts'
 import { revisionFor } from '../../../observe/context.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
-import { FileStat, FileType, PathSpec, type SetAttrFields } from '../../../types.ts'
+import {
+  FileStat,
+  FileType,
+  PathSpec,
+  type FileSearchQuery,
+  type SetAttrFields,
+} from '../../../types.ts'
 import { hasAborted, makeAbortError } from '../../../utils/abort.ts'
 import { makeResolveGlob, type ResolveGlobFn } from '../../../utils/glob_walk.ts'
 import { moveReveals } from '../../../utils/hidden.ts'
@@ -154,13 +160,10 @@ export interface CommandFiles {
   /** Grouped candidates for a directory, or null when the mount declines. */
   readonly searchFiles: (
     path: PathSpec,
-    options: {
-      texts: readonly string[]
-      whole_word: boolean
-      ignore_case: boolean
+    query: FileSearchQuery,
+    run: {
       inline_bytes: number
       prune: boolean
-      admits?: (key: string, isDir: boolean) => boolean
     },
   ) => Promise<FileBatch | null>
   /** The lines of `path` that may contain `text`; null when the search cannot answer for this file. */
@@ -1286,10 +1289,14 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
         ignore_case: opts.ignoreCase,
       })) as ByteSource | null,
     searchFiles: guard(
-      async (path: PathSpec, options: Parameters<CommandFiles['searchFiles']>[1]) => {
+      async (
+        path: PathSpec,
+        query: FileSearchQuery,
+        run: Parameters<CommandFiles['searchFiles']>[2],
+      ) => {
         searchBudget ??= new BatchCollector()
-        const batch = (await call('search_files', path, [], {
-          ...options,
+        const batch = (await call('search_files', path, [query], {
+          ...run,
           search_budget: searchBudget,
         })) as FileBatch | null
         searchAnswered ||= batch !== null

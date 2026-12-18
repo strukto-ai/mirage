@@ -28,7 +28,7 @@ from mirage.context import (
     reset_caller,
     set_current_session,
 )
-from mirage.errors.fs import MissingPathError
+from mirage.errors.fs import MissingPathError, enoent
 from mirage.observe.context import RecordingScope
 from mirage.policy import Policy, VfsResultContext
 from mirage.shell.descriptors import FileDescription
@@ -99,12 +99,91 @@ async def search(ws: Workspace, scope: str) -> FileBatch:
     batch, _ = await ws.dispatch(
         "search_files",
         PathSpec.from_str_path(scope),
-        texts=("apple",),
+        query=FileSearchQuery(("apple",), False, False),
         inline_bytes=1024,
         prune=True,
     )
     assert isinstance(batch, FileBatch)
     return batch
+
+
+@pytest.mark.asyncio
+async def test_search_rejects_invalid_queries_before_calling_the_backend() -> (
+    None
+):
+    mount = IndexedRAM([])
+    ws = Workspace({"/db": mount})
+    scope = PathSpec.from_str_path("/db")
+    error = r"^search_files\(\) needs a FileSearchQuery$"
+    try:
+        for kwargs in (
+            {},
+            {"query": None},
+            {"query": 17},
+            {"query": {"texts": ("apple",)}},
+        ):
+            with pytest.raises(TypeError, match=error):
+                await ws.dispatch("search_files", scope, **kwargs)
+        query = FileSearchQuery(("apple",), False, False)
+        with pytest.raises(TypeError, match=error):
+            await ws._registry.mount_for("/db").call(
+                "search_files", scope, query, query=query
+            )
+        assert mount.searches == 0
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_retry_reuses_the_query_and_builds_new_controls() -> None:
+    attempts: list[tuple[FileSearchQuery, FileSearchControls]] = []
+
+    class RetrySearch(IndexedRAM):
+        index_ttl = 60
+
+        async def search_files(
+            self,
+            scope: PathSpec,
+            query: FileSearchQuery,
+            *,
+            controls: FileSearchControls,
+            entry: FileStat | None = None,
+        ) -> AsyncIterator[FileEntry]:
+            assert entry is not None and entry.name == "scope"
+            attempts.append((query, controls))
+            if len(attempts) == 1:
+                raise enoent(scope)
+            return await super().search_files(scope, query, controls=controls)
+
+    mount = RetrySearch([hit("/db/scope/a", "scope/a")])
+    ws = Workspace({"/db": (mount, MountMode.WRITE)}, max_memory=1024)
+    scope = PathSpec.from_str_path("/db/scope")
+    query = FileSearchQuery(("apple",), False, False)
+
+    async def dispatch_search() -> None:
+        batch, _ = await ws.dispatch(
+            "search_files", scope, query=query, inline_bytes=1024
+        )
+        assert isinstance(batch, FileBatch) and batch.paths == {"/db/scope/a"}
+
+    try:
+        await ws.vfs.mkdir(scope)
+        await dispatch_search()
+        await ws.vfs.write(PathSpec.from_str_path("/db/held"), bytes(64))
+        await dispatch_search()
+        (
+            (first, first_controls),
+            (second, second_controls),
+            (third, third_controls),
+        ) = attempts
+        assert first is second is third is query
+        assert first_controls is not second_controls
+        assert (
+            first_controls.inline_bytes == second_controls.inline_bytes == 1024
+        )
+        assert third_controls.inline_bytes == 960
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio
@@ -563,7 +642,11 @@ async def test_batch_declines_or_raises() -> None:
     try:
         path = PathSpec.from_str_path("/other/a")
         assert (await ws.dispatch("read_many", path))[0] is None
-        result, _ = await ws.dispatch("search_files", path, texts=("apple",))
+        result, _ = await ws.dispatch(
+            "search_files",
+            path,
+            query=FileSearchQuery(("apple",), False, False),
+        )
         assert result is None
         with pytest.raises(ValueError, match="invalid batch"):
             await ws.dispatch("read_many", PathSpec.from_str_path("/db/bad"))

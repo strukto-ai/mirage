@@ -173,6 +173,8 @@ pub(crate) struct Program {
     cr_selects: bool,
     record_context: bool,
     pub(crate) required_terms: Option<SearchHints>,
+    /// None when the default matcher did not compile an expression.
+    pub(crate) outer_ignore_case: Option<bool>,
 }
 
 impl Program {
@@ -189,6 +191,7 @@ impl Program {
                 pcre: None,
                 pcre_groups: 0,
                 required_terms: None,
+                outer_ignore_case: None,
                 multiline: false,
                 cr_selects: false,
                 record_context: false,
@@ -237,6 +240,7 @@ impl Program {
             reverse,
             non_matching_bytes: non_matching,
             lookup_terms: required_terms,
+            outer_ignore_case,
             literal_filters: filters,
         } = builder.build_nfa(patterns, captures).map_err(|err| {
             let mut message = err.to_string();
@@ -304,6 +308,7 @@ impl Program {
                 && options.null_data
                 && non_matching.contains(terminator)
                 && !non_matching.contains(b'\n'),
+            outer_ignore_case: Some(outer_ignore_case),
             required_terms: required_terms.map(|(texts, whole_word, ignore_case)| SearchHints {
                 texts,
                 whole_word,
@@ -388,6 +393,7 @@ impl Program {
             cr_selects: false,
             record_context,
             required_terms,
+            outer_ignore_case: None,
         })
     }
 

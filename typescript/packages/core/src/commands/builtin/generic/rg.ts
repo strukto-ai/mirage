@@ -40,8 +40,8 @@ import { FlagView, flagOccurrences } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { decodeText, encodeText, textView } from '../../../shell/bytes.ts'
 import { scanned } from '../../../rs/scan.ts'
-import { resolvePattern } from '../grep_pattern.ts'
-import { compiledHints, type SearchBinding } from '../grep_pushdown.ts'
+import { inlinePatterns, resolvePattern } from '../grep_pattern.ts'
+import { compiledHints, rgOriginals, type SearchBinding } from '../grep_pushdown.ts'
 import { exitCodeFor } from '../grep_scan.ts'
 import { FileTypes, typeListing, type TypeChange, type TypeSelection } from '../rg_filetypes.ts'
 import {
@@ -579,6 +579,10 @@ export async function rgGeneric(
     excludedBy(mountsOf(ctx)),
   )
   let pat: RgProgram | null = null
+  const inline =
+    !f.listFiles && binding?.lookup === 'grouped' && canUseIndex(f) && !f.invert
+      ? inlinePatterns(texts, fl)
+      : null
   if (!f.listFiles) {
     const resolution = await resolvePattern('rg', texts, fl, stream)
     if (resolution.error !== null) {
@@ -597,7 +601,8 @@ export async function rgGeneric(
         fl.asPaths('file').length === 0
           ? compiledHints(pat.stream)
           : null
-      const inputs = await binding.inputs(f, hints, null)
+      const originals = rgOriginals(inline, f, hints?.outer_ignore_case ?? null)
+      const inputs = await binding.inputs(f, hints, null, originals)
       read = inputs.read
       readdir = inputs.readdir
       stat = inputs.stat

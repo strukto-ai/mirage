@@ -19,7 +19,7 @@ import { Stage, StagedRoom } from '../../cache/staged/stage.ts'
 import { genericReading } from '../../commands/builtin/generic_bind/factory.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import { bindCaller, currentCaller, setCurrentSession } from '../../context/session_context.ts'
-import { MissingPathError } from '../../errors/fs.ts'
+import { enoent, MissingPathError } from '../../errors/fs.ts'
 import { recordingScope } from '../../observe/context.ts'
 import { FileDescription } from '../../shell/descriptors.ts'
 import {
@@ -27,6 +27,7 @@ import {
   type FileEntry,
   FileEvent,
   type FileRead,
+  type FileSearchQuery,
   FileStat,
   FileType,
   MountMode,
@@ -34,6 +35,7 @@ import {
 } from '../../types.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
+import type { FileSearchControls } from '../../vfs/types.ts'
 import { SessionState } from '../session/session.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { FileBatch } from './search_batch.ts'
@@ -48,7 +50,11 @@ class IndexedRAM extends RAMVFS {
   beforeYield?: () => Promise<void>
   searches = 0
 
-  override searchFiles(): Promise<AsyncIterable<FileEntry> | null> {
+  override searchFiles(
+    _scope: PathSpec,
+    _query: FileSearchQuery,
+    _controls: FileSearchControls,
+  ): Promise<AsyncIterable<FileEntry> | null> {
     this.searches++
     return Promise.resolve(this.candidates())
   }
@@ -60,6 +66,16 @@ class IndexedRAM extends RAMVFS {
 }
 
 const encode = (data: string): Uint8Array => new TextEncoder().encode(data)
+const APPLE_QUERY: FileSearchQuery = Object.freeze({
+  patterns: null,
+  syntax: null,
+  modes: null,
+  texts: ['apple'],
+  wholeWord: false,
+  ignoreCase: false,
+  shouldSearchFile: () => true,
+  shouldEnterDirectory: () => true,
+})
 
 function hit(
   virtual: string,
@@ -81,14 +97,85 @@ function hit(
 }
 
 async function search(ws: Workspace, scope: string): Promise<FileBatch> {
-  const batch = await ws.dispatch('search_files', scope, [], {
-    texts: ['apple'],
+  const batch = await ws.dispatch('search_files', scope, [APPLE_QUERY], {
     inline_bytes: 1024,
     prune: true,
   })
   if (!(batch instanceof FileBatch)) throw new Error('expected a search batch')
   return batch
 }
+
+it('rejects invalid search queries before calling the backend', async () => {
+  const mount = new IndexedRAM([])
+  const ws = new Workspace({ '/db': mount })
+  try {
+    for (const args of [
+      [],
+      [undefined],
+      [null],
+      [17],
+      [{ shouldSearchFile: () => true, shouldEnterDirectory: () => true }],
+      [{ ...APPLE_QUERY, texts: 17 }],
+      [{ ...APPLE_QUERY, wholeWord: undefined }],
+      [{ ...APPLE_QUERY, patterns: ['apple'] }],
+      [{ ...APPLE_QUERY, patterns: ['apple'], syntax: 'ripgrep', modes: ['word', 'word'] }],
+      [{ ...APPLE_QUERY, shouldSearchFile: true }],
+      [{ ...APPLE_QUERY, shouldEnterDirectory: undefined }],
+      [{ ...APPLE_QUERY, maxFilesize: '1024' }],
+      [APPLE_QUERY, APPLE_QUERY],
+    ]) {
+      await expect(ws.dispatch('search_files', '/db', args)).rejects.toMatchObject({
+        name: 'TypeError',
+        message: 'search_files() needs a FileSearchQuery',
+      })
+    }
+    expect(mount.searches).toBe(0)
+  } finally {
+    await ws.close()
+  }
+})
+
+it('reuses the query and rebuilds controls on a search retry', async () => {
+  const attempts: [FileSearchQuery, FileSearchControls][] = []
+  class RetrySearch extends IndexedRAM {
+    override readonly indexTtl = 60
+    override readonly handed = { searchFiles: ['entry'] } as const
+
+    override searchFiles(
+      scope: PathSpec,
+      query: FileSearchQuery,
+      controls: FileSearchControls,
+    ): Promise<AsyncIterable<FileEntry> | null> {
+      expect(controls.handed?.entry?.name).toBe('scope')
+      attempts.push([query, controls])
+      if (attempts.length === 1) return Promise.reject(enoent(scope))
+      return super.searchFiles(scope, query, controls)
+    }
+  }
+
+  const mount = new RetrySearch([hit('/db/scope/a', 'scope/a')])
+  const ws = new Workspace({ '/db': [mount, MountMode.WRITE] }, { maxMemory: 1024 })
+  const dispatchSearch = async () => {
+    const batch = await ws.dispatch('search_files', '/db/scope', [APPLE_QUERY], {
+      inline_bytes: 1024,
+    })
+    if (!(batch instanceof FileBatch)) throw new Error('expected a search batch')
+    expect(batch.paths).toEqual(new Set(['/db/scope/a']))
+  }
+
+  try {
+    await ws.vfs.mkdir('/db/scope')
+    await dispatchSearch()
+    await ws.vfs.write('/db/held', new Uint8Array(64))
+    await dispatchSearch()
+    expect(attempts).toHaveLength(3)
+    for (const [query] of attempts) expect(query).toBe(APPLE_QUERY)
+    expect(attempts[0]?.[1]).not.toBe(attempts[1]?.[1])
+    expect(attempts.map(([, controls]) => controls.inlineBytes)).toEqual([1024, 1024, 960])
+  } finally {
+    await ws.close()
+  }
+})
 
 it.each([0, 1])('accepts only admitted entries after changes aged %s seconds', async (age) => {
   const clock = new ManualClock()
@@ -503,9 +590,7 @@ it('handles unsupported mounts and surfaces backend bugs', async () => {
   const ws = new Workspace({ '/db': new BatchRAM(), '/other': new RAMVFS() })
   try {
     await expect(ws.dispatch('read_many', '/other/a')).resolves.toBeNull()
-    await expect(
-      ws.dispatch('search_files', '/other/a', [], { texts: ['apple'] }),
-    ).resolves.toBeNull()
+    await expect(ws.dispatch('search_files', '/other/a', [APPLE_QUERY])).resolves.toBeNull()
     await expect(ws.dispatch('read_many', '/db/bad')).rejects.toThrow('invalid batch')
   } finally {
     await ws.close()

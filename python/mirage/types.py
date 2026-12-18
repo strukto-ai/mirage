@@ -1345,29 +1345,41 @@ def word_text(word: "str | PathSpec") -> str:
     return word
 
 
-@dataclass(frozen=True, slots=True)
-class SearchFilter:
-    """A search's path filter with a size limit for walked regular files.
+class SearchSyntax(StrEnum):
+    RIPGREP = "ripgrep"  # rg regex
+    RIPGREP_FIXED = "ripgrep-fixed"  # rg -F
+    GREP_BASIC = "grep-basic"  # grep or grep -G
+    GREP_EXTENDED = "grep-extended"  # grep -E
+    GREP_FIXED = "grep-fixed"  # grep -F
 
-    Args:
-        admits (Callable): whether the walk may search a path or enter a folder.
-        max_filesize (int): largest file the walk searches, in bytes.
-    """
 
-    admits: Callable[[str, bool], bool]
-    max_filesize: int
-
-    def __call__(self, key: str, is_dir: bool) -> bool:
-        return self.admits(key, is_dir)
+class SearchMode(StrEnum):
+    INSENSITIVE = (
+        "insensitive"  # Ignore case after resolving -i and smart case.
+    )
+    WORD = "word"  # Match whole words.
+    LINE = "line"  # Match a whole record.
+    MULTILINE = "multiline"  # Allow matches across records.
+    DOTALL = "dotall"  # Let dot match newlines in multiline mode.
+    BYTES = "bytes"  # Use byte-oriented matching rules.
+    CRLF = "crlf"  # Recognize CRLF record boundaries.
+    NUL_RECORDS = "nul-records"  # Separate records with NUL.
+    TEXT = "text"  # Search binary input as text.
+    BINARY = "binary"  # Apply rg's explicit --binary policy.
+    SKIP_BINARY = "skip-binary"  # Apply grep's binary-without-match policy.
+    NO_BOM = "no-bom"  # Disable rg's automatic BOM handling.
 
 
 @dataclass(frozen=True, slots=True)
 class FileSearchQuery:
     """What to search for and which files are eligible.
 
-    Matching rules, literal hints and file filters belong here. The mount
-    chooses how to find candidates. Always keep ignore files and repository
-    markers. Mirage verifies each candidate.
+    When available, ``patterns`` contains the original arguments in order.
+    ``syntax`` and ``modes`` describe how to match them. All three are None
+    when withheld. An empty modes tuple means the syntax defaults.
+
+    A literal index can decline when ``texts`` is empty. Keep ignore files
+    and repository markers. Mirage verifies each candidate.
 
     Look for any of the literal strings in ``texts``. Pass paths relative
     to the search scope to the file and directory checks. False lets the
@@ -1385,6 +1397,33 @@ class FileSearchQuery:
         default=lambda _key: True
     )
     max_filesize: int | None = None
+    patterns: tuple[str, ...] | None = None
+    syntax: SearchSyntax | None = None
+    modes: tuple[SearchMode, ...] | None = None
+
+    def __post_init__(self) -> None:
+        if not _valid_originals(self):
+            raise ValueError("Supply patterns, syntax and modes together")
+
+
+def _valid_originals(query: FileSearchQuery) -> bool:
+    if query.patterns is query.syntax is query.modes is None:
+        return True
+    return (
+        isinstance(query.patterns, tuple)
+        and bool(query.patterns)
+        and all(isinstance(pattern, str) for pattern in query.patterns)
+        and isinstance(query.syntax, SearchSyntax)
+        and isinstance(query.modes, tuple)
+        and all(isinstance(mode, SearchMode) for mode in query.modes)
+        and query.modes == tuple(sorted(set(query.modes)))
+    )
+
+
+def _file_search_query_arg(value: FileSearchQuery | None) -> FileSearchQuery:
+    if not isinstance(value, FileSearchQuery):
+        raise TypeError("search_files() needs a FileSearchQuery")
+    return value
 
 
 @dataclass(frozen=True, slots=True)

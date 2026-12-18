@@ -17,11 +17,20 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { describe, expect, it, vi } from 'vitest'
 import { StreamModule } from '../../../rs/stream.ts'
 import { enoent } from '../../../errors/fs.ts'
-import { type FileEntry, FileStat, FileType, Limit, type PathSpec } from '../../../types.ts'
+import {
+  type FileEntry,
+  type FileSearchQuery,
+  FileStat,
+  FileType,
+  Limit,
+  type PathSpec,
+  SearchMode,
+  SearchSyntax,
+} from '../../../types.ts'
 import { ManualClock } from '../../../utils/clock.ts'
 import { mountedPath, normalize } from '../../../utils/key_prefix.ts'
 import { BaseVFS } from '../../../vfs/base.ts'
-import type { Handed } from '../../../vfs/types.ts'
+import type { FileSearchControls, Handed } from '../../../vfs/types.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 
 interface Fixture {
@@ -162,7 +171,11 @@ class IndexedSQLiteVFS extends SQLiteVFS {
     { inlineBytes }: Parameters<BaseVFS['searchFiles']>[2],
   ): Promise<AsyncIterable<FileEntry> | null> {
     this.searches.push([scope.virtual, texts, ignoreCase, wholeWord])
-    if (this.options.decline === true || texts.some((text) => text.length < 3)) {
+    if (
+      this.options.decline === true ||
+      texts.length === 0 ||
+      texts.some((text) => text.length < 3)
+    ) {
       return Promise.resolve(null)
     }
     const remaining = Math.min(inlineBytes, this.options.inlineCap ?? inlineBytes)
@@ -401,8 +414,10 @@ describe('grouped search through Workspace.shell', () => {
       expect(result).toEqual([stdout, '', code])
       expect(indexed.legacy).toEqual([])
       if (texts === null) {
-        expect(indexed.searches).toEqual([])
+        const expected = command.includes(' -vl ') ? [] : [['/db', [], false, false]]
+        expect(indexed.searches).toEqual(expected)
         expect(indexed.listings.length).toBeGreaterThan(0)
+        expect(indexed.selects).not.toContain(FIXTURE.rankSql)
       } else {
         expect(indexed.searches).toEqual([['/db', texts, ignoreCase, false]])
         expect(indexed.selects.filter((sql) => sql === FIXTURE.rankSql)).toHaveLength(1)
@@ -731,4 +746,321 @@ describe('file search query', () => {
     expect(kept.every(([key, isDir]) => admits(key, isDir))).toBe(true)
     expect(dropped.some(([key, isDir]) => admits(key, isDir))).toBe(false)
   })
+
+  it('builds one query per distinct scope with shared frozen terms', async () => {
+    const db = new AdmittingSQLiteVFS()
+    const command =
+      "rg -l --max-depth 1 --max-filesize 100 'transcript|needle.zzz' /db /db/child /db/child"
+    expect(await shell(db, command)).toEqual(await shell(new SQLiteVFS(), command))
+    expect(db.searches.map(([scope]) => scope)).toEqual(['/db', '/db/child'])
+    expect(db.queries).toHaveLength(2)
+    const [root, child] = db.queries
+    if (root === undefined || child === undefined) throw new Error('missing file search query')
+    expect(root).not.toBe(child)
+    expect([root.maxFilesize, child.maxFilesize]).toEqual([100, 100])
+    expect(root.shouldSearchFile('child/b')).toBe(true)
+    expect(child.shouldSearchFile('child/b')).toBe(false)
+    expect(root.shouldEnterDirectory('child')).toBe(true)
+    expect(child.shouldEnterDirectory('child')).toBe(false)
+
+    expect(root.texts).toBe(child.texts)
+    expect(root.patterns).toBe(child.patterns)
+    expect(Object.isFrozen(root)).toBe(true)
+    expect(Object.isFrozen(child)).toBe(true)
+    expect(Object.isFrozen(root.texts)).toBe(true)
+  })
+
+  it.each(['grep -rl -m0 transcript /db', 'rg -l -m0 --max-filesize 1 transcript /db'])(
+    'keeps directory checks at max count zero for %s',
+    async (command) => {
+      const db = new AdmittingSQLiteVFS()
+      expect(await shell(db, command)).toEqual(['', '', 1])
+      expect(db.queries).toHaveLength(1)
+      const [query] = db.queries
+      if (query === undefined) throw new Error('missing file search query')
+      expect(query.maxFilesize).toBeUndefined()
+      expect(query.shouldEnterDirectory('child')).toBe(true)
+      expect(query.shouldSearchFile('a')).toBe(false)
+      expect(query.shouldSearchFile('child/b')).toBe(false)
+    },
+  )
+
+  it('lists files without matches for grep -rL -m0', async () => {
+    const command = 'grep -rL -m0 transcript /db'
+    const db = new AdmittingSQLiteVFS()
+    const result = await shell(db, command)
+    expect(result).toEqual(await shell(new SQLiteVFS(), command))
+    expect(result[0].trim().split('\n').sort()).toEqual(['/db/a', '/db/child/b', '/db/other'])
+    expect(db.queries).toEqual([])
+  })
 })
+
+type CandidatePlan = (scope: PathSpec, query: FileSearchQuery) => string[] | null
+
+class PatternSQLiteVFS extends SQLiteVFS {
+  override readonly searchCoversTree = true
+  readonly queries: [string, FileSearchQuery][] = []
+  readonly candidateCounts: (number | null)[] = []
+  bytesInlined = 0
+
+  constructor(
+    private readonly documents: Record<string, string>,
+    private readonly plan?: CandidatePlan,
+    private readonly inline = false,
+  ) {
+    super()
+    this.db.exec('DELETE FROM documents')
+    const insert = this.db.prepare('INSERT INTO documents VALUES (?, ?)')
+    for (const [key, body] of Object.entries(documents)) insert.run(key, body)
+    this.db.exec(FIXTURE.indexSql)
+  }
+
+  override searchFiles(
+    scope: PathSpec,
+    query: FileSearchQuery,
+    controls: FileSearchControls,
+  ): Promise<AsyncIterable<FileEntry> | null> {
+    this.queries.push([scope.virtual, query])
+    const keys = this.plan?.(scope, query) ?? null
+    this.candidateCounts.push(keys?.length ?? null)
+    return Promise.resolve(keys === null ? null : this.entries(scope, keys, controls.inlineBytes))
+  }
+
+  private async *entries(scope: PathSpec, keys: string[], room: number): AsyncIterable<FileEntry> {
+    const encoder = new TextEncoder()
+    for (const key of keys) {
+      const data = encoder.encode(this.documents[key])
+      const inline = this.inline && data.byteLength <= room
+      if (inline) {
+        room -= data.byteLength
+        this.bytesInlined += data.byteLength
+      }
+      yield Promise.resolve({
+        path: mountedPath(scope, '/' + key),
+        stat: fileStat(key, data.byteLength),
+        ...(inline ? { content: data } : {}),
+      })
+    }
+  }
+}
+
+describe('original search patterns', () => {
+  it.each([
+    [
+      'rg -ilw -e foo -e bar -e foo',
+      ['foo', 'bar', 'foo'],
+      SearchSyntax.RIPGREP,
+      [SearchMode.INSENSITIVE, SearchMode.WORD],
+    ],
+    ['rg -lS -e needle -e OTHER', ['needle', 'OTHER'], SearchSyntax.RIPGREP, []],
+    [
+      'rg -lS -e needle -e other',
+      ['needle', 'other'],
+      SearchSyntax.RIPGREP,
+      [SearchMode.INSENSITIVE],
+    ],
+    ["rg -l -e '(?i)other' -e needle", ['(?i)other', 'needle'], SearchSyntax.RIPGREP, []],
+    [
+      "rg -lU --multiline-dotall 'a.b'",
+      ['a.b'],
+      SearchSyntax.RIPGREP,
+      [SearchMode.DOTALL, SearchMode.MULTILINE],
+    ],
+    [
+      "rg -l -E none --crlf '^needle$'",
+      ['^needle$'],
+      SearchSyntax.RIPGREP,
+      [SearchMode.CRLF, SearchMode.NO_BOM],
+    ],
+    ['rg -lxw needle', ['needle'], SearchSyntax.RIPGREP, [SearchMode.WORD]],
+    [
+      'rg -l --no-unicode --binary needle',
+      ['needle'],
+      SearchSyntax.RIPGREP,
+      [SearchMode.BINARY, SearchMode.BYTES],
+    ],
+    ['rg -l --null-data -a needle', ['needle'], SearchSyntax.RIPGREP, [SearchMode.NUL_RECORDS]],
+    ['rg -l --engine auto needle', ['needle'], SearchSyntax.RIPGREP, []],
+    ["rg -lF -e 'needle\n' -e ''", ['needle\n', ''], SearchSyntax.RIPGREP_FIXED, []],
+    ["LC_ALL=C grep -rl 'a+b'", ['a+b'], SearchSyntax.GREP_BASIC, [SearchMode.BYTES]],
+    [
+      "LC_ALL=C grep -rlExw 'a+b'",
+      ['a+b'],
+      SearchSyntax.GREP_EXTENDED,
+      [SearchMode.BYTES, SearchMode.LINE],
+    ],
+    ["LC_ALL=C grep -rlF 'a+b'", ['a+b'], SearchSyntax.GREP_FIXED, [SearchMode.BYTES]],
+    [
+      'LC_ALL=C.UTF-8 grep -rlI needle',
+      ['needle'],
+      SearchSyntax.GREP_BASIC,
+      [SearchMode.SKIP_BINARY],
+    ],
+  ] as const)('names the effective matcher for %s', async (line, patterns, syntax, modes) => {
+    const command = line + ' /db'
+    const db = new PatternSQLiteVFS(FIXTURE.documents)
+    expect(await shell(db, command)).toEqual(await shell(new SQLiteVFS(), command))
+    expect(db.queries).toHaveLength(1)
+    const [scope, query] = db.queries[0] ?? []
+    expect(scope).toBe('/db')
+    expect([query?.patterns, query?.syntax, query?.modes]).toEqual([patterns, syntax, modes])
+    expect(Object.isFrozen(query?.patterns) && Object.isFrozen(query?.modes)).toBe(true)
+  })
+
+  it('keeps inline matches and falls back only for a declined scope without literal hints', async () => {
+    const documents = { a: '123-4567\n', 'child/b': '987-6543\n', other: 'miss\n' }
+    const command = "rg --sort path -l -d 1 '" + DIGIT_PATTERN + "' /db /db/child"
+    const indexed = new PatternSQLiteVFS(
+      documents,
+      (scope, query) => {
+        if (scope.virtual !== '/db/child') return null
+        expect(query.patterns).toEqual([DIGIT_PATTERN])
+        expect(query.texts).toEqual([])
+        return query.shouldSearchFile('b') ? ['child/b'] : []
+      },
+      true,
+    )
+    const walk = new PatternSQLiteVFS(documents)
+    const result = await shell(indexed, command)
+    expect(result).toEqual(await shell(walk, command))
+    expect(result).toEqual(['/db/a\n/db/child/b\n', '', 0])
+    expect(indexed.queries.map(([scope]) => scope)).toEqual(['/db', '/db/child'])
+    const root = indexed.queries[0]?.[1]
+    const child = indexed.queries[1]?.[1]
+    if (root === undefined || child === undefined) throw new Error('missing file search query')
+    expect(root).not.toBe(child)
+    expect(root.patterns).toBe(child.patterns)
+    expect(root.modes).toBe(child.modes)
+    expect(Object.isFrozen(root.patterns) && Object.isFrozen(root.modes)).toBe(true)
+    expect(indexed.candidateCounts).toEqual([null, 1])
+    expect(indexed.bytesInlined).toBe(documents['child/b'].length)
+    expect(new Set(indexed.reads)).toEqual(new Set(['a', 'other']))
+  })
+
+  it.each([false, true])('handles no walk budget when indexed is %s', async (indexed) => {
+    const db = new PatternSQLiteVFS(
+      { a: '123-4567\n' },
+      indexed ? digitCandidates : undefined,
+      true,
+    )
+    db.walkLimit = 0
+    db.searchLimit = 10
+    const [stdout, stderr, status] = await shell(db, "rg -l '" + DIGIT_PATTERN + "' /db")
+    if (indexed) {
+      expect([stdout, stderr, status]).toEqual(['/db/a\n', '', 0])
+    } else {
+      expect([stdout, status]).toEqual(['', 2])
+      expect(stderr).toContain('stopped after 0 files (walk_limit)')
+    }
+    expect(db.candidateCounts).toEqual([indexed ? 1 : null])
+    expect(db.reads).toEqual([])
+  })
+
+  it.each([
+    'rg -l -f /db/.literal /db',
+    'grep -rlF -f /db/.literal /db',
+    'rg -l -f /db/.patterns -e needle /db',
+    'rg -l -e needle -f /db/.patterns /db',
+    "printf '%s\\n' '" + DIGIT_PATTERN + "' | rg -l -f - /db",
+    "printf '%s\\n' '" + DIGIT_PATTERN + "' | rg -l -f - -e needle /db",
+    "rg -lP '(?<!un)supported' /db",
+    "rg -l --engine auto '(?<!un)supported' /db",
+    "rg -l '[' /db",
+  ])('withholds originals when provenance or matcher is uncertain: %s', async (line) => {
+    const documents = {
+      '.literal': 'needle\n',
+      '.patterns': DIGIT_PATTERN + '\n',
+      a: 'needle\n123-4567\nsupported\n',
+    }
+    const db = new PatternSQLiteVFS(documents)
+    const result = await shell(db, line)
+    expect(result).toEqual(await shell(new PatternSQLiteVFS(documents), line))
+    if (line === "rg -l '[' /db") {
+      expect(result[2]).toBe(2)
+      expect(result[1]).not.toBe('')
+      expect(db.queries).toEqual([])
+    } else {
+      const expected = line.startsWith('grep') ? '/db/.literal\n/db/a\n' : '/db/a\n'
+      expect(result).toEqual([expected, '', 0])
+      if (line.includes('.patterns') || line.includes('-f -')) expect(db.queries).toEqual([])
+      for (const [, query] of db.queries)
+        expect([query.patterns, query.syntax, query.modes]).toEqual([null, null, null])
+    }
+  })
+
+  it.each([
+    ['rg --sort path -l', SearchSyntax.RIPGREP],
+    ['LC_ALL=C.UTF-8 grep -rlE', SearchSyntax.GREP_EXTENDED],
+  ] as const)('rejects reversed decoys before the candidate cap for %s', async (tool, syntax) => {
+    const source = 'needle|filler.zzz'
+    const paths = Array.from({ length: 160 }, (_, i) => 'f' + String(i).padStart(3, '0'))
+    const rows = Object.fromEntries(
+      paths.map(
+        (key, i) =>
+          [key, (i < 150 ? 'zzz!filler' : i < 155 ? 'needle' : 'filler!zzz') + '\n'] as const,
+      ),
+    )
+    const command = tool + " '" + source + "' /db"
+    const walk = new PatternSQLiteVFS(rows)
+    const expected = await shell(walk, command)
+    expect(expected).toEqual([
+      paths
+        .slice(150)
+        .map((key) => '/db/' + key + '\n')
+        .join(''),
+      '',
+      0,
+    ])
+    expect(walk.candidateCounts).toEqual([null])
+    expect(walk.reads).toHaveLength(160)
+
+    for (const [strategy, candidates] of [
+      ['literals', 160],
+      ['capped literals', null],
+      ['regex', 10],
+      ['extra', 11],
+    ] as const) {
+      const db = new PatternSQLiteVFS(rows, (scope, query) => {
+        expect(scope.virtual).toBe('/db')
+        expect([query.patterns, query.syntax, query.modes]).toEqual([[source], syntax, []])
+        expect([query.texts, query.wholeWord, query.ignoreCase]).toEqual([
+          ['needle', 'filler'],
+          false,
+          false,
+        ])
+        let keys = Object.entries(rows)
+          .filter(
+            ([key, body]) =>
+              query.shouldSearchFile(key) && query.texts.some((term) => body.includes(term)),
+          )
+          .map(([key]) => key)
+        // This fixture only interprets the accepted expression over ASCII LF records.
+        if (strategy === 'regex' || strategy === 'extra') {
+          const pattern = query.patterns?.[0]
+          if (pattern === undefined) throw new Error('missing original pattern')
+          const regex = new RegExp(pattern)
+          keys = keys.filter((key) => regex.test(rows[key] ?? ''))
+        }
+        if (strategy !== 'literals' && keys.length > 10) return null
+        return strategy === 'extra' ? [...keys, 'f010'] : keys
+      })
+      expect(await shell(db, command)).toEqual(expected)
+      expect(db.candidateCounts).toEqual([candidates])
+      expect(db.reads).toHaveLength(candidates ?? 160)
+    }
+  })
+})
+
+const DIGIT_PATTERN = '[0-9]{3}-[0-9]{4}'
+
+function digitCandidates(scope: PathSpec, query: FileSearchQuery): string[] | null {
+  if (
+    query.syntax !== SearchSyntax.RIPGREP ||
+    query.modes?.length !== 0 ||
+    query.patterns?.length !== 1 ||
+    query.patterns[0] !== DIGIT_PATTERN
+  )
+    return null
+  expect(query.texts).toEqual([])
+  return scope.virtual === '/db' && query.shouldSearchFile('a') ? ['a'] : null
+}

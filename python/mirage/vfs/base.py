@@ -585,7 +585,8 @@ class BaseVFS:
         Args:
             scope (PathSpec): directory on this mount. Name each file
                 with ``mounted_path(scope, "/" + key)``.
-            query (FileSearchQuery): match any literal in ``texts``. With
+            query (FileSearchQuery): use compatible original patterns or match any
+                literal in ``texts``. Decline if neither is usable. With
                 ``whole_word``, match whole words. With ``ignore_case``, include
                 all Unicode simple case variants (including ſ for s and K
                 for k) or decline. Apply path checks to scope-relative keys.

@@ -922,8 +922,12 @@ class IndexedRAMVFS extends RAMVFS {
   ): AsyncIterable<FileEntry> | null {
     const flags = (ignoreCase ? 'i' : '') + (wholeWord ? 'w' : '')
     const mode = flags ? ` -${flags}` : ''
-    this.asked.push(`search_files ${scope.virtual}${mode} ${texts.join('|')}`)
-    if (scope.virtual === this.declineSearch || texts.some((text) => [...text].length < 3))
+    this.asked.push(`search_files ${scope.virtual}${mode} ${texts.join('|') || '*'}`)
+    if (
+      texts.length === 0 ||
+      scope.virtual === this.declineSearch ||
+      texts.some((text) => [...text].length < 3)
+    )
       return null
     const terms = texts.map(
       (text) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), ignoreCase ? 'iu' : 'u'),

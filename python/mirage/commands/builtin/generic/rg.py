@@ -14,8 +14,15 @@ from contextlib import suppress
 from functools import partial
 from typing import TypedDict, cast
 
-from mirage.commands.builtin.grep_pattern import resolve_pattern
-from mirage.commands.builtin.grep_pushdown import SearchBinding, compiled_hints
+from mirage.commands.builtin.grep_pattern import (
+    inline_patterns,
+    resolve_pattern,
+)
+from mirage.commands.builtin.grep_pushdown import (
+    SearchBinding,
+    compiled_hints,
+    rg_originals,
+)
 from mirage.commands.builtin.grep_scan import exit_code_for
 from mirage.commands.builtin.grep_select import excluded_by
 from mirage.commands.builtin.rg_filetypes import (
@@ -756,7 +763,15 @@ async def rg_generic(
         excluded_by(mounts_of(ctx)),
     )
     pat: RgProgram | None = None
+    inline = None
     if not f.list_files:
+        if (
+            binding is not None
+            and binding.lookup == "grouped"
+            and can_use_index(f)
+            and not f.invert
+        ):
+            inline = inline_patterns(texts, fl)
         pattern, never_match = await resolve_pattern(
             texts,
             fl,
@@ -776,7 +791,12 @@ async def rg_generic(
                 and not fl.as_paths("file")
                 else None
             )
-            inputs = await binding.inputs(f, hints, None)
+            originals = rg_originals(
+                inline,
+                f,
+                hints.outer_ignore_case if hints is not None else None,
+            )
+            inputs = await binding.inputs(f, hints, None, originals)
             read, readdir, stat = inputs.read, inputs.readdir, inputs.stat
             refused_operands = inputs.refused_operands
         if not paths:

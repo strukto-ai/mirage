@@ -20,8 +20,15 @@ from pydantic import TypeAdapter
 
 from mirage.commands.builtin.grep_binary import GrepFlags
 from mirage.commands.builtin.rg_search import RgFlags
+from mirage.commands.builtin.types import RegexSyntax
 from mirage.rs.stream import OpenStream
-from mirage.types import ReaddirFn, ReadStreamFn, StatFn
+from mirage.types import (
+    ReaddirFn,
+    ReadStreamFn,
+    SearchMode,
+    SearchSyntax,
+    StatFn,
+)
 
 SearchLookup = Literal["none", "legacy", "grouped"]
 
@@ -39,6 +46,83 @@ class CompiledHints:
 
     grouped: SearchHints | None
     legacy: SearchHints | None
+    outer_ignore_case: bool | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SearchOriginals:
+    patterns: tuple[str, ...]
+    syntax: SearchSyntax
+    modes: tuple[SearchMode, ...]
+
+
+def _originals(
+    patterns: tuple[str, ...],
+    syntax: SearchSyntax,
+    modes: tuple[tuple[SearchMode, bool], ...],
+) -> SearchOriginals:
+    return SearchOriginals(
+        patterns, syntax, tuple(sorted(mode for mode, on in modes if on))
+    )
+
+
+def grep_originals(
+    patterns: tuple[str, ...] | None, f: GrepFlags, utf8: bool
+) -> SearchOriginals | None:
+    if patterns is None or f.syntax == RegexSyntax.PERL:
+        return None
+    syntax = (
+        SearchSyntax.GREP_FIXED
+        if f.fixed_string
+        else SearchSyntax.GREP_EXTENDED
+        if f.syntax == RegexSyntax.EXTENDED
+        else SearchSyntax.GREP_BASIC
+    )
+    return _originals(
+        patterns,
+        syntax,
+        (
+            (SearchMode.BYTES, not utf8),
+            (SearchMode.INSENSITIVE, f.ignore_case),
+            (SearchMode.LINE, f.line_regexp),
+            (SearchMode.WORD, f.whole_word and not f.line_regexp),
+            (SearchMode.NUL_RECORDS, f.null_data),
+            (SearchMode.TEXT, not f.null_data and f.binary_mode == "text"),
+            (
+                SearchMode.SKIP_BINARY,
+                not f.null_data and f.binary_mode == "without-match",
+            ),
+        ),
+    )
+
+
+def rg_originals(
+    patterns: tuple[str, ...] | None,
+    f: RgFlags,
+    outer_ignore_case: bool | None,
+) -> SearchOriginals | None:
+    if patterns is None or outer_ignore_case is None:
+        return None
+    syntax = (
+        SearchSyntax.RIPGREP_FIXED if f.fixed_string else SearchSyntax.RIPGREP
+    )
+    return _originals(
+        patterns,
+        syntax,
+        (
+            (SearchMode.BYTES, not f.unicode),
+            (SearchMode.INSENSITIVE, outer_ignore_case),
+            (SearchMode.LINE, f.line_regexp),
+            (SearchMode.WORD, f.whole_word),
+            (SearchMode.MULTILINE, f.multiline),
+            (SearchMode.DOTALL, f.multiline and f.multiline_dotall),
+            (SearchMode.CRLF, f.crlf),
+            (SearchMode.NUL_RECORDS, f.null_data),
+            (SearchMode.TEXT, not f.null_data and f.text),
+            (SearchMode.BINARY, not (f.null_data or f.text) and f.binary),
+            (SearchMode.NO_BOM, f.encoding == "none"),
+        ),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +139,12 @@ class SearchBinding:
 
     lookup: SearchLookup
     inputs: Callable[
-        [GrepFlags | RgFlags, CompiledHints | None, str | None],
+        [
+            GrepFlags | RgFlags,
+            CompiledHints | None,
+            str | None,
+            SearchOriginals | None,
+        ],
         Awaitable[SearchInputs],
     ]
 
