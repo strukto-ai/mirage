@@ -99,10 +99,11 @@ async def narrow_paths(
     """Use GitHub code search to narrow grep/rg scopes to candidate files.
 
     Returns None whenever the narrowed set cannot be trusted as a superset
-    of what a full scan would read (a search failure, or an answer that is
-    not the whole set), so the caller falls back to the full scan. A trusted
-    set also carries every file code search never indexes, which no answer
-    can name; those come from the accessor's tree.
+    of what a full scan would read (a search failure, an answer that is not
+    the whole set, or one with no hit, which an index trailing a push
+    gives), so the caller falls back to the full scan. A trusted set also
+    carries every file code search never indexes, which no answer can name;
+    those come from the accessor's tree.
 
     Args:
         accessor (GitHubAccessor): backend handle: the repository, its
@@ -121,6 +122,7 @@ async def narrow_paths(
         return []
     mount_prefix = mount_prefix_of(paths[0].virtual, paths[0].vfs_path)
     narrowed: list[str] = []
+    found = 0
     for p in paths:
         key = raw_path_of(p)
         path_filter = key.strip("/")
@@ -147,11 +149,14 @@ async def narrow_paths(
             for r in results
             if r.path == path_filter or r.path.startswith(scope_prefix)
         ]
+        found += len(hits)
         seen = set(hits)
         narrowed.extend(hits)
         narrowed.extend(
             k for k in unsearchable_keys(accessor.tree, key) if k not in seen
         )
+    if not found:
+        return None
     out: list[PathSpec] = []
     for n in narrowed:
         virtual = mount_prefix + "/" + n.lstrip("/")

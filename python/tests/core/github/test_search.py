@@ -388,6 +388,22 @@ async def test_narrow_paths_big_files_do_not_rescue_a_truncated_answer(repo):
     assert out is None
 
 
+@pytest.mark.asyncio
+async def test_narrow_paths_big_files_do_not_rescue_an_answer_with_no_hit(
+    repo,
+):
+    # The index trails a push, so an answer naming nothing is not trusted;
+    # a big file it never indexes must not make it look like one that did.
+    await repo.create(
+        {"src/a.txt": b"needle\n", "src/w.bin": b"x\n".ljust(SEARCH_LIMIT)}
+    )
+    await repo.answer("search", _body([]))
+    accessor = repo.accessor()
+    await ensure_tree(accessor)
+    out = await narrow_paths(accessor, "needle", [PathSpec.from_str_path("/")])
+    assert out is None
+
+
 REFUSED_AT_4 = b"more than 4 files in scope (walk_limit); narrow the path\n"
 
 STOPPED_AT_4 = b"stopped after 4 files (walk_limit); narrow the path\n"

@@ -73,10 +73,11 @@ export async function searchCode(
 
 // Use GitHub code search to narrow grep/rg scopes to candidate files.
 // Returns null whenever the narrowed set cannot be trusted as a superset of
-// what a full scan would read (a search failure, or an answer that is not
-// the whole set), so the caller falls back to the full scan. A trusted set
-// also carries every file code search never indexes, which no answer can
-// name; those come from the accessor's tree.
+// what a full scan would read (a search failure, an answer that is not the
+// whole set, or one with no hit, which an index trailing a push gives), so
+// the caller falls back to the full scan. A trusted set also carries every
+// file code search never indexes, which no answer can name; those come from
+// the accessor's tree.
 export async function narrowPaths(
   accessor: GitHubAccessor,
   query: string,
@@ -86,6 +87,7 @@ export async function narrowPaths(
   if (first === undefined) return []
   const mountPrefix = mountPrefixOf(first.virtual, first.vfsPath)
   const narrowed: string[] = []
+  let found = 0
   for (const p of paths) {
     const key = rawPathOf(p)
     const pathFilter = stripSlash(key)
@@ -107,10 +109,12 @@ export async function narrowPaths(
     const hits = answer.results
       .map((r) => r.path)
       .filter((path) => path === pathFilter || path.startsWith(scopePrefix))
+    found += hits.length
     const seen = new Set(hits)
     for (const item of hits) narrowed.push(item)
     for (const k of unsearchableKeys(accessor.tree, key)) if (!seen.has(k)) narrowed.push(k)
   }
+  if (found === 0) return null
   return narrowed.map((n) => {
     const virtual = `${mountPrefix}/${lstripSlash(n)}`
     return new PathSpec({
