@@ -1318,6 +1318,10 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
           ...run,
           search_budget: searchBudget,
         })) as FileBatch | null
+        // With no literals an empty answer proves nothing: a mount that
+        // matches only literals finds none in an empty list, so the walk
+        // reads the files as when it declines.
+        if (batch !== null && query.texts.length === 0 && batch.paths.size === 0) return null
         searchAnswered ||= batch !== null
         return batch
       },

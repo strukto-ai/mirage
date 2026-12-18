@@ -697,17 +697,13 @@ async def _search_batches(
     allowance = 0 if redirected else budget // len(scopes)
     batches = {}
     for scope in scopes.values():
-        query = query_for(scope)
         batch = await files.search_files(
             scope,
-            query,
+            query_for(scope),
             inline_bytes=allowance,
             prune=scope.virtual in prune_scopes and not reads_binary,
         )
-        # With no literals an empty answer proves nothing: a mount that
-        # matches only literals finds none in an empty list, so the files
-        # are read as when it declines.
-        if batch is not None and (query.texts or batch.paths):
+        if batch is not None:
             batches[scope.virtual] = batch
     return batches
 
@@ -1114,6 +1110,8 @@ async def search_inputs(
 
     pruned = listing if legacy_tree is not None or tree_batches else None
     if (terms is None and not batches) or legacy_tree is not None:
+        if legacy_tree is None and reads_all:
+            files.reads_every()
         return inputs(
             read,
             listing=pruned,

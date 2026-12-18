@@ -575,16 +575,11 @@ async function searchBatches(
   const budget = Math.min(READ_AHEAD_BYTES, memoryRoom() ?? READ_AHEAD_BYTES)
   const allowance = options.redirected ? 0 : Math.floor(budget / scopes.size)
   for (const scope of scopes.values()) {
-    const query = options.queryFor(scope)
-    const batch = await files.searchFiles(scope, query, {
+    const batch = await files.searchFiles(scope, options.queryFor(scope), {
       inline_bytes: allowance,
       prune: options.pruneScopes.has(scope.virtual) && !readsBinary,
     })
-    // With no literals an empty answer proves nothing: a mount that matches
-    // only literals finds none in an empty list, so the files are read as
-    // when it declines.
-    if (batch !== null && (query.texts.length > 0 || batch.paths.size > 0))
-      batches.set(scope.virtual, batch)
+    if (batch !== null) batches.set(scope.virtual, batch)
   }
   return batches
 }
@@ -895,8 +890,10 @@ async function searchInputs(
     return cachedTree === null ? null : (cachedTree.get(path.virtual) ?? [])
   }
   const pruned = legacyListing !== null || treeBatches.size > 0 ? listing : undefined
-  if ((terms === null && batches.size === 0) || legacyListing !== null)
+  if ((terms === null && batches.size === 0) || legacyListing !== null) {
+    if (legacyListing === null && readsAll) files.readsEvery()
     return inputs(stream, undefined, pruned, refusedOperands)
+  }
 
   const dropsMark = rg !== null && rg.encoding !== 'none'
   if (batches.size === 0 && misses === null && !lines) {

@@ -562,7 +562,12 @@
       "steps": [
         {
           "command": "rg -l no /db",
-          "expect": {"exit": 0, "stdout": "/db/a\n/db/b\n", "stderr": ""}
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a\n/db/b\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "search_hits": 0, "read": 0}
+          }
         },
         {
           "command": "grep -rl no /db",
@@ -1439,7 +1444,7 @@
             "exit": 0,
             "stdout": "/db/a.txt:needle\n/db/b.log:needles\n",
             "stderr": "",
-            "backend_counts": {"search_files": 1, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 2}
+            "backend_counts": {"search_files": 1, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 0}
           }
         },
         {

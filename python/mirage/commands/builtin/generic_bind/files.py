@@ -1538,6 +1538,11 @@ def command_files(
                 prune=prune,
             ),
         )
+        # With no literals an empty answer proves nothing: a mount that
+        # matches only literals finds none in an empty list, so the walk
+        # reads the files as when it declines.
+        if batch is not None and not query.texts and not batch.paths:
+            return None
         search_answered |= batch is not None
         return batch
 
