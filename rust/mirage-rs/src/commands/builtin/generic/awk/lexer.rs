@@ -196,6 +196,13 @@ impl Lexer<'_> {
     /// An expression ends at the first `/` outside a bracket expression,
     /// so `/[/]/` is one, as mawk 1.3.4 reads it: a `]` just after `[` or
     /// `[^` is a member, and a class (`[:alpha:]`) holds its own `]`.
+    /// Step past the backslash-newlines that join a regex's lines.
+    fn skip_joins(&mut self) {
+        while self.at(self.pos) == Some(b'\\') && self.at(self.pos + 1) == Some(b'\n') {
+            self.pos += 2;
+        }
+    }
+
     fn ere(&mut self) -> Result<(), Vec<u8>> {
         let start = self.pos;
         self.pos += 1;
@@ -208,30 +215,58 @@ impl Lexer<'_> {
                     self.push(Kind::Ere, &out);
                     return Ok(());
                 }
+                // A bracket's first member may be `]`, after a `^`, a
+                // backslash-newline joining the lines between.
                 b'[' if !bracket => {
                     bracket = true;
-                    let open = self.pos;
+                    out.push(b'[');
                     self.pos += 1;
+                    self.skip_joins();
                     if self.at(self.pos) == Some(b'^') {
+                        out.push(b'^');
                         self.pos += 1;
+                        self.skip_joins();
                     }
                     if self.at(self.pos) == Some(b']') {
+                        out.push(b']');
                         self.pos += 1;
                     }
-                    out.extend_from_slice(&self.src[open..self.pos]);
                 }
+                // `[:class:]`, `[.coll.]` and `[=equiv=]` hold their own
+                // `]`, up to the matching `:]` on the line, their escapes
+                // read as the expression's are; an unclosed one is a `[`.
                 b'[' if matches!(self.at(self.pos + 1), Some(b':' | b'.' | b'=')) => {
-                    let close = [self.src[self.pos + 1], b']'];
-                    let line_end = self.src[self.pos..]
-                        .iter()
-                        .position(|&c| c == b'\n')
-                        .map_or(self.src.len(), |at| self.pos + at);
-                    let end = self.src[self.pos + 2..line_end]
-                        .windows(2)
-                        .position(|pair| pair == close)
-                        .map_or(self.pos + 1, |at| self.pos + 2 + at + 2);
-                    out.extend_from_slice(&self.src[self.pos..end]);
-                    self.pos = end;
+                    let kind = self.src[self.pos + 1];
+                    let mut held = vec![b'[', kind];
+                    let mut at = self.pos + 2;
+                    let closed = loop {
+                        match self.at(at) {
+                            None | Some(b'\n') => break false,
+                            Some(c) if c == kind && self.at(at + 1) == Some(b']') => {
+                                held.extend_from_slice(&[kind, b']']);
+                                break true;
+                            }
+                            Some(b'\\') if at + 1 < self.src.len() => {
+                                match self.src[at + 1] {
+                                    b'\n' => {}
+                                    b'/' => held.push(b'/'),
+                                    next => held.extend_from_slice(&[b'\\', next]),
+                                }
+                                at += 2;
+                            }
+                            Some(c) => {
+                                held.push(c);
+                                at += 1;
+                            }
+                        }
+                    };
+                    if closed {
+                        out.extend_from_slice(&held);
+                        self.pos = at + 2;
+                    } else {
+                        out.push(b'[');
+                        self.pos += 1;
+                    }
                 }
                 b']' if bracket => {
                     bracket = false;

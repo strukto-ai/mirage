@@ -1495,6 +1495,11 @@ def _second_child(run: str) -> str:
         ),
         (_second_child("exec seq 100000"), "y\n0 125 0\n", XARGS_KILLED),
         (
+            _second_child('trap "echo x" EXIT; exit 0'),
+            "y\n0 125 0\n",
+            XARGS_KILLED,
+        ),
+        (
             "printf '1\\n100000\\n3\\n' | xargs -n1 bash -c 'seq $0'"
             ' | head -n1; echo "${PIPESTATUS[*]}"',
             "1\n0 125 0\n",

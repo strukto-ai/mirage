@@ -1642,9 +1642,13 @@ fn a_bad_separator_on_the_command_line_is_refused_before_begin() {
     // `-F` and `-v` set FS and RS before the program runs, and mawk
     // refuses a bad one as at its line 0 (it crashes on a bad `-v RS`,
     // which this refuses alike).
+    // Every `-F` is set in turn, so a bad one is refused wherever it
+    // stands, and the last is FS.
     let want = format!("awk: line 0: regular expression compile failed ({BAD_CLASS})\n[a\n");
     for config in [
-        json!({"program": "BEGIN{print \"begin\"}", "fs": "[a"}),
+        json!({"program": "BEGIN{print \"begin\"}", "fs": ["[a"]}),
+        json!({"program": "BEGIN{print \"begin\"}", "fs": ["[a", ","]}),
+        json!({"program": "BEGIN{print \"begin\"}", "fs": [",", "[a"]}),
         json!({"program": "BEGIN{print \"begin\"}", "assignments": ["FS=[a"]}),
         json!({"program": "BEGIN{print \"begin\"}", "assignments": ["RS=[a"]}),
     ] {
@@ -1655,8 +1659,14 @@ fn a_bad_separator_on_the_command_line_is_refused_before_begin() {
             "{config}"
         );
     }
-    let run = run_config(json!({"program": "{print $1}", "fs": "("}), "a(b\n", &[]);
+    let run = run_config(json!({"program": "{print $1}", "fs": ["("]}), "a(b\n", &[]);
     assert_eq!((run.out.as_str(), run.status), ("a\n", 0));
+    let run = run_config(
+        json!({"program": "{print $1}", "fs": ["x", ","]}),
+        "axb,c\n",
+        &[],
+    );
+    assert_eq!((run.out.as_str(), run.status), ("axb\n", 0));
 }
 
 #[test]
@@ -1721,6 +1731,7 @@ fn a_bracket_holds_its_own_slash() {
         ("/[]/]/", "/\n]\n"),
         ("/[^]/]/", "x\n"),
         ("/[[:alpha:]/]/", "x\n/\n"),
+        ("/[\\\n]/]/", "/\n]\n"),
     ] {
         assert_eq!(run(program, "x\n/\n]\n"), want, "{program}");
     }
@@ -1728,6 +1739,12 @@ fn a_bracket_holds_its_own_slash() {
     assert_eq!(
         (run.err.as_str(), run.status),
         ("awk: line 1: runaway regular expression /a[/ ...\n", 2)
+    );
+    // An escape inside `[.coll.]` reads as anywhere in the literal.
+    let run = run_with("/[[.\\/.]]/", &[], "x\n", &[]);
+    assert_eq!(
+        (run.out.as_str(), run.err.as_str(), run.status),
+        ("", "", 0)
     );
 }
 

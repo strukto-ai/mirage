@@ -17,7 +17,7 @@ import { PATHS_OPERAND } from '../constants.ts'
 export const SPECS: Record<string, CommandSpec> = {
   awk: new CommandSpec({
     arguments: [
-      new Argument('-F'),
+      new Argument('-F', { action: 'append' }),
       new Argument('-v', { action: 'append' }),
       new Argument('-f', { action: 'append', type: 'path' }),
       new Argument('text', { metavar: '', nargs: '?', providedBy: ['-f'] }),

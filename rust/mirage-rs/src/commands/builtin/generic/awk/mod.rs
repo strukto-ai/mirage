@@ -36,9 +36,9 @@ struct Config {
     /// The `-v` assignments, each `name=value` as typed.
     #[serde(default, deserialize_with = "crate::latin1_list")]
     assignments: Vec<Vec<u8>>,
-    /// `-F`'s separator as typed.
-    #[serde(default, deserialize_with = "crate::latin1_opt")]
-    fs: Option<Vec<u8>>,
+    /// Each `-F`'s separator as typed, in turn: the last is FS.
+    #[serde(default, deserialize_with = "crate::latin1_list")]
+    fs: Vec<Vec<u8>>,
     /// The exported environment, each `name=value`.
     #[serde(default, deserialize_with = "crate::latin1_list")]
     environ: Vec<Vec<u8>>,
@@ -80,21 +80,22 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             .filter_map(|item| pair(item))
             .map(|(name, value)| (name, unescape(&value)))
             .collect(),
-        fs: config.fs.map(|fs| unescape(&fs)),
+        fs: config.fs.last().map(|fs| unescape(fs)),
         environ: config
             .environ
             .iter()
             .filter_map(|item| pair(item))
             .collect(),
     };
-    // mawk compiles a separator `-v` or `-F` sets before the program
+    // mawk compiles each separator `-v` or `-F` sets before the program
     // runs, and refuses a bad one as at its line 0; one byte is literal.
+    let typed: Vec<Vec<u8>> = config.fs.iter().map(|fs| unescape(fs)).collect();
     let separators = setup
         .assignments
         .iter()
         .filter(|(name, _)| matches!(name.as_slice(), b"FS" | b"RS"))
         .map(|(_, value)| value)
-        .chain(&setup.fs);
+        .chain(&typed);
     for separator in separators.filter(|separator| separator.len() > 1) {
         if let Err(why) = compile_ere(separator) {
             let message = [b"awk: line 0: ".as_slice(), &why, b"\n"].concat();

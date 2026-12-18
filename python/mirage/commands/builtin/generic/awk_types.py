@@ -19,7 +19,7 @@ from mirage.types import PathSpec
 
 @dataclass(frozen=True, slots=True)
 class AwkFlags:
-    field_separator: str | None
+    field_separators: tuple[str, ...]
     assignments: tuple[str, ...]
     program_files: tuple[PathSpec, ...]
 

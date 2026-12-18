@@ -331,6 +331,11 @@ async def handle_pipe(
             if waits is not None:
                 await waits.join(rest)
         except PipeClosed:
+            if in_parent and not writer_forks(cmd, child, io):
+                # The stage the shell runs itself (`lastpipe`) writes as the
+                # shell, which the closed pipe ends with it; a program it
+                # runs dies alone.
+                raise
             io.exit_code = SIGPIPE_STATUS
         except Unwinding as sig:
             if in_parent:

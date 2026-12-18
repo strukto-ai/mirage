@@ -315,6 +315,9 @@ export async function handlePipe(
         await waits?.join(rest)
       } catch (error) {
         if (error instanceof PipeClosed) {
+          // The stage the shell runs itself (`lastpipe`) writes as the shell,
+          // which the closed pipe ends with it; a program it runs dies alone.
+          if (inParent && !writerForks(cmd, child, io)) throw error
           io.exitCode = SIGPIPE_STATUS
         } else if (isUnwinding(error) && inParent) {
           if (!(error instanceof LoopSignal)) {

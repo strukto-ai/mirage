@@ -40,6 +40,7 @@ import {
   SHELL_IGNORED_SIGNALS,
   SIGINT,
   SIGKILL,
+  SIGPIPE,
   SIGPIPE_STATUS,
   SIGSTOP,
 } from '../../shell/constants.ts'
@@ -538,6 +539,9 @@ export async function runExitTrap(
   } catch (error) {
     if (!(error instanceof PipeClosed)) throw error
     recordStatus(session, SIGPIPE_STATUS)
+    const process = shellProcess()
+    if (process !== null && process.record.id.pid === session.processId)
+      process.programSignaled(SIGPIPE)
     return new IOResult({ exitCode: SIGPIPE_STATUS })
   }
 }

@@ -498,6 +498,25 @@ it.each([
   }
 })
 
+// Under lastpipe the shell runs the last stage itself: a builtin there writes
+// as the shell, which the closed pipe ends, and a program it runs dies alone
+// (bash 5.2.37 on debian:stable-slim). Mirrors Python's
+// test_lastpipe_s_last_stage_writes_as_its_shell.
+it.each([
+  ['echo x', '141 0', ''],
+  ['cat', '0 0', 'survived\n'],
+])("lastpipe's last stage writes as its shell: %s", async (last, status, said) => {
+  const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    const io = await ws.shell(
+      `{ shopt -s lastpipe; yes; printf '' | ${last}; echo survived >&2; } | head -n1 >/dev/null; echo "\${PIPESTATUS[*]}"`,
+    )
+    expect([io.stdoutText, io.stderrText]).toEqual([`${status}\n`, said])
+  } finally {
+    await ws.close()
+  }
+})
+
 /** Where a pipeline writes, its reader gone before it takes a write. */
 class LeftBeforeTaking extends JobConsole {
   constructor(private readonly refusal: PipeClosed) {

@@ -29,6 +29,7 @@ from mirage.shell.constants import (
     SHELL_IGNORED_SIGNALS,
     SIGINT,
     SIGKILL,
+    SIGPIPE,
     SIGPIPE_STATUS,
     SIGSTOP,
 )
@@ -645,6 +646,9 @@ async def run_exit_trap(
         return ended
     except PipeClosed:
         record_status(session, SIGPIPE_STATUS)
+        process = _shell_process()
+        if process is not None and process.record.pid == session.process_id:
+            process.program_signaled(SIGPIPE)
         return IOResult(exit_code=SIGPIPE_STATUS)
 
 

@@ -338,6 +338,30 @@ async def test_a_pipeline_whose_reader_left_ends_alone(group, said):
         await ws.close()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("last", "status", "said"),
+    [("echo x", "141 0", ""), ("cat", "0 0", "survived\n")],
+)
+async def test_lastpipe_s_last_stage_writes_as_its_shell(last, status, said):
+    # Under lastpipe the shell runs the last stage itself: a builtin there
+    # writes as the shell, which the closed pipe ends, and a program it
+    # runs dies alone (bash 5.2.37 on debian:stable-slim).
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell(
+            f"{{ shopt -s lastpipe; yes; printf '' | {last};"
+            " echo survived >&2; } | head -n1 >/dev/null;"
+            ' echo "${PIPESTATUS[*]}"'
+        )
+        assert (await io.stdout_str(), await io.stderr_str()) == (
+            f"{status}\n",
+            said,
+        )
+    finally:
+        await ws.close()
+
+
 class _LeftBeforeTaking(JobConsole):
     """Where a pipeline writes, its reader gone before it takes a write."""
 

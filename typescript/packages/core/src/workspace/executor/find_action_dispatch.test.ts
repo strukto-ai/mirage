@@ -545,6 +545,7 @@ describe('-exec streams its children output', () => {
     ['echo second; echo after-b >&2', "find: 'bash' terminated by signal 13\nreached-c\n"],
     ['seq 100000', 'reached-c\n'],
     ['exec seq 100000', "find: 'bash' terminated by signal 13\nreached-c\n"],
+    ['trap "echo x" EXIT; exit 0', "find: 'bash' terminated by signal 13\nreached-c\n"],
   ])('reports a signal only for a run that died of it: %s', async (run, stderr) => {
     // A run dies of SIGPIPE when its own write meets the closed pipe, or the
     // program it execs does; one that handled the write, or exits 141 because

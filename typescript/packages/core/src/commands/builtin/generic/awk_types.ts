@@ -15,7 +15,7 @@
 import type { PathSpec } from '../../../types.ts'
 
 export interface AwkFlags {
-  readonly fieldSeparator: string | null
+  readonly fieldSeparators: readonly string[]
   readonly assignments: readonly string[]
   readonly programFiles: readonly PathSpec[]
 }
