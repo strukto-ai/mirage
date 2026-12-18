@@ -115,7 +115,9 @@ export interface Policy {
    * code, the output and each command's result. A Deny, or an Ask the host
    * has not approved, drops the output (exit 126, a refusal record); a
    * Limit merges with every other opining policy's (tightest per field)
-   * and caps it at the workspace boundary.
+   * and caps it at the workspace boundary. A host policy can register a
+   * line selector with `ctx.selectLines`. The selector receives stdout only
+   * after approval and output limits.
    */
   postExecute?(
     ctx: ExecuteResultContext,

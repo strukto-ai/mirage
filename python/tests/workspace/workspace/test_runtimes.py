@@ -17,8 +17,9 @@ import logging
 
 import pytest
 
-from mirage import RAMVFS, MountMode, Workspace
+from mirage import RAMVFS, Limit, MountMode, Policy, Workspace
 from mirage.io.types import materialize
+from mirage.policy import ExecuteResultContext
 from mirage.runtime.base import Runtime
 from mirage.runtime.mixin import LineExecutorMixin
 from mirage.runtime.python.base import PythonRuntime
@@ -191,6 +192,7 @@ class Box(Runtime, LineExecutorMixin):
     """A line executor on another machine, as a sandbox is."""
 
     reach = "remote"
+    stderr = b""
 
     def __init__(self, name: str, *captures: str) -> None:
         super().__init__(captures=captures or ("@external",))
@@ -198,6 +200,8 @@ class Box(Runtime, LineExecutorMixin):
 
     async def run_line(self, engine, paths, texts, ctx, output, errors):
         await output(f"{self.name}\n".encode())
+        if self.stderr:
+            await errors(self.stderr)
         return RunResult(exit_code=0)
 
 
@@ -292,6 +296,136 @@ async def test_a_capture_is_logged_only_while_no_route_policy_can_reach_it(
         assert said[0] == (
             "machine 'a' runs 'python' only when a route names it: "
             "'box', listed before it, takes it"
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("position", [0, 1])
+async def test_select_lines_on_a_whole_line_runtime(position: int) -> None:
+    class Choose(Policy):
+        async def post_execute(self, ctx: ExecuteResultContext) -> None:
+            if ctx.select_lines:
+                ctx.select_lines(lambda _: [position])
+
+    ws = workspace(Box("box", "@line"))
+    try:
+        ws.policies.add(Choose())
+        code, stdout, stderr = await python3(ws)
+        if position == 0:
+            assert (code, stdout, stderr) == (0, b"box\n", b"")
+        else:
+            assert (code, stdout, stderr) == (
+                126,
+                b"",
+                b"python3: Permission denied\n",
+            )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_whole_line_selection_uses_parsed_command() -> None:
+    class Select(Policy):
+        async def post_execute(self, ctx: ExecuteResultContext) -> None:
+            if ctx.select_lines and ctx.producer.command == "python3":
+                ctx.select_lines(lambda _: [])
+
+    ws = workspace(Box("box", "@line"))
+    try:
+        ws.policies.add(Select())
+        for line in (
+            "LC_ALL=C python3 -c x",
+            "'py'thon3 -c x",
+            r"\python3 -c x",
+        ):
+            result = await ws.shell(line)
+            assert result.exit_code == 0
+            assert await result.stdout_str() == ""
+        for line in ("python3 -c x 2>&1", 'python3 -c "$($cmd 2)"'):
+            assert await (await ws.shell(line)).stdout_str() == "box\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_observer_preserves_whole_line_limits() -> None:
+    class Observe(Policy):
+        async def post_execute(self, ctx: ExecuteResultContext) -> None:
+            return None
+
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[Box("box", "@line")],
+        command_limits={"python3": Limit(max_bytes=1)},
+    )
+    try:
+        assert (await python3(ws))[1] == b"b"
+        line = "LC_ALL=C python3 -c x"
+        before = await ws.shell(line)
+        ws.policies.add(Observe())
+        after = await ws.shell(line)
+        for result in (before, after):
+            assert result.exit_code == 0
+            assert await result.stdout_str() == "box\n"
+            assert await result.stderr_str() == ""
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("capture", ["python3", "@line"])
+@pytest.mark.parametrize("mode", ["async", "sync", "invalid", "raise"])
+async def test_selector_has_only_the_remaining_line_budget(
+    capture: str, mode: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loop = asyncio.get_running_loop()
+    now = loop.time()
+    monkeypatch.setattr(loop, "time", lambda: now)
+
+    def select_sync(_: bytes) -> list[int]:
+        nonlocal now
+        now += 0.5
+        if mode == "raise":
+            raise RuntimeError("late selector")
+        return [1] if mode == "invalid" else [0]
+
+    async def select_async(_: bytes) -> list[int]:
+        nonlocal now
+        ready = asyncio.Event()
+        loop.call_later(0.5, ready.set)
+        now += 0.5
+        await ready.wait()
+        return [0]
+
+    class Select(Policy):
+        async def post_execute(self, ctx: ExecuteResultContext) -> None:
+            nonlocal now
+            now += 0.75
+            if ctx.select_lines:
+                ctx.select_lines(
+                    select_async if mode == "async" else select_sync
+                )
+
+    box = Box("box", capture)
+    box.stderr = b"runtime warning\n"
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[box],
+        policies=[Select()],
+        command_limits={"@line": Limit(timeout_seconds=1)},
+    )
+    try:
+        result = await ws.shell("python3 -c x")
+        assert result.exit_code == 124
+        assert result.decision is None
+        assert await result.stdout_str() == ""
+        assert (
+            await result.stderr_str()
+            == "runtime warning\nline: timed out after 1s\n"
         )
     finally:
         await ws.close()

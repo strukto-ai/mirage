@@ -80,7 +80,7 @@ logger = logging.getLogger(__name__)
 # the mounts they show and through the program's own open(). A command's
 # grammar and its read of the line are the profile rules' own and are
 # left out.
-_LIVE = frozenset({"session", "vfs", "read", "grammar"})
+_LIVE = frozenset({"session", "vfs", "read", "grammar", "select_lines"})
 
 
 def _caller_data(caller: PolicyCaller | None) -> JsonValue:

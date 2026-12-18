@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-from dataclasses import fields
+from dataclasses import fields, replace
 from typing import Any
 
 from mirage.commands.builtin.general.interpreter import run_output
@@ -24,11 +24,13 @@ from mirage.commands.builtin.utils.limit import (
 )
 from mirage.commands.config import Context
 from mirage.context import expire_caller
+from mirage.errors.types import CommandTimeoutError
 from mirage.io import IOResult
 from mirage.io.types import ByteSource, materialize
 from mirage.policy import (
     Claimant,
     ExecuteResultContext,
+    LineSelection,
     decision_of,
     post_execute_gate,
     render_deny,
@@ -39,7 +41,11 @@ from mirage.policy.types import RouteContext
 from mirage.runtime.base import Runtime
 from mirage.runtime.mixin import LineExecutorMixin
 from mirage.runtime.types import OutputFn, RunResult
-from mirage.shell.console import Channel, JobConsole
+from mirage.shell.bytes import encode_text
+from mirage.shell.console import Channel, JobConsole, Terminal
+from mirage.shell.constants import TIMEOUT_STATUS
+from mirage.shell.parse.names import is_terminal_command
+from mirage.shell.types import TSNodeLike
 from mirage.types import Limit, PathSpec, Producer
 from mirage.workspace.executor.background import pump
 from mirage.workspace.mount import MountRegistry
@@ -51,6 +57,7 @@ from mirage.workspace.workspace.utils import command_name
 async def run_whole_line(
     runtime: LineExecutorMixin[Any],
     command: str,
+    ast: TSNodeLike,
     stdin: ByteSource | None,
     session: SessionState,
     registry: MountRegistry,
@@ -74,6 +81,7 @@ async def run_whole_line(
         runtime (LineExecutorMixin): the runtime that captured the
             whole line.
         command (str): the raw command line.
+        ast (TSNodeLike): the line as parsed for admission.
         stdin (ByteSource | None): bytes piped into the line.
         session (SessionState): session supplying cwd and env.
         registry (MountRegistry): the workspace's mounts, every one of
@@ -92,6 +100,8 @@ async def run_whole_line(
         start (float | None): the loop time the line's budget began.
     """
     assert isinstance(runtime, Runtime)
+    if timeout is not None and start is None:
+        start = asyncio.get_running_loop().time()
     name = command_name(command)
     mounts = registry.mounts()
     guard = resolve_limit(
@@ -121,7 +131,16 @@ async def run_whole_line(
         finally:
             await registry.settle(runtime)
 
-    producer = Producer(command=name, prefixes=tuple(m.prefix for m in mounts))
+    admitted = (
+        route.commands[0].command
+        if route is not None
+        and len(route.commands) == 1
+        and is_terminal_command(ast)
+        else None
+    )
+    producer = Producer(
+        command=admitted or name, prefixes=tuple(m.prefix for m in mounts)
+    )
     shown = sink if route is None else None
 
     async def errors(chunk: bytes) -> None:
@@ -142,32 +161,62 @@ async def run_whole_line(
         return IOResult(exit_code=io.exit_code, stderr=io.stderr)
     data = await materialize(stdout)
     stderr = await io.materialize_stderr()
+    result = ExecuteResultContext(
+        **{f.name: getattr(route, f.name) for f in fields(route)},
+        producer=producer,
+        exit_code=io.exit_code,
+        output=data,
+        results=ExecutionNode(
+            command=command, stderr=stderr, exit_code=io.exit_code
+        ).to_dict(),
+    )
+    selection = None
+    if (
+        isinstance(sink, Terminal)
+        and sink.reader is None
+        and session.terminal_output
+    ):
+        selection = LineSelection.for_result(result, admitted is not None)
+        if selection:
+            result = replace(result, select_lines=selection.register)
     refused, bound = await post_execute_gate(
-        registry.policies,
-        ExecuteResultContext(
-            **{f.name: getattr(route, f.name) for f in fields(route)},
-            producer=producer,
-            exit_code=io.exit_code,
-            output=data,
-            results=ExecutionNode(
-                command=command, stderr=stderr, exit_code=io.exit_code
-            ).to_dict(),
-        ),
-        claimant,
-        cancel,
+        registry.policies, result, claimant, cancel
     )
-    if refused is not None:
-        err, code = render_deny(name, refused)
-        return IOResult(
-            exit_code=code,
-            stdout=None,
-            stderr=stderr + err,
-            decision=decision_of(refused),
+    if refused is None:
+        capped, capped_err, exit_code = await guard_output(
+            data,
+            stderr or None,
+            io.exit_code,
+            Limit.aggr([guard if session.terminal_output else None, bound]),
         )
-    capped, capped_err, exit_code = await guard_output(
-        data,
-        stderr or None,
-        io.exit_code,
-        Limit.aggr([guard if session.terminal_output else None, bound]),
+        if selection and not exit_code and isinstance(capped, bytes):
+            try:
+                selected = await run_with_timeout(
+                    selection.apply(capped, timeout, start),
+                    timeout,
+                    LINE_NAME,
+                    start,
+                    expire_caller,
+                )
+            except CommandTimeoutError as exc:
+                stderr = await materialize(capped_err)
+                return IOResult(
+                    exit_code=TIMEOUT_STATUS,
+                    stderr=stderr + encode_text(f"{exc}\n"),
+                )
+            if isinstance(selected, bytes):
+                capped = selected
+            else:
+                refused = selected
+                stderr = await materialize(capped_err)
+        if refused is None:
+            return IOResult(
+                exit_code=exit_code, stdout=capped, stderr=capped_err
+            )
+    err, code = render_deny(name, refused)
+    return IOResult(
+        exit_code=code,
+        stdout=None,
+        stderr=stderr + err,
+        decision=decision_of(refused),
     )
-    return IOResult(exit_code=exit_code, stdout=capped, stderr=capped_err)

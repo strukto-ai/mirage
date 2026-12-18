@@ -974,6 +974,14 @@ export interface NetworkResultContext extends NetworkContext {
 }
 
 /**
+ * Select distinct zero-based positions in display order. Return an empty
+ * array to drop all lines or null to keep the current order.
+ */
+export type LineSelector = (
+  output: Uint8Array,
+) => readonly number[] | null | Promise<readonly number[] | null>
+
+/**
  * One finished line, as postExecute methods see it: what preExecute saw,
  * plus what came back. Fires at the workspace boundary before the
  * line's output reaches the caller, so a Limit returned here bounds
@@ -985,6 +993,13 @@ export interface NetworkResultContext extends NetworkContext {
 export interface ExecuteResultContext extends RouteContext {
   producer: Producer
   exitCode: number
+  /**
+   * Register a selector for a successful standalone terminal command.
+   * After approval and limits, each selector receives a copy of the lines
+   * left by earlier selectors. Only LF-terminated stdout without NUL bytes
+   * participates. A script receives no registrar.
+   */
+  selectLines?: (selector: LineSelector) => void
   /** What the line wrote to stdout. */
   output: Uint8Array
   /**

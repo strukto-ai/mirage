@@ -20,9 +20,11 @@ import { Composition } from './composition.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import { record, startOp } from '../observe/context.ts'
 import { norm } from '../utils/path.ts'
+import { onLog } from '../test-utils.ts'
 import { type FileStat, Limit, MountMode, OnExceed, PathSpec } from '../types.ts'
 import { MountRegistry } from '../workspace/mount/registry.ts'
 import { EvaluationContext } from '../workspace/evaluation.ts'
+import { Channel } from '../shell/console/types.ts'
 import { SessionState } from '../workspace/session/session.ts'
 import { setCurrentEvaluation } from '../context/session_context.ts'
 import { Session, Workspace } from '../workspace/workspace/workspace.ts'
@@ -52,6 +54,7 @@ import type {
   CommandResultContext,
   Deny,
   ExecuteResultContext,
+  LineSelector,
   CommandRule,
   VfsContext,
   VfsResultContext,
@@ -909,6 +912,228 @@ describe('Limit end to end', () => {
       await ws.shell('cat /data/f.txt ; echo done')
       expect(spy.seen).toEqual(['wc', 'head', 'cat', 'echo', 'echo'])
     } finally {
+      await ws.close()
+    }
+  })
+})
+
+describe('postExecute line selection', () => {
+  function choose(select: LineSelector): Policy {
+    return {
+      postExecute(ctx) {
+        ctx.selectLines?.(select)
+        return null
+      },
+    }
+  }
+
+  it('selects only matching paths in a terminal while pipes and redirects keep the command output', async () => {
+    const ws = executableWorkspace()
+    try {
+      await ws.shell('echo hit > /data/a; echo hit > /data/b; echo other > /data/c')
+      const cmd = 'rg -l hit /data'
+      const native = (await ws.shell(cmd)).stdoutText
+      expect(native.trim().split('\n').sort()).toEqual(['/data/a', '/data/b'])
+      const seen: string[] = []
+      const selector: Policy = {
+        postExecute(ctx) {
+          if (ctx.producer.command !== 'rg') return null
+          ctx.selectLines?.((output) => {
+            seen.push(new TextDecoder().decode(output))
+            return Promise.resolve([1])
+          })
+          return null
+        },
+      }
+      ws.policies.add(selector)
+      expect(ws.policies.wants('postExecute')).toBe(true)
+      const match = await ws.shell(cmd, { record: false })
+      expect(match.exitCode).toBe(0)
+      expect(match.stdoutText).toBe(native.split('\n').slice(1).join('\n'))
+      expect((await ws.shell(cmd + ' | cat')).stdoutText).toBe(native)
+      expect((await ws.shell('echo hit | rg hit')).stdoutText).toBe('hit\n')
+      expect((await ws.shell('echo first; ' + cmd)).stdoutText).toBe('first\n' + native)
+      expect((await ws.shell('echo "$(' + cmd + ')"')).stdoutText).toBe(native)
+      expect((await ws.shell(cmd + ' > /data/paths')).stdoutText).toBe('')
+      expect((await ws.shell('cat /data/paths')).stdoutText).toBe(native)
+      expect((await ws.shell(cmd + ' 2>/data/errors')).stdoutText).toBe(native)
+      expect(seen).toEqual([native])
+      ws.policies.remove(selector)
+      expect(await ws.policies.wantsFor('postExecute', '')).toBe(false)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('skips selection on stdout shared with a background job', async () => {
+    const select = vi.fn(() => [1])
+    const ws = executableWorkspace(undefined, [choose(select), new CapLines()])
+    try {
+      const { jobs } = ws.getSession(ws.defaultSessionId).tty
+      await jobs.emit(Channel.STDOUT, new TextEncoder().encode('job\n'))
+      const mixed = await ws.shell('seq 2')
+      expect(mixed.stdoutText).toBe('job\n1\n')
+      expect(mixed.stderrText).toContain('output truncated')
+      expect(select).not.toHaveBeenCalled()
+
+      await jobs.emit(Channel.STDERR, new TextEncoder().encode('warning\n'))
+      const own = await ws.shell('seq 2')
+      expect(own.stdoutText).toBe('2\n')
+      expect(own.stderrText).toBe('warning\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('skips dynamic substitutions and redirects but accepts environment prefixes', async () => {
+    const select = vi.fn(() => [1])
+    const ws = executableWorkspace(undefined, [choose(select)])
+    try {
+      await ws.shell('cmd=seq')
+      expect((await ws.shell('echo "$($cmd 2)"')).stdoutText).toBe('1\n2\n')
+      expect((await ws.shell('seq 2 2>&1')).stdoutText).toBe('1\n2\n')
+      expect((await ws.shell("cat <<< $'a\\nb'")).stdoutText).toBe('a\nb\n')
+      expect((await ws.shell('seq 2 2> "/data/$cmd"')).stdoutText).toBe('1\n2\n')
+      expect(select).not.toHaveBeenCalled()
+      for (const line of ['LC_ALL=C seq 2', "'se'q 2", '\\seq 2']) {
+        expect((await ws.shell(line)).stdoutText).toBe('2\n')
+      }
+      const literal = await ws.shell("printf '%s\\n' first '$(seq 2) 2>&1'")
+      expect(literal.stdoutText).toBe('$(seq 2) 2>&1\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('uses the selector session scope even when a second policy sees every line', async () => {
+    class Scoped implements Policy, SessionScopedMixin {
+      readonly [SESSION_SCOPED] = true as const
+      wantsFor(method: string, sessionId: string) {
+        return Promise.resolve(method === 'postExecute' && sessionId === 'a')
+      }
+      postExecute(ctx: ExecuteResultContext) {
+        ctx.selectLines?.(() => [1])
+        return null
+      }
+    }
+    const ws = executableWorkspace(undefined, [new Scoped()])
+    try {
+      expect(await ws.policies.wantsFor('postExecute', 'a')).toBe(true)
+      expect(await ws.policies.wantsFor('postExecute', 'b')).toBe(false)
+      ws.policies.add(new CapLines())
+      const a = await ws.session('a')
+      const b = await ws.session('b')
+      expect((await a.shell('seq 2')).stdoutText).toBe('2\n')
+      expect((await b.shell('seq 2')).stdoutText).toBe('1\n2\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it.each(['rg -l', 'grep -rl'])('selects cross-mount %s results in a stream', async (command) => {
+    const ws = new Workspace({ '/a': new RAMVFS(), '/b': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      await ws.shell('echo hit > /a/one; echo hit > /b/two')
+      const cmd = command + ' hit /a /b'
+      const native = (await ws.shell(cmd)).stdoutText
+      expect(native.trim().split('\n').sort()).toEqual(['/a/one', '/b/two'])
+      ws.policies.add(choose(() => [1]))
+      const execution = await ws.shell(cmd, { stream: true })
+      try {
+        const result = await execution.collect()
+        expect(result.stdoutText).toBe(native.split('\n').slice(1).join('\n'))
+        expect(result.exitCode).toBe(0)
+      } finally {
+        await execution.close()
+      }
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('applies selectors after limits in order, keeping the original bytes', async () => {
+    const seen: string[] = []
+    const ws = executableWorkspace(undefined, [
+      {
+        postExecute(ctx) {
+          expect(ctx.vfs).toBeDefined()
+          expect(ctx.session).toBeDefined()
+          expect(scriptContext(ctx)).not.toHaveProperty('select_lines')
+          ctx.output.fill(65)
+          ctx.selectLines?.((output) => {
+            seen.push(new TextDecoder().decode(output))
+            output.fill(65)
+            return [1, 0]
+          })
+          return null
+        },
+      },
+      new CapLines(),
+      choose((output) => {
+        seen.push(new TextDecoder().decode(output))
+        return [0]
+      }),
+    ])
+    try {
+      const r = await ws.shell("printf 'a\\r\\nb\\nc\\n'")
+      expect(r.exitCode).toBe(0)
+      expect(r.stdoutText).toBe('b\n')
+      expect(r.stderrText).toContain('output truncated')
+      expect(seen).toEqual(['a\r\nb\n', 'b\na\r\n'])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('skips binary, incomplete and refused output and can remove all lines', async () => {
+    const selectLines = vi.fn(() => [] as number[])
+    const ws = executableWorkspace(undefined, [choose(selectLines)])
+    try {
+      expect((await ws.shell("printf 'a\\0b\\n'")).stdoutText).toBe('a\0b\n')
+      expect((await ws.shell("printf 'a\\nb'")).stdoutText).toBe('a\nb')
+      expect((await ws.shell('echo ok')).stdoutText).toBe('')
+      ws.policies.add(new CapBytesHard())
+      expect((await ws.shell('echo abcdef')).exitCode).toBe(1)
+      ws.policies.add({ postExecute: () => ({ kind: 'deny', reason: 'blocked' }) })
+      expect((await ws.shell('echo hidden')).exitCode).toBe(126)
+      expect(selectLines).toHaveBeenCalledTimes(1)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it.each([[1, 1], [-1], [2], [0.5]])(
+    'fails closed for an invalid line selection %#',
+    async (...indices) => {
+      const ws = executableWorkspace(undefined, [choose(() => indices)])
+      try {
+        const r = await ws.shell("printf 'a\\nb\\n'")
+        expect(r.exitCode).toBe(126)
+        expect(r.stdoutText).toBe('')
+        expect(r.decision?.kind).toBe('failed')
+      } finally {
+        await ws.close()
+      }
+    },
+  )
+
+  it('fails closed without logging the selector error contents', async () => {
+    const messages: string[] = []
+    const stop = onLog('mirage.policy.policies', 'error', (message) => messages.push(message))
+    const ws = executableWorkspace(undefined, [
+      choose(() => {
+        throw new Error('private')
+      }),
+    ])
+    try {
+      const r = await ws.shell('echo secret')
+      expect(r.exitCode).toBe(126)
+      expect(r.stdoutText).toBe('')
+      expect(r.decision?.kind).toBe('failed')
+      expect(messages).toHaveLength(1)
+      expect(messages[0]).not.toContain('private')
+    } finally {
+      stop()
       await ws.close()
     }
   })

@@ -39,6 +39,7 @@ if TYPE_CHECKING:
         describe_decision,
     )
     from mirage.policy.policies import (
+        LineSelection,
         Policies,
         decision_of,
         policy_denied,
@@ -125,6 +126,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "describe_decision",
     ),
     "mirage.policy.policies": (
+        "LineSelection",
         "Policies",
         "policy_denied",
         "post_command_gate",
@@ -224,6 +226,7 @@ __all__ = [
     "PathsBlock",
     "Pending",
     "PermissionsPolicy",
+    "LineSelection",
     "Policies",
     "Policy",
     "PolicyDenied",

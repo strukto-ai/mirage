@@ -12,13 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Context } from '../../commands/config.ts'
 import { Runtime } from '../../runtime/base.ts'
 import { LINE_EXECUTOR, type LineExecutorMixin } from '../../runtime/mixin.ts'
 import { PythonRuntime } from '../../runtime/python/base.ts'
 import type { OutputFn, Program, RunResult } from '../../runtime/types.ts'
-import { MountMode } from '../../types.ts'
+import { Limit, MountMode } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from './workspace.ts'
 import { onLog } from '../../test-utils.ts'
@@ -216,6 +216,7 @@ describe('removeMachine', () => {
 class Box extends Runtime implements LineExecutorMixin {
   readonly [LINE_EXECUTOR] = true as const
   override readonly reach = 'remote'
+  stderr = ''
 
   constructor(
     readonly name: string,
@@ -230,11 +231,115 @@ class Box extends Runtime implements LineExecutorMixin {
     _t: unknown,
     _ctx: unknown,
     output: OutputFn,
+    errors: OutputFn,
   ): Promise<RunResult> {
     await output(ENC.encode(`${this.name}\n`))
+    if (this.stderr) await errors(ENC.encode(this.stderr))
     return { exitCode: 0 }
   }
 }
+
+it('selects terminal lines after a whole-line runtime finishes', async () => {
+  const ws = workspace(new Box('box', '@line'))
+  try {
+    ws.policies.add({
+      postExecute(ctx) {
+        if (ctx.producer.command === 'python3') ctx.selectLines?.(() => [])
+        return null
+      },
+    })
+    expect(await python3(ws)).toEqual([0, '', ''])
+    for (const line of ['LC_ALL=C python3 -c x', "'py'thon3 -c x", '\\python3 -c x']) {
+      const result = await ws.shell(line)
+      expect(result.exitCode).toBe(0)
+      expect(result.stdoutText).toBe('')
+    }
+    expect((await ws.shell('python3 -c x 2>&1')).stdoutText).toBe('box\n')
+    expect((await ws.shell('python3 -c "$($cmd 2)"')).stdoutText).toBe('box\n')
+  } finally {
+    await ws.close()
+  }
+})
+
+it('preserves whole-line limits when a policy only observes output', async () => {
+  const ws = new Workspace(
+    { '/': new RAMVFS() },
+    {
+      mode: MountMode.EXEC,
+      machines: [new Box('box', '@line')],
+      commandLimits: { python3: new Limit({ maxBytes: 1 }) },
+    },
+  )
+  try {
+    expect((await python3(ws))[1]).toBe('b')
+    const line = 'LC_ALL=C python3 -c x'
+    const before = await ws.shell(line)
+    ws.policies.add({ postExecute: () => null })
+    const after = await ws.shell(line)
+    for (const result of [before, after]) {
+      expect(result.exitCode).toBe(0)
+      expect(result.stdoutText).toBe('box\n')
+      expect(result.stderrText).toBe('')
+    }
+  } finally {
+    await ws.close()
+  }
+})
+
+it.each([
+  ['python3', 'async'],
+  ['python3', 'sync'],
+  ['python3', 'invalid'],
+  ['python3', 'raise'],
+  ['@line', 'async'],
+  ['@line', 'sync'],
+  ['@line', 'invalid'],
+  ['@line', 'raise'],
+])('gives the %s %s selector only the remaining line budget', async (capture, mode) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  const clock = vi.spyOn(performance, 'now')
+  const started = latch()
+  const box = new Box('box', capture)
+  box.stderr = 'runtime warning\n'
+  const ws = new Workspace(
+    { '/': new RAMVFS() },
+    {
+      mode: MountMode.EXEC,
+      machines: [box],
+      commandLimits: { '@line': new Limit({ timeoutSeconds: 1 }) },
+    },
+  )
+  try {
+    ws.policies.add({
+      postExecute(ctx) {
+        vi.advanceTimersByTime(750)
+        ctx.selectLines?.(() => null)
+        ctx.selectLines?.(() => {
+          started.open()
+          if (mode !== 'async') {
+            clock.mockReturnValue(performance.now() + 500)
+            if (mode === 'raise') throw new Error('late selector')
+            return mode === 'invalid' ? [1] : [0]
+          }
+          return new Promise<number[]>((resolve) => setTimeout(resolve, 500, [0]))
+        })
+        return null
+      },
+    })
+    const pending = ws.shell('python3 -c x')
+    await started.promise
+    if (mode === 'async') await vi.advanceTimersByTimeAsync(500)
+    const result = await pending
+    expect(result.exitCode).toBe(124)
+    expect(result.decision).toBeNull()
+    expect(result.stdoutText).toBe('')
+    expect(result.stderrText).toBe('runtime warning\nline: timed out after 1s\n')
+  } finally {
+    clock.mockRestore()
+    vi.useRealTimers()
+    await ws.close()
+  }
+})
 
 describe('addMachine', () => {
   it.each([

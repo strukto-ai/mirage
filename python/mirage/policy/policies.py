@@ -33,11 +33,12 @@ from mirage.context.session_context import (
 from mirage.errors.fs import eacces, erofs
 from mirage.errors.posix import posix_errno, posix_phrase
 from mirage.errors.render import fs_error_line
-from mirage.errors.types import FsCondition
+from mirage.errors.types import CommandTimeoutError, FsCondition
 from mirage.observe.context import command_records
 from mirage.policy.base import Policy
 from mirage.policy.builtin.mount_mode import MountModePolicy
 from mirage.policy.builtin.mount_root import MountRootPolicy
+from mirage.policy.builtin.output_cap import LINE_NAME
 from mirage.policy.builtin.permissions import PermissionsPolicy
 from mirage.policy.composition import (
     Composition,
@@ -59,6 +60,7 @@ from mirage.policy.types import (
     Deny,
     DryRun,
     ExecuteResultContext,
+    LineSelector,
     NetworkContext,
     NetworkResultContext,
     Outcome,
@@ -787,6 +789,82 @@ def settled(
     return compose_settled(answers, "settled")
 
 
+class LineSelection:
+    """Collect host callbacks for one terminal result."""
+
+    def __init__(self) -> None:
+        self._selectors: list[LineSelector] = []
+
+    @staticmethod
+    def for_result(
+        ctx: ExecuteResultContext, standalone: bool
+    ) -> "LineSelection | None":
+        if (
+            not standalone
+            or ctx.exit_code
+            or len(ctx.commands) != 1
+            or "command" not in ctx.results
+            or ctx.producer.command != ctx.commands[0].command
+        ):
+            return None
+        return LineSelection()
+
+    def register(self, select: LineSelector) -> None:
+        self._selectors.append(select)
+
+    async def apply(
+        self, output: bytes, timeout: float | None, start: float | None
+    ) -> bytes | Deny:
+        """Return only original lines, in the order the host chose."""
+        if (
+            not self._selectors
+            or not output.endswith(b"\n")
+            or b"\0" in output
+        ):
+            return output
+        failure: str | None = None
+        token = set_explaining(DryRun.DECIDING)
+        try:
+            for select in tuple(self._selectors):
+                order = select(output)
+                if inspect.isawaitable(order):
+                    order = await order
+                if order is None:
+                    continue
+                if not isinstance(order, Sequence) or isinstance(
+                    order, (str, bytes, bytearray)
+                ):
+                    raise TypeError("expected a sequence of line positions")
+                indices = tuple(order)
+                if not indices:
+                    output = b""
+                    break
+                parts = output.split(b"\n")
+                if any(
+                    type(i) is not int or not 0 <= i < len(parts) - 1
+                    for i in indices
+                ) or len(set(indices)) != len(indices):
+                    raise ValueError("expected distinct output line indices")
+                output = b"\n".join(parts[i] for i in indices) + b"\n"
+        except Exception as exc:
+            failure = type(exc).__name__
+        finally:
+            reset_caller(token)
+        if (
+            start is not None
+            and timeout is not None
+            and timeout > 0
+            and asyncio.get_running_loop().time() >= start + timeout
+        ):
+            raise CommandTimeoutError(LINE_NAME, timeout)
+        if failure is not None:
+            logger.error("post_execute line selection failed (%s)", failure)
+            return Deny(
+                "line selection failed", policy="post_execute", failed=True
+            )
+        return output
+
+
 class Policies:
     """Ordered policies; at every method the first Deny wins, and every
     Ask is put to the host.
@@ -1081,7 +1159,14 @@ class Policies:
             if token is None:
                 token = set_explaining(DryRun.DECIDING)
             try:
-                answered = getattr(policy, method)(ctx)
+                if (
+                    isinstance(ctx, ExecuteResultContext)
+                    and isinstance(policy, SessionScopedMixin)
+                    and not await policy.wants_for(method, ctx.session_id)
+                ):
+                    answered = None
+                else:
+                    answered = getattr(policy, method)(ctx)
                 if inspect.isawaitable(answered):
                     answered = await answered
             except Exception as exc:

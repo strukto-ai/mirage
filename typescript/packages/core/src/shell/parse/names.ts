@@ -166,6 +166,23 @@ export function literalText(node: TSNodeLike): string | null {
   return null
 }
 
+/** Whether the line is one foreground command without redirects or substitutions. */
+export function isTerminalCommand(root: TSNodeLike): boolean {
+  const statements = root.namedChildren.filter((c) => c.type !== 'comment')
+  const command = statements[0]
+  if (statements.length !== 1 || command?.type !== 'command') return false
+  if (root.children.some((c) => c.type === '&')) return false
+  for (const node of walkTree(command)) {
+    if (
+      node.type.endsWith('_redirect') ||
+      node.type === 'command_substitution' ||
+      node.type === 'process_substitution'
+    )
+      return false
+  }
+  return true
+}
+
 export function commandArgs(node: TSNodeLike): TSNodeLike[] {
   const nameNode = node.childForFieldName?.('name') ?? null
   return node.namedChildren.filter(

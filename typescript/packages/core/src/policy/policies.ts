@@ -28,17 +28,20 @@ import {
 import { eacces, erofs } from '../errors/fs.ts'
 import { posixPhrase } from '../errors/posix.ts'
 import { fsErrorLine } from '../errors/render.ts'
+import { CommandTimeoutError } from '../errors/types.ts'
 import { commandRecords } from '../observe/context.ts'
 import { CANNOT_EXECUTE_STATUS } from '../shell/constants.ts'
 import { FileType, Limit, type PathSpec, type PolicyDecision } from '../types.ts'
 import { abortable, hasAborted, makeAbortError } from '../utils/abort.ts'
 import { asyncContextIsolatesTasks } from '../utils/async_context.ts'
+import { concat } from '../utils/bytes.ts'
 import { rstripSlash } from '../utils/slash.ts'
 import type { VfsCall } from '../vfs/types.ts'
 import type { SessionState } from '../workspace/session/session.ts'
 import type { Policy } from './base.ts'
 import { MountModePolicy } from './builtin/mount_mode.ts'
 import type { MountRootPolicy } from './builtin/mount_root.ts'
+import { LINE_NAME } from './builtin/output_cap.ts'
 import { PermissionsPolicy } from './builtin/permissions.ts'
 import { composeSettled, Composition, type CompositionResult } from './composition.ts'
 import { Decisions, opQuestion } from './decisions.ts'
@@ -58,6 +61,7 @@ import {
   type CommandResultContext,
   type Deny,
   type ExecuteResultContext,
+  type LineSelector,
   type NetworkContext,
   type NetworkResultContext,
   type Pending,
@@ -531,6 +535,91 @@ export async function postVfsGate(
   await refuseOp(ctx, await apart(() => policies.postVfs(ctx)), line ? null : decisions, caller)
 }
 
+/** The line selectors a host policy registers during one postExecute gate. */
+export class LineSelection {
+  private readonly selectors: LineSelector[] = []
+
+  /** A successful standalone command can select lines on its terminal. */
+  static forResult(ctx: ExecuteResultContext, standalone: boolean): LineSelection | null {
+    if (
+      !standalone ||
+      ctx.exitCode !== 0 ||
+      ctx.commands.length !== 1 ||
+      ctx.commands[0]?.command !== ctx.producer.command ||
+      !('command' in ctx.results)
+    )
+      return null
+    return new LineSelection()
+  }
+
+  readonly register = (selector: LineSelector): void => {
+    this.selectors.push(selector)
+  }
+
+  /** Reassemble complete original lines after authorization and limits. */
+  async apply(
+    output: Uint8Array,
+    timeout: number | null,
+    start?: number,
+  ): Promise<Uint8Array | Deny> {
+    if (this.selectors.length === 0 || output.at(-1) !== 10 || output.includes(0)) return output
+    const signal = callerSignal()
+    const select = async (): Promise<Uint8Array | Deny> => {
+      let data = output
+      for (const selector of [...this.selectors]) {
+        try {
+          const indices = await abortable(Promise.resolve(selector(new Uint8Array(data))), signal)
+          if (indices === null) continue
+          if (!Array.isArray(indices)) throw new TypeError('Expected line positions')
+          if (indices.length === 0) return new Uint8Array()
+          const starts = [0]
+          for (let i = 0; i < data.length; i++) {
+            if (data[i] === 10) starts.push(i + 1)
+          }
+          const seen = new Set<number>()
+          const parts: Uint8Array[] = []
+          for (const index of indices) {
+            if (
+              typeof index !== 'number' ||
+              !Number.isInteger(index) ||
+              index < 0 ||
+              index >= starts.length - 1 ||
+              seen.has(index)
+            ) {
+              throw new RangeError('Expected distinct output line positions')
+            }
+            seen.add(index)
+            parts.push(data.subarray(starts[index], starts[index + 1]))
+          }
+          data = concat(parts)
+        } catch {
+          if (hasAborted(signal)) throw makeAbortError(signal)
+          return {
+            kind: 'deny',
+            reason: 'line selection failed',
+            policy: 'post_execute',
+            failed: true,
+          }
+        }
+      }
+      return data
+    }
+    const selected = await (asyncContextIsolatesTasks
+      ? setExplaining(DryRun.DECIDING, select)
+      : select())
+    if (
+      start !== undefined &&
+      timeout !== null &&
+      timeout > 0 &&
+      performance.now() >= start + timeout * 1000
+    ) {
+      throw new CommandTimeoutError(LINE_NAME, timeout)
+    }
+    if (!(selected instanceof Uint8Array)) logger.error?.('post_execute line selection failed')
+    return selected
+  }
+}
+
 /**
  * Fire postExecute at the workspace boundary. Returns what drops the
  * line's output (a Deny, or the decisions' answer to an Ask), else the
@@ -864,20 +953,29 @@ export class Policies {
       if (handles !== null) seen = { ...seen, ...handles }
       let answered
       try {
-        answered = await abortable(
-          Promise.resolve(
-            fn.call(
-              policy,
-              seen as CommandResultContext &
-                RouteContext &
-                VfsResultContext &
-                ExecuteResultContext &
-                WorkspaceContext &
-                NetworkResultContext,
+        if (
+          method === 'postExecute' &&
+          'commands' in seen &&
+          isSessionScoped(policy) &&
+          !(await policy.wantsFor(method, seen.sessionId))
+        ) {
+          answered = null
+        } else {
+          answered = await abortable(
+            Promise.resolve(
+              fn.call(
+                policy,
+                seen as CommandResultContext &
+                  RouteContext &
+                  VfsResultContext &
+                  ExecuteResultContext &
+                  WorkspaceContext &
+                  NetworkResultContext,
+              ),
             ),
-          ),
-          signal,
-        )
+            signal,
+          )
+        }
       } catch (error) {
         if (hasAborted(signal)) throw makeAbortError(signal)
         if (policy === placement) throw error

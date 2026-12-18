@@ -18,13 +18,14 @@ import { setAdmission } from '../../context/session_context.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { IOResult, materialize } from '../../io/types.ts'
-import { postExecuteGate, decisionOf, renderDeny } from '../../policy/index.ts'
+import { LineSelection, postExecuteGate, decisionOf, renderDeny } from '../../policy/index.ts'
 import type { RouteContext } from '../../policy/types.ts'
 import { applyBarrier, BarrierPolicy } from '../../shell/barrier.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import type { CallStack } from '../../shell/call_stack.ts'
 import { Terminal } from '../../shell/console/index.ts'
 import { inputSubstitutionRedirect } from '../../shell/helpers.ts'
+import { isTerminalCommand } from '../../shell/parse/names.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
 import { PathSpec } from '../../types.ts'
 import { mergeSignals } from '../../utils/abort.ts'
@@ -56,6 +57,7 @@ export async function runCommandTree(
   // The words the shell expanding the substitution expanded the lone input
   // redirect's file name to, glob marks kept; null expands the redirect's own.
   read: readonly string[] | null = null,
+  budgetStart?: number,
 ): Promise<RedirectResult> {
   const session = context.session
   const redirect = commandSubstitution ? inputSubstitutionRedirect(node) : null
@@ -154,6 +156,12 @@ export async function runCommandTree(
   // bounded as what reached it, its jobs' output included, and what the
   // bound leaves goes back ahead of anything later.
   const screen = deps.sink instanceof Terminal && deps.sink.reader === null ? deps.sink : null
+  const selectable =
+    route !== null &&
+    screen !== null &&
+    session.terminalOutput &&
+    !commandSubstitution &&
+    !screen.hasJobStdout
   if (screen !== null) {
     const [out, err] = screen.drain()
     materialized = concat([out, await materialize(materialized)])
@@ -167,22 +175,51 @@ export async function runCommandTree(
   // Ask the host has not approved drops the output; an Ask is claimed on
   // the line's hand-off as a preExecute one is.
   const producer = io.producer ?? { command: '', prefixes: [], declared: null }
-  const handed = deps.handed
-  const [refused, bound] =
+  const judged =
     route === null
+      ? null
+      : {
+          ...route,
+          producer,
+          exitCode: io.exitCode,
+          output: await materialize(materialized),
+          results: execNode.toDict(),
+        }
+  const selection =
+    judged !== null && selectable ? LineSelection.forResult(judged, isTerminalCommand(node)) : null
+  const [decision, bound] =
+    judged === null
       ? [null, null]
       : await postExecuteGate(
           deps.registry.policies,
-          {
-            ...route,
-            producer,
-            exitCode: io.exitCode,
-            output: await materialize(materialized),
-            results: execNode.toDict(),
-          },
-          claimantFor(node, handed),
+          selection === null
+            ? judged
+            : { ...judged, output: new Uint8Array(judged.output), selectLines: selection.register },
+          claimantFor(node, deps.handed),
           deps.signal,
         )
+  let refused = decision
+  if (refused === null) {
+    const [guarded, guardedErr, guardedCode] = await guardOutput(
+      materialized,
+      io.stderr,
+      io.exitCode,
+      bound,
+    )
+    materialized = guarded !== null ? await materialize(guarded) : null
+    io.stderr = guardedErr
+    io.exitCode = guardedCode
+    if (selection !== null && guardedCode === 0 && materialized?.length) {
+      try {
+        const selected = await selection.apply(materialized, context.frame.lineTimeout, budgetStart)
+        if (selected instanceof Uint8Array) materialized = selected
+        else refused = selected
+      } catch (error) {
+        if (guardedErr instanceof Uint8Array) screen?.putBack(new Uint8Array(), guardedErr)
+        throw error
+      }
+    }
+  }
   if (refused !== null) {
     const existingErr = await materialize(io.stderr)
     const subject = producer.command || 'line'
@@ -200,17 +237,8 @@ export async function runCommandTree(
     }
     return [null, io, execNode]
   }
-  const [guarded, guardedErr, guardedCode] = await guardOutput(
-    materialized,
-    io.stderr,
-    io.exitCode,
-    bound,
-  )
-  materialized = guarded !== null ? await materialize(guarded) : null
-  io.stderr = guardedErr
-  io.exitCode = guardedCode
   if (screen !== null) {
-    screen.putBack(materialized ?? new Uint8Array(), await materialize(io.stderr))
+    screen.putBack(await materialize(materialized), await materialize(io.stderr))
     materialized = null
     io.stderr = null
   }

@@ -171,6 +171,15 @@ class Policy:
         opining policy's (tightest per field) and caps it at the
         workspace boundary.
 
+        For a standalone command, a host can register a selector with
+        ``ctx.select_lines``. It receives the permitted terminal bytes only
+        after all policies and limits have settled. A selector returns
+        distinct zero-based line positions in display order, or None to
+        leave stdout alone. An empty selection suppresses stdout. Each
+        selector sees the lines left by earlier selectors. No selector
+        runs for failed commands, binary or incomplete lines, pipes,
+        substitutions, or redirections.
+
         Args:
             ctx (ExecuteResultContext): what ``pre_execute`` saw, plus
                 the exit code, the output and each command's result.

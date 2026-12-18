@@ -12,18 +12,21 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 from dataclasses import fields, replace
 from functools import partial
 from typing import Any
 
 from mirage.commands.builtin.utils.limit import guard_output
 from mirage.context import reset_caller, set_admission
+from mirage.errors.types import CommandTimeoutError
 from mirage.execution.context import new_line_id
 from mirage.execution.line.handle import LineHandle
 from mirage.io import IOResult
 from mirage.io.stream import materialize
 from mirage.policy import (
     ExecuteResultContext,
+    LineSelection,
     decision_of,
     post_execute_gate,
     render_deny,
@@ -33,6 +36,7 @@ from mirage.shell.barrier import BarrierPolicy, apply_barrier
 from mirage.shell.call_stack import CallStack
 from mirage.shell.console import Terminal
 from mirage.shell.helpers import get_text, input_substitution_redirect
+from mirage.shell.parse.names import is_terminal_command
 from mirage.types import PathSpec, Producer
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.builtins.scope import _to_scope
@@ -54,6 +58,7 @@ async def run_command_tree(
     read: list[str] | None = None,
     call_stack: CallStack | None = None,
     route: RouteContext | None = None,
+    budget_start: float | None = None,
 ) -> tuple[IOResult, ExecutionNode]:
     """Run a parsed command tree and finalize its output stream.
 
@@ -83,6 +88,7 @@ async def run_command_tree(
         route (RouteContext | None): what ``pre_execute`` saw of the
             line, which ``post_execute`` sees with what came back; None
             when no policy reads ``post_execute``.
+        budget_start (float | None): loop time when this line's timeout began.
 
     Returns:
         tuple[IOResult, ExecutionNode]: the finalized result (with
@@ -176,6 +182,13 @@ async def run_command_tree(
     screen = (
         sink if isinstance(sink, Terminal) and sink.reader is None else None
     )
+    selectable = (
+        route is not None
+        and screen is not None
+        and session.terminal_output
+        and not command_substitution
+        and not screen.has_job_stdout
+    )
     if screen is not None:
         out, err = screen.drain()
         stdout = out + (await materialize(stdout))
@@ -188,20 +201,42 @@ async def run_command_tree(
     # is claimed on the line's hand-off as a pre_execute one is.
     refused, bound = None, None
     producer = io.producer or Producer(command="")
+    selection = None
     if route is not None:
         stdout = await materialize(stdout)
-        refused, bound = await post_execute_gate(
-            registry.policies,
-            ExecuteResultContext(
-                **{f.name: getattr(route, f.name) for f in fields(route)},
-                producer=producer,
-                exit_code=io.exit_code,
-                output=stdout or b"",
-                results=exec_node.to_dict(),
-            ),
-            claimant_for(ast, handed),
-            cancel,
+        result = ExecuteResultContext(
+            **{f.name: getattr(route, f.name) for f in fields(route)},
+            producer=producer,
+            exit_code=io.exit_code,
+            output=stdout or b"",
+            results=exec_node.to_dict(),
         )
+        if selectable:
+            selection = LineSelection.for_result(
+                result, is_terminal_command(ast)
+            )
+            if selection:
+                result = replace(result, select_lines=selection.register)
+        refused, bound = await post_execute_gate(
+            registry.policies, result, claimant_for(ast, handed), cancel
+        )
+    if refused is None:
+        stdout, io.stderr, io.exit_code = await guard_output(
+            stdout, io.stderr, io.exit_code, bound
+        )
+        if selection and not io.exit_code and isinstance(stdout, bytes):
+            try:
+                selected = await selection.apply(
+                    stdout, context.frame.line_timeout, budget_start
+                )
+            except (asyncio.CancelledError, CommandTimeoutError):
+                if screen is not None and isinstance(io.stderr, bytes):
+                    screen.put_back(b"", io.stderr)
+                raise
+            if isinstance(selected, bytes):
+                stdout = selected
+            else:
+                refused = selected
     if refused is not None:
         existing = await materialize(io.stderr) if io.stderr else b""
         subject = producer.command or "line"
@@ -214,9 +249,6 @@ async def run_command_tree(
             screen.put_back(b"", io.stderr)
             io.stderr = None
         return io, exec_node
-    stdout, io.stderr, io.exit_code = await guard_output(
-        stdout, io.stderr, io.exit_code, bound
-    )
     if screen is not None:
         screen.put_back(
             await materialize(stdout),

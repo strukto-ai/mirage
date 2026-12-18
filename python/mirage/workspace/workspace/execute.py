@@ -1089,6 +1089,7 @@ async def _run_on_line_runtime(
                 run_whole_line(
                     line_runtime,
                     command,
+                    ast,
                     stdin,
                     effective_session,
                     ws.registry,
@@ -1228,6 +1229,9 @@ async def _run_limited(
                             stdin,
                             call_stack=call_stack,
                             route=route,
+                            budget_start=budget_start
+                            if timeout is not None
+                            else None,
                         ),
                         timeout,
                         LINE_NAME,

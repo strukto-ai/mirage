@@ -189,6 +189,11 @@ class Terminal(JobConsole):
         self._kept = kept_output_bytes()
         self.reader = to.jobs
 
+    @property
+    def has_job_stdout(self) -> bool:
+        """Whether draining now would mix background output into stdout."""
+        return any(job and c == Channel.STDOUT for c, _, job in self.chunks)
+
     def drain(self) -> tuple[bytes, bytes]:
         """What reached the terminal so far, stdout and stderr, taken out
         to be bounded and put back (``put_back``)."""
