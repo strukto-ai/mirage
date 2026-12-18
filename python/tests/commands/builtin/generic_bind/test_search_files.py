@@ -13,8 +13,9 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+import re
 import sqlite3
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import closing
 from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
@@ -35,11 +36,12 @@ from mirage.types import (
     FoldedSubstring,
     Limit,
     PathSpec,
-    Requirement,
+    SearchMode,
+    SearchSyntax,
     Substring,
+    SubstringFilter,
 )
 from mirage.utils.clock import ManualClock
-from mirage.utils.file_search import literal_groups
 from mirage.utils.key_prefix import mounted_path, normalize
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.types import FileSearchControls
@@ -191,7 +193,7 @@ class IndexedSQLiteVFS(SQLiteVFS):
         self.fail = fail
         self.inline_cap = inline_cap
         self.metadata = metadata
-        self.searches: list[tuple[str, Requirement | None]] = []
+        self.searches: list[tuple[str, SubstringFilter | None]] = []
         self.legacy: list[str] = []
         self.yielded: list[str] = []
         self.active_cursors = 0
@@ -203,8 +205,8 @@ class IndexedSQLiteVFS(SQLiteVFS):
         *,
         controls: FileSearchControls,
     ) -> AsyncIterator[FileEntry] | None:
-        self.searches.append((scope.virtual, query.requires))
-        groups = literal_groups(query.requires)
+        self.searches.append((scope.virtual, query.prefilter))
+        groups = query.literal_groups()
         if self.decline or groups is None:
             return None
         indexable = tuple(
@@ -410,7 +412,7 @@ async def test_search_limit_keeps_explicit_walk_bounds(override: bool) -> None:
 
 
 @pytest.mark.parametrize(
-    ("case", "requires"),
+    ("case", "prefilter"),
     zip(
         FIXTURE["literals"],
         (
@@ -426,14 +428,14 @@ async def test_search_limit_keeps_explicit_walk_bounds(override: bool) -> None:
     ),
 )
 async def test_grouped_rg_uses_safe_literal_requirements(
-    case: tuple[str, list[str]], requires: Requirement
+    case: tuple[str, list[str]], prefilter: SubstringFilter
 ) -> None:
     command, _ = case
     db = IndexedSQLiteVFS()
     result = await _shell(db, command)
     assert result == await _shell(SQLiteVFS(), command)
     assert result[0] and result[2] == 0
-    assert db.searches == [("/db", requires)]
+    assert db.searches == [("/db", prefilter)]
     assert db.selects == [FIXTURE["rankSql"]]
     assert not db.legacy and not db.listings and not db.reads
 
@@ -469,12 +471,13 @@ async def test_grouped_regex_fragments_match_the_same_scan(
     assert result == (stdout, "", code)
     assert not indexed.legacy
     if not dispatched:
-        assert not indexed.searches and indexed.listings
+        expected = [] if " -vl " in command else [("/db", None)]
+        assert indexed.searches == expected and indexed.listings
     else:
-        [(scope, requires)] = indexed.searches
-        assert scope == "/db" and requires is not None
+        [(scope, prefilter)] = indexed.searches
+        assert scope == "/db" and prefilter is not None
         if command == "rg --sort path -c 'no.show|needle.xy' /db":
-            assert requires == AnyOf(
+            assert prefilter == AnyOf(
                 (
                     AllOf((Substring("no"), Substring("show"))),
                     AllOf((Substring("needle"), Substring("xy"))),
@@ -864,8 +867,8 @@ async def test_search_builds_one_query_per_distinct_scope_with_a_shared_tree() -
     assert root.should_enter_directory("child")
     assert not child.should_enter_directory("child")
 
-    tree = root.requires
-    assert child.requires is tree
+    tree = root.prefilter
+    assert child.prefilter is tree
     assert isinstance(tree, AnyOf)
     assert isinstance(tree.parts, tuple)
     leaf, branch = tree.parts
@@ -873,7 +876,7 @@ async def test_search_builds_one_query_per_distinct_scope_with_a_shared_tree() -
     assert isinstance(branch, AllOf)
     assert isinstance(branch.parts, tuple)
     with pytest.raises(FrozenInstanceError):
-        root.requires = None
+        root.prefilter = None
     with pytest.raises(FrozenInstanceError):
         tree.parts = ()
     with pytest.raises(FrozenInstanceError):
@@ -908,3 +911,349 @@ async def test_grep_lists_files_without_matches_at_max_count_zero() -> None:
     assert result == await _shell(SQLiteVFS(), command)
     assert set(result[0].splitlines()) == {"/db/a", "/db/child/b", "/db/other"}
     assert not db.admitted
+
+
+class PatternSQLiteVFS(SQLiteVFS):
+    search_covers_tree = True
+
+    def __init__(
+        self,
+        documents: dict[str, str],
+        plan: Callable[[PathSpec, FileSearchQuery], list[str] | None]
+        | None = None,
+        *,
+        inline: bool = False,
+    ) -> None:
+        super().__init__()
+        self.db.execute("DELETE FROM documents")
+        self.db.executemany(
+            "INSERT INTO documents VALUES (?, ?)", documents.items()
+        )
+        self.db.execute(FIXTURE["indexSql"])
+        self.documents = documents
+        self.plan = plan
+        self.inline = inline
+        self.queries: list[tuple[str, FileSearchQuery]] = []
+        self.candidate_counts: list[int | None] = []
+        self.bytes_inlined = 0
+
+    async def search_files(
+        self,
+        scope: PathSpec,
+        query: FileSearchQuery,
+        *,
+        controls: FileSearchControls,
+    ) -> AsyncIterator[FileEntry] | None:
+        self.queries.append((scope.virtual, query))
+        keys = None if self.plan is None else self.plan(scope, query)
+        self.candidate_counts.append(None if keys is None else len(keys))
+        if keys is None:
+            return None
+        return self.entries(scope, keys, controls.inline_bytes)
+
+    async def entries(
+        self, scope: PathSpec, keys: list[str], room: int
+    ) -> AsyncIterator[FileEntry]:
+        for key in keys:
+            data = self.documents[key].encode()
+            content = data if self.inline and len(data) <= room else None
+            if content is not None:
+                room -= len(content)
+                self.bytes_inlined += len(content)
+            yield FileEntry(
+                mounted_path(scope, f"/{key}"),
+                _file_stat(key, len(data)),
+                content,
+            )
+
+
+@pytest.mark.parametrize(
+    ("line", "patterns", "syntax", "modes"),
+    [
+        (
+            "rg -ilw -e foo -e bar -e foo",
+            ("foo", "bar", "foo"),
+            SearchSyntax.RIPGREP,
+            (SearchMode.INSENSITIVE, SearchMode.WORD),
+        ),
+        (
+            "rg -lS -e needle -e OTHER",
+            ("needle", "OTHER"),
+            SearchSyntax.RIPGREP,
+            (),
+        ),
+        (
+            "rg -lS -e needle -e other",
+            ("needle", "other"),
+            SearchSyntax.RIPGREP,
+            (SearchMode.INSENSITIVE,),
+        ),
+        (
+            "rg -l -e '(?i)other' -e needle",
+            ("(?i)other", "needle"),
+            SearchSyntax.RIPGREP,
+            (),
+        ),
+        (
+            "rg -lU --multiline-dotall 'a.b'",
+            ("a.b",),
+            SearchSyntax.RIPGREP,
+            (SearchMode.DOTALL, SearchMode.MULTILINE),
+        ),
+        (
+            "rg -l -E none --crlf '^needle$'",
+            ("^needle$",),
+            SearchSyntax.RIPGREP,
+            (SearchMode.CRLF, SearchMode.NO_BOM),
+        ),
+        (
+            "rg -lxw needle",
+            ("needle",),
+            SearchSyntax.RIPGREP,
+            (SearchMode.WORD,),
+        ),
+        (
+            "rg -l --no-unicode --binary needle",
+            ("needle",),
+            SearchSyntax.RIPGREP,
+            (SearchMode.BINARY, SearchMode.BYTES),
+        ),
+        (
+            "rg -l --null-data -a needle",
+            ("needle",),
+            SearchSyntax.RIPGREP,
+            (SearchMode.NUL_RECORDS,),
+        ),
+        ("rg -l --engine auto needle", ("needle",), SearchSyntax.RIPGREP, ()),
+        (
+            "rg -lF -e 'needle\n' -e ''",
+            ("needle\n", ""),
+            SearchSyntax.RIPGREP_FIXED,
+            (),
+        ),
+        (
+            "LC_ALL=C grep -rl 'a+b'",
+            ("a+b",),
+            SearchSyntax.GREP_BASIC,
+            (SearchMode.BYTES,),
+        ),
+        (
+            "LC_ALL=C grep -rlExw 'a+b'",
+            ("a+b",),
+            SearchSyntax.GREP_EXTENDED,
+            (SearchMode.BYTES, SearchMode.LINE),
+        ),
+        (
+            "LC_ALL=C grep -rlF 'a+b'",
+            ("a+b",),
+            SearchSyntax.GREP_FIXED,
+            (SearchMode.BYTES,),
+        ),
+        (
+            "LC_ALL=C.UTF-8 grep -rlI needle",
+            ("needle",),
+            SearchSyntax.GREP_BASIC,
+            (SearchMode.SKIP_BINARY,),
+        ),
+    ],
+)
+async def test_search_query_names_the_effective_matcher(
+    line: str,
+    patterns: tuple[str, ...],
+    syntax: SearchSyntax,
+    modes: tuple[SearchMode, ...],
+) -> None:
+    command = f"{line} /db"
+    db = PatternSQLiteVFS(FIXTURE["documents"])
+    assert await _shell(db, command) == await _shell(SQLiteVFS(), command)
+    [(scope, query)] = db.queries
+    assert scope == "/db"
+    assert (query.patterns, query.syntax, query.modes) == (
+        patterns,
+        syntax,
+        modes,
+    )
+    assert isinstance(query.patterns, tuple) and isinstance(query.modes, tuple)
+
+
+DIGIT_PATTERN = "[0-9]{3}-[0-9]{4}"
+
+
+def _digit_candidates(
+    scope: PathSpec, query: FileSearchQuery
+) -> list[str] | None:
+    if (query.patterns, query.syntax, query.modes) != (
+        (DIGIT_PATTERN,),
+        SearchSyntax.RIPGREP,
+        (),
+    ):
+        return None
+    assert query.prefilter is None and query.literal_groups() is None
+    return (
+        ["a"]
+        if scope.virtual == "/db" and query.should_search_file("a")
+        else None
+    )
+
+
+async def test_original_only_search_keeps_inline_bodies_and_declined_scopes() -> (
+    None
+):
+    documents = {"a": "123-4567\n", "child/b": "987-6543\n", "other": "miss\n"}
+    command = f"rg --sort path -l -d 1 '{DIGIT_PATTERN}' /db /db/child"
+
+    def child_index(
+        scope: PathSpec, query: FileSearchQuery
+    ) -> list[str] | None:
+        if scope.virtual != "/db/child":
+            return None
+        assert query.patterns == (DIGIT_PATTERN,) and query.prefilter is None
+        return ["child/b"] if query.should_search_file("b") else []
+
+    indexed = PatternSQLiteVFS(documents, child_index, inline=True)
+    walk = PatternSQLiteVFS(documents)
+    assert (
+        await _shell(indexed, command)
+        == await _shell(walk, command)
+        == ("/db/a\n/db/child/b\n", "", 0)
+    )
+    (root_scope, root), (child_scope, child) = indexed.queries
+    assert (root_scope, child_scope) == ("/db", "/db/child")
+    assert root is not child
+    assert root.patterns is child.patterns and root.modes is child.modes
+    assert indexed.candidate_counts == [None, 1]
+    assert indexed.bytes_inlined == len(documents["child/b"])
+    assert sorted(indexed.reads) == ["a", "other"]
+
+
+@pytest.mark.parametrize("indexed", [False, True])
+async def test_original_only_search_on_a_mount_with_no_walk_budget(
+    indexed: bool,
+) -> None:
+    vfs = PatternSQLiteVFS(
+        {"a": "123-4567\n"},
+        _digit_candidates if indexed else None,
+        inline=True,
+    )
+    vfs.walk_limit = 0
+    vfs.search_limit = 10
+    stdout, stderr, status = await _shell(vfs, f"rg -l '{DIGIT_PATTERN}' /db")
+    if indexed:
+        assert (stdout, stderr, status) == ("/db/a\n", "", 0)
+    else:
+        assert (stdout, status) == ("", 2)
+        assert "stopped after 0 files (walk_limit)" in stderr
+    assert vfs.candidate_counts == [1 if indexed else None]
+    assert not vfs.reads
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "rg -l -f /db/.literal /db",
+        "grep -rlF -f /db/.literal /db",
+        "rg -l -f /db/.patterns -e needle /db",
+        "rg -l -e needle -f /db/.patterns /db",
+        f"printf '%s\\n' '{DIGIT_PATTERN}' | rg -l -f - /db",
+        f"printf '%s\\n' '{DIGIT_PATTERN}' | rg -l -f - -e needle /db",
+        "rg -lP '(?<!un)supported' /db",
+        "rg -l --engine auto '(?<!un)supported' /db",
+        "rg -l '[' /db",
+    ],
+)
+async def test_search_withholds_originals_when_provenance_or_matcher_is_uncertain(
+    line: str,
+) -> None:
+    docs = {
+        ".literal": "needle\n",
+        ".patterns": f"{DIGIT_PATTERN}\n",
+        "a": "needle\n123-4567\nsupported\n",
+    }
+    db = PatternSQLiteVFS(docs)
+    result = await _shell(db, line)
+    assert result == await _shell(PatternSQLiteVFS(docs), line)
+    if line == "rg -l '[' /db":
+        assert result[2] == 2 and result[1] and not db.queries
+    elif ".patterns" in line or "-f -" in line:
+        assert result == ("/db/a\n", "", 0) and not db.queries
+    else:
+        expected = (
+            "/db/.literal\n/db/a\n" if line.startswith("grep") else "/db/a\n"
+        )
+        assert result == (expected, "", 0)
+        assert all(
+            (query.patterns, query.syntax, query.modes) == (None, None, None)
+            for _, query in db.queries
+        )
+
+
+@pytest.mark.parametrize(
+    ("tool", "syntax"),
+    [
+        ("rg --sort path -l", SearchSyntax.RIPGREP),
+        ("LC_ALL=C.UTF-8 grep -rlE", SearchSyntax.GREP_EXTENDED),
+    ],
+)
+async def test_original_regex_rejects_reversed_decoys_before_the_candidate_cap(
+    tool: str, syntax: SearchSyntax
+) -> None:
+    source = "needle|filler.zzz"
+    expected_tree = AnyOf(
+        (Substring("needle"), AllOf((Substring("filler"), Substring("zzz"))))
+    )
+    rows = {
+        f"f{i:03}": (
+            "zzz!filler" if i < 150 else "needle" if i < 155 else "filler!zzz"
+        )
+        + "\n"
+        for i in range(160)
+    }
+    command = f"{tool} '{source}' /db"
+    walk = PatternSQLiteVFS(rows)
+    expected = await _shell(walk, command)
+    assert expected == (
+        "".join(f"/db/f{i:03}\n" for i in range(150, 160)),
+        "",
+        0,
+    )
+    assert walk.candidate_counts == [None] and len(walk.reads) == 160
+
+    for strategy, candidates in (
+        ("tree", 160),
+        ("capped tree", None),
+        ("regex", 10),
+        ("extra", 11),
+    ):
+
+        def plan(scope: PathSpec, query: FileSearchQuery) -> list[str] | None:
+            assert scope.virtual == "/db"
+            assert (query.patterns, query.syntax, query.modes) == (
+                (source,),
+                syntax,
+                (),
+            )
+            assert query.prefilter == expected_tree
+            groups = query.literal_groups()
+            assert groups is not None
+            keys = [
+                key
+                for key, body in rows.items()
+                if query.should_search_file(key)
+                and any(
+                    all(leaf.text in body for leaf in group)
+                    for group in groups
+                )
+            ]
+            # The fixture interprets one known expression over ASCII LF records.
+            if strategy in {"regex", "extra"}:
+                assert query.patterns is not None
+                regex = re.compile(query.patterns[0])
+                keys = [key for key in keys if regex.search(rows[key])]
+            if strategy != "tree" and len(keys) > 10:
+                return None
+            return [*keys, "f010"] if strategy == "extra" else keys
+
+        db = PatternSQLiteVFS(rows, plan)
+        assert await _shell(db, command) == expected
+        assert db.candidate_counts == [candidates]
+        assert len(db.reads) == (160 if candidates is None else candidates)

@@ -32,10 +32,8 @@ from mirage.types import (
     FileStat,
     FoldedSubstring,
     PathSpec,
-    Requirement,
 )
 from mirage.utils.dates import wall_ns
-from mirage.utils.file_search import literal_groups
 from mirage.utils.key_prefix import mounted_path
 
 logger = logging.getLogger(__name__)
@@ -56,9 +54,9 @@ _Literal = tuple[bytes, bool]
 _Groups = tuple[tuple[_Literal, ...], ...]
 
 
-def _literals(requires: Requirement | None) -> _Groups | None:
+def _literals(query: FileSearchQuery) -> _Groups | None:
     """Encode the bounded groups once for the byte scan."""
-    groups = literal_groups(requires)
+    groups = query.literal_groups()
     if groups is None:
         return None
     return tuple(
@@ -375,7 +373,7 @@ async def search_files(
     limit: int,
 ) -> AsyncIterator[FileEntry] | None:
     """Return candidate paths with complete bodies that fit the inline budget."""
-    groups = _literals(query.requires)
+    groups = _literals(query)
     if groups is None:
         return None
     stop = threading.Event()

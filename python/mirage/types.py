@@ -46,6 +46,18 @@ from pydantic import (
 )
 
 from mirage.execution.types import MachineName
+from mirage.utils.file_search import AllOf as AllOf
+from mirage.utils.file_search import AnyOf as AnyOf
+from mirage.utils.file_search import FileSearchQuery as FileSearchQuery
+from mirage.utils.file_search import FoldedSubstring as FoldedSubstring
+from mirage.utils.file_search import Leaf as Leaf
+from mirage.utils.file_search import SearchMode as SearchMode
+from mirage.utils.file_search import SearchSyntax as SearchSyntax
+from mirage.utils.file_search import Substring as Substring
+from mirage.utils.file_search import SubstringFilter as SubstringFilter
+from mirage.utils.file_search import (
+    _file_search_query_arg as _file_search_query_arg,
+)
 from mirage.utils.path import dotted_spelling, resolve_path
 
 
@@ -1343,66 +1355,6 @@ def word_text(word: "str | PathSpec") -> str:
     if isinstance(word, PathSpec):
         return word.raw_path
     return word
-
-
-@dataclass(frozen=True, slots=True)
-class Substring:
-    """The file must contain these exact UTF-8 bytes."""
-
-    text: str
-
-
-@dataclass(frozen=True, slots=True)
-class FoldedSubstring:
-    """Compare UTF-8 bytes after folding ASCII A–Z on both sides."""
-
-    text: str
-
-
-@dataclass(frozen=True, slots=True)
-class AllOf:
-    """Every part must occur in the same file, in any order."""
-
-    parts: tuple["Requirement", ...]
-
-
-@dataclass(frozen=True, slots=True)
-class AnyOf:
-    """At least one part must occur in the file."""
-
-    parts: tuple["Requirement", ...]
-
-
-Leaf: TypeAlias = Substring | FoldedSubstring
-Requirement: TypeAlias = Leaf | AllOf | AnyOf
-
-
-@dataclass(frozen=True, slots=True)
-class FileSearchQuery:
-    """What to search for and which files are eligible.
-
-    Every matching file satisfies ``requires``. None rules out nothing.
-    Keep uncertain files, ignore files and repository markers. Mirage
-    verifies candidates against the original pattern.
-
-    Pass paths relative to the scope to both checks. False lets the mount
-    skip the file or subtree. ``max_filesize`` limits regular files in bytes.
-    """
-
-    requires: Requirement | None
-    should_search_file: Callable[[str], bool] = field(
-        default=lambda _key: True
-    )
-    should_enter_directory: Callable[[str], bool] = field(
-        default=lambda _key: True
-    )
-    max_filesize: int | None = None
-
-
-def _file_search_query_arg(value: FileSearchQuery | None) -> FileSearchQuery:
-    if not isinstance(value, FileSearchQuery):
-        raise TypeError("search_files() needs a FileSearchQuery")
-    return value
 
 
 @dataclass(frozen=True, slots=True)

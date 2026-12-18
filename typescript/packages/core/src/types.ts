@@ -1383,60 +1383,14 @@ export interface FileRead {
   readonly stat?: FileStat
 }
 
-interface Substring {
-  readonly kind: 'substring'
-  readonly text: string
-}
-interface FoldedSubstring {
-  readonly kind: 'folded-substring'
-  readonly text: string
-}
-interface AllOf {
-  readonly kind: 'all-of'
-  readonly parts: readonly Requirement[]
-}
-interface AnyOf {
-  readonly kind: 'any-of'
-  readonly parts: readonly Requirement[]
-}
-
-/** Match UTF-8 bytes exactly or fold ASCII A–Z on both sides. */
-export type Leaf = Substring | FoldedSubstring
-
-/** All parts in the same file in any order, or any one of the parts. */
-export type Requirement = Leaf | AllOf | AnyOf
-
-/**
- * What to search for and which files are eligible.
- *
- * Keep uncertain files, ignore files and repository markers. Mirage
- * verifies candidates against the original pattern.
- */
-export interface FileSearchQuery {
-  /** Every matching file satisfies this condition. Null rules out nothing. */
-  readonly requires: Requirement | null
-  /** False lets the mount skip this file. Pass a path relative to the search scope. */
-  readonly shouldSearchFile: (key: string) => boolean
-  /** False lets the mount skip this entire subtree. Pass a path relative to the search scope. */
-  readonly shouldEnterDirectory: (key: string) => boolean
-  /** Largest eligible regular file in bytes. Omit for no size limit. */
-  readonly maxFilesize?: number
-}
-
-/** Direct dispatch accepts unknown arguments. The compiler decoder checks the tree. */
-export function fileSearchQueryArg(value: unknown): FileSearchQuery {
-  if (value !== null && typeof value === 'object') {
-    const q = value as Partial<FileSearchQuery>
-    if (
-      (q.requires === null || (typeof q.requires === 'object' && !Array.isArray(q.requires))) &&
-      typeof q.shouldSearchFile === 'function' &&
-      typeof q.shouldEnterDirectory === 'function' &&
-      (q.maxFilesize === undefined || typeof q.maxFilesize === 'number')
-    )
-      return q as FileSearchQuery
-  }
-  throw new TypeError('search_files() needs a FileSearchQuery')
-}
+export {
+  type FileSearchQuery,
+  type Leaf,
+  type SubstringFilter,
+  SearchMode,
+  SearchSyntax,
+  fileSearchQueryArg,
+} from './utils/file_search.ts'
 
 /** A candidate file, or a parent directory with stat only. Mirrors Python's FileEntry. */
 export interface FileEntry {

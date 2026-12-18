@@ -15,16 +15,25 @@
 import * as z from 'zod'
 
 import type { OpenStream } from '../../rs/stream.ts'
-import type { Requirement, ReaddirFn, ReadStreamFn, StatFn } from '../../types.ts'
+import {
+  type ReaddirFn,
+  type ReadStreamFn,
+  SearchMode,
+  SearchSyntax,
+  type StatFn,
+  type SubstringFilter,
+} from '../../types.ts'
+import { compareCodePoints } from '../../utils/sort.ts'
 import type { GrepFlags } from './grep_binary.ts'
 import type { RgFlags } from './rg_search.ts'
+import { RegexSyntax } from './types.ts'
 
 const SearchHints = z.object({
   texts: z.array(z.string()),
   whole_word: z.boolean(),
   ignore_case: z.boolean(),
 })
-const requirement: z.ZodType<Requirement> = z.lazy(() =>
+const requirement: z.ZodType<SubstringFilter> = z.lazy(() =>
   z
     .discriminatedUnion('kind', [
       z.object({ kind: z.literal('substring'), text: z.string() }),
@@ -38,12 +47,79 @@ const HINTS = z.object({
   requires: requirement.nullish(),
   grouped: SearchHints.nullable(),
   legacy: SearchHints.nullable(),
+  outer_ignore_case: z.boolean().nullish(),
 })
 const DEC = new TextDecoder()
 export type SearchHints = z.infer<typeof SearchHints>
 export type CompiledHints = z.infer<typeof HINTS>
 
 export type SearchLookup = 'none' | 'legacy' | 'grouped'
+
+export interface SearchOriginals {
+  readonly patterns: readonly string[]
+  readonly syntax: SearchSyntax
+  readonly modes: readonly SearchMode[]
+}
+
+function originals(
+  patterns: readonly string[],
+  syntax: SearchSyntax,
+  modes: readonly [mode: SearchMode, on: boolean][],
+): SearchOriginals {
+  return {
+    patterns: Object.freeze(patterns),
+    syntax,
+    modes: Object.freeze(
+      modes
+        .filter(([, on]) => on)
+        .map(([mode]) => mode)
+        .sort(compareCodePoints),
+    ),
+  }
+}
+
+export function grepOriginals(
+  patterns: readonly string[] | null,
+  f: GrepFlags,
+  utf8: boolean,
+): SearchOriginals | null {
+  if (patterns === null || f.syntax === RegexSyntax.PERL) return null
+  const syntax = f.fixedString
+    ? SearchSyntax.GREP_FIXED
+    : f.syntax === RegexSyntax.EXTENDED
+      ? SearchSyntax.GREP_EXTENDED
+      : SearchSyntax.GREP_BASIC
+  return originals(patterns, syntax, [
+    [SearchMode.BYTES, !utf8],
+    [SearchMode.INSENSITIVE, f.ignoreCase],
+    [SearchMode.LINE, f.lineRegexp],
+    [SearchMode.WORD, f.wholeWord && !f.lineRegexp],
+    [SearchMode.NUL_RECORDS, f.nullData === true],
+    [SearchMode.TEXT, !f.nullData && f.binaryMode === 'text'],
+    [SearchMode.SKIP_BINARY, !f.nullData && f.binaryMode === 'without-match'],
+  ])
+}
+
+export function rgOriginals(
+  patterns: readonly string[] | null,
+  f: RgFlags,
+  outerIgnoreCase: boolean | null,
+): SearchOriginals | null {
+  if (patterns === null || outerIgnoreCase === null) return null
+  return originals(patterns, f.fixedString ? SearchSyntax.RIPGREP_FIXED : SearchSyntax.RIPGREP, [
+    [SearchMode.BYTES, !f.unicode],
+    [SearchMode.INSENSITIVE, outerIgnoreCase],
+    [SearchMode.LINE, f.lineRegexp],
+    [SearchMode.WORD, f.wholeWord],
+    [SearchMode.MULTILINE, f.multiline === true],
+    [SearchMode.DOTALL, f.multiline === true && f.multilineDotall === true],
+    [SearchMode.CRLF, f.crlf === true],
+    [SearchMode.NUL_RECORDS, f.nullData],
+    [SearchMode.TEXT, !f.nullData && f.text],
+    [SearchMode.BINARY, !(f.nullData || f.text) && f.binary],
+    [SearchMode.NO_BOM, f.encoding === 'none'],
+  ])
+}
 
 export interface SearchInputs {
   readonly read: ReadStreamFn
@@ -59,6 +135,7 @@ export interface SearchBinding {
     flags: GrepFlags | RgFlags,
     hints: CompiledHints | null,
     fixedPattern: string | null,
+    originals: SearchOriginals | null,
   ) => Promise<SearchInputs>
 }
 

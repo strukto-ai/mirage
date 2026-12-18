@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { fileSearchQuery } from '../../utils/file_search.ts'
 import { expect, it, vi } from 'vitest'
 
 import { stderrStr, stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
@@ -66,11 +67,14 @@ class IndexedRAM extends RAMVFS {
 }
 
 const encode = (data: string): Uint8Array => new TextEncoder().encode(data)
-const APPLE_QUERY: FileSearchQuery = {
-  requires: { kind: 'substring', text: 'apple' },
+const APPLE_QUERY: FileSearchQuery = fileSearchQuery({
+  patterns: null,
+  syntax: null,
+  modes: null,
+  prefilter: { kind: 'substring', text: 'apple' },
   shouldSearchFile: () => true,
   shouldEnterDirectory: () => true,
-}
+})
 
 function hit(
   virtual: string,
@@ -110,7 +114,10 @@ it('rejects invalid search queries before calling the backend', async () => {
       [null],
       [17],
       [{ shouldSearchFile: () => true, shouldEnterDirectory: () => true }],
-      [{ ...APPLE_QUERY, requires: 17 }],
+      [{ ...APPLE_QUERY, prefilter: 17 }],
+      [{ ...APPLE_QUERY, literalGroups: undefined }],
+      [{ ...APPLE_QUERY, patterns: ['apple'] }],
+      [{ ...APPLE_QUERY, patterns: ['apple'], syntax: 'ripgrep', modes: ['word', 'word'] }],
       [{ ...APPLE_QUERY, shouldSearchFile: true }],
       [{ ...APPLE_QUERY, shouldEnterDirectory: undefined }],
       [{ ...APPLE_QUERY, maxFilesize: '1024' }],

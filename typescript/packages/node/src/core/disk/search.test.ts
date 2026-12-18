@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { fileSearchQuery } from '@struktoai/mirage-core/utils/file_search'
 import { execFileSync } from 'node:child_process'
 import { lstatSync, renameSync, symlinkSync } from 'node:fs'
 import { chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
@@ -19,19 +20,22 @@ import type * as Fs from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { FileEntry, FileSearchQuery, Requirement } from '@struktoai/mirage-core/types'
+import type { FileEntry, FileSearchQuery, SubstringFilter } from '@struktoai/mirage-core/types'
 import { DiskAccessor } from '../../accessor/disk.ts'
 import { spec, tmpRoot } from '../../../tests/test-utils.ts'
 import { CHUNK, MAX_CANDIDATES, searchFiles } from './search.ts'
 import { stat } from './stat.ts'
 
 function query(options: Partial<FileSearchQuery> = {}): FileSearchQuery {
-  return {
-    requires: { kind: 'substring', text: 'NEEDLE' },
+  return fileSearchQuery({
+    patterns: null,
+    syntax: null,
+    modes: null,
+    prefilter: { kind: 'substring', text: 'NEEDLE' },
     shouldSearchFile: () => true,
     shouldEnterDirectory: () => true,
     ...options,
-  }
+  })
 }
 
 let root: string
@@ -76,7 +80,7 @@ async function named(
     await searchFiles(
       on,
       spec('/src'),
-      query({ requires: { kind: ignoreCase ? 'folded-substring' : 'substring', text } }),
+      query({ prefilter: { kind: ignoreCase ? 'folded-substring' : 'substring', text } }),
       0,
       limit,
       width,
@@ -99,7 +103,7 @@ describe('core/disk/search', () => {
   it('declines a search without a requirement', async () => {
     await tree(root)
     expect(
-      await searchFiles(accessor, spec('/src'), query({ requires: null }), 0, -1, 8),
+      await searchFiles(accessor, spec('/src'), query({ prefilter: null }), 0, -1, 8),
     ).toBeNull()
   })
 
@@ -129,7 +133,7 @@ describe('core/disk/search', () => {
     await writeFile(join(src, 'wrong-case'), 'prefix suffix')
     await writeFile(join(src, 'alternate'), 'Alternate')
     await writeFile(join(src, 'wide'), Buffer.from('﻿Suffix', 'utf16le'))
-    const requires: Requirement = {
+    const prefilter: SubstringFilter = {
       kind: 'any-of',
       parts: [
         {
@@ -142,7 +146,7 @@ describe('core/disk/search', () => {
         { kind: 'substring', text: 'Alternate' },
       ],
     }
-    const found = await searchFiles(accessor, spec('/src'), query({ requires }), 0, -1, 8)
+    const found = await searchFiles(accessor, spec('/src'), query({ prefilter }), 0, -1, 8)
     expect(await paths(found)).toEqual([
       '/src/alternate',
       '/src/reversed',
@@ -570,12 +574,12 @@ describe('core/disk/search', () => {
     await writeFile(join(src, 'deep', '.ignore'), '')
     const search = async (
       inlineBytes: number,
-      requires: Requirement = { kind: 'substring', text: 'NEEDLE' },
+      prefilter: SubstringFilter = { kind: 'substring', text: 'NEEDLE' },
     ): Promise<Map<string, FileEntry>> => {
       const found = await searchFiles(
         accessor,
         spec('/src'),
-        query({ requires }),
+        query({ prefilter }),
         inlineBytes,
         -1,
         8,

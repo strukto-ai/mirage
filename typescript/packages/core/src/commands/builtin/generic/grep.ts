@@ -36,8 +36,8 @@ import {
   type ReadStreamFn,
 } from '../../../types.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
-import { matcherSyntax, patternWarnings, resolvePattern } from '../grep_pattern.ts'
-import { compiledHints, type SearchBinding } from '../grep_pushdown.ts'
+import { inlinePatterns, matcherSyntax, patternWarnings, resolvePattern } from '../grep_pattern.ts'
+import { compiledHints, grepOriginals, type SearchBinding } from '../grep_pushdown.ts'
 import { exitCodeFor } from '../grep_scan.ts'
 import { nameEnd, type GrepFlags } from '../grep_binary.ts'
 import { openGrep, streamConfig, streamInput } from '../grep_stream.ts'
@@ -274,6 +274,7 @@ export async function grepGeneric(
     const exitCode = error instanceof UsageError ? error.exitCode : 2
     return [null, new IOResult({ exitCode, stderr: ENC.encode(error.message + '\n') })]
   }
+  const inline = binding?.lookup === 'grouped' && !f.invert ? inlinePatterns(texts, fl) : null
   const resolution = await resolvePattern(name, texts, fl, stream)
   if (resolution.error !== null || resolution.pattern === null)
     return [
@@ -310,6 +311,7 @@ export async function grepGeneric(
         f,
         lookup !== 'none' ? compiledHints(searcher) : null,
         lookup !== 'none' && f.fixedString && !f.ignoreCase ? resolution.pattern : null,
+        grepOriginals(inline, f, utf8),
       )
       read = inputs.read
       readdir = inputs.readdir

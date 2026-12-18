@@ -9,7 +9,7 @@ icon: magnifying-glass
 ## `search_files`
 
 ```bash
-rg -i 'invoice|receipt' /notes
+rg -i 'refund|voucher' /notes
 ```
 
 Query `/notes` once for **either** word. Yield a `FileEntry` with the mounted
@@ -26,8 +26,8 @@ answers. The default lists binary formats a content index rarely holds
 file's bytes, as SQL, disk, SSH and machine mounts do, sets it empty.
 
 <Accordion title="Run a SQLite search">
-  SQLite FTS5 indexes three ASCII notes. Short or non-ASCII terms fall back
-  to normal reads. Run `python search.py` or `node search.ts` (Node 24).
+  SQLite FTS5 indexes three ASCII notes. The hook falls back to ordinary
+  reads if an alternative has no indexable ASCII substring. Run `python search.py` or `node search.ts` (Node 24).
 
   <Tabs>
     <Tab title="Python" icon="/images/python-logo.svg">
@@ -36,7 +36,25 @@ file's bytes, as SQL, disk, SSH and machine mounts do, sets it empty.
       import sqlite3
       from contextlib import closing
 
-      from mirage import FileEntry, PathSpec, RAMVFS, Workspace, literal_groups
+      from mirage import FileEntry, FileSearchQuery, Leaf, PathSpec, RAMVFS, Workspace
+
+
+      def indexable(leaf: Leaf) -> bool:
+          return len(leaf.text) >= 3 and leaf.text.isascii() and leaf.text.isprintable()
+
+
+      def fts_query(query: FileSearchQuery) -> str | None:
+          groups = query.literal_groups()
+          if groups is None:
+              return None
+          terms = []
+          for group in groups:
+              # One required substring per alternative gives a safe superset.
+              term = next((leaf for leaf in group if indexable(leaf)), None)
+              if term is None:
+                  return None
+              terms.append('"' + term.text.replace('"', '""') + '"')
+          return " OR ".join(terms)
 
 
       class Notes(RAMVFS):
@@ -44,17 +62,11 @@ file's bytes, as SQL, disk, SSH and machine mounts do, sets it empty.
               super().__init__()
               self.db = db
 
-          def search_files(self, scope, query, *, controls):
-              groups = literal_groups(query.requires)
-              if not groups:
+          def search_files(self, scope, query: FileSearchQuery, *, controls):
+              expression = fts_query(query)
+              if scope.vfs_path or expression is None:
                   return None
-              # One required substring per alternative gives a safe superset.
-              texts = [group[0].text for group in groups]
-              unsupported = any(len(t) < 3 or not t.isascii() for t in texts)
-              if scope.vfs_path or unsupported:
-                  return None
-              terms = ['"' + t.replace('"', '""') + '"' for t in texts]
-              return self.hits(scope, " OR ".join(terms))
+              return self.hits(scope, expression)
 
           async def hits(self, scope, query):
               print("FTS5:", query)
@@ -71,7 +83,7 @@ file's bytes, as SQL, disk, SSH and machine mounts do, sets it empty.
                   "name UNINDEXED, body, tokenize='trigram')"
               )
               notes = Notes(db)
-              files = {"a": "Invoice", "b": "Receipt", "c": "Draft"}
+              files = {"a": "Refund", "b": "Voucher", "c": "Draft"}
               for name, body in files.items():
                   db.execute("INSERT INTO notes VALUES (?, ?)", (name, body))
                   path = PathSpec.from_str_path("/" + name)
@@ -79,7 +91,7 @@ file's bytes, as SQL, disk, SSH and machine mounts do, sets it empty.
 
               ws = Workspace({"/notes": notes})
               try:
-                  result = await ws.shell("rg -i 'invoice|receipt' /notes")
+                  result = await ws.shell("rg -i 'refund|voucher' /notes")
                   print(await result.stdout_str(), end="")
               finally:
                   await ws.close()
@@ -91,11 +103,11 @@ file's bytes, as SQL, disk, SSH and machine mounts do, sets it empty.
     <Tab title="TypeScript" icon="/images/typescript-logo.svg">
       ```typescript search.ts
       import { DatabaseSync } from 'node:sqlite'
-      import { literalGroups, PathSpec, RAMVFS, Workspace } from '@struktoai/mirage-node'
-      import type { FileSearchControls, FileSearchQuery, Leaf, Requirement } from '@struktoai/mirage-node'
+      import { PathSpec, RAMVFS, Workspace } from '@struktoai/mirage-node'
+      import type { FileSearchControls, FileSearchQuery, Leaf } from '@struktoai/mirage-node'
 
-      function ftsQuery(requires: Requirement | null) {
-        const groups = literalGroups(requires)
+      function ftsQuery(query: FileSearchQuery): string | null {
+        const groups = query.literalGroups()
         if (!groups?.length) return null
         const supported = (leaf: Leaf) =>
           leaf.text.length >= 3 && /^[\x20-\x7e]+$/.test(leaf.text)
@@ -114,10 +126,10 @@ file's bytes, as SQL, disk, SSH and machine mounts do, sets it empty.
 
         override searchFiles(
           scope: PathSpec,
-          { requires }: FileSearchQuery,
+          query: FileSearchQuery,
           _controls: FileSearchControls,
         ) {
-          const expression = ftsQuery(requires)
+          const expression = ftsQuery(query)
           if (scope.vfsPath || !expression) return null
           return this.hits(scope, expression)
         }
@@ -136,7 +148,7 @@ file's bytes, as SQL, disk, SSH and machine mounts do, sets it empty.
       notes.db.exec("CREATE VIRTUAL TABLE notes USING fts5(" +
         "name UNINDEXED, body, tokenize='trigram')")
       const insert = notes.db.prepare('INSERT INTO notes VALUES (?, ?)')
-      const files = { a: 'Invoice', b: 'Receipt', c: 'Draft' }
+      const files = { a: 'Refund', b: 'Voucher', c: 'Draft' }
       for (const [name, body] of Object.entries(files)) {
         insert.run(name, body)
         const path = PathSpec.fromStrPath('/' + name)
@@ -145,7 +157,7 @@ file's bytes, as SQL, disk, SSH and machine mounts do, sets it empty.
 
       const ws = new Workspace({ '/notes': notes })
       try {
-        const result = await ws.shell("rg -i 'invoice|receipt' /notes")
+        const result = await ws.shell("rg -i 'refund|voucher' /notes")
         process.stdout.write(result.stdoutText)
       } finally {
         await ws.close()
@@ -156,13 +168,13 @@ file's bytes, as SQL, disk, SSH and machine mounts do, sets it empty.
   </Tabs>
 
   ```text Output
-  FTS5: "invoice" OR "receipt"
-  /notes/a:Invoice
-  /notes/b:Receipt
+  FTS5: "refund" OR "voucher"
+  /notes/a:Refund
+  /notes/b:Voucher
   ```
 </Accordion>
 
-Use `query` for literal terms and path checks. Yield each candidate's
+Use `query` for content and path checks. Yield each candidate's
 path and include `stat` to save a lookup. Inline complete file bodies
 within the total `controls.inline_bytes` (`controls.inlineBytes`) budget.
 Keep yielding paths when bodies don't fit. Raise if the cursor fails.
@@ -172,13 +184,15 @@ for metadata requested through `handed.searchFiles`. In Python, request
 metadata by naming the keyword parameters.
 
 <Accordion title="Can my index answer this query?">
-  - `query.requires` describes what a matching file must contain. A missing
-    requirement permits every file. Extra candidates are safe.
-  - `literal_groups` (`literalGroups`) returns alternatives. A file may match
-    if it contains all the substrings in any one group, in any order.
-    Folded substrings compare ASCII letters without regard to case.
-  - Include files whose encoding you cannot check, such as UTF-16 with a
-    byte-order mark, or decline.
+  - `query.prefilter` is a `SubstringFilter` tree. Every matching file passes
+    it. `None` (`null`) permits every file. Return uncertain files as candidates.
+  - `query.literal_groups()` (`query.literalGroups()`) converts the tree to
+    alternatives. A file passes when it contains every leaf in any one
+    group, in any order. The helper may drop constraints to bound expansion.
+    Folded substrings compare only ASCII letters without regard to case.
+  - A stored-byte index needs to keep files whose matcher input it cannot
+    determine, such as UTF-16 with a byte-order mark. Decline if the index
+    cannot include those files.
   - `query.should_search_file("a/b.txt")` (`shouldSearchFile`) checks
     whether the walk may search a file. `query.should_enter_directory("a")`
     (`shouldEnterDirectory`) checks whether the walk may enter a directory.
@@ -188,9 +202,106 @@ metadata by naming the keyword parameters.
     set, `query.max_filesize` (`maxFilesize`) is the largest regular file
     the walk searches, in bytes. Keep `.git`, `.gitignore`, `.ignore` and
     `.rgignore` for ignore discovery.
-  - Mirage combines patterns from `-e` and `-f` before searching. An empty pattern file adds no patterns.
-  - Mirage skips the index for `grep -rv`, `rg --stats` and patterns
-    without a safe literal.
+  - Inversion and output modes such as `rg --stats` can require a walk. An
+    eligible command can reach the hook with original patterns alone when
+    the compiler has no safe substring.
+</Accordion>
+
+### Use the original patterns
+
+`query.patterns` holds the original inline pattern arguments after shell
+expansion, in order, including duplicates and empty strings. Any alternative
+can match. Split literal newlines within an argument into alternatives,
+including a trailing empty one. Interpret each alternative separately so
+inline flags cannot change the meaning of later arguments.
+
+`query.syntax` identifies the effective matcher. `ripgrep` and
+`ripgrep-fixed` cover ordinary rg and `rg -F`. `grep-basic`,
+`grep-extended` and `grep-fixed` cover default grep, `grep -E` and
+`grep -F`. `query.modes` lists sorted, distinct effective settings. An
+empty collection means defaults. Mirage supplies all three fields together
+or gives all three `None` (`null`), as for patterns supplied by `-f` and
+for the translated Perl matcher.
+
+| Modes | Match behavior |
+| --- | --- |
+| `insensitive` | Outer matching ignores case after resolving smart case. Scoped inline flags still apply. |
+| `word`, `line` | Apply whole-word boundaries or match a complete record, respectively. |
+| `multiline`, `dotall` | Allow matches across records. Dot can match a newline when dotall also applies. |
+| `bytes` | Use byte-oriented matching rules. |
+| `crlf`, `nul-records` | Recognize CRLF or split at NUL, respectively. |
+| `text`, `binary`, `skip-binary` | Treat binary input as text, enable rg's explicit binary policy, or apply grep's binary-without-match policy, respectively. |
+| `no-bom` | Disable rg's automatic byte-order mark handling. |
+
+Use original patterns when the index can cover **every** alternative under
+the effective settings. If its matcher cannot cover the query, use the
+prefilter or decline. Apply candidate caps after filtering and decline
+before streaming if the cap would drop candidates. Mirage always verifies
+returned candidates.
+
+<Accordion title="Use fixed patterns on an ASCII index">
+  For an index covering known ASCII text with LF records, this planner
+  converts supported `rg -F` queries to a substring tree. It keeps the
+  compiler's prefilter for other queries. A mount with other files must
+  include them as uncertain candidates or decline.
+
+  <Tabs>
+    <Tab title="Python" icon="/images/python-logo.svg">
+      ```python
+      from mirage import (
+          AnyOf,
+          FileSearchQuery,
+          FoldedSubstring,
+          SearchMode,
+          SearchSyntax,
+          Substring,
+          SubstringFilter,
+      )
+
+
+      def ascii_plan(query: FileSearchQuery) -> SubstringFilter | None:
+          if (
+              query.syntax != SearchSyntax.RIPGREP_FIXED
+              or query.patterns is None
+              or query.modes not in ((), (SearchMode.INSENSITIVE,))
+          ):
+              return query.prefilter
+          terms = [term for pattern in query.patterns for term in pattern.split("\n")]
+          if len(terms) > 64 or any(
+              len(term) > 64 or not term.isascii() or not term.isprintable()
+              for term in terms
+          ):
+              return query.prefilter
+
+          leaf = FoldedSubstring if query.modes else Substring
+          parts = tuple(leaf(term) for term in terms)
+          return parts[0] if len(parts) == 1 else AnyOf(parts)
+      ```
+    </Tab>
+    <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+      ```typescript
+      import { SearchMode, SearchSyntax } from '@struktoai/mirage-node'
+      import type { FileSearchQuery, Leaf, SubstringFilter } from '@struktoai/mirage-node'
+
+      function asciiPlan(query: FileSearchQuery): SubstringFilter | null {
+        const { patterns, syntax, modes } = query
+        if (
+          syntax !== SearchSyntax.RIPGREP_FIXED || patterns === null || modes === null ||
+          modes.some((mode) => mode !== SearchMode.INSENSITIVE)
+        ) return query.prefilter
+
+        const terms = patterns.flatMap((pattern) => pattern.split('\n'))
+        if (terms.length > 64 || terms.some((term) => !/^[\x20-\x7e]{1,64}$/.test(term)))
+          return query.prefilter
+
+        const kind = modes.includes(SearchMode.INSENSITIVE) ? 'folded-substring' : 'substring'
+        const parts = terms.map((text): Leaf => ({ kind, text }))
+        if (parts.length > 1) return { kind: 'any-of', parts }
+        return parts[0] ?? query.prefilter
+      }
+      ```
+    </Tab>
+  </Tabs>
 </Accordion>
 
 <Accordion title="Can I skip the directory listing too?">

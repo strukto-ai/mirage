@@ -584,8 +584,8 @@ class BaseVFS:
         Args:
             scope (PathSpec): directory on this mount. Name each file
                 with ``mounted_path(scope, "/" + key)``.
-            query (FileSearchQuery): use ``requires`` to rule out files. A
-                missing requirement permits every file. Apply path checks
+            query (FileSearchQuery): use ``prefilter`` to rule out files. A
+                missing prefilter permits every file. Apply path checks
                 to scope-relative keys.
             controls (FileSearchControls): the aggregate inline byte budget.
                 Omit content to save space.

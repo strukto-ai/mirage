@@ -79,7 +79,6 @@ import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
 import { isPlainObject } from '@struktoai/mirage-core/utils/records'
 import {
   EXTERNAL_COMMANDS,
-  literalGroups,
   PROCESS_EXECUTOR,
   type ProcessExecutorMixin,
 } from '@struktoai/mirage-core'
@@ -922,10 +921,10 @@ class IndexedRAMVFS extends RAMVFS {
 
   override searchFiles(
     scope: PathSpec,
-    { requires }: Parameters<BaseVFS['searchFiles']>[1],
+    query: Parameters<BaseVFS['searchFiles']>[1],
     { inlineBytes }: Parameters<BaseVFS['searchFiles']>[2],
   ): AsyncIterable<FileEntry> | null {
-    const groups = literalGroups(requires)
+    const groups = query.literalGroups()
     const uniformlyFolded =
       groups !== null &&
       groups.every((group) => group.every((leaf) => leaf.kind === 'folded-substring'))

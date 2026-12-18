@@ -33,7 +33,7 @@ import {
   type PathSpec,
   type ReadStreamFn,
   type FileSearchQuery,
-  type Requirement,
+  type SubstringFilter,
 } from '../../../types.ts'
 import { READ_AHEAD_BYTES } from '../../../workspace/dispatcher/read_batch.ts'
 import type { FileBatch } from '../../../workspace/dispatcher/search_batch.ts'
@@ -46,10 +46,12 @@ import { OPERAND_CONCURRENCY } from '../constants.ts'
 import type { GrepFlags } from '../grep_binary.ts'
 import { UsageError } from '../../errors.ts'
 import { isImplicitCwd, walkFilter, type RgFlags } from '../generic/rg.ts'
+import { fileSearchQuery } from '../../../utils/file_search.ts'
 import { dirAdmitted, excludedBy, fileAdmitted } from '../grep_select.ts'
 import { walkCandidate } from '../rg_glob.ts'
 import type {
   CompiledHints,
+  SearchOriginals,
   SearchHints,
   SearchInputs,
   SearchBinding,
@@ -477,13 +479,20 @@ function queryFor(
   paths: readonly PathSpec[],
   cwd: string,
   excluded: ((path: string) => boolean) | null,
-  requires: Requirement | null,
+  prefilter: SubstringFilter | null,
+  originals: SearchOriginals | null,
   scope: PathSpec,
 ): FileSearchQuery {
+  const content = {
+    prefilter,
+    patterns: originals?.patterns ?? null,
+    syntax: originals?.syntax ?? null,
+    modes: originals?.modes ?? null,
+  }
   // A complete batch still replaces the walk at -m0. Keep directory diagnostics.
   if (f.maxCount === 0 && (!('recursive' in f) || pruneGrep(f))) {
-    return Object.freeze({
-      requires,
+    return fileSearchQuery({
+      ...content,
       shouldSearchFile: () => false,
       shouldEnterDirectory: () => true,
     })
@@ -496,8 +505,8 @@ function queryFor(
     inside.some((below) => below === child || below.startsWith(`${child}/`))
   if ('recursive' in f) {
     const filters = f.filters
-    return Object.freeze({
-      requires,
+    return fileSearchQuery({
+      ...content,
       shouldSearchFile: (key: string) =>
         fileAdmitted(key, filters) && excluded?.(`${root}/${key}`) !== true,
       shouldEnterDirectory: (key: string) =>
@@ -521,8 +530,8 @@ function queryFor(
       )
     )
   }
-  return Object.freeze({
-    requires,
+  return fileSearchQuery({
+    ...content,
     shouldSearchFile: (key: string) => admitsRg(key, false),
     shouldEnterDirectory: (key: string) => admitsRg(key, true),
     ...(f.maxFilesize === null ? {} : { maxFilesize: f.maxFilesize }),
@@ -645,8 +654,8 @@ export function searchBinding(
   const lookup = searchLookup(files, ctx)
   return {
     lookup,
-    inputs: (flags, hints, fixedPattern) =>
-      searchInputs(files, paths, ctx, lookup, flags, hints, fixedPattern),
+    inputs: (flags, hints, fixedPattern, originals) =>
+      searchInputs(files, paths, ctx, lookup, flags, hints, fixedPattern, originals),
   }
 }
 
@@ -665,6 +674,7 @@ async function searchInputs(
   f: GrepFlags | RgFlags,
   hints: CompiledHints | null,
   fixedPattern: string | null,
+  originals: SearchOriginals | null = null,
 ): Promise<SearchInputs> {
   const grep = 'recursive' in f ? f : null
   const rg = 'listFiles' in f ? f : null
@@ -735,6 +745,12 @@ async function searchInputs(
         ? rgTerms(f, hints, grouped)
         : grepTerms(f, hints, grouped)
   const grepTree = grep !== null && pruneGrep(grep)
+  // Complementary listings and zero counts need coverage of nonmatching files too.
+  const positive =
+    'listFiles' in f
+      ? !f.filesWithoutMatch && !(f.includeZero && (f.countOnly || f.countMatches))
+      : grepTree
+  const canGroup = grouped && (terms !== null || (positive && originals !== null))
   const fixedTree = legacy && grepTree && fixedPattern !== null
   const indexOnly = grouped && walked ? indexOnlyOperands(paths, mounts) : new Set<string>()
   // When -m0 still needs all names (e.g. grep -L), skip the redundant query.
@@ -745,9 +761,9 @@ async function searchInputs(
     (terms === null || terms.readsBinary || (grep !== null && !grepTree))
   )
     return inputs(stream)
-  if (terms === null && !fixedTree && indexOnly.size === 0) return inputs(stream)
+  if (terms === null && !canGroup && !fixedTree && indexOnly.size === 0) return inputs(stream)
   // Without a query the operand walk can classify directories itself.
-  const probeDirs = terms !== null || fixedTree || paths.length === 1
+  const probeDirs = canGroup || terms !== null || fixedTree || paths.length === 1
   const dirs =
     probeDirs && walked && (grouped || narrows) ? await directories(files, paths, missing) : []
   const root = paths.length === 1 ? dirs[0] : undefined
@@ -759,16 +775,22 @@ async function searchInputs(
     grep === null || (grepTree && !redirected)
       ? independentScopes(dirs, links, grep === null)
       : new Set<string>()
-  const requires = hints?.requires ?? null
+  const prefilter = terms === null ? null : (hints?.requires ?? null)
   const excluded = excludedBy(mounts)
-  const batches =
-    grouped && terms !== null
-      ? await searchBatches(files, dirs, links, terms.readsBinary, {
+  const batches = canGroup
+    ? await searchBatches(
+        files,
+        dirs,
+        links,
+        'recursive' in f ? f.filters.text : f.text || f.nullData || f.binary,
+        {
           pruneScopes,
           redirected,
-          queryFor: (scope) => queryFor(f, paths, ctx.cwd.virtual, excluded, requires, scope),
-        })
-      : new Map<string, FileBatch>()
+          queryFor: (scope) =>
+            queryFor(f, paths, ctx.cwd.virtual, excluded, prefilter, originals, scope),
+        },
+      )
+    : new Map<string, FileBatch>()
 
   const treeBatch = root === undefined ? undefined : batches.get(root.virtual)
   const legacyListing =
@@ -838,7 +860,7 @@ async function searchInputs(
     return cachedTree === null ? null : (cachedTree.get(path.virtual) ?? [])
   }
   const pruned = legacyListing !== null || treeBatches.size > 0 ? listing : undefined
-  if (terms === null || legacyListing !== null)
+  if ((terms === null && batches.size === 0) || legacyListing !== null)
     return inputs(stream, undefined, pruned, refusedOperands)
 
   const dropsMark = rg !== null && rg.encoding !== 'none'

@@ -31,6 +31,7 @@ from mirage.commands.builtin.grep_pushdown import (
     SearchHints,
     SearchInputs,
     SearchLookup,
+    SearchOriginals,
 )
 from mirage.commands.builtin.grep_select import (
     dir_admitted,
@@ -66,7 +67,7 @@ from mirage.types import (
     FileType,
     PathSpec,
     ReadStreamFn,
-    Requirement,
+    SubstringFilter,
 )
 from mirage.utils.encoding import bom_of
 from mirage.utils.filetype import get_extension, name_matches
@@ -572,7 +573,8 @@ def _query_for(
     paths: list[PathSpec],
     cwd: str,
     excluded: Callable[[str], bool] | None,
-    requires: Requirement | None,
+    prefilter: SubstringFilter | None,
+    originals: SearchOriginals | None,
     scope: PathSpec,
 ) -> FileSearchQuery:
     """Combine required substrings with the paths any operand may reach.
@@ -588,13 +590,21 @@ def _query_for(
             are matched from.
         excluded (Callable[[str], bool] | None): whether a walked file's
             mount leaves it unread, by its virtual path.
-        requires (Requirement | None): necessary content conditions.
+        prefilter (SubstringFilter | None): substrings every match must contain.
+        originals (SearchOriginals | None): patterns with resolved matching rules.
         scope (PathSpec): the folder searched.
     """
+    query = partial(
+        FileSearchQuery,
+        prefilter,
+        patterns=originals.patterns if originals else None,
+        syntax=originals.syntax if originals else None,
+        modes=originals.modes if originals else None,
+    )
     # A complete batch can still replace the directory walk at -m0.
     # No regular file can contribute a match. Keep directory diagnostics.
     if f.max_count == 0 and (isinstance(f, RgFlags) or _prune_grep(f)):
-        return FileSearchQuery(requires, should_search_file=lambda _key: False)
+        return query(should_search_file=lambda _key: False)
     root = scope.virtual.rstrip("/")
     inside = [
         p.virtual.rstrip("/")
@@ -610,8 +620,7 @@ def _query_for(
     if isinstance(f, GrepFlags):
         filters = f.filters
 
-        return FileSearchQuery(
-            requires,
+        return query(
             should_search_file=lambda key: (
                 file_admitted(key, filters)
                 and (excluded is None or not excluded(f"{root}/{key}"))
@@ -641,8 +650,7 @@ def _query_for(
             if child.startswith(above)
         )
 
-    return FileSearchQuery(
-        requires,
+    return query(
         should_search_file=lambda key: admits_rg(key, False),
         should_enter_directory=lambda key: admits_rg(key, True),
         max_filesize=f.max_filesize,
@@ -833,6 +841,7 @@ async def search_inputs(
     f: GrepFlags | RgFlags,
     hints: CompiledHints | None,
     fixed_pattern: str | None,
+    originals: SearchOriginals | None = None,
 ) -> SearchInputs:
     """Bind grep's or rg's walker and matcher to one search of each scope.
 
@@ -916,6 +925,17 @@ async def search_inputs(
     else:
         terms, fallback = grep_terms(f, hints, grouped)
     grep_tree = grep is not None and _prune_grep(grep)
+    # Only expand dispatch for positive searches. Complementary listings
+    # and zero counts need coverage of nonmatching files too.
+    positive = (
+        not f.files_without_match
+        and not (f.include_zero and (f.count_only or f.count_matches))
+        if isinstance(f, RgFlags)
+        else grep_tree
+    )
+    can_group = grouped and (
+        terms is not None or (positive and originals is not None)
+    )
     fixed_tree = legacy and grep_tree and fixed_pattern is not None
     index_only = (
         _index_only_operands(paths, mounts) if grouped and walked else set()
@@ -933,10 +953,12 @@ async def search_inputs(
         )
     ):
         return inputs(read)
-    if terms is None and not fixed_tree and not index_only:
+    if terms is None and not can_group and not fixed_tree and not index_only:
         return inputs(read)
     # Without a query the operand walk can classify directories itself.
-    probe_dirs = terms is not None or fixed_tree or len(paths) == 1
+    probe_dirs = (
+        can_group or terms is not None or fixed_tree or len(paths) == 1
+    )
     dirs = (
         await _directories(files, paths, missing)
         if probe_dirs and walked and (grouped or narrows)
@@ -957,7 +979,9 @@ async def search_inputs(
             files,
             dirs,
             links,
-            terms.reads_binary,
+            f.filters.text
+            if isinstance(f, GrepFlags)
+            else f.text or f.null_data or f.binary,
             prune_scopes=prune_scopes,
             redirected=redirected,
             query_for=partial(
@@ -966,10 +990,13 @@ async def search_inputs(
                 paths,
                 ctx.cwd.virtual,
                 excluded_by(mounts),
-                hints.requires if hints is not None else None,
+                hints.requires
+                if hints is not None and terms is not None
+                else None,
+                originals,
             ),
         )
-        if grouped and terms is not None
+        if can_group
         else {}
     )
 
@@ -1049,7 +1076,7 @@ async def search_inputs(
         return cached_tree.get(path.virtual, [])
 
     pruned = listing if legacy_tree is not None or tree_batches else None
-    if terms is None or legacy_tree is not None:
+    if (terms is None and not batches) or legacy_tree is not None:
         return inputs(
             read,
             listing=pruned,

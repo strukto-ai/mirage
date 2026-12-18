@@ -54,7 +54,6 @@ from mirage import (  # noqa: E402
     MountMode,
     ProcessExecutorMixin,
     Workspace,
-    literal_groups,
 )
 from mirage.cache.file.config import CacheConfig  # noqa: E402
 from mirage.commands.cli.functions import functions_cli  # noqa: E402
@@ -921,7 +920,7 @@ class IndexedRAMVFS(RAMVFS):
         *,
         controls: FileSearchControls,
     ) -> AsyncIterator[FileEntry] | None:
-        groups = literal_groups(query.requires)
+        groups = query.literal_groups()
         inline_bytes = controls.inline_bytes
         terms = [
             [(leaf.text, isinstance(leaf, FoldedSubstring)) for leaf in group]

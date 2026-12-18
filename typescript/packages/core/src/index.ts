@@ -77,10 +77,10 @@ export type {
   FileSearchQuery,
   Leaf,
   ReadSpec,
-  Requirement,
+  SubstringFilter,
   SearchQuery,
 } from './types.ts'
-export { literalGroups } from './utils/file_search.ts'
+export { SearchMode, SearchSyntax } from './types.ts'
 export type { FileSearchControls } from './vfs/types.ts'
 export { configureLogging } from './utils/log.ts'
 export type { LogSink } from './utils/log.ts'

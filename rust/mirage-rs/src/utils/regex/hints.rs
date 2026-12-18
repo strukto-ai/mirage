@@ -46,6 +46,8 @@ pub(crate) struct SearchMetadata {
     pub(crate) legacy: Option<SearchHints>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) requires: Option<Requirement>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) outer_ignore_case: Option<bool>,
 }
 
 impl SearchMetadata {
@@ -61,6 +63,7 @@ impl SearchMetadata {
             grouped: grouped.filter(|hints| Some(hints) != legacy.as_ref()),
             legacy,
             requires: None,
+            outer_ignore_case: None,
         }
     }
 

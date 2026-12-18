@@ -3093,8 +3093,10 @@ impl Rg {
         } else {
             None
         };
-        SearchMetadata::for_index(grouped, legacy, unicode_word)
-            .with_requirements(self.program.requires.clone(), config.unicode)
+        let mut metadata = SearchMetadata::for_index(grouped, legacy, unicode_word)
+            .with_requirements(self.program.requires.clone(), config.unicode);
+        metadata.outer_ignore_case = self.program.outer_ignore_case;
+        metadata
     }
 
     fn search_busy(&self) -> bool {
@@ -3657,8 +3659,35 @@ mod tests {
 
     fn legacy_metadata(config: Value) -> Value {
         let mut hints = metadata(config);
-        hints.as_object_mut().unwrap().remove("requires");
+        let hints_map = hints.as_object_mut().unwrap();
+        hints_map.remove("requires");
+        hints_map.remove("outer_ignore_case");
         hints
+    }
+
+    #[test]
+    fn rg_reports_outer_case_from_the_default_matcher() {
+        for (pattern, insensitive) in [
+            ("needle", true),
+            ("needle\nOTHER", false),
+            ("^[a-z]x$", true),
+            ("^[A-Za-z]x$", false),
+            ("(?i:OTHER)|needle", false),
+        ] {
+            let hints = metadata(json!({"pattern": pattern, "smart_case": true}));
+            assert_eq!(hints["outer_ignore_case"], insensitive, "{pattern}");
+        }
+        assert_eq!(
+            metadata(json!({"pattern": "OTHER", "ignore_case": true, "engine": "auto"}))["outer_ignore_case"],
+            true
+        );
+        for engine in ["pcre2", "auto"] {
+            assert!(
+                metadata(json!({"pattern": "(?<!un)supported", "engine": engine}))
+                    .get("outer_ignore_case")
+                    .is_none()
+            );
+        }
     }
 
     #[test]

@@ -31,8 +31,8 @@ from mirage.types import (
     FoldedSubstring,
     Leaf,
     PathSpec,
-    Requirement,
     Substring,
+    SubstringFilter,
 )
 from mirage.utils.key_prefix import mounted_path
 from mirage.utils.path import norm
@@ -73,15 +73,17 @@ def _chunk_matches(terms: list[Leaf], literals: list[Leaf]) -> str:
       ({" OR ".join(predicates)}))"""
 
 
-def _matches_requirement(requires: Requirement, literals: list[Leaf]) -> str:
-    if isinstance(requires, Leaf):
-        return _chunk_matches([requires], literals)
+def _matches_requirement(
+    prefilter: SubstringFilter, literals: list[Leaf]
+) -> str:
+    if isinstance(prefilter, Leaf):
+        return _chunk_matches([prefilter], literals)
     # Each AND child gets its own file predicate since its bytes may be in
     # different chunk rows. OR siblings that are leaves share one scan.
     alternatives: list[Leaf] = []
     predicates: list[str] = []
-    any_of = isinstance(requires, AnyOf)
-    for part in requires.parts:
+    any_of = isinstance(prefilter, AnyOf)
+    for part in prefilter.parts:
         if any_of and isinstance(part, Leaf):
             alternatives.append(part)
         else:
@@ -95,7 +97,7 @@ def _matches_requirement(requires: Requirement, literals: list[Leaf]) -> str:
 async def _candidates(
     accessor: SqlAccessor,
     path: PathSpec,
-    requires: Requirement | None,
+    prefilter: SubstringFilter | None,
     inline_bytes: int | None,
     *,
     max_filesize: int | None = None,
@@ -107,12 +109,12 @@ async def _candidates(
     )
     if (
         accessor.driver.dialect != SqlDialect.SQLITE
-        or requires is None
+        or prefilter is None
         or (grouped and accessor.synced())
     ):
         return None
     literals: list[Leaf] = []
-    matches = _matches_requirement(requires, literals)
+    matches = _matches_requirement(prefilter, literals)
     if 6 * len(literals) + 5 + size_limited > MAX_PARAMS or any(
         not term.text or not term.text.isascii() or not term.text.isprintable()
         for term in literals
@@ -153,14 +155,14 @@ async def files_containing(
     """Find paths which may contain a single literal."""
     if not text or not text.isascii() or not text.isprintable():
         return None
-    requires: Leaf = Substring(text)
+    prefilter: Leaf = Substring(text)
     if ignore_case:
         # Legacy search also covers matchers whose folds go beyond ASCII.
         literal = max(re.split("[iks]", text.lower()), key=len)
         if not literal:
             return None
-        requires = FoldedSubstring(literal)
-    rows = await _candidates(accessor, path, requires, None)
+        prefilter = FoldedSubstring(literal)
+    rows = await _candidates(accessor, path, prefilter, None)
     if rows is None or len(rows) > MAX_CANDIDATES:
         return None
     base = path.mount_path.rstrip("/")
@@ -177,7 +179,7 @@ async def search_files(
     rows = await _candidates(
         accessor,
         path,
-        query.requires,
+        query.prefilter,
         inline_bytes,
         max_filesize=query.max_filesize,
     )

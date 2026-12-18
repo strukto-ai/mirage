@@ -31,8 +31,8 @@ from mirage.types import (
     FileSearchQuery,
     FoldedSubstring,
     PathSpec,
-    Requirement,
     Substring,
+    SubstringFilter,
 )
 
 _NEEDLE_GROUPS: disk_search._Groups = (((b"NEEDLE", False),),)
@@ -665,12 +665,12 @@ async def test_grouped_search_keeps_small_bytes_with_stats_and_markers(
     accessor = DiskAccessor(tmp_path)
 
     async def search(
-        inline_bytes: int, requires: Requirement = Substring("NEEDLE")
+        inline_bytes: int, prefilter: SubstringFilter = Substring("NEEDLE")
     ) -> dict[str, FileEntry]:
         found = await search_files(
             accessor,
             PathSpec.from_str_path("/src"),
-            FileSearchQuery(requires),
+            FileSearchQuery(prefilter),
             inline_bytes,
             -1,
         )

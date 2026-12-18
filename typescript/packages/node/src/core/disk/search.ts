@@ -23,10 +23,8 @@ import type {
   FileStat,
   Leaf,
   PathSpec,
-  Requirement,
 } from '@struktoai/mirage-core/types'
 import { wallNs } from '@struktoai/mirage-core/utils/dates'
-import { literalGroups } from '@struktoai/mirage-core/utils/file_search'
 import { mountedPath } from '@struktoai/mirage-core/utils/key_prefix'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
@@ -52,8 +50,8 @@ interface Literal {
 type Groups = readonly (readonly Literal[])[]
 
 /** Encode the bounded groups once for the byte scan. */
-function literals(requires: Requirement | null): Groups | null {
-  const groups = literalGroups(requires)
+function literals(query: FileSearchQuery): Groups | null {
+  const groups = query.literalGroups()
   if (groups === null) return null
   const encoded = new Map<Leaf, Literal>()
   return groups.map((group) =>
@@ -412,7 +410,7 @@ export async function searchFiles(
   width: number,
   signal?: AbortSignal,
 ): Promise<AsyncIterable<FileEntry> | null> {
-  const groups = literals(query.requires)
+  const groups = literals(query)
   if (groups === null) return null
   const found = await scan(
     accessor,

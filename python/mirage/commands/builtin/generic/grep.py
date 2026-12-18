@@ -16,11 +16,16 @@ from mirage.commands.builtin.grep_binary import (
     name_end,
 )
 from mirage.commands.builtin.grep_pattern import (
+    inline_patterns,
     matcher_syntax,
     pattern_warnings,
     resolve_pattern,
 )
-from mirage.commands.builtin.grep_pushdown import SearchBinding, compiled_hints
+from mirage.commands.builtin.grep_pushdown import (
+    SearchBinding,
+    compiled_hints,
+    grep_originals,
+)
 from mirage.commands.builtin.grep_scan import exit_code_for
 from mirage.commands.builtin.grep_select import (
     WalkFilters,
@@ -346,6 +351,11 @@ async def grep_generic(
     # GNU refuses a bad option value in its option loop, before it looks
     # for a pattern.
     f = parse_flags(fl, never_match=False)
+    inline = (
+        inline_patterns(texts, fl)
+        if binding is not None and binding.lookup == "grouped" and not f.invert
+        else None
+    )
     pattern, never_match = await resolve_pattern(
         texts, fl, operand_stream, GREP_NO_PATTERN
     )
@@ -372,6 +382,7 @@ async def grep_generic(
                 pattern
                 if lookup != "none" and f.fixed_string and not f.ignore_case
                 else None,
+                grep_originals(inline, f, utf8),
             )
         except BaseException:
             stream.close()

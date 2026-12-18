@@ -12,14 +12,27 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage import AllOf, AnyOf, FoldedSubstring, Substring, literal_groups
+import pytest
+
+from mirage import (
+    AllOf,
+    AnyOf,
+    FileSearchQuery,
+    FoldedSubstring,
+    SearchMode,
+    SearchSyntax,
+    Substring,
+)
 
 
 def test_literal_groups_preserve_alternatives_and_comparisons() -> None:
     a, b, c = Substring("needle"), FoldedSubstring("filler"), Substring("zzz")
-    assert literal_groups(None) is None
-    assert literal_groups(a) == ((a,),)
-    assert literal_groups(AnyOf((a, AllOf((b, c))))) == ((a,), (b, c))
+    assert FileSearchQuery(None).literal_groups() is None
+    assert FileSearchQuery(a).literal_groups() == ((a,),)
+    assert FileSearchQuery(AnyOf((a, AllOf((b, c))))).literal_groups() == (
+        (a,),
+        (b, c),
+    )
 
 
 def test_literal_groups_drop_factors_before_expanding_large_products() -> None:
@@ -29,7 +42,7 @@ def test_literal_groups_drop_factors_before_expanding_large_products() -> None:
     )
     other = Substring("another")
     tree = AnyOf((AllOf(factors), other))
-    groups = literal_groups(tree)
+    groups = FileSearchQuery(tree).literal_groups()
     assert groups == (
         *((a, b) for a in factors[0].parts for b in factors[1].parts),
         (other,),
@@ -39,5 +52,26 @@ def test_literal_groups_drop_factors_before_expanding_large_products() -> None:
 
 def test_literal_groups_keep_the_last_alternative_at_the_limit() -> None:
     leaves = tuple(Substring(str(i)) for i in range(64))
-    assert literal_groups(AnyOf(leaves)) == tuple((leaf,) for leaf in leaves)
-    assert literal_groups(AnyOf((*leaves, Substring("last")))) is None
+    assert FileSearchQuery(AnyOf(leaves)).literal_groups() == tuple(
+        (leaf,) for leaf in leaves
+    )
+    assert (
+        FileSearchQuery(AnyOf((*leaves, Substring("last")))).literal_groups()
+        is None
+    )
+
+
+def test_originals_require_complete_matching_rules() -> None:
+    with pytest.raises(ValueError):
+        FileSearchQuery(None, patterns=("x",))
+    with pytest.raises(ValueError):
+        FileSearchQuery(
+            None, patterns=(), syntax=SearchSyntax.RIPGREP, modes=()
+        )
+    with pytest.raises(ValueError):
+        FileSearchQuery(
+            None,
+            patterns=("x",),
+            syntax=SearchSyntax.RIPGREP,
+            modes=(SearchMode.WORD, SearchMode.WORD),
+        )

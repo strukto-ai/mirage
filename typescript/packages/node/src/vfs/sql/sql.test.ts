@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { fileSearchQuery } from '@struktoai/mirage-core/utils/file_search'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -34,7 +35,7 @@ import {
   Limit,
   MountMode,
   PathSpec,
-  type Requirement,
+  type SubstringFilter,
 } from '@struktoai/mirage-core/types'
 import { checkMutationContract } from '@struktoai/mirage-core/vfs/testing'
 import {
@@ -541,8 +542,11 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     for (const count of [13, 15, 16]) {
       const hits = await vfs.searchFiles(
         at('/src'),
-        {
-          requires: {
+        fileSearchQuery({
+          patterns: null,
+          syntax: null,
+          modes: null,
+          prefilter: {
             kind: 'any-of',
             parts: Array.from({ length: count }, (_, i) => ({
               kind: 'folded-substring',
@@ -551,7 +555,7 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
           },
           shouldSearchFile: () => true,
           shouldEnterDirectory: () => true,
-        },
+        }),
         { inlineBytes: 100 },
       )
       if (count > 15 || driver.dialect !== SqlDialect.SQLITE) {
@@ -803,14 +807,17 @@ it('resolves a replaced SQLite search scope in the same snapshot as its hits', a
     const flags = { ignoreCase: false, wholeWord: false }
     const hits = await vfs.searchFiles(
       at('/src'),
-      {
-        requires: {
+      fileSearchQuery({
+        patterns: null,
+        syntax: null,
+        modes: null,
+        prefilter: {
           kind: 'any-of',
           parts: ['match', 'other'].map((text) => ({ kind: 'substring', text })),
         },
         shouldSearchFile: () => true,
         shouldEnterDirectory: () => true,
-      },
+      }),
       { inlineBytes: 100 },
     )
     spy.mockRestore()
@@ -898,12 +905,15 @@ it('applies the SQLite size limit before the grouped candidate cap', async () =>
     await ops(vfs).write(at('/.rgignore'), enc.encode('ignored\n'))
     const hits = await vfs.searchFiles(
       at('/'),
-      {
-        requires: { kind: 'substring', text: 'needle' },
+      fileSearchQuery({
+        patterns: null,
+        syntax: null,
+        modes: null,
+        prefilter: { kind: 'substring', text: 'needle' },
         maxFilesize: 6,
         shouldSearchFile: () => true,
         shouldEnterDirectory: () => true,
-      },
+      }),
       { inlineBytes: 14 },
     )
     if (hits === null) throw new Error('SQLite declined grouped search')
@@ -966,11 +976,14 @@ it('bounds inline SQLite search bytes without dropping paths or splitting files'
       const parts = texts.map((text) => ({ kind: 'substring', text }) as const)
       return vfs.searchFiles(
         at('/'),
-        {
-          requires: parts.length === 1 ? (parts[0] ?? null) : { kind: 'any-of', parts },
+        fileSearchQuery({
+          patterns: null,
+          syntax: null,
+          modes: null,
+          prefilter: parts.length === 1 ? (parts[0] ?? null) : { kind: 'any-of', parts },
           shouldSearchFile: () => true,
           shouldEnterDirectory: () => true,
-        },
+        }),
         { inlineBytes },
       )
     }
@@ -1027,7 +1040,7 @@ it('intersects SQLite chunks by file before the candidate cap', async () => {
     await ops(vfs).write(at('/d'), data)
     await ops(vfs).write(at('/wrong-case'), enc.encode('FILLER.ZZZ'))
     await ops(vfs).write(at('/.rgignore'), enc.encode('hidden\n'))
-    const requires: Requirement = {
+    const prefilter: SubstringFilter = {
       kind: 'any-of',
       parts: [
         { kind: 'substring', text: 'needle' },
@@ -1040,13 +1053,20 @@ it('intersects SQLite chunks by file before the candidate cap', async () => {
         },
       ],
     }
-    const search = (requires: Requirement | null, inlineBytes: number) =>
+    const search = (prefilter: SubstringFilter | null, inlineBytes: number) =>
       vfs.searchFiles(
         at('/'),
-        { requires, shouldSearchFile: () => true, shouldEnterDirectory: () => true },
+        fileSearchQuery({
+          patterns: null,
+          syntax: null,
+          modes: null,
+          prefilter,
+          shouldSearchFile: () => true,
+          shouldEnterDirectory: () => true,
+        }),
         { inlineBytes },
       )
-    const hits = await search(requires, 3 * DEFAULT_CHUNK_SIZE)
+    const hits = await search(prefilter, 3 * DEFAULT_CHUNK_SIZE)
     if (hits === null) throw new Error('SQLite declined grouped search')
     const rows = new Map<string, Uint8Array | undefined>()
     for await (const hit of hits) rows.set(hit.path.virtual, hit.content)
@@ -1060,7 +1080,7 @@ it('intersects SQLite chunks by file before the candidate cap', async () => {
     const utf16 = Uint8Array.of(0xff, 0xfe, ...Buffer.from('FILLER.zzz', 'utf16le'))
     await ops(vfs).write(at('/bom'), utf16)
     await ops(vfs).write(at('/nul'), enc.encode('\0FILLER.zzz'))
-    const uncertain = await search(requires, 0)
+    const uncertain = await search(prefilter, 0)
     if (uncertain === null) throw new Error('SQLite declined grouped search')
     const names = []
     for await (const hit of uncertain) names.push(hit.path.virtual)

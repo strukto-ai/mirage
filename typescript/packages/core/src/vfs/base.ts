@@ -555,7 +555,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * candidates are checked by the command. Throw on failure.
    *
    * @param scope directory on this mount. Use mountedPath(scope, '/' + key).
-   * @param query use `requires` to rule out files. A missing requirement
+   * @param query use `prefilter` to rule out files. A missing prefilter
    *   permits every file.
    *   Path checks take keys relative to the scope. Keep `.git`, `.gitignore`,
    *   `.ignore` and `.rgignore` regardless of the checks.

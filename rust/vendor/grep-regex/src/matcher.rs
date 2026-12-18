@@ -31,6 +31,8 @@ pub struct CompiledNfa {
     pub lookup_terms: Option<LiteralTexts>,
     /// The exact matcher's normalized expression.
     pub hir: Hir,
+    /// Case-insensitive matching outside scoped options in the pattern.
+    pub outer_ignore_case: bool,
     /// Optional acceleration derived from the exact matcher's normalized HIR.
     pub literal_filters: LiteralFilters,
 }
@@ -288,6 +290,7 @@ impl RegexMatcherBuilder {
             non_matching_bytes: chir.non_matching_bytes(),
             lookup_terms,
             literal_filters,
+            outer_ignore_case: chir.outer_ignore_case(),
             hir: chir.into_hir(),
         })
     }

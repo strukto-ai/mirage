@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SqlAccessor } from '../../accessor/sql.ts'
-import type { FileEntry, FileSearchQuery, Leaf, PathSpec, Requirement } from '../../types.ts'
+import type { FileEntry, FileSearchQuery, Leaf, PathSpec, SubstringFilter } from '../../types.ts'
 import { norm } from '../../utils/path.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { mountedPath } from '../../utils/key_prefix.ts'
@@ -50,14 +50,14 @@ function chunkMatches(terms: readonly Leaf[], literals: Leaf[]): string {
       (${predicates.join(' OR ')}))`
 }
 
-function matchesRequirement(requires: Requirement, literals: Leaf[]): string {
-  if ('text' in requires) return chunkMatches([requires], literals)
+function matchesRequirement(prefilter: SubstringFilter, literals: Leaf[]): string {
+  if ('text' in prefilter) return chunkMatches([prefilter], literals)
   // Each AND child gets its own file predicate since its bytes may be in
   // different chunk rows. OR siblings that are leaves share one scan.
   const alternatives: Leaf[] = []
   const predicates: string[] = []
-  const anyOf = requires.kind === 'any-of'
-  for (const part of requires.parts) {
+  const anyOf = prefilter.kind === 'any-of'
+  for (const part of prefilter.parts) {
     if (anyOf && 'text' in part) alternatives.push(part)
     else predicates.push(matchesRequirement(part, literals))
   }
@@ -69,7 +69,7 @@ function matchesRequirement(requires: Requirement, literals: Leaf[]): string {
 async function candidates(
   accessor: SqlAccessor,
   path: PathSpec,
-  requires: Requirement | null,
+  prefilter: SubstringFilter | null,
   inlineBytes: number | null,
   maxFilesize?: number,
 ): Promise<SqlRow[] | null> {
@@ -78,12 +78,12 @@ async function candidates(
     grouped && maxFilesize !== undefined && maxFilesize >= 0 && Number.isSafeInteger(maxFilesize)
   if (
     accessor.driver.dialect !== SqlDialect.SQLITE ||
-    requires == null ||
+    prefilter == null ||
     (grouped && accessor.synced())
   )
     return null
   const literals: Leaf[] = []
-  const matches = matchesRequirement(requires, literals)
+  const matches = matchesRequirement(prefilter, literals)
   if (
     6 * literals.length + 5 + Number(sizeLimited) > MAX_PARAMS ||
     literals.some((term) => !term.text || /[^ -~]/.test(term.text))
@@ -122,7 +122,7 @@ export async function filesContaining(
   ignoreCase: boolean,
 ): Promise<PathSpec[] | null> {
   if (!text || /[^ -~]/.test(text)) return null
-  let requires: Leaf = { kind: 'substring', text }
+  let prefilter: Leaf = { kind: 'substring', text }
   if (ignoreCase) {
     // Legacy search also covers matchers whose folds go beyond ASCII.
     const literal = text
@@ -130,9 +130,9 @@ export async function filesContaining(
       .split(/[iks]/)
       .reduce((a, b) => (a.length >= b.length ? a : b))
     if (!literal) return null
-    requires = { kind: 'folded-substring', text: literal }
+    prefilter = { kind: 'folded-substring', text: literal }
   }
-  const rows = await candidates(accessor, path, requires, null)
+  const rows = await candidates(accessor, path, prefilter, null)
   if (rows === null || rows.length > MAX_CANDIDATES) return null
   const base = rstripSlash(path.mountPath)
   return rows.map((row) => mountedPath(path, `${base}/${String(row.rel)}`))
@@ -145,7 +145,7 @@ export async function searchFiles(
   query: FileSearchQuery,
   inlineBytes: number,
 ): Promise<AsyncIterable<FileEntry> | null> {
-  const rows = await candidates(accessor, path, query.requires, inlineBytes, query.maxFilesize)
+  const rows = await candidates(accessor, path, query.prefilter, inlineBytes, query.maxFilesize)
   if (rows === null) return null
   const files = new Map<string, SqlRow[]>()
   for (const row of rows) {

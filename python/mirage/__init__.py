@@ -107,13 +107,14 @@ if TYPE_CHECKING:
         PathSpec,
         ReadPolicy,
         ReadSpec,
-        Requirement,
+        SearchMode,
         SearchQuery,
+        SearchSyntax,
         Substring,
+        SubstringFilter,
         VFSName,
         WritePolicy,
     )
-    from mirage.utils.file_search import literal_groups
     from mirage.utils.glob_walk import make_resolve_glob
     from mirage.utils.ids import new_session_id, new_workspace_id, uuid7
     from mirage.utils.log import configure_logging
@@ -164,13 +165,14 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     ),
     "mirage.errors.fs": ("MissingPathError",),
     "mirage.vfs.types": ("FileSearchControls",),
-    "mirage.utils.file_search": ("literal_groups",),
     "mirage.types": (
         "AllOf",
         "AnyOf",
         "FoldedSubstring",
         "Leaf",
-        "Requirement",
+        "SearchMode",
+        "SearchSyntax",
+        "SubstringFilter",
         "Substring",
         "FileEntry",
         "FileSearchQuery",
@@ -266,9 +268,10 @@ __all__ = [
     "AnyOf",
     "FoldedSubstring",
     "Leaf",
-    "Requirement",
+    "SearchMode",
+    "SearchSyntax",
+    "SubstringFilter",
     "Substring",
-    "literal_groups",
     "ShellExecution",
     "IOConfig",
     "MutationFixture",

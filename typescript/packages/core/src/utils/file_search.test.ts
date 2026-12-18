@@ -14,8 +14,18 @@
 
 import { expect, it } from 'vitest'
 import type { Leaf } from '../types.ts'
-import { literalGroups } from './file_search.ts'
+import { fileSearchQuery, type SubstringFilter } from './file_search.ts'
 
+function query(prefilter: SubstringFilter | null) {
+  return fileSearchQuery({
+    prefilter,
+    patterns: null,
+    syntax: null,
+    modes: null,
+    shouldSearchFile: () => true,
+    shouldEnterDirectory: () => true,
+  })
+}
 function substring(text: string): Leaf {
   return { kind: 'substring', text }
 }
@@ -24,12 +34,11 @@ it('preserves alternatives and comparisons', () => {
   const a = substring('needle')
   const b = { kind: 'folded-substring', text: 'filler' } as const
   const c = substring('zzz')
-  expect(literalGroups(null)).toBeNull()
-  expect(literalGroups(a)).toEqual([[a]])
-  expect(literalGroups({ kind: 'any-of', parts: [a, { kind: 'all-of', parts: [b, c] }] })).toEqual([
-    [a],
-    [b, c],
-  ])
+  expect(query(null).literalGroups()).toBeNull()
+  expect(query(a).literalGroups()).toEqual([[a]])
+  expect(
+    query({ kind: 'any-of', parts: [a, { kind: 'all-of', parts: [b, c] }] }).literalGroups(),
+  ).toEqual([[a], [b, c]])
 })
 
 it('drops factors before expanding large products', () => {
@@ -38,10 +47,10 @@ it('drops factors before expanding large products', () => {
     parts: [0, 1, 2].map((i) => substring(letter + String(i))),
   }))
   const other = substring('another')
-  const groups = literalGroups({
+  const groups = query({
     kind: 'any-of',
     parts: [{ kind: 'all-of', parts: factors }, other],
-  })
+  }).literalGroups()
   expect(groups).toEqual([
     ...[0, 1, 2].flatMap((i) =>
       [0, 1, 2].map((j) => [substring('a' + String(i)), substring('b' + String(j))]),
@@ -53,6 +62,6 @@ it('drops factors before expanding large products', () => {
 
 it('keeps the last alternative at the limit', () => {
   const parts = Array.from({ length: 64 }, (_, i) => substring(String(i)))
-  expect(literalGroups({ kind: 'any-of', parts })).toEqual(parts.map((leaf) => [leaf]))
-  expect(literalGroups({ kind: 'any-of', parts: [...parts, substring('last')] })).toBeNull()
+  expect(query({ kind: 'any-of', parts }).literalGroups()).toEqual(parts.map((leaf) => [leaf]))
+  expect(query({ kind: 'any-of', parts: [...parts, substring('last')] }).literalGroups()).toBeNull()
 })
