@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -465,6 +466,87 @@ async def test_search_asks_again_when_a_cache_drop_lands_while_it_runs() -> (
         assert await result.stdout_str() == "/db/a\n"
         assert result.exit_code == 0
     finally:
+        await ws.close()
+
+
+class BareHits(IndexedRAM):
+    def __init__(self, hits: list[FileEntry], data: dict[str, bytes]) -> None:
+        super().__init__(hits)
+        self.data = data
+        self.groups: list[list[str]] = []
+        self.error: OSError | None = None
+
+    async def read_many(
+        self, paths: Sequence[PathSpec], **kwargs: Any
+    ) -> AsyncIterator[FileRead | MissingPathError]:
+        self.groups.append([p.virtual for p in paths])
+        if self.error is not None:
+            raise self.error
+        for path in paths:
+            if path.virtual in self.data:
+                yield FileRead(path, self.data[path.virtual])
+            else:
+                yield MissingPathError(path)
+
+
+def bare(key: str) -> FileEntry:
+    return FileEntry(
+        PathSpec.from_str_path(f"/db/{key}", vfs_path=key),
+        FileStat(name=key, type=FileType.FILE, size=6),
+    )
+
+
+@pytest.mark.asyncio
+async def test_search_reads_hits_without_bytes_together() -> None:
+    a, b, c, d = (PathSpec.from_str_path(f"/db/{key}") for key in "abcd")
+    mount = BareHits(
+        [bare(key) for key in "abcd"],
+        {path.virtual: b"apple\n" for path in (a, b, c)},
+    )
+    ws = Workspace({"/db": mount})
+    token = set_current_session(SessionState(session_id="search"))
+    try:
+        batch = await search(ws, "/db")
+        assert await batch.read(b) == b"apple\n"
+        # d is gone: reading it asks once more, with the bytes the first
+        # read held but did not serve yet, and the walk reads it alone.
+        assert await batch.read(d) is None
+        assert await batch.read(a) == b"apple\n"
+        assert await batch.read(c) == b"apple\n"
+        assert await batch.read(d) is None
+        assert mount.groups == [
+            [b.virtual, c.virtual, d.virtual, a.virtual],
+            [d.virtual, a.virtual, c.virtual],
+        ]
+    finally:
+        reset_caller(token)
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_leaves_hits_to_single_reads_when_the_batch_fails(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    a, b = (PathSpec.from_str_path(f"/db/{key}") for key in "ab")
+    mount = BareHits([bare("a"), bare("b")], {})
+    mount.error = PermissionError("denied")
+    ws = Workspace({"/db": mount})
+    token = set_current_session(SessionState(session_id="search"))
+    try:
+        batch = await search(ws, "/db")
+        with caplog.at_level(
+            logging.DEBUG, logger="mirage.workspace.dispatcher.dispatcher"
+        ):
+            assert await batch.read(a) is None
+            assert await batch.read(b) is None
+        assert mount.groups == [[a.virtual, b.virtual]]
+        assert [
+            (rec.levelno, rec.getMessage())
+            for rec in caplog.records
+            if rec.name == "mirage.workspace.dispatcher.dispatcher"
+        ] == [(logging.DEBUG, "hits on /db read one by one: denied")]
+    finally:
+        reset_caller(token)
         await ws.close()
 
 

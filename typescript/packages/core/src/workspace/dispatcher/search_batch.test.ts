@@ -19,8 +19,9 @@ import { Stage, StagedRoom } from '../../cache/staged/stage.ts'
 import { genericReading } from '../../commands/builtin/generic_bind/factory.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import { bindCaller, currentCaller, setCurrentSession } from '../../context/session_context.ts'
-import { enoent, MissingPathError } from '../../errors/fs.ts'
+import { eacces, enoent, MissingPathError } from '../../errors/fs.ts'
 import { recordingScope } from '../../observe/context.ts'
+import { captureLogs } from '../../test-utils.ts'
 import { FileDescription } from '../../shell/descriptors.ts'
 import {
   FileChangeKind,
@@ -441,6 +442,97 @@ it('asks the search again when a cache drop lands while it runs', async () => {
     expect(stdoutStr(result)).toBe('/db/a\n')
     expect(result.exitCode).toBe(0)
   } finally {
+    await ws.close()
+  }
+})
+
+class BareHits extends IndexedRAM {
+  readonly groups: string[][] = []
+  error: Error | null = null
+
+  constructor(
+    hits: FileEntry[],
+    private readonly data: ReadonlyMap<string, string>,
+  ) {
+    super(hits)
+  }
+
+  override async *readMany(paths: readonly PathSpec[]): AsyncIterable<FileRead | MissingPathError> {
+    this.groups.push(paths.map((p) => p.virtual))
+    await Promise.resolve()
+    if (this.error !== null) throw this.error
+    for (const path of paths) {
+      const data = this.data.get(path.virtual)
+      yield data === undefined ? new MissingPathError(path) : { path, data: encode(data) }
+    }
+  }
+}
+
+function bare(key: string): FileEntry {
+  return {
+    path: PathSpec.fromStrPath(`/db/${key}`, key),
+    stat: new FileStat({ name: key, type: FileType.FILE, size: 6 }),
+  }
+}
+
+it('reads search hits that came without their bytes together', async () => {
+  const [a, b, c, d] = (['a', 'b', 'c', 'd'] as const).map((key) =>
+    PathSpec.fromStrPath(`/db/${key}`),
+  ) as [PathSpec, PathSpec, PathSpec, PathSpec]
+  const mount = new BareHits(
+    ['a', 'b', 'c', 'd'].map(bare),
+    new Map([a, b, c].map((path) => [path.virtual, 'apple\n'])),
+  )
+  const ws = new Workspace({ '/db': mount })
+  try {
+    await setCurrentSession(new SessionState({ sessionId: 'search' }), async () => {
+      const batch = await search(ws, '/db')
+      await expect(batch.read(b)).resolves.toEqual(encode('apple\n'))
+      // d is gone: reading it asks once more, with the bytes the first read
+      // held but did not serve yet, and the walk reads it alone.
+      await expect(batch.read(d)).resolves.toBeNull()
+      await expect(batch.read(a)).resolves.toEqual(encode('apple\n'))
+      await expect(batch.read(c)).resolves.toEqual(encode('apple\n'))
+      await expect(batch.read(d)).resolves.toBeNull()
+      expect(mount.groups).toEqual([
+        [b.virtual, c.virtual, d.virtual, a.virtual],
+        [d.virtual, a.virtual, c.virtual],
+      ])
+    })
+  } finally {
+    await ws.close()
+  }
+})
+
+it('leaves search hits to single reads when their batch fails', async () => {
+  const [a, b] = (['a', 'b'] as const).map((key) => PathSpec.fromStrPath(`/db/${key}`)) as [
+    PathSpec,
+    PathSpec,
+  ]
+  const mount = new BareHits([bare('a'), bare('b')], new Map())
+  const denied = eacces(a, 'denied')
+  mount.error = denied
+  const ws = new Workspace({ '/db': mount })
+  const logs = captureLogs()
+  try {
+    await setCurrentSession(new SessionState({ sessionId: 'search' }), async () => {
+      const batch = await search(ws, '/db')
+      await expect(batch.read(a)).resolves.toBeNull()
+      await expect(batch.read(b)).resolves.toBeNull()
+    })
+    expect(mount.groups).toEqual([[a.virtual, b.virtual]])
+    expect(
+      logs.records.filter((record) => record.name === 'mirage.workspace.dispatcher.dispatcher'),
+    ).toEqual([
+      {
+        name: 'mirage.workspace.dispatcher.dispatcher',
+        level: 'debug',
+        message: 'hits on /db read one by one',
+        error: denied,
+      },
+    ])
+  } finally {
+    logs.restore()
     await ws.close()
   }
 })
