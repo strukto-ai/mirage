@@ -1217,6 +1217,21 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
       : crossing
         ? CROSSING_CALLS.has(name) || name === 'read_tree'
         : (mounts?.answers(anchor, name) ?? false)
+  const statMany = async (paths: PathSpec[]): Promise<Map<string, FileStat>> => {
+    const rows = new Map<string, FileStat>()
+    const [path, ...rest] = paths
+    if (path === undefined || !answers('read_many')) return rows
+    const batch = (await call('read_many', path, [], {
+      paths: rest,
+      first_lines: 0,
+    })) as FileBatch | null
+    if (batch === null) return rows
+    for (const each of paths) {
+      const row = await batch.stat(each)
+      if (row !== null) rows.set(each.virtual, row)
+    }
+    return rows
+  }
   const window = async (path: PathSpec, n: number, name: string, requested?: number) => {
     if (offered !== null && requested === n) {
       const data = await offered.read(path)
@@ -1388,6 +1403,7 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
       },
       !crossing && answers('stat') ? stat : undefined,
       mounts?.concurrentReads,
+      crossing ? undefined : statMany,
     ),
     answers: (name: string) =>
       (prefix !== undefined && name === 'first_lines') ||

@@ -465,12 +465,32 @@ async def glob_level(
                 yield result
 
 
+async def _stats_together(
+    stat_many: Callable[[list[PathSpec]], Awaitable[dict[str, FileStat]]],
+    paths: list[PathSpec],
+) -> dict[str, FileStat]:
+    """The stats ``stat_many`` answers for ``paths``, by virtual path; none
+    when it cannot ask, so each path is stat'ed on its own.
+
+    Args:
+        stat_many (Callable): the stats of several files asked together.
+        paths (list[PathSpec]): the files.
+    """
+    try:
+        return await stat_many(paths)
+    except (FileNotFoundError, NotADirectoryError, PermissionError) as exc:
+        logger.debug("glob: stats together failed: %s", exc)
+        return {}
+
+
 async def expand_pattern(
     readdir: Callable[..., Any],
     path: PathSpec,
     access: SessionAccess | None = None,
     stat: Callable[..., Any] | None = None,
     concurrent_reads: Callable[[str], int] | None = None,
+    stat_many: Callable[[list[PathSpec]], Awaitable[dict[str, FileStat]]]
+    | None = None,
 ) -> list[PathSpec]:
     """Expand a glob PathSpec segment-by-segment via readdir.
 
@@ -488,6 +508,14 @@ async def expand_pattern(
         path (PathSpec): unresolved spec whose ``vfs_path`` still
             contains the pattern.
         access (SessionAccess | None): the session's shell options.
+        stat (Callable | None): stat ``stat(path)``, which checks a fixed
+            name in one call instead of listing its folder.
+        concurrent_reads (Callable | None): how many folders of a mount
+            are listed at once.
+        stat_many (Callable | None): the stats of several files asked
+            together; a fixed last name is checked under every folder of
+            its level in one such call, and a file it leaves out by its
+            own stat.
     """
     prefix = path.virtual[: len(path.virtual.rstrip("/")) - len(path.vfs_path)]
     segments = glob_parts(path.vfs_path, access) if path.vfs_path else []
@@ -506,7 +534,7 @@ async def expand_pattern(
         (prefix + "/".join(segments[:first])).rstrip("/") or "/"
     )
     level = [base]
-    for seg in segments[first:]:
+    for depth, seg in enumerate(segments[first:], start=first):
         next_level: list[str] = []
         matcher = Glob(
             glob_pattern(seg),
@@ -515,15 +543,35 @@ async def expand_pattern(
         )
         pattern = has_glob(seg, access)
         literal = unmark_globs(seg)
+        fixed = (
+            stat is not None and not pattern and literal not in ("", ".", "..")
+        )
+        known: dict[str, FileStat] = {}
+        if (
+            fixed
+            and stat_many is not None
+            and depth == len(segments) - 1
+            and len(level) > 1
+        ):
+            # A fixed last name names files: their stats are asked together.
+            known = await _stats_together(
+                stat_many,
+                [
+                    PathSpec.from_str_path(
+                        child, rekey(path.virtual, path.vfs_path, child)
+                    )
+                    for child in (
+                        parent.rstrip("/") + "/" + literal for parent in level
+                    )
+                ],
+            )
 
         async def children(parent: str) -> list[str]:
             try:
-                if (
-                    stat is not None
-                    and not pattern
-                    and literal not in ("", ".", "..")
-                ):
+                if fixed and stat is not None:
                     child = parent.rstrip("/") + "/" + literal
+                    if child in known:
+                        return [child]
                     spec = PathSpec.from_str_path(
                         child, rekey(path.virtual, path.vfs_path, child)
                     )
@@ -610,6 +658,8 @@ def make_resolve_glob(
     resolved: Callable[[list[PathSpec]], None] | None = None,
     exact_stat: Callable[..., Any] | None = None,
     concurrent_reads: Callable[[str], int] | None = None,
+    stat_many: Callable[[list[PathSpec]], Awaitable[dict[str, FileStat]]]
+    | None = None,
 ) -> ResolveGlobFn:
     """Build a glob resolver, ``resolve(paths)``, over a readdir.
 
@@ -629,6 +679,8 @@ def make_resolve_glob(
         resolved (Callable[[list[PathSpec]], None] | None): told what
             each resolution answers, in order: the operands a command's
             reads are warmed ahead of.
+        stat_many (Callable | None): the stats of several files asked
+            together, for a fixed last name.
     """
 
     async def resolve_glob(paths: Sequence[PathSpec], /) -> list[PathSpec]:
@@ -642,6 +694,7 @@ def make_resolve_glob(
             follow,
             exact_stat,
             concurrent_reads,
+            stat_many,
         )
         if resolved is not None:
             resolved(found)
@@ -721,6 +774,8 @@ async def resolve_glob_with(
     follow: FollowOperands | None = None,
     exact_stat: Callable[..., Any] | None = None,
     concurrent_reads: Callable[[str], int] | None = None,
+    stat_many: Callable[[list[PathSpec]], Awaitable[dict[str, FileStat]]]
+    | None = None,
 ) -> list[PathSpec]:
     """Shared resolve_glob loop over a backend's readdir.
 
@@ -756,6 +811,8 @@ async def resolve_glob_with(
             typed word's matches are the words bash would have put on the
             line, so a link one names resolves as the name typed would;
             an internal expansion's matches are left as listed.
+        stat_many (Callable | None): the stats of several files asked
+            together, for a fixed last name.
     """
     result: list[PathSpec] = []
     vis = session_visibility(access)
@@ -789,6 +846,7 @@ async def resolve_glob_with(
                     access,
                     exact_stat,
                     concurrent_reads,
+                    stat_many,
                 )
                 if path_visible(vis, m.virtual)
             ]
