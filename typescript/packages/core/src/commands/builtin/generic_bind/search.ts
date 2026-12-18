@@ -97,7 +97,7 @@ function grepTerms(
       f.beforeContext !== null ||
       f.nullData === true
     ),
-    readsBinary: f.filters.text,
+    readsBinary: f.binaryMode === 'text',
   })
 }
 
@@ -415,7 +415,7 @@ async function legacyTree(
   links: LinkView | undefined,
 ): Promise<Map<string, string[]> | null> {
   // -a searches binary files as text, which no text index stands in for.
-  if (flags.filters.text) return null
+  if (flags.binaryMode === 'text') return null
   // -F may supply a literal too short for the compiled hints.
   const texts = terms?.texts ?? [fixedPattern ?? '']
   if (!texts.length || texts.some((text) => !text || text.includes('\n'))) return null
@@ -557,15 +557,15 @@ async function searchBatches(
  * search of the mount serving each of `dirs`; null when one of them does not
  * answer for every file below it, or a rule refuses the search of one: its
  * files are then read one by one, and each is judged by its own read. The
- * test is true for a file the search
- * rules out: one it does not name, among those it covers (`searchable`). A
- * path named on the line (`named`) is never ruled out by a search asked about
- * directories, nor one pinned to a revision, since a search sees the current
- * content, nor a file whose name the mount's search leaves out
- * (`unsearchable`), nor a path a link leads elsewhere, which a mount's search never sees, nor a
- * file the read cache holds (the warm read), which a read serves as it was
- * cached. Each file ruled out is judged as the read it stands in for, so one
- * a path rule refuses reports `Permission denied`. A command on one mount
+ * test is true for a file the search rules out: one it does not name, among
+ * those it covers (`searchable`). A path named on the line (`named`) is never
+ * ruled out by a search asked about directories, nor one pinned to a
+ * revision, since a search sees the current content, nor a file whose name
+ * the mount's search leaves out (`unsearchable`), nor a path a link leads
+ * elsewhere, which a mount's search never sees, nor a file the read cache
+ * holds (the warm read), which a read serves as it was cached. Each file
+ * ruled out is judged as the read it stands in for, so one a path rule
+ * refuses reports `Permission denied`. A command on one mount
  * asks that mount; one that walks across mounts (`crossesMounts`: a CLI such
  * as git) asks the mount each directory lands on, and rules out only the
  * files of a mount that answered. Mirrors Python's `ruled_out`.
@@ -752,12 +752,13 @@ async function searchInputs(
     grep === null || (grepTree && !redirected)
       ? independentScopes(dirs, links, grep === null)
       : new Set<string>()
+  const excluded = excludedBy(mounts)
   const batches =
     grouped && terms !== null
       ? await searchBatches(files, dirs, links, terms, {
           pruneScopes,
           redirected,
-          admits: (scope) => walkAdmits(f, paths, ctx.cwd.virtual, excludedBy(mounts), scope),
+          admits: (scope) => walkAdmits(f, paths, ctx.cwd.virtual, excluded, scope),
         })
       : new Map<string, FileBatch>()
 

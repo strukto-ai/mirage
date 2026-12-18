@@ -289,7 +289,6 @@ def parse_flags(fl: FlagView, never_match: bool) -> GrepFlags:
         filters=WalkFilters(
             file_globs=parse_file_globs(fl),
             exclude_dir=tuple(fl.as_list("exclude_dir")),
-            text=mode == "text",
         ),
     )
 

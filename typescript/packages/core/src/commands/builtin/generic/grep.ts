@@ -209,7 +209,6 @@ export function parseFlags(fl: FlagView): GrepFlags {
     filters: {
       fileGlobs: parseFileGlobs(fl),
       excludeDir: fl.asList('exclude_dir'),
-      text: mode === 'text',
     },
     ignoreCase: ignoresCase(fl),
     invert: fl.asBool('invert_match'),

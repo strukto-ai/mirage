@@ -59,7 +59,7 @@ function parseFlags(fl: FlagView, neverMatch: boolean): GrepFlags {
     afterContext: null,
     beforeContext: null,
     binaryMode: 'binary',
-    filters: { fileGlobs: [], excludeDir: [], text: false },
+    filters: { fileGlobs: [], excludeDir: [] },
   }
 }
 
