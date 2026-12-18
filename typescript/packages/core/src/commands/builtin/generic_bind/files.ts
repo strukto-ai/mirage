@@ -51,6 +51,7 @@ import {
   owedNames,
 } from '../utils/links.ts'
 import { WALK_ROWS } from '../constants.ts'
+import { excludedBy } from '../grep_select.ts'
 import { isImplicitDir } from '../utils/paths.ts'
 import { isStdin } from '../utils/stream.ts'
 import { type ReadTree, type WalkTree, deferSubtrees } from '../utils/tree.ts'
@@ -290,6 +291,9 @@ interface Tree {
  * for it, so it is served warm instead of fetching the file again; a write in
  * between drops the cached copy as it drops any. A path in neither the
  * operands nor the latest LISTINGS listings and subtree answers warms nothing.
+ * A listed file the mount's `exclude` names for the command (`excluded`) is
+ * never fetched ahead: the walk leaves it unread, and a command that reads it
+ * anyway reads it then. An operand is fetched whatever its name.
  *
  * On a mount that holds its data locally, and on a store in a workspace that
  * keeps no reads, there is no read cache to warm: the dispatcher reads the
@@ -328,11 +332,14 @@ export class ReadAhead {
    *   them in the order resolved.
    * @param walkLimit how many entries a walk lists below a folder, -1 for any
    *   number; null caps nothing.
+   * @param excluded whether the mount's `exclude` names a listed file; null
+   *   names none.
    */
   constructor(
     private readonly inner: DispatchFn,
     paths: readonly PathSpec[],
     private readonly walkLimit: ((folder: string) => number) | null = null,
+    private readonly excluded: ((path: string) => boolean) | null = null,
   ) {
     this.operands.sent = 1
     this.operands.order = new Map()
@@ -476,6 +483,10 @@ export class ReadAhead {
       while (run.sent < run.names.length && run.warming.has(run.names[run.sent] ?? '')) {
         run.sent += 1
       }
+      const excluded = this.excluded
+      if (excluded !== null && run !== this.operands) {
+        names = names.filter((name) => !excluded(name))
+      }
       if (names.length > 0) {
         run.latest = names.length
         const specs = names.map((n) => this.specs.get(n) ?? PathSpec.fromStrPath(n))
@@ -487,7 +498,7 @@ export class ReadAhead {
         const task = warm(this.inner, specs, stats, this.holding)
         if (!this.holding) this.unheld.add(task)
         for (const name of names) run.warming.set(name, task)
-        if (start === at) {
+        if (start === at && run.warming.get(path.virtual) === task) {
           pending = task
           run.warming.delete(path.virtual)
         }
@@ -1050,7 +1061,12 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
   const vfs = ctx.vfs
   if (vfs === undefined) throw new TypeError(`${ctx.spec?.name ?? ''}: no workspace files`)
   const mounts = mountsOf(ctx)
-  const ahead = new ReadAhead(vfs.dispatch, paths, (folder) => mounts?.walkLimit?.(folder) ?? -1)
+  const ahead = new ReadAhead(
+    vfs.dispatch,
+    paths,
+    (folder) => mounts?.walkLimit?.(folder) ?? -1,
+    excludedBy(mounts),
+  )
   const dispatch = ahead.dispatch
   const crossing = crossesMounts(ctx)
   const reading = crossing ? undefined : READINGS.get(ctx)

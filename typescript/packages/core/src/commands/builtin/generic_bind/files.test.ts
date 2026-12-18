@@ -21,7 +21,7 @@ import { IOResult, materialize, OpReport } from '../../../io/types.ts'
 import { RecentChanges } from '../../../mount/changes.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
 import { BatchedRAM, HeldRAM, readers } from '../../../test-utils.ts'
-import { FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
+import { FileStat, FileType, Limit, MountMode, PathSpec } from '../../../types.ts'
 import { ManualClock } from '../../../utils/clock.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
@@ -427,6 +427,37 @@ it.each([
     expect(printed[0]).toBe(printed[1])
     expect(held.reads).toEqual(reads.map((n) => `/r/d/f${n}`))
     expect(held.batches).toEqual(batches.map((b) => b.map((n) => `/r/d/f${n}`)))
+  },
+)
+
+// Twin of test_a_walk_fetches_no_file_its_mounts_exclude_names_ahead: the
+// walk leaves the excluded .bin files unread, and read-ahead, which warms what
+// follows each read, fetches none of them either; a .bin named on the line is
+// still read.
+it.each([false, true])(
+  'fetches no file the mount excludes ahead of a walk (held %s)',
+  async (held) => {
+    const vfs = held ? new HeldRAM() : new BatchedRAM()
+    vfs.store.dirs.add('/d')
+    const names = Array.from(
+      { length: 12 },
+      (_, i) => `f${String(i).padStart(2, '0')}${i % 3 === 2 ? '.bin' : ''}`,
+    )
+    for (const name of names) vfs.store.files.set(`/d/${name}`, ENC.encode('x\n'))
+    const ws = new Workspace(
+      { '/r': [vfs, MountMode.READ, { '@all': new Limit({ exclude: ['*.bin'] }) }] },
+      held ? {} : { cache: {} },
+    )
+    open.push(ws)
+    const out = DEC.decode((await ws.shell('grep -rc x /r/d')).stdout)
+    const fetched = [...vfs.reads, ...vfs.batches.flat()]
+    const named = DEC.decode((await ws.shell('grep -c x /r/d/f02.bin')).stdout)
+    const kept = names.filter((name) => !name.endsWith('.bin')).map((name) => `/r/d/${name}`)
+    expect(kept).toHaveLength(8)
+    expect(out.split(':1\n').length - 1).toBe(kept.length)
+    expect(out).not.toContain('.bin')
+    expect([...fetched].sort()).toEqual(kept)
+    expect(named).toBe('1\n')
   },
 )
 
