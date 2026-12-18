@@ -18,7 +18,7 @@ pub(crate) use self::backtrack::unit_at;
 use self::backtrack::{Program, Scratch, Shape};
 pub(crate) use self::class::unicode_set;
 use self::hints::SearchHints;
-use self::hir::Lower;
+use self::hir::{Lower, wrap};
 use self::parse::has_raw_byte;
 use self::parse::{Ast, Dialect, TOO_BIG};
 pub(crate) use self::search::RecordScan;
@@ -109,6 +109,9 @@ struct Engines {
     /// Where -o reads matches when that differs from selecting lines.
     extent: Option<Engine>,
     scratch: Scratch,
+    /// What a record must match for a backtracked pattern to match in it
+    /// (`gate`), so the backtracker tests only the records it finds.
+    gate: Option<Automata>,
 }
 
 pub(crate) struct Compiled {
@@ -211,6 +214,45 @@ impl Automata {
     }
 }
 
+/// How grep's patterns lower for the automata.
+fn lower(options: &Options, dialect: Dialect) -> Lower {
+    Lower {
+        ignore_case: options.ignore_case,
+        utf8: options.utf8,
+        terminator: Some(options.terminator),
+        multiline: false,
+        nul_lines: false,
+        dot_skips_nul: dialect == Dialect::Posix,
+    }
+}
+
+/// Whether a pattern runs on the backtracker. Under UTF-8 a word is made
+/// of the locale's letters and digits, which the automata's word checks do
+/// not read: -w and the word anchors go to the backtracker, as they do for
+/// sed.
+fn backtracked(ast: &Ast, options: &Options) -> bool {
+    let word = options.word && !options.line;
+    ast.has_backref() || (options.utf8 && (has_raw_byte(ast) || word || ast.has_word_look()))
+}
+
+/// The automaton a record must match for one of `asts` to match in it,
+/// each pattern read as its superset. None when no pattern needs the
+/// backtracker, or one holds a byte no character owns, which the automata
+/// do not read under UTF-8.
+fn gate(asts: &[&Ast], options: &Options, dialect: Dialect) -> Option<Automata> {
+    if !asts.iter().any(|ast| backtracked(ast, options))
+        || (options.utf8 && asts.iter().any(|ast| has_raw_byte(ast)))
+    {
+        return None;
+    }
+    let lower = lower(options, dialect);
+    let hirs: Vec<Hir> = asts
+        .iter()
+        .map(|ast| wrap(lower.superset(ast), false, options.line))
+        .collect();
+    Automata::new(&hirs, options.terminator, false).ok()
+}
+
 impl Engine {
     fn new(
         asts: &[&Ast],
@@ -219,17 +261,7 @@ impl Engine {
         dialect: Dialect,
     ) -> Result<Engine, &'static str> {
         let word = options.word && !options.line;
-        let lower = Lower {
-            ignore_case: options.ignore_case,
-            utf8: options.utf8,
-            terminator: Some(options.terminator),
-            multiline: false,
-            nul_lines: false,
-            dot_skips_nul: dialect == Dialect::Posix,
-        };
-        // Under UTF-8 a word is made of the locale's letters and digits, which
-        // the automata's word checks do not read: -w and the word anchors go
-        // to the backtracker, as they do for sed.
+        let lower = lower(options, dialect);
         let shape = Shape {
             ignore_case: options.ignore_case,
             utf8: options.utf8,
@@ -242,9 +274,7 @@ impl Engine {
         let mut hirs = Vec::new();
         let mut programs = Vec::new();
         for &ast in asts {
-            if ast.has_backref()
-                || (options.utf8 && (has_raw_byte(ast) || word || ast.has_word_look()))
-            {
+            if backtracked(ast, options) {
                 programs.push(Program::new(ast, word, options.line, shape)?);
             } else {
                 hirs.push(lower.pattern(ast, word, options.line));
@@ -439,6 +469,7 @@ impl Regex {
                     select,
                     extent,
                     scratch: Scratch::default(),
+                    gate: gate(&select_asts, options, dialect),
                 })),
                 utf8: options.utf8,
                 exceeded: false,
@@ -484,6 +515,21 @@ impl Regex {
             needles,
             grouped: None,
         })
+    }
+
+    /// Where the first record of `hay[from..to]` that may match holds the
+    /// gate's match, so the records before it hold none and need no test
+    /// one at a time; None when no record there may match. Without a gate,
+    /// as for a -P pattern, whose search gives up in PCRE2's own places,
+    /// every record may.
+    pub(crate) fn passes(&mut self, hay: &[u8], from: usize, to: usize) -> Option<usize> {
+        match &mut self.matcher {
+            Matcher::Posix(posix) => match &mut posix.gate {
+                Some(gate) => gate.first(hay, from, to, self.utf8).map(|(start, _)| start),
+                None => Some(from),
+            },
+            Matcher::Perl(_) => Some(from),
+        }
     }
 
     /// Whether one search may span many records: the backtracker and a -P
@@ -564,6 +610,7 @@ impl Regex {
                     select,
                     extent,
                     scratch,
+                    ..
                 } = posix.as_mut();
                 let engine = extent.as_mut().unwrap_or(select);
                 engine.extent(hay, begin, at, to, self.utf8, scratch, budget)
@@ -776,6 +823,59 @@ mod tests {
         }
         // A body that compiles to nothing is not written out again.
         compile(&["a{0}{32767}{32767}{32767}(b)\\1"], Syntax::Extended, "");
+    }
+
+    #[test]
+    fn a_gate_passes_every_line_its_backtracked_pattern_matches() {
+        // A back-reference reads as a copy of its group, and under UTF-8
+        // the word anchors and -w are left out; -x keeps its anchors.
+        let lines = [
+            "",
+            "aa",
+            "abab",
+            "ab ab",
+            "ab",
+            "the the",
+            "foo bar",
+            "Aa",
+            "éé",
+            "foo-foo",
+            "foo-bar",
+            "abcb",
+            "aaaa",
+            "x the the",
+        ];
+        for (patterns, syntax, flags) in [
+            (&["(a|b)\\1"][..], Syntax::Extended, ""),
+            (&["\\b([a-z]+) \\1\\b"][..], Syntax::Extended, ""),
+            (&["^(.*)\\1$"][..], Syntax::Extended, ""),
+            (&["([[:alpha:]])\\1"][..], Syntax::Extended, "i"),
+            (&["(é)\\1"][..], Syntax::Extended, "ui"),
+            (&["(\\w+)-\\1"][..], Syntax::Extended, "uw"),
+            (&["\\<foo\\>"][..], Syntax::Extended, "u"),
+            (&["a(b)c\\1"][..], Syntax::Extended, "x"),
+            (&["((a)\\2)\\1"][..], Syntax::Extended, ""),
+            (&["\\(ab\\)\\1", "x"][..], Syntax::Basic, ""),
+        ] {
+            let mut regex = compile(patterns, syntax, flags);
+            for line in lines {
+                let hay = format!("{line}\n").into_bytes();
+                let to = hay.len() - 1;
+                if done(regex.matches(&hay, 0, to, &mut unlimited())) {
+                    let passed = regex.passes(&hay, 0, to);
+                    assert!(passed.is_some(), "{patterns:?} -{flags} {line:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_gate_passes_over_the_lines_no_match_can_hold() {
+        let mut regex = compile(&["\\b([a-z]+) \\1\\b"], Syntax::Extended, "");
+        assert_eq!(regex.passes(b"ab\nxy\nthe the\n", 0, 13), Some(6));
+        assert_eq!(regex.passes(b"ab\nxy\n", 0, 5), None);
+        let mut automata = compile(&["ab"], Syntax::Extended, "");
+        assert_eq!(automata.passes(b"xy\nab\n", 3, 5), Some(3));
     }
 
     #[test]

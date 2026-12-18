@@ -28,6 +28,56 @@ impl Lower {
         wrap(self.ast(ast), word, line)
     }
 
+    /// An expression every text `ast` matches also matches, which the
+    /// automata compile though `ast` needs the backtracker: a
+    /// back-reference reads as a copy of its group, one inside that copy
+    /// as any text, and under UTF-8 the word anchors, which the automata
+    /// read as ASCII's, are left out.
+    pub(crate) fn superset(&self, ast: &Ast) -> Hir {
+        let mut groups = Vec::new();
+        groups_of(ast, &mut groups);
+        self.wider(ast, &groups, true)
+    }
+
+    fn wider(&self, ast: &Ast, groups: &[Option<&Ast>], copies: bool) -> Hir {
+        match ast {
+            Ast::Backref(n) => match groups.get(*n).copied().flatten() {
+                Some(group) if copies => self.wider(group, groups, false),
+                _ => Hir::repetition(Repetition {
+                    min: 0,
+                    max: None,
+                    greedy: true,
+                    sub: Box::new(self.members(Members::any(self.utf8), false)),
+                }),
+            },
+            Ast::Look(Look::Word | Look::NotWord | Look::WordStart | Look::WordEnd)
+                if self.utf8 =>
+            {
+                Hir::empty()
+            }
+            Ast::Group(_, inner) => self.wider(inner, groups, copies),
+            Ast::Repeat(inner, min, max) => Hir::repetition(Repetition {
+                min: *min,
+                max: *max,
+                greedy: true,
+                sub: Box::new(self.wider(inner, groups, copies)),
+            }),
+            Ast::Concat(items) => Hir::concat(
+                items
+                    .iter()
+                    .map(|item| self.wider(item, groups, copies))
+                    .collect(),
+            ),
+            Ast::Alternate(items) => Hir::alternation(
+                items
+                    .iter()
+                    .map(|item| self.wider(item, groups, copies))
+                    .collect(),
+            ),
+            other => self.ast(other),
+        }
+    }
+
     fn ast(&self, ast: &Ast) -> Hir {
         match ast {
             Ast::Empty => Hir::empty(),
@@ -117,4 +167,25 @@ pub(crate) fn wrap(body: Hir, word: bool, line: bool) -> Hir {
         return body;
     };
     Hir::concat(vec![Hir::look(open), body, Hir::look(close)])
+}
+
+/// Each group's expression by its number, for the copies a back-reference
+/// reads as.
+fn groups_of<'a>(ast: &'a Ast, groups: &mut Vec<Option<&'a Ast>>) {
+    match ast {
+        Ast::Group(n, inner) => {
+            if groups.len() <= *n {
+                groups.resize(*n + 1, None);
+            }
+            groups[*n] = Some(inner);
+            groups_of(inner, groups);
+        }
+        Ast::Repeat(inner, _, _) => groups_of(inner, groups),
+        Ast::Concat(items) | Ast::Alternate(items) => {
+            for item in items {
+                groups_of(item, groups);
+            }
+        }
+        _ => {}
+    }
 }

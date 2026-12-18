@@ -867,13 +867,23 @@ impl Grep {
                 }
             } else {
                 loop {
-                    let start = scan.test;
-                    if start > scan.to {
+                    if scan.test > scan.to {
                         break None;
                     }
                     if self.budget == 0 {
                         return false;
                     }
+                    // The records before the first the gate passes hold no
+                    // match, so none of them is tested on its own.
+                    let Some(at) = self.regex.passes(hay, scan.test, scan.to) else {
+                        self.spend(scan.to + 1 - scan.test);
+                        scan.test = scan.to + 1;
+                        break None;
+                    };
+                    let start = memrchr(term, &hay[scan.test..at])
+                        .map_or(scan.test, |line| scan.test + line + 1);
+                    self.spend(start - scan.test);
+                    scan.test = start;
                     let end =
                         start + memchr(term, &hay[start..=scan.to]).unwrap_or(scan.to - start);
                     match self.regex.matches(hay, start, end, &mut self.budget) {
@@ -1548,11 +1558,11 @@ mod tests {
 
     #[test]
     fn a_slow_search_hands_back_control_between_steps() {
-        let config = r#"{"patterns":["^(a*)*\\1b$"],"syntax":"extended"}"#;
+        let config = r#"{"patterns":["(a*)*\\1b"],"syntax":"extended"}"#;
         let mut stream = open("grep", config.as_bytes()).expect("opens");
         stream.begin(br#"{"label":"in"}"#).expect("begins");
         let mut out = Vec::new();
-        let line = format!("{}!\n", "a".repeat(60));
+        let line = format!("{}!b\n", "a".repeat(60));
         stream.feed(line.as_bytes(), &mut out).expect("feeds");
         for _ in 0..3 {
             assert!(stream.busy());
@@ -1564,10 +1574,20 @@ mod tests {
 
     #[test]
     fn a_paused_search_resumes_where_it_stopped() {
-        let config = r#"{"patterns":["^(a*)*\\1b$"],"syntax":"extended","count":true}"#;
-        let slow = format!("{}!\n", "a".repeat(17));
-        let (out, _, status) = grep(config, &[slow.as_bytes(), b"aab\nb\n"]);
-        assert_eq!((out.as_str(), status), ("2\n", 0));
+        let config = r#"{"patterns":["(a*)*\\1b"],"syntax":"extended","count":true}"#;
+        let slow = format!("{}!b\n", "a".repeat(17));
+        let (out, _, status) = grep(config, &[slow.as_bytes(), b"aab\nc\nb\n"]);
+        assert_eq!((out.as_str(), status), ("3\n", 0));
+    }
+
+    #[test]
+    fn a_back_reference_tests_only_the_lines_its_gate_passes() {
+        let config = r#"{"patterns":["\\b([a-z]+) \\1\\b"],"syntax":"extended","line_numbers":true,"before":1,"separator":"--\n"}"#;
+        let (out, _, status) = grep(config, &[b"ab\nxy z\nthe the\nfoo bar\nis is\n"]);
+        assert_eq!(out, "2-xy z\n3:the the\n4-foo bar\n5:is is\n");
+        assert_eq!(status, 0);
+        let invert = r#"{"patterns":["(a)\\1"],"syntax":"extended","invert":true,"count":true}"#;
+        assert_eq!(grep(invert, &[b"aa\nb\nxaax\nc\n"]).0, "2\n");
     }
 
     #[test]
