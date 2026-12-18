@@ -1780,10 +1780,12 @@ export class MountCore {
    * adapter retries a release, so a kept handle would never close. The
    * failure still reaches the caller, before a sync waiting it out goes on,
    * and the writes it left go with the handle, so a sync that listed the
-   * handle before it went finds nothing to land.
+   * handle before it went finds nothing to land. `land` false drops what it
+   * holds instead, for a handle whose landing already failed and was
+   * reported, whose bytes a failed fsync(2) leaves for no close(2) to write.
    */
-  release(fd: number): Promise<void> {
-    const released = this.letGo(fd)
+  release(fd: number, land = true): Promise<void> {
+    const released = this.letGo(fd, land)
     this.releasing.add(released)
     const done = (): void => {
       this.releasing.delete(released)
@@ -1792,11 +1794,16 @@ export class MountCore {
     return released
   }
 
-  private async letGo(fd: number): Promise<void> {
+  private async letGo(fd: number, land: boolean): Promise<void> {
     const ctx = this.handles.get(fd)
     try {
-      // The FSKit shim sends RELEASE with no FLUSH before it.
-      if (ctx !== undefined) await this.settle(ctx, true)
+      if (ctx !== undefined && land) {
+        // The FSKit shim sends RELEASE with no FLUSH before it.
+        await this.settle(ctx, true)
+      } else if (ctx !== undefined) {
+        ctx.writeBuf = []
+        ctx.bufferedBytes = 0
+      }
     } finally {
       this.handles.pop(fd)
       const spool = ctx?.spool

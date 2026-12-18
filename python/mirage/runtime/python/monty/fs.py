@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time as _time
 from dataclasses import dataclass, replace
@@ -21,6 +22,7 @@ from datetime import date, datetime, tzinfo
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
+from mirage.concurrency.limiter import owned_task
 from mirage.errors import FsCondition, classify
 from mirage.io.memory import check_memory
 from mirage.runtime.files import RuntimeFiles
@@ -121,8 +123,12 @@ class MontyFs(AbstractOS):
         # The files the guest holds open to write, by path, since monty
         # names a file by its path alone and says nothing at a close.
         self._writers: dict[str, _Writer] = {}
-        # The row an open that only reads stat'd, for the read after it.
+        # The row an open that only reads stat'd, for the read after it,
+        # until a call changes a file.
         self._opened: dict[str, VFSStat] = {}
+        # The run's end's landing of what the guest still holds open,
+        # once started, which an interruption joins.
+        self._finishing: asyncio.Task[list[str]] | None = None
 
     def datetime_now(self, tz: tzinfo | None = None) -> datetime:
         # A naive now is the session's wall clock, its TZ or UTC.
@@ -427,6 +433,7 @@ class MontyFs(AbstractOS):
                 raise guest_error(FsCondition.EISDIR, key)
             self._opened[key] = row
             return handle
+        self._opened.clear()
         await self._land(key)
         with as_guest_error(key):
             fh = await files.open(key, parsed)
@@ -477,6 +484,7 @@ class MontyFs(AbstractOS):
     ) -> int:
         target = path_from_arg(path)
         files = self._files_for(target)
+        self._opened.clear()
         await self._settle()
         with as_guest_error(str(target)):
             await files.write(str(target), bytes(data))
@@ -506,6 +514,7 @@ class MontyFs(AbstractOS):
         """
         target = path_from_arg(path)
         files = self._files_for(target)
+        self._opened.clear()
         writer = self._writers.get(str(target))
         if writer is not None:
             await self._write_held(
@@ -539,6 +548,7 @@ class MontyFs(AbstractOS):
         """
         target = path_from_arg(path)
         files = self._files_for(target)
+        self._opened.clear()
         writer = self._writers.get(str(target))
         if writer is not None:
             if data and offset > writer.end:
@@ -603,7 +613,7 @@ class MontyFs(AbstractOS):
                     await files.fsync(writer.fh)
             except OSError:
                 del self._writers[key]
-                await self._release(files, key, writer)
+                await files.discard(writer.fh)
                 raise
             writer.dirty = False
 
@@ -620,27 +630,22 @@ class MontyFs(AbstractOS):
         with as_guest_error(key):
             await self._files.close(writer.fh)
 
-    @staticmethod
-    async def _release(files: RuntimeFiles, key: str, writer: _Writer) -> None:
-        """Let a handle go whose landing already failed and was raised.
-
-        Args:
-            files (RuntimeFiles): the execution's file API.
-            key (str): the guest path.
-            writer (_Writer): the handle.
-        """
-        try:
-            await files.close(writer.fh)
-        except OSError as exc:
-            logger.debug("monty write: %s did not land: %s", key, exc)
-
-    async def finish(self) -> list[str]:
-        """Land every file the guest still holds open to write, as a
-        process's exit flushes its files, and let the handles go.
+    def finish(self) -> asyncio.Task[list[str]]:
+        """The landing of every file the guest still holds open to
+        write, as a process's exit flushes its files, the handles let
+        go: one task, started on the first ask, which the run's end and
+        its interruption both join, so a wait cut short leaves no file
+        behind.
 
         Returns:
-            list[str]: one line per file whose writes could not land.
+            asyncio.Task[list[str]]: one line per file whose writes
+            could not land.
         """
+        if self._finishing is None:
+            self._finishing = owned_task(self._land_all())
+        return self._finishing
+
+    async def _land_all(self) -> list[str]:
         self._opened.clear()
         writers, self._writers = self._writers, {}
         if self._files is None:
@@ -688,6 +693,7 @@ class MontyFs(AbstractOS):
 
     async def path_unlink(self, path: PurePosixPath) -> None:
         files = self._files_for(path)
+        self._opened.clear()
         await self._settle()
         with as_guest_error(str(path)):
             await files.unlink(str(path))
@@ -708,6 +714,7 @@ class MontyFs(AbstractOS):
             target (PurePosixPath): the destination path.
         """
         files = self._files_for(path)
+        self._opened.clear()
         await self._settle()
         with as_guest_error(str(path), str(target)):
             await files.rename(str(path), str(target))

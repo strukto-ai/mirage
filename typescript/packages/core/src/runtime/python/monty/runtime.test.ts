@@ -30,6 +30,7 @@ import { context } from '../../../../tests/workspace/fixtures/context.ts'
 import { materialize } from '../../../io/types.ts'
 import { bindOver, runContext } from '../../../../tests/runtime/fixtures/bridge.ts'
 import { MemoryBudget, runWithMemory } from '../../../io/memory.ts'
+import { captureLogs } from '../../../test-utils.ts'
 import { buildEntry, buildRuntime } from '../../table.ts'
 import type * as MontyModule from '@pydantic/monty'
 import { remoteUrl, type MontyConfig } from './config.ts'
@@ -600,6 +601,26 @@ describe('MontyRuntime', () => {
     expect(text(result.stdout)).toBe('MemoryError memory exhausted\n')
   }, 30_000)
 
+  it('reads by a fresh row once a call changed the file', async () => {
+    // The row an open stat'd answers its read only until a call changes a
+    // file: a file past the memory room, replaced by one that fits before
+    // the read, is read (python's
+    // test_monty_reads_by_a_fresh_row_once_a_call_changed_the_file).
+    const { dispatch } = makeBridge({ '/s3/big.bin': new Uint8Array(2_000_000) })
+    const rt = make(dispatch, () => ['/s3/'])
+    const result = await runWithMemory(new MemoryBudget(1_000_000, () => 0), () =>
+      run(
+        rt,
+        'from pathlib import Path\n' +
+          "f = open('/s3/big.bin', 'rb')\n" +
+          "Path('/s3/big.bin').write_bytes(b'small')\n" +
+          'print(f.read())',
+      ),
+    )
+    expect(text(result.stderr)).toBe('')
+    expect(text(result.stdout)).toBe("b'small'\n")
+  }, 30_000)
+
   it('a missing virtual file surfaces as an error without poisoning the runtime', async () => {
     const { dispatch } = makeBridge({ '/s3/a.txt': new Uint8Array([1]) })
     const rt = make(dispatch)
@@ -816,6 +837,115 @@ describe('MontyRuntime', () => {
     )
     expect(text(result.stderr)).toBe('')
     expect(text(result.stdout)).toBe("OSError [Errno 13] Permission denied: '/s3/out.txt'\n")
+  }, 30_000)
+
+  it('never lands a refused landing later', async () => {
+    // The handle whose landing was refused goes without landing again, so
+    // the bytes the guest was told failed never reach the file, as a failed
+    // fsync leaves nothing for close to write (python's
+    // test_monty_a_refused_landing_never_lands_later).
+    const { dispatch, files, pwrites } = makeBridge({})
+    let refused = false
+    const onceRefusing: BridgeDispatchFn = (op, ...rest) => {
+      if (op !== 'pwrite' || refused) return dispatch(op, ...rest)
+      refused = true
+      return Promise.reject(Object.assign(new Error('Permission denied'), { code: 'EACCES' }))
+    }
+    const result = await run(
+      make(onceRefusing),
+      'import os\n' +
+        "f = open('/s3/out.txt', 'w')\n" +
+        "f.write('x')\n" +
+        'try:\n' +
+        "    os.path.exists('/s3/other')\n" +
+        'except OSError as exc:\n' +
+        '    print(type(exc).__name__)',
+    )
+    expect(text(result.stderr)).toBe('')
+    expect(text(result.stdout)).toBe('PermissionError\n')
+    expect(files.get('/s3/out.txt')).toEqual(new Uint8Array())
+    expect(pwrites).toEqual([])
+  }, 30_000)
+
+  it("joins its end's landing when it is cancelled during it", async () => {
+    // A cancel that reaches a run while its end lands the files the guest
+    // held joins that landing: a file it had not reached yet still lands,
+    // and one that cannot is reported (python's
+    // test_monty_a_cancel_during_the_runs_end_joins_its_landing). The first
+    // close waits at a gate; the spy's later calls are the real close.
+    const { dispatch, files } = makeBridge({})
+    const refusingA: BridgeDispatchFn = (op, path, ...rest) =>
+      op === 'pwrite' && path === '/s3/a.txt'
+        ? Promise.reject(Object.assign(new Error('Permission denied'), { code: 'EACCES' }))
+        : dispatch(op, path, ...rest)
+    let reached = (): void => undefined
+    const closing = new Promise<void>((resolve) => {
+      reached = resolve
+    })
+    let go = (): void => undefined
+    const gate = new Promise<void>((resolve) => {
+      go = resolve
+    })
+    const held = vi.spyOn(RuntimeFiles.prototype, 'close')
+    held.mockImplementationOnce(async function (this: RuntimeFiles, fd: number) {
+      reached()
+      await gate
+      await RuntimeFiles.prototype.close.call(this, fd)
+    })
+    const logs = captureLogs()
+    try {
+      const stop = new AbortController()
+      const result = interpret(
+        make(refusingA),
+        {
+          code:
+            "a = open('/s3/a.txt', 'w')\n" +
+            "b = open('/s3/b.txt', 'w')\n" +
+            "a.write('A')\n" +
+            "b.write('B')\n",
+        },
+        { signal: stop.signal },
+      )
+      await closing
+      stop.abort()
+      go()
+      expect((await result).exitCode).toBe(1)
+      expect(text(files.get('/s3/b.txt') ?? null)).toBe('B')
+      const warned = logs.records.filter(
+        (r) => r.name === 'mirage.runtime.python.monty.execution' && r.level === 'warn',
+      )
+      expect(warned).toHaveLength(1)
+      expect(warned[0]?.message).toMatch(
+        /^monty: an interrupted run's file did not land: \/s3\/a\.txt: .*Permission denied/,
+      )
+    } finally {
+      logs.restore()
+      held.mockRestore()
+    }
+  }, 30_000)
+
+  it('lands what a run wrote when its output fails', async () => {
+    // A sink that rejects ends the run with its error, and the file the
+    // program held open still lands (python's
+    // test_monty_lands_what_a_run_wrote_when_its_output_fails).
+    const { dispatch, files } = makeBridge({})
+    const rt = make(dispatch)
+    const engine = await rt.engine()
+    const broken = (): Promise<void> => Promise.reject(new Error('Broken pipe'))
+    await expect(
+      rt.interpret(
+        engine,
+        {
+          args: [],
+          stdin: null,
+          code: "f = open('/s3/out.txt', 'w')\nf.write('kept')\nprint('x')",
+        },
+        runContext(rt, {}),
+        broken,
+        broken,
+      ),
+    ).rejects.toThrow('Broken pipe')
+    expect(text(files.get('/s3/out.txt') ?? null)).toBe('kept')
   }, 30_000)
 
   it('reads an unsized file once', async () => {

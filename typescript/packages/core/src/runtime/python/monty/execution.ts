@@ -323,17 +323,23 @@ export class MontyExecution {
             // What the program still held open to write lands as its exit
             // would land it; a file that cannot is the run's error.
             const lost = await fs.finish()
-            if (lost.length === 0) return ended
-            if (ended === null) {
-              this.lost(lost)
-              return null
-            }
+            if (lost.length === 0 || ended === null) return ended
             const [exitCode, note] = ended
             return [exitCode || 1, note + lost.map((line) => `${this.name}: ${line}\n`).join('')]
           })
-        const winner = await Promise.race([run, interruption.promise])
+        let winner: Awaited<typeof run> | typeof INTERRUPTED
+        try {
+          winner = await Promise.race([run, interruption.promise])
+        } catch (err) {
+          // A run whose feed or output failed still lands what it wrote, as
+          // one interrupted does.
+          prints.stop()
+          this.lost(await fs.finish())
+          throw err
+        }
         if (winner === null) {
           due?.fire()
+          this.lost(await fs.finish())
           return this.interrupted(interruption, ctx)
         }
         if (winner !== INTERRUPTED) {
@@ -508,7 +514,10 @@ export class MontyExecution {
     })
   }
 
-  /** Each file an interrupted run held open whose writes could not land, for the host: nobody else hears of it. */
+  /**
+   * Each file an interrupted or failed run held open whose writes could not
+   * land, for the host: nobody else hears of it.
+   */
   private lost(lines: readonly string[]): void {
     for (const line of lines) {
       logger.warn?.(`${this.name}: an interrupted run's file did not land: ${line}`)

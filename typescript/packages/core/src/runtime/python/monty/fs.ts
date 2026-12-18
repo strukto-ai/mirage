@@ -129,8 +129,13 @@ export class MontyFs {
    * file by its path alone and says nothing at a close.
    */
   private writers = new Map<string, Writer>()
-  /** The row an open that only reads stat'd, for the read after it. */
+  /**
+   * The row an open that only reads stat'd, for the read after it, until a
+   * call changes a file.
+   */
   private readonly opened = new Map<string, VFSStat>()
+  /** The run's end's landing of what the guest still holds open, which an interruption joins. */
+  private finishing: Promise<string[]> | null = null
   /**
    * The calls that may land what the guest's open files hold first: every
    * file call this adapter answers.
@@ -342,10 +347,12 @@ export class MontyFs {
       case 'Path.rmdir':
         return files.rmdir(path).then(() => null)
       case 'Path.unlink':
+        this.opened.clear()
         return files.unlink(path).then(() => null)
       case 'Path.rename': {
         const dst = pathFromArg(args[1])
         if (dst === null) return this.notHandled
+        this.opened.clear()
         return files.rename(path, dst).then(() => null)
       }
       case 'Path.iterdir':
@@ -599,6 +606,7 @@ export class MontyFs {
       this.opened.set(path, row)
       return handle
     }
+    this.opened.clear()
     await this.land(path, files)
     const fd = await files.open(path, parsed)
     let size = 0
@@ -618,6 +626,7 @@ export class MontyFs {
    */
   private async write(path: string, data: unknown, files: RuntimeFiles): Promise<number> {
     const bytes = payloadBytes(data)
+    this.opened.clear()
     await files.write(path, bytes)
     return typeof data === 'string' ? Array.from(data).length : bytes.length
   }
@@ -633,6 +642,7 @@ export class MontyFs {
    */
   private async append(path: string, data: unknown, files: RuntimeFiles): Promise<number> {
     const tail = payloadBytes(data)
+    this.opened.clear()
     const writer = this.writers.get(path)
     if (writer !== undefined) await this.writeHeld(files, writer, writer.end, tail)
     else await files.append(path, tail)
@@ -658,6 +668,7 @@ export class MontyFs {
     files: RuntimeFiles,
   ): Promise<number> {
     const bytes = payloadBytes(data)
+    this.opened.clear()
     const writer = this.writers.get(path)
     if (writer !== undefined) {
       if (bytes.length > 0 && offset > writer.end) throw this.pastTheEnd()
@@ -711,9 +722,7 @@ export class MontyFs {
         await files.fsync(writer.fd)
       } catch (err) {
         this.writers.delete(key)
-        await files.close(writer.fd).catch((late: unknown) => {
-          logger.debug?.(`monty write: ${key} did not land: ${String(late)}`)
-        })
+        await files.discard(writer.fd)
         throw asGuestError(err, key)
       }
       writer.dirty = false
@@ -729,11 +738,18 @@ export class MontyFs {
   }
 
   /**
-   * Land every file the guest still holds open to write, as a process's
-   * exit flushes its files, and let the handles go: one line per file whose
-   * writes could not land. Mirrors Python's `MontyFs.finish`.
+   * The landing of every file the guest still holds open to write, as a
+   * process's exit flushes its files, the handles let go: one landing,
+   * started on the first ask, which the run's end and its interruption both
+   * join, so a wait cut short leaves no file behind. It answers one line per
+   * file whose writes could not land. Mirrors Python's `MontyFs.finish`.
    */
-  async finish(): Promise<string[]> {
+  finish(): Promise<string[]> {
+    this.finishing ??= this.landAll()
+    return this.finishing
+  }
+
+  private async landAll(): Promise<string[]> {
     this.opened.clear()
     const writers = this.writers
     this.writers = new Map()

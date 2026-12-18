@@ -728,6 +728,16 @@ class RuntimeFiles:
         """
         await self._on_core(lambda core: core.release(fh), lands=True)
 
+    async def discard(self, fh: int) -> None:
+        """Let an open handle go without landing what it holds, after a
+        landing of it failed and was raised, so the refused bytes never
+        land later, as a failed fsync(2) leaves none for close(2).
+
+        Args:
+            fh (int): the core's handle.
+        """
+        await self._on_core(lambda core: core.release(fh, False), lands=True)
+
     def prefixes(self) -> list[str]:
         """The workspace mount prefixes, longest first, slash-normalized.
 
@@ -1030,7 +1040,7 @@ class RuntimeFiles:
         """
         try:
             found = await self._read(path, level=True)
-        except OSError as exc:
+        except Exception as exc:
             # A level read stops at a link, as a subtree read does; the
             # entries' own stats answer for the listing then.
             logger.debug("runtime files: no level read of %s: %s", path, exc)

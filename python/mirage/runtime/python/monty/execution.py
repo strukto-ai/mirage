@@ -306,7 +306,8 @@ class MontyExecution:
                 note = f"MemoryError: {prints.exhausted}\n".encode()
             # What the program still held open to write lands as its
             # exit would land it; a file that cannot is the run's error.
-            lost = await fs.finish()
+            # Shielded: a cancel here joins the same landing below.
+            lost = await asyncio.shield(fs.finish())
             if lost:
                 note += "".join(
                     f"{self.name}: {line}\n" for line in lost
@@ -316,7 +317,7 @@ class MontyExecution:
             await prints.stop()
             # What the program wrote still lands, as a killed process's
             # writes do; nobody else hears of one that cannot.
-            for line in await settle(asyncio.create_task(fs.finish())):
+            for line in await settle(fs.finish()):
                 logger.warning(
                     "%s: an interrupted run's file did not land: %s",
                     self.name,

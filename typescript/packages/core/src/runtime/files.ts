@@ -465,6 +465,16 @@ export class RuntimeFiles {
   }
 
   /**
+   * Let an open handle go without landing what it holds, after a landing of
+   * it failed and was thrown, so the refused bytes never land later, as a
+   * failed fsync(2) leaves none for close(2). Mirrors Python's
+   * `RuntimeFiles.discard`.
+   */
+  async discard(fd: number): Promise<void> {
+    await this.onCore((core) => core.release(fd, false), true)
+  }
+
+  /**
    * The path an op on `path` lands on once the namespace's links are
    * followed: the final name too when `follow`, else only the directories
    * above it, since a rename or a removal acts on the name itself. One file

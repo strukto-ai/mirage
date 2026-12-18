@@ -14,6 +14,7 @@
 
 import asyncio
 import errno
+import logging
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -451,6 +452,45 @@ def test_monty_raises_a_landing_that_fails_at_the_next_call():
     )
 
 
+class OnceRefusingPwriteDispatch(FakeDispatch):
+    """A mount that refuses the first write it is sent and takes the rest."""
+
+    refused = False
+
+    async def __call__(self, op, path, **kwargs):
+        if op == "pwrite" and not self.refused:
+            self.refused = True
+            raise PermissionError(
+                errno.EACCES, "Permission denied", path.virtual
+            )
+        return await super().__call__(op, path, **kwargs)
+
+
+def test_monty_a_refused_landing_never_lands_later():
+    """The handle whose landing was refused goes without landing again,
+    so the bytes the guest was told failed never reach the file, as a
+    failed fsync leaves nothing for close to write."""
+    dispatch = OnceRefusingPwriteDispatch({})
+    runtime = MontyRuntime()
+    runtime.bind(WorkspaceBinding(dispatch, PrefixResolver(lambda: [])))
+    result = asyncio.run(
+        _run(
+            runtime,
+            "import os\n"
+            "f = open('/s3/out.txt', 'w')\n"
+            "f.write('x')\n"
+            "try:\n"
+            "    os.path.exists('/s3/other')\n"
+            "except OSError as exc:\n"
+            "    print(type(exc).__name__)",
+        )
+    )
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout == b"PermissionError\n"
+    assert dispatch.files["/s3/out.txt"] == b""
+    assert dispatch.pwrites == []
+
+
 @pytest.mark.asyncio
 async def test_monty_lands_what_an_interrupted_run_wrote(monkeypatch):
     """A run cut off while it holds a file open still lands what it
@@ -484,6 +524,92 @@ async def test_monty_lands_what_an_interrupted_run_wrote(monkeypatch):
         assert await result.stdout_str() == "kept"
     finally:
         await ws.close()
+
+
+class RefusingOneFileDispatch(FakeDispatch):
+    """A mount that refuses the writes to one file and takes the rest."""
+
+    async def __call__(self, op, path, **kwargs):
+        if op == "pwrite" and path.virtual == "/s3/a.txt":
+            raise PermissionError(
+                errno.EACCES, "Permission denied", path.virtual
+            )
+        return await super().__call__(op, path, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_monty_a_cancel_during_the_runs_end_joins_its_landing(
+    monkeypatch, caplog
+):
+    """A cancel that reaches a run while its end lands the files the
+    guest held joins that landing: a file it had not reached yet still
+    lands, and one that cannot is reported."""
+    closing = asyncio.Event()
+    go = asyncio.Event()
+    close = RuntimeFiles.close
+
+    async def held(self, fh):
+        if not closing.is_set():
+            closing.set()
+            await go.wait()
+        await close(self, fh)
+
+    monkeypatch.setattr(RuntimeFiles, "close", held)
+    dispatch = RefusingOneFileDispatch({})
+    runtime = MontyRuntime()
+    runtime.bind(WorkspaceBinding(dispatch, PrefixResolver(lambda: [])))
+    run = asyncio.ensure_future(
+        _run(
+            runtime,
+            "a = open('/s3/a.txt', 'w')\n"
+            "b = open('/s3/b.txt', 'w')\n"
+            "a.write('A')\n"
+            "b.write('B')\n",
+        )
+    )
+    await asyncio.wait_for(closing.wait(), 30)
+    with caplog.at_level(
+        logging.WARNING, logger="mirage.runtime.python.monty.execution"
+    ):
+        run.cancel()
+        await asyncio.sleep(0)
+        go.set()
+        with pytest.raises(asyncio.CancelledError):
+            await run
+    assert dispatch.files == {"/s3/a.txt": b"", "/s3/b.txt": b"B"}
+    warned = [
+        r
+        for r in caplog.records
+        if r.name == "mirage.runtime.python.monty.execution"
+    ]
+    assert [r.levelno for r in warned] == [logging.WARNING]
+    said = warned[0].getMessage()
+    assert said.startswith("monty: an interrupted run's file did not land: ")
+    assert "/s3/a.txt" in said and "Permission denied" in said
+
+
+def test_monty_lands_what_a_run_wrote_when_its_output_fails():
+    """A sink that fails ends the run with its error, and the file the
+    program held open still lands."""
+    dispatch = FakeDispatch({})
+    runtime = MontyRuntime()
+    runtime.bind(WorkspaceBinding(dispatch, PrefixResolver(lambda: [])))
+
+    async def broken(_data):
+        raise BrokenPipeError(errno.EPIPE, "Broken pipe")
+
+    code = "f = open('/s3/out.txt', 'w')\nf.write('kept')\nprint('x')"
+    with pytest.raises(BrokenPipeError):
+        asyncio.run(
+            runtime.execute(
+                [],
+                [],
+                Context(flags={"c": code}),
+                output=broken,
+                errors=broken,
+            )
+        )
+    assert dispatch.files["/s3/out.txt"] == b"kept"
 
 
 @pytest.mark.asyncio
@@ -825,6 +951,29 @@ def test_monty_refuses_a_file_past_the_memory_room_before_reading_it():
     )
     assert result.stdout == b"MemoryError memory exhausted\n", result.stderr
     assert "read" not in dispatch.ops
+
+
+def test_monty_reads_by_a_fresh_row_once_a_call_changed_the_file():
+    """The row an open stat'd answers its read only until a call
+    changes a file: a file past the memory room, replaced by one that
+    fits before the read, is read."""
+    dispatch = FakeDispatch({"/s3/big.bin": b"x" * 2_000_000})
+    runtime = MontyRuntime()
+    runtime.bind(WorkspaceBinding(dispatch, PrefixResolver(lambda: ["/s3/"])))
+    result = asyncio.run(
+        run_with_memory(
+            MemoryBudget(1_000_000, lambda: 0),
+            _run(
+                runtime,
+                "from pathlib import Path\n"
+                "f = open('/s3/big.bin', 'rb')\n"
+                "Path('/s3/big.bin').write_bytes(b'small')\n"
+                "print(f.read())",
+            ),
+        )
+    )
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout == b"b'small'\n"
 
 
 class UnsizedDispatch(FakeDispatch):
