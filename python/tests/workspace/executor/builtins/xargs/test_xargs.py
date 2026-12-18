@@ -21,6 +21,7 @@ from mirage.workspace.session import (
 )
 from mirage.workspace.session.session import SessionState, vars_from_env
 from mirage.workspace.session.state import env_snapshot, seed_var, session_view
+from tests.fixtures.machine import ScriptedMachine, ok
 
 
 async def handle_xargs(*args, **kwargs):
@@ -1522,6 +1523,31 @@ async def test_a_signal_is_reported_only_for_a_child_that_died_of_it(
         assert (await io.stdout_str(), await io.stderr_str()) == (
             stdout,
             stderr,
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_program_on_a_machine_dies_of_the_signal_as_the_child():
+    # A machine's program takes the child's process, so its death is the
+    # child's: once a run's write meets the closed pipe, xargs names the
+    # signal and stops with 125 (findutils 4.10 on debian:stable-slim).
+    dev = ScriptedMachine("dev", lambda line, data: ok(b"y\n" * 100000))
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.WRITE, machines={"dev": dev}
+    )
+    try:
+        io = await asyncio.wait_for(
+            ws.shell(
+                "printf 'a\\nb\\n' | xargs -n1 tool | head -n1;"
+                ' echo "${PIPESTATUS[*]}"'
+            ),
+            30,
+        )
+        assert (await io.stdout_str(), await io.stderr_str()) == (
+            "y\n0 125 0\n",
+            "xargs: tool: terminated by signal 13\n",
         )
     finally:
         await ws.close()

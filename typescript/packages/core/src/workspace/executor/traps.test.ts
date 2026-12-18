@@ -13,15 +13,20 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
+import { runAsProcess } from '../../context/session_context.ts'
+import { ProcessTable } from '../../execution/process/table.ts'
+import { LineEnded } from '../../io/errors.ts'
 import { IOResult, materialize } from '../../io/types.ts'
 import { CallStack } from '../../shell/call_stack.ts'
 import { Terminal, type JobConsole } from '../../shell/console/index.ts'
 import { ExitSignal, PipeClosed } from '../../shell/errors.ts'
 import { MountMode } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
+import { EvaluationContext } from '../evaluation.ts'
 import { SessionState } from '../session/session.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import type { ExecuteFn } from '../expand/types.ts'
+import { forkCommand } from './fork.ts'
 import {
   clearTraps,
   ignoredSignals,
@@ -84,6 +89,35 @@ describe('runExitTrap', () => {
     expect(cleanup?.exitCode).toBe(141)
     expect(session.lastExitCode).toBe(141)
     expect(session.exitTrap).toBeNull()
+  })
+
+  // The action's own write into the closed pipe ends the shell's process by
+  // SIGPIPE; a line that ended beneath the write leaves 141 a status, as it
+  // does for a line's own write. Mirrors Python's
+  // test_an_exit_action_dies_of_sigpipe_only_by_its_own_write.
+  it.each([
+    [PipeClosed, 13],
+    [LineEnded, null],
+  ])('dies of SIGPIPE only by its own write (%o)', async (Closed, endedBy) => {
+    const processes = new ProcessTable()
+    const run: ExecuteFn = () => Promise.reject(new Closed())
+    const answer = await forkCommand(
+      new EvaluationContext(new SessionState({ sessionId: 's' })),
+      processes,
+      'sh',
+      async (evaluation) => {
+        evaluation.session.exitTrap = 'echo bye'
+        const [shell] = processes.live()
+        if (shell === undefined) throw new Error('no process')
+        const cleanup = await runAsProcess(
+          () => runExitTrap(run, evaluation.session, 0, null, null, new Terminal()),
+          shell,
+        )
+        return cleanup?.exitCode ?? 0
+      },
+      false,
+    )
+    expect(answer).toEqual([141, endedBy])
   })
 })
 

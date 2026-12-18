@@ -556,7 +556,7 @@ describe('tail -f', () => {
 
   it('names a raw-byte file in its first header', async () => {
     // A name byte that is not UTF-8 is written as that byte, as GNU tail writes
-    // the name it was given. Mirrors test_tail.py.
+    // the name it was given. Mirrors test_follow.py.
     const name = `/d/x${String.fromCharCode(0xdcff)}`
     const fs = new Growing(new Map())
     fs.set(name, 'l1\n')

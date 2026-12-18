@@ -23,6 +23,7 @@ import { Workspace } from '../../../workspace/workspace.ts'
 import { shellJoin } from '../../../../shell/join.ts'
 import type { JobConsole } from '../../../../shell/console/job_console.ts'
 import { Channel } from '../../../../shell/console/types.ts'
+import { ScriptedMachine, ok } from '../../../../../tests/fixtures/machine.ts'
 import type * as BytesModule from '../../../../utils/bytes.ts'
 
 // The largest buffer `concat` builds, the one -I's filled-in text and each
@@ -328,6 +329,26 @@ describe('xargs reports a signal only for a child that died of it', () => {
     try {
       const result = await ws.shell(line)
       expect([result.stdoutText, result.stderrText]).toEqual([stdout, stderr])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('names the signal a program on a machine dies of as the child', async () => {
+    // A machine's program takes the child's process, so its death is the
+    // child's: once a run's write meets the closed pipe, xargs names the
+    // signal and stops with 125 (findutils 4.10 on debian:stable-slim).
+    // Mirrors Python's test_a_program_on_a_machine_dies_of_the_signal_as_the_child.
+    const dev = new ScriptedMachine('dev', () => ok('y\n'.repeat(100000)))
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE, machines: { dev } })
+    try {
+      const result = await ws.shell(
+        `printf 'a\\nb\\n' | xargs -n1 tool | head -n1; echo "\${PIPESTATUS[*]}"`,
+      )
+      expect([result.stdoutText, result.stderrText]).toEqual([
+        'y\n0 125 0\n',
+        'xargs: tool: terminated by signal 13\n',
+      ])
     } finally {
       await ws.close()
     }

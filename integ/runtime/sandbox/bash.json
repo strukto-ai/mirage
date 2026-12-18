@@ -3,7 +3,7 @@
     {
       "id": "each_line_answers_as_plain_bash_on_the_machine",
       "sdk_only": "The world mounts a machine VFS, which the CLI lanes' yaml carries only for ram worlds.",
-      "note": "With the machine's disk at / and the machine taking @external, every line runs once in plain bash on the docker machine and once through Mirage, and the two answers must match byte for byte: program lookups, /usr/bin, a program the machine lacks under each wrapper, the PATH and HOME a session starts with, a program's stderr joined into its stdout in the order it wrote them, and a command naming only the machine's own absolute paths from a folder of Mirage's own. Each step stands alone, since plain bash runs it in a shell of its own.",
+      "note": "With the machine's disk at / and the machine taking @external, every line runs once in plain bash on the docker machine and once through Mirage, and the two answers must match byte for byte: program lookups, /usr/bin, a program the machine lacks under each wrapper, a program xargs runs there dying of SIGPIPE as its child once its reader leaves, the PATH and HOME a session starts with, a program's stderr joined into its stdout in the order it wrote them, and a command naming only the machine's own absolute paths from a folder of Mirage's own. Each step stands alone, since plain bash runs it in a shell of its own.",
       "runtimes": [
         "docker"
       ],
@@ -53,6 +53,10 @@
         },
         {
           "command": "env nosuch; echo rc=$?; (exec nosuch); echo rc=$?; echo x | xargs nosuch; echo rc=$?; timeout 5 nosuch; echo rc=$?; nohup nosuch; echo rc=$?",
+          "same_as_bash": true
+        },
+        {
+          "command": "printf 'a\\nb\\n' | xargs -n1 perl -e 'print qq(y\\n) while 1' | head -n1; echo \"${PIPESTATUS[*]}\"",
           "same_as_bash": true
         },
         {

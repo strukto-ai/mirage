@@ -32,6 +32,7 @@ from mirage.shell.console.types import Channel
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
+from tests.fixtures.machine import ScriptedMachine, ok
 from tests.fixtures.vfs_io import dispatched
 
 
@@ -1436,6 +1437,31 @@ async def test_exec_reports_a_signal_only_for_a_run_that_died_of_it(
         ' echo "${PIPESTATUS[*]}"'
     )
     assert await _lines(ws, line) == ("y\n0 0\n", stderr, 0)
+
+
+@pytest.mark.asyncio
+async def test_exec_reports_a_signal_for_a_program_on_a_machine() -> None:
+    # A machine's program takes the run's process, so its death is the
+    # run's: each run's write meets the closed pipe, and find names the
+    # signal for each (findutils 4.10 on debian:stable-slim).
+    dev = ScriptedMachine("dev", lambda line, data: ok(b"y\n" * 100000))
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.WRITE, machines={"dev": dev}
+    )
+    try:
+        ws.create_session("s")
+        await ws.shell("mkdir -p /d && touch /d/a /d/b", session_id="s")
+        line = (
+            "find /d/a /d/b -exec tool {} \\; | head -n1;"
+            ' echo "${PIPESTATUS[*]}"'
+        )
+        assert await _lines(ws, line) == (
+            "y\n0 0\n",
+            "find: 'tool' terminated by signal 13\n" * 2,
+            0,
+        )
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio

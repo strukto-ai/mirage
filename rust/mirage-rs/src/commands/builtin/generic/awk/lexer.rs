@@ -232,40 +232,35 @@ impl Lexer<'_> {
                         self.pos += 1;
                     }
                 }
-                // `[:class:]`, `[.coll.]` and `[=equiv=]` hold their own
-                // `]`, up to the matching `:]` on the line, their escapes
-                // read as the expression's are; an unclosed one is a `[`.
-                b'[' if matches!(self.at(self.pos + 1), Some(b':' | b'.' | b'=')) => {
-                    let kind = self.src[self.pos + 1];
-                    let mut held = vec![b'[', kind];
-                    let mut at = self.pos + 2;
-                    let closed = loop {
-                        match self.at(at) {
-                            None | Some(b'\n') => break false,
-                            Some(c) if c == kind && self.at(at + 1) == Some(b']') => {
-                                held.extend_from_slice(&[kind, b']']);
-                                break true;
+                // A `[:` holds the class up to the next `]` on the line,
+                // whatever comes before it, its escapes read as the
+                // expression's are: a `/` in it ends nothing, nor does its
+                // `]` the bracket. With no `]` left the expression runs
+                // away. `[.` and `[=` are members like any other.
+                b'[' if self.at(self.pos + 1) == Some(b':') => {
+                    out.extend_from_slice(b"[:");
+                    self.pos += 2;
+                    while let Some(c) = self.at(self.pos) {
+                        match c {
+                            b'\n' => break,
+                            b']' => {
+                                out.push(c);
+                                self.pos += 1;
+                                break;
                             }
-                            Some(b'\\') if at + 1 < self.src.len() => {
-                                match self.src[at + 1] {
+                            b'\\' if self.pos + 1 < self.src.len() => {
+                                match self.src[self.pos + 1] {
                                     b'\n' => {}
-                                    b'/' => held.push(b'/'),
-                                    next => held.extend_from_slice(&[b'\\', next]),
+                                    b'/' => out.push(b'/'),
+                                    next => out.extend_from_slice(&[b'\\', next]),
                                 }
-                                at += 2;
+                                self.pos += 2;
                             }
-                            Some(c) => {
-                                held.push(c);
-                                at += 1;
+                            _ => {
+                                out.push(c);
+                                self.pos += 1;
                             }
                         }
-                    };
-                    if closed {
-                        out.extend_from_slice(&held);
-                        self.pos = at + 2;
-                    } else {
-                        out.push(b'[');
-                        self.pos += 1;
                     }
                 }
                 b']' if bracket => {

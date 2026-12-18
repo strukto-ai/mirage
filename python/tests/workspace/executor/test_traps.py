@@ -14,13 +14,18 @@
 
 import pytest
 
+from mirage.context.session_context import run_as_process
+from mirage.execution.process.table import ProcessTable
 from mirage.io import IOResult
+from mirage.io.errors import LineEnded
 from mirage.shell.call_stack import CallStack
 from mirage.shell.console import JobConsole, Terminal
 from mirage.shell.errors import ExitSignal, PipeClosed
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
+from mirage.workspace.evaluation import EvaluationContext
+from mirage.workspace.executor.fork import fork_command
 from mirage.workspace.executor.traps import (
     clear_traps,
     ignored_signals,
@@ -91,6 +96,39 @@ async def test_action_writing_into_a_closed_pipe_ends_the_shell_with_sigpipe():
     assert cleanup.exit_code == 141
     assert session.last_exit_code == 141
     assert session.exit_trap is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error", "ended_by"), [(PipeClosed, 13), (LineEnded, None)]
+)
+async def test_an_exit_action_dies_of_sigpipe_only_by_its_own_write(
+    error, ended_by
+):
+    # The action's own write into the closed pipe ends the shell's process
+    # by SIGPIPE; a line that ended beneath the write leaves 141 a status,
+    # as it does for a line's own write.
+    async def closed(line: str, **kwargs) -> IOResult:
+        raise error()
+
+    processes = ProcessTable()
+
+    async def run(evaluation: EvaluationContext) -> int:
+        evaluation.session.exit_trap = "echo bye"
+        [shell] = processes.live()
+        cleanup = await run_as_process(
+            lambda: run_exit_trap(
+                closed, evaluation.session, 0, None, None, Terminal()
+            ),
+            shell,
+        )
+        assert cleanup is not None
+        return cleanup.exit_code
+
+    context = EvaluationContext(SessionState(session_id="s"))
+    assert await fork_command(
+        context, processes, "sh", run, in_place=False
+    ) == (141, ended_by)
 
 
 class Watcher:

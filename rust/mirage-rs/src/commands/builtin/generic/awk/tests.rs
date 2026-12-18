@@ -1659,6 +1659,21 @@ fn a_bad_separator_on_the_command_line_is_refused_before_begin() {
             "{config}"
         );
     }
+    // Each bad one is refused, the `-F`s first (mawk 1.3.4 20250131 says
+    // them in the order typed).
+    let missing = "awk: line 0: regular expression compile failed (missing ')')\n(a\n";
+    for config in [
+        json!({"program": "BEGIN{print 1}", "fs": ["[a"], "assignments": ["FS=(a"]}),
+        json!({"program": "BEGIN{print 1}", "fs": ["[a", "(a"]}),
+        json!({"program": "BEGIN{print 1}", "assignments": ["FS=[a", "RS=(a"]}),
+    ] {
+        let run = run_config(config.clone(), "", &[]);
+        assert_eq!(
+            (run.out.as_str(), run.err.as_str(), run.status),
+            ("", format!("{want}{missing}").as_str(), 2),
+            "{config}"
+        );
+    }
     let run = run_config(json!({"program": "{print $1}", "fs": ["("]}), "a(b\n", &[]);
     assert_eq!((run.out.as_str(), run.status), ("a\n", 0));
     let run = run_config(
@@ -1731,15 +1746,46 @@ fn a_bracket_holds_its_own_slash() {
         ("/[]/]/", "/\n]\n"),
         ("/[^]/]/", "x\n"),
         ("/[[:alpha:]/]/", "x\n/\n"),
+        ("/[[:alpha:\\\n]/]/", "x\n/\n"),
         ("/[\\\n]/]/", "/\n]\n"),
     ] {
         assert_eq!(run(program, "x\n/\n]\n"), want, "{program}");
     }
+    // `[.` and `[=` are members, of the literal and of its bracket alike:
+    // a `.]` later on the line ends nothing.
+    assert_eq!(
+        run("/[[.a]/ { print \"x.]\" $0 }", "a\nb\n[\n.\n"),
+        "x.]a\nx.][\nx.].\n"
+    );
+    assert_eq!(
+        run("/[[=a]/ { print \"x=]\" $0 }", "a\nb\n[\n=\n"),
+        "x=]a\nx=][\nx=]=\n"
+    );
+    assert_eq!(
+        run("/[[.a.]]/ || /[[=b=]]/", "a\na]\n[]\n.]\nb\n=]\nb]\n"),
+        "a]\n[]\n.]\n=]\nb]\n"
+    );
     let run = run_with("/a[/\n/", &[], "x\n", &[]);
     assert_eq!(
         (run.err.as_str(), run.status),
         ("awk: line 1: runaway regular expression /a[/ ...\n", 2)
     );
+    // A `[:` holds its class to the next `]` whatever comes before it, so
+    // the bracket goes on past it, and runs away with no `]` left (mawk
+    // 1.3.4 20250131).
+    for (program, err) in [
+        (
+            "/[[:a]b/:]/",
+            "awk: line 1: regular expression compile failed (bad class -- [], [^] or [)\n[[:a]b/:]\n",
+        ),
+        (
+            "/[[:a]/ { print }",
+            "awk: line 1: runaway regular expression /[[:a]/ { p ...\n",
+        ),
+    ] {
+        let run = run_with(program, &[], "x\n", &[]);
+        assert_eq!((run.err.as_str(), run.status), (err, 2), "{program}");
+    }
     // An escape inside `[.coll.]` reads as anywhere in the literal.
     let run = run_with("/[[.\\/.]]/", &[], "x\n", &[]);
     assert_eq!(

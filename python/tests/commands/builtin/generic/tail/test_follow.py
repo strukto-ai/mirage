@@ -478,7 +478,7 @@ async def test_follow_prints_a_repeated_operand_once_per_occurrence():
 @pytest.mark.asyncio
 async def test_follow_names_a_raw_byte_file_in_its_first_header():
     # A name byte that is not UTF-8 is written as that byte, as GNU tail
-    # writes the name it was given. Mirrored in tail.test.ts.
+    # writes the name it was given. Mirrored in follow.test.ts.
     name = "/d/x" + chr(0xDCFF)
     fs = _Growing({name: b"l1\n"})
     stream, _ = await _tail_generic(

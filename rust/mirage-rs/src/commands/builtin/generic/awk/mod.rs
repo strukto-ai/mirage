@@ -87,20 +87,26 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             .filter_map(|item| pair(item))
             .collect(),
     };
-    // mawk compiles each separator `-v` or `-F` sets before the program
-    // runs, and refuses a bad one as at its line 0; one byte is literal.
+    // mawk compiles each separator `-F` or `-v` sets before the program
+    // runs, and refuses every bad one as at its line 0; one byte is
+    // literal. The host keeps each option's order but not the order
+    // between the two, so the `-F`s go first, as they are most often
+    // typed.
     let typed: Vec<Vec<u8>> = config.fs.iter().map(|fs| unescape(fs)).collect();
-    let separators = setup
+    let assigned = setup
         .assignments
         .iter()
         .filter(|(name, _)| matches!(name.as_slice(), b"FS" | b"RS"))
-        .map(|(_, value)| value)
-        .chain(&typed);
-    for separator in separators.filter(|separator| separator.len() > 1) {
-        if let Err(why) = compile_ere(separator) {
-            let message = [b"awk: line 0: ".as_slice(), &why, b"\n"].concat();
-            return Ok(Box::new(Awk::Refused(message)));
-        }
+        .map(|(_, value)| value);
+    let refused: Vec<u8> = typed
+        .iter()
+        .chain(assigned)
+        .filter(|separator| separator.len() > 1)
+        .filter_map(|separator| compile_ere(separator).err())
+        .flat_map(|why| [b"awk: line 0: ".as_slice(), &why, b"\n"].concat())
+        .collect();
+    if !refused.is_empty() {
+        return Ok(Box::new(Awk::Refused(refused)));
     }
     Ok(Box::new(Awk::Running(Box::new(Machine::new(
         compile(&program),

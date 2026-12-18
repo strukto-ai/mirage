@@ -1424,9 +1424,12 @@ async function executeNodeBody(
       if (broken === null) {
         if (!program) throw err
         // The signal ends the process the program runs as, when it is the
-        // shell's own (`xargs`'s child, `exec`).
+        // shell's own (`xargs`'s child, `exec`) or one a runtime took for it
+        // (`ProcessHandle.take`).
         const runner = currentCaller().process
-        if (runner !== null && runsInPlace(runner, session, node)) runner.programSignaled(SIGPIPE)
+        if (runner !== null && (runner.record.program || runsInPlace(runner, session, node))) {
+          runner.programSignaled(SIGPIPE)
+        }
         return [
           null,
           new IOResult({ exitCode: SIGPIPE_STATUS }),

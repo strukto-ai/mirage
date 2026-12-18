@@ -1617,9 +1617,13 @@ async def _execute_node_body(
                 if not program:
                     raise
                 # The signal ends the process the program runs as, when
-                # it is the shell's own (``xargs``'s child, ``exec``).
+                # it is the shell's own (``xargs``'s child, ``exec``) or
+                # one a runtime took for it (``ProcessHandle.take``).
                 runner = current_caller().process
-                if runner is not None and runs_in_place(runner, session, node):
+                if runner is not None and (
+                    runner.record.program
+                    or runs_in_place(runner, session, node)
+                ):
                     runner.program_signaled(SIGPIPE)
                 return (
                     None,

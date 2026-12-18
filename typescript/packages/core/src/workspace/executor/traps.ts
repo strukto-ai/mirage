@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { concat } from '../../utils/bytes.ts'
+import { LineEnded } from '../../io/errors.ts'
 import { asyncChain } from '../../io/stream.ts'
 import { IOResult, materialize, type ByteSource } from '../../io/types.ts'
 import { applyBarrier, BarrierPolicy } from '../../shell/barrier.ts'
@@ -540,7 +541,11 @@ export async function runExitTrap(
     if (!(error instanceof PipeClosed)) throw error
     recordStatus(session, SIGPIPE_STATUS)
     const process = shellProcess()
-    if (process !== null && process.record.id.pid === session.processId)
+    if (
+      !(error instanceof LineEnded) &&
+      process !== null &&
+      process.record.id.pid === session.processId
+    )
       process.programSignaled(SIGPIPE)
     return new IOResult({ exitCode: SIGPIPE_STATUS })
   }

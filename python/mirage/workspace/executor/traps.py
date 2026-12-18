@@ -19,6 +19,7 @@ from mirage.context import current_caller, is_program_invocation, voice_name
 from mirage.execution.job.constants import IGNORED_SIGNALS
 from mirage.execution.process.handle import ProcessHandle
 from mirage.io import IOResult
+from mirage.io.errors import LineEnded
 from mirage.io.stream import async_chain
 from mirage.io.types import ByteSource, materialize
 from mirage.shell.barrier import BarrierPolicy, apply_barrier
@@ -644,10 +645,14 @@ async def run_exit_trap(
         if ended is not None:
             ended.exit_code = 128 + fatal
         return ended
-    except PipeClosed:
+    except PipeClosed as exc:
         record_status(session, SIGPIPE_STATUS)
         process = _shell_process()
-        if process is not None and process.record.pid == session.process_id:
+        if (
+            not isinstance(exc, LineEnded)
+            and process is not None
+            and process.record.pid == session.process_id
+        ):
             process.program_signaled(SIGPIPE)
         return IOResult(exit_code=SIGPIPE_STATUS)
 
