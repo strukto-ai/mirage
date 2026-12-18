@@ -125,7 +125,7 @@ def grep_terms(
             or f.before_context is not None
             or f.null_data
         ),
-        reads_binary=f.filters.text,
+        reads_binary=f.binary_mode == "text",
     )
 
 
@@ -508,7 +508,7 @@ async def _legacy_tree(
     links: LinkView | None,
 ) -> dict[str, list[str]] | None:
     """Prune only if the index covers every alternative in the query."""
-    if flags.filters.text:
+    if flags.binary_mode == "text":
         # -a searches binary files as text, which no text index stands in for.
         return None
     # -F may supply a literal too short for the compiled hints.

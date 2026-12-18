@@ -1037,17 +1037,15 @@ async def _apply_find_actions(
     after the walk; a match too long for an empty batch ends find there
     with exit 1, the batches still pending unrun (a command whose own
     words fill the line is refused as the line is parsed, before any
-    walk); an
-    ``-ok`` or ``-okdir`` asks on stderr before each run (``ok_prompt``),
-    reads the answer off find's own input (``ok_answer``) and runs only
-    on a yes, with no standard input of its own, a no being false as a
-    failing run is; a
-    failing batch is find's exit 1, as is a row it could not delete,
-    list or stat for a ``-printf``, and either ends that row's chain; a
-    failing per-match run is not, and neither is a command that cannot
-    be found, which GNU reports per match and carries on from with exit
-    0.
-    An action other than ``-print`` suppresses the implicit print.
+    walk); an ``-ok`` or ``-okdir`` asks on stderr before each run
+    (``ok_prompt``), reads the answer off find's own input
+    (``ok_answer``) and runs only on a yes, with no standard input of its
+    own, a no being false as a failing run is; a failing batch is find's
+    exit 1, as is a row it could not delete, list or stat for a
+    ``-printf``, and either ends that row's chain; a failing per-match run
+    is not, and neither is a command that cannot be found, which GNU
+    reports per match and carries on from with exit 0. An action other
+    than ``-print`` suppresses the implicit print.
     ``-delete`` runs at its position, so a later ``-exec`` sees the row
     gone, and a row it cannot delete gets GNU's line and find's exit 1:
     the ``-delete`` is false, so the row goes on to what its evaluation

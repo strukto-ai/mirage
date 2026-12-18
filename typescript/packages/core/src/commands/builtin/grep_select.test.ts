@@ -21,12 +21,10 @@ import { FlagView } from '../spec/flag_view.ts'
 function rules(...pairs: [string, boolean][]): {
   fileGlobs: FileGlob[]
   excludeDir: string[]
-  text: boolean
 } {
   return {
     fileGlobs: pairs.map(([glob, admit]) => ({ glob, admit })),
     excludeDir: [],
-    text: false,
   }
 }
 

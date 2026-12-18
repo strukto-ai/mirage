@@ -783,16 +783,14 @@ function refuse(io: IOResult, line: Uint8Array): void {
  * left after the walk; a match too long for an empty batch ends find there
  * with exit 1, the batches still pending unrun (a command whose own words
  * fill the line is refused as the line is parsed, before any walk); an
- * `-ok` or `-okdir` asks
- * on stderr before each
- * run (`okPrompt`), reads the answer off find's own input (`okAnswer`)
- * and runs only on a yes, with no standard input of its own, a no being
- * false as a failing run is; a failing batch is find's exit 1, as is a row it
- * could not delete, list or stat for a `-printf`, and either ends that
- * row's chain; a failing per-match run is not, and neither is a command
- * that cannot be found, which GNU reports per match and carries on from
- * with exit 0. An action other than `-print` suppresses
- * the implicit print. `-delete` runs at its position, so a later `-exec`
+ * `-ok` or `-okdir` asks on stderr before each run (`okPrompt`), reads the
+ * answer off find's own input (`okAnswer`) and runs only on a yes, with no
+ * standard input of its own, a no being false as a failing run is; a failing
+ * batch is find's exit 1, as is a row it could not delete, list or stat for
+ * a `-printf`, and either ends that row's chain; a failing per-match run is
+ * not, and neither is a command that cannot be found, which GNU reports per
+ * match and carries on from with exit 0. An action other than `-print`
+ * suppresses the implicit print. `-delete` runs at its position, so a later `-exec`
  * sees the row gone, and a row it cannot delete gets GNU's line and find's
  * exit 1: the `-delete` is false, so the row goes on to what its evaluation
  * reached past that failure (after the ELSE_PLACE that names the `-delete`),
@@ -1048,13 +1046,15 @@ export async function applyFindActions(
     for (const [match, base, places] of matches) {
       signal?.throwIfAborted()
       const path = match.rawPath || match.virtual
-      if (inDirs.size > 0) {
+      if (inDirs.size > 0 && batches.size > 0) {
         // The reference runs a directory's -execdir batch as its walk leaves
         // the directory, ahead of the next row's actions.
         const [here] = execDir(path)
-        for (const position of [...inDirs].sort((a, b) => a - b)) {
-          const pending = batches.get(position)
-          if (pending !== undefined && pending[0] !== here) yield* batch(position)
+        const [few, many] =
+          inDirs.size < batches.size ? [[...inDirs], batches] : [[...batches.keys()], inDirs]
+        const pending = few.filter((position) => many.has(position))
+        for (const position of pending.sort((a, b) => a - b)) {
+          if (batches.get(position)?.[0] !== here) yield* batch(position)
         }
       }
       // A row runs the actions its evaluation reached; one that names none

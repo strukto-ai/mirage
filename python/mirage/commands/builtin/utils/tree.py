@@ -496,9 +496,9 @@ def tree_walk(
             subtrees it is in and their ancestors' levels, so what it holds
             grows with the folders on its path, not with the tree; a
             folder's own level is read whole, as its listing is one list.
-            -1 reads every subtree whole,
-            for a command that reads its files only after its walk (tar,
-            zip), whose read-ahead follows the order of the tree it holds.
+            -1 reads every subtree whole, for a command that reads its
+            files only after its walk (tar, zip), whose read-ahead follows
+            the order of the tree it holds.
         listing_for (Callable | None): supply a listing after completed
             subtrees are released. None requests the ordinary walk.
         reads: sibling window for a depth-limited walk that

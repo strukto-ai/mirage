@@ -211,16 +211,7 @@ export function parseCommandLimits(raw: unknown): Record<string, Limit> {
       throw new Error(`command_limits.${name} must be a mapping`)
     const block = value as Record<string, unknown>
     for (const key of Object.keys(block)) {
-      if (
-        ![
-          'max_lines',
-          'max_bytes',
-          'timeout_seconds',
-          'walk_limit',
-          'exclude',
-          'on_exceed',
-        ].includes(key)
-      )
+      if (!WIRE_FIELDS.some(([wire]) => wire === key))
         throw new Error(`command_limits.${name}: unknown field ${key}`)
     }
     const exclude = block.exclude

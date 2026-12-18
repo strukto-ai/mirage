@@ -39,16 +39,14 @@ class WalkFilters:
     """GNU's file-selection flags, threaded as one value.
 
     ``file_globs`` holds the --include/--exclude rules in command-line
-    order (the order decides ties, see ``file_admitted``),
-    ``exclude_dir`` prunes directories from the -r walk, and ``text``
-    (-a) lets the walk read the extensions it would otherwise skip as
-    binary. The empty value admits everything, which is what every
-    caller without the flags passes.
+    order (the order decides ties, see ``file_admitted``), and
+    ``exclude_dir`` prunes directories from the -r walk. The empty value
+    admits everything, which is what every caller without the flags
+    passes.
     """
 
     file_globs: tuple[FileGlob, ...] = ()
     exclude_dir: tuple[str, ...] = ()
-    text: bool = False
 
 
 def parse_file_globs(fl: FlagView) -> tuple[FileGlob, ...]:

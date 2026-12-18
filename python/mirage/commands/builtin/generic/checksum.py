@@ -420,7 +420,7 @@ async def hash_operands(
         paths (Sequence[PathSpec | bytes]): the operands, stdin as
             ``-``, and the stderr line of each that did not read.
         read (Callable[[PathSpec], ByteSource]): an operand's bytes,
-            opened when the output reaches it, as the command.
+            opened when the output reaches it, as the command that asked.
         algorithm (str): the digest name.
         prog (str): the command named on stderr.
         render (Callable[[bytes, str], bytes]): the line for a checksum
