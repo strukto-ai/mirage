@@ -928,9 +928,11 @@ export async function applyFindActions(
   // reference's do; one whose own words do not fit was refused as the line
   // was parsed.
   const width = execWidth(session)
-  const inDirs = [...actions.entries()]
-    .filter(([, action]) => action.kind === 'exec' && action.batch && action.inDir === true)
-    .map(([position]) => position)
+  const inDirs = new Set(
+    [...actions.entries()]
+      .filter(([, action]) => action.kind === 'exec' && action.batch && action.inDir === true)
+      .map(([position]) => position),
+  )
   const sinks = new Map<string, Uint8Array[]>((expr.files ?? []).map((file) => [file, []]))
   const held: [Channel, Uint8Array[]][] = []
   const errors: Uint8Array[] = []
@@ -1044,13 +1046,13 @@ export async function applyFindActions(
     for (const [match, base, places] of matches) {
       signal?.throwIfAborted()
       const path = match.rawPath || match.virtual
-      if (inDirs.length > 0) {
+      if (inDirs.size > 0 && batches.size > 0) {
         // The reference runs a directory's -execdir batch as its walk leaves
         // the directory, ahead of the next row's actions.
         const [here] = execDir(path)
-        for (const position of inDirs) {
-          const pending = batches.get(position)
-          if (pending !== undefined && pending[0] !== here) yield* batch(position)
+        const pending = [...batches.keys()].filter((position) => inDirs.has(position))
+        for (const position of pending.sort((a, b) => a - b)) {
+          if (batches.get(position)?.[0] !== here) yield* batch(position)
         }
       }
       // A row runs the actions its evaluation reached; one that names none

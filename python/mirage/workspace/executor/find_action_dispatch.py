@@ -1185,11 +1185,11 @@ async def _apply_find_actions(
     # reference's do; one whose own words do not fit was refused as the
     # line was parsed.
     width = exec_width(session)
-    in_dirs = [
+    in_dirs = {
         position
         for position, action in enumerate(actions)
         if isinstance(action, ExecAction) and action.batch and action.in_dir
-    ]
+    }
     sinks: dict[str, list[bytes]] = {file: [] for file in expr.files}
     held: list[tuple[Channel, list[bytes]]] = []
     errors: list[bytes] = []
@@ -1317,9 +1317,8 @@ async def _apply_find_actions(
                 # walk leaves the directory, ahead of the next row's
                 # actions.
                 here = exec_dir(path)[0]
-                for position in in_dirs:
-                    pending = batches.get(position)
-                    if pending is not None and pending[0] != here:
+                for position in sorted(in_dirs & batches.keys()):
+                    if batches[position][0] != here:
                         async with aclosing(batch(position)) as output:
                             async for chunk in output:
                                 yield chunk
