@@ -1727,6 +1727,8 @@ async function runParsedLine(
                         ))
                           ? env.router.context(command, context.session, await judged())
                           : null,
+                        null,
+                        deadline?.start,
                       )
                       // On an edge runtime nothing outlives the request that
                       // started it, so a top-level line waits for the

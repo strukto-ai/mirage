@@ -25,7 +25,7 @@ import { encodeText } from '../../shell/bytes.ts'
 import type { CallStack } from '../../shell/call_stack.ts'
 import { Terminal } from '../../shell/console/index.ts'
 import { inputSubstitutionRedirect } from '../../shell/helpers.ts'
-import { terminalCommand } from '../../shell/parse/names.ts'
+import { isTerminalCommand } from '../../shell/parse/names.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
 import { PathSpec } from '../../types.ts'
 import { mergeSignals } from '../../utils/abort.ts'
@@ -57,6 +57,7 @@ export async function runCommandTree(
   // The words the shell expanding the substitution expanded the lone input
   // redirect's file name to, glob marks kept; null expands the redirect's own.
   read: readonly string[] | null = null,
+  budgetStart?: number,
 ): Promise<RedirectResult> {
   const session = context.session
   const redirect = commandSubstitution ? inputSubstitutionRedirect(node) : null
@@ -155,6 +156,12 @@ export async function runCommandTree(
   // bounded as what reached it, its jobs' output included, and what the
   // bound leaves goes back ahead of anything later.
   const screen = deps.sink instanceof Terminal && deps.sink.reader === null ? deps.sink : null
+  const selectable =
+    route !== null &&
+    screen !== null &&
+    session.terminalOutput &&
+    !commandSubstitution &&
+    !screen.hasJobStdout
   if (screen !== null) {
     const [out, err] = screen.drain()
     materialized = concat([out, await materialize(materialized)])
@@ -179,9 +186,7 @@ export async function runCommandTree(
           results: execNode.toDict(),
         }
   const selection =
-    judged !== null && screen !== null && session.terminalOutput && !commandSubstitution
-      ? LineSelection.forResult(judged, terminalCommand(node))
-      : null
+    judged !== null && selectable ? LineSelection.forResult(judged, isTerminalCommand(node)) : null
   const [decision, bound] =
     judged === null
       ? [null, null]
@@ -205,7 +210,7 @@ export async function runCommandTree(
     io.stderr = guardedErr
     io.exitCode = guardedCode
     if (selection !== null && guardedCode === 0 && materialized?.length) {
-      const selected = await selection.apply(materialized)
+      const selected = await selection.apply(materialized, context.frame.lineTimeout, budgetStart)
       if (selected instanceof Uint8Array) materialized = selected
       else refused = selected
     }

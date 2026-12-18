@@ -1229,6 +1229,9 @@ async def _run_limited(
                             stdin,
                             call_stack=call_stack,
                             route=route,
+                            budget_start=budget_start
+                            if timeout is not None
+                            else None,
                         ),
                         timeout,
                         LINE_NAME,

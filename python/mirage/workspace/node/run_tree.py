@@ -34,7 +34,7 @@ from mirage.shell.barrier import BarrierPolicy, apply_barrier
 from mirage.shell.call_stack import CallStack
 from mirage.shell.console import Terminal
 from mirage.shell.helpers import get_text, input_substitution_redirect
-from mirage.shell.parse.names import terminal_command
+from mirage.shell.parse.names import is_terminal_command
 from mirage.types import PathSpec, Producer
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.builtins.scope import _to_scope
@@ -56,6 +56,7 @@ async def run_command_tree(
     read: list[str] | None = None,
     call_stack: CallStack | None = None,
     route: RouteContext | None = None,
+    budget_start: float | None = None,
 ) -> tuple[IOResult, ExecutionNode]:
     """Run a parsed command tree and finalize its output stream.
 
@@ -85,6 +86,7 @@ async def run_command_tree(
         route (RouteContext | None): what ``pre_execute`` saw of the
             line, which ``post_execute`` sees with what came back; None
             when no policy reads ``post_execute``.
+        budget_start (float | None): loop time when this line's timeout began.
 
     Returns:
         tuple[IOResult, ExecutionNode]: the finalized result (with
@@ -178,6 +180,13 @@ async def run_command_tree(
     screen = (
         sink if isinstance(sink, Terminal) and sink.reader is None else None
     )
+    selectable = (
+        route is not None
+        and screen is not None
+        and session.terminal_output
+        and not command_substitution
+        and not screen.has_job_stdout
+    )
     if screen is not None:
         out, err = screen.drain()
         stdout = out + (await materialize(stdout))
@@ -200,8 +209,10 @@ async def run_command_tree(
             output=stdout or b"",
             results=exec_node.to_dict(),
         )
-        if screen and session.terminal_output and not command_substitution:
-            selection = LineSelection.for_result(result, terminal_command(ast))
+        if selectable:
+            selection = LineSelection.for_result(
+                result, is_terminal_command(ast)
+            )
             if selection:
                 result = replace(result, select_lines=selection.register)
         refused, bound = await post_execute_gate(
@@ -212,7 +223,9 @@ async def run_command_tree(
             stdout, io.stderr, io.exit_code, bound
         )
         if selection and not io.exit_code and isinstance(stdout, bytes):
-            selected = await selection.apply(stdout)
+            selected = await selection.apply(
+                stdout, context.frame.line_timeout, budget_start
+            )
             if isinstance(selected, bytes):
                 stdout = selected
             else:

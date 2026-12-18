@@ -28,6 +28,7 @@ import {
 import { eacces, erofs } from '../errors/fs.ts'
 import { posixPhrase } from '../errors/posix.ts'
 import { fsErrorLine } from '../errors/render.ts'
+import { CommandTimeoutError } from '../errors/types.ts'
 import { commandRecords } from '../observe/context.ts'
 import { CANNOT_EXECUTE_STATUS } from '../shell/constants.ts'
 import { FileType, Limit, type PathSpec, type PolicyDecision } from '../types.ts'
@@ -40,6 +41,7 @@ import type { SessionState } from '../workspace/session/session.ts'
 import type { Policy } from './base.ts'
 import { MountModePolicy } from './builtin/mount_mode.ts'
 import type { MountRootPolicy } from './builtin/mount_root.ts'
+import { LINE_NAME } from './builtin/output_cap.ts'
 import { PermissionsPolicy } from './builtin/permissions.ts'
 import { composeSettled, Composition, type CompositionResult } from './composition.ts'
 import { Decisions, opQuestion } from './decisions.ts'
@@ -538,13 +540,13 @@ export class LineSelection {
   private readonly selectors: LineSelector[] = []
 
   /** A successful standalone command can select lines on its terminal. */
-  static forResult(ctx: ExecuteResultContext, command: string | null): LineSelection | null {
+  static forResult(ctx: ExecuteResultContext, standalone: boolean): LineSelection | null {
     if (
+      !standalone ||
       ctx.exitCode !== 0 ||
       ctx.commands.length !== 1 ||
       ctx.commands[0]?.command !== ctx.producer.command ||
-      !('command' in ctx.results) ||
-      command !== ctx.producer.command
+      !('command' in ctx.results)
     )
       return null
     return new LineSelection()
@@ -555,7 +557,11 @@ export class LineSelection {
   }
 
   /** Reassemble complete original lines after authorization and limits. */
-  async apply(output: Uint8Array): Promise<Uint8Array | Deny> {
+  async apply(
+    output: Uint8Array,
+    timeout: number | null,
+    start?: number,
+  ): Promise<Uint8Array | Deny> {
     if (this.selectors.length === 0 || output.at(-1) !== 10 || output.includes(0)) return output
     const signal = callerSignal()
     const select = async (): Promise<Uint8Array | Deny> => {
@@ -599,7 +605,19 @@ export class LineSelection {
       }
       return data
     }
-    return asyncContextIsolatesTasks ? setExplaining(DryRun.DECIDING, select) : select()
+    const selected = await (asyncContextIsolatesTasks
+      ? setExplaining(DryRun.DECIDING, select)
+      : select())
+    if (
+      selected instanceof Uint8Array &&
+      start !== undefined &&
+      timeout !== null &&
+      timeout > 0 &&
+      performance.now() >= start + timeout * 1000
+    ) {
+      throw new CommandTimeoutError(LINE_NAME, timeout)
+    }
+    return selected
   }
 }
 

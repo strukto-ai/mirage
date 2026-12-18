@@ -332,9 +332,14 @@ async def test_whole_line_selection_uses_parsed_command() -> None:
     ws = workspace(Box("box", "@line"))
     try:
         ws.policies.add(Select())
-        result = await ws.shell("LC_ALL=C python3 -c x")
-        assert result.exit_code == 0
-        assert await result.stdout_str() == ""
+        for line in (
+            "LC_ALL=C python3 -c x",
+            "'py'thon3 -c x",
+            r"\python3 -c x",
+        ):
+            result = await ws.shell(line)
+            assert result.exit_code == 0
+            assert await result.stdout_str() == ""
         for line in ("python3 -c x 2>&1", 'python3 -c "$($cmd 2)"'):
             assert await (await ws.shell(line)).stdout_str() == "box\n"
     finally:
@@ -342,15 +347,47 @@ async def test_whole_line_selection_uses_parsed_command() -> None:
 
 
 @pytest.mark.asyncio
+async def test_observer_preserves_whole_line_limits() -> None:
+    class Observe(Policy):
+        async def post_execute(self, ctx: ExecuteResultContext) -> None:
+            return None
+
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[Box("box", "@line")],
+        command_limits={"python3": Limit(max_bytes=1)},
+    )
+    try:
+        assert (await python3(ws))[1] == b"b"
+        line = "LC_ALL=C python3 -c x"
+        before = await ws.shell(line)
+        ws.policies.add(Observe())
+        after = await ws.shell(line)
+        for result in (before, after):
+            assert result.exit_code == 0
+            assert await result.stdout_str() == "box\n"
+            assert await result.stderr_str() == ""
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("capture", ["python3", "@line"])
+@pytest.mark.parametrize("sync", [True, False])
 async def test_selector_has_only_the_remaining_line_budget(
-    capture: str, monkeypatch: pytest.MonkeyPatch
+    capture: str, sync: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     loop = asyncio.get_running_loop()
     now = loop.time()
     monkeypatch.setattr(loop, "time", lambda: now)
 
-    async def select(_: bytes) -> list[int]:
+    def select_sync(_: bytes) -> list[int]:
+        nonlocal now
+        now += 0.5
+        return [0]
+
+    async def select_async(_: bytes) -> list[int]:
         nonlocal now
         ready = asyncio.Event()
         loop.call_later(0.5, ready.set)
@@ -363,7 +400,7 @@ async def test_selector_has_only_the_remaining_line_budget(
             nonlocal now
             now += 0.75
             if ctx.select_lines:
-                ctx.select_lines(select)
+                ctx.select_lines(select_sync if sync else select_async)
 
     ws = Workspace(
         {"/": RAMVFS()},

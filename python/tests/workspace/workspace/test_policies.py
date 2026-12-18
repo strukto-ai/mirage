@@ -2209,6 +2209,26 @@ async def test_terminal_selection_runs_after_caps_and_composes() -> None:
 
 
 @pytest.mark.asyncio
+async def test_selector_skips_stdout_shared_with_a_background_job() -> None:
+    policy = PickLines(1)
+    ws = Workspace({"/data": RAMVFS()}, policies=[policy, CapLines()])
+    try:
+        jobs = ws.get_session(ws.default_session_id).tty.jobs
+        await jobs.emit(Channel.STDOUT, b"job\n")
+        mixed = await ws.shell("seq 2")
+        assert await mixed.stdout_str() == "job\n1\n"
+        assert "output truncated" in await mixed.stderr_str()
+        assert not policy.seen
+
+        await jobs.emit(Channel.STDERR, b"warning\n")
+        own = await ws.shell("seq 2")
+        assert await own.stdout_str() == "2\n"
+        assert await own.stderr_str() == "warning\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_selector_alone_filters_cross_mount_search_and_stream() -> None:
     class LastMatch(Policy):
         async def post_execute(self, ctx: ExecuteResultContext) -> None:
@@ -2265,7 +2285,8 @@ async def test_selector_does_not_change_shell_data_flow() -> None:
             assert await result.materialize_stdout() == expected
         assert await ws.vfs.read("/data/out", raw=True) == b"1\n2\n3\n"
         assert not policy.seen
-        assert await (await ws.shell("LC_ALL=C seq 2")).stdout_str() == "2\n"
+        for line in ("LC_ALL=C seq 2", "'se'q 2", r"\seq 2"):
+            assert await (await ws.shell(line)).stdout_str() == "2\n"
         literal = await ws.shell(r"printf '%s\n' first '$(seq 2) 2>&1'")
         assert await literal.stdout_str() == "$(seq 2) 2>&1\n"
     finally:

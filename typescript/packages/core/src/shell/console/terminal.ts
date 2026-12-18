@@ -193,6 +193,11 @@ export class Terminal extends JobConsole {
     this.reader = to.jobs
   }
 
+  /** Whether draining now would mix background output into stdout. */
+  get hasJobStdout(): boolean {
+    return this.chunks.some(([c, , job]) => job && c === Channel.STDOUT)
+  }
+
   /** What reached the terminal so far, taken out to be bounded and put back. */
   drain(): [Uint8Array, Uint8Array] {
     const chunks = this.chunks

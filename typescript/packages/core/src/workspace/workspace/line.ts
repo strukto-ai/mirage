@@ -35,7 +35,7 @@ import type { OutputFn, RunResult } from '../../runtime/types.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import { Channel, type JobConsole, Terminal } from '../../shell/console/index.ts'
 import { TIMEOUT_STATUS } from '../../shell/constants.ts'
-import { terminalCommand } from '../../shell/parse/names.ts'
+import { isTerminalCommand } from '../../shell/parse/names.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
 import { Limit, PathSpec } from '../../types.ts'
 import { makeAbortError } from '../../utils/abort.ts'
@@ -82,8 +82,7 @@ export async function runWholeLine(
   // When the line's budget began (`performance.now()`).
   start = performance.now(),
 ) {
-  const parsed = route === null ? null : terminalCommand(rootNode)
-  const name = parsed ?? commandName(command)
+  const name = commandName(command)
   const mounts = registry.allMounts()
   const guard = resolveLimit(
     name,
@@ -125,7 +124,15 @@ export async function runWholeLine(
       await registry.settle(runtime)
     }
   }
-  const producer = { command: name, prefixes: mounts.map((m) => m.prefix), declared: null }
+  const admitted =
+    route?.commands.length === 1 && isTerminalCommand(rootNode)
+      ? route.commands[0]?.command
+      : undefined
+  const producer = {
+    command: admitted ?? name,
+    prefixes: mounts.map((m) => m.prefix),
+    declared: null,
+  }
   const shown = route === null ? sink : undefined
   const [stdout, io] = runOutput(
     run,
@@ -176,7 +183,7 @@ export async function runWholeLine(
   }
   const selection =
     session.terminalOutput && sink instanceof Terminal && sink.reader === null
-      ? LineSelection.forResult(judged, parsed)
+      ? LineSelection.forResult(judged, admitted !== undefined)
       : null
   const [decision, bound] = await postExecuteGate(
     registry.policies,
@@ -199,7 +206,12 @@ export async function runWholeLine(
     const err = cappedErr !== null ? await materialize(cappedErr) : null
     if (selection !== null && cappedCode === 0 && data.length > 0) {
       try {
-        const selected = await runWithTimeout(selection.apply(data), timeout, LINE_NAME, start)
+        const selected = await runWithTimeout(
+          selection.apply(data, timeout, start),
+          timeout,
+          LINE_NAME,
+          start,
+        )
         if (selected instanceof Uint8Array) data = selected
         else {
           refused = selected

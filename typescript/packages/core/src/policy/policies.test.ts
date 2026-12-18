@@ -24,6 +24,7 @@ import { onLog } from '../test-utils.ts'
 import { type FileStat, Limit, MountMode, OnExceed, PathSpec } from '../types.ts'
 import { MountRegistry } from '../workspace/mount/registry.ts'
 import { EvaluationContext } from '../workspace/evaluation.ts'
+import { Channel } from '../shell/console/types.ts'
 import { SessionState } from '../workspace/session/session.ts'
 import { setCurrentEvaluation } from '../context/session_context.ts'
 import { Session, Workspace } from '../workspace/workspace/workspace.ts'
@@ -964,6 +965,26 @@ describe('postExecute line selection', () => {
     }
   })
 
+  it('skips selection on stdout shared with a background job', async () => {
+    const select = vi.fn(() => [1])
+    const ws = executableWorkspace(undefined, [choose(select), new CapLines()])
+    try {
+      const { jobs } = ws.getSession(ws.defaultSessionId).tty
+      await jobs.emit(Channel.STDOUT, new TextEncoder().encode('job\n'))
+      const mixed = await ws.shell('seq 2')
+      expect(mixed.stdoutText).toBe('job\n1\n')
+      expect(mixed.stderrText).toContain('output truncated')
+      expect(select).not.toHaveBeenCalled()
+
+      await jobs.emit(Channel.STDERR, new TextEncoder().encode('warning\n'))
+      const own = await ws.shell('seq 2')
+      expect(own.stdoutText).toBe('2\n')
+      expect(own.stderrText).toBe('warning\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('skips dynamic substitutions and redirects but accepts environment prefixes', async () => {
     const select = vi.fn(() => [1])
     const ws = executableWorkspace(undefined, [choose(select)])
@@ -974,7 +995,9 @@ describe('postExecute line selection', () => {
       expect((await ws.shell("cat <<< $'a\\nb'")).stdoutText).toBe('a\nb\n')
       expect((await ws.shell('seq 2 2> "/data/$cmd"')).stdoutText).toBe('1\n2\n')
       expect(select).not.toHaveBeenCalled()
-      expect((await ws.shell('LC_ALL=C seq 2')).stdoutText).toBe('2\n')
+      for (const line of ['LC_ALL=C seq 2', "'se'q 2", '\\seq 2']) {
+        expect((await ws.shell(line)).stdoutText).toBe('2\n')
+      }
       const literal = await ws.shell("printf '%s\\n' first '$(seq 2) 2>&1'")
       expect(literal.stdoutText).toBe('$(seq 2) 2>&1\n')
     } finally {

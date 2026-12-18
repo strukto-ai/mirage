@@ -33,11 +33,12 @@ from mirage.context.session_context import (
 from mirage.errors.fs import eacces, erofs
 from mirage.errors.posix import posix_errno, posix_phrase
 from mirage.errors.render import fs_error_line
-from mirage.errors.types import FsCondition
+from mirage.errors.types import CommandTimeoutError, FsCondition
 from mirage.observe.context import command_records
 from mirage.policy.base import Policy
 from mirage.policy.builtin.mount_mode import MountModePolicy
 from mirage.policy.builtin.mount_root import MountRootPolicy
+from mirage.policy.builtin.output_cap import LINE_NAME
 from mirage.policy.builtin.permissions import PermissionsPolicy
 from mirage.policy.composition import (
     Composition,
@@ -796,14 +797,14 @@ class LineSelection:
 
     @staticmethod
     def for_result(
-        ctx: ExecuteResultContext, command: str | None
+        ctx: ExecuteResultContext, standalone: bool
     ) -> "LineSelection | None":
         if (
-            ctx.exit_code
+            not standalone
+            or ctx.exit_code
             or len(ctx.commands) != 1
             or "command" not in ctx.results
             or ctx.producer.command != ctx.commands[0].command
-            or command != ctx.producer.command
         ):
             return None
         return LineSelection()
@@ -811,7 +812,9 @@ class LineSelection:
     def register(self, select: LineSelector) -> None:
         self._selectors.append(select)
 
-    async def apply(self, output: bytes) -> bytes | Deny:
+    async def apply(
+        self, output: bytes, timeout: float | None, start: float | None
+    ) -> bytes | Deny:
         """Return only original lines, in the order the host chose."""
         if (
             not self._selectors
@@ -833,7 +836,8 @@ class LineSelection:
                     raise TypeError("expected a sequence of line positions")
                 indices = tuple(order)
                 if not indices:
-                    return b""
+                    output = b""
+                    break
                 parts = output.split(b"\n")
                 if any(
                     type(i) is not int or not 0 <= i < len(parts) - 1
@@ -850,6 +854,13 @@ class LineSelection:
             )
         finally:
             reset_caller(token)
+        if (
+            start is not None
+            and timeout is not None
+            and timeout > 0
+            and asyncio.get_running_loop().time() >= start + timeout
+        ):
+            raise CommandTimeoutError(LINE_NAME, timeout)
         return output
 
 

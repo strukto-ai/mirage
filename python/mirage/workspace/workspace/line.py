@@ -44,7 +44,7 @@ from mirage.runtime.types import OutputFn, RunResult
 from mirage.shell.bytes import encode_text
 from mirage.shell.console import Channel, JobConsole, Terminal
 from mirage.shell.constants import TIMEOUT_STATUS
-from mirage.shell.parse.names import terminal_command
+from mirage.shell.parse.names import is_terminal_command
 from mirage.shell.types import TSNodeLike
 from mirage.types import Limit, PathSpec, Producer
 from mirage.workspace.executor.background import pump
@@ -102,8 +102,7 @@ async def run_whole_line(
     assert isinstance(runtime, Runtime)
     if timeout is not None and start is None:
         start = asyncio.get_running_loop().time()
-    parsed = terminal_command(ast) if route is not None else None
-    name = parsed or command_name(command)
+    name = command_name(command)
     mounts = registry.mounts()
     guard = resolve_limit(
         name,
@@ -132,7 +131,16 @@ async def run_whole_line(
         finally:
             await registry.settle(runtime)
 
-    producer = Producer(command=name, prefixes=tuple(m.prefix for m in mounts))
+    admitted = (
+        route.commands[0].command
+        if route is not None
+        and len(route.commands) == 1
+        and is_terminal_command(ast)
+        else None
+    )
+    producer = Producer(
+        command=admitted or name, prefixes=tuple(m.prefix for m in mounts)
+    )
     shown = sink if route is None else None
 
     async def errors(chunk: bytes) -> None:
@@ -168,7 +176,7 @@ async def run_whole_line(
         and sink.reader is None
         and session.terminal_output
     ):
-        selection = LineSelection.for_result(result, parsed)
+        selection = LineSelection.for_result(result, admitted is not None)
         if selection:
             result = replace(result, select_lines=selection.register)
     refused, bound = await post_execute_gate(
@@ -184,7 +192,7 @@ async def run_whole_line(
         if selection and not exit_code and isinstance(capped, bytes):
             try:
                 selected = await run_with_timeout(
-                    selection.apply(capped),
+                    selection.apply(capped, timeout, start),
                     timeout,
                     LINE_NAME,
                     start,
