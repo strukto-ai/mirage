@@ -23,6 +23,12 @@ inputs:
       release passes false, so the tarballs it packs carry the modules it
       compiled itself.
     default: "true"
+  wasm-prebuilt:
+    description: >-
+      Set to true when the embed-rs wasm modules have already been downloaded
+      into runner.temp/embed-rs. Use that directory and skip the modules cache
+      and Rust setup.
+    default: "false"
   save-sdk-cache:
     description: >-
       Save the optimized SDK modules after a full Cloudflare build.
@@ -31,6 +37,17 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Verify the prebuilt wasm modules
+      if: inputs.wasm-prebuilt == 'true'
+      shell: bash
+      run: |
+        for module in mirage_rs mirage_shell mirage_gh mirage_pdf; do
+          if [[ ! -s "$RUNNER_TEMP/embed-rs/$module.wasm" ]]; then
+            echo "Missing prebuilt $module.wasm. Re-run all jobs to rebuild the full set." >&2
+            exit 1
+          fi
+        done
+
     - name: Install pnpm
       uses: pnpm/action-setup@v6.0.10
       with:
@@ -102,7 +119,7 @@ runs:
     # directory and writes one it compiled there; a job that never builds them
     # leaves it absent, and the cache saves nothing for that job.
     - name: Name the wasm modules' cache
-      if: inputs.build-wasm == 'true' && inputs.wasm-cache == 'true'
+      if: inputs.wasm-prebuilt == 'true' || (inputs.build-wasm == 'true' && inputs.wasm-cache == 'true')
       id: wasm
       shell: bash
       env:
@@ -117,7 +134,7 @@ runs:
         echo "MIRAGE_WASM_OPT_CACHE=$RUNNER_TEMP/wasm-opt" >> "$GITHUB_ENV"
 
     - name: Cache the wasm modules
-      if: steps.wasm.outputs.key != ''
+      if: steps.wasm.outputs.key != '' && inputs.wasm-prebuilt != 'true'
       id: kept
       uses: actions/cache@v6
       with:
@@ -134,7 +151,7 @@ runs:
     # embed-rs builds each module in a target directory of its own, and an
     # entry is saved once per lockfile, so the name moved with that layout.
     - uses: ./.github/actions/setup-rust
-      if: inputs.build-wasm == 'true' && steps.kept.outputs.cache-hit != 'true'
+      if: inputs.build-wasm == 'true' && inputs.wasm-prebuilt != 'true' && steps.kept.outputs.cache-hit != 'true'
       with:
         shared-key: mirage-rs-wasm
         save: "false"
@@ -145,7 +162,7 @@ runs:
     # compiles them leaves their dependencies in rust/target, so the next
     # change under rust/ compiles only the workspace's own crates.
     - name: Save the Rust entry from a job that compiles the modules
-      if: github.ref == 'refs/heads/main' && inputs.build-wasm == 'true' && steps.kept.outputs.cache-hit != 'true'
+      if: github.ref == 'refs/heads/main' && inputs.build-wasm == 'true' && inputs.wasm-prebuilt != 'true' && steps.kept.outputs.cache-hit != 'true'
       shell: bash
       run: echo "MIRAGE_RUST_SAVE=true" >> "$GITHUB_ENV"
 

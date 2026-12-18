@@ -12,13 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { fork, spawn } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { fork } from 'node:child_process'
+import { mkdtempSync, rmSync, writeSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createInterface } from 'node:readline'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { PACKAGE, RUN_TOKENS, RUN_TOKEN_ENV } from '@struktoai/simworld/client'
 import type { TestProject } from 'vitest/node'
 
@@ -58,6 +57,7 @@ export default async function setup(
   const child = fork(fileURLToPath(import.meta.url), [BROKER], {
     detached: true,
     cwd: PACKAGE,
+    env: { ...process.env, [RUN_TOKEN_ENV]: RUN_TOKENS },
     execArgv: ['--import', 'tsx'],
     stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
   })
@@ -78,9 +78,12 @@ export default async function setup(
   try {
     const port = await new Promise<number>((resolve, reject) => {
       let listening = false
+      let reported = false
       const failed = (error: Error): void => {
+        if (reported) return
+        reported = true
         if (!listening) reject(error)
-        else if (!stopping) project.vitest.state.catchError(error, 'Unit test fakes')
+        else project.vitest.state.catchError(error, 'Unit test fakes')
       }
       child.on('message', (message: unknown) => {
         if (typeof message === 'number') {
@@ -91,7 +94,9 @@ export default async function setup(
       })
       child.on('error', failed)
       child.once('exit', (code, signal) => {
-        failed(new Error(`Unit test fake broker exited with ${signal ?? String(code)}`))
+        if (!stopping || code !== 0) {
+          failed(new Error(`Unit test fake broker exited with ${signal ?? String(code)}`))
+        }
       })
     })
     project.provide('simworldBroker', `http://127.0.0.1:${String(port)}`)
@@ -102,124 +107,191 @@ export default async function setup(
   }
 }
 
-function writeLaunchConfig(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'simworld-server-'))
+interface LaunchedInstance {
+  announces: readonly { url: string }[]
+  close: () => Promise<void>
+}
+
+interface FakeRegistry {
+  loadService: (name: string) => Promise<{
+    launch: (options: {
+      port: number
+      fixture: undefined
+      fixtureRoot: string
+      token: undefined
+      extras: Record<string, never>
+    }) => Promise<LaunchedInstance>
+  }>
+}
+
+function serviceFromPath(path: string): string | undefined {
   try {
-    const services = Object.fromEntries(SERVICES.map((name) => [name, {}]))
-    writeFileSync(join(dir, 'launch.json'), JSON.stringify(services))
-    return dir
+    return decodeURIComponent(path.slice(1))
   } catch (error) {
-    rmSync(dir, { recursive: true, force: true })
-    throw error
+    if (!(error instanceof URIError)) throw error
+    return undefined
   }
 }
 
 function startBroker(): void {
-  let origins: Promise<Map<string, string>> | undefined
+  if (!process.connected) return
+
+  const origins = new Map<string, Promise<string>>()
+  const pending = new Set<Promise<string>>()
+  const instances: LaunchedInstance[] = []
+  let registry: Promise<FakeRegistry> | undefined
+  let dir: string | undefined
+  let stopping = false
+  const unavailable = 'Unit test fake broker is stopping'
+
+  const loadRegistry = (): Promise<FakeRegistry> => {
+    if (registry !== undefined) return registry
+    dir = mkdtempSync(join(tmpdir(), 'simworld-server-'))
+    process.env.TMPDIR = dir
+    process.env[RUN_TOKEN_ENV] = RUN_TOKENS
+    const url = pathToFileURL(join(PACKAGE, 'src/launcher/registry.ts')).href
+    registry = import(url) as Promise<FakeRegistry>
+    return registry
+  }
+
+  const launch = async (name: string, interrupted: () => boolean): Promise<string> => {
+    const { loadService } = await loadRegistry()
+    if (interrupted()) throw new Error(`Unit test fake ${name} startup interrupted`)
+    const service = await loadService(name)
+    if (interrupted()) throw new Error(`Unit test fake ${name} startup interrupted`)
+    const instance = await service.launch({
+      port: 0,
+      fixture: undefined,
+      fixtureRoot: FIXTURES,
+      token: undefined,
+      extras: {},
+    })
+    const origin = instance.announces[0]?.url.replace(/\/+$/, '')
+    if (interrupted() || !origin) {
+      try {
+        await instance.close()
+      } catch (error) {
+        fatal(error)
+      }
+      throw new Error(`Unit test fake ${name} did not announce`)
+    }
+    instances.push(instance)
+    return origin
+  }
+
+  const start = (name: string): Promise<string> => {
+    let expired = false
+    let limit: NodeJS.Timeout | undefined
+    const deadline = new Promise<never>((_, reject) => {
+      limit = setTimeout(() => {
+        expired = true
+        reject(new Error(`Unit test fake ${name} did not announce`))
+      }, START_MS)
+    })
+    const launched = launch(name, () => stopping || expired).finally(() => {
+      pending.delete(launched)
+    })
+    pending.add(launched)
+    return Promise.race([launched, deadline])
+      .catch((error: unknown) => {
+        origins.delete(name)
+        throw error
+      })
+      .finally(() => {
+        clearTimeout(limit)
+      })
+  }
+
   const server = createServer((request, response) => {
-    const service = request.url?.slice(1) ?? ''
-    if (request.method !== 'GET' || !SERVICES.includes(service)) {
+    const service = serviceFromPath(request.url ?? '')
+    if (request.method !== 'GET' || service === undefined || !SERVICES.includes(service)) {
       response
         .writeHead(404)
-        .end(`No unit test fake for ${service}. Add it to simworld_server_setup.ts.`)
+        .end(
+          `No unit test fake for ${service ?? request.url?.slice(1) ?? ''}. Add it to simworld_server_setup.ts.`,
+        )
       return
     }
-    origins ??= launch(report)
-    void origins.then(
-      (ready) => response.end(ready.get(service)),
-      (error: unknown) => response.writeHead(500).end(String(error)),
+    if (stopping) {
+      response.writeHead(503).end(unavailable)
+      return
+    }
+    let origin = origins.get(service)
+    if (origin === undefined) {
+      origin = start(service)
+      origins.set(service, origin)
+    }
+    void origin.then(
+      (url) => response.end(url),
+      (error: unknown) => response.writeHead(stopping ? 503 : 500).end(String(error)),
     )
   })
-  const stop = (): void => {
-    server.close()
-    server.closeAllConnections()
-    if (process.connected) process.disconnect()
-  }
+
   const report = (message: string | number): void => {
-    if (!process.connected) return
+    if (stopping || !process.connected) {
+      // Shutdown can force an exit before an asynchronous write completes.
+      if (typeof message === 'string') writeSync(process.stderr.fd, `${message}\n`)
+      return
+    }
     process.send?.(message, (error) => {
-      if (error) stop()
+      if (error) {
+        if (typeof message === 'string') writeSync(process.stderr.fd, `${message}\n`)
+        shutdown()
+      }
     })
   }
-  if (!process.connected) return
-  process.once('disconnect', stop)
-  process.once('SIGINT', stop)
-  process.once('SIGTERM', stop)
+  function fatal(error: unknown): void {
+    process.exitCode = 1
+    report(String(error))
+    shutdown()
+  }
+  const removeDir = (): void => {
+    if (dir === undefined) return
+    try {
+      rmSync(dir, { recursive: true, force: true })
+    } catch (error) {
+      process.exitCode = 1
+      report(`Unit test fake broker could not remove its temp directory: ${String(error)}`)
+    }
+    dir = undefined
+  }
+  function shutdown(): void {
+    if (stopping) return
+    stopping = true
+    server.close()
+    server.closeAllConnections()
+    const finish = (): void => {
+      clearTimeout(limit)
+      removeDir()
+      if (process.connected) process.disconnect()
+      process.exit()
+    }
+    const limit = setTimeout(() => {
+      fatal(new Error('Unit test fake broker cleanup timed out'))
+      finish()
+    }, STOP_MS).unref()
+    void Promise.all([
+      Promise.allSettled(pending),
+      Promise.allSettled(instances.map(async (instance) => instance.close())),
+    ]).then(([, closed]) => {
+      for (const result of closed) {
+        if (result.status === 'rejected') fatal(result.reason)
+      }
+      finish()
+    })
+  }
+
+  process.once('exit', removeDir)
+  process.once('disconnect', shutdown)
+  process.once('SIGINT', shutdown)
+  process.once('SIGTERM', shutdown)
+  process.once('uncaughtException', fatal)
+  process.once('unhandledRejection', fatal)
+  server.on('error', fatal)
   server.listen(0, '127.0.0.1', () => {
     const address = server.address()
     if (address && typeof address !== 'string') report(address.port)
   })
-}
-
-async function launch(report: (message: string) => void): Promise<Map<string, string>> {
-  const dir = writeLaunchConfig()
-  const config = join(dir, 'launch.json')
-  const removeDir = (): void => {
-    rmSync(dir, { recursive: true, force: true })
-  }
-  process.once('exit', removeDir)
-  const child = spawn(
-    process.execPath,
-    ['--import', 'tsx', 'src/cli.ts', 'launch', '--config', config, '--fixture-root', FIXTURES],
-    {
-      cwd: PACKAGE,
-      env: { ...process.env, TMPDIR: dir, [RUN_TOKEN_ENV]: RUN_TOKENS },
-      stdio: ['ignore', 'pipe', 'inherit'],
-    },
-  )
-
-  // The child keeps this broker alive until it exits, even after Vitest disconnects.
-  const stop = (): void => {
-    if (child.killed || child.exitCode !== null || child.signalCode !== null) return
-    child.kill('SIGTERM')
-    setTimeout(() => child.kill('SIGKILL'), STOP_MS).unref()
-  }
-  process.once('disconnect', stop)
-  child.once('close', () => {
-    process.off('disconnect', stop)
-    process.off('exit', removeDir)
-    removeDir()
-  })
-
-  const origins = new Map<string, string>()
-  const pending = new Map(
-    SERVICES.map((name) => [name.toUpperCase().replaceAll('-', '_') + '_URL', name]),
-  )
-  const lines = createInterface({ input: child.stdout })
-  let limit: NodeJS.Timeout | undefined
-  try {
-    await new Promise<void>((ready, reject) => {
-      child.once('error', reject)
-      child.once('exit', (code, exitSignal) => {
-        const status = code === null ? `signal ${String(exitSignal)}` : `status ${String(code)}`
-        const error = new Error(`Unit test fakes exited with ${status}`)
-        if (pending.size) reject(error)
-        else if (!child.killed) report(error.message)
-      })
-      limit = setTimeout(() => {
-        reject(new Error(`Unit test fakes did not announce: ${[...pending.values()].join(', ')}`))
-      }, START_MS)
-      lines.on('line', (line) => {
-        const separator = line.indexOf('=')
-        const token = line.slice(0, separator)
-        const service = pending.get(token)
-        if (service === undefined || separator === -1) return
-        const origin = line.slice(separator + 1).replace(/\/+$/, '')
-        if (!origin) return
-        origins.set(service, origin)
-        pending.delete(token)
-        if (!pending.size) ready()
-      })
-    })
-    return origins
-  } catch (error) {
-    stop()
-    throw error
-  } finally {
-    clearTimeout(limit)
-    lines.close()
-    child.stdout.resume()
-  }
 }
 
 if (process.argv[2] === BROKER && process.send) startBroker()

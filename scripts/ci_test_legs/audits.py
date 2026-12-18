@@ -15,6 +15,7 @@
 import re
 import shlex
 from collections import Counter
+from collections.abc import Sequence
 from typing import Any
 
 from constants import (
@@ -31,6 +32,8 @@ from constants import (
     NO_TEST_SCRIPT,
     NO_TEST_WHY,
     REST_COMMAND,
+    REST_OVERLAP,
+    REST_WORDS,
     SCRIPT_UNUSED,
     STRAY_INCLUDE,
     UNCLAIMED,
@@ -56,7 +59,7 @@ def package_of(token: str) -> str:
     return name.removeprefix("...").removesuffix("...")
 
 
-def invoked_script(body: str) -> str | None:
+def invoked_script(body: str, words: list[str]) -> str | None:
     """Name the npm script a leg body actually runs.
 
     Tokenised rather than pattern-matched: `-` and `:` are regex word
@@ -67,13 +70,13 @@ def invoked_script(body: str) -> str | None:
 
     Args:
         body (str): the script body from typescript/package.json.
+        words (list[str]): the script's shell words.
 
     Returns:
         The script name, or None when the body chains or invokes nothing.
     """
     if any(sep in body for sep in ("&&", ";", "|")):
         return None
-    words = shlex.split(body)
     if "run" in words:
         rest = words[words.index("run") + 1 :]
         return rest[0] if rest else None
@@ -314,41 +317,60 @@ def audit_gates(
     return problems
 
 
-def shard_of(body: str) -> tuple[int, int] | None:
-    """Read the optional Vitest shard without allowing a filtered collection.
+def parse_shard(arguments: list[str]) -> tuple[int, int]:
+    """Read one Vitest shard option and refuse any extra arguments.
 
     Args:
-        body (str): the leg's pnpm script.
+        arguments (list[str]): arguments following the runner command.
+
+    Returns:
+        The one-based index and total.
+    """
+    match arguments:
+        case [option] if option.startswith("--shard="):
+            value = option.removeprefix("--shard=")
+        case ["--shard", value]:
+            pass
+        case _:
+            raise ValueError(
+                "may pass only --shard=index/total or --shard index/total"
+            )
+    if not re.fullmatch(r"[0-9]+/[0-9]+", value):
+        raise ValueError("expected --shard=index/total")
+    index, total = map(int, value.split("/"))
+    if not 1 <= index <= total:
+        raise ValueError("--shard needs 1 <= index <= total")
+    return index, total
+
+
+def package_shard(
+    words: list[str], script: str | None
+) -> tuple[int, int] | None:
+    """Read a package leg's optional Vitest shard.
+
+    Args:
+        words (list[str]): the script's shell words.
+        script (str | None): the package script invoked by the leg.
 
     Returns:
         The one-based index and total, or None for an unsharded run.
     """
-    words = shlex.split(body)
-    values = []
-    for index, word in enumerate(words):
-        if word == "--shard":
-            values.append(words[index + 1] if index + 1 < len(words) else "")
-        elif word.startswith("--shard="):
-            values.append(word.removeprefix("--shard="))
-    if not values:
+    shard_position = next(
+        (
+            index
+            for index, word in enumerate(words)
+            if word == "--shard" or word.startswith("--shard=")
+        ),
+        None,
+    )
+    if shard_position is None:
         return None
-    if len(values) != 1 or not re.fullmatch(r"[0-9]+/[0-9]+", values[0]):
-        raise ValueError("expected one --shard=index/total")
-    index, total = map(int, values[0].split("/"))
-    if not 1 <= index <= total:
-        raise ValueError("--shard needs 1 <= index <= total")
-    if "run" not in words or invoked_script(body) != "test":
+    if "run" not in words or script != "test":
         raise ValueError("sharded legs must invoke `run test`")
-    arguments = words[words.index("run") + 2 :]
-    # Matching shard numbers cover a package only when every invocation
-    # collects all of its tests. Allow only the shard option; new options
-    # need an explicit audit before they can change the CI test selection.
-    if arguments not in ([f"--shard={values[0]}"], ["--shard", values[0]]):
-        raise ValueError(
-            "sharded legs may pass only --shard after `run test`; "
-            "extra arguments can omit files or test names"
-        )
-    return index, total
+    start = words.index("run") + 2
+    if shard_position < start:
+        raise ValueError("sharded legs may pass only --shard after `run test`")
+    return parse_shard(words[start:])
 
 
 def audit_shards(
@@ -407,39 +429,47 @@ def audit(
         One human-readable line per disagreement, empty when they agree.
     """
     problems: list[str] = []
-    if rest and REST_COMMAND not in scripts.values():
-        problems.append(f"restPackages requires exactly `{REST_COMMAND}`")
-    for leg in declared:
-        if leg not in scripts:
-            problems.append(NO_LEG_SCRIPT.format(leg=leg, prefix=LEG_PREFIX))
-    for leg in declared:
-        body = scripts.get(leg)
-        if body is None or body == REST_COMMAND:
-            continue
-        ran = invoked_script(body)
-        if ran != "test":
-            problems.append(
-                WRONG_VERB.format(
-                    prefix=LEG_PREFIX,
-                    leg=leg,
-                    ran=ran or "no single script (the body chains commands)",
-                )
-            )
     for leg in scripts:
         if leg not in declared:
             problems.append(SCRIPT_UNUSED.format(prefix=LEG_PREFIX, leg=leg))
 
     claims: dict[str, list[str]] = {}
     shards: dict[str, tuple[int, int] | None] = {}
+    rest_legs: list[str] = []
     for leg in declared:
+        if leg not in scripts:
+            problems.append(NO_LEG_SCRIPT.format(leg=leg, prefix=LEG_PREFIX))
+            continue
+        body = scripts[leg]
+        tokens: Sequence[str]
         try:
-            shards[leg] = shard_of(scripts.get(leg, ""))
+            words = shlex.split(body)
+            if words and words[0] == REST_WORDS[0]:
+                if words[: len(REST_WORDS)] != REST_WORDS or any(
+                    newline in body for newline in ("\n", "\r")
+                ):
+                    raise ValueError(f"rest must run `{REST_COMMAND}`")
+                arguments = words[len(REST_WORDS) :]
+                shards[leg] = parse_shard(arguments) if arguments else None
+                rest_legs.append(leg)
+                tokens = rest
+            else:
+                ran = invoked_script(body, words)
+                if ran != "test":
+                    problems.append(
+                        WRONG_VERB.format(
+                            prefix=LEG_PREFIX,
+                            leg=leg,
+                            ran=ran
+                            or "no single script (the body chains commands)",
+                        )
+                    )
+                shards[leg] = package_shard(words, ran)
+                tokens = FILTER.findall(body)
         except ValueError as exc:
             problems.append(f"leg {leg!r}: {exc}")
-            shards[leg] = None
+            continue
         seen: set[str] = set()
-        body = scripts.get(leg, "")
-        tokens = rest if body == REST_COMMAND else FILTER.findall(body)
         for token in tokens:
             if "..." in token:
                 problems.append(CLOSURE_FILTER.format(leg=leg, token=token))
@@ -450,6 +480,12 @@ def audit(
             seen.add(name)
             claims.setdefault(name, []).append(leg)
 
+    if rest and not rest_legs:
+        problems.append(
+            f"restPackages requires exactly `{REST_COMMAND}` with optional --shard"
+        )
+    problems.extend(audit_shards("rest", rest_legs, shards))
+    rest_leg_set = set(rest_legs)
     for name, legs in sorted(claims.items()):
         if name not in packages:
             problems.append(
@@ -459,8 +495,16 @@ def audit(
                     why=NO_TEST_WHY if name in known else UNKNOWN_WHY,
                 )
             )
-        else:
+        elif rest_leg_set.isdisjoint(legs):
             problems.extend(audit_shards(name, legs, shards))
+        elif filtered := sorted(set(legs) - rest_leg_set):
+            problems.append(
+                REST_OVERLAP.format(
+                    name=name,
+                    rest=", ".join(rest_legs),
+                    filtered=", ".join(filtered),
+                )
+            )
     for name in sorted(packages - set(claims)):
         problems.append(UNCLAIMED.format(name=name))
     return problems

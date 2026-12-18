@@ -14,11 +14,13 @@
 
 import { defineConfig } from 'vitest/config'
 
+import { BalancedSequencer } from './tests/fixtures/balanced_sequencer.ts'
 import { onUnhandledError } from './tests/fixtures/unhandled_error.ts'
 import { V8_FLAGS } from './tests/fixtures/v8_flags.ts'
 
 export default defineConfig({
   test: {
+    sequence: { sequencer: BalancedSequencer },
     coverage: { include: ['src/**/*.ts'] },
     // A console line lost as a worker ends fails no run.
     onUnhandledError,

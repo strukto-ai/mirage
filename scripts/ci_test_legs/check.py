@@ -35,7 +35,6 @@ from constants import (
     NO_MATRIX,
     PACKAGES,
     REPO,
-    REST_COMMAND,
     REST_CONFIG,
     ROOT_MANIFEST,
     TS_ROOT,
@@ -273,7 +272,7 @@ def main() -> int:
     invocation, options = audit_invocation(workflow["jobs"]["test"])
     problems += invocation
     problems += audit_packages(members, rest)
-    if not problems and REST_COMMAND in scripts.values():
+    if not problems and rest_folders:
         try:
             consolidated, shared = inspect_vitest(
                 TS_ROOT, "--config", REST_CONFIG, *options

@@ -23,6 +23,7 @@ PACKAGES = TS_ROOT / "packages"
 LEG_PREFIX = "test:leg:"
 REST_CONFIG = "vitest.rest.config.ts"
 REST_COMMAND = f"vitest run --config {REST_CONFIG}"
+REST_WORDS = REST_COMMAND.split()
 FILTER = re.compile(r"--filter(?:=|\s+)(\S+)")
 MATRIX_REF = re.compile(r"matrix\.([A-Za-z_][A-Za-z0-9_-]*)")
 
@@ -95,5 +96,9 @@ NO_TEST_WHY = "exists but declares no `test` script"
 UNKNOWN_WHY = "is not a workspace package"
 DOUBLE_CLAIM = (
     "{name} is claimed by more than one leg ({legs}), so its tests run twice"
+)
+REST_OVERLAP = (
+    "{name} is claimed by more than one leg family: rest ({rest}) "
+    "and package filters ({filtered})"
 )
 UNCLAIMED = "{name} is claimed by no leg, so CI never runs its tests"

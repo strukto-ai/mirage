@@ -52,13 +52,14 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    if: github.event_name != 'workflow_dispatch'
     permissions:
       contents: read
       actions: read
       pull-requests: read
     outputs:
       hit: ${{ steps.filter.outputs.hit || steps.tested.outputs.hit }}
+      wasm-cached: ${{ steps.wasm-check.outputs.cache-hit || 'false' }}
+      wasm-key: ${{ steps.wasm-key.outputs.key }}
     steps:
       - uses: dorny/paths-filter@v4
         id: filter
@@ -108,14 +109,78 @@ jobs:
           sparse-checkout: |
             .github/actions/tested-tree
             scripts/ci_tested_tree.py
+            typescript/packages/core/package.json
       - uses: ./.github/actions/tested-tree
         id: tested
         with:
           groups: ${{ toJSON(steps.filter.outputs) }}
 
-  test:
+      - name: Name the wasm modules' cache
+        id: wasm-key
+        if: steps.filter.outputs.hit == 'true' || (github.event_name != 'pull_request' && steps.tested.outputs.hit != 'tested')
+        run: |
+          rust=$(git rev-parse HEAD:rust)
+          scripts=$(git rev-parse HEAD:typescript/packages/core/scripts)
+          binaryen=$(python3 -c 'import json; print(json.load(open("typescript/packages/core/package.json"))["devDependencies"]["binaryen"])')
+          echo "key=embed-rs-${{ runner.os }}-$rust-$scripts-$binaryen" >> "$GITHUB_OUTPUT"
+
+      - name: Check the wasm modules' cache
+        id: wasm-check
+        if: steps.wasm-key.outputs.key != ''
+        uses: actions/cache/restore@v6
+        with:
+          lookup-only: true
+          path: ${{ runner.temp }}/embed-rs
+          key: ${{ steps.wasm-key.outputs.key }}
+
+  wasm:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.hit != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
+    if: ${{ !cancelled() && needs.changes.result != 'failure' && needs.changes.outputs.hit != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') && needs.changes.outputs.wasm-cached != 'true' }}
+    name: Build wasm (${{ matrix.module }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [mirage_rs, mirage_shell, mirage_gh, mirage_pdf]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+        with:
+          node-version: "24"
+          build-wasm: "false"
+
+      - name: Set up Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          shared-key: mirage-rs-wasm-${{ matrix.module }}
+          save: "true"
+
+      - name: Install TypeScript dependencies for wasm build
+        working-directory: typescript
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Build embedded wasm module
+        working-directory: typescript/packages/core
+        env:
+          MIRAGE_WASM_CACHE: ${{ runner.temp }}/embed-rs
+          MIRAGE_WASM_OPT_CACHE: ${{ runner.temp }}/wasm-opt
+        run: node scripts/embed-rs.mjs --only "${{ matrix.module }}"
+
+      - name: Upload wasm module
+        uses: actions/upload-artifact@v7
+        with:
+          name: embed-rs-${{ matrix.module }}
+          overwrite: true
+          path: ${{ runner.temp }}/embed-rs/${{ matrix.module }}.wasm
+          if-no-files-found: error
+          retention-days: 1
+
+  test:
+    needs: [changes, wasm]
+    if: ${{ !cancelled() && needs.changes.result != 'failure' && needs.wasm.result != 'failure' && needs.wasm.result != 'cancelled' && needs.changes.outputs.hit != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
     name: TypeScript ${{ matrix.leg }} (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -125,7 +190,7 @@ jobs:
       matrix:
         node-version: ["24"]
         # Vitest partitions core by file. Every shard keeps file isolation.
-        leg: [core-1, core-2, core-3, core-4, cli, server, rest]
+        leg: [core-1, core-2, core-3, core-4, core-5, cli, server, rest-1, rest-2]
         include:
           - leg: cli
             typecheck: true
@@ -149,7 +214,7 @@ jobs:
       postgres:
         # Only the node package's SQL tests use Postgres. Keep POSTGRES_URL
         # on every leg so moving a test without its service fails loudly.
-        image: ${{ matrix.leg == 'rest' && 'mirror.gcr.io/library/postgres:16' || '' }}
+        image: ${{ startsWith(matrix.leg, 'rest-') && 'mirror.gcr.io/library/postgres:16' || '' }}
         env:
           POSTGRES_USER: mirage
           POSTGRES_PASSWORD: mirage
@@ -181,10 +246,27 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Download prebuilt wasm modules
+        if: needs.wasm.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: embed-rs-*
+          path: ${{ runner.temp }}/embed-rs
+          merge-multiple: true
+
       - name: Set up Node and pnpm
         uses: ./.github/actions/setup-node-pnpm
         with:
           node-version: ${{ matrix.node-version }}
+          wasm-prebuilt: ${{ needs.wasm.result == 'success' }}
+
+      - name: Save the combined wasm modules cache
+        if: matrix.typecheck && needs.wasm.result == 'success' && needs.changes.outputs.wasm-key != ''
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/embed-rs
+          key: ${{ needs.changes.outputs.wasm-key }}
 
       - name: Install node-gyp
         run: npm install -g node-gyp
@@ -193,17 +275,15 @@ jobs:
         working-directory: typescript
         run: pnpm install --frozen-lockfile
 
-      - name: Build TypeScript core for its unit tests
-        if: startsWith(matrix.leg, 'core-')
+      - name: Build TypeScript core for unit tests
+        if: ${{ !matrix.typecheck && !matrix.examples }}
         working-directory: typescript
         run: pnpm --filter @struktoai/mirage-core build
 
-      # The other packages never import Cloudflare. Building it here as
-      # well optimized the same SDKs twice on a cold cache.
-      - name: Build the remaining packages for their unit tests
-        if: matrix.leg == 'rest' || matrix.leg == 'server'
+      - name: Build packages for examples
+        if: matrix.examples
         working-directory: typescript
-        run: pnpm -r --fail-if-no-match --filter './packages/*' --filter '!@struktoai/mirage-cloudflare' build
+        run: pnpm -r --fail-if-no-match --filter @struktoai/mirage-core --filter @struktoai/mirage-node --filter @struktoai/mirage-browser build
 
       - name: Build TypeScript packages
         id: build
@@ -251,8 +331,16 @@ jobs:
 
       # The machine sync tests in core drive a real mirage-fuse guest and skip
       # without one. Run from rust/ so the pinned toolchain builds it.
-      - name: Build mirage-fuse for the machine sync tests
+      - name: Cache mirage-fuse for the machine sync tests
         if: startsWith(matrix.leg, 'core-')
+        id: mirage-fuse-cache
+        uses: actions/cache@v6
+        with:
+          path: rust/target/debug/mirage-fuse
+          key: mirage-fuse-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml', 'rust/Cargo.toml', 'rust/fuse/**', 'rust/msync/**') }}
+
+      - name: Build mirage-fuse for the machine sync tests
+        if: startsWith(matrix.leg, 'core-') && steps.mirage-fuse-cache.outputs.cache-hit != 'true'
         working-directory: rust
         run: cargo build --locked -p mirage-fuse
 
@@ -267,6 +355,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: coverage-${{ matrix.leg }}
+          overwrite: true
           path: |
             typescript/packages/*/coverage/coverage-final.json
             typescript/coverage/coverage-final.json
@@ -281,69 +370,6 @@ jobs:
             typescript/packages/*/node_modules/.vite/vitest
             typescript/node_modules/.vite/vitest
           key: vitest-results-${{ matrix.leg }}-${{ github.run_id }}-${{ github.run_attempt }}
-
-      # Each truth file owns the command it was captured against, so this
-      # list is paths only and cannot drift from what is asserted. The
-      # runner keeps going after a failure and fails the step at the end,
-      # so one stale truth file reports every other one in the same run
-      # instead of hiding the examples listed below it.
-      #
-      # The first list holds everything it uses in memory or in a temporary
-      # directory of its own, so four of them run at a time, one a core:
-      # one after another, the 27 examples took three to four minutes of a
-      # runner that used a single core. Each one's output is printed whole,
-      # in the order listed. One passes only by leaving its mark, so one that
-      # ended any other way fails the step, and the wait for a free place
-      # takes whatever status it is handed: none of them decides the result.
-      # The second list runs one at a time: the Redis examples share the
-      # job's one Redis, and the disk notifications wait on the clock.
-      - name: Examples (output checked against integ/ truth files)
-        if: matrix.examples
-        run: |
-          bad=0
-          run() {
-            python3 integ/check_example.py "$1" --variant typescript || bad=1
-          }
-          apart=(
-            integ/truth/typescript/ram.json
-            integ/truth/typescript/ram_vfs.json
-            integ/truth/typescript/disk.json
-            integ/truth/typescript/disk_vfs.json
-            integ/truth/permissions.json
-            integ/truth/policy.json
-            integ/truth/policy_yaml.json
-            integ/truth/ask.json
-            integ/truth/ask_pending.json
-            integ/truth/typescript/custom_command.json
-            integ/truth/custom_vfs.json
-            integ/truth/custom_cli.json
-            integ/truth/session.json
-            integ/truth/typescript/filetype.json
-            integ/truth/ram_python.json
-            integ/truth/typescript/pyodide_basic.json
-            integ/truth/typescript/pyodide_env.json
-            integ/truth/typescript/pyodide_heredoc.json
-            integ/truth/typescript/pyodide_script.json
-            integ/truth/typescript/pyodide_ram.json
-            integ/truth/typescript/pyodide_vfs.json
-          )
-          logs=$(mktemp -d)
-          for i in "${!apart[@]}"; do
-            while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n || true; done
-            ( if python3 integ/check_example.py "${apart[$i]}" --variant typescript > "$logs/$i.log" 2>&1; then touch "$logs/$i.passed"; fi ) &
-          done
-          wait
-          for i in "${!apart[@]}"; do
-            cat "$logs/$i.log"
-            [ -e "$logs/$i.passed" ] || bad=1
-          done
-          run integ/truth/events_delta.json
-          run integ/truth/typescript/redis.json
-          run integ/truth/typescript/redis_index.json
-          run integ/truth/typescript/redis_cache.json
-          run integ/truth/typescript/redis_vfs.json
-          run integ/truth/typescript/redis_browser.json
-          exit $bad
 
       # Moved from Pre-commit, which went diff-scoped: knip reads the
       # whole graph, so a changed-files list cannot make it cheaper.
@@ -379,6 +405,69 @@ jobs:
           npm_config_fetch_retries: "5"
         run: pnpm audit --no-color
 
+      # Each truth file owns the command it was captured against, so this
+      # list is paths only and cannot drift from what is asserted. The
+      # runner keeps going after a failure and fails the step at the end,
+      # so one stale truth file reports every other one in the same run
+      # instead of hiding the examples listed below it.
+      #
+      # The first list holds everything it uses in memory or in a temporary
+      # directory of its own, so four of them run at a time, one a core:
+      # one after another, the 27 examples took three to four minutes of a
+      # runner that used a single core. Each one's output is printed whole,
+      # in the order listed. One passes only by leaving its mark, so one that
+      # ended any other way fails the step, and the wait for a free place
+      # takes whatever status it is handed: none of them decides the result.
+      # The second list runs one at a time: the Redis examples share the
+      # job's one Redis, and the disk notifications wait on the clock.
+      - name: Examples (output checked against integ/ truth files)
+        if: matrix.examples
+        run: |
+          bad=0
+          run() {
+            python3 integ/check_example.py "$1" --variant typescript || bad=1
+          }
+          apart=(
+            integ/truth/typescript/pyodide_basic.json
+            integ/truth/typescript/pyodide_env.json
+            integ/truth/typescript/pyodide_heredoc.json
+            integ/truth/typescript/pyodide_script.json
+            integ/truth/typescript/pyodide_ram.json
+            integ/truth/typescript/pyodide_vfs.json
+            integ/truth/ram_python.json
+            integ/truth/typescript/ram.json
+            integ/truth/typescript/ram_vfs.json
+            integ/truth/typescript/disk.json
+            integ/truth/typescript/disk_vfs.json
+            integ/truth/permissions.json
+            integ/truth/policy.json
+            integ/truth/policy_yaml.json
+            integ/truth/ask.json
+            integ/truth/ask_pending.json
+            integ/truth/typescript/custom_command.json
+            integ/truth/custom_vfs.json
+            integ/truth/custom_cli.json
+            integ/truth/session.json
+            integ/truth/typescript/filetype.json
+          )
+          logs=$(mktemp -d)
+          for i in "${!apart[@]}"; do
+            while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n || true; done
+            ( if python3 integ/check_example.py "${apart[$i]}" --variant typescript > "$logs/$i.log" 2>&1; then touch "$logs/$i.passed"; fi ) &
+          done
+          wait
+          for i in "${!apart[@]}"; do
+            cat "$logs/$i.log"
+            [ -e "$logs/$i.passed" ] || bad=1
+          done
+          run integ/truth/events_delta.json
+          run integ/truth/typescript/redis.json
+          run integ/truth/typescript/redis_index.json
+          run integ/truth/typescript/redis_cache.json
+          run integ/truth/typescript/redis_vfs.json
+          run integ/truth/typescript/redis_browser.json
+          exit $bad
+
   # Merge hits for each source file across all shards and packages.
   coverage:
     needs: test
@@ -387,7 +476,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: scripts
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/
+            typescript/package.json
 
       - uses: actions/download-artifact@v8
         with:
@@ -398,6 +490,20 @@ jobs:
       # left unmeasured, with the reason, in scripts/coverage/exclusions.json.
       - name: Unit test coverage
         run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          prefix = "coverage-"
+          scripts = json.loads(Path("typescript/package.json").read_text())["scripts"]
+          legs = (name.removeprefix("test:leg:") for name in scripts if name.startswith("test:leg:"))
+          missing = [
+              leg for leg in legs
+              if not any((Path("coverage") / (prefix + leg)).rglob("coverage-final.json"))
+          ]
+          if missing:
+              raise SystemExit(f"Missing coverage for {', '.join(missing)}. Re-run all jobs to collect the full set.")
+          PY
           python3 scripts/check_unit_coverage.py --selftest
           find coverage -name coverage-final.json -print0 \
             | xargs -0 python3 scripts/check_unit_coverage.py --summary "$GITHUB_STEP_SUMMARY" typescript
@@ -406,7 +512,7 @@ jobs:
     name: test-typescript-gate
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: [changes, test, coverage]
+    needs: [changes, wasm, test, coverage]
     if: always()
     steps:
       - name: Check required jobs
