@@ -717,7 +717,12 @@ class InFlightStatRAM(RAMVFS):
         self.counts[0] += 1
         self.counts[1] = max(self.counts[1], self.counts[0])
         try:
-            await asyncio.sleep(0)
+            # Scheduler turns, no time: until the other operand's stat is
+            # under way too, or long past when it would be.
+            for _ in range(100):
+                if self.counts[0] >= 2:
+                    break
+                await asyncio.sleep(0)
             return await super().stat(path)
         finally:
             self.counts[0] -= 1
@@ -757,5 +762,30 @@ async def test_operands_that_share_a_path_keep_their_own_stats():
             b"/a/f:needle\n/b/g:needle\n",
             b"grep: /a/f/../f: Not a directory\n",
         )
+    finally:
+        await ws.close()
+
+
+class StatRecordingRAM(RAMVFS):
+    def __init__(self) -> None:
+        super().__init__()
+        self.asked: list[str] = []
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        self.asked.append(path.virtual)
+        return await super().stat(path)
+
+
+@pytest.mark.asyncio
+async def test_a_quiet_search_across_mounts_asks_no_later_operand_ahead():
+    # -q stops at its first match, so the operand after it is never needed.
+    later = StatRecordingRAM()
+    ws = Workspace({"/a": RAMVFS(), "/b": later}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("echo needle > /a/f; mkdir /b/d; echo needle > /b/d/g")
+        later.asked.clear()
+        result = await ws.shell("grep -rq needle /a/f /b/d")
+        assert result.exit_code == 0
+        assert later.asked == []
     finally:
         await ws.close()

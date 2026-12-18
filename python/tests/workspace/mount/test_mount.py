@@ -915,8 +915,12 @@ class _CountedRAM(RAMVFS):
 
     async def read(self, path, offset=0, size=None):
         self.reads.append(path.virtual)
-        # A turn, so the reads of a store read at once overlap.
-        await asyncio.sleep(0)
+        # Scheduler turns, no time: a store read at once has its three reads
+        # under way together before any lands.
+        for _ in range(100):
+            if self.local or len(self.reads) >= 3:
+                break
+            await asyncio.sleep(0)
         return await super().read(path, offset, size)
 
 

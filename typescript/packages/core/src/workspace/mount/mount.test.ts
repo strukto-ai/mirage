@@ -1871,8 +1871,11 @@ it.each([
         size: number | null = null,
       ): Promise<ByteSource> {
         this.reads.push(path.virtual)
-        // A task turn, so the reads of a store read at once overlap.
-        await new Promise((resolve) => setTimeout(resolve, 0))
+        // Microtask turns, no timer: a store read at once has its three reads
+        // under way together before any lands.
+        for (let turn = 0; turn < 1000 && !this.local && this.reads.length < 3; turn++) {
+          await Promise.resolve()
+        }
         return await (super.read(path, handed, offset, size) as Promise<ByteSource>)
       }
     }

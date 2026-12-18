@@ -408,7 +408,9 @@ async def run_search(
             and not is_stdin(path)
         ]
         # The operands' own stats go out together, each mount's waited on
-        # beside the others', before the walks take them in order.
+        # beside the others', before the walks take them in order; a search
+        # that stops at its first match (-q) asks each only when it gets
+        # there, as it may never need the later ones.
         stated = (
             dict(
                 zip(
@@ -419,7 +421,7 @@ async def run_search(
                     strict=True,
                 )
             )
-            if walks and len(paths) > 1
+            if walks and len(paths) > 1 and not stops
             else {}
         )
         for at, path in enumerate(paths):

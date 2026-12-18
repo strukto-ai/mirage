@@ -642,8 +642,9 @@ class InFlightStatRAM extends RAMVFS {
     this.counts[0] += 1
     this.counts[1] = Math.max(this.counts[1], this.counts[0])
     try {
-      // A task turn lets the other operand's stat reach its mount too.
-      await new Promise((resolve) => setTimeout(resolve, 0))
+      // Microtask turns, no timer: until the other operand's stat is under way
+      // too, or long past when it would be.
+      for (let turn = 0; turn < 1000 && this.counts[0] < 2; turn++) await Promise.resolve()
       return await super.stat(path)
     } finally {
       this.counts[0] -= 1
@@ -682,6 +683,30 @@ it('keeps the own stat of operands that share a path', async () => {
       '/a/f:needle\n/b/g:needle\n',
       'grep: /a/f/../f: Not a directory\n',
     ])
+  } finally {
+    await ws.close()
+  }
+})
+
+class StatRecordingRAM extends RAMVFS {
+  readonly asked: string[] = []
+
+  override stat(path: PathSpec): Promise<FileStat> {
+    this.asked.push(path.virtual)
+    return super.stat(path)
+  }
+}
+
+// Twin of test_a_quiet_search_across_mounts_asks_no_later_operand_ahead.
+it('asks no later operand ahead in a quiet search across mounts', async () => {
+  const later = new StatRecordingRAM()
+  const ws = new Workspace({ '/a': new RAMVFS(), '/b': later }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('echo needle > /a/f; mkdir /b/d; echo needle > /b/d/g')
+    later.asked.length = 0
+    const result = await ws.shell('grep -rq needle /a/f /b/d')
+    expect(result.exitCode).toBe(0)
+    expect(later.asked).toEqual([])
   } finally {
     await ws.close()
   }
