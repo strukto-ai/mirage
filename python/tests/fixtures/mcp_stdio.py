@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -41,15 +42,18 @@ app.run("stdio")
 class LocalMachine(MachineHandle, PipeTransportMixin):
     """A machine whose commands run on this host, each one's stdin and
     stdout held open; ``commands`` keeps what it was asked to run and
-    ``stopped`` counts the ones stopped."""
+    ``stopped`` counts the ones stopped. With ``stalls``, a stop never
+    returns once its command ends, as over an SSH channel whose peer
+    never closes it."""
 
     provider = "local"
 
-    def __init__(self, name: str = "box") -> None:
+    def __init__(self, name: str = "box", stalls: bool = False) -> None:
         super().__init__(name, {"captures": []})
         self.commands: list[str] = []
         self.stopped = 0
         self.connected = False
+        self.stalls = stalls
 
     async def connect(self) -> None:
         self.connected = True
@@ -66,6 +70,8 @@ class LocalMachine(MachineHandle, PipeTransportMixin):
         async def stop() -> None:
             await pipe.stop()
             self.stopped += 1
+            if self.stalls:
+                await asyncio.Event().wait()
 
         return replace(pipe, stop=stop)
 

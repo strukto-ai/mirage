@@ -314,7 +314,10 @@ def reply_cap(
 
 @asynccontextmanager
 async def stdio(
-    machine: PipeTransportMixin, command: str, shared: bool = False
+    machine: PipeTransportMixin,
+    command: str,
+    shared: bool = False,
+    deadline: float | None = None,
 ) -> AsyncIterator[
     tuple[
         MemoryObjectReceiveStream[SessionMessage | Exception],
@@ -325,13 +328,16 @@ async def stdio(
     message a line each way, each line held to ``MAX_REPLY`` bytes. Past
     that, every request still unanswered fails with ``REPLY_TOO_LARGE``
     and the transport ends. The command starts when the block opens and
-    stops when it ends, waited on for at most ``TIMEOUT``.
+    stops when it ends, waited on until ``deadline``, or for at most
+    ``TIMEOUT`` without one.
 
     Args:
         machine (PipeTransportMixin): the machine that runs it.
         command (str): the shell command that serves MCP.
         shared (bool): hold every line together to one ``MAX_REPLY``
             cap, as a listing's pages share one.
+        deadline (float | None): the loop time past which waiting for
+            the command to stop gives up.
     """
     pipe = await machine.open_pipe(command)
     received, read_stream = anyio.create_memory_object_stream[
@@ -399,10 +405,15 @@ async def stdio(
         try:
             yield read_stream, write_stream
         finally:
-            with anyio.move_on_after(TIMEOUT, shield=True) as bounded:
+            end = (
+                anyio.current_time() + TIMEOUT
+                if deadline is None
+                else deadline
+            )
+            with anyio.CancelScope(deadline=end, shield=True) as bounded:
                 await pipe.stop()
             if bounded.cancelled_caught:
-                logger.debug("MCP server did not stop within %s s", TIMEOUT)
+                logger.debug("MCP server did not stop in time")
             group.cancel_scope.cancel()
 
 
@@ -491,7 +502,7 @@ class MCPAccessor(Accessor):
             await self.machine.ensure_connected()
             line = "exec " + shell_join([command, *(self.config.args or [])])
             async with Client(
-                stdio(self.machine, line, shared),
+                stdio(self.machine, line, shared, deadline),
                 read_timeout_seconds=TIMEOUT,
                 mode="legacy",
             ) as client:

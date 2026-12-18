@@ -30,7 +30,8 @@ export const STDIO_SERVER = {
 /**
  * A machine whose commands run on this host, each one's stdin and stdout
  * held open; `commands` keeps what it was asked to run and `stopped` counts
- * the ones stopped.
+ * the ones stopped. With `stalls`, a stop never returns once its command
+ * ends, as over an SSH channel whose peer never closes it.
  */
 export class LocalMachine extends MachineHandle implements PipeTransport {
   static override readonly provider = 'local'
@@ -39,7 +40,10 @@ export class LocalMachine extends MachineHandle implements PipeTransport {
   stopped = 0
   connected = false
 
-  constructor(name = 'box') {
+  constructor(
+    name = 'box',
+    readonly stalls = false,
+  ) {
     super(name, { captures: [] })
   }
 
@@ -73,6 +77,7 @@ export class LocalMachine extends MachineHandle implements PipeTransport {
         child.kill()
         await exited
         this.stopped += 1
+        if (this.stalls) await new Promise<never>(() => undefined)
       },
     })
   }
