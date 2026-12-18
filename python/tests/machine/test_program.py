@@ -810,6 +810,27 @@ async def test_a_pipe_cancelled_while_it_starts_ends_its_group(
 
 
 @pytest.mark.asyncio
+async def test_a_cancelled_pipe_stop_still_ends_the_program(tmp_path):
+    pid_file = tmp_path / "pid"
+    pipe = await open_program_pipe(
+        "sh", ["-c", f"echo $$ > {shlex.quote(str(pid_file))}; exec sleep 30"]
+    )
+    started = await _wait_for_pid(pid_file)
+    try:
+        stopping = asyncio.create_task(pipe.stop())
+        await asyncio.sleep(0)
+        stopping.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await stopping
+        assert await _ended(started)
+    finally:
+        try:
+            os.kill(started, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+@pytest.mark.asyncio
 async def test_a_pipe_keeps_the_tail_of_its_stderr():
     pipe = await open_program_pipe(
         sys.executable,

@@ -1078,6 +1078,17 @@ def test_bad_tool_is_rejected_before_discovery(block):
         )
 
 
+def test_each_conversion_builds_its_own_machines():
+    config = load_config(
+        {
+            "mounts": {},
+            "machines": {"box": {"provider": "docker", "container": "box"}},
+        }
+    )
+    first = config.to_workspace_kwargs()["machines"]["box"]
+    assert config.to_workspace_kwargs()["machines"]["box"] is not first
+
+
 @pytest.mark.asyncio
 async def test_an_mcp_command_is_listed_on_the_machine_it_names(tmp_path):
     server = stdio_server(tmp_path)

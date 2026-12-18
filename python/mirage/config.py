@@ -1215,8 +1215,10 @@ class WorkspaceConfig(BaseModel):
             validate_sync_profile(name, profile, roots)
 
     def built_machines(self) -> dict[str, MachineHandle | Runtime[Any]]:
-        """The ``machines:`` block built once: a workspace's handles and
-        the ones its tools were discovered on are the same.
+        """The ``machines:`` block built once for the next workspace: its
+        tools are discovered on the handles it gets, and
+        ``to_workspace_kwargs`` hands them over, so a later conversion
+        builds its own.
 
         Raises:
             ValueError: an entry ``build_entry`` refuses.
@@ -1327,6 +1329,7 @@ class WorkspaceConfig(BaseModel):
             kwargs["owns_store"] = True
         if self.machines is not None:
             kwargs["machines"] = self.built_machines()
+            self._built = None
         if self.route_policy is not None:
             kwargs["route_policy"] = _load_program(self.route_policy)
         if self.profiles is not None:

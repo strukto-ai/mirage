@@ -1179,9 +1179,9 @@ async def open_program_pipe(
 
     The tail of what the helper says on stderr is kept for
     ``diagnostic``, so a mount that fails can say why. Stopping ends
-    the helper's input; one that has not closed 0.1 s later loses its
-    process group and our ends of its pipes, which output nobody read
-    would otherwise hold open.
+    the helper's input; one that has not closed 0.1 s later, or whose
+    stop is cancelled first, loses its process group and our ends of its
+    pipes, which output nobody read would otherwise hold open.
 
     Args:
         executable (str): the provider's program.
@@ -1236,6 +1236,9 @@ async def open_program_pipe(
             await asyncio.wait_for(child.wait(), 0.1)
         except TimeoutError:
             stop_tree(child, transport)
+        except asyncio.CancelledError:
+            stop_tree(child, transport)
+            raise
         await child.wait()
         draining.cancel()
         await asyncio.gather(draining, return_exceptions=True)

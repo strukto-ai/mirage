@@ -421,6 +421,48 @@ describe('a command a machine runs', () => {
       args: ['-c', flood],
       machine: 'box',
     })
+    const machine = new LocalMachine()
+    await expect(mcpSource(config, machine)).rejects.toThrow(REPLY_TOO_LARGE)
+    await vi.waitFor(() => {
+      expect(machine.stopped).toBe(1)
+    })
+  })
+
+  it('holds every line of a listing to one reply cap', async () => {
+    const half = `head -c ${String(MAX_REPLY / 2 + 1)} /dev/zero | tr '\\0' x; echo`
+    const config = parseConfigWithSchema(MCPConfig, {
+      command: '/bin/sh',
+      args: ['-c', `${half}; ${half}; cat >/dev/null`],
+      machine: 'box',
+    })
     await expect(mcpSource(config, new LocalMachine())).rejects.toThrow(REPLY_TOO_LARGE)
+  })
+
+  it('stops a command that opens past its deadline', async () => {
+    const machine = new LocalMachine()
+    const open = machine.openPipe.bind(machine)
+    let asked = (): void => undefined
+    const opening = new Promise<void>((resolve) => {
+      asked = resolve
+    })
+    let release = (): void => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    machine.openPipe = async (command) => {
+      asked()
+      await gate
+      return open(command)
+    }
+    const config = parseConfigWithSchema(MCPConfig, { ...STDIO_SERVER, machine: 'box' })
+    const deadline = new AbortController()
+    const connecting = new MCPAccessor(config, machine).connect(deadline.signal)
+    await opening
+    deadline.abort()
+    await expect(connecting).rejects.toThrow()
+    release()
+    await vi.waitFor(() => {
+      expect(machine.stopped).toBe(1)
+    })
   })
 })
