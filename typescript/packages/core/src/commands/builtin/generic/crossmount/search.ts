@@ -38,6 +38,8 @@ import { patternArg, compilePattern } from '../../grep_pattern.ts'
 import type { LineRegex } from '../../../../rs/regex.ts'
 import { dirAdmitted, excludedBy, fileAdmitted } from '../../grep_select.ts'
 import { isStdin } from '../../utils/stream.ts'
+import { OPERAND_CONCURRENCY } from '../../constants.ts'
+import { boundedMap } from '../../../../concurrency/limiter.ts'
 import { IncompatibleSearchGrammar } from '../../../errors.ts'
 import { specOf, type SearchName } from '../../../spec/builtins.ts'
 import { FlagView, flagOccurrences } from '../../../spec/flag_view.ts'
@@ -95,6 +97,36 @@ function admitGrep(
 /** Compose registered search handlers in operand order. Global walk modes
  * use its metadata walker, then delegate each selected file. Content
  * always stays with the registered handler. */
+/**
+ * Each operand's own stat, not following a link, asked together, by virtual
+ * path: the row, or the error the stat met. Mirrors Python's
+ * `_operand_stats`.
+ */
+async function operandStats(
+  paths: readonly PathSpec[],
+  dispatch: DispatchFn,
+): Promise<Map<string, FileStat | Error>> {
+  const answers = await boundedMap(
+    paths,
+    async (path): Promise<FileStat | Error> => {
+      try {
+        const [info] = await dispatch('stat', path, [], { nofollow: true })
+        return info as FileStat
+      } catch (err) {
+        if (!isFsError(err) || !(err instanceof Error)) throw err
+        return err
+      }
+    },
+    OPERAND_CONCURRENCY,
+  )
+  const stated = new Map<string, FileStat | Error>()
+  for (const [at, path] of paths.entries()) {
+    const answer = answers[at]
+    if (answer !== undefined) stated.set(path.virtual, answer)
+  }
+  return stated
+}
+
 export async function runSearch(
   request: SearchRequest,
   context: SearchContext,
@@ -276,14 +308,32 @@ export async function runSearch(
       return
     }
     const requiresFiles = context.requiresFileScopes
+    const walks = rg !== null || grep?.recursive === true
+    const origins = new Map(
+      paths.map((path) => [path.virtual, grep === null ? undefined : operandOrigin?.(path)]),
+    )
+    // The operands' own stats go out together, each mount's waited on beside
+    // the others', before the walks take them in order.
+    const stated =
+      walks && paths.length > 1
+        ? await operandStats(
+            paths.filter(
+              (path) =>
+                origins.get(path.virtual) === undefined &&
+                path.walkError === null &&
+                !isStdin(path),
+            ),
+            dispatch,
+          )
+        : new Map<string, FileStat | Error>()
     for (const path of paths) {
-      if ((rg === null && grep?.recursive !== true) || isStdin(path)) {
+      if (!walks || isStdin(path)) {
         yield { path, walked: false }
         continue
       }
       const top = files?.mountOf(path) ?? undefined
       const budget = new WalkBudget(path, mountView(files) ?? null)
-      const original = grep === null ? undefined : operandOrigin?.(path)
+      const original = origins.get(path.virtual)
       for await (const scope of ownedScopes(
         original ?? path,
         dispatch,
@@ -296,6 +346,7 @@ export async function runSearch(
         rg?.listFiles === true ? undefined : budget,
         linkNames,
         original === undefined ? undefined : path.virtual,
+        stated.get(path.virtual),
       )) {
         const target = scope.resolveHint ?? scope.path
         if (

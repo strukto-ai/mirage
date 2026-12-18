@@ -25,6 +25,7 @@ from dataclasses import dataclass, replace
 from functools import partial
 from typing import cast
 
+from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
 from mirage.commands.builtin.generic.crossmount.fanout.exit import (
     combined_exit,
 )
@@ -79,12 +80,14 @@ from mirage.commands.builtin.utils.links import (
     mount_view,
 )
 from mirage.commands.builtin.utils.output import format_records
+from mirage.commands.builtin.utils.stream import is_stdin
 from mirage.commands.builtin.utils.tree import WalkBudget
 from mirage.commands.errors import IncompatibleSearchGrammar
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.builtins import SearchName
 from mirage.commands.spec.flag_view import FlagBag, FlagView
 from mirage.commands.spec.types import FlagValue
+from mirage.concurrency.limiter import bounded_map
 from mirage.context.session_context import current_caller, with_caller
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.render import fs_error_line
@@ -135,6 +138,31 @@ def _admit_grep(
         and search_target_admitted(flags, path, info)
         and (excluded is None or not excluded(path.virtual))
     )
+
+
+async def _operand_stats(
+    paths: list[PathSpec], dispatch: DispatchFn
+) -> dict[str, FileStat | OSError]:
+    """Each operand's own stat, not following a link, asked together, by
+    virtual path: the row, or the error the stat met.
+
+    Args:
+        paths (list[PathSpec]): the operands.
+        dispatch (DispatchFn): the command's dispatcher.
+    """
+
+    async def stat_of(path: PathSpec) -> FileStat | OSError:
+        try:
+            info, _ = await dispatch("stat", path, nofollow=True)
+        except FS_ERRORS as exc:
+            return exc
+        return cast(FileStat, info)
+
+    answers = await bounded_map(paths, stat_of, OPERAND_CONCURRENCY)
+    return {
+        path.virtual: answer
+        for path, answer in zip(paths, answers, strict=True)
+    }
 
 
 async def run_search(
@@ -367,17 +395,36 @@ async def run_search(
                     yield scope
             return
         requires_files = context.requires_file_scopes
+        walks = rg is not None or (grep is not None and grep.recursive)
+        origins = {
+            path.virtual: operand_origin(path)
+            if grep is not None and operand_origin is not None
+            else None
+            for path in paths
+        }
+        # The operands' own stats go out together, each mount's waited on
+        # beside the others', before the walks take them in order.
+        stated = (
+            await _operand_stats(
+                [
+                    path
+                    for path in paths
+                    if origins[path.virtual] is None
+                    and path.walk_error is None
+                    and not is_stdin(path)
+                ],
+                dispatch,
+            )
+            if walks and len(paths) > 1
+            else {}
+        )
         for path in paths:
-            if rg is None and (grep is None or not grep.recursive):
+            if not walks:
                 yield OwnedScope(path)
                 continue
             top = None if vfs is None else vfs.mount_of(path)
             budget = WalkBudget(path, mounts)
-            original = (
-                operand_origin(path)
-                if grep is not None and operand_origin is not None
-                else None
-            )
+            original = origins[path.virtual]
             async with aclosing(
                 owned_scopes(
                     original or path,
@@ -393,6 +440,7 @@ async def run_search(
                     followed_root=path.virtual
                     if original is not None
                     else None,
+                    stat=stated.get(path.virtual),
                 )
             ) as owned:
                 async for scope in owned:
