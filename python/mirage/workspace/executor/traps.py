@@ -600,7 +600,10 @@ async def run_exit_trap(
     or after ``!``), which exits too; its commands answer ERR and RETURN
     afresh. A shell a signal ends (``fatal_signal``) starts ``$?`` at the
     status the signal found and ends with 128 plus it whatever the
-    action does, its process ended by it. A write of the action that
+    action does, its process ended by it. A shell its own write killed
+    (SIGPIPE) stays ended by that signal once the action has run, as
+    bash runs the action and dies of the signal, whatever programs the
+    action ran. A write of the action that
     meets a closed pipe ends the shell there with SIGPIPE (141), over
     any signal it was ending by; in a shell that ignores PIPE that write
     fails instead, and the action goes on. Hard
@@ -625,9 +628,19 @@ async def run_exit_trap(
     try:
         fatal = session.fatal_signal
         if fatal is None:
-            return await _run_exit_action(
+            process = _shell_process()
+            died = (
+                process.ended_on
+                if process is not None
+                and process.record.pid == session.process_id
+                else None
+            )
+            ended = await _run_exit_action(
                 execute_fn, session, status, status, stdin, call_stack, sink
             )
+            if process is not None and died is not None:
+                process.program_signaled(died)
+            return ended
         session.fatal_signal = None
         ended = await _run_exit_action(
             execute_fn,

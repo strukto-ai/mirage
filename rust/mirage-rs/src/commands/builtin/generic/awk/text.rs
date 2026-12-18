@@ -99,9 +99,7 @@ pub(super) fn split_assignment(operand: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
 /// caller's to add.
 pub(super) const COMPILE_FAILED: &[u8] = b"regular expression compile failed";
 
-/// mawk 1.3.4's reason for refusing `pattern`, from the engine's. mawk
-/// takes a few of what the engine refuses (an unmatched `)`, a trailing
-/// `\`) literally; those take the nearest reason it does give.
+/// mawk 1.3.4's reason for refusing `pattern`, from the engine's.
 fn refusal(pattern: &[u8], error: &str) -> &'static str {
     match error {
         UNMATCHED_OPEN => "missing ')'",

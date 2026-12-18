@@ -375,21 +375,23 @@ class _LeftBeforeTaking(JobConsole):
         await super().emit(channel, data)
 
 
+async def _writes_x(nd, _session, _stdin, _call_stack=None, **kwargs):
+    """A stage that writes `x` and exits 0."""
+    return (
+        b"x",
+        IOResult(exit_code=0),
+        ExecutionNode(command=nd.text, exit_code=0),
+    )
+
+
 @pytest.mark.asyncio
 async def test_a_reader_that_left_drops_what_the_last_stage_wrote():
     # The last stage wrote before the pipeline's reader left, which drops
     # it as a kernel pipe drops what its reader never read: the pipeline
     # ends with the stage's own status and its shell goes on. A line that
     # ended beneath the write ends the pipeline with it.
-    async def execute_node(nd, _session, _stdin, _call_stack=None, **kwargs):
-        return (
-            b"x",
-            IOResult(exit_code=0),
-            ExecutionNode(command=nd.text, exit_code=0),
-        )
-
     stdout, io, _ = await handle_pipe(
-        execute_node,
+        _writes_x,
         [FakeNode("a"), FakeNode("b")],
         [False],
         EvaluationContext(SessionState(session_id="t")),
@@ -399,7 +401,7 @@ async def test_a_reader_that_left_drops_what_the_last_stage_wrote():
     assert (stdout, io.exit_code) == (None, 0)
     with pytest.raises(LineEnded):
         await handle_pipe(
-            execute_node,
+            _writes_x,
             [FakeNode("a"), FakeNode("b")],
             [False],
             EvaluationContext(SessionState(session_id="t")),

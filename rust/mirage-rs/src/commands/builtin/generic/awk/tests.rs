@@ -1795,6 +1795,34 @@ fn a_bracket_holds_its_own_slash() {
 }
 
 #[test]
+fn an_unmatched_close_and_a_trailing_backslash_are_text() {
+    // mawk 1.3.4 20250131 reads both as themselves wherever a regex goes,
+    // so setting FS to one and then another refuses nothing.
+    assert_eq!(
+        run("BEGIN{FS=\"a)\"; FS=\",\"; print \"ran\"}", ""),
+        "ran\n"
+    );
+    assert_eq!(run("/a)/", "a)\nb\n"), "a)\n");
+    assert_eq!(
+        run("BEGIN{FS=\"a\\\\\"} {print $2}", "xa\\y\nab\n"),
+        "y\n\n"
+    );
+    assert_eq!(
+        run("{ if ($0 ~ \"a\\\\\") print \"m:\" $0 }", "xa\\y\nab\n"),
+        "m:xa\\y\n"
+    );
+    let run = run_config(
+        json!({"program": "{print $2}", "fs": ["a)"]}),
+        "xa)y\n",
+        &[],
+    );
+    assert_eq!(
+        (run.out.as_str(), run.err.as_str(), run.status),
+        ("y\n", "", 0)
+    );
+}
+
+#[test]
 fn a_bad_dynamic_regex_names_where_the_run_stood() {
     // A regex built at run time is compiled where it is used, and mawk's
     // refusal names the file and the records read so far.

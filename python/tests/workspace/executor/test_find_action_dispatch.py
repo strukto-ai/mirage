@@ -1417,6 +1417,10 @@ async def test_exec_runs_on_past_a_reader_that_stops() -> None:
             'trap "echo x" EXIT; exit 0',
             "find: 'bash' terminated by signal 13\nreached-c\n",
         ),
+        (
+            'trap "sleep 0" EXIT; echo second',
+            "find: 'bash' terminated by signal 13\nreached-c\n",
+        ),
     ],
 )
 async def test_exec_reports_a_signal_only_for_a_run_that_died_of_it(

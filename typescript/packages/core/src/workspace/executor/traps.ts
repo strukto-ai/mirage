@@ -519,8 +519,17 @@ export async function runExitTrap(
 ): Promise<IOResult | null> {
   try {
     const fatal = session.fatalSignal
-    if (fatal === null)
-      return await runExitAction(executeFn, session, status, status, stdin, callStack, sink)
+    if (fatal === null) {
+      // A shell its own write killed (SIGPIPE) stays ended by that signal
+      // once the action has run, as bash runs the action and dies of the
+      // signal, whatever programs the action ran.
+      const process = shellProcess()
+      const died =
+        process !== null && process.record.id.pid === session.processId ? process.endedOn : null
+      const ended = await runExitAction(executeFn, session, status, status, stdin, callStack, sink)
+      if (process !== null && died !== null) process.programSignaled(died)
+      return ended
+    }
     session.fatalSignal = null
     const ended = await runExitAction(
       executeFn,

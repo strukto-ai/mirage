@@ -319,6 +319,7 @@ describe('xargs reports a signal only for a child that died of it', () => {
     [secondChild('seq 100000 | cat; echo "b=$?" >&2'), 'y\n0 123 0\n', 'b=141\nreached-c\n'],
     [secondChild('exec seq 100000'), 'y\n0 125 0\n', XARGS_KILLED],
     [secondChild('trap "echo x" EXIT; exit 0'), 'y\n0 125 0\n', XARGS_KILLED],
+    [secondChild('trap "sleep 0" EXIT; echo second'), 'y\n0 125 0\n', XARGS_KILLED],
     [
       `printf '1\\n100000\\n3\\n' | xargs -n1 bash -c 'seq $0' | head -n1; echo "\${PIPESTATUS[*]}"`,
       '1\n0 125 0\n',

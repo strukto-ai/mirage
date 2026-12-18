@@ -534,30 +534,34 @@ class LeftBeforeTaking extends JobConsole {
 // stage's own status and its shell goes on. A line that ended beneath the
 // write ends the pipeline with it. Mirrors Python's
 // test_a_reader_that_left_drops_what_the_last_stage_wrote.
+/** A stage that writes `x` and exits 0. */
+const writesX: ExecuteNodeFn = (nd) =>
+  Promise.resolve([
+    encode('x'),
+    new IOResult({ exitCode: 0 }),
+    new ExecutionNode({ command: nd.text, exitCode: 0 }),
+  ])
+
+/** A two-stage pipeline of `writesX` into `sink`. */
+const pipeInto = (sink: JobConsole) =>
+  handlePipe(
+    writesX,
+    [node('a'), node('b')],
+    [false],
+    new EvaluationContext(new SessionState({ sessionId: 't' })),
+    null,
+    null,
+    undefined,
+    undefined,
+    null,
+    undefined,
+    sink,
+  )
+
 it('drops what the last stage wrote once its reader left', async () => {
-  const execute: ExecuteNodeFn = (nd) =>
-    Promise.resolve([
-      encode('x'),
-      new IOResult({ exitCode: 0 }),
-      new ExecutionNode({ command: nd.text, exitCode: 0 }),
-    ])
-  const run = (sink: JobConsole) =>
-    handlePipe(
-      execute,
-      [node('a'), node('b')],
-      [false],
-      new EvaluationContext(new SessionState({ sessionId: 't' })),
-      null,
-      null,
-      undefined,
-      undefined,
-      null,
-      undefined,
-      sink,
-    )
-  const [stdout, io] = await run(new LeftBeforeTaking(new PipeClosed()))
+  const [stdout, io] = await pipeInto(new LeftBeforeTaking(new PipeClosed()))
   expect([stdout, io.exitCode]).toEqual([null, 0])
-  await expect(run(new LeftBeforeTaking(new LineEnded()))).rejects.toBeInstanceOf(LineEnded)
+  await expect(pipeInto(new LeftBeforeTaking(new LineEnded()))).rejects.toBeInstanceOf(LineEnded)
 })
 
 const SEQ_FAILS = 'seq: write error: Broken pipe\n'
