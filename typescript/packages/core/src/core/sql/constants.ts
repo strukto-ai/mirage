@@ -244,11 +244,12 @@ export function childCountOf(count: number): string {
     WHERE parent_ino IN (${slots}) LIMIT ?) capped`
 }
 
-/** The folders a batch of folders holds directly, by inode. */
+/** The folders a batch of folders holds directly, by inode, no more than the
+ * last parameter. */
 export function foldersOf(count: number): string {
   const slots = Array<string>(count).fill('?').join(', ')
   return `SELECT d.ino FROM fs_dentry d JOIN fs_inode i ON i.ino = d.ino
-    WHERE d.parent_ino IN (${slots}) AND i.mode = ${String(DIR)}`
+    WHERE d.parent_ino IN (${slots}) AND i.mode = ${String(DIR)} LIMIT ?`
 }
 
 /** Direct children of a bounded batch of parents, with their inode rows. */

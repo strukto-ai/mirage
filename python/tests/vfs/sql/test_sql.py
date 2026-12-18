@@ -369,6 +369,26 @@ async def test_subtree_limit_declines_before_reading_rows(vfs: SqlVFS):
     ]
 
 
+# More folders than the count just named: the batch grew since it was
+# counted, so the subtree is declined rather than read past the count.
+@pytest.mark.asyncio
+async def test_subtree_that_grew_since_its_count_is_declined(vfs: SqlVFS):
+    await vfs.mkdir(at("/grown"))
+    await vfs.mkdir(at("/grown/a"))
+    await vfs.mkdir(at("/grown/b"))
+    query = vfs.accessor.query
+
+    async def undercounted(
+        sql: str, params: Sequence[SqlValue] = ()
+    ) -> list[SqlRow]:
+        if "SELECT COUNT(*) AS n FROM" in sql:
+            return [{"n": 1}]
+        return await query(sql, params)
+
+    with patch.object(vfs.accessor, "query", undercounted):
+        assert await vfs.read_tree(at("/grown"), limit=10) is None
+
+
 @pytest.mark.asyncio
 async def test_search_keeps_chunk_edge_matches_and_bom_files(vfs: SqlVFS):
     await vfs.mkdir(at("/src"))

@@ -253,10 +253,11 @@ def child_count_of(count: int) -> str:
 
 
 def folders_of(count: int) -> str:
-    """The folders a batch of folders holds directly, by inode."""
+    """The folders a batch of folders holds directly, by inode, no more
+    than the last parameter."""
     slots = ", ".join("?" for _ in range(count))
     return f"""SELECT d.ino FROM fs_dentry d JOIN fs_inode i ON i.ino = d.ino
-    WHERE d.parent_ino IN ({slots}) AND i.mode = {DIR}"""
+    WHERE d.parent_ino IN ({slots}) AND i.mode = {DIR} LIMIT ?"""
 
 
 def children_of(count: int) -> str:

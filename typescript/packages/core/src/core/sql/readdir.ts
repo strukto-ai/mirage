@@ -111,8 +111,9 @@ export async function tree(
 /**
  * Whether a folder holds more than `limit` entries below it. Each batch of
  * folders is counted, and only its folders are read, so a subtree the walk
- * goes on to list a level at a time is not read whole first. Mirrors
- * Python's `_exceeds`.
+ * goes on to list a level at a time is not read whole first. A batch holding
+ * more folders than the entries just counted grew since: that answers yes,
+ * so no more rows are read than were counted. Mirrors Python's `_exceeds`.
  */
 async function exceeds(accessor: SqlAccessor, root: Inode, limit: number): Promise<boolean> {
   const pending = [root.ino]
@@ -121,11 +122,12 @@ async function exceeds(accessor: SqlAccessor, root: Inode, limit: number): Promi
     const batch = pending.slice(start, start + 64)
     start += batch.length
     const [counted] = await accessor.query(childCountOf(batch.length), [...batch, limit - seen + 1])
-    seen += Number(counted?.n ?? 0)
+    const children = Number(counted?.n ?? 0)
+    seen += children
     if (seen > limit) return true
-    for (const row of await accessor.query(foldersOf(batch.length), batch)) {
-      pending.push(Number(row.ino))
-    }
+    const folders = await accessor.query(foldersOf(batch.length), [...batch, children + 1])
+    if (folders.length > children) return true
+    for (const row of folders) pending.push(Number(row.ino))
   }
   return false
 }
