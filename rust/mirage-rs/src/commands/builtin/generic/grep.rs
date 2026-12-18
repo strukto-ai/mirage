@@ -162,6 +162,9 @@ struct Scan {
     to: usize,
     /// The line being tested, when lines are tested one at a time.
     test: usize,
+    /// Where the gate's match starts in the line `test`, while its test
+    /// is paused.
+    gated: Option<usize>,
     matches: Option<Matches>,
 }
 
@@ -171,6 +174,7 @@ impl Scan {
             pos: 0,
             to,
             test: 0,
+            gated: None,
             matches: None,
         }
     }
@@ -873,42 +877,52 @@ impl Grep {
                     if self.budget == 0 {
                         return false;
                     }
-                    // The gate reads no further than the steps left allow, a
-                    // whole record at least, so a long run of records it
-                    // passes over still hands control back between calls.
-                    let limit = scan
-                        .test
-                        .saturating_add(usize::try_from(self.budget).unwrap_or(usize::MAX));
-                    let edge = if limit >= scan.to {
-                        scan.to
+                    let at = if let Some(at) = scan.gated.take() {
+                        at
                     } else {
-                        memrchr(term, &hay[scan.test..=limit]).map_or_else(
-                            || {
-                                scan.test
-                                    + memchr(term, &hay[scan.test..=scan.to])
-                                        .unwrap_or(scan.to - scan.test)
-                            },
-                            |line| scan.test + line,
-                        )
+                        // The gate reads no further than the steps left
+                        // allow, a whole record at least, so a long run of
+                        // records it passes over still hands control back
+                        // between calls.
+                        let limit = scan
+                            .test
+                            .saturating_add(usize::try_from(self.budget).unwrap_or(usize::MAX));
+                        let edge = if limit >= scan.to {
+                            scan.to
+                        } else {
+                            memrchr(term, &hay[scan.test..=limit]).map_or_else(
+                                || {
+                                    scan.test
+                                        + memchr(term, &hay[scan.test..=scan.to])
+                                            .unwrap_or(scan.to - scan.test)
+                                },
+                                |line| scan.test + line,
+                            )
+                        };
+                        // The records before the first the gate passes hold
+                        // no match, so none of them is tested on its own.
+                        let Some(at) = self.regex.passes(hay, scan.test, edge) else {
+                            self.spend(edge + 1 - scan.test);
+                            scan.test = edge + 1;
+                            continue;
+                        };
+                        let start = memrchr(term, &hay[scan.test..at])
+                            .map_or(scan.test, |line| scan.test + line + 1);
+                        self.spend(start - scan.test);
+                        scan.test = start;
+                        at
                     };
-                    // The records before the first the gate passes hold no
-                    // match, so none of them is tested on its own.
-                    let Some(at) = self.regex.passes(hay, scan.test, edge) else {
-                        self.spend(edge + 1 - scan.test);
-                        scan.test = edge + 1;
-                        continue;
-                    };
-                    let start = memrchr(term, &hay[scan.test..at])
-                        .map_or(scan.test, |line| scan.test + line + 1);
-                    self.spend(start - scan.test);
-                    scan.test = start;
+                    let start = scan.test;
                     let end =
                         start + memchr(term, &hay[start..=scan.to]).unwrap_or(scan.to - start);
                     match self
                         .regex
                         .matches_from(hay, start, at, end, &mut self.budget)
                     {
-                        Step::Paused => return false,
+                        Step::Paused => {
+                            scan.gated = Some(at);
+                            return false;
+                        }
                         Step::Done(true) => {
                             // The gate read the record up to its match.
                             self.spend(at - start);
@@ -1603,6 +1617,14 @@ mod tests {
     fn a_paused_search_resumes_where_it_stopped() {
         let config = r#"{"patterns":["(a|a)*\\1c"],"syntax":"extended","count":true}"#;
         let slow = format!("ac{}d\n", "a".repeat(17));
+        let (out, _, status) = grep(config, &[slow.as_bytes(), b"aac\nxaacx\nc\n"]);
+        assert_eq!((out.as_str(), status), ("2\n", 0));
+    }
+
+    #[test]
+    fn a_paused_line_resumes_at_its_gate_match() {
+        let config = r#"{"patterns":["(a|a)*\\1c"],"syntax":"extended","count":true}"#;
+        let slow = format!("{}ac{}d\n", "x".repeat(1000), "a".repeat(17));
         let (out, _, status) = grep(config, &[slow.as_bytes(), b"aac\nxaacx\nc\n"]);
         assert_eq!((out.as_str(), status), ("2\n", 0));
     }
