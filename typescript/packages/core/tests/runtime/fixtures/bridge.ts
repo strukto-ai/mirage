@@ -85,6 +85,10 @@ export function dispatchOver(bridge: BridgeDispatchFn): DispatchFn {
       case 'rename':
         out = await bridge('rename', p, undefined, (args[0] as PathSpec).virtual)
         break
+      // The bridge has no subtree read: a mount behind it answers none.
+      case 'read_tree':
+        out = null
+        break
       case 'symlink':
         out = await bridge('symlink', p, undefined, kwargs.target as string)
         break

@@ -215,6 +215,22 @@
             "stdout": "6\n6 Jello!\n",
             "stderr": ""
           }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); const fd = fs.openSync('/data/t.txt'); const v = Buffer.from('xab').subarray(1); try { fs.writeSync(1, v, -1, 1) } catch (e) { console.log(e.code, e.message) } try { fs.readSync(fd, v, -1, 0, 0) } catch (e) { console.log(e.code) }\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "ERR_OUT_OF_RANGE The value of \"offset\" is out of range. It must be >= 0 && <= 9007199254740991. Received -1\nERR_OUT_OF_RANGE\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); fs.mkdirSync('/data/one'); fs.writeFileSync('/data/one/f', 'x'); fs.mkdirSync('/data/e/one/f', { recursive: true }); fs.mkdirSync('/data/e/t.txt'); process.chdir('/data'); const fd = fs.openSync('t.txt'); const dir = fs.opendirSync('one'); process.chdir('/data/e'); console.log(fs.fstatSync(fd).isFile(), dir.readSync().isFile()); dir.closeSync(); fs.closeSync(fd)\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "true true\n",
+            "stderr": ""
+          }
         }
       ]
     },
@@ -331,6 +347,22 @@
           "expect": {
             "exit": 0,
             "stdout": "ERR_INVALID_ARG_VALUE The argument 'encoding' is invalid encoding. Received 'bogus'\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); const ev = []; const w = fs.createWriteStream('/data/w3.txt'); w.on('error', (e) => ev.push('error ' + e.message)); w.on('close', () => console.log(ev.join(' | '))); w.destroy(new Error('boom')); ev.push(String(w.write('x', (e) => ev.push('write ' + e.code))))\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "false | write ERR_STREAM_DESTROYED | error boom\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e \"const fs = require('fs'); const ev = []; const r = fs.createReadStream('/data/d.csv'); for (const n of ['open', 'ready', 'error', 'close']) r.on(n, (x) => ev.push(n === 'error' ? 'error ' + x.message : n)); r.on('close', () => console.log(ev.join(' '))); r.destroy(new Error('boom'))\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "open ready error boom close\n",
             "stderr": ""
           }
         }

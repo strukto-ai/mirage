@@ -60,8 +60,6 @@ function makeBridge(): {
       return Promise.resolve(undefined)
     }
     if (op === 'read') return Promise.resolve(files.get(path) ?? new Uint8Array())
-    // A mount that keeps no listings answers no subtree.
-    if (op === 'read_tree') return Promise.resolve(null)
     const prefix = path
     const entries: string[] = []
     const dirs = new Set<string>()
@@ -362,8 +360,7 @@ describe('PyodideRuntime writes', () => {
     )
     expect(new TextDecoder().decode(result.stderr)).toBe('')
     expect(result.exitCode).toBe(0)
-    const reads = new Set(['read', 'readdir', 'read_tree', 'stat'])
-    const mutations = calls.filter((c) => !reads.has(c.op))
+    const mutations = calls.filter((c) => c.op !== 'read' && c.op !== 'readdir' && c.op !== 'stat')
     expect(mutations).toEqual([
       { op: 'mkdir', path: '/ram/box' },
       { op: 'create', path: '/ram/box/f.txt' },

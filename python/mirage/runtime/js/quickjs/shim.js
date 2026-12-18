@@ -871,6 +871,7 @@
     e.code = 'ERR_INVALID_ARG_TYPE'
     throw raise(e)
   }
+  const OFFSET_BOUND = '>= 0 && <= ' + Number.MAX_SAFE_INTEGER
   function outOfRange(name, bound, received) {
     const e = new RangeError(
       'The value of "' + name + '" is out of range. It must be ' + bound + '. Received ' + received,
@@ -902,8 +903,8 @@
     const bytes = view(buffer)
     const from = offset === undefined || offset === null ? 0 : offset
     const size = length === undefined || length === null ? bytes.byteLength - from : length
+    if (from < 0) throw outOfRange('offset', OFFSET_BOUND, from)
     if (size === 0) return 0
-    if (from < 0) throw outOfRange('offset', '>= 0', from)
     if (size < 0) throw outOfRange('length', '>= 0', size)
     if (from + size > bytes.byteLength) {
       throw outOfRange('length', '<= ' + (bytes.byteLength - from), size)
@@ -927,6 +928,7 @@
       }
       from = offset === undefined || offset === null ? 0 : offset
       size = length === undefined || length === null ? bytes.byteLength - from : length
+      if (from < 0) throw outOfRange('offset', OFFSET_BOUND, from)
       if (from > bytes.byteLength) throw outOfRange('offset', '<= ' + bytes.byteLength, from)
       if (size > bytes.byteLength - from) {
         throw outOfRange('length', '<= ' + (bytes.byteLength - from), size)
@@ -1355,8 +1357,10 @@
       finished = true
       if (release !== undefined) release()
       if (!events.has('error') && !taken) throw e
-      events.emit('error', e)
-      events.emit('close')
+      afterOpen(() => {
+        events.emit('error', e)
+        events.emit('close')
+      })
     }
     // The next chunk as the encoding reads it, null once input has ended.
     const next = () => {
@@ -1636,10 +1640,14 @@
       queued = 0
       enders = []
     }
-    // batch is the writes a flush took that failed with it.
+    // batch is the writes a flush took that failed with it. A destroy with
+    // an error ends the stream at once and tears it down a turn later.
     const fail = (e, batch) => {
       if (done) return
       done = true
+      tearDown(e, batch)
+    }
+    const tearDown = (e, batch) => {
       if (batch !== undefined) queue = batch.concat(queue)
       // The failure is the one to report, as node's is: a close after it
       // that fails too gives way to it.
@@ -1747,9 +1755,9 @@
       },
       destroy(error) {
         if (!done) {
-          if (error) queueMicrotask(() => fail(error))
+          done = true
+          if (error) queueMicrotask(() => tearDown(error))
           else {
-            done = true
             conclude(destroyed('write'), destroyed('end'))
             close()
             os.setTimeout(() => afterOpen(() => events.emit('close')), 0)
