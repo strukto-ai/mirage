@@ -335,10 +335,12 @@ impl Engine {
 
     /// Whether the record `hay[from..to]` holds a match: the first pattern
     /// that matches answers, so a slow one need not run.
+    #[allow(clippy::too_many_arguments)]
     fn any(
         &mut self,
         hay: &[u8],
         from: usize,
+        at: usize,
         to: usize,
         utf8: bool,
         scratch: &mut Scratch,
@@ -356,7 +358,7 @@ impl Engine {
             None => 0,
         };
         for (index, program) in self.programs.iter().enumerate().skip(first) {
-            match program.find(hay, from, to, from, false, scratch, budget) {
+            match program.find(hay, from, to, at, false, scratch, budget) {
                 Step::Paused => {
                     self.resume = Some((index, None));
                     return Step::Paused;
@@ -577,15 +579,28 @@ impl Regex {
         to: usize,
         budget: &mut u64,
     ) -> Step<bool> {
+        self.matches_from(hay, from, from, to, budget)
+    }
+
+    /// Whether the one record `hay[from..to]` holds a match that starts at
+    /// or after `at`, where `passes` puts the first that can.
+    pub(crate) fn matches_from(
+        &mut self,
+        hay: &[u8],
+        from: usize,
+        at: usize,
+        to: usize,
+        budget: &mut u64,
+    ) -> Step<bool> {
         match &mut self.matcher {
             Matcher::Posix(posix) => {
                 let Engines {
                     select, scratch, ..
                 } = posix.as_mut();
-                select.any(hay, from, to, self.utf8, scratch, budget)
+                select.any(hay, from, at, to, self.utf8, scratch, budget)
             }
             Matcher::Perl(pcre) => {
-                match perl_extent(pcre, &mut self.exceeded, hay, from, from, to, budget) {
+                match perl_extent(pcre, &mut self.exceeded, hay, from, at, to, budget) {
                     Step::Done(found) => Step::Done(found.is_some()),
                     Step::Paused => Step::Paused,
                 }
@@ -826,7 +841,7 @@ mod tests {
     }
 
     #[test]
-    fn a_gate_passes_every_line_its_backtracked_pattern_matches() {
+    fn a_gated_search_answers_each_line_as_a_whole_search_does() {
         // A back-reference reads as a copy of its group, and under UTF-8
         // the word anchors and -w are left out; -x keeps its anchors.
         let lines = [
@@ -861,10 +876,11 @@ mod tests {
             for line in lines {
                 let hay = format!("{line}\n").into_bytes();
                 let to = hay.len() - 1;
-                if done(regex.matches(&hay, 0, to, &mut unlimited())) {
-                    let passed = regex.passes(&hay, 0, to);
-                    assert!(passed.is_some(), "{patterns:?} -{flags} {line:?}");
-                }
+                let whole = done(regex.matches(&hay, 0, to, &mut unlimited()));
+                let gated = regex
+                    .passes(&hay, 0, to)
+                    .is_some_and(|at| done(regex.matches_from(&hay, 0, at, to, &mut unlimited())));
+                assert_eq!(gated, whole, "{patterns:?} -{flags} {line:?}");
             }
         }
     }

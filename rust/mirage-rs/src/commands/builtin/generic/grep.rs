@@ -886,7 +886,10 @@ impl Grep {
                     scan.test = start;
                     let end =
                         start + memchr(term, &hay[start..=scan.to]).unwrap_or(scan.to - start);
-                    match self.regex.matches(hay, start, end, &mut self.budget) {
+                    match self
+                        .regex
+                        .matches_from(hay, start, at, end, &mut self.budget)
+                    {
                         Step::Paused => return false,
                         Step::Done(true) => break Some((start, end)),
                         Step::Done(false) if self.regex.exceeded() => {
@@ -1558,11 +1561,13 @@ mod tests {
 
     #[test]
     fn a_slow_search_hands_back_control_between_steps() {
-        let config = r#"{"patterns":["(a*)*\\1b"],"syntax":"extended"}"#;
+        // `ac` passes the gate, which reads `\1` as `(a|a)`; the run of
+        // `a`s after it is backtracked through.
+        let config = r#"{"patterns":["(a|a)*\\1c"],"syntax":"extended"}"#;
         let mut stream = open("grep", config.as_bytes()).expect("opens");
         stream.begin(br#"{"label":"in"}"#).expect("begins");
         let mut out = Vec::new();
-        let line = format!("{}!b\n", "a".repeat(60));
+        let line = format!("ac{}d\n", "a".repeat(60));
         stream.feed(line.as_bytes(), &mut out).expect("feeds");
         for _ in 0..3 {
             assert!(stream.busy());
@@ -1574,10 +1579,10 @@ mod tests {
 
     #[test]
     fn a_paused_search_resumes_where_it_stopped() {
-        let config = r#"{"patterns":["(a*)*\\1b"],"syntax":"extended","count":true}"#;
-        let slow = format!("{}!b\n", "a".repeat(17));
-        let (out, _, status) = grep(config, &[slow.as_bytes(), b"aab\nc\nb\n"]);
-        assert_eq!((out.as_str(), status), ("3\n", 0));
+        let config = r#"{"patterns":["(a|a)*\\1c"],"syntax":"extended","count":true}"#;
+        let slow = format!("ac{}d\n", "a".repeat(17));
+        let (out, _, status) = grep(config, &[slow.as_bytes(), b"aac\nxaacx\nc\n"]);
+        assert_eq!((out.as_str(), status), ("2\n", 0));
     }
 
     #[test]
