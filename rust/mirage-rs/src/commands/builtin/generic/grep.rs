@@ -909,7 +909,11 @@ impl Grep {
                         .matches_from(hay, start, at, end, &mut self.budget)
                     {
                         Step::Paused => return false,
-                        Step::Done(true) => break Some((start, end)),
+                        Step::Done(true) => {
+                            // The gate read the record up to its match.
+                            self.spend(at - start);
+                            break Some((start, end));
+                        }
                         Step::Done(false) if self.regex.exceeded() => {
                             self.give_up();
                             return true;
@@ -1623,6 +1627,29 @@ mod tests {
         }
         assert!(calls > 2, "200,000 bytes took {calls} calls");
         assert_eq!(out, b"0\n");
+    }
+
+    #[test]
+    fn lines_that_match_late_hand_back_control() {
+        let config = r#"{"patterns":["(a)\\1"],"syntax":"extended","count":true}"#;
+        let mut stream = open("grep", config.as_bytes()).expect("opens");
+        stream.begin(br#"{"label":"in"}"#).expect("begins");
+        let mut out = Vec::new();
+        let line = format!("{}aa\n", "x".repeat(1000));
+        stream
+            .feed(line.repeat(200).as_bytes(), &mut out)
+            .expect("feeds");
+        let mut calls = 1;
+        while stream.busy() {
+            stream.drain(&mut out).expect("drains");
+            calls += 1;
+        }
+        stream.finish(&mut out).expect("finishes");
+        while stream.busy() {
+            stream.drain(&mut out).expect("drains");
+        }
+        assert!(calls > 2, "200 lines of 1,003 bytes took {calls} calls");
+        assert_eq!(out, b"200\n");
     }
 
     #[test]
