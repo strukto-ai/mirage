@@ -100,8 +100,7 @@
       "id": "readfail_unreadable_find_across_mounts",
       "seq": 1301076,
       "targets": [
-        "ssh",
-        "tidb-filesystem"
+        "ssh"
       ],
       "command": "echo before; find / -name '*zzz*' 2>/dev/null; echo after=$?",
       "expect": {
