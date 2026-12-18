@@ -132,7 +132,9 @@ def test_codex_js_defers_declarations_to_the_live_catalog() -> None:
         "{name, description, inputSchema}",
     ):
         assert part in python
-    both = shared.code_execute_description(table, ("monty", "quickjs"), "codex")
+    both = shared.code_execute_description(
+        table, ("monty", "quickjs"), "codex"
+    )
     assert python in both
     for runtimes in (("monty",), ("monty", "quickjs")):
         said = shared.code_execute_description(table, runtimes, "claude_code")
