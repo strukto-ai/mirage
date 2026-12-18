@@ -192,7 +192,6 @@ export class Stage {
     )
   }
 
-  /** Stop holding `files`: they landed, or the unit dropped them. */
   /**
    * Note that a landing of the unit wrote `held`: a landing that fails after
    * it is not that file's failure. Mirrors Python's `Stage.note_landed`.
@@ -206,6 +205,7 @@ export class Stage {
     return this.landed_.has(virtual)
   }
 
+  /** Stop holding `files`: they landed, or the unit dropped them. */
   release(files: Iterable<StagedFile>): void {
     for (const held of files) {
       if (this.files_.get(held.path.virtual) === held) {

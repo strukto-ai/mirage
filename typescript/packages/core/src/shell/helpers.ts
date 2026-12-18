@@ -879,14 +879,6 @@ export function getFunctionName(node: TSNodeLike): string {
 }
 
 /**
- * Get function body commands: the compound_statement's children, or any
- * other compound command (`f() ( ... )`) as the one statement. The redirects
- * a definition carries, its own and those of a statement it is the body of
- * (`f() { ...; } >o 2>&1`), apply at every call, as bash's do, so then the
- * body is one statement: the group under them. Mirrors Python's
- * get_function_body.
- */
-/**
  * The redirects a function definition carries: its own, and those of a
  * statement it is the body of (`f() { ...; } >o 2>&1`, whose second
  * redirect the parser hangs on a redirected_statement around it).
@@ -969,6 +961,14 @@ export function parseFunction(source: string, parse: (source: string) => TSNodeL
   return body
 }
 
+/**
+ * Get function body commands: the compound_statement's children, or any
+ * other compound command (`f() ( ... )`) as the one statement. The redirects
+ * a definition carries, its own and those of a statement it is the body of
+ * (`f() { ...; } >o 2>&1`), apply at every call, as bash's do, so then the
+ * body is one statement: the group under them. Mirrors Python's
+ * get_function_body.
+ */
 export function getFunctionBody(node: TSNodeLike): TSNodeLike[] | null {
   const body =
     node.childForFieldName?.('body') ??

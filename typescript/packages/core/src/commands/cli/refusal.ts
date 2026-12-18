@@ -703,6 +703,26 @@ export function clapLeafRefusal(
   return null
 }
 
+/** A leaf's option refusal in commander's words. */
+export function commanderLeafRefusal(
+  argparseMessage: Uint8Array,
+  parsed: Pick<ParsedCommand, 'invalidOptions' | 'optionErrorKinds' | 'needsValueOptions'>,
+  spec: CommandSpec,
+): [Uint8Array, number, Uint8Array | null] {
+  const kind = parsed.optionErrorKinds[0]
+  const token = parsed.invalidOptions[0]
+  if ((kind === 'invalid' || kind === 'unexpected_value') && token !== undefined) {
+    const word = token.startsWith('-') ? token : `-${token}`
+    return [encodeText(unknownOption(word, [spec])), COMMANDER_EXIT, null]
+  }
+  const needy = parsed.needsValueOptions[0]
+  if (kind === 'needs_value' && needy !== undefined) {
+    const worded = missingValue(needy.startsWith('-') ? needy : `-${needy}`, spec)
+    if (worded !== null) return [encodeText(worded), COMMANDER_EXIT, null]
+  }
+  return [argparseMessage, COMMANDER_EXIT, null]
+}
+
 /**
  * The message and exit code a leaf answers a bad option with.
  *
@@ -729,26 +749,6 @@ export function clapLeafRefusal(
  * @returns the stderr, the exit code and the stdout, null when the refusal
  *   writes nothing there
  */
-/** A leaf's option refusal in commander's words. */
-export function commanderLeafRefusal(
-  argparseMessage: Uint8Array,
-  parsed: Pick<ParsedCommand, 'invalidOptions' | 'optionErrorKinds' | 'needsValueOptions'>,
-  spec: CommandSpec,
-): [Uint8Array, number, Uint8Array | null] {
-  const kind = parsed.optionErrorKinds[0]
-  const token = parsed.invalidOptions[0]
-  if ((kind === 'invalid' || kind === 'unexpected_value') && token !== undefined) {
-    const word = token.startsWith('-') ? token : `-${token}`
-    return [encodeText(unknownOption(word, [spec])), COMMANDER_EXIT, null]
-  }
-  const needy = parsed.needsValueOptions[0]
-  if (kind === 'needs_value' && needy !== undefined) {
-    const worded = missingValue(needy.startsWith('-') ? needy : `-${needy}`, spec)
-    if (worded !== null) return [encodeText(worded), COMMANDER_EXIT, null]
-  }
-  return [argparseMessage, COMMANDER_EXIT, null]
-}
-
 export function leafRefusal(
   style: UsageStyle,
   argparseMessage: Uint8Array,

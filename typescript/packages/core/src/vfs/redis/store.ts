@@ -120,13 +120,13 @@ export interface RedisStoreLike {
   delAttrs(path: string): Promise<void>
   listAttrs(): Promise<Record<string, Record<string, string>>>
   listModified(): Promise<Record<string, string>>
-  /** Drop every key of this mount. */
   /**
    * Write a whole snapshot in as few round trips as the transport allows:
    * node queues everything into one MULTI, the browser pipelines the side
    * keys under the REST request cap and sends each file's bytes on its own.
    */
   restore(state: RedisRestore): Promise<void>
+  /** Drop every key of this mount. */
   clear(): Promise<void>
   close(): Promise<void>
 }

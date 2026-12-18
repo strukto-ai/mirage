@@ -24,7 +24,6 @@ import {
   timeTestsFailing,
   treeDeletes,
   treeHasEmpty,
-  treeHasPrune,
   treeHasTime,
   treeReadsLink,
   treeReadsStat,
@@ -204,15 +203,18 @@ export function execdirRefusal(
 }
 
 /**
- * Whether a walk of these options can take a streamed subtree read
- * (`walkTree`): one no `-maxdepth`, `-L` or `-xdev` bounds, whose expression
- * reads no more than names, types and paths, so a listing's rows answer every
- * test, that deletes nothing as it goes, and that prunes nothing: a stream
- * lists a pruned folder whole before the names past it, where the listing
- * path never opens it (a `-prune` under `-depth` prunes nothing). Mirrors
- * Python's `_streams`.
+ * Whether a walk of these options that prunes nothing can take a streamed
+ * subtree read (`walkTree`): one no `-maxdepth`, `-L` or `-xdev` bounds, whose
+ * expression (their predicate tree) reads no more than names, types and
+ * paths, so a listing's rows answer every test, and that deletes nothing as
+ * it goes. Mirrors Python's `_streams`.
  */
-export function streams(options: FindArgs, follows: boolean, bounded: boolean): boolean {
+export function streams(
+  options: FindArgs,
+  expression: PredNode,
+  follows: boolean,
+  bounded: boolean,
+): boolean {
   if (follows || bounded || options.maxDepth != null) return false
   if (
     options.minSize != null ||
@@ -221,13 +223,11 @@ export function streams(options: FindArgs, follows: boolean, bounded: boolean): 
     options.mtimeMax != null
   )
     return false
-  const shape = argsToTree(options)
   return !(
-    treeHasEmpty(shape) ||
-    treeReadsStat(shape) ||
-    treeReadsLink(shape) ||
-    treeDeletes(shape) ||
-    (treeHasPrune(shape) && options.depthFirst !== true)
+    treeHasEmpty(expression) ||
+    treeReadsStat(expression) ||
+    treeReadsLink(expression) ||
+    treeDeletes(expression)
   )
 }
 

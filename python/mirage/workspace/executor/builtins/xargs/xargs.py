@@ -88,7 +88,6 @@ from mirage.workspace.executor.builtins.shared import (
 )
 from mirage.workspace.executor.builtins.types import BuiltinCall, Result
 from mirage.workspace.executor.fork import fork_command
-from mirage.workspace.executor.traps import ignored_signals
 from mirage.workspace.lookup.lookup import execs, shell_program
 from mirage.workspace.lookup.search import exec_failure, stat_by
 from mirage.workspace.mount.registry import MountRegistry
@@ -1046,8 +1045,9 @@ async def _drain_child(
     )
     if not broke:
         return False
-    if SIGPIPE in ignored_signals(session):
-        said, output.exit_code = broken_pipe(words, session)
+    broken = broken_pipe(words, session)
+    if broken is not None:
+        said, output.exit_code = broken
         output.stderr = await materialize(output.stderr) + said
         return False
     output.exit_code = SIGPIPE_STATUS

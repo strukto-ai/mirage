@@ -2504,16 +2504,12 @@ impl Machine {
     /// reader (`request::leaves_unread`); None while the host's answer is
     /// out. The host is asked once a file.
     fn leaves_unread(&mut self) -> Option<bool> {
-        match &self.io.unread {
-            Some((name, unread)) if *name == self.main_name => *unread,
-            _ => {
-                self.io.push(Request::Stat {
-                    path: self.main_name.clone(),
-                });
-                self.io.unread = Some((self.main_name.clone(), None));
-                None
-            }
+        if self.io.unread.asks(&self.main_name) {
+            self.io.push(Request::Stat {
+                path: self.main_name.clone(),
+            });
         }
+        self.io.unread.answer()
     }
 
     fn next_main(&mut self, work: &mut u64) -> Result<Option<bool>, Vec<u8>> {

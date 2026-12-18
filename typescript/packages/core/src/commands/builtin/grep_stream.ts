@@ -135,14 +135,6 @@ async function* drained(
 }
 
 /**
- * Run one input through the grep stream, yielding grep's output for it.
- * Each chunk the backend serves is cut into probe-sized blocks, every one a
- * block of the binary-file probe. A back-reference search that needs more
- * than one call's steps leaves the stream busy, and the rest runs a bounded
- * step per `drain`, so an abort lands between steps. Mirrors Python's
- * stream_input.
- */
-/**
  * What grep was fed past where -m leaves standard input, once it has reached
  * -m: GNU leaves standard input read from a file just past -m's last selected
  * line, so the next command reads on from there. Mirrors Python's
@@ -165,6 +157,14 @@ function pastPosition(
   return [block.slice(Math.min(positioned - fed, block.byteLength))]
 }
 
+/**
+ * Run one input through the grep stream, yielding grep's output for it.
+ * Each chunk the backend serves is cut into probe-sized blocks, every one a
+ * block of the binary-file probe. A back-reference search that needs more
+ * than one call's steps leaves the stream busy, and the rest runs a bounded
+ * step per `drain`, so an abort lands between steps. Mirrors Python's
+ * stream_input.
+ */
 export async function* streamInput(
   source: AsyncIterable<Uint8Array>,
   stream: OpenStream,

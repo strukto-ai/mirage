@@ -15,11 +15,6 @@
 import type { PipeWriter } from '../runtime/types.ts'
 
 /**
- * How a machine sees the workspace: `ssh` serves every prefix from the
- * host over SFTP, `fuse` leaves them to the machine's own mirage, and
- * `both` serves from the host what the machine does not mount itself.
- */
-/**
  * What a run's pid line says (`RUN_WRAPPER`): its program's pid and start in
  * clock ticks, null when the line gives none. Mirrors Python's `RunStatus`.
  */

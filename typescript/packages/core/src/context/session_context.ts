@@ -457,7 +457,6 @@ export function currentProcessId(): ProcessId | null {
   return process.record.id
 }
 
-/** Run `run` as the managed runner `process`. */
 /**
  * Run `fn` as a wrapper's program: the process it runs as, and everything it
  * starts, carries `traits`. Mirrors Python's `set_traits`.

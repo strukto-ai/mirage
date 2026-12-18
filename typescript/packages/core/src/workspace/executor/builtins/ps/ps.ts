@@ -253,17 +253,6 @@ function started(fact: string, info: Process, ctx: PsContext): string {
 }
 
 /**
- * One -o cell for a process. The owner columns print the calling session's
- * user and group, by name in the name columns and by number in the id
- * columns, as `id` does, and `-` for another session's runner, whose profile
- * this one cannot name. A runner of the calling session belongs to the
- * session `$$` leads; another session's to its own group. The machine column
- * names the machine a program runs on, `mirage` for a process that is
- * Mirage's own, and each pid column shows what the agent knows it by: a
- * program's pid on its machine. `branch` is what a forest draws before its
- * command.
- */
-/**
  * One usage column of a program a scan read; what procps prints for nothing
  * used where there is no reading, as for Mirage's own. Mirrors Python's
  * `_usage_cell`.
@@ -282,6 +271,17 @@ function usageCell(fact: string, usage: ProcessUsage | null): string {
   return days > 0 ? `${String(days)}-${clock}` : clock
 }
 
+/**
+ * One -o cell for a process. The owner columns print the calling session's
+ * user and group, by name in the name columns and by number in the id
+ * columns, as `id` does, and `-` for another session's runner, whose profile
+ * this one cannot name. A runner of the calling session belongs to the
+ * session `$$` leads; another session's to its own group. The machine column
+ * names the machine a program runs on, `mirage` for a process that is
+ * Mirage's own, and each pid column shows what the agent knows it by: a
+ * program's pid on its machine. `branch` is what a forest draws before its
+ * command.
+ */
 function psCell(key: string, info: Process, ctx: PsContext, branch: string): string {
   const fact = constants.COLUMNS[key]?.[3] ?? ''
   const fixed = constants.FIXED[fact]
@@ -329,11 +329,6 @@ function psCell(key: string, info: Process, ctx: PsContext, branch: string): str
   return branch + info.command
 }
 
-/**
- * The rows as procps draws a forest: each process under its parent,
- * siblings by pid, a process whose parent is not listed a root; each with
- * what goes before its command. Mirrors Python's `_forest`.
- */
 /**
  * The processes as bash runs them. A background pipeline's stages are its
  * shell's children, with nothing between them, and `ps` is a program of its
@@ -388,6 +383,11 @@ function wearing(info: Process, traits: ProcessTraits): Process {
   return { ...info, niceness: traits.niceness }
 }
 
+/**
+ * The rows as procps draws a forest: each process under its parent,
+ * siblings by pid, a process whose parent is not listed a root; each with
+ * what goes before its command. Mirrors Python's `_forest`.
+ */
 function forest(rows: readonly Process[]): [Process, string][] {
   const listed = new Set(rows.map((info) => info.id.pid))
   const children = new Map<number | null, Process[]>()

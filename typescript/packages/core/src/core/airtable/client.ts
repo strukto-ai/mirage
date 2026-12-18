@@ -151,14 +151,6 @@ export async function listTables(
   return asRows(asRow(data).tables)
 }
 
-/**
- * A table's records in the API's order, or a view's. Without a view
- * Airtable calls the order arbitrary; it is the order the table hands out,
- * stable between calls, and the only one a `maxRecords` prefix agrees with.
- * The table and the view are named by id or by name; `formula` is
- * `filterByFormula`, listing only the records it is true for; `maxRecords`
- * stops after that many records, both on the wire and in the collector.
- */
 /** A base's webhooks, each with `cursorForNextPayload`. Mirrors Python `list_webhooks`. */
 export async function listWebhooks(
   accessor: AirtableAccessor,
@@ -185,6 +177,14 @@ export async function webhookPayloads(
   return asRow(await get(accessor, `${path}/payloads`, params, baseId))
 }
 
+/**
+ * A table's records in the API's order, or a view's. Without a view
+ * Airtable calls the order arbitrary; it is the order the table hands out,
+ * stable between calls, and the only one a `maxRecords` prefix agrees with.
+ * The table and the view are named by id or by name; `formula` is
+ * `filterByFormula`, listing only the records it is true for; `maxRecords`
+ * stops after that many records, both on the wire and in the collector.
+ */
 export async function listRecords(
   accessor: AirtableAccessor,
   baseId: string,

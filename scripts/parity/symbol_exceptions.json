@@ -2273,6 +2273,11 @@
    "python_only": {
     "Unstated": "The sentinel for a default that states no JSON value: Python needs one because None is JSON's null, where TypeScript has undefined."
    }
+  },
+  "commands/builtin/generic/tail/types": {
+   "typescript_only": {
+    "FollowFlags": "The follow options as one interface, which TailFlags.following holds and the polling loop takes alone; Python's TailFlags holds them flat."
+   }
   }
  }
 }

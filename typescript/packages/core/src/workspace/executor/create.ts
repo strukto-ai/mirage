@@ -14,6 +14,7 @@
 
 import { chunks } from '../../io/cooperative.ts'
 import { followedTarget } from '../../commands/builtin/utils/paths.ts'
+import { regularSize } from '../../commands/builtin/utils/stream.ts'
 import { OpReport, type ByteSource, type OpenedStat } from '../../io/types.ts'
 import type { FileDescription } from '../../shell/descriptors.ts'
 import { DEFAULT_UMASK, getCurrentEvaluation } from '../../context/session_context.ts'
@@ -365,22 +366,14 @@ async function statOf(dispatch: DispatchFn, scope: PathSpec): Promise<FileStat |
 
 /** The length of the file a redirect opened, for a command that seeks past
  * what it does not read (`wc -c < f`, `tail < f`) as GNU's seeks by fstat's;
- * null to read the file through: anything but a regular file of known size;
- * one of size zero on a store that keeps permission bits, where a named
- * pipe stats as a file; one the file cache holds, whose read serves that
- * copy and not the one the stat describes; and one whose size moved since
- * the stat (a listing the index holds), checked against a stat asked of the
- * backend now, as `fileSize` checks a named operand. Mirrors Python's
- * _length_of. */
+ * null to read the file through: one its stat gives no size for
+ * (`regularSize`); one the file cache holds, whose read serves that copy and
+ * not the one the stat describes; and one whose size moved since the stat (a
+ * listing the index holds), checked against a stat asked of the backend now,
+ * as `fileSize` checks a named operand. Mirrors Python's _length_of. */
 async function lengthOf(dispatch: DispatchFn, scope: PathSpec): Promise<number | null> {
-  const found = await statOf(dispatch, scope)
-  if (
-    found?.type !== FileType.FILE ||
-    found.size === null ||
-    (found.mode !== null && found.size === 0)
-  ) {
-    return null
-  }
+  const size = regularSize(await statOf(dispatch, scope))
+  if (size === null) return null
   let now: unknown
   try {
     const [held] = await dispatch('read', scope, [], { filetype: null, warm: true })
@@ -391,7 +384,7 @@ async function lengthOf(dispatch: DispatchFn, scope: PathSpec): Promise<number |
     logger.debug?.(`redirect length check failed at ${scope.rawPath}: ${String(err)}`)
     return null
   }
-  return now instanceof FileStat && now.size === found.size ? found.size : null
+  return now instanceof FileStat && now.size === size ? size : null
 }
 
 /** What fstat answers for the file a `<` or `<>` has just opened: the

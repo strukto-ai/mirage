@@ -874,7 +874,6 @@ export class MountEntry {
     return this.vfs.readsRanges && !this.renders(getExtension(path))
   }
 
-  /** Whether the VFS declares the function `name` a write. */
   /**
    * Refuse a write the mount's mode no longer grants at any path. Admission
    * judged the mode before the call waited for the mount and for its write
@@ -1430,7 +1429,6 @@ export class MountEntry {
     return made
   }
 
-  /** The index key of this mount's root, which no listing names. */
   /**
    * Whether the VFS lists, so the mount keeps its listings as stats. Mirrors
    * Python's `_lists`.
@@ -1439,6 +1437,7 @@ export class MountEntry {
     return this.vfs.supports('readdir')
   }
 
+  /** The index key of this mount's root, which no listing names. */
   private get rootKey(): string {
     return rstripSlash(this.prefix) || '/'
   }
@@ -2340,13 +2339,6 @@ export class MountEntry {
     }
   }
 
-  /**
-   * Run `fn` with what a handler's backend calls read bound: the mode the
-   * command tier's mode guard holds each write to (its own region's mode),
-   * what the command tier's walk guard proves an operand's `.` and `..`
-   * with, the recorder's mount, the mount's cache manager and write context,
-   * and the snapshot revision pins. Mirrors Python's MountEntry._command_scope.
-   */
   /**
    * Run a handler with what its calls read from the context: the mount it
    * runs on, its cache manager, and the dispatcher's stat and link follow

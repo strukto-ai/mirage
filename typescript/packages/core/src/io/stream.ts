@@ -125,7 +125,6 @@ export async function discardIo(io: IOResult): Promise<void> {
   await discardStreams(io.stdout, io.stderr)
 }
 
-/** The streams one after another, `paced` if any of them is. Mirrors Python's async_chain. */
 /**
  * `source`, which passes `stream` on, with the flags `stream` carries
  * (`OutputStream.eager`, `paced`, `steady`), since it writes as what it passes
@@ -148,6 +147,7 @@ export function withFlagsOf(
   )
 }
 
+/** The streams one after another, `paced` if any of them is. Mirrors Python's async_chain. */
 export function asyncChain(streams: Iterable<ByteSource | null>): AsyncIterable<Uint8Array> {
   const sources = [...streams]
   async function* output(): AsyncGenerator<Uint8Array> {

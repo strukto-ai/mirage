@@ -2932,17 +2932,6 @@ export class Workspace {
   }
 
   /**
-   * The declared source instances, built once.
-   *
-   * Deferred rather than done in the constructor because building one
-   * reads its bootstrap pointers, and a dotenv file is I/O. The first
-   * line that fills pays for it; every later line reads the table.
-   * Resolution touches only the process env and dotenv files, never a
-   * remote store, so a failure here is a bad declaration and rightly
-   * fails every line, while an unreachable store still fails only the
-   * names that want it.
-   */
-  /**
    * The `secrets:` declarations this workspace was built with.
    *
    * Read by the paths that rebuild a workspace from state: a snapshot
@@ -2968,6 +2957,17 @@ export class Workspace {
     }
   }
 
+  /**
+   * The declared source instances, built once.
+   *
+   * Deferred rather than done in the constructor because building one
+   * reads its bootstrap pointers, and a dotenv file is I/O. The first
+   * line that fills pays for it; every later line reads the table.
+   * Resolution touches only the process env and dotenv files, never a
+   * remote store, so a failure here is a bad declaration and rightly
+   * fails every line, while an unreachable store still fails only the
+   * names that want it.
+   */
   private async secretSources(): Promise<Readonly<Record<string, ResolvedSource>>> {
     if (this.secretSourcesBuilt !== null) return this.secretSourcesBuilt
     // The in-flight resolution is cached, not just its result: two

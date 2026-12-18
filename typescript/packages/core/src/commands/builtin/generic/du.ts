@@ -721,22 +721,6 @@ export function separateTotal(entries: [string, number][], root: string): number
 }
 
 /**
- * Derive GNU's per-directory lines from a flat list of leaf files.
- *
- * Backends report only files, but GNU `du` prints a line per directory
- * carrying its recursive total (and, under `-a`, a line per file too). Every
- * directory between the operand and a leaf therefore accumulates that leaf's
- * size, and the result is emitted post-order: children before their parent,
- * siblings sorted by name. GNU walks in readdir order, which is unspecified,
- * so sorting is a deterministic choice within the same shape.
- *
- * With `-S`/`--separate-dirs` a directory only counts files that sit
- * directly in it: a leaf still forces every ancestor directory to appear
- * (possibly at size 0), but only the immediate parent gets its bytes.
- * The operand's own line is not included; the caller renders it with the
- * operand as typed.
- */
-/**
  * Every directory strictly under the operand that `rollup` gives a row: each
  * one above a leaf and each one a walk met, with the directories above it,
  * the namespace's own included. Mirrors Python's folders_under.
@@ -758,6 +742,22 @@ export function foldersUnder(
   return found
 }
 
+/**
+ * Derive GNU's per-directory lines from a flat list of leaf files.
+ *
+ * Backends report only files, but GNU `du` prints a line per directory
+ * carrying its recursive total (and, under `-a`, a line per file too). Every
+ * directory between the operand and a leaf therefore accumulates that leaf's
+ * size, and the result is emitted post-order: children before their parent,
+ * siblings sorted by name. GNU walks in readdir order, which is unspecified,
+ * so sorting is a deterministic choice within the same shape.
+ *
+ * With `-S`/`--separate-dirs` a directory only counts files that sit
+ * directly in it: a leaf still forces every ancestor directory to appear
+ * (possibly at size 0), but only the immediate parent gets its bytes.
+ * The operand's own line is not included; the caller renders it with the
+ * operand as typed.
+ */
 export function rollup(
   entries: [string, number][],
   root: string,

@@ -23,10 +23,10 @@ from mirage.commands.builtin.generic import (
     head,
     ls,
     sort,
-    tail,
     uniq,
     wc,
 )
+from mirage.commands.builtin.generic.tail import tail
 from mirage.commands.config import Context
 from mirage.commands.spec import (
     CommandSpec,

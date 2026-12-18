@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { headerAggregate } from '../../aggregators.ts'
-import { parseFlags, tailGeneric } from '../../generic/tail.ts'
+import { parseFlags, tailGeneric } from '../../generic/tail/tail.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'

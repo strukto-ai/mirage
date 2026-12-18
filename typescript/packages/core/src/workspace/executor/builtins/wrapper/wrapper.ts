@@ -31,16 +31,10 @@ import type { Runtime } from '../../../../runtime/base.ts'
 import type { RouteDecision } from '../../../../runtime/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import { Channel, type JobConsole } from '../../../../shell/console/index.ts'
-import {
-  CANNOT_EXECUTE_STATUS,
-  NOT_FOUND_STATUS,
-  SIGHUP,
-  SIGPIPE,
-} from '../../../../shell/constants.ts'
+import { CANNOT_EXECUTE_STATUS, NOT_FOUND_STATUS, SIGHUP } from '../../../../shell/constants.ts'
 import { shellJoin } from '../../../../shell/join.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
 import { brokenPipe } from '../../broken_pipe.ts'
-import { ignoredSignals } from '../../traps.ts'
 import {
   DEFAULT_NICENESS,
   LOWEST_PRIORITY,
@@ -56,10 +50,6 @@ import type { MountRegistry } from '../../../mount/registry.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { ExecutionNode } from '../../../types.ts'
 
-/**
- * Run the program a wrapper runs, as a program, its output handed over as it
- * runs. Mirrors Python's `_run_program`.
- */
 /**
  * Run a wrapper's program in Mirage, as the program it execs, its output
  * handed over as it runs: the process it runs as, and all it starts, carry
@@ -170,7 +160,7 @@ export async function handleWrapper(
     worn,
     warned,
     sink,
-    ignoredSignals(session).has(SIGPIPE) ? brokenPipe(program, session) : null,
+    brokenPipe(program, session),
   )
 }
 

@@ -118,7 +118,6 @@ export function inRepoBase(value: string): string {
   return parts.join('/')
 }
 
-/** Upload a workspace file or folder to a repository, as one commit. */
 /** Collect the upload's files, refusing a source that does not exist. */
 async function sourceFiles(
   vfs: Files,
@@ -157,6 +156,7 @@ function placed(
   }))
 }
 
+/** Upload a workspace file or folder to a repository, as one commit. */
 export async function uploadCmd(
   accessor: HfAccountAccessor,
   paths: PathSpec[],

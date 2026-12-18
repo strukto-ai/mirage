@@ -17,7 +17,10 @@ from collections.abc import Sequence
 
 from mirage.commands.spec.shell import SHELL_SPECS, parse_shell_options
 from mirage.shell.bytes import encode_text
+from mirage.shell.constants import SIGPIPE
 from mirage.workspace.executor.builtins.env.env import env_child
+from mirage.workspace.executor.builtins.shared import builtin_error
+from mirage.workspace.executor.traps import ignored_signals
 from mirage.workspace.lookup.constants import PROGRAM_WRAPPERS, read_wrapper
 from mirage.workspace.session import SessionState
 
@@ -192,7 +195,9 @@ def _tar_archive_out(args: Sequence[str]) -> bool:
     return create and archive == "-"
 
 
-def writer_words(words: Sequence[str], session: SessionState) -> Sequence[str]:
+def _writer_words(
+    words: Sequence[str], session: SessionState
+) -> Sequence[str]:
     """The words of the program that writes: the one ``env``, ``exec``,
     ``command``, ``timeout`` or a wrapper that execs its program runs, as
     each reads its words; ``words`` as they are for any other program.
@@ -240,17 +245,26 @@ def writer_words(words: Sequence[str], session: SessionState) -> Sequence[str]:
 
 
 def broken_pipe(
-    words: Sequence[str], session: SessionState
-) -> tuple[bytes, int]:
-    """What a program a closed pipe refused a write says on its stderr,
-    and the status it ends with, when its shell ignores SIGPIPE; behind
-    ``env``, ``timeout`` and the other wrappers, the program they run.
+    words: Sequence[str], session: SessionState, program: bool = True
+) -> tuple[bytes, int] | None:
+    """What a command a closed pipe refused a write says on its stderr,
+    and the status it ends with, where its shell ignores SIGPIPE: a
+    program in its own words (behind ``env``, ``timeout`` and the other
+    wrappers, the program they run), and a builtin or a function, whose
+    write is the shell's, as the shell, with 1. None where the shell
+    does not ignore it, as the signal ends the command first.
 
     Args:
         words (Sequence[str]): the command's words, argv[0] first.
         session (SessionState): the session it runs in.
+        program (bool): the command runs as a program; False for a
+            builtin or a function.
     """
-    words = writer_words(words, session)
+    if SIGPIPE not in ignored_signals(session):
+        return None
+    words = _writer_words(words, session)
+    if not program:
+        return builtin_error(words[0], "write error: Broken pipe"), 1
     name = posixpath.basename(words[0]) if words else ""
     args = words[1:]
     message, status = BROKEN_PIPE.get(name, (WRITE_ERROR, 1))

@@ -146,13 +146,8 @@ def make_readdir(driver: ObjectStoreDriver[A, C]) -> ReaddirFn[A]:
                 rows.append(FileStat(name=name, type=FileType.DIRECTORY))
             else:
                 rows.append(
-                    FileStat(
-                        name=name,
-                        size=sizes.get(key),
-                        modified=times.get(key) or None,
-                        fingerprint=prints.get(key),
-                        type=FileType.FILE,
-                        content=content_type_for_path(name),
+                    _file_row(
+                        name, sizes.get(key), times.get(key), prints.get(key)
                     )
                 )
         return DirListing(rows, partial=True) if cut else rows
@@ -187,6 +182,38 @@ async def read_tree(
             if limit is not None and len(rows) > limit:
                 return None
     return rows
+
+
+def _file_row(
+    name: str, size: int | None, modified: str | None, fingerprint: str | None
+) -> FileStat:
+    """A listed file's row: the size, time and fingerprint the listing
+    gives, and the content type its name implies.
+
+    Args:
+        name (str): the file's name.
+        size (int | None): its size; None when the listing has none.
+        modified (str | None): its ISO-8601 time; empty or None for none.
+        fingerprint (str | None): its content identity; None for none.
+    """
+    return FileStat(
+        name=name,
+        size=size,
+        modified=modified or None,
+        fingerprint=fingerprint,
+        type=FileType.FILE,
+        content=content_type_for_path(name),
+    )
+
+
+def _root_row(path: PathSpec) -> FileStat:
+    """The listed directory's own row, under ``""``: its name alone.
+
+    Args:
+        path (PathSpec): the directory.
+    """
+    name = path.mount_path.rstrip("/").rsplit("/", 1)[-1] or "/"
+    return FileStat(name=name, type=FileType.DIRECTORY)
 
 
 def make_tree(driver: ObjectStoreDriver[A, C]) -> TreeFn[A]:
@@ -242,13 +269,8 @@ def make_tree(driver: ObjectStoreDriver[A, C]) -> TreeFn[A]:
             if is_dir:
                 dirs.add(rel)
                 continue
-            found[rel] = FileStat(
-                name=parts[-1],
-                size=row.size,
-                modified=row.modified or None,
-                fingerprint=row.fingerprint,
-                type=FileType.FILE,
-                content=content_type_for_path(parts[-1]),
+            found[rel] = _file_row(
+                parts[-1], row.size, row.modified, row.fingerprint
             )
         if not dirs.isdisjoint(found):
             return None
@@ -256,10 +278,7 @@ def make_tree(driver: ObjectStoreDriver[A, C]) -> TreeFn[A]:
             found[rel] = FileStat(
                 name=rel.rsplit("/", 1)[-1], type=FileType.DIRECTORY
             )
-        found[""] = FileStat(
-            name=path.mount_path.rstrip("/").rsplit("/", 1)[-1] or "/",
-            type=FileType.DIRECTORY,
-        )
+        found[""] = _root_row(path)
         return found
 
     return tree
@@ -389,13 +408,11 @@ def make_walk(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
                     whole = False
                 else:
                     whole = whole and entry.size is not None
-                    row = FileStat(
-                        name=parts[-1],
-                        size=entry.size,
-                        modified=entry.modified or None,
-                        fingerprint=entry.fingerprint,
-                        type=FileType.FILE,
-                        content=content_type_for_path(parts[-1]),
+                    row = _file_row(
+                        parts[-1],
+                        entry.size,
+                        entry.modified,
+                        entry.fingerprint,
                     )
                     files[rel] = row
                     place(rel, row, False)
@@ -406,7 +423,6 @@ def make_walk(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
         if batch:
             yield batch
         if listed and whole:
-            name = path.mount_path.rstrip("/").rsplit("/", 1)[-1] or "/"
-            yield [("", FileStat(name=name, type=FileType.DIRECTORY))]
+            yield [("", _root_row(path))]
 
     return walk

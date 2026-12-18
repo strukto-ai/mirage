@@ -633,17 +633,6 @@ async function groupStarted(group: number): Promise<number[]> {
 }
 
 /**
- * Every process of the host programs' process groups, as `ps` lists them
- * now: each program leads a group of its own, and every member is tagged as
- * the Mirage process whose program leads it. A group led by a process that
- * started at another time (`HOST_START_SLACK_SECONDS`) is left out: the
- * program's pid went to another program. Rejects when the host has no `ps`.
- * Mirrors Python's `scan_host`.
- *
- * @param groups each program's pid, which is its group's, the tag of the
- *   Mirage process it is and when it started, in epoch seconds.
- */
-/**
  * A host process's use of the host, from `ps`'s `%cpu`, `%mem`, `rss`, `vsz`
  * and `time` columns. Mirrors Python's `_host_usage`.
  */
@@ -689,6 +678,17 @@ export async function hostResources(machine: string, cpu: boolean): Promise<Mach
   return darwin ? parseDarwinResources(stdout, machine) : parseResources(stdout, machine)
 }
 
+/**
+ * Every process of the host programs' process groups, as `ps` lists them
+ * now: each program leads a group of its own, and every member is tagged as
+ * the Mirage process whose program leads it. A group led by a process that
+ * started at another time (`HOST_START_SLACK_SECONDS`) is left out: the
+ * program's pid went to another program. Rejects when the host has no `ps`.
+ * Mirrors Python's `scan_host`.
+ *
+ * @param groups each program's pid, which is its group's, the tag of the
+ *   Mirage process it is and when it started, in epoch seconds.
+ */
 export async function scanHost(
   groups: ReadonlyMap<number, readonly [string, number]>,
 ): Promise<MachineProcess[]> {

@@ -243,12 +243,6 @@ export interface TransferPolicy {
 }
 
 /**
- * GNU's -i: ask on stderr before replacing a target and read one line of
- * stdin as the answer. Only a line starting with `y` or `Y` is yes (rpmatch
- * in the C locale); the end of input is no. A yes is recorded in `accepted`,
- * since it is no failure. Mirrors Python's prompter.
- */
-/**
  * What a copy carries from its source, set through the dispatcher from the
  * source's stat: what -p, -a and --preserve keep and, where no mode is kept,
  * the mode a new copy is made with. A file's attributes are set once its copy
@@ -745,6 +739,12 @@ export async function hardLinkRefused(
   return true
 }
 
+/**
+ * GNU's -i: ask on stderr before replacing a target and read one line of
+ * stdin as the answer. Only a line starting with `y` or `Y` is yes (rpmatch
+ * in the C locale); the end of input is no. A yes is recorded in `accepted`,
+ * since it is no failure. Mirrors Python's prompter.
+ */
 export function prompter(
   cmdName: string,
   stdin: ByteSource | null,

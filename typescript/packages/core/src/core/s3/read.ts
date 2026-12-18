@@ -245,16 +245,24 @@ function errorName(err: unknown): string {
 }
 
 /**
+ * The object's size a ranged answer names (`bytes 0-65535/8388608`), null for
+ * an answer that holds the whole object. Mirrors Python's `_total`.
+ */
+export function total(answer: { ContentRange?: string }): number | null {
+  const spelled = answer.ContentRange
+  if (spelled?.includes('/') !== true) return null
+  const size = spelled.slice(spelled.lastIndexOf('/') + 1)
+  return /^\d+$/.test(size) ? Number(size) : null
+}
+
+/**
  * The whole object's size from a ranged GET's response: the total in
  * `ContentRange`, or the body length when the store sent the whole object
  * (only possible if it fits in `LINE_WINDOW`). Null otherwise. Mirrors
  * Python's `_object_size`.
  */
 function objectSize(resp: { ContentRange?: string; ContentLength?: number }): number | null {
-  if (resp.ContentRange !== undefined && resp.ContentRange !== '') {
-    const total = resp.ContentRange.slice(resp.ContentRange.lastIndexOf('/') + 1)
-    return /^\d+$/.test(total) ? Number(total) : null
-  }
+  if (resp.ContentRange !== undefined && resp.ContentRange !== '') return total(resp)
   const size = resp.ContentLength ?? null
   return size !== null && size <= LINE_WINDOW ? size : null
 }

@@ -297,7 +297,6 @@ function ownServers(document: Doc, item: Doc, op: Doc, baseUrl: string | null): 
   return servers.some((server) => !isDoc(server) || !shared.has(textOf(server.url)))
 }
 
-/** A referenced path item, its operations left as written so only the selected ones are expanded. */
 /** A referenced path item, its chain of references followed and its operations left as written. */
 function pathItem(document: Doc, item: Doc, seen: readonly string[] = []): Doc {
   const ref = item.$ref

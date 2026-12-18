@@ -1520,12 +1520,13 @@ async def _apply_find_actions(
                     io.add_stderr(b"".join(parts))
             held.clear()
         finally:
-            if (
-                died
-                and session is not None
-                and SIGPIPE in ignored_signals(session)
-            ):
-                said, io.exit_code = broken_pipe(["find"], session)
+            broken = (
+                broken_pipe(["find"], session)
+                if died and session is not None
+                else None
+            )
+            if broken is not None:
+                said, io.exit_code = broken
                 io.add_stderr(said)
             elif died:
                 io.exit_code = SIGPIPE_STATUS

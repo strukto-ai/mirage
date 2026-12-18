@@ -770,11 +770,6 @@ export class MountRegistry {
   }
 
   /**
-   * One mount's configured cap for a command or op name. The lookup a
-   * command's output guard resolves with; tolerant of a prefix that matches
-   * no mount (unmounted between stamp and boundary) by answering null.
-   */
-  /**
    * Set the mount's `walkLimit`, which decides how its backend searches (its
    * own search API under a cap, every file without): the mount's `@all` entry,
    * else the workspace's, else the backend's default, a null one lifting the
@@ -1064,13 +1059,6 @@ export class MountRegistry {
   }
 
   /**
-   * How many leading words form a registered command name. Command names
-   * may span several words ("gws docs documents get"), git-style. A nested
-   * name resolves from anywhere its owning mount is reachable, so this
-   * scans every mount (mirroring mountForCommand) and returns the longest
-   * prefix any mount recognises, or 1 (bare first token) when none does.
-   */
-  /**
    * Whether some mount serves a command tree under `cmdName`, visible or not:
    * where none does, no invocation of the name walks one, whichever mount it
    * selects. Mirrors Python's serves_tree.
@@ -1080,6 +1068,13 @@ export class MountRegistry {
     return this.mountList.some((mount) => mount.cliFor(cmdName) !== null)
   }
 
+  /**
+   * How many leading words form a registered command name. Command names
+   * may span several words ("gws docs documents get"), git-style. A nested
+   * name resolves from anywhere its owning mount is reachable, so this
+   * scans every mount (mirroring mountForCommand) and returns the longest
+   * prefix any mount recognises, or 1 (bare first token) when none does.
+   */
   matchCommandPrefix(words: string[]): number {
     if (words.length === 0) return 0
     // An installed CLI head wins over any multiword mount command

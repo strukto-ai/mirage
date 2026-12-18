@@ -245,7 +245,6 @@ async function isDirty(ctx: Context, fl: FlagView): Promise<boolean> {
   return !same(await workEntries(repo, vfs, state), staged)
 }
 
-/** `git describe`: name a commit after the nearest tag. */
 /** Every description the line asks for. */
 async function describeAll(
   repo: Repo,
@@ -277,6 +276,7 @@ function mark(value: FlagValue | undefined, fallback: string): string {
   return typeof value === 'string' ? value : fallback
 }
 
+/** `git describe`: name a commit after the nearest tag. */
 export async function describe(
   _accessor: NOOPAccessor,
   _paths: PathSpec[],

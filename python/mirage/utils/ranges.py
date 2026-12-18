@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 
@@ -80,6 +81,31 @@ def slice_window(data: bytes, offset: int, size: int | None) -> bytes:
         size (int | None): how many bytes, or None for the rest.
     """
     return data[offset : None if size is None else offset + size]
+
+
+# A read taken a window at a time asks for a small first window, so a
+# reader that stops early (``head``, ``grep -q``) costs about what it read,
+# and as small a second, which is all a pipe's writer opens once its reader
+# left (it runs on through the pipe's room, about one window, and one pull
+# past it). Each next one is WINDOW_GROWTH times larger, so a whole read
+# costs a few more requests and no more bytes.
+FIRST_WINDOW = 64 * 1024
+WINDOW_GROWTH = 4
+
+
+def window_sizes(last: int) -> Iterator[int]:
+    """The sizes a read taken a window at a time asks for in turn:
+    ``FIRST_WINDOW`` twice, then each ``WINDOW_GROWTH`` times the one
+    before, up to ``last``.
+
+    Args:
+        last (int): the largest window.
+    """
+    size = FIRST_WINDOW
+    yield size
+    while True:
+        yield size
+        size = min(size * WINDOW_GROWTH, last)
 
 
 # HTTP 416, and the spellings the stores put on it. S3 and its clones

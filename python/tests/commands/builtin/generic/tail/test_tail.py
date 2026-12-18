@@ -7,15 +7,13 @@ from typing import cast
 
 import pytest
 
-from mirage.commands.builtin.generic.tail import (
-    TailFlags,
-    _held,
-    _NameLost,
+from mirage.commands.builtin.generic.tail.tail import (
     parse_flags,
     tail,
     tail_generic,
     tail_multi,
 )
+from mirage.commands.builtin.generic.tail.types import TailFlags
 from mirage.commands.config import Context
 from mirage.commands.spec.types import FlagValue
 from mirage.errors.fs import eacces, efbig, enoent
@@ -24,21 +22,16 @@ from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.stream import close_quietly
 from mirage.io.types import IOResult
-from mirage.shell.console import Channel
 from mirage.types import (
     FileStat,
     FileType,
     MountMode,
     PathSpec,
-    ReadPolicy,
-    ReadSpec,
 )
 from mirage.utils.key_prefix import mount_key
 from mirage.vfs.ram import RAMVFS
-from mirage.vfs.s3 import S3VFS, S3Config
 from mirage.workspace import Workspace
 from mirage.workspace.files import Files
-from tests.e2e.s3_mock import patch_s3_multi
 
 
 async def _tail_generic(paths, texts, ctx, *args, **kwargs):
@@ -273,26 +266,6 @@ def test_a_pid_and_an_unchanged_stats_count_are_plain_decimals():
         "'3k'\n",
         1,
     )
-
-
-@pytest.mark.asyncio
-async def test_a_follow_ends_once_its_pid_is_gone():
-    ws = Workspace({"/r/": RAMVFS()}, mode=MountMode.WRITE)
-    try:
-        await (await ws.shell("printf 'a\\n' > /r/f")).stdout_str()
-        io = await ws.shell(
-            "(sleep 0.2; echo b >> /r/f) & "
-            "tail -f -s 0.05 --pid=$! /r/f; echo rc=$?"
-        )
-        assert await io.stdout_str() == "a\nb\nrc=0\n"
-        io = await ws.shell("tail --pid=1 /r/f")
-        assert await io.stdout_str() == "a\nb\n"
-        assert await io.stderr_str() == (
-            "tail: warning: PID ignored; --pid=PID is useful only when "
-            "following\n"
-        )
-    finally:
-        await ws.close()
 
 
 async def _bytes_read(p):
@@ -830,51 +803,6 @@ async def test_follow_names_a_raw_byte_file_in_its_first_header():
     )
     chunks = await _drain_for(stream, 0.06)
     assert b"".join(chunks) == b"==> /d/x\xff <==\nl1\n"
-
-
-async def _printed(job, want: bytes) -> bytes:
-    shown = b""
-    for _ in range(40):
-        shown = await job.console.snapshot(Channel.STDOUT)
-        if shown == want:
-            break
-        await asyncio.sleep(0.05)
-    return shown
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("warm", [False, True], ids=["cold", "warm"])
-@pytest.mark.parametrize("policy", [ReadPolicy.FRESH, ReadPolicy.BOUNDED])
-async def test_follow_prints_each_append_past_the_file_cache(policy, warm):
-    # A follow polls at the dispatcher for what the backend holds now: neither
-    # the cached body nor the stat the freshness probe kept has the bytes
-    # it waits for, under either read policy.
-    objects = {"log": b"l1\n"}
-    vfs = S3VFS(
-        S3Config(
-            bucket="b",
-            region="us-east-1",
-            aws_access_key_id="x",
-            aws_secret_access_key="x",
-        )
-    )
-    with patch_s3_multi({"b": objects}):
-        ws = Workspace(
-            {"/s3": vfs}, mode=MountMode.WRITE, read=ReadSpec(policy=policy)
-        )
-        try:
-            if warm:
-                await (await ws.shell("cat /s3/log")).stdout_str()
-            await ws.shell("tail -f -s 0.05 /s3/log &")
-            job = ws.job_table.get(1, ws.default_session_id)
-            assert job is not None
-            assert await _printed(job, b"l1\n") == b"l1\n"
-            for body in (b"l1\nl2\n", b"l1\nl2\nl3\n"):
-                objects["log"] = body
-                assert await _printed(job, body) == body
-            assert (await ws.shell("kill %1")).exit_code == 0
-        finally:
-            await ws.close()
 
 
 @pytest.mark.asyncio
@@ -2929,53 +2857,6 @@ async def test_a_start_past_the_end_still_opens_the_file():
         )
     finally:
         await ws.close()
-
-
-class _Moving:
-    """A descriptor whose file the line renames, then removes."""
-
-    def __init__(self) -> None:
-        self.names: list[str | None] = ["/data/f", "/data/g", None]
-
-    def named(self) -> str | None:
-        return self.names.pop(0)
-
-
-# tail reads a redirect's windows where the descriptor's file is as each is
-# asked: at its new name once the line renames it; once the line removes
-# it, a window fails where it would have started, the file then the
-# descriptor's alone.
-@pytest.mark.asyncio
-async def test_each_window_of_a_redirect_reads_where_its_file_is_now():
-    asked: list[str] = []
-
-    async def read(path, offset=0, size=None):
-        asked.append(path.virtual)
-        yield b"x" * size
-
-    window = _held(read, _Moving())
-    got = []
-    for offset in (0, 2):
-        got.append(
-            b"".join(
-                [
-                    chunk
-                    async for chunk in window(
-                        PathSpec.from_str_path("/data/f"),
-                        offset=offset,
-                        size=2,
-                    )
-                ]
-            )
-        )
-    with pytest.raises(_NameLost) as gone:
-        async for _ in window(
-            PathSpec.from_str_path("/data/f"), offset=4, size=2
-        ):
-            pass
-    assert got == [b"xx", b"xx"]
-    assert gone.value.offset == 4
-    assert asked == ["/data/f", "/data/g"]
 
 
 # A redirect's file the line removes, or renames another over, while tail

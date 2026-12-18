@@ -172,7 +172,6 @@ async function* chunksOf(handle: FileHandle): AsyncGenerator<Uint8Array> {
   }
 }
 
-/** A fresh directory under the system temp dir, for staging a restore. */
 /**
  * Where blob `name` is staged under `staging`, its directory made; a name
  * landing outside it, as written or through a link, is refused.
@@ -194,6 +193,7 @@ export async function stagedPath(staging: string, name: string): Promise<string>
   return real
 }
 
+/** A fresh directory under the system temp dir, for staging a restore. */
 export async function makeStagingDir(): Promise<string> {
   const modName = 'node:os'
   const os = (await import(/* @vite-ignore */ modName)) as { tmpdir(): string }

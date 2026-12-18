@@ -61,7 +61,6 @@ from mirage.shell.constants import (
     FD_STDIN,
     FD_STDOUT,
     OUTPUT_ONLY_BUILTINS,
-    SIGPIPE,
     SIGPIPE_STATUS,
 )
 from mirage.shell.descriptors import (
@@ -88,10 +87,7 @@ from mirage.utils.abort import MirageAbortError
 from mirage.utils.path import ends_at_dot, owner_prefix
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.background import drained, pump
-from mirage.workspace.executor.broken_pipe import (
-    broken_pipe,
-    writer_words,
-)
+from mirage.workspace.executor.broken_pipe import broken_pipe
 from mirage.workspace.executor.builtins import _to_scope
 from mirage.workspace.executor.builtins.exec import (
     descriptor_name,
@@ -106,7 +102,6 @@ from mirage.workspace.executor.builtins.exec.constants import (
     TO_STDIN,
     TO_STDOUT,
 )
-from mirage.workspace.executor.builtins.shared import builtin_error
 from mirage.workspace.executor.control import (
     Unwinding,
     carried,
@@ -124,7 +119,6 @@ from mirage.workspace.executor.statement import (
     answer_closed,
     write_error_line,
 )
-from mirage.workspace.executor.traps import ignored_signals
 from mirage.workspace.mount.registry import DEV_PREFIX
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.session.shell_dirs import tilde_homes
@@ -1851,27 +1845,19 @@ async def _handle_redirect(
                 # status (`broken_pipe`). A writer that answers the closed
                 # pipe itself (``tee -p``, xargs, whose commands are the
                 # ones that die) ends with its own answer.
-                ignored = SIGPIPE in ignored_signals(session)
+                broken = (
+                    broken_pipe((name, *args), session, forked)
+                    if name
+                    else None
+                )
                 if result is not None and await answer_closed(
                     result[1], recorder.emit
                 ):
                     io = result[1]
                     await pump(recorder, Channel.STDERR, io.stderr)
                     io.stderr = None
-                elif forked and not ignored:
-                    io = IOResult(exit_code=SIGPIPE_STATUS)
-                elif name and ignored:
-                    stderr, status = (
-                        broken_pipe((name, *args), session)
-                        if forked
-                        else (
-                            builtin_error(
-                                writer_words((name, *args), session)[0],
-                                "write error: Broken pipe",
-                            ),
-                            1,
-                        )
-                    )
+                elif broken is not None:
+                    stderr, status = broken
                     try:
                         if stderr:
                             await recorder.emit(Channel.STDERR, stderr)

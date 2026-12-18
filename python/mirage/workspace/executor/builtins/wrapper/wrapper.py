@@ -35,12 +35,11 @@ from mirage.io.types import ByteSource
 from mirage.runtime.types import RouteDecision, RuntimeIdentity
 from mirage.shell.bytes import encode_text
 from mirage.shell.console import Channel, JobConsole
-from mirage.shell.constants import NOT_FOUND_STATUS, SIGHUP, SIGPIPE
+from mirage.shell.constants import NOT_FOUND_STATUS, SIGHUP
 from mirage.shell.join import shell_join
 from mirage.view.types import StatPath
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.executor.broken_pipe import broken_pipe
-from mirage.workspace.executor.traps import ignored_signals
 from mirage.workspace.expand.types import ExecuteFn
 from mirage.workspace.lookup.constants import (
     DEFAULT_NICENESS,
@@ -201,9 +200,7 @@ async def handle_wrapper(
         traits,
         warned,
         sink,
-        broken_pipe(args[answer.runs_from :], session)
-        if SIGPIPE in ignored_signals(session)
-        else None,
+        broken_pipe(args[answer.runs_from :], session),
     )
 
 

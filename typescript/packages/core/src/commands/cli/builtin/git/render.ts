@@ -226,7 +226,6 @@ export function trackingLines(upstream: Upstream, aheadBehind = true): string[] 
   ]
 }
 
-/** The whole of `--short` / `--porcelain` output. */
 /**
  * The entries as short status shows them: a gitlink whose repository only
  * has changes of its own reads `m`, or `?` for untracked content alone,
@@ -240,6 +239,7 @@ export function gitlinkLetters(rows: readonly StatusEntry[]): StatusEntry[] {
   })
 }
 
+/** The whole of `--short` / `--porcelain` output. */
 export function shortFormat(
   rows: readonly StatusEntry[],
   header: string | null,

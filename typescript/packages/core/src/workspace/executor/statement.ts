@@ -367,13 +367,6 @@ export async function failedRead(
 }
 
 /**
- * Exit status of an assignment-only statement.
- *
- * Bash: an assignment statement exits 0 unless expanding it ran
- * command substitutions, in which case the status of the last
- * substitution performed becomes the statement's own.
- */
-/**
  * What the shell's fd 0 is bound to: the descriptor `exec <` opened, and
  * the input an `exec` that left it unreadable gives (`exec <&-`). A construct takes
  * this as it starts, so `statementStdin` can tell an `exec` made inside
@@ -411,6 +404,13 @@ export function statementStdin(
   return session.execStdin ?? stdin
 }
 
+/**
+ * Exit status of an assignment-only statement.
+ *
+ * Bash: an assignment statement exits 0 unless expanding it ran
+ * command substitutions, in which case the status of the last
+ * substitution performed becomes the statement's own.
+ */
 export function assignmentStatus(frame: ExecutionFrame, seqBefore: number): number {
   if (frame.cmdsubSeq !== seqBefore) return frame.cmdsubStatus
   return 0

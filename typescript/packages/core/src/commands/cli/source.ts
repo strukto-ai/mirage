@@ -91,11 +91,6 @@ export function inputsNote(strings: readonly string[] = []): string {
 }
 
 /**
- * A schema with its local `$ref` chain followed, its own keys beside the ref
- * kept over the target's; null for a ref outside the schema, to nothing, or
- * around a cycle.
- */
-/**
  * A ref's target with the keys written beside the ref: their `properties`,
  * `required` and `allOf` joined with the target's (a property both declare
  * kept as `allOf` of the two), any other key kept over the target's.

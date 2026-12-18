@@ -71,7 +71,6 @@ import type { NamespaceLinks } from '../../../../view/types.ts'
 import { pump } from '../../background.ts'
 import { brokenPipe } from '../../broken_pipe.ts'
 import { forkCommand } from '../../fork.ts'
-import { ignoredSignals } from '../../traps.ts'
 import { readScriptBytes } from '../script/script.ts'
 import { EXEC_BYTES, STANDARD_WIDTH, UNUSED_BYTES } from '../constants.ts'
 import { absPath, environmentBytes } from '../shared.ts'
@@ -1024,8 +1023,9 @@ async function drainChild(
   }
   broke = pipe.closedReader && (broke || (output.exitCode === SIGPIPE_STATUS && pipe.refused))
   if (!broke) return false
-  if (ignoredSignals(session).has(SIGPIPE)) {
-    const [said, status] = brokenPipe(words, session)
+  const broken = brokenPipe(words, session)
+  if (broken !== null) {
+    const [said, status] = broken
     output.stderr = concat([await materialize(output.stderr), said])
     output.exitCode = status
     return false

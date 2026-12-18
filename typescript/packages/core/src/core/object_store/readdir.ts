@@ -133,15 +133,7 @@ export function makeReaddir<A extends Accessor, C>(driver: ObjectStoreDriver<A, 
       // so there is no mtime or size to record. A name that is a key and a
       // prefix both lists as the directory, as a walk enters it.
       if (dirKeys.has(key)) return new FileStat({ name, type: FileType.DIRECTORY })
-      const modified = times.get(key) ?? ''
-      return new FileStat({
-        name,
-        size: sizes.get(key) ?? null,
-        modified: modified !== '' ? modified : null,
-        fingerprint: prints.get(key) ?? null,
-        type: FileType.FILE,
-        content: contentTypeForPath(name),
-      })
+      return fileRow(name, sizes.get(key) ?? null, times.get(key), prints.get(key) ?? null)
     })
     return cut ? new DirListing({ entries: rows, partial: true }) : rows
   }
@@ -171,6 +163,37 @@ export async function readTree<A extends Accessor, C>(
     await close()
   }
   return entries
+}
+
+/**
+ * A listed file's row: the size, time and fingerprint the listing gives, and
+ * the content type its name implies; an empty time is none. Mirrors Python's
+ * `_file_row`.
+ */
+function fileRow(
+  name: string,
+  size: number | null,
+  modified: string | undefined,
+  fingerprint: string | null,
+): FileStat {
+  return new FileStat({
+    name,
+    size,
+    modified: modified !== undefined && modified !== '' ? modified : null,
+    fingerprint,
+    type: FileType.FILE,
+    content: contentTypeForPath(name),
+  })
+}
+
+/** The listed directory's own row, under `''`: its name alone. Mirrors
+ * Python's `_root_row`. */
+function rootRow(path: PathSpec): FileStat {
+  const own = rstripSlash(path.mountPath)
+  return new FileStat({
+    name: own.slice(own.lastIndexOf('/') + 1) || '/',
+    type: FileType.DIRECTORY,
+  })
 }
 
 /**
@@ -204,17 +227,14 @@ export function makeTree<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>)
         dirs.add(rel)
         continue
       }
-      const name = parts[parts.length - 1] ?? rel
       found.set(
         rel,
-        new FileStat({
-          name,
-          size: row.size ?? null,
-          modified: row.modified !== undefined && row.modified !== '' ? row.modified : null,
-          fingerprint: row.fingerprint ?? null,
-          type: FileType.FILE,
-          content: contentTypeForPath(name),
-        }),
+        fileRow(
+          parts[parts.length - 1] ?? rel,
+          row.size ?? null,
+          row.modified,
+          row.fingerprint ?? null,
+        ),
       )
     }
     for (const rel of dirs) {
@@ -224,11 +244,7 @@ export function makeTree<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>)
         new FileStat({ name: rel.slice(rel.lastIndexOf('/') + 1), type: FileType.DIRECTORY }),
       )
     }
-    const own = rstripSlash(path.mountPath)
-    found.set(
-      '',
-      new FileStat({ name: own.slice(own.lastIndexOf('/') + 1) || '/', type: FileType.DIRECTORY }),
-    )
+    found.set('', rootRow(path))
     return found
   }
 }
@@ -363,15 +379,12 @@ export function makeWalk<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>)
         else if (dirs.has(rel)) whole = false
         else {
           whole &&= entry.size !== undefined
-          const name = parts[parts.length - 1] ?? rel
-          const row = new FileStat({
-            name,
-            size: entry.size ?? null,
-            modified: entry.modified !== undefined && entry.modified !== '' ? entry.modified : null,
-            fingerprint: entry.fingerprint ?? null,
-            type: FileType.FILE,
-            content: contentTypeForPath(name),
-          })
+          const row = fileRow(
+            parts[parts.length - 1] ?? rel,
+            entry.size ?? null,
+            entry.modified,
+            entry.fingerprint ?? null,
+          )
           files.set(rel, row)
           place(rel, row, false)
         }
@@ -383,10 +396,6 @@ export function makeWalk<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>)
     }
     const batch = settled(null)
     if (batch.length > 0) yield batch
-    if (listed && whole) {
-      const own = rstripSlash(path.mountPath)
-      const name = own.slice(own.lastIndexOf('/') + 1) || '/'
-      yield [['', new FileStat({ name, type: FileType.DIRECTORY })]]
-    }
+    if (listed && whole) yield [['', rootRow(path)]]
   }
 }

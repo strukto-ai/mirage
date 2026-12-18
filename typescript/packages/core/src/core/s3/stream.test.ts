@@ -19,7 +19,7 @@ import { S3Accessor } from '../../accessor/s3.ts'
 import type { S3Config } from '../../vfs/s3/config.ts'
 import { materialize } from '../../io/types.ts'
 import { PathSpec } from '../../types.ts'
-import { FIRST_WINDOW } from './constants.ts'
+import { FIRST_WINDOW } from '../../utils/ranges.ts'
 import { readRange, readStream } from './stream.ts'
 
 // The SDK client a test stands in, or null for the real one.

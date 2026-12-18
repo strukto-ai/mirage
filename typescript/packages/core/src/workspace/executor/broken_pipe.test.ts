@@ -14,6 +14,7 @@
 
 import { expect, it } from 'vitest'
 import { decodeText } from '../../shell/bytes.ts'
+import { SIGPIPE } from '../../shell/constants.ts'
 import { SessionState } from '../session/session.ts'
 import { brokenPipe } from './broken_pipe.ts'
 
@@ -74,6 +75,8 @@ it.each<[string[], string, number]>([
     1,
   ],
 ])('names its failed write in its own words: %j', (words, said, status) => {
-  const [stderr, code] = brokenPipe(words, new SessionState({ sessionId: 'test' }))
-  expect([decodeText(stderr), code]).toEqual([said, status])
+  const session = new SessionState({ sessionId: 'test' })
+  session.signalTraps.set(SIGPIPE, '')
+  const answer = brokenPipe(words, session)
+  expect(answer === null ? null : [decodeText(answer[0]), answer[1]]).toEqual([said, status])
 })

@@ -37,7 +37,6 @@ export function causes(error: unknown): string[] {
   return [String(error)]
 }
 
-/** A tool's answer as text: text blocks as they are, others as compact JSON. */
 /** Base64 text as bytes, ASCII whitespace and missing padding allowed; null for text that is not base64. */
 function decoded(data: string): Uint8Array | null {
   const plain = data.replace(/[\t\n\f\r ]/g, '')

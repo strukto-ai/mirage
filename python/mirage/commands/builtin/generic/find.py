@@ -305,17 +305,21 @@ def execdir_refusal(
     return None
 
 
-def _streams(args: find_types.FindArgs, follows: bool, bounded: bool) -> bool:
-    """Whether a walk of these options can take a streamed subtree read
-    (``walk_tree``): one no ``-maxdepth``, ``-L`` or ``-xdev`` bounds, whose
-    expression reads no more than names, types and paths, so a listing's
-    rows answer every test, that deletes nothing as it goes, and that
-    prunes nothing: a stream lists a pruned folder whole before the names
-    past it, where the listing path never opens it (a ``-prune`` under
-    ``-depth`` prunes nothing).
+def _streams(
+    args: find_types.FindArgs,
+    expression: find_types.PredNode,
+    follows: bool,
+    bounded: bool,
+) -> bool:
+    """Whether a walk of these options that prunes nothing can take a
+    streamed subtree read (``walk_tree``): one no ``-maxdepth``, ``-L`` or
+    ``-xdev`` bounds, whose expression reads no more than names, types and
+    paths, so a listing's rows answer every test, and that deletes
+    nothing as it goes.
 
     Args:
-        args (find_types.FindArgs): the parsed expression.
+        args (find_types.FindArgs): the parsed options.
+        expression (find_types.PredNode): their predicate tree.
         follows (bool): ``-L``.
         bounded (bool): ``-xdev`` or ``-mount``.
     """
@@ -331,13 +335,11 @@ def _streams(args: find_types.FindArgs, follows: bool, bounded: bool) -> bool:
         )
     ):
         return False
-    shape = find_eval.args_to_tree(args)
     return not (
-        find_eval.tree_has_empty(shape)
-        or find_eval.tree_reads_stat(shape)
-        or find_eval.tree_reads_link(shape)
-        or find_eval.tree_deletes(shape)
-        or (find_eval.tree_has_prune(shape) and not args.depth_first)
+        find_eval.tree_has_empty(expression)
+        or find_eval.tree_reads_stat(expression)
+        or find_eval.tree_reads_link(expression)
+        or find_eval.tree_deletes(expression)
     )
 
 
@@ -412,8 +414,9 @@ async def find_generic(
         and not find_eval.tree_has_empty(expression)
     )
     # A walk that prunes reads a level at a time, as GNU's lists each
-    # folder it enters: a whole subtree read would list the folders it
-    # prunes, which it never opens.
+    # folder it enters: a whole or streamed subtree read would list the
+    # folders it prunes, which it never opens (a ``-prune`` under
+    # ``-depth`` prunes nothing).
     prunes = find_eval.tree_has_prune(expression) and not args.depth_first
     shared = (
         None
@@ -425,8 +428,10 @@ async def find_generic(
             whole and args.maxdepth is None and not prunes,
         )
     )
-    streams = walk_tree is not None and _streams(
-        args, bool(parsed.follow), bounded
+    streams = (
+        walk_tree is not None
+        and not prunes
+        and _streams(args, expression, bool(parsed.follow), bounded)
     )
     records: list[PathRecord] = []
     io = IOResult(records=records)

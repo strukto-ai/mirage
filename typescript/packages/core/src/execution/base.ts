@@ -83,11 +83,6 @@ export abstract class ExecutionStore {
    */
   abstract delete(sessionId: string, expectedGeneration: number): Promise<boolean>
 
-  /**
-   * The console stream a job list names. Every call for one name reaches
-   * the same stream, so the job's daemon writes it and any other daemon
-   * reads or ends it.
-   */
   /** The sessions whose job list the store keeps, sorted. */
   abstract sessions(): Promise<string[]>
 
@@ -110,6 +105,11 @@ export abstract class ExecutionStore {
   /** The process records the store keeps, by pid; a session's when named. */
   abstract findProcesses(sessionId?: string): Promise<Process[]>
 
+  /**
+   * The console stream a job list names. Every call for one name reaches
+   * the same stream, so the job's daemon writes it and any other daemon
+   * reads or ends it.
+   */
   abstract console(name: string): ConsoleStore
 
   /**

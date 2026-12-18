@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::task::Poll;
 
-use crate::request::{Opening, Reply, Request, WriteMode, bytes, leaves_unread};
+use crate::request::{Opening, Reply, Request, WriteMode, bytes};
 use crate::utils::regex::posix::{Posix, Spans, Walk};
 use crate::utils::regex::{STEPS, Step};
 
@@ -2106,9 +2106,7 @@ impl Machine {
         if let Request::Stat { .. } = request {
             // Only a stop asks (`Feed::leaves_unread`): a host that cannot
             // say leaves the input to be read through.
-            if let Some((index, _)) = self.feed.unread {
-                self.feed.unread = Some((index, Some(leaves_unread(&reply))));
-            }
+            self.feed.unread.take(&reply);
             return Ok(());
         }
         if let Some(fatal) = &reply.fatal {

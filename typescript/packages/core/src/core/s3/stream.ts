@@ -18,7 +18,7 @@ import { materialize } from '../../io/types.ts'
 import { recordStream, revisionFor } from '../../observe/context.ts'
 import { VFSName, type PathSpec } from '../../types.ts'
 import type { S3Accessor } from '../../accessor/s3.ts'
-import { rangeHeader } from '../../utils/ranges.ts'
+import { isUnsatisfiableRange, rangeHeader, windowSizes } from '../../utils/ranges.ts'
 import { getLogger } from '../../utils/log.ts'
 import {
   createS3Client,
@@ -28,8 +28,8 @@ import {
   loadS3Module,
   s3Key,
 } from './client.ts'
-import { FIRST_WINDOW, LAST_WINDOW, PREFETCH_WINDOW, WINDOW_GROWTH } from './constants.ts'
-import { fpRevFromS3Response, read } from './read.ts'
+import { LAST_WINDOW, PREFETCH_WINDOW } from './constants.ts'
+import { fpRevFromS3Response, read, total } from './read.ts'
 import { eacces, enoent, fsError } from '../../errors/fs.ts'
 
 const DEFAULT_CHUNK_SIZE = 8192
@@ -37,22 +37,11 @@ const DEFAULT_CHUNK_SIZE = 8192
 const logger = getLogger('mirage.core.s3.stream')
 
 /**
- * The object's size a ranged answer names (`bytes 0-65535/8388608`), null for
- * an answer that holds the whole object. Mirrors Python's `_total`.
- */
-/**
  * Whether an answer to a ranged GET holds the whole object: a 200, which a
  * server that ignores Range sends. Mirrors Python's `_whole`.
  */
 function whole(answer: { $metadata?: { httpStatusCode?: number } }): boolean {
   return answer.$metadata?.httpStatusCode === 200
-}
-
-function total(answer: { ContentRange?: string }): number | null {
-  const spelled = answer.ContentRange
-  if (spelled?.includes('/') !== true) return null
-  const size = spelled.slice(spelled.lastIndexOf('/') + 1)
-  return /^\d+$/.test(size) ? Number(size) : null
 }
 
 /**
@@ -70,16 +59,6 @@ function declared(answer: { ContentRange?: string }): number | null {
  */
 function unsized(answer: { ContentRange?: string }): boolean {
   return answer.ContentRange?.trim().endsWith('/*') === true
-}
-
-/**
- * Whether a ranged GET was refused for asking past the end, as an empty
- * object answers any range (416). Mirrors Python's `_unsatisfiable`.
- */
-function unsatisfiable(err: unknown): boolean {
-  if (err === null || typeof err !== 'object') return false
-  const e = err as { name?: string; $metadata?: { httpStatusCode?: number } }
-  return e.name === 'InvalidRange' || e.$metadata?.httpStatusCode === 416
 }
 
 /**
@@ -111,11 +90,11 @@ async function letGo(ahead: Promise<{ Body?: unknown }>, abort: AbortController)
 /**
  * An S3 object's bytes, a window at a time.
  *
- * The object is asked for in ranged GETs, FIRST_WINDOW twice and each next
- * one WINDOW_GROWTH times larger up to LAST_WINDOW, so a reader that stops
- * early (`head`, `grep -q`, `file`) costs about what it read rather than all
- * a whole-object GET had sent by the time it let go, and a whole read costs a
- * few more requests and no more bytes. From PREFETCH_WINDOW on, the next
+ * The object is asked for in ranged GETs of the sizes `windowSizes` gives, up
+ * to LAST_WINDOW, so a reader that stops early (`head`, `grep -q`, `file`)
+ * costs about what it read rather than all a whole-object GET had sent by the
+ * time it let go, and a whole read costs a few more requests and no more
+ * bytes. From PREFETCH_WINDOW on, the next
  * window is asked for once half of this one is read, so a reader that stops in
  * the first half of a window leaves the next unasked. Every window after the
  * first names the first one's ETag (or the pinned version), so the windows are
@@ -168,15 +147,17 @@ export async function* readStream(
       signal === undefined ? undefined : { abortSignal: signal },
     )
 
+  const sizes = windowSizes(LAST_WINDOW)
+  let length = sizes.next().value
   let ahead: Promise<GetAnswer> | null = null
   let abortAhead = new AbortController()
   try {
     let answer: GetAnswer
     try {
       try {
-        answer = await ask(ranged ? 0 : null, FIRST_WINDOW)
+        answer = await ask(ranged ? 0 : null, length)
       } catch (err) {
-        if (!unsatisfiable(err)) throw err
+        if (!isUnsatisfiableRange(err)) throw err
         answer = await ask(null, 0)
       }
     } catch (err) {
@@ -207,12 +188,11 @@ export async function* readStream(
       }
     }
     let at = 0
-    let length = FIRST_WINDOW
     for (;;) {
       // A later answer may name the size an earlier one did not.
       size ??= total(answer)
       const known = size
-      const grown = at === 0 ? length : Math.min(length * WINDOW_GROWTH, LAST_WINDOW)
+      const grown = sizes.next().value
       let following = at + length
       const more = known !== null && following < known
       const wholeObject = whole(answer)
@@ -256,7 +236,7 @@ export async function* readStream(
         try {
           answer = await window(following, grown)
         } catch (err) {
-          if (!unsatisfiable(err)) throw err
+          if (!isUnsatisfiableRange(err)) throw err
           logger.debug?.(`s3 window past the end of ${virtual}: ${String(err)}`)
           break
         }

@@ -370,21 +370,6 @@ export function compileSpec(spec: CommandSpec): CompiledSpec {
 }
 
 /**
- * getopt_long prefix matching for a long spelling.
- *
- * An exact declared spelling always wins (GNU: `--binary` never trips
- * over `--binary-files`); otherwise the candidates are every declared
- * long the typed spelling prefixes. Two declared options are two options,
- * so a prefix of both is ambiguous (`ls --re` is `--reverse` or
- * `--recursive`), unless `synonyms` (from LONG_SYNONYMS) names them one
- * option under two names, the way glibc treats several table entries
- * sharing one `val` (`grep --colo` resolves despite `--color`/`--colour`
- * being separate entries); then the prefix resolves to the first. The
- * result length tells the caller everything: 0 unknown, 1 match, 2+
- * ambiguous (every matching spelling in declaration order, the order GNU
- * lists possibilities, synonyms included like GNU's own listing).
- */
-/**
  * git's parse-options resolution of one long option against the program's own
  * table, which lists each option in git's `--[no-]` notation.
  *
@@ -478,6 +463,21 @@ export function expandTableLong(
   return listed.length === 1 ? [first[1]] : listed
 }
 
+/**
+ * getopt_long prefix matching for a long spelling.
+ *
+ * An exact declared spelling always wins (GNU: `--binary` never trips
+ * over `--binary-files`); otherwise the candidates are every declared
+ * long the typed spelling prefixes. Two declared options are two options,
+ * so a prefix of both is ambiguous (`ls --re` is `--reverse` or
+ * `--recursive`), unless `synonyms` (from LONG_SYNONYMS) names them one
+ * option under two names, the way glibc treats several table entries
+ * sharing one `val` (`grep --colo` resolves despite `--color`/`--colour`
+ * being separate entries); then the prefix resolves to the first. The
+ * result length tells the caller everything: 0 unknown, 1 match, 2+
+ * ambiguous (every matching spelling in declaration order, the order GNU
+ * lists possibilities, synonyms included like GNU's own listing).
+ */
 export function expandLong(
   cs: CompiledSpec,
   spelling: string,

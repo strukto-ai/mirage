@@ -39,7 +39,7 @@ import { applyBarrier, BarrierPolicy } from '../../shell/barrier.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import { CallStack } from '../../shell/call_stack.ts'
 import { Channel, type JobConsole } from '../../shell/console/index.ts'
-import { SIGPIPE, SIGPIPE_STATUS } from '../../shell/constants.ts'
+import { SIGPIPE_STATUS } from '../../shell/constants.ts'
 import { ArithError, ExitSignal, PipeClosed, ReadonlyVariableError } from '../../shell/errors.ts'
 import {
   commandRedirects,
@@ -76,8 +76,8 @@ import { LineHandle } from '../../execution/line/handle.ts'
 import { aliasMark, aliasView } from '../executor/builtins/alias/index.ts'
 import { installExecRedirects } from '../executor/builtins/exec/index.ts'
 import { handleTest, handleUnset } from '../executor/builtins/index.ts'
-import { brokenPipe, writerWords } from '../executor/broken_pipe.ts'
-import { builtinError, fail, isValidName, result } from '../executor/builtins/shared.ts'
+import { brokenPipe } from '../executor/broken_pipe.ts'
+import { fail, isValidName, result } from '../executor/builtins/shared.ts'
 import type { ExecuteNodeOpts } from '../executor/command/types.ts'
 import { type ExecuteNodeDeps, withOpts } from '../executor/deps.ts'
 import {
@@ -105,7 +105,7 @@ import {
   recordStatus,
   redirectedBody,
 } from '../executor/statement.ts'
-import { endShell, ignoredSignals } from '../executor/traps.ts'
+import { endShell } from '../executor/traps.ts'
 import { globOptions, resolveGlobs } from '../expand/globs.ts'
 import { expandArith, expandNode } from '../expand/node.ts'
 import { expandAndClassify } from '../expand/parts.ts'
@@ -163,6 +163,11 @@ type Recurse = (
   opts?: ExecuteNodeOpts,
 ) => Promise<RedirectResult>
 
+/** The empty command a redirect with no command name runs under. */
+function noCommand(): Promise<RedirectResult> {
+  return Promise.resolve([null, new IOResult(), new ExecutionNode({ command: '', exitCode: 0 })])
+}
+
 /**
  * Recurse wrapper for a re-associated trailing redirect: the list's right
  * operand runs under the hoisted redirects, bound by the same rule in turn
@@ -171,11 +176,6 @@ type Recurse = (
  * point (after the left side ran, so cwd changes apply). Every other node
  * recurses normally.
  */
-/** The empty command a redirect with no command name runs under. */
-function noCommand(): Promise<RedirectResult> {
-  return Promise.resolve([null, new IOResult(), new ExecutionNode({ command: '', exitCode: 0 })])
-}
-
 async function recurseReassociated(
   deps: ExecuteNodeDeps,
   recurse: Recurse,
@@ -1064,7 +1064,6 @@ async function loopCommandAdmitted(
   return [false, true]
 }
 
-/** Run a `for` or `select` over its expanded words. Mirrors Python's `_run_for`. */
 /**
  * Run a line's statements on the session's shell (`handleLine`), writing
  * where the line's loop gives. Mirrors Python's _walk_line.
@@ -1102,6 +1101,7 @@ async function walkLine(
   return handleLine(run, statements, context, called.executeFn, callStack, admit, stdin)
 }
 
+/** Run a `for` or `select` over its expanded words. Mirrors Python's `_run_for`. */
 async function runFor(
   deps: ExecuteNodeDeps,
   kind: NodeKind,
@@ -1419,7 +1419,8 @@ async function executeNodeBody(
       // its caller.
       if (!(err instanceof PipeClosed) || expanded.words === null) throw err
       const program = forks(node, session, expanded.words)
-      if (!ignoredSignals(session).has(SIGPIPE)) {
+      const broken = brokenPipe(expanded.words, session, program)
+      if (broken === null) {
         if (!program) throw err
         return [
           null,
@@ -1427,12 +1428,7 @@ async function executeNodeBody(
           new ExecutionNode({ command: getText(node), exitCode: SIGPIPE_STATUS }),
         ]
       }
-      const [stderr, status] = program
-        ? brokenPipe(expanded.words, session)
-        : [
-            builtinError(writerWords(expanded.words, session)[0] ?? '', 'write error: Broken pipe'),
-            1,
-          ]
+      const [stderr, status] = broken
       const failed: [ByteSource | null, IOResult, ExecutionNode] = [
         null,
         new IOResult({ exitCode: status, stderr: stderr.byteLength > 0 ? stderr : null }),

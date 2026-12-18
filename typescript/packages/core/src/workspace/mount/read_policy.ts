@@ -18,22 +18,6 @@ import type { BaseVFS } from '../../vfs/base.ts'
 import { DevVFS } from '../../vfs/dev/dev.ts'
 
 /**
- * Coerce a declared read policy and bound into a ReadSpec.
- *
- * Coercion only: an unknown name is refused here, but whether the resolved
- * policy is one this mount's backend can honour is `checkReadCapability`'s
- * question. The two are split the way Python's `fuse/backend.py` splits
- * `resolve_backend` from `require_kernel_backend`, so the config loader and the
- * mount entry point each run exactly one of them and a refusal is computed once.
- *
- * Missing means bounded at the default bound, everywhere: an absent `read:`
- * in YAML, `undefined` here, and the `Mount` options default all resolve to
- * the same thing.
- *
- * @throws if the policy name is not a known one, or the bound is not a
- *   positive whole number of seconds.
- */
-/**
  * Coerce one declared policy name to its `ReadPolicy`, or refuse it.
  *
  * Split out so the mount entry point can run it on a spec that never passed
@@ -59,6 +43,22 @@ export function coerceReadPolicy(value: unknown): ReadPolicy {
   return lowered as ReadPolicy
 }
 
+/**
+ * Coerce a declared read policy and bound into a ReadSpec.
+ *
+ * Coercion only: an unknown name is refused here, but whether the resolved
+ * policy is one this mount's backend can honour is `checkReadCapability`'s
+ * question. The two are split the way Python's `fuse/backend.py` splits
+ * `resolve_backend` from `require_kernel_backend`, so the config loader and the
+ * mount entry point each run exactly one of them and a refusal is computed once.
+ *
+ * Missing means bounded at the default bound, everywhere: an absent `read:`
+ * in YAML, `undefined` here, and the `Mount` options default all resolve to
+ * the same thing.
+ *
+ * @throws if the policy name is not a known one, or the bound is not a
+ *   positive whole number of seconds.
+ */
 export function resolveReadSpec(policy: unknown, ttl: unknown): ReadSpec {
   // Policy first, bound second; the Python twin matches, or one document
   // wrong in both ways yields two different refusals across the hosts.

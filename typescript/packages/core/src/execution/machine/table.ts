@@ -657,7 +657,6 @@ export class MachineTable {
   }
 }
 
-/** The key a process a scan found is kept by: its machine, pid and start. */
 /**
  * The machine a scan or a signal reaches `machine` as: the host for every
  * host machine, each the name a `host` entry gives it. Mirrors Python's
@@ -668,6 +667,7 @@ function reached(processes: ProcessTable, machine: MachineName): MachineName {
   return machine.provider === host.provider ? host : machine
 }
 
+/** The key a process a scan found is kept by: its machine, pid and start. */
 function foundKey(machine: MachineName, row: MachineProcess): string {
   return `${machine.toString()} ${String(row.pid)} ${String(row.started)}`
 }

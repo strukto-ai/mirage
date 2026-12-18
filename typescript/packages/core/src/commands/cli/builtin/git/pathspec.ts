@@ -204,15 +204,6 @@ function selects(path: string, pattern: string, directory: boolean): boolean {
   return fnmatch(byteView(path), byteView(pattern))
 }
 
-/**
- * Whether a repository entry belongs to the session's visible tree.
- *
- * For what git does to the index, never what it prints: a verb that
- * stages, removes or resets acts only on the entries the session sees, and
- * a hidden tracked file (absent from a worktree scan) is not taken for a
- * deletion. What git prints it hands over as rows, which the command
- * boundary filters.
- */
 /** Whether a pathspec names a directory as a whole. */
 export function namedWhole(directory: string, patterns: readonly string[]): boolean {
   return pathspecSelects(directory, patterns) || pathspecSelects(`${directory}/`, patterns)
@@ -256,6 +247,15 @@ export function narrowedUntracked(
   return [...kept].sort(compareCodePoints)
 }
 
+/**
+ * Whether a repository entry belongs to the session's visible tree.
+ *
+ * For what git does to the index, never what it prints: a verb that
+ * stages, removes or resets acts only on the entries the session sees, and
+ * a hidden tracked file (absent from a worktree scan) is not taken for a
+ * deletion. What git prints it hands over as rows, which the command
+ * boundary filters.
+ */
 export function visiblePath(location: RepoLocation, relative: string): boolean {
   const vfs = location.vfs
   return (

@@ -68,7 +68,6 @@ from mirage.shell.constants import (
     SIGCONT,
     SIGKILL,
     SIGNALS,
-    SIGPIPE,
     SIGPIPE_STATUS,
     SIGRTMAX,
     SIGRTMIN,
@@ -402,9 +401,7 @@ async def handle_timeout(
         command[0],
         processes if processes is not None else ProcessTable(),
         shell_program(command[0], session, registry, links),
-        broken_pipe(command, session)
-        if SIGPIPE in ignored_signals(session)
-        else (b"", SIGPIPE_STATUS),
+        broken_pipe(command, session) or (b"", SIGPIPE_STATUS),
     )
 
 

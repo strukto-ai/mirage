@@ -377,10 +377,6 @@ function collectLoopResult(
   return [combined, mergedIo, execNode]
 }
 
-/**
- * What a compound command asks of the shell: to run the lists of statements
- * it picks, here, keeping what they wrote. Mirrors Python's _ConstructHost.
- */
 /** Take what a construct's own expansions and trace have said. */
 function takeSaid(context: EvaluationContext): Uint8Array {
   const said = diagnosticStderr(null, context)
@@ -388,6 +384,10 @@ function takeSaid(context: EvaluationContext): Uint8Array {
   return said
 }
 
+/**
+ * What a compound command asks of the shell: to run the lists of statements
+ * it picks, here, keeping what they wrote. Mirrors Python's _ConstructHost.
+ */
 class ConstructHost extends ExpandHost {
   readonly allStdout: (ByteSource | null)[] = []
   mergedIo = new IOResult()
@@ -670,7 +670,6 @@ function finished(host: ConstructHost, label: string): RedirectResult {
   return [chainStreams(host.allStdout), host.mergedIo, node]
 }
 
-/** Run `if`: each test in turn, then the branch the first passing one opens. */
 /**
  * Whether the session's shell runs every one of a line's statements itself
  * (`handleLine`) under the options and the ERR action set.
@@ -730,6 +729,7 @@ export async function handleLine(
   return [chainStreams(host.allStdout), io, node, host.rest]
 }
 
+/** Run `if`: each test in turn, then the branch the first passing one opens. */
 export async function handleIf(
   run: BodyRun,
   branches: readonly [TSNodeLike[], TSNodeLike[]][],

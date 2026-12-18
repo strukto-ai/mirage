@@ -39,6 +39,7 @@ import {
 import { byteView, utf8Locale } from '../../../../shell/bytes.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import { getLogger } from '../../../../utils/log.ts'
+import { windowSizes } from '../../../../utils/ranges.ts'
 import { fsError, isFsError } from '../../../../errors/fs.ts'
 import { isStdin, rangedStream, resolveSource, stdinStat, stdinStream } from '../../utils/stream.ts'
 import {
@@ -53,10 +54,8 @@ const logger = getLogger('mirage.commands.builtin.generic_bind.builders.tac')
 
 const ENC = new TextEncoder()
 
-/** The first window a ranged operand is read in, the engine's own block, and
- * the last: each next one four times larger, as an object store's reads
- * grow. */
-const FIRST_WINDOW = 64 * 1024
+/** The last window a ranged operand is read in (`windowSizes`), as an object
+ * store's reads grow. */
 const LAST_WINDOW = 8 * 1024 * 1024
 
 /** A ranged operand's read failed; the operand ends there. Mirrors Python's
@@ -69,15 +68,13 @@ export class Unread extends Error {
 
 /** A file read where the engine asks, from its end back, as GNU's tac reads
  * a regular file: each read is answered from a window of the file that ends
- * where the read does, the first size twice (all a pipe's writer reads once
- * its reader left) and every next window four times the last up to
- * LAST_WINDOW, so a reader that takes the last records costs about their
- * bytes, and a whole reversal a few reads. Mirrors Python's _Ranged. */
+ * where the read does, read in one request, of the sizes `windowSizes` gives
+ * up to LAST_WINDOW, so a reader that takes the last records costs about
+ * their bytes, and a whole reversal a few reads. Mirrors Python's _Ranged. */
 export class Ranged implements RequestHost {
   private start: number
   private held: Uint8Array = new Uint8Array()
-  private width = FIRST_WINDOW
-  private grows = false
+  private readonly widths = windowSizes(LAST_WINDOW)
 
   constructor(
     private readonly read: CommandFiles['read'],
@@ -101,13 +98,11 @@ export class Ranged implements RequestHost {
       }
       return { reply: {}, output: this.emitted(offset, end) }
     }
-    if (!this.holds(offset, end)) {
-      const first = Math.max(0, end - Math.max(size, this.width))
-      if (this.grows) this.width = Math.min(this.width * 4, LAST_WINDOW)
-      this.grows = true
+    if (size > 0 && !this.holds(offset, end)) {
+      const first = Math.max(0, end - Math.max(size, this.widths.next().value))
       let held: Uint8Array
       try {
-        held = await materialize(rangedStream(this.read, this.path, first, end))
+        held = await materialize(this.read(this.path, first, end - first))
       } catch (err) {
         if (!isFsError(err)) throw err
         throw new Unread(err)

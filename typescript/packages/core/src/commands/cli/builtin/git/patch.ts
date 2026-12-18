@@ -42,7 +42,6 @@ export function byteLines(data: Uint8Array): string[] {
   return text === '' ? [] : text.split(/(?<=\n)/)
 }
 
-/** An entry's object id as it prints at `width`, zeros for a missing side. */
 /**
  * The object id an entry's side names: zeros for a missing side, and a
  * gitlink's commit without the `-dirty` its work tree adds.
@@ -51,6 +50,7 @@ export function entryId(entry: TreeEntry | null): string {
   return entry === null ? '0'.repeat(OID_HEX) : entry.oid.replace(/-dirty$/, '')
 }
 
+/** An entry's object id as it prints at `width`, zeros for a missing side. */
 export function shortOid(entry: TreeEntry | null, width: number, cut: Cut): string {
   return cut(entryId(entry), width)
 }

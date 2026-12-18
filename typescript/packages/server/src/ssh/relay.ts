@@ -17,7 +17,6 @@ import WebSocket, { WebSocketServer } from 'ws'
 
 const logger = { debug: debuglog('mirage') }
 
-/** The server would not open the tunnel. */
 /** The server answered the upgrade with no tunnel: `status` is its HTTP status. */
 export class TunnelRefused extends Error {
   constructor(

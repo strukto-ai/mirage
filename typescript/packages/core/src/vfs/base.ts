@@ -712,7 +712,6 @@ export class BaseVFS<A extends Accessor = Accessor> {
     return Promise.reject(enotsup(this.name, 'copy', dst))
   }
 
-  /** Copy a directory tree within this VFS in one call. */
   /**
    * Copy a file from another mount onto this one without moving its bytes
    * through mirage.
@@ -730,6 +729,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
   }
 
   @vfsCall({ effect: Effect.COPY, target: Target.DIR, subtree: true })
+  /** Copy a directory tree within this VFS in one call. */
   dirCopy(_src: PathSpec, dst: PathSpec, _handed?: Handed): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'dirCopy', dst))
   }

@@ -27,36 +27,21 @@ from mirage.core.s3.client import (
     is_not_found,
     s3_key,
 )
-from mirage.core.s3.constants import (
-    FIRST_WINDOW,
-    LAST_WINDOW,
-    PREFETCH_WINDOW,
-    WINDOW_GROWTH,
-)
-from mirage.core.s3.read import _fp_rev_from_s3_response
+from mirage.core.s3.constants import LAST_WINDOW, PREFETCH_WINDOW
+from mirage.core.s3.read import _fp_rev_from_s3_response, _total
 from mirage.errors.fs import eacces, enoent, fs_error
 from mirage.errors.types import FsCondition
 from mirage.observe.context import record_stream, revision_for
 from mirage.types import PathSpec
-from mirage.utils.ranges import range_header
+from mirage.utils.ranges import (
+    is_unsatisfiable_range,
+    range_header,
+    window_sizes,
+)
 
 DEFAULT_CHUNK_SIZE = 8192
 
 logger = logging.getLogger(__name__)
-
-
-def _total(response: dict[str, Any]) -> int | None:
-    """The object's size a ranged answer names (``bytes 0-65535/8388608``),
-    None for an answer that holds the whole object.
-
-    Args:
-        response (dict[str, Any]): the GET's answer.
-    """
-    spelled = response.get("ContentRange")
-    if not isinstance(spelled, str) or "/" not in spelled:
-        return None
-    total = spelled.rsplit("/", 1)[1]
-    return int(total) if total.isdigit() else None
 
 
 def _declared(response: dict[str, Any]) -> int | None:
@@ -97,21 +82,6 @@ def _whole(response: dict[str, Any]) -> bool:
     return isinstance(meta, dict) and meta.get("HTTPStatusCode") == 200
 
 
-def _unsatisfiable(exc: Exception) -> bool:
-    """Whether a ranged GET was refused for asking past the end, as an
-    empty object answers any range (416).
-
-    Args:
-        exc (Exception): the error the GET raised.
-    """
-    response = getattr(exc, "response", None)
-    if not isinstance(response, dict):
-        return False
-    code = response.get("Error", {}).get("Code")
-    status = response.get("ResponseMetadata", {}).get("HTTPStatusCode")
-    return bool(code == "InvalidRange" or status == 416)
-
-
 async def read_stream(
     accessor: S3Accessor,
     path_spec: PathSpec,
@@ -121,11 +91,11 @@ async def read_stream(
 ) -> AsyncIterator[bytes]:
     """Async generator yielding chunks of an S3 object, a window at a time.
 
-    The object is asked for in ranged GETs, ``FIRST_WINDOW`` twice and each
-    next one ``WINDOW_GROWTH`` times larger up to ``LAST_WINDOW``, so a
-    reader that stops early (``head``, ``grep -q``, ``file``) costs about
-    what it read rather than all a whole-object GET had sent by the time it
-    let go, and a whole read costs a few more requests and no more bytes.
+    The object is asked for in ranged GETs of the sizes ``window_sizes``
+    gives, up to ``LAST_WINDOW``, so a reader that stops early (``head``,
+    ``grep -q``, ``file``) costs about what it read rather than all a
+    whole-object GET had sent by the time it let go, and a whole read
+    costs a few more requests and no more bytes.
     From ``PREFETCH_WINDOW`` on, the next window is asked for once half of
     this one is read, so a reader that stops in the first half of a window
     leaves the next unasked. Every window after the first names the first
@@ -162,13 +132,15 @@ async def read_stream(
     }
     if pinned_revision is not None:
         asked["VersionId"] = pinned_revision
+    sizes = window_sizes(LAST_WINDOW)
+    size = next(sizes)
     try:
         try:
             response = await client.get_object(
-                **asked, Range=range_header(0, FIRST_WINDOW)
+                **asked, Range=range_header(0, size)
             )
         except Exception as exc:
-            if not _unsatisfiable(exc):
+            if not is_unsatisfiable_range(exc):
                 raise
             response = await client.get_object(**asked)
     except Exception as exc:
@@ -203,14 +175,13 @@ async def read_stream(
             raise
 
     at = 0
-    size = FIRST_WINDOW
     ahead: asyncio.Future[dict[str, Any]] | None = None
     try:
         while True:
             if total is None:
                 # A later answer may name the size an earlier one did not.
                 total = _total(response)
-            grown = size if at == 0 else min(size * WINDOW_GROWTH, LAST_WINDOW)
+            grown = next(sizes)
             following = at + size
             more = total is not None and following < total
             whole = _whole(response)
@@ -258,7 +229,7 @@ async def read_stream(
                 try:
                     response = await window(following, grown)
                 except Exception as exc:
-                    if not _unsatisfiable(exc):
+                    if not is_unsatisfiable_range(exc):
                         raise
                     logger.debug(
                         "s3 window past the end of %s: %r", virtual, exc

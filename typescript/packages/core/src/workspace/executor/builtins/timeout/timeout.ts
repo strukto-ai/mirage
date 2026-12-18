@@ -50,7 +50,6 @@ import {
   SIGCONT,
   SIGKILL,
   SIGNALS,
-  SIGPIPE,
   SIGPIPE_STATUS,
   SIGRTMAX,
   SIGRTMIN,
@@ -546,9 +545,7 @@ export async function handleTimeout(
       io.exitCode = node.exitCode = own.exitCode
       io.stderr = own.stderr
     } else {
-      const [said, status] = ignoredSignals(session).has(SIGPIPE)
-        ? brokenPipe(command, session)
-        : [new Uint8Array(), SIGPIPE_STATUS]
+      const [said, status] = brokenPipe(command, session) ?? [new Uint8Array(), SIGPIPE_STATUS]
       io.exitCode = node.exitCode = status
       io.stderr = said.byteLength > 0 ? said : null
     }

@@ -504,7 +504,6 @@ export class Namespace {
     return this.held
   }
 
-  /** Every path, in table order. */
   /**
    * The walk of an op and, where it needs no probe, its follow, as event
    * rows; `vis` is the session's visibility in the policy stream's shape,
@@ -702,6 +701,7 @@ export class Namespace {
     return takePatches(reply + 8, entries.length, words.getFloat64(reply, true))
   }
 
+  /** Every path, in table order. */
   keys(): string[] {
     return texts(this.ask('paths', []))
   }

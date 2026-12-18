@@ -229,7 +229,6 @@ function flat(
   return encode(scalar(value))
 }
 
-/** A query param's pairs in its style, percent-encoded. */
 /**
  * A cookie param's `name=value` pairs, each value percent-encoded: JSON text
  * for one written as `content`; with `explode`, a list one pair an item under
@@ -249,6 +248,7 @@ function cookiePairs(binding: OpenAPIBinding, value: JsonValue): string[] {
   return [`${binding.name}=${flat(value, ',', false, percentEncoded)}`]
 }
 
+/** A query param's pairs in its style, percent-encoded. */
 function queryPairs(binding: OpenAPIBinding, value: JsonValue): [string, string][] {
   if (binding.style === 'json') {
     return [[percentEncoded(binding.name), percentEncoded(compactJsonText(value))]]

@@ -44,11 +44,35 @@ from mirage.types import (
     ReadStreamFn,
     StatFn,
 )
+from mirage.utils.ranges import window_sizes
 from mirage.view.types import MountView
 
 
 async def read_stdin_async(stdin: ByteSource | None) -> bytes | None:
     return None if stdin is None else await materialize(stdin)
+
+
+def regular_size(found: FileStat | None, opened: bool = True) -> int | None:
+    """A regular file's size as its stat gives it, for a command that takes
+    the size instead of the bytes (``wc -c``) or seeks by it (``tail <
+    f``); None to read the file: for anything but a regular file of known
+    size, and, on a store that keeps permission bits (a disk, SFTP), for
+    one not opened yet, whose read may still be refused, or of size 0, as
+    a named pipe stats.
+
+    Args:
+        found (FileStat | None): the file's stat; None for none.
+        opened (bool): the caller has opened the file, so its permission
+            bits no longer rule out a size above 0.
+    """
+    if (
+        found is None
+        or found.type is not FileType.FILE
+        or found.size is None
+        or (found.mode is not None and (not opened or found.size == 0))
+    ):
+        return None
+    return found.size
 
 
 async def regular_input(
@@ -359,22 +383,19 @@ def stdin_stat(
     return probe
 
 
-# A ranged read's first window and its last: each next one four times
-# larger, so a reader that stops early costs about what it read.
-FIRST_WINDOW = 64 * 1024
+# A ranged read's last window (``window_sizes``).
 LAST_WINDOW = 1 << 20
 
 
 async def ranged_stream(
     read: ReadStreamFn, path: PathSpec, offset: int, end: int | None
 ) -> AsyncGenerator[bytes, None]:
-    """A file's bytes from ``offset`` to ``end``, read a window at a time:
-    ``FIRST_WINDOW`` twice (all a pipe's writer reads once its reader
-    left) and each next four times larger up to ``LAST_WINDOW``, so a
-    reader that stops early (tar past a member,
-    ``tail -c +N | head``) costs about what it read, and a range-capable
-    backend may answer a window whole. With no ``end`` the windows go on
-    until one comes back short, which is where the file ends now.
+    """A file's bytes from ``offset`` to ``end``, read a window at a time
+    (``window_sizes``, up to ``LAST_WINDOW``), so a reader that stops
+    early (tar past a member, ``tail -c +N | head``) costs about what it
+    read, and a range-capable backend may answer a window whole. With no
+    ``end`` the windows go on until one comes back short, which is where
+    the file ends now.
 
     Args:
         read (ReadStreamFn): ``read(path, offset=, size=)``.
@@ -382,13 +403,10 @@ async def ranged_stream(
         offset (int): the first byte.
         end (int | None): the byte past the last; None reads to the end.
     """
-    width = FIRST_WINDOW
-    grows = False
+    sizes = window_sizes(LAST_WINDOW)
     while end is None or offset < end:
+        width = next(sizes)
         size = width if end is None else min(width, end - offset)
-        if grows:
-            width = min(width * 4, LAST_WINDOW)
-        grows = True
         got = 0
         async with aclosing(
             chunks(read(path, offset=offset, size=size))
