@@ -98,15 +98,15 @@ function admitGrep(
  * use its metadata walker, then delegate each selected file. Content
  * always stays with the registered handler. */
 /**
- * Each operand's own stat, not following a link, asked together, by virtual
- * path: the row, or the error the stat met. Mirrors Python's
+ * Each operand's own stat, not following a link, asked together, in operand
+ * order: the row, or the error the stat met. Mirrors Python's
  * `_operand_stats`.
  */
 async function operandStats(
   paths: readonly PathSpec[],
   dispatch: DispatchFn,
-): Promise<Map<string, FileStat | Error>> {
-  const answers = await boundedMap(
+): Promise<(FileStat | Error)[]> {
+  return await boundedMap(
     paths,
     async (path): Promise<FileStat | Error> => {
       try {
@@ -119,12 +119,6 @@ async function operandStats(
     },
     OPERAND_CONCURRENCY,
   )
-  const stated = new Map<string, FileStat | Error>()
-  for (const [at, path] of paths.entries()) {
-    const answer = answers[at]
-    if (answer !== undefined) stated.set(path.virtual, answer)
-  }
-  return stated
 }
 
 export async function runSearch(
@@ -309,31 +303,36 @@ export async function runSearch(
     }
     const requiresFiles = context.requiresFileScopes
     const walks = rg !== null || grep?.recursive === true
-    const origins = new Map(
-      paths.map((path) => [path.virtual, grep === null ? undefined : operandOrigin?.(path)]),
-    )
+    // By position: two operands may share a path (a dotted spelling, two
+    // links to one target), each with its own origin and stat.
+    const origins = paths.map((path) => (grep === null ? undefined : operandOrigin?.(path)))
+    const plain = [...paths.keys()].filter((at) => {
+      const path = paths[at]
+      return (
+        path !== undefined && origins[at] === undefined && path.walkError === null && !isStdin(path)
+      )
+    })
     // The operands' own stats go out together, each mount's waited on beside
     // the others', before the walks take them in order.
-    const stated =
-      walks && paths.length > 1
-        ? await operandStats(
-            paths.filter(
-              (path) =>
-                origins.get(path.virtual) === undefined &&
-                path.walkError === null &&
-                !isStdin(path),
-            ),
-            dispatch,
-          )
-        : new Map<string, FileStat | Error>()
-    for (const path of paths) {
+    const stated = new Map<number, FileStat | Error>()
+    if (walks && paths.length > 1) {
+      const answers = await operandStats(
+        plain.flatMap((at) => paths[at] ?? []),
+        dispatch,
+      )
+      for (const [index, at] of plain.entries()) {
+        const answer = answers[index]
+        if (answer !== undefined) stated.set(at, answer)
+      }
+    }
+    for (const [at, path] of paths.entries()) {
       if (!walks || isStdin(path)) {
         yield { path, walked: false }
         continue
       }
       const top = files?.mountOf(path) ?? undefined
       const budget = new WalkBudget(path, mountView(files) ?? null)
-      const original = origins.get(path.virtual)
+      const original = origins[at]
       for await (const scope of ownedScopes(
         original ?? path,
         dispatch,
@@ -346,7 +345,7 @@ export async function runSearch(
         rg?.listFiles === true ? undefined : budget,
         linkNames,
         original === undefined ? undefined : path.virtual,
-        stated.get(path.virtual),
+        stated.get(at),
       )) {
         const target = scope.resolveHint ?? scope.path
         if (

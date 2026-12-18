@@ -3477,8 +3477,10 @@ class MountEntry:
         far as it fits in what is left once it is done (``_in_room``),
         since the stores may have grown while it read. A VFS with no batch
         read has each file read as its own whole read reads it
-        (``_read_each``), and one longer than ``limit``, one that does not
-        fit in what is left, or one that fails is left out. A VFS that
+        (``_read_each``), no further one started once those kept come to
+        ``total`` and none fetched let go for that, and one longer than
+        ``limit``, one that does not fit in what ``max_memory`` has left, or
+        one that fails is left out. A VFS that
         reads named files together (``read_many``) but has no batch read
         answers them in one request instead. Either way the index is
         observed once.
@@ -3498,9 +3500,11 @@ class MountEntry:
                 scopes, limit, held_bytes, total
             )
             if read is None:
-                read = await self._read_each(scopes, limit, held_bytes)
-                if total is not None:
-                    read = _in_room(scopes, read, held_bytes, total)
+                # Each read stops being started once what was kept reaches
+                # ``total``, and a file already fetched is kept rather than
+                # read again by its own read; ``max_memory`` is met as each
+                # one arrives.
+                read = await self._read_each(scopes, limit, held_bytes, total)
             await self._observe(
                 self.index, [s for s in scopes if s.virtual in read]
             )
@@ -3595,7 +3599,11 @@ class MountEntry:
         return read
 
     async def _read_each(
-        self, scopes: list[PathSpec], limit: int, held_bytes: int
+        self,
+        scopes: list[PathSpec],
+        limit: int,
+        held_bytes: int,
+        total: int | None = None,
     ) -> dict[str, bytes]:
         """Each file's whole bytes as its own whole read answers them, by
         virtual path. A store whose data is not local is asked for up to
@@ -3608,21 +3616,28 @@ class MountEntry:
         longer than ``limit`` bytes, one that does not fit, or one whose
         read fails, is left out for its own read to meet: its chunks are
         dropped and the room they took goes back at once, while its source
-        is still closing, so a refusal never holds up the other reads.
+        is still closing, so a refusal never holds up the other reads. Once
+        the files kept come to ``total``, no further read is started; one
+        already under way is kept when it lands.
 
         Args:
             scopes (list[PathSpec]): the files, keyed below the mount.
             limit (int): the most bytes worth holding for one file.
             held_bytes (int): the bytes the batch already holds.
+            total (int | None): the bytes past which no further file is
+                read, None for no bound but ``max_memory``.
         """
         counted = isinstance(self.vfs, RAMVFS)
         read: dict[str, bytes] = {}
         built = held_bytes
+        kept = 0
         pending = iter(scopes)
 
         async def read_rest() -> None:
-            nonlocal built
+            nonlocal built, kept
             for scope in pending:
+                if total is not None and kept >= total:
+                    return
                 parts: list[bytes] = []
                 size = 0
                 source: AsyncIterator[bytes] | None = None
@@ -3637,6 +3652,7 @@ class MountEntry:
                                 check_memory(built + len(found))
                                 built += len(found)
                             read[scope.virtual] = found
+                            kept += len(found)
                         continue
                     source = _as_stream(found)
                     async for chunk in source:
@@ -3648,6 +3664,7 @@ class MountEntry:
                         parts.append(chunk)
                     else:
                         read[scope.virtual] = b"".join(parts)
+                        kept += size
                 except Exception as exc:
                     logger.debug(
                         "batch read leaves %s to its own read: %s",

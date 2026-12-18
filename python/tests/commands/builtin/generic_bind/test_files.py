@@ -582,6 +582,33 @@ async def test_subtree_answers_past_walk_rows_go_once_read_into():
 
 
 @pytest.mark.asyncio
+async def test_a_filtered_walk_tests_each_file_it_passes_over_once():
+    # A walk that reads none of its listed files (its search left none in)
+    # scans past them once; no later read tests them again.
+    row = FileStat(name="f", type=FileType.FILE, size=1)
+
+    async def inner(
+        name: str, path: PathSpec, **options: Any
+    ) -> tuple[Any, IOResult]:
+        if name == "read_tree":
+            return {f"f{i:03}": row for i in range(100)}, IOResult()
+        return b"read", IOResult()
+
+    tested: list[str] = []
+
+    def reads(name: str) -> bool:
+        tested.append(name)
+        return False
+
+    ahead = ReadAhead(inner, [])
+    await ahead.dispatch("read_tree", _path("/r/a"))
+    ahead.reads_every(reads)
+    for i in range(100):
+        await ahead.dispatch("read", _path(f"/r/a/f{i:03}"))
+    assert len(tested) == 100
+
+
+@pytest.mark.asyncio
 async def test_a_subtree_answer_past_its_limit_is_not_held():
     # A cached index answers a bounded subtree read whole, which the walk
     # declines, so the read-ahead holds no more of it than the walk does;
