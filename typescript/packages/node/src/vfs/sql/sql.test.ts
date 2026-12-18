@@ -486,6 +486,19 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     expect(Array.from(tree?.keys() ?? [])).toEqual(['a', 'b', 'sub', 'sub/c', 'sub/d'])
   })
 
+  // More folders than the count just named: the batch grew since it was
+  // counted, so the subtree is declined rather than read past the count.
+  it('declines a subtree that grew between its count and its folders', async () => {
+    await ops(vfs).mkdir(at('/grown'))
+    await ops(vfs).mkdir(at('/grown/a'))
+    await ops(vfs).mkdir(at('/grown/b'))
+    const query = vfs.accessor.query.bind(vfs.accessor)
+    vi.spyOn(vfs.accessor, 'query').mockImplementation((sql, params) =>
+      sql.includes('SELECT COUNT(*) AS n FROM') ? Promise.resolve([{ n: 1 }]) : query(sql, params),
+    )
+    expect(await vfs.readTree(at('/grown'), { limit: 10 })).toBeNull()
+  })
+
   it('retains denied file diagnostics and counts for files without matches in recursive grep', async () => {
     const ws = new Workspace({ '/work': vfs }, { mode: MountMode.WRITE })
     try {

@@ -126,7 +126,8 @@ async def _exceeds(accessor: SqlAccessor, root: Inode, limit: int) -> bool:
     """Whether a folder holds more than ``limit`` entries below it. Each
     batch of folders is counted, and only its folders are read, so a
     subtree the walk goes on to list a level at a time is not read whole
-    first."""
+    first. A batch holding more folders than the entries just counted grew
+    since: that answers yes, so no more rows are read than were counted."""
     pending = deque([root.ino])
     seen = 0
     while pending:
@@ -134,10 +135,15 @@ async def _exceeds(accessor: SqlAccessor, root: Inode, limit: int) -> bool:
         counted = await accessor.query(
             child_count_of(len(batch)), (*batch, limit - seen + 1)
         )
-        seen += int(counted[0]["n"] or 0) if counted else 0
+        children = int(counted[0]["n"] or 0) if counted else 0
+        seen += children
         if seen > limit:
             return True
-        rows = await accessor.query(folders_of(len(batch)), tuple(batch))
+        rows = await accessor.query(
+            folders_of(len(batch)), (*batch, children + 1)
+        )
+        if len(rows) > children:
+            return True
         pending.extend(int(row["ino"] or 0) for row in rows)
     return False
 
