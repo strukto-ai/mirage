@@ -74,6 +74,7 @@ class BatchCollector:
         limit: int,
         whole: bool,
         rows_only: bool,
+        each: int | None = None,
     ) -> list[FileEntry | MissingPathError]:
         """Keep only unambiguous answers for the requested files.
 
@@ -85,6 +86,9 @@ class BatchCollector:
             whole (bool): whether the answer must cover the whole file.
             rows_only (bool): the request asked for no lines, so a file
                 answers with the stat the backend gave and no bytes.
+            each (int | None): the most bytes one file may answer with,
+                None for no bound; a longer one is left out before it
+                counts toward ``limit``.
         """
         seen: set[str] = set()
         duplicates: set[str] = set()
@@ -119,6 +123,7 @@ class BatchCollector:
             if (
                 stat.type is not FileType.FILE
                 or size > left
+                or (each is not None and size > each)
                 or (whole and stat.size not in (None, size))
                 or (stat.size is not None and stat.size < size)
             ):

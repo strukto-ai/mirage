@@ -1119,6 +1119,15 @@ async def test_a_read_many_batch_keeps_only_what_fits_its_total() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_read_many_batch_skips_a_file_past_its_limit_first() -> None:
+    # /m/a is past the per-file limit, so it takes none of the 2000 bytes the
+    # batch may hold and /m/b still fits.
+    vfs = _ReadsMany({"a": b"a" * 1500, "b": b"b" * 600})
+    mount = MountEntry("/m/", vfs)
+    assert list(await mount.batch_read(["/m/a", "/m/b"], 1000)) == ["/m/b"]
+
+
+@pytest.mark.asyncio
 async def test_a_read_many_batch_records_each_file_with_its_version() -> None:
     # The fingerprint keeps the cache's copy checkable; the revision pins a
     # snapshot to what was read.

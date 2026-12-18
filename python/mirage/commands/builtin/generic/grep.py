@@ -382,11 +382,17 @@ async def grep_generic(
     stream, warning = open_grep(
         stream_config(f, None if never_match else pattern, utf8, lookup=lookup)
     )
-    # The named operands are fetched together only once the pattern has
-    # compiled, so a line grep refuses reads none of them.
+    # The named operands grep searches are fetched together only once the
+    # pattern has compiled, so a line grep refuses reads none of them.
     if read_many is not None and _reads_every_operand(fl):
         try:
-            await read_many(paths)
+            await read_many(
+                [
+                    p
+                    for p in paths
+                    if file_admitted(p.raw_path or p.virtual, f.filters)
+                ]
+            )
         except BaseException:
             stream.close()
             raise

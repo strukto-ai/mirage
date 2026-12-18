@@ -2898,6 +2898,7 @@ export class MountEntry {
       budget,
       true,
       false,
+      limit,
     )
     const found = new Map<string, Uint8Array>()
     const versions = new Map<string, FileStat | undefined>()

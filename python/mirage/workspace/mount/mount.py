@@ -3316,6 +3316,7 @@ class MountEntry:
         first_lines: int | None,
         last_lines: int | None,
         inline_bytes: int,
+        each: int | None = None,
     ) -> list[FileEntry | MissingPathError] | None:
         """The VFS's ``read_many`` answer for ``scopes``, only its
         unambiguous rows, or None when it declines.
@@ -3328,6 +3329,9 @@ class MountEntry:
             last_lines (int | None): requested suffix.
             inline_bytes (int): the budget handed to a ``read_many`` that
                 takes it.
+            each (int | None): the most bytes one file may answer with,
+                None for no bound; a longer one is left out before it
+                counts toward ``limit``.
         """
         hook = self.vfs.read_many
         names = _parameters(getattr(hook, "__func__", hook))
@@ -3350,6 +3354,7 @@ class MountEntry:
             limit,
             first_lines is None and last_lines is None,
             first_lines == 0,
+            each=each,
         )
 
     async def _listed_size(self, scope: PathSpec) -> int | None:
@@ -3560,7 +3565,7 @@ class MountEntry:
             return {}
         timer = start_op()
         rows = await self._read_many(
-            {s.virtual: s for s in scopes}, budget, None, None, budget
+            {s.virtual: s for s in scopes}, budget, None, None, budget, limit
         )
         if rows is None:
             return None

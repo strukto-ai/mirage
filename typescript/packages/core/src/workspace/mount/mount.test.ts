@@ -1995,6 +1995,15 @@ it('a read-many batch keeps only what fits its total', async () => {
   expect(vfs.asked).toBe(2)
 })
 
+// Twin of test_a_read_many_batch_skips_a_file_past_its_limit_first: /m/a is
+// past the per-file limit, so it takes none of the 2000 bytes the batch may
+// hold and /m/b still fits.
+it('a read-many batch skips a file past its limit first', async () => {
+  const vfs = new ReadsMany({ a: new Uint8Array(1500), b: new Uint8Array(600) })
+  const mount = new MountEntry({ prefix: '/m/', vfs })
+  expect([...(await mount.batchRead(['/m/a', '/m/b'], 1000)).keys()]).toEqual(['/m/b'])
+})
+
 // Twin of test_a_read_many_batch_records_each_file_with_its_version: the
 // fingerprint keeps the cache's copy checkable; the revision pins a snapshot to
 // what was read.

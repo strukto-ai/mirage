@@ -2087,6 +2087,16 @@
             "stderr": "grep: Invalid regular expression\n",
             "backend_counts": {"read_many": 0, "batch_files": 0, "read": 0}
           }
+        },
+        {
+          "command": "grep -c --exclude=b 1 /db/a /db/b",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a:1\n",
+            "stderr": "",
+            "backend_reads": {"/db/b": 0},
+            "backend_counts": {"read_many": 1, "batch_files": 1, "read": 0}
+          }
         }
       ]
     }

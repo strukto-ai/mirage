@@ -321,11 +321,11 @@ export async function grepGeneric(
     if (!(error instanceof UsageError)) throw error
     return [null, new IOResult({ exitCode: 2, stderr: ENC.encode(error.message + '\n') })]
   }
-  // The named operands are fetched together only once the pattern has
-  // compiled, so a line grep refuses reads none of them.
+  // The named operands grep searches are fetched together only once the
+  // pattern has compiled, so a line grep refuses reads none of them.
   if (readMany !== undefined && readsEveryOperand(fl)) {
     try {
-      await readMany(paths)
+      await readMany(paths.filter((p) => fileAdmitted(p.rawPath || p.virtual, f.filters)))
     } catch (error) {
       searcher.close()
       throw error
