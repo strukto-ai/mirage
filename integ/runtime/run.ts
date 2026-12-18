@@ -92,7 +92,7 @@ const HOST = 'typescript'
 const SUITE_DIR = dirname(fileURLToPath(import.meta.url))
 const TOOLS_DIR = join(SUITE_DIR, '..', 'tools')
 // The integ/tools folders that hold runtime suites (integ/tools/README.md).
-const TOOL_SUITES = ['code_mode', 'functions', 'script']
+const TOOL_SUITES = ['code_mode', 'functions', 'mcp_stdio', 'script']
 const DB = 'mirage_integ_runtime'
 const BUCKET = 'mirage-integ-runtime-ts'
 // CI runs several drivers over one list of suites (parallel.sh). They share
@@ -242,6 +242,7 @@ interface World {
   profile?: string
   mounts?: Record<string, MountSpecJson>
   clis?: Record<string, CliSpecJson>
+  tools?: Parameters<Workspace['addTools']>[0]
 }
 
 interface PolicySpec {
@@ -1239,6 +1240,7 @@ async function buildWorkspace(world: World, runId: string): Promise<Workspace> {
     })
     ws.registerCli(name, spec, entry.config ?? null, options)
   }
+  if (world.tools !== undefined) await ws.addTools(world.tools)
   const madeDirs = new Set<string>()
   for (const [prefix, name, content] of seeds) {
     // A nested seed needs its directory first: write refuses a missing
@@ -2020,8 +2022,9 @@ function stepFor(step: Step, language: string | null, onHost = false): [Step | n
  * nothing in that language is left out, and a case left with no program
  * is not the runtime's. A step's `expect_on` keyed by the runtime, then
  * by `runtime@host`, is what it answers differently, and the case's
- * `filesystem` entry for it is the capabilities it declares. Mirrors
- * run.py `_for_runtime`.
+ * `filesystem` entry for it is the capabilities it declares, and a
+ * `tools` entry that names no machine runs on the runtime's. Mirrors run.py
+ * `_for_runtime`.
  */
 function forRuntime(testCase: Case, runtime: string): Case | null {
   const language = RUNTIME_LANGUAGE[runtime] ?? null
@@ -2042,7 +2045,14 @@ function forRuntime(testCase: Case, runtime: string): Case | null {
   }
   if (programs === 0 && language !== null) return null
   const world = structuredClone(testCase.world ?? {})
-  if (!onHost) world.machines = { ...machinesFor(runtime, testCase), ...world.machines }
+  if (!onHost) {
+    world.machines = { ...machinesFor(runtime, testCase), ...world.machines }
+    if (world.tools !== undefined) {
+      world.tools = Object.fromEntries(
+        Object.entries(world.tools).map(([name, entry]) => [name, { machine: runtime, ...entry }]),
+      )
+    }
+  }
   return {
     ...testCase,
     id: `${testCase.id}@${runtime}`,

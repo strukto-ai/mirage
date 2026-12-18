@@ -13,7 +13,7 @@ TOOLS = ROOT / "integ/tools"
 # The integ/tools folders that hold runtime suites, as run.py, run.ts,
 # cli.sh and the workflow list them, and the ones other runners own: the
 # battery's MCP and OpenAPI cases and the access suite's tool sources.
-TOOL_SUITES = ("code_mode", "functions", "script")
+TOOL_SUITES = ("code_mode", "functions", "mcp_stdio", "script")
 OTHER_TOOLS = ("mcp", "openapi", "sources")
 
 
