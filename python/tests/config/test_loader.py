@@ -1078,15 +1078,21 @@ def test_bad_tool_is_rejected_before_discovery(block):
         )
 
 
-def test_each_conversion_builds_its_own_machines():
+def test_a_conversion_hands_over_its_machines_once_it_succeeds(tmp_path):
+    script = tmp_path / "route.py"
     config = load_config(
         {
             "mounts": {},
             "machines": {"box": {"provider": "docker", "container": "box"}},
+            "route_policy": {"script": str(script), "runtime": "monty"},
         }
     )
-    first = config.to_workspace_kwargs()["machines"]["box"]
-    assert config.to_workspace_kwargs()["machines"]["box"] is not first
+    built = config.built_machines()["box"]
+    with pytest.raises(FileNotFoundError):
+        config.to_workspace_kwargs()
+    script.write_text("print('{}')")
+    assert config.to_workspace_kwargs()["machines"]["box"] is built
+    assert config.to_workspace_kwargs()["machines"]["box"] is not built
 
 
 @pytest.mark.asyncio

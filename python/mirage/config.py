@@ -1329,7 +1329,6 @@ class WorkspaceConfig(BaseModel):
             kwargs["owns_store"] = True
         if self.machines is not None:
             kwargs["machines"] = self.built_machines()
-            self._built = None
         if self.route_policy is not None:
             kwargs["route_policy"] = _load_program(self.route_policy)
         if self.profiles is not None:
@@ -1352,6 +1351,7 @@ class WorkspaceConfig(BaseModel):
 
         if self.tools is not None:
             kwargs["tools"] = _registrations(self.tools, discovered or {})
+        self._built = None
         return kwargs
 
     def kernel_mounts(self) -> dict[str, tuple[MountBackend, str | None]]:
