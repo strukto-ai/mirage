@@ -52,7 +52,6 @@ import {
 } from '../utils/links.ts'
 import { WALK_ROWS } from '../constants.ts'
 import { excludedBy } from '../grep_select.ts'
-import { isImplicitDir } from '../utils/paths.ts'
 import { isStdin, regularSize } from '../utils/stream.ts'
 import { type ReadTree, type WalkTree, deferSubtrees } from '../utils/tree.ts'
 import { treeHas } from '../../../core/generic/find_eval.ts'
@@ -897,32 +896,18 @@ async function statRefusingDirs(files: CommandFiles, ctx: Context, p: PathSpec):
   } catch (e) {
     if ((e as { code?: string }).code !== 'ENOENT' || isDotWalkError(e) || isConfirmedMissing(e, p))
       throw e
-    if (await isImplicitDir(files.readdir, p, e)) st = await landedOrDir(files, p)
-    else if (isNamespaceDir(ctx, p)) throw eisdir(p)
-    else throw e
+    if (isNamespaceDir(ctx, p)) throw eisdir(p)
+    throw e
   }
   if (st.type === FileType.DIRECTORY) throw eisdir(p)
   return st
 }
 
-// A file written between the stat that missed it and the listing that named
-// it looks like a prefix of deeper keys, so `echo hi > f &` then `cat f` read
-// the new file as a directory. A second stat tells the two apart: only a
-// prefix misses again. Mirrors Python's `_landed_or_dir`.
-async function landedOrDir(files: CommandFiles, p: PathSpec): Promise<FileStat> {
-  try {
-    return await files.stat(p)
-  } catch (e) {
-    if ((e as { code?: string }).code !== 'ENOENT') throw e
-    throw eisdir(p)
-  }
-}
-
 // Stat for the read-family chokepoint (`splitReadable`): a directory operand
-// fails with EISDIR instead of succeeding (explicit, via the stat type) or
-// failing with ENOENT (implicit keyed-backend directory via a readdir probe,
-// or a namespace-only mount parent via the name plane), so cat/head/tail
-// report GNU's `Is a directory` and keep the remaining operands (#457).
+// fails with EISDIR instead of succeeding (via the stat type, a directory
+// deeper keys imply included) or failing with ENOENT (a namespace-only mount
+// parent, via the name plane), so cat/head/tail report GNU's `Is a directory`
+// and keep the remaining operands (#457).
 // Mirrors Python's `dir_aware_stat`.
 export function dirAwareStat(
   files: CommandFiles,

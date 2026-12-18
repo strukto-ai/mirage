@@ -1287,8 +1287,9 @@ describe('handleTest', () => {
   it('-d relative operand resolves against session.cwd', async () => {
     const spy = vi.fn<DispatchFn>((op, scope) => {
       const ps = scope
-      if (op === 'readdir' && ps.virtual === '/data/sub') {
-        return Promise.resolve<[unknown, IOResult]>([['a.txt'], new IOResult()])
+      if (op === 'stat' && ps.virtual === '/data/sub') {
+        const row = new FileStat({ name: 'sub', type: FileType.DIRECTORY })
+        return Promise.resolve<[unknown, IOResult]>([row, new IOResult()])
       }
       return Promise.reject(new Error(`not found: ${ps.virtual}`))
     })

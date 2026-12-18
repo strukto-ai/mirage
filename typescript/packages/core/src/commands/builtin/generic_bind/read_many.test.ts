@@ -190,17 +190,20 @@ describe('grouped reads through Workspace.shell', () => {
       const vfs = new GroupedVFS(issue)
       expect(await run(vfs, 'cat /db/b /db/a /db/empty')).toEqual(['three\nfourone\ntwo\n', '', 0])
       expect(vfs.reads).toContain('b')
-      expect(vfs.reads.includes('a')).toBe(issue === 'decline' || issue === 'fail')
-      expect(vfs.closed).toBe(issue === 'decline' ? 0 : 1)
+      // After a failed batch the read-ahead asks again for the files left to
+      // their own reads, and its batch answers a.
+      expect(vfs.reads.includes('a')).toBe(issue === 'decline')
+      expect(vfs.closed).toBe(issue === 'decline' ? 0 : issue === 'fail' ? 2 : 1)
     },
   )
 
   // A batch whose rows do not fit in what the workspace has left is
-  // declined, so each file is read on its own as without one.
+  // declined, and so is the read-ahead's for the files a read then reads
+  // whole, so each file is read on its own as without one.
   it.each([
-    ['cat /db/a /db/b', 'one\ntwo\nthree\nfour'],
-    ['wc -c /db/a /db/b', ' 8 /db/a\n10 /db/b\n18 total\n'],
-  ] as const)('falls back when a batch passes max_memory (%s)', async (command, output) => {
+    ['cat /db/a /db/b', 'one\ntwo\nthree\nfour', 2],
+    ['wc -c /db/a /db/b', ' 8 /db/a\n10 /db/b\n18 total\n', 1],
+  ] as const)('falls back when a batch passes max_memory (%s)', async (command, output, groups) => {
     const vfs = new GroupedVFS('bulky')
     const workspace = new Workspace({ '/db': vfs }, { maxMemory: 32 * 1024 })
     try {
@@ -214,8 +217,7 @@ describe('grouped reads through Workspace.shell', () => {
     } finally {
       await workspace.close()
     }
-    expect(vfs.groups).toHaveLength(1)
-    expect(vfs.closed).toBe(1)
+    expect(vfs.groups).toHaveLength(groups)
   })
 
   it('reports a missing path and reads a declined window', async () => {
@@ -337,7 +339,7 @@ describe('confirmed absence through Workspace.shell', () => {
         1,
       ])
       expect(vfs.stats).toEqual(['missing'])
-      expect(vfs.listings).toEqual([''])
+      expect(vfs.listings).toEqual([])
     },
   )
 
@@ -355,7 +357,7 @@ describe('confirmed absence through Workspace.shell', () => {
         expect(result.exitCode).toBe(1)
         expect(vfs.groups).toEqual([])
         expect(vfs.stats).toEqual(['missing'])
-        expect(vfs.listings).toEqual([''])
+        expect(vfs.listings).toEqual([])
       } finally {
         await ws.close()
       }

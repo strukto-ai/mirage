@@ -55,7 +55,8 @@ const stat = (
   init: Partial<NonNullable<ConstructorParameters<typeof FileStat>[0]>> = {},
 ): FileStat => new FileStat({ name: 'f', type: FileType.FILE, ...init })
 
-// A keyed store: a directory is a name its parent lists, or explicit.
+// A keyed store: a directory is explicit or implied by deeper keys, and its
+// stat describes both, as a store's stat must.
 interface Backend {
   stored?: Record<string, string>
   implicit?: readonly string[]
@@ -85,7 +86,7 @@ function keyed(backend: Backend, calls: string[] = []): DispatchFn {
     calls.push(`${name} ${p.virtual}`)
     const hit = stored[p.virtual]
     if (name === 'readdir') return listing(p).then(done)
-    if (name === 'stat' && explicit.includes(p.virtual))
+    if (name === 'stat' && (explicit.includes(p.virtual) || implicit.includes(p.virtual)))
       return done(new FileStat({ name: p.virtual, type: FileType.DIRECTORY }))
     if (name === 'stat') return done(hit === undefined ? null : stat({ size: hit.length }))
     if (name !== 'read') return done(null)
@@ -188,7 +189,13 @@ describe('dirAwareStat and dirAwareStream', () => {
     ['a path the namespace does not know either', {}, ['/else/alpha/'], '/ghost', 'ENOENT'],
     ['a path with fabricated children', { listing: fabricated }, [], '/nope.txt', 'ENOENT'],
     ['a driver error on the probe listing', { listing: driver }, [], '/nope.txt', 'ENOENT'],
-    ['a refused parent listing', { listing: refusing }, [], '/locked/nope.txt', 'EACCES'],
+    [
+      'a path whose parent refuses a listing',
+      { listing: refusing },
+      [],
+      '/locked/nope.txt',
+      'ENOENT',
+    ],
   ])('judge %s', async (_, backend: Backend, prefixes, path, code) => {
     const calls: string[] = []
     const ctx = contextFor(keyed(backend, calls), { prefixes })
@@ -196,19 +203,8 @@ describe('dirAwareStat and dirAwareStream', () => {
     await expect(dirAwareStat(files, ctx)(at(path))).rejects.toMatchObject({ code })
     await expect(drain(dirAwareStream(files, ctx)(at(path)))).rejects.toMatchObject({ code })
     expect(calls.filter((call) => call.startsWith('read '))).toEqual([])
+    expect(calls.filter((call) => call.startsWith('readdir '))).toEqual([])
   })
-})
-
-// Mirrors test_a_file_written_while_the_listing_probes_reads_as_a_file.
-it('reads a file written while the listing probes as a file, not a directory', async () => {
-  const stored: Record<string, string> = {}
-  const landing = (): Promise<string[]> => {
-    stored['/a'] = 'hi'
-    return Promise.resolve(['/a'])
-  }
-  const ctx = contextFor(keyed({ stored, listing: landing }))
-  const files = await guarded(ctx)
-  expect((await dirAwareStat(files, ctx)(at('/a'))).type).toBe(FileType.FILE)
 })
 
 describe('the abort guard', () => {

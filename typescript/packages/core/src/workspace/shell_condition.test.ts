@@ -249,10 +249,12 @@ describe('cloud-backend stat/readdir shapes', () => {
     expect(await stubExit(dispatch, ['-s', '/data/znope'])).toBe(1)
   })
 
-  it('-e/-d are true when the readdir probe lists entries', async () => {
+  // A stat's miss is final, as a lookup's ENOENT is: a store's stat describes
+  // a directory deeper keys imply, so a listing never stands in for it.
+  it('-e/-d answer from the stat alone, never a listing', async () => {
     const dispatch = prefixStoreDispatch(['a.txt'])
-    expect(await stubExit(dispatch, ['-e', '/data/sub'])).toBe(0)
-    expect(await stubExit(dispatch, ['-d', '/data/sub'])).toBe(0)
+    expect(await stubExit(dispatch, ['-e', '/data/sub'])).toBe(1)
+    expect(await stubExit(dispatch, ['-d', '/data/sub'])).toBe(1)
   })
 
   it('-s reads content when stat reports size-unknown', async () => {

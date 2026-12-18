@@ -397,8 +397,9 @@ class BaseVFS:
     async def stat(self, path: PathSpec) -> FileStat:
         """Describe a path or raise FileNotFoundError.
 
-        Raise MissingPathError(path) only if no file or directory exists,
-        including a directory implied by deeper keys.
+        Describe a directory implied by deeper keys as a directory. A miss
+        is final, as a lookup's ENOENT is: raise FileNotFoundError (or
+        MissingPathError) only if no file or directory exists.
 
         Args:
             path (PathSpec): the path.

@@ -91,38 +91,20 @@ async def test_stat_answers_without_a_listing():
 
 
 @pytest.mark.asyncio
-async def test_implicit_directory_answers_through_readdir():
-    """A directory that exists only as its children still resolves.
-
-    On a prefix store a directory is not an object, so the point lookup
-    misses what the listing would show. Measured on every integ target:
-    s3, gridfs, hf, nextcloud and the Graph backends all answer here.
-    """
-    dispatch = _Dispatch(FileNotFoundError("/data/sub"), ["/data/sub/a.txt"])
-    stat = await resolve_path_stat(dispatch, _spec("/data/sub"))
-    assert stat is not None
-    assert stat.type == FileType.DIRECTORY
-    assert stat.name == "sub"
-    assert dispatch.ops == ["stat", "readdir"]
-
-
-@pytest.mark.asyncio
-async def test_absence_takes_both_channels_coming_back_empty():
-    """Nothing there is the only case that resolves to None.
-
-    A prefix store answers a missing path with an empty listing rather
-    than raising, so the listing being empty is what separates absence
-    from an implicit directory.
-    """
-    dispatch = _Dispatch(FileNotFoundError("/data/nope"), [])
-    assert await resolve_path_stat(dispatch, _spec("/data/nope")) is None
+async def test_a_stat_miss_is_absence_without_a_listing():
+    """A stat's miss is final, as a lookup's ENOENT is: the store's stat
+    describes a directory deeper keys imply, so no listing is asked."""
+    dispatch = _Dispatch(
+        FileNotFoundError("/data/sub"),
+        AssertionError("readdir must not be reached"),
+    )
+    assert await resolve_path_stat(dispatch, _spec("/data/sub")) is None
+    assert dispatch.ops == ["stat"]
 
 
 @pytest.mark.asyncio
 async def test_a_confirmed_miss_needs_no_listing():
-    """A miss the dispatcher confirmed is absence on its own: the store
-    said the key holds no directory either, so the listing a plain miss
-    needs is not asked."""
+    """A miss the dispatcher confirmed is absence on its own."""
     path = _spec("/data/nope")
     dispatch = _Dispatch(
         confirm_missing(path, lambda: True),
@@ -133,31 +115,20 @@ async def test_a_confirmed_miss_needs_no_listing():
 
 
 @pytest.mark.asyncio
-async def test_a_confirmed_probe_miss_ends_the_read_probe():
-    """A read probe whose stat the dispatcher confirmed missing lists no
-    parent: the listing could only find a directory that is not there."""
+async def test_a_read_probe_asks_only_the_stat():
+    """A failed read is a directory's only when its stat says so: a stat
+    that finds nothing ends the probe, and one that answers decides."""
     path = _spec("/data/d/f")
-    listed: list[str] = []
-
-    async def stat(probed: PathSpec) -> FileStat:
-        raise confirm_missing(probed, lambda: True)
-
-    async def readdir(parent: PathSpec) -> list[str]:
-        listed.append(parent.virtual)
-        return [path.virtual]
-
     missed = FileNotFoundError(path.virtual)
-    assert await read_hit_a_dir(stat, readdir, path, missed) is False
-    assert listed == []
 
+    async def missing(probed: PathSpec) -> FileStat:
+        raise FileNotFoundError(probed.virtual)
 
-@pytest.mark.asyncio
-async def test_a_raising_readdir_is_absence_too():
-    """A backend that raises rather than listing empty agrees."""
-    dispatch = _Dispatch(
-        FileNotFoundError("/data/nope"), FileNotFoundError("/data/nope")
-    )
-    assert await resolve_path_stat(dispatch, _spec("/data/nope")) is None
+    async def directory(probed: PathSpec) -> FileStat:
+        return FileStat(name="f", type=FileType.DIRECTORY)
+
+    assert await read_hit_a_dir(missing, path, missed) is False
+    assert await read_hit_a_dir(directory, path, missed) is True
 
 
 @pytest.mark.asyncio
@@ -185,20 +156,6 @@ async def test_a_stat_that_answers_nothing_is_a_miss():
 
     with pytest.raises(FileNotFoundError):
         await dispatch_stat(dispatch, _spec("/data/f"))
-
-
-@pytest.mark.asyncio
-async def test_a_failed_listing_probe_is_no_directory():
-    # A probe after a failed read never surfaces its own failure: a parent
-    # listing that fails proves no directory, and the read's error stands.
-    async def stat(path: PathSpec) -> FileStat:
-        raise FileNotFoundError(path.virtual)
-
-    async def readdir(path: PathSpec) -> list[str]:
-        raise PermissionError(path.virtual)
-
-    missing = FileNotFoundError("/data/d/f")
-    assert not await read_hit_a_dir(stat, readdir, _spec("/data/d/f"), missing)
 
 
 def test_no_link_is_followed_or_read_without_a_link_view():

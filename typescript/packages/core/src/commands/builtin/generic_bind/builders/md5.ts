@@ -20,6 +20,7 @@ import { commandFiles, dirAwareStat, dirAwareStream, resolveOrEmpty } from '../f
 const md5: CommandFn = async (_accessor, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
+  if (!files.answers('checksum')) await files.readMany(resolved)
   return md5Generic(
     resolved,
     ctx,

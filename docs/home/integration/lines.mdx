@@ -148,7 +148,7 @@ shell reports the usual missing-file error.
     ```
 
     In `read_many`, use `yield MissingPathError(path)` and continue the
-    batch. In `read` or `stat`, use `raise MissingPathError(path)`.
+    batch. In `read`, use `raise MissingPathError(path)`.
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
@@ -157,13 +157,16 @@ shell reports the usual missing-file error.
 
     In `readMany`, declare the return type as
     `AsyncIterable<FileRead | MissingPathError>` and use
-    `yield new MissingPathError(path)` to continue the batch. In `read` or
-    `stat`, use `throw new MissingPathError(path)`.
+    `yield new MissingPathError(path)` to continue the batch. In `read`,
+    use `throw new MissingPathError(path)`.
   </Tab>
 </Tabs>
 
 If the database checked only the exact key, omit the batch row or raise
-the ordinary missing-file error so the workspace can check for a directory.
+the ordinary missing-file error, and the workspace asks `stat`. A `stat`
+miss is final, as on Linux: `stat` describes a directory that deeper keys
+imply, and raises the ordinary missing-file error only when nothing is
+there.
 
 ## One file
 

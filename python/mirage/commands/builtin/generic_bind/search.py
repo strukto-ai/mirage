@@ -69,6 +69,7 @@ from mirage.types import (
 )
 from mirage.utils.encoding import bom_of
 from mirage.utils.filetype import get_extension, name_matches
+from mirage.utils.glob_walk import glob_level
 from mirage.utils.key_prefix import mount_key
 from mirage.utils.path import (
     CycleError,
@@ -363,20 +364,38 @@ async def _holds_line(found: ByteSource) -> bool:
 
 
 async def _directories(
-    files: CommandFiles, paths: list[PathSpec], missing: dict[str, OSError]
+    files: CommandFiles,
+    paths: list[PathSpec],
+    missing: dict[str, OSError],
+    concurrent_reads: Callable[[str], int] | None,
 ) -> list[PathSpec]:
-    """The operands that stat as directories, the scopes a walk covers.
+    """The operands that stat as directories, the scopes a walk covers,
+    each stat asked together with the others its mount takes at once.
 
     Args:
         files (CommandFiles): the command's files.
         paths (list[PathSpec]): resolved operands.
         missing (dict[str, OSError]): definitive misses for the later walk.
+        concurrent_reads (Callable[[str], int] | None): how many stats
+            the mount at a path takes at once, None for one at a time.
     """
-    found: list[PathSpec] = []
-    for path in paths:
+
+    def width(path: PathSpec) -> int:
+        return (
+            1 if concurrent_reads is None else concurrent_reads(path.virtual)
+        )
+
+    async def kind(
+        path: PathSpec,
+    ) -> tuple[PathSpec, FileStat | None, OSError | ValueError | None]:
         try:
-            info = await files.stat(path)
+            return path, await files.stat(path), None
         except (OSError, ValueError) as exc:
+            return path, None, exc
+
+    found: list[PathSpec] = []
+    async for path, info, exc in glob_level(paths, kind, width):
+        if info is None:
             if isinstance(exc, OSError) and is_confirmed_missing(exc, path):
                 missing[path.virtual] = exc
             logger.debug("search scope %s: %s", path.virtual, exc)
@@ -939,7 +958,12 @@ async def search_inputs(
     # Without a query the operand walk can classify directories itself.
     probe_dirs = terms is not None or fixed_tree or len(paths) == 1
     dirs = (
-        await _directories(files, paths, missing)
+        await _directories(
+            files,
+            paths,
+            missing,
+            mounts.concurrent_reads if mounts else None,
+        )
         if probe_dirs and walked and (grouped or narrows)
         else []
     )

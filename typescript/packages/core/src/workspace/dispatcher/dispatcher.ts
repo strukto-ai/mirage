@@ -2098,9 +2098,14 @@ export class Dispatcher {
       } catch (cleanup) {
         logger.debug?.(`timing after a failed ${name}: ${String(cleanup)}`)
       }
-      // An error from another copy of this package fails instanceof.
-      if (err instanceof Error && err.name === 'MissingPathError' && absenceSnapshot !== null) {
-        const missing = err as MissingPathError
+      // An error from another copy of this package fails instanceof. A stat's
+      // miss is final, as a lookup's ENOENT is: the store describes a
+      // directory deeper keys imply. A read's needs a MissingPathError, since
+      // a keyed store reads a directory as a missing key.
+      const named = err instanceof Error && err.name === 'MissingPathError'
+      const statMiss = name === 'stat' && (err as { code?: string } | null)?.code === 'ENOENT'
+      if ((named || statMiss) && absenceSnapshot !== null) {
+        const missing = named ? (err as MissingPathError) : null
         const [count, generation, links] = absenceSnapshot
         const virtual = call.path.virtual
         const current = (): boolean =>
@@ -2109,8 +2114,8 @@ export class Dispatcher {
           !changes.reachedSince(count, [virtual]) &&
           this.canConfirmMissing(call, mount)
         if (
-          missing.path.virtual === virtual &&
-          missing.path.vfsPath === scope.vfsPath &&
+          (missing === null ||
+            (missing.path.virtual === virtual && missing.path.vfsPath === scope.vfsPath)) &&
           !(name === 'read' && this.filler(call, mount) !== null) &&
           !(await this.policies.wantsFor('preVfs', this.sessionId())) &&
           !(await this.policies.wantsFor('postVfs', this.sessionId())) &&
@@ -2291,7 +2296,6 @@ export class Dispatcher {
     }
     return readHitADir(
       (p) => this.lstat(prober, p),
-      (p) => this.listing(prober, p),
       followed === path.virtual ? path : PathSpec.fromStrPath(followed),
       err,
     )
@@ -2302,12 +2306,6 @@ export class Dispatcher {
     const [row] = await this.dispatch('stat', path, [], { nofollow: true }, undefined, caller)
     if (!(row instanceof FileStat)) throw enoent(path)
     return row
-  }
-
-  /** The entries of the directory at `path`. */
-  private async listing(caller: Caller | undefined, path: PathSpec): Promise<string[]> {
-    const [entries] = await this.dispatch('readdir', path, [], {}, undefined, caller)
-    return [...(entries as string[])]
   }
 
   /**
@@ -2414,7 +2412,9 @@ export class Dispatcher {
    * where it reads none and only answers whether it would (`holds`), for a
    * caller that does not know yet whether its files are on such a mount and
    * reads nothing ahead there until it does. A live source, whose reads no
-   * cache keeps, is read ahead on neither.
+   * cache keeps, is read for the caller the same way when it reads named files
+   * together (`readMany`), in one request for the batch, and is read ahead on
+   * neither otherwise.
    *
    * Nothing is fetched where a check could refuse a read before its backend is
    * asked: nothing in a dry run or while a coded preVfs policy speaks for the
@@ -2473,7 +2473,11 @@ export class Dispatcher {
         continue
       }
       const manager = this.filler(call, mount)
-      if (mount.vfs.local || (mount.vfs.cachesReads && !mount.cachesReads)) {
+      if (
+        mount.vfs.local ||
+        (mount.vfs.cachesReads && !mount.cachesReads) ||
+        (manager === null && mount.vfs.supports('readMany'))
+      ) {
         if (
           !judged &&
           manager === null &&
@@ -2523,6 +2527,7 @@ export class Dispatcher {
       for (const [mount, manager, paths] of batches.values()) {
         await mount.ensureReady()
         const batched = mount.vfs.supports('batchRead')
+        const together = batched || mount.vfs.supports('readMany')
         const entries = await mount.index.getMany(paths.map((p) => p.virtual))
         const wanted: PathSpec[] = []
         for (const p of paths) {
@@ -2548,7 +2553,7 @@ export class Dispatcher {
           const filetype = getExtension(p.virtual)
           return manager.fill(
             p,
-            batched
+            together
               ? () => answered(answers, p.virtual)
               : () =>
                   mount.call(
@@ -2560,7 +2565,7 @@ export class Dispatcher {
                   ),
           )
         })
-        if (batched) {
+        if (together) {
           settle(
             mount.batchRead(
               wanted.map((p) => p.virtual),
@@ -2615,17 +2620,20 @@ export class Dispatcher {
     if (mark === undefined) throw new Error('missing read call definition')
     const admitted: [PathSpec, Call, Boundary][] = []
     let room = READ_AHEAD_BYTES - heldBytes
+    // A live source reads named files together (`readMany`), which bounds
+    // what it answers, so a file no row sizes joins it.
+    const unsized = !mount.vfs.local && !mount.vfs.cachesReads
     for (const [path, call] of pairs) {
       const row = entries.get(call.path.virtual) ?? stats.get(path.virtual) ?? null
-      if (row?.type !== FileType.FILE || row.size === null || row.size === 0 || row.size > room) {
-        continue
-      }
+      const size = row?.size ?? null
+      if (row !== null && row.type !== FileType.FILE) continue
+      if (size === null ? !unsized : size === 0 || size > room) continue
       try {
         await this.refuseCrossMount(call, mount)
         if (await this.declines(call)) continue
         const boundary = this.boundary(mount)
         await this.admit(call, boundary, mark)
-        room -= row.size
+        room -= size ?? 0
         admitted.push([path, call, boundary])
       } catch (err) {
         logger.debug?.(`read-ahead leaves ${path.virtual} to its read: ${String(err)}`)

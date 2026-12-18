@@ -1816,7 +1816,6 @@ class Dispatcher:
             return False
         return await read_hit_a_dir(
             functools.partial(self._lstat, prober),
-            functools.partial(self._listing, prober),
             (
                 path
                 if followed == path.virtual
@@ -1839,16 +1838,6 @@ class Dispatcher:
         if not isinstance(row, FileStat):
             raise enoent(path)
         return row
-
-    async def _listing(self, caller: Caller, path: PathSpec) -> list[str]:
-        """The entries of the directory at ``path``.
-
-        Args:
-            caller (Caller): who asks.
-            path (PathSpec): the directory.
-        """
-        entries, _ = await self.dispatch("readdir", path, caller=caller)
-        return list(entries)
 
     async def _dispatch(
         self,
@@ -2615,9 +2604,13 @@ class Dispatcher:
                 await self._date_made(caller, mount, made, failed=True)
             except Exception as cleanup:
                 logger.debug("timing after a failed %s: %s", name, cleanup)
-            if (
+            # A stat's miss is final, as a lookup's ENOENT is: the store
+            # describes a directory deeper keys imply. A read's needs a
+            # MissingPathError, since a keyed store reads a directory as
+            # a missing key.
+            if absence_snapshot is not None and (
                 isinstance(exc, MissingPathError)
-                and absence_snapshot is not None
+                or (name == "stat" and isinstance(exc, FileNotFoundError))
             ):
                 virtual = call.path.virtual
                 count, generation, links = absence_snapshot
@@ -2634,9 +2627,12 @@ class Dispatcher:
                     )
 
                 if (
-                    exc.path.virtual == virtual
-                    and exc.path.vfs_path
-                    == mount_key(virtual, mount.prefix.rstrip("/"))
+                    (
+                        not isinstance(exc, MissingPathError)
+                        or exc.path.virtual == virtual
+                        and exc.path.vfs_path
+                        == mount_key(virtual, mount.prefix.rstrip("/"))
+                    )
                     and not (
                         name == "read"
                         and self._filler(call, mount) is not None
@@ -2828,7 +2824,9 @@ class Dispatcher:
         reads none and only answers whether it would (``holds``), for a
         caller that does not know yet whether its files are on such a
         mount and reads nothing ahead there until it does. A live source,
-        whose reads no cache keeps, is read ahead on neither.
+        whose reads no cache keeps, is read for the caller the same way
+        when it reads named files together (``read_many``), in one request
+        for the batch, and is read ahead on neither otherwise.
 
         Nothing is fetched where a check could refuse a read before its
         backend is asked: nothing in a dry run or while a coded pre_vfs
@@ -2901,8 +2899,10 @@ class Dispatcher:
             ):
                 continue
             manager = self._filler(call, mount)
-            if mount.vfs.local or (
-                mount.vfs.caches_reads and not mount.caches_reads
+            if (
+                mount.vfs.local
+                or (mount.vfs.caches_reads and not mount.caches_reads)
+                or (manager is None and mount.vfs.supports("read_many"))
             ):
                 if (
                     not judged
@@ -2952,6 +2952,7 @@ class Dispatcher:
             for mount, manager, paths in batches.values():
                 await mount.ensure_ready()
                 batched = mount.vfs.supports("batch_read")
+                together = batched or mount.vfs.supports("read_many")
                 entries = await mount.index.get_many(
                     [p.virtual for p in paths]
                 )
@@ -2973,7 +2974,7 @@ class Dispatcher:
                         manager.fill(
                             p,
                             functools.partial(_answered, answers, p.virtual)
-                            if batched
+                            if together
                             else functools.partial(
                                 mount.call, "read", p.virtual
                             ),
@@ -2982,7 +2983,7 @@ class Dispatcher:
                     for p in wanted
                 ]
                 try:
-                    if batched:
+                    if together:
                         # Each fill takes its generation, and the place its
                         # records start, before the one request goes out: a
                         # write landing while it runs keeps none of it.
@@ -3048,14 +3049,18 @@ class Dispatcher:
         mark = declared(type(mount.vfs), "read") or CALLS["read"]
         admitted: list[tuple[PathSpec, _Call, Boundary]] = []
         room = READ_AHEAD_BYTES - held_bytes
+        # A live source reads named files together (``read_many``), which
+        # bounds what it answers, so a file no row sizes joins it.
+        unsized = not mount.vfs.local and not mount.vfs.caches_reads
         for path, call in pairs:
             row = entries.get(call.path.virtual) or stats.get(path.virtual)
-            if (
-                row is None
-                or row.type is not FileType.FILE
-                or not row.size
-                or row.size > room
-            ):
+            size = None if row is None else row.size
+            if row is not None and row.type is not FileType.FILE:
+                continue
+            if size is None:
+                if not unsized:
+                    continue
+            elif not size or size > room:
                 continue
             try:
                 await self._refuse_cross_mount(call, mount)
@@ -3065,7 +3070,7 @@ class Dispatcher:
             except Exception as exc:
                 logger.debug("read-ahead leaves %s to its read: %s", path, exc)
                 continue
-            room -= row.size
+            room -= size or 0
             admitted.append((path, call, boundary))
         if not admitted:
             return {}

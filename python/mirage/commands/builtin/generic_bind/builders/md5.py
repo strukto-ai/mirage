@@ -34,6 +34,8 @@ async def md5(
 ) -> tuple[ByteSource | None, IOResult]:
     files = command_files(ctx, paths)
     resolved = await resolve_or_empty(files, paths)
+    if not files.answers("checksum"):
+        await files.read_many(resolved)
     return await md5_generic(
         resolved,
         list(texts),

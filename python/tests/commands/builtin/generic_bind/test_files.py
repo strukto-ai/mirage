@@ -54,7 +54,8 @@ from tests.fixtures.vfs_io import BatchedRAM, HeldRAM
 
 @dataclass
 class Backend:
-    """A keyed store: a directory is a name its parent lists, or explicit."""
+    """A keyed store: a directory is explicit or implied by deeper keys,
+    and its stat describes both, as a store's stat must."""
 
     stored: dict[str, bytes] = field(default_factory=dict)
     implicit: set[str] = field(default_factory=set)
@@ -63,7 +64,7 @@ class Backend:
     calls: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
 
     def _stat(self, at: str) -> FileStat:
-        if at in self.explicit:
+        if at in self.explicit or at in self.implicit:
             return FileStat(name=at, type=FileType.DIRECTORY)
         if at in self.stored:
             size = len(self.stored[at])
@@ -169,7 +170,7 @@ async def _drain(stream: AsyncIterator[bytes]) -> bytes:
             Backend(listing=_refusing),
             None,
             "/locked/nope.txt",
-            PermissionError,
+            FileNotFoundError,
         ),
     ],
     ids="implicit mount-parent unknown fabricated driver refused".split(),
@@ -185,22 +186,7 @@ async def test_dir_aware_stat_and_stream_judge_each_kind_of_directory(
     with pytest.raises(error):
         await _drain(dir_aware_stream(files, ctx)(_path(path)))
     assert [v for n, v, _ in backend.calls if n == "read"] == []
-
-
-@pytest.mark.asyncio
-async def test_a_file_written_while_the_listing_probes_reads_as_a_file():
-    backend = Backend()
-
-    def landing(at: str) -> list[str]:
-        backend.stored["/a"] = b"hi"
-        return ["/a"]
-
-    backend.listing = landing
-    ctx = _ctx(backend)
-    with _on_mount():
-        files = _files(ctx)
-    st = await dir_aware_stat(files, ctx)(_path("/a"))
-    assert st.type == FileType.FILE
+    assert [v for n, v, _ in backend.calls if n == "readdir"] == []
 
 
 @pytest.mark.asyncio

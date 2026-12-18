@@ -300,10 +300,13 @@ async def test_a_failing_stat_other_than_a_refusal_still_raises():
 
 
 @pytest.mark.asyncio
-async def test_d_nonempty_listing_on_prefix_store_true():
+async def test_e_and_d_answer_from_the_stat_alone():
+    # A stat's miss is final, as a lookup's ENOENT is: a store's stat
+    # describes a directory deeper keys imply, so a listing never stands
+    # in for it.
     ctx = _stub_ctx(_PrefixStoreDispatch(["a.txt"]))
-    assert await eval_flat(ctx, ["-e", "/data/sub"]) is True
-    assert await eval_flat(ctx, ["-d", "/data/sub"]) is True
+    assert await eval_flat(ctx, ["-e", "/data/sub"]) is False
+    assert await eval_flat(ctx, ["-d", "/data/sub"]) is False
 
 
 @pytest.mark.asyncio

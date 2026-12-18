@@ -21,10 +21,7 @@ from mirage.commands.builtin.utils.constants import MONTHS, STDIN_OPERAND
 from mirage.commands.builtin.utils.copy import path_exists
 from mirage.commands.builtin.utils.links import LinkResolver
 from mirage.commands.builtin.utils.operands import normalized_read
-from mirage.commands.builtin.utils.paths import (
-    descendant_path,
-    is_implicit_dir,
-)
+from mirage.commands.builtin.utils.paths import descendant_path
 from mirage.commands.builtin.utils.stream import stdin_stream
 from mirage.commands.builtin.utils.tree import before_full_walk
 from mirage.errors.constants import FS_ERRORS
@@ -397,26 +394,17 @@ async def keep_attributes(
         logger.debug("gzip: attributes not kept on %s: %s", out.virtual, exc)
 
 
-async def _is_directory(
-    stat: StatFn, readdir: ReaddirFn, path: PathSpec
-) -> bool:
-    """Whether -r walks into ``path``: a directory, or a prefix a keyed
-    backend lists; a path that cannot be told is opened as a file, which
-    reports why.
+async def _is_directory(stat: StatFn, path: PathSpec) -> bool:
+    """Whether -r walks into ``path``: a directory, a prefix a keyed
+    backend's stat describes included; a path that cannot be told is
+    opened as a file, which reports why.
 
     Args:
         stat (StatFn): the mount's stat.
-        readdir (ReaddirFn): the mount's readdir.
         path (PathSpec): the operand or a file the walk found.
     """
     try:
         return (await stat(path)).type is FileType.DIRECTORY
-    except FileNotFoundError as miss:
-        try:
-            return await is_implicit_dir(readdir, path, miss)
-        except FS_ERRORS as exc:
-            logger.debug("gzip: no listing for %s: %s", path.virtual, exc)
-            return False
     except FS_ERRORS as exc:
         logger.debug("gzip: no stat for %s: %s", path.virtual, exc)
         return False
@@ -452,7 +440,7 @@ async def walked(
             return
         for name in names:
             child = descendant_path(root, name.rstrip("/"))
-            if await _is_directory(stat, readdir, child):
+            if await _is_directory(stat, child):
                 async for found in below(stat, readdir, root, child):
                     yield found
             else:
@@ -464,7 +452,7 @@ async def walked(
             or stat is None
             or readdir is None
             or path.raw_path == "-"
-            or not await _is_directory(stat, readdir, path)
+            or not await _is_directory(stat, path)
         ):
             yield path, False
             continue
@@ -493,7 +481,7 @@ async def ask_before_walks(
     if stat is None or readdir is None:
         return
     for path in paths:
-        if path.raw_path != "-" and await _is_directory(stat, readdir, path):
+        if path.raw_path != "-" and await _is_directory(stat, path):
             await before_full_walk(dispatch, path, "gzip")
 
 

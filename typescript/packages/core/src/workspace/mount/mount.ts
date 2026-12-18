@@ -2808,8 +2808,10 @@ export class MountEntry {
    * in what is left once it is done (`inRoom`), since the stores may have
    * grown while it read. A VFS with no batch read has each file read as its
    * own whole read reads it (`readEach`), and one longer than `limit`, one
-   * that does not fit in what is left, or one that fails is left out. Either
-   * way the index is observed once. Mirrors Python's `_batch_read`.
+   * that does not fit in what is left, or one that fails is left out. A VFS
+   * that reads named files together (`readMany`) but has no batch read
+   * answers them in one request instead. Either way the index is observed
+   * once. Mirrors Python's `_batch_read`.
    */
   private async batchReadScopes(
     scopes: PathSpec[],
@@ -2818,7 +2820,9 @@ export class MountEntry {
   ): Promise<Map<string, Uint8Array>> {
     const index = this.index
     if (!this.vfs.supports('batchRead')) {
-      const read = await this.readEach(scopes, limit, heldBytes)
+      const read =
+        (await this.readManyWhole(scopes, limit, heldBytes)) ??
+        (await this.readEach(scopes, limit, heldBytes))
       await this.observe(
         index,
         scopes.filter((scope) => read.has(scope.virtual)),
@@ -2844,6 +2848,37 @@ export class MountEntry {
       scopes.filter((scope) => result.has(scope.virtual)),
     )
     return result
+  }
+
+  /**
+   * Each file's whole bytes from one `readMany` request, by virtual path, for
+   * a VFS that reads named files together; null when it has none or declines.
+   * A file it leaves out, reports missing, or answers past `limit` is left to
+   * its own read. Mirrors Python's `_read_many_whole`.
+   */
+  private async readManyWhole(
+    scopes: readonly PathSpec[],
+    limit: number,
+    heldBytes: number,
+  ): Promise<Map<string, Uint8Array> | null> {
+    if (!this.vfs.supports('readMany')) return null
+    const free = memoryRoom()
+    const budget = free === null ? limit * scopes.length : Math.max(0, free - heldBytes)
+    const stream = await this.vfs.readMany(scopes, { inlineBytes: budget })
+    if (stream === null) return null
+    const rows = await new BatchCollector().reads(
+      stream,
+      new Map(scopes.map((scope) => [scope.virtual, scope])),
+      budget,
+      true,
+      false,
+    )
+    const read = new Map<string, Uint8Array>()
+    for (const row of rows) {
+      if (!('content' in row)) continue
+      if (row.content.length <= limit) read.set(row.path.virtual, row.content)
+    }
+    return inRoom(scopes, read, heldBytes)
   }
 
   /**

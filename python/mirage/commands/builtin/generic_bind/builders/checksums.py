@@ -72,6 +72,8 @@ def _checksum(command: str) -> CommandFn:
             return None, parsed
         files = command_files(ctx, paths)
         resolved = await resolve_or_empty(files, paths)
+        if not files.answers("checksum"):
+            await files.read_many(resolved)
         return await checksum_generic(
             parsed,
             resolved,

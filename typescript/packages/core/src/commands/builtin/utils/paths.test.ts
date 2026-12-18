@@ -24,7 +24,6 @@ import {
   dispatchStat,
   dotRefusal,
   followedTarget,
-  isImplicitDir,
   linkFollow,
   linkTarget,
   readHitADir,
@@ -63,23 +62,12 @@ describe('resolvePathStat', () => {
     expect(ops).toEqual(['stat'])
   })
 
-  // On a prefix store a directory is not an object, so the point lookup
-  // misses what the listing would show. Measured on every integ target: s3,
-  // gridfs, hf, nextcloud and the Graph backends all answer here.
-  it('resolves an implicit directory through readdir', async () => {
-    const { fn, ops } = dispatcher(enoent('/data/sub'), ['/data/sub/a.txt'])
-    const stat = await resolvePathStat(fn, spec('/data/sub'))
-    expect(stat?.type).toBe(FileType.DIRECTORY)
-    expect(stat?.name).toBe('sub')
-    expect(ops).toEqual(['stat', 'readdir'])
-  })
-
-  // A prefix store answers a missing path with an empty listing rather than
-  // raising, so the listing being empty is what separates absence from an
-  // implicit directory.
-  it('reports absence only when both channels come back empty', async () => {
-    const { fn } = dispatcher(enoent('/data/nope'), [])
-    expect(await resolvePathStat(fn, spec('/data/nope'))).toBeNull()
+  // A stat's miss is final, as a lookup's ENOENT is: the store's stat
+  // describes a directory deeper keys imply, so no listing is asked.
+  it('reads a stat miss as absence without a listing', async () => {
+    const { fn, ops } = dispatcher(enoent('/data/sub'), new Error('readdir must not be reached'))
+    expect(await resolvePathStat(fn, spec('/data/sub'))).toBeNull()
+    expect(ops).toEqual(['stat'])
   })
 
   // The store said the key holds no directory either, so the listing a plain
@@ -92,11 +80,6 @@ describe('resolvePathStat', () => {
     expect(ops).toEqual(['stat'])
   })
 
-  it('treats a raising readdir as absence too', async () => {
-    const { fn } = dispatcher(enoent('/data/nope'), enoent('/data/nope'))
-    expect(await resolvePathStat(fn, spec('/data/nope'))).toBeNull()
-  })
-
   // Mapping a permission or capability failure to "not there" would report a
   // path that exists as missing, so it propagates instead.
   it('does not read a permission error as absence', async () => {
@@ -106,7 +89,6 @@ describe('resolvePathStat', () => {
   })
 })
 
-const DENIED = Object.assign(new Error('permission denied'), { code: 'EACCES' })
 const MISSING = Object.assign(new Error('missing'), { code: 'ENOENT' })
 const looping = (path: string): string => {
   throw new CycleError(path)
@@ -119,38 +101,14 @@ it('reads a stat that answers nothing as a miss', async () => {
   await expect(dispatchStat(fn)(spec('/data/f'))).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
-// A mount's root has no parent to list, so its own listing decides: anything
-// in it makes a directory, a miss makes none, any other failure propagates.
-it('reads a mount root as a directory by its own listing', async () => {
-  const root = new PathSpec({ virtual: '/data', directory: '/data', vfsPath: '' })
-  const listing = (answer: string[] | Error) => () =>
-    answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer)
-  expect(await isImplicitDir(listing(['/data/a']), root, MISSING)).toBe(true)
-  expect(await isImplicitDir(listing([]), root, MISSING)).toBe(false)
-  expect(await isImplicitDir(listing(MISSING), root, MISSING)).toBe(false)
-  await expect(isImplicitDir(listing(DENIED), root, MISSING)).rejects.toThrow('permission denied')
-})
-
-// A read probe whose stat the dispatcher confirmed missing lists no parent:
-// the listing could only find a directory that is not there.
-it('ends a read probe at a confirmed miss', async () => {
+// A failed read is a directory's only when its stat says so: a stat that
+// finds nothing ends the probe, and one that answers decides.
+it('asks only the stat after a failed read', async () => {
   const path = spec('/data/d/f')
-  const listed: string[] = []
-  const stat = (probed: PathSpec) => Promise.reject(confirmMissing(probed, () => true))
-  const readdir = (parentPath: PathSpec) => {
-    listed.push(parentPath.virtual)
-    return Promise.resolve([path.virtual])
-  }
-  expect(await readHitADir(stat, readdir, path, MISSING)).toBe(false)
-  expect(listed).toEqual([])
-})
-
-// A probe after a failed read never surfaces its own failure: a parent
-// listing that fails proves no directory, and the read's error stands.
-it('reads a failed listing probe as no directory', async () => {
-  const stat = () => Promise.reject(MISSING)
-  const readdir = () => Promise.reject(DENIED)
-  expect(await readHitADir(stat, readdir, spec('/data/d/f'), MISSING)).toBe(false)
+  const missing = () => Promise.reject(MISSING)
+  const directory = () => Promise.resolve(new FileStat({ name: 'f', type: FileType.DIRECTORY }))
+  expect(await readHitADir(missing, path, MISSING)).toBe(false)
+  expect(await readHitADir(directory, path, MISSING)).toBe(true)
 })
 
 // With no link in the workspace there is nothing to follow or read.

@@ -2859,6 +2859,7 @@ describe('a read of a hidden link', () => {
     // its target is.
     const vfs = new RAMVFS()
     vfs.store.dirs.add('/')
+    vfs.store.dirs.add('/sub')
     vfs.store.files.set('/sub/x', ENC.encode('x'))
     const ws = new Workspace({ '/m': vfs }, { mode: MountMode.WRITE })
     try {
@@ -2883,7 +2884,7 @@ describe.each(WS_READS)('a %s read through ws.vfs', (_, read) => {
   // ENOENT, sftp's opaque error, no bytes); ws.vfs gets GNU's EISDIR at the
   // path it named, as a command does, and any other failure as it was.
   it.each([
-    ['an implicit directory', null, [], { '/sub/x': 'x' }, '/m/sub', 'EISDIR'],
+    ['a keyed directory read', null, ['/sub'], { '/sub/x': 'x' }, '/m/sub', 'EISDIR'],
     ['an opaque directory read', () => new Error('SFTP'), ['/d'], {}, '/m/d', 'EISDIR'],
     ['a host-named directory', hostNamed, ['/d'], {}, '/m/d', 'EISDIR'],
     ['a directory read empty', new Uint8Array(), ['/d'], {}, '/m/d', 'EISDIR'],
@@ -2916,6 +2917,7 @@ describe.each(WS_READS)('a %s read through ws.vfs', (_, read) => {
     // its name.
     const vfs = new RAMVFS()
     vfs.store.dirs.add('/')
+    vfs.store.dirs.add('/sub')
     vfs.store.files.set('/sub/x', ENC.encode('x'))
     const ws = new Workspace({ '/m': vfs }, { mode: MountMode.WRITE })
     try {

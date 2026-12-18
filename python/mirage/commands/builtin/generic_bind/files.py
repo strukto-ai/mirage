@@ -45,7 +45,6 @@ from mirage.commands.builtin.utils.links import (
     mounts_of,
     owed_names,
 )
-from mirage.commands.builtin.utils.paths import is_implicit_dir
 from mirage.commands.builtin.utils.stream import is_stdin, regular_size
 from mirage.commands.builtin.utils.tree import (
     ReadTree,
@@ -1019,44 +1018,24 @@ async def _stat_refusing_dirs(
     except DotWalkError:
         raise
     except FileNotFoundError as exc:
-        if is_confirmed_missing(exc, path):
-            raise
-        if await is_implicit_dir(files.readdir, path, exc):
-            st = await _landed_or_dir(files, path)
-        elif _is_namespace_dir(ctx, path):
+        if not is_confirmed_missing(exc, path) and _is_namespace_dir(
+            ctx, path
+        ):
             raise eisdir(path) from None
-        else:
-            raise
+        raise
     if st.type == FileType.DIRECTORY:
         raise eisdir(path)
     return st
-
-
-async def _landed_or_dir(files: CommandFiles, path: PathSpec) -> FileStat:
-    """The stat of a file written between the stat that missed it and
-    the listing that named it, which otherwise looks like a prefix of
-    deeper keys, so ``echo hi > f &`` then ``cat f`` read the new file
-    as a directory. A second stat tells the two apart: only a prefix
-    misses again.
-
-    Args:
-        files (CommandFiles): the command's files.
-        path (PathSpec): the operand the listing named.
-    """
-    try:
-        return await files.stat(path)
-    except FileNotFoundError:
-        raise eisdir(path) from None
 
 
 def dir_aware_stat(files: CommandFiles, ctx: Context) -> StatFn:
     """The read family's stat, ``stat(path)``, for ``split_readable``.
 
     A directory operand fails with EISDIR instead of succeeding
-    (explicit, via the stat type) or failing with ENOENT (implicit
-    keyed-backend directory via a readdir probe, or a namespace-only
-    mount parent via the name plane), so cat/head/tail report GNU's
-    ``Is a directory`` and keep the remaining operands (#457).
+    (via the stat type, a directory deeper keys imply included) or
+    failing with ENOENT (a namespace-only mount parent, via the name
+    plane), so cat/head/tail report GNU's ``Is a directory`` and keep the
+    remaining operands (#457).
 
     Args:
         files (CommandFiles): the command's files.

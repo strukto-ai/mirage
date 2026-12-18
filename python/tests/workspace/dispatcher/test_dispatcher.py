@@ -1694,13 +1694,13 @@ async def _drained_stream(ws: Workspace, path: str) -> bytes:
 @pytest.mark.parametrize(
     "voice,dirs,files,path,error",
     [
-        (None, set(), {"/sub/x": b"x"}, "/m/sub", IsADirectoryError),
+        (None, {"/sub"}, {"/sub/x": b"x"}, "/m/sub", IsADirectoryError),
         (RuntimeError, {"/d"}, {}, "/m/d", IsADirectoryError),
         (_host_named, {"/d"}, {}, "/m/d", IsADirectoryError),
         (b"", {"/d"}, {}, "/m/d", IsADirectoryError),
         (PermissionError, set(), {"/f": b"x"}, "/m/f", PermissionError),
     ],
-    ids="implicit opaque host empty other".split(),
+    ids="keyed opaque host empty other".split(),
 )
 async def test_a_read_of_a_directory_is_refused_for_every_caller(
     voice, dirs, files, path, error, read
@@ -1730,6 +1730,7 @@ async def test_a_read_through_a_link_takes_its_targets_kind(read):
     # parent lists its name.
     vfs = RAMVFS()
     vfs._store.dirs.add("/")
+    vfs._store.dirs.add("/sub")
     vfs._store.files["/sub/x"] = b"x"
     ws = Workspace({"/m": vfs}, mode=MountMode.WRITE)
     try:
@@ -1750,6 +1751,7 @@ async def test_a_hidden_link_to_a_directory_stays_missing():
     # directory its target is.
     vfs = RAMVFS()
     vfs._store.dirs.add("/")
+    vfs._store.dirs.add("/sub")
     vfs._store.files["/sub/x"] = b"x"
     ws = Workspace({"/m": vfs}, mode=MountMode.WRITE)
     try:
