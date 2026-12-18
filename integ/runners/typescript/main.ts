@@ -22,6 +22,7 @@ import { ADAPTERS, openConsistency } from './adapters/index.ts'
 import type { EmitRow, ServiceEnv, Target, TargetRunner } from './harness.ts'
 import { bindMount, compare, ruleReasons, runCase, type Case } from './execution.ts'
 import { RSS } from './rss.ts'
+import { caseIds, parseSlice, selectSlice, targetCases } from './suite_slice.ts'
 import {
   Report,
   planRun,
@@ -65,6 +66,8 @@ function parseArgs(): {
   strict: boolean
   allowSkip: string
   targetJobs: number
+  slice: string
+  inventory: boolean
 } {
   const targets: string[] = []
   const excluded: string[] = []
@@ -73,6 +76,8 @@ function parseArgs(): {
   let suite: string | undefined
   let strict = false
   let allowSkip = ''
+  let slice = '1/1'
+  let inventory = false
   // How many targets may be in flight. One is the plain loop, which stays the
   // default so a local run is sequential and debuggable and so landing the
   // scheduler changes nothing until a workflow line asks for it.
@@ -88,7 +93,10 @@ function parseArgs(): {
       }
     } else if (argv[i] === '--emit' && i + 1 < argv.length) emit = argv[++i]
     else if (argv[i] === '--strict') strict = true
-    else if (argv[i] === '--exclude-case') {
+    else if (argv[i] === '--inventory') inventory = true
+    else if (argv[i] === '--slice' || argv[i]?.startsWith('--slice=')) {
+      slice = argv[i] === '--slice' ? (argv[++i] ?? '') : (argv[i]?.slice('--slice='.length) ?? '')
+    } else if (argv[i] === '--exclude-case') {
       const id = argv[++i]
       if (id === undefined || id.startsWith('--')) throw new Error('--exclude-case requires an ID')
       excluded.push(id)
@@ -107,7 +115,7 @@ function parseArgs(): {
       )
     }
   }
-  return { targets, excluded, emit, facet, suite, strict, allowSkip, targetJobs }
+  return { targets, excluded, emit, facet, suite, strict, allowSkip, targetJobs, slice, inventory }
 }
 
 function reportTargetError(id: string, err: unknown): void {
@@ -302,6 +310,7 @@ export async function runTarget(
   if (declaresProfiles && !PROFILE_OPENERS.includes(target.mounts[0].vfs)) {
     throw new Error(`target ${target.id}: profiles ride ${PROFILE_OPENERS.join(', ')} mounts`)
   }
+  const { plain, scenarios, capacity } = targetCases(cases, target.id)
   const { ws, cleanup, faults } = await ADAPTERS[target.mounts[0].vfs](target)
   try {
     // A target's declared environment. A CLI whose spec reads a variable
@@ -347,9 +356,7 @@ export async function runTarget(
     // worth its time. The reasons double as the tell that a refusal came
     // from the policy layer rather than from the command itself.
     const reasons = ruleReasons({ profiles: target.profiles, sessions: target.sessions })
-    for (const c of cases) {
-      if (!c.targets.includes(target.id)) continue
-      if (c.read !== undefined || c.mount_capacity !== undefined) continue
+    for (const c of plain) {
       const bound = bindMount(c, target.mounts[0].path)
       const { exitCode, out, err, elapsed, rss, checkOut, notes } = await runCase(
         ws,
@@ -379,9 +386,6 @@ export async function runTarget(
   } finally {
     await cleanup()
   }
-  const scenarios = cases.filter(
-    (c) => c.targets.includes(target.id) && c.read !== undefined && c.scenario !== undefined,
-  )
   for (const c of scenarios) {
     // Through the coercer, not a ternary: a typo'd or future policy name
     // would otherwise run the bounded scenario and report it green, which
@@ -414,10 +418,8 @@ export async function runTarget(
       )
     }
   }
-  for (const c of cases) {
-    if (c.targets.includes(target.id) && c.mount_capacity !== undefined) {
-      await runCapacityCase(target, c, root, report, emit)
-    }
+  for (const c of capacity) {
+    await runCapacityCase(target, c, root, report, emit)
   }
 }
 
@@ -436,7 +438,10 @@ async function main(): Promise<void> {
     strict,
     allowSkip,
     targetJobs,
+    slice,
+    inventory: inventoryOnly,
   } = parseArgs()
+  const [sliceIndex, sliceCount] = parseSlice(slice)
   const known = new Set(allCases.map((c) => c.id))
   for (const id of excluded) if (!known.has(id)) throw new Error(`unknown excluded case: ${id}`)
   let cases = allCases.filter((c) => !excluded.includes(c.id))
@@ -458,12 +463,17 @@ async function main(): Promise<void> {
     }
     if (excluded.length > 0) throw new Error('--suite shared forbids --exclude-case')
     cases = selectSuite(root, cases, suite)
+  }
+  cases = selectSlice(root, cases, sliceIndex, sliceCount)
+  if (suite !== undefined && !inventoryOnly) {
     const count = cases.reduce(
       (sum, c) => sum + ids.filter((id) => c.targets.includes(id)).length,
       0,
     )
     process.stdout.write(`suite ${suite}: ${String(count)} target/case pairs\n`)
   }
+  const assigned = new Set(cases.flatMap((c) => c.targets))
+  const inventory = new Map<string, string[]>()
   const report = new Report()
   const emit: EmitRow[] | null = emitPath ? [] : null
   let ran = 0
@@ -480,12 +490,16 @@ async function main(): Promise<void> {
     const target = manifest.get(id)
     if (!target) throw new Error(`unknown target: ${id}`)
     if (!target.hosts.some((h) => TS_HOSTS.includes(h))) {
-      process.stderr.write(`skip [${id}]: not a typescript host\n`)
+      if (!inventoryOnly) process.stderr.write(`skip [${id}]: not a typescript host\n`)
+      continue
+    }
+    if (inventoryOnly) {
+      inventory.set(id, caseIds(cases, id))
       continue
     }
     if (target.non_root === true && process.geteuid?.() === 0) {
       process.stderr.write(`skip [${id}]: requires a non-root user\n`)
-      emit?.push({ target: id, skip: 'non_root' })
+      if (sliceIndex === 1) emit?.push({ target: id, skip: 'non_root' })
       continue
     }
     if (!(target.mounts[0].vfs in ADAPTERS)) {
@@ -507,8 +521,16 @@ async function main(): Promise<void> {
       }
       continue
     }
-    eligible.push(target)
     ran += 1
+    if (sliceCount === 1 || assigned.has(id)) eligible.push(target)
+  }
+
+  if (inventoryOnly) {
+    process.stdout.write(JSON.stringify(Object.fromEntries(inventory)) + '\n')
+    return
+  }
+  if (sliceCount > 1 && eligible.length === 0) {
+    throw new Error(`slice ${slice} selects no runnable target/case pairs`)
   }
 
   // Keep a serial batch in selection order and try every target even

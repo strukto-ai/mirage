@@ -18,11 +18,12 @@ and the battery is CPU-bound there, so a 4-core runner sat mostly idle.
 This driver splits the targets the host runs across the shard jobs by their
 measured seconds (`ci/shard_seconds.json`), then runs up to `--procs` runner
 processes at a time, largest targets first. Short targets share a process
-and its log and timing.
+and its log and timing. Selected targets can run as case slices on separate
+shards.
 
 Usage: shard.py --shard I --shards N --procs P --host python|typescript
        [--facet F]... [--allow-skip SERVICES] [--skip-targets TARGETS]
-       [--emit-dir DIR] -- <runner command and its flags>
+       [--slice-targets] [--emit-dir DIR] -- <runner command and its flags>
 """
 
 import argparse
@@ -32,8 +33,9 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections import Counter
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from itertools import batched, groupby
 from pathlib import Path
 
@@ -43,6 +45,34 @@ FAKES = INTEG / "ci" / "fakes.json"
 SKIP_DIRS = {"node_modules", "generated", "truth", "fixtures"}
 SHORT_SECONDS = 20
 BATCH_SIZE = 4
+SLICED_TARGETS = {
+    "python": frozenset(
+        {"s3", "s3-prefix", "hf", "hf-prefix", "dropbox", "redis", "gridfs"}
+    ),
+    "typescript": frozenset({"s3", "s3-prefix"}),
+}
+
+
+@dataclass(frozen=True)
+class WorkItem:
+    ids: tuple[str, ...]
+    seconds: int
+    case_slice: str | None = None
+
+    @property
+    def filename(self) -> str:
+        if self.case_slice is None:
+            return self.ids[0]
+        return f"{self.ids[0]}.slice-{self.case_slice.replace('/', '-of-')}"
+
+    @property
+    def label(self) -> str:
+        names = " ".join(self.ids)
+        return (
+            names
+            if self.case_slice is None
+            else f"{names} ({self.case_slice})"
+        )
 
 
 def case_counts(root: Path) -> Counter:
@@ -98,8 +128,9 @@ def work_items(
     counts: Counter,
     seconds: dict[str, int],
     skip_targets: frozenset[str] = frozenset(),
-) -> list[tuple[list[str], int]]:
-    """The facets' targets as (ids, seconds), one scheduling unit each.
+    slice_targets: frozenset[str] = frozenset(),
+) -> list[WorkItem]:
+    """The facets' targets as weighted work items.
 
     A target the host does not run, one on a service this job leaves to
     another, or one another job runs in full, is left out: it would cost a
@@ -109,6 +140,7 @@ def work_items(
     those travel together as one item, the way the runner gives them one
     lane. A target with no measured seconds yet is estimated from its case
     count at the average seconds per case of the targets that have them.
+    Selected independent targets travel as two equally weighted slices.
 
     Args:
         manifest (dict): targets.json.
@@ -118,6 +150,7 @@ def work_items(
         counts (Counter): cases per target.
         seconds (dict[str, int]): measured seconds per target on `host`.
         skip_targets (frozenset[str]): target ids another job runs.
+        slice_targets (frozenset[str]): target ids to run as two slices.
     """
     services = manifest.get("services", {})
     lanes: dict[str, list[str]] = {}
@@ -132,20 +165,37 @@ def work_items(
         shared = service is not None and services.get(service, {}).get(
             "shared", False
         )
-        lanes.setdefault(service if shared else target["id"], []).append(
-            target["id"]
+        target_id = target["id"]
+        if target_id in slice_targets and (
+            shared
+            or target.get("exclusive")
+            or target.get("non_root")
+            or target.get("node_flags")
+        ):
+            raise ValueError(
+                f"target {target_id} requires a whole runner lane"
+            )
+        lanes.setdefault(service if shared else target_id, []).append(
+            target_id
         )
     known = [i for ids in lanes.values() for i in ids if i in seconds]
     cases = sum(counts[i] for i in known)
     rate = sum(seconds[i] for i in known) / cases if cases else 1.0
-    return [
-        (ids, round(sum(seconds.get(i, counts[i] * rate) for i in ids)))
-        for ids in lanes.values()
-    ]
+    items = []
+    for ids in lanes.values():
+        weight = round(sum(seconds.get(i, counts[i] * rate) for i in ids))
+        targets = tuple(ids)
+        if len(ids) == 1 and ids[0] in slice_targets:
+            half, remainder = divmod(weight, 2)
+            items.append(WorkItem(targets, half + remainder, "1/2"))
+            items.append(WorkItem(targets, half, "2/2"))
+        else:
+            items.append(WorkItem(targets, weight))
+    return items
 
 
 def idle_facets(
-    manifest: dict, facets: list[str], items: list[tuple[list[str], int]]
+    manifest: dict, facets: list[str], items: list[WorkItem]
 ) -> list[str]:
     """The requested facets that put no target into the split.
 
@@ -155,13 +205,13 @@ def idle_facets(
     Args:
         manifest (dict): targets.json.
         facets (list[str]): the facets asked for.
-        items (list[tuple[list[str], int]]): what work_items returned.
+        items (list[WorkItem]): what work_items returned.
     """
     by_id = {target["id"]: target for target in manifest["targets"]}
     seen = {
         by_id[target_id].get("facet", "core")
-        for ids, _ in items
-        for target_id in ids
+        for item in items
+        for target_id in item.ids
     }
     return sorted(set(facets) - seen)
 
@@ -193,25 +243,29 @@ def launched(manifest: dict, fakes: dict, host: str) -> set[str]:
     }
 
 
-def parallel_seconds(items: list[tuple[list[str], int]], procs: int) -> int:
+def launch_order(item: WorkItem) -> tuple[int, tuple[str, ...], str]:
+    return -item.seconds, item.ids, item.case_slice or ""
+
+
+def parallel_seconds(items: list[WorkItem], procs: int) -> int:
     """Estimate when largest-first work on the worker pool finishes.
 
     Args:
-        items (list[tuple[list[str], int]]): work items and weights.
+        items (list[WorkItem]): work items and weights.
         procs (int): concurrent runner processes in one shard.
     """
     lanes = [0] * procs
-    for _, weight in sorted(items, key=lambda it: (-it[1], it[0])):
-        heapq.heapreplace(lanes, lanes[0] + weight)
+    for item in sorted(items, key=launch_order):
+        heapq.heapreplace(lanes, lanes[0] + item.seconds)
     return max(lanes)
 
 
 def split(
-    items: list[tuple[list[str], int]],
+    items: list[WorkItem],
     shards: int,
     procs: int,
     shared: set[str] | None = None,
-) -> list[list[tuple[list[str], int]]]:
+) -> list[list[WorkItem]]:
     """Balance the fake launcher and the worker pool in each shard.
 
     Items on the job's shared fake process go first, each onto the shard
@@ -222,36 +276,49 @@ def split(
     weights can put five long targets on four workers and leave a long tail.
     Keep the split whose slowest shard finishes first, breaking ties by the
     next slowest, so a new split never delays the predicted final shard.
+    Each shard gets at most one slice of a target.
 
     Args:
-        items (list[tuple[list[str], int]]): work items and weights.
+        items (list[WorkItem]): work items and weights.
         shards (int): how many shard jobs there are.
         procs (int): concurrent runner processes in each shard.
         shared (set[str] | None): target ids the job's fake launcher serves.
     """
     shared = shared or set()
 
-    def assign(by_finish: bool) -> list[list[tuple[list[str], int]]]:
-        out: list[list[tuple[list[str], int]]] = [[] for _ in range(shards)]
+    def assign(by_finish: bool) -> list[list[WorkItem]]:
+        out: list[list[WorkItem]] = [[] for _ in range(shards)]
         load = [0] * shards
         fake = [0] * shards
+        slice_shards: dict[str, set[int]] = defaultdict(set)
         for item in sorted(
-            items, key=lambda it: (not shared & set(it[0]), -it[1], it[0])
+            items,
+            key=lambda it: (not shared.intersection(it.ids), launch_order(it)),
         ):
+            target = item.ids[0]
+            candidates = set(range(shards)) - slice_shards[target]
+            if not candidates:
+                raise ValueError(f"too few shards for the slices of {target}")
+            uses_fake = bool(shared.intersection(item.ids))
             costs = [
-                (parallel_seconds(part + [item], procs), load[s])
-                if by_finish
-                else (load[s], load[s])
+                (
+                    fake[s] if uses_fake else 0,
+                    parallel_seconds(part + [item], procs)
+                    if by_finish
+                    else load[s],
+                    load[s],
+                    s,
+                )
                 for s, part in enumerate(out)
             ]
-            if shared & set(item[0]):
-                pick = min(range(shards), key=lambda s: (fake[s], costs[s]))
-                fake[pick] += item[1]
-            else:
-                pick = min(range(shards), key=costs.__getitem__)
+            pick = min(candidates, key=costs.__getitem__)
             out[pick].append(item)
-            load[pick] += item[1]
-        return [sorted(part, key=lambda it: (-it[1], it[0])) for part in out]
+            load[pick] += item.seconds
+            if uses_fake:
+                fake[pick] += item.seconds
+            if item.case_slice is not None:
+                slice_shards[target].add(pick)
+        return [sorted(part, key=launch_order) for part in out]
 
     return min(
         (assign(False), assign(True)),
@@ -263,9 +330,9 @@ def split(
 
 def batch_short_targets(
     manifest: dict,
-    items: list[tuple[list[str], int]],
+    items: list[WorkItem],
     seconds: dict[str, int],
-) -> list[tuple[list[str], int]]:
+) -> list[WorkItem]:
     """Share imports and corpus validation across adjacent short targets.
 
     Group only after placement so shard membership and target order stay
@@ -274,7 +341,7 @@ def batch_short_targets(
 
     Args:
         manifest (dict): targets.json.
-        items (list[tuple[list[str], int]]): one shard in launch order.
+        items (list[WorkItem]): one shard in launch order.
         seconds (dict[str, int]): measured times for this host.
     """
     services = manifest.get("services", {})
@@ -289,44 +356,49 @@ def batch_short_targets(
         and not services.get(target.get("service"), {}).get("shared")
     }
 
-    def eligible(item: tuple[list[str], int]) -> bool:
-        ids, _ = item
-        return len(ids) == 1 and ids[0] in short
+    def eligible(item: WorkItem) -> bool:
+        return (
+            item.case_slice is None
+            and len(item.ids) == 1
+            and item.ids[0] in short
+        )
 
-    out: list[tuple[list[str], int]] = []
+    out: list[WorkItem] = []
     for combine, group in groupby(items, eligible):
         if not combine:
             out.extend(group)
             continue
         for batch in batched(group, BATCH_SIZE):
-            ids = [names[0] for names, _ in batch]
-            out.append((ids, sum(weight for _, weight in batch)))
+            ids = tuple(item.ids[0] for item in batch)
+            out.append(WorkItem(ids, sum(item.seconds for item in batch)))
     return out
 
 
 def run_item(
-    ids: list[str], command: list[str], emit_dir: Path | None, logs: Path
-) -> tuple[list[str], int, float, Path]:
+    item: WorkItem, command: list[str], emit_dir: Path | None, logs: Path
+) -> tuple[WorkItem, int, float, Path]:
     """One runner process over one work item, its output to a file.
 
     Args:
-        ids (list[str]): the target ids.
+        item (WorkItem): the target ids and optional case slice.
         command (list[str]): the runner command and its flags.
         emit_dir (Path | None): where each process writes its emit.
         logs (Path): the directory for the process's log.
     """
     argv = list(command)
-    for target_id in ids:
+    for target_id in item.ids:
         argv += ["--target", target_id]
+    if item.case_slice is not None:
+        argv += ["--slice", item.case_slice]
     if emit_dir is not None:
-        argv += ["--emit", str(emit_dir / f"{ids[0]}.json")]
-    log = logs / f"{ids[0]}.log"
+        argv += ["--emit", str(emit_dir / f"{item.filename}.json")]
+    log = logs / f"{item.filename}.log"
     start = time.monotonic()
     with log.open("wb") as out:
         code = subprocess.run(
             argv, stdout=out, stderr=subprocess.STDOUT, check=False
         ).returncode
-    return ids, code, time.monotonic() - start, log
+    return item, code, time.monotonic() - start, log
 
 
 def main() -> None:
@@ -340,6 +412,7 @@ def main() -> None:
     parser.add_argument("--facet", action="append", dest="facets")
     parser.add_argument("--allow-skip", dest="allow_skip", default="")
     parser.add_argument("--skip-targets", dest="skip_targets", default="")
+    parser.add_argument("--slice-targets", action="store_true")
     parser.add_argument("--emit-dir", dest="emit_dir")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -362,23 +435,27 @@ def main() -> None:
         )
     facets = args.facets or ["core"]
     measured = target_seconds(SECONDS, args.host)
-    items = work_items(
-        manifest,
-        facets,
-        args.host,
-        skip,
-        case_counts(INTEG),
-        measured,
-        skip_targets,
-    )
-    idle = idle_facets(manifest, facets, items)
-    if idle:
-        parser.error(
-            f"--facet puts no {args.host} target in the split: "
-            f"{', '.join(idle)}"
+    try:
+        items = work_items(
+            manifest,
+            facets,
+            args.host,
+            skip,
+            case_counts(INTEG),
+            measured,
+            skip_targets,
+            SLICED_TARGETS[args.host] if args.slice_targets else frozenset(),
         )
-    shared = launched(manifest, json.loads(FAKES.read_text()), args.host)
-    mine = split(items, args.shards, args.procs, shared)[args.shard]
+        idle = idle_facets(manifest, facets, items)
+        if idle:
+            parser.error(
+                f"--facet puts no {args.host} target in the split: "
+                f"{', '.join(idle)}"
+            )
+        shared = launched(manifest, json.loads(FAKES.read_text()), args.host)
+        mine = split(items, args.shards, args.procs, shared)[args.shard]
+    except ValueError as error:
+        parser.error(str(error))
     mine = batch_short_targets(manifest, mine, measured)
     if not mine:
         print(
@@ -390,32 +467,33 @@ def main() -> None:
     if args.emit_dir is not None:
         emit_dir = Path(args.emit_dir)
         emit_dir.mkdir(parents=True, exist_ok=True)
-    timings: list[tuple[float, list[str], int, int]] = []
+    timings: list[tuple[float, WorkItem, int]] = []
     failed = 0
     with (
         tempfile.TemporaryDirectory() as tmp,
         ThreadPoolExecutor(args.procs) as pool,
     ):
-        weights = {tuple(ids): weight for ids, weight in mine}
         running = [
-            pool.submit(run_item, ids, command, emit_dir, Path(tmp))
-            for ids, _ in mine
+            pool.submit(run_item, item, command, emit_dir, Path(tmp))
+            for item in mine
         ]
         for done in as_completed(running):
-            ids, code, seconds, log = done.result()
+            item, code, seconds, log = done.result()
             print(
-                f"=== {' '.join(ids)}: exit {code} in {seconds:.0f}s ===",
+                f"=== {item.label}: exit {code} in {seconds:.0f}s ===",
                 flush=True,
             )
             sys.stdout.buffer.write(log.read_bytes())
             sys.stdout.flush()
-            timings.append((seconds, ids, weights[tuple(ids)], code))
+            timings.append((seconds, item, code))
             failed += code != 0
     print(f"\nshard {args.shard} of {args.shards}, {args.procs} processes:")
-    for seconds, ids, weight, code in sorted(timings, reverse=True):
+    for seconds, item, code in sorted(
+        timings, reverse=True, key=lambda row: row[0]
+    ):
         print(
-            f"  {seconds:6.0f}s  est {weight:5d}s  exit {code}  "
-            f"{' '.join(ids)}"
+            f"  {seconds:6.0f}s  est {item.seconds:5d}s  exit {code}  "
+            f"{item.label}"
         )
     sys.exit(1 if failed else 0)
 

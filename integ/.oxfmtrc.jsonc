@@ -19,6 +19,6 @@
     "!tsconfig.check.json",
     "*.yml",
     "*.yaml",
-    "*.md"
-  ]
+    "*.md",
+  ],
 }

@@ -8,10 +8,14 @@ permissions:
   actions: read
 
 "on":
-  # Integ calls this on a pull request whose changes match its
-  # shared_full filter, so integ-gate requires it there.
+  # Integ runs these six targets here on both paths so each host's
+  # shared shards have the same work regardless of the path filter.
   workflow_call:
     inputs:
+      focused:
+        description: Run only the shared contract when full coverage is not requested.
+        type: boolean
+        default: false
       typescript-build-artifact:
         description: >-
           The caller's artifact of built TypeScript packages. Integ passes its
@@ -25,10 +29,11 @@ permissions:
   workflow_dispatch:
 
 concurrency:
-  group: shared-backends-full-${{ github.ref }}
+  group: shared-backends-${{ inputs.focused && 'focused' || 'full' }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
+  SUITE_ARGS: ${{ inputs.focused && '--suite shared' || '' }}
   UV_HTTP_TIMEOUT: 120
   MEM0_TELEMETRY: "False"
   TSX_V8_FLAGS: --wasm-wrapper-tiering-budget=1000000000
@@ -36,24 +41,29 @@ env:
 jobs:
   # Two targets a job, both hosts of each at once against the job's one fake
   # fleet: each battery is a single process, so four fill the runner's four
-  # cores, as four runner processes do in a shared shard. One target a job
-  # left two cores idle and paid the two minutes of setup six times. A long
-  # target shares its runner with a short one. Every battery runs even when
-  # another fails, so one run reports every target on both languages.
+  # cores, as four runner processes do in a shared shard. Full runs split each
+  # pair into two scenario-group slices so every leg finishes well under ten
+  # minutes; focused runs stay on a single slice per pair. Every battery runs
+  # even when another fails, so one run reports every target on both languages.
   shared-full:
-    name: Shared full (${{ matrix.first }}, ${{ matrix.second }})
+    name: Shared ${{ inputs.focused && 'focused' || 'full' }} (${{ matrix.pair.first }}, ${{ matrix.pair.second }}, ${{ matrix.slice }}/${{ inputs.focused && '1' || '2' }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
+        pair:
           - first: gdrive
             second: sharepoint
           - first: gdrive-folder
             second: sharepoint-prefix
           - first: onedrive
             second: box
+        slice: ${{ fromJSON(inputs.focused && '[1]' || '[1, 2]') }}
+    env:
+      SLICE_INDEX: ${{ matrix.slice }}
+      SLICE_COUNT: ${{ inputs.focused && '1' || '2' }}
+      BATTERY_SLICE: ${{ matrix.slice }}/${{ inputs.focused && '1' || '2' }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/integ-battery-setup
@@ -62,34 +72,35 @@ jobs:
           typescript-build-artifact: ${{ inputs.typescript-build-artifact }}
       - name: Create output directories
         run: mkdir -p emit/python emit/typescript
-      - name: Start the full backend batteries (background)
+      - name: Start the backend batteries (background)
         env:
-          FIRST: ${{ matrix.first }}
-          SECOND: ${{ matrix.second }}
+          FIRST: ${{ matrix.pair.first }}
+          SECOND: ${{ matrix.pair.second }}
         run: |
           for target in "$FIRST" "$SECOND"; do
+            suffix=".slice-${SLICE_INDEX}-of-${SLICE_COUNT}"
             integ/scripts/background.sh start "python-$target" \
-              "./python/.venv/bin/python integ/runners/python/main.py --target $target --strict --emit $GITHUB_WORKSPACE/emit/python/$target.json"
+              "./python/.venv/bin/python integ/runners/python/main.py --target $target $SUITE_ARGS --slice $BATTERY_SLICE --strict --emit $GITHUB_WORKSPACE/emit/python/$target$suffix.json"
             integ/scripts/background.sh start "typescript-$target" \
-              "cd integ && pnpm exec tsx \$TSX_V8_FLAGS runners/typescript/main.ts --target $target --strict --emit $GITHUB_WORKSPACE/emit/typescript/$target.json"
+              "cd integ && pnpm exec tsx \$TSX_V8_FLAGS runners/typescript/main.ts --target $target $SUITE_ARGS --slice $BATTERY_SLICE --strict --emit $GITHUB_WORKSPACE/emit/typescript/$target$suffix.json"
           done
-      - name: Full backend battery (typescript, ${{ matrix.first }})
+      - name: Backend battery (typescript, ${{ matrix.pair.first }})
         if: ${{ !cancelled() }}
-        run: integ/scripts/background.sh wait "typescript-${{ matrix.first }}"
-      - name: Full backend battery (typescript, ${{ matrix.second }})
+        run: integ/scripts/background.sh wait "typescript-${{ matrix.pair.first }}"
+      - name: Backend battery (typescript, ${{ matrix.pair.second }})
         if: ${{ !cancelled() }}
-        run: integ/scripts/background.sh wait "typescript-${{ matrix.second }}"
-      - name: Full backend battery (python, ${{ matrix.first }})
+        run: integ/scripts/background.sh wait "typescript-${{ matrix.pair.second }}"
+      - name: Backend battery (python, ${{ matrix.pair.first }})
         if: ${{ !cancelled() }}
-        run: integ/scripts/background.sh wait "python-${{ matrix.first }}"
-      - name: Full backend battery (python, ${{ matrix.second }})
+        run: integ/scripts/background.sh wait "python-${{ matrix.pair.first }}"
+      - name: Backend battery (python, ${{ matrix.pair.second }})
         if: ${{ !cancelled() }}
-        run: integ/scripts/background.sh wait "python-${{ matrix.second }}"
+        run: integ/scripts/background.sh wait "python-${{ matrix.pair.second }}"
       - name: Keep the python battery outputs
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: shared-full-python-${{ matrix.first }}
+          name: shared-full-python-${{ matrix.pair.first }}-${{ matrix.slice }}
           path: emit/python
           if-no-files-found: error
           retention-days: 1
@@ -97,7 +108,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: shared-full-typescript-${{ matrix.first }}
+          name: shared-full-typescript-${{ matrix.pair.first }}-${{ matrix.slice }}
           path: emit/typescript
           if-no-files-found: error
           retention-days: 1
@@ -112,15 +123,13 @@ jobs:
         with:
           pattern: shared-full-python-*
           path: emit/python
-          merge-multiple: true
       - uses: actions/download-artifact@v8
         with:
           pattern: shared-full-typescript-*
           path: emit/typescript
-          merge-multiple: true
-      - name: Diff full backend outputs
+      - name: Diff backend outputs
         run: >-
-          python3 integ/runners/parity.py --from emit
+          python3 integ/runners/parity.py --from emit $SUITE_ARGS
           sharepoint sharepoint-prefix onedrive box gdrive gdrive-folder
 
   shared-full-gate:
@@ -129,7 +138,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Require full golden and parity checks
+      - name: Require golden and parity checks
         env:
           BATTERY_RESULT: ${{ needs.shared-full.result }}
           PARITY_RESULT: ${{ needs.shared-full-parity.result }}
