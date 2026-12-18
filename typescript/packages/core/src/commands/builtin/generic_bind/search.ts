@@ -325,6 +325,9 @@ export function cappedReads(
         counts.set(d.virtual, count)
         charged.add(p.virtual)
       }
+      // A shared allowance (chargeWalkRead) spans other walks, so what is
+      // left of it is not known here.
+      if (chargeWalkRead !== undefined) return 0
       return limit < 0 ? null : Math.max(0, limit - count)
     }
     return null

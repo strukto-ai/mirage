@@ -32,6 +32,7 @@ from mirage.context import (
 from mirage.errors.fs import MissingPathError, enoent
 from mirage.observe.context import RecordingScope
 from mirage.policy import Policy, VfsResultContext
+from mirage.policy.mixin import SessionScopedMixin
 from mirage.shell.descriptors import FileDescription
 from mirage.types import (
     FileChangeKind,
@@ -505,7 +506,12 @@ class BareHits(IndexedRAM):
 def bare(key: str, size: int = 6, revision: str | None = None) -> FileEntry:
     return FileEntry(
         PathSpec.from_str_path(f"/db/{key}", vfs_path=key),
-        FileStat(name=key, type=FileType.FILE, size=size, revision=revision),
+        FileStat(
+            name=key.rsplit("/", 1)[-1],
+            type=FileType.FILE,
+            size=size,
+            revision=revision,
+        ),
     )
 
 
@@ -687,6 +693,69 @@ async def test_search_fetches_no_hit_past_the_walk_limit() -> None:
         )
         # The walk stops at its third file, so no read reaches past it.
         assert mount.groups == [["/db/f0", "/db/f1", "/db/f2"]]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_fetches_hits_in_the_order_the_walk_reads_them() -> None:
+    keys = ["a/one", "a.txt", "b.txt"]
+    mount = BareHits(
+        [bare(key) for key in keys],
+        {f"/db/{key}": b"apple\n" for key in keys},
+    )
+    mount._store.dirs.add("/a")
+    mount._store.files.set_many([(f"/{key}", b"apple\n") for key in keys])
+    mount.walk_limit = 2
+    ws = Workspace({"/db": mount})
+    try:
+        result = await ws.shell("grep -rl apple /db")
+        assert (
+            result.exit_code,
+            await result.stdout_str(),
+            await result.stderr_str(),
+        ) == (
+            2,
+            "/db/a/one\n/db/a.txt\n",
+            "grep: /db: stopped after 2 files (walk_limit); narrow the path\n",
+        )
+        # A walk reads a/one before a.txt, though a.txt sorts first.
+        assert mount.groups == [["/db/a/one", "/db/a.txt"]]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_asks_no_more_once_a_policy_speaks_for_the_session() -> (
+    None
+):
+    class Later(Policy, SessionScopedMixin):
+        def __init__(self) -> None:
+            super().__init__()
+            self.on = False
+
+        async def wants_for(self, method: str, session_id: str) -> bool:
+            return self.on and method == "post_vfs"
+
+        async def post_vfs(self, ctx: VfsResultContext) -> None:
+            return None
+
+    later = Later()
+    mount = IndexedRAM([hit("/db/a", "a", b"apple\n")])
+    mount._store.files.set_many([("/a", b"apple\n"), ("/b", b"other\n")])
+    ws = Workspace({"/db": mount}, policies=[later])
+
+    async def drop_and_speak() -> None:
+        if mount.searches == 1 and not later.on:
+            later.on = True
+            await ws.registry.drop_caches()
+
+    mount.before_yield = drop_and_speak
+    try:
+        result = await ws.shell("rg -l apple /db")
+        assert mount.searches == 1
+        assert await result.stdout_str() == "/db/a\n"
+        assert result.exit_code == 0
     finally:
         await ws.close()
 

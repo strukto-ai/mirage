@@ -17,7 +17,9 @@ import { expect, it, vi } from 'vitest'
 import { stderrStr, stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { Stage, StagedRoom } from '../../cache/staged/stage.ts'
 import { genericReading } from '../../commands/builtin/generic_bind/factory.ts'
+import { SESSION_SCOPED, type SessionScopedMixin } from '../../policy/mixin.ts'
 import { SessionProfile } from '../../policy/profile.ts'
+import type { Policy } from '../../policy/base.ts'
 import { bindCaller, currentCaller, setCurrentSession } from '../../context/session_context.ts'
 import { eacces, enoent, MissingPathError } from '../../errors/fs.ts'
 import { recordingScope } from '../../observe/context.ts'
@@ -489,7 +491,7 @@ class BareHits extends IndexedRAM {
 function bare(key: string, size = 6, revision: string | null = null): FileEntry {
   return {
     path: PathSpec.fromStrPath(`/db/${key}`, key),
-    stat: new FileStat({ name: key, type: FileType.FILE, size, revision }),
+    stat: new FileStat({ name: key.split('/').at(-1) ?? '', type: FileType.FILE, size, revision }),
   }
 }
 
@@ -665,6 +667,62 @@ it('fetches no hit past the walk limit', async () => {
     ])
     // The walk stops at its third file, so no read reaches past it.
     expect(mount.groups).toEqual([['/db/f0', '/db/f1', '/db/f2']])
+  } finally {
+    await ws.close()
+  }
+})
+
+it('fetches search hits in the order the walk reads them', async () => {
+  const keys = ['a/one', 'a.txt', 'b.txt']
+  const mount = new BareHits(
+    keys.map((key) => bare(key)),
+    new Map(keys.map((key) => [`/db/${key}`, 'apple\n'])),
+  )
+  mount.store.dirs.add('/a')
+  for (const key of keys) mount.store.files.set(`/${key}`, encode('apple\n'))
+  mount.walkLimit = 2
+  const ws = new Workspace({ '/db': mount })
+  try {
+    const result = await ws.shell('grep -rl apple /db')
+    expect([result.exitCode, stdoutStr(result), stderrStr(result)]).toEqual([
+      2,
+      '/db/a/one\n/db/a.txt\n',
+      'grep: /db: stopped after 2 files (walk_limit); narrow the path\n',
+    ])
+    // A walk reads a/one before a.txt, though a.txt sorts first.
+    expect(mount.groups).toEqual([['/db/a/one', '/db/a.txt']])
+  } finally {
+    await ws.close()
+  }
+})
+
+it('asks no more once a policy speaks for the session while the search runs', async () => {
+  class Later implements Policy, SessionScopedMixin {
+    readonly [SESSION_SCOPED] = true as const
+    on = false
+    wantsFor(method: string): Promise<boolean> {
+      return Promise.resolve(this.on && method === 'postVfs')
+    }
+    postVfs(): Promise<null> {
+      return Promise.resolve(null)
+    }
+  }
+
+  const later = new Later()
+  const mount = new IndexedRAM([hit('/db/a', 'a', 'apple\n')])
+  mount.store.files.set('/a', encode('apple\n'))
+  mount.store.files.set('/b', encode('other\n'))
+  const ws = new Workspace({ '/db': mount }, { policies: [later] })
+  mount.beforeYield = async () => {
+    if (mount.searches !== 1 || later.on) return
+    later.on = true
+    await ws.registry.dropCaches(null)
+  }
+  try {
+    const result = await ws.shell('rg -l apple /db')
+    expect(mount.searches).toBe(1)
+    expect(stdoutStr(result)).toBe('/db/a\n')
+    expect(result.exitCode).toBe(0)
   } finally {
     await ws.close()
   }

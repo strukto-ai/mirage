@@ -2333,12 +2333,20 @@ class Dispatcher:
             and current_caller().visibility is call.vis
             and not mount.retiring
             and self._namespace.try_mount_for(scope) is mount
+            and not await policies.wants_for(
+                "pre_vfs", _session_id(current_caller())
+            )
+            and not await policies.wants_for(
+                "post_vfs", _session_id(current_caller())
+            )
         ):
             # A change under the scope landed while the mount searched (a
             # write, a cache drop), so the answer cannot prune the walk.
             # Ask once more, which costs one search where the walk reads
             # every file, as long as the search is still admitted as it
-            # was: no policy, hide or mount changed since.
+            # was (no policy, hide or mount changed since) and no file
+            # policy applies to the session now, which a fresh search
+            # would have to answer to.
             count = changes.count
             links = self._namespace.symlink_targets()
             result = await collect()
@@ -2482,11 +2490,14 @@ class Dispatcher:
             return None
 
         async def window(
-            first: PathSpec, caller: Caller, ahead: int | None
+            first: PathSpec, caller: Caller, ahead: int | None, generation: int
         ) -> list[str]:
-            rest = sorted(unread)
+            # Walk order (``walk_order``): depth first, each folder's
+            # entries by name.
+            rest = sorted(unread, key=lambda name: name.split("/"))
+            at = first.virtual.split("/")
             cut = next(
-                (i for i, name in enumerate(rest) if name > first.virtual),
+                (i for i, name in enumerate(rest) if name.split("/") > at),
                 None,
             )
             names = (
@@ -2526,7 +2537,21 @@ class Dispatcher:
                     continue
                 chosen.append(name)
                 left -= size or 0
-            return chosen
+            # The admissions above awaited: what they admitted holds only
+            # while no policy landed and each hit is still current.
+            if policies.generation != generation or not await fetchable(
+                caller
+            ):
+                return []
+            return [
+                name
+                for name in chosen
+                if candidates_current(
+                    first
+                    if name == first.virtual
+                    else PathSpec.from_str_path(name)
+                )
+            ]
 
         async def fetch(first: PathSpec, ahead: int | None) -> None:
             for virtual in fetched:
@@ -2536,11 +2561,12 @@ class Dispatcher:
                     unread.add(virtual)
             fetched.clear()
             caller = current_caller()
+            generation = policies.generation
             if not await fetchable(caller):
                 unread.clear()
                 return
             unread.discard(first.virtual)
-            names = await window(first, caller, ahead)
+            names = await window(first, caller, ahead, generation)
             if not names:
                 return
             try:

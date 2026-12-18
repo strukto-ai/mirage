@@ -162,7 +162,7 @@ import { sliceWindow } from '../../utils/ranges.ts'
 import { concat } from '../../utils/bytes.ts'
 import { type RemnantChannel, removeRemnants, visibleBelow } from '../../utils/remnants.ts'
 import { rstripSlash } from '../../utils/slash.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
+import { compareCodePoints, compareComponents } from '../../utils/sort.ts'
 import type { BaseVFS } from '../../vfs/base.ts'
 import { declared } from '../../vfs/call.ts'
 import { WRITE_EFFECTS } from '../../vfs/constants.ts'
@@ -1880,13 +1880,16 @@ export class Dispatcher {
       this.policies.generation === policyGeneration &&
       sessionVisibility(this.access) === call.vis &&
       !mount.retiring &&
-      this.namespace.tryMountFor(scope) === mount
+      this.namespace.tryMountFor(scope) === mount &&
+      !(await this.policies.wantsFor('preVfs', this.sessionId())) &&
+      !(await this.policies.wantsFor('postVfs', this.sessionId()))
     ) {
       // A change under the scope landed while the mount searched (a write,
       // a cache drop), so the answer cannot prune the walk. Ask once more,
       // which costs one search where the walk reads every file, as long as
-      // the search is still admitted as it was: no policy, hide or mount
-      // changed since.
+      // the search is still admitted as it was (no policy, hide or mount
+      // changed since) and no file policy applies to the session now, which
+      // a fresh search would have to answer to.
       count = changes.count
       links = this.namespace.symlinkTargets()
       result = (await collect()) as (FileEntry | MissingPathError)[] | null
@@ -2023,9 +2026,11 @@ export class Dispatcher {
       caller: Caller,
       mark: VfsCall,
       ahead: number | null,
+      generation: number,
     ): Promise<string[]> => {
-      const rest = [...unread].sort(compareCodePoints)
-      const cut = rest.findIndex((name) => compareCodePoints(name, first.virtual) > 0)
+      // Walk order: depth first, each folder's entries by name.
+      const rest = [...unread].sort(compareComponents)
+      const cut = rest.findIndex((name) => compareComponents(name, first.virtual) > 0)
       const names =
         cut < 0
           ? [first.virtual, ...rest]
@@ -2052,7 +2057,12 @@ export class Dispatcher {
         chosen.push(name)
         left -= size ?? 0
       }
-      return chosen
+      // The admissions above awaited: what they admitted holds only while no
+      // policy landed and each hit is still current.
+      if (this.policies.generation !== generation || (await fetchingCaller()) === null) return []
+      return chosen.filter((name) =>
+        candidatesCurrent(name === first.virtual ? first : PathSpec.fromStrPath(name)),
+      )
     }
     const fetch = async (first: PathSpec, ahead: number | null): Promise<void> => {
       for (const virtual of fetched) {
@@ -2063,13 +2073,14 @@ export class Dispatcher {
         }
       }
       fetched.length = 0
+      const generation = this.policies.generation
       const caller = await fetchingCaller()
       if (caller === null || readMark === undefined) {
         unread.clear()
         return
       }
       unread.delete(first.virtual)
-      const names = await window(first, caller, readMark, ahead)
+      const names = await window(first, caller, readMark, ahead, generation)
       if (names.length === 0) return
       let rows: (FileEntry | MissingPathError)[] | null = null
       try {

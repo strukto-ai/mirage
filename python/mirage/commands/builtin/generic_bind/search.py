@@ -277,6 +277,10 @@ def capped_reads(
                     count += 1
                     taken[key] = count
                     charged.add(path.virtual)
+                # A shared allowance (``charge_walk_read``) spans other
+                # walks, so what is left of it is not known here.
+                if charge_walk_read is not None:
+                    return 0
                 return None if limit < 0 else max(0, limit - count)
         return None
 
