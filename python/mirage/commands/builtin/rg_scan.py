@@ -801,7 +801,7 @@ class _Walker:
                 ):
                     yield found
         elif s.type is FileType.FILE and self.walk.admits_file(
-            candidate, name, s, files, target
+            candidate, name, s, files, link
         ):
             yield Haystack(
                 target,
