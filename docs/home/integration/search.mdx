@@ -259,6 +259,9 @@ mounts:
   most specific entry that sets `exclude` wins, and `exclude: []` lifts
   the patterns of the entries below it.
 - `-a` does not change it, as it does not change grep's own `--exclude`.
+- Mirage itself never reads an excluded file. A mount whose search runs
+  where the files are (SSH and machine mounts grep the host's own disk for
+  candidates) may still scan it there; only names come back.
 
 ### `search_limit`
 
