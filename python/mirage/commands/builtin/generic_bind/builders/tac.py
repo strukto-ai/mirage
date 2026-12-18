@@ -49,13 +49,12 @@ from mirage.rs.errors import StreamRefusal
 from mirage.rs.stream import OpenStream, Served, open_stream, serve_requests
 from mirage.shell.bytes import byte_view, utf8_locale
 from mirage.types import JsonValue, PathSpec, ReadStreamFn
+from mirage.utils.ranges import window_sizes
 
 logger = logging.getLogger(__name__)
 
-# The first window a ranged operand is read in, the engine's own block,
-# and the last: each next one four times larger, as an object store's
-# reads grow.
-FIRST_WINDOW = 64 * 1024
+# The last window a ranged operand is read in (``window_sizes``), as an
+# object store's reads grow.
 LAST_WINDOW = 8 * 1024 * 1024
 
 
@@ -96,10 +95,10 @@ class _Spooled:
 class _Ranged:
     """A file read where the engine asks, from its end back, as GNU's tac
     reads a regular file: each read is answered from a window of the file
-    that ends where the read does, the first size twice (all a pipe's
-    writer reads once its reader left) and every next window four times
-    the last up to ``LAST_WINDOW``, so a reader that takes the last
-    records costs about their bytes, and a whole reversal a few reads.
+    that ends where the read does, read in one request, of the sizes
+    ``window_sizes`` gives up to ``LAST_WINDOW``, so a reader that takes
+    the last records costs about their bytes, and a whole reversal a few
+    reads.
 
     Args:
         read (ReadStreamFn): ``read(path, offset=, size=)``.
@@ -121,8 +120,7 @@ class _Ranged:
         self.errors = errors
         self.start = size
         self.held = b""
-        self.width = FIRST_WINDOW
-        self.grows = False
+        self.widths = window_sizes(LAST_WINDOW)
 
     def _holds(self, offset: int, end: int) -> bool:
         return self.start <= offset and end <= self.start + len(self.held)
@@ -138,14 +136,11 @@ class _Ranged:
                 held = self.held[offset - self.start : end - self.start]
                 return Served({}, output=held)
             return Served({}, output=self._emitted(offset, end))
-        if not self._holds(offset, end):
-            first = max(0, end - max(size, self.width))
-            if self.grows:
-                self.width = min(self.width * 4, LAST_WINDOW)
-            self.grows = True
+        if size and not self._holds(offset, end):
+            first = max(0, end - max(size, next(self.widths)))
             try:
                 held = await materialize(
-                    ranged_stream(self.read, self.path, first, end)
+                    self.read(self.path, offset=first, size=end - first)
                 )
             except FS_ERRORS as exc:
                 raise _Unread(exc) from exc

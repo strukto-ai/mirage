@@ -264,18 +264,6 @@ function seenWords(
 }
 
 /**
- * The command plane's admission of one command: the policy chain, then
- * the decisions. The one gate every command class passes through,
- * in the tree (`runArgv`, once the words are expanded) and for a line a
- * runtime takes whole (`admitLine`, per parsed command). A word a
- * closed tree names nothing for is the profile's Deny, like any other
- * leaf's; a path the session cannot see is
- * dropped before any method, so a rule never names it and the dispatcher
- * answers ENOENT; a Deny renders in the outcome table's voice; an Ask
- * is answered by the entry point from the session's grants or the host.
- * `stdin` decides whether a bare `rg` reads the working directory.
- */
-/**
  * One command's literal words, classified the way the runtime would
  * classify them, so the gate and the run name the same paths.
  *
@@ -322,28 +310,6 @@ export function redirectPaths(
     .filter((p): p is PathSpec => p instanceof PathSpec)
 }
 
-/**
- * Everything the gate decides about one command before anything is
- * spent on it: the classified context, and the policy chain's answer (the
- * first Deny, else the first Ask) with the answers it came from.
- *
- * Split out of `admit` so a dry run can have the answer without the
- * consequences. Nothing here records a request, consumes a grant or
- * reaches the host, which is what makes it safe for `explain`;
- * `admit` adds exactly those and renders.
- *
- * `intrinsic` keeps shell-provided operations subject to a tree's root
- * even when a function shadows their policy name. `unread` holds the
- * virtual paths a reader of the line's text cannot vouch for: what a word
- * only the runtime expands names, or a relative word after a `cd` it
- * could not follow. No policy is shown them; the per-command gate reads
- * the real ones and passes none. `every` asks every policy past a Deny,
- * for `explain`; the gate's own answers end at the first Deny.
- * `rulesOnly` asks the profile's rules alone, for a pass that judges a line
- * before it runs; a policy's own `preCommand` is asked once, by the gate
- * that runs the command. `line` is the line the command was parsed from,
- * empty outside a line.
- */
 /**
  * Whether the profile leaves out a CLI that reaches a service. Such a CLI
  * (an account or script CLI) reaches its service by id, past every hide, so
@@ -526,6 +492,28 @@ function programNamed(
   return base
 }
 
+/**
+ * Everything the gate decides about one command before anything is
+ * spent on it: the classified context, and the policy chain's answer (the
+ * first Deny, else the first Ask) with the answers it came from.
+ *
+ * Split out of `admit` so a dry run can have the answer without the
+ * consequences. Nothing here records a request, consumes a grant or
+ * reaches the host, which is what makes it safe for `explain`;
+ * `admit` adds exactly those and renders.
+ *
+ * `intrinsic` keeps shell-provided operations subject to a tree's root
+ * even when a function shadows their policy name. `unread` holds the
+ * virtual paths a reader of the line's text cannot vouch for: what a word
+ * only the runtime expands names, or a relative word after a `cd` it
+ * could not follow. No policy is shown them; the per-command gate reads
+ * the real ones and passes none. `every` asks every policy past a Deny,
+ * for `explain`; the gate's own answers end at the first Deny.
+ * `rulesOnly` asks the profile's rules alone, for a pass that judges a line
+ * before it runs; a policy's own `preCommand` is asked once, by the gate
+ * that runs the command. `line` is the line the command was parsed from,
+ * empty outside a line.
+ */
 export async function gate(
   name: string,
   args: readonly string[],
@@ -744,6 +732,18 @@ export async function resolved(
   return action
 }
 
+/**
+ * The command plane's admission of one command: the policy chain, then
+ * the decisions. The one gate every command class passes through,
+ * in the tree (`runArgv`, once the words are expanded) and for a line a
+ * runtime takes whole (`admitLine`, per parsed command). A word a
+ * closed tree names nothing for is the profile's Deny, like any other
+ * leaf's; a path the session cannot see is
+ * dropped before any method, so a rule never names it and the dispatcher
+ * answers ENOENT; a Deny renders in the outcome table's voice; an Ask
+ * is answered by the entry point from the session's grants or the host.
+ * `stdin` decides whether a bare `rg` reads the working directory.
+ */
 export async function admit(
   name: string,
   args: readonly string[],

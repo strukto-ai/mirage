@@ -43,21 +43,6 @@ export const indexLocked: ReadOnlyRefusal = (_texts, _ctx, location) =>
   new IndexLockError(location?.gitdir.virtual ?? '.git')
 
 /**
- * A git verb whose `refname is ambiguous` warnings reach stderr, and whose
- * refusal by a read-only mount is in git's words.
- *
- * git prints the warning where it resolves the name, ahead of anything the verb
- * says after; each invocation gets a context of its own here, `opened` hands the
- * repository the list kept for them, and the lines it gathered go in front of
- * the verb's own stderr. A write a read-only mount turns down fails before
- * anything is written, so the verb's own refusal stands in for it: git's lock
- * on the index or on the ref it was about to write.
- *
- * @param fn the verb
- * @param refused the refusal git gives the verb on a read-only filesystem, null
- *   for a verb that only reads
- */
-/**
  * Whether a write a read-only mount refused is one git is refused first, on the
  * lock in its own directory. git takes that lock before it touches anything
  * else, so a refused write on the mount holding the git directory, or before
@@ -114,12 +99,6 @@ export function verb(
   }
 }
 
-/**
- * Locate a repository without opening its objects.
- *
- * @param ctx the line's context, whose files git reads
- * @param fl repository-selection flags
- */
 /** The repository the line runs in, null outside one. */
 export async function inside(ctx: Context, fl: FlagView): Promise<RepoLocation | null> {
   try {
@@ -130,6 +109,12 @@ export async function inside(ctx: Context, fl: FlagView): Promise<RepoLocation |
   }
 }
 
+/**
+ * Locate a repository without opening its objects.
+ *
+ * @param ctx the line's context, whose files git reads
+ * @param fl repository-selection flags
+ */
 export async function located(ctx: Context, fl: FlagView): Promise<RepoLocation> {
   const vfs = requireVfs(ctx)
   const overrides = commandLineConfig(ctx)

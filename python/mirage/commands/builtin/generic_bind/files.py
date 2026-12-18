@@ -46,7 +46,7 @@ from mirage.commands.builtin.utils.links import (
     owed_names,
 )
 from mirage.commands.builtin.utils.paths import is_implicit_dir
-from mirage.commands.builtin.utils.stream import is_stdin
+from mirage.commands.builtin.utils.stream import is_stdin, regular_size
 from mirage.commands.builtin.utils.tree import (
     ReadTree,
     WalkTree,
@@ -1100,14 +1100,12 @@ def file_size(
     ``st_size``.
 
     None reads the file instead: for a file the read cache holds, which
-    is read from there as the read it replaces would be; for anything
-    but a regular file (a device or a pipe has no size to trust); for a
-    size the stat does not know; for a path pinned to an older revision,
-    whose size the stat does not give; and for a store that keeps
-    permission bits (a disk, SFTP), where a file the stat sees may still
-    refuse its read, and a disk's named pipe stats as a file. A store
-    without them grants the read with the stat. A directory fails with
-    EISDIR as ``dir_aware_stat`` has it. A listing the index holds can
+    is read from there as the read it replaces would be; for a path
+    pinned to an older revision, whose size the stat does not give; and
+    for a stat ``regular_size`` takes no size from (a device or a pipe, a
+    size the stat does not know, a file on a store that keeps permission
+    bits). A directory fails with EISDIR as ``dir_aware_stat`` has it. A
+    listing the index holds can
     be up to its TTL old, so the size is checked against a stat that
     asks the backend now (``fresh``), and a file whose size moved since
     the listing is read: whether that read serves the listed version (a
@@ -1134,23 +1132,18 @@ def file_size(
         if await files.is_warm(path):
             return None
         held = await files.batch_stat(path)
-        st = (
+        size = regular_size(
             held
             if held is not None
-            else await _stat_refusing_dirs(files, ctx, path)
+            else await _stat_refusing_dirs(files, ctx, path),
+            opened,
         )
-        if (
-            st.type != FileType.FILE
-            or st.size is None
-            or (st.mode is not None and (not opened or st.size == 0))
-        ):
-            return None
-        if held is not None or ctx.vfs is None:
-            return st.size
+        if size is None or held is not None or ctx.vfs is None:
+            return size
         now, _ = await ctx.vfs.dispatch("stat", path, fresh=True)
-        if not isinstance(now, FileStat) or now.size != st.size:
+        if not isinstance(now, FileStat) or now.size != size:
             return None
-        return st.size
+        return size
 
     return size
 

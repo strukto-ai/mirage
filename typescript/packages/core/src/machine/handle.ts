@@ -821,13 +821,6 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   }
 
   /**
-   * Reach the machine and run the check line (`CHECK_LINE`), within
-   * `CHECK_WAIT_SECONDS`: true when Mirage can see and stop every process a
-   * program here starts, false when only what it started itself; throws
-   * when the machine could not be reached in time. Mirrors Python's
-   * `MachineHandle.check`.
-   */
-  /**
    * A run of `program` that never reached the machine: nothing was sent, so
    * nothing ran, and the line says so in the shell's voice and ends 126, as
    * a program the shell could not run does. A connection lost once the run
@@ -861,6 +854,13 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     return { exitCode: CANNOT_EXECUTE_STATUS }
   }
 
+  /**
+   * Reach the machine and run the check line (`CHECK_LINE`), within
+   * `CHECK_WAIT_SECONDS`: true when Mirage can see and stop every process a
+   * program here starts, false when only what it started itself; throws
+   * when the machine could not be reached in time. Mirrors Python's
+   * `MachineHandle.check`.
+   */
   async check(): Promise<boolean> {
     if (this.wouldWake())
       throw new Error(`${this.machine.toString()}: reaching it would start or resume it`)

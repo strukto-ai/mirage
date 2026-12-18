@@ -33,7 +33,6 @@ import type { ExecuteNodeDeps } from '../../deps.ts'
 import { handleBash } from './bash.ts'
 import { isBinary, readScriptBytes, scriptError } from './script.ts'
 
-/** The interpreter words a script's first line names, env resolved. */
 /**
  * Consume env's -S/--split-string option on a shebang line.
  *
@@ -59,6 +58,7 @@ function envSplitString(words: string[]): string[] {
   return head === '' ? words.slice(1) : [head, ...words.slice(1)]
 }
 
+/** The interpreter words a script's first line names, env resolved. */
 function shebangWords(script: string): string[] {
   const first = script.split('\n', 1)[0] ?? ''
   if (!first.startsWith('#!')) return []

@@ -17,6 +17,9 @@ import { encodeText } from '../../shell/bytes.ts'
 import { PROGRAM_WRAPPERS, readWrapper } from '../lookup/constants.ts'
 import type { SessionState } from '../session/session.ts'
 import { envChild } from './builtins/env/env.ts'
+import { ignoredSignals } from './traps.ts'
+import { SIGPIPE } from '../../shell/constants.ts'
+import { builtinError } from './builtins/shared.ts'
 
 const WRITE_ERROR = '{name}: write error: Broken pipe\n'
 const BARE_WRITE_ERROR = '{name}: write error\n'
@@ -166,9 +169,9 @@ function tarArchiveOut(args: readonly string[]): boolean {
 /**
  * The words of the program that writes: the one `env`, `exec`, `command`,
  * `timeout` or a wrapper that execs its program runs, as each reads its words;
- * `words` as they are for any other program. Mirrors Python's writer_words.
+ * `words` as they are for any other program. Mirrors Python's _writer_words.
  */
-export function writerWords(given: readonly string[], session: SessionState): readonly string[] {
+function writerWords(given: readonly string[], session: SessionState): readonly string[] {
   let words = given
   while (words.length > 0) {
     const head = words[0] ?? ''
@@ -207,13 +210,22 @@ export function writerWords(given: readonly string[], session: SessionState): re
 }
 
 /**
- * What a program a closed pipe refused a write says on its stderr, and the
- * status it ends with, when its shell ignores SIGPIPE; behind `env`, `timeout`
- * and the other wrappers, the program they run. Mirrors Python's broken_pipe.
+ * What a command a closed pipe refused a write says on its stderr, and the
+ * status it ends with, where its shell ignores SIGPIPE: a program in its own
+ * words (behind `env`, `timeout` and the other wrappers, the program they
+ * run), and a builtin or a function (`program` false), whose write is the
+ * shell's, as the shell, with 1. Null where the shell does not ignore it, as
+ * the signal ends the command first. Mirrors Python's broken_pipe.
  */
-export function brokenPipe(given: readonly string[], session: SessionState): [Uint8Array, number] {
+export function brokenPipe(
+  given: readonly string[],
+  session: SessionState,
+  program = true,
+): [Uint8Array, number] | null {
+  if (!ignoredSignals(session).has(SIGPIPE)) return null
   const words = writerWords(given, session)
   const head = words[0] ?? ''
+  if (!program) return [builtinError(head, 'write error: Broken pipe'), 1]
   const name = head.slice(head.lastIndexOf('/') + 1)
   const args = words.slice(1)
   const [found, status] = Object.hasOwn(BROKEN_PIPE, name)

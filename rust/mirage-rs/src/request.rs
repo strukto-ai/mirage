@@ -727,6 +727,41 @@ pub(crate) fn leaves_unread(reply: &Reply) -> bool {
     !failed(reply) && reply.kind.as_deref() == Some("file") && reply.length != Some(0)
 }
 
+/// What the host said at a stop of whether a run may leave the rest of an
+/// input unread (`leaves_unread`), asked once an input: the input `K`
+/// asked about, and its answer, None while it is out.
+pub(crate) struct Unread<K>(Option<(K, Option<bool>)>);
+
+impl<K> Default for Unread<K> {
+    fn default() -> Self {
+        Unread(None)
+    }
+}
+
+impl<K: PartialEq + Clone> Unread<K> {
+    /// Whether the host is still to be asked about `key`: true the first
+    /// time, which counts it as asked.
+    pub(crate) fn asks(&mut self, key: &K) -> bool {
+        if matches!(&self.0, Some((asked, _)) if asked == key) {
+            return false;
+        }
+        self.0 = Some((key.clone(), None));
+        true
+    }
+
+    /// The answer about the input last asked of; None while it is out.
+    pub(crate) fn answer(&self) -> Option<bool> {
+        self.0.as_ref().and_then(|(_, answer)| *answer)
+    }
+
+    /// Take the host's reply to the stat that asked.
+    pub(crate) fn take(&mut self, reply: &Reply) {
+        if let Some((_, answer)) = self.0.as_mut() {
+            *answer = Some(leaves_unread(reply));
+        }
+    }
+}
+
 /// A host reply's failure text as bytes.
 pub(crate) fn failure_text(reply: &Reply) -> Vec<u8> {
     bytes(

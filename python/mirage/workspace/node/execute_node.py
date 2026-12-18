@@ -52,7 +52,6 @@ from mirage.shell.bytes import encode_text
 from mirage.shell.call_stack import CallStack
 from mirage.shell.console import Channel, JobConsole
 from mirage.shell.constants import (
-    SIGPIPE,
     SIGPIPE_STATUS,
 )
 from mirage.shell.errors import ArithError, ExitSignal, ReadonlyVariableError
@@ -101,15 +100,11 @@ from mirage.workspace.executor.background import (
     start_shell,
     tell,
 )
-from mirage.workspace.executor.broken_pipe import (
-    broken_pipe,
-    writer_words,
-)
+from mirage.workspace.executor.broken_pipe import broken_pipe
 from mirage.workspace.executor.builtins import handle_test, handle_unset
 from mirage.workspace.executor.builtins.alias import alias_mark, alias_view
 from mirage.workspace.executor.builtins.exec import install_exec_redirects
 from mirage.workspace.executor.builtins.shared import (
-    builtin_error,
     fail,
     is_valid_name,
     result,
@@ -142,7 +137,7 @@ from mirage.workspace.executor.statement import (
     record_status,
     redirected_body,
 )
-from mirage.workspace.executor.traps import end_shell, ignored_signals
+from mirage.workspace.executor.traps import end_shell
 from mirage.workspace.expand import (
     expand_and_classify,
     expand_node,
@@ -1615,7 +1610,8 @@ async def _execute_node_body(
             if expanded.words is None:
                 raise
             program = forks(node, session, expanded.words)
-            if SIGPIPE not in ignored_signals(session):
+            broken = broken_pipe(expanded.words, session, program)
+            if broken is None:
                 if not program:
                     raise
                 return (
@@ -1625,17 +1621,7 @@ async def _execute_node_body(
                         command=get_text(node), exit_code=SIGPIPE_STATUS
                     ),
                 )
-            stderr, status = (
-                broken_pipe(expanded.words, session)
-                if program
-                else (
-                    builtin_error(
-                        writer_words(expanded.words, session)[0],
-                        "write error: Broken pipe",
-                    ),
-                    1,
-                )
-            )
+            stderr, status = broken
             failed = (
                 None,
                 IOResult(exit_code=status, stderr=stderr or None),

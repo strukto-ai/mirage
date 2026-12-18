@@ -2694,6 +2694,17 @@ export class Dispatcher {
   }
 
   /**
+   * Refuse a host call at a path a machine changed under a `sync: never`
+   * mount, or above or below one: only the machine holds it now. The
+   * machine's own client reading the store is let through.
+   * @param virtual the walked path.
+   * @throws DirtyOnMachineError a machine changed it.
+   */
+  private refuseMachineChanged(virtual: string): void {
+    this.namespace.tryMountFor(virtual)?.machineChanges?.check(virtual)
+  }
+
+  /**
    * Walk the op's path, as the kernel does before a call sees it.
    *
    * Hidden paths answer before anything else can: the typed path is
@@ -2708,17 +2719,6 @@ export class Dispatcher {
    * removed under a linked directory lands in the directory the link
    * names. Mirrors Python's Dispatcher._walk.
    */
-  /**
-   * Refuse a host call at a path a machine changed under a `sync: never`
-   * mount, or above or below one: only the machine holds it now. The
-   * machine's own client reading the store is let through.
-   * @param virtual the walked path.
-   * @throws DirtyOnMachineError a machine changed it.
-   */
-  private refuseMachineChanged(virtual: string): void {
-    this.namespace.tryMountFor(virtual)?.machineChanges?.check(virtual)
-  }
-
   private async walk(
     name: string,
     path: PathSpec,
@@ -3823,16 +3823,6 @@ export class Dispatcher {
   }
 
   /**
-   * Keep a whole write's bytes for the next read, under its name's hold.
-   *
-   * The write's own record labels them with the token the backend
-   * answered, so a `fresh` mount does not refetch what it just wrote; a
-   * record moving another length than was sent keeps nothing, and so does a
-   * name another mount took while the write ran, read under the cache's lock.
-   * The bytes kept are a copy, so a caller reusing its buffer cannot change
-   * them. Mirrors Python's Dispatcher._keep_written.
-   */
-  /**
    * The cached copy an append may extend, read under its name's hold before
    * the append runs: its bytes and their token. Mirrors Python's
    * Dispatcher._cached_before.
@@ -3987,15 +3977,6 @@ export class Dispatcher {
   }
 
   /**
-   * A subtree read with the links the namespace holds below `path` on the
-   * same mount, each as the link it is. No backend stores a link, so a walk
-   * that reads the subtree in one call meets them only here, as a listing
-   * meets them in `readdir`; a link that leads where the session cannot see
-   * is left out, as a listing leaves it out. A link shadows what the backend
-   * holds at its name and below it, as a stat of the name answers the link.
-   * Mirrors Python's Dispatcher._with_links.
-   */
-  /**
    * A stat its store answered (`row`, null for a miss) as the dispatcher
    * answers it: the fields the namespace sets laid over the row
    * (`Namespace.statAnswer`), or the directory it makes where the store
@@ -4048,6 +4029,15 @@ export class Dispatcher {
     return out
   }
 
+  /**
+   * A subtree read with the links the namespace holds below `path` on the
+   * same mount, each as the link it is. No backend stores a link, so a walk
+   * that reads the subtree in one call meets them only here, as a listing
+   * meets them in `readdir`; a link that leads where the session cannot see
+   * is left out, as a listing leaves it out. A link shadows what the backend
+   * holds at its name and below it, as a stat of the name answers the link.
+   * Mirrors Python's Dispatcher._with_links.
+   */
   private withLinks(
     path: PathSpec,
     tree: Map<string, FileStat>,
@@ -4199,11 +4189,6 @@ export class Dispatcher {
   }
 
   /**
-   * What a write changes beside the store: the caches above the path, and
-   * the node table's links and attributes at its names. Mirrors Python's
-   * Dispatcher._settle_write.
-   */
-  /**
    * What a write changes beside the store: the caches above the path, and the
    * node table's links and attributes at its names. A copy reads its path, so
    * only its destination changes. A create that answers its new entry's stat
@@ -4302,10 +4287,6 @@ export class Dispatcher {
     }
   }
 
-  /**
-   * The mount serving each of a write's names as it starts, keyed by the
-   * name, for the cleanup after a call that lands past its timeout.
-   */
   /** Whether each name is still on the mount it was on in `owners`. */
   private stillOwned(owners: ReadonlyMap<string, MountEntry | null>): boolean {
     for (const [virtual, mount] of owners) {
@@ -4314,6 +4295,10 @@ export class Dispatcher {
     return true
   }
 
+  /**
+   * The mount serving each of a write's names as it starts, keyed by the
+   * name, for the cleanup after a call that lands past its timeout.
+   */
   private owners(paths: readonly PathSpec[]): ReadonlyMap<string, MountEntry | null> {
     return new Map(
       paths.map((path) => [
@@ -4323,24 +4308,6 @@ export class Dispatcher {
     )
   }
 
-  /**
-   * Drop what a write that threw may have made stale.
-   *
-   * A write that fails partway may already have changed the store (a
-   * paginated delete, a copy that merged some children), so the caches at
-   * and below every name it reaches go either way; the node table moves only
-   * with a write that landed. The version the line held for each name is
-   * kept, so the next write there stays conditioned on what the agent read,
-   * and so is each version `lost` marks under them, which a refused
-   * conditional write kept: a retry without a read is refused again.
-   * Over-dropping costs a refetch. An eviction error is logged, not thrown,
-   * so the caller still learns why the write failed. `owners`, for a call
-   * that landed after its timeout, holds the mount each name was on when the
-   * call started: a name another mount has taken since is that mount's now,
-   * so nothing at or under it is touched. Mirrors Python's
-   * Dispatcher._evict_failed_write, whose timed-out call is cancelled and
-   * never lands late.
-   */
   /**
    * Serve an admitted call on a staged mount from its unit's stage where the
    * stage answers it, `UNHELD` where the store does. A write of a file's
@@ -5074,6 +5041,24 @@ export class Dispatcher {
     return recorded
   }
 
+  /**
+   * Drop what a write that threw may have made stale.
+   *
+   * A write that fails partway may already have changed the store (a
+   * paginated delete, a copy that merged some children), so the caches at
+   * and below every name it reaches go either way; the node table moves only
+   * with a write that landed. The version the line held for each name is
+   * kept, so the next write there stays conditioned on what the agent read,
+   * and so is each version `lost` marks under them, which a refused
+   * conditional write kept: a retry without a read is refused again.
+   * Over-dropping costs a refetch. An eviction error is logged, not thrown,
+   * so the caller still learns why the write failed. `owners`, for a call
+   * that landed after its timeout, holds the mount each name was on when the
+   * call started: a name another mount has taken since is that mount's now,
+   * so nothing at or under it is touched. Mirrors Python's
+   * Dispatcher._evict_failed_write, whose timed-out call is cancelled and
+   * never lands late.
+   */
   private async evictFailedWrite(
     name: string,
     p: PathSpec,
@@ -5171,18 +5156,6 @@ export class Dispatcher {
     return Dispatcher.storeCount
   }
 
-  /**
-   * Whether the node table answers this op instead of a backend.
-   *
-   * `symlink` and `readlink` always, because a link exists nowhere else.
-   * The rest only when the path itself is a link, and then for the same
-   * reason the create and the read are the dispatcher's: forwarding reaches a
-   * backend that has never heard of the name. A no-follow stat is the
-   * read half of that fact (lstat asks for the link's own row, which
-   * only the table holds); a following stat never arrives here, since
-   * the follow below rewrote it to the target. Mirrors Python's
-   * Dispatcher._table_answers.
-   */
   /**
    * The index kwargs normal dispatch stamps on every registered op, for
    * the dispatcher's own raw registry calls: an indexed backend cannot
@@ -5418,6 +5391,18 @@ export class Dispatcher {
     await this.namespace.purgeUnder(path.virtual)
   }
 
+  /**
+   * Whether the node table answers this op instead of a backend.
+   *
+   * `symlink` and `readlink` always, because a link exists nowhere else.
+   * The rest only when the path itself is a link, and then for the same
+   * reason the create and the read are the dispatcher's: forwarding reaches a
+   * backend that has never heard of the name. A no-follow stat is the
+   * read half of that fact (lstat asks for the link's own row, which
+   * only the table holds); a following stat never arrives here, since
+   * the follow below rewrote it to the target. Mirrors Python's
+   * Dispatcher._table_answers.
+   */
   private tableAnswers(
     name: string,
     virtual: string,
@@ -5989,18 +5974,6 @@ export class Dispatcher {
   }
 
   /**
-   * Drop what a change to `rawPath` made stale above the store.
-   *
-   * The mount's caches take it under every mount of its store
-   * (`CacheManager.invalidate`); a removal through the dispatcher knows
-   * nothing was below the name, so its index is not asked. The overlay times
-   * a content write moves go too, under each name: `observed` is the epoch
-   * seconds of a content write to record, null for a removal, and `times`
-   * false keeps them, for a change that moved no times. `row` is a CREATE's
-   * new entry, kept in its parent's listing; null drops that entry. Mirrors
-   * Python's Dispatcher._changed.
-   */
-  /**
    * Time the directories a `mkdir -p` made above its path, as the path
    * itself is timed. After a failure only those that now exist are: a chain
    * is made outermost first, so the first one missing ends it. Mirrors
@@ -6024,6 +5997,18 @@ export class Dispatcher {
     }
   }
 
+  /**
+   * Drop what a change to `rawPath` made stale above the store.
+   *
+   * The mount's caches take it under every mount of its store
+   * (`CacheManager.invalidate`); a removal through the dispatcher knows
+   * nothing was below the name, so its index is not asked. The overlay times
+   * a content write moves go too, under each name: `observed` is the epoch
+   * seconds of a content write to record, null for a removal, and `times`
+   * false keeps them, for a change that moved no times. `row` is a CREATE's
+   * new entry, kept in its parent's listing; null drops that entry. Mirrors
+   * Python's Dispatcher._changed.
+   */
   private async changed(
     rawPath: string,
     kind: FileChangeKind,

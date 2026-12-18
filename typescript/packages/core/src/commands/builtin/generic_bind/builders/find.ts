@@ -80,14 +80,16 @@ export function findWalk(
     async function* (root, options, start) {
       // A walk -maxdepth bounds reads its own levels, not the whole tree; one
       // that prunes reads a level at a time, as GNU's lists each folder it
-      // enters, so it never lists a folder it prunes.
-      const prunes = treeHas(argsToTree(options), ['prune']) && options.depthFirst !== true
+      // enters: a whole or streamed subtree read would list the folders it
+      // prunes, which it never opens (a -prune under -depth prunes nothing).
+      const expression = argsToTree(options)
+      const prunes = treeHas(expression, ['prune']) && options.depthFirst !== true
       const whole = files.answers('read_tree') && options.maxDepth == null && !prunes
       const concurrentReads =
         options.maxDepth != null &&
         !follow &&
         !bounded &&
-        !treeHas(argsToTree(options), ['empty', 'action', 'prune', 'quit'])
+        !treeHas(expression, ['empty', 'action', 'prune', 'quit'])
           ? mounts?.concurrentReads
           : undefined
       const stop = concurrentReads === undefined ? undefined : new AbortController()
@@ -105,7 +107,8 @@ export function findWalk(
       const budget = new WalkBudget(root, mounts ?? null)
       let batches: Awaited<ReturnType<CommandFiles['walkTree']>> = null
       if (
-        streams(options, follow, bounded) &&
+        !prunes &&
+        streams(options, expression, follow, bounded) &&
         files.answers('walk_tree') &&
         start?.type === FileType.DIRECTORY &&
         (links === null || links.subtree(root.virtual).length === 0) &&

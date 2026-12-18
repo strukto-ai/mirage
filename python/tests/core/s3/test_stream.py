@@ -21,9 +21,9 @@ import pytest
 
 from mirage.accessor.s3 import S3Accessor
 from mirage.core.s3 import stream as stream_module
-from mirage.core.s3.constants import FIRST_WINDOW
 from mirage.core.s3.stream import read_stream
 from mirage.types import PathSpec
+from mirage.utils.ranges import FIRST_WINDOW
 from mirage.vfs.s3.config import S3Config
 from tests.core.s3.conftest import client_error
 

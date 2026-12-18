@@ -102,9 +102,6 @@ export class Scope {
  * `kind` is the matched scope's kind, or `root`/`invalid`. `slots` holds
  * the decoded dynamic segments by name. `vfsPath` is the raw path that
  * was classified. `scope` is the matched scope; null for root and invalid.
- */
-/**
- * Where in the hierarchy a path landed.
  *
  * `pattern` is the glob the line typed for the directory's children, set only
  * for a kind named in `patternKinds` and null everywhere else. A lister whose

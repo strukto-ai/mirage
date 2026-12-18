@@ -100,19 +100,6 @@ export function apiUrl(endpoint: string, repoType: string, repoId: string, suffi
 }
 
 /**
- * The content URL for one file at one revision.
- *
- * The path is percent-encoded per segment: a Hub repo may hold a file whose
- * name carries a space or a "#", and pasting it raw truncates the URL at the
- * fragment.
- */
-/**
- * The web URL of a repository, which is what the CLI echoes.
- *
- * A model sits at the origin root and the other two kinds sit under a
- * plural segment, the same split `resolveUrl` walks.
- */
-/**
  * One revision, encoded as a single URL path segment.
  *
  * A git ref may hold a slash (`feature/foo`, `refs/pr/1`), and every Hub
@@ -129,12 +116,25 @@ export function revSegment(revision: string): string {
   )
 }
 
+/**
+ * The web URL of a repository, which is what the CLI echoes.
+ *
+ * A model sits at the origin root and the other two kinds sit under a
+ * plural segment, the same split `resolveUrl` walks.
+ */
 export function repoUrl(endpoint: string, repoType: string, repoId: string): string {
   const segment = RESOLVE_SEGMENTS[repoType] ?? ''
   const base = `${rstripSlash(endpoint)}/${segment === '' ? '' : `${segment}/`}`
   return `${base}${repoId}`
 }
 
+/**
+ * The content URL for one file at one revision.
+ *
+ * The path is percent-encoded per segment: a Hub repo may hold a file whose
+ * name carries a space or a "#", and pasting it raw truncates the URL at the
+ * fragment.
+ */
 export function resolveUrl(
   endpoint: string,
   repoType: string,

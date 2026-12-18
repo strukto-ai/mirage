@@ -525,8 +525,8 @@ export function parseShell(
   return new ShellTree(source, table, wasm.mirage_rs_shell_tree(), error, extras, readsOn)
 }
 
-/** The parse's extras, laid out as `mirage_rs_shell_extras` describes them. */
-/** What a parse says of the line beyond its nodes. */
+/** What a parse says of the line beyond its nodes: its extras, laid out as
+ * `mirage_rs_shell_extras` describes them. */
 export function readExtras(wasm: Exports, original?: string) {
   const words = new Uint32Array(
     wasm.memory.buffer,
@@ -803,7 +803,6 @@ export type Managed = readonly [string, string, string, boolean]
 /** A record: the value, null for declared but unset; the cluster `declare -p` prints; the pointer. */
 export type ShellRecord = readonly [RawValue, string, Managed | null]
 
-/** A request a running task waits on. */
 /** A declaration operand: a word, or a staged array literal. */
 export type DeclarationItem =
   | string
@@ -813,6 +812,7 @@ function operandItem(operand: DeclarationItem): Item {
   return typeof operand === 'string' ? operand : [operand.name, operand.append, [...operand.items]]
 }
 
+/** A request a running task waits on. */
 export type Ask =
   | readonly [
       'substitute',
@@ -1260,7 +1260,6 @@ export class Shell {
     return this.call('conversion_scalar', name) as string | null | readonly Item[]
   }
 
-  /** `$?` as the last operation left it. */
   /** A copy for a fork of the session: the same records, a fresh generator. */
   fork(): Shell {
     return new Shell(this.call('fork') as number)

@@ -69,8 +69,8 @@ export function mergeSignals(
 // turns a long wait into an immediate return. 2147483647ms is just under 25
 // days, which python's `asyncio.sleep` reaches without a word, so a delay past
 // it is served by re-arming rather than by one timer. `tail`'s own pause
-// (commands/builtin/generic/tail.ts) documents the infinite case of the same
-// trap.
+// (commands/builtin/generic/tail/follow.ts) documents the infinite case of
+// the same trap.
 const MAX_TIMEOUT_MS = 2_147_483_647
 
 /** Whether `work` settled within `seconds`. Leaves no timer behind. */

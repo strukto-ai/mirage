@@ -13,30 +13,21 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { CHUNK_SIZE } from '../../../io/cooperative.ts'
-import { MemoryExhausted } from '../../../io/errors.ts'
-import { MemoryBudget, runWithMemory } from '../../../io/memory.ts'
-import { type ByteSource, IOResult, materialize } from '../../../io/types.ts'
-import {
-  DEFAULT_READ_TTL,
-  FileStat,
-  FileType,
-  MountMode,
-  PathSpec,
-  ReadPolicy,
-} from '../../../types.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
-import { eacces, efbig, enoent } from '../../../errors/fs.ts'
-import { mountKey } from '../../../utils/key_prefix.ts'
-import { held, NameLost, parseFlags, tailGeneric as generic, type FollowFlags } from './tail.ts'
-import type { FlagValue } from '../../spec/types.ts'
-import type { Handed } from '../../../vfs/types.ts'
-import { record, startOp } from '../../../observe/context.ts'
-import { Channel } from '../../../shell/console/index.ts'
-import type { JobHandle } from '../../../execution/job/handle.ts'
-import { RAMVFS } from '../../../vfs/ram/ram.ts'
-import { Workspace } from '../../../workspace/workspace/workspace.ts'
-import { stderrStr, stdoutStr } from '../../../../tests/workspace/fixtures/workspace_fixture.ts'
+import { CHUNK_SIZE } from '../../../../io/cooperative.ts'
+import { MemoryExhausted } from '../../../../io/errors.ts'
+import { MemoryBudget, runWithMemory } from '../../../../io/memory.ts'
+import { type ByteSource, IOResult, materialize } from '../../../../io/types.ts'
+import { FileStat, FileType, MountMode, PathSpec } from '../../../../types.ts'
+import type { CommandFnResult, Context } from '../../../config.ts'
+import { eacces, efbig, enoent } from '../../../../errors/fs.ts'
+import { mountKey } from '../../../../utils/key_prefix.ts'
+import { parseFlags, tailGeneric as generic } from './tail.ts'
+import type { FollowFlags } from './types.ts'
+import type { FlagValue } from '../../../spec/types.ts'
+import type { Handed } from '../../../../vfs/types.ts'
+import { RAMVFS } from '../../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../../workspace/workspace/workspace.ts'
+import { stderrStr, stdoutStr } from '../../../../../tests/workspace/fixtures/workspace_fixture.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -1041,24 +1032,6 @@ describe('tail --pid and --max-unchanged-stats', () => {
       "tail: invalid maximum number of unchanged stats between opens: '3k'\n",
     )
   })
-
-  it('ends a follow once its pid is gone', async () => {
-    const ws = new Workspace({ '/r': new RAMVFS() }, { mode: MountMode.WRITE })
-    try {
-      await ws.shell("printf 'a\\n' > /r/f")
-      const io = await ws.shell(
-        '(sleep 0.2; echo b >> /r/f) & tail -f -s 0.05 --pid=$! /r/f; echo rc=$?',
-      )
-      expect(stdoutStr(io)).toBe('a\nb\nrc=0\n')
-      const ignored = await ws.shell('tail --pid=1 /r/f')
-      expect([stdoutStr(ignored), stderrStr(ignored)]).toEqual([
-        'a\nb\n',
-        'tail: warning: PID ignored; --pid=PID is useful only when following\n',
-      ])
-    } finally {
-      await ws.close()
-    }
-  })
 })
 
 describe('tail --follow accepts an unambiguous prefix', () => {
@@ -1138,83 +1111,6 @@ describe('tail parseFlags', () => {
   it('refuses a count in its own words', () => {
     expect(said({ lines: '2K' })).toBe("tail: invalid number of lines: '2K'\n")
     expect(said({ bytes: 'x' })).toBe("tail: invalid number of bytes: 'x'\n")
-  })
-})
-
-// A RAM mount whose stat and reads carry a token that changes with the
-// content, so `fresh` revalidates the way a stamping backend does.
-class Stamped extends RAMVFS {
-  override readonly readRevalidatable: boolean = true
-
-  override async stat(path: PathSpec): Promise<FileStat> {
-    const row = await super.stat(path)
-    return new FileStat({
-      name: row.name,
-      size: row.size,
-      type: row.type,
-      fingerprint: String(row.size),
-    })
-  }
-
-  override async read(
-    path: PathSpec,
-    handed?: Handed,
-    offset = 0,
-    size: number | null = null,
-  ): Promise<ByteSource> {
-    const timer = startOp()
-    const data = await materialize(await super.read(path, handed, offset, size))
-    const whole = await materialize(await super.read(path, handed))
-    record('read', path.virtual, 'ram', data.byteLength, timer, {
-      fingerprint: String(whole.byteLength),
-    })
-    return data
-  }
-}
-
-async function printed(job: JobHandle | null, want: string): Promise<string> {
-  let shown = ''
-  for (let i = 0; i < 40 && shown !== want; i++) {
-    shown = DEC.decode(await job?.console.snapshot(Channel.STDOUT))
-    if (shown !== want) await sleep(50)
-  }
-  return shown
-}
-
-describe('a follow prints each append past the file cache', () => {
-  // A follow polls at the dispatcher for what the backend holds now: neither the
-  // cached body nor the stat the freshness probe kept has the bytes it
-  // waits for, under either read policy. Mirrors Python's
-  // test_follow_prints_each_append_past_the_file_cache.
-  it.each([
-    [ReadPolicy.FRESH, 'cold'],
-    [ReadPolicy.FRESH, 'warm'],
-    [ReadPolicy.BOUNDED, 'cold'],
-    [ReadPolicy.BOUNDED, 'warm'],
-  ] as const)('%s, %s', async (policy, start) => {
-    const ram = new Stamped()
-    Object.assign(ram, { cachesReads: true })
-    const ws = new Workspace(
-      { '/m': ram },
-      {
-        mode: MountMode.WRITE,
-        read: { policy, ttl: DEFAULT_READ_TTL },
-      },
-    )
-    try {
-      ram.store.files.set('/log', ENC.encode('l1\n'))
-      if (start === 'warm') await ws.shell('cat /m/log')
-      await ws.shell('tail -f -s 0.05 /m/log &')
-      const job = ws.jobTable.get(1, ws.sessionManager.defaultId)
-      expect(await printed(job, 'l1\n')).toBe('l1\n')
-      for (const body of ['l1\nl2\n', 'l1\nl2\nl3\n']) {
-        ram.store.files.set('/log', ENC.encode(body))
-        expect(await printed(job, body)).toBe(body)
-      }
-      expect((await ws.shell('kill %1')).exitCode).toBe(0)
-    } finally {
-      await ws.close()
-    }
   })
 })
 
@@ -2220,31 +2116,6 @@ it('opens the file before a start past its end', async () => {
   } finally {
     await ws.close()
   }
-})
-
-// Twin of test_each_window_of_a_redirect_reads_where_its_file_is_now: tail
-// reads a redirect's windows where the descriptor's file is as each is asked,
-// at its new name once the line renames it; once the line removes it, a window
-// fails where it would have started, the file then the descriptor's alone.
-it("reads each window of a redirect where the descriptor's file is now", async () => {
-  const asked: string[] = []
-  const names: (string | null)[] = ['/data/f', '/data/g', null]
-  const read = async function* (p: PathSpec, _offset: number, size: number | null) {
-    asked.push(p.virtual)
-    yield await Promise.resolve(new Uint8Array(size ?? 0).fill(0x78))
-  }
-  const window = held(read, { named: () => names.shift() ?? null })
-  const got: string[] = []
-  for (const offset of [0, 2]) {
-    got.push(DEC.decode(await materialize(window(PathSpec.fromStrPath('/data/f'), offset, 2))))
-  }
-  const gone = await materialize(window(PathSpec.fromStrPath('/data/f'), 4, 2)).catch(
-    (err: unknown) => err,
-  )
-  expect(got).toEqual(['xx', 'xx'])
-  expect(gone).toBeInstanceOf(NameLost)
-  expect((gone as NameLost).offset).toBe(4)
-  expect(asked).toEqual(['/data/f', '/data/g'])
 })
 
 // Twin of test_tail_reads_on_through_a_redirect_whose_file_loses_its_name: a

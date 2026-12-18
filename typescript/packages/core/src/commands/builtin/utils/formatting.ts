@@ -481,20 +481,6 @@ function padId([text, number]: [string, boolean], width: number): string {
 }
 
 /**
- * One `find -ls` row in findutils' own layout. GNU's `find -ls` row is not
- * `ls -l`: it leads with the inode and the allocated 1K blocks, then
- * fixes every column's width (inode 9, blocks 6, links 3, owner and
- * group 8 left-aligned, size 8) instead of fitting them to the listing,
- * so a consumer can count fields. The inode column carries `?`, the
- * answer `stat %i` already gives: a VFS has no inode, and a number
- * invented for one would read as a fact. The blocks are `%k`'s, the links
- * `%n`'s. The remaining columns are the `ls -l` ones, from the same
- * helpers, so the two listings cannot disagree about a row; only the
- * name is spelled differently, escaped (`escapeFindName`) so the row
- * stays one line of fixed fields. `s` is the row named as find printed
- * it; `identity` is null outside a workspace, which is root.
- */
-/**
  * Spell a name the way `find -ls` prints it. findutils escapes a name so
  * one row stays one line and its fields stay in place: a backslash, a
  * space and a double quote take a backslash, the C escapes stand for
@@ -525,6 +511,20 @@ function findLsName(s: FileStat): string {
   return typeof target === 'string' && target !== '' ? `${name} -> ${escapeFindName(target)}` : name
 }
 
+/**
+ * One `find -ls` row in findutils' own layout. GNU's `find -ls` row is not
+ * `ls -l`: it leads with the inode and the allocated 1K blocks, then
+ * fixes every column's width (inode 9, blocks 6, links 3, owner and
+ * group 8 left-aligned, size 8) instead of fitting them to the listing,
+ * so a consumer can count fields. The inode column carries `?`, the
+ * answer `stat %i` already gives: a VFS has no inode, and a number
+ * invented for one would read as a fact. The blocks are `%k`'s, the links
+ * `%n`'s. The remaining columns are the `ls -l` ones, from the same
+ * helpers, so the two listings cannot disagree about a row; only the
+ * name is spelled differently, escaped (`escapeFindName`) so the row
+ * stays one line of fixed fields. `s` is the row named as find printed
+ * it; `identity` is null outside a workspace, which is root.
+ */
 export function formatFindLs(
   s: FileStat,
   identity: Identity | null,

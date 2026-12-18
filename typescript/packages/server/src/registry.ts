@@ -71,10 +71,6 @@ export const OWNERS_PREFIX = 'owners'
 // from, as written, which `start` builds again.
 export const CONFIGS_PREFIX = 'configs'
 
-/**
- * One registered workspace. `owner` is the account that created it; null
- * when it was created by a caller with no account.
- */
 /** What a create's claim on an id found. */
 export enum Claim {
   New = 'new',
@@ -90,6 +86,10 @@ export enum Forget {
   Held = 'held',
 }
 
+/**
+ * One registered workspace. `owner` is the account that created it; null
+ * when it was created by a caller with no account.
+ */
 export class WorkspaceEntry {
   readonly id: string
   readonly runner: WorkspaceRunner
@@ -1005,10 +1005,6 @@ function workspaceContext(
 }
 
 /**
- * Stop an entry's runner, closing the runtimes its server policy programs
- * ran on before the workspace goes. Mirrors Python's `_stop`.
- */
-/**
  * Let an entry's running lines end within `seconds`, holding new ones
  * meanwhile, and cancel those still running then.
  */
@@ -1038,6 +1034,10 @@ async function settle(entry: WorkspaceEntry, seconds: number): Promise<void> {
   await quiet
 }
 
+/**
+ * Stop an entry's runner, closing the runtimes its server policy programs
+ * ran on before the workspace goes. Mirrors Python's `_stop`.
+ */
 async function stop(entry: WorkspaceEntry, drop = false): Promise<void> {
   const beforeStop = entry.beforeStop
   entry.beforeStop = null

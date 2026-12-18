@@ -1257,10 +1257,6 @@ export class SessionState {
   }
 
   /**
-   * Whether a descriptor of this shell still reads or writes a process
-   * substitution it kept. Mirrors Python's _names.
-   */
-  /**
    * Hold open each process substitution this shell kept that a child's copied
    * descriptors name (`exec 3< <(cmd); cat <&3 &`, a later `>( )` writing to
    * `&3`) until the child closes the last of them or ends
@@ -1281,6 +1277,10 @@ export class SessionState {
     letGoHeld(this.heldSubstitutions.splice(0))
   }
 
+  /**
+   * Whether a descriptor of this shell still reads or writes a process
+   * substitution it kept. Mirrors Python's _names.
+   */
   private names(child: Substitution): boolean {
     if (!child.endpoint.readable) return this.namedPipes().has(child.path)
     return [...this.descriptors.values()].some(

@@ -157,11 +157,6 @@ async function localVariables(
   return parsed(data ?? new Uint8Array(), SCOPE_LOCAL, `file:${localLabel(fl, location, path)}`)
 }
 
-/**
- * The variables the line's scope reads, in the order git reads them. Without a
- * scope that is every file then the command line; a scope names one file, and
- * `--list` then refuses a missing one.
- */
 /** What `-c` and `--config-env` set, last in every default read. */
 function commandVariables(ctx: Context): Variable[] {
   return commandLineConfig(ctx).map(([name, value]) => ({
@@ -172,6 +167,11 @@ function commandVariables(ctx: Context): Variable[] {
   }))
 }
 
+/**
+ * The variables the line's scope reads, in the order git reads them. Without a
+ * scope that is every file then the command line; a scope names one file, and
+ * `--list` then refuses a missing one.
+ */
 async function variablesOf(ctx: Context, fl: FlagView, listing: boolean): Promise<Variable[]> {
   const named = fl.asStr('file')
   if (named !== undefined) {

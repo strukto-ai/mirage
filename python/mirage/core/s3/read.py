@@ -290,6 +290,20 @@ def _error_name(exc: BaseException) -> str:
     return type(exc).__name__
 
 
+def _total(response: dict[str, Any]) -> int | None:
+    """The object's size a ranged answer names (``bytes 0-65535/8388608``),
+    None for an answer that holds the whole object.
+
+    Args:
+        response (dict[str, Any]): the GET's answer.
+    """
+    spelled = response.get("ContentRange")
+    if not isinstance(spelled, str) or "/" not in spelled:
+        return None
+    total = spelled.rsplit("/", 1)[1]
+    return int(total) if total.isdigit() else None
+
+
 def _object_size(resp: dict[str, Any]) -> int | None:
     """The whole object's size from a ranged GET's response: the total
     in ``ContentRange``, or the body length when the store sent the
@@ -299,9 +313,7 @@ def _object_size(resp: dict[str, Any]) -> int | None:
     Args:
         resp (dict[str, Any]): the get_object response.
     """
-    span = resp.get("ContentRange")
-    if span:
-        total = str(span).rpartition("/")[2]
-        return int(total) if total.isdigit() else None
+    if resp.get("ContentRange"):
+        return _total(resp)
     size = int(resp["ContentLength"])
     return size if size <= LINE_WINDOW else None

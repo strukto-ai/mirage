@@ -53,10 +53,6 @@ export function grantsOf(session: SessionState | null): ProcessPermissions {
 }
 
 /**
- * The job whose number is `jobId`, the one `%N` names: none once its report
- * was printed, as bash then drops it from its list.
- */
-/**
  * Wait for `waiting`, looking at the machines every `RUN_WATCH_SECONDS`
  * meanwhile, so a run whose exec stays open ends when its program does.
  * Mirrors Python's `scanning_while`.
@@ -136,6 +132,10 @@ export function jobWithMachinePid(
   return [held[0]?.[0] ?? null, false]
 }
 
+/**
+ * The job whose number is `jobId`, the one `%N` names: none once its report
+ * was printed, as bash then drops it from its list.
+ */
 export function jobNumbered(jobs: readonly JobHandle[], jobId: number): JobHandle | null {
   return jobs.find((j) => j.id === jobId && !j.reported) ?? null
 }

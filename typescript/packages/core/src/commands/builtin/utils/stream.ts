@@ -37,6 +37,7 @@ import { encodeText } from '../../../shell/bytes.ts'
 import { NULL_DEVICE, PIPE_LINK, STDIN_PATHS } from '../../../shell/constants.ts'
 import { STDIN_HEADER_NAME } from './constants.ts'
 import { mergeSignals } from '../../../utils/abort.ts'
+import { windowSizes } from '../../../utils/ranges.ts'
 import { chunks } from '../../../io/cooperative.ts'
 import { revisionFor } from '../../../observe/context.ts'
 import type { MountView } from '../../../view/types.ts'
@@ -256,6 +257,25 @@ export function stdinStat(
 }
 
 /**
+ * A regular file's size as its stat gives it, for a command that takes the
+ * size instead of the bytes (`wc -c`) or seeks by it (`tail < f`); null to
+ * read the file: for anything but a regular file of known size, and, on a
+ * store that keeps permission bits (a disk, SFTP), for one not `opened` yet,
+ * whose read may still be refused, or of size 0, as a named pipe stats.
+ * Mirrors Python's regular_size.
+ */
+export function regularSize(found: FileStat | null, opened = true): number | null {
+  if (
+    found?.type !== FileType.FILE ||
+    found.size === null ||
+    (found.mode !== null && (!opened || found.size === 0))
+  ) {
+    return null
+  }
+  return found.size
+}
+
+/**
  * Standard input where a redirect opened a regular file (`tail < f`,
  * `wc -c < f`): the descriptor, where reading stands in the file and where
  * the file ends, so a command takes what it needs from there and leaves the
@@ -279,19 +299,16 @@ export async function regularInput(
   return rest === null ? null : [origin, rest[0], rest[1]]
 }
 
-/** A ranged read's first window and its last: each next one four times
- * larger, so a reader that stops early costs about what it read. */
-const FIRST_WINDOW = 64 * 1024
+/** A ranged read's last window (`windowSizes`). */
 const LAST_WINDOW = 1 << 20
 
 /**
- * A file's bytes from `offset` to `end`, read a window at a time:
- * FIRST_WINDOW twice (all a pipe's writer reads once its reader left) and
- * each next four times larger up to LAST_WINDOW, so a reader that stops
- * early (tar past a member, `tail -c +N | head`) costs
- * about what it read, and a range-capable backend may answer a window
- * whole. With no `end` the windows go on until one comes back short, which
- * is where the file ends now. Mirrors Python's ranged_stream.
+ * A file's bytes from `offset` to `end`, read a window at a time
+ * (`windowSizes`, up to LAST_WINDOW), so a reader that stops early (tar past
+ * a member, `tail -c +N | head`) costs about what it read, and a
+ * range-capable backend may answer a window whole. With no `end` the windows
+ * go on until one comes back short, which is where the file ends now.
+ * Mirrors Python's ranged_stream.
  */
 export async function* rangedStream(
   read: ReadStreamFn<[PathSpec, number, number | null]>,
@@ -299,12 +316,10 @@ export async function* rangedStream(
   offset: number,
   end: number | null,
 ): AsyncGenerator<Uint8Array> {
-  let width = FIRST_WINDOW
-  let grows = false
+  const sizes = windowSizes(LAST_WINDOW)
   while (end === null || offset < end) {
+    const width = sizes.next().value
     const size = end === null ? width : Math.min(width, end - offset)
-    if (grows) width = Math.min(width * 4, LAST_WINDOW)
-    grows = true
     let got = 0
     for await (const part of chunks(read(path, offset, size))) {
       got += part.byteLength

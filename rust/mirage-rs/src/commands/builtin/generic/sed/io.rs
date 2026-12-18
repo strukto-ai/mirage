@@ -3,7 +3,7 @@ use std::task::Poll;
 use crate::constants::{KEPT, MAX_HELD, MAX_LINKS};
 use crate::descriptor;
 pub(super) use crate::request::Io;
-use crate::request::{Opening, Reply, Request, bytes};
+use crate::request::{Opening, Reply, Request, Unread, bytes};
 
 /// The failures of opening an input, which sed reports and reads on past;
 /// any other is a read error that stops it.
@@ -333,10 +333,9 @@ pub(super) struct Feed {
     pub(super) resolving: Option<Follow>,
     /// Whether the input `advance` moved to waits to open.
     opening: bool,
-    /// What the host said of input `.0` at a stop (`leaves_unread`):
-    /// whether the run may leave the rest of it unread, None while its
-    /// answer is out.
-    pub(super) unread: Option<(usize, Option<bool>)>,
+    /// What the host said at a stop of whether the run may leave the rest
+    /// of an input, by its index, unread.
+    pub(super) unread: Unread<usize>,
 }
 
 impl Feed {
@@ -350,7 +349,7 @@ impl Feed {
             delimiter,
             follow,
             resolving: None,
-            unread: None,
+            unread: Unread::default(),
             opening: false,
         }
     }
@@ -450,16 +449,12 @@ impl Feed {
     /// while the host's answer is out. The host is asked once an input.
     pub(super) fn leaves_unread(&mut self, io: &mut Io) -> Option<bool> {
         let index = self.index?;
-        match self.unread {
-            Some((asked, unread)) if asked == index => unread,
-            _ => {
-                io.push(Request::Stat {
-                    path: self.inputs[index].name.clone(),
-                });
-                self.unread = Some((index, None));
-                None
-            }
+        if self.unread.asks(&index) {
+            io.push(Request::Stat {
+                path: self.inputs[index].name.clone(),
+            });
         }
+        self.unread.answer()
     }
 
     /// Move to the next input, which `open` opens.

@@ -53,7 +53,7 @@ import {
 import { WALK_ROWS } from '../constants.ts'
 import { excludedBy } from '../grep_select.ts'
 import { isImplicitDir } from '../utils/paths.ts'
-import { isStdin } from '../utils/stream.ts'
+import { isStdin, regularSize } from '../utils/stream.ts'
 import { type ReadTree, type WalkTree, deferSubtrees } from '../utils/tree.ts'
 import { treeHas } from '../../../core/generic/find_eval.ts'
 import { callerStream } from './dispatch.ts'
@@ -954,13 +954,11 @@ export function statSize(files: CommandFiles): (p: PathSpec) => Promise<number |
  * A regular file's size from its stat, for a command whose answer is the size
  * alone (`wc -c`), as GNU takes it from `st_size`. Null reads the file
  * instead: for a file the read cache holds, which is read from there as the
- * read it replaces would be; for anything but a regular file (a device or a
- * pipe has no size to trust); for a size the stat does not know; for a path
- * pinned to an older revision, whose size the stat does not give; and for a
- * store that keeps permission bits (a disk, SFTP), where a file the stat sees
- * may still refuse its read, and a disk's named pipe stats as a file. A store
- * without them grants the read with the stat. A directory fails with EISDIR
- * as `dirAwareStat` has it. A listing the index holds can be up to its TTL
+ * read it replaces would be; for a path pinned to an older revision, whose
+ * size the stat does not give; and for a stat `regularSize` takes no size
+ * from (a device or a pipe, a size the stat does not know, a file on a store
+ * that keeps permission bits). A directory fails with EISDIR as
+ * `dirAwareStat` has it. A listing the index holds can be up to its TTL
  * old, so the size is checked against a stat that asks the backend now
  * (`fresh`), and a file whose size moved since the listing is read: whether
  * that read serves the listed version (a GitHub blob the listing named) or the
@@ -978,16 +976,10 @@ export function fileSize(
     if (revisionFor(p.virtual) !== null) return null
     if (await files.isWarm(p)) return null
     const held = await files.batchStat(p)
-    const st = held ?? (await statRefusingDirs(files, ctx, p))
-    if (
-      st.type !== FileType.FILE ||
-      st.size === null ||
-      (st.mode !== null && (!opened || st.size === 0))
-    )
-      return null
-    if (held !== null || ctx.vfs === undefined) return st.size
+    const size = regularSize(held ?? (await statRefusingDirs(files, ctx, p)), opened)
+    if (size === null || held !== null || ctx.vfs === undefined) return size
     const [now] = await ctx.vfs.dispatch('stat', p, [], { fresh: true })
-    return now instanceof FileStat && now.size === st.size ? st.size : null
+    return now instanceof FileStat && now.size === size ? size : null
   }
 }
 

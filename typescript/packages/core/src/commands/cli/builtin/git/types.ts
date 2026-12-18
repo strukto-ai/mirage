@@ -51,7 +51,6 @@ export interface RepoLocation {
   readonly overrides?: readonly (readonly [string, string | null])[]
 }
 
-/** What HEAD points at: a branch, some other ref, or a raw commit. */
 /** A branch's configured upstream, and how far the two have moved. */
 export interface Upstream {
   /** The upstream as git names it, `origin/main` or a local branch. */
@@ -79,6 +78,7 @@ export enum Track {
   INHERIT = 'inherit',
 }
 
+/** What HEAD points at: a branch, some other ref, or a raw commit. */
 export interface HeadRef {
   /** Short branch name when HEAD is a symbolic ref under `refs/heads`. */
   readonly branch: string | null

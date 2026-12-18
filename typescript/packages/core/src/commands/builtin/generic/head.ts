@@ -46,10 +46,6 @@ export interface HeadFlags {
 }
 
 /**
- * head's options, -n and -c read by mirage-rs before any operand is resolved:
- * the flags, or head's refusal of a count. Mirrors Python's `parse_flags`.
- */
-/**
  * What head refuses among the options typed before a refused word: its stderr
  * and exit status, or null when nothing before the word is refused.
  * `refusals` are the parser's, each as how many tape entries it read before it
@@ -68,6 +64,10 @@ export function loopRefusal(
   return loopRefused('head', [...typed, [REFUSED, '']])
 }
 
+/**
+ * head's options, -n and -c read by mirage-rs before any operand is resolved:
+ * the flags, or head's refusal of a count. Mirrors Python's `parse_flags`.
+ */
 export function parseFlags(bag: Record<string, FlagValue>): HeadFlags | IOResult {
   const fl = new FlagView(bag, specOf('head'))
   const typed = fl.texts('lines', 'bytes')

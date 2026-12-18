@@ -85,14 +85,6 @@ import { getLogger } from '../../utils/log.ts'
 const logger = getLogger('mirage.workspace.executor.find_action_dispatch')
 
 /**
- * The shell line one `-exec` run becomes. GNU execs the words directly, so
- * every match must reach the command as exactly one argv word: the line is
- * built with `shellJoin`, and a plain join would be re-parsed by the shell.
- * A per-match run substitutes every `{}` inside every word (`x{}y` is
- * `xd/a.txty`); a batched run replaces its one bare `{}` with the matches,
- * one word each.
- */
-/**
  * The argv one `-exec` run becomes, matches substituted: a per-match run
  * substitutes every `{}` inside every word (`x{}y` is `xd/a.txty`), a
  * batched run replaces its one bare `{}` with the matches, one word
@@ -562,9 +554,6 @@ function checkUnpinned(path: PathSpec, registry: MountRegistry): void {
   if (registry.descendantMounts(virtual).length > 0) throw enotempty(path)
 }
 
-/** Whether the actions differ from the implicit print: one explicit
- * `-print` is exactly what the backend already rendered, two of them
- * print every row twice, as GNU does. */
 /**
  * Whether the expression's tests made find stat every row it kept. GNU
  * reads `-name`, `-path` and `-type` off the directory entry and stats
@@ -584,6 +573,9 @@ function testsStat(expr: FindExpr): boolean {
   )
 }
 
+/** Whether the actions differ from the implicit print: one explicit
+ * `-print` is exactly what the backend already rendered, two of them
+ * print every row twice, as GNU does. */
 function hasActions(expr: FindExpr): boolean {
   return (
     expr.actions.length > 1 ||
@@ -1227,8 +1219,9 @@ export async function applyFindActions(
         if (channel === Channel.STDERR) io.addStderr(concat(parts))
       }
     } finally {
-      if (died && session !== null && ignoredSignals(session).has(SIGPIPE)) {
-        const [said, status] = brokenPipe(['find'], session)
+      const broken = died && session !== null ? brokenPipe(['find'], session) : null
+      if (broken !== null) {
+        const [said, status] = broken
         io.addStderr(said)
         io.exitCode = status
       } else if (died) {

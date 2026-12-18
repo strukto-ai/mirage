@@ -815,12 +815,6 @@ function matchShort(
 }
 
 /**
- * Prefix-expand a long spelling at a group level. The declared tables
- * match first; the injected `--help` joins the candidate pool when the
- * node does not declare its own, because it is a registered option
- * everywhere else (argparse and getopt_long both expand `--hel` to it).
- */
-/**
  * What each word a walk consumed before its leaf is: a verb is a SUBCOMMAND,
  * a value standing as its own word a VALUE (`-x` in `-C -x`), and any other
  * word an option, which names itself as typed when it carries its value
@@ -851,6 +845,12 @@ function leadWords(
   return words
 }
 
+/**
+ * Prefix-expand a long spelling at a group level. The declared tables
+ * match first; the injected `--help` joins the candidate pool when the
+ * node does not declare its own, because it is a registered option
+ * everywhere else (argparse and getopt_long both expand `--hel` to it).
+ */
 function expandGroupLong(node: CommandSpec, cs: CompiledSpec, spelling: string): readonly string[] {
   const candidates = expandLong(cs, spelling)
   if (

@@ -44,7 +44,6 @@ export interface PipeWriter {
   readonly upstream: PipeWriter | null
 }
 
-/** Temporary state of one evaluation; never part of a session record. */
 /**
  * What the command gate said, asked dry, about a test a construct evaluates
  * itself and then handed to the host to run: the test's own gate reads it in
@@ -60,6 +59,7 @@ export interface DryGate {
   readonly answer: readonly [CommandContext, Deny | Ask | null, (Deny | Ask | Route)[]]
 }
 
+/** Temporary state of one evaluation; never part of a session record. */
 export class ExecutionFrame {
   diagnostics: (string | Uint8Array)[] = []
   cmdsubSeq = 0

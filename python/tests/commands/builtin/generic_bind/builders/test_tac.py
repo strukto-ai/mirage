@@ -45,6 +45,52 @@ def test_tac_reads_a_long_file_back_in_windows(env):
     assert out == "30000\n29999\n1\n"
 
 
+class _Counted(RAMVFS):
+    """A RAM mount that keeps the range of every read of ``big``."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.asked: list[tuple[int, int | None]] = []
+
+    def read(self, path, offset=0, size=None):
+        if path.virtual.endswith("/big"):
+            self.asked.append((offset, size))
+        return super().read(path, offset, size)
+
+
+# tac reads an 8 MiB file back a window at a time, each window in one
+# request that ends where the last began, 64 KiB twice and then four times
+# larger, so the whole reversal costs six reads. A reader that stops after
+# the first line leaves the rest unread: the first window, or the second
+# too when the pipe has asked for it already.
+@pytest.mark.asyncio
+async def test_tac_reads_each_window_of_a_large_file_in_one_request():
+    kib = 1024
+    mib = 1024 * kib
+    windows = [
+        (8 * mib - 64 * kib, 64 * kib),
+        (8 * mib - 128 * kib, 64 * kib),
+        (8 * mib - 384 * kib, 256 * kib),
+        (8 * mib - 1408 * kib, mib),
+        (8 * mib - 5504 * kib, 4 * mib),
+        (0, 8 * mib - 5504 * kib),
+    ]
+    body = b"".join(b"%07d\n" % n for n in range(1, mib + 1))
+    vfs = _Counted()
+    await vfs.write(PathSpec.from_str_path("/big"), body)
+    ws = Workspace({"/data": vfs}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell("tac /data/big | wc -c")
+        assert await io.stdout_str() == f"{len(body)}\n"
+        assert vfs.asked == windows
+        vfs.asked.clear()
+        io = await ws.shell("tac /data/big | head -n 1")
+        assert await io.stdout_str() == "1048576\n"
+        assert vfs.asked in (windows[:1], windows[:2])
+    finally:
+        await ws.close()
+
+
 def test_tac_reports_a_missing_operand_and_goes_on(env):
     env.create_file("f.txt", b"1\n2\n")
     assert env.run("tac /data/nosuch /data/f.txt") == "2\n1\n"

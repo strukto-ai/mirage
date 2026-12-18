@@ -1015,13 +1015,6 @@ export class JobTable {
   }
 
   /**
-   * Return a session's completed/killed jobs and remove them from its
-   * list.
-   *
-   * A reader holding a job's console keeps reading it: the console
-   * outlives its table entry and dies with its last reader.
-   */
-  /**
    * The jobs `jobs` marks `+` and `-`: the newest two, until one of those
    * leaves the list, when the marks go to the newest running ones, and a job
    * started after that takes `+`. Mirrors Python's `job_marks`.
@@ -1053,6 +1046,13 @@ export class JobTable {
     this.marks.set(sessionId, runningMarks(left))
   }
 
+  /**
+   * Return a session's completed/killed jobs and remove them from its
+   * list.
+   *
+   * A reader holding a job's console keeps reading it: the console
+   * outlives its table entry and dies with its last reader.
+   */
   async popCompleted(
     sessionId = '',
     keep: number | null = null,
@@ -1184,14 +1184,6 @@ export class JobTable {
   }
 
   /**
-   * End a killed job's console once its runner has stopped, or
-   * `STOP_WAIT_SECONDS` after the kill, whichever comes first. A runner
-   * that settles ends the console itself, with the status it left; this
-   * ends it with the status the kill recorded when the runner never got
-   * that far (aborted before it began) or is still stopping, or at once
-   * when cut (close()). Mirrors Python's `_end_killed`.
-   */
-  /**
    * Stop a job this table runs and record it as killed by `signal`. One
    * that has not begun has its console ended at once: no program ran that
    * could leave its own status. One that has has its console ended once its
@@ -1208,6 +1200,14 @@ export class JobTable {
     this.endKilled(job, process)
   }
 
+  /**
+   * End a killed job's console once its runner has stopped, or
+   * `STOP_WAIT_SECONDS` after the kill, whichever comes first. A runner
+   * that settles ends the console itself, with the status it left; this
+   * ends it with the status the kill recorded when the runner never got
+   * that far (aborted before it began) or is still stopping, or at once
+   * when cut (close()). Mirrors Python's `_end_killed`.
+   */
   private endKilled(job: JobHandle, process: ProcessHandle): void {
     let cut = (): void => undefined
     const late = new Promise<void>((resolve) => {

@@ -18,6 +18,7 @@ from contextlib import aclosing, asynccontextmanager
 from functools import partial
 
 from mirage.commands.builtin.utils.paths import followed_target
+from mirage.commands.builtin.utils.stream import regular_size
 from mirage.context import DEFAULT_UMASK
 from mirage.core.dev.constants import ZERO_CHUNK_SIZE
 from mirage.errors.constants import FS_ERRORS
@@ -363,25 +364,19 @@ async def _stat_of(dispatch: DispatchFn, scope: PathSpec) -> FileStat | None:
 async def _length_of(dispatch: DispatchFn, scope: PathSpec) -> int | None:
     """The length of the file a redirect opened, for a command that seeks
     past what it does not read (``wc -c < f``, ``tail < f``) as GNU's
-    seeks by fstat's; None to read the file through: anything but a
-    regular file of known size; one of size zero on a store that keeps
-    permission bits, where a named pipe stats as a file; one the file
-    cache holds, whose read serves that copy and not the one the stat
-    describes; and one whose size moved since the stat (a listing the
-    index holds), checked against a stat asked of the backend now, as
-    ``file_size`` checks a named operand.
+    seeks by fstat's; None to read the file through: one its stat gives
+    no size for (``regular_size``); one the file cache holds, whose read
+    serves that copy and not the one the stat describes; and one whose
+    size moved since the stat (a listing the index holds), checked
+    against a stat asked of the backend now, as ``file_size`` checks a
+    named operand.
 
     Args:
         dispatch (DispatchFn): VFS op dispatcher.
         scope (PathSpec): the name the file has now.
     """
-    found = await _stat_of(dispatch, scope)
-    if (
-        found is None
-        or found.type is not FileType.FILE
-        or found.size is None
-        or (found.mode is not None and found.size == 0)
-    ):
+    size = regular_size(await _stat_of(dispatch, scope))
+    if size is None:
         return None
     try:
         held, _ = await dispatch("read", scope, filetype=None, warm=True)
@@ -395,9 +390,9 @@ async def _length_of(dispatch: DispatchFn, scope: PathSpec) -> int | None:
             "redirect length check failed at %s: %s", scope.raw_path, exc
         )
         return None
-    if not isinstance(now, FileStat) or now.size != found.size:
+    if not isinstance(now, FileStat) or now.size != size:
         return None
-    return found.size
+    return size
 
 
 def opened_stat(

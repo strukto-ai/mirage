@@ -219,11 +219,6 @@ export function contentSize(st: FileStat): number {
 }
 
 /**
- * Whether a listing has no size to show for one FileStat. A directory shows
- * `DIR_SIZE` and a FIFO, which stores nothing, 0 (as GNU's `stat` and `ls -l`
- * do); any other entry its rendered length. Mirrors python's size_unknown.
- */
-/**
  * The link count a stat consumer should report: the backend's, else 1,
  * what a file system that counts no links (btrfs for a directory) reports.
  */
@@ -252,6 +247,11 @@ export function blockCount(st: FileStat): number | null {
   return Math.ceil(size / BLKSIZE) * (BLKSIZE / BLOCK_UNIT)
 }
 
+/**
+ * Whether a listing has no size to show for one FileStat. A directory shows
+ * `DIR_SIZE` and a FIFO, which stores nothing, 0 (as GNU's `stat` and `ls -l`
+ * do); any other entry its rendered length. Mirrors python's size_unknown.
+ */
 export function sizeUnknown(st: FileStat): boolean {
   return st.size === null && !isDir(st) && !isFifo(st)
 }

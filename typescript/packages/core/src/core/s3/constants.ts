@@ -29,16 +29,9 @@ export const DENIED_CODES: ReadonlySet<string> = new Set(['403', 'AccessDenied']
 // trip.
 export const CONCURRENT_READS = 64
 
-// A streamed read asks for its object a window at a time (`readStream`): the
-// first is small, so a reader that stops early (`head`, `grep -q`) costs about
-// what it read, and so is the second, which is all a pipe's writer opens once
-// its reader left (it runs on through the pipe's room, about one window, and
-// one pull past it). Each next one is WINDOW_GROWTH times larger up to
-// LAST_WINDOW, so a whole read costs a few more requests and no more bytes.
-// From PREFETCH_WINDOW on, the next window is asked for once half of the
-// current one is read.
-export const FIRST_WINDOW = 64 * 1024
-export const WINDOW_GROWTH = 4
+// A streamed read asks for its object a window at a time (`readStream`,
+// `windowSizes`), each up to LAST_WINDOW. From PREFETCH_WINDOW on, the next
+// window is asked for once half of the current one is read.
 export const LAST_WINDOW = 8 * 1024 * 1024
 export const PREFETCH_WINDOW = 1024 * 1024
 

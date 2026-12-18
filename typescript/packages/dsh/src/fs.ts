@@ -167,20 +167,6 @@ function tooLarge(displayPath: string, maxBytes: number, size?: number): FsError
 }
 
 /**
- * Mirage-backed implementation of `ctx.fs`. Targets are canonical virtual
- * paths (namespace symlinks followed), every operation walks the workspace
- * dispatcher — session grants, admission policies, cache read-through and
- * post-write invalidation all fire exactly as they do for a shell command —
- * and `processPath` answers in the same virtual path space the mirage shell
- * executes in, so the two providers share one execution world.
- *
- * One limit worth stating: mirage's `ws.vfs` takes no `AbortSignal`, so
- * cancellation is honored at this adapter's own boundaries (before a
- * dispatch, between listing entries) and not inside a single op. A long
- * read from a remote backend therefore runs to completion after the
- * signal fires, and the caller learns of the abort when it returns.
- */
-/**
  * The file calls this adapter makes: a workspace's own `Files` here, or the
  * same calls made over a Mirage server's API.
  */
@@ -227,6 +213,20 @@ async function remoteRealpath(files: RemoteFiles, path: string): Promise<string>
 
 type FsOps = Pick<Files, 'stat' | 'read' | 'write' | 'unlink' | 'isDir' | 'readdir'> | RemoteFiles
 
+/**
+ * Mirage-backed implementation of `ctx.fs`. Targets are canonical virtual
+ * paths (namespace symlinks followed), every operation walks the workspace
+ * dispatcher — session grants, admission policies, cache read-through and
+ * post-write invalidation all fire exactly as they do for a shell command —
+ * and `processPath` answers in the same virtual path space the mirage shell
+ * executes in, so the two providers share one execution world.
+ *
+ * One limit worth stating: mirage's `ws.vfs` takes no `AbortSignal`, so
+ * cancellation is honored at this adapter's own boundaries (before a
+ * dispatch, between listing entries) and not inside a single op. A long
+ * read from a remote backend therefore runs to completion after the
+ * signal fires, and the caller learns of the abort when it returns.
+ */
 export class MirageFileSystem extends FileSystem {
   static readonly inject = ['mirage']
 

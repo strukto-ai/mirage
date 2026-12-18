@@ -187,17 +187,17 @@ export function matchShort(name: string, patterns: readonly string[], icase = fa
 
 const OBJECT_HEADER = 'object '
 
-/**
- * What a tag object peels to, through however many tags it names in turn,
- * read off each tag's `object` line; null when one names an object the
- * repository lacks.
- */
 /** An object's type and bytes; a tree's list only what the session sees there. */
 export async function refObject(repo: Repo, oid: string): Promise<RefObject> {
   const obj = await rawObject(repo, oid)
   return obj.type === 'tree' && guarded(repo) ? { ...obj, raw: await shownRaw(repo, obj) } : obj
 }
 
+/**
+ * What a tag object peels to, through however many tags it names in turn,
+ * read off each tag's `object` line; null when one names an object the
+ * repository lacks.
+ */
 async function peeled(repo: Repo, obj: RefObject): Promise<RefObject | null> {
   let shown = obj
   const seen = new Set([obj.oid])

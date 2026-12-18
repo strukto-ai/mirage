@@ -366,6 +366,19 @@ async function explainedOp(
 }
 
 /**
+ * A VFS call's policy answer, the policy's own reads recorded apart. They
+ * still reach the decisions, but they are no records of the call being
+ * judged: counted as its, they would pass for the call's own record (a RAM
+ * unlink records none, so the facade records it) and be charged to the
+ * command the call runs in. Without task isolation the binding would reach
+ * other tasks' ops, and there the facade records its op itself anyway.
+ * Mirrors Python's `_apart`.
+ */
+function apart<T>(answer: () => Promise<T>): Promise<T> {
+  return asyncContextIsolatesTasks ? commandRecords(answer, true) : answer()
+}
+
+/**
  * Fire preVfs at the dispatcher; a Deny becomes a PolicyDenied (EACCES),
  * or the built-in's own error (EROFS for a mode).
  * The one seam helper the dispatcher calls, so a refusal is identical
@@ -392,19 +405,6 @@ async function explainedOp(
  * the next op), or for a write on a mount with a mode, which the mount mode
  * answers alone.
  */
-/**
- * A VFS call's policy answer, the policy's own reads recorded apart. They
- * still reach the decisions, but they are no records of the call being
- * judged: counted as its, they would pass for the call's own record (a RAM
- * unlink records none, so the facade records it) and be charged to the
- * command the call runs in. Without task isolation the binding would reach
- * other tasks' ops, and there the facade records its op itself anyway.
- * Mirrors Python's `_apart`.
- */
-function apart<T>(answer: () => Promise<T>): Promise<T> {
-  return asyncContextIsolatesTasks ? commandRecords(answer, true) : answer()
-}
-
 export async function preVfsGate(
   policies: Policies,
   call: VfsCall,

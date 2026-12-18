@@ -414,12 +414,6 @@ async function upstreamOf(repo: Repo, branch: string): Promise<RefUpstream> {
   return found
 }
 
-/**
- * The remote-tracking ref a push of a branch would update, as `push.default`
- * says; `simple` is the default.
- *
- * @throws SelectorError the branch has no such destination
- */
 /** The remote a branch pushes to, by the settings in git's order. */
 async function pushRemote(repo: Repo, branch: string): Promise<string> {
   const values = (path: string): Promise<string[]> => configValues(repo.vfs, repo.location, path)
@@ -451,6 +445,12 @@ async function pushedAs(repo: Repo, remote: string, branch: string): Promise<str
   throw new SelectorError(`push refspecs for '${remote}' do not include '${branch}'`)
 }
 
+/**
+ * The remote-tracking ref a push of a branch would update, as `push.default`
+ * says; `simple` is the default.
+ *
+ * @throws SelectorError the branch has no such destination
+ */
 async function pushTarget(repo: Repo, branch: string, revision: string): Promise<string> {
   const values = (path: string): Promise<string[]> => configValues(repo.vfs, repo.location, path)
   const full = `${BRANCH_PREFIX}${branch}`

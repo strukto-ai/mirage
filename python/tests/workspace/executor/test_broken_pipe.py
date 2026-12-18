@@ -14,6 +14,7 @@
 
 import pytest
 
+from mirage.shell.constants import SIGPIPE
 from mirage.workspace.executor.broken_pipe import broken_pipe
 from mirage.workspace.session import SessionState
 
@@ -102,4 +103,6 @@ SORT = (
 def test_a_program_names_its_failed_write_in_its_own_words(words, answer):
     # The programs on debian:stable-slim under `trap '' PIPE`; behind a
     # prefix or wrapper, the program it runs is the one that writes.
-    assert broken_pipe(words, SessionState(session_id="test")) == answer
+    session = SessionState(session_id="test")
+    session.signal_traps[SIGPIPE] = ""
+    assert broken_pipe(words, session) == answer

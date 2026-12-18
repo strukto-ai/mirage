@@ -60,7 +60,6 @@ import {
   FD_STDIN,
   FD_STDOUT,
   OUTPUT_ONLY_BUILTINS,
-  SIGPIPE,
   SIGPIPE_STATUS,
 } from '../../shell/constants.ts'
 import {
@@ -105,10 +104,8 @@ import type { ExecuteNodeFn } from './command/types.ts'
 import { carried, isUnwinding, takeStderr, takeStdout, type Unwinding } from './control.ts'
 import { createFile, openedStat, openRead, soleStream, writeDescription } from './create.ts'
 import { drained, pump } from './background.ts'
-import { brokenPipe, writerWords } from './broken_pipe.ts'
-import { builtinError } from './builtins/shared.ts'
+import { brokenPipe } from './broken_pipe.ts'
 import { answerClosed, writeErrorLine } from './statement.ts'
-import { ignoredSignals } from './traps.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.workspace.executor.redirect')
@@ -556,21 +553,6 @@ export class JobRoute extends JobOutput {
 const UNREADABLE: unique symbol = Symbol('unreadable')
 type Input = ByteSource | null | typeof UNREADABLE
 
-/** Ordered descriptor bindings for one command, restored after execution.
- * Each target expands, is admitted, and opens before the next target expands.
- * Earlier opens affect later globs and substitutions; a failure stops the
- * remaining redirects. The last target of an output-only builtin, a `>` one,
- * is opened by the write of its output instead (`outputOnly`), so a store
- * that replaces whole objects takes one write and never shows the file
- * emptied. Descriptors share file descriptions and offsets. A
- * stream the statement redirects is its own while it runs, in the lines it
- * runs too (`eval`, `exec CMD`, `bash -c`): an earlier `exec >` binding of it
- * waits until the statement ends. What the command wrote on its way out goes
- * where it writes, and only adjacent writes to one file combine, as distinct
- * descriptions may reach it through aliases. A job it started writes after
- * its output, or straight through once it raised. When the program an `exec`
- * ran cannot write its output, that failure's status is the shell's.
- */
 /**
  * Keep in its files what a cancelled command wrote, as a program a signal
  * ends leaves its writes in them: the stream going to one is committed,
@@ -600,6 +582,21 @@ async function keepOutput(
   }
 }
 
+/** Ordered descriptor bindings for one command, restored after execution.
+ * Each target expands, is admitted, and opens before the next target expands.
+ * Earlier opens affect later globs and substitutions; a failure stops the
+ * remaining redirects. The last target of an output-only builtin, a `>` one,
+ * is opened by the write of its output instead (`outputOnly`), so a store
+ * that replaces whole objects takes one write and never shows the file
+ * emptied. Descriptors share file descriptions and offsets. A
+ * stream the statement redirects is its own while it runs, in the lines it
+ * runs too (`eval`, `exec CMD`, `bash -c`): an earlier `exec >` binding of it
+ * waits until the statement ends. What the command wrote on its way out goes
+ * where it writes, and only adjacent writes to one file combine, as distinct
+ * descriptions may reach it through aliases. A job it started writes after
+ * its output, or straight through once it raised. When the program an `exec`
+ * ran cannot write its output, that failure's status is the shell's.
+ */
 export async function handleRedirect(
   executeNode: ExecuteNodeFn,
   dispatch: DispatchFn,
@@ -790,10 +787,6 @@ function outputRecorder(
 }
 
 /**
- * Settle how the command's output reaches its files as it drains. Mirrors
- * Python's `_before_drain`.
- */
-/**
  * The machine whose program produced a command's output, bound as the
  * running command's machine while the output lands in its files: a command
  * Mirage handed to a machine (`cat /srv/a/x > /tmp/x`) lands its output
@@ -810,6 +803,10 @@ function producingMachine(io: IOResult): MachineName | null {
   return machine
 }
 
+/**
+ * Settle how the command's output reaches its files as it drains. Mirrors
+ * Python's `_before_drain`.
+ */
 async function beforeDrain(
   recorder: PipeRecorder,
   result: RedirectResult,
@@ -1448,7 +1445,7 @@ async function runRedirects(
         // own words with its own status (`brokenPipe`). A writer that
         // answers the closed pipe itself (`tee -p`, xargs, whose commands are
         // the ones that die) ends with its own answer.
-        const ignored = ignoredSignals(session).has(SIGPIPE)
+        const broken = name === '' ? null : brokenPipe([name, ...args], session, forked)
         if (
           result !== undefined &&
           (await answerClosed(result[1], (channel, data) => recorder.emit(channel, data)))
@@ -1456,18 +1453,8 @@ async function runRedirects(
           io = result[1]
           await pump(recorder, Channel.STDERR, io.stderr)
           io.stderr = null
-        } else if (forked && !ignored) {
-          io = new IOResult({ exitCode: SIGPIPE_STATUS })
-        } else if (name !== '' && ignored) {
-          const [stderr, status] = forked
-            ? brokenPipe([name, ...args], session)
-            : [
-                builtinError(
-                  writerWords([name, ...args], session)[0] ?? name,
-                  'write error: Broken pipe',
-                ),
-                1,
-              ]
+        } else if (broken !== null) {
+          const [stderr, status] = broken
           try {
             if (stderr.byteLength > 0) await recorder.emit(Channel.STDERR, stderr)
           } catch (failed) {

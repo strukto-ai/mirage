@@ -14,7 +14,10 @@
 
 from mirage.accessor.base import Accessor
 from mirage.commands.builtin.aggregators import header_aggregate
-from mirage.commands.builtin.generic.tail import parse_flags, tail_generic
+from mirage.commands.builtin.generic.tail.tail import (
+    parse_flags,
+    tail_generic,
+)
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import (
     command_files,

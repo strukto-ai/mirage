@@ -64,22 +64,6 @@ export async function referenceStat(
 }
 
 /**
- * Each `-newer FILE` reference's modification time.
- *
- * A backend's find op can stat nothing outside its own mount, while the
- * reference may live on any mount and carry a namespace-overlay mtime (a
- * `touch -d` on a backend that stores none). So the executor resolves each
- * reference through the dispatcher once, before it binds the parsed
- * expression, and the tree holds a timestamp that needs no further I/O. A
- * reference that does not exist is GNU's error, exit 1, and no walk runs;
- * so is a symlink loop under `-H` or `-L`, in GNU's other words. `follow`
- * is whether the leading `-H`/`-L` follows a reference that is a symlink;
- * `-P`, the default, reads the link itself; `utf8` says the line runs under
- * a UTF-8 locale. Returns the times in epoch
- * seconds and null, or an empty list and the error line for the first
- * reference that does not exist.
- */
-/**
  * The paths an entry is, as `-samefile` compares it with where its
  * reference leads: the entry with every link above its name followed, and
  * under a walk that follows links (`-L`, `-follow`) where the name leads
@@ -139,6 +123,22 @@ export async function resolveSameFiles(
   return [paths, null]
 }
 
+/**
+ * Each `-newer FILE` reference's modification time.
+ *
+ * A backend's find op can stat nothing outside its own mount, while the
+ * reference may live on any mount and carry a namespace-overlay mtime (a
+ * `touch -d` on a backend that stores none). So the executor resolves each
+ * reference through the dispatcher once, before it binds the parsed
+ * expression, and the tree holds a timestamp that needs no further I/O. A
+ * reference that does not exist is GNU's error, exit 1, and no walk runs;
+ * so is a symlink loop under `-H` or `-L`, in GNU's other words. `follow`
+ * is whether the leading `-H`/`-L` follows a reference that is a symlink;
+ * `-P`, the default, reads the link itself; `utf8` says the line runs under
+ * a UTF-8 locale. Returns the times in epoch
+ * seconds and null, or an empty list and the error line for the first
+ * reference that does not exist.
+ */
 export async function resolveNewerRefs(
   refs: readonly string[],
   registry: MountRegistry,

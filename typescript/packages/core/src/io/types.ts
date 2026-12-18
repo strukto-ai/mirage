@@ -147,13 +147,6 @@ export class UnreadableInput implements AsyncIterableIterator<Uint8Array> {
 }
 
 /**
- * Standard input read from a regular file, cut into pieces on its way to a
- * command, which still answers the file's stat as `fstat` does (`wc < file`
- * sizes its columns by it), and names the file, its links resolved, as
- * descriptor 0's own link does (`path`, null when nothing says which).
- * Mirrors Python's SizedInput.
- */
-/**
  * A descriptor on the regular file a redirect opened, which says where
  * reading stands and moves to the end without reading the rest, as lseek
  * does (SharedInput). Mirrors Python's SeekableInput.
@@ -165,6 +158,13 @@ export interface SeekableInput {
   named(): string | null
 }
 
+/**
+ * Standard input read from a regular file, cut into pieces on its way to a
+ * command, which still answers the file's stat as `fstat` does (`wc < file`
+ * sizes its columns by it), and names the file, its links resolved, as
+ * descriptor 0's own link does (`path`, null when nothing says which).
+ * Mirrors Python's SizedInput.
+ */
 export class SizedInput implements AsyncIterable<Uint8Array> {
   /** `origin` is the descriptor the pieces are cut from, which a command
    * that seeks reads instead (`tail < f`, `wc -c < f`); null when there is
