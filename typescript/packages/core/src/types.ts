@@ -1436,30 +1436,35 @@ export interface FileSearchQuery {
   readonly modes?: readonly SearchMode[] | null
 }
 
-function validOriginals(q: Partial<FileSearchQuery>): boolean {
-  if (q.patterns == null && q.syntax == null && q.modes == null) return true
-  return (
-    Array.isArray(q.patterns) &&
-    q.patterns.length > 0 &&
-    q.patterns.every((p: unknown) => typeof p === 'string') &&
-    q.syntax !== undefined &&
-    q.syntax !== null &&
-    Object.values(SearchSyntax).includes(q.syntax) &&
-    Array.isArray(q.modes) &&
-    q.modes.every(
-      (m: SearchMode, index: number, modes: SearchMode[]) =>
-        Object.values(SearchMode).includes(m) && (index === 0 || (modes[index - 1] ?? '') < m),
-    )
-  )
+function stringList(value: unknown): value is string[] {
+  if (!Array.isArray(value)) return false
+  // Iteration visits holes in arrays supplied by JavaScript callers.
+  for (const entry of value) {
+    if (typeof entry !== 'string') return false
+  }
+  return true
 }
 
-/** Direct dispatch accepts unknown arguments. The compiler decoder checks the tree. */
+function validOriginals(q: Partial<FileSearchQuery>): boolean {
+  if (q.patterns == null && q.syntax == null && q.modes == null) return true
+  if (!stringList(q.patterns) || q.patterns.length === 0) return false
+  if (q.syntax == null || !Object.values(SearchSyntax).includes(q.syntax)) return false
+  if (!Array.isArray(q.modes)) return false
+  let previous = ''
+  const modes: readonly SearchMode[] = q.modes
+  for (const mode of modes) {
+    if (!Object.values(SearchMode).includes(mode) || mode <= previous) return false
+    previous = mode
+  }
+  return true
+}
+
+/** Validate the query before direct dispatch reaches the mount. */
 export function fileSearchQueryArg(value: unknown): FileSearchQuery {
   if (value !== null && typeof value === 'object') {
     const q = value as Partial<FileSearchQuery>
     if (
-      Array.isArray(q.texts) &&
-      q.texts.every((text: unknown) => typeof text === 'string') &&
+      stringList(q.texts) &&
       typeof q.wholeWord === 'boolean' &&
       typeof q.ignoreCase === 'boolean' &&
       validOriginals(q) &&
