@@ -2028,103 +2028,161 @@ def selftest_slices() -> None:
         (ROOT.parent / ".github/workflows/test_nextcloud_full.yml").read_text()
     )["jobs"]
     nc_job = nc_full_wf["nextcloud"]
-    nc_steps = [
+    nc_env = nc_job["env"]
+    python_url = nc_env["NEXTCLOUD_PYTHON_URL"]
+    typescript_url = nc_env["NEXTCLOUD_TYPESCRIPT_URL"]
+    nc_steps = nc_job["steps"]
+    launches = [
         step
-        for step in nc_job["steps"]
-        if "--target nextcloud " in step.get("run", "")
+        for step in nc_steps
+        if "--target nextcloud --strict" in step.get("run", "")
     ]
     check(
-        "test_nextcloud_full.yml: unconditional dispatch for all hosts/slices",
-        nc_job["strategy"]["matrix"]["host"] == ["python", "typescript"]
-        and nc_job["strategy"]["matrix"]["slice"] == [1, 2, 3]
-        and nc_job["env"]["BATTERY_SLICE"] == "${{ matrix.slice }}/3"
-        and len(nc_steps) == 1
-        and "if" not in nc_steps[0]
-        and nc_steps[0].get("env", {}).get("HOST") == "${{ matrix.host }}"
-        and nc_full_wf["nextcloud-full-gate"]["needs"] == "nextcloud",
+        "test_nextcloud_full.yml: isolated simulators for both hosts",
+        "services" not in nc_job
+        and "strategy" not in nc_job
+        and python_url == "http://127.0.0.1:5119/remote.php/dav/files/admin/"
+        and typescript_url
+        == "http://127.0.0.1:5120/remote.php/dav/files/admin/"
+        and any(
+            "if" not in step
+            and step.get("working-directory") == "world/typescript"
+            and "for port in 5119 5120" in step.get("run", "")
+            and 'serve nextcloud --port "$port"' in step.get("run", "")
+            for step in nc_steps
+        ),
     )
-    nc_gate = nc_full_wf["nextcloud-full-gate"]
-    nc_gate_run = "\n".join(step.get("run", "") for step in nc_gate["steps"])
-    expected_nc_legs = [
-        f"Nextcloud full ({host}, {idx}/3)"
-        for host in ("python", "typescript")
-        for idx in (1, 2, 3)
+    background = "integ/scripts/background.sh"
+    check(
+        "test_nextcloud_full.yml: starts both full batteries and waits for each",
+        len(launches) == 1
+        and "if" not in launches[0]
+        and "--suite" not in launches[0]["run"]
+        and "--slice" not in launches[0]["run"]
+        and all(
+            f"{background} start {host}" in launches[0]["run"]
+            and any(
+                step.get("run") == f"{background} wait {host}"
+                and step.get("if") == "${{ !cancelled() }}"
+                for step in nc_steps
+            )
+            for host in ("python", "typescript")
+        ),
+    )
+
+    conformance = nc_full_wf["nextcloud-conformance"]
+    conformance_steps = [
+        step for step in conformance["steps"] if "if" not in step
     ]
     check(
-        "test_nextcloud_full.yml: nextcloud-full-gate checks all 6 legs",
-        nc_gate.get("permissions", {}).get("actions") == "read"
+        "test_nextcloud_full.yml: tunes live Nextcloud and checks wire conformance",
+        "nextcloud:30-apache" in conformance["services"]["nextcloud"]["image"]
+        and conformance["env"]["NEXTCLOUD_URL"]
+        == "http://localhost:8080/remote.php/dav/files/admin/"
+        and nc_job["timeout-minutes"] == 30
+        and conformance["timeout-minutes"] == 30
+        and any(
+            step.get("uses") == "./.github/actions/nextcloud-tune"
+            for step in conformance_steps
+        )
+        and all(
+            any(command in step.get("run", "") for step in conformance_steps)
+            for command in ("selftest nextcloud", "nextcloud:conformance")
+        ),
+    )
+
+    nc_gate = nc_full_wf["nextcloud-full-gate"]
+    nc_gate_step = nc_gate["steps"][0]
+    nc_gate_run = nc_gate_step["run"]
+    check(
+        "test_nextcloud_full.yml: requires both jobs to complete successfully",
+        nc_gate.get("if") == "${{ always() }}"
+        and set(nc_gate["needs"]) == {"nextcloud", "nextcloud-conformance"}
+        and nc_gate.get("permissions", {}).get("actions") == "read"
+        and nc_gate_step["env"]["BATTERY_RESULT"]
+        == "${{ needs.nextcloud.result }}"
+        and nc_gate_step["env"]["CONFORMANCE_RESULT"]
+        == "${{ needs.nextcloud-conformance.result }}"
+        and all(
+            f'test "${variable}" = success' in nc_gate_run
+            for variable in ("BATTERY_RESULT", "CONFORMANCE_RESULT")
+        )
         and "actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs"
         in nc_gate_run
-        and all(f'"{leg}"' in nc_gate_run for leg in expected_nc_legs),
+        and r"completed\tsuccess" in nc_gate_run
+        and all(
+            f'"{job}"' in nc_gate_run
+            for job in ("Nextcloud full", "Nextcloud conformance")
+        ),
     )
-    if len(nc_steps) == 1:
+
+    if len(launches) == 1:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "python" / ".venv" / "bin").mkdir(parents=True)
-            (root / "integ").mkdir()
-            (root / "bin").mkdir()
-            log_file = root / "invoked.log"
-            stub = f'#!/bin/sh\nprintf "%s|%s\\n" "$0" "$*" >> "{log_file}"\n'
-            for exe in (
-                root / "python" / ".venv" / "bin" / "python",
-                root / "bin" / "pnpm",
-            ):
-                exe.write_text(stub)
+            script = root / background
+            script.parent.mkdir(parents=True)
+            script.write_bytes((ROOT.parent / background).read_bytes())
+            script.chmod(0o755)
+            expected = {
+                "python": (
+                    "./python/.venv/bin/python",
+                    python_url,
+                    "integ/runners/python/main.py --target nextcloud --strict",
+                ),
+                "typescript": (
+                    str(root / "bin" / "pnpm"),
+                    typescript_url,
+                    "exec tsx --v8-flag runners/typescript/main.ts "
+                    "--target nextcloud --strict",
+                ),
+            }
+            for host, (command, _, _) in expected.items():
+                exe = root / command
+                exe.parent.mkdir(parents=True)
+                exe.write_text(
+                    f'#!/bin/sh\nprintf "%s|%s|%s\\n" "$0" "$NEXTCLOUD_URL" "$*" '
+                    f'> "$RUNNER_TEMP/{host}.log"\n'
+                )
                 exe.chmod(0o755)
-            nc_env = {
+            env = {
                 **os.environ,
+                **nc_env,
                 "PATH": f"{root / 'bin'}:{os.environ.get('PATH', '')}",
+                "RUNNER_TEMP": str(root / "tmp"),
                 "TSX_V8_FLAGS": "--v8-flag",
             }
-            dispatched: list[str] = []
-            for host in nc_job["strategy"]["matrix"]["host"]:
-                for part in nc_job["strategy"]["matrix"]["slice"]:
-                    log_file.unlink(missing_ok=True)
-                    proc = subprocess.run(
-                        ["sh", "-e", "-c", nc_steps[0]["run"]],
-                        cwd=root,
-                        env={
-                            **nc_env,
-                            "HOST": host,
-                            "BATTERY_SLICE": f"{part}/3",
-                        },
-                        capture_output=True,
-                        text=True,
-                        check=False,
-                    )
-                    line = (
-                        log_file.read_text().strip()
-                        if log_file.is_file()
-                        else ""
-                    )
-                    dispatched.append(
-                        f"{host}:{part}:{proc.returncode}:{line}"
-                    )
-            bad_host = subprocess.run(
-                ["sh", "-e", "-c", nc_steps[0]["run"]],
+            launch = subprocess.run(
+                ["bash", "-eo", "pipefail", "-c", launches[0]["run"]],
                 cwd=root,
-                env={**nc_env, "HOST": "py", "BATTERY_SLICE": "1/3"},
+                env=env,
                 capture_output=True,
                 text=True,
+                timeout=15,
                 check=False,
             )
-            expected_dispatch = [
-                f"python:{part}:0:./python/.venv/bin/python|"
-                f"integ/runners/python/main.py --target nextcloud "
-                f"--slice {part}/3 --strict"
-                for part in (1, 2, 3)
-            ] + [
-                f"typescript:{part}:0:{root / 'bin' / 'pnpm'}|"
-                f"exec tsx --v8-flag runners/typescript/main.ts "
-                f"--target nextcloud --slice {part}/3 --strict"
-                for part in (1, 2, 3)
-            ]
             check(
-                "test_nextcloud_full.yml: every host/slice runs its battery "
-                "and unknown host fails",
-                dispatched == expected_dispatch and bad_host.returncode == 2,
-                repr((dispatched, bad_host.returncode, bad_host.stderr)),
+                "test_nextcloud_full.yml: launches both background workers",
+                launch.returncode == 0,
+                launch.stdout + launch.stderr,
             )
+            for host, invocation in expected.items():
+                wait = subprocess.run(
+                    [background, "wait", host],
+                    cwd=root,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+                log = root / "tmp" / f"{host}.log"
+                actual = log.read_text() if log.is_file() else ""
+                check(
+                    f"test_nextcloud_full.yml: dispatches {host} to its simulator",
+                    wait.returncode == 0
+                    and actual == "|".join(invocation) + "\n",
+                    repr((wait.returncode, wait.stdout, wait.stderr, actual)),
+                )
 
     shared = set().union(*shard.SLICED_TARGETS.values())
     parity = jobs["integ-shared-parity"]
