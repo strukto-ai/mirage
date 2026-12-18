@@ -24,7 +24,7 @@ import { commandRecords, recordStream, revisionFor, recordingScope } from '../..
 import { readVersioned } from '../../cache/context.ts'
 import { ANY_WRITE } from '../../cache/types.ts'
 import type { Handed } from '../../vfs/types.ts'
-import { eacces, enoent } from '../../errors/fs.ts'
+import { eacces, eloop, enoent } from '../../errors/fs.ts'
 import { BaseVFS } from '../../vfs/base.ts'
 import { type FileRead, FileStat, FileType, MountMode, PathSpec } from '../../types.ts'
 import { Workspace } from '../workspace/workspace.ts'
@@ -1193,6 +1193,37 @@ it('admits both orders of an explicit search span with the builtin positional ro
     ])
     expect(privateRun).not.toHaveBeenCalled()
     expect(builtinRun).not.toHaveBeenCalled()
+  } finally {
+    await ws.close()
+  }
+})
+
+it('leaves a search operand whose stat loops to its own error beside a filetype handler', async () => {
+  class LoopRAM extends RAMVFS {
+    override stat(path: PathSpec): Promise<FileStat> {
+      if (path.virtual.endsWith('/loop.log')) return Promise.reject(eloop(path))
+      return super.stat(path)
+    }
+  }
+
+  const fn = vi.fn(OK_CMD_STDOUT)
+  const ws = new Workspace(
+    { '/private': new LoopRAM(), '/public': new RAMVFS() },
+    { mode: MountMode.WRITE },
+  )
+  try {
+    ws.mount('/private').register(generic('grep'))
+    ws.mount('/private').registerCommands(
+      command({ name: 'grep', vfs: null, spec: new CommandSpec(), filetype: '.log', fn }),
+    )
+    await ws.shell('echo hit > /public/input')
+    const result = await ws.shell('grep hit /private/loop.log /public/input')
+    expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+      2,
+      '/public/input:hit\n',
+      'grep: /private/loop.log: Too many levels of symbolic links\n',
+    ])
+    expect(fn).not.toHaveBeenCalled()
   } finally {
     await ws.close()
   }

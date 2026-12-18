@@ -82,7 +82,11 @@ from mirage.utils.glob_walk import ResolveGlobFn, make_resolve_glob
 from mirage.utils.hidden import move_reveals
 from mirage.utils.path import CycleError
 from mirage.view.types import MountView, SessionAccess
-from mirage.workspace.dispatcher.read_batch import READ_AHEAD_BYTES, ReadBatch
+from mirage.workspace.dispatcher.read_batch import (
+    READ_AHEAD_BYTES,
+    READ_AHEAD_HELD,
+    ReadBatch,
+)
 from mirage.workspace.dispatcher.search_batch import BatchCollector, FileBatch
 
 logger = logging.getLogger(__name__)
@@ -252,11 +256,6 @@ _CROSSING_CALLS = frozenset({"write", "pwrite", "unlink", "mkdir", "truncate"})
 # How many files a whole read warms ahead of itself (``ReadAhead``) until
 # a batch says how many its mount reads at once (``concurrent_reads``).
 READ_AHEAD = 8
-
-# How many files a whole read reads ahead on a mount whose bytes the
-# read-ahead hands over (``ReadBatch``): one that holds its data locally,
-# or a store in a workspace that keeps no reads.
-READ_AHEAD_HELD = 64
 
 # The options of a read a held file answers: the whole stored bytes,
 # whether streamed or not. A read that passes a report is left to the

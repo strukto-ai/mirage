@@ -223,6 +223,7 @@ from mirage.workspace.dispatcher.constants import (
 )
 from mirage.workspace.dispatcher.read_batch import (
     READ_AHEAD_BYTES,
+    READ_AHEAD_HELD,
     HeldFile,
     ReadBatch,
 )
@@ -2182,36 +2183,13 @@ class Dispatcher:
             return None
         await mount.ensure_ready()
         mark = declared(type(mount.vfs), "read") or CALLS["read"]
-        gate = caller.rule_gate
         admitted: dict[str, _Call] = {}
         for path in paths:
-            virtual = path.virtual
-            if (
-                virtual in admitted
-                or virtual.endswith("/")
-                or path.raw_path.endswith("/")
-                or path.walk_error is not None
-                or path.dotted is not None
-                or not path.resolved
-                or self._namespace.try_mount_for(virtual) is not mount
-                or self._table_answers("read", virtual, {})
-                or (gate is not None and gate.scopes(virtual))
-                or not self._batch_readable(virtual, mount, caller)
-            ):
+            if path.virtual in admitted:
                 continue
-            try:
-                call = await self._walk(
-                    "read", path, {"filetype": None}, gate, None, caller
-                )
-                self._follow(call)
-                if call.path.virtual != virtual or call.renders_read(mount):
-                    continue
-                await self._refuse_cross_mount(call, mount)
-                await self._admit(call, mount, mark)
-            except FS_ERRORS as exc:
-                logger.debug("read-ahead passes over %s: %s", path, exc)
-                continue
-            admitted[virtual] = call
+            call = await self._batch_read_call(path, mount, caller, mark)
+            if call is not None:
+                admitted[path.virtual] = call
         if (
             not admitted
             or policies.generation != generation
@@ -2237,6 +2215,47 @@ class Dispatcher:
         except FS_ERRORS + (MemoryExhausted,) as exc:
             logger.debug("read-ahead on %s dropped: %s", mount.prefix, exc)
             return None
+
+    async def _batch_read_call(
+        self, path: PathSpec, mount: MountEntry, caller: Caller, mark: VfsCall
+    ) -> _Call | None:
+        """The read of ``path`` a grouped request to ``mount`` may fetch
+        bytes for, walked and admitted now, or None to leave the path to
+        its own read.
+
+        Args:
+            path (PathSpec): the file, as the command names it.
+            mount (MountEntry): the mount the grouped request goes to.
+            caller (Caller): the command reading it.
+            mark (VfsCall): what the mount's VFS declares for a read.
+        """
+        virtual = path.virtual
+        gate = caller.rule_gate
+        if (
+            virtual.endswith("/")
+            or path.raw_path.endswith("/")
+            or path.walk_error is not None
+            or path.dotted is not None
+            or not path.resolved
+            or self._namespace.try_mount_for(virtual) is not mount
+            or self._table_answers("read", virtual, {})
+            or (gate is not None and gate.scopes(virtual))
+            or not self._batch_readable(virtual, mount, caller)
+        ):
+            return None
+        try:
+            call = await self._walk(
+                "read", path, {"filetype": None}, gate, None, caller
+            )
+            self._follow(call)
+            if call.path.virtual != virtual or call.renders_read(mount):
+                return None
+            await self._refuse_cross_mount(call, mount)
+            await self._admit(call, mount, mark)
+        except FS_ERRORS as exc:
+            logger.debug("read-ahead passes over %s: %s", path, exc)
+            return None
+        return call
 
     def _batch_readable(
         self, virtual: str, mount: MountEntry, caller: Caller
@@ -2414,9 +2433,13 @@ class Dispatcher:
 
         # File hits a search named without their bytes, read together when
         # the command reaches the first of them: the hit it asks for, then
-        # the ones after it in name order, the order a walk reads them in.
-        # The bytes of one such read are held until served, and let go when
-        # the next one starts, so at most READ_AHEAD_BYTES wait at a time.
+        # the ones after it in name order, the order a walk reads them in,
+        # as many as a held read-ahead reads (``READ_AHEAD_HELD`` files
+        # whose known sizes fit in ``READ_AHEAD_BYTES``). Each is admitted
+        # as its own read would be before its bytes are fetched, and none
+        # is fetched while a file policy watches reads; a hit left out is
+        # read on its own. The bytes of one such read are held until
+        # served, and let go when the next one starts.
         unread: set[str] = set()
         if (
             not explicit
@@ -2435,26 +2458,78 @@ class Dispatcher:
                     entry.stat is None or entry.stat.type != FileType.DIRECTORY
                 )
             }
+        read_mark = declared(type(mount.vfs), "read") or CALLS["read"]
         fetched: list[str] = []
         fetching = asyncio.Lock()
 
-        async def fetch(first: str) -> None:
+        async def fetchable(caller: Caller) -> bool:
+            return not (
+                caller.explaining is not None
+                or await policies.wants_for("pre_vfs", _session_id(caller))
+                or await policies.wants_for("post_vfs", _session_id(caller))
+            )
+
+        def known_size(virtual: str) -> int | None:
+            entry = held.get(virtual)
+            if isinstance(entry, FileEntry) and entry.stat is not None:
+                return entry.stat.size
+            return None
+
+        async def window(first: PathSpec, caller: Caller) -> list[str]:
+            rest = sorted(unread)
+            cut = next(
+                (i for i, name in enumerate(rest) if name > first.virtual),
+                None,
+            )
+            names = (
+                [first.virtual, *rest]
+                if cut is None
+                else [first.virtual, *rest[cut:], *rest[:cut]]
+            )
+            chosen: list[str] = []
+            left = READ_AHEAD_BYTES
+            for name in names:
+                if len(chosen) == READ_AHEAD_HELD:
+                    break
+                size = known_size(name)
+                if size is not None and size > left:
+                    if size <= READ_AHEAD_BYTES:
+                        break
+                    unread.discard(name)
+                    continue
+                path = (
+                    first
+                    if name == first.virtual
+                    else PathSpec.from_str_path(name)
+                )
+                if (
+                    not candidates_current(path)
+                    or await self._batch_read_call(
+                        path, mount, caller, read_mark
+                    )
+                    is None
+                ):
+                    unread.discard(name)
+                    continue
+                chosen.append(name)
+                left -= size or 0
+            return chosen
+
+        async def fetch(first: PathSpec) -> None:
             for virtual in fetched:
                 entry = held.get(virtual)
                 if isinstance(entry, FileEntry) and entry.content is not None:
                     held[virtual] = _without_content(entry)
                     unread.add(virtual)
             fetched.clear()
-            unread.discard(first)
-            rest = sorted(unread)
-            cut = next(
-                (i for i, name in enumerate(rest) if name > first), None
-            )
-            names = (
-                [first, *rest]
-                if cut is None
-                else [first, *rest[cut:], *rest[:cut]]
-            )
+            caller = current_caller()
+            if not await fetchable(caller):
+                unread.clear()
+                return
+            unread.discard(first.virtual)
+            names = await window(first, caller)
+            if not names:
+                return
             try:
                 rows = await mount.read_many(
                     names, READ_AHEAD_BYTES, None, None
@@ -2472,7 +2547,13 @@ class Dispatcher:
                     or entry.content is not None
                 ):
                     continue
-                held[row.path.virtual] = replace(entry, content=row.content)
+                # The read's own row describes the bytes it answered,
+                # which may be newer than the search's.
+                held[row.path.virtual] = replace(
+                    entry,
+                    stat=entry.stat if row.stat is None else row.stat,
+                    content=row.content,
+                )
                 unread.discard(row.path.virtual)
                 fetched.append(row.path.virtual)
                 kept += 1
@@ -2483,7 +2564,7 @@ class Dispatcher:
             if path.virtual in unread:
                 async with fetching:
                     if path.virtual in unread:
-                        await fetch(path.virtual)
+                        await fetch(path)
             entry = held.get(path.virtual)
             if entry is None or (
                 isinstance(entry, FileEntry) and entry.content is None

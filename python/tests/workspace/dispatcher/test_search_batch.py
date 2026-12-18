@@ -50,6 +50,7 @@ from mirage.utils.clock import ManualClock
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.types import FileSearchControls
 from mirage.workspace import Workspace
+from mirage.workspace.dispatcher.read_batch import READ_AHEAD_BYTES
 from mirage.workspace.dispatcher.search_batch import FileBatch
 from mirage.workspace.session import SessionState
 
@@ -475,6 +476,7 @@ class BareHits(IndexedRAM):
         self.data = data
         self.groups: list[list[str]] = []
         self.error: OSError | None = None
+        self.revision: str | None = None
 
     async def read_many(
         self, paths: Sequence[PathSpec], **kwargs: Any
@@ -483,16 +485,27 @@ class BareHits(IndexedRAM):
         if self.error is not None:
             raise self.error
         for path in paths:
-            if path.virtual in self.data:
-                yield FileRead(path, self.data[path.virtual])
-            else:
+            data = self.data.get(path.virtual)
+            if data is None:
                 yield MissingPathError(path)
+                continue
+            stat = (
+                None
+                if self.revision is None
+                else FileStat(
+                    name=path.virtual.rsplit("/", 1)[-1],
+                    type=FileType.FILE,
+                    size=len(data),
+                    revision=self.revision,
+                )
+            )
+            yield FileRead(path, data, stat)
 
 
-def bare(key: str) -> FileEntry:
+def bare(key: str, size: int = 6, revision: str | None = None) -> FileEntry:
     return FileEntry(
         PathSpec.from_str_path(f"/db/{key}", vfs_path=key),
-        FileStat(name=key, type=FileType.FILE, size=6),
+        FileStat(name=key, type=FileType.FILE, size=size, revision=revision),
     )
 
 
@@ -545,6 +558,83 @@ async def test_search_leaves_hits_to_single_reads_when_the_batch_fails(
             for rec in caplog.records
             if rec.name == "mirage.workspace.dispatcher.dispatcher"
         ] == [(logging.DEBUG, "hits on /db read one by one: denied")]
+    finally:
+        reset_caller(token)
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_reads_hits_in_windows_a_held_read_ahead_fits() -> None:
+    names = [f"f{index:02}" for index in range(70)]
+    large = b"apple\n".ljust(600_000, b".")
+    data = {f"/db/{name}": b"apple\n" for name in names}
+    data.update({"/db/mx": large, "/db/my": large})
+    mount = BareHits(
+        [bare(name) for name in names]
+        + [bare("big", READ_AHEAD_BYTES + 1)]
+        + [bare(name, len(large)) for name in ("mx", "my")],
+        data,
+    )
+    ws = Workspace({"/db": mount})
+    token = set_current_session(SessionState(session_id="search"))
+    try:
+        batch = await search(ws, "/db")
+        for name in [*names, "mx", "my"]:
+            path = PathSpec.from_str_path(f"/db/{name}")
+            assert await batch.read(path) == data[path.virtual]
+        # No window holds big, so its own read reads it.
+        assert await batch.read(PathSpec.from_str_path("/db/big")) is None
+        assert mount.groups == [
+            [f"/db/{name}" for name in names[:64]],
+            [f"/db/{name}" for name in names[64:]] + ["/db/mx"],
+            ["/db/my"],
+        ]
+    finally:
+        reset_caller(token)
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_fetches_no_hit_bytes_while_a_policy_watches_reads() -> (
+    None
+):
+    a = PathSpec.from_str_path("/db/a")
+    mount = BareHits([bare("a")], {a.virtual: b"apple\n"})
+    ws = Workspace({"/db": mount})
+    token = set_current_session(SessionState(session_id="search"))
+
+    class InspectReads(Policy):
+        async def post_vfs(self, ctx: VfsResultContext) -> None:
+            return None
+
+    try:
+        batch = await search(ws, "/db")
+        ws.policies.add(InspectReads())
+        assert await batch.read(a) is None
+        assert mount.groups == []
+    finally:
+        reset_caller(token)
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_keeps_the_row_a_hit_read_answers_with() -> None:
+    a = PathSpec.from_str_path("/db/a")
+    mount = BareHits([bare("a", revision="v1")], {a.virtual: b"apple v2\n"})
+    mount.revision = "v2"
+    ws = Workspace({"/db": mount})
+    token = set_current_session(SessionState(session_id="search"))
+    try:
+        scope = RecordingScope()
+        try:
+            batch = await search(ws, "/db")
+            assert await batch.read(a) == b"apple v2\n"
+        finally:
+            scope.close()
+        reads = [rec for rec in scope.records if rec.op == "read"]
+        assert [(rec.path, rec.revision) for rec in reads] == [
+            (a.virtual, "v2")
+        ]
     finally:
         reset_caller(token)
         await ws.close()

@@ -39,6 +39,7 @@ import { RAMVFS } from '../../vfs/ram/ram.ts'
 import type { FileSearchControls } from '../../vfs/types.ts'
 import { SessionState } from '../session/session.ts'
 import { Workspace } from '../workspace/workspace.ts'
+import { READ_AHEAD_BYTES } from './read_batch.ts'
 import { FileBatch } from './search_batch.ts'
 
 class IndexedRAM extends RAMVFS {
@@ -449,6 +450,7 @@ it('asks the search again when a cache drop lands while it runs', async () => {
 class BareHits extends IndexedRAM {
   readonly groups: string[][] = []
   error: Error | null = null
+  revision: string | null = null
 
   constructor(
     hits: FileEntry[],
@@ -463,15 +465,31 @@ class BareHits extends IndexedRAM {
     if (this.error !== null) throw this.error
     for (const path of paths) {
       const data = this.data.get(path.virtual)
-      yield data === undefined ? new MissingPathError(path) : { path, data: encode(data) }
+      if (data === undefined) {
+        yield new MissingPathError(path)
+        continue
+      }
+      const bytes = encode(data)
+      yield this.revision === null
+        ? { path, data: bytes }
+        : {
+            path,
+            data: bytes,
+            stat: new FileStat({
+              name: path.virtual.split('/').at(-1) ?? '',
+              type: FileType.FILE,
+              size: bytes.byteLength,
+              revision: this.revision,
+            }),
+          }
     }
   }
 }
 
-function bare(key: string): FileEntry {
+function bare(key: string, size = 6, revision: string | null = null): FileEntry {
   return {
     path: PathSpec.fromStrPath(`/db/${key}`, key),
-    stat: new FileStat({ name: key, type: FileType.FILE, size: 6 }),
+    stat: new FileStat({ name: key, type: FileType.FILE, size, revision }),
   }
 }
 
@@ -480,7 +498,7 @@ it('reads search hits that came without their bytes together', async () => {
     PathSpec.fromStrPath(`/db/${key}`),
   ) as [PathSpec, PathSpec, PathSpec, PathSpec]
   const mount = new BareHits(
-    ['a', 'b', 'c', 'd'].map(bare),
+    ['a', 'b', 'c', 'd'].map((key) => bare(key)),
     new Map([a, b, c].map((path) => [path.virtual, 'apple\n'])),
   )
   const ws = new Workspace({ '/db': mount })
@@ -533,6 +551,76 @@ it('leaves search hits to single reads when their batch fails', async () => {
     ])
   } finally {
     logs.restore()
+    await ws.close()
+  }
+})
+
+it('reads search hits in windows a held read-ahead fits', async () => {
+  const names = Array.from({ length: 70 }, (_, index) => `f${String(index).padStart(2, '0')}`)
+  const large = 'apple\n'.padEnd(600_000, '.')
+  const data = new Map(names.map((name) => [`/db/${name}`, 'apple\n']))
+  data.set('/db/mx', large)
+  data.set('/db/my', large)
+  const mount = new BareHits(
+    [
+      ...names.map((name) => bare(name)),
+      bare('big', READ_AHEAD_BYTES + 1),
+      ...['mx', 'my'].map((name) => bare(name, large.length)),
+    ],
+    data,
+  )
+  const ws = new Workspace({ '/db': mount })
+  try {
+    await setCurrentSession(new SessionState({ sessionId: 'search' }), async () => {
+      const batch = await search(ws, '/db')
+      for (const name of [...names, 'mx', 'my']) {
+        const path = PathSpec.fromStrPath(`/db/${name}`)
+        await expect(batch.read(path)).resolves.toEqual(encode(data.get(path.virtual) ?? ''))
+      }
+      // No window holds big, so its own read reads it.
+      await expect(batch.read(PathSpec.fromStrPath('/db/big'))).resolves.toBeNull()
+      expect(mount.groups).toEqual([
+        names.slice(0, 64).map((name) => `/db/${name}`),
+        [...names.slice(64).map((name) => `/db/${name}`), '/db/mx'],
+        ['/db/my'],
+      ])
+    })
+  } finally {
+    await ws.close()
+  }
+})
+
+it('fetches no hit bytes while a policy watches reads', async () => {
+  const a = PathSpec.fromStrPath('/db/a')
+  const mount = new BareHits([bare('a')], new Map([[a.virtual, 'apple\n']]))
+  const ws = new Workspace({ '/db': mount })
+  try {
+    await setCurrentSession(new SessionState({ sessionId: 'search' }), async () => {
+      const batch = await search(ws, '/db')
+      ws.policies.add({ postVfs: () => Promise.resolve(null) })
+      await expect(batch.read(a)).resolves.toBeNull()
+      expect(mount.groups).toEqual([])
+    })
+  } finally {
+    await ws.close()
+  }
+})
+
+it('keeps the row a hit read answers with', async () => {
+  const a = PathSpec.fromStrPath('/db/a')
+  const mount = new BareHits([bare('a', 6, 'v1')], new Map([[a.virtual, 'apple v2\n']]))
+  mount.revision = 'v2'
+  const ws = new Workspace({ '/db': mount })
+  try {
+    await setCurrentSession(new SessionState({ sessionId: 'search' }), async () => {
+      const [, records] = await recordingScope(async () => {
+        const batch = await search(ws, '/db')
+        await expect(batch.read(a)).resolves.toEqual(encode('apple v2\n'))
+      })
+      const reads = records.filter((record) => record.op === 'read')
+      expect(reads.map((record) => [record.path, record.revision])).toEqual([[a.virtual, 'v2']])
+    })
+  } finally {
     await ws.close()
   }
 })

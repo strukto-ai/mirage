@@ -201,7 +201,7 @@ import {
   UNLINKING_OPS,
   XATTR_OPS,
 } from './constants.ts'
-import { type HeldFile, READ_AHEAD_BYTES, ReadBatch } from './read_batch.ts'
+import { type HeldFile, READ_AHEAD_BYTES, READ_AHEAD_HELD, ReadBatch } from './read_batch.ts'
 import { FileBatch } from './search_batch.ts'
 import { sees } from './reader.ts'
 import { LentPayload, memoryAnswered, primed, served, withMemory } from './stream.ts'
@@ -1728,43 +1728,11 @@ export class Dispatcher {
     await mount.ensureReady()
     const mark = declared(mount.vfs.constructor, 'read') ?? CALLS.get('read')
     if (mark === undefined) throw new Error('missing read call definition')
-    const gate = caller.ruleGate
     const admitted = new Map<string, Call>()
     for (const path of paths) {
-      const { virtual } = path
-      if (
-        admitted.has(virtual) ||
-        virtual.endsWith('/') ||
-        path.rawPath.endsWith('/') ||
-        path.walkError !== null ||
-        path.dotted !== null ||
-        !path.resolved ||
-        this.namespace.tryMountFor(virtual) !== mount ||
-        this.tableAnswers('read', virtual, {}) ||
-        gate?.scopes(virtual) === true ||
-        !this.batchReadable(virtual, mount, caller)
-      )
-        continue
-      try {
-        const call = await this.walk(
-          'read',
-          path,
-          [],
-          { filetype: null },
-          gate,
-          undefined,
-          issuer,
-          caller,
-        )
-        this.follow(call)
-        if (call.path.virtual !== virtual || this.rendersRead(call, mount)) continue
-        await this.refuseCrossMount(call, mount)
-        await this.admit(call, this.boundary(mount), mark)
-        admitted.set(virtual, call)
-      } catch (err) {
-        if (!isFsError(err)) throw err
-        logger.debug?.('read-ahead passes over ' + virtual, err)
-      }
+      if (admitted.has(path.virtual)) continue
+      const call = await this.batchReadCall(path, mount, caller, issuer, mark)
+      if (call !== null) admitted.set(path.virtual, call)
     }
     const call = admitted.values().next().value
     const names = [...admitted.keys()]
@@ -1791,6 +1759,54 @@ export class Dispatcher {
     } catch (err) {
       if (!isFsError(err) && !(err instanceof MemoryExhausted)) throw err
       logger.debug?.('read-ahead on ' + mount.prefix + ' dropped', err)
+      return null
+    }
+  }
+
+  /**
+   * The read of `path` a grouped request to `mount` may fetch bytes for,
+   * walked and admitted now, or null to leave the path to its own read.
+   */
+  private async batchReadCall(
+    path: PathSpec,
+    mount: MountEntry,
+    caller: Caller,
+    issuer: symbol | undefined,
+    mark: VfsCall,
+  ): Promise<Call | null> {
+    const { virtual } = path
+    const gate = caller.ruleGate
+    if (
+      virtual.endsWith('/') ||
+      path.rawPath.endsWith('/') ||
+      path.walkError !== null ||
+      path.dotted !== null ||
+      !path.resolved ||
+      this.namespace.tryMountFor(virtual) !== mount ||
+      this.tableAnswers('read', virtual, {}) ||
+      gate?.scopes(virtual) === true ||
+      !this.batchReadable(virtual, mount, caller)
+    )
+      return null
+    try {
+      const call = await this.walk(
+        'read',
+        path,
+        [],
+        { filetype: null },
+        gate,
+        undefined,
+        issuer,
+        caller,
+      )
+      this.follow(call)
+      if (call.path.virtual !== virtual || this.rendersRead(call, mount)) return null
+      await this.refuseCrossMount(call, mount)
+      await this.admit(call, this.boundary(mount), mark)
+      return call
+    } catch (err) {
+      if (!isFsError(err)) throw err
+      logger.debug?.('read-ahead passes over ' + virtual, err)
       return null
     }
   }
@@ -1947,9 +1963,12 @@ export class Dispatcher {
 
     // File hits a search named without their bytes, read together when the
     // command reaches the first of them: the hit it asks for, then the ones
-    // after it in name order, the order a walk reads them in. The bytes of
-    // one such read are held until served, and let go when the next one
-    // starts, so at most READ_AHEAD_BYTES wait at a time.
+    // after it in name order, the order a walk reads them in, as many as a
+    // held read-ahead reads (READ_AHEAD_HELD files whose known sizes fit in
+    // READ_AHEAD_BYTES). Each is admitted as its own read would be before
+    // its bytes are fetched, and none is fetched while a file policy watches
+    // reads; a hit left out is read on its own. The bytes of one such read
+    // are held until served, and let go when the next one starts.
     const unread = new Set<string>()
     if (
       !explicit &&
@@ -1969,9 +1988,56 @@ export class Dispatcher {
           unread.add(virtual)
       }
     }
+    const readMark = declared(mount.vfs.constructor, 'read') ?? CALLS.get('read')
     const fetched: string[] = []
     let fetching: Promise<void> = Promise.resolve()
-    const fetch = async (first: string): Promise<void> => {
+    const knownSize = (virtual: string): number | null => {
+      const entry = held.get(virtual)
+      return entry == null || entry instanceof MissingPathError ? null : (entry.stat?.size ?? null)
+    }
+    const fetchingCaller = async (): Promise<Caller | null> => {
+      const caller = this.readCaller()
+      if (
+        caller === undefined ||
+        readMark === undefined ||
+        this.explaining() !== null ||
+        (await this.policies.wantsFor('preVfs', this.sessionId())) ||
+        (await this.policies.wantsFor('postVfs', this.sessionId()))
+      )
+        return null
+      return caller
+    }
+    const window = async (first: PathSpec, caller: Caller, mark: VfsCall): Promise<string[]> => {
+      const rest = [...unread].sort(compareCodePoints)
+      const cut = rest.findIndex((name) => compareCodePoints(name, first.virtual) > 0)
+      const names =
+        cut < 0
+          ? [first.virtual, ...rest]
+          : [first.virtual, ...rest.slice(cut), ...rest.slice(0, cut)]
+      const chosen: string[] = []
+      let left = READ_AHEAD_BYTES
+      for (const name of names) {
+        if (chosen.length === READ_AHEAD_HELD) break
+        const size = knownSize(name)
+        if (size !== null && size > left) {
+          if (size <= READ_AHEAD_BYTES) break
+          unread.delete(name)
+          continue
+        }
+        const path = name === first.virtual ? first : PathSpec.fromStrPath(name)
+        if (
+          !candidatesCurrent(path) ||
+          (await this.batchReadCall(path, mount, caller, undefined, mark)) === null
+        ) {
+          unread.delete(name)
+          continue
+        }
+        chosen.push(name)
+        left -= size ?? 0
+      }
+      return chosen
+    }
+    const fetch = async (first: PathSpec): Promise<void> => {
       for (const virtual of fetched) {
         const entry = held.get(virtual)
         if (entry != null && !(entry instanceof MissingPathError) && entry.content !== undefined) {
@@ -1980,10 +2046,14 @@ export class Dispatcher {
         }
       }
       fetched.length = 0
-      unread.delete(first)
-      const rest = [...unread].sort(compareCodePoints)
-      const cut = rest.findIndex((name) => compareCodePoints(name, first) > 0)
-      const names = cut < 0 ? [first, ...rest] : [first, ...rest.slice(cut), ...rest.slice(0, cut)]
+      const caller = await fetchingCaller()
+      if (caller === null || readMark === undefined) {
+        unread.clear()
+        return
+      }
+      unread.delete(first.virtual)
+      const names = await window(first, caller, readMark)
+      if (names.length === 0) return
       let rows: (FileEntry | MissingPathError)[] | null = null
       try {
         rows = await mount.readMany(names, READ_AHEAD_BYTES, {})
@@ -1997,7 +2067,14 @@ export class Dispatcher {
         const entry = held.get(row.path.virtual)
         if (entry == null || entry instanceof MissingPathError || entry.content !== undefined)
           continue
-        held.set(row.path.virtual, { ...withoutContent(entry), content: row.content })
+        // The read's own row describes the bytes it answered, which may be
+        // newer than the search's.
+        const stat = row.stat ?? entry.stat
+        held.set(row.path.virtual, {
+          path: entry.path,
+          ...(stat === undefined ? {} : { stat }),
+          content: row.content,
+        })
         unread.delete(row.path.virtual)
         fetched.push(row.path.virtual)
         kept += 1
@@ -2007,9 +2084,7 @@ export class Dispatcher {
 
     const read = async (path: PathSpec): Promise<Uint8Array | null> => {
       if (unread.has(path.virtual)) {
-        const turn = fetching.then(() =>
-          unread.has(path.virtual) ? fetch(path.virtual) : undefined,
-        )
+        const turn = fetching.then(() => (unread.has(path.virtual) ? fetch(path) : undefined))
         fetching = turn.catch(() => undefined)
         await turn
       }

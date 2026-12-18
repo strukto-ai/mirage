@@ -2190,7 +2190,9 @@ export class MountEntry {
       ? (entry: FileStat | null): boolean =>
           entry === null || searchTargetAdmitted(grep, path, entry)
       : undefined
-    const handlers = await this.pickHandlers(cmdName, paths, ctx, admit, resolveHint)
+    // A search's stat keeps a link loop an error, as Python's does, so a
+    // looping operand reaches the caller, which defers it to the run.
+    const handlers = await this.pickHandlers(cmdName, paths, ctx, admit, resolveHint, false)
     if (handlers === null) return null
     for (const cmd of handlers) {
       if (this.commandRefusal(cmdName, cmd, flags, ctx.session?.access()) !== null) break
@@ -2221,11 +2223,12 @@ export class MountEntry {
     ctx: Partial<Context>,
     admit?: (entry: FileStat | null) => boolean,
     resolveHint: PathSpec | null = null,
+    loopsMissing = admit === undefined,
   ): Promise<Command[] | null> {
     const first = paths[0]
     const target = resolveHint ?? first
     let extension = target === undefined ? null : getExtension(target.virtual)
-    const statPath = vfsStatPath(ctx.vfs, admit === undefined)
+    const statPath = vfsStatPath(ctx.vfs, loopsMissing)
     const needsType =
       extension !== null &&
       extension !== '' &&

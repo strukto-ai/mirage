@@ -25,6 +25,11 @@ from mirage.mount.changes import RecentChanges
 # (``read_many``), which leaves out what passes this itself.
 READ_AHEAD_BYTES = 1 << 20
 
+# How many files a whole read reads ahead on a mount whose bytes the
+# read-ahead hands over (``ReadBatch``): one that holds its data locally,
+# or a store in a workspace that keeps no reads.
+READ_AHEAD_HELD = 64
+
 
 @dataclass(frozen=True, slots=True)
 class HeldFile:

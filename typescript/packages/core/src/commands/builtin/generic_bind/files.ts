@@ -42,7 +42,11 @@ import { CycleError } from '../../../utils/path.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import type { MountView, SessionAccess } from '../../../view/types.ts'
-import { READ_AHEAD_BYTES, ReadBatch } from '../../../workspace/dispatcher/read_batch.ts'
+import {
+  READ_AHEAD_BYTES,
+  READ_AHEAD_HELD,
+  ReadBatch,
+} from '../../../workspace/dispatcher/read_batch.ts'
 import { type FileBatch, BatchCollector } from '../../../workspace/dispatcher/search_batch.ts'
 import type { Context } from '../../config.ts'
 import { chunks } from '../../../io/cooperative.ts'
@@ -221,11 +225,6 @@ const CROSSING_CALLS: ReadonlySet<string> = new Set([
 // How many files a whole read warms ahead of itself (`ReadAhead`) until a
 // batch says how many its mount reads at once (`concurrentReads`).
 const READ_AHEAD = 8
-
-// How many files a whole read reads ahead on a mount whose bytes the
-// read-ahead hands over (`ReadBatch`): one that holds its data locally, or a
-// store in a workspace that keeps no reads.
-const READ_AHEAD_HELD = 64
 
 // The options of a read a held file answers: the whole stored bytes, whether
 // streamed or not. A read that passes a report is left to the dispatcher,
