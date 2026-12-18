@@ -46,7 +46,7 @@ jobs:
   # minutes; focused runs stay on a single slice per pair. Every battery runs
   # even when another fails, so one run reports every target on both languages.
   shared-full:
-    name: Shared ${{ inputs.focused && 'focused' || 'full' }} (${{ matrix.pair.first }}, ${{ matrix.pair.second }}${{ inputs.focused && '' || format(', {0}/2', matrix.slice) }})
+    name: Shared ${{ inputs.focused && 'focused' || 'full' }} (${{ matrix.pair.first }}, ${{ matrix.pair.second }}, ${{ matrix.slice }}/${{ inputs.focused && '1' || '2' }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:

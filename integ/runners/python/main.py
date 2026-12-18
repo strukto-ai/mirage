@@ -600,7 +600,7 @@ async def main() -> None:
                 f"skip [{target_id}]: requires a non-root user",
                 file=sys.stderr,
             )
-            if emit is not None:
+            if emit is not None and slice_index == 1:
                 emit.append({"target": target_id, "skip": "non_root"})
             continue
         if target["mounts"][0]["vfs"] not in adapters.BUILDERS:
