@@ -216,10 +216,8 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
   private readonly brought: string | null
   // The sandbox this handle reaches: the config's, or the one Mirage started; null before that.
   private sandboxId: string | null
-  // Whether the sandbox Mirage started here is one the workspace has not
-  // remembered: started before the handle had the workspace's memory, as a
-  // config's discovery starts one, or one it failed to remember and could not
-  // kill either. The next connect, or the close, saves it (`keep`).
+  // Whether the sandbox Mirage started here is one the workspace failed to
+  // remember and that could not be killed either: the next connect saves it.
   private unsaved = false
   // Whether the sandbox paused itself since its last work and is being reached
   // again: the pipes it held are joined again once it answers.
@@ -298,7 +296,10 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
           ...this.apiParams(),
           ...(this.startedHere ? { timeoutMs: BUSY_TIMEOUT_SECONDS * 1000 } : {}),
         })
-        await this.keep()
+        if (this.unsaved) {
+          await this.memory?.remember(this.name, this.sandboxId)
+          this.unsaved = false
+        }
         this.reached = true
         await this.rejoin()
         return
@@ -334,33 +335,13 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
     }
     this.sandboxId = this.sandbox.sandboxId
     this.startedHere = true
-    if (this.memory === null) this.unsaved = true
-    else {
-      try {
-        await this.memory.remember(this.name, this.sandboxId)
-      } catch (error) {
-        await this.settleStart(start, await this.dropUnkept(sdk))
-        throw error
-      }
+    try {
+      await this.memory?.remember(this.name, this.sandboxId)
+    } catch (error) {
+      await this.settleStart(start, await this.dropUnkept(sdk))
+      throw error
     }
     this.reached = true
-  }
-
-  /** Remember the sandbox Mirage started here that the workspace has not, once the handle has the workspace's memory. */
-  private async keep(): Promise<void> {
-    if (this.unsaved && this.memory !== null && this.sandboxId !== null) {
-      await this.memory.remember(this.name, this.sandboxId)
-      this.unsaved = false
-    }
-  }
-
-  /** Remember a sandbox started before the workspace had its memory, so a later build reaches it, then close as any machine does. */
-  override async close(): Promise<void> {
-    try {
-      await this.keep()
-    } finally {
-      await super.close()
-    }
   }
 
   /**

@@ -2074,23 +2074,6 @@ async def test_work_out_of_idle_connects_again_when_its_busy_timeout_misses():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("then", ["connect", "close"])
-async def test_a_sandbox_started_before_the_workspace_had_memory_is_kept(then):
-    # A config's discovery connects the machine before the workspace
-    # exists; the workspace's memory keeps that sandbox once it has it.
-    machine = E2BMachine("box", config={"api_key": "k"})
-    await machine.connect()
-    memory = MapMemory()
-    machine.bind_memory(memory)
-    assert memory.kept == {}
-    await (machine.connect() if then == "connect" else machine.close())
-    assert memory.kept == {"box": "sb-new-1"}
-    again = _startable(memory)
-    await again.connect()
-    assert (len(FakeMachine.created), again.instance) == (1, "sb-new-1")
-
-
-@pytest.mark.asyncio
 async def test_a_sandbox_neither_kept_nor_killed_is_saved_at_the_next_connect():
     memory = MapMemory()
 
