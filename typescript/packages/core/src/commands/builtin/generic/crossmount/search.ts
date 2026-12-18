@@ -313,9 +313,11 @@ export async function runSearch(
       )
     })
     // The operands' own stats go out together, each mount's waited on beside
-    // the others', before the walks take them in order.
+    // the others', before the walks take them in order; a search that stops at
+    // its first match (-q) asks each only when it gets there, as it may never
+    // need the later ones.
     const stated = new Map<number, FileStat | Error>()
-    if (walks && paths.length > 1) {
+    if (walks && paths.length > 1 && !stops) {
       const answers = await operandStats(
         plain.flatMap((at) => paths[at] ?? []),
         dispatch,
