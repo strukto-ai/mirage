@@ -214,7 +214,10 @@ def search(
 
 def _definition(fn: Operation) -> dict[str, JsonValue]:
     if fn.definition is not None:
-        return dict(fn.definition)
+        entry = dict(fn.definition)
+        if entry.get("description") is None:
+            entry["description"] = fn.description
+        return entry
     return {
         "name": fn.name,
         "description": fn.description,
