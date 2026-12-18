@@ -424,6 +424,10 @@ impl Host {
                 if self.directories.contains(&to) {
                     return (failure("EISDIR", "Is a directory"), Vec::new());
                 }
+                // A store that moves nothing refuses a rename.
+                if request["op"] == json!("rename") && to.starts_with("/fixed/") {
+                    return (failure("ENOTSUP", "Operation not supported"), Vec::new());
+                }
                 if request["op"] == json!("rename") {
                     if let Some(target) = self.links.remove(&from) {
                         self.links.insert(to, target);

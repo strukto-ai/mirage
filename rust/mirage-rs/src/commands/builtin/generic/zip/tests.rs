@@ -68,6 +68,70 @@ fn a_new_archive_lists_and_pipes_back() {
     );
 }
 
+fn names(host: &Host) -> Vec<&str> {
+    let mut names: Vec<&str> = host.files.keys().map(String::as_str).collect();
+    names.sort_unstable();
+    names
+}
+
+#[test]
+fn a_new_archive_is_written_beside_itself_and_moved_into_place() {
+    let host = sample();
+    assert_eq!(names(&host), ["a.txt", "d/b.txt", "z.zip"]);
+}
+
+#[test]
+fn a_new_archive_past_one_batch_holds_every_member() {
+    let body = "x".repeat(600_000);
+    let mut host = Host::with(&[("a", &body), ("b", &body), ("c", &body)], "");
+    host.chunk = Some(64 * 1024);
+    let found = json!([file("a", 2), file("b", 3), file("c", 4)]);
+    let config =
+        json!({"archive": "z.zip", "output": "z.zip", "found": found, "level": 0, "quiet": true});
+    assert_eq!(
+        run(&mut host, "zip", config),
+        (0, String::new(), String::new())
+    );
+    assert_eq!(names(&host), ["a", "b", "c", "z.zip"]);
+    let (status, out, _) = unzip(&mut host, "z.zip", json!({"t": true}));
+    assert_eq!(status, 0);
+    assert!(
+        out.ends_with("No errors detected in compressed data of z.zip.\n"),
+        "{out}"
+    );
+    let (status, out, _) = unzip(&mut host, "z.zip", json!({"p": true, "members": ["c"]}));
+    assert_eq!((status, out.len()), (0, 600_000));
+}
+
+#[test]
+fn a_store_that_moves_nothing_gets_the_archive_copied_into_place() {
+    let mut host = Host::with(&[("a.txt", "hello\n")], "");
+    let (status, _, err) = zip(&mut host, "/fixed/z.zip", json!([file("a.txt", 2)]));
+    assert_eq!((status, err.as_str()), (0, ""));
+    assert_eq!(names(&host), ["/fixed/z.zip", "a.txt"]);
+    let (status, out, _) = unzip(&mut host, "/fixed/z.zip", json!({"Z": true, "1": true}));
+    assert_eq!((status, out.as_str()), (0, "a.txt\n"));
+}
+
+#[test]
+fn a_read_that_breaks_leaves_neither_archive_nor_temporary_file() {
+    let body = "alpha beta gamma\n".repeat(5000);
+    let mut host = Host::with(&[("a.txt", "hello\n"), ("d/b.txt", &body)], "");
+    let broken = crate::host::Fault {
+        after: 6,
+        errno: "EIO",
+        text: "Input/output error",
+    };
+    host.faults.insert("d/b.txt".into(), broken);
+    let found = json!([file("a.txt", 2), file("d/b.txt", 3)]);
+    let (status, _, err) = zip(&mut host, "z.zip", found);
+    assert_eq!(
+        (status, err.as_str()),
+        (1, "zip: d/b.txt: Input/output error\n")
+    );
+    assert_eq!(names(&host), ["a.txt", "d/b.txt"]);
+}
+
 #[test]
 fn an_update_replaces_in_place_and_appends() {
     let mut host = sample();

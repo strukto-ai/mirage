@@ -1,7 +1,9 @@
 //! zip as Info-ZIP Zip 3.0 runs it, as mirage models it: the host walks
 //! the operands, and this names what it found, refuses a name two paths
-//! share, deflates each member into a host spool and writes the archive
-//! whole, an existing one's untouched records copied from its spool.
+//! share and deflates each member into a host spool. A new archive is
+//! written member by member into a `ziXXXXXX` file beside it, renamed into
+//! place once whole; an existing one is written whole at the end, its
+//! untouched records copied from its spool.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -35,6 +37,11 @@ const REPEATED_EXIT: i32 = 16;
 const UNREADABLE_EXIT: i32 = 18;
 /// The spool new members' data goes to.
 const ADDED: u32 = 2;
+/// The packed bytes a new archive's spool holds before they are written
+/// out together.
+const BATCH: u64 = 16 * WINDOW as u64;
+/// The letters a temporary archive's name is made of, after its `zi`.
+const TEMP_LETTERS: &[u8; 62] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 /// Unix modes in the high half of the external attributes, where a link
 /// is told from a file.
 const DIR_MODE: u64 = (0o40755 << 16) | 0x10;
@@ -920,11 +927,32 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
     }
     let (mut unread, mut skipped, mut read, mut kept) = (false, Vec::new(), 0u64, Vec::new());
     let mut skip = 0;
+    // A new archive goes where Info-ZIP writes one, a `ziXXXXXX` file
+    // beside it, a batch of members at a time, so none waits in a spool
+    // for the rest.
+    let mut written = 0;
+    let streamed = match &old {
+        Some(_) => None,
+        None => {
+            let temp = temp_beside(&host, &config.output).await;
+            let open = Request::Write {
+                path: temp.clone(),
+                mode: WriteMode::Create,
+                data: Vec::new(),
+            };
+            let (reply, _) = host.ask(open).await;
+            if failed(&reply) {
+                return create_error(&reply, true);
+            }
+            Some(temp)
+        }
+    };
     let (mut replies, mut total_in, mut total_out) =
         (config.stdin_lines.clone().into_iter(), 0u64, 0u64);
     let mut prompts = Vec::new();
     for (index, (name, found)) in members.iter().enumerate() {
         if name.len() > 0xFFFF {
+            discard(&host, streamed.as_deref()).await;
             return fail(&say(INVALID, &[archive]), false, INVALID_EXIT);
         }
         let comment = if config.comment_members {
@@ -969,6 +997,7 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
                 continue;
             }
             Err(Refusal::Broken(text)) => {
+                discard(&host, streamed.as_deref()).await;
                 let path = found.path.clone().unwrap_or_default();
                 return fail(&say("zip: {}: {}\n", &[&path, &text]), false, 1);
             }
@@ -1003,6 +1032,19 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
         read += u64::from(u32_at(&record.central, 24));
         added.push(record);
         kept.push(index);
+        if let Some(temp) = streamed.as_deref().filter(|_| skip >= BATCH) {
+            if let Some(reply) = append_batch(&host, temp, &added[written..]).await {
+                discard(&host, Some(temp)).await;
+                return create_error(&reply, true);
+            }
+            (written, skip) = (added.len(), 0);
+        }
+    }
+    if let Some(temp) = &streamed {
+        if let Some(reply) = append_batch(&host, temp, &added[written..]).await {
+            discard(&host, Some(temp)).await;
+            return create_error(&reply, true);
+        }
     }
     if !skipped.is_empty() {
         said.push(Said::Out(
@@ -1055,15 +1097,23 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
     for record in &records {
         directory.extend(placed(&record.central, offset));
         offset += record.head.len() as u64 + record.size;
-        if !record.head.is_empty() {
-            pieces.push(Piece::Made(record.head.clone()));
+        if streamed.is_none() {
+            if !record.head.is_empty() {
+                pieces.push(Piece::Made(record.head.clone()));
+            }
+            keep(&mut pieces, record.spool, record.skip, record.size);
         }
-        keep(&mut pieces, record.spool, record.skip, record.size);
     }
     let size = directory.len() as u64;
     directory.extend(ending(records.len() as u64, size, offset, &comment));
-    pieces.push(Piece::Made(directory));
-    if let Some(reply) = write_out(&host, &config.output, pieces, WriteMode::Create).await {
+    let failure = match &streamed {
+        Some(temp) => settle(&host, temp, &config.output, directory).await,
+        None => {
+            pieces.push(Piece::Made(directory));
+            write_out(&host, &config.output, pieces, WriteMode::Create).await
+        }
+    };
+    if let Some(reply) = failure {
         return create_error(&reply, true);
     }
     let unremoved = if config.move_files {
@@ -1103,6 +1153,106 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
         host.warn(&unremoved);
     }
     if unread { UNREADABLE_EXIT } else { 0 }
+}
+
+/// A name beside `output` that nothing stands at, as Info-ZIP's mkstemp
+/// makes `ziXXXXXX`: six letters drawn from the clock and stepped on.
+async fn temp_beside(host: &Host, output: &[u8]) -> Vec<u8> {
+    let dir = output
+        .iter()
+        .rposition(|&b| b == b'/')
+        .map_or(&output[..0], |at| &output[..=at]);
+    let (_, data) = host.ask(Request::Clock).await;
+    let (secs, nanos) = serde_json::from_slice::<(i64, u32)>(&data).unwrap_or((0, 0));
+    let mut state = secs.unsigned_abs().wrapping_mul(1_000_000_007) ^ u64::from(nanos);
+    loop {
+        let mut name = [dir, b"zi"].concat();
+        for _ in 0..6 {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            name.push(TEMP_LETTERS[((state >> 33) % TEMP_LETTERS.len() as u64) as usize]);
+        }
+        if host.stat(&name).await.is_none() {
+            return name;
+        }
+    }
+}
+
+/// The members packed since the last batch into the archive being
+/// written, each header before its data, then the spool that held them
+/// dropped; the host's failure if any.
+async fn append_batch(host: &Host, temp: &[u8], records: &[Record]) -> Option<Reply> {
+    let mut pieces = Vec::new();
+    for record in records {
+        if !record.head.is_empty() {
+            pieces.push(Piece::Made(record.head.clone()));
+        }
+        keep(&mut pieces, record.spool, record.skip, record.size);
+    }
+    for piece in pieces {
+        let (mode, data) = match piece {
+            Piece::Made(data) => (WriteMode::Append, data),
+            Piece::Kept(fd, skip, size) => (WriteMode::Slice { fd, skip, size }, Vec::new()),
+        };
+        let path = temp.to_vec();
+        let (reply, _) = host.ask(Request::Write { path, mode, data }).await;
+        if failed(&reply) {
+            return Some(reply);
+        }
+    }
+    host.ask(Request::Close { fd: ADDED }).await;
+    None
+}
+
+/// Finish a new archive written into `temp`: its directory added, its
+/// writes committed and the file moved to `output`, or copied there where
+/// the store moves nothing, as Info-ZIP copies when its rename fails; on a
+/// failure the temporary file goes.
+async fn settle(host: &Host, temp: &[u8], output: &[u8], directory: Vec<u8>) -> Option<Reply> {
+    let steps = [
+        Request::Write {
+            path: temp.to_vec(),
+            mode: WriteMode::Append,
+            data: directory,
+        },
+        Request::Flush {
+            path: Some(temp.to_vec()),
+        },
+    ];
+    for request in steps {
+        let (reply, _) = host.ask(request).await;
+        if failed(&reply) {
+            discard(host, Some(temp)).await;
+            return Some(reply);
+        }
+    }
+    let (from, to) = (temp.to_vec(), output.to_vec());
+    let (moved, _) = host.ask(Request::Rename { from, to }).await;
+    if !failed(&moved) {
+        return None;
+    }
+    let failure = if moved.names(&["ENOTSUP", "EXDEV"]) {
+        let (from, to) = (temp.to_vec(), output.to_vec());
+        let (copied, _) = host.ask(Request::Copy { from, to }).await;
+        failed(&copied).then_some(copied)
+    } else {
+        Some(moved)
+    };
+    discard(host, Some(temp)).await;
+    failure
+}
+
+/// Remove the temporary archive once it is copied into place or the run
+/// gives up on it: what it holds committed, then the file removed, as
+/// Info-ZIP removes its `ziXXXXXX` file.
+async fn discard(host: &Host, temp: Option<&[u8]>) {
+    let Some(temp) = temp else { return };
+    host.ask(Request::Close { fd: ADDED }).await;
+    let path = Some(temp.to_vec());
+    host.ask(Request::Flush { path }).await;
+    let path = temp.to_vec();
+    host.ask(Request::Unlink { path }).await;
 }
 
 /// What a run said, in the order it said it, on each channel: the names

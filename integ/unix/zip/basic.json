@@ -156,6 +156,41 @@
         "q",
         "X"
       ]
+    },
+    {
+      "id": "zip_leaves_only_the_archive_beside_it",
+      "seq": 14490270,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(mkdir -p /data/zip-temp/out && printf 'alpha\\n' > /data/zip-temp/a.txt && cd /data/zip-temp && zip -q out/new.zip a.txt && ls -A out && unzip -Z1 out/new.zip)",
+      "expect": {
+        "exit": 0,
+        "stdout": "new.zip\na.txt\n",
+        "stderr": ""
+      }
     }
   ]
 }
