@@ -190,7 +190,7 @@ it('qualifies MCP management names only for direct tools', async () => {
       const qualified = 'mcp__vendor__' + name
       const [hit] = await ws.tools.search(qualified, { limit: 1 })
       expect(hit?.mcp).toBe(qualified)
-      expect(hit?.code_mode).toEqual({ monty: name === 'tool_search' ? qualified : name })
+      expect(hit?.code_mode).toEqual({ monty: qualified })
       expect(direct.get(qualified)?.definition?.name).toBe(qualified)
       expect((await ws.tools.call(qualified, {})).content[0]?.text).toBe('{}')
       await expect(ws.tools.call(name, {})).rejects.toThrow('unknown tool')
@@ -201,7 +201,7 @@ it('qualifies MCP management names only for direct tools', async () => {
         'print(hits["tools"][0]["name"])\n' +
         'print((await mcp__vendor__tool_search())["content"][0]["text"])',
     )
-    expect(program.content[0]?.text).toBe('tools_search\n{}\n')
+    expect(program.content[0]?.text).toBe('mcp__vendor__tools_search\n{}\n')
     const agent = await ws.session('agent', {
       profile: SessionProfile({ commands: { vendor: 'deny' } }),
     })

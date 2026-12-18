@@ -235,6 +235,13 @@ class MontyRuntime(PythonRuntime[MontyExecution], CodeModeMixin):
                     },
                     "store": placement.stored.store,
                     "load": placement.stored.load,
+                    # Monty has no eval or globals(), so only a naming program reads it.
+                    **(
+                        {"ALL_TOOLS": placement.catalog()}
+                        if placement.catalog is not None
+                        and "ALL_TOOLS" in program.code
+                        else {}
+                    ),
                     **self.external_lookup,
                 },
                 stop_functions=stop_functions,

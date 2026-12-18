@@ -212,6 +212,16 @@ def search(
     return {"tools": [_entry(fn) for fn in _ranked(functions, arguments)]}
 
 
+def _definition(fn: Operation) -> dict[str, JsonValue]:
+    if fn.definition is not None:
+        return dict(fn.definition)
+    return {
+        "name": fn.name,
+        "description": fn.description,
+        "inputSchema": dict(fn.input_schema),
+    }
+
+
 def definitions(
     functions: Mapping[str, Operation], arguments: Mapping[str, JsonValue]
 ) -> JsonValue:
@@ -221,15 +231,14 @@ def definitions(
         functions (Mapping[str, Operation]): session-visible tools.
         arguments (Mapping[str, JsonValue]): search query and optional limit.
     """
-    return {
-        "tools": [
-            dict(fn.definition)
-            if fn.definition is not None
-            else {
-                "name": fn.name,
-                "description": fn.description,
-                "inputSchema": dict(fn.input_schema),
-            }
-            for fn in _ranked(functions, arguments)
-        ]
-    }
+    return {"tools": [_definition(fn) for fn in _ranked(functions, arguments)]}
+
+
+def listing(functions: Mapping[str, Operation]) -> list[JsonValue]:
+    """Every tool a Codex Python program can call, each as the MCP
+    definition its ``tool_search`` hit gives, for ``ALL_TOOLS``.
+
+    Args:
+        functions (Mapping[str, Operation]): session-visible tools.
+    """
+    return [_definition(functions[k]) for k in sorted(functions)]

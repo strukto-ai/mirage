@@ -483,8 +483,8 @@ import json
 
 matches = await tool_search(query="list items")
 names = [hit["name"] for hit in matches["tools"]]
-print("mcp__catalog__list_items" in names, "list_items" in names)
-rows = await list_items()
+print("mcp__catalog__list_items" in names, "mcp__fruit__list_items" in names)
+rows = await mcp__fruit__list_items()
 count = sum(len(block["text"].splitlines()) for block in rows["content"])
 reply = await mcp__catalog__list_items(limit=count)
 print(json.loads(reply["content"][0]["text"])["query"])
@@ -527,15 +527,15 @@ async def test_native_tools_keep_their_metadata_and_results_without_a_cli() -> (
                 """
 hit = (await tool_search(query="list_items", limit=1))["tools"][0]
 print(hit["name"], hit["annotations"]["readOnlyHint"])
-print((await list_items())["content"][0]["text"])
+print((await mcp__fruit__list_items())["content"][0]["text"])
 print((await tool_search(query="items-echo", limit=1))["tools"][0]["name"])
 print((await mcp__fruit__items_echo(item="pear"))["content"][0]["text"])
-failed = await fail_always(quiet=True)
+failed = await mcp__fruit__fail_always(quiet=True)
 print(failed["isError"], failed["content"])
 """,
             )
             assert result.text == (
-                "list_items True\napple\nbanana\nmcp__fruit__items_echo\n"
+                "mcp__fruit__list_items True\napple\nbanana\nmcp__fruit__items_echo\n"
                 '{"item": "pear"}\nTrue []\n'
             )
             assert mcp.started == [
@@ -617,6 +617,12 @@ async def test_native_results_in_claude_code_mode() -> None:
         )
         try:
             await ws.register_mcp("fruit", mcp.bearer_config())
+            code = ws.tools.code_tool()
+            assert code is not None
+            assert "- list_items(" in code.description
+            assert "mcp__fruit__list_items" not in code.description
+            (hit,) = await ws.tools.search("list_items", limit=1)
+            assert hit["code_mode"] == {"monty": "list_items"}
             direct = await ws.tools.mcp["echo_structured"].execute(
                 {"count": 2}
             )
@@ -635,6 +641,47 @@ except RuntimeError as error:
 """,
             )
             assert result.text == "2\npear\nfailed: boom\n"
+            bare = await ws.tools.code_execute(
+                "monty",
+                "try:\n    ALL_TOOLS\nexcept NameError:\n    print('none')",
+            )
+            assert bare.text == "none\n"
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_codex_monty_takes_codex_names_and_lists_all_tools() -> None:
+    async with served_mcp() as mcp:
+        ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+        try:
+            await ws.register_mcp("fruit", mcp.bearer_config())
+            agent = await ws.session(
+                "agent", profile={"commands": {"fruit": {"add_item": "deny"}}}
+            )
+            code = agent.tools.code_tool()
+            assert code is not None
+            assert "- mcp__fruit__list_items(" in code.description
+            result = await agent.tools.code_execute(
+                "monty",
+                """
+names = [tool["name"] for tool in ALL_TOOLS]
+print(names == sorted(names), "mcp__fruit__list_items" in names)
+print("mcp__fruit__add_item" in names, "mcp__fruit__echo_args" in names)
+hit = (await tool_search(query="list_items", limit=1))["tools"][0]
+listed = [tool for tool in ALL_TOOLS if tool["name"] == hit["name"]]
+print(hit["name"], listed == [hit], "inputSchema" in hit)
+print((await mcp__fruit__list_items())["content"][0]["text"])
+try:
+    await list_items()
+except NameError:
+    print("no bare name")
+""",
+            )
+            assert result.text == (
+                "True True\nFalse True\nmcp__fruit__list_items True True\n"
+                "apple\nbanana\nno bare name\n"
+            )
         finally:
             await ws.close()
 
@@ -668,7 +715,8 @@ async def test_a_function_leaves_out_a_required_argument_with_a_default(
             await ws.register_mcp("fruit", mcp.bearer_config())
             result = await ws.tools.code_execute(
                 "monty",
-                'r = await page()\nprint(r["isError"], r["content"][0]["text"])',
+                "r = await mcp__fruit__page()\n"
+                'print(r["isError"], r["content"][0]["text"])',
             )
             assert result.text == "False {}\n"
         finally:
@@ -714,14 +762,15 @@ async def test_relaxing_a_default_keeps_the_schemas_other_rules() -> None:
             result = await ws.tools.code_execute(
                 "monty",
                 "\n".join(
-                    [
-                        'print((await bounded(limit=5))["isError"])',
-                        'print((await bounded(limit=5, extra=1))["isError"])',
-                        'print((await linked(limit=5, other=6))["isError"])',
-                        'print((await linked())["isError"])',
-                        'print((await shared(limit=5, child={}))["isError"])',
-                        'print((await shared(child={"limit": 1}))["isError"])',
-                    ]
+                    f'print((await mcp__fruit__{call})["isError"])'
+                    for call in (
+                        "bounded(limit=5)",
+                        "bounded(limit=5, extra=1)",
+                        "linked(limit=5, other=6)",
+                        "linked()",
+                        "shared(limit=5, child={})",
+                        'shared(child={"limit": 1})',
+                    )
                 ),
             )
             assert result.text == "True\nFalse\nFalse\nFalse\nTrue\nFalse\n"
@@ -847,7 +896,7 @@ async def test_code_callbacks_cannot_rebind_reused_specs() -> None:
             ws.register_cli("pager", PAGER, code_mode=False)
             assert view.get("pager") is None
             assert view.get("market") is not None
-            for name in ("list_items", "mcp__pager__list"):
+            for name in ("mcp__market__list_items", "mcp__pager__list"):
                 result = await calls[name]({})
                 assert isinstance(result, dict) and result["isError"]
             assert mcp.started == []
@@ -1068,8 +1117,9 @@ async def test_hidden_mcp_cli_keeps_argument_rules() -> None:
             assert blocked.is_error and "Permission denied" in blocked.text
             result = await session.tools.code_execute(
                 "monty",
-                'print((await add_item(name="fig"))["content"][0]["text"])\n'
-                'print((await add_item(name="pear"))["isError"])',
+                'fig = await mcp__market__add_item(name="fig")\n'
+                'print(fig["content"][0]["text"])\n'
+                'print((await mcp__market__add_item(name="pear"))["isError"])',
             )
             assert result.text == "added fig\nTrue\n"
             assert (
@@ -1123,8 +1173,8 @@ async def test_native_calls_obey_cli_argument_rules() -> None:
             )
             result = await session.tools.code_execute(
                 "monty",
-                'print((await echo_args(itemId="protected"))["isError"])\n'
-                'print((await echo_args(confirm=False))["isError"])',
+                'print((await mcp__fruit__echo_args(itemId="protected"))["isError"])\n'
+                'print((await mcp__fruit__echo_args(confirm=False))["isError"])',
             )
             assert result.text == "True\nTrue\n"
             assert mcp.started == []
@@ -1153,7 +1203,7 @@ async def test_a_denied_native_server_cannot_be_searched_or_called() -> None:
             )
             assert result.text == "[]\n"
             denied = await session.tools.code_execute(
-                "monty", "await list_items()"
+                "monty", "await mcp__fruit__list_items()"
             )
             assert denied.is_error and "NameError" in denied.text
             assert mcp.started == []

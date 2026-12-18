@@ -154,7 +154,8 @@ class CommandRuntime:
         stored (StoredValues): what the session's programs keep for a
             later one, ``store(key, value)`` and ``load(key)``.
         catalog (Callable[[], JsonValue] | None): builds the session's
-            visible tool declarations when a program reads ``ALL_TOOLS``.
+            visible tools when a program reads ``ALL_TOOLS``: TypeScript
+            declarations for JavaScript, MCP definitions for Python.
     """
 
     bound: RuntimeIdentity | None = None

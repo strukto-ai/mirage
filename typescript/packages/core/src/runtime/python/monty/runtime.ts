@@ -245,6 +245,10 @@ export class MontyRuntime extends PythonRuntime<MontyExecution> implements CodeM
           }
         },
         load: (key: unknown) => stored.load(key),
+        // Monty has no eval or globals(), so only a naming program reads it.
+        ...(ctx.runtime?.catalog !== undefined && program.code.includes('ALL_TOOLS')
+          ? { ALL_TOOLS: ctx.runtime.catalog() }
+          : {}),
         ...this.externalLookup,
       }))
       .finally(async () => {

@@ -30,7 +30,7 @@ tools:
 pip install 'mirage-ai[monty]'
 mirage workspace create workspace.yaml -w demo
 mirage workspace tools code_execute -w demo <<'PY'
-reply = await read_wiki_structure(repoName="openai/openai-agents-python")
+reply = await mcp__deepwiki__read_wiki_structure(repoName="openai/openai-agents-python")
 body = reply["content"][0]["text"]
 if reply["isError"]:
     raise RuntimeError(body)
@@ -68,7 +68,10 @@ text(ALL_TOOLS.filter(t => t.name.includes("wiki")))
 ```
 </CodeGroup>
 
-In QuickJS, call a match with `tools[match.name](args)`.
+`ALL_TOOLS` lists every tool a program can call, with its JSON schema in
+Python and its TypeScript declaration in JavaScript. In QuickJS, call a
+match with `tools[match.name](args)`. Under `code_mode: claude_code`,
+programs have `tool_search` and no `ALL_TOOLS`.
 
 ## Run JavaScript
 
@@ -81,7 +84,7 @@ machines:
   js: {provider: in_process, runtime: quickjs}
 ```
 
-In JavaScript, a tool's name includes its server's name:
+The same call in JavaScript goes through `tools`:
 
 ```bash
 mirage workspace tools code_execute -w demo <<'JS'
@@ -150,12 +153,14 @@ in programs unless its `expose.code_mode` is `false`.
 
 | Source | Python | JavaScript |
 | --- | --- | --- |
-| [MCP server](/home/tools/mcp) named `deepwiki` | `read_wiki_structure` | `tools.mcp__deepwiki__read_wiki_structure` |
+| [MCP server](/home/tools/mcp) named `deepwiki` | `mcp__deepwiki__read_wiki_structure` | `tools.mcp__deepwiki__read_wiki_structure` |
 | [OpenAPI spec](/home/tools/openapi) named `github` | `mcp__github__licenses_get` | `tools.mcp__github__licenses_get` |
 | [Functions file](/home/tools/custom#function-files) named `orders` | `mcp__orders__quote` | `tools.mcp__orders__quote` |
 | [CLI](/home/setup/clis) command `gh pr list` | `mcp__gh__pr_list` | `tools.mcp__gh__pr_list` |
 
-A CLI takes its long options as keys with underscores.
+Under `code_mode: claude_code`, an MCP server's tools keep the server's
+own names in both languages, such as `read_wiki_structure`. A CLI takes
+its long options as keys with underscores.
 [Search](#find-tools-inside-a-program) shows each tool's exact name and
 arguments.
 
@@ -171,7 +176,8 @@ The top-level `code_mode` setting in `workspace.yaml` picks the shape.
 
 ## Keep a value for a later program
 
-Each program starts with fresh variables. Save a value with `store` and
+Each program starts with fresh variables, so it imports `asyncio` and
+`json` again and reads earlier results back. Save a value with `store` and
 read it in a later program with `load`. The second program prints `25`.
 
 <CodeGroup>

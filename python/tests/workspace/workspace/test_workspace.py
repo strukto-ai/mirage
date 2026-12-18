@@ -650,7 +650,9 @@ async def test_stop_native_mcp_with_its_session(action: str) -> None:
             await ws.register_mcp("fruit", server.bearer_config())
             agent = await ws.session("agent")
             call = asyncio.create_task(
-                agent.tools.code_execute("monty", "await wait_forever()")
+                agent.tools.code_execute(
+                    "monty", "await mcp__fruit__wait_forever()"
+                )
                 if action == "cancel_monty"
                 else agent.tools.mcp["wait_forever"].execute({})
             )

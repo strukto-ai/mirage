@@ -230,9 +230,7 @@ async def test_mcp_management_names_qualify_only_direct_tools() -> None:
                 qualified = f"mcp__vendor__{name}"
                 (hit,) = await ws.tools.search(qualified, limit=1)
                 assert hit["mcp"] == qualified
-                assert hit["code_mode"] == {
-                    "monty": qualified if name == "tool_search" else name
-                }
+                assert hit["code_mode"] == {"monty": qualified}
                 definition = direct[qualified].definition
                 assert definition and definition["name"] == qualified
                 assert (await ws.tools.call(qualified, {})).text == "{}"
@@ -244,7 +242,7 @@ async def test_mcp_management_names_qualify_only_direct_tools() -> None:
                 'print(hits["tools"][0]["name"])\n'
                 'print((await mcp__vendor__tool_search())["content"][0]["text"])',
             )
-            assert program.text == "tools_search\n{}\n"
+            assert program.text == "mcp__vendor__tools_search\n{}\n"
             agent = await ws.session(
                 "agent", profile={"commands": {"vendor": "deny"}}
             )
@@ -274,7 +272,7 @@ async def test_native_search_keeps_qualified_names_and_rechecks_access() -> (
             (hit,) = await ws.tools.search("list_items", limit=1)
             assert hit["mcp"] == "list_items"
             assert hit["cli"] == "market list-items"
-            assert hit["code_mode"] == {"monty": "list_items"}
+            assert hit["code_mode"] == {"monty": "mcp__fruit__list_items"}
             invalid = await ws.tools.call("add_item", {})
             assert invalid.is_error and "invalid MCP arguments" in invalid.text
             await ws.register_mcp("other", server.bearer_config())

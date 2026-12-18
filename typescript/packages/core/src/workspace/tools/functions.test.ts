@@ -381,8 +381,8 @@ import json
 
 matches = await tool_search(query="list items")
 names = [hit["name"] for hit in matches["tools"]]
-print("mcp__catalog__list_items" in names, "list_items" in names)
-rows = await list_items()
+print("mcp__catalog__list_items" in names, "mcp__fruit__list_items" in names)
+rows = await mcp__fruit__list_items()
 count = sum(len(block["text"].splitlines()) for block in rows["content"])
 reply = await mcp__catalog__list_items(limit=count)
 print(json.loads(reply["content"][0]["text"])["query"])
@@ -424,15 +424,15 @@ print(json.loads(reply["content"][0]["text"])["query"])
         `
 hit = (await tool_search(query="list_items", limit=1))["tools"][0]
 print(hit["name"], hit["annotations"]["readOnlyHint"])
-print((await list_items())["content"][0]["text"])
+print((await mcp__fruit__list_items())["content"][0]["text"])
 print((await tool_search(query="items-echo", limit=1))["tools"][0]["name"])
 print((await mcp__fruit__items_echo(item="pear"))["content"][0]["text"])
-failed = await fail_always(quiet=True)
+failed = await mcp__fruit__fail_always(quiet=True)
 print(failed["isError"], failed["content"])
 `,
       )
       expect(out.content[0]?.text).toBe(
-        'list_items True\napple\nbanana\nmcp__fruit__items_echo\n{"item": "pear"}\nTrue []\n',
+        'mcp__fruit__list_items True\napple\nbanana\nmcp__fruit__items_echo\n{"item": "pear"}\nTrue []\n',
       )
       expect(mcp.started).toEqual(['fail_always', 'list_items', 'items-echo', 'fail_always'])
       expect(() => ws.registerCli('fruit', PAGER)).toThrow('already installed')
@@ -508,7 +508,7 @@ exit()
       await ws.registerMcp('fruit', bearerConfig(mcp))
       const result = await ws.tools.codeExecute(
         'monty',
-        'r = await page()\nprint(r["isError"], r["content"][0]["text"])',
+        'r = await mcp__fruit__page()\nprint(r["isError"], r["content"][0]["text"])',
       )
       expect(result.content[0]?.text).toBe('False {}\n')
     } finally {
@@ -551,13 +551,15 @@ exit()
       const result = await ws.tools.codeExecute(
         'monty',
         [
-          'print((await bounded(limit=5))["isError"])',
-          'print((await bounded(limit=5, extra=1))["isError"])',
-          'print((await linked(limit=5, other=6))["isError"])',
-          'print((await linked())["isError"])',
-          'print((await shared(limit=5, child={}))["isError"])',
-          'print((await shared(child={"limit": 1}))["isError"])',
-        ].join('\n'),
+          'bounded(limit=5)',
+          'bounded(limit=5, extra=1)',
+          'linked(limit=5, other=6)',
+          'linked()',
+          'shared(limit=5, child={})',
+          'shared(child={"limit": 1})',
+        ]
+          .map((call) => `print((await mcp__fruit__${call})["isError"])`)
+          .join('\n'),
       )
       expect(result.content[0]?.text).toBe('True\nFalse\nFalse\nFalse\nTrue\nFalse\n')
     } finally {
@@ -581,6 +583,11 @@ exit()
     )
     try {
       await ws.registerMcp('fruit', bearerConfig(mcp))
+      const description = ws.tools.codeTool()?.description
+      expect(description).toContain('- list_items(')
+      expect(description).not.toContain('mcp__fruit__list_items')
+      const [hit] = await ws.tools.search('list_items', { limit: 1 })
+      expect(hit?.code_mode).toEqual({ monty: 'list_items' })
       expect(await ws.tools.mcp.get('echo_structured')?.execute({ count: 2 })).toMatchObject({
         content: [{ text: '{"count":2}' }],
         mcp: { structuredContent: { count: 2 } },
@@ -597,6 +604,45 @@ except RuntimeError as error:
 `,
       )
       expect(result.content[0]?.text).toBe('2\npear\nfailed: boom\n')
+      const bare = await ws.tools.codeExecute(
+        'monty',
+        "try:\n    ALL_TOOLS\nexcept NameError:\n    print('none')",
+      )
+      expect(bare.content[0]?.text).toBe('none\n')
+    } finally {
+      await ws.close()
+      await mcp.close()
+    }
+  })
+
+  it('gives codex Monty codex names and ALL_TOOLS', async () => {
+    const mcp = await servedMcp()
+    const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })
+    try {
+      await ws.registerMcp('fruit', bearerConfig(mcp))
+      const agent = await ws.session('agent', {
+        profile: SessionProfile({ commands: { fruit: { add_item: 'deny' } } }),
+      })
+      expect(agent.tools.codeTool()?.description).toContain('- mcp__fruit__list_items(')
+      const result = await agent.tools.codeExecute(
+        'monty',
+        `
+names = [tool["name"] for tool in ALL_TOOLS]
+print(names == sorted(names), "mcp__fruit__list_items" in names)
+print("mcp__fruit__add_item" in names, "mcp__fruit__echo_args" in names)
+hit = (await tool_search(query="list_items", limit=1))["tools"][0]
+listed = [tool for tool in ALL_TOOLS if tool["name"] == hit["name"]]
+print(hit["name"], listed == [hit], "inputSchema" in hit)
+print((await mcp__fruit__list_items())["content"][0]["text"])
+try:
+    await list_items()
+except NameError:
+    print("no bare name")
+`,
+      )
+      expect(result.content[0]?.text).toBe(
+        'True True\nFalse True\nmcp__fruit__list_items True True\napple\nbanana\nno bare name\n',
+      )
     } finally {
       await ws.close()
       await mcp.close()
@@ -739,7 +785,7 @@ except RuntimeError as error:
       ws.registerCli('pager', PAGER, null, { codeMode: false })
       expect(view.get('pager')).toBeNull()
       expect(view.get('market')).not.toBeNull()
-      for (const name of ['list_items', 'mcp__pager__list'])
+      for (const name of ['mcp__market__list_items', 'mcp__pager__list'])
         expect(await functions[name]?.({})).toMatchObject({ isError: true })
       expect(mcp.started).toEqual([])
     } finally {
@@ -932,8 +978,9 @@ except RuntimeError as error:
       expect(blocked.content[0]?.text).toContain('Permission denied')
       const result = await session.tools.codeExecute(
         'monty',
-        'print((await add_item(name="fig"))["content"][0]["text"])\n' +
-          'print((await add_item(name="pear"))["isError"])',
+        'fig = await mcp__market__add_item(name="fig")\n' +
+          'print(fig["content"][0]["text"])\n' +
+          'print((await mcp__market__add_item(name="pear"))["isError"])',
       )
       expect(result.content[0]?.text).toBe('added fig\nTrue\n')
       expect((await session.shell('market add-item --name=fig')).exitCode).toBe(127)
@@ -981,8 +1028,8 @@ except RuntimeError as error:
       expect(malformed.content[0]?.text).toContain('invalid MCP arguments')
       const result = await session.tools.codeExecute(
         'monty',
-        'print((await echo_args(itemId="protected"))["isError"])\n' +
-          'print((await echo_args(confirm=False))["isError"])',
+        'print((await mcp__fruit__echo_args(itemId="protected"))["isError"])\n' +
+          'print((await mcp__fruit__echo_args(confirm=False))["isError"])',
       )
       expect(result.content[0]?.text).toBe('True\nTrue\n')
       expect(mcp.started).toEqual([])
@@ -1012,7 +1059,7 @@ except RuntimeError as error:
         'print((await tool_search(query="list_items"))["tools"])',
       )
       expect(out.content[0]?.text).toBe('[]\n')
-      const denied = await session.tools.codeExecute('monty', 'await list_items()')
+      const denied = await session.tools.codeExecute('monty', 'await mcp__fruit__list_items()')
       expect(denied.isError).toBe(true)
       expect(denied.content[0]?.text).toContain('NameError')
       expect(mcp.started).toEqual([])

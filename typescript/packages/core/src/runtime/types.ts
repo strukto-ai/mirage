@@ -97,7 +97,10 @@ export interface CommandRuntime {
    * and `load(key)`; absent outside a workspace, where a run keeps its own.
    */
   readonly stored?: StoredValues
-  /** Build the session's visible tool declarations when a program reads `ALL_TOOLS`. */
+  /**
+   * Build the session's visible tools when a program reads `ALL_TOOLS`:
+   * TypeScript declarations for JavaScript, MCP definitions for Python.
+   */
   readonly catalog?: () => JsonValue
 }
 

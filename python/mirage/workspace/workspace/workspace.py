@@ -4942,12 +4942,13 @@ class Session:
         )
 
     def cli_functions(
-        self, target: Literal["code", "mcp"]
+        self, target: Literal["code", "mcp", "codex"]
     ) -> dict[str, ToolFunction]:
         """The installed operations this session can discover.
 
         Args:
-            target (Literal["code", "mcp"]): programs or individual MCP tools.
+            target (Literal["code", "mcp", "codex"]): programs, individual
+                MCP tools, or programs under Codex's code mode.
         """
         try:
             session = self.state

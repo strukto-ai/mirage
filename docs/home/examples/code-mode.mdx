@@ -37,7 +37,10 @@ difference, `6`:
 ```python Python · Monty
 import asyncio
 
-tokyo, paris = await asyncio.gather(get_weather(city="Tokyo"), get_weather(city="Paris"))
+tokyo, paris = await asyncio.gather(
+    mcp__weather__get_weather(city="Tokyo"),
+    mcp__weather__get_weather(city="Paris"),
+)
 print(tokyo["structuredContent"]["celsius"] - paris["structuredContent"]["celsius"])
 ```
 ```typescript TypeScript · QuickJS

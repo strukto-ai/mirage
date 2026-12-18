@@ -193,19 +193,24 @@ export function search(
   return { tools: ranked(functions, args).map(entry) }
 }
 
+function definition(fn: Operation): JsonValue {
+  return (
+    fn.definition ?? { name: fn.name, description: fn.description, inputSchema: fn.inputSchema }
+  )
+}
+
 /** Find tools for a program, each answered as its MCP definition. */
 export function definitions(
   functions: ReadonlyMap<string, Operation>,
   args: Readonly<Record<string, JsonValue>>,
 ): JsonValue {
-  return {
-    tools: ranked(functions, args).map(
-      (fn) =>
-        fn.definition ?? {
-          name: fn.name,
-          description: fn.description,
-          inputSchema: fn.inputSchema,
-        },
-    ),
-  }
+  return { tools: ranked(functions, args).map(definition) }
+}
+
+/**
+ * Every tool a Codex Python program can call, each as the MCP definition its
+ * `tool_search` hit gives, for `ALL_TOOLS`.
+ */
+export function listing(functions: ReadonlyMap<string, Operation>): JsonValue[] {
+  return [...functions.values()].sort((a, b) => compareCodePoints(a.name, b.name)).map(definition)
 }

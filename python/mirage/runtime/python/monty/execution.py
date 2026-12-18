@@ -40,7 +40,7 @@ from mirage.runtime.python.monty.constants import (
 from mirage.runtime.python.monty.fs import MontyFs
 from mirage.runtime.python.monty.loader import load_monty_module
 from mirage.runtime.types import OutputFn, Program, RunResult
-from mirage.types import PathSpec
+from mirage.types import JsonValue, PathSpec
 
 logger = logging.getLogger(__name__)
 
@@ -259,7 +259,8 @@ class MontyExecution:
         fs: MontyFs,
         output: OutputFn,
         errors: OutputFn,
-        external_lookup: Mapping[str, Callable[..., Any]] | None = None,
+        external_lookup: Mapping[str, Callable[..., Any] | JsonValue]
+        | None = None,
         *,
         stop_functions: Callable[[], None] | None = None,
     ) -> RunResult:
@@ -272,8 +273,9 @@ class MontyExecution:
             output (OutputFn): receives stdout as it is printed.
             errors (OutputFn): the same for stderr, the traceback or
                 crash note last.
-            external_lookup (Mapping[str, Callable[..., Any]] | None):
-                the host functions the program may call by name.
+            external_lookup (Mapping[str, Callable[..., Any] | JsonValue] | None):
+                the host functions the program may call and the values
+                it may read, by name.
             stop_functions (Callable[[], None] | None): stop host calls when
                 the guest ends, before waiting for its output to drain.
         """
@@ -317,7 +319,8 @@ class MontyExecution:
         cwd: PathSpec | None,
         fs: MontyFs,
         prints: _Prints,
-        external_lookup: Mapping[str, Callable[..., Any]] | None = None,
+        external_lookup: Mapping[str, Callable[..., Any] | JsonValue]
+        | None = None,
     ) -> tuple[int, bytes]:
         """Feed the program to a worker; its status and what to add to
         its stderr.
@@ -327,8 +330,9 @@ class MontyExecution:
             cwd (PathSpec | None): the directory a feed starts in.
             fs (MontyFs): the files the program reaches.
             prints (_Prints): where its prints go.
-            external_lookup (Mapping[str, Callable[..., Any]] | None):
-                the host functions the program may call by name.
+            external_lookup (Mapping[str, Callable[..., Any] | JsonValue] | None):
+                the host functions the program may call and the values
+                it may read, by name.
         """
         # Execution lives in a monty worker subprocess (0.0.19 moved it
         # out of process so an interpreter crash cannot take the host

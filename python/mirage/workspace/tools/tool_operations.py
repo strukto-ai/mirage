@@ -109,7 +109,7 @@ class SessionLike(Protocol):
     ) -> dict[str, JsonValue]: ...
 
     def cli_functions(
-        self, target: Literal["code", "mcp"]
+        self, target: Literal["code", "mcp", "codex"]
     ) -> Mapping[str, ToolFunction]: ...
 
     def code_machine(self, runtime: CodeRuntime) -> str: ...
@@ -770,7 +770,9 @@ class MirageToolOperations:
 
         return CodeTool(
             code_execute_description(
-                self._session.cli_functions("code"),
+                self._session.cli_functions(
+                    "codex" if self._session.code_mode == "codex" else "code"
+                ),
                 runtimes,
                 self._session.code_mode,
             ),

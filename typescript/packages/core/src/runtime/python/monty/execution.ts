@@ -22,6 +22,7 @@ import { materialize } from '../../../io/types.ts'
 import { boundDeadline } from '../../../utils/abort.ts'
 import { boundSystemClock } from '../../../utils/clock.ts'
 import { TZ_VAR } from '../../../utils/timezone.ts'
+import type { JsonValue } from '../../../types.ts'
 import type { RuntimeFiles } from '../../files.ts'
 import type { OutputFn, Program, RunResult } from '../../types.ts'
 import { mainFilename } from '../execution.ts'
@@ -235,7 +236,8 @@ export class MontyExecution {
    * @param files the run's file adapter; null outside a workspace.
    * @param output receives stdout as it is printed.
    * @param errors the same for stderr, a traceback or crash note last.
-   * @param externalLookup binds host functions to this run's stop signal.
+   * @param externalLookup binds host functions to this run's stop signal,
+   *   beside the values the program may read by name.
    */
   async run(
     program: Program,
@@ -245,7 +247,7 @@ export class MontyExecution {
     errors: OutputFn,
     externalLookup?: (
       signal: AbortSignal,
-    ) => Readonly<Record<string, (...args: never[]) => unknown>>,
+    ) => Readonly<Record<string, ((...args: never[]) => unknown) | JsonValue>>,
   ): Promise<RunResult> {
     // Monty executes on its own worker process, so the event loop stays
     // live to observe the limit deadline and the kill signal; a trip
@@ -500,7 +502,7 @@ export class MontyExecution {
     ctx: Context,
     files: RuntimeFiles | null,
     prints: Prints,
-    externalLookup: Readonly<Record<string, (...args: never[]) => unknown>>,
+    externalLookup: Readonly<Record<string, ((...args: never[]) => unknown) | JsonValue>>,
     atDeadline: boolean,
   ): Promise<[number, string] | null> {
     const module = await this.loadModule()

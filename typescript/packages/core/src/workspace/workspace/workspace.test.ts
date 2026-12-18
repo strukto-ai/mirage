@@ -534,7 +534,11 @@ describe('session tools', () => {
         const agent = await ws.session('agent')
         const call =
           action === 'cancel from Monty'
-            ? agent.tools.codeExecute('monty', 'await wait_forever()', controller.signal)
+            ? agent.tools.codeExecute(
+                'monty',
+                'await mcp__fruit__wait_forever()',
+                controller.signal,
+              )
             : agent.tools.mcp.get('wait_forever')?.execute({}, controller.signal)
         const aborted = expect(call).rejects.toMatchObject({ name: 'AbortError' })
         await vi.waitFor(

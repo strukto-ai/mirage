@@ -66,7 +66,12 @@ from mirage.workspace.node.admission import resolved
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.tools.constants import MCP_TOOL_NAMES, TOOL_NAMES
 from mirage.workspace.tools.registry import tool_name
-from mirage.workspace.tools.search import catalog, definitions, search
+from mirage.workspace.tools.search import (
+    catalog,
+    definitions,
+    listing,
+    search,
+)
 from mirage.workspace.tools.types import (
     CLIInstall,
     CLIInvocation,
@@ -1365,9 +1370,11 @@ def bound_functions(
         registry (MountRegistry): the workspace's live mounts and CLIs.
         session (SessionState): the program's session.
         shell (CLIShell): runs a line in the calling session.
-        python (bool): use callable Python names for native MCP tools.
+        python (bool): a Monty program: Python names for tools that need
+            them, and JSON-schema definitions from ``tool_search`` and
+            ``ALL_TOOLS``.
     """
-    codex = not python and registry.code_mode == "codex"
+    codex = registry.code_mode == "codex"
     functions = visible_functions(
         registry,
         session,
@@ -1392,10 +1399,13 @@ def bound_functions(
         return visible_functions(registry, session, functions)
 
     async def find(arguments: Mapping[str, JsonValue]) -> JsonValue:
-        return (search if codex else definitions)(visible(), arguments)
+        found = definitions if python or not codex else search
+        return found(visible(), arguments)
 
     calls["tool_search"] = find
-    return calls, (lambda: catalog(visible())) if codex else None
+    if not codex:
+        return calls, None
+    return calls, lambda: (listing if python else catalog)(visible())
 
 
 async def _bound(

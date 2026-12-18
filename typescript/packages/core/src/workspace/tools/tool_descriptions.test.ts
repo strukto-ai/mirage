@@ -113,6 +113,20 @@ describe('codeExecuteDescription', () => {
     const python = codeExecuteDescription(table, ['monty'], 'codex')
     expect(python).toContain("result['content']")
     expect(python).not.toContain('result.content')
+    for (const part of [
+      'fresh interpreter',
+      'import asyncio and json',
+      'load(key)',
+      'ALL_TOOLS lists',
+      '{name, description, inputSchema}',
+    ])
+      expect(python).toContain(part)
+    expect(codeExecuteDescription(table, ['monty', 'quickjs'], 'codex')).toContain(python)
+    for (const runtimes of [['monty'], ['monty', 'quickjs']] as const) {
+      const said = codeExecuteDescription(table, runtimes, 'claude_code')
+      expect(said).not.toContain('fresh interpreter')
+      expect(said).not.toContain('ALL_TOOLS')
+    }
     const claude = codeExecuteDescription(table, ['quickjs'], 'claude_code')
     expect(claude).toContain('log(...)')
     expect(claude).not.toContain('isError')

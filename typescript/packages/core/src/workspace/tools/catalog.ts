@@ -72,14 +72,14 @@ export function toolCatalog(
       entry.fn = fn
     }
   }
+  const target = registry.codeMode === 'codex' ? 'codex' : 'code'
   if (runtimes.includes('monty')) {
-    for (const [name, fn] of pythonFunctions(visible('code'))) {
+    for (const [name, fn] of pythonFunctions(visible(target))) {
       const entry = entries.get(fn.words)
       if (entry) entry.codeMode.monty = name
     }
   }
   if (runtimes.includes('quickjs')) {
-    const target = registry.codeMode === 'codex' ? 'codex' : 'code'
     for (const [name, fn] of visible(target)) {
       const entry = entries.get(fn.words)
       if (entry) entry.codeMode.quickjs = name
