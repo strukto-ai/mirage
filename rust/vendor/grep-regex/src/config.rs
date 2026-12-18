@@ -154,20 +154,21 @@ impl Config {
 pub(crate) struct ConfiguredHIR {
     config: Config,
     hir: Hir,
+    outer_ignore_case: bool,
 }
 
 impl ConfiguredHIR {
     /// Parse the given patterns into a single HIR expression that represents
     /// an alternation of the patterns given.
     fn new<P: AsRef<str>>(config: Config, patterns: &[P]) -> Result<ConfiguredHIR, Error> {
-        let hir = if config.is_fixed_strings(patterns) {
+        let (hir, outer_ignore_case) = if config.is_fixed_strings(patterns) {
             let mut alts = vec![];
             for p in patterns.iter() {
                 alts.push(Hir::literal(p.as_ref().as_bytes()));
             }
             log::debug!("assembling HIR from {} fixed string literals", alts.len());
             let hir = Hir::alternation(alts);
-            hir
+            (hir, false)
         } else {
             let mut alts = vec![];
             for p in patterns.iter() {
@@ -186,9 +187,10 @@ impl ConfiguredHIR {
                 .parse(&pattern)
                 .map_err(Error::generic)?;
             let analysis = AstAnalysis::from_ast(&ast);
+            let outer_ignore_case = config.is_case_insensitive(&analysis);
             let mut hir = hir::translate::TranslatorBuilder::new()
                 .utf8(false)
-                .case_insensitive(config.is_case_insensitive(&analysis))
+                .case_insensitive(outer_ignore_case)
                 .multi_line(config.multi_line)
                 .dot_matches_new_line(config.dot_matches_new_line)
                 .crlf(config.crlf)
@@ -213,9 +215,13 @@ impl ConfiguredHIR {
                 None => hir,
                 Some(line_term) => strip_from_match(hir, line_term)?,
             };
-            hir
+            (hir, outer_ignore_case)
         };
-        Ok(ConfiguredHIR { config, hir })
+        Ok(ConfiguredHIR {
+            config,
+            hir,
+            outer_ignore_case,
+        })
     }
 
     /// Return a reference to the underlying configuration.
@@ -226,6 +232,10 @@ impl ConfiguredHIR {
     /// Return a reference to the underlying HIR.
     pub(crate) fn hir(&self) -> &Hir {
         &self.hir
+    }
+
+    pub(crate) fn outer_ignore_case(&self) -> bool {
+        self.outer_ignore_case
     }
 
     /// Convert this HIR to a regex that can be used for matching.
@@ -300,6 +310,7 @@ impl ConfiguredHIR {
         ConfiguredHIR {
             config: self.config,
             hir,
+            outer_ignore_case: self.outer_ignore_case,
         }
     }
 
@@ -322,6 +333,7 @@ impl ConfiguredHIR {
         ConfiguredHIR {
             config: self.config,
             hir,
+            outer_ignore_case: self.outer_ignore_case,
         }
     }
 

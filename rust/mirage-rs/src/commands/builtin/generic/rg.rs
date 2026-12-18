@@ -3093,7 +3093,9 @@ impl Rg {
         } else {
             None
         };
-        SearchMetadata::for_index(grouped, legacy, unicode_word)
+        let mut metadata = SearchMetadata::for_index(grouped, legacy, unicode_word);
+        metadata.outer_ignore_case = self.program.outer_ignore_case;
+        metadata
     }
 
     fn search_busy(&self) -> bool {
@@ -3651,7 +3653,9 @@ mod tests {
         let stream = open(&serde_json::to_vec(&config).unwrap()).unwrap();
         let mut out = Vec::new();
         stream.metadata(&mut out);
-        serde_json::from_slice(&out).unwrap()
+        let mut hints: Value = serde_json::from_slice(&out).unwrap();
+        hints.as_object_mut().unwrap().remove("outer_ignore_case");
+        hints
     }
 
     #[test]

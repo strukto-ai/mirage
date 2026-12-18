@@ -927,10 +927,12 @@ class IndexedRAMVFS(RAMVFS):
         )
         mode = f" -{flags}" if flags else ""
         self.asked.append(
-            f"search_files {scope.virtual}{mode} {'|'.join(texts)}"
+            f"search_files {scope.virtual}{mode} {'|'.join(texts) or '*'}"
         )
-        if scope.virtual == self.decline_search or any(
-            len(text) < 3 for text in texts
+        if (
+            not texts
+            or scope.virtual == self.decline_search
+            or any(len(text) < 3 for text in texts)
         ):
             return None
         terms = tuple(t.casefold() if ignore_case else t for t in texts)

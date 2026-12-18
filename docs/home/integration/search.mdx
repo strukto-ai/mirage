@@ -47,7 +47,7 @@ file's bytes, as SQL, disk, SSH and machine mounts do, sets it empty.
           def search_files(self, scope, query, *, controls):
               texts = query.texts
               unsupported = any(len(t) < 3 or not t.isascii() for t in texts)
-              if scope.vfs_path or unsupported:
+              if scope.vfs_path or not texts or unsupported:
                   return None
               terms = ['"' + t.replace('"', '""') + '"' for t in texts]
               return self.hits(scope, " OR ".join(terms))
@@ -101,7 +101,7 @@ file's bytes, as SQL, disk, SSH and machine mounts do, sets it empty.
           const unsupported = texts.some(
             t => t.length < 3 || /[^\x00-\x7f]/.test(t)
           )
-          if (scope.vfsPath || unsupported) return null
+          if (scope.vfsPath || !texts.length || unsupported) return null
           const terms = texts.map(t => '"' + t.replaceAll('"', '""') + '"')
           return this.hits(scope, terms.join(' OR '))
         }
@@ -157,6 +157,7 @@ metadata by naming the keyword parameters.
 
 <Accordion title="Can my index answer this query?">
   - Match any literal in `texts`. Extra files are safe. Missing files hide matches.
+    Empty `texts` gives no literal restriction. A literal-only index should decline.
   - `whole_word` (`wholeWord`) allows a word index for literals with `-w` or `-x`. Otherwise `invoice`
     must also find `invoices`.
   - `ignore_case` (`ignoreCase`, `-i`) includes Unicode variants such as `ſ`
@@ -171,9 +172,19 @@ metadata by naming the keyword parameters.
     set, `query.max_filesize` (`maxFilesize`) is the largest regular file
     the walk searches, in bytes. Keep `.git`, `.gitignore`, `.ignore` and
     `.rgignore` for ignore discovery.
-  - Mirage combines patterns from `-e` and `-f` before searching. An empty pattern file adds no patterns.
-  - Mirage skips the index for `grep -rv`, `rg --stats` and patterns
-    without a safe literal.
+  - Inversion and output modes such as `rg --stats` can require a walk.
+
+  Use `patterns` only when your index supports the syntax and every active mode.
+  This index supports ripgrep regexes with optional case folding.
+
+  ```ts
+  import { SearchMode, SearchSyntax, type FileSearchQuery } from '@struktoai/mirage-node'
+
+  function canUsePatterns(query: FileSearchQuery) {
+    if (query.syntax !== SearchSyntax.RIPGREP || !query.modes) return false
+    return query.modes.every(mode => mode === SearchMode.INSENSITIVE)
+  }
+  ```
 </Accordion>
 
 <Accordion title="Can I skip the directory listing too?">

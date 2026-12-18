@@ -1383,12 +1383,30 @@ export interface FileRead {
   readonly stat?: FileStat
 }
 
-/** A search's path filter with an optional size limit for walked regular files. */
-export interface SearchFilter {
-  (key: string, isDir: boolean): boolean
-  /** Largest file the walk searches, in bytes. */
-  readonly maxFilesize?: number
-}
+export const SearchSyntax = Object.freeze({
+  RIPGREP: 'ripgrep', // rg regex
+  RIPGREP_FIXED: 'ripgrep-fixed', // rg -F
+  GREP_BASIC: 'grep-basic', // grep or grep -G
+  GREP_EXTENDED: 'grep-extended', // grep -E
+  GREP_FIXED: 'grep-fixed', // grep -F
+} as const)
+export type SearchSyntax = (typeof SearchSyntax)[keyof typeof SearchSyntax]
+
+export const SearchMode = Object.freeze({
+  INSENSITIVE: 'insensitive', // Ignore case after resolving -i and smart case.
+  WORD: 'word', // Match whole words.
+  LINE: 'line', // Match a whole record.
+  MULTILINE: 'multiline', // Allow matches across records.
+  DOTALL: 'dotall', // Let dot match newlines in multiline mode.
+  BYTES: 'bytes', // Use byte-oriented matching rules.
+  CRLF: 'crlf', // Recognize CRLF record boundaries.
+  NUL_RECORDS: 'nul-records', // Separate records with NUL.
+  TEXT: 'text', // Search binary input as text.
+  BINARY: 'binary', // Apply rg's explicit --binary policy.
+  SKIP_BINARY: 'skip-binary', // Apply grep's binary-without-match policy.
+  NO_BOM: 'no-bom', // Disable rg's automatic BOM handling.
+} as const)
+export type SearchMode = (typeof SearchMode)[keyof typeof SearchMode]
 
 /**
  * What to search for and which files are eligible.
@@ -1398,7 +1416,7 @@ export interface SearchFilter {
  * markers. Mirage verifies each candidate.
  */
 export interface FileSearchQuery {
-  /** Look for any of these literal strings. */
+  /** Match any literal. With no literals, use the original patterns or decline. */
   readonly texts: readonly string[]
   readonly wholeWord: boolean
   readonly ignoreCase: boolean
@@ -1408,6 +1426,54 @@ export interface FileSearchQuery {
   readonly shouldEnterDirectory: (key: string) => boolean
   /** Largest eligible regular file in bytes. Omit for no size limit. */
   readonly maxFilesize?: number
+  /** Original arguments in order after shell expansion. Any alternative can match. */
+  readonly patterns?: readonly string[] | null
+
+  /** Effective command matcher. null when the original patterns are withheld. */
+  readonly syntax?: SearchSyntax | null
+
+  /** Sorted, distinct non-default settings. [] means defaults. null means withheld. */
+  readonly modes?: readonly SearchMode[] | null
+}
+
+function validOriginals(q: Partial<FileSearchQuery>): boolean {
+  if (q.patterns == null && q.syntax == null && q.modes == null) return true
+  if (!Array.isArray(q.patterns) || q.patterns.length === 0) return false
+  // Iteration visits holes in arrays supplied by JavaScript callers.
+  for (const pattern of q.patterns) {
+    if (typeof pattern !== 'string') return false
+  }
+  if (q.syntax == null || !Object.values(SearchSyntax).includes(q.syntax)) return false
+  if (!Array.isArray(q.modes)) return false
+  let previous = ''
+  const modes: readonly SearchMode[] = q.modes
+  for (const mode of modes) {
+    if (!Object.values(SearchMode).includes(mode) || mode <= previous) return false
+    previous = mode
+  }
+  return true
+}
+
+/** Validate the query before direct dispatch reaches the mount. */
+export function fileSearchQueryArg(value: unknown): FileSearchQuery {
+  if (value !== null && typeof value === 'object') {
+    const q = value as Partial<FileSearchQuery>
+    if (
+      Array.isArray(q.texts) &&
+      typeof q.wholeWord === 'boolean' &&
+      typeof q.ignoreCase === 'boolean' &&
+      validOriginals(q) &&
+      typeof q.shouldSearchFile === 'function' &&
+      typeof q.shouldEnterDirectory === 'function' &&
+      (q.maxFilesize === undefined || typeof q.maxFilesize === 'number')
+    ) {
+      for (const text of q.texts) {
+        if (typeof text !== 'string') throw new TypeError('search_files() needs a FileSearchQuery')
+      }
+      return q as FileSearchQuery
+    }
+  }
+  throw new TypeError('search_files() needs a FileSearchQuery')
 }
 
 /** A candidate file, or a parent directory with stat only. Mirrors Python's FileEntry. */

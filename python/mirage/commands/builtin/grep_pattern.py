@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import re
 from collections.abc import AsyncIterator, Callable, Sequence
 
 from mirage.commands.builtin.types import RegexSyntax
@@ -22,6 +23,8 @@ from mirage.rs.errors import RegexError
 from mirage.rs.regex import LineRegex, LineSyntax
 from mirage.shell.bytes import decode_text
 from mirage.types import PathSpec
+
+_SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 NEVER_MATCH = r"(?!)"
 # The matcher options, as GNU grep names them: each one picks the
@@ -42,12 +45,29 @@ def pattern_arg(texts: Sequence[str], flags: FlagView) -> str | None:
             itself be a newline-separated list), or None when neither -e nor
             a positional pattern was supplied.
     """
+    patterns = _pattern_arguments(texts, flags)
+    return "\n".join(patterns) if patterns else None
+
+
+def _pattern_arguments(
+    texts: Sequence[str], flags: FlagView
+) -> tuple[str, ...]:
     e_values = flags.as_list("regexp")
-    if e_values:
-        return "\n".join(e_values)
-    if texts:
-        return texts[0]
-    return None
+    return tuple(e_values) if e_values else tuple(texts[:1])
+
+
+def inline_patterns(
+    texts: Sequence[str], flags: FlagView
+) -> tuple[str, ...] | None:
+    """Preserve inline argument boundaries before joining the pattern list."""
+    # Program-file preparation keeps the key with an empty list after merging.
+    if flags.typed_order("file"):
+        return None
+    patterns = _pattern_arguments(texts, flags)
+    # The public strings carry no representation for invalid UTF-8 bytes.
+    if not patterns or any(_SURROGATE.search(text) for text in patterns):
+        return None
+    return patterns
 
 
 async def resolve_pattern(

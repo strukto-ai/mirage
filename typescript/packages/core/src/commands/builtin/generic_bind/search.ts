@@ -33,7 +33,7 @@ import {
   type FileStat,
   type PathSpec,
   type ReadStreamFn,
-  type SearchFilter,
+  type FileSearchQuery,
 } from '../../../types.ts'
 import { READ_AHEAD_BYTES } from '../../../workspace/dispatcher/read_batch.ts'
 import type { FileBatch } from '../../../workspace/dispatcher/search_batch.ts'
@@ -50,6 +50,7 @@ import { dirAdmitted, excludedBy, fileAdmitted } from '../grep_select.ts'
 import { walkCandidate } from '../rg_glob.ts'
 import type {
   CompiledHints,
+  SearchOriginals,
   SearchHints,
   SearchInputs,
   SearchBinding,
@@ -80,7 +81,12 @@ function queries(
   const query = (hint: SearchHints | null): SearchTerms | null =>
     hint === null
       ? null
-      : { texts: hint.texts, wholeWord: hint.whole_word, ignoreCase: hint.ignore_case, ...options }
+      : {
+          texts: Object.freeze(hint.texts),
+          wholeWord: hint.whole_word,
+          ignoreCase: hint.ignore_case,
+          ...options,
+        }
   const legacy = query(hints.legacy)
   return [grouped && hints.grouped !== null ? query(hints.grouped) : legacy, legacy]
 }
@@ -478,24 +484,35 @@ function indexCovers(
 }
 
 /**
- * What the walks of the line's operands may search below `scope`, as a test
- * of an entry's path from `scope` and whether it is a folder. It is false
- * only for an entry no walk reaching it searches or enters, whatever else the
- * walk reads: grep's --include, --exclude and --exclude-dir, rg's `-g` globs,
- * types and --max-depth, each matched against the entry as the walk of each
- * operand above it spells and counts it, and a file its mount's `exclude`
- * names (`excluded`). A folder holding an operand is always entered, as that
- * operand's walk starts inside it. Mirrors Python's `_walk_admits`.
+ * Combine the content query with the paths any operand may reach.
+ * Match each entry as each operand's walk spells and counts it. Always
+ * enter folders holding an operand, since its walk starts inside them.
  */
-function walkAdmits(
+function queryFor(
   f: GrepFlags | RgFlags,
   paths: readonly PathSpec[],
   cwd: string,
   excluded: ((path: string) => boolean) | null,
+  terms: SearchTerms | null,
+  originals: SearchOriginals | null,
   scope: PathSpec,
-): SearchFilter {
+): FileSearchQuery {
+  const content = {
+    texts: terms?.texts ?? Object.freeze([]),
+    wholeWord: terms?.wholeWord ?? false,
+    ignoreCase: terms?.ignoreCase ?? false,
+    patterns: originals?.patterns ?? null,
+    syntax: originals?.syntax ?? null,
+    modes: originals?.modes ?? null,
+  }
   // A complete batch still replaces the walk at -m0. Keep directory diagnostics.
-  if (f.maxCount === 0 && (!('recursive' in f) || pruneGrep(f))) return (_key, isDir) => isDir
+  if (f.maxCount === 0 && (!('recursive' in f) || pruneGrep(f))) {
+    return Object.freeze({
+      ...content,
+      shouldSearchFile: () => false,
+      shouldEnterDirectory: () => true,
+    })
+  }
   const root = rstripSlash(scope.virtual)
   const inside = paths
     .filter((p) => p.virtual.startsWith(`${root}/`))
@@ -504,15 +521,18 @@ function walkAdmits(
     inside.some((below) => below === child || below.startsWith(`${child}/`))
   if ('recursive' in f) {
     const filters = f.filters
-    return (key, isDir) =>
-      isDir
-        ? dirAdmitted(key, filters) || holdsOperand(`${root}/${key}`)
-        : fileAdmitted(key, filters) && excluded?.(`${root}/${key}`) !== true
+    return Object.freeze({
+      ...content,
+      shouldSearchFile: (key: string) =>
+        fileAdmitted(key, filters) && excluded?.(`${root}/${key}`) !== true,
+      shouldEnterDirectory: (key: string) =>
+        dirAdmitted(key, filters) || holdsOperand(`${root}/${key}`),
+    })
   }
   const walk = walkFilter(f, undefined, undefined, excluded)
   const depth = f.maxDepth
   const bases = paths.map((p) => [`${rstripSlash(p.virtual)}/`, p.virtual, p.rawPath] as const)
-  const admitsRg: SearchFilter = (key, isDir) => {
+  const admitsRg = (key: string, isDir: boolean) => {
     const child = `${root}/${key}`
     const name = key.slice(key.lastIndexOf('/') + 1)
     return (
@@ -526,22 +546,27 @@ function walkAdmits(
       )
     )
   }
-  return f.maxFilesize === null ? admitsRg : Object.assign(admitsRg, { maxFilesize: f.maxFilesize })
+  return Object.freeze({
+    ...content,
+    shouldSearchFile: (key: string) => admitsRg(key, false),
+    shouldEnterDirectory: (key: string) => admitsRg(key, true),
+    ...(f.maxFilesize === null ? {} : { maxFilesize: f.maxFilesize }),
+  })
 }
 
 /**
  * Ask once per distinct scope, sharing one allowance across operands, with
- * what the walk may search below each (`walkAdmits`).
+ * what the walk may search below each (`queryFor`).
  */
 async function searchBatches(
   files: CommandFiles,
   dirs: readonly PathSpec[],
   links: LinkView | undefined,
-  terms: SearchTerms,
+  readsBinary: boolean,
   options: {
+    queryFor: (scope: PathSpec) => FileSearchQuery
     pruneScopes: ReadonlySet<string>
     redirected: boolean
-    admits: (scope: PathSpec) => (key: string, isDir: boolean) => boolean
   },
 ): Promise<Map<string, FileBatch>> {
   const scopes = new Map(dirs.filter((d) => searchScope(d, links)).map((d) => [d.virtual, d]))
@@ -550,13 +575,9 @@ async function searchBatches(
   const budget = Math.min(READ_AHEAD_BYTES, memoryRoom() ?? READ_AHEAD_BYTES)
   const allowance = options.redirected ? 0 : Math.floor(budget / scopes.size)
   for (const scope of scopes.values()) {
-    const batch = await files.searchFiles(scope, {
-      texts: terms.texts,
-      whole_word: terms.wholeWord,
-      ignore_case: terms.ignoreCase,
+    const batch = await files.searchFiles(scope, options.queryFor(scope), {
       inline_bytes: allowance,
-      prune: options.pruneScopes.has(scope.virtual) && !terms.readsBinary,
-      admits: options.admits(scope),
+      prune: options.pruneScopes.has(scope.virtual) && !readsBinary,
     })
     if (batch !== null) batches.set(scope.virtual, batch)
   }
@@ -649,8 +670,8 @@ export function searchBinding(
   const lookup = searchLookup(files, ctx)
   return {
     lookup,
-    inputs: (flags, hints, fixedPattern) =>
-      searchInputs(files, paths, ctx, lookup, flags, hints, fixedPattern),
+    inputs: (flags, hints, fixedPattern, originals) =>
+      searchInputs(files, paths, ctx, lookup, flags, hints, fixedPattern, originals),
   }
 }
 
@@ -669,6 +690,7 @@ async function searchInputs(
   f: GrepFlags | RgFlags,
   hints: CompiledHints | null,
   fixedPattern: string | null,
+  originals: SearchOriginals | null = null,
 ): Promise<SearchInputs> {
   const grep = 'recursive' in f ? f : null
   const rg = 'listFiles' in f ? f : null
@@ -739,6 +761,12 @@ async function searchInputs(
         ? rgTerms(f, hints, grouped)
         : grepTerms(f, hints, grouped)
   const grepTree = grep !== null && pruneGrep(grep)
+  // Complementary listings and zero counts need coverage of nonmatching files too.
+  const positive =
+    'listFiles' in f
+      ? !f.filesWithoutMatch && !(f.includeZero && (f.countOnly || f.countMatches))
+      : grepTree
+  const canGroup = grouped && (terms !== null || (positive && originals !== null))
   const fixedTree = legacy && grepTree && fixedPattern !== null
   const indexOnly = grouped && walked ? indexOnlyOperands(paths, mounts) : new Set<string>()
   // When -m0 still needs all names (e.g. grep -L), skip the redundant query.
@@ -749,9 +777,9 @@ async function searchInputs(
     (terms === null || terms.readsBinary || (grep !== null && !grepTree))
   )
     return inputs(stream)
-  if (terms === null && !fixedTree && indexOnly.size === 0) return inputs(stream)
+  if (terms === null && !canGroup && !fixedTree && indexOnly.size === 0) return inputs(stream)
   // Without a query the operand walk can classify directories itself.
-  const probeDirs = terms !== null || fixedTree || paths.length === 1
+  const probeDirs = canGroup || terms !== null || fixedTree || paths.length === 1
   const dirs =
     probeDirs && walked && (grouped || narrows)
       ? await directories(files, paths, missing, mounts?.concurrentReads)
@@ -766,14 +794,20 @@ async function searchInputs(
       ? independentScopes(dirs, links, grep === null)
       : new Set<string>()
   const excluded = excludedBy(mounts)
-  const batches =
-    grouped && terms !== null
-      ? await searchBatches(files, dirs, links, terms, {
+  const batches = canGroup
+    ? await searchBatches(
+        files,
+        dirs,
+        links,
+        'recursive' in f ? f.binaryMode === 'text' : f.text || f.nullData || f.binary,
+        {
           pruneScopes,
           redirected,
-          admits: (scope) => walkAdmits(f, paths, ctx.cwd.virtual, excluded, scope),
-        })
-      : new Map<string, FileBatch>()
+          queryFor: (scope) =>
+            queryFor(f, paths, ctx.cwd.virtual, excluded, terms, originals, scope),
+        },
+      )
+    : new Map<string, FileBatch>()
 
   const treeBatch = root === undefined ? undefined : batches.get(root.virtual)
   const legacyListing =
@@ -843,7 +877,7 @@ async function searchInputs(
     return cachedTree === null ? null : (cachedTree.get(path.virtual) ?? [])
   }
   const pruned = legacyListing !== null || treeBatches.size > 0 ? listing : undefined
-  if (terms === null || legacyListing !== null)
+  if ((terms === null && batches.size === 0) || legacyListing !== null)
     return inputs(stream, undefined, pruned, refusedOperands)
 
   const dropsMark = rg !== null && rg.encoding !== 'none'

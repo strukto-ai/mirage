@@ -139,7 +139,6 @@ from mirage.types import (
     DEFAULT_READ_SPEC,
     FileChangeKind,
     FileEntry,
-    FileSearchQuery,
     FileStat,
     FileType,
     Limit,
@@ -149,10 +148,10 @@ from mirage.types import (
     Producer,
     ReadPolicy,
     ReadSpec,
-    SearchFilter,
     SearchQuery,
     WalkProbe,
     WritePolicy,
+    _file_search_query_arg,
 )
 from mirage.utils.activity import Activity
 from mirage.utils.clock import Clock
@@ -2898,24 +2897,10 @@ class MountEntry:
         """
         if name == "search_files":
             kwargs = kwargs.copy()
-            admits = kwargs.pop("admits", None)
-            query = FileSearchQuery(
-                texts=kwargs.pop("texts"),
-                whole_word=kwargs.pop("whole_word", False),
-                ignore_case=kwargs.pop("ignore_case", False),
-                should_search_file=lambda key: (
-                    admits is None or admits(key, False)
-                ),
-                should_enter_directory=lambda key: (
-                    admits is None or admits(key, True)
-                ),
-                max_filesize=(
-                    admits.max_filesize
-                    if isinstance(admits, SearchFilter)
-                    else None
-                ),
+            query = _file_search_query_arg(
+                kwargs.pop("query", None) if not args else None
             )
-            args = (query, *args)
+            args = (query,)
             kwargs["controls"] = FileSearchControls(kwargs.pop("inline_bytes"))
         result = fn(scope, *args, **_taken(name, fn, kwargs))
         if inspect.isawaitable(result):

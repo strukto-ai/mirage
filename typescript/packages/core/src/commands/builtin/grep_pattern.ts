@@ -35,10 +35,29 @@ const CONFLICTING_MATCHERS = 'conflicting matchers specified'
 // multiple) or the positional. Returns the POSIX newline-joined pattern
 // list, or null when neither was supplied.
 export function patternArg(texts: readonly string[], flags: FlagView): string | null {
+  const patterns = patternArguments(texts, flags)
+  return patterns.length > 0 ? patterns.join('\n') : null
+}
+
+const SURROGATE = /[\ud800-\udfff]/u
+
+function patternArguments(texts: readonly string[], flags: FlagView): readonly string[] {
   const e = flags.asList('regexp')
-  if (e.length > 0) return e.join('\n')
-  if (texts.length > 0 && texts[0] !== undefined) return texts[0]
-  return null
+  if (e.length > 0) return e
+  return texts[0] === undefined ? [] : [texts[0]]
+}
+
+/** Preserve inline argument boundaries before joining the pattern list. */
+export function inlinePatterns(
+  texts: readonly string[],
+  flags: FlagView,
+): readonly string[] | null {
+  // Program-file preparation keeps the key with an empty list after merging.
+  if (flags.typedOrder('file').length > 0) return null
+  const patterns = patternArguments(texts, flags)
+  // The public strings carry no representation for invalid UTF-8 bytes.
+  if (patterns.length === 0 || patterns.some((text) => SURROGATE.test(text))) return null
+  return patterns
 }
 
 // Resolve the full pattern list from -e values, the positional, and -f
