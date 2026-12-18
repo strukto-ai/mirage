@@ -385,6 +385,7 @@ jobs:
             # mounting a dropped backend takes that name off the list.
             runtime:
               - 'integ/runtime/**'
+              - 'integ/scripts/**'
               - 'integ/tools/{code_mode,functions,mcp_stdio,script}/**'
               - 'integ/fixtures/runtime/**'
               - 'integ/server/monty_remote/**'
@@ -907,10 +908,6 @@ jobs:
     # A cold build of the embedded WASM modules takes about 15 minutes
     # before the Nextcloud battery can start.
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        slice: [1, 2]
     services:
       redis:
         image: mirror.gcr.io/library/redis:7
@@ -924,7 +921,6 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     env:
-      BATTERY_SLICE: ${{ matrix.slice }}/2
       REDIS_URL: redis://localhost:6379/0
       S3_BUCKET: mirage-integ
       S3_ENDPOINT: http://localhost:9000
@@ -970,15 +966,40 @@ jobs:
           cat "$log"
           exit 1
 
-      # Each leg has its own Nextcloud simulator. Run the browser and lifecycle
-      # checks alongside one half and the office and PDF checks with the other.
       - name: Start the declarative battery on Nextcloud (background)
+        id: nextcloud-bg
         run: |
           integ/scripts/background.sh start nextcloud \
-            'cd integ && pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts --target nextcloud --suite nextcloud --slice "$BATTERY_SLICE" --strict'
+            'cd integ && pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts --target nextcloud --suite nextcloud --strict'
+
+      - name: Start office and PDF CLI conformance (background)
+        id: office-pdf
+        run: |
+          integ/scripts/background.sh start office-pdf "$(cat <<'BASH'
+          set -euo pipefail
+          status=0
+          (
+            cd integ &&
+              mkdir -p /tmp/officecli-real &&
+              curl -sSfL --retry 3 -o /tmp/officecli-real/officecli \
+                https://github.com/iOfficeAI/OfficeCLI/releases/download/v1.0.161/officecli-linux-x64 &&
+              echo "ed551216f7a62c562d8d231c0416374566684fcc6163176f2ba4ad721c62900a  /tmp/officecli-real/officecli" | sha256sum -c - &&
+              chmod +x /tmp/officecli-real/officecli &&
+              OFFICECLI_BIN=/tmp/officecli-real/officecli pnpm exec tsx office_conformance.ts
+          ) || status=1
+          (
+            cd integ &&
+              printf '%s\n' \
+                'FROM debian:stable-slim@sha256:13e0a2e78aa0554ad5ff66e4e260c6dbcdff807eb1f39d43b9fb0288aae88b04' \
+                'RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils poppler-data && rm -rf /var/lib/apt/lists/*' \
+              | docker build -t mirage-poppler - &&
+              POPPLER_IMAGE=mirage-poppler pnpm exec tsx pdf_conformance.ts
+          ) || status=1
+          exit "$status"
+          BASH
+          )"
 
       - name: Start MinIO
-        if: matrix.slice == 1
         run: |
           for i in $(seq 1 5); do
             docker pull cgr.dev/chainguard/minio@sha256:bd014394a80898e68c149f2311fdf8d5a2c2f3bb2c33b9327ae6d02b4b065ae1 && break
@@ -993,7 +1014,6 @@ jobs:
           done
 
       - name: Create MinIO bucket
-        if: matrix.slice == 1
         run: |
           # MinIO archived the open-source server and client: Docker Hub and
           # quay.io no longer serve them and dl.min.io answers 410 for the mc
@@ -1016,22 +1036,18 @@ jobs:
       # check_json.py is stdlib-only, so the runner's preinstalled python3
       # serves it; this job sets up no venv of its own.
       - name: Run metadata snapshot/GC scenarios and check against truth
-        if: matrix.slice == 1
         working-directory: integ
         run: pnpm exec tsx metadata.ts 2>&1 | python3 check_json.py truth_metadata.json
 
       - name: Run cross-mount commands (ram -> ram/s3 via MinIO)
-        if: matrix.slice == 1
         working-directory: integ
         run: pnpm exec tsx cross_commands.ts
 
       - name: Run virtual-root mount switching (ram/disk/yaml)
-        if: matrix.slice == 1
         working-directory: integ
         run: pnpm exec tsx root.ts
 
       - name: Cache the lifecycle policy engine
-        if: matrix.slice == 1
         id: lifecycle-quickjs-cache
         uses: actions/cache@v6
         with:
@@ -1039,7 +1055,7 @@ jobs:
           key: quickjs-wasi-v0.18.0
 
       - name: Download the lifecycle policy engine
-        if: matrix.slice == 1 && steps.lifecycle-quickjs-cache.outputs.cache-hit != 'true'
+        if: steps.lifecycle-quickjs-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -1048,14 +1064,12 @@ jobs:
             -p qjs-wasi.wasm -O /tmp/quickjs/qjs-wasi.wasm
 
       - name: Run workspace lifecycle JSON scenarios (Node and browser wrappers)
-        if: matrix.slice == 1
         working-directory: integ
         env:
           MIRAGE_QUICKJS_HOME: /tmp/quickjs
         run: pnpm exec tsx lifecycle/run.ts
 
       - name: Run the policy corpus (Node and browser wrappers)
-        if: matrix.slice == 1
         working-directory: integ
         env:
           MIRAGE_QUICKJS_HOME: /tmp/quickjs
@@ -1065,14 +1079,12 @@ jobs:
       # task-local async context there, so every session shares the
       # fallback slot that Node never exercises.
       - name: Run shell cases and session concurrency in Chrome
-        if: matrix.slice == 1
         working-directory: integ
         env:
           MIRAGE_QUICKJS_HOME: /tmp/quickjs
         run: pnpm exec tsx browser/run.ts
 
       - name: Start fake Notion API
-        if: matrix.slice == 1
         working-directory: integ
         run: |
           nohup ./node_modules/.bin/tsx ../world/typescript/src/cli.ts serve notion --fixture-root fixtures --port 5091 > /tmp/notionsrv.log 2>&1 &
@@ -1081,14 +1093,12 @@ jobs:
           echo "NOTION_URL=http://127.0.0.1:5091" >> "$GITHUB_ENV"
 
       - name: Run notion integ (TS, mock server, JSON harness)
-        if: matrix.slice == 1
         working-directory: integ
         env:
           NOTION_ENABLED: "1"
         run: pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts --target notion --strict
 
       - name: Run notion MCP/REST parity check (TS)
-        if: matrix.slice == 1
         working-directory: integ
         run: pnpm exec tsx notion_mcp_parity.ts
 
@@ -1097,12 +1107,10 @@ jobs:
       # the fake answers differently is a divergence from live Notion, not a
       # golden to refresh; scripts/gen_notion_atlas.py rebuilds the recordings.
       - name: Replay live Notion recordings (MCP-Atlas) against the fake
-        if: matrix.slice == 1
         working-directory: integ
         run: pnpm run notion:atlas
 
       - name: Check Drive output against the Google Workspace CLI
-        if: matrix.slice == 1
         working-directory: integ
         run: |
           mkdir -p /tmp/gws-real
@@ -1116,7 +1124,6 @@ jobs:
       # fake, so the goldens the battery asserts are by construction what the
       # official binary prints. Pinned by version; the script refuses any other.
       - name: Run ntn CLI conformance against the real binary
-        if: matrix.slice == 1
         working-directory: integ
         run: |
           # Installed outside the pnpm workspace so it cannot disturb
@@ -1129,7 +1136,6 @@ jobs:
       # mail fake, so the goldens are by construction what the upstream program
       # prints. Pinned by version and checksum.
       - name: Run himalaya CLI conformance against the real binary
-        if: matrix.slice == 1
         working-directory: integ
         run: |
           mkdir -p /tmp/himalaya-real
@@ -1139,47 +1145,23 @@ jobs:
           tar -xzf /tmp/himalaya-real/himalaya.tgz -C /tmp/himalaya-real himalaya
           HIMALAYA_BIN=/tmp/himalaya-real/himalaya pnpm exec tsx himalaya_conformance.ts
 
-      # Runs every cli-office case through the REAL OfficeCLI, so the goldens
-      # are by construction what the upstream program prints, but for the
-      # divergences each skipped case names. Pinned by version and checksum.
-      - name: Run office CLI conformance against the real binary
-        if: matrix.slice == 2
-        working-directory: integ
-        run: |
-          mkdir -p /tmp/officecli-real
-          curl -sSfL --retry 3 -o /tmp/officecli-real/officecli \
-            https://github.com/iOfficeAI/OfficeCLI/releases/download/v1.0.161/officecli-linux-x64
-          echo "ed551216f7a62c562d8d231c0416374566684fcc6163176f2ba4ad721c62900a  /tmp/officecli-real/officecli" | sha256sum -c -
-          chmod +x /tmp/officecli-real/officecli
-          OFFICECLI_BIN=/tmp/officecli-real/officecli pnpm exec tsx office_conformance.ts
-
-      # Runs every cli-pdf case through the REAL poppler-utils (25.03.0, in
-      # debian:stable-slim pinned by digest), so the goldens are by
-      # construction what pdftotext and pdfinfo print.
-      - name: Run pdf CLI conformance against the real poppler-utils
-        if: matrix.slice == 2
-        working-directory: integ
-        run: |
-          printf '%s\n' \
-            'FROM debian:stable-slim@sha256:13e0a2e78aa0554ad5ff66e4e260c6dbcdff807eb1f39d43b9fb0288aae88b04' \
-            'RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils poppler-data && rm -rf /var/lib/apt/lists/*' \
-            | docker build -t mirage-poppler -
-          POPPLER_IMAGE=mirage-poppler pnpm exec tsx pdf_conformance.ts
-
       - name: Run lancedb integ (TS, embedded, JSON harness)
-        if: matrix.slice == 1
         working-directory: integ
         env:
           LANCEDB_ENABLED: "1"
         run: pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts --target lancedb --strict
 
       - name: Run find arg-error battery (SaaS backends, dummy creds, no server)
-        if: matrix.slice == 1
         working-directory: integ
         run: pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts --facet argerr --strict
 
+      - name: Collect office and PDF CLI conformance
+        if: ${{ !cancelled() && steps.office-pdf.outcome == 'success' }}
+        timeout-minutes: 15
+        run: integ/scripts/background.sh wait office-pdf
+
       - name: Run declarative battery on Nextcloud
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.nextcloud-bg.outcome == 'success' }}
         timeout-minutes: 20
         run: integ/scripts/background.sh wait nextcloud
 
@@ -1413,16 +1395,9 @@ jobs:
   integ-data:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.battery != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true') }}
-    name: integ-data (${{ matrix.slice }}/2)
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        slice: [1, 2]
     env:
-      BATTERY_SLICE: ${{ matrix.slice }}/2
-      NEXTCLOUD_URL: http://127.0.0.1:5119/remote.php/dav/files/admin/
       NEXTCLOUD_USERNAME: admin
       NEXTCLOUD_PASSWORD: admin123
     steps:
@@ -1450,23 +1425,46 @@ jobs:
         working-directory: typescript
         run: pnpm --filter @struktoai/simworld install --frozen-lockfile=false --ignore-scripts
 
-      - name: Start the Nextcloud simulator
+      - name: Start the Nextcloud simulators
         working-directory: world/typescript
         run: |
-          log=/tmp/nextcloud-sim.log
-          TMPDIR=/dev/shm nohup ./node_modules/.bin/tsx src/cli.ts serve nextcloud \
-            --port 5119 --fixture-root ../../integ/fixtures > "$log" 2>&1 &
-          pid=$!
-          for _ in $(seq 1 60); do
-            if grep -q '^NEXTCLOUD_URL=http://127[.]0[.]0[.]1:5119$' "$log"; then exit 0; fi
-            if ! kill -0 "$pid" 2>/dev/null; then break; fi
-            sleep 1
+          for port in 5119 5120; do
+            log="/tmp/nextcloud-sim-$port.log"
+            TMPDIR=/dev/shm nohup ./node_modules/.bin/tsx src/cli.ts serve nextcloud \
+              --port "$port" --fixture-root ../../integ/fixtures > "$log" 2>&1 &
+            pid=$!
+            ready=0
+            for _ in $(seq 1 60); do
+              if grep -q "^NEXTCLOUD_URL=http://127[.]0[.]0[.]1:$port\$" "$log"; then
+                ready=1
+                break
+              fi
+              if ! kill -0 "$pid" 2>/dev/null; then break; fi
+              sleep 1
+            done
+            if [ "$ready" != 1 ]; then
+              cat "$log"
+              exit 1
+            fi
           done
-          cat "$log"
-          exit 1
 
-      - name: Run declarative battery on nextcloud
-        run: ./python/.venv/bin/python integ/runners/python/main.py --target nextcloud --suite nextcloud --slice "$BATTERY_SLICE" --strict
+      - name: Start declarative battery on nextcloud (slice 1/2, background)
+        id: nextcloud-1
+        env:
+          NEXTCLOUD_URL: http://127.0.0.1:5119/remote.php/dav/files/admin/
+        run: |
+          integ/scripts/background.sh start nextcloud-1 \
+            './python/.venv/bin/python integ/runners/python/main.py --target nextcloud --suite nextcloud --slice 1/2 --strict'
+
+      - name: Run declarative battery on nextcloud (slice 2/2)
+        env:
+          NEXTCLOUD_URL: http://127.0.0.1:5120/remote.php/dav/files/admin/
+        run: ./python/.venv/bin/python integ/runners/python/main.py --target nextcloud --suite nextcloud --slice 2/2 --strict
+
+      - name: Collect declarative battery on nextcloud (slice 1/2)
+        if: ${{ !cancelled() && steps.nextcloud-1.outcome == 'success' }}
+        timeout-minutes: 20
+        run: integ/scripts/background.sh wait nextcloud-1
 
   # TiDB Cloud Filesystem runs on the open-source drive9 server, so both
   # hosts' batteries reach the same REST API on a server built here at a
@@ -1964,7 +1962,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [a, b, c, d, e, g, h]
+        leg: [a, b, c, d, e, f, g, h, i, j]
     services:
       redis:
         image: mirror.gcr.io/library/redis:7
@@ -1980,9 +1978,9 @@ jobs:
       mongodb:
         # MongoDB 8 refuses to start on the runners' kernel 6.19+ (SERVER-121912).
         # Only the last leg takes the one suite that mounts MongoDB, so only it
-        # starts the service; an empty image skips it on the other six,
+        # starts the service; an empty image skips it on the other legs,
         # and the resolver below refuses a MongoDB suite on any other leg.
-        image: ${{ matrix.leg == 'h' && 'mirror.gcr.io/library/mongo:7.0' || '' }}
+        image: ${{ matrix.leg == 'j' && 'mirror.gcr.io/library/mongo:7.0' || '' }}
         ports:
           - 27017:27017
         options: >-
@@ -2014,26 +2012,18 @@ jobs:
       # coverage.
       INTEG_RUNTIME_STRICT: "1"
       # Every leg keeps the complete SDK and CLI matrices for its suites.
-      # The lists follow each suite's measured time, not its folder alone:
-      # the leg left with every unclaimed suite ran eighteen minutes while
-      # four ran seven, two of them setup, and the job ends with its slowest
-      # leg. A leg that would run seven minutes shares its runner with a
-      # sibling. Each leg prints its suites' seconds, which is what to read
-      # before moving one, over several runs: one leg's time moves by minutes
-      # between them, and path/stat, placed with the write suites from a
-      # single run, made that leg the slowest. MongoDB and sandbox mount host
-      # ordering stays in parallel.sh. The last leg takes every
-      # otherwise-unclaimed suite, path/stat among them. Nine legs became
-      # seven once helpers shortened the wait for the JSON drivers
-      # (parallel.sh): the four shortest, seven to ten minutes each with two
-      # of setup, run as two, each still under the longest leg over three
-      # runs.
-      LEG_A_SUITES: "dir/readdir local open/a+ open/mode open/view path/cwd path/rename"
-      LEG_B_SUITES: "path/exists path/link path/remove path/symlink path/unlink path/utime path/xattr write/capacity write/exit write/fd write/order write/parallel write/pwrite write/sync write/truncate write/writev"
-      LEG_C_SUITES: "monty open/a open/r open/r+ open/w open/w+ open/x"
-      LEG_D_SUITES: "dir/glob dir/mkdir dir/rmdir dir/walk facade pyodide"
-      LEG_E_SUITES: "read routing workspace"
-      LEG_G_SUITES: "policy program quickjs write/write"
+      # Balance legs by measured suite time. Recheck several runs before
+      # moving a suite, since contention can shift a leg's time by minutes.
+      # Leg j takes every unclaimed suite and is the only one with MongoDB.
+      LEG_A_SUITES: "config open/x path/symlink policy/shortcuts program/output workspace write/fd"
+      LEG_B_SUITES: "dir/walk path/rename path/xattr policy/limits pyodide/streams wasi write/parallel"
+      LEG_C_SUITES: "host open/mode open/r path/stat policy/indexed policy/sync program/argv program/input write/write write/writev"
+      LEG_D_SUITES: "dir/rmdir monty open/w path/remove program/eval pyodide/argv write/order write/sync"
+      LEG_E_SUITES: "dir/glob dir/readdir open/a open/a+ path/utime policy/cached_reads policy/paths"
+      LEG_F_SUITES: "code_mode facade functions open/w+ path/cwd read/read read/seek routing write/capacity"
+      LEG_G_SUITES: "local open/view pyodide/errors quickjs read/pread read/readv write/truncate"
+      LEG_H_SUITES: "dir/mkdir open/r+ pyodide/containment pyodide/invoke pyodide/mounts pyodide/network script write/pwrite"
+      LEG_I_SUITES: "path/exists path/unlink policy/hooks pyodide/env sandbox/captures sandbox/line sandbox/local sandbox/resources sandbox/stream write/exit"
     steps:
       - uses: actions/checkout@v7
 
@@ -2124,7 +2114,7 @@ jobs:
             ' <<<"$all"
           }
           named=""
-          for leg in A B C D E G; do
+          for leg in A B C D E F G H I; do
             var="LEG_${leg}_SUITES"
             picked=$(select_suites "${!var:-}")
             if [ -z "$picked" ]; then
@@ -2141,12 +2131,12 @@ jobs:
           fi
           rest=$(comm -23 <(printf '%s\n' "$all") <(printf '%s\n' "$named"))
           if [ -z "$rest" ]; then
-            echo "leg H is empty" >&2
+            echo "leg J is empty" >&2
             exit 1
           fi
           # Refuse a matrix leg with no corresponding suite selection.
           case "$LEG" in
-            h) suites="$rest" ;;
+            j) suites="$rest" ;;
             *)
               var="LEG_$(tr '[:lower:]' '[:upper:]' <<<"$LEG")_SUITES"
               if [ -z "${!var:-}" ]; then
@@ -2161,8 +2151,8 @@ jobs:
           # across moves its service with it.
           in_leg() { grep -qx "$1" <<<"$suites"; }
           for s in "${mongo_suites[@]}"; do
-            if in_leg "$s" && [ "$LEG" != h ]; then
-              echo "$s mounts MongoDB, which only leg h starts" >&2
+            if in_leg "$s" && [ "$LEG" != j ]; then
+              echo "$s mounts MongoDB, which only leg j starts" >&2
               exit 1
             fi
           done
@@ -2198,6 +2188,80 @@ jobs:
             fi
           done
           printf 'leg %s runs:\n%s\n' "$LEG" "$suites"
+
+      - name: Start runtime service containers (background)
+        id: runtime-containers
+        if: env.NEEDS_MINIO == '1' || env.NEEDS_SANDBOX_IMAGE == '1' || env.NEEDS_DOCKER == '1' || env.NEEDS_SSH == '1'
+        run: |
+          integ/scripts/background.sh start runtime-containers "$(cat <<'BASH'
+          pull_image() {
+            local image="$1" attempt
+            for attempt in $(seq 1 5); do
+              if docker pull "$image"; then return 0; fi
+              echo "docker pull $image failed (attempt $attempt)" >&2
+              if [ "$attempt" -lt 5 ]; then sleep 10; fi
+            done
+            return 1
+          }
+
+          wait_for_service() {
+            local service="$1" attempt
+            shift
+            for attempt in $(seq 1 30); do
+              if "$@"; then return 0; fi
+              sleep 1
+            done
+            echo "$service did not become ready" >&2
+            return 1
+          }
+
+          if [ "${NEEDS_MINIO:-}" = 1 ]; then
+            minio_image=cgr.dev/chainguard/minio@sha256:bd014394a80898e68c149f2311fdf8d5a2c2f3bb2c33b9327ae6d02b4b065ae1
+            pull_image "$minio_image"
+            docker run -d --name minio -p 9000:9000 \
+              -e MINIO_ROOT_USER=minio -e MINIO_ROOT_PASSWORD=minio123 \
+              "$minio_image" server /data
+            wait_for_service MinIO curl -sf --max-time 1 http://localhost:9000/minio/health/live
+          fi
+          if [ "${NEEDS_SANDBOX_IMAGE:-}" = 1 ]; then
+            pull_image mirror.gcr.io/library/debian:trixie-slim
+          fi
+          if [ "${NEEDS_DOCKER:-}" = 1 ]; then
+            # FUSE in the box, so mount_type can serve the workspace into it
+            # over sshfs or mirage-fuse. The both case uses a separate mount
+            # at /boxdata, and getfattr reads extended attributes from FUSE.
+            docker run -d --name "$MIRAGE_INTEG_DOCKER_CONTAINER" \
+              --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor:unconfined \
+              mirror.gcr.io/library/debian:trixie-slim sleep infinity
+            docker exec "$MIRAGE_INTEG_DOCKER_CONTAINER" sh -c \
+              'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq sshfs attr >/dev/null &&
+               mkdir -p /boxdata && mount -t tmpfs tmpfs /boxdata && echo box > /boxdata/own.txt'
+            # A second container, a pid namespace of its own whose next pid a
+            # case sets, so two machines run a program under the same pid.
+            # /proc/sys must be writable. The default AppArmor profile
+            # refuses writes under /proc/sys/kernel beyond shm*.
+            docker run -d --name "$MIRAGE_INTEG_DOCKER_SECOND_CONTAINER" \
+              --cap-add SYS_ADMIN --security-opt systempaths=unconfined \
+              --security-opt apparmor:unconfined \
+              mirror.gcr.io/library/debian:trixie-slim sleep infinity
+          fi
+          if [ "${NEEDS_SSH:-}" = 1 ]; then
+            ssh-keygen -t ed25519 -N '' -f "$MIRAGE_INTEG_SSH_KEY"
+            docker run -d --name mirage-integ-ssh-box -p 2222:22 mirror.gcr.io/library/debian:trixie-slim sleep infinity
+            docker exec mirage-integ-ssh-box sh -c \
+              'apt-get update -qq && apt-get install -y -qq openssh-server >/dev/null && mkdir -p /run/sshd /root/.ssh'
+            # docker cp preserves the host UID. StrictModes requires the
+            # login user to own authorized_keys.
+            docker cp "$MIRAGE_INTEG_SSH_KEY.pub" mirage-integ-ssh-box:/root/.ssh/authorized_keys
+            docker exec mirage-integ-ssh-box sh -c \
+              'chown -R root:root /root/.ssh && chmod 700 /root/.ssh && chmod 600 /root/.ssh/authorized_keys'
+            docker exec -d mirage-integ-ssh-box /usr/sbin/sshd -D -e
+            wait_for_service SSH ssh -p 2222 -i "$MIRAGE_INTEG_SSH_KEY" \
+              -o BatchMode=yes -o ConnectTimeout=1 -o StrictHostKeyChecking=no \
+              -o UserKnownHostsFile=/dev/null root@127.0.0.1 true
+          fi
+          BASH
+          )"
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -2293,75 +2357,28 @@ jobs:
           url=$(grep -m1 '^http://' /tmp/monty-relay.log) || { cat /tmp/monty-relay.log; exit 1; }
           echo "MONTY_REMOTE_URL=$url" >> "$GITHUB_ENV"
 
-      - name: Start MinIO
-        if: env.NEEDS_MINIO == '1'
-        run: |
-          for i in $(seq 1 5); do
-            docker pull cgr.dev/chainguard/minio@sha256:bd014394a80898e68c149f2311fdf8d5a2c2f3bb2c33b9327ae6d02b4b065ae1 && break
-            echo "docker pull failed (attempt $i), retrying"; sleep 10
-          done
-          docker run -d --name minio -p 9000:9000 \
-            -e MINIO_ROOT_USER=minio -e MINIO_ROOT_PASSWORD=minio123 \
-            cgr.dev/chainguard/minio@sha256:bd014394a80898e68c149f2311fdf8d5a2c2f3bb2c33b9327ae6d02b4b065ae1 server /data
-          for i in $(seq 1 30); do
-            curl -sf http://localhost:9000/minio/health/live && break
-            sleep 1
-          done
-
-      - name: Pull the sandbox image
-        if: env.NEEDS_SANDBOX_IMAGE == '1'
-        run: |
-          for i in $(seq 1 5); do
-            docker pull mirror.gcr.io/library/debian:trixie-slim && break
-            echo "docker pull failed (attempt $i), retrying"; sleep 10
-          done
+      - name: Cache mirage-fuse
+        if: env.NEEDS_DOCKER == '1'
+        id: mirage-fuse-cache
+        uses: actions/cache@v6
+        with:
+          path: rust/target/ci/mirage-fuse
+          key: mirage-fuse-ci-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/rust-toolchain.toml', 'rust/Cargo.toml', 'rust/Cargo.lock', 'rust/fuse/**', 'rust/msync/**') }}
 
       - name: Build mirage-fuse
-        if: env.NEEDS_DOCKER == '1'
-        run: cargo build -q --release -p mirage-fuse --manifest-path rust/Cargo.toml
+        if: env.NEEDS_DOCKER == '1' && steps.mirage-fuse-cache.outputs.cache-hit != 'true'
+        run: cargo build -q --locked --profile ci -p mirage-fuse --manifest-path rust/Cargo.toml
 
-      - name: Start the docker sandbox container (user-provisioned)
+      - name: Wait for runtime service containers
+        if: steps.runtime-containers.outcome == 'success'
+        timeout-minutes: 10
+        run: integ/scripts/background.sh wait runtime-containers
+
+      - name: Install mirage-fuse in the docker sandbox container
         if: env.NEEDS_DOCKER == '1'
         run: |
-          # FUSE in the box, so mount_type can serve the workspace into it
-          # over sshfs or mirage-fuse; /boxdata is a mount of the box's own,
-          # for `both`; attr's getfattr reads what mirage-fuse says of a
-          # file's extended attributes.
-          docker run -d --name "$MIRAGE_INTEG_DOCKER_CONTAINER" \
-            --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor:unconfined \
-            mirror.gcr.io/library/debian:trixie-slim sleep infinity
-          docker exec "$MIRAGE_INTEG_DOCKER_CONTAINER" sh -c \
-            'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq sshfs attr >/dev/null &&
-             mkdir -p /boxdata && mount -t tmpfs tmpfs /boxdata && echo box > /boxdata/own.txt'
-          docker cp rust/target/release/mirage-fuse "$MIRAGE_INTEG_DOCKER_CONTAINER":/usr/local/bin/mirage-fuse
+          docker cp rust/target/ci/mirage-fuse "$MIRAGE_INTEG_DOCKER_CONTAINER":/usr/local/bin/mirage-fuse
           echo "MIRAGE_INTEG_BOX_MOUNTS=1" >> "$GITHUB_ENV"
-          # A second container, a pid namespace of its own whose next pid a
-          # case sets, so two machines run a program under the same pid.
-          # /proc/sys must be writable, and docker's default AppArmor profile
-          # refuses writes under /proc/sys/kernel past shm*.
-          docker run -d --name "$MIRAGE_INTEG_DOCKER_SECOND_CONTAINER" \
-            --cap-add SYS_ADMIN --security-opt systempaths=unconfined \
-            --security-opt apparmor:unconfined \
-            mirror.gcr.io/library/debian:trixie-slim sleep infinity
-
-      - name: Start the ssh sandbox host (user-provisioned)
-        if: env.NEEDS_SSH == '1'
-        run: |
-          ssh-keygen -t ed25519 -N '' -f "$MIRAGE_INTEG_SSH_KEY"
-          docker run -d --name mirage-integ-ssh-box -p 2222:22 mirror.gcr.io/library/debian:trixie-slim sleep infinity
-          docker exec mirage-integ-ssh-box sh -c \
-            'apt-get update -qq && apt-get install -y -qq openssh-server >/dev/null && mkdir -p /run/sshd /root/.ssh'
-          # docker cp keeps the host uid on the file; sshd's StrictModes
-          # refuses an authorized_keys the login user does not own.
-          docker cp "$MIRAGE_INTEG_SSH_KEY.pub" mirage-integ-ssh-box:/root/.ssh/authorized_keys
-          docker exec mirage-integ-ssh-box sh -c \
-            'chown -R root:root /root/.ssh && chmod 700 /root/.ssh && chmod 600 /root/.ssh/authorized_keys'
-          docker exec -d mirage-integ-ssh-box /usr/sbin/sshd -D -e
-          for i in $(seq 1 30); do
-            ssh -p 2222 -i "$MIRAGE_INTEG_SSH_KEY" -o StrictHostKeyChecking=no \
-              -o UserKnownHostsFile=/dev/null root@127.0.0.1 true && break
-            sleep 1
-          done
 
       # Keep both JSON hosts busy behind the CLI battery. The driver waits
       # for both, then runs suites that share database or sandbox mount state.
@@ -2369,6 +2386,9 @@ jobs:
         run: bash integ/runtime/parallel.sh start
 
       - name: Run every runtime through the CLI and both daemons
+        env:
+          INTEG_RUNTIME_CLI_PY_LANES: ${{ matrix.leg == 'h' && '1' || '2' }}
+          INTEG_RUNTIME_CLI_TS_LANES: ${{ matrix.leg == 'h' && '3' || '2' }}
         run: |
           bash integ/runtime/cli.sh \
             "python/.venv/bin/mirage" \
@@ -2391,21 +2411,18 @@ jobs:
   # The shared sandbox cases on three providers: e2b against E2B Embed and
   # microsandbox on a libkrun guest, both microVMs that need only /dev/kvm,
   # and kubernetes on a pod in a kind cluster, reached the way a user's is,
-  # through kubectl. INTEG_RUNTIMES names all three, so one pass of each
-  # driver runs every provider's variant; as three jobs, half of each one's
-  # four minutes was setup.
+  # through kubectl. Each provider runs its own SDK and CLI pipeline.
   integ-sandboxes:
     needs: [changes, typescript-build]
     if: ${{ !cancelled() && needs.changes.outputs.runtime != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.runtime == 'true') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
     env:
       E2B_RUNTIME_COMMIT: 92197909dce5a1bef33e764ae4af76f0732fd7a8
       HUGEPAGES: "1024"
       MSB_VERSION: v0.7.14
       KIND_VERSION: v0.33.0
       INTEG_RUNTIME_STRICT: "1"
-      INTEG_RUNTIMES: e2b,microsandbox,kubernetes
       MIRAGE_INTEG_MICROSANDBOX_SANDBOX: mirage-integ
       MIRAGE_INTEG_KUBERNETES_POD: mirage-integ
       MIRAGE_INTEG_BOX_MOUNTS: "1"
@@ -2454,6 +2471,10 @@ jobs:
           "$HOME/.local/bin/kind" version
           kubectl version --client
 
+      - name: Start kind cluster (background)
+        id: kind-cluster
+        run: integ/scripts/background.sh start kind-cluster 'kind create cluster --name mirage-integ --wait 180s'
+
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
@@ -2487,8 +2508,16 @@ jobs:
           name: integ-typescript-dist
           path: typescript/packages
 
+      - name: Cache mirage-fuse
+        id: mirage-fuse-cache
+        uses: actions/cache@v6
+        with:
+          path: rust/target/ci/mirage-fuse
+          key: mirage-fuse-ci-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/rust-toolchain.toml', 'rust/Cargo.toml', 'rust/Cargo.lock', 'rust/fuse/**', 'rust/msync/**') }}
+
       - name: Build mirage-fuse
-        run: cargo build -q --release -p mirage-fuse --manifest-path rust/Cargo.toml
+        if: steps.mirage-fuse-cache.outputs.cache-hit != 'true'
+        run: cargo build -q --locked --profile ci -p mirage-fuse --manifest-path rust/Cargo.toml
 
       - name: Create a pod
         timeout-minutes: 10
@@ -2496,7 +2525,7 @@ jobs:
         # the pod over sshfs or mirage-fuse; /boxdata is a mount of its
         # own, for `both`.
         run: |
-          kind create cluster --name mirage-integ --wait 180s
+          integ/scripts/background.sh wait kind-cluster
           kubectl apply -f - <<EOF
           apiVersion: v1
           kind: Pod
@@ -2519,7 +2548,7 @@ jobs:
             mount -t tmpfs tmpfs /boxdata
             echo box > /boxdata/own.txt
           '
-          kubectl cp rust/target/release/mirage-fuse "$MIRAGE_INTEG_KUBERNETES_POD":/usr/local/bin/mirage-fuse
+          kubectl cp rust/target/ci/mirage-fuse "$MIRAGE_INTEG_KUBERNETES_POD":/usr/local/bin/mirage-fuse
 
       - name: Create a guest
         timeout-minutes: 10
@@ -2537,7 +2566,7 @@ jobs:
           msb exec "$MIRAGE_INTEG_MICROSANDBOX_SANDBOX" --quiet -- sh -eu -c '
             cat > /usr/local/bin/mirage-fuse
             chmod 755 /usr/local/bin/mirage-fuse
-          ' < rust/target/release/mirage-fuse
+          ' < rust/target/ci/mirage-fuse
 
       - name: Wait for E2B Embed
         timeout-minutes: 15
@@ -2560,7 +2589,7 @@ jobs:
 
           def main():
               sandbox = Sandbox.create(timeout=1800)
-              with open("rust/target/release/mirage-fuse", "rb") as binary:
+              with open("rust/target/ci/mirage-fuse", "rb") as binary:
                   sandbox.files.write("/tmp/mirage-fuse", binary)
               # sshfs and mirage-fuse, so mount_type can serve the workspace
               # into the sandbox; /boxdata is a mount of its own, for `both`.
@@ -2586,24 +2615,74 @@ jobs:
           main()
           EOF
 
-      - name: Run the sandbox suites (python)
+      - name: Start E2B sandbox suites (background)
+        if: ${{ success() }}
+        id: e2b-bg
+        run: |
+          integ/scripts/background.sh start sandbox-e2b '
+            status=0
+            INTEG_RUNTIMES=e2b ./python/.venv/bin/python integ/runtime/run.py sandbox || status=1
+            INTEG_RUNTIMES=e2b INTEG_RUNTIME_CLI_PY_LANES=1 INTEG_RUNTIME_CLI_TS_LANES=0 INTEG_RUNTIME_CLI_PORT_BASE=8991 \
+              bash integ/runtime/cli.sh \
+                "python/.venv/bin/mirage" \
+                "node typescript/packages/cli/dist/bin/mirage.js" \
+                sandbox || status=1
+            exit "$status"
+          '
+
+      - name: Start Kubernetes sandbox suites (background)
+        if: ${{ success() }}
+        id: k8s-bg
+        run: |
+          integ/scripts/background.sh start sandbox-k8s '
+            status=0
+            INTEG_RUNTIMES=kubernetes ./python/.venv/bin/python integ/runtime/run.py sandbox || status=1
+            (cd integ && INTEG_RUNTIMES=kubernetes pnpm exec tsx runtime/run.ts sandbox) || status=1
+            INTEG_RUNTIMES=kubernetes INTEG_RUNTIME_CLI_PY_LANES=1 INTEG_RUNTIME_CLI_TS_LANES=1 INTEG_RUNTIME_CLI_PORT_BASE=8891 \
+              bash integ/runtime/cli.sh \
+                "python/.venv/bin/mirage" \
+                "node typescript/packages/cli/dist/bin/mirage.js" \
+                sandbox || status=1
+            exit "$status"
+          '
+
+      - name: Run microsandbox suites (python)
         if: ${{ !cancelled() }}
+        env:
+          INTEG_RUNTIMES: microsandbox
         run: ./python/.venv/bin/python integ/runtime/run.py sandbox
 
-      # E2B's sandbox proxy drops the JS SDK's command streams now and then,
-      # so run.ts lists no e2b variant and runs the other two.
-      - name: Run the sandbox suites (typescript)
+      # The E2B sandbox proxy sometimes drops JS SDK command streams.
+      # The TypeScript runner therefore covers Kubernetes and microsandbox.
+      - name: Run microsandbox suites (typescript)
         if: ${{ !cancelled() }}
         working-directory: integ
+        env:
+          INTEG_RUNTIMES: microsandbox
         run: pnpm exec tsx runtime/run.ts sandbox
 
-      - name: Run the sandbox suites through the CLI and both daemons
+      - name: Run microsandbox suites through the CLI and both daemons
         if: ${{ !cancelled() }}
+        env:
+          INTEG_RUNTIMES: microsandbox
+          INTEG_RUNTIME_CLI_PY_LANES: "1"
+          INTEG_RUNTIME_CLI_TS_LANES: "1"
+          INTEG_RUNTIME_CLI_PORT_BASE: "8791"
         run: |
           bash integ/runtime/cli.sh \
             "python/.venv/bin/mirage" \
             "node typescript/packages/cli/dist/bin/mirage.js" \
             sandbox
+
+      - name: Collect E2B sandbox suites
+        if: ${{ !cancelled() && steps.e2b-bg.outcome == 'success' }}
+        timeout-minutes: 15
+        run: integ/scripts/background.sh wait sandbox-e2b
+
+      - name: Collect Kubernetes sandbox suites
+        if: ${{ !cancelled() && steps.k8s-bg.outcome == 'success' }}
+        timeout-minutes: 15
+        run: integ/scripts/background.sh wait sandbox-k8s
 
       - name: E2B logs
         if: ${{ failure() }}
@@ -3291,12 +3370,18 @@ jobs:
           ${{
             (needs.changes.outputs.ts != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.ts == 'true'))
             || (needs.changes.outputs.battery != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true'))
+            || (needs.changes.outputs.runtime != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.runtime == 'true'))
           }}
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
           CHANGES_TS: ${{ needs.changes.outputs.ts }}
           CHANGES_BATTERY: ${{ needs.changes.outputs.battery }}
+          CHANGES_RUNTIME: ${{ needs.changes.outputs.runtime }}
+          TS_BUILD_RESULT: ${{ needs.typescript-build.result }}
+          INTEG_RUNTIME_RESULT: ${{ needs.integ-runtime.result }}
+          INTEG_SANDBOXES_RESULT: ${{ needs.integ-sandboxes.result }}
           INTEG_TS_RESULT: ${{ needs.integ-ts.result }}
           INTEG_SHARED_PY_RESULT: ${{ needs.integ-shared-py.result }}
           INTEG_SHARED_TS_RESULT: ${{ needs.integ-shared-ts.result }}
@@ -3306,13 +3391,14 @@ jobs:
           INTEG_TIDB_RESULT: ${{ needs.integ-tidb-filesystem.result }}
         run: |
           set -euo pipefail
+          if [ "$EVENT_NAME" != "workflow_dispatch" ] && [ "$CHANGES_RESULT" != "success" ]; then
+            echo "changes job did not succeed: $CHANGES_RESULT"
+            exit 1
+          fi
           expected=()
           if [ "$CHANGES_TS" != "tested" ] && { [ "$EVENT_NAME" != "pull_request" ] || [ "$CHANGES_TS" = "true" ]; }; then
             test "$INTEG_TS_RESULT" = success
-            expected+=(
-              "integ-ts (1)"
-              "integ-ts (2)"
-            )
+            expected+=("integ-ts")
           fi
           if [ "$CHANGES_BATTERY" != "tested" ] && { [ "$EVENT_NAME" != "pull_request" ] || [ "$CHANGES_BATTERY" = "true" ]; }; then
             test "$INTEG_SHARED_PY_RESULT" = success
@@ -3322,8 +3408,7 @@ jobs:
             test "$INTEG_DATA_RESULT" = success
             test "$INTEG_TIDB_RESULT" = success
             expected+=(
-              "integ-data (1/2)"
-              "integ-data (2/2)"
+              "integ-data"
               "integ-tidb-filesystem (1/2)"
               "integ-tidb-filesystem (2/2)"
               "integ-shared-py (0)"
@@ -3336,6 +3421,24 @@ jobs:
               "integ-shared-ts (2)"
               "integ-shared-ts (3)"
               "integ-shared-ts (4)"
+            )
+          fi
+          if [ "$CHANGES_RUNTIME" != "tested" ] && { [ "$EVENT_NAME" != "pull_request" ] || [ "$CHANGES_RUNTIME" = "true" ]; }; then
+            test "$TS_BUILD_RESULT" = success
+            test "$INTEG_RUNTIME_RESULT" = success
+            test "$INTEG_SANDBOXES_RESULT" = success
+            expected+=(
+              "integ-runtime (a)"
+              "integ-runtime (b)"
+              "integ-runtime (c)"
+              "integ-runtime (d)"
+              "integ-runtime (e)"
+              "integ-runtime (f)"
+              "integ-runtime (g)"
+              "integ-runtime (h)"
+              "integ-runtime (i)"
+              "integ-runtime (j)"
+              "integ-sandboxes"
             )
           fi
 

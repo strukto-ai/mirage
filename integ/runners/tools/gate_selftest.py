@@ -1913,39 +1913,79 @@ def selftest_slices() -> None:
     """Compare both runners with the corpus before any service opens."""
     workflow = ROOT.parent / ".github/workflows/test_integ.yml"
     jobs = yaml.safe_load(workflow.read_text())["jobs"]
-    for job, target, hosts in [
-        ("integ-ts", "nextcloud", 1),
-        ("integ-data", "nextcloud", 1),
-        ("integ-tidb-filesystem", "tidb-filesystem", 2),
+    for job, command_counts in [
+        (
+            "integ-tidb-filesystem",
+            [("--target tidb-filesystem ", '--slice "$BATTERY_SLICE"', 2)],
+        ),
+        (
+            "integ-ts",
+            [
+                (
+                    "--target nextcloud ",
+                    "--target nextcloud --suite nextcloud --strict",
+                    1,
+                ),
+                ("office_conformance.ts", "office_conformance.ts", 1),
+                ("pdf_conformance.ts", "pdf_conformance.ts", 1),
+            ],
+        ),
+        (
+            "integ-data",
+            [
+                (
+                    "--slice 1/2",
+                    "--target nextcloud --suite nextcloud --slice 1/2 --strict",
+                    1,
+                ),
+                (
+                    "--slice 2/2",
+                    "--target nextcloud --suite nextcloud --slice 2/2 --strict",
+                    1,
+                ),
+            ],
+        ),
     ]:
         battery = jobs[job]
-        steps = [
-            step
-            for step in battery["steps"]
-            if f"--target {target} " in step.get("run", "")
-        ]
+        matrix = battery.get("strategy", {}).get("matrix")
+        slice_env = battery.get("env", {}).get("BATTERY_SLICE")
         check(
-            f"{job}: both slices required unconditionally by integ-gate",
+            f"{job}: expected matrix and required by integ-gate",
             job in jobs["gate"]["needs"]
-            and battery["strategy"]["matrix"]["slice"] == [1, 2]
-            and battery["env"]["BATTERY_SLICE"] == "${{ matrix.slice }}/2"
-            and len(steps) == hosts
-            and all(
-                "if" not in step and '--slice "$BATTERY_SLICE"' in step["run"]
-                for step in steps
+            and (
+                (matrix, slice_env)
+                == ({"slice": [1, 2]}, "${{ matrix.slice }}/2")
+                if job == "integ-tidb-filesystem"
+                else (matrix, slice_env) == (None, None)
             ),
         )
+        for match, command, count in command_counts:
+            steps = [
+                step
+                for step in battery["steps"]
+                if match in step.get("run", "")
+            ]
+            check(
+                f"{job}: {command} runs unconditionally",
+                len(steps) == count
+                and all(
+                    "if" not in step
+                    and command in step["run"]
+                    and (job != "integ-ts" or "--slice" not in step["run"])
+                    for step in steps
+                ),
+            )
 
     gate_run = "\n".join(step.get("run", "") for step in jobs["gate"]["steps"])
     expected_integ_legs = [
-        "integ-ts (1)",
-        "integ-ts (2)",
-        "integ-data (1/2)",
-        "integ-data (2/2)",
+        "integ-ts",
+        "integ-data",
         "integ-tidb-filesystem (1/2)",
         "integ-tidb-filesystem (2/2)",
         *[f"integ-shared-py ({shard})" for shard in range(5)],
         *[f"integ-shared-ts ({shard})" for shard in range(5)],
+        *[f"integ-runtime ({leg})" for leg in "abcdefghij"],
+        "integ-sandboxes",
     ]
     check(
         "test_integ.yml: integ-gate checks every selected matrix leg",

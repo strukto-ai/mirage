@@ -10,6 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ROOT / "integ/tools"
+WORKFLOW = ROOT / ".github/workflows/test_integ.yml"
 # The integ/tools folders that hold runtime suites, as run.py, run.ts,
 # cli.sh and the workflow list them, and the ones other runners own: the
 # battery's MCP and OpenAPI cases and the access suite's tool sources.
@@ -65,9 +66,12 @@ def partition(
     return parts
 
 
-def workflow() -> tuple[str, list[str], dict[str, str], str]:
-    """Read the actual runtime matrix, selectors and resolver from the workflow."""
-    text = (ROOT / ".github/workflows/test_integ.yml").read_text()
+def workflow(text: str) -> tuple[str, list[str], dict[str, str], str]:
+    """Read the actual runtime matrix, selectors and resolver.
+
+    Args:
+        text (str): integration workflow YAML.
+    """
     block = text.split("  integ-runtime:\n", 1)[1]
     block = re.split(r"^  [a-z][a-z0-9-]*:\n", block, maxsplit=1, flags=re.M)[
         0
@@ -122,13 +126,50 @@ def check() -> tuple[list[str], dict[str, str], dict[str, list[str]], str]:
         raise ValueError(
             "runtime suites must use <folder>/<name> in [a-z0-9_+]"
         )
-    block, legs, selectors, resolver = workflow()
-    parts = partition(names, selectors, "h")
+    text = WORKFLOW.read_text()
+    block, legs, selectors, resolver = workflow(text)
+    remainders = set(legs) - selectors.keys()
+    if len(remainders) != 1:
+        raise ValueError("runtime matrix must have exactly one remainder leg")
+    (remainder,) = remainders
+    parts = partition(names, selectors, remainder)
     if len(legs) != len(set(legs)) or set(legs) != set(parts):
         raise ValueError("runtime matrix and suite partitions disagree")
     if sorted(name for part in parts.values() for name in part) != names:
         raise ValueError(
             "runtime suites are not an exhaustive disjoint partition"
+        )
+    mongo = re.search(r"^      mongodb:\n((?:^ {8,}.*\n)+)", block, re.M)
+    mongo_image = re.search(
+        r"^        image: \$\{\{ matrix\.leg == '([^']+)' && '[^']+' \|\| '' \}\}$",
+        mongo[1] if mongo else "",
+        re.M,
+    )
+    if not mongo_image or mongo_image[1] != remainder:
+        raise ValueError(f"MongoDB service must start only on leg {remainder}")
+    if "backend/mongodb" not in parts[remainder]:
+        raise ValueError(f"backend/mongodb must run on leg {remainder}")
+
+    gate = text.partition("\n  gate:\n")[2]
+    gate_step = gate.partition(
+        "      - name: Require every selected matrix leg to complete with success\n",
+    )[2]
+    gate_step = re.split(r"^ {0,6}[^ \n]", gate_step, maxsplit=1, flags=re.M)[
+        0
+    ]
+    expected_arrays = re.findall(
+        r"^ *expected\+=\((.*?)\)$", gate_step, re.M | re.S
+    )
+    gated_jobs = re.findall(
+        r'"(integ-runtime[^"\n]*|integ-sandboxes[^"\n]*)"',
+        "\n".join(expected_arrays),
+    )
+    expected_jobs = [f"integ-runtime ({leg})" for leg in legs] + [
+        "integ-sandboxes"
+    ]
+    if Counter(gated_jobs) != Counter(expected_jobs):
+        raise ValueError(
+            "integ-gate must require each runtime leg and integ-sandboxes once"
         )
     compatibility = {
         "pyodide/network",
@@ -175,7 +216,7 @@ def selftest(
     prefix += "names=(" + " ".join(names) + ")\n"
     prefix += (
         "minio_suites=(unused)\ngdrive_suites=(write/pwrite)\nwasi_suites=(unused)\n"
-        "box_suites=(unused)\nssh_suites=(unused)\nmongo_suites=(unused)\n"
+        "box_suites=(unused)\nssh_suites=(unused)\nmongo_suites=(backend/mongodb)\n"
         "relay_suites=(monty_remote/remote)\n"
     )
     base = {
@@ -183,6 +224,7 @@ def selftest(
         for leg, entries in selectors.items()
     }
     probes = [(leg, {}, suites) for leg, suites in parts.items()]
+    (remainder,) = parts.keys() - selectors.keys()
     probes.extend(
         [
             ("gone", {}, None),
@@ -191,6 +233,16 @@ def selftest(
             ("a", {"LEG_A_SUITES": "path/cwd path/cwd"}, None),
             ("a", {"LEG_A_SUITES": "path path/cwd"}, None),
             ("a", {"LEG_A_SUITES": selectors["b"]}, None),
+            ("a", {"LEG_A_SUITES": selectors["a"] + " backend/mongodb"}, None),
+            (
+                remainder,
+                {
+                    "LEG_A_SUITES": " ".join(
+                        [selectors["a"], *parts[remainder]]
+                    )
+                },
+                None,
+            ),
         ]
     )
     with tempfile.TemporaryDirectory() as tmp:
