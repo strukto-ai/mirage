@@ -3390,7 +3390,7 @@ jobs:
           case "$results" in
             *failure*|*cancelled*) exit 1 ;;
           esac
-      - name: Require selected integration jobs to complete with success
+      - name: Require every selected matrix leg to complete with success
         if: >-
           ${{
             (needs.changes.outputs.ts != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.ts == 'true'))
