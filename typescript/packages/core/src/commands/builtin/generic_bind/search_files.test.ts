@@ -361,7 +361,9 @@ describe('grouped search through Workspace.shell', () => {
           decoder.decode(result.stderr),
           result.exitCode,
         ]).toEqual(await shell(new SQLiteVFS(), CASES.rg))
-        expect(db.searches).toHaveLength(1)
+        // Past the change log's bound every path counts as changed, so the
+        // search is asked once more before the walk.
+        expect(db.searches).toHaveLength(overflow ? 2 : 1)
         expect(db.listings.length > 0).toBe(overflow)
         expect(new Set(db.reads)).toEqual(new Set(overflow ? Object.keys(FIXTURE.documents) : []))
       } finally {

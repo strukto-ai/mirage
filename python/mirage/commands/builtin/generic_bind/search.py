@@ -697,13 +697,17 @@ async def _search_batches(
     allowance = 0 if redirected else budget // len(scopes)
     batches = {}
     for scope in scopes.values():
+        query = query_for(scope)
         batch = await files.search_files(
             scope,
-            query_for(scope),
+            query,
             inline_bytes=allowance,
             prune=scope.virtual in prune_scopes and not reads_binary,
         )
-        if batch is not None:
+        # With no literals an empty answer proves nothing: a mount that
+        # matches only literals finds none in an empty list, so the files
+        # are read as when it declines.
+        if batch is not None and (query.texts or batch.paths):
             batches[scope.virtual] = batch
     return batches
 
@@ -880,6 +884,14 @@ async def search_inputs(
         isinstance(f, RgFlags)
         and (f.stats or f.json or f.sort not in (None, "none"))
     )
+    # A search no hint narrows reads every file its walk lists, unless it
+    # stops at the first match or a name rule leaves files out.
+    reads_all = not early and (
+        not (f.filters.file_globs or f.filters.exclude_dir)
+        if isinstance(f, GrepFlags)
+        else not (f.globs or f.iglobs or f.type_selections)
+        and f.max_filesize is None
+    )
     room = memory_room() if grep else None
     subtree_limit = (
         max(1, min(1024, room // 4096))
@@ -974,6 +986,8 @@ async def search_inputs(
     ):
         return inputs(read)
     if terms is None and not can_group and not fixed_tree and not index_only:
+        if reads_all:
+            files.reads_every()
         return inputs(read)
     # Without a query the operand walk can classify directories itself.
     probe_dirs = (
@@ -1109,6 +1123,8 @@ async def search_inputs(
     drops_mark = isinstance(f, RgFlags) and f.encoding != "none"
     needs_size = isinstance(f, RgFlags) and f.max_filesize is not None
     if not batches and misses is None and not lines:
+        if reads_all:
+            files.reads_every()
         return inputs(read, refused_operands=refused_operands)
 
     covered = (

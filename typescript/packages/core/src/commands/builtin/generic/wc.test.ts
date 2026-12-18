@@ -15,6 +15,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { materialize } from '../../../io/types.ts'
 import * as rs from '../../../rs/stream.ts'
+import type { FileStat } from '../../../types.ts'
 import { MountMode, PathSpec } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
@@ -364,6 +365,40 @@ it('counts a redirected file from its offset', async () => {
     expect(new TextDecoder().decode(result.stdout)).toBe(
       '168894\n21\ncat:\n16\n    21 /data/t\n168894 -\n168915 total\n',
     )
+  } finally {
+    await ws.close()
+  }
+})
+
+// A mount whose stat yields a turn first, counting how many run at once.
+class TurnStatRAM extends RAMVFS {
+  running = 0
+  most = 0
+
+  override async stat(path: PathSpec): Promise<FileStat> {
+    this.running += 1
+    this.most = Math.max(this.most, this.running)
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      return await super.stat(path)
+    } finally {
+      this.running -= 1
+    }
+  }
+}
+
+it('asks the sizes of operands no batch read answered together', async () => {
+  const vfs = new TurnStatRAM()
+  const ws = new Workspace({ '/m': vfs })
+  try {
+    const result = await ws.shell('wc -c /m/x /m/y /m/z')
+    expect(result.exitCode).toBe(1)
+    expect(new TextDecoder().decode(result.stderr)).toBe(
+      'wc: /m/x: No such file or directory\n' +
+        'wc: /m/y: No such file or directory\n' +
+        'wc: /m/z: No such file or directory\n',
+    )
+    expect(vfs.most).toBe(3)
   } finally {
     await ws.close()
   }

@@ -32,6 +32,7 @@ import {
   parseFlags as grepFlags,
   searchTargetAdmitted,
 } from '../../commands/builtin/generic/grep.ts'
+import { fileAdmitted } from '../../commands/builtin/grep_select.ts'
 import {
   dispatchStat,
   linkFollow,
@@ -2177,8 +2178,18 @@ export class MountEntry {
     if (path === undefined) return this.pickHandlers(cmdName, paths, ctx)
     if (ctx.vfs?.mountOf(resolveHint ?? path) === null) throw enoent(path)
     const grep = cmdName === 'grep' ? grepFlags(new FlagView(flags, specOf(cmdName))) : null
-    const admit = (entry: FileStat | null): boolean =>
-      grep === null || entry === null || searchTargetAdmitted(grep, path, entry)
+    // An operand's stat decides whether grep searches it only when grep skips
+    // a kind of entry or its name filters refuse the name; otherwise every
+    // kind is searched and the stat would change nothing.
+    const decides =
+      grep !== null &&
+      (grep.skipDirectories === true ||
+        grep.skipDevices === true ||
+        !fileAdmitted(path.rawPath || path.virtual, grep.filters))
+    const admit = decides
+      ? (entry: FileStat | null): boolean =>
+          entry === null || searchTargetAdmitted(grep, path, entry)
+      : undefined
     const handlers = await this.pickHandlers(cmdName, paths, ctx, admit, resolveHint)
     if (handlers === null) return null
     for (const cmd of handlers) {

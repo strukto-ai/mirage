@@ -1310,6 +1310,15 @@ def _probed(call: _Call, mount: MountEntry) -> FileStat | None:
     return manager.probed_stat(call.path)
 
 
+def _without_content(entry: FileEntry) -> FileEntry:
+    """A search hit's row without its bytes, once they are served or let go.
+
+    Args:
+        entry (FileEntry): the hit.
+    """
+    return replace(entry, content=None)
+
+
 class Dispatcher:
     """Route a single VFS op to its mount and keep the file cache + index
     consistent.
@@ -2297,6 +2306,18 @@ class Dispatcher:
         links = self._namespace.symlink_targets()
         policies = self._namespace.registry.policies
         result = await collect()
+        if (
+            result is not None
+            and not explicit
+            and changes.reached_since(count, (scope,))
+        ):
+            # A change under the scope landed while the mount searched (a
+            # write, a cache drop), so the answer cannot prune the walk.
+            # Ask once more, which costs one search where the walk reads
+            # every file.
+            count = changes.count
+            links = self._namespace.symlink_targets()
+            result = await collect()
         if result is None or self._namespace.try_mount_for(scope) is not mount:
             return None
 
@@ -2391,7 +2412,78 @@ class Dispatcher:
                 and candidates_current()
             )
 
+        # File hits a search named without their bytes, read together when
+        # the command reaches the first of them: the hit it asks for, then
+        # the ones after it in name order, the order a walk reads them in.
+        # The bytes of one such read are held until served, and let go when
+        # the next one starts, so at most READ_AHEAD_BYTES wait at a time.
+        unread: set[str] = set()
+        if (
+            not explicit
+            and mount.vfs.supports("read_many")
+            and mount.vfs.supports("read")
+            and not mount.caches_reads
+            and not keeps_versions(mount.write)
+            and mount.read.policy != ReadPolicy.FRESH
+        ):
+            unread = {
+                virtual
+                for virtual, entry in held.items()
+                if isinstance(entry, FileEntry)
+                and entry.content is None
+                and (
+                    entry.stat is None or entry.stat.type != FileType.DIRECTORY
+                )
+            }
+        fetched: list[str] = []
+        fetching = asyncio.Lock()
+
+        async def fetch(first: str) -> None:
+            for virtual in fetched:
+                entry = held.get(virtual)
+                if isinstance(entry, FileEntry) and entry.content is not None:
+                    held[virtual] = _without_content(entry)
+                    unread.add(virtual)
+            fetched.clear()
+            unread.discard(first)
+            rest = sorted(unread)
+            cut = next(
+                (i for i, name in enumerate(rest) if name > first), None
+            )
+            names = (
+                [first, *rest]
+                if cut is None
+                else [first, *rest[cut:], *rest[:cut]]
+            )
+            try:
+                rows = await mount.read_many(
+                    names, READ_AHEAD_BYTES, None, None
+                )
+            except FS_ERRORS + (MemoryExhausted,) as exc:
+                logger.debug("hits on %s read one by one: %s", scope, exc)
+                rows = None
+            kept = 0
+            for row in rows or ():
+                if isinstance(row, MissingPathError) or row.content is None:
+                    continue
+                entry = held.get(row.path.virtual)
+                if (
+                    not isinstance(entry, FileEntry)
+                    or entry.content is not None
+                ):
+                    continue
+                held[row.path.virtual] = replace(entry, content=row.content)
+                unread.discard(row.path.virtual)
+                fetched.append(row.path.virtual)
+                kept += 1
+            if not kept:
+                unread.clear()
+
         async def read(path: PathSpec) -> bytes | None:
+            if path.virtual in unread:
+                async with fetching:
+                    if path.virtual in unread:
+                        await fetch(path.virtual)
             entry = held.get(path.virtual)
             if entry is None or (
                 isinstance(entry, FileEntry) and entry.content is None
@@ -2400,6 +2492,9 @@ class Dispatcher:
             answer = await self._batch_hit(
                 "read", path, entry, mount, candidates_current
             )
+            if path.virtual in fetched and isinstance(entry, FileEntry):
+                fetched.remove(path.virtual)
+                held[path.virtual] = _without_content(entry)
             return answer if isinstance(answer, bytes) else None
 
         async def stat(path: PathSpec) -> FileStat | None:

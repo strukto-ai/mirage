@@ -415,8 +415,30 @@ it.each(['rg', 'grep -r'])('%s observes writes during candidate collection', asy
   }
   try {
     const result = await ws.shell(`${command} -i apple /db`)
-    expect(mount.searches).toBe(1)
+    // The writes land while the mount searches, so it is asked once more.
+    expect(mount.searches).toBe(2)
     expect(stdoutStr(result)).toBe('/db/a:apple NEW\n/db/b:apple added\n')
+    expect(result.exitCode).toBe(0)
+  } finally {
+    await ws.close()
+  }
+})
+
+it('asks the search again when a cache drop lands while it runs', async () => {
+  const mount = new IndexedRAM([hit('/db/a', 'a', 'apple\n')])
+  mount.store.files.set('/a', encode('apple\n'))
+  mount.store.files.set('/b', encode('other\n'))
+  const ws = new Workspace({ '/db': mount })
+  let dropped = false
+  mount.beforeYield = async () => {
+    if (dropped) return
+    dropped = true
+    await ws.registry.dropCaches(null)
+  }
+  try {
+    const result = await ws.shell('rg -l apple /db')
+    expect(mount.searches).toBe(2)
+    expect(stdoutStr(result)).toBe('/db/a\n')
     expect(result.exitCode).toBe(0)
   } finally {
     await ws.close()

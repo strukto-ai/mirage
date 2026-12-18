@@ -367,7 +367,9 @@ async def test_search_keeps_aged_unrelated_writes_precise(
                 await result.stderr_str(),
                 result.exit_code,
             ) == await _shell(SQLiteVFS(), CASES["rg"])
-            assert len(db.searches) == 1
+            # Past the change log's bound every path counts as changed, so
+            # the search is asked once more before the walk.
+            assert len(db.searches) == (2 if overflow else 1)
             assert bool(db.listings) is overflow
             assert set(db.reads) == (
                 set(FIXTURE["documents"]) if overflow else set()

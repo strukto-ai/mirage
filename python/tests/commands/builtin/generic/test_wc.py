@@ -1,3 +1,4 @@
+import asyncio
 from unittest.mock import ANY, patch
 
 import pytest
@@ -15,7 +16,7 @@ from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.io.types import PathRecord, materialize
 from mirage.rs import run_stream
-from mirage.types import MountMode, PathSpec
+from mirage.types import FileStat, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 
@@ -759,5 +760,42 @@ async def test_wc_c_on_a_redirected_file_counts_from_its_offset():
         assert await io.stdout_str() == (
             "168894\n21\ncat:\n16\n    21 /data/t\n168894 -\n168915 total\n"
         )
+    finally:
+        await ws.close()
+
+
+class TurnStatRAM(RAMVFS):
+    """A mount whose stat yields a turn first, counting how many run at once."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.running = 0
+        self.most = 0
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        self.running += 1
+        self.most = max(self.most, self.running)
+        try:
+            await asyncio.sleep(0)
+            return await super().stat(path)
+        finally:
+            self.running -= 1
+
+
+@pytest.mark.asyncio
+async def test_wc_asks_the_sizes_of_operands_no_batch_read_answered_together() -> (
+    None
+):
+    vfs = TurnStatRAM()
+    ws = Workspace({"/m": vfs})
+    try:
+        io = await ws.shell("wc -c /m/x /m/y /m/z")
+        assert io.exit_code == 1
+        assert await io.stderr_str() == (
+            "wc: /m/x: No such file or directory\n"
+            "wc: /m/y: No such file or directory\n"
+            "wc: /m/z: No such file or directory\n"
+        )
+        assert vfs.most == 3
     finally:
         await ws.close()

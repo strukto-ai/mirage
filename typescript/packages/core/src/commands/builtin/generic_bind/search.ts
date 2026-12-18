@@ -575,11 +575,16 @@ async function searchBatches(
   const budget = Math.min(READ_AHEAD_BYTES, memoryRoom() ?? READ_AHEAD_BYTES)
   const allowance = options.redirected ? 0 : Math.floor(budget / scopes.size)
   for (const scope of scopes.values()) {
-    const batch = await files.searchFiles(scope, options.queryFor(scope), {
+    const query = options.queryFor(scope)
+    const batch = await files.searchFiles(scope, query, {
       inline_bytes: allowance,
       prune: options.pruneScopes.has(scope.virtual) && !readsBinary,
     })
-    if (batch !== null) batches.set(scope.virtual, batch)
+    // With no literals an empty answer proves nothing: a mount that matches
+    // only literals finds none in an empty list, so the files are read as
+    // when it declines.
+    if (batch !== null && (query.texts.length > 0 || batch.paths.size > 0))
+      batches.set(scope.virtual, batch)
   }
   return batches
 }
@@ -703,6 +708,16 @@ async function searchInputs(
       rg !== null &&
       (rg.stats === true || rg.json === true || (rg.sort !== null && rg.sort !== 'none'))
     )
+  // A search no hint narrows reads every file its walk lists, unless it
+  // stops at the first match or a name rule leaves files out.
+  const readsAll =
+    !early &&
+    ('recursive' in f
+      ? f.filters.fileGlobs.length === 0 && f.filters.excludeDir.length === 0
+      : f.globs.length === 0 &&
+        f.iglobs.length === 0 &&
+        f.typeSelections.length === 0 &&
+        f.maxFilesize === null)
   const room = grep === null ? null : memoryRoom()
   const subtreeLimit =
     room !== null && room <= 32 * 1024 * 1024
@@ -777,7 +792,10 @@ async function searchInputs(
     (terms === null || terms.readsBinary || (grep !== null && !grepTree))
   )
     return inputs(stream)
-  if (terms === null && !canGroup && !fixedTree && indexOnly.size === 0) return inputs(stream)
+  if (terms === null && !canGroup && !fixedTree && indexOnly.size === 0) {
+    if (readsAll) files.readsEvery()
+    return inputs(stream)
+  }
   // Without a query the operand walk can classify directories itself.
   const probeDirs = canGroup || terms !== null || fixedTree || paths.length === 1
   const dirs =
@@ -881,8 +899,10 @@ async function searchInputs(
     return inputs(stream, undefined, pruned, refusedOperands)
 
   const dropsMark = rg !== null && rg.encoding !== 'none'
-  if (batches.size === 0 && misses === null && !lines)
+  if (batches.size === 0 && misses === null && !lines) {
+    if (readsAll) files.readsEvery()
     return inputs(stream, undefined, undefined, refusedOperands)
+  }
 
   const covered = mounts?.searchable(dirs[0]?.virtual ?? first.virtual) ?? null
   const leftOut = mounts?.unsearchable?.(dirs[0]?.virtual ?? first.virtual) ?? []

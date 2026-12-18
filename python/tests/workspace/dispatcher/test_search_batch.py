@@ -434,10 +434,35 @@ async def test_search_observes_writes_during_candidate_collection(
     mount.before_yield = change_files
     try:
         result = await ws.shell(f"{command} -i apple /db")
-        assert mount.searches == 1
+        # The writes land while the mount searches, so it is asked once more.
+        assert mount.searches == 2
         assert (
             await result.stdout_str() == "/db/a:apple NEW\n/db/b:apple added\n"
         )
+        assert result.exit_code == 0
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_asks_again_when_a_cache_drop_lands_while_it_runs() -> (
+    None
+):
+    mount = IndexedRAM([hit("/db/a", "a", b"apple\n")])
+    mount._store.files.set_many([("/a", b"apple\n"), ("/b", b"other\n")])
+    ws = Workspace({"/db": mount})
+    drops: list[None] = []
+
+    async def drop_once() -> None:
+        if not drops:
+            drops.append(None)
+            await ws.registry.drop_caches()
+
+    mount.before_yield = drop_once
+    try:
+        result = await ws.shell("rg -l apple /db")
+        assert mount.searches == 2
+        assert await result.stdout_str() == "/db/a\n"
         assert result.exit_code == 0
     finally:
         await ws.close()

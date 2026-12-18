@@ -317,12 +317,10 @@ async def test_a_glob_read_on_a_live_source_reads_nothing_ahead(cache):
     [
         (
             "grep -rc x /r/d",
-            ["00", "01"],
+            [],
             [
-                ["02"],
-                ["03", "04"],
-                ["05", "06", "07", "08"],
-                ["09", "10", "11"],
+                ["00", "01", "02", "03", "04", "05", "06", "07"],
+                ["08", "09", "10", "11"],
             ],
         ),
         ("grep -rc --include='f0[05]' x /r/d", ["00", "05"], []),
@@ -332,6 +330,9 @@ async def test_a_glob_read_on_a_live_source_reads_nothing_ahead(cache):
 async def test_a_walk_warms_ahead_only_while_it_reads_what_it_lists(
     line, reads, batches
 ):
+    # A search no hint narrows reads every file it lists, so it warms from
+    # its first file; one whose --include leaves files out warms nothing it
+    # skips.
     vfs = BatchedRAM()
     vfs._store.dirs.add("/d")
     vfs._store.files.update({f"/d/f{i:02}": b"x\n" for i in range(12)})
@@ -362,8 +363,11 @@ async def test_a_glob_read_on_a_local_mount_is_answered_from_held_batches():
     [
         (
             "grep -rc x /r/d",
-            ["00", "01"],
-            [["02", "03"], ["04", "05", "06", "07"], ["08", "09", "10", "11"]],
+            [],
+            [
+                ["00", "01", "02", "03", "04", "05", "06", "07"],
+                ["08", "09", "10", "11"],
+            ],
         ),
         ("grep -rc --include='f0[05]' x /r/d", ["00", "05"], []),
     ],
@@ -441,12 +445,10 @@ async def test_a_walk_below_a_subtree_answer_reads_ahead_into_the_next_directory
     with Workspace({"/r/": vfs}, cache=CacheConfig()) as ws:
         out = await (await ws.shell("grep -rc x /r/d")).stdout_str()
     assert out.count(":1\n") == 12
-    assert vfs.reads == ["/r/d/a/f0", "/r/d/a/f1"]
+    assert vfs.reads == []
     assert vfs.batches == [
-        [f"/r{name}" for name in names[2:3]],
-        [f"/r{name}" for name in names[3:5]],
-        [f"/r{name}" for name in names[5:9]],
-        [f"/r{name}" for name in names[9:]],
+        [f"/r{name}" for name in names[:8]],
+        [f"/r{name}" for name in names[8:]],
     ]
 
 

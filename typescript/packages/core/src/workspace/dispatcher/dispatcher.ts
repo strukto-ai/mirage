@@ -672,6 +672,11 @@ function readWindow(kwargs: OpKwargs | undefined): [number, number | null] {
   ]
 }
 
+/** A search hit's row without its bytes, once they are served or let go. */
+function withoutContent(entry: FileEntry): FileEntry {
+  return entry.stat === undefined ? { path: entry.path } : { path: entry.path, stat: entry.stat }
+}
+
 /** A read's kwargs with its range dropped: the whole file. */
 function wholeRead(kwargs: OpKwargs): OpKwargs {
   return Object.fromEntries(
@@ -1848,10 +1853,18 @@ export class Dispatcher {
     const prefix = rstripSlash(mount.prefix)
     const scope = explicit ? prefix || '/' : call.path.virtual
     const changes = this.namespace.registry.changes
-    const count = changes.count
-    const links = this.namespace.symlinkTargets()
+    let count = changes.count
+    let links = this.namespace.symlinkTargets()
     const searcher = (call.caller ?? currentCaller()).session
-    const result = (await collect()) as (FileEntry | MissingPathError)[] | null
+    let result = (await collect()) as (FileEntry | MissingPathError)[] | null
+    if (result !== null && !explicit && changes.reachedSince(count, [scope])) {
+      // A change under the scope landed while the mount searched (a write,
+      // a cache drop), so the answer cannot prune the walk. Ask once more,
+      // which costs one search where the walk reads every file.
+      count = changes.count
+      links = this.namespace.symlinkTargets()
+      result = (await collect()) as (FileEntry | MissingPathError)[] | null
+    }
     if (result === null || this.namespace.tryMountFor(scope) !== mount) return null
 
     const held = new Map<string, FileEntry | MissingPathError | null>()
@@ -1932,11 +1945,83 @@ export class Dispatcher {
       !this.batchRedirected(scope, currentCaller()) &&
       candidatesCurrent()
 
+    // File hits a search named without their bytes, read together when the
+    // command reaches the first of them: the hit it asks for, then the ones
+    // after it in name order, the order a walk reads them in. The bytes of
+    // one such read are held until served, and let go when the next one
+    // starts, so at most READ_AHEAD_BYTES wait at a time.
+    const unread = new Set<string>()
+    if (
+      !explicit &&
+      mount.vfs.supports('readMany') &&
+      mount.vfs.supports('read') &&
+      !mount.cachesReads &&
+      !keepsVersions(mount.write) &&
+      mount.read.policy !== ReadPolicy.FRESH
+    ) {
+      for (const [virtual, entry] of held) {
+        if (
+          entry !== null &&
+          !(entry instanceof MissingPathError) &&
+          entry.content === undefined &&
+          entry.stat?.type !== FileType.DIRECTORY
+        )
+          unread.add(virtual)
+      }
+    }
+    const fetched: string[] = []
+    let fetching: Promise<void> = Promise.resolve()
+    const fetch = async (first: string): Promise<void> => {
+      for (const virtual of fetched) {
+        const entry = held.get(virtual)
+        if (entry != null && !(entry instanceof MissingPathError) && entry.content !== undefined) {
+          held.set(virtual, withoutContent(entry))
+          unread.add(virtual)
+        }
+      }
+      fetched.length = 0
+      unread.delete(first)
+      const rest = [...unread].sort(compareCodePoints)
+      const cut = rest.findIndex((name) => compareCodePoints(name, first) > 0)
+      const names = cut < 0 ? [first, ...rest] : [first, ...rest.slice(cut), ...rest.slice(0, cut)]
+      let rows: (FileEntry | MissingPathError)[] | null = null
+      try {
+        rows = await mount.readMany(names, READ_AHEAD_BYTES, {})
+      } catch (err) {
+        if (!isFsError(err) && !(err instanceof MemoryExhausted)) throw err
+        logger.debug?.(`hits on ${scope} read one by one`, err)
+      }
+      let kept = 0
+      for (const row of rows ?? []) {
+        if (row instanceof MissingPathError || row.content === undefined) continue
+        const entry = held.get(row.path.virtual)
+        if (entry == null || entry instanceof MissingPathError || entry.content !== undefined)
+          continue
+        held.set(row.path.virtual, { ...withoutContent(entry), content: row.content })
+        unread.delete(row.path.virtual)
+        fetched.push(row.path.virtual)
+        kept += 1
+      }
+      if (kept === 0) unread.clear()
+    }
+
     const read = async (path: PathSpec): Promise<Uint8Array | null> => {
+      if (unread.has(path.virtual)) {
+        const turn = fetching.then(() =>
+          unread.has(path.virtual) ? fetch(path.virtual) : undefined,
+        )
+        fetching = turn.catch(() => undefined)
+        await turn
+      }
       const entry = held.get(path.virtual)
       if (entry == null || (!(entry instanceof MissingPathError) && entry.content === undefined))
         return null
       const answer = await this.batchHit('read', path, entry, mount, candidatesCurrent)
+      const at = fetched.indexOf(path.virtual)
+      if (at >= 0 && !(entry instanceof MissingPathError)) {
+        fetched.splice(at, 1)
+        held.set(path.virtual, withoutContent(entry))
+      }
       return answer instanceof Uint8Array ? answer : null
     }
 

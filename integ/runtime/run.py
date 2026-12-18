@@ -862,6 +862,7 @@ class IndexedRAMVFS(RAMVFS):
         self.search_limit = spec.get("search_limit")
         self.decline_search: str | None = spec.get("decline_search")
         self.inline_cap: int | None = spec.get("inline_cap")
+        self.answers_empty_texts: bool = spec.get("answers_empty_texts", False)
         self.asked: list[str] = []
         self.results: Counter[str] = Counter()
 
@@ -930,7 +931,7 @@ class IndexedRAMVFS(RAMVFS):
             f"search_files {scope.virtual}{mode} {'|'.join(texts) or '*'}"
         )
         if (
-            not texts
+            (not texts and not self.answers_empty_texts)
             or scope.virtual == self.decline_search
             or any(len(text) < 3 for text in texts)
         ):

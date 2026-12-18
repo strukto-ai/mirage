@@ -32,6 +32,7 @@ import { listedNames } from '../utils/files0.ts'
 import { mountsOf } from '../utils/links.ts'
 import type { MountView } from '../../../view/types.ts'
 import { chunks } from '../../../io/cooperative.ts'
+import { boundedMap } from '../../../concurrency/limiter.ts'
 import { atOffsets } from '../utils/operands.ts'
 import { formatRecords } from '../utils/output.ts'
 import { isStdin, regularInput, resolveSource, stdinStream } from '../utils/stream.ts'
@@ -331,6 +332,30 @@ async function formatMulti(
   const sized = bytesOnly && sizeOf !== undefined ? sizeOf : null
   let unsized = false
   const stdinSized = paths.some((p) => isStdin(p)) ? await stdinSize(ctx.stdin) : null
+  // Sizes taken from stats are asked together, as many as the mount takes at
+  // once, so operands no batch read answered (missing ones) cost one round.
+  const together =
+    paths[0] === undefined ? 1 : (mountsOf(ctx)?.concurrentReads?.(paths[0].virtual) ?? 1)
+  const presized =
+    sized !== null && listedFrom === null && paths.length > 1 && together > 1
+      ? await boundedMap(
+          paths,
+          (p): Promise<{ size: number | null } | { error: unknown } | null> =>
+            isStdin(p)
+              ? Promise.resolve(null)
+              : sized(p).then(
+                  (size) => ({ size }),
+                  (error: unknown) => ({ error }),
+                ),
+          together,
+        )
+      : null
+  const sizeAt = async (run: number, p: PathSpec): Promise<number | null> => {
+    const early = presized?.[run]
+    if (early == null) return sized === null ? null : sized(p)
+    if ('error' in early) throw early.error
+    return early.size
+  }
   for (const [run, p] of paths.entries()) {
     if (listedFrom !== null) {
       const refusal = listedRefusal(listedFrom, p, run)
@@ -348,9 +373,7 @@ async function formatMulti(
         ? bytesOnly
           ? await countedBySeek(ctx.stdin, mountsOf(ctx))
           : null
-        : sized === null
-          ? null
-          : await sized(p)
+        : await sizeAt(run, p)
       if (found !== null) {
         counts = { lines: found, words: 0, bytes: 0, chars: 0, maxLineLength: 0 }
         fromMount = true

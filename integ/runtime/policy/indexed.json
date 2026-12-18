@@ -332,8 +332,8 @@
             "exit": 2,
             "stdout": "/db/one/a.txt:needle\n/db/two/b.txt:needle\n",
             "stderr": "grep: /db: stopped after 2 files (walk_limit); narrow the path\n",
-            "backend_reads": {"/db/two/b.txt": 1, "/db/two/c.txt": 0},
-            "backend_counts": {"search_files": 2, "search_hits": 1, "read_tree": 1, "read": 1}
+            "backend_reads": {"/db/two/b.txt": 0, "/db/two/c.txt": 0},
+            "backend_counts": {"search_files": 2, "search_hits": 1, "read_tree": 1, "read": 0}
           }
         }
       ]
@@ -544,6 +544,33 @@
             "native_calls": ["stat /db", "search_files /db *"],
             "backend_counts": {"search_files": 1, "search_hits": 0, "read": 0}
           }
+        }
+      ]
+    },
+    {
+      "id": "literal_index_answers_a_query_without_literals",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "answers_empty_texts": true,
+            "files": {"a": "no-show\n", "b": "nothing\n", "c": "other\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "rg -l no /db",
+          "expect": {"exit": 0, "stdout": "/db/a\n/db/b\n", "stderr": ""}
+        },
+        {
+          "command": "grep -rl no /db",
+          "expect": {"exit": 0, "stdout": "/db/a\n/db/b\n", "stderr": ""}
+        },
+        {
+          "command": "rg -c no /db",
+          "expect": {"exit": 0, "stdout": "/db/a:1\n/db/b:1\n", "stderr": ""}
         }
       ]
     },
@@ -1181,9 +1208,9 @@
             "exit": 1,
             "stdout": "",
             "stderr": "",
-            "native_calls": ["stat /db", "read_tree /db", "read_many /db/c.txt"],
+            "native_calls": ["stat /db", "read_tree /db", "read_many /db/a.txt /db/b.log /db/c.txt"],
             "backend_reads": {"/patterns/empty": 1},
-            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 3}
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 1}
           }
         },
         {
@@ -1277,9 +1304,9 @@
             "exit": 1,
             "stdout": "",
             "stderr": "",
-            "native_calls": ["stat /db", "read_tree /db", "read_many /db/c.txt"],
+            "native_calls": ["stat /db", "read_tree /db", "read_many /db/a.txt /db/b.log /db/c.txt"],
             "backend_reads": {"/patterns/empty": 1},
-            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 3}
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 1}
           }
         },
         {
@@ -1330,8 +1357,8 @@
             "exit": 0,
             "stdout": "/db/a.txt\n/db/b.log\n",
             "stderr": "",
-            "backend_reads": {"/db/a.txt": 0, "/db/b.log": 1, "/db/c.txt": 0},
-            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 0, "read": 1}
+            "backend_reads": {"/db/a.txt": 0, "/db/b.log": 0, "/db/c.txt": 0},
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 0, "read_many": 1, "read": 0}
           }
         },
         {
@@ -1340,8 +1367,8 @@
             "exit": 0,
             "stdout": "/db/a.txt\n/db/b.log\n",
             "stderr": "",
-            "backend_reads": {"/db/a.txt": 0, "/db/b.log": 1, "/db/c.txt": 0},
-            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 0, "read": 1}
+            "backend_reads": {"/db/a.txt": 0, "/db/b.log": 0, "/db/c.txt": 0},
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 0, "read_many": 1, "read": 0}
           }
         },
         {
@@ -1384,7 +1411,7 @@
             "exit": 0,
             "stdout": "/db/c.txt\n",
             "stderr": "",
-            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 2}
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 0}
           }
         },
         {
@@ -1393,7 +1420,7 @@
             "exit": 0,
             "stdout": "/db/a.txt:1\n/db/b.log:1\n/db/c.txt:0\n",
             "stderr": "",
-            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 2}
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 0}
           }
         },
         {
@@ -1402,8 +1429,8 @@
             "exit": 1,
             "stdout": "",
             "stderr": "",
-            "native_calls": ["stat /db", "search_files /db -iw ne", "read_tree /db", "read_many /db/c.txt"],
-            "backend_counts": {"search_files": 1, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 2}
+            "native_calls": ["stat /db", "search_files /db -iw ne", "read_tree /db", "read_many /db/a.txt /db/b.log /db/c.txt"],
+            "backend_counts": {"search_files": 1, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 0}
           }
         },
         {
@@ -1421,7 +1448,7 @@
             "exit": 0,
             "stdout": "/db/a.txt\n/db/c.txt\n",
             "stderr": "",
-            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 2}
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 0}
           }
         },
         {
@@ -1430,7 +1457,7 @@
             "exit": 0,
             "stdout": "/db/a.txt:needle\n/db/b.log:needles\n",
             "stderr": "",
-            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 2}
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 0}
           }
         },
         {
@@ -1457,7 +1484,7 @@
             "exit": 0,
             "stdout": "/db/a.txt\n/db/b.log\n",
             "stderr": "",
-            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 2}
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 0}
           }
         },
         {
@@ -1466,7 +1493,7 @@
             "exit": 0,
             "stdout": "/db/a.txt\n/db/b.log\n",
             "stderr": "",
-            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 2}
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 0}
           }
         },
         {
@@ -1475,7 +1502,7 @@
             "exit": 0,
             "stdout": "/db/a.txt\n/db/b.log\n",
             "stderr": "",
-            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 2}
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 0}
           }
         },
         {
@@ -1484,7 +1511,7 @@
             "exit": 0,
             "stdout": "/db/a.txt\n/db/b.log\n",
             "stderr": "",
-            "backend_counts": {"search_files": 0, "read_tree": 1, "read_many": 4, "batch_files": 4, "read": 2}
+            "backend_counts": {"search_files": 0, "read_tree": 1, "read_many": 4, "batch_files": 6, "read": 0}
           }
         },
         {
@@ -1493,7 +1520,7 @@
             "exit": 0,
             "stdout": "/db/a.txt\n/db/b.log\n",
             "stderr": "",
-            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 2}
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 0}
           }
         },
         {
@@ -1502,7 +1529,7 @@
             "exit": 0,
             "stdout": "",
             "stderr": "",
-            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 2}
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 0}
           }
         },
         {
@@ -1511,7 +1538,7 @@
             "exit": 0,
             "stdout": "/db/a.txt:1\n/db/b.log:1\n/db/c.txt:0\n",
             "stderr": "",
-            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 2}
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 0}
           }
         },
         {
@@ -1520,7 +1547,7 @@
             "exit": 0,
             "stdout": "/db/a.txt:Alpha\n/db/a.txt:end\n/db/c.txt:absent\n",
             "stderr": "",
-            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 2}
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 0}
           }
         },
         {
@@ -1598,6 +1625,15 @@
             "stdout": "needleNeedle",
             "stderr": "",
             "backend_counts": {"read_many": 2, "batch_files": 2, "read": 0}
+          }
+        },
+        {
+          "command": "grep -r needle /first/nope /second/nope",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "grep: /first/nope: No such file or directory\ngrep: /second/nope: No such file or directory\n",
+            "backend_counts": {"stat": 2, "read_tree": 0}
           }
         }
       ]

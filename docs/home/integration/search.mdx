@@ -16,7 +16,8 @@ Query `/notes` once for **either** word. Yield a `FileEntry` with the mounted
 `path` of each possible match. Mirage checks and orders the results.
 
 Return `None` (`null`) before streaming if the index is stale or incomplete.
-An empty stream means no matches.
+An empty stream means no matches, except for a query with empty `texts`:
+then Mirage reads the files, as when the index declines.
 
 A search index that leaves some files out says so with `unsearchable`: the
 file names, as shell patterns such as `*.parquet`, that a miss in its answer
@@ -157,7 +158,8 @@ metadata by naming the keyword parameters.
 
 <Accordion title="Can my index answer this query?">
   - Match any literal in `texts`. Extra files are safe. Missing files hide matches.
-    Empty `texts` gives no literal restriction. A literal-only index should decline.
+    Empty `texts` gives no literal restriction. A literal-only index should decline;
+    an empty answer to such a query is read as a decline.
   - `whole_word` (`wholeWord`) allows a word index for literals with `-w` or `-x`. Otherwise `invoice`
     must also find `invoices`.
   - `ignore_case` (`ignoreCase`, `-i`) includes Unicode variants such as `ſ`
@@ -285,7 +287,8 @@ to allow 500 indexed candidates while blocking scans like `grep -rv` and
 `find`. Named files stay readable.
 
 Indexed searches inherit `walk_limit` by default. Explicit command limits
-override both settings. On overflow, `grep` and `rg` report the limit,
+override both settings: the more specific limit wins, so a limit set for
+`rg`, or for every command with `@all`, replaces `search_limit`. On overflow, `grep` and `rg` report the limit,
 keep earlier output and exit 2.
 
 ### `before_full_walk`
