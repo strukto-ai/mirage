@@ -1279,7 +1279,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4]
+        shard: [0, 1, 2, 3]
     services:
       redis:
         image: mirror.gcr.io/library/redis:7
@@ -1672,6 +1672,15 @@ jobs:
         run: |
           ./python/.venv/bin/python integ/events/cache/run.py
           pnpm -C integ exec tsx events/cache/run.ts
+
+      - name: S3 wire-conformance (real MinIO vs simworld)
+        if: ${{ !cancelled() }}
+        env:
+          S3_ENDPOINT: http://localhost:9000
+          S3_REGION: us-east-1
+          AWS_ACCESS_KEY_ID: minio
+          AWS_SECRET_ACCESS_KEY: minio123
+        run: pnpm -C integ run s3:conformance
 
       - name: Airtable pings (both hosts)
         if: ${{ !cancelled() }}
@@ -2920,6 +2929,10 @@ jobs:
         working-directory: world/typescript
         run: pnpm run selftest drive9 --fixture-root ../../integ/fixtures
 
+      - name: Assert the s3 fake
+        working-directory: world/typescript
+        run: pnpm run selftest s3 --fixture-root ../../integ/fixtures
+
       # Same reason one fake down. Listing and search are HTTP surface with no
       # client inside mirage: the `hf` CLI has no `models ls` verb and a mount
       # never calls /api/models, so no corpus case can send the request and the
@@ -3444,7 +3457,6 @@ jobs:
               "integ-shared-ts (1)"
               "integ-shared-ts (2)"
               "integ-shared-ts (3)"
-              "integ-shared-ts (4)"
             )
           fi
           if [ "$CHANGES_RUNTIME" != "tested" ] && { [ "$EVENT_NAME" != "pull_request" ] || [ "$CHANGES_RUNTIME" = "true" ]; }; then

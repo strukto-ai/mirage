@@ -63,9 +63,10 @@ export function parseRange(
     return { start: Math.max(0, size - n), end: size }
   }
   const start = Number(startRaw)
+  if (endRaw !== '' && Number(endRaw) < start) return null
   if (start >= size) return 'unsatisfiable'
   const end = endRaw === '' ? size : Math.min(Number(endRaw) + 1, size)
-  return { start, end: Math.max(start, end) }
+  return { start, end }
 }
 
 export function rangeHeaderOf(headers: Headers): string | undefined {

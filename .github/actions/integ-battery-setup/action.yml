@@ -82,30 +82,30 @@ runs:
         github-token: ${{ github.token }}
         name: ${{ inputs.typescript-build-artifact }}
         path: typescript/packages
-    - name: Start moto S3
+    - name: Start the S3 simulator
       if: inputs.services == 'all'
+      working-directory: world/typescript
       shell: bash
       run: |
-        nohup ./python/.venv/bin/moto_server -H 127.0.0.1 -p 5001 > /tmp/moto.log 2>&1 &
+        log=/tmp/s3-sim.log
+        TMPDIR=/dev/shm nohup ./node_modules/.bin/tsx src/cli.ts serve s3 \
+          --port 5121 --fixture-root ../../integ/fixtures > "$log" 2>&1 &
+        pid=$!
         for i in $(seq 1 30); do
-          curl -sf http://127.0.0.1:5001/moto-api/ > /dev/null && break
+          grep -q '^S3_URL=http://127[.]0[.]0[.]1:5121$' "$log" && break
+          kill -0 "$pid" 2>/dev/null || break
           sleep 1
         done
-        echo "S3_ENDPOINT=http://127.0.0.1:5001" >> "$GITHUB_ENV"
-        echo "S3_REGION=us-east-1" >> "$GITHUB_ENV"
-        echo "AWS_ACCESS_KEY_ID=testing" >> "$GITHUB_ENV"
-        echo "AWS_SECRET_ACCESS_KEY=testing" >> "$GITHUB_ENV"
-    # Its own moto: the fake enforces IAM, which the shared one must not.
-    - name: Start the S3 fake that refuses one key
-      if: inputs.services == 'all'
-      shell: bash
-      run: |
-        nohup ./python/.venv/bin/python integ/server/s3_denied.py --port 5002 > /tmp/s3denied.log 2>&1 &
-        for i in $(seq 1 30); do
-          grep -q "^S3_DENIED_ACCESS_KEY_ID=" /tmp/s3denied.log && break
-          sleep 1
-        done
-        grep "^S3_DENIED_" /tmp/s3denied.log >> "$GITHUB_ENV" || { cat /tmp/s3denied.log; exit 1; }
+        grep -q '^S3_URL=http://127[.]0[.]0[.]1:5121$' "$log" && kill -0 "$pid" 2>/dev/null || { cat "$log"; exit 1; }
+        cat >> "$GITHUB_ENV" <<'EOF'
+        S3_ENDPOINT=http://127.0.0.1:5121
+        S3_REGION=us-east-1
+        AWS_ACCESS_KEY_ID=testing
+        AWS_SECRET_ACCESS_KEY=testing
+        S3_DENIED_ENDPOINT=http://127.0.0.1:5121
+        S3_DENIED_BUCKET=mirage-integ-denied
+        S3_DENIED_ACCESS_KEY_ID=mirage-denied-reader
+        EOF
     - name: Start sftp server
       if: inputs.services == 'all'
       shell: bash

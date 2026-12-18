@@ -70,8 +70,9 @@ export interface ResetResponse {
 // POST /_world/faults takes them, with how many requests each has served.
 export type TenantSnapshot = {
   seeded: boolean
-  // `running` only for a clock that runs on at real speed.
-  clock: { base_ms: number; ticks: number; running?: true }
+  // `running` only for a clock that runs on at real speed, `pinned` only for
+  // one a /reset epoch started.
+  clock: { base_ms: number; ticks: number; running?: true; pinned?: true }
   counters: Record<string, number>
   faults: { plans: JsonValue[]; served: number[] }
 }
