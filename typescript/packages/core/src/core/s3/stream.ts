@@ -56,6 +56,15 @@ function total(answer: { ContentRange?: string }): number | null {
 }
 
 /**
+ * How many bytes a ranged answer says it holds (`bytes 0-29999/*` holds
+ * 30000), null for one that names no range. Mirrors Python's `_declared`.
+ */
+function declared(answer: { ContentRange?: string }): number | null {
+  const found = /^\s*bytes\s+(\d+)-(\d+)\/(?:\*|\d+)\s*$/.exec(answer.ContentRange ?? '')
+  return found === null ? null : Number(found[2]) - Number(found[1]) + 1
+}
+
+/**
  * Whether a ranged answer names the range it holds but not the object's size
  * (`bytes 0-29999/*`). Mirrors Python's `_unsized`.
  */
@@ -114,11 +123,12 @@ async function letGo(ahead: Promise<{ Body?: unknown }>, abort: AbortController)
  * removed mid-read fails the read (EIO) rather than mixing two. A ranged
  * answer that names its range but no total (`bytes 0-29999/*`) is read on from
  * where its bytes stop, a window at a time, until a range lies past the end
- * (416) or brings nothing, as a short one proves no end there; one that names
- * no range at all (no Content-Range) is read on a window at a time until one
- * comes back short; one that holds the whole object (a 200) ends the read,
- * from the byte its window asked for. A window that comes back short of a
- * known size asks for the rest, and one that brings nothing fails the read
+ * (416) or an answer brings nothing, as a short one proves no end there; one
+ * whose body falls short of the range it names fails the read (EIO). One that
+ * names no range at all (no Content-Range) is read on a window at a time until
+ * one comes back short, and one that holds the whole object (a 200) ends the
+ * read, from the byte its window asked for. A window that comes back short of
+ * a known size asks for the rest, and one that brings nothing fails the read
  * (EIO). A presigned URL carries no Range, so a browser's read stays one GET.
  * Mirrors Python's `read_stream`.
  */
@@ -181,7 +191,7 @@ export async function* readStream(
       rec.fingerprint = fingerprint
       rec.revision = revision
     }
-    const size = total(answer)
+    let size = total(answer)
     if (pinnedRevision === null && answer.ETag !== undefined) asked.IfMatch = answer.ETag
     const window = async (
       offset: number,
@@ -199,9 +209,12 @@ export async function* readStream(
     let at = 0
     let length = FIRST_WINDOW
     for (;;) {
+      // A later answer may name the size an earlier one did not.
+      size ??= total(answer)
+      const known = size
       const grown = at === 0 ? length : Math.min(length * WINDOW_GROWTH, LAST_WINDOW)
       let following = at + length
-      const more = size !== null && following < size
+      const more = known !== null && following < known
       const wholeObject = whole(answer)
       const prefetch = more && length >= PREFETCH_WINDOW && !wholeObject
       let skip = wholeObject ? at : 0
@@ -219,7 +232,7 @@ export async function* readStream(
           skip = 0
           if (prefetch && ahead === null && received * 2 >= length) {
             abortAhead = new AbortController()
-            ahead = window(following, Math.min(grown, size - following), abortAhead.signal)
+            ahead = window(following, Math.min(grown, known - following), abortAhead.signal)
             ahead.catch(() => undefined)
           }
           yield out
@@ -233,6 +246,11 @@ export async function* readStream(
         // read goes on from where its bytes stop until a range lies past the
         // end, or one brings nothing. One that names no range at all ends
         // there, as nothing says where its bytes stand.
+        const named = declared(answer)
+        // A body short of the range its answer names was cut off: ending there
+        // would drop the rest, and an append would write the object back as the
+        // part read.
+        if (named !== null && received < named) throw fsError(path, 'EIO')
         if (received !== length && !(received > 0 && unsized(answer))) break
         following = at + received
         try {

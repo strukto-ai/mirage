@@ -1562,6 +1562,16 @@ fn a_bound_where_nr_stops_growing_stops_nothing() {
 }
 
 #[test]
+fn a_bounded_program_reads_no_record_past_its_bound_while_the_host_answers() {
+    // The host's answer on the file comes before another record is read,
+    // so a long record past the bound is never read.
+    let body = format!("line 1\nline 2\n{}\nline 4\n", "x".repeat(100_000));
+    let (run, sent) = sent_run("NR<=2", &["f"], &[("f", body.as_str())]);
+    assert_eq!(run.out, "line 1\nline 2\n");
+    assert!(sent < 1024, "sent {sent} of {}", body.len());
+}
+
+#[test]
 fn a_bounded_program_reads_a_named_pipe_through() {
     // A named pipe a disk serves stats as a file of length zero: let go of
     // early, its writer would meet a closed reader where awk reads it to

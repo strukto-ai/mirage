@@ -569,6 +569,27 @@ describe('S3 cache consistency (mocked)', () => {
     }
   })
 
+  // Twin of test_s3_find_reads_a_pruning_walk_a_level_at_a_time: entering one
+  // folder lists it alone, never a sibling the walk prunes, so a match found
+  // first quits before the pruned folder is listed at all.
+  it('find reads a pruning walk a level at a time', async () => {
+    for (let n = 0; n < 500; n += 1) {
+      mock.store.set(BUCKET, `z/${String(n).padStart(3, '0')}`, ENC.encode('x'))
+    }
+    mock.store.set(BUCKET, 'a/hit', ENC.encode('h'))
+    mock.pageSize = 100
+    const ws = new Workspace({ '/s3/': new S3VFS(makeConfig()) }, { mode: MountMode.READ })
+    try {
+      const listings = mock.commandCalls(ListObjectsV2Command)
+      const io = await ws.shell('find /s3 -name z -prune -o -name hit -print -quit')
+      expect(DEC.decode(io.stdout)).toBe('/s3/a/hit\n')
+      expect(mock.commandCalls(ListObjectsV2Command) - listings).toBe(2)
+    } finally {
+      mock.pageSize = null
+      await ws.close()
+    }
+  })
+
   // Twin of test_s3_find_lists_no_pruned_folder: on a mount no limit caps,
   // find walks folder by folder, as a streamed walk of the whole tree would
   // list every object under the folder before the names past it.

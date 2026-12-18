@@ -78,8 +78,11 @@ export function findWalk(
     texts,
     ctx,
     async function* (root, options, start) {
-      // A walk -maxdepth bounds reads its own levels, not the whole tree.
-      const whole = files.answers('read_tree') && options.maxDepth == null
+      // A walk -maxdepth bounds reads its own levels, not the whole tree; one
+      // that prunes reads a level at a time, as GNU's lists each folder it
+      // enters, so it never lists a folder it prunes.
+      const prunes = treeHas(argsToTree(options), ['prune']) && options.depthFirst !== true
+      const whole = files.answers('read_tree') && options.maxDepth == null && !prunes
       const concurrentReads =
         options.maxDepth != null &&
         !follow &&

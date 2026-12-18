@@ -334,8 +334,9 @@ pub(super) struct Feed {
     /// Whether the input `advance` moved to waits to open.
     opening: bool,
     /// What the host said of input `.0` at a stop (`leaves_unread`):
-    /// whether the run may leave the rest of it unread.
-    pub(super) unread: Option<(usize, bool)>,
+    /// whether the run may leave the rest of it unread, None while its
+    /// answer is out.
+    pub(super) unread: Option<(usize, Option<bool>)>,
 }
 
 impl Feed {
@@ -445,20 +446,18 @@ impl Feed {
 
     /// Whether the rest of the input read now may go unread, the last file
     /// (`on_last_file`) the host finds a file and not a named pipe, whose
-    /// writer would meet a closed reader (`request::leaves_unread`). The
-    /// host is asked once an input, and the run waits on its answer.
-    pub(super) fn leaves_unread(&mut self, io: &mut Io) -> bool {
-        let Some(index) = self.index else {
-            return false;
-        };
+    /// writer would meet a closed reader (`request::leaves_unread`); None
+    /// while the host's answer is out. The host is asked once an input.
+    pub(super) fn leaves_unread(&mut self, io: &mut Io) -> Option<bool> {
+        let index = self.index?;
         match self.unread {
             Some((asked, unread)) if asked == index => unread,
             _ => {
                 io.push(Request::Stat {
                     path: self.inputs[index].name.clone(),
                 });
-                self.unread = Some((index, false));
-                false
+                self.unread = Some((index, None));
+                None
             }
         }
     }

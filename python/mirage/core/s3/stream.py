@@ -14,6 +14,7 @@
 
 import asyncio
 import logging
+import re
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
@@ -56,6 +57,22 @@ def _total(response: dict[str, Any]) -> int | None:
         return None
     total = spelled.rsplit("/", 1)[1]
     return int(total) if total.isdigit() else None
+
+
+def _declared(response: dict[str, Any]) -> int | None:
+    """How many bytes a ranged answer says it holds (``bytes
+    0-29999/*`` holds 30000), None for one that names no range.
+
+    Args:
+        response (dict[str, Any]): the GET's answer.
+    """
+    spelled = response.get("ContentRange")
+    if not isinstance(spelled, str):
+        return None
+    found = re.fullmatch(r"\s*bytes\s+(\d+)-(\d+)/(?:\*|\d+)\s*", spelled)
+    if found is None:
+        return None
+    return int(found[2]) - int(found[1]) + 1
 
 
 def _unsized(response: dict[str, Any]) -> bool:
@@ -117,12 +134,14 @@ async def read_stream(
     mid-read fails the read (EIO) rather than mixing two. A ranged
     answer that names its range but no total (``bytes 0-29999/*``) is
     read on from where its bytes stop, a window at a time, until a range
-    lies past the end (416) or brings nothing, as a short one proves no
-    end there; one that names no range at all (no ``Content-Range``) is
-    read on a window at a time until one comes back short; one that
-    holds the whole object (a 200) ends the read, from the byte its
-    window asked for. A window that comes back short of a known size
-    asks for the rest, and one that brings nothing fails the read (EIO).
+    lies past the end (416) or an answer brings nothing, as a short one
+    proves no end there; one whose body falls short of the range it
+    names fails the read (EIO). One that names no range at all (no
+    ``Content-Range``) is read on a window at a time until one comes
+    back short, and one that holds the whole object (a 200) ends the
+    read, from the byte its window asked for. A window that comes back
+    short of a known size asks for the rest, and one that brings nothing
+    fails the read (EIO).
 
     Args:
         accessor (S3Accessor): S3 accessor.
@@ -188,6 +207,9 @@ async def read_stream(
     ahead: asyncio.Future[dict[str, Any]] | None = None
     try:
         while True:
+            if total is None:
+                # A later answer may name the size an earlier one did not.
+                total = _total(response)
             grown = size if at == 0 else min(size * WINDOW_GROWTH, LAST_WINDOW)
             following = at + size
             more = total is not None and following < total
@@ -224,6 +246,12 @@ async def read_stream(
                 # until a range lies past the end, or one brings nothing. One
                 # that names no range at all ends there, as nothing says
                 # where its bytes stand.
+                declared = _declared(response)
+                if declared is not None and received < declared:
+                    # A body short of the range its answer names was cut
+                    # off: ending there would drop the rest, and an append
+                    # would write the object back as the part read.
+                    raise fs_error(virtual, FsCondition.EIO)
                 if received != size and not (received and _unsized(response)):
                     break
                 following = at + received

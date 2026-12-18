@@ -411,11 +411,18 @@ async def find_generic(
         and not find_eval.tree_has_prune(expression)
         and not find_eval.tree_has_empty(expression)
     )
+    # A walk that prunes reads a level at a time, as GNU's lists each
+    # folder it enters: a whole subtree read would list the folders it
+    # prunes, which it never opens.
+    prunes = find_eval.tree_has_prune(expression) and not args.depth_first
     shared = (
         None
         if batch
         else tree_walk(
-            read_tree, readdir, stat, whole and args.maxdepth is None
+            read_tree,
+            readdir,
+            stat,
+            whole and args.maxdepth is None and not prunes,
         )
     )
     streams = walk_tree is not None and _streams(

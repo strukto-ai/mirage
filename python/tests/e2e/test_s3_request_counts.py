@@ -463,6 +463,27 @@ async def test_s3_redirected_reads_take_the_length_the_object_has_now():
             await ws.close()
 
 
+# A walk that prunes reads a level at a time: entering one folder lists it
+# alone, never a sibling the walk prunes, so a match found first quits
+# before the pruned folder is listed at all.
+@pytest.mark.asyncio
+async def test_s3_find_reads_a_pruning_walk_a_level_at_a_time():
+    objects = {f"z/{n:03d}": b"x" for n in range(500)}
+    objects["a/hit"] = b"h"
+    session = MultiBucketSession({"bucket": objects})
+    session._client.page_size = 100
+    with _counted(session) as counts:
+        ws = Workspace({"/s3": (_s3_vfs(), MountMode.READ)})
+        try:
+            io = await ws.shell(
+                "find /s3 -name z -prune -o -name hit -print -quit"
+            )
+            assert await io.stdout_str() == "/s3/a/hit\n"
+            assert counts["list"] == 2
+        finally:
+            await ws.close()
+
+
 # A pruned folder is never listed: on a mount no limit caps, find walks
 # folder by folder, as a streamed walk of the whole tree would list every
 # object under the folder before the names past it.

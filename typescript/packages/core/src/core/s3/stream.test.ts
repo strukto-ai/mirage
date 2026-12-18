@@ -125,7 +125,9 @@ const SPEC = new PathSpec({ vfsPath: 'k.txt', virtual: '/s3/k.txt', directory: '
  * sends the whole object, `caps` the most bytes one ranged answer holds,
  * `knowsTotal` whether an answer names the object's size or `*`, and
  * `emptyPastEnd` whether a range past the end gets an empty answer rather than
- * 416, as HTTP lets a server do all four. Mirrors Python's RangedStore.
+ * 416, as HTTP lets a server do all four, and `emptyFrom` the request from
+ * which an answer still names its range but brings none of it, as a cut
+ * transfer does. Mirrors Python's RangedStore.
  */
 class RangedStore {
   readonly asked: Record<string, unknown>[] = []
@@ -135,6 +137,8 @@ class RangedStore {
   caps: number | null = null
   knowsTotal = true
   emptyPastEnd = false
+  emptyFrom: number | null = null
+  totalFrom: number | null = null
   constructor(
     readonly data: Uint8Array,
     public etag = '"e1"',
@@ -176,15 +180,20 @@ class RangedStore {
       this.data.byteLength - 1,
       this.caps === null ? Infinity : first + this.caps - 1,
     )
+    const cut = this.emptyFrom !== null && this.asked.length > this.emptyFrom
     return Promise.resolve({
-      Body: this.body(this.data.subarray(first, last + 1)),
+      Body: this.body(cut ? new Uint8Array(0) : this.data.subarray(first, last + 1)),
       ETag: this.etag,
       ...(this.namesTotal
         ? {
-            ContentRange: `bytes ${String(first)}-${String(last)}/${this.knowsTotal ? String(this.data.byteLength) : '*'}`,
+            ContentRange: `bytes ${String(first)}-${String(last)}/${this.totalNamed() ? String(this.data.byteLength) : '*'}`,
           }
         : {}),
     })
+  }
+
+  private totalNamed(): boolean {
+    return this.knowsTotal || (this.totalFrom !== null && this.asked.length > this.totalFrom)
   }
 
   private body(bytes: Uint8Array): AsyncIterable<Uint8Array> {
@@ -304,6 +313,32 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
     store.emptyPastEnd = true
     expect(await materialize(readStream(sdkAccessor(store), SPEC))).toEqual(data)
     expect(windows(store)).toEqual(['bytes=0-65535', 'bytes=30000-95535'])
+  })
+
+  // Twin of test_a_size_a_later_answer_names_reads_on_to_it: a later answer may
+  // name the size an earlier one left as `*`, and the read takes it from there.
+  it('reads on to a size a later answer names', async () => {
+    const data = new Uint8Array(90_000).map((_, i) => i % 250)
+    const store = new RangedStore(data)
+    store.caps = 30_000
+    store.knowsTotal = false
+    store.totalFrom = 1
+    expect(await materialize(readStream(sdkAccessor(store), SPEC))).toEqual(data)
+    expect(windows(store)).toEqual(['bytes=0-65535', 'bytes=30000-95535', 'bytes=60000-89999'])
+  })
+
+  // Twin of test_an_answer_that_brings_none_of_its_range_fails: an answer that
+  // names a range but brings none of it was cut off, so the read fails rather
+  // than ending there, as an append would write the object back as the part
+  // read so far.
+  it('fails the read where an answer brings none of its range', async () => {
+    const store = new RangedStore(new Uint8Array(60_000).map((_, i) => i % 250))
+    store.caps = 30_000
+    store.knowsTotal = false
+    store.emptyFrom = 1
+    await expect(materialize(readStream(sdkAccessor(store), SPEC))).rejects.toMatchObject({
+      code: 'EIO',
+    })
   })
 
   it('asks one window for a reader that stops early', async () => {
