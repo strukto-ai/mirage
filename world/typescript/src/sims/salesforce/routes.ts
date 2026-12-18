@@ -159,7 +159,8 @@ function save(ctx: Ctx): Reply {
   for (const [key, value] of Object.entries(input)) {
     const c = schema.find((c) => c.name === key)
     if (!c && customField(key)) {
-      custom[key] = value
+      const existing = Object.keys(custom).find((k) => k.toLowerCase() === key.toLowerCase())
+      custom[existing ?? key] = value
       continue
     }
     if (!c || readOnly.has(key))

@@ -122,7 +122,7 @@ export class HuggingFace implements Connector {
   readonly #revision: string
   readonly #timeoutMs: number
   readonly #headers: Record<string, string>
-  readonly #commits = new Map<string, Promise<string>>()
+  readonly #commits = new Map<string, { sha: Promise<string>; signal: AbortSignal }>()
 
   constructor(
     options: { endpoint?: string; revision?: string; token?: string; timeoutMs?: number } = {},
@@ -157,15 +157,22 @@ export class HuggingFace implements Connector {
     return sha
   }
 
-  private commit(repo: string, signal: AbortSignal): Promise<string> {
-    let sha = this.#commits.get(repo)
-    if (!sha) {
-      sha = this.resolve(repo, signal).catch((error: unknown) => {
-        this.#commits.delete(repo)
-        throw error
-      })
-      this.#commits.set(repo, sha)
+  private async commit(repo: string, signal: AbortSignal): Promise<string> {
+    const cached = this.#commits.get(repo)
+    if (cached) {
+      try {
+        return await cached.sha
+      } catch (error) {
+        if (!cached.signal.aborted) throw error
+        signal.throwIfAborted()
+        return this.commit(repo, signal)
+      }
     }
+    const sha = this.resolve(repo, signal).catch((error: unknown) => {
+      this.#commits.delete(repo)
+      throw error
+    })
+    this.#commits.set(repo, { sha, signal })
     return sha
   }
 

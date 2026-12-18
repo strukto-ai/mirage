@@ -18,6 +18,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { mock } from 'node:test'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { RunSnapshot } from '../engine/types.ts'
@@ -305,6 +306,41 @@ async function accountControls(root: string): Promise<void> {
     check('the account view survives reset', (await ops.state.get('files')).length === 1)
   } finally {
     await world.stop()
+  }
+}
+
+async function hubConcurrentReads(): Promise<void> {
+  let lookups = 0
+  await using server = createServer((req, res) => {
+    if (req.url?.includes('/revision/')) {
+      lookups++
+      if (lookups === 1) res.write('{')
+      else res.end(JSON.stringify({ sha: 'b'.repeat(40) }))
+    } else res.end(JSON.stringify([{ type: 'directory', path: 'test' }]))
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  ok(address && typeof address !== 'string')
+  const hub = new HuggingFace({ endpoint: 'http://127.0.0.1:' + String(address.port) })
+  const controller = new AbortController()
+  const clock = mock.method(AbortSignal, 'timeout', () => controller.signal, { times: 1 })
+  try {
+    const waiting = once(server, 'request')
+    const first = rejects(hub.keys('team/bench'), { name: /^(Timeout|Abort)Error$/ })
+    await waiting
+    const second = hub.keys('team/bench')
+    controller.abort(new DOMException('First deadline', 'TimeoutError'))
+    await first
+    const names = await second
+    await hub.keys('team/bench')
+    check(
+      'a later Hub reader retries a timed-out lookup and pins the result',
+      names.join() === 'test' && lookups === 2,
+    )
+  } finally {
+    clock.mock.restore()
+    server.closeAllConnections()
   }
 }
 
@@ -685,6 +721,7 @@ async function tasks(): Promise<void> {
     await datasets(root)
     await hubDataset()
     await hubDeadline()
+    await hubConcurrentReads()
     await s3Dataset()
     await removeResponses(root)
 

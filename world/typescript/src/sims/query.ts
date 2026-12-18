@@ -75,6 +75,7 @@ function testValue(op: string, raw: string): (value: JsonValue) => boolean {
     const start = expected.startsWith('%'),
       end = expected.endsWith('%')
     return (value) => {
+      if (value === null) return false
       const v = String(value).toLowerCase()
       if (start && end) return v.includes(pattern)
       if (start) return v.endsWith(pattern)
@@ -136,13 +137,16 @@ export function filterRows<T>(
   if (sort) {
     const direction = order?.[2]?.toLowerCase() === 'desc' ? -1 : 1
     const compare = new Intl.Collator('en', { numeric: true })
-    results.sort(
-      (a, b) =>
-        direction *
-        (typeof a.sort === 'number' && typeof b.sort === 'number'
+    results.sort((a, b) => {
+      if (a.sort === b.sort) return 0
+      if (a.sort === null) return -1
+      if (b.sort === null) return 1
+      const order =
+        typeof a.sort === 'number' && typeof b.sort === 'number'
           ? a.sort - b.sort
-          : compare.compare(String(a.sort), String(b.sort))),
-    )
+          : compare.compare(String(a.sort), String(b.sort))
+      return direction * order
+    })
   }
   return results.map((r) => r.item)
 }
