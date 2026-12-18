@@ -14,7 +14,12 @@
 
 import { shellVoice } from '../../../../shell/voice.ts'
 import type { RedirectGuard, RedirectResult } from '../../../../context/session_context.ts'
-import { callerSignal, pinHead, setProgramInvocation } from '../../../../context/session_context.ts'
+import {
+  callerSignal,
+  currentCaller,
+  pinHead,
+  setProgramInvocation,
+} from '../../../../context/session_context.ts'
 import { enoent, isAborting, isEisdir, isMissingPath, strerrorOf } from '../../../../errors/fs.ts'
 import { SyncModeNotImplementedError } from '../../../../machine/sync/errors.ts'
 import { PipeInput, share, SharedInput } from '../../../../io/async_line_iterator.ts'
@@ -175,6 +180,10 @@ export async function handleExecCommand(
     (answer.shadowed ? 'command ' : '') +
     shellJoin(ran)
   clearTraps(session)
+  // CMD replaces a forked shell, so its process is CMD's from here on: a
+  // signal that ends CMD ends it.
+  const runner = currentCaller().process
+  if (runner !== null && runner.record.parent !== null) runner.oneCommand = true
   const run = (): Promise<IOResult> =>
     executeFn(line, {
       sessionId: session.sessionId,

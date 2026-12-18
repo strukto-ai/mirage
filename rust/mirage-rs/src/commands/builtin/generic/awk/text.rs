@@ -6,7 +6,10 @@ use foldhash::fast::RandomState;
 use crate::commands::builtin::utils::number::is_blank;
 use crate::constants::MAX_HELD;
 use crate::utils::regex::Step;
-use crate::utils::regex::parse::Dialect;
+use crate::utils::regex::parse::{
+    BAD_CLASS, BAD_COLLATION, BAD_INTERVAL, BAD_RANGE, COLON_CLASS, Dialect, INVALID_PATTERN,
+    INVALID_PRECEDING, TOO_BIG, UNMATCHED_BRACE, UNMATCHED_BRACKET, UNMATCHED_OPEN,
+};
 use crate::utils::regex::posix::{Options, Posix};
 
 use super::buffer::Buffer;
@@ -91,6 +94,29 @@ pub(super) fn split_assignment(operand: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     (operand[eq] == b'=').then(|| (operand[..eq].to_vec(), unescape(&operand[eq + 1..])))
 }
 
+/// How mawk 1.3.4's refusal of an expression starts; where it was refused
+/// (`line N:`, or `run time error:` and where the run stood) is the
+/// caller's to add.
+pub(super) const COMPILE_FAILED: &[u8] = b"regular expression compile failed";
+
+/// mawk 1.3.4's reason for refusing `pattern`, from the engine's. mawk
+/// takes a few of what the engine refuses (an unmatched `)`, a trailing
+/// `\`) literally; those take the nearest reason it does give.
+fn refusal(pattern: &[u8], error: &str) -> &'static str {
+    match error {
+        UNMATCHED_OPEN => "missing ')'",
+        UNMATCHED_BRACKET | INVALID_PATTERN | BAD_CLASS | COLON_CLASS | BAD_COLLATION
+        | BAD_RANGE => "bad class -- [], [^] or [",
+        BAD_INTERVAL | UNMATCHED_BRACE | TOO_BIG => "bad interval expression",
+        INVALID_PRECEDING if pattern.windows(2).any(|pair| matches!(pair, b"^*" | b"^+")) => {
+            "syntax error ^* or ^+"
+        }
+        _ => "missing operand",
+    }
+}
+
+/// Compile an awk regular expression; a refusal reads as mawk 1.3.4's
+/// does, its reason and then the expression on a line of its own.
 pub(super) fn compile_ere(pattern: &[u8]) -> Result<Posix, Vec<u8>> {
     let options = Options {
         extended: true,
@@ -100,11 +126,13 @@ pub(super) fn compile_ere(pattern: &[u8]) -> Result<Posix, Vec<u8>> {
         multiline: false,
         word: false,
     };
-    Posix::compile(pattern, &options).map_err(|_| {
+    Posix::compile(pattern, &options).map_err(|error| {
         [
-            b"awk: syntax error in regular expression ".as_slice(),
+            COMPILE_FAILED,
+            b" (",
+            refusal(pattern, error).as_bytes(),
+            b")\n",
             pattern,
-            b" at source line 1",
         ]
         .concat()
     })

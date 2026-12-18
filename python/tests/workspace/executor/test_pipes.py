@@ -22,11 +22,13 @@ from mirage.commands.spec.types import CommandSpec
 from mirage.context import current_caller
 from mirage.execution.job import JobTable
 from mirage.io import IOResult
+from mirage.io.errors import LineEnded
 from mirage.io.types import materialize
 from mirage.machine.constants import stop_signal
 from mirage.policy import CommandResultContext
 from mirage.shell.console import Channel, JobConsole
 from mirage.shell.console.pipe import PipeConsole
+from mirage.shell.errors import PipeClosed
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
@@ -295,6 +297,91 @@ async def test_the_last_stage_s_stderr_waits_for_no_reader_downstream():
         )
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("group", "said"),
+    [
+        ('yes; seq 3 | cat; echo "st=$?" >&2', "st=141\n"),
+        (
+            'yes; bash -c \'seq 3 | cat; echo "st=$?" >&2\'; echo "o=$?" >&2',
+            "st=141\no=0\n",
+        ),
+        (
+            'yes; ( seq 3 | cat; echo "st=$?" >&2 ); echo "o=$?" >&2',
+            "st=141\no=0\n",
+        ),
+        ('yes; seq 3 | echo hi; echo "st=$?" >&2', "st=141\n"),
+        ('yes; seq 3 | true; echo "st=$?" >&2', "st=0\n"),
+        (
+            "trap '' PIPE; yes 2>/dev/null; seq 3 | cat; echo \"st=$?\" >&2",
+            "cat: write error: Broken pipe\nst=1\n",
+        ),
+    ],
+)
+async def test_a_pipeline_whose_reader_left_ends_alone(group, said):
+    # The last stage writes to the shell's own stdout, so once its reader
+    # has left (yes died of it first) the stage dies of SIGPIPE, or fails
+    # its write with PIPE ignored, and the shell goes on (bash 5.2.37 on
+    # debian:stable-slim).
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell(
+            f'{{ {group}; }} | head -n1 >/dev/null; echo "${{PIPESTATUS[*]}}"'
+        )
+        assert (await io.stdout_str(), await io.stderr_str()) == (
+            "0 0\n",
+            said,
+        )
+    finally:
+        await ws.close()
+
+
+class _LeftBeforeTaking(JobConsole):
+    """Where a pipeline writes, its reader gone before it takes a write."""
+
+    def __init__(self, refusal: PipeClosed) -> None:
+        super().__init__()
+        self.refusal = refusal
+
+    async def emit(self, channel: Channel, data: bytes) -> None:
+        if channel == Channel.STDOUT:
+            raise self.refusal
+        await super().emit(channel, data)
+
+
+@pytest.mark.asyncio
+async def test_a_reader_that_left_drops_what_the_last_stage_wrote():
+    # The last stage wrote before the pipeline's reader left, which drops
+    # it as a kernel pipe drops what its reader never read: the pipeline
+    # ends with the stage's own status and its shell goes on. A line that
+    # ended beneath the write ends the pipeline with it.
+    async def execute_node(nd, _session, _stdin, _call_stack=None, **kwargs):
+        return (
+            b"x",
+            IOResult(exit_code=0),
+            ExecutionNode(command=nd.text, exit_code=0),
+        )
+
+    stdout, io, _ = await handle_pipe(
+        execute_node,
+        [FakeNode("a"), FakeNode("b")],
+        [False],
+        EvaluationContext(SessionState(session_id="t")),
+        None,
+        sink=_LeftBeforeTaking(PipeClosed()),
+    )
+    assert (stdout, io.exit_code) == (None, 0)
+    with pytest.raises(LineEnded):
+        await handle_pipe(
+            execute_node,
+            [FakeNode("a"), FakeNode("b")],
+            [False],
+            EvaluationContext(SessionState(session_id="t")),
+            None,
+            sink=_LeftBeforeTaking(LineEnded()),
+        )
 
 
 SEQ_FAILS = "seq: write error: Broken pipe\n"

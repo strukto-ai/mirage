@@ -24,6 +24,7 @@ import {
   type RedirectRunner,
   redirectRunnerFor,
   redirectSyntaxFor,
+  runsInPlace,
   setProgramInvocation,
   setCurrentEvaluation,
   setRedirectPaths,
@@ -39,7 +40,7 @@ import { applyBarrier, BarrierPolicy } from '../../shell/barrier.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import { CallStack } from '../../shell/call_stack.ts'
 import { Channel, type JobConsole } from '../../shell/console/index.ts'
-import { SIGPIPE_STATUS } from '../../shell/constants.ts'
+import { SIGPIPE, SIGPIPE_STATUS } from '../../shell/constants.ts'
 import { ArithError, ExitSignal, PipeClosed, ReadonlyVariableError } from '../../shell/errors.ts'
 import {
   commandRedirects,
@@ -1422,6 +1423,10 @@ async function executeNodeBody(
       const broken = brokenPipe(expanded.words, session, program)
       if (broken === null) {
         if (!program) throw err
+        // The signal ends the process the program runs as, when it is the
+        // shell's own (`xargs`'s child, `exec`).
+        const runner = currentCaller().process
+        if (runner !== null && runsInPlace(runner, session, node)) runner.programSignaled(SIGPIPE)
         return [
           null,
           new IOResult({ exitCode: SIGPIPE_STATUS }),

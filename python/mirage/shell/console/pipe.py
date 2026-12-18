@@ -42,10 +42,12 @@ class PipeConsole(JobConsole):
             write, to hold a paused job.
         errors (JobConsole | None): where stderr that is not piped goes.
         ordered (bool): the last stage's, whose stdout reaches the
-            shell's own fd as bash writes it there directly: stderr waits
-            until the stdout written before it has been handed on, so the
-            two keep their order where they meet (``{ a | b; } 2>&1``),
-            never until a reader downstream asks for more.
+            shell's own fd (``errors``) as bash writes it there directly:
+            stderr waits until the stdout written before it has been
+            handed on, so the two keep their order where they meet
+            (``{ a | b; } 2>&1``), never until a reader downstream asks
+            for more; and once that fd's reader has left, a write of
+            stdout is refused, as bash's is.
     """
 
     def __init__(
@@ -61,10 +63,18 @@ class PipeConsole(JobConsole):
         self._pipe = BytePipe(buffer_bytes, gate, shell=True)
         self._errors = errors
         self._ordered = ordered
+        self._shell_fd = errors if ordered else None
         self._held = 0
 
     async def emit(self, channel: Channel, data: bytes) -> None:
         if channel == Channel.STDOUT or self._pipe_stderr:
+            fd = (
+                self._shell_fd.pipe_for(Channel.STDOUT)
+                if self._shell_fd is not None and channel == Channel.STDOUT
+                else None
+            )
+            if fd is not None and fd.closed_reader:
+                self._pipe.close_reader()
             await self._pipe.write(data)
             return
         if (
@@ -102,11 +112,6 @@ class PipeConsole(JobConsole):
     @property
     def closed_reader(self) -> bool:
         return self._pipe.closed_reader
-
-    @property
-    def refused(self) -> bool:
-        """Whether a write met the pipe after its reader left."""
-        return self._pipe.refused
 
     async def reader_gone(self) -> None:
         await self._pipe.reader_gone()

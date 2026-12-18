@@ -22,7 +22,7 @@ use crate::{Stream, StreamError, constants::DRAIN_STEPS, parse_config};
 
 use self::compile::compile;
 use self::parser::parse;
-use self::text::unescape;
+use self::text::{compile_ere, unescape};
 use self::vm::{Machine, Setup};
 
 #[derive(Deserialize)]
@@ -87,6 +87,20 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             .filter_map(|item| pair(item))
             .collect(),
     };
+    // mawk compiles a separator `-v` or `-F` sets before the program
+    // runs, and refuses a bad one as at its line 0; one byte is literal.
+    let separators = setup
+        .assignments
+        .iter()
+        .filter(|(name, _)| matches!(name.as_slice(), b"FS" | b"RS"))
+        .map(|(_, value)| value)
+        .chain(&setup.fs);
+    for separator in separators.filter(|separator| separator.len() > 1) {
+        if let Err(why) = compile_ere(separator) {
+            let message = [b"awk: line 0: ".as_slice(), &why, b"\n"].concat();
+            return Ok(Box::new(Awk::Refused(message)));
+        }
+    }
     Ok(Box::new(Awk::Running(Box::new(Machine::new(
         compile(&program),
         setup,

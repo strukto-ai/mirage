@@ -13,7 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-from collections.abc import Awaitable, Callable
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable
 from functools import partial
 from typing import Any
 
@@ -27,6 +28,7 @@ from mirage.execution.job import JobWaits
 from mirage.execution.process.handle import ProcessHandle
 from mirage.execution.process.table import ProcessTable
 from mirage.io import IOResult
+from mirage.io.errors import LineEnded
 from mirage.io.pipe import CAPACITY
 from mirage.io.stream import (
     async_chain,
@@ -42,6 +44,7 @@ from mirage.shell.console.pipe import PipeConsole
 from mirage.shell.console.types import Channel
 from mirage.shell.constants import (
     FD_STDIN,
+    SIGPIPE,
     SIGPIPE_STATUS,
 )
 from mirage.shell.descriptors import Recorder
@@ -112,6 +115,8 @@ from mirage.workspace.node.program import (
 from mirage.workspace.session import SessionState
 from mirage.workspace.types import ExecutionNode
 
+logger = logging.getLogger(__name__)
+
 
 def _shell_stage(cmd: TSNodeLike, session: SessionState) -> bool:
     """Whether a stage is one shell bash runs as the stage itself: a
@@ -123,6 +128,25 @@ def _shell_stage(cmd: TSNodeLike, session: SessionState) -> bool:
         session (SessionState): the shell running the pipeline.
     """
     return cmd.type == NT.SUBSHELL or nested_shell(cmd, session)
+
+
+async def _relay(sink: JobConsole, last: AsyncIterator[bytes]) -> None:
+    """Pass the last stage's output on to the shell's own fd. What the
+    stage wrote before that fd's reader left is lost with it, as a
+    kernel pipe's unread bytes are, and the relay ends there: the stage
+    meets the closed pipe at its next write (``PipeConsole``), never its
+    shell.
+
+    Args:
+        sink (JobConsole): where the pipeline writes.
+        last (AsyncIterator[bytes]): the last stage's output.
+    """
+    try:
+        await pump(sink, Channel.STDOUT, last)
+    except LineEnded:
+        raise
+    except PipeClosed:
+        logger.debug("pipeline: its reader left before taking its output")
 
 
 def _stage_writers(
@@ -415,9 +439,7 @@ async def handle_pipe(
             job.set_stages([stage for stage in stages if stage is not None])
         last = pipes[-1].stream()
         output_task = asyncio.create_task(
-            materialize(last)
-            if sink is None
-            else pump(sink, Channel.STDOUT, last)
+            materialize(last) if sink is None else _relay(sink, last)
         )
         await asyncio.gather(
             output_task,
@@ -704,6 +726,7 @@ async def handle_subshell(
     all_stdout: list[Any] = []
     merged_io = IOResult()
     last_exec = ExecutionNode(command="()", exit_code=0)
+    died = False
     bound = fd0_binding(session)
     i = 0
     while i < len(body):
@@ -851,6 +874,7 @@ async def handle_subshell(
             break
         except PipeClosed:
             # The subshell's own write met a closed pipe: SIGPIPE ends it.
+            died = True
             merged_io, last_exec = await _subshell_ended(
                 ExitSignal(SIGPIPE_STATUS),
                 recorder,
@@ -884,6 +908,14 @@ async def handle_subshell(
         )
         merged_io.exit_code = cleanup.exit_code
         last_exec = ExecutionNode(command="()", exit_code=cleanup.exit_code)
+    process = current_caller().process
+    if (
+        died
+        and process is not None
+        and process.record.pid == session.process_id
+    ):
+        # Its process died of it, once its EXIT action ran.
+        process.program_signaled(SIGPIPE)
     if len(all_stdout) == 1:
         return all_stdout[0], merged_io, last_exec
     combined = async_chain(all_stdout) if all_stdout else None

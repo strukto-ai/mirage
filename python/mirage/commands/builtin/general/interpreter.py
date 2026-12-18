@@ -199,22 +199,12 @@ class Relay(JobConsole):
         super().__init__()
         self._output = output
         self._errors = errors
-        self._refused = False
-
-    @property
-    def refused(self) -> bool:
-        """Whether a stdout write met the output after its reader left."""
-        return self._refused
 
     async def emit(self, channel: Channel, data: bytes) -> None:
         if channel != Channel.STDOUT:
             await self._errors(data)
             return
-        try:
-            await self._output(data)
-        except PipeClosed:
-            self._refused = True
-            raise
+        await self._output(data)
 
 
 def line_output(

@@ -537,6 +537,29 @@ describe('-exec streams its children output', () => {
     ).toEqual(['/d/a\n0 0\n/d/a\n/d/b\n', "find: 'sh' terminated by signal 13\n".repeat(2), 0])
   })
 
+  it.each([
+    [
+      'trap "" PIPE; echo second; exit 141',
+      'bash: line 1: echo: write error: Broken pipe\nreached-c\n',
+    ],
+    ['echo second; echo after-b >&2', "find: 'bash' terminated by signal 13\nreached-c\n"],
+    ['seq 100000', 'reached-c\n'],
+    ['exec seq 100000', "find: 'bash' terminated by signal 13\nreached-c\n"],
+  ])('reports a signal only for a run that died of it: %s', async (run, stderr) => {
+    // A run dies of SIGPIPE when its own write meets the closed pipe, or the
+    // program it execs does; one that handled the write, or exits 141 because
+    // a program it ran died, failed with that status, and says nothing more.
+    // The first run is cut short as its reader leaves, so the second starts
+    // with that reader gone (findutils 4.10 and bash 5.2.37 on
+    // debian:stable-slim). Mirrors Python's
+    // test_exec_reports_a_signal_only_for_a_run_that_died_of_it.
+    expect(
+      await lines(
+        `touch /d/c; b='${run}'; find /d/a /d/b /d/c -exec bash -c "case \\\${1##*/} in a) yes | head -c 1000000;; b) $b;; c) echo reached-c >&2;; esac" bash {} \\; | head -n1; echo "\${PIPESTATUS[*]}"`,
+      ),
+    ).toEqual(['y\n0 0\n', stderr, 0])
+  })
+
   it('keeps the stderr of a child a reader stopped', async () => {
     // A child the reader stopped still says what it wrote to stderr, as GNU's
     // child writes it straight to find's stderr.

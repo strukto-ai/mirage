@@ -37,6 +37,7 @@ from mirage.context.session_context import (
     RedirectResult,
     RedirectRun,
     redirect_syntax_for,
+    runs_in_place,
 )
 from mirage.execution.context import new_line_id
 from mirage.execution.line.handle import LineHandle
@@ -52,6 +53,7 @@ from mirage.shell.bytes import encode_text
 from mirage.shell.call_stack import CallStack
 from mirage.shell.console import Channel, JobConsole
 from mirage.shell.constants import (
+    SIGPIPE,
     SIGPIPE_STATUS,
 )
 from mirage.shell.errors import ArithError, ExitSignal, ReadonlyVariableError
@@ -1614,6 +1616,11 @@ async def _execute_node_body(
             if broken is None:
                 if not program:
                     raise
+                # The signal ends the process the program runs as, when
+                # it is the shell's own (``xargs``'s child, ``exec``).
+                runner = current_caller().process
+                if runner is not None and runs_in_place(runner, session, node):
+                    runner.program_signaled(SIGPIPE)
                 return (
                     None,
                     IOResult(exit_code=SIGPIPE_STATUS),

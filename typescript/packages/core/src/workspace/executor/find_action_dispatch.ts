@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { EXEC_PLACEHOLDER } from '../../commands/builtin/constants.ts'
-import { lineOutput, type Relay } from '../../commands/builtin/general/interpreter.ts'
+import { lineOutput } from '../../commands/builtin/general/interpreter.ts'
 import {
   compilePrintf,
   renderPrintf,
@@ -54,7 +54,7 @@ import { encodeText } from '../../shell/bytes.ts'
 import { Channel } from '../../shell/console/types.ts'
 import type { JobConsole } from '../../shell/console/index.ts'
 import { PipeConsole } from '../../shell/console/pipe.ts'
-import { SIGPIPE, SIGPIPE_STATUS } from '../../shell/constants.ts'
+import { SIGPIPE_STATUS } from '../../shell/constants.ts'
 import { shellJoin } from '../../shell/join.ts'
 import { type FileStat, FileType, PathSpec } from '../../types.ts'
 import { mergeSignals } from '../../utils/abort.ts'
@@ -71,7 +71,6 @@ import { brokenPipe } from './broken_pipe.ts'
 import { EXEC_BYTES, STANDARD_WIDTH, UNUSED_BYTES } from './builtins/constants.ts'
 import { environmentBytes } from './builtins/shared.ts'
 import { forkCommand } from './fork.ts'
-import { ignoredSignals } from './traps.ts'
 import { SHELL_ONLY_BUILTINS } from '../lookup/constants.ts'
 import { lookupAll } from '../lookup/lookup.ts'
 import { onPath } from '../lookup/search.ts'
@@ -266,12 +265,10 @@ export async function okAnswer(stdin: SharedStdin | null, kept: Uint8Array[]): P
  * waits for it. `stdin` is find's own input, one cursor shared by every
  * child, or none at all for an `-ok` run, and `where` is `-execdir`'s
  * directory as printed, which the run enters first; null runs where find
- * does. Answers the run, and what find says of it once its output has
- * ended: GNU's `find: 'cmd' terminated by signal 13` for a run a write
- * into the pipe its reader left ended; nothing for any other end, nor with
- * SIGPIPE ignored, where the run said its own failure. A run that exits
- * 141 on its own has failed, as any other status says. Mirrors Python's
- * _run_exec.
+ * does. Answers the run. One its write into the pipe its reader left
+ * ended says so as any signal's end does; with SIGPIPE ignored the run says
+ * its own failure, and one that exits 141 on its own has failed, as any
+ * other status says. Mirrors Python's _run_exec.
  */
 async function runExec(
   executeFn: ExecuteFn,
@@ -296,7 +293,7 @@ async function runExec(
   // runs to its end at once, and a write ends it as SIGPIPE would, or fails
   // as its program says with SIGPIPE ignored.
   closed = false,
-): Promise<[IOResult, () => Uint8Array]> {
+): Promise<IOResult> {
   // GNU substitutes the matches into the words and only then hands them
   // to execvp, so the head looked up is the substituted one: `-exec {}
   // \;` runs each match itself.
@@ -309,7 +306,7 @@ async function runExec(
       exitCode: 1,
       stderr: encodeText(`find: ${quoteArg(head, utf8)}: ${answer.failure}\n`),
     })
-    return [failure, () => new Uint8Array()]
+    return failure
   }
   // The file PATH found runs by its path, as execvp runs it.
   const ran = answer.file === null ? words : [ranFile(answer.file), ...words.slice(1)]
@@ -376,10 +373,6 @@ async function runExec(
     }
     return ran
   }
-  const ignoring = session !== null && ignoredSignals(session).has(SIGPIPE)
-  const killed = encodeText(
-    `find: ${quoteArg(head, utf8)} terminated by signal ${String(SIGPIPE)}\n`,
-  )
   if (closed) {
     const pipe = new PipeConsole()
     pipe.closeReader()
@@ -387,27 +380,11 @@ async function runExec(
     const said = concat([await pipe.snapshot(Channel.STDERR), await materialize(ran.stderr)])
     ran.stderr = said.byteLength > 0 ? said : null
     ran.stdout = null
-    const died = !ignoring && pipe.refused && ran.exitCode === SIGPIPE_STATUS
-    return [ran, () => (died ? killed : new Uint8Array())]
+    return ran
   }
-  const relays: Relay[] = []
-  const [stdout, io] = lineOutput(
-    (relay, stop) => {
-      relays.push(relay)
-      return runIn(relay, stop)
-    },
-    0,
-    sink,
-    null,
-    false,
-  )
+  const [stdout, io] = lineOutput(runIn, 0, sink, null, false)
   io.stdout = stdout
-  const death = (): Uint8Array => {
-    const refused = relays.some((relay) => relay.refused)
-    if (ignoring || !refused || io.exitCode !== SIGPIPE_STATUS) return new Uint8Array()
-    return killed
-  }
-  return [io, death]
+  return io
 }
 
 /** Where a row's chain takes up once the `-delete` at `place` has failed:
@@ -1014,7 +991,7 @@ export async function applyFindActions(
     // What find printed goes out before the run starts, as GNU's flushes its
     // output before a fork.
     yield* flushed()
-    const [run, death] = await runExec(
+    const run = await runExec(
       executeFn,
       session,
       registry,
@@ -1034,7 +1011,6 @@ export async function applyFindActions(
     try {
       yield* ran(run)
     } finally {
-      if (left) put(Channel.STDERR, death())
       // A batch the reader cut short died of SIGPIPE, which fails find as
       // any failing batch does.
       failed ||= run.exitCode !== 0
@@ -1136,7 +1112,7 @@ export async function applyFindActions(
             whole = false
             break
           }
-          const [run, death] = await runExec(
+          const run = await runExec(
             executeFn,
             session,
             registry,
@@ -1154,7 +1130,6 @@ export async function applyFindActions(
             left,
           )
           yield* ran(run)
-          if (left) put(Channel.STDERR, death())
           if (run.exitCode !== 0) {
             whole = false
             break

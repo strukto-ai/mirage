@@ -997,9 +997,9 @@ async function unrunnable(
  * A command whose write meets the pipe after xargs's reader left dies of
  * SIGPIPE, as GNU's child does; where the shell ignores SIGPIPE (`trap ''
  * PIPE`) its write fails instead, and it says so and ends as that program
- * does (`brokenPipe`). A status of 141 is taken for that death only where
- * the pipe refused a write: one that exits 141 on its own has failed, as any
- * other status says. Answers whether the command died of SIGPIPE.
+ * does (`brokenPipe`). A program that dies of it as the command's own process
+ * says so on that process (`forkCommand`); a status of 141 is no more than a
+ * status. Answers whether the command died of SIGPIPE.
  */
 async function drainChild(
   child: Promise<IOResult>,
@@ -1021,8 +1021,7 @@ async function drainChild(
     output.stderr = await pipe.snapshot(Channel.STDERR)
     output.exitCode = io === undefined ? SIGPIPE_STATUS : io.exitCode
   }
-  broke = pipe.closedReader && (broke || (output.exitCode === SIGPIPE_STATUS && pipe.refused))
-  if (!broke) return false
+  if (!(broke && pipe.closedReader)) return false
   const broken = brokenPipe(words, session)
   if (broken !== null) {
     const [said, status] = broken

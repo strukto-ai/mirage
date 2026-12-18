@@ -286,10 +286,11 @@ fn exit_and_errors() {
         (syntax.err.as_str(), syntax.status),
         ("awk: syntax error at '}': expected an expression\n", 2)
     );
+    // A bracket holds its own `/`, so `/[/` runs to the end of the line.
     let regex = run_with("/[/", &[], "a\n", &[]);
     assert_eq!(
         regex.err,
-        "awk: syntax error in regular expression [ at source line 1\n"
+        "awk: line 1: runaway regular expression /[/ ...\n"
     );
     // mawk 1.3.4 names the line a string or expression opened on, and its
     // first ten bytes as typed.
@@ -1497,8 +1498,9 @@ fn a_bound_reads_on_where_what_runs_before_it_shows_something() {
 #[test]
 fn a_program_that_sets_fs_or_rs_past_begin_reads_on() {
     // FS and RS split and read the records after the one that sets them,
-    // and a bad one fails the run there, so a run reads on past its last
-    // print as awk does; set in BEGIN they bind every record alike.
+    // so a run that sets one past BEGIN reads on past its last print as
+    // awk does, and a bad one fails the run where it is set; set in BEGIN
+    // they bind every record alike.
     let body = numbered(1_000);
     let files = [("f", body.as_str())];
     for program in [
@@ -1510,12 +1512,16 @@ fn a_program_that_sets_fs_or_rs_past_begin_reads_on() {
             (run.out.as_str(), run.err.as_str(), run.status),
             (
                 "",
-                "awk: syntax error in regular expression [a at source line 1\n",
+                "awk: run time error: regular expression compile failed \
+                 (bad class -- [], [^] or [)\n[a\n\tFILENAME=\"f\" FNR=2 NR=2\n",
                 2
             ),
             "{program}"
         );
     }
+    let (run, sent) = sent_run("NR==2{FS=\",\"} NR<=2", &["f"], &files);
+    assert_eq!(run.out, "line 1\nline 2\n");
+    assert!(sent >= body.len(), "sent {sent} of {}", body.len());
     let (run, sent) = sent_run("BEGIN{FS=\",\"} NR<=2", &["f"], &files);
     assert_eq!(run.out, "line 1\nline 2\n");
     assert!(sent < 1024, "sent {sent} of {}", body.len());
@@ -1523,20 +1529,23 @@ fn a_program_that_sets_fs_or_rs_past_begin_reads_on() {
 
 #[test]
 fn a_bound_reads_on_where_a_field_before_it_may_fail() {
-    // A field or NF splits the record by FS, and an FS an operand set to a
-    // bad regex fails the run at the first split: one read before the
-    // bound runs on the records past it, so the run reads on to there.
+    // A field or NF splits the record by FS: one read before the bound
+    // runs on the records past it, so the run reads on to there. An FS an
+    // operand sets to a bad regex fails the run as the operand is reached,
+    // before a record is read, as mawk's does.
     let body = numbered(1_000);
     let files = [("f", body.as_str())];
-    let (run, _) = sent_run("(NR<=2 || $1) && NR<=2 {}", &["FS=[a", "f"], &files);
+    let (run, sent) = sent_run("(NR<=2 || $1) && NR<=2 {}", &["FS=[a", "f"], &files);
     assert_eq!(
         (run.out.as_str(), run.err.as_str(), run.status),
         (
             "",
-            "awk: syntax error in regular expression [a at source line 1\n",
+            "awk: run time error: regular expression compile failed \
+             (bad class -- [], [^] or [)\n[a\n\tFILENAME=\"\" FNR=0 NR=0\n",
             2
         )
     );
+    assert_eq!(sent, 0);
     for program in ["$1 == \"line\" && NR<=2", "NF && NR<=2"] {
         let (run, sent) = sent_run(program, &["f"], &files);
         assert_eq!(run.out, "line 1\nline 2\n", "{program}");
@@ -1546,6 +1555,201 @@ fn a_bound_reads_on_where_a_field_before_it_may_fail() {
             body.len()
         );
     }
+}
+
+/// mawk 1.3.4's refusal of an expression the run met, standing before
+/// any record.
+fn refused_at_start(bad: &str, why: &str) -> String {
+    format!(
+        "awk: run time error: regular expression compile failed ({why})\n{bad}\n\
+         \tFILENAME=\"\" FNR=0 NR=0\n"
+    )
+}
+
+const BAD_CLASS: &str = "bad class -- [], [^] or [";
+
+#[test]
+fn a_bad_separator_fails_as_it_is_set() {
+    // mawk 1.3.4 compiles FS and RS as they are set, so a bad one ends the
+    // run there, split by or not, and a later good one does not help; one
+    // byte is literal (pinned on debian:stable-slim).
+    for (program, operands, err) in [
+        (
+            "BEGIN{FS=\"[a\"; print \"x\"}",
+            &[][..],
+            refused_at_start("[a", BAD_CLASS),
+        ),
+        (
+            "BEGIN{RS=\"(a\"; print \"x\"}",
+            &[],
+            refused_at_start("(a", "missing ')'"),
+        ),
+        (
+            "BEGIN{FS=\"+a\"; FS=\",\"; print \"x\"}",
+            &[],
+            refused_at_start("+a", "missing operand"),
+        ),
+        (
+            "BEGIN{FS=\"^*\"; print \"x\"}",
+            &[],
+            refused_at_start("^*", "syntax error ^* or ^+"),
+        ),
+        (
+            "BEGIN{FS=\"a{2,1}\"; print \"x\"}",
+            &[],
+            refused_at_start("a{2,1}", "bad interval expression"),
+        ),
+        (
+            "END{print NR}",
+            &["FS=[a"],
+            refused_at_start("[a", BAD_CLASS),
+        ),
+    ] {
+        let run = run_with(program, operands, "", &[]);
+        assert_eq!(
+            (run.out.as_str(), run.err.as_str(), run.status),
+            ("", err.as_str(), 2),
+            "{program}"
+        );
+    }
+    let read = run_with(
+        "BEGIN{getline FS < \"sep\"; print \"after\"}",
+        &[],
+        "",
+        &[("sep", "(a\n")],
+    );
+    assert_eq!(
+        (read.out.as_str(), read.err.as_str(), read.status),
+        ("", refused_at_start("(a", "missing ')'").as_str(), 2)
+    );
+    for (fs, want) in [("(", "a\n"), ("[", "a(b\n"), ("\\", "a(b\n")] {
+        let run = run_with(
+            &format!("BEGIN{{FS=\"{}\"}} {{print $1}}", fs.replace('\\', "\\\\")),
+            &[],
+            "a(b\n",
+            &[],
+        );
+        assert_eq!(
+            (run.out.as_str(), run.err.as_str(), run.status),
+            (want, "", 0),
+            "{fs}"
+        );
+    }
+}
+
+#[test]
+fn a_bad_separator_on_the_command_line_is_refused_before_begin() {
+    // `-F` and `-v` set FS and RS before the program runs, and mawk
+    // refuses a bad one as at its line 0 (it crashes on a bad `-v RS`,
+    // which this refuses alike).
+    let want = format!("awk: line 0: regular expression compile failed ({BAD_CLASS})\n[a\n");
+    for config in [
+        json!({"program": "BEGIN{print \"begin\"}", "fs": "[a"}),
+        json!({"program": "BEGIN{print \"begin\"}", "assignments": ["FS=[a"]}),
+        json!({"program": "BEGIN{print \"begin\"}", "assignments": ["RS=[a"]}),
+    ] {
+        let run = run_config(config.clone(), "", &[]);
+        assert_eq!(
+            (run.out.as_str(), run.err.as_str(), run.status),
+            ("", want.as_str(), 2),
+            "{config}"
+        );
+    }
+    let run = run_config(json!({"program": "{print $1}", "fs": "("}), "a(b\n", &[]);
+    assert_eq!((run.out.as_str(), run.status), ("a\n", 0));
+}
+
+#[test]
+fn a_constant_regex_is_refused_before_the_program_runs() {
+    // mawk compiles a regex literal, and a string constant where a regex
+    // goes, as it reads the program, so a bad one is refused on the line
+    // it is on before BEGIN runs (pinned on debian:stable-slim).
+    let refused = |line: usize, bad: &str, why: &str| {
+        format!("awk: line {line}: regular expression compile failed ({why})\n{bad}\n")
+    };
+    let missing = "missing ')'";
+    for (program, err) in [
+        (
+            "BEGIN{print \"x\"}\n{if ($0 ~ \"(a\") print}",
+            refused(2, "(a", missing),
+        ),
+        (
+            "BEGIN{print \"x\"}\n{n = split($0, a, \"(a\")}",
+            refused(2, "(a", missing),
+        ),
+        (
+            "BEGIN{print \"x\"}\n{s = $0; sub(\"(a\", \"x\", s)}",
+            refused(2, "(a", missing),
+        ),
+        (
+            "BEGIN{print \"x\"}\n{print match($0,\n\"(a\")}",
+            refused(3, "(a", missing),
+        ),
+        (
+            "BEGIN{print \"x\"}\n{if ($0 ~ (\"(a\")) print}",
+            refused(2, "(a", missing),
+        ),
+        ("BEGIN { print \"x\" }\n\n/(a/", refused(3, "(a", missing)),
+        ("{if ($0 ~ \"[\") print}", refused(1, "[", BAD_CLASS)),
+        ("{gsub(\"*\", \"x\")}", refused(1, "*", "missing operand")),
+    ] {
+        let run = run_with(program, &[], "q\n", &[]);
+        assert_eq!(
+            (run.out.as_str(), run.err.as_str(), run.status),
+            ("", err.as_str(), 2),
+            "{program}"
+        );
+    }
+    // split's one-byte separator is literal, and neither a concatenation
+    // nor a string left of `~` is a constant regex.
+    for (program, want) in [
+        ("BEGIN{print split(\"a(b\", parts, \"(\")}", "2\n"),
+        ("BEGIN{print (\"(a\" ~ \"a\")}", "1\n"),
+        ("BEGIN{exit} {if ($0 ~ \"(\" \"a\") print}", ""),
+    ] {
+        assert_eq!(run(program, "q\n"), want, "{program}");
+    }
+}
+
+#[test]
+fn a_bracket_holds_its_own_slash() {
+    // mawk 1.3.4 reads a regex literal on past a `/` inside a bracket
+    // expression, where `]` just after `[` or `[^` is a member and a class
+    // holds its own `]`; a bracket left open runs to the end of the line.
+    for (program, want) in [
+        ("/[/]/", "/\n"),
+        ("/[]/]/", "/\n]\n"),
+        ("/[^]/]/", "x\n"),
+        ("/[[:alpha:]/]/", "x\n/\n"),
+    ] {
+        assert_eq!(run(program, "x\n/\n]\n"), want, "{program}");
+    }
+    let run = run_with("/a[/\n/", &[], "x\n", &[]);
+    assert_eq!(
+        (run.err.as_str(), run.status),
+        ("awk: line 1: runaway regular expression /a[/ ...\n", 2)
+    );
+}
+
+#[test]
+fn a_bad_dynamic_regex_names_where_the_run_stood() {
+    // A regex built at run time is compiled where it is used, and mawk's
+    // refusal names the file and the records read so far.
+    let run = run_with(
+        "{x = \"(a\"; if ($0 ~ x) print}",
+        &["f"],
+        "",
+        &[("f", "q\nr\n")],
+    );
+    assert_eq!(
+        (run.out.as_str(), run.err.as_str(), run.status),
+        (
+            "",
+            "awk: run time error: regular expression compile failed (missing ')')\n\
+             (a\n\tFILENAME=\"f\" FNR=1 NR=1\n",
+            2
+        )
+    );
 }
 
 #[test]

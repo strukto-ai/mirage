@@ -14,12 +14,13 @@ pub(super) enum Kind {
     Op,
 }
 
-/// One token: its kind and its text, a string's or an expression's with
-/// the escapes the lexer reads already applied.
+/// One token: its kind, its text, a string's or an expression's with the
+/// escapes the lexer reads already applied, and the line it starts on.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Token {
     pub(super) kind: Kind,
     pub(super) text: Vec<u8>,
+    pub(super) line: usize,
 }
 
 const KEYWORDS: [&[u8]; 20] = [
@@ -91,6 +92,11 @@ struct Lexer<'a> {
     src: &'a [u8],
     pos: usize,
     tokens: Vec<Token>,
+    /// Where the token being read starts, and the line of `counted`, up
+    /// to which the newlines are counted.
+    start: usize,
+    counted: usize,
+    line: usize,
 }
 
 impl Lexer<'_> {
@@ -138,9 +144,16 @@ impl Lexer<'_> {
     }
 
     fn push(&mut self, kind: Kind, text: &[u8]) {
+        let start = self.start.max(self.counted);
+        self.line += self.src[self.counted..start]
+            .iter()
+            .filter(|&&c| c == b'\n')
+            .count();
+        self.counted = start;
         self.tokens.push(Token {
             kind,
             text: text.to_vec(),
+            line: self.line,
         });
     }
 
@@ -180,16 +193,50 @@ impl Lexer<'_> {
         Err(self.runaway(start, b"string constant"))
     }
 
+    /// An expression ends at the first `/` outside a bracket expression,
+    /// so `/[/]/` is one, as mawk 1.3.4 reads it: a `]` just after `[` or
+    /// `[^` is a member, and a class (`[:alpha:]`) holds its own `]`.
     fn ere(&mut self) -> Result<(), Vec<u8>> {
         let start = self.pos;
         self.pos += 1;
         let mut out = Vec::new();
+        let mut bracket = false;
         while let Some(c) = self.at(self.pos) {
             match c {
-                b'/' => {
+                b'/' if !bracket => {
                     self.pos += 1;
                     self.push(Kind::Ere, &out);
                     return Ok(());
+                }
+                b'[' if !bracket => {
+                    bracket = true;
+                    let open = self.pos;
+                    self.pos += 1;
+                    if self.at(self.pos) == Some(b'^') {
+                        self.pos += 1;
+                    }
+                    if self.at(self.pos) == Some(b']') {
+                        self.pos += 1;
+                    }
+                    out.extend_from_slice(&self.src[open..self.pos]);
+                }
+                b'[' if matches!(self.at(self.pos + 1), Some(b':' | b'.' | b'=')) => {
+                    let close = [self.src[self.pos + 1], b']'];
+                    let line_end = self.src[self.pos..]
+                        .iter()
+                        .position(|&c| c == b'\n')
+                        .map_or(self.src.len(), |at| self.pos + at);
+                    let end = self.src[self.pos + 2..line_end]
+                        .windows(2)
+                        .position(|pair| pair == close)
+                        .map_or(self.pos + 1, |at| self.pos + 2 + at + 2);
+                    out.extend_from_slice(&self.src[self.pos..end]);
+                    self.pos = end;
+                }
+                b']' if bracket => {
+                    bracket = false;
+                    out.push(c);
+                    self.pos += 1;
                 }
                 b'\n' => return Err(self.runaway(start, b"regular expression")),
                 // `\/` collapses and a backslash-newline joins two lines;
@@ -237,11 +284,7 @@ impl Lexer<'_> {
                 self.pos = save;
             }
         }
-        let text = self.src[start..self.pos].to_vec();
-        self.tokens.push(Token {
-            kind: Kind::Number,
-            text,
-        });
+        self.push(Kind::Number, &self.src[start..self.pos]);
     }
 
     fn word(&mut self) {
@@ -291,6 +334,7 @@ impl Lexer<'_> {
 
     fn run(mut self) -> Result<Vec<Token>, Vec<u8>> {
         while let Some(c) = self.at(self.pos) {
+            self.start = self.pos;
             match c {
                 b'\\' if self.at(self.pos + 1) == Some(b'\n') => self.pos += 2,
                 b' ' | b'\t' | b'\r' => self.pos += 1,
@@ -314,6 +358,7 @@ impl Lexer<'_> {
                 _ => self.operator()?,
             }
         }
+        self.start = self.pos;
         self.push(Kind::Eof, b"");
         Ok(self.tokens)
     }
@@ -326,6 +371,9 @@ pub(super) fn tokenize(src: &[u8]) -> Result<Vec<Token>, Vec<u8>> {
         src,
         pos: 0,
         tokens: Vec::new(),
+        start: 0,
+        counted: 0,
+        line: 1,
     }
     .run()
 }

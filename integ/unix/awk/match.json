@@ -242,7 +242,7 @@
       "expect": {
         "exit": 2,
         "stdout": "",
-        "stderr": "awk: syntax error in regular expression (a at source line 1\n"
+        "stderr": "awk: line 1: regular expression compile failed (missing ')')\n(a\n"
       }
     },
     {

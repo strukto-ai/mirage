@@ -84,6 +84,22 @@ async def test_stderr_goes_on_to_the_console_it_is_given():
 
 
 @pytest.mark.asyncio
+async def test_the_last_stage_write_is_refused_once_the_shells_reader_left():
+    # The last stage writes to the shell's own fd, as bash's does, so a
+    # write after that fd's reader left is refused, which ends the stage;
+    # a stage before it writes to a pipe of its own, which still takes it.
+    shell = PipeConsole()
+    shell.close_reader()
+    last = PipeConsole(errors=shell, ordered=True)
+    with pytest.raises(PipeClosed):
+        await last.emit(Channel.STDOUT, b"x")
+    assert last.closed_reader
+    before = PipeConsole(errors=shell)
+    await asyncio.wait_for(before.emit(Channel.STDOUT, b"x"), 1)
+    assert not before.closed_reader
+
+
+@pytest.mark.asyncio
 async def test_stderr_it_keeps_counts_against_the_memory_budget():
     with pytest.raises(MemoryExhausted):
         await run_with_memory(MemoryBudget(8, lambda: 0), _emit_stderr())

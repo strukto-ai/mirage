@@ -13,7 +13,8 @@ use super::io::{
 use super::parser::{Cmp, GetlineKind, RedirKind};
 use super::text::no_memory;
 use super::text::{
-    IndexSearch, Regexes, SplitScan, StringWork, Substitution, View, split_assignment, substr,
+    COMPILE_FAILED, IndexSearch, Regexes, SplitScan, StringWork, Substitution, View,
+    split_assignment, substr,
 };
 use super::value::{
     NumberScan, Text, Value, compare_numbers, default_number, string, strnum, to_int,
@@ -1400,7 +1401,10 @@ impl Machine {
     /// End the run on a fatal error: what was printed stays, and files
     /// are written out, but no pipe's command runs (mawk's exit flushes
     /// its buffers and nothing else).
-    fn salvage(&mut self, message: Vec<u8>) {
+    fn salvage(&mut self, mut message: Vec<u8>) {
+        if message.starts_with(COMPILE_FAILED) {
+            message = self.run_time_error(&message);
+        }
         self.io.requests.clear();
         self.io.diagnose(message);
         self.status = 2;
@@ -1411,6 +1415,22 @@ impl Machine {
         }
         self.io.release();
         self.done = true;
+    }
+
+    /// mawk 1.3.4's report of an error the run met: the error, then the
+    /// file and the record counts it stood at.
+    fn run_time_error(&self, error: &[u8]) -> Vec<u8> {
+        [
+            b"awk: run time error: ".as_slice(),
+            error,
+            b"\n\tFILENAME=\"",
+            &self.special_text(FILENAME),
+            b"\" FNR=",
+            &default_number(self.fnr),
+            b" NR=",
+            &default_number(self.nr),
+        ]
+        .concat()
     }
 
     fn wait(&mut self, stage: u8) -> Step {
@@ -1533,6 +1553,14 @@ impl Machine {
             _ => {
                 if let Some(slot) = self.slot(var) {
                     slot.scalar = Some(value);
+                }
+                // mawk compiles a separator as it is set, so a bad one
+                // fails there, read or not; one byte is literal.
+                if let Var::Global(index @ (FS | RS)) = var {
+                    let separator = self.special_text(index);
+                    if separator.len() > 1 {
+                        self.regexes.get(&separator)?;
+                    }
                 }
             }
         }
@@ -1705,7 +1733,9 @@ impl Machine {
             }
             Op::Load(Var::Nr) => self.stack.push(Value::Num(self.nr)),
             Op::Load(Var::Fnr) => self.stack.push(Value::Num(self.fnr)),
-            Op::Store(var @ (Var::Global(_) | Var::Local(_))) if len > 0 => {
+            Op::Store(var @ (Var::Global(_) | Var::Local(_)))
+                if len > 0 && !matches!(var, Var::Global(FS | RS)) =>
+            {
                 let value = self.stack[len - 1].clone();
                 if let Some(slot) = self.slot(var) {
                     slot.scalar = Some(value);

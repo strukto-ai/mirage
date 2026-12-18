@@ -20,7 +20,12 @@ from operator import itemgetter
 from typing import Any
 
 from mirage.commands.builtin.utils.paths import followed_target
-from mirage.context import pin_head, reset_caller, set_program_invocation
+from mirage.context import (
+    current_caller,
+    pin_head,
+    reset_caller,
+    set_program_invocation,
+)
 from mirage.context.session_context import RedirectGuard, RedirectResult
 from mirage.errors.fs import is_aborting, strerror_of
 from mirage.io import IOResult
@@ -203,6 +208,11 @@ async def handle_exec_command(
         words = (ran_file(answer.file), *words[1:])
     line = ("command " if answer.shadowed else "") + shell_join(words)
     clear_traps(session)
+    # CMD replaces a forked shell, so its process is CMD's from here on:
+    # a signal that ends CMD ends it.
+    runner = current_caller().process
+    if runner is not None and runner.record.parent is not None:
+        runner.one_command = True
     token = set_program_invocation(
         session, f"{shell_voice()}exec: {head}", "not found"
     )

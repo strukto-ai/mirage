@@ -189,8 +189,6 @@ export function runOutput(
 
 /** A console that hands each chunk a line writes on as it comes. */
 export class Relay extends JobConsole {
-  private refusedWrite = false
-
   constructor(
     private readonly output: OutputFn,
     private readonly errors: OutputFn,
@@ -198,22 +196,12 @@ export class Relay extends JobConsole {
     super()
   }
 
-  /** Whether a stdout write met the output after its reader left. */
-  get refused(): boolean {
-    return this.refusedWrite
-  }
-
   override async emit(channel: Channel, data: Uint8Array): Promise<void> {
     if (channel !== Channel.STDOUT) {
       await this.errors(data)
       return
     }
-    try {
-      await this.output(data)
-    } catch (error) {
-      if (error instanceof PipeClosed) this.refusedWrite = true
-      throw error
-    }
+    await this.output(data)
   }
 }
 

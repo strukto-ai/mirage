@@ -17,7 +17,6 @@ import logging
 from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
-    Callable,
 )
 from contextlib import aclosing
 from dataclasses import dataclass, replace
@@ -25,7 +24,7 @@ from datetime import tzinfo
 
 from mirage.commands.builtin.constants import EXEC_PLACEHOLDER
 from mirage.commands.builtin.find_printf import compile_printf, render_printf
-from mirage.commands.builtin.general.interpreter import Relay, line_output
+from mirage.commands.builtin.general.interpreter import line_output
 from mirage.commands.builtin.types import (
     ExecAction,
     FindAction,
@@ -74,7 +73,7 @@ from mirage.shell.bytes import encode_text
 from mirage.shell.console import JobConsole
 from mirage.shell.console.pipe import PipeConsole
 from mirage.shell.console.types import Channel
-from mirage.shell.constants import SIGPIPE, SIGPIPE_STATUS
+from mirage.shell.constants import SIGPIPE_STATUS
 from mirage.shell.join import shell_join
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.path import resolve_path
@@ -91,7 +90,6 @@ from mirage.workspace.executor.builtins.constants import (
 )
 from mirage.workspace.executor.builtins.shared import environment_bytes
 from mirage.workspace.executor.fork import fork_command
-from mirage.workspace.executor.traps import ignored_signals
 from mirage.workspace.expand.types import ExecuteFn
 from mirage.workspace.files import Files, reader_of
 from mirage.workspace.lookup.constants import SHELL_ONLY_BUILTINS
@@ -349,7 +347,7 @@ async def _run_exec(
     sink: JobConsole | None = None,
     processes: ProcessTable | None = None,
     closed: bool = False,
-) -> tuple[IOResult, Callable[[], bytes]]:
+) -> IOResult:
     """Start one ``-exec`` invocation, its output passed on as the child
     writes it (``line_output``).
 
@@ -394,12 +392,10 @@ async def _run_exec(
             SIGPIPE ignored.
 
     Returns:
-        tuple[IOResult, Callable[[], bytes]]: the run, and what find says
-        of it once its output has ended: GNU's ``find: 'cmd' terminated
-        by signal 13`` for a run a write into the pipe its reader left
-        ended; nothing for any other end, nor with SIGPIPE ignored,
-        where the run said its own failure. A run that exits 141 on its
-        own has failed, as any other status says.
+        IOResult: the run. One its write into the pipe its reader left
+        ended says so as any signal's end does; with SIGPIPE ignored the
+        run says its own failure, and one that exits 141 on its own has
+        failed, as any other status says.
     """
     # GNU substitutes the matches into the words and only then hands
     # them to execvp, so the head looked up is the substituted one:
@@ -417,7 +413,7 @@ async def _run_exec(
                 f"find: {quote_arg(head, utf8)}: {answer.failure}\n"
             ),
         )
-        return failure, lambda: b""
+        return failure
     shadowed = answer.shadowed
     if answer.file is not None:
         # The file PATH found runs by its path, as execvp runs it.
@@ -490,10 +486,6 @@ async def _run_exec(
             )
         return io
 
-    ignoring = session is not None and SIGPIPE in ignored_signals(session)
-    killed = encode_text(
-        f"find: {quote_arg(head, utf8)} terminated by signal {SIGPIPE}\n"
-    )
     if closed:
         pipe = PipeConsole()
         pipe.close_reader()
@@ -501,24 +493,10 @@ async def _run_exec(
         said = await pipe.snapshot(Channel.STDERR)
         io.stderr = said + await materialize(io.stderr) or None
         io.stdout = None
-        died = not ignoring and pipe.refused and io.exit_code == SIGPIPE_STATUS
-        return io, lambda: killed if died else b""
-    relays: list[Relay] = []
-
-    async def relayed(relay: Relay) -> IOResult:
-        relays.append(relay)
-        return await run(relay)
-
-    stdout, io = line_output(relayed, sink=sink, stops=False)
+        return io
+    stdout, io = line_output(run, sink=sink, stops=False)
     io.stdout = stdout
-
-    def death() -> bytes:
-        refused = any(relay.refused for relay in relays)
-        if ignoring or not refused or io.exit_code != SIGPIPE_STATUS:
-            return b""
-        return killed
-
-    return io, death
+    return io
 
 
 def _past_failure(
@@ -1278,7 +1256,7 @@ async def _apply_find_actions(
         async with aclosing(flushed()) as rows:
             async for chunk in rows:
                 yield chunk
-        run, death = await _run_exec(
+        run = await _run_exec(
             execute_fn,
             session,
             session_id,
@@ -1300,8 +1278,6 @@ async def _apply_find_actions(
                 async for chunk in output:
                     yield chunk
         finally:
-            if left:
-                put(Channel.STDERR, death())
             # A batch the reader cut short died of SIGPIPE, which fails
             # find as any failing batch does.
             failed = failed or run.exit_code != 0
@@ -1408,7 +1384,7 @@ async def _apply_find_actions(
                             yield chunk
                     if action.ask and not await ok_answer(once, kept):
                         break
-                    run, death = await _run_exec(
+                    run = await _run_exec(
                         execute_fn,
                         session,
                         session_id,
@@ -1428,8 +1404,6 @@ async def _apply_find_actions(
                     async with aclosing(ran(run)) as output:
                         async for chunk in output:
                             yield chunk
-                    if left:
-                        put(Channel.STDERR, death())
                     if run.exit_code != 0:
                         break
                 elif _reads_stat(action):

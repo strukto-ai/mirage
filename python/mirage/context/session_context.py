@@ -49,7 +49,8 @@ from mirage.rs.document import from_units, units
 from mirage.rs.policy import visibility_matcher
 from mirage.shell.console import JobConsole
 from mirage.shell.descriptors import FileDescription
-from mirage.shell.types import Redirect
+from mirage.shell.helpers import ends_line
+from mirage.shell.types import Redirect, TSNodeLike
 from mirage.shell.voice import shell_voice, use_voice
 from mirage.types import (
     Limit,
@@ -1128,6 +1129,39 @@ def is_program_invocation(session: SessionState) -> bool:
             return True
         parent = parent.parent
     return False
+
+
+def runs_in_place(
+    shell: ProcessHandle, session: SessionState, node: TSNodeLike | None
+) -> bool:
+    """Whether the program a shell runs now runs as the shell's own
+    process, as bash execs it in the shell's place: the one command the
+    process was started for (``ProcessHandle.take``), or the last a
+    forked shell runs (``ends_line``). A line's own process is its
+    session's ``$$``, which each of its lines takes in turn, so it stays
+    the shell; and only the shell's own input runs its last command in
+    place, not a line ``eval``, ``source`` or a trap runs, each of which
+    names its own parse, nor a shell with an action of its own for EXIT
+    or a signal, which it still has to run.
+
+    Args:
+        shell (ProcessHandle): the process the shell runs as.
+        session (SessionState): the shell.
+        node (TSNodeLike | None): the program's command.
+    """
+    return shell.one_command or (
+        node is not None
+        and shell.record.parent is not None
+        and session._parse_head
+        in (None, f"{voice_name(session)}: command substitution: ")
+        and (session.exit_trap is None or session.exit_trap_inherited)
+        and (
+            session.signal_traps_inherited
+            or not any(session.signal_traps.values())
+        )
+        and not is_program_invocation(session)
+        and ends_line(node)
+    )
 
 
 def redirect_target_judged(virtual: str) -> bool:
