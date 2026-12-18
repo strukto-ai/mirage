@@ -2329,11 +2329,16 @@ class Dispatcher:
             result is not None
             and not explicit
             and changes.reached_since(count, (scope,))
+            and policies.generation == policy_generation
+            and current_caller().visibility is call.vis
+            and not mount.retiring
+            and self._namespace.try_mount_for(scope) is mount
         ):
             # A change under the scope landed while the mount searched (a
             # write, a cache drop), so the answer cannot prune the walk.
             # Ask once more, which costs one search where the walk reads
-            # every file.
+            # every file, as long as the search is still admitted as it
+            # was: no policy, hide or mount changed since.
             count = changes.count
             links = self._namespace.symlink_targets()
             result = await collect()
@@ -2435,7 +2440,8 @@ class Dispatcher:
         # the command reaches the first of them: the hit it asks for, then
         # the ones after it in name order, the order a walk reads them in,
         # as many as a held read-ahead reads (``READ_AHEAD_HELD`` files
-        # whose known sizes fit in ``READ_AHEAD_BYTES``). Each is admitted
+        # whose known sizes fit in ``READ_AHEAD_BYTES``) and the reader may
+        # still read (``ahead``, the files its walk limit leaves). Each is admitted
         # as its own read would be before its bytes are fetched, and none
         # is fetched while a file policy watches reads; a hit left out is
         # read on its own. The bytes of one such read are held until
@@ -2475,7 +2481,9 @@ class Dispatcher:
                 return entry.stat.size
             return None
 
-        async def window(first: PathSpec, caller: Caller) -> list[str]:
+        async def window(
+            first: PathSpec, caller: Caller, ahead: int | None
+        ) -> list[str]:
             rest = sorted(unread)
             cut = next(
                 (i for i, name in enumerate(rest) if name > first.virtual),
@@ -2488,8 +2496,13 @@ class Dispatcher:
             )
             chosen: list[str] = []
             left = READ_AHEAD_BYTES
+            most = (
+                READ_AHEAD_HELD
+                if ahead is None
+                else min(READ_AHEAD_HELD, ahead + 1)
+            )
             for name in names:
-                if len(chosen) == READ_AHEAD_HELD:
+                if len(chosen) == most:
                     break
                 size = known_size(name)
                 if size is not None and size > left:
@@ -2515,7 +2528,7 @@ class Dispatcher:
                 left -= size or 0
             return chosen
 
-        async def fetch(first: PathSpec) -> None:
+        async def fetch(first: PathSpec, ahead: int | None) -> None:
             for virtual in fetched:
                 entry = held.get(virtual)
                 if isinstance(entry, FileEntry) and entry.content is not None:
@@ -2527,7 +2540,7 @@ class Dispatcher:
                 unread.clear()
                 return
             unread.discard(first.virtual)
-            names = await window(first, caller)
+            names = await window(first, caller, ahead)
             if not names:
                 return
             try:
@@ -2560,11 +2573,13 @@ class Dispatcher:
             if not kept:
                 unread.clear()
 
-        async def read(path: PathSpec) -> bytes | None:
+        async def read(
+            path: PathSpec, ahead: int | None = None
+        ) -> bytes | None:
             if path.virtual in unread:
                 async with fetching:
                     if path.virtual in unread:
-                        await fetch(path)
+                        await fetch(path, ahead)
             entry = held.get(path.virtual)
             if entry is None or (
                 isinstance(entry, FileEntry) and entry.content is None

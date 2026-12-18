@@ -641,6 +641,57 @@ async def test_search_keeps_the_row_a_hit_read_answers_with() -> None:
 
 
 @pytest.mark.asyncio
+async def test_search_asks_no_more_once_a_policy_lands_while_it_runs() -> None:
+    mount = IndexedRAM([hit("/db/a", "a", b"apple\n")])
+    mount._store.files.set_many([("/a", b"apple\n"), ("/b", b"other\n")])
+    ws = Workspace({"/db": mount})
+
+    class InspectReads(Policy):
+        async def post_vfs(self, ctx: VfsResultContext) -> None:
+            return None
+
+    async def drop_and_watch() -> None:
+        if mount.searches == 1:
+            await ws.registry.drop_caches()
+            ws.policies.add(InspectReads())
+
+    mount.before_yield = drop_and_watch
+    try:
+        result = await ws.shell("rg -l apple /db")
+        assert mount.searches == 1
+        assert await result.stdout_str() == "/db/a\n"
+        assert result.exit_code == 0
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_fetches_no_hit_past_the_walk_limit() -> None:
+    names = [f"f{index}" for index in range(6)]
+    mount = BareHits(
+        [bare(name) for name in names],
+        {f"/db/{name}": b"apple\n" for name in names},
+    )
+    mount.walk_limit = 3
+    ws = Workspace({"/db": mount})
+    try:
+        result = await ws.shell("grep -rl apple /db")
+        assert (
+            result.exit_code,
+            await result.stdout_str(),
+            await result.stderr_str(),
+        ) == (
+            2,
+            "/db/f0\n/db/f1\n/db/f2\n",
+            "grep: /db: stopped after 3 files (walk_limit); narrow the path\n",
+        )
+        # The walk stops at its third file, so no read reaches past it.
+        assert mount.groups == [["/db/f0", "/db/f1", "/db/f2"]]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_search_leaves_denied_reads_to_the_walk() -> None:
     mount = IndexedRAM([hit("/db/a", "a")])
     mount._store.files.set_many([("/a", b"apple\n"), ("/b", b"other\n")])

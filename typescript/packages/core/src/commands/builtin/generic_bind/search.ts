@@ -271,6 +271,8 @@ function linked(links: LinkView | undefined, virtual: string): boolean {
  * place, and grep or rg stops walking the directory. The charge is returned
  * too, for a file whose matching lines the mount's search hands over in place
  * of a read; a file the search rules out is never read, so it costs nothing.
+ * It answers how many more files the walk may read under that operand, null
+ * for no cap, so what the search hands over is never fetched past the limit.
  * Mirrors Python's `capped_reads`.
  */
 export function cappedReads(
@@ -279,7 +281,7 @@ export function cappedReads(
   mounts: MountView | undefined,
   links?: LinkView,
   chargeWalkRead?: WalkCharge,
-): [ReadStreamFn, (p: PathSpec, indexed: boolean) => void] {
+): [ReadStreamFn, (p: PathSpec, indexed: boolean) => number | null] {
   const limits = new Map<string, number>()
   const indexedLimits = new Map<string, number>()
   if (mounts?.walkLimit !== undefined) {
@@ -308,20 +310,24 @@ export function cappedReads(
   const taken = new Map<string, number>()
   const indexedTaken = new Map<string, number>()
   const charged = new Set<string>()
-  const charge = (p: PathSpec, indexed: boolean): void => {
-    if (named.has(p.virtual) || charged.has(p.virtual)) return
+  const charge = (p: PathSpec, indexed: boolean): number | null => {
+    if (named.has(p.virtual)) return null
     for (const d of capped) {
       if (!p.virtual.startsWith(`${rstripSlash(d.virtual)}/`)) continue
       const separate = indexed && indexedLimits.has(d.virtual)
       const limit = (separate ? indexedLimits : limits).get(d.virtual) ?? -1
       const counts = separate ? indexedTaken : taken
-      const count = counts.get(d.virtual) ?? 0
-      if (chargeWalkRead !== undefined) chargeWalkRead(d, limit, count, separate)
-      else if (limit >= 0 && count >= limit) throw new WalkLimitError(d, limit, separate)
-      counts.set(d.virtual, count + 1)
-      charged.add(p.virtual)
-      return
+      let count = counts.get(d.virtual) ?? 0
+      if (!charged.has(p.virtual)) {
+        if (chargeWalkRead !== undefined) chargeWalkRead(d, limit, count, separate)
+        else if (limit >= 0 && count >= limit) throw new WalkLimitError(d, limit, separate)
+        count += 1
+        counts.set(d.virtual, count)
+        charged.add(p.virtual)
+      }
+      return limit < 0 ? null : Math.max(0, limit - count)
     }
+    return null
   }
   if (capped.length === 0) return [stream, charge]
   return [
@@ -929,8 +935,8 @@ async function searchInputs(
       if (writes(path)) return null
       if (batch.paths.has(path.virtual)) {
         // The ordinary fallback uses the same idempotent read charge.
-        charge(path, batch.candidatesCurrent(path))
-        return await batch.read(path)
+        const ahead = charge(path, batch.candidatesCurrent(path))
+        return await batch.read(path, ahead)
       }
       const key = mountKey(path.virtual, home)
       if (

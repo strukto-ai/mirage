@@ -1873,10 +1873,20 @@ export class Dispatcher {
     let links = this.namespace.symlinkTargets()
     const searcher = (call.caller ?? currentCaller()).session
     let result = (await collect()) as (FileEntry | MissingPathError)[] | null
-    if (result !== null && !explicit && changes.reachedSince(count, [scope])) {
+    if (
+      result !== null &&
+      !explicit &&
+      changes.reachedSince(count, [scope]) &&
+      this.policies.generation === policyGeneration &&
+      sessionVisibility(this.access) === call.vis &&
+      !mount.retiring &&
+      this.namespace.tryMountFor(scope) === mount
+    ) {
       // A change under the scope landed while the mount searched (a write,
       // a cache drop), so the answer cannot prune the walk. Ask once more,
-      // which costs one search where the walk reads every file.
+      // which costs one search where the walk reads every file, as long as
+      // the search is still admitted as it was: no policy, hide or mount
+      // changed since.
       count = changes.count
       links = this.namespace.symlinkTargets()
       result = (await collect()) as (FileEntry | MissingPathError)[] | null
@@ -1965,7 +1975,8 @@ export class Dispatcher {
     // command reaches the first of them: the hit it asks for, then the ones
     // after it in name order, the order a walk reads them in, as many as a
     // held read-ahead reads (READ_AHEAD_HELD files whose known sizes fit in
-    // READ_AHEAD_BYTES). Each is admitted as its own read would be before
+    // READ_AHEAD_BYTES) and the reader may still read (`ahead`, the files its
+    // walk limit leaves). Each is admitted as its own read would be before
     // its bytes are fetched, and none is fetched while a file policy watches
     // reads; a hit left out is read on its own. The bytes of one such read
     // are held until served, and let go when the next one starts.
@@ -2007,7 +2018,12 @@ export class Dispatcher {
         return null
       return caller
     }
-    const window = async (first: PathSpec, caller: Caller, mark: VfsCall): Promise<string[]> => {
+    const window = async (
+      first: PathSpec,
+      caller: Caller,
+      mark: VfsCall,
+      ahead: number | null,
+    ): Promise<string[]> => {
       const rest = [...unread].sort(compareCodePoints)
       const cut = rest.findIndex((name) => compareCodePoints(name, first.virtual) > 0)
       const names =
@@ -2016,8 +2032,9 @@ export class Dispatcher {
           : [first.virtual, ...rest.slice(cut), ...rest.slice(0, cut)]
       const chosen: string[] = []
       let left = READ_AHEAD_BYTES
+      const most = ahead === null ? READ_AHEAD_HELD : Math.min(READ_AHEAD_HELD, ahead + 1)
       for (const name of names) {
-        if (chosen.length === READ_AHEAD_HELD) break
+        if (chosen.length === most) break
         const size = knownSize(name)
         if (size !== null && size > left) {
           if (size <= READ_AHEAD_BYTES) break
@@ -2037,7 +2054,7 @@ export class Dispatcher {
       }
       return chosen
     }
-    const fetch = async (first: PathSpec): Promise<void> => {
+    const fetch = async (first: PathSpec, ahead: number | null): Promise<void> => {
       for (const virtual of fetched) {
         const entry = held.get(virtual)
         if (entry != null && !(entry instanceof MissingPathError) && entry.content !== undefined) {
@@ -2052,7 +2069,7 @@ export class Dispatcher {
         return
       }
       unread.delete(first.virtual)
-      const names = await window(first, caller, readMark)
+      const names = await window(first, caller, readMark, ahead)
       if (names.length === 0) return
       let rows: (FileEntry | MissingPathError)[] | null = null
       try {
@@ -2082,9 +2099,14 @@ export class Dispatcher {
       if (kept === 0) unread.clear()
     }
 
-    const read = async (path: PathSpec): Promise<Uint8Array | null> => {
+    const read = async (
+      path: PathSpec,
+      ahead: number | null = null,
+    ): Promise<Uint8Array | null> => {
       if (unread.has(path.virtual)) {
-        const turn = fetching.then(() => (unread.has(path.virtual) ? fetch(path) : undefined))
+        const turn = fetching.then(() =>
+          unread.has(path.virtual) ? fetch(path, ahead) : undefined,
+        )
         fetching = turn.catch(() => undefined)
         await turn
       }

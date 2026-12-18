@@ -208,7 +208,7 @@ def capped_reads(
     mounts: MountView | None,
     links: LinkView | None = None,
     charge_walk_read: WalkCharge | None = None,
-) -> tuple[ReadStreamFn, Callable[[PathSpec, bool], None]]:
+) -> tuple[ReadStreamFn, Callable[[PathSpec, bool], int | None]]:
     """A read that stops each walk at its mount's ``walk_limit``.
 
     A file counts once against the deepest walked operand above it, so a
@@ -216,7 +216,9 @@ def capped_reads(
     raises WalkLimitError in its place, and grep or rg stops walking the
     directory. The charge is returned too, for a file whose matching
     lines the mount's search hands over in place of a read; a file the
-    search rules out is never read, so it costs nothing.
+    search rules out is never read, so it costs nothing. It answers how
+    many more files the walk may read under that operand, None for no
+    cap, so what the search hands over is never fetched past the limit.
 
     Args:
         stream (ReadStreamFn): the bound read op.
@@ -256,9 +258,9 @@ def capped_reads(
     taken: dict[tuple[str, bool], int] = {}
     charged: set[str] = set()
 
-    def charge(path: PathSpec, indexed: bool) -> None:
-        if path.virtual in named or path.virtual in charged:
-            return
+    def charge(path: PathSpec, indexed: bool) -> int | None:
+        if path.virtual in named:
+            return None
         for d in capped:
             if path.virtual.startswith(d.virtual.rstrip("/") + "/"):
                 separate = indexed and d.virtual in indexed_limits
@@ -267,13 +269,16 @@ def capped_reads(
                 limit = (indexed_limits if separate else limits).get(
                     d.virtual, -1
                 )
-                if charge_walk_read is not None:
-                    charge_walk_read(d, limit, count, separate)
-                elif 0 <= limit <= count:
-                    raise WalkLimitError(d, limit, indexed=separate)
-                taken[key] = count + 1
-                charged.add(path.virtual)
-                return
+                if path.virtual not in charged:
+                    if charge_walk_read is not None:
+                        charge_walk_read(d, limit, count, separate)
+                    elif 0 <= limit <= count:
+                        raise WalkLimitError(d, limit, indexed=separate)
+                    count += 1
+                    taken[key] = count
+                    charged.add(path.virtual)
+                return None if limit < 0 else max(0, limit - count)
+        return None
 
     if not capped:
         return stream, charge
@@ -1176,8 +1181,8 @@ async def search_inputs(
                 return None
             if path.virtual in batch.paths:
                 # The ordinary fallback uses the same idempotent read charge.
-                charge(path, batch.candidates_current(path))
-                return await batch.read(path)
+                ahead = charge(path, batch.candidates_current(path))
+                return await batch.read(path, ahead)
             key = mount_key(path.virtual, home)
             if (
                 _index_covers(path, key, named, covered, left_out)

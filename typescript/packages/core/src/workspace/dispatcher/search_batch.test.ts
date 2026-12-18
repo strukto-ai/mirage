@@ -625,6 +625,48 @@ it('keeps the row a hit read answers with', async () => {
   }
 })
 
+it('asks no more once a policy lands while the search runs', async () => {
+  const mount = new IndexedRAM([hit('/db/a', 'a', 'apple\n')])
+  mount.store.files.set('/a', encode('apple\n'))
+  mount.store.files.set('/b', encode('other\n'))
+  const ws = new Workspace({ '/db': mount })
+  mount.beforeYield = async () => {
+    if (mount.searches !== 1) return
+    await ws.registry.dropCaches(null)
+    ws.policies.add({ postVfs: () => Promise.resolve(null) })
+  }
+  try {
+    const result = await ws.shell('rg -l apple /db')
+    expect(mount.searches).toBe(1)
+    expect(stdoutStr(result)).toBe('/db/a\n')
+    expect(result.exitCode).toBe(0)
+  } finally {
+    await ws.close()
+  }
+})
+
+it('fetches no hit past the walk limit', async () => {
+  const names = Array.from({ length: 6 }, (_, index) => `f${String(index)}`)
+  const mount = new BareHits(
+    names.map((name) => bare(name)),
+    new Map(names.map((name) => [`/db/${name}`, 'apple\n'])),
+  )
+  mount.walkLimit = 3
+  const ws = new Workspace({ '/db': mount })
+  try {
+    const result = await ws.shell('grep -rl apple /db')
+    expect([result.exitCode, stdoutStr(result), stderrStr(result)]).toEqual([
+      2,
+      '/db/f0\n/db/f1\n/db/f2\n',
+      'grep: /db: stopped after 3 files (walk_limit); narrow the path\n',
+    ])
+    // The walk stops at its third file, so no read reaches past it.
+    expect(mount.groups).toEqual([['/db/f0', '/db/f1', '/db/f2']])
+  } finally {
+    await ws.close()
+  }
+})
+
 it('leaves denied reads to the walk', async () => {
   const mount = new IndexedRAM([hit('/db/a', 'a')])
   mount.store.files.set('/a', encode('apple\n'))

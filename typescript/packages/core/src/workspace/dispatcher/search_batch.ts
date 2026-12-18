@@ -178,12 +178,16 @@ export class BatchCollector {
   }
 }
 
-/** Admitted paths and their command-local read and stat answers. */
+/**
+ * Admitted paths and their command-local read and stat answers. `read`'s
+ * `ahead`, how many more of its files the reader may still read (null for no
+ * cap), bounds what is fetched ahead with a file.
+ */
 export class FileBatch {
   constructor(
     readonly paths: ReadonlySet<string>,
     readonly candidatesCurrent: (path: PathSpec) => boolean,
-    readonly read: (path: PathSpec) => Promise<Uint8Array | null>,
+    readonly read: (path: PathSpec, ahead?: number | null) => Promise<Uint8Array | null>,
     readonly stat: (path: PathSpec) => Promise<FileStat | null>,
     private readonly canPrune: () => boolean,
   ) {}
