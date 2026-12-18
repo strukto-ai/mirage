@@ -3030,7 +3030,8 @@ class Dispatcher:
         left, one the walk declines and one refused here is left to its
         own read. The mount reads the rest in one call
         (``MountEntry.batch_read``), which observes its index once for all
-        of them.
+        of them and keeps only what fits together in the room the batch
+        had left, a file no row sized included.
 
         Args:
             mount (MountEntry): the mount, which holds its data locally or
@@ -3048,7 +3049,8 @@ class Dispatcher:
         )
         mark = declared(type(mount.vfs), "read") or CALLS["read"]
         admitted: list[tuple[PathSpec, _Call, Boundary]] = []
-        room = READ_AHEAD_BYTES - held_bytes
+        total = READ_AHEAD_BYTES - held_bytes
+        room = total
         # A live source reads named files together (``read_many``), which
         # bounds what it answers, so a file no row sizes joins it.
         unsized = not mount.vfs.local and not mount.vfs.caches_reads
@@ -3079,6 +3081,7 @@ class Dispatcher:
                 [call.path.virtual for _, call, _ in admitted],
                 READ_AHEAD_BYTES,
                 held_bytes,
+                total,
             )
         except Exception as exc:
             logger.debug("read-ahead on %s dropped: %s", mount.prefix, exc)

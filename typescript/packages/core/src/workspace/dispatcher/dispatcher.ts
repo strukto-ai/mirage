@@ -2597,7 +2597,8 @@ export class Dispatcher {
    * is there), one past the room the batch has left, one the walk declines and
    * one refused here is left to its own read. The mount reads the rest in one
    * call (`MountEntry.batchRead`), which observes its index once for all of
-   * them. Mirrors Python's Dispatcher._read_held.
+   * them and keeps only what fits together in the room the batch had left, a
+   * file no row sized included. Mirrors Python's Dispatcher._read_held.
    *
    * @param mount the mount, which holds its data locally or is a store in a
    *   workspace that keeps no reads.
@@ -2619,7 +2620,8 @@ export class Dispatcher {
     const mark = declared(mount.vfs.constructor, 'read') ?? CALLS.get('read')
     if (mark === undefined) throw new Error('missing read call definition')
     const admitted: [PathSpec, Call, Boundary][] = []
-    let room = READ_AHEAD_BYTES - heldBytes
+    const total = READ_AHEAD_BYTES - heldBytes
+    let room = total
     // A live source reads named files together (`readMany`), which bounds
     // what it answers, so a file no row sizes joins it.
     const unsized = !mount.vfs.local && !mount.vfs.cachesReads
@@ -2646,6 +2648,7 @@ export class Dispatcher {
         admitted.map(([, call]) => call.path.virtual),
         READ_AHEAD_BYTES,
         heldBytes,
+        total,
       )
     } catch (err) {
       logger.debug?.(`read-ahead on ${mount.prefix} dropped: ${String(err)}`)

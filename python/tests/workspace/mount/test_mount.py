@@ -14,7 +14,7 @@
 
 import asyncio
 import errno
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from types import MappingProxyType
 from unittest.mock import AsyncMock
 
@@ -44,7 +44,7 @@ from mirage.observe.context import (
     command_records,
     record_stream,
 )
-from mirage.types import FileStat, FileType, MountMode, PathSpec
+from mirage.types import FileRead, FileStat, FileType, MountMode, PathSpec
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
@@ -1059,3 +1059,68 @@ async def test_a_batch_read_keeps_what_fits_in_the_room_left_once_it_is_done():
         budget, mount.batch_read(["/g/a", "/g/b", "/g/c"], 64, 16)
     )
     assert got == {"/g/a": b"a" * 4, "/g/c": b"c" * 2}
+
+
+class _ReadsMany(BaseVFS):
+    name = "reads_many"
+
+    def __init__(self, files: dict[str, bytes]) -> None:
+        super().__init__()
+        self.files = files
+
+    async def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> bytes:
+        return self.files[path.vfs_path][offset:][:size]
+
+    async def read_many(
+        self,
+        paths: Sequence[PathSpec],
+        *,
+        first_lines: int | None = None,
+        last_lines: int | None = None,
+    ) -> AsyncIterator[FileRead]:
+        async def rows() -> AsyncIterator[FileRead]:
+            for path in paths:
+                data = self.files[path.vfs_path]
+                yield FileRead(
+                    path,
+                    data,
+                    FileStat(
+                        name=path.vfs_path,
+                        type=FileType.FILE,
+                        size=len(data),
+                        fingerprint=f"v-{path.vfs_path}",
+                    ),
+                )
+
+        return rows()
+
+
+@pytest.mark.asyncio
+async def test_a_read_many_batch_keeps_only_what_fits_its_total() -> None:
+    # Each file fits the per-file limit; with a total of 1000 bytes, /m/b no
+    # longer fits beside /m/a, and /m/c after it still does.
+    mount = MountEntry(
+        "/m/", _ReadsMany({"a": b"a" * 600, "b": b"b" * 600, "c": b"c"})
+    )
+    paths = ["/m/a", "/m/b", "/m/c"]
+    assert sorted(await mount.batch_read(paths, 1000)) == paths
+    assert sorted(await mount.batch_read(paths, 1000, 0, 1000)) == [
+        "/m/a",
+        "/m/c",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_read_many_batch_records_each_file_with_its_version() -> None:
+    mount = MountEntry("/m/", _ReadsMany({"a": b"a\n", "b": b"b\n"}))
+    scope = RecordingScope()
+    try:
+        await mount.batch_read(["/m/a", "/m/b"], 1000)
+    finally:
+        scope.close()
+    assert [(r.op, r.path, r.fingerprint) for r in scope.records] == [
+        ("read", "/m/a", "v-a"),
+        ("read", "/m/b", "v-b"),
+    ]

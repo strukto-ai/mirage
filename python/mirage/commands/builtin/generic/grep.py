@@ -173,6 +173,24 @@ def recurses(fl: FlagView) -> bool:
         return False
 
 
+def reads_every_operand(fl: FlagView) -> bool:
+    """Whether grep reads each file operand it names, so a binding may
+    fetch them together before the matcher runs: not when it walks the
+    directories it meets (``recurses``), stops at its first match (-q),
+    or reads no line (-m 0).
+
+    Args:
+        fl (FlagView): spec-validated view over the raw flag kwargs.
+    """
+    if recurses(fl) or fl.as_bool("quiet"):
+        return False
+    try:
+        return max_count(fl) != 0
+    except UsageError as exc:
+        logger.debug("grep reads nothing past a refused count: %s", exc)
+        return False
+
+
 def group_separator(fl: FlagView) -> bytes | None:
     """The line between context groups; None under --no-group-separator.
 

@@ -138,6 +138,23 @@ export function recurses(fl: FlagView): boolean {
 }
 
 /**
+ * Whether grep reads each file operand it names, so a binding may fetch
+ * them together before the matcher runs: not when it walks the directories
+ * it meets (`recurses`), stops at its first match (-q), or reads no line
+ * (-m 0). Mirrors Python's `reads_every_operand`.
+ */
+export function readsEveryOperand(fl: FlagView): boolean {
+  if (recurses(fl) || fl.asBool('quiet')) return false
+  try {
+    return maxCount(fl) !== 0
+  } catch (err) {
+    if (!(err instanceof UsageError)) throw err
+    logger.debug?.(`grep reads nothing past a refused count: ${err.message}`)
+    return false
+  }
+}
+
+/**
  * The line between context groups; null under --no-group-separator. The two
  * options set one variable, so the later one wins.
  */
