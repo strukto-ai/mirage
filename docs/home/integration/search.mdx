@@ -259,10 +259,13 @@ mounts:
   most specific entry that sets `exclude` wins, and `exclude: []` lifts
   the patterns of the entries below it.
 - `-a` does not change it, as it does not change grep's own `--exclude`.
-- grep and rg never fetch an excluded file. A mount whose own search runs
-  where the files are stored may still look inside it there: SSH and
-  machine mounts run grep on the host to list candidates, and a SQL mount
-  scans its tables. Whatever that search returns for the file goes unused.
+- grep and rg never fetch an excluded file to search it. rg still reads
+  an excluded `.gitignore`, `.ignore` or `.rgignore` for its rules, as it
+  reads one its own `-g` leaves out.
+- A mount whose own search runs where the files are stored may still look
+  inside an excluded file there: SSH and machine mounts run grep on the
+  host to list candidates, and a SQL mount scans its tables. Whatever that
+  search returns for the file goes unused.
 
 ### `search_limit`
 
