@@ -423,9 +423,7 @@ describe('a command a machine runs', () => {
     })
     const machine = new LocalMachine()
     await expect(mcpSource(config, machine)).rejects.toThrow(REPLY_TOO_LARGE)
-    await vi.waitFor(() => {
-      expect(machine.stopped).toBe(1)
-    })
+    expect(machine.stopped).toBe(1)
   })
 
   it('holds every line of a listing to one reply cap', async () => {
@@ -436,6 +434,21 @@ describe('a command a machine runs', () => {
       machine: 'box',
     })
     await expect(mcpSource(config, new LocalMachine())).rejects.toThrow(REPLY_TOO_LARGE)
+  })
+
+  it('lets go of a stalled stop at its deadline', async () => {
+    const machine = new LocalMachine('box', true)
+    const config = parseConfigWithSchema(MCPConfig, { ...STDIO_SERVER, machine: 'box' })
+    const deadline = new AbortController()
+    const tools = await new MCPAccessor(config, machine).session(async (client) => {
+      const listed = await client.listTools()
+      deadline.abort()
+      return listed.tools
+    }, deadline.signal)
+    expect(tools.map((tool) => tool.name)).toEqual(['shout'])
+    await vi.waitFor(() => {
+      expect(machine.stopped).toBe(1)
+    })
   })
 
   it('stops a command that opens past its deadline', async () => {
