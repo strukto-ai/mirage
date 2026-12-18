@@ -38,6 +38,58 @@ it('reads a long file back in windows', async () => {
   }
 })
 
+/** A RAM mount that keeps the range of every read of `big`. */
+class Counted extends RAMVFS {
+  readonly asked: [number, number | null][] = []
+
+  override read(
+    path: PathSpec,
+    handed?: Handed,
+    offset = 0,
+    size: number | null = null,
+    signal?: AbortSignal,
+  ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
+    if (path.virtual.endsWith('/big')) this.asked.push([offset, size])
+    return super.read(path, handed, offset, size, signal)
+  }
+}
+
+// Twin of test_tac_reads_each_window_of_a_large_file_in_one_request: tac
+// reads an 8 MiB file back a window at a time, each window in one request
+// that ends where the last began, 64 KiB twice and then four times larger, so
+// the whole reversal costs six reads. A reader that stops after the first
+// line leaves the rest unread: the first window, or the second too when the
+// pipe has asked for it already.
+it('reads each window of a large file in one request', async () => {
+  const kib = 1024
+  const mib = 1024 * kib
+  const windows = [
+    [8 * mib - 64 * kib, 64 * kib],
+    [8 * mib - 128 * kib, 64 * kib],
+    [8 * mib - 384 * kib, 256 * kib],
+    [8 * mib - 1408 * kib, mib],
+    [8 * mib - 5504 * kib, 4 * mib],
+    [0, 8 * mib - 5504 * kib],
+  ]
+  const body = new TextEncoder().encode(
+    Array.from({ length: mib }, (_, n) => `${String(n + 1).padStart(7, '0')}\n`).join(''),
+  )
+  const vfs = new Counted()
+  await vfs.write(PathSpec.fromStrPath('/big'), body)
+  const ws = new Workspace({ '/data': vfs }, { mode: MountMode.WRITE })
+  try {
+    const whole = await ws.shell('tac /data/big | wc -c')
+    expect(DEC.decode(whole.stdout)).toBe(`${String(body.byteLength)}\n`)
+    expect(vfs.asked).toEqual(windows)
+    vfs.asked.length = 0
+    const first = await ws.shell('tac /data/big | head -n 1')
+    expect(DEC.decode(first.stdout)).toBe('1048576\n')
+    expect([windows.slice(0, 1), windows.slice(0, 2)]).toContainEqual(vfs.asked)
+  } finally {
+    await ws.close()
+  }
+})
+
 // Twin of test_tac_reports_a_missing_operand_and_goes_on.
 it('reports a missing operand and goes on', async () => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
