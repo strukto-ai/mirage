@@ -581,7 +581,7 @@ SPECS: dict[str, CommandSpec] = {
     ),
     "awk": CommandSpec(
         arguments=(
-            Argument("-F"),
+            Argument("-F", action="append"),
             Argument("-v", action="append"),
             Argument("-f", type="path", action="append"),
             Argument("text", nargs="?", metavar="", provided_by=("-f",)),

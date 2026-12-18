@@ -21,6 +21,7 @@ from mirage.workspace.session import (
 )
 from mirage.workspace.session.session import SessionState, vars_from_env
 from mirage.workspace.session.state import env_snapshot, seed_var, session_view
+from tests.fixtures.machine import ScriptedMachine, ok
 
 
 async def handle_xargs(*args, **kwargs):
@@ -1448,6 +1449,113 @@ async def test_no_room_after_the_command(args, data, lines, stderr, code):
     assert shell.lines == lines
     assert (await materialize(io.stderr) or b"") == stderr
     assert io.exit_code == code
+
+
+XARGS_KILLED = "xargs: bash: terminated by signal 13\n"
+
+
+def _second_child(run: str) -> str:
+    """An xargs line whose second child runs with its reader gone: the
+    first is cut short as the reader leaves, exiting 141 of the pipe it
+    runs.
+
+    Args:
+        run (str): what the second child runs.
+    """
+    return (
+        "b='" + run + "'; printf 'a\\nb\\nc\\n' | xargs -n1 bash -c"
+        ' "case \\$0 in a) yes | head -c 1000000;; b) $b;;'
+        ' c) echo reached-c >&2;; esac" | head -n1; echo "${PIPESTATUS[*]}"'
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "stdout", "stderr"),
+    [
+        (
+            _second_child('trap "" PIPE; echo second; exit 141'),
+            "y\n0 123 0\n",
+            "b: line 1: echo: write error: Broken pipe\nreached-c\n",
+        ),
+        (
+            _second_child("echo second; echo after-b >&2"),
+            "y\n0 125 0\n",
+            XARGS_KILLED,
+        ),
+        (
+            _second_child("yes | head -c 1000000"),
+            "y\n0 123 0\n",
+            "reached-c\n",
+        ),
+        (_second_child("seq 100000"), "y\n0 123 0\n", "reached-c\n"),
+        (
+            _second_child('seq 100000 | cat; echo "b=$?" >&2'),
+            "y\n0 123 0\n",
+            "b=141\nreached-c\n",
+        ),
+        (_second_child("exec seq 100000"), "y\n0 125 0\n", XARGS_KILLED),
+        (
+            _second_child('trap "echo x" EXIT; exit 0'),
+            "y\n0 125 0\n",
+            XARGS_KILLED,
+        ),
+        (
+            _second_child('trap "sleep 0" EXIT; echo second'),
+            "y\n0 125 0\n",
+            XARGS_KILLED,
+        ),
+        (
+            "printf '1\\n100000\\n3\\n' | xargs -n1 bash -c 'seq $0'"
+            ' | head -n1; echo "${PIPESTATUS[*]}"',
+            "1\n0 125 0\n",
+            XARGS_KILLED,
+        ),
+    ],
+)
+async def test_a_signal_is_reported_only_for_a_child_that_died_of_it(
+    line, stdout, stderr
+):
+    # A child dies of SIGPIPE when its own write meets the closed pipe,
+    # or the program it execs does (`exec`, bash's lone command), and
+    # xargs stops with 125; one that handled the write, or exits 141
+    # because a program it ran died, failed with that status, and xargs
+    # goes on to exit 123 (bash 5.2.37 and findutils 4.10 on
+    # debian:stable-slim).
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await asyncio.wait_for(ws.shell(line), 30)
+        assert (await io.stdout_str(), await io.stderr_str()) == (
+            stdout,
+            stderr,
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_program_on_a_machine_dies_of_the_signal_as_the_child():
+    # A machine's program takes the child's process, so its death is the
+    # child's: once a run's write meets the closed pipe, xargs names the
+    # signal and stops with 125 (findutils 4.10 on debian:stable-slim).
+    dev = ScriptedMachine("dev", lambda line, data: ok(b"y\n" * 100000))
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.WRITE, machines={"dev": dev}
+    )
+    try:
+        io = await asyncio.wait_for(
+            ws.shell(
+                "printf 'a\\nb\\n' | xargs -n1 tool | head -n1;"
+                ' echo "${PIPESTATUS[*]}"'
+            ),
+            30,
+        )
+        assert (await io.stdout_str(), await io.stderr_str()) == (
+            "y\n0 125 0\n",
+            "xargs: tool: terminated by signal 13\n",
+        )
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio

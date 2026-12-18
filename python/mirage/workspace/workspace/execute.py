@@ -40,7 +40,7 @@ from mirage.execution.line.table import LineTable
 from mirage.execution.process.handle import ProcessHandle
 from mirage.execution.process.table import ProcessTable
 from mirage.io import IOResult
-from mirage.io.errors import MemoryExhausted, PipeClosed
+from mirage.io.errors import LineEnded, MemoryExhausted, PipeClosed
 from mirage.io.gateway import run_with_egress
 from mirage.io.memory import run_with_memory
 from mirage.io.network import run_with_network
@@ -66,6 +66,7 @@ from mirage.shell.constants import (
     INTERRUPTED_STATUS,
     PPID,
     SHELL_IGNORED_SIGNALS,
+    SIGPIPE,
     SIGPIPE_STATUS,
 )
 from mirage.shell.errors import DiscardSignal, ExitSignal
@@ -1731,6 +1732,16 @@ async def run_prepared_line(
             # max_memory ends the line, as its deadline does, from a
             # nested one too.
             raise
+        process = current_caller().process
+        if (
+            isinstance(exc, PipeClosed)
+            and not isinstance(exc, LineEnded)
+            and process is not None
+            and process.record.pid == effective_session.process_id
+        ):
+            # The shell's own write met a closed pipe: SIGPIPE ends it,
+            # and the process it is.
+            process.program_signaled(SIGPIPE)
         # The fold is a failed command like any other (a SecretsError
         # folds here), so $? must report it, mirroring the TS catch.
         io = failure_result(exc, command)

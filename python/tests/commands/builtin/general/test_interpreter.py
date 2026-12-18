@@ -242,10 +242,10 @@ async def test_line_output_writes_stderr_to_the_callers_sink_in_order():
     assert io.stderr is None
 
 
-# find tells a run a write into its closed pipe ended from one that
-# exited 141 on its own by whether the relay refused a stdout write.
+# A relay hands stderr to where errors go and stdout on, and a stdout
+# write its reader refused ends the writer as the refusal does.
 @pytest.mark.asyncio
-async def test_relay_marks_only_a_refused_stdout_write():
+async def test_relay_passes_a_refused_stdout_write_on():
     said: list[bytes] = []
 
     async def errors(chunk):
@@ -253,10 +253,8 @@ async def test_relay_marks_only_a_refused_stdout_write():
 
     relay = Relay(_refuse, errors)
     await relay.emit(Channel.STDERR, b"e1")
-    assert not relay.refused
     with pytest.raises(PipeClosed):
         await relay.emit(Channel.STDOUT, b"o1")
-    assert relay.refused
     assert said == [b"e1"]
 
 

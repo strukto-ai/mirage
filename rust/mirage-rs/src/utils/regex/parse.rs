@@ -487,12 +487,10 @@ impl<'a> Parser<'a> {
 
     fn at_close(&self) -> bool {
         if self.depth == 0 {
-            // sed alone refuses an extended `)` that closes nothing.
+            // sed alone refuses an extended `)` that closes nothing; grep
+            // and awk read it as text.
             return self.extended
-                && matches!(
-                    self.dialect,
-                    Dialect::Sed | Dialect::SedPosix | Dialect::Awk
-                )
+                && matches!(self.dialect, Dialect::Sed | Dialect::SedPosix)
                 && self.is(self.pos, b')');
         }
         if self.extended {
@@ -695,6 +693,10 @@ impl<'a> Parser<'a> {
 
     fn escape(&mut self, bare: bool) -> Result<(Ast, usize), &'static str> {
         let Some(unit) = self.peek(self.pos) else {
+            // Awk reads a trailing backslash as itself, as mawk does.
+            if self.dialect == Dialect::Awk {
+                return Ok((Ast::Unit(self.units[self.pos - 1]), 1));
+            }
             return Err(TRAILING_BACKSLASH);
         };
         self.pos += 1;
@@ -1010,7 +1012,8 @@ impl<'a> Parser<'a> {
 
     /// One bracket member: a unit, `[:class:]`, `[=u=]` or `[.u.]`, and
     /// whether it can end a range, which `[=u=]` cannot (`[[=a=]-z]` is
-    /// refused where `[[.a.]-z]` is not).
+    /// refused where `[[.a.]-z]` is not). Awk reads only the class, as
+    /// mawk 1.3.4 does: its `[.` and `[=` are members.
     fn element(&mut self) -> Result<(Item, bool), &'static str> {
         let Some(unit) = self.peek(self.pos) else {
             return Err(UNMATCHED_BRACKET);
@@ -1024,7 +1027,7 @@ impl<'a> Parser<'a> {
         }
         if unit.is(b'[') && self.dialect != Dialect::Emacs {
             if let Some(kind) = self.peek(self.pos + 1).and_then(Unit::ascii) {
-                if matches!(kind, b':' | b'=' | b'.') {
+                if kind == b':' || (matches!(kind, b'=' | b'.') && self.dialect != Dialect::Awk) {
                     let open = self.pos + 2;
                     let close = (open..self.units.len().saturating_sub(1))
                         .find(|&at| self.units[at].is(kind) && self.units[at + 1].is(b']'))

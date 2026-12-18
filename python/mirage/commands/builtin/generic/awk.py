@@ -44,7 +44,7 @@ def parse_flags(fl: FlagView) -> AwkFlags:
     else:
         program_files = ()
     return AwkFlags(
-        field_separator=fl.as_str("F"),
+        field_separators=tuple(fl.as_list("F")),
         assignments=tuple(fl.as_list("v")),
         program_files=program_files,
     )
@@ -198,11 +198,7 @@ async def awk_generic(
             "program": byte_view(source),
             "operands": [byte_view(p.raw_path) for p in paths],
             "assignments": [byte_view(a) for a in f.assignments],
-            "fs": (
-                None
-                if f.field_separator is None
-                else byte_view(f.field_separator)
-            ),
+            "fs": [byte_view(s) for s in f.field_separators],
             "environ": [
                 byte_view(f"{name}={value}")
                 for name, value in (env or {}).items()

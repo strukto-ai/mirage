@@ -23,6 +23,7 @@ import { Workspace } from '../../../workspace/workspace.ts'
 import { shellJoin } from '../../../../shell/join.ts'
 import type { JobConsole } from '../../../../shell/console/job_console.ts'
 import { Channel } from '../../../../shell/console/types.ts'
+import { ScriptedMachine, ok } from '../../../../../tests/fixtures/machine.ts'
 import type * as BytesModule from '../../../../utils/bytes.ts'
 
 // The largest buffer `concat` builds, the one -I's filled-in text and each
@@ -289,6 +290,69 @@ describe('xargs size bounds', () => {
     expect(result.lines).toEqual(lines)
     expect(result.stderr).toBe(stderr)
     expect(result.exitCode).toBe(code)
+  })
+})
+
+const XARGS_KILLED = 'xargs: bash: terminated by signal 13\n'
+
+/** An xargs line whose second child runs with its reader gone: the first is
+ * cut short as the reader leaves, exiting 141 of the pipe it runs. */
+const secondChild = (run: string): string =>
+  `b='${run}'; printf 'a\\nb\\nc\\n' | xargs -n1 bash -c "case \\$0 in a) yes | head -c 1000000;; b) $b;; c) echo reached-c >&2;; esac" | head -n1; echo "\${PIPESTATUS[*]}"`
+
+describe('xargs reports a signal only for a child that died of it', () => {
+  // A child dies of SIGPIPE when its own write meets the closed pipe, or the
+  // program it execs does (`exec`, bash's lone command), and xargs stops with
+  // 125; one that handled the write, or exits 141 because a program it ran
+  // died, failed with that status, and xargs goes on to exit 123 (bash 5.2.37
+  // and findutils 4.10 on debian:stable-slim). Mirrors Python's
+  // test_a_signal_is_reported_only_for_a_child_that_died_of_it.
+  it.each([
+    [
+      secondChild('trap "" PIPE; echo second; exit 141'),
+      'y\n0 123 0\n',
+      'b: line 1: echo: write error: Broken pipe\nreached-c\n',
+    ],
+    [secondChild('echo second; echo after-b >&2'), 'y\n0 125 0\n', XARGS_KILLED],
+    [secondChild('yes | head -c 1000000'), 'y\n0 123 0\n', 'reached-c\n'],
+    [secondChild('seq 100000'), 'y\n0 123 0\n', 'reached-c\n'],
+    [secondChild('seq 100000 | cat; echo "b=$?" >&2'), 'y\n0 123 0\n', 'b=141\nreached-c\n'],
+    [secondChild('exec seq 100000'), 'y\n0 125 0\n', XARGS_KILLED],
+    [secondChild('trap "echo x" EXIT; exit 0'), 'y\n0 125 0\n', XARGS_KILLED],
+    [secondChild('trap "sleep 0" EXIT; echo second'), 'y\n0 125 0\n', XARGS_KILLED],
+    [
+      `printf '1\\n100000\\n3\\n' | xargs -n1 bash -c 'seq $0' | head -n1; echo "\${PIPESTATUS[*]}"`,
+      '1\n0 125 0\n',
+      XARGS_KILLED,
+    ],
+  ])('%s', async (line, stdout, stderr) => {
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const result = await ws.shell(line)
+      expect([result.stdoutText, result.stderrText]).toEqual([stdout, stderr])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('names the signal a program on a machine dies of as the child', async () => {
+    // A machine's program takes the child's process, so its death is the
+    // child's: once a run's write meets the closed pipe, xargs names the
+    // signal and stops with 125 (findutils 4.10 on debian:stable-slim).
+    // Mirrors Python's test_a_program_on_a_machine_dies_of_the_signal_as_the_child.
+    const dev = new ScriptedMachine('dev', () => ok('y\n'.repeat(100000)))
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE, machines: { dev } })
+    try {
+      const result = await ws.shell(
+        `printf 'a\\nb\\n' | xargs -n1 tool | head -n1; echo "\${PIPESTATUS[*]}"`,
+      )
+      expect([result.stdoutText, result.stderrText]).toEqual([
+        'y\n0 125 0\n',
+        'xargs: tool: terminated by signal 13\n',
+      ])
+    } finally {
+      await ws.close()
+    }
   })
 })
 

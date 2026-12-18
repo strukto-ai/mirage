@@ -242,7 +242,7 @@
       "expect": {
         "exit": 2,
         "stdout": "",
-        "stderr": "awk: syntax error in regular expression (a at source line 1\n"
+        "stderr": "awk: line 1: regular expression compile failed (missing ')')\n(a\n"
       }
     },
     {
@@ -343,10 +343,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf 'xA&&By\\nAB\\n' | awk '/A&&B/'; printf '12\\n3\\n' | awk '$1 ~ 1'; printf 'x y Application\\nx y Other\\n' | awk '$NF ~ /^App/'; printf 'a\\nb\\nc\\n' | awk 'NR ~ /[13]/'; printf 'a<b\\nab\\n' | awk '$0 ~ /a<b/'; printf 'a==b\\nab\\n' | awk '$0 ~ /a==b/'; printf 'a<b\\nab\\n' | awk '/a<b/'; printf 'a/b\\nab\\n' | awk '$1 ~ /a\\/b/'; printf 'aa 1\\na 2\\n' | awk '$1 ~ /a{2}/ {print $2}'; printf 'a b\\nc d\\n' | awk '$1~/a/'",
+      "command": "printf 'xA&&By\\nAB\\n' | awk '/A&&B/'; printf '12\\n3\\n' | awk '$1 ~ 1'; printf 'x y Application\\nx y Other\\n' | awk '$NF ~ /^App/'; printf 'a\\nb\\nc\\n' | awk 'NR ~ /[13]/'; printf 'a<b\\nab\\n' | awk '$0 ~ /a<b/'; printf 'a==b\\nab\\n' | awk '$0 ~ /a==b/'; printf 'a<b\\nab\\n' | awk '/a<b/'; printf 'a/b\\nab\\n' | awk '$1 ~ /a\\/b/'; printf 'aa 1\\na 2\\n' | awk '$1 ~ /a{2}/ {print $2}'; printf 'a b\\nc d\\n' | awk '$1~/a/'; printf 'x\\n' | awk '/[[.\\/.]]/'; printf 'x]y\\nz\\n' | awk '/[\\\n]/]/'; printf 'x\\n/\\n]\\n' | awk '/[[:alpha:\\\n]/]/'; printf 'a\\nb\\n[\\n.\\n' | awk '/[[.a]/ { print \"x.]\" $0 }'; printf 'a\\na]\\n[]\\n.]\\nb\\n=]\\nb]\\n' | awk '/[[.a.]]/ || /[[=b=]]/'; awk 'BEGIN{FS=\"a)\"; FS=\",\"; print \"ran\"}'; echo 'xa)y' | awk -F 'a)' '{print $2}'; printf 'a)\\nb\\n' | awk '/a)/'; printf 'xa\\\\y\\nab\\n' | awk '{ if ($0 ~ \"a\\\\\") print \"m:\" $0 }'",
       "expect": {
         "exit": 0,
-        "stdout": "xA&&By\n12\nx y Application\na\nc\na<b\na==b\na<b\na/b\n1\na b\n",
+        "stdout": "xA&&By\n12\nx y Application\na\nc\na<b\na==b\na<b\na/b\n1\na b\nx]y\nx\n/\nx.]a\nx.][\nx.].\na]\n[]\n.]\n=]\nb]\nran\ny\na)\nm:xa\\y\n",
         "stderr": ""
       }
     },

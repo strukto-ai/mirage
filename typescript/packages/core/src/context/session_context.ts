@@ -31,7 +31,8 @@ import { visibilityMatcher } from '../rs/policy.ts'
 import { shellVoice, useVoice } from '../shell/voice.ts'
 import type { JobConsole } from '../shell/console/index.ts'
 import type { FileDescription } from '../shell/descriptors.ts'
-import type { Redirect } from '../shell/types.ts'
+import { endsLine } from '../shell/helpers.ts'
+import type { Redirect, TSNodeLike } from '../shell/types.ts'
 import type { Limit, PathSpec, PolicyDecision, Visibility, WalkProbe } from '../types.ts'
 import { MountMode, weakerMode } from '../types.ts'
 import { mergeSignals } from '../utils/abort.ts'
@@ -1101,6 +1102,35 @@ export function isProgramInvocation(session: SessionState): boolean {
   for (let parent = caller.evaluation?.parent ?? null; parent !== null; parent = parent.parent)
     if (parent.session === marked) return true
   return false
+}
+
+/**
+ * Whether the program a shell runs now runs as the shell's own process, as
+ * bash execs it in the shell's place: the one command the process was
+ * started for (`ProcessHandle.take`), or the last a forked shell runs
+ * (`endsLine`). A line's own process is its session's `$$`, which each of its
+ * lines takes in turn, so it stays the shell; and only the shell's own input
+ * runs its last command in place, not a line `eval`, `source` or a trap runs,
+ * each of which names its own parse, nor a shell with an action of its own for
+ * EXIT or a signal, which it still has to run.
+ */
+export function runsInPlace(
+  shell: ProcessHandle,
+  session: SessionState,
+  node: TSNodeLike | null,
+): boolean {
+  return (
+    shell.oneCommand ||
+    (node !== null &&
+      shell.record.parent !== null &&
+      (session.parseHead === null ||
+        session.parseHead === `${voiceName(session)}: command substitution: `) &&
+      (session.exitTrap === null || session.exitTrapInherited) &&
+      (session.signalTrapsInherited ||
+        ![...session.signalTraps.values()].some((action) => action !== '')) &&
+      !isProgramInvocation(session) &&
+      endsLine(node))
+  )
 }
 
 /**

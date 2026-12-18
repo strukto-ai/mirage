@@ -14,12 +14,13 @@ pub(super) enum Kind {
     Op,
 }
 
-/// One token: its kind and its text, a string's or an expression's with
-/// the escapes the lexer reads already applied.
+/// One token: its kind, its text, a string's or an expression's with the
+/// escapes the lexer reads already applied, and the line it starts on.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Token {
     pub(super) kind: Kind,
     pub(super) text: Vec<u8>,
+    pub(super) line: usize,
 }
 
 const KEYWORDS: [&[u8]; 20] = [
@@ -91,6 +92,11 @@ struct Lexer<'a> {
     src: &'a [u8],
     pos: usize,
     tokens: Vec<Token>,
+    /// Where the token being read starts, and the line of `counted`, up
+    /// to which the newlines are counted.
+    start: usize,
+    counted: usize,
+    line: usize,
 }
 
 impl Lexer<'_> {
@@ -138,9 +144,16 @@ impl Lexer<'_> {
     }
 
     fn push(&mut self, kind: Kind, text: &[u8]) {
+        let start = self.start.max(self.counted);
+        self.line += self.src[self.counted..start]
+            .iter()
+            .filter(|&&c| c == b'\n')
+            .count();
+        self.counted = start;
         self.tokens.push(Token {
             kind,
             text: text.to_vec(),
+            line: self.line,
         });
     }
 
@@ -180,16 +193,80 @@ impl Lexer<'_> {
         Err(self.runaway(start, b"string constant"))
     }
 
+    /// An expression ends at the first `/` outside a bracket expression,
+    /// so `/[/]/` is one, as mawk 1.3.4 reads it: a `]` just after `[` or
+    /// `[^` is a member, and a class (`[:alpha:]`) holds its own `]`.
+    /// Step past the backslash-newlines that join a regex's lines.
+    fn skip_joins(&mut self) {
+        while self.at(self.pos) == Some(b'\\') && self.at(self.pos + 1) == Some(b'\n') {
+            self.pos += 2;
+        }
+    }
+
     fn ere(&mut self) -> Result<(), Vec<u8>> {
         let start = self.pos;
         self.pos += 1;
         let mut out = Vec::new();
+        let mut bracket = false;
         while let Some(c) = self.at(self.pos) {
             match c {
-                b'/' => {
+                b'/' if !bracket => {
                     self.pos += 1;
                     self.push(Kind::Ere, &out);
                     return Ok(());
+                }
+                // A bracket's first member may be `]`, after a `^`, a
+                // backslash-newline joining the lines between.
+                b'[' if !bracket => {
+                    bracket = true;
+                    out.push(b'[');
+                    self.pos += 1;
+                    self.skip_joins();
+                    if self.at(self.pos) == Some(b'^') {
+                        out.push(b'^');
+                        self.pos += 1;
+                        self.skip_joins();
+                    }
+                    if self.at(self.pos) == Some(b']') {
+                        out.push(b']');
+                        self.pos += 1;
+                    }
+                }
+                // A `[:` holds the class up to the next `]` on the line,
+                // whatever comes before it, its escapes read as the
+                // expression's are: a `/` in it ends nothing, nor does its
+                // `]` the bracket. With no `]` left the expression runs
+                // away. `[.` and `[=` are members like any other.
+                b'[' if self.at(self.pos + 1) == Some(b':') => {
+                    out.extend_from_slice(b"[:");
+                    self.pos += 2;
+                    while let Some(c) = self.at(self.pos) {
+                        match c {
+                            b'\n' => break,
+                            b']' => {
+                                out.push(c);
+                                self.pos += 1;
+                                break;
+                            }
+                            b'\\' if self.pos + 1 < self.src.len() => {
+                                match self.src[self.pos + 1] {
+                                    b'\n' => {}
+                                    b'/' => out.push(b'/'),
+                                    next => out.extend_from_slice(&[b'\\', next]),
+                                }
+                                self.pos += 2;
+                            }
+                            _ => {
+                                out.push(c);
+                                self.pos += 1;
+                            }
+                        }
+                    }
+                }
+                b']' if bracket => {
+                    bracket = false;
+                    out.push(c);
+                    self.pos += 1;
                 }
                 b'\n' => return Err(self.runaway(start, b"regular expression")),
                 // `\/` collapses and a backslash-newline joins two lines;
@@ -237,11 +314,7 @@ impl Lexer<'_> {
                 self.pos = save;
             }
         }
-        let text = self.src[start..self.pos].to_vec();
-        self.tokens.push(Token {
-            kind: Kind::Number,
-            text,
-        });
+        self.push(Kind::Number, &self.src[start..self.pos]);
     }
 
     fn word(&mut self) {
@@ -291,6 +364,7 @@ impl Lexer<'_> {
 
     fn run(mut self) -> Result<Vec<Token>, Vec<u8>> {
         while let Some(c) = self.at(self.pos) {
+            self.start = self.pos;
             match c {
                 b'\\' if self.at(self.pos + 1) == Some(b'\n') => self.pos += 2,
                 b' ' | b'\t' | b'\r' => self.pos += 1,
@@ -314,6 +388,7 @@ impl Lexer<'_> {
                 _ => self.operator()?,
             }
         }
+        self.start = self.pos;
         self.push(Kind::Eof, b"");
         Ok(self.tokens)
     }
@@ -326,6 +401,9 @@ pub(super) fn tokenize(src: &[u8]) -> Result<Vec<Token>, Vec<u8>> {
         src,
         pos: 0,
         tokens: Vec::new(),
+        start: 0,
+        counted: 0,
+        line: 1,
     }
     .run()
 }

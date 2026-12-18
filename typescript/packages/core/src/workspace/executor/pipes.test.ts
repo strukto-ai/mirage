@@ -25,6 +25,7 @@ import { MountMode } from '../../types.ts'
 import { makeAbortError } from '../../utils/abort.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from '../workspace/workspace.ts'
+import { LineEnded, PipeClosed } from '../../io/errors.ts'
 import { IOResult, materialize } from '../../io/types.ts'
 import { OutputStream } from '../../io/stream.ts'
 import { ProcessHandle } from '../../execution/process/handle.ts'
@@ -472,6 +473,96 @@ it("waits for no reader downstream before the last stage's stderr", async () => 
     await ws.close()
   }
 }, 10000)
+
+// The last stage writes to the shell's own stdout, so once its reader has left
+// (yes died of it first) the stage dies of SIGPIPE, or fails its write with
+// PIPE ignored, and the shell goes on (bash 5.2.37 on debian:stable-slim).
+// Mirrors Python's test_a_pipeline_whose_reader_left_ends_alone.
+it.each([
+  ['yes; seq 3 | cat; echo "st=$?" >&2', 'st=141\n'],
+  [`yes; bash -c 'seq 3 | cat; echo "st=$?" >&2'; echo "o=$?" >&2`, 'st=141\no=0\n'],
+  ['yes; ( seq 3 | cat; echo "st=$?" >&2 ); echo "o=$?" >&2', 'st=141\no=0\n'],
+  ['yes; seq 3 | echo hi; echo "st=$?" >&2', 'st=141\n'],
+  ['yes; seq 3 | true; echo "st=$?" >&2', 'st=0\n'],
+  [
+    `trap '' PIPE; yes 2>/dev/null; seq 3 | cat; echo "st=$?" >&2`,
+    'cat: write error: Broken pipe\nst=1\n',
+  ],
+])('a pipeline whose reader left ends alone: %s', async (group, said) => {
+  const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    const io = await ws.shell(`{ ${group}; } | head -n1 >/dev/null; echo "\${PIPESTATUS[*]}"`)
+    expect([io.stdoutText, io.stderrText]).toEqual(['0 0\n', said])
+  } finally {
+    await ws.close()
+  }
+})
+
+// Under lastpipe the shell runs the last stage itself: a builtin there writes
+// as the shell, which the closed pipe ends, and a program it runs dies alone
+// (bash 5.2.37 on debian:stable-slim). Mirrors Python's
+// test_lastpipe_s_last_stage_writes_as_its_shell.
+it.each([
+  ['echo x', '141 0', ''],
+  ['cat', '0 0', 'survived\n'],
+])("lastpipe's last stage writes as its shell: %s", async (last, status, said) => {
+  const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    const io = await ws.shell(
+      `{ shopt -s lastpipe; yes; printf '' | ${last}; echo survived >&2; } | head -n1 >/dev/null; echo "\${PIPESTATUS[*]}"`,
+    )
+    expect([io.stdoutText, io.stderrText]).toEqual([`${status}\n`, said])
+  } finally {
+    await ws.close()
+  }
+})
+
+/** Where a pipeline writes, its reader gone before it takes a write. */
+class LeftBeforeTaking extends JobConsole {
+  constructor(private readonly refusal: PipeClosed) {
+    super()
+  }
+
+  override async emit(channel: Channel, data: Uint8Array): Promise<void> {
+    if (channel === Channel.STDOUT) throw this.refusal
+    await super.emit(channel, data)
+  }
+}
+
+// The last stage wrote before the pipeline's reader left, which drops it as a
+// kernel pipe drops what its reader never read: the pipeline ends with the
+// stage's own status and its shell goes on. A line that ended beneath the
+// write ends the pipeline with it. Mirrors Python's
+// test_a_reader_that_left_drops_what_the_last_stage_wrote.
+/** A stage that writes `x` and exits 0. */
+const writesX: ExecuteNodeFn = (nd) =>
+  Promise.resolve([
+    encode('x'),
+    new IOResult({ exitCode: 0 }),
+    new ExecutionNode({ command: nd.text, exitCode: 0 }),
+  ])
+
+/** A two-stage pipeline of `writesX` into `sink`. */
+const pipeInto = (sink: JobConsole) =>
+  handlePipe(
+    writesX,
+    [node('a'), node('b')],
+    [false],
+    new EvaluationContext(new SessionState({ sessionId: 't' })),
+    null,
+    null,
+    undefined,
+    undefined,
+    null,
+    undefined,
+    sink,
+  )
+
+it('drops what the last stage wrote once its reader left', async () => {
+  const [stdout, io] = await pipeInto(new LeftBeforeTaking(new PipeClosed()))
+  expect([stdout, io.exitCode]).toEqual([null, 0])
+  await expect(pipeInto(new LeftBeforeTaking(new LineEnded()))).rejects.toBeInstanceOf(LineEnded)
+})
 
 const SEQ_FAILS = 'seq: write error: Broken pipe\n'
 

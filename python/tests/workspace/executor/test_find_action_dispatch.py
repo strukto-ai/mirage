@@ -32,6 +32,7 @@ from mirage.shell.console.types import Channel
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
+from tests.fixtures.machine import ScriptedMachine, ok
 from tests.fixtures.vfs_io import dispatched
 
 
@@ -1393,6 +1394,78 @@ async def test_exec_runs_on_past_a_reader_that_stops() -> None:
         "find: 'sh' terminated by signal 13\n" * 2,
         0,
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("run", "stderr"),
+    [
+        (
+            'trap "" PIPE; echo second; exit 141',
+            "bash: line 1: echo: write error: Broken pipe\nreached-c\n",
+        ),
+        (
+            "echo second; echo after-b >&2",
+            "find: 'bash' terminated by signal 13\nreached-c\n",
+        ),
+        ("seq 100000", "reached-c\n"),
+        (
+            "exec seq 100000",
+            "find: 'bash' terminated by signal 13\nreached-c\n",
+        ),
+        (
+            'trap "echo x" EXIT; exit 0',
+            "find: 'bash' terminated by signal 13\nreached-c\n",
+        ),
+        (
+            'trap "sleep 0" EXIT; echo second',
+            "find: 'bash' terminated by signal 13\nreached-c\n",
+        ),
+    ],
+)
+async def test_exec_reports_a_signal_only_for_a_run_that_died_of_it(
+    run, stderr
+) -> None:
+    # A run dies of SIGPIPE when its own write meets the closed pipe, or
+    # the program it execs does; one that handled the write, or exits 141
+    # because a program it ran died, failed with that status, and says
+    # nothing more. The first run is cut short as its reader leaves, so
+    # the second starts with that reader gone (findutils 4.10 and bash
+    # 5.2.37 on debian:stable-slim).
+    ws = await _stream_ws()
+    await ws.shell("touch /d/c", session_id="s")
+    line = (
+        "b='" + run + "'; find /d/a /d/b /d/c -exec bash -c"
+        ' "case \\${1##*/} in a) yes | head -c 1000000;; b) $b;;'
+        ' c) echo reached-c >&2;; esac" bash {} \\; | head -n1;'
+        ' echo "${PIPESTATUS[*]}"'
+    )
+    assert await _lines(ws, line) == ("y\n0 0\n", stderr, 0)
+
+
+@pytest.mark.asyncio
+async def test_exec_reports_a_signal_for_a_program_on_a_machine() -> None:
+    # A machine's program takes the run's process, so its death is the
+    # run's: each run's write meets the closed pipe, and find names the
+    # signal for each (findutils 4.10 on debian:stable-slim).
+    dev = ScriptedMachine("dev", lambda line, data: ok(b"y\n" * 100000))
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.WRITE, machines={"dev": dev}
+    )
+    try:
+        ws.create_session("s")
+        await ws.shell("mkdir -p /d && touch /d/a /d/b", session_id="s")
+        line = (
+            "find /d/a /d/b -exec tool {} \\; | head -n1;"
+            ' echo "${PIPESTATUS[*]}"'
+        )
+        assert await _lines(ws, line) == (
+            "y\n0 0\n",
+            "find: 'tool' terminated by signal 13\n" * 2,
+            0,
+        )
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio

@@ -335,9 +335,9 @@ describe('runOutput', () => {
     expect(io.stderr).toBeNull()
   })
 
-  // find tells a run a write into its closed pipe ended from one that exited
-  // 141 on its own by whether the relay refused a stdout write.
-  it('marks only a refused stdout write on the relay', async () => {
+  // A relay hands stderr to where errors go and stdout on, and a stdout write
+  // its reader refused ends the writer as the refusal does.
+  it('passes a refused stdout write on', async () => {
     const said: string[] = []
     const relay = new Relay(
       () => Promise.reject(new PipeClosed()),
@@ -347,9 +347,7 @@ describe('runOutput', () => {
       },
     )
     await relay.emit(Channel.STDERR, ENC.encode('e1'))
-    expect(relay.refused).toBe(false)
     await expect(relay.emit(Channel.STDOUT, ENC.encode('o1'))).rejects.toBeInstanceOf(PipeClosed)
-    expect(relay.refused).toBe(true)
     expect(said).toEqual(['e1'])
   })
 

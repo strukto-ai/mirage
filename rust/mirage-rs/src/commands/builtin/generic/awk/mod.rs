@@ -22,7 +22,7 @@ use crate::{Stream, StreamError, constants::DRAIN_STEPS, parse_config};
 
 use self::compile::compile;
 use self::parser::parse;
-use self::text::unescape;
+use self::text::{compile_ere, unescape};
 use self::vm::{Machine, Setup};
 
 #[derive(Deserialize)]
@@ -36,9 +36,9 @@ struct Config {
     /// The `-v` assignments, each `name=value` as typed.
     #[serde(default, deserialize_with = "crate::latin1_list")]
     assignments: Vec<Vec<u8>>,
-    /// `-F`'s separator as typed.
-    #[serde(default, deserialize_with = "crate::latin1_opt")]
-    fs: Option<Vec<u8>>,
+    /// Each `-F`'s separator as typed, in turn: the last is FS.
+    #[serde(default, deserialize_with = "crate::latin1_list")]
+    fs: Vec<Vec<u8>>,
     /// The exported environment, each `name=value`.
     #[serde(default, deserialize_with = "crate::latin1_list")]
     environ: Vec<Vec<u8>>,
@@ -80,13 +80,34 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             .filter_map(|item| pair(item))
             .map(|(name, value)| (name, unescape(&value)))
             .collect(),
-        fs: config.fs.map(|fs| unescape(&fs)),
+        fs: config.fs.last().map(|fs| unescape(fs)),
         environ: config
             .environ
             .iter()
             .filter_map(|item| pair(item))
             .collect(),
     };
+    // mawk compiles each separator `-F` or `-v` sets before the program
+    // runs, and refuses every bad one as at its line 0; one byte is
+    // literal. The host keeps each option's order but not the order
+    // between the two, so the `-F`s go first, as they are most often
+    // typed.
+    let typed: Vec<Vec<u8>> = config.fs.iter().map(|fs| unescape(fs)).collect();
+    let assigned = setup
+        .assignments
+        .iter()
+        .filter(|(name, _)| matches!(name.as_slice(), b"FS" | b"RS"))
+        .map(|(_, value)| value);
+    let refused: Vec<u8> = typed
+        .iter()
+        .chain(assigned)
+        .filter(|separator| separator.len() > 1)
+        .filter_map(|separator| compile_ere(separator).err())
+        .flat_map(|why| [b"awk: line 0: ".as_slice(), &why, b"\n"].concat())
+        .collect();
+    if !refused.is_empty() {
+        return Ok(Box::new(Awk::Refused(refused)));
+    }
     Ok(Box::new(Awk::Running(Box::new(Machine::new(
         compile(&program),
         setup,

@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { concat } from '../../utils/bytes.ts'
+import { LineEnded } from '../../io/errors.ts'
 import { asyncChain } from '../../io/stream.ts'
 import { IOResult, materialize, type ByteSource } from '../../io/types.ts'
 import { applyBarrier, BarrierPolicy } from '../../shell/barrier.ts'
@@ -40,6 +41,7 @@ import {
   SHELL_IGNORED_SIGNALS,
   SIGINT,
   SIGKILL,
+  SIGPIPE,
   SIGPIPE_STATUS,
   SIGSTOP,
 } from '../../shell/constants.ts'
@@ -517,8 +519,17 @@ export async function runExitTrap(
 ): Promise<IOResult | null> {
   try {
     const fatal = session.fatalSignal
-    if (fatal === null)
-      return await runExitAction(executeFn, session, status, status, stdin, callStack, sink)
+    if (fatal === null) {
+      // A shell its own write killed (SIGPIPE) stays ended by that signal
+      // once the action has run, as bash runs the action and dies of the
+      // signal, whatever programs the action ran.
+      const process = shellProcess()
+      const died =
+        process !== null && process.record.id.pid === session.processId ? process.endedOn : null
+      const ended = await runExitAction(executeFn, session, status, status, stdin, callStack, sink)
+      if (process !== null && died !== null) process.programSignaled(died)
+      return ended
+    }
     session.fatalSignal = null
     const ended = await runExitAction(
       executeFn,
@@ -538,6 +549,13 @@ export async function runExitTrap(
   } catch (error) {
     if (!(error instanceof PipeClosed)) throw error
     recordStatus(session, SIGPIPE_STATUS)
+    const process = shellProcess()
+    if (
+      !(error instanceof LineEnded) &&
+      process !== null &&
+      process.record.id.pid === session.processId
+    )
+      process.programSignaled(SIGPIPE)
     return new IOResult({ exitCode: SIGPIPE_STATUS })
   }
 }

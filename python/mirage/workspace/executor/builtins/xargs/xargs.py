@@ -1015,9 +1015,9 @@ async def _drain_child(
     A command whose write meets the pipe after xargs's reader left dies
     of SIGPIPE, as GNU's child does; where the shell ignores SIGPIPE
     (``trap '' PIPE``) its write fails instead, and it says so and ends
-    as that program does (``broken_pipe``). A status of 141 is taken for
-    that death only where the pipe refused a write: one that exits 141
-    on its own has failed, as any other status says.
+    as that program does (``broken_pipe``). A program that dies of it as
+    the command's own process says so on that process
+    (``fork_command``); a status of 141 is no more than a status.
 
     Args:
         child (Awaitable[IOResult]): the command's evaluation.
@@ -1040,10 +1040,7 @@ async def _drain_child(
     finally:
         output.stderr = await pipe.snapshot(Channel.STDERR)
         output.exit_code = SIGPIPE_STATUS if io is None else io.exit_code
-    broke = pipe.closed_reader and (
-        broke or (output.exit_code == SIGPIPE_STATUS and pipe.refused)
-    )
-    if not broke:
+    if not (broke and pipe.closed_reader):
         return False
     broken = broken_pipe(words, session)
     if broken is not None:

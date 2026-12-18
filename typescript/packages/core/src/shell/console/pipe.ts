@@ -29,14 +29,16 @@ const READERS = new WeakMap<object, BytePipe>()
  * Stderr that is not piped goes on to `errors` as it is written, as a
  * pipeline stage's goes to the shell's own fd 2, or is kept here, checked
  * against the workspace's memory, when there is none. `ordered` is the last
- * stage's, whose stdout reaches the shell's own fd as bash writes it there
- * directly: stderr waits until the stdout written before it has been
- * handed on, so the two keep their order where they meet (`{ a | b; }
- * 2>&1`), never until a reader downstream asks for more. Mirrors Python's
- * `PipeConsole`.
+ * stage's, whose stdout reaches the shell's own fd (`errors`) as bash writes
+ * it there directly: stderr waits until the stdout written before it has
+ * been handed on, so the two keep their order where they meet (`{ a | b; }
+ * 2>&1`), never until a reader downstream asks for more; and once that fd's
+ * reader has left, a write of stdout is refused, as bash's is. Mirrors
+ * Python's `PipeConsole`.
  */
 export class PipeConsole extends JobConsole {
   private readonly pipe: BytePipe
+  private readonly shellFd: JobConsole | undefined
   private muted = false
   private held = 0
 
@@ -49,6 +51,7 @@ export class PipeConsole extends JobConsole {
   ) {
     super()
     this.pipe = new BytePipe(bufferBytes, false, gate, true)
+    this.shellFd = ordered ? errors : undefined
   }
 
   override async emit(channel: Channel, data: Uint8Array): Promise<void> {
@@ -71,6 +74,11 @@ export class PipeConsole extends JobConsole {
       }
       await super.emit(channel, data)
     } else if (!this.muted) {
+      if (
+        channel === Channel.STDOUT &&
+        this.shellFd?.pipeFor(Channel.STDOUT)?.closedReader === true
+      )
+        this.pipe.closeReader()
       await this.pipe.write(data).catch((error: unknown) => {
         if (!this.muted) throw error
         logger.debug?.(`console pipe: a muted write is dropped: ${String(error)}`)
@@ -93,11 +101,6 @@ export class PipeConsole extends JobConsole {
 
   get closedReader(): boolean {
     return this.pipe.closedReader
-  }
-
-  /** Whether a write met the pipe after its reader left. */
-  get refused(): boolean {
-    return this.pipe.refused
   }
 
   readerGone(): Promise<void> {

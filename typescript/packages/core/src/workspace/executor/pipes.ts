@@ -14,6 +14,7 @@
 
 import type { RedirectResult } from '../../context/session_context.ts'
 import { currentCaller, setCurrentEvaluation, whilePaused } from '../../context/session_context.ts'
+import { LineEnded } from '../../io/errors.ts'
 import { CAPACITY } from '../../io/pipe.ts'
 import { asyncChain, closeQuietly, discardIo, discardStreams } from '../../io/stream.ts'
 import type { ByteSource } from '../../io/types.ts'
@@ -25,7 +26,7 @@ import { CallStack } from '../../shell/call_stack.ts'
 import { type JobConsole, JobOutput } from '../../shell/console/index.ts'
 import { PipeConsole } from '../../shell/console/pipe.ts'
 import { Channel } from '../../shell/console/types.ts'
-import { FD_STDIN, SIGPIPE_STATUS } from '../../shell/constants.ts'
+import { FD_STDIN, SIGPIPE, SIGPIPE_STATUS } from '../../shell/constants.ts'
 import type { Recorder } from '../../shell/descriptors.ts'
 import { ExitSignal, PipeClosed, ReturnSignal } from '../../shell/errors.ts'
 import { isBackgrounded } from '../../shell/helpers.ts'
@@ -83,6 +84,9 @@ import {
   runSignalTraps,
   startJobTraps,
 } from './traps.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.workspace.executor.pipes')
 
 /**
  * Whether a stage is one shell bash runs as the stage itself: a subshell, or
@@ -91,6 +95,25 @@ import {
  */
 function shellStage(cmd: TSNodeLike, session: SessionState): boolean {
   return cmd.type === NT.SUBSHELL || nestedShell(cmd, session)
+}
+
+/**
+ * Pass the last stage's output on to the shell's own fd. What the stage wrote
+ * before that fd's reader left is lost with it, as a kernel pipe's unread
+ * bytes are, and the relay ends there: the stage meets the closed pipe at its
+ * next write (`PipeConsole`), never its shell. Mirrors Python's `_relay`.
+ *
+ * @param sink where the pipeline writes.
+ * @param last the last stage's output.
+ */
+async function relay(sink: JobConsole, last: ByteSource | null): Promise<null> {
+  try {
+    await pump(sink, Channel.STDOUT, last)
+  } catch (error) {
+    if (!(error instanceof PipeClosed) || error instanceof LineEnded) throw error
+    logger.debug?.('pipeline: its reader left before taking its output')
+  }
+  return null
 }
 
 /**
@@ -292,6 +315,9 @@ export async function handlePipe(
         await waits?.join(rest)
       } catch (error) {
         if (error instanceof PipeClosed) {
+          // The stage the shell runs itself (`lastpipe`) writes as the shell,
+          // which the closed pipe ends with it; a program it runs dies alone.
+          if (inParent && !writerForks(cmd, child, io)) throw error
           io.exitCode = SIGPIPE_STATUS
         } else if (isUnwinding(error) && inParent) {
           if (!(error instanceof LoopSignal)) {
@@ -374,8 +400,7 @@ export async function handlePipe(
     // Attach the rejection handler before reading the last segment: an
     // upstream failure must settle the pipeline even if nobody reads it.
     const last = pipes[pipes.length - 1]?.stream() ?? null
-    const reading =
-      sink === undefined ? materialize(last) : pump(sink, Channel.STDOUT, last).then(() => null)
+    const reading = sink === undefined ? materialize(last) : relay(sink, last)
     const result = await abortable(Promise.all([reading, completed]), parentSignal)
     if (parentSignal?.aborted === true) throw makeAbortError(parentSignal)
     lastStdout = result[0]
@@ -639,6 +664,7 @@ export async function handleSubshell(
   const allStdout: (ByteSource | null)[] = []
   let mergedIo = new IOResult()
   let lastExec = new ExecutionNode({ command: '()', exitCode: 0 })
+  let died = false
   const bound = fd0Binding(session)
   let i = 0
   while (i < body.length) {
@@ -761,6 +787,7 @@ export async function handleSubshell(
         await recorder.close()
         throw err
       }
+      died = err instanceof PipeClosed
       ;[mergedIo, lastExec] = await subshellEnded(sig, recorder, session, sink, allStdout, mergedIo)
       // A closed pipe takes nothing more; anything else drains what jobs
       // wrote meanwhile.
@@ -785,6 +812,10 @@ export async function handleSubshell(
     mergedIo.exitCode = cleanup.exitCode
     lastExec = new ExecutionNode({ command: '()', exitCode: cleanup.exitCode })
   }
+  const process = currentCaller().process
+  // Its process died of it, once its EXIT action ran.
+  if (died && process !== null && process.record.id.pid === session.processId)
+    process.programSignaled(SIGPIPE)
   const parts = allStdout.filter((part): part is ByteSource => part !== null)
   if (parts.length === 1 && parts[0] !== undefined) {
     return [parts[0], mergedIo, lastExec]

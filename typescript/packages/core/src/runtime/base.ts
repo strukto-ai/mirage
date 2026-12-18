@@ -13,19 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { Context } from '../commands/config.ts'
-import {
-  currentCaller,
-  isProgramInvocation,
-  bindCaller,
-  voiceName,
-} from '../context/session_context.ts'
+import { currentCaller, bindCaller, runsInPlace } from '../context/session_context.ts'
 import { isAborting } from '../errors/fs.ts'
 import type { ProcessHandle } from '../execution/process/handle.ts'
 import { MachineName } from '../execution/types.ts'
 import { SharedInput } from '../io/async_line_iterator.ts'
 import { liveEgress } from '../io/gateway.ts'
 import { FORK_FAILED, FORK_FAILED_STATUS } from '../shell/constants.ts'
-import { endsLine } from '../shell/helpers.ts'
 import { shellJoin } from '../shell/join.ts'
 import type { PathSpec } from '../types.ts'
 import { Activity } from '../utils/activity.ts'
@@ -274,24 +268,7 @@ export abstract class Runtime<E = unknown> {
       evaluation?.frame.stdin != null && given === evaluation.frame.stdin
         ? (shell.record.stdin ?? null)
         : null
-    const node = session.lineNode
-    // A line's own process is its session's `$$`, which each of its lines
-    // takes in turn, so it stays the shell; and only the shell's own input
-    // runs its last command in place, not a line `eval`, `source` or a trap
-    // runs, each of which names its own parse, nor a shell with an action of
-    // its own for EXIT or a signal, which it still has to run.
-    if (
-      node !== null &&
-      shell.record.parent !== null &&
-      (session.parseHead === null ||
-        session.parseHead === `${voiceName(session)}: command substitution: `) &&
-      (session.exitTrap === null || session.exitTrapInherited) &&
-      (session.signalTrapsInherited ||
-        ![...session.signalTraps.values()].some((action) => action !== '')) &&
-      !isProgramInvocation(session) &&
-      endsLine(node)
-    )
-      shell.oneCommand = true
+    if (runsInPlace(shell, session, session.lineNode)) shell.oneCommand = true
     if (shell.take(machine, instance, command, fd, argv)) return run(ctx)
     const stop = new AbortController()
     const signal =

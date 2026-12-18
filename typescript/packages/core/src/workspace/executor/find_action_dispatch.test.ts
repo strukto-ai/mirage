@@ -24,6 +24,7 @@ import { Workspace } from '../workspace/workspace.ts'
 import { SharedStdin } from '../../io/stream.ts'
 import { Channel, JobConsole } from '../../shell/console/index.ts'
 import { dispatched } from '../../test-utils.ts'
+import { ScriptedMachine, ok } from '../../../tests/fixtures/machine.ts'
 
 function shellWs(): Workspace {
   const root = new RAMVFS()
@@ -535,6 +536,55 @@ describe('-exec streams its children output', () => {
         `find /d/a /d/b -exec sh -c 'echo "$1" >> /ran; exec yes "$1"' sh {} \\; | head -n1; echo "\${PIPESTATUS[@]}"; cat /ran`,
       ),
     ).toEqual(['/d/a\n0 0\n/d/a\n/d/b\n', "find: 'sh' terminated by signal 13\n".repeat(2), 0])
+  })
+
+  it.each([
+    [
+      'trap "" PIPE; echo second; exit 141',
+      'bash: line 1: echo: write error: Broken pipe\nreached-c\n',
+    ],
+    ['echo second; echo after-b >&2', "find: 'bash' terminated by signal 13\nreached-c\n"],
+    ['seq 100000', 'reached-c\n'],
+    ['exec seq 100000', "find: 'bash' terminated by signal 13\nreached-c\n"],
+    ['trap "echo x" EXIT; exit 0', "find: 'bash' terminated by signal 13\nreached-c\n"],
+    ['trap "sleep 0" EXIT; echo second', "find: 'bash' terminated by signal 13\nreached-c\n"],
+  ])('reports a signal only for a run that died of it: %s', async (run, stderr) => {
+    // A run dies of SIGPIPE when its own write meets the closed pipe, or the
+    // program it execs does; one that handled the write, or exits 141 because
+    // a program it ran died, failed with that status, and says nothing more.
+    // The first run is cut short as its reader leaves, so the second starts
+    // with that reader gone (findutils 4.10 and bash 5.2.37 on
+    // debian:stable-slim). Mirrors Python's
+    // test_exec_reports_a_signal_only_for_a_run_that_died_of_it.
+    expect(
+      await lines(
+        `touch /d/c; b='${run}'; find /d/a /d/b /d/c -exec bash -c "case \\\${1##*/} in a) yes | head -c 1000000;; b) $b;; c) echo reached-c >&2;; esac" bash {} \\; | head -n1; echo "\${PIPESTATUS[*]}"`,
+      ),
+    ).toEqual(['y\n0 0\n', stderr, 0])
+  })
+
+  it('reports a signal for a program on a machine', async () => {
+    // A machine's program takes the run's process, so its death is the run's:
+    // each run's write meets the closed pipe, and find names the signal for
+    // each (findutils 4.10 on debian:stable-slim). Mirrors Python's
+    // test_exec_reports_a_signal_for_a_program_on_a_machine.
+    const dev = new ScriptedMachine('dev', () => ok('y\n'.repeat(100000)))
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE, machines: { dev } })
+    try {
+      ws.createSession('s')
+      await ws.shell('mkdir -p /d && touch /d/a /d/b', { sessionId: 's' })
+      const r = await ws.shell(
+        `find /d/a /d/b -exec tool {} \\; | head -n1; echo "\${PIPESTATUS[*]}"`,
+        { sessionId: 's' },
+      )
+      expect([r.stdoutText, r.stderrText, r.exitCode]).toEqual([
+        'y\n0 0\n',
+        "find: 'tool' terminated by signal 13\n".repeat(2),
+        0,
+      ])
+    } finally {
+      await ws.close()
+    }
   })
 
   it('keeps the stderr of a child a reader stopped', async () => {

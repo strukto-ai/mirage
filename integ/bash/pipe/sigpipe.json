@@ -210,6 +210,111 @@
         "stdout": "0 0\nfind: 'echo' terminated by signal 13\nfind: 'echo' terminated by signal 13\nfind: 'echo' terminated by signal 13\n141 0\nfind: 'standard output': Broken pipe\nfind: write error\n1 0\n./a\n./a\n./b\n1\n1\n0 0\n1\n1 0\n1\nfind: 'seq' terminated by signal 13\nfind: 'seq' terminated by signal 13\nfind: 'seq' terminated by signal 13\nfind: 'seq' terminated by signal 13\nafter\n./a\n141 0\nnotice a\nfind: 'seq' terminated by signal 13\nnotice b\n1\n141 0\nnotice a\n0 0\n0\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "pipe_pipeline_past_its_reader_ends_alone",
+      "seq": 1400010,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "{ yes; seq 3 | cat; echo \"st=$?\" >&2; } | head -n1 >/dev/null; echo \"${PIPESTATUS[*]}\"; { yes; bash -c 'seq 3 | cat; echo \"st=$?\" >&2'; echo \"outer=$?\" >&2; } | head -n1 >/dev/null; { yes; ( seq 3 | cat; echo \"st=$?\" >&2 ); echo \"outer=$?\" >&2; } | head -n1 >/dev/null; { yes; seq 3 | echo hi; echo \"st=$?\" >&2; } | head -n1 >/dev/null; { trap '' PIPE; yes 2>/dev/null; seq 3 | cat; echo \"st=$?\" >&2; } | head -n1 >/dev/null; { yes; seq 3 | true; echo \"st=$?\" >&2; } | head -n1 >/dev/null; { seq 3 | (sleep 0.3; cat); echo \"st=$?\" >&2; } | (sleep 0.1; true); echo \"${PIPESTATUS[*]}\"; { shopt -s lastpipe; yes; printf '' | echo x; echo \"survived=$?\" >&2; } | head -n1 >/dev/null; echo \"${PIPESTATUS[*]}\"; { shopt -s lastpipe; yes; printf '' | cat; echo \"survived=$?\" >&2; } | head -n1 >/dev/null; echo \"${PIPESTATUS[*]}\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "0 0\n0 0\n141 0\n0 0\n",
+        "stderr": "st=141\nst=141\nouter=0\nst=141\nouter=0\nst=141\ncat: write error: Broken pipe\nst=1\nst=0\nst=141\nsurvived=0\n"
+      }
+    },
+    {
+      "id": "pipe_xargs_names_a_signal_only_when_its_child_dies_of_it",
+      "seq": 1400011,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "for b in 'trap \"\" PIPE; echo second; exit 141' 'echo second; echo after-b >&2' 'yes | head -c 1000000' 'seq 100000' 'seq 100000 | cat; echo \"b=$?\" >&2' 'exec seq 100000' 'trap \"echo x\" EXIT; exit 0' 'trap \"sleep 0\" EXIT; echo second'; do printf 'a\\nb\\nc\\n' | xargs -n1 bash -c \"case \\$0 in a) yes | head -c 1000000;; b) $b;; c) echo reached-c >&2;; esac\" | head -n1; echo \"${PIPESTATUS[*]}\"; done; printf '1\\n100000\\n3\\n' | xargs -n1 bash -c 'seq $0' | head -n1; echo \"${PIPESTATUS[*]}\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "y\n0 123 0\ny\n0 125 0\ny\n0 123 0\ny\n0 123 0\ny\n0 123 0\ny\n0 125 0\ny\n0 125 0\ny\n0 125 0\n1\n0 125 0\n",
+        "stderr": "b: line 1: echo: write error: Broken pipe\nreached-c\nxargs: bash: terminated by signal 13\nreached-c\nreached-c\nb=141\nreached-c\nxargs: bash: terminated by signal 13\nxargs: bash: terminated by signal 13\nxargs: bash: terminated by signal 13\nxargs: bash: terminated by signal 13\n"
+      }
+    },
+    {
+      "id": "pipe_find_exec_names_a_signal_only_when_its_run_dies_of_it",
+      "seq": 1400012,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/spf && touch /data/spf/a /data/spf/b /data/spf/c && for b in 'trap \"\" PIPE; echo second; exit 141' 'echo second; echo after-b >&2' 'seq 100000' 'exec seq 100000' 'trap \"echo x\" EXIT; exit 0' 'trap \"sleep 0\" EXIT; echo second'; do find /data/spf/a /data/spf/b /data/spf/c -exec bash -c \"case \\${1##*/} in a) yes | head -c 1000000;; b) $b;; c) echo reached-c >&2;; esac\" bash {} \\; | head -n1; echo \"${PIPESTATUS[*]}\"; done; find /data/spf/a /data/spf/b -exec seq 100000 \\; | head -n1; echo \"${PIPESTATUS[*]}\"; rm -rf /data/spf",
+      "expect": {
+        "exit": 0,
+        "stdout": "y\n0 0\ny\n0 0\ny\n0 0\ny\n0 0\ny\n0 0\ny\n0 0\n1\n0 0\n",
+        "stderr": "bash: line 1: echo: write error: Broken pipe\nreached-c\nfind: 'bash' terminated by signal 13\nreached-c\nreached-c\nfind: 'bash' terminated by signal 13\nreached-c\nfind: 'bash' terminated by signal 13\nreached-c\nfind: 'bash' terminated by signal 13\nreached-c\nfind: 'seq' terminated by signal 13\nfind: 'seq' terminated by signal 13\n"
+      }
     }
   ]
 }

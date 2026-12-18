@@ -168,11 +168,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf 'a\\n' | awk '/[/'",
+      "command": "printf 'a\\n' | awk '/[/'; printf 'a\\n' | awk '/[[:a]/ { print }'; printf 'a\\n' | awk '/[[:a]b/:]/'",
       "expect": {
         "exit": 2,
         "stdout": "",
-        "stderr": "awk: syntax error in regular expression [ at source line 1\n"
+        "stderr": "awk: line 1: runaway regular expression /[/ ...\nawk: line 1: runaway regular expression /[[:a]/ { p ...\nawk: line 1: regular expression compile failed (bad class -- [], [^] or [)\n[[:a]b/:]\n"
       }
     },
     {
@@ -238,11 +238,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf 'ab' | awk 'BEGIN{RS=\"[a\"} {print}'",
+      "command": "printf 'ab' | awk 'BEGIN{RS=\"[a\"} {print}'; awk 'BEGIN{FS=\"(a\"; print \"x\"}'; awk -F 'a(' 'BEGIN{print \"f\"}'; awk -F 'a(' -F ',' 'BEGIN{print \"f\"}'; awk -F '[a' -v 'FS=(a' 'BEGIN{print 1}'",
       "expect": {
         "exit": 2,
         "stdout": "",
-        "stderr": "awk: syntax error in regular expression [a at source line 1\n"
+        "stderr": "awk: run time error: regular expression compile failed (bad class -- [], [^] or [)\n[a\n\tFILENAME=\"\" FNR=0 NR=0\nawk: run time error: regular expression compile failed (missing ')')\n(a\n\tFILENAME=\"\" FNR=0 NR=0\nawk: line 0: regular expression compile failed (missing ')')\na(\nawk: line 0: regular expression compile failed (missing ')')\na(\nawk: line 0: regular expression compile failed (bad class -- [], [^] or [)\n[a\nawk: line 0: regular expression compile failed (missing ')')\n(a\n"
       }
     },
     {

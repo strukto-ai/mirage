@@ -657,7 +657,7 @@ impl Parser {
             }
             Kind::Ere => {
                 self.pos += 1;
-                valid_ere(&tok.text)?;
+                valid_ere(&tok.text, tok.line)?;
                 Ok(Expr::Regex(tok.text))
             }
             Kind::Op if tok.text == b"$" => {
@@ -739,10 +739,37 @@ impl Parser {
                 self.eat_op(b",")?;
                 self.skip_newlines();
             }
-            items.push(self.expr(P_ASSIGN, false)?);
+            let from = self.pos;
+            let item = self.expr(P_ASSIGN, false)?;
+            // split's separator is a regular expression only past one
+            // byte, as FS is.
+            match (name, items.len()) {
+                (b"split", 2) => self.constant_regex(&item, from, 1)?,
+                (b"match", 1) | (b"sub" | b"gsub", 0) => self.constant_regex(&item, from, 0)?,
+                _ => {}
+            }
+            items.push(item);
         }
         self.eat_op(b")")?;
         Ok(items)
+    }
+
+    /// mawk 1.3.4 compiles a string constant where a regular expression
+    /// goes as it reads the program, so a bad one is refused before any
+    /// of it runs, on the line the string is on. One no longer than
+    /// `literal` bytes is not an expression.
+    fn constant_regex(&self, expr: &Expr, from: usize, literal: usize) -> Parsed<()> {
+        let Expr::Str(pattern) = expr else {
+            return Ok(());
+        };
+        if pattern.len() <= literal {
+            return Ok(());
+        }
+        let line = self.toks[from..self.pos]
+            .iter()
+            .find(|tok| tok.kind == Kind::String)
+            .map_or(0, |tok| tok.line);
+        valid_ere(pattern, line)
     }
 
     /// `$` binds tighter than every binary operator, so `$NF-1` is
@@ -901,7 +928,10 @@ impl Parser {
                         break;
                     }
                     self.pos += 1;
-                    steps.push(Infix::Match(op == b"!~", self.expr(P_MATCH + 1, no_gt)?));
+                    let from = self.pos;
+                    let regex = self.expr(P_MATCH + 1, no_gt)?;
+                    self.constant_regex(&regex, from, 0)?;
+                    steps.push(Infix::Match(op == b"!~", regex));
                 }
                 b"<" | b"<=" | b">" | b">=" | b"==" | b"!=" => {
                     if (no_gt && op == b">") || P_COMPARE < min_bp {
@@ -949,11 +979,14 @@ impl Parser {
     }
 }
 
-/// Refuse an expression awk cannot compile. Out of line, so the compiled
-/// expression never takes room in the recursive descent's frames.
+/// Refuse an expression awk cannot compile, naming the program's line it
+/// is on. Out of line, so the compiled expression never takes room in the
+/// recursive descent's frames.
 #[inline(never)]
-fn valid_ere(pattern: &[u8]) -> Parsed<()> {
-    compile_ere(pattern).map(drop)
+fn valid_ere(pattern: &[u8], line: usize) -> Parsed<()> {
+    compile_ere(pattern)
+        .map(drop)
+        .map_err(|why| [format!("awk: line {line}: ").as_bytes(), &why].concat())
 }
 
 /// Parse a program; a refusal is the message awk prints.

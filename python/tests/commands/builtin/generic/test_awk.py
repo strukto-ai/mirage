@@ -154,12 +154,13 @@ async def test_awk_without_a_program_raises_usage():
     [
         (
             "$1 ~ /(a/ {print}",
-            b"awk: syntax error in regular expression (a at source line 1\n",
+            b"awk: line 1: regular expression compile failed (missing ')')\n"
+            b"(a\n",
         ),
         (
             "/\u00e9(/",
-            b"awk: syntax error in regular expression \xc3\xa9( at source "
-            b"line 1\n",
+            b"awk: line 1: regular expression compile failed (missing ')')\n"
+            b"\xc3\xa9(\n",
         ),
         (
             "BEGIN{print 1 \udcff}",

@@ -5649,7 +5649,7 @@
             "value": {
               "exit_code": 0,
               "stdout": "first\n",
-              "stderr": ""
+              "stderr": "xargs: cat: terminated by signal 13\n"
             }
           }
         },

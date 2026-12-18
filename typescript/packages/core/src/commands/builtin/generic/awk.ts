@@ -39,7 +39,7 @@ function parseFlags(ctx: Context): AwkFlags {
   const assignments = fl.asList('v')
   const programFiles = fl.asPaths('f')
   return {
-    fieldSeparator: fl.asStr('F') ?? null,
+    fieldSeparators: fl.asList('F'),
     assignments,
     programFiles,
   }
@@ -154,7 +154,7 @@ export async function awkGeneric(
     program: byteView(program),
     operands: paths.map((p) => byteView(p.rawPath)),
     assignments: f.assignments.map((a) => byteView(a)),
-    fs: f.fieldSeparator === null ? null : byteView(f.fieldSeparator),
+    fs: f.fieldSeparators.map((s) => byteView(s)),
     environ: Object.entries(ctx.env ?? {}).map(([name, value]) => byteView(`${name}=${value}`)),
     ...(limit === null ? {} : { memory: limit }),
   })

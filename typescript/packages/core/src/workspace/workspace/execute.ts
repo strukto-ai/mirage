@@ -14,7 +14,7 @@
 
 import { CommandTimeoutError } from '../../errors/types.ts'
 import { LINE_NAME, lineTimeout } from '../../policy/builtin/output_cap.ts'
-import { MemoryExhausted } from '../../io/errors.ts'
+import { LineEnded, MemoryExhausted } from '../../io/errors.ts'
 import { runWithMemory } from '../../io/memory.ts'
 import { runWithEgress } from '../../io/gateway.ts'
 import { runWithNetwork } from '../../io/network.ts'
@@ -35,6 +35,7 @@ import {
   INTERRUPTED_STATUS,
   PPID,
   SHELL_IGNORED_SIGNALS,
+  SIGPIPE,
   SIGPIPE_STATUS,
 } from '../../shell/constants.ts'
 import type { ProcessHandle } from '../../execution/process/handle.ts'
@@ -1770,6 +1771,18 @@ async function runParsedLine(
         // whatever a leaf threw while unwinding.
         const aborted = killed?.aborted === true
         const expired = !aborted && deadline?.expiry.signal.aborted === true
+        const process = currentCaller().process
+        if (
+          !aborted &&
+          !expired &&
+          error instanceof PipeClosed &&
+          !(error instanceof LineEnded) &&
+          process !== null &&
+          process.record.id.pid === effectiveSession.processId
+        )
+          // The shell's own write met a closed pipe: SIGPIPE ends it, and the
+          // process it is.
+          process.programSignaled(SIGPIPE)
         executionFailure = {
           error: aborted
             ? makeAbortError(killed)

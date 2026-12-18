@@ -111,6 +111,20 @@ describe('PipeConsole', () => {
     expect(dec(await pipe.snapshot(Channel.STDERR))).toBe('')
   })
 
+  it("refuses the last stage's write once the shell's reader left", async () => {
+    // The last stage writes to the shell's own fd, as bash's does, so a write
+    // after that fd's reader left is refused, which ends the stage; a stage
+    // before it writes to a pipe of its own, which still takes it.
+    const shell = new PipeConsole()
+    shell.closeReader()
+    const last = new PipeConsole(false, undefined, null, shell, true)
+    await expect(last.emit(Channel.STDOUT, enc('x'))).rejects.toBeInstanceOf(PipeClosed)
+    expect(last.closedReader).toBe(true)
+    const before = new PipeConsole(false, undefined, null, shell)
+    await before.emit(Channel.STDOUT, enc('x'))
+    expect(before.closedReader).toBe(false)
+  })
+
   it('counts the stderr it keeps against the memory budget', async () => {
     const pipe = new PipeConsole()
     await expect(
