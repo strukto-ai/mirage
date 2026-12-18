@@ -24,6 +24,7 @@
     "gws_conformance.ts",
     "linear_conformance.ts",
     "nextcloud_conformance.ts",
+    "tidb_filesystem_conformance.ts",
     "slack_atlas.ts",
     "airtable_atlas.ts",
     "scripts/capture_airtable_atlas.ts"

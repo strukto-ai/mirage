@@ -77,6 +77,10 @@ export class Discord extends ServiceConfig {
   readonly service = 'discord'
 }
 
+export class Drive9 extends ServiceConfig {
+  readonly service = 'drive9'
+}
+
 export class Dropbox extends ServiceConfig {
   readonly service = 'dropbox'
 }

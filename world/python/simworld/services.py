@@ -96,6 +96,10 @@ class Discord(ServiceConfig):
     service = "discord"
 
 
+class Drive9(ServiceConfig):
+    service = "drive9"
+
+
 class Dropbox(ServiceConfig):
     service = "dropbox"
 

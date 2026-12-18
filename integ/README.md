@@ -453,6 +453,17 @@ by `nextcloud-full-gate`. The workflow runs nightly, on manual dispatch, and
 when its workflow or service tuning changes. The removal fence stays active.
 Locally, omit `--suite nextcloud` to run the full target.
 
+## TiDB Filesystem integration
+
+One `integ-tidb-filesystem` job starts the Drive9 simulator and runs the
+full `--target tidb-filesystem --strict` battery on each host. Both runners
+use independent run folders and execute in the background while the job
+builds or restores the pinned Drive9 server binary and provisions a file
+system on TiDB. The `tidb-filesystem:conformance` check compares responses
+from the simulator and the provisioned server. The job also runs Nextcloud
+wire conformance, the Notion battery, and the event tests. It collects both
+TiDB Filesystem battery results even when another check fails.
+
 ## Shared backend contract and full runs
 
 The regular shared Python and TypeScript shards pass `--suite shared`.
@@ -659,14 +670,14 @@ flowchart LR
     RT["python/** and typescript/**<br/>minus the runtime drop list<br/>integ/runtime, integ/fixtures/runtime, integ/scripts,<br/>integ/tools/{code_mode,functions,mcp_stdio,script},<br/>integ/server/monty_remote"] --> runtime
     ts --> J2["integ-ts (1)<br/>full Nextcloud contract and CLI conformance"]
     battery --> J3["integ-shared-py (5) · integ-shared-ts (5)<br/>integ-shared-parity · integ-shell-coverage"]
-    battery & runtime --> SELF["integ-selftests and integ-facets with wandb<br/>one job: the self-tests, including Nextcloud,<br/>then the facets and the turbofan facets"]
+    battery & runtime --> SELF["integ-selftests and integ-facets with wandb<br/>one job: the self-tests, including Nextcloud and Drive9,<br/>then the facets and the turbofan facets"]
     hosting & database --> HOST["integ-hosting<br/>interrupts: CPU · streams · disconnect · cancellation<br/>hosting: FastAPI · Fastify · Monty<br/>RAM · S3 · Redis · Slack<br/>python scenarios: metadata · lancedb · lifecycle · policy<br/>database: mongodb · postgres · chroma · qdrant on both hosts"]
     cloudflare --> CLOUDFLARE["integ-cloudflare<br/>two jobs, two workerd workers each:<br/>Drive with RAM · Drive folder with other targets"]
     NC["Nextcloud tuning and full workflow"] --> ts & battery
     SF["shared execution · backend source · storage cases<br/>runners · manifests · fakes · setup"] --> shared_full --> FULL["shared-full (Shared backends full)<br/>six targets × two hosts in three jobs · goldens · parity<br/>the shared shards skip these six"]
     battery -->|focused unless full| FULL
     battery --> J4["integ-data (1)<br/>two parallel Nextcloud slices"]
-    battery --> TIDB["integ-tidb-filesystem (2)<br/>event batteries and real Nextcloud conformance"]
+    battery --> TIDB["integ-tidb-filesystem (1)<br/>Drive9 simulator on both hosts,<br/>Drive9 and Nextcloud wire conformance, Notion and events"]
     observability --> J6["integ-observability"]
     fuse --> J7["integ-fuse · integ-fuse-windows<br/>integ-fskit-macos"]
     runtime --> J8["integ-runtime (a–j)"] & SB["integ-sandboxes (1)<br/>E2B · Kubernetes · microsandbox in parallel"]

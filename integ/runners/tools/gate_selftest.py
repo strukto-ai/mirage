@@ -1915,10 +1915,6 @@ def selftest_slices() -> None:
     jobs = yaml.safe_load(workflow.read_text())["jobs"]
     for job, command_counts in [
         (
-            "integ-tidb-filesystem",
-            [("--target tidb-filesystem ", '--slice "$BATTERY_SLICE"', 2)],
-        ),
-        (
             "integ-ts",
             [
                 (
@@ -1952,12 +1948,7 @@ def selftest_slices() -> None:
         check(
             f"{job}: expected matrix and required by integ-gate",
             job in jobs["gate"]["needs"]
-            and (
-                (matrix, slice_env)
-                == ({"slice": [1, 2]}, "${{ matrix.slice }}/2")
-                if job == "integ-tidb-filesystem"
-                else (matrix, slice_env) == (None, None)
-            ),
+            and (matrix, slice_env) == (None, None),
         )
         for match, command, count in command_counts:
             steps = [
@@ -1976,19 +1967,124 @@ def selftest_slices() -> None:
                 ),
             )
 
+    tidb_job = jobs["integ-tidb-filesystem"]
+    tidb_steps = tidb_job["steps"]
+    tidb_batteries = {
+        index: step
+        for index, step in enumerate(tidb_steps)
+        if "--target tidb-filesystem " in step.get("run", "")
+    }
+    tidb_run = "\n".join(step["run"] for step in tidb_batteries.values())
     gate_run = "\n".join(step.get("run", "") for step in jobs["gate"]["steps"])
+    check(
+        "integ-tidb-filesystem: one required job runs both full batteries",
+        "integ-tidb-filesystem" in jobs["gate"]["needs"]
+        and 'test "$INTEG_TIDB_RESULT" = success' in gate_run
+        and "strategy" not in tidb_job
+        and "BATTERY_SLICE" not in tidb_job["env"]
+        and tidb_run.count("--target tidb-filesystem ") == 2
+        and "--slice" not in tidb_run
+        and "--suite" not in tidb_run
+        and all(
+            "if" not in step
+            and step.get("env")
+            == {
+                "TIDB_FILESYSTEM_HOST": "http://127.0.0.1:5120",
+                "TIDB_FILESYSTEM_TOKEN": "drive9-integ-token",
+            }
+            for step in tidb_batteries.values()
+        )
+        and all(
+            f"{runner} --target tidb-filesystem --strict" in tidb_run
+            for runner in (
+                "integ/runners/python/main.py",
+                "runners/typescript/main.ts",
+            )
+        ),
+    )
+    simulator_index = next(
+        (
+            index
+            for index, step in enumerate(tidb_steps)
+            if step.get("working-directory") == "world/typescript"
+            and "src/cli.ts serve drive9 " in step.get("run", "")
+            and "--port 5120 --fixture-root ../../integ/fixtures"
+            in step["run"]
+            and "if" not in step
+        ),
+        -1,
+    )
+    real_index = next(
+        (
+            index
+            for index, step in enumerate(tidb_steps)
+            if 'echo "REAL_DRIVE9_TOKEN=$token" >> "$GITHUB_ENV"'
+            in step.get("run", "")
+            and "if" not in step
+        ),
+        -1,
+    )
+    check(
+        "integ-tidb-filesystem: setup, simulator, batteries, then real provisioning",
+        len(tidb_steps) >= 2
+        and tidb_steps[0].get("uses", "").startswith("actions/checkout@")
+        and tidb_steps[1].get("uses")
+        == "./.github/actions/integ-battery-setup"
+        and "if" not in tidb_steps[1]
+        and 1 < simulator_index < min(tidb_batteries, default=-1)
+        and max(tidb_batteries, default=-1) < real_index,
+    )
+    check(
+        "integ-tidb-filesystem: both wire conformance checks use the real server",
+        tidb_job["env"].get("REAL_DRIVE9_URL") == "http://127.0.0.1:9009"
+        and any(
+            index > real_index
+            and "if" not in step
+            and step.get("env")
+            == {
+                "TIDB_FILESYSTEM_HOST": "${{ env.REAL_DRIVE9_URL }}",
+                "TIDB_FILESYSTEM_TOKEN": "${{ env.REAL_DRIVE9_TOKEN }}",
+            }
+            and step.get("run", "").splitlines()
+            == [
+                "./python/.venv/bin/python integ/tidb_filesystem_conformance.py",
+                "pnpm -C integ run tidb-filesystem:conformance",
+            ]
+            for index, step in enumerate(tidb_steps)
+        ),
+    )
+    check(
+        "integ-facets: runs the Drive9 simulator selftest",
+        any(
+            "if" not in step
+            and step.get("working-directory") == "world/typescript"
+            and step.get("run")
+            == "pnpm run selftest drive9 --fixture-root ../../integ/fixtures"
+            for step in jobs["integ-facets"]["steps"]
+        ),
+    )
+    for host in ["py", "ts"]:
+        check(
+            f"integ-tidb-filesystem: collect the {host} battery unless cancelled",
+            any(
+                step.get("run")
+                == f"integ/scripts/background.sh wait tidb-filesystem-{host}"
+                and step.get("if") == "${{ !cancelled() }}"
+                for step in tidb_steps
+            ),
+        )
+
     expected_integ_legs = [
         "integ-ts",
         "integ-data",
-        "integ-tidb-filesystem (1/2)",
-        "integ-tidb-filesystem (2/2)",
+        "integ-tidb-filesystem",
         *[f"integ-shared-py ({shard})" for shard in range(5)],
         *[f"integ-shared-ts ({shard})" for shard in range(5)],
         *[f"integ-runtime ({leg})" for leg in "abcdefghij"],
         "integ-sandboxes",
     ]
     check(
-        "test_integ.yml: integ-gate checks every selected matrix leg",
+        "test_integ.yml: integ-gate checks every selected job in its inventory",
         "actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs"
         in gate_run
         and all(f'"{leg}"' in gate_run for leg in expected_integ_legs),
@@ -2269,7 +2365,7 @@ def selftest_slices() -> None:
     for suite, targets, slice_count in [
         ("shared", sorted(shared | {"ram", "disk"}), 2),
         ("nextcloud", ["nextcloud"], 2),
-        (None, sorted({"tidb-filesystem"} | harness.SHARED_TARGETS), 2),
+        (None, sorted(harness.SHARED_TARGETS), 2),
         (None, ["nextcloud"], 3),
     ]:
         parts = (
