@@ -119,9 +119,10 @@ def dir_admitted(path: str, filters: WalkFilters) -> bool:
 def excluded_by(mounts: MountView | None) -> Callable[[str], bool] | None:
     """A walked file's test against its mount's ``exclude``: whether the
     patterns the mount names for the command running match the file's
-    name. Each mount's patterns are looked up once, by the root serving
-    the file, so a walk pays a lookup a mount rather than a file. None
-    when the mounts carry no ``exclude``.
+    name. A root's patterns are looked up the first time a file under it
+    is tested and kept for the command, as read-ahead keeps the walk
+    limit it first finds for a folder, so a walk pays a lookup a mount
+    rather than a file. None when the mounts carry no ``exclude``.
 
     Args:
         mounts (MountView | None): the command's mounts.

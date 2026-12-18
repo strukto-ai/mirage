@@ -95,10 +95,11 @@ export function dirAdmitted(path: string, filters: WalkFilters): boolean {
 
 /**
  * A walked file's test against its mount's `exclude`: whether the patterns
- * the mount names for the command running match the file's name. Each
- * mount's patterns are looked up once, by the root serving the file, so a
- * walk pays a lookup a mount rather than a file. Null when the mounts carry
- * no `exclude`. Mirrors Python's `excluded_by`.
+ * the mount names for the command running match the file's name. A root's
+ * patterns are looked up the first time a file under it is tested and kept
+ * for the command, as read-ahead keeps the walk limit it first finds for a
+ * folder, so a walk pays a lookup a mount rather than a file. Null when the
+ * mounts carry no `exclude`. Mirrors Python's `excluded_by`.
  */
 export function excludedBy(
   mounts: MountView | null | undefined,
