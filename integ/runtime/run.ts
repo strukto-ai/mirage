@@ -917,9 +917,9 @@ class IndexedRAMVFS extends RAMVFS {
 
   override searchFiles(
     scope: PathSpec,
-    options: Parameters<BaseVFS['searchFiles']>[1],
+    { texts, ignoreCase, wholeWord }: Parameters<BaseVFS['searchFiles']>[1],
+    { inlineBytes }: Parameters<BaseVFS['searchFiles']>[2],
   ): AsyncIterable<FileEntry> | null {
-    const { texts, ignoreCase, wholeWord, inlineBytes } = options
     const flags = (ignoreCase ? 'i' : '') + (wholeWord ? 'w' : '')
     const mode = flags ? ` -${flags}` : ''
     this.asked.push(`search_files ${scope.virtual}${mode} ${texts.join('|')}`)

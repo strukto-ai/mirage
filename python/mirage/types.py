@@ -1349,6 +1349,32 @@ class SearchFilter:
 
 
 @dataclass(frozen=True, slots=True)
+class FileSearchQuery:
+    """What to search for and which files are eligible.
+
+    Matching rules, literal hints and file filters belong here. The mount
+    chooses how to find candidates. Always keep ignore files and repository
+    markers. Mirage verifies each candidate.
+
+    Look for any of the literal strings in ``texts``. Pass paths relative
+    to the search scope to the file and directory checks. False lets the
+    mount skip the file or the entire subtree. ``max_filesize`` limits
+    regular files by size in bytes. None means no size limit.
+    """
+
+    texts: tuple[str, ...]
+    whole_word: bool
+    ignore_case: bool
+    should_search_file: Callable[[str], bool] = field(
+        default=lambda _key: True
+    )
+    should_enter_directory: Callable[[str], bool] = field(
+        default=lambda _key: True
+    )
+    max_filesize: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class FileEntry:
     """A candidate returned by a mount's search.
 

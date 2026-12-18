@@ -1369,6 +1369,26 @@ export interface SearchFilter {
   readonly maxFilesize?: number
 }
 
+/**
+ * What to search for and which files are eligible.
+ *
+ * Matching rules, literal hints and file filters belong here. The mount
+ * chooses how to find candidates. Always keep ignore files and repository
+ * markers. Mirage verifies each candidate.
+ */
+export interface FileSearchQuery {
+  /** Look for any of these literal strings. */
+  readonly texts: readonly string[]
+  readonly wholeWord: boolean
+  readonly ignoreCase: boolean
+  /** False lets the mount skip this file. Pass a path relative to the search scope. */
+  readonly shouldSearchFile: (key: string) => boolean
+  /** False lets the mount skip this entire subtree. Pass a path relative to the search scope. */
+  readonly shouldEnterDirectory: (key: string) => boolean
+  /** Largest eligible regular file in bytes. Omit for no size limit. */
+  readonly maxFilesize?: number
+}
+
 /** A candidate file, or a parent directory with stat only. Mirrors Python's FileEntry. */
 export interface FileEntry {
   readonly path: PathSpec

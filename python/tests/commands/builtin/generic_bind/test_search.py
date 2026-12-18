@@ -272,7 +272,7 @@ def test_zero_count_needs_no_content_search(line):
     vfs = SearchRAM(lines=None)
     searches = []
 
-    async def grouped(path, **options):
+    async def grouped(path, query, *, controls):
         searches.append(path.virtual)
         return None
 

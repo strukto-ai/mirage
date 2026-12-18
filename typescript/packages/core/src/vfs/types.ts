@@ -41,6 +41,21 @@ export interface Handed {
 }
 
 /**
+ * How to run the search and stream its results.
+ *
+ * Execution limits, cancellation and requested metadata belong here.
+ * They do not change which files can match.
+ */
+export interface FileSearchControls {
+  /** Byte budget for complete file bodies across the stream. Keep yielding paths when it runs out. */
+  readonly inlineBytes: number
+  /** Cancellation signal for the search and its result stream. */
+  readonly signal?: AbortSignal | undefined
+  /** Metadata requested through the VFS's handed declaration. */
+  readonly handed?: Handed | undefined
+}
+
+/**
  * One `[path, record]` pair per hit: the hit's virtual path and the text
  * record the `search` CLI prints. null declines; [] means no results.
  */

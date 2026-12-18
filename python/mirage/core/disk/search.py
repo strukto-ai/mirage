@@ -26,7 +26,7 @@ from mirage.core.disk.utils import (
     resolve_inside_sync,
     shown_target,
 )
-from mirage.types import FileEntry, FileStat, PathSpec, SearchFilter
+from mirage.types import FileEntry, FileSearchQuery, FileStat, PathSpec
 from mirage.utils.dates import wall_ns
 from mirage.utils.filetype import BINARY_EXTENSIONS, get_extension
 from mirage.utils.key_prefix import mounted_path
@@ -158,7 +158,7 @@ def _walk(
     folder: str,
     stop: threading.Event,
     unread: bool = False,
-    admits: Callable[[str, bool], bool] | None = None,
+    should_enter_directory: Callable[[str], bool] | None = None,
 ) -> Iterator[tuple[str, int, os.DirEntry[str], bool]]:
     """Every entry below the open folder ``fd``, each with its path from
     the folder the walk began in, the descriptor of the folder holding
@@ -171,8 +171,8 @@ def _walk(
     A hidden entry and all below it are left unread, and so is all
     below a folder holding one of rg's ignore files or a repository:
     rg may never search them, and grep reads them itself. A folder
-    ``admits`` answers False for is listed but not entered. Once
-    ``stop`` is set the walk lists, yields and enters nothing more.
+    ``should_enter_directory`` answers False for is listed but not entered.
+    Once ``stop`` is set the walk lists, yields and enters nothing more.
 
     Args:
         fd (int): the folder, open for reading.
@@ -180,9 +180,9 @@ def _walk(
             trailing slash; empty for that folder.
         stop (threading.Event): set when the search is abandoned.
         unread (bool): whether the search leaves this folder unread.
-        admits (Callable[[str, bool], bool] | None): whether the
-            command's walk may search an entry, by its path and whether
-            it is a folder; None for every entry.
+        should_enter_directory (Callable[[str], bool] | None): whether
+            the command's walk may enter a folder, by its path; None
+            for every folder.
 
     Raises:
         OSError: a folder could not be opened or listed.
@@ -200,7 +200,8 @@ def _walk(
         if stop.is_set():
             return
         if entry.is_dir(follow_symlinks=False) and (
-            admits is None or admits(folder + entry.name, True)
+            should_enter_directory is None
+            or should_enter_directory(folder + entry.name)
         ):
             child = os.open(
                 entry.name,
@@ -213,7 +214,7 @@ def _walk(
                     f"{folder}{entry.name}/",
                     stop,
                     unread or entry.name[0] == ".",
-                    admits,
+                    should_enter_directory,
                 )
             finally:
                 os.close(child)
@@ -242,10 +243,9 @@ def _scan(
     accessor: DiskAccessor,
     spec: PathSpec,
     literals: list[bytes],
-    ignore_case: bool,
+    query: FileSearchQuery,
     limit: int,
     keep: int,
-    admits: Callable[[str, bool], bool] | None,
     stop: threading.Event,
 ) -> list[tuple[str, FileStat | None, bytes | None]] | None:
     """The entries below the folder ``spec`` a search for ``literals`` may
@@ -254,7 +254,7 @@ def _scan(
 
     Every regular file is read but those ``_walk`` leaves unread, those
     with a binary extension, which the walk reads only under -a, and
-    those ``admits`` excludes by name or size. A folder it excludes is
+    those the query excludes by name or size. A folder it excludes is
     skipped with its contents. A file left unread, a host
     link the mount shows, and an entry that is neither a regular file
     nor a folder, is a candidate unread, so the walk meets it as it
@@ -273,12 +273,9 @@ def _scan(
         accessor (DiskAccessor): the mount's disk handle.
         spec (PathSpec): the folder searched.
         literals (list[bytes]): the bytes one of which a match holds.
-        ignore_case (bool): whether ASCII letters compare without case.
+        query (FileSearchQuery): case, path and size checks.
         limit (int): the mount's walk limit; -1 for none.
         keep (int): the most bytes of candidates to return.
-        admits (Callable[[str, bool], bool] | None): whether the
-            command's walk may search an entry, by its path and whether
-            it is a folder; None for every entry.
         stop (threading.Event): set when the search is abandoned.
     """
     if os.open not in os.supports_dir_fd or os.scandir not in os.supports_fd:
@@ -301,11 +298,11 @@ def _scan(
             return None
         now_ns = wall_ns()
         room = keep
-        maximum = (
-            admits.max_filesize if isinstance(admits, SearchFilter) else None
-        )
+        maximum = query.max_filesize
         found: list[tuple[str, FileStat | None, bytes | None]] = []
-        for rel, fd, entry, unread in _walk(top, "", stop, admits=admits):
+        for rel, fd, entry, unread in _walk(
+            top, "", stop, should_enter_directory=query.should_enter_directory
+        ):
             if stop.is_set():
                 return None
             marker = entry.name in IGNORE_NAMES
@@ -314,9 +311,8 @@ def _scan(
                     found.append((rel, None, None))
             elif (
                 not marker
-                and admits is not None
                 and entry.is_file(follow_symlinks=False)
-                and not admits(rel, False)
+                and not query.should_search_file(rel)
             ):
                 continue
             elif (
@@ -345,7 +341,7 @@ def _scan(
                         opened,
                         st.st_size,
                         literals,
-                        ignore_case,
+                        query.ignore_case,
                         st.st_size if st.st_size <= room else 0,
                         stop,
                     )
@@ -376,30 +372,12 @@ def _scan(
 async def search_files(
     accessor: DiskAccessor,
     scope: PathSpec,
-    texts: tuple[str, ...],
-    ignore_case: bool,
+    query: FileSearchQuery,
     inline_bytes: int,
     limit: int,
-    admits: Callable[[str, bool], bool] | None = None,
 ) -> AsyncIterator[FileEntry] | None:
-    """The candidates below ``scope`` for any of ``texts``, from one read
-    of every file the command's walk may search (``_scan``), each regular
-    one with its stat and, while they fit in ``inline_bytes`` together,
-    its bytes. A search cancelled while the scan runs stops it. Mirrors
-    TypeScript's ``searchFiles``.
-
-    Args:
-        accessor (DiskAccessor): the mount's disk handle.
-        scope (PathSpec): the folder searched.
-        texts (tuple[str, ...]): alternative literals.
-        ignore_case (bool): whether ASCII letters compare without case.
-        inline_bytes (int): the most bytes of contents to return.
-        limit (int): the mount's walk limit; -1 for none.
-        admits (Callable[[str, bool], bool] | None): whether the
-            command's walk may search an entry, by its path from
-            ``scope`` and whether it is a folder; None for every entry.
-    """
-    literals = _literals(texts, ignore_case)
+    """Return candidate paths with complete bodies that fit the inline budget."""
+    literals = _literals(query.texts, query.ignore_case)
     if literals is None:
         return None
     stop = threading.Event()
@@ -409,10 +387,9 @@ async def search_files(
             accessor,
             scope,
             literals,
-            ignore_case,
+            query,
             limit,
             max(inline_bytes, 0),
-            admits,
             stop,
         )
     finally:

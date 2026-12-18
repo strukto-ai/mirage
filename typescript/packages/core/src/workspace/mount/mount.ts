@@ -108,6 +108,7 @@ import {
   type Producer,
   ReadPolicy,
   type ReadSpec,
+  type SearchFilter,
   type SearchQuery,
   type SetAttrFields,
   WritePolicy,
@@ -1150,21 +1151,26 @@ export class MountEntry {
         return [(scope, args, kw) => vfs.search(scope, args[0] as SearchQuery, handedOf(kw))]
       case 'search_files':
         return [
-          (scope, _args, kw) =>
-            vfs.searchFiles(
+          (scope, _args, kw) => {
+            const admits = typeof kw.admits === 'function' ? (kw.admits as SearchFilter) : undefined
+            const maxFilesize = admits?.maxFilesize
+            return vfs.searchFiles(
               scope,
               {
                 texts: kw.texts as readonly string[],
                 wholeWord: kw.whole_word === true,
                 ignoreCase: kw.ignore_case === true,
-                inlineBytes: Number(kw.inline_bytes),
-                ...(typeof kw.admits === 'function'
-                  ? { admits: kw.admits as (key: string, isDir: boolean) => boolean }
-                  : {}),
+                shouldSearchFile: (key) => admits === undefined || admits(key, false),
+                shouldEnterDirectory: (key) => admits === undefined || admits(key, true),
+                ...(maxFilesize === undefined ? {} : { maxFilesize }),
               },
-              handedOf(kw),
-              callerSignal(),
-            ),
+              {
+                inlineBytes: Number(kw.inline_bytes),
+                handed: handedOf(kw),
+                signal: callerSignal(),
+              },
+            )
+          },
         ]
       case 'files_containing':
         return [

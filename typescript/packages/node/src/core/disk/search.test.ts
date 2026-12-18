@@ -19,11 +19,22 @@ import type * as Fs from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { FileEntry } from '@struktoai/mirage-core/types'
+import type { FileEntry, FileSearchQuery } from '@struktoai/mirage-core/types'
 import { DiskAccessor } from '../../accessor/disk.ts'
 import { spec, tmpRoot } from '../../../tests/test-utils.ts'
 import { CHUNK, MAX_CANDIDATES, searchFiles } from './search.ts'
 import { stat } from './stat.ts'
+
+function query(options: Partial<FileSearchQuery> = {}): FileSearchQuery {
+  return {
+    texts: ['NEEDLE'],
+    wholeWord: false,
+    ignoreCase: false,
+    shouldSearchFile: () => true,
+    shouldEnterDirectory: () => true,
+    ...options,
+  }
+}
 
 let root: string
 let accessor: DiskAccessor
@@ -63,7 +74,9 @@ async function named(
   text: string,
   { ignoreCase = false, limit = -1, width = 8 } = {},
 ): Promise<string[] | null> {
-  return paths(await searchFiles(on, spec('/src'), [text], ignoreCase, 0, limit, width))
+  return paths(
+    await searchFiles(on, spec('/src'), query({ texts: [text], ignoreCase }), 0, limit, width),
+  )
 }
 
 describe('core/disk/search', () => {
@@ -115,7 +128,7 @@ describe('core/disk/search', () => {
     'reads every file for a scope that is no folder: %s',
     async (scope) => {
       await tree(root)
-      expect(await searchFiles(accessor, spec(scope), ['NEEDLE'], false, 0, -1, 8)).toBeNull()
+      expect(await searchFiles(accessor, spec(scope), query(), 0, -1, 8)).toBeNull()
     },
   )
 
@@ -134,7 +147,7 @@ describe('core/disk/search', () => {
     })
     try {
       const fresh = await import('./search.ts')
-      expect(await fresh.searchFiles(accessor, spec('/src'), ['NEEDLE'], false, 0, 4, 8)).toBeNull()
+      expect(await fresh.searchFiles(accessor, spec('/src'), query(), 0, 4, 8)).toBeNull()
       expect(opened).toBe(0)
     } finally {
       vi.doUnmock('node:fs')
@@ -210,15 +223,7 @@ describe('core/disk/search', () => {
     })
     try {
       const fresh = await import('./search.ts')
-      const hits = await fresh.searchFiles(
-        new DiskAccessor(top),
-        spec('/src'),
-        ['NEEDLE'],
-        false,
-        0,
-        -1,
-        8,
-      )
+      const hits = await fresh.searchFiles(new DiskAccessor(top), spec('/src'), query(), 0, -1, 8)
       expect(lstatSync(sub).isSymbolicLink()).toBe(true)
       expect(hits).toBeNull()
     } finally {
@@ -247,9 +252,7 @@ describe('core/disk/search', () => {
     })
     try {
       const fresh = await import('./search.ts')
-      const hits = await paths(
-        await fresh.searchFiles(accessor, spec('/src'), ['NEEDLE'], false, 0, -1, 8),
-      )
+      const hits = await paths(await fresh.searchFiles(accessor, spec('/src'), query(), 0, -1, 8))
       expect(hits).toEqual([
         '/src/.cache/big',
         '/src/a.txt',
@@ -307,9 +310,7 @@ describe('core/disk/search', () => {
     })
     try {
       const fresh = await import('./search.ts')
-      const hits = await paths(
-        await fresh.searchFiles(accessor, spec('/src'), ['NEEDLE'], false, 0, -1, 8),
-      )
+      const hits = await paths(await fresh.searchFiles(accessor, spec('/src'), query(), 0, -1, 8))
       expect(hits).toEqual(['/src/grown'])
       expect(asked).toEqual([11])
     } finally {
@@ -328,7 +329,14 @@ describe('core/disk/search', () => {
   it('names a binary-extension file unread', async () => {
     await tree(root)
     await writeFile(join(root, 'src', 'w.npy'), 'NEEDLE')
-    const found = await searchFiles(accessor, spec('/src'), ['absent'], false, 1 << 20, -1, 8)
+    const found = await searchFiles(
+      accessor,
+      spec('/src'),
+      query({ texts: ['absent'] }),
+      1 << 20,
+      -1,
+      8,
+    )
     if (found === null) throw new Error('the grouped search declined')
     const entries: FileEntry[] = []
     for await (const entry of found) entries.push(entry)
@@ -342,19 +350,7 @@ describe('core/disk/search', () => {
     await tree(root)
     const stopped = new AbortController()
     stopped.abort()
-    expect(
-      await searchFiles(
-        accessor,
-        spec('/src'),
-        ['NEEDLE'],
-        false,
-        0,
-        -1,
-        8,
-        undefined,
-        stopped.signal,
-      ),
-    ).toBeNull()
+    expect(await searchFiles(accessor, spec('/src'), query(), 0, -1, 8, stopped.signal)).toBeNull()
   })
 
   it.each([-1, 10])(
@@ -382,17 +378,7 @@ describe('core/disk/search', () => {
       try {
         const fresh = await import('./search.ts')
         expect(
-          await fresh.searchFiles(
-            accessor,
-            spec('/src'),
-            ['NEEDLE'],
-            false,
-            0,
-            limit,
-            8,
-            undefined,
-            stopped.signal,
-          ),
+          await fresh.searchFiles(accessor, spec('/src'), query(), 0, limit, 8, stopped.signal),
         ).toBeNull()
         expect(listed).toEqual(['', 'a'])
       } finally {
@@ -427,17 +413,7 @@ describe('core/disk/search', () => {
       try {
         const fresh = await import('./search.ts')
         expect(
-          await fresh.searchFiles(
-            accessor,
-            spec('/src'),
-            ['NEEDLE'],
-            false,
-            0,
-            limit,
-            8,
-            undefined,
-            stopped.signal,
-          ),
+          await fresh.searchFiles(accessor, spec('/src'), query(), 0, limit, 8, stopped.signal),
         ).toBeNull()
         expect(listed).toEqual([''])
       } finally {
@@ -475,17 +451,7 @@ describe('core/disk/search', () => {
     try {
       const fresh = await import('./search.ts')
       expect(
-        await fresh.searchFiles(
-          accessor,
-          spec('/src'),
-          ['NEEDLE'],
-          false,
-          0,
-          10,
-          8,
-          undefined,
-          stopped.signal,
-        ),
+        await fresh.searchFiles(accessor, spec('/src'), query(), 0, 10, 8, stopped.signal),
       ).toBeNull()
       expect(taken).toEqual(['f0'])
     } finally {
@@ -513,10 +479,8 @@ describe('core/disk/search', () => {
     })
     try {
       const fresh = await import('./search.ts')
-      const admits = Object.assign((key: string) => key !== 'excluded', { maxFilesize })
-      const hits = await paths(
-        await fresh.searchFiles(accessor, spec('/src'), ['NEEDLE'], false, 6, -1, 8, admits),
-      )
+      const filter = query({ shouldSearchFile: (key) => key !== 'excluded', maxFilesize })
+      const hits = await paths(await fresh.searchFiles(accessor, spec('/src'), filter, 6, -1, 8))
       expect([...sizes]).toEqual(maxFilesize === 0 ? [] : [6])
       expect(hits).toEqual(['/src/child/.rgignore', ...(maxFilesize === 0 ? [] : ['/src/equal'])])
     } finally {
@@ -555,7 +519,17 @@ describe('core/disk/search', () => {
     try {
       const fresh = await import('./search.ts')
       const hits = await paths(
-        await fresh.searchFiles(accessor, spec('/src'), ['NEEDLE'], false, 0, -1, 8, admits),
+        await fresh.searchFiles(
+          accessor,
+          spec('/src'),
+          query({
+            shouldSearchFile: (key) => admits(key, false),
+            shouldEnterDirectory: (key) => admits(key, true),
+          }),
+          0,
+          -1,
+          8,
+        ),
       )
       expect(hits).toEqual(['/src/a.txt', '/src/edge', '/src/vendor/.gitignore', '/src/wide'])
       expect(opened.filter((file) => file.endsWith('a.pdf') || file.includes('skip'))).toEqual([])
@@ -580,7 +554,7 @@ describe('core/disk/search', () => {
       inlineBytes: number,
       texts: string[] = ['NEEDLE'],
     ): Promise<Map<string, FileEntry>> => {
-      const found = await searchFiles(accessor, spec('/src'), texts, false, inlineBytes, -1, 8)
+      const found = await searchFiles(accessor, spec('/src'), query({ texts }), inlineBytes, -1, 8)
       if (found === null) throw new Error('the grouped search declined')
       const entries = new Map<string, FileEntry>()
       for await (const entry of found) entries.set(entry.path.virtual, entry)
@@ -622,7 +596,7 @@ describe('core/disk/search', () => {
     await writeFile(join(root, 'src', 'a'), 'x'.repeat(100))
     await writeFile(join(root, 'src', 'b'), 'NEEDLE' + 'x'.repeat(94))
     await writeFile(join(root, 'src', 'c'), 'NEEDLE' + 'x'.repeat(94))
-    const found = await searchFiles(accessor, spec('/src'), ['NEEDLE'], false, 100, -1, 1)
+    const found = await searchFiles(accessor, spec('/src'), query(), 100, -1, 1)
     if (found === null) throw new Error('the grouped search declined')
     const kept: string[] = []
     for await (const entry of found) {
@@ -670,15 +644,7 @@ describe('core/disk/search', () => {
     })
     try {
       const fresh = await import('./search.ts')
-      const found = await fresh.searchFiles(
-        accessor,
-        spec('/src'),
-        ['NEEDLE'],
-        false,
-        3 * CHUNK,
-        -1,
-        4,
-      )
+      const found = await fresh.searchFiles(accessor, spec('/src'), query(), 3 * CHUNK, -1, 4)
       if (found === null) throw new Error('the grouped search declined')
       const kept: string[] = []
       for await (const entry of found) {
@@ -715,9 +681,7 @@ describe('core/disk/search', () => {
     })
     try {
       const fresh = await import('./search.ts')
-      const wide = await paths(
-        await fresh.searchFiles(accessor, spec('/src'), ['NEEDLE'], false, 0, -1, 4),
-      )
+      const wide = await paths(await fresh.searchFiles(accessor, spec('/src'), query(), 0, -1, 4))
       expect(most).toBeGreaterThan(1)
       expect(most).toBeLessThanOrEqual(4)
       expect(wide).toEqual(await named(accessor, 'NEEDLE', { width: 1 }))

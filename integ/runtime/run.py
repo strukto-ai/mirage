@@ -48,6 +48,8 @@ from mirage import (  # noqa: E402
     EXTERNAL_COMMANDS,
     FileEntry,
     FileRead,
+    FileSearchControls,
+    FileSearchQuery,
     MountMode,
     ProcessExecutorMixin,
     Workspace,
@@ -913,13 +915,16 @@ class IndexedRAMVFS(RAMVFS):
     def search_files(
         self,
         scope: PathSpec,
+        query: FileSearchQuery,
         *,
-        texts: tuple[str, ...],
-        ignore_case: bool,
-        whole_word: bool,
-        inline_bytes: int,
+        controls: FileSearchControls,
     ) -> AsyncIterator[FileEntry] | None:
-        flags = ("i" if ignore_case else "") + ("w" if whole_word else "")
+        texts = query.texts
+        ignore_case = query.ignore_case
+        inline_bytes = controls.inline_bytes
+        flags = ("i" if ignore_case else "") + (
+            "w" if query.whole_word else ""
+        )
         mode = f" -{flags}" if flags else ""
         self.asked.append(
             f"search_files {scope.virtual}{mode} {'|'.join(texts)}"

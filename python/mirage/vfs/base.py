@@ -36,6 +36,7 @@ from mirage.types import (
     DirListing,
     FileEntry,
     FileRead,
+    FileSearchQuery,
     FileStat,
     ListingVersion,
     PathSpec,
@@ -48,6 +49,7 @@ from mirage.vfs.secrets import redacted_config_dump
 from mirage.vfs.types import (
     BatchStream,
     Effect,
+    FileSearchControls,
     MountCommand,
     Target,
     WriteResult,
@@ -562,34 +564,26 @@ class BaseVFS:
     def search_files(
         self,
         scope: PathSpec,
+        query: FileSearchQuery,
         *,
-        texts: tuple[str, ...],
-        whole_word: bool,
-        ignore_case: bool,
-        inline_bytes: int,
+        controls: FileSearchControls,
     ) -> BatchStream[FileEntry]:
         """Stream all possible hits for grep or rg in any order.
 
         Return None before streaming to decline. An empty stream means
         no candidates. Include every possible match even when the byte
-        allowance runs out. Extra candidates are checked by the command.
-        Raise on failure instead of silently truncating the stream. An
-        override accepting ``admits: Callable[[str, bool], bool]`` may
-        leave out an entry the command's walk never searches: one whose
-        key (``a/b.txt``) and folder flag it answers False for, with
-        everything below such a folder. Keep ``.git``, ``.gitignore``,
-        ``.ignore`` and ``.rgignore`` whatever it answers: rg reads them
-        to decide what it searches.
+        allowance runs out. The command checks extra candidates. Raise on
+        failure instead of silently truncating the stream.
 
         Args:
             scope (PathSpec): directory on this mount. Name each file
                 with ``mounted_path(scope, "/" + key)``.
-            texts (tuple[str, ...]): alternative literals. Match any of them.
-            whole_word (bool): the match must be a whole word.
-            ignore_case (bool): include all Unicode simple case variants
-                (including ſ for s and K for k) or decline.
-            inline_bytes (int): maximum combined bytes of complete file
-                contents. Omit content to save space.
+            query (FileSearchQuery): match any literal in ``texts``. With
+                ``whole_word``, match whole words. With ``ignore_case``, include
+                all Unicode simple case variants (including ſ for s and K
+                for k) or decline. Apply path checks to scope-relative keys.
+            controls (FileSearchControls): the aggregate inline byte budget.
+                Omit content to save space.
         """
         return None
 

@@ -15,7 +15,7 @@
 import os
 import shutil
 import stat
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager
 from functools import partial
 from pathlib import Path
@@ -55,6 +55,7 @@ from mirage.types import (
     CapacityState,
     DirListing,
     FileEntry,
+    FileSearchQuery,
     FileStat,
     ListingVersion,
     PathSpec,
@@ -64,6 +65,7 @@ from mirage.vfs.base import BaseVFS
 from mirage.vfs.capacity import Charge, charge, storage_usage
 from mirage.vfs.constants import LOCAL_WALK_LIMIT
 from mirage.vfs.errors import VFSConfigError
+from mirage.vfs.types import FileSearchControls
 
 
 class DiskVFS(BaseVFS):
@@ -153,21 +155,16 @@ class DiskVFS(BaseVFS):
     async def search_files(
         self,
         scope: PathSpec,
+        query: FileSearchQuery,
         *,
-        texts: tuple[str, ...],
-        whole_word: bool,
-        ignore_case: bool,
-        inline_bytes: int,
-        admits: Callable[[str, bool], bool] | None = None,
+        controls: FileSearchControls,
     ) -> AsyncIterator[FileEntry] | None:
         return await _search_files(
             self.accessor,
             scope,
-            texts,
-            ignore_case,
-            inline_bytes,
+            query,
+            controls.inline_bytes,
             self.walk_limit,
-            admits,
         )
 
     async def write(

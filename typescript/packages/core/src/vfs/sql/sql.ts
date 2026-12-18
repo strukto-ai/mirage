@@ -43,6 +43,7 @@ import {
   VFSName,
   type CapacityResult,
   type FileEntry,
+  type FileSearchQuery,
   type FileStat,
   type SetAttrFields,
 } from '../../types.ts'
@@ -50,7 +51,7 @@ import { stripSlash } from '../../utils/slash.ts'
 import { BaseVFS } from '../base.ts'
 import { charge, chargeBatch, type Charge, type StorageUsage } from '../capacity.ts'
 import { LOCAL_WALK_LIMIT } from '../constants.ts'
-import type { Handed, VFSStateBase } from '../types.ts'
+import type { FileSearchControls, Handed, VFSStateBase } from '../types.ts'
 import type { SqlDriver } from './types.ts'
 
 export interface SqlVFSOptions {
@@ -144,20 +145,10 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
 
   override searchFiles(
     scope: PathSpec,
-    options: {
-      texts: readonly string[]
-      wholeWord: boolean
-      ignoreCase: boolean
-      inlineBytes: number
-    },
+    query: FileSearchQuery,
+    controls: FileSearchControls,
   ): Promise<AsyncIterable<FileEntry> | null> {
-    return sqlSearchFiles(
-      this.accessor,
-      scope,
-      options.texts,
-      options.ignoreCase,
-      options.inlineBytes,
-    )
+    return sqlSearchFiles(this.accessor, scope, query, controls.inlineBytes)
   }
 
   override filesContaining(

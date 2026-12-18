@@ -17,6 +17,7 @@ import type {
   CapacityResult,
   DirListing,
   FileEntry,
+  FileSearchQuery,
   FileStat,
   SetAttrFields,
 } from '@struktoai/mirage-core/types'
@@ -30,7 +31,7 @@ import {
 } from '@struktoai/mirage-core/vfs/capacity'
 import { LOCAL_WALK_LIMIT } from '@struktoai/mirage-core/vfs/constants'
 import { VFSConfigError } from '@struktoai/mirage-core/vfs/errors'
-import type { Handed } from '@struktoai/mirage-core/vfs/types'
+import type { FileSearchControls, Handed } from '@struktoai/mirage-core/vfs/types'
 import { type VFSStateBase } from '@struktoai/mirage-core/vfs/types'
 import { createWriteStream, mkdirSync, realpathSync } from 'node:fs'
 import { chmod, stat as fsStat, statfs as fsStatfs, mkdir, writeFile } from 'node:fs/promises'
@@ -207,26 +208,17 @@ export class DiskVFS extends BaseVFS {
 
   override searchFiles(
     scope: PathSpec,
-    options: {
-      texts: readonly string[]
-      wholeWord: boolean
-      ignoreCase: boolean
-      inlineBytes: number
-      admits?: (key: string, isDir: boolean) => boolean
-    },
-    _handed?: Handed,
-    signal?: AbortSignal,
+    query: FileSearchQuery,
+    controls: FileSearchControls,
   ): Promise<AsyncIterable<FileEntry> | null> {
     return diskSearchFiles(
       this.accessor,
       scope,
-      options.texts,
-      options.ignoreCase,
-      options.inlineBytes,
+      query,
+      controls.inlineBytes,
       this.walkLimit,
       this.concurrentReads,
-      options.admits,
-      signal,
+      controls.signal,
     )
   }
 

@@ -33,6 +33,7 @@ from mirage.io.types import IOResult, materialize
 from mirage.types import (
     ContentType,
     FileEntry,
+    FileSearchQuery,
     FileStat,
     FileType,
     LsFormat,
@@ -48,6 +49,7 @@ from mirage.utils.width import text_width
 from mirage.vfs.machine.config import MachineVFSConfig
 from mirage.vfs.machine.machine import MachineVFS
 from mirage.vfs.ram import RAMVFS
+from mirage.vfs.types import FileSearchControls
 from mirage.view.types import MountView
 from mirage.workspace import Workspace
 from tests.fixtures.fault_ram import FaultRAM
@@ -121,11 +123,9 @@ async def test_ls_during_a_concurrent_indexed_search(metadata: bool) -> None:
         async def search_files(
             self,
             scope: PathSpec,
+            query: FileSearchQuery,
             *,
-            texts: tuple[str, ...],
-            ignore_case: bool,
-            whole_word: bool,
-            inline_bytes: int,
+            controls: FileSearchControls,
         ) -> AsyncIterator[FileEntry]:
             return self._candidate(mounted_path(scope, "/new"))
 

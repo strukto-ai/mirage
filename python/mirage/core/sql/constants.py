@@ -269,7 +269,11 @@ def children_of(count: int) -> str:
 
 
 def candidate_files(
-    ignore_case: bool, count: int = 1, grouped: bool = False
+    ignore_case: bool,
+    count: int = 1,
+    grouped: bool = False,
+    *,
+    size_limited: bool = False,
 ) -> str:
     """SQLite candidate files, including matches split across two storage rows."""
 
@@ -315,9 +319,14 @@ def candidate_files(
     # A pruned rg listing still needs ignore rules and repository boundaries.
     # Bound candidates before joining chunks. Carry every path even after
     # the sum of the small files has exhausted the inline byte allowance.
+    candidates = (
+        f"(CASE WHEN i.size <= ? THEN {matches} ELSE 0 END)"
+        if size_limited
+        else matches
+    )
     return f"""{tree}, hits AS (
       SELECT t.rel, {columns("i")} FROM tree t JOIN fs_inode i ON i.ino = t.ino
-      WHERE t.name IN ('.git', '.gitignore', '.ignore', '.rgignore') OR {matches}
+      WHERE t.name IN ('.git', '.gitignore', '.ignore', '.rgignore') OR {candidates}
       UNION ALL SELECT NULL, {columns("i")} FROM fs_inode i
       WHERE i.ino = {ROOT_INO} AND NOT EXISTS (SELECT 1 FROM folder)
       LIMIT ?), ranked AS (

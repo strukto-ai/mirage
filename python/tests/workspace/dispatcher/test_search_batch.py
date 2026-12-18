@@ -37,6 +37,7 @@ from mirage.types import (
     FileEntry,
     FileEvent,
     FileRead,
+    FileSearchQuery,
     FileStat,
     FileType,
     HiddenPaths,
@@ -46,6 +47,7 @@ from mirage.types import (
 )
 from mirage.utils.clock import ManualClock
 from mirage.vfs.ram import RAMVFS
+from mirage.vfs.types import FileSearchControls
 from mirage.workspace import Workspace
 from mirage.workspace.dispatcher.search_batch import FileBatch
 from mirage.workspace.session import SessionState
@@ -62,7 +64,11 @@ class IndexedRAM(RAMVFS):
         self.searches = 0
 
     async def search_files(
-        self, scope: PathSpec, **kwargs: Any
+        self,
+        scope: PathSpec,
+        query: FileSearchQuery,
+        *,
+        controls: FileSearchControls,
     ) -> AsyncIterator[FileEntry]:
         self.searches += 1
         return self.candidates()

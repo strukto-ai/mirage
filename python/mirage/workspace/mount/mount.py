@@ -137,6 +137,7 @@ from mirage.types import (
     DEFAULT_READ_SPEC,
     FileChangeKind,
     FileEntry,
+    FileSearchQuery,
     FileStat,
     FileType,
     Limit,
@@ -146,6 +147,7 @@ from mirage.types import (
     Producer,
     ReadPolicy,
     ReadSpec,
+    SearchFilter,
     SearchQuery,
     WalkProbe,
     WritePolicy,
@@ -162,7 +164,12 @@ from mirage.vfs.base import BaseVFS
 from mirage.vfs.call import declared, declared_calls
 from mirage.vfs.constants import WRITE_EFFECTS
 from mirage.vfs.ram import RAMVFS
-from mirage.vfs.types import Effect, MountCommand, WriteResult
+from mirage.vfs.types import (
+    Effect,
+    FileSearchControls,
+    MountCommand,
+    WriteResult,
+)
 from mirage.view.types import SessionAccess, StatPath
 from mirage.workspace.dispatcher.constants import CALLS
 from mirage.workspace.dispatcher.search_batch import BatchCollector
@@ -291,11 +298,9 @@ def _taken(
     """The keywords of ``kwargs`` that ``fn`` takes.
 
     The mount hands every function its ``index``, a walk hands a listing
-    its ``limit``, and a search what the command's walk admits
-    (``admits``); a function that does not name one never sees it, and
-    one that takes any keyword is handed ``limit`` and ``admits`` only by
-    name, so a plug-in passing its keywords on to another function is not
-    handed a hint that one refuses. Every other keyword is the caller's,
+    its ``limit``. A function that takes any keyword is handed ``limit``
+    only by name. Search overrides also have to name ``index``. Every
+    other keyword is the caller's,
     and one the function does not take is the TypeError a direct call
     would raise, never silently dropped.
 
@@ -308,7 +313,7 @@ def _taken(
     target = getattr(bound, "__func__", bound)
     names = _parameters(target)
     listing = name in ("readdir", "read_tree")
-    hint = "limit" if listing else "admits" if name == "search_files" else ""
+    hint = "limit" if listing else ""
     if names is None:
         parameters = inspect.signature(target).parameters
         handed = {
@@ -2882,6 +2887,27 @@ class MountEntry:
             args (tuple[Any, ...]): its positionals after the path.
             kwargs (dict[str, Any]): the keywords on offer.
         """
+        if name == "search_files":
+            kwargs = kwargs.copy()
+            admits = kwargs.pop("admits", None)
+            query = FileSearchQuery(
+                texts=kwargs.pop("texts"),
+                whole_word=kwargs.pop("whole_word", False),
+                ignore_case=kwargs.pop("ignore_case", False),
+                should_search_file=lambda key: (
+                    admits is None or admits(key, False)
+                ),
+                should_enter_directory=lambda key: (
+                    admits is None or admits(key, True)
+                ),
+                max_filesize=(
+                    admits.max_filesize
+                    if isinstance(admits, SearchFilter)
+                    else None
+                ),
+            )
+            args = (query, *args)
+            kwargs["controls"] = FileSearchControls(kwargs.pop("inline_bytes"))
         result = fn(scope, *args, **_taken(name, fn, kwargs))
         if inspect.isawaitable(result):
             result = await result

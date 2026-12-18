@@ -15,13 +15,12 @@
 import asyncio
 import functools
 import os
-from collections.abc import Callable
 
 import pytest
 
 from mirage import MountMode, Workspace
 from mirage.errors.types import QuotaExceededError
-from mirage.types import PathSpec, SearchFilter
+from mirage.types import FileSearchQuery, PathSpec
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.disk import disk as disk_module
@@ -480,13 +479,13 @@ async def test_rg_under_a_max_depth_scans_no_deeper_than_the_walk(tmp_path):
             " && printf 'needle\\n' > /w/d/deep/b.txt"
         )
         assert seeded.exit_code == 0, seeded.stderr
-        admitted: list[Callable[[str, bool], bool]] = []
+        admitted: list[FileSearchQuery] = []
         search = vfs.search_files
 
         @functools.wraps(search)
-        async def searching(scope: PathSpec, *args, **kwargs):
-            admitted.append(kwargs["admits"])
-            return await search(scope, *args, **kwargs)
+        async def searching(scope: PathSpec, query: FileSearchQuery, **kwargs):
+            admitted.append(query)
+            return await search(scope, query, **kwargs)
 
         vfs.search_files = searching  # type: ignore[method-assign]
         ran = await ws.shell("cd /w/d && rg -d 1 -l needle .")
@@ -494,9 +493,13 @@ async def test_rg_under_a_max_depth_scans_no_deeper_than_the_walk(tmp_path):
         ran = await ws.shell("cd /w/d && rg -d 2 -l needle . | sort")
         assert ran.stdout == b"./a.txt\n./deep/b.txt\n"
         one, two = admitted
-        assert one("a.txt", False)
-        assert not one("deep", True) and not one("deep/b.txt", False)
-        assert two("deep", True) and two("deep/b.txt", False)
+        assert one.should_search_file("a.txt")
+        assert not one.should_enter_directory(
+            "deep"
+        ) and not one.should_search_file("deep/b.txt")
+        assert two.should_enter_directory("deep") and two.should_search_file(
+            "deep/b.txt"
+        )
         limited = await ws.shell(
             "cd /w/d && rg -l -d 1 -t txt -g '!b*' --max-filesize 6 needle ."
         )
@@ -506,14 +509,18 @@ async def test_rg_under_a_max_depth_scans_no_deeper_than_the_walk(tmp_path):
             limited.exit_code,
         ) == (b"", "", 1)
         bound = admitted[2]
-        assert isinstance(bound, SearchFilter) and bound.max_filesize == 6
-        assert bound("a.txt", False) and not bound("deep", True)
-        assert not bound("b.txt", False) and not bound("a.js", False)
+        assert bound.max_filesize == 6
+        assert bound.should_search_file(
+            "a.txt"
+        ) and not bound.should_enter_directory("deep")
+        assert not bound.should_search_file(
+            "b.txt"
+        ) and not bound.should_search_file("a.js")
         for cmd in ("grep -rm0 needle .", "rg -m0 needle ."):
             result = await ws.shell(f"cd /w/d && {cmd}")
             assert (result.stdout, result.exit_code) == (b"", 1)
-            assert admitted[-1]("deep", True)
-            assert not admitted[-1]("a.txt", False)
+            assert admitted[-1].should_enter_directory("deep")
+            assert not admitted[-1].should_search_file("a.txt")
         assert len(admitted) == 5
     finally:
         await ws.close()

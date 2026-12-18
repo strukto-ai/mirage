@@ -261,7 +261,12 @@ export function childrenOf(count: number): string {
 }
 
 /** SQLite candidate files, including matches split across two storage rows. */
-export function candidateFiles(ignoreCase: boolean, count = 1, grouped = false): string {
+export function candidateFiles(
+  ignoreCase: boolean,
+  count = 1,
+  grouped = false,
+  sizeLimited = false,
+): string {
   // Fold only the few bytes at each edge for a split match.
   const folded = (blob: string): string => (ignoreCase ? `CAST(lower(${blob}) AS BLOB)` : blob)
   // SQLite interprets the BLOB as database-encoded text before folding case.
@@ -297,9 +302,10 @@ export function candidateFiles(ignoreCase: boolean, count = 1, grouped = false):
   // A pruned rg listing still needs ignore rules and repository boundaries.
   // Bound candidates before joining chunks. Carry every path even after
   // the sum of the small files has exhausted the inline byte allowance.
+  const candidates = sizeLimited ? `(CASE WHEN i.size <= ? THEN ${matches} ELSE 0 END)` : matches
   return `${tree}, hits AS (
       SELECT t.rel, ${columns('i')} FROM tree t JOIN fs_inode i ON i.ino = t.ino
-      WHERE t.name IN ('.git', '.gitignore', '.ignore', '.rgignore') OR ${matches}
+      WHERE t.name IN ('.git', '.gitignore', '.ignore', '.rgignore') OR ${candidates}
       UNION ALL SELECT NULL, ${columns('i')} FROM fs_inode i
       WHERE i.ino = ${String(ROOT_INO)} AND NOT EXISTS (SELECT 1 FROM folder)
       LIMIT ?), ranked AS (
