@@ -3334,6 +3334,48 @@ async def test_a_read_ahead_reads_only_the_files_listed_small():
         await ws.close()
 
 
+class OneReadAtATime(BatchedRAM):
+    concurrent_reads = 1
+
+    def __init__(self) -> None:
+        super().__init__(batched=False)
+        self._store.files.update({"/c": b"c\n", "/d": b"d\n"})
+        self.running = 0
+        self.most = 0
+
+    async def read(self, path, offset=0, size=None):
+        self.running += 1
+        self.most = max(self.most, self.running)
+        try:
+            await asyncio.sleep(0)
+            return await super().read(path, offset, size)
+        finally:
+            self.running -= 1
+
+
+@pytest.mark.asyncio
+async def test_a_read_ahead_reads_each_file_as_many_at_once_as_its_mount():
+    vfs = OneReadAtATime()
+    ws = Workspace({"/r/": vfs}, cache=CacheConfig())
+    try:
+        await ws.mount("/r/").index.set_dir(
+            "/r",
+            [
+                (n, FileStat(name=n, type=FileType.FILE, size=2))
+                for n in "abcd"
+            ],
+        )
+        await ws.dispatch(
+            "batch_read",
+            _path("/r/a"),
+            paths=[_path(f"/r/{n}") for n in "bcd"],
+        )
+        assert sorted(vfs.reads) == ["/r/a", "/r/b", "/r/c", "/r/d"]
+        assert vfs.most == 1
+    finally:
+        await ws.close()
+
+
 @pytest.mark.asyncio
 async def test_a_read_ahead_skips_cache_probes_for_known_directories():
     vfs = BatchedRAM()

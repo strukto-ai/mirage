@@ -30,6 +30,7 @@ import { expectOffset } from '../../core/generic/rewrite.ts'
 import { OwnRead, type Measured } from '../../cache/types.ts'
 import { WriteBatch, type WriteSeat } from '../../cache/write_batch.ts'
 import type { CacheManager } from '../../cache/manager.ts'
+import { ConcurrencyLimiter } from '../../concurrency/limiter.ts'
 import {
   dispatchStat,
   entryKind,
@@ -670,6 +671,28 @@ function readWindow(kwargs: OpKwargs | undefined): [number, number | null] {
     typeof kwargs?.offset === 'number' ? kwargs.offset : 0,
     typeof kwargs?.size === 'number' ? kwargs.size : null,
   ]
+}
+
+/**
+ * Warm the read cache with one file's own read, holding a permit of the
+ * mount's `limiter` while it reads. Mirrors Python's `_fill_alone`.
+ */
+async function fillAlone(
+  manager: CacheManager,
+  mount: MountEntry,
+  path: PathSpec,
+  limiter: ConcurrencyLimiter,
+  access: SessionAccess | undefined,
+): Promise<void> {
+  const release = await limiter.acquire()
+  try {
+    const filetype = getExtension(path.virtual)
+    await manager.fill(path, () =>
+      mount.call('read', path.virtual, [], filetype === null ? {} : { filetype }, access),
+    )
+  } finally {
+    release()
+  }
 }
 
 /** A search hit's row without its bytes, once they are served or let go. */
@@ -2003,6 +2026,20 @@ export class Dispatcher {
       }
     }
     const readMark = declared(mount.vfs.constructor, 'read') ?? CALLS.get('read')
+    // The hits in walk order (`walkOrder`: depth first, each folder's entries
+    // by name), ordered once: each fetch looks on from its first hit, and back
+    // from `earliest`, before which no hit is unread, so a fetch never sorts
+    // what is left.
+    const order = [...unread].sort(compareComponents)
+    const position = new Map(order.map((name, at) => [name, at]))
+    let earliest = 0
+    const walkFrom = function* (first: string): Generator<string> {
+      const at = position.get(first) ?? order.length
+      yield first
+      for (let later = at + 1; later < order.length; later++) yield order[later] ?? ''
+      while (earliest < at && !unread.has(order[earliest] ?? '')) earliest += 1
+      for (let before = earliest; before < at; before++) yield order[before] ?? ''
+    }
     const fetched: string[] = []
     let fetching: Promise<void> = Promise.resolve()
     const knownSize = (virtual: string): number | null => {
@@ -2028,18 +2065,12 @@ export class Dispatcher {
       ahead: number | null,
       generation: number,
     ): Promise<string[]> => {
-      // Walk order: depth first, each folder's entries by name.
-      const rest = [...unread].sort(compareComponents)
-      const cut = rest.findIndex((name) => compareComponents(name, first.virtual) > 0)
-      const names =
-        cut < 0
-          ? [first.virtual, ...rest]
-          : [first.virtual, ...rest.slice(cut), ...rest.slice(0, cut)]
       const chosen: string[] = []
       let left = READ_AHEAD_BYTES
       const most = ahead === null ? READ_AHEAD_HELD : Math.min(READ_AHEAD_HELD, ahead + 1)
-      for (const name of names) {
+      for (const name of walkFrom(first.virtual)) {
         if (chosen.length === most) break
+        if (name !== first.virtual && !unread.has(name)) continue
         const size = knownSize(name)
         if (size !== null && size > left) {
           if (size <= READ_AHEAD_BYTES) break
@@ -2070,6 +2101,7 @@ export class Dispatcher {
         if (entry != null && !(entry instanceof MissingPathError) && entry.content !== undefined) {
           held.set(virtual, withoutContent(entry))
           unread.add(virtual)
+          earliest = Math.min(earliest, position.get(virtual) ?? earliest)
         }
       }
       fetched.length = 0
@@ -2741,23 +2773,16 @@ export class Dispatcher {
         })
         // Each fill takes its generation, and the place its records start,
         // before the one request goes out: a write landing while it runs
-        // keeps none of it.
-        const fills = wanted.map((p) => {
-          const filetype = getExtension(p.virtual)
-          return manager.fill(
-            p,
-            together
-              ? () => answered(answers, p.virtual)
-              : () =>
-                  mount.call(
-                    'read',
-                    p.virtual,
-                    [],
-                    filetype === null ? {} : { filetype },
-                    this.access,
-                  ),
-          )
-        })
+        // keeps none of it. One read per file goes out at most as many at
+        // once as the mount reads at once, as its own batch read would.
+        const limiter = new ConcurrencyLimiter(
+          mount.vfs.local ? 1 : Math.max(1, mount.vfs.concurrentReads),
+        )
+        const fills = wanted.map((p) =>
+          together
+            ? manager.fill(p, () => answered(answers, p.virtual))
+            : fillAlone(manager, mount, p, limiter, this.access),
+        )
         if (together) {
           settle(
             mount.batchRead(

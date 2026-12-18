@@ -761,6 +761,42 @@ async def test_search_asks_no_more_once_a_policy_speaks_for_the_session() -> (
 
 
 @pytest.mark.asyncio
+async def test_search_fetches_nothing_once_a_policy_lands_during_selection() -> (
+    None
+):
+    a = PathSpec.from_str_path("/db/a")
+    mount = BareHits(
+        [bare(key) for key in "abc"],
+        {f"/db/{key}": b"apple\n" for key in "abc"},
+    )
+    ws = Workspace({"/db": mount})
+    token = set_current_session(SessionState(session_id="search"))
+    dispatcher = ws._dispatcher
+    admit = dispatcher._batch_read_call
+    admitted: list[str] = []
+
+    class InspectReads(Policy):
+        async def post_vfs(self, ctx: VfsResultContext) -> None:
+            return None
+
+    async def admitting(path: PathSpec, *args: Any) -> Any:
+        admitted.append(path.virtual)
+        if len(admitted) == 2:
+            ws.policies.add(InspectReads())
+        return await admit(path, *args)
+
+    try:
+        batch = await search(ws, "/db")
+        with patch.object(dispatcher, "_batch_read_call", admitting):
+            assert await batch.read(a) is None
+        assert admitted == ["/db/a", "/db/b", "/db/c"]
+        assert mount.groups == []
+    finally:
+        reset_caller(token)
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_search_leaves_denied_reads_to_the_walk() -> None:
     mount = IndexedRAM([hit("/db/a", "a")])
     mount._store.files.set_many([("/a", b"apple\n"), ("/b", b"other\n")])

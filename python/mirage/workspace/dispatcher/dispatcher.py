@@ -25,6 +25,7 @@ from collections.abc import (
     Callable,
     Collection,
     Iterable,
+    Iterator,
     Mapping,
 )
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
@@ -60,6 +61,7 @@ from mirage.commands.builtin.utils.paths import (
     read_hit_a_dir,
     walk_spelling,
 )
+from mirage.concurrency.limiter import ConcurrencyLimiter
 from mirage.context import (
     Caller,
     bind_caller,
@@ -1311,6 +1313,27 @@ def _probed(call: _Call, mount: MountEntry) -> FileStat | None:
     return manager.probed_stat(call.path)
 
 
+async def _fill_alone(
+    manager: CacheManager,
+    mount: MountEntry,
+    path: PathSpec,
+    limiter: ConcurrencyLimiter,
+) -> None:
+    """Warm the read cache with one file's own read, holding a permit of
+    the mount's ``limiter`` while it reads.
+
+    Args:
+        manager (CacheManager): the mount's cache.
+        mount (MountEntry): the mount serving the file.
+        path (PathSpec): the file.
+        limiter (ConcurrencyLimiter): how many such reads run at once.
+    """
+    async with limiter.acquire():
+        await manager.fill(
+            path, functools.partial(mount.call, "read", path.virtual)
+        )
+
+
 def _without_content(entry: FileEntry) -> FileEntry:
     """A search hit's row without its bytes, once they are served or let go.
 
@@ -2473,8 +2496,26 @@ class Dispatcher:
                 )
             }
         read_mark = declared(type(mount.vfs), "read") or CALLS["read"]
+        # The hits in walk order (``walk_order``: depth first, each
+        # folder's entries by name), ordered once: each fetch looks on from
+        # its first hit, and back from ``earliest``, before which no hit is
+        # unread, so a fetch never sorts what is left.
+        order = sorted(unread, key=lambda name: name.split("/"))
+        position = {name: at for at, name in enumerate(order)}
+        earliest = 0
         fetched: list[str] = []
         fetching = asyncio.Lock()
+
+        def walk_from(first: str) -> Iterator[str]:
+            nonlocal earliest
+            at = position[first]
+            yield first
+            for later in range(at + 1, len(order)):
+                yield order[later]
+            while earliest < at and order[earliest] not in unread:
+                earliest += 1
+            for before in range(earliest, at):
+                yield order[before]
 
         async def fetchable(caller: Caller) -> bool:
             return not (
@@ -2492,19 +2533,6 @@ class Dispatcher:
         async def window(
             first: PathSpec, caller: Caller, ahead: int | None, generation: int
         ) -> list[str]:
-            # Walk order (``walk_order``): depth first, each folder's
-            # entries by name.
-            rest = sorted(unread, key=lambda name: name.split("/"))
-            at = first.virtual.split("/")
-            cut = next(
-                (i for i, name in enumerate(rest) if name.split("/") > at),
-                None,
-            )
-            names = (
-                [first.virtual, *rest]
-                if cut is None
-                else [first.virtual, *rest[cut:], *rest[:cut]]
-            )
             chosen: list[str] = []
             left = READ_AHEAD_BYTES
             most = (
@@ -2512,9 +2540,11 @@ class Dispatcher:
                 if ahead is None
                 else min(READ_AHEAD_HELD, ahead + 1)
             )
-            for name in names:
+            for name in walk_from(first.virtual):
                 if len(chosen) == most:
                     break
+                if name != first.virtual and name not in unread:
+                    continue
                 size = known_size(name)
                 if size is not None and size > left:
                     if size <= READ_AHEAD_BYTES:
@@ -2554,11 +2584,13 @@ class Dispatcher:
             ]
 
         async def fetch(first: PathSpec, ahead: int | None) -> None:
+            nonlocal earliest
             for virtual in fetched:
                 entry = held.get(virtual)
                 if isinstance(entry, FileEntry) and entry.content is not None:
                     held[virtual] = _without_content(entry)
                     unread.add(virtual)
+                    earliest = min(earliest, position[virtual])
             fetched.clear()
             caller = current_caller()
             generation = policies.generation
@@ -3186,16 +3218,21 @@ class Dispatcher:
                 answers: asyncio.Future[dict[str, bytes]] = (
                     asyncio.get_running_loop().create_future()
                 )
+                # One read per file goes out at most as many at once as
+                # the mount reads at once, as its own batch read would.
+                limiter = ConcurrencyLimiter(
+                    1
+                    if mount.vfs.local
+                    else max(1, mount.vfs.concurrent_reads)
+                )
                 fills = [
                     asyncio.ensure_future(
                         manager.fill(
                             p,
-                            functools.partial(_answered, answers, p.virtual)
-                            if together
-                            else functools.partial(
-                                mount.call, "read", p.virtual
-                            ),
+                            functools.partial(_answered, answers, p.virtual),
                         )
+                        if together
+                        else _fill_alone(manager, mount, p, limiter)
                     )
                     for p in wanted
                 ]

@@ -449,6 +449,9 @@ it('asks the search again when a cache drop lands while it runs', async () => {
   }
 })
 
+type BatchReadRest = [unknown, unknown, unknown, unknown]
+type BatchReadCall = (path: PathSpec, ...rest: BatchReadRest) => Promise<unknown>
+
 class BareHits extends IndexedRAM {
   readonly groups: string[][] = []
   error: Error | null = null
@@ -724,6 +727,36 @@ it('asks no more once a policy speaks for the session while the search runs', as
     expect(stdoutStr(result)).toBe('/db/a\n')
     expect(result.exitCode).toBe(0)
   } finally {
+    await ws.close()
+  }
+})
+
+it('fetches nothing once a policy lands while the hits are admitted', async () => {
+  const a = PathSpec.fromStrPath('/db/a')
+  const mount = new BareHits(
+    ['a', 'b', 'c'].map((key) => bare(key)),
+    new Map(['a', 'b', 'c'].map((key) => [`/db/${key}`, 'apple\n'])),
+  )
+  const ws = new Workspace({ '/db': mount })
+  const dispatcher = (ws as unknown as { dispatcher: { batchReadCall: BatchReadCall } }).dispatcher
+  const admit = dispatcher.batchReadCall.bind(dispatcher)
+  const admitted: string[] = []
+  const spy = vi
+    .spyOn(dispatcher, 'batchReadCall')
+    .mockImplementation(async (path: PathSpec, ...rest: BatchReadRest) => {
+      admitted.push(path.virtual)
+      if (admitted.length === 2) ws.policies.add({ postVfs: () => Promise.resolve(null) })
+      return await admit(path, ...rest)
+    })
+  try {
+    await setCurrentSession(new SessionState({ sessionId: 'search' }), async () => {
+      const batch = await search(ws, '/db')
+      await expect(batch.read(a)).resolves.toBeNull()
+    })
+    expect(admitted).toEqual(['/db/a', '/db/b', '/db/c'])
+    expect(mount.groups).toEqual([])
+  } finally {
+    spy.mockRestore()
     await ws.close()
   }
 })

@@ -39,6 +39,7 @@ import { answered, Dispatcher } from './dispatcher.ts'
 import { WalkEvent } from '../../rs/namespace.ts'
 import type { ReadBatch } from './read_batch.ts'
 import { BatchedRAM, HeldRAM, dispatched, render } from '../../test-utils.ts'
+import { compareCodePoints } from '../../utils/sort.ts'
 import type { IndexCacheStore } from '../../cache/index/store.ts'
 import { POLICY_WRITE_OPS } from './constants.ts'
 import { READ_AHEAD_BYTES } from './read_batch.ts'
@@ -3380,6 +3381,46 @@ describe('a hide filters a one-call read', () => {
       })
       expect(exists.mock.calls.map(([path]) => path)).toEqual(['/r/a'])
       expect(vfs.batches).toEqual([['/r/a']])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  // Twin of test_a_read_ahead_reads_each_file_as_many_at_once_as_its_mount.
+  it('reads ahead each file as many at once as its mount reads', async () => {
+    class OneReadAtATime extends BatchedRAM {
+      override readonly concurrentReads = 1
+      running = 0
+      most = 0
+
+      override async read(path: PathSpec): Promise<ByteSource> {
+        this.running += 1
+        this.most = Math.max(this.most, this.running)
+        try {
+          await Promise.resolve()
+          return await (super.read(path) as Promise<ByteSource>)
+        } finally {
+          this.running -= 1
+        }
+      }
+    }
+
+    const vfs = new OneReadAtATime(false)
+    for (const name of ['c', 'd']) vfs.store.files.set(`/${name}`, ENC.encode(`${name}\n`))
+    const ws = new Workspace({ '/r': vfs }, { cache: {} })
+    try {
+      await ws.mount('/r').index.setDir(
+        '/r',
+        ['a', 'b', 'c', 'd'].map((name) => [
+          name,
+          new FileStat({ name, type: FileType.FILE, size: 2 }),
+        ]),
+      )
+      await ws.dispatch('batch_read', '/r/a', [], {
+        paths: ['b', 'c', 'd'].map((name) => PathSpec.fromStrPath(`/r/${name}`)),
+      })
+      expect([...vfs.reads].sort(compareCodePoints)).toEqual(['/r/a', '/r/b', '/r/c', '/r/d'])
+      expect(vfs.most).toBe(1)
     } finally {
       await ws.close()
     }
