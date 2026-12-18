@@ -159,18 +159,38 @@ export function withGrant(inner: FetchLike, grant: GrantTokenManager): FetchLike
 
 /**
  * MCP's stdio transport over a command a machine runs: one JSON-RPC message
- * a line each way, each line held to `MAX_REPLY` bytes. Past that, every
- * request still unanswered fails with `REPLY_TOO_LARGE` and the transport
- * ends. The command starts with the transport and stops when it closes.
+ * a line each way, each line, or with `shared` every line together, held to
+ * `MAX_REPLY` bytes. Past that, every request still unanswered fails with
+ * `REPLY_TOO_LARGE` and the transport ends. The command starts with the
+ * transport, opening at most until `signal` fires (one that opens later is
+ * stopped), and stops when the transport closes or its output ends.
  * Mirrors Python's `stdio`.
  */
-export function stdio(machine: PipeTransport, command: string): Transport {
+export function stdio(
+  machine: PipeTransport,
+  command: string,
+  shared = false,
+  signal?: AbortSignal,
+): Transport {
   let pipe: MachinePipe | null = null
   const asked = new Set<string | number>()
   const transport: Transport = {
     async start() {
       const sdk = await import('@modelcontextprotocol/client')
-      const opened = await machine.openPipe(command)
+      const opening = machine.openPipe(command)
+      let opened: MachinePipe
+      try {
+        opened = await abortable(opening, signal)
+      } catch (error) {
+        if (signal?.aborted === true) {
+          void opening
+            .then((late) => late.stop())
+            .catch((failure: unknown) => {
+              logger.debug?.(`MCP server opened past its deadline: ${String(failure)}`)
+            })
+        }
+        throw error
+      }
       pipe = opened
       const reader = opened.reader.getReader()
       const decoder = new TextDecoder('utf-8', { fatal: true })
@@ -203,24 +223,26 @@ export function stdio(machine: PipeTransport, command: string): Transport {
       void (async () => {
         let held: Uint8Array[] = []
         let size = 0
+        let spent = 0
         try {
           for (;;) {
             const { value, done } = await reader.read()
             if (done) return
             let chunk = value
             for (let end = chunk.indexOf(10); end >= 0; end = chunk.indexOf(10)) {
-              if (size + end > MAX_REPLY) {
+              if (spent + size + end > MAX_REPLY) {
                 refuse()
                 return
               }
               deliver(concat([...held, chunk.subarray(0, end)]))
+              if (shared) spent += size + end + 1
               held = []
               size = 0
               chunk = chunk.subarray(end + 1)
             }
             held.push(chunk)
             size += chunk.byteLength
-            if (size > MAX_REPLY) {
+            if (spent + size > MAX_REPLY) {
               refuse()
               return
             }
@@ -229,6 +251,9 @@ export function stdio(machine: PipeTransport, command: string): Transport {
           transport.onerror?.(error as Error)
         } finally {
           reader.releaseLock()
+          void transport.close().catch((error: unknown) => {
+            logger.debug?.(`MCP server did not stop: ${String(error)}`)
+          })
           transport.onclose?.()
         }
       })()
@@ -372,7 +397,8 @@ export class MCPAccessor extends Accessor {
         throw new Error(`machine '${this.config.machine ?? ''}' cannot run an MCP server's command`)
       }
       await machine.ensureConnected(signal)
-      transport = stdio(machine, `exec ${shellJoin([command, ...(this.config.args ?? [])])}`)
+      const line = `exec ${shellJoin([command, ...(this.config.args ?? [])])}`
+      transport = stdio(machine, line, shared, signal)
     } else {
       const capped = replyCap(shared)
       transport = new StreamableHTTPClientTransport(new URL(this.config.url ?? ''), {
@@ -391,20 +417,20 @@ export class MCPAccessor extends Accessor {
   }
 
   /**
-   * End the server's MCP session, waiting at most the call timeout and never
-   * past `signal`, then close the client, which aborts a session end still in
-   * flight.
+   * End the server's MCP session, or stop its command, waiting at most the
+   * call timeout and never past `signal`, then close the client, which aborts
+   * a session end still in flight and lets go of a command still stopping.
    */
   private async shut(client: Client, signal?: AbortSignal): Promise<void> {
-    if (typeof this.config.command === 'string') {
-      await client.close()
-      return
-    }
+    const ending =
+      typeof this.config.command === 'string'
+        ? client.close()
+        : (client.transport as StreamableHTTPClientTransport | undefined)?.terminateSession()
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       await abortable(
         Promise.race([
-          (client.transport as StreamableHTTPClientTransport | undefined)?.terminateSession(),
+          ending,
           new Promise<never>((_, reject) => {
             timer = setTimeout(() => {
               reject(new Error('the server did not end the session in time'))

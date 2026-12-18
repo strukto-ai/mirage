@@ -314,7 +314,7 @@ def reply_cap(
 
 @asynccontextmanager
 async def stdio(
-    machine: PipeTransportMixin, command: str
+    machine: PipeTransportMixin, command: str, shared: bool = False
 ) -> AsyncIterator[
     tuple[
         MemoryObjectReceiveStream[SessionMessage | Exception],
@@ -325,11 +325,13 @@ async def stdio(
     message a line each way, each line held to ``MAX_REPLY`` bytes. Past
     that, every request still unanswered fails with ``REPLY_TOO_LARGE``
     and the transport ends. The command starts when the block opens and
-    stops when it ends.
+    stops when it ends, waited on for at most ``TIMEOUT``.
 
     Args:
         machine (PipeTransportMixin): the machine that runs it.
         command (str): the shell command that serves MCP.
+        shared (bool): hold every line together to one ``MAX_REPLY``
+            cap, as a listing's pages share one.
     """
     pipe = await machine.open_pipe(command)
     received, read_stream = anyio.create_memory_object_stream[
@@ -349,14 +351,16 @@ async def stdio(
             await received.send(SessionMessage(answer))
 
     async def reading() -> None:
-        held = b""
+        held, spent = b"", 0
         async with received:
             while chunk := await pipe.reader.read(STREAM_LIMIT):
                 *lines, held = (held + chunk).split(b"\n")
                 for line in lines:
-                    if len(line) > MAX_REPLY:
+                    if spent + len(line) > MAX_REPLY:
                         await refuse()
                         return
+                    if shared:
+                        spent += len(line) + 1
                     if not line.strip():
                         continue
                     try:
@@ -374,7 +378,7 @@ async def stdio(
                     ):
                         asked.discard(message.id)
                     await received.send(SessionMessage(message))
-                if len(held) > MAX_REPLY:
+                if spent + len(held) > MAX_REPLY:
                     await refuse()
                     return
 
@@ -395,8 +399,10 @@ async def stdio(
         try:
             yield read_stream, write_stream
         finally:
-            with anyio.CancelScope(shield=True):
+            with anyio.move_on_after(TIMEOUT, shield=True) as bounded:
                 await pipe.stop()
+            if bounded.cancelled_caught:
+                logger.debug("MCP server did not stop within %s s", TIMEOUT)
             group.cancel_scope.cancel()
 
 
@@ -485,7 +491,7 @@ class MCPAccessor(Accessor):
             await self.machine.ensure_connected()
             line = "exec " + shell_join([command, *(self.config.args or [])])
             async with Client(
-                stdio(self.machine, line),
+                stdio(self.machine, line, shared),
                 read_timeout_seconds=TIMEOUT,
                 mode="legacy",
             ) as client:

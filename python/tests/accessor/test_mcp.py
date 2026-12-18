@@ -512,3 +512,12 @@ async def test_a_stdio_line_past_the_reply_cap_is_refused(end):
     config = MCPConfig(command="/bin/sh", args=["-c", flood], machine="box")
     with pytest.raises(MCPToolsError, match=REPLY_TOO_LARGE):
         await mcp_source(config, LocalMachine())
+
+
+@pytest.mark.asyncio
+async def test_a_stdio_listing_holds_every_line_to_one_reply_cap():
+    half = f"head -c {MAX_REPLY // 2 + 1} /dev/zero | tr '\\0' x; echo"
+    flood = f"{half}; {half}; cat >/dev/null"
+    config = MCPConfig(command="/bin/sh", args=["-c", flood], machine="box")
+    with pytest.raises(MCPToolsError, match=REPLY_TOO_LARGE):
+        await mcp_source(config, LocalMachine())
