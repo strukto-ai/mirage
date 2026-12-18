@@ -139,9 +139,7 @@ async function scopeFiles(accessor: GitHubAccessor, under: readonly PathSpec[]):
  * code search indexes), a word the search grammar reads as plain terms
  * (`searchSafe`), and an answer that is the whole set (`narrowPaths`, which
  * adds back every file the search never indexes). An empty answer is not
- * trusted either: the index trails a push. A file with a binary extension is
- * left out: the walk reads one only under `-a`, and then whatever the answer
- * says.
+ * trusted either: the index trails a push.
  */
 export async function filesContaining(
   accessor: GitHubAccessor,

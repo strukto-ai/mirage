@@ -414,7 +414,7 @@ async function legacyTree(
   terms: SearchTerms | null,
   links: LinkView | undefined,
 ): Promise<Map<string, string[]> | null> {
-  // -a also searches binary extensions omitted by a text index.
+  // -a searches binary files as text, which no text index stands in for.
   if (flags.filters.text) return null
   // -F may supply a literal too short for the compiled hints.
   const texts = terms?.texts ?? [fixedPattern ?? '']
@@ -561,8 +561,8 @@ async function searchBatches(
  * rules out: one it does not name, among those it covers (`searchable`). A
  * path named on the line (`named`) is never ruled out by a search asked about
  * directories, nor one pinned to a revision, since a search sees the current
- * content, nor a binary-extension file a search that reads those would open,
- * nor a path a link leads elsewhere, which a mount's search never sees, nor a
+ * content, nor a file whose name the mount's search leaves out
+ * (`unsearchable`), nor a path a link leads elsewhere, which a mount's search never sees, nor a
  * file the read cache holds (the warm read), which a read serves as it was
  * cached. Each file ruled out is judged as the read it stands in for, so one
  * a path rule refuses reports `Permission denied`. A command on one mount

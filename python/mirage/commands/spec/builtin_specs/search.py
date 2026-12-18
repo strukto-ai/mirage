@@ -166,7 +166,7 @@ SPECS: dict[str, CommandSpec] = {
             Argument("--one-file-system", action="store_true"),
             Argument("--no-one-file-system", action="store_true"),
             # mirage searches a binary file's bytes as text either way;
-            # these lift the walk's binary-extension skip.
+            # these say the line searches binary files as text.
             Argument("-a", "--text", action="store_true"),
             Argument("--no-text", action="store_true"),
             Argument("--binary", action="store_true"),

@@ -509,7 +509,7 @@ async def _legacy_tree(
 ) -> dict[str, list[str]] | None:
     """Prune only if the index covers every alternative in the query."""
     if flags.filters.text:
-        # -a also searches binary extensions omitted by a text index.
+        # -a searches binary files as text, which no text index stands in for.
         return None
     # -F may supply a literal too short for the compiled hints.
     texts = terms.texts if terms is not None else (fixed_pattern or "",)
@@ -698,8 +698,8 @@ async def ruled_out(
     name, among those it covers (``searchable``). A path named on the
     line is never ruled out by a search asked about directories, nor one
     pinned to a revision, since a search sees the current content, nor a
-    binary-extension file a search that reads those would open, nor a
-    path a link leads elsewhere, which a mount's search never sees, nor a
+    file whose name the mount's search leaves out (``unsearchable``), nor
+    a path a link leads elsewhere, which a mount's search never sees, nor a
     file the read cache holds (the warm read), which a read serves as it
     was cached. Each file ruled out is judged as the read it stands in
     for, so one a path rule refuses reports ``Permission denied``. A

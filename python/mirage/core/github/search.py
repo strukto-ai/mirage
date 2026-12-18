@@ -186,8 +186,7 @@ async def files_containing(
     as plain terms (``search_safe``), and an answer that is the whole set
     (``narrow_paths``, which adds back every file the search never
     indexes). An empty answer is not trusted either: the index trails
-    a push. A file with a binary extension is left out: the walk reads
-    one only under ``-a``, and then whatever the answer says.
+    a push.
 
     Args:
         accessor (GitHubAccessor): backend handle.
