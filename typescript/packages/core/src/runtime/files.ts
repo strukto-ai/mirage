@@ -14,7 +14,7 @@
 
 import { ConcurrencyLimiter } from '../concurrency/limiter.ts'
 import { classify } from '../errors/index.ts'
-import { ebadf, einval, eloop, exdev, isMissingPath } from '../errors/fs.ts'
+import { ebadf, einval, eloop, exdev, isAborting, isMissingPath } from '../errors/fs.ts'
 import {
   atimeMs,
   blockCount,
@@ -36,7 +36,9 @@ import { MountCore } from '../mount/core.ts'
 import { PrefixResolver, type MountResolver } from './resolver.ts'
 import type { BridgeDispatchFn } from './types.ts'
 import { CallerResolver, workspaceBridge, type WorkspaceBinding } from './binding.ts'
-import { linkView } from '../commands/builtin/utils/links.ts'
+import { dispatchedReadTree } from '../commands/builtin/generic_bind/files.ts'
+import { linkLocation, linkView, mountView } from '../commands/builtin/utils/links.ts'
+import type { ReadTree } from '../commands/builtin/utils/tree.ts'
 import type { Context } from '../commands/config.ts'
 import {
   awaitsAs,
@@ -47,6 +49,7 @@ import {
 } from '../context/session_context.ts'
 import { type FileStat, PathSpec, type SetAttrFields } from '../types.ts'
 import { concat } from '../utils/bytes.ts'
+import { compareCodePoints } from '../utils/sort.ts'
 import { entryName } from '../utils/remnants.ts'
 import type { VFSEntry, VFSStat } from './types.ts'
 import { getLogger } from '../utils/log.ts'
@@ -92,6 +95,25 @@ function statRow(st: FileStat): VFSStat {
     ...(st.nlink !== null ? { nlink: st.nlink } : {}),
     ...(blocks !== null ? { blocks } : {}),
     source: st,
+  }
+}
+
+/**
+ * One listing row classified by its stat. `link` marks a link the
+ * namespace holds at the entry. Mirrors Python's `_entry`.
+ */
+function entry(path: string, st: VFSStat, link: boolean): VFSEntry {
+  return {
+    path,
+    size: st.size,
+    isDir: st.isDir,
+    mode: st.mode,
+    mtimeMs: st.mtimeMs ?? 0,
+    ...(st.atimeMs !== undefined ? { atimeMs: st.atimeMs } : {}),
+    ...(st.uid !== undefined ? { uid: st.uid } : {}),
+    ...(st.gid !== undefined ? { gid: st.gid } : {}),
+    ...(link || st.isLink === true ? { isLink: true } : {}),
+    ...(st.rdev !== undefined ? { rdev: st.rdev } : {}),
   }
 }
 
@@ -250,6 +272,9 @@ export class RuntimeFiles {
    * @param live the signals of the guest calls on the core now, which its
    *   every dispatch checks; a call with none (a run's end landing what it
    *   wrote) passes, however the run ended.
+   * @param readTree a subtree, or one level of it, in one read where the
+   *   mount serving it answers one, as a walk through the dispatcher asks
+   *   (`dispatchedReadTree`); null lists and stats entry by entry.
    */
   constructor(
     readonly bridge: BridgeDispatchFn,
@@ -258,6 +283,7 @@ export class RuntimeFiles {
     private readonly core: MountCore | null = null,
     private readonly signal: AbortSignal | null = null,
     private readonly live: AbortSignal[] = [],
+    private readonly readTree: ReadTree | null = null,
   ) {
     // One cap on every request the file adapter sends, held for that request
     // alone, so the stats of listings that run together (a guest
@@ -322,6 +348,14 @@ export class RuntimeFiles {
           ),
       null,
       live,
+      vfs === undefined
+        ? null
+        : dispatchedReadTree(
+            awaitsAs(caller, (name, path, args, kwargs) => vfs.dispatch(name, path, args, kwargs)),
+            mountView(vfs),
+            links === undefined ? null : (virtual) => linkLocation(links, virtual),
+            true,
+          ),
     )
   }
 
@@ -339,6 +373,7 @@ export class RuntimeFiles {
       this.core,
       signal,
       this.live,
+      this.readTree,
     )
   }
 
@@ -660,9 +695,21 @@ export class RuntimeFiles {
       return listed(raw, links)
     })
     if (!classify) return rows
+    // The mount's own listing with each child's row, where it keeps one,
+    // classifies the whole directory in one call; a link's row there is the
+    // link's own, so a link is still stat'd for what it reaches.
+    const level = await this.level(path)
+    rows.forEach((row, index) => {
+      const st = row.isLink === true ? undefined : level.get(entryName(row.path))
+      if (st !== undefined && !row.isDir && !isLink(st)) {
+        rows[index] = entry(row.path, statRow(st), false)
+      }
+    })
     // A fixed set of workers, not a promise per entry, so a wide directory
     // costs the cap's worth of pending work, never its width.
-    const pending = rows.flatMap((row, index) => (row.isDir ? [] : [[index, row] as const]))
+    const pending = rows.flatMap((row, index) =>
+      row.isDir || row.mode !== undefined ? [] : [[index, row] as const],
+    )
     const queue = pending.values()
     const work = async (): Promise<void> => {
       for (const [index, row] of queue) rows[index] = await this.classified(path, row)
@@ -673,28 +720,88 @@ export class RuntimeFiles {
   }
 
   private async classified(directory: string, row: VFSEntry): Promise<VFSEntry> {
-    const mark = row.isLink === true ? { isLink: true } : {}
     try {
-      const st = await this.stat(row.path, row.isLink === true)
-      return {
-        path: row.path,
-        size: st.size,
-        isDir: st.isDir,
-        mode: st.mode,
-        mtimeMs: st.mtimeMs ?? 0,
-        ...(st.atimeMs !== undefined ? { atimeMs: st.atimeMs } : {}),
-        ...(st.uid !== undefined ? { uid: st.uid } : {}),
-        ...(st.gid !== undefined ? { gid: st.gid } : {}),
-        ...(st.isLink === true ? { isLink: true } : {}),
-        ...(st.rdev !== undefined ? { rdev: st.rdev } : {}),
-        ...mark,
-      }
+      return entry(row.path, await this.stat(row.path, row.isLink === true), row.isLink === true)
     } catch (err) {
       if (!isMissingPath(err)) {
         logger.warn?.(`runtime files: readdir ${directory}: stat ${row.path}: ${String(err)}`)
       }
       return row
     }
+  }
+
+  /**
+   * One directory's children, each with its row, from the mount's own
+   * listing; empty where the mount keeps none, and its entries are then
+   * stat'd one by one. Mirrors Python's `RuntimeFiles._level`.
+   */
+  private async level(path: string): Promise<Map<string, FileStat>> {
+    try {
+      return (await this.readOnce(path, undefined, true)) ?? new Map()
+    } catch (err) {
+      if (isAborting(err)) throw err
+      // A level read stops at a link, as a subtree read does; the entries'
+      // own stats answer for the listing then.
+      logger.debug?.(`runtime files: no level read of ${path}: ${String(err)}`)
+      return new Map()
+    }
+  }
+
+  /**
+   * One `read_tree` of `path`; null where none answers. Mirrors Python's
+   * `RuntimeFiles._read`.
+   */
+  private async readOnce(
+    path: string,
+    limit?: number,
+    level = false,
+  ): Promise<Map<string, FileStat> | null> {
+    const readTree = this.readTree
+    if (readTree === null) return null
+    this.signal?.throwIfAborted()
+    try {
+      const found = await readTree(PathSpec.fromStrPath(path), limit, level)
+      this.signal?.throwIfAborted()
+      return found
+    } catch (err) {
+      if (classify(err) !== 'ENOTSUP') throw err
+      logger.debug?.(`runtime files: no read_tree at ${path}: ${String(err)}`)
+      return null
+    }
+  }
+
+  /**
+   * Every directory under `path`, `path` included, with the entries it
+   * lists, each classified by its row, in one read where the mount serving
+   * the subtree answers one (`read_tree`, the read `find` and `du` take);
+   * null where it answers none, a mount sits below, or the subtree holds
+   * more than `limit` entries, and the walk then lists it directory by
+   * directory.
+   *
+   * Each directory's entries come in name order, as a walk lists them. A
+   * link is the link's own row and lists nothing, since a subtree read
+   * stops at one. Mirrors Python's `RuntimeFiles.subtree`.
+   *
+   * @param path guest-absolute directory path.
+   * @param limit the most entries the walk can still use.
+   */
+  async subtree(path: string, limit: number): Promise<Map<string, VFSEntry[]> | null> {
+    const found = await this.readOnce(path, limit)
+    if (found === null) return null
+    const base = rstripSlash(path)
+    const root = base === '' ? '/' : base
+    const held = new Map<string, VFSEntry[]>([[root, []]])
+    for (const [key, row] of [...found].sort(([a], [b]) => compareCodePoints(a, b))) {
+      const link = isLink(row)
+      const cut = key.lastIndexOf('/')
+      const at = `${base}/${key}`
+      const parent = cut < 0 ? root : `${base}/${key.slice(0, cut)}`
+      let list = held.get(parent)
+      if (list === undefined) held.set(parent, (list = []))
+      list.push(entry(at, statRow(row), link))
+      if (isDir(row) && !link && !held.has(at)) held.set(at, [])
+    }
+    return held
   }
 
   /** Set `path`'s length: a shrink drops bytes, growth reads zeros. */

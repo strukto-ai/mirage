@@ -464,9 +464,12 @@ describe('MontyFs mounted open and append', () => {
     expect(created).toEqual([])
     await access.handle('Path.append_text', ['/ram/log.txt', 'x'])
     await access.handle('Path.append_text', ['/ram/log.txt', 'y'])
-    // Deltas alone ride the append op; the running whole only backs
-    // the no-append-op write fallback.
-    expect(appended.map((b) => new TextDecoder().decode(b))).toEqual(['x', 'y'])
+    // The open's handle holds the deltas until the run's end lands them,
+    // once, on the append op; the running whole only backs the
+    // no-append-op write fallback.
+    expect(appended).toEqual([])
+    expect(await access.finish()).toEqual([])
+    expect(appended.map((b) => new TextDecoder().decode(b))).toEqual(['xy'])
   })
 
   it("open 'r' establishes nothing and misses loudly", async () => {

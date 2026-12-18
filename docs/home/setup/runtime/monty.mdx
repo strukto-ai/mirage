@@ -220,7 +220,7 @@ Modes and modifiers are listed separately; for example, `rb` combines `r` and `b
     | Reads and seeks | The whole file is loaded into memory; reads and seeks use that copy. |
     | `f.truncate()` | ✗ |
     | `f.fileno()` | ✗ |
-    | `f.write()` | Each call is written at once. |
+    | `f.write()` | Monty does not tell Mirage when a file is closed or flushed, so the writes to a file opened for writing land together at the program's next other file call, or when it ends. A write the mount refuses, such as one past its capacity, raises at that next call, or fails the run when it ends. |
   </Accordion>
 </AccordionGroup>
 

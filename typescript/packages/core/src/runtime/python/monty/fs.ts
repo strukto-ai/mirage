@@ -19,7 +19,7 @@ import { entryName } from '../../../utils/remnants.ts'
 import { normDir } from '../../../utils/path.ts'
 import { parseMode } from '../../handles/mode.ts'
 import type { RuntimeFiles } from '../../files.ts'
-import type { VFSEntry } from '../../types.ts'
+import type { VFSEntry, VFSStat } from '../../types.ts'
 import { type MontyFsBits, pathFromArg } from './loader.ts'
 import { MAX_URANDOM_BYTES, NOT_A_LINK, SCAN_LINK_DEPTH, SCAN_MAX_ENTRIES } from './constants.ts'
 import { asGuestError, guestError } from './errors.ts'
@@ -72,6 +72,18 @@ const CONTENT = new Set([
 ])
 
 /**
+ * A file the guest opened to write: its handle on the run's core, which
+ * holds what it wrote until that lands; where the next append lands (the
+ * bytes it holds); whether it holds writes that have not landed. Mirrors
+ * Python's `_Writer`.
+ */
+interface Writer {
+  fd: number
+  end: number
+  dirty: boolean
+}
+
+/**
  * Monty's OS callbacks: every path a guest names is the workspace's.
  *
  * This is monty's tier of the interception taxonomy: the engine calls
@@ -86,9 +98,11 @@ const CONTENT = new Set([
  * Declining is reserved for an operation these callbacks do not implement.
  *
  * Monty hands the callbacks whole-file calls: an open, then reads of the
- * whole file and appends of each new write. So an open applies its
- * mode's effect on the mount (`RuntimeFiles.open`, closed again at once)
- * and nothing else, and each write after it ships only its own bytes.
+ * whole file and appends of each new write, and no close. So an open that
+ * only reads is a stat, and an open that writes holds a handle on the
+ * run's core that keeps each write after it, landed before the guest's
+ * next other file call and at the run's end (`finish`), as a process's
+ * buffered writes land at a flush and at its exit.
  *
  * Args:
  *   bits: the loaded engine's callback pieces (NOT_HANDLED sentinel
@@ -110,6 +124,34 @@ export class MontyFs {
    * not reach.
    */
   readonly clock: Clock | null = boundSystemClock()
+  /**
+   * The files the guest holds open to write, by path, since monty names a
+   * file by its path alone and says nothing at a close.
+   */
+  private writers = new Map<string, Writer>()
+  /** The row an open that only reads stat'd, for the read after it. */
+  private readonly opened = new Map<string, VFSStat>()
+  /**
+   * The calls that may land what the guest's open files hold first: every
+   * file call this adapter answers.
+   */
+  private static readonly SETTLES = new Set([
+    ...CONTENT,
+    'Path.mkdir',
+    'Path.iterdir',
+    'Path.scan',
+    'Path.is_dir',
+    'Path.is_symlink',
+    'Path.is_file',
+    'Path.exists',
+    'Path.stat',
+  ])
+  /** The calls that write through a handle the guest's open holds. */
+  private static readonly HELD = new Set([
+    'Path.append_bytes',
+    'Path.append_text',
+    'Path.write_bytes_at',
+  ])
 
   constructor(bits: MontyFsBits, env: Record<string, string>, files: RuntimeFiles | null) {
     this.bits = bits
@@ -223,7 +265,7 @@ export class MontyFs {
     const out =
       CONTENT.has(name) && !files.serves(path)
         ? Promise.reject(guestError('ENOENT', path))
-        : this.op(name, path, args, kwargs, files)
+        : this.settled(name, path, args, kwargs, files)
     if (!(out instanceof Promise)) return out
     // A mount words its refusals its own way; the guest catches the
     // builtin CPython raises and may print its message.
@@ -243,6 +285,25 @@ export class MontyFs {
       throw guestError('ENOENT', path)
     }
     return this.notHandled
+  }
+
+  /**
+   * The call, once what the guest's open files hold has landed, so it sees
+   * what it wrote, as a read after a flush does; a write through a handle
+   * the guest holds goes on that handle instead.
+   */
+  private settled(
+    name: string,
+    path: string,
+    args: unknown[],
+    kwargs: Record<string, unknown>,
+    files: RuntimeFiles,
+  ): unknown {
+    if (!MontyFs.SETTLES.has(name) || (MontyFs.HELD.has(name) && this.writers.has(path))) {
+      return this.op(name, path, args, kwargs, files)
+    }
+    if (name === 'Path.rename' && pathFromArg(args[1]) === null) return this.notHandled
+    return this.settle(files).then(() => this.op(name, path, args, kwargs, files))
   }
 
   private op(
@@ -319,13 +380,17 @@ export class MontyFs {
   /**
    * The subtree under `path` in one call, for walk, scandir and glob.
    *
-   * One listing per directory, each entry kinded by the stat that
-   * listing already made, so a walk costs what `find` costs instead of
-   * the three probes per entry monty's default asks. The glob's pattern
-   * is only a hint, since monty filters the tree itself. A directory
-   * below `path` that will not list reads as empty, as it does on
-   * monty's own mounts; a tree past SCAN_MAX_ENTRIES raises
-   * RuntimeError, because a walk would swallow an OSError.
+   * The read `find` takes: the whole subtree in one answer where the mount
+   * serving it gives one (`RuntimeFiles.subtree`), else one listing per
+   * directory, each entry kinded by the row that read already holds, so a
+   * walk costs what `find` costs instead of the three probes per entry
+   * monty's default asks. A directory no subtree read covers is listed: one
+   * a mount sits below, whose mounts below may then be read whole, and one
+   * a followed link reaches, since a subtree read stops at a link. The
+   * glob's pattern is only a hint, since monty filters the tree itself. A
+   * directory below `path` that will not list reads as empty, as it does on
+   * monty's own mounts; a tree past SCAN_MAX_ENTRIES raises RuntimeError,
+   * because a walk would swallow an OSError.
    *
    * Args:
    *   path: the directory to scan, or a file to describe.
@@ -341,19 +406,32 @@ export class MontyFs {
   ): Promise<[string, boolean, boolean, boolean][]> {
     const root = await files.viewStat(path)
     if (root === null) throw guestError('ENOENT', path)
+    const linked = await this.isLink(path, files)
     const tree: [string, boolean, boolean, boolean][] = [
-      ['', isDirRow(root), isRegularRow(root), await this.isLink(path, files)],
+      ['', isDirRow(root), isRegularRow(root), linked],
     ]
     const follow = kwargs.follow_symlinks === true
+    const whole = typeof kwargs.max_depth !== 'number'
     const maxDepth =
       typeof kwargs.max_depth === 'number' ? kwargs.max_depth : follow ? SCAN_LINK_DEPTH : null
-    const pending: [string, string, number][] = isDirRow(root) ? [[path, '', 0]] : []
+    // A subtree read is tried where its answer can change, where the scan
+    // starts and at a mount's root, so one that declined (a tree past the
+    // limit) is not asked again for every directory below.
+    const pending: [string, string, number, boolean][] = isDirRow(root)
+      ? [[path, '', 0, !linked]]
+      : []
+    const held = new Map<string, VFSEntry[]>()
     for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-      const [directory, relative, depth] = next
+      const [directory, relative, depth, fresh] = next
       if (maxDepth !== null && depth >= maxDepth) continue
       let rows: VFSEntry[]
       try {
-        rows = await files.readdir(normDir(directory))
+        rows = await this.listing(
+          files,
+          held,
+          directory,
+          whole && fresh ? SCAN_MAX_ENTRIES - tree.length + 1 : null,
+        )
       } catch (err) {
         if (depth === 0 || isAborting(err)) throw err
         logger.debug?.(`monty scan: ${directory} did not list: ${String(err)}`)
@@ -375,10 +453,54 @@ export class MontyFs {
             },
           )
         }
-        if (isDir && (follow || !isLink)) pending.push([child, entry, depth + 1])
+        if (isDir && (follow || !isLink)) {
+          pending.push([
+            child,
+            entry,
+            depth + 1,
+            !isLink && files.mountOf(child) === normDir(child),
+          ])
+        }
       }
     }
     return tree
+  }
+
+  /**
+   * A scanned directory's entries: from a subtree already read, else from
+   * one read of its whole subtree when the scan goes to the bottom
+   * (`limit`), else from its listing. `held` keeps the directories a subtree
+   * read answered for and the scan has not reached yet; `limit` is the most
+   * entries the scan can still use, null for a scan that stops at a depth.
+   * Mirrors Python's `MontyFs._listing`.
+   */
+  private async listing(
+    files: RuntimeFiles,
+    held: Map<string, VFSEntry[]>,
+    directory: string,
+    limit: number | null,
+  ): Promise<VFSEntry[]> {
+    const rows = held.get(directory)
+    if (rows !== undefined) {
+      held.delete(directory)
+      return rows
+    }
+    if (limit !== null) {
+      let tree: Map<string, VFSEntry[]> | null = null
+      try {
+        tree = await files.subtree(directory, limit)
+      } catch (err) {
+        if (isAborting(err)) throw err
+        logger.debug?.(`monty scan: ${directory} did not read whole: ${String(err)}`)
+      }
+      if (tree !== null) {
+        for (const [at, list] of tree) held.set(at, list)
+        const own = held.get(directory) ?? []
+        held.delete(directory)
+        return own
+      }
+    }
+    return files.readdir(normDir(directory))
   }
 
   /**
@@ -435,28 +557,58 @@ export class MontyFs {
    * guest's MemoryError. Mirrors Python's `path_read_bytes`.
    */
   private async readWhole(path: string, files: RuntimeFiles): Promise<Uint8Array> {
-    const row = await files.viewStat(path).catch((err: unknown) => {
-      logger.debug?.(`monty read: ${path} did not stat: ${String(err)}`)
-      return null
-    })
+    // The row its open stat'd answers the memory check, so the read is one
+    // call.
+    const opened = this.opened.get(path)
+    this.opened.delete(path)
+    const row =
+      opened ??
+      (await files.viewStat(path).catch((err: unknown) => {
+        logger.debug?.(`monty read: ${path} did not stat: ${String(err)}`)
+        return null
+      }))
     checkMemory(row?.size ?? 0)
     const data = await files.read(path)
     checkMemory(data.byteLength)
     return data
   }
 
+  /**
+   * Open a file: a stat for one that only reads, a handle on the run's
+   * core for one that writes.
+   *
+   * Monty reads a file whole in one call after the open, so an open that
+   * only reads needs no handle: its stat answers whether the file is there
+   * and not a directory, which a mount that cannot size or date its files
+   * answers too, and the read that follows keeps the row for its memory
+   * check. An open that writes holds a handle on the run's core (`Writer`),
+   * its mode's effect landing at once, and every write after it waits on
+   * the handle until the guest's next other file call or the run's end, as
+   * a process's buffered writes wait for a flush. Mirrors Python's
+   * `path_open`.
+   */
   private async open(path: string, mode: string, files: RuntimeFiles): Promise<unknown> {
     // Handle first, as monty's own engine does: a malformed mode must
     // raise before any side effect lands on the mount.
     const handle = new this.fileHandle(path, mode)
     const parsed = parseMode(mode)
+    if (!parsed.writable) {
+      const row = await files.viewStat(path)
+      if (row === null) throw guestError('ENOENT', path)
+      if (isDirRow(row)) throw guestError('EISDIR', path)
+      this.opened.set(path, row)
+      return handle
+    }
+    await this.land(path, files)
     const fd = await files.open(path, parsed)
     let size = 0
     try {
       if (parsed.append) size = (await files.fstat(fd)).size
-    } finally {
+    } catch (err) {
       await files.close(fd)
+      throw err
     }
+    this.writers.set(path, { fd, end: size, dirty: false })
     return parsed.append ? new this.fileHandle(path, mode, { position: size }) : handle
   }
 
@@ -472,21 +624,26 @@ export class MontyFs {
 
   /**
    * Send only the appended bytes; monty hands an append nothing else.
-   * Re-sending everything written so far turns a write loop quadratic,
-   * so a mount with its own append op carries just these bytes, and the
-   * adapter falls back to a whole-file write only for the mount without
-   * one. The return is python's, as `write`'s.
+   * A file the guest opened to write keeps them on its handle, so a write
+   * loop lands once, the way each mount lands a file (one PUT on an object
+   * store). Without one, a mount with its own append op carries just these
+   * bytes, and the adapter falls back to a whole-file write only for the
+   * mount without one, since re-sending everything written so far turns a
+   * loop quadratic. The return is python's, as `write`'s.
    */
   private async append(path: string, data: unknown, files: RuntimeFiles): Promise<number> {
     const tail = payloadBytes(data)
-    await files.append(path, tail)
+    const writer = this.writers.get(path)
+    if (writer !== undefined) await this.writeHeld(files, writer, writer.end, tail)
+    else await files.append(path, tail)
     return typeof data === 'string' ? Array.from(data).length : tail.length
   }
 
   /**
-   * Write only these bytes, where monty says they go: it hands a binary
-   * write its position and nothing else, and resending the file for each
-   * turns a write loop quadratic. So does a positioned write on a mount
+   * Write only these bytes, where monty says they go: a file the guest
+   * opened to write takes them on its handle. Without one, monty hands a
+   * binary write its position and nothing else, and resending the file for
+   * each turns a write loop quadratic. So does a positioned write on a mount
    * with no op for one, which reads and rewrites the file: bytes that
    * start at the end go as an append, which more mounts carry as these
    * bytes alone. Bytes that start past the end are refused, as the
@@ -501,6 +658,12 @@ export class MontyFs {
     files: RuntimeFiles,
   ): Promise<number> {
     const bytes = payloadBytes(data)
+    const writer = this.writers.get(path)
+    if (writer !== undefined) {
+      if (bytes.length > 0 && offset > writer.end) throw this.pastTheEnd()
+      await this.writeHeld(files, writer, offset, bytes)
+      return bytes.length
+    }
     const fd = await files.open(path, { ...parseMode('wb'), truncate: false, create: false })
     let size: number
     try {
@@ -510,13 +673,81 @@ export class MontyFs {
       await files.close(fd)
     }
     if (bytes.length > 0 && offset === size) await files.append(path, bytes)
-    if (bytes.length > 0 && offset > size) {
-      throw Object.assign(new Error('write offset is past the end of the file'), {
-        name: 'ValueError',
-        guestCondition: 'value',
-      })
-    }
+    if (bytes.length > 0 && offset > size) throw this.pastTheEnd()
     return bytes.length
+  }
+
+  /** The guest's ValueError for bytes that start past a file's end. */
+  private pastTheEnd(): Error {
+    return Object.assign(new Error('write offset is past the end of the file'), {
+      name: 'ValueError',
+      guestCondition: 'value',
+    })
+  }
+
+  /** Write through the handle a guest's open holds, which keeps the bytes until they land. */
+  private async writeHeld(
+    files: RuntimeFiles,
+    writer: Writer,
+    offset: number,
+    bytes: Uint8Array,
+  ): Promise<void> {
+    if (bytes.length === 0) return
+    await files.pwrite(writer.fd, offset, bytes)
+    writer.end = Math.max(writer.end, offset + bytes.length)
+    writer.dirty = true
+  }
+
+  /**
+   * Land what the guest's open files hold before a call of any other kind,
+   * so it sees what it wrote, as a read after a flush does. A landing that
+   * fails raises here, as CPython raises at the call that flushes, and lets
+   * that handle go. Mirrors Python's `MontyFs._settle`.
+   */
+  private async settle(files: RuntimeFiles): Promise<void> {
+    for (const [key, writer] of [...this.writers]) {
+      if (!writer.dirty) continue
+      try {
+        await files.fsync(writer.fd)
+      } catch (err) {
+        this.writers.delete(key)
+        await files.close(writer.fd).catch((late: unknown) => {
+          logger.debug?.(`monty write: ${key} did not land: ${String(late)}`)
+        })
+        throw asGuestError(err, key)
+      }
+      writer.dirty = false
+    }
+  }
+
+  /** Land and let go the handle an earlier open of `path` holds, before an open that replaces it. */
+  private async land(path: string, files: RuntimeFiles): Promise<void> {
+    const writer = this.writers.get(path)
+    if (writer === undefined) return
+    this.writers.delete(path)
+    await files.close(writer.fd)
+  }
+
+  /**
+   * Land every file the guest still holds open to write, as a process's
+   * exit flushes its files, and let the handles go: one line per file whose
+   * writes could not land. Mirrors Python's `MontyFs.finish`.
+   */
+  async finish(): Promise<string[]> {
+    this.opened.clear()
+    const writers = this.writers
+    this.writers = new Map()
+    const files = this.files
+    if (files === null) return []
+    const lost: string[] = []
+    for (const [key, writer] of writers) {
+      try {
+        await files.close(writer.fd)
+      } catch (err) {
+        lost.push(`${key}: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+    return lost
   }
 
   /**

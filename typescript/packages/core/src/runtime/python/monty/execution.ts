@@ -300,11 +300,12 @@ export class MontyExecution {
         // lists directory after directory), so the file calls stop too.
         const { stop } = interruption
         const guestFiles = files?.withSignal(stop.signal) ?? null
+        const fs = new MontyFs(await this.loadModule(), ctx.env ?? {}, guestFiles)
         const run = this.feedOne(
           session,
           program,
           ctx,
-          guestFiles,
+          fs,
           prints,
           externalLookup?.(stop.signal) ?? {},
           binds,
@@ -316,9 +317,19 @@ export class MontyExecution {
             // The run ends as a program out of memory does, whatever stopping
             // its worker made of the feed, and the write its sink still holds
             // is not waited for.
-            if (prints.exhausted !== null) return [1, `MemoryError: ${prints.exhausted.message}\n`]
-            await prints.end()
-            return outcome
+            let ended = outcome
+            if (prints.exhausted !== null) ended = [1, `MemoryError: ${prints.exhausted.message}\n`]
+            else await prints.end()
+            // What the program still held open to write lands as its exit
+            // would land it; a file that cannot is the run's error.
+            const lost = await fs.finish()
+            if (lost.length === 0) return ended
+            if (ended === null) {
+              this.lost(lost)
+              return null
+            }
+            const [exitCode, note] = ended
+            return [exitCode || 1, note + lost.map((line) => `${this.name}: ${line}\n`).join('')]
           })
         const winner = await Promise.race([run, interruption.promise])
         if (winner === null) {
@@ -333,6 +344,10 @@ export class MontyExecution {
         prints.stop()
         run.catch(() => undefined)
         killWorker(workerPid)
+        // What the program wrote still lands, as a killed process's writes
+        // do, once its file calls have stopped.
+        stop.abort()
+        this.lost(await fs.finish())
         return this.interrupted(interruption, ctx)
       } finally {
         letGo()
@@ -493,12 +508,19 @@ export class MontyExecution {
     })
   }
 
+  /** Each file an interrupted run held open whose writes could not land, for the host: nobody else hears of it. */
+  private lost(lines: readonly string[]): void {
+    for (const line of lines) {
+      logger.warn?.(`${this.name}: an interrupted run's file did not land: ${line}`)
+    }
+  }
+
   /** Feed the program to a worker; its status and what to add to its stderr. */
   private async feedOne(
     session: MontySessionLike,
     program: Program,
     ctx: Context,
-    files: RuntimeFiles | null,
+    fs: MontyFs,
     prints: Prints,
     externalLookup: Readonly<Record<string, (...args: never[]) => unknown>>,
     atDeadline: boolean,
@@ -528,7 +550,7 @@ export class MontyExecution {
           killWorker(workerPid)
         }
       },
-      os: new MontyFs(module, ctx.env ?? {}, files).handle,
+      os: fs.handle,
       ...(Object.keys(externalLookup).length > 0 ? { externalLookup: { ...externalLookup } } : {}),
     }
     try {

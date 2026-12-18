@@ -360,7 +360,8 @@ describe('PyodideRuntime writes', () => {
     )
     expect(new TextDecoder().decode(result.stderr)).toBe('')
     expect(result.exitCode).toBe(0)
-    const mutations = calls.filter((c) => c.op !== 'read' && c.op !== 'readdir' && c.op !== 'stat')
+    const reads = new Set(['read', 'readdir', 'read_tree', 'stat'])
+    const mutations = calls.filter((c) => !reads.has(c.op))
     expect(mutations).toEqual([
       { op: 'mkdir', path: '/ram/box' },
       { op: 'create', path: '/ram/box/f.txt' },
