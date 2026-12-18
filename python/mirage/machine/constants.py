@@ -846,9 +846,10 @@ def pipe_line(
     command: str, env: Mapping[str, str] | None, cwd: str | None
 ) -> str:
     """The line a held-open command runs as on a machine whose exec takes
-    one (ssh, e2b, kubernetes), set up as ``wrap_line`` sets a run's. A
-    command that sets no environment and no working directory runs as
-    given, as a ``mount_type``'s helper does.
+    one (ssh, e2b, kubernetes), set up as ``wrap_line`` sets a run's and
+    replacing the shell that reads it, so the command's end ends the pipe
+    as an e2b PTY's does. A command that sets no environment and no
+    working directory runs as given, as a ``mount_type``'s helper does.
 
     Args:
         command (str): the shell command.
@@ -859,7 +860,7 @@ def pipe_line(
     """
     if not env and cwd is None:
         return command
-    return wrap_line(("/bin/sh", "-c", command), env or {}, cwd)
+    return "exec " + wrap_line(("/bin/sh", "-c", command), env or {}, cwd)
 
 
 # What the stop line exits with when no process carries the run's id: the

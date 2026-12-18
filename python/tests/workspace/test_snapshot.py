@@ -893,6 +893,8 @@ async def test_an_mcp_cli_loads_offline_with_its_token_redacted(
             "url": config["url"],
             "command": None,
             "args": None,
+            "cwd": None,
+            "env": None,
             "machine": None,
             "headers": None,
             "auth": {

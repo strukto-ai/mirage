@@ -317,10 +317,15 @@ describe('pipeLine', () => {
   it.each([
     [undefined, null, 'exec sftp'],
     [{}, null, 'exec sftp'],
-    [{ A: '1' }, null, "env 'A=1' '/bin/sh' '-c' 'exec sftp'"],
-    [{}, '/w', `${PRELUDE}'/w' env '/bin/sh' '-c' 'exec sftp'`],
+    [{ A: '1' }, null, "exec env 'A=1' '/bin/sh' '-c' 'exec sftp'"],
+    [{}, '/w', `exec ${PRELUDE}'/w' env '/bin/sh' '-c' 'exec sftp'`],
   ])('runs as given unless it sets env or cwd (%j, %j)', (env, cwd, line) => {
     expect(pipeLine('exec sftp', env, cwd)).toBe(line)
+  })
+
+  it('replaces the shell that reads it', () => {
+    const line = `${pipeLine('echo in', { A: '1' })}\necho after`
+    expect(spawnSync('/bin/sh', ['-c', line]).stdout.toString()).toBe('in\n')
   })
 
   it('starts its command in cwd with env', () => {

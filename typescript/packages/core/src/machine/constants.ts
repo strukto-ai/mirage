@@ -802,9 +802,10 @@ export function wrapLine(
 
 /**
  * The line a held-open command runs as on a machine whose exec takes one
- * (ssh, e2b, kubernetes), set up as `wrapLine` sets a run's. A command that
- * sets no environment and no working directory runs as given, as a
- * `mountType`'s helper does.
+ * (ssh, e2b, kubernetes), set up as `wrapLine` sets a run's and replacing the
+ * shell that reads it, so the command's end ends the pipe as an e2b PTY's
+ * does. A command that sets no environment and no working directory runs as
+ * given, as a `mountType`'s helper does.
  *
  * @param command the shell command.
  * @param env the merged environment.
@@ -817,7 +818,7 @@ export function pipeLine(
   cwd: string | null = null,
 ): string {
   if (Object.keys(env).length === 0 && cwd === null) return command
-  return wrapLine(['/bin/sh', '-c', command], env, cwd)
+  return `exec ${wrapLine(['/bin/sh', '-c', command], env, cwd)}`
 }
 
 // What the stop line exits with when no process carries the run's id: the

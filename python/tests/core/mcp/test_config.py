@@ -67,11 +67,21 @@ def test_a_snapshot_redacts_every_header():
         "url": "http://x/mcp",
         "command": None,
         "args": None,
+        "cwd": None,
+        "env": None,
         "machine": None,
         "headers": REDACTED_SECRET,
         "auth": None,
         "oauth": None,
     }
+
+
+def test_a_snapshot_redacts_a_command_s_env():
+    config = MCPConfig(
+        command="server", machine="box", cwd="/srv", env={"TOKEN": "t"}
+    )
+    dumped = redacted_config_dump(config)
+    assert (dumped["cwd"], dumped["env"]) == ("/srv", REDACTED_SECRET)
 
 
 def test_a_snapshot_redacts_the_oauth_secrets():

@@ -48,6 +48,7 @@ export interface OverrideShape {
       source?: Record<string, unknown>
       expose?: Record<string, unknown>
       config?: Record<string, unknown>
+      machine?: string
     }
   >
   /** The time the new workspace's clock starts at, in place of the recorded one. */

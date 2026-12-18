@@ -99,13 +99,21 @@ def test_wrap_line_dresses_cwd_env_and_argv(argv, env, cwd, wrapped):
     [
         (None, None, "exec sftp"),
         ({}, None, "exec sftp"),
-        ({"A": "1"}, None, "env 'A=1' '/bin/sh' '-c' 'exec sftp'"),
-        (None, "/w", f"{PRELUDE}'/w' env '/bin/sh' '-c' 'exec sftp'"),
+        ({"A": "1"}, None, "exec env 'A=1' '/bin/sh' '-c' 'exec sftp'"),
+        (None, "/w", f"exec {PRELUDE}'/w' env '/bin/sh' '-c' 'exec sftp'"),
     ],
     ids=["as-given", "empty-env", "env-only", "cwd-only"],
 )
 def test_a_pipe_line_runs_as_given_unless_it_sets_env_or_cwd(env, cwd, line):
     assert pipe_line("exec sftp", env, cwd) == line
+
+
+def test_a_pipe_line_replaces_the_shell_that_reads_it():
+    line = pipe_line("echo in", {"A": "1"}, None) + "\necho after"
+    done = subprocess.run(
+        ["/bin/sh", "-c", line], capture_output=True, check=False
+    )
+    assert done.stdout == b"in\n"
 
 
 def test_a_pipe_line_starts_its_command_in_cwd_with_env(tmp_path):
