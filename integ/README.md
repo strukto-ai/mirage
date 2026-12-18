@@ -429,11 +429,11 @@ Start the simulator in a terminal.
 
 ```bash
 cd world/typescript
-pnpm run world serve s3 --port 5120 --fixture-root ../../integ/fixtures
+pnpm run world serve s3 --port 5121 --fixture-root ../../integ/fixtures
 ```
 
 For the battery, set `S3_ENDPOINT` and `S3_DENIED_ENDPOINT` to
-`http://127.0.0.1:5120`, `S3_REGION` to `us-east-1`, and
+`http://127.0.0.1:5121`, `S3_REGION` to `us-east-1`, and
 `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` to `testing`. Set
 `S3_DENIED_BUCKET=mirage-integ-denied` and
 `S3_DENIED_ACCESS_KEY_ID=mirage-denied-reader`.

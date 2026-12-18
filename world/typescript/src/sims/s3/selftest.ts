@@ -262,13 +262,62 @@ async function mutations(client: Client): Promise<void> {
   await client.request('GET', OBJECT, 200)
 }
 
+async function multipartReadPermissions(
+  client: Client,
+  path: string,
+  upload: string,
+): Promise<void> {
+  const operations = [
+    { action: 'GetBucketLocation', path: BUCKET + '?location', resource: BUCKET },
+    { action: 'GetBucketVersioning', path: BUCKET + '?versioning', resource: BUCKET },
+    { action: 'ListBucketMultipartUploads', path: BUCKET + '?uploads', resource: BUCKET },
+    { action: 'ListMultipartUploadParts', path: upload, resource: path },
+  ]
+  const policies = operations.map(({ action, resource }) => ({
+    accessKeyId: action,
+    statementId: 'allow',
+    effect: 'Allow',
+    action: 's3:' + action,
+    resource: 'arn:aws:s3:::' + resource.slice(1),
+  }))
+  await client.json('POST', '/_world/rows', 200, JSON.stringify({ policies }))
+  for (const { action } of operations) {
+    const headers = { Authorization: `AWS ${action}:test` }
+    for (const operation of operations) {
+      if (operation.action === action) {
+        await client.request('GET', operation.path, 200, headers)
+      } else {
+        await client.error('GET', operation.path, 403, 'AccessDenied', headers)
+      }
+    }
+    for (const ordinary of [BUCKET, BUCKET + '?list-type=2', OBJECT]) {
+      await client.error('GET', ordinary, 403, 'AccessDenied', headers)
+    }
+    await client.request('HEAD', BUCKET, 403, headers)
+    await client.request('HEAD', OBJECT, 403, headers)
+  }
+}
+
 async function multipart(client: Client): Promise<void> {
   const path = BUCKET + '/multipart'
+  const seeded = {
+    bucket: BUCKET.slice(1),
+    uploadId: 'upload_new_1',
+    key: 'seeded-upload',
+    contentType: 'application/octet-stream',
+    metadata: '{}',
+    initiated: '2026-01-01T00:00:00.000Z',
+  }
+  await client.json('POST', '/_world/rows', 200, JSON.stringify({ uploads: [seeded] }))
   const initiated = await client.request('POST', path + '?uploads', 200, {
     'Content-Type': 'text/plain',
     'x-amz-meta-origin': 'multipart',
   })
   const id = tag(initiated.body, 'UploadId')
+  assert.equal(id, 'upload_new_2')
+  const stored = await client.request('GET', '/_world/rows/uploads?uploadId=upload_new_1', 200)
+  assert.deepEqual(JSON.parse(stored.body), { rows: [seeded] })
+  await client.request('DELETE', `${BUCKET}/${seeded.key}?uploadId=${seeded.uploadId}`, 204)
   const upload = path + '?uploadId=' + encodeURIComponent(id)
   assert.equal(tag((await client.request('GET', BUCKET + '?uploads', 200)).body, 'UploadId'), id)
   await client.error('PUT', path + '?uploadId=missing&partNumber=1', 404, 'NoSuchUpload', {}, 'a')
@@ -283,6 +332,7 @@ async function multipart(client: Client): Promise<void> {
     '<CompleteMultipartUpload>' + parts + '</CompleteMultipartUpload>'
   const parts = part(1, first.headers.get('etag')) + part(2, second.headers.get('etag'))
   assert.match((await client.request('GET', upload, 200)).body, /<PartNumber>2<\/PartNumber>/)
+  await multipartReadPermissions(client, path, upload)
   await client.error('POST', upload, 400, 'InvalidPart', XML, complete(part(1, '"wrong"')))
   await client.error(
     'POST',
@@ -316,8 +366,14 @@ async function multipart(client: Client): Promise<void> {
   const etag = `"${createHash('md5').update(partHashes).digest('hex')}-2"`
   assert.equal(finished.headers.get('etag'), etag)
   const read = await client.request('GET', path, 200)
-  assert.equal(read.body, largeBody + 'part two')
+  const assembled = largeBody + 'part two'
+  assert.equal(read.body, assembled)
   assert.equal(read.headers.get('x-amz-meta-origin'), 'multipart')
+  const destination = BUCKET + '/multipart-copy'
+  const copy = await client.request('PUT', destination, 200, { 'x-amz-copy-source': path })
+  const copiedEtag = `"${md5(assembled)}"`
+  assert.equal(tag(copy.body, 'ETag').replaceAll('&quot;', '"'), copiedEtag)
+  assert.equal((await client.request('HEAD', destination, 200)).headers.get('etag'), copiedEtag)
   await client.error('GET', upload, 404, 'NoSuchUpload')
   const pending = tag((await client.request('POST', path + '?uploads', 200)).body, 'UploadId')
   const abort = path + '?uploadId=' + encodeURIComponent(pending)

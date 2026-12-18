@@ -212,7 +212,10 @@ export function createUpload(
   contentType: string,
   metadata: Record<string, string>,
 ): Upload {
-  const uploadId = minter.mint('upload')
+  let uploadId = minter.mint('upload')
+  while (one(sql, 'SELECT 1 FROM S3Upload WHERE ' + UPLOAD_ID, tenant, bucket, uploadId) !== null) {
+    uploadId = minter.mint('upload')
+  }
   const initiated = modifiedAt(clock)
   insert(sql, 'S3Upload', {
     tenant,

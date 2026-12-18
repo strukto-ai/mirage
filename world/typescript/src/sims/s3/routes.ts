@@ -130,18 +130,25 @@ function removeBucket(ctx: Ctx): Reply {
   return { status: 204 }
 }
 
+const BUCKET_READ_ACTIONS = {
+  location: 'GetBucketLocation',
+  versioning: 'GetBucketVersioning',
+  uploads: 'ListBucketMultipartUploads',
+}
+
 function readBucket(ctx: Ctx): Reply {
   const bucket = bucketName(ctx)
-  const blocked = bucketAccess(ctx, bucket, 'ListBucket')
-  if (blocked !== null) return blocked
-  const operations = ['location', 'versioning', 'uploads'].filter((name) => ctx.query.has(name))
+  const operations = Object.entries(BUCKET_READ_ACTIONS).filter(([name]) => ctx.query.has(name))
   if (operations.length > 1) return s3Error(ctx, 'NotImplemented')
-  if (ctx.query.has('location')) {
+  const [operation, action] = operations[0] ?? ['', 'ListBucket']
+  const blocked = bucketAccess(ctx, bucket, action)
+  if (blocked !== null) return blocked
+  if (operation === 'location') {
     const region = getBucket(ctx, bucket)?.region ?? DEFAULT_REGION
     return xmlReply('LocationConstraint', region === DEFAULT_REGION ? '' : region)
   }
-  if (ctx.query.has('versioning')) return xmlReply('VersioningConfiguration', '')
-  if (ctx.query.has('uploads')) return listBucketUploads(ctx, bucket)
+  if (operation === 'versioning') return xmlReply('VersioningConfiguration', '')
+  if (operation === 'uploads') return listBucketUploads(ctx, bucket)
   return listBucketObjects(ctx, bucket)
 }
 
@@ -275,9 +282,14 @@ function destinationCondition(ctx: Ctx, bucket: string, key: string): Reply | nu
 function getBucketObject(ctx: Ctx): Reply {
   const bucket = bucketName(ctx)
   const key = objectKey(ctx)
-  const blocked = bucketAccess(ctx, bucket, 'GetObject', key)
-  if (blocked !== null) return blocked
   const uploadId = ctx.query.get('uploadId')
+  const blocked = bucketAccess(
+    ctx,
+    bucket,
+    uploadId === null ? 'GetObject' : 'ListMultipartUploadParts',
+    key,
+  )
+  if (blocked !== null) return blocked
   if (uploadId !== null) return listUploadParts(ctx, bucket, key, uploadId)
   const row = getObject(ctx, bucket, key)
   if (row === null) return s3Error(ctx, 'NoSuchKey')
@@ -400,7 +412,7 @@ function copyObject(ctx: Ctx, bucket: string, key: string, source: string): Repl
   if (condition !== null) return condition
   const { contentType, metadata } =
     header(ctx, 'x-amz-metadata-directive') === 'REPLACE' ? objectHeaders(ctx) : row
-  return copyResult(putObject(ctx, bucket, key, row.content, contentType, metadata, row.etag))
+  return copyResult(putObject(ctx, bucket, key, row.content, contentType, metadata))
 }
 
 function uploadPart(ctx: Ctx, bucket: string, key: string, uploadId: string): Reply {
@@ -490,9 +502,7 @@ function removeObject(ctx: Ctx): Reply {
 export function s3Routes(): Route[] {
   const read = withQueryParameters(
     readBucket,
-    'location',
-    'versioning',
-    'uploads',
+    ...Object.keys(BUCKET_READ_ACTIONS),
     'prefix',
     'delimiter',
     'list-type',

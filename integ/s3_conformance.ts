@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
@@ -353,7 +354,14 @@ async function multipart({ client, Bucket }: Target): Promise<void> {
   assert.equal(get.ETag, completed.ETag)
   const body = await get.Body?.transformToByteArray()
   assert(body)
-  assert.deepEqual(Buffer.from(body), Buffer.concat([first, second]))
+  const assembled = Buffer.concat([first, second])
+  assert.deepEqual(Buffer.from(body), assembled)
+  const destination = { Bucket, Key: 'multipart-copy' }
+  const copy = await client.send(
+    new CopyObjectCommand({ ...destination, CopySource: `${Bucket}/${key.Key}` }),
+  )
+  assert.equal(copy.CopyObjectResult?.ETag, etag(assembled))
+  assert.equal((await client.send(new HeadObjectCommand(destination))).ETag, etag(assembled))
   const pending = await client.send(new CreateMultipartUploadCommand(key))
   assert(pending.UploadId)
   const aborted = { ...key, UploadId: pending.UploadId }

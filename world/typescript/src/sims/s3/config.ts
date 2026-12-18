@@ -17,7 +17,7 @@ import { parseConfig, schemaBeside } from '../../engine/index.ts'
 export const config = parseConfig({
   service: 's3',
   schema: schemaBeside(import.meta.url),
-  defaultPort: 5120,
+  defaultPort: 5121,
   tenantKind: 'pk-column',
   tenantFromBearer: false,
 })

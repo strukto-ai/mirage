@@ -89,20 +89,20 @@ runs:
       run: |
         log=/tmp/s3-sim.log
         TMPDIR=/dev/shm nohup ./node_modules/.bin/tsx src/cli.ts serve s3 \
-          --port 5120 --fixture-root ../../integ/fixtures > "$log" 2>&1 &
+          --port 5121 --fixture-root ../../integ/fixtures > "$log" 2>&1 &
         pid=$!
         for i in $(seq 1 30); do
-          grep -q '^S3_URL=http://127[.]0[.]0[.]1:5120$' "$log" && break
+          grep -q '^S3_URL=http://127[.]0[.]0[.]1:5121$' "$log" && break
           kill -0 "$pid" 2>/dev/null || break
           sleep 1
         done
-        grep -q '^S3_URL=http://127[.]0[.]0[.]1:5120$' "$log" && kill -0 "$pid" 2>/dev/null || { cat "$log"; exit 1; }
+        grep -q '^S3_URL=http://127[.]0[.]0[.]1:5121$' "$log" && kill -0 "$pid" 2>/dev/null || { cat "$log"; exit 1; }
         cat >> "$GITHUB_ENV" <<'EOF'
-        S3_ENDPOINT=http://127.0.0.1:5120
+        S3_ENDPOINT=http://127.0.0.1:5121
         S3_REGION=us-east-1
         AWS_ACCESS_KEY_ID=testing
         AWS_SECRET_ACCESS_KEY=testing
-        S3_DENIED_ENDPOINT=http://127.0.0.1:5120
+        S3_DENIED_ENDPOINT=http://127.0.0.1:5121
         S3_DENIED_BUCKET=mirage-integ-denied
         S3_DENIED_ACCESS_KEY_ID=mirage-denied-reader
         EOF
