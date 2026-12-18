@@ -30,3 +30,32 @@ WRITE_EFFECTS = frozenset(
         Effect.ATTR,
     }
 )
+
+
+# The file names a service's search index may leave out: binary formats
+# (columnar data, model weights) a content index does not hold. A backend
+# whose search does not read every file's bytes keeps them unsearchable, so
+# grep and rg read such a file whatever its search answers.
+UNSEARCHABLE: tuple[str, ...] = (
+    "*.parquet",
+    "*.orc",
+    "*.feather",
+    "*.arrow",
+    "*.ipc",
+    "*.hdf5",
+    "*.h5",
+    "*.safetensors",
+    "*.gguf",
+    "*.ggml",
+    "*.bin",
+    "*.pt",
+    "*.pth",
+    "*.ckpt",
+    "*.onnx",
+    "*.npy",
+    "*.npz",
+    "*.msgpack",
+    "*.tflite",
+    "*.pb",
+    "*.model",
+)

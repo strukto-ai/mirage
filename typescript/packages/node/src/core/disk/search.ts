@@ -19,7 +19,6 @@ import { join } from 'node:path'
 import type { DiskAccessor } from '../../accessor/disk.ts'
 import type { FileEntry, FileSearchQuery, FileStat, PathSpec } from '@struktoai/mirage-core/types'
 import { wallNs } from '@struktoai/mirage-core/utils/dates'
-import { BINARY_EXTENSIONS, getExtension } from '@struktoai/mirage-core/utils/filetype'
 import { mountedPath } from '@struktoai/mirage-core/utils/key_prefix'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
@@ -239,9 +238,8 @@ async function over(
  * with its path from that folder, or null when the search cannot answer for
  * every file there.
  *
- * Every regular file but those `walk` leaves unread, those with a binary
- * extension, which the walk reads only under -a, and those the query excludes
- * by name or size is read, `width` at once, and each read keeps its
+ * Every regular file but those `walk` leaves unread and those the query
+ * excludes by name or size is read, `width` at once, and each read keeps its
  * folder's path naming the folder proven, as a batch read does. A read sets
  * aside room for its file's bytes before it starts, so the reads at once hold
  * no more than `keep` together, and a file the room left cannot hold is read
@@ -363,11 +361,7 @@ async function scan(
           if (marker) found.push([rel, null, null])
         } else if (!marker && entry.isFile() && !query.shouldSearchFile(rel)) {
           continue
-        } else if (
-          unread ||
-          !entry.isFile() ||
-          BINARY_EXTENSIONS.has(getExtension(entry.name) ?? '')
-        ) {
+        } else if (unread || !entry.isFile()) {
           const shown =
             !entry.isSymbolicLink() || (await shownTarget(root, join(dir, entry.name))) !== null
           if (shown) found.push([rel, null, null])

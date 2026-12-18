@@ -225,12 +225,18 @@ class MountView:
     answers: Callable[[str, str], bool] | None = None
     # The globs its ``files_containing`` covers; None for every file.
     searchable: Callable[[str], tuple[str, ...] | None] | None = None
+    # The file names the search of the mount serving a path leaves out
+    # (its VFS's ``unsearchable``): grep and rg read them whatever it says.
+    unsearchable: Callable[[str], tuple[str, ...]] | None = None
     # The most files one command walks under a directory of the mount
     # serving a path (its VFS's ``walk_limit``), -1 for no cap, so a
     # walk that crosses mounts charges each entry to its own backend.
     walk_limit: Callable[[str], int] | None = None
     # Only mounts with an explicit default for grouped candidates set it.
     search_limit: Callable[[str], int | None] | None = None
+    # The name patterns a recursive grep or rg leaves unread under a path:
+    # its mount's ``exclude`` for the command running.
+    exclude: Callable[[str], tuple[str, ...]] | None = None
     # Whether the mount serving a path keeps listings past the command
     # that fetched them, so a stat it answers may be as old as one.
     keeps_listings: Callable[[str], bool] | None = None

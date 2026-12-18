@@ -7775,6 +7775,13 @@ components:
               minimum: -1.0
             - type: 'null'
           title: Walk Limit
+        exclude:
+          anyOf:
+            - items:
+                type: string
+              type: array
+            - type: 'null'
+          title: Exclude
         on_exceed:
           $ref: '#/components/schemas/OnExceed'
           default: truncate
@@ -7783,6 +7790,8 @@ components:
       title: Limit
       description: Limits for command output, execution time, and directory traversal. Use `on_exceed`
         to truncate results or return an error. A `walk_limit` of `-1` allows unlimited entries.
+        `exclude` names the files a recursive grep or rg leaves unread, as shell patterns matched
+        against a file's name.
     MountBackend:
       type: string
       enum:

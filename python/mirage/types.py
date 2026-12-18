@@ -884,6 +884,15 @@ def _tightest_walk(values: Iterable[int | None]) -> int | None:
     return min(caps) if caps else (-1 if present else None)
 
 
+def _every_pattern(
+    values: Iterable[tuple[str, ...] | None],
+) -> tuple[str, ...] | None:
+    present = [v for v in values if v is not None]
+    if not present:
+        return None
+    return tuple(dict.fromkeys(glob for globs in present for glob in globs))
+
+
 class Limit(BaseModel):
     """A bound on a result: the policy layer's limit arm and the shape
     every cap config parses into.
@@ -893,7 +902,10 @@ class Limit(BaseModel):
     composition law (AND to the tightest per bound, ANY on error mode)
     and ``layered`` the resolution law (each field from the most
     specific layer that sets it). ``walk_limit`` caps the entries one
-    walk lists on a mount, -1 for no cap.
+    walk lists on a mount, -1 for no cap. ``exclude`` names the files a
+    recursive grep or rg leaves unread: shell patterns matched against a
+    file's name, as grep's ``--exclude`` matches the files it finds below
+    a folder.
     """
 
     kind: ClassVar[str] = "limit"
@@ -910,6 +922,7 @@ class Limit(BaseModel):
     walk_limit: Annotated[int | None, Field(ge=-1), Aggr(_tightest_walk)] = (
         None
     )
+    exclude: Annotated[tuple[str, ...] | None, Aggr(_every_pattern)] = None
     on_exceed: Annotated[OnExceed, Aggr(_prefer_error)] = OnExceed.TRUNCATE
 
     @classmethod

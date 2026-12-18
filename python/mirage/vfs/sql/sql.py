@@ -76,6 +76,7 @@ class SqlVFS(BaseVFS):
     """
 
     search_covers_tree = True
+    unsearchable: tuple[str, ...] = ()
     name: str = VFSName.SQL
     accessor: SqlAccessor
     # byte store: stat() sizes every file from metadata

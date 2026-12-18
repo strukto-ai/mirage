@@ -126,14 +126,22 @@ class TestWalkFilter:
         assert walk.admits_file("a", "a", small)
         assert not walk.admits_file("b", "b", big)
 
-    def test_a_binary_extension_is_walked_only_on_request(self):
-        assert not _walk().admits_file("m.gguf", "m.gguf", None)
-        assert _walk(text=True).admits_file("m.gguf", "m.gguf", None)
-        assert _walk(binary=True).admits_file("m.gguf", "m.gguf", None)
-        assert _walk(unrestricted=3).admits_file("m.gguf", "m.gguf", None)
-        assert not _walk(text=True, no_text=True).admits_file(
+    def test_a_binary_extension_is_walked_as_any_file(self):
+        # ripgrep tells a binary file by its bytes, never by its name.
+        assert _walk().admits_file("m.gguf", "m.gguf", None)
+        assert _walk(text=True, no_text=True).admits_file(
             "m.gguf", "m.gguf", None
         )
+
+    def test_a_file_its_mount_excludes_is_left_out(self):
+        walk = walk_filter(
+            parse_flags(FlagView({}, spec=SPECS["rg"])),
+            excluded=lambda path: path.endswith(".gguf"),
+        )
+        assert not walk.admits_file("m.gguf", "m.gguf", None, path="/m.gguf")
+        assert not walk.may_admit("m.gguf", "m.gguf", False, "/m.gguf")
+        assert walk.admits_file("a.txt", "a.txt", None, path="/a.txt")
+        assert walk.may_admit("models", "models", True, "/models.gguf")
 
     def test_may_admit_drops_only_what_no_other_rule_keeps(self):
         assert not _walk(glob=["!build/"]).may_admit("build", "build", True)
@@ -147,8 +155,7 @@ class TestWalkFilter:
         )
         assert _walk().may_admit(".env", ".env", False)
         assert not _walk().admits_file(".env", ".env", None)
-        assert not _walk().may_admit("m.gguf", "m.gguf", False)
-        assert _walk(binary=True).may_admit("m.gguf", "m.gguf", False)
+        assert _walk().may_admit("m.gguf", "m.gguf", False)
         ignoring = walk_filter(
             parse_flags(FlagView({}, spec=SPECS["rg"])),
             ignores=IgnoreRules(["*.log"]),

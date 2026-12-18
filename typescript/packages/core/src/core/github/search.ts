@@ -16,7 +16,6 @@ import { ensureDefaultBranch, ensureRef } from './repo.ts'
 import { ensureTree } from './tree.ts'
 import type { GitHubAccessor } from '../../accessor/github.ts'
 import { PathSpec } from '../../types.ts'
-import { BINARY_EXTENSIONS, getExtension } from '../../utils/filetype.ts'
 import { mountKey, mountPrefixOf, rawPathOf } from '../../utils/key_prefix.ts'
 import { lstripSlash, stripSlash } from '../../utils/slash.ts'
 import type { GitHubTransport } from './client.ts'
@@ -74,10 +73,11 @@ export async function searchCode(
 
 // Use GitHub code search to narrow grep/rg scopes to candidate files.
 // Returns null whenever the narrowed set cannot be trusted as a superset of
-// what a full scan would read (a search failure, or an answer that is not
-// the whole set), so the caller falls back to the full scan. A trusted set
-// also carries every file code search never indexes, which no answer can
-// name; those come from the accessor's tree.
+// what a full scan would read (a search failure, an answer that is not the
+// whole set, or one with no hit, which an index trailing a push gives), so
+// the caller falls back to the full scan. A trusted set also carries every
+// file code search never indexes, which no answer can name; those come from
+// the accessor's tree.
 export async function narrowPaths(
   accessor: GitHubAccessor,
   query: string,
@@ -87,6 +87,7 @@ export async function narrowPaths(
   if (first === undefined) return []
   const mountPrefix = mountPrefixOf(first.virtual, first.vfsPath)
   const narrowed: string[] = []
+  let found = 0
   for (const p of paths) {
     const key = rawPathOf(p)
     const pathFilter = stripSlash(key)
@@ -108,10 +109,12 @@ export async function narrowPaths(
     const hits = answer.results
       .map((r) => r.path)
       .filter((path) => path === pathFilter || path.startsWith(scopePrefix))
+    found += hits.length
     const seen = new Set(hits)
     for (const item of hits) narrowed.push(item)
     for (const k of unsearchableKeys(accessor.tree, key)) if (!seen.has(k)) narrowed.push(k)
   }
+  if (found === 0) return null
   return narrowed.map((n) => {
     const virtual = `${mountPrefix}/${lstripSlash(n)}`
     return new PathSpec({
@@ -140,9 +143,7 @@ async function scopeFiles(accessor: GitHubAccessor, under: readonly PathSpec[]):
  * code search indexes), a word the search grammar reads as plain terms
  * (`searchSafe`), and an answer that is the whole set (`narrowPaths`, which
  * adds back every file the search never indexes). An empty answer is not
- * trusted either: the index trails a push. A file with a binary extension is
- * left out: the walk reads one only under `-a`, and then whatever the answer
- * says.
+ * trusted either: the index trails a push.
  */
 export async function filesContaining(
   accessor: GitHubAccessor,
@@ -159,7 +160,5 @@ export async function filesContaining(
     return null
   }
   const narrowed = await narrowPaths(accessor, text, under)
-  if (narrowed === null) return null
-  const texts = narrowed.filter((p) => !BINARY_EXTENSIONS.has(getExtension(p.virtual) ?? ''))
-  return texts.length > 0 ? texts : null
+  return narrowed !== null && narrowed.length > 0 ? narrowed : null
 }

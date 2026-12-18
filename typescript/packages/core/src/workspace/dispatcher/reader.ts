@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { currentCaller } from '../../context/session_context.ts'
-import { walkBound } from '../../policy/builtin/output_cap.ts'
+import { excludeBound, walkBound } from '../../policy/builtin/output_cap.ts'
 import { type FileStat, Limit, PathSpec, type Visibility } from '../../types.ts'
 import { hiddenUnder, leadsHidden, pathVisible } from '../../utils/hidden.ts'
 import { norm, normDir, ownerPrefix } from '../../utils/path.ts'
@@ -330,6 +330,7 @@ export class NamespaceReader implements NamespaceLinks {
       answers: (path: string, name: string) =>
         !crossing && (owner(path)?.calls?.has(name) ?? false),
       searchable: (path: string) => (crossing ? null : (owner(path)?.searchable ?? null)),
+      unsearchable: (path: string) => (crossing ? [] : (owner(path)?.unsearchable ?? [])),
       walkLimit: (path: string) => {
         const row = owner(path)
         return row === null ? -1 : bound(row, row.walkLimit ?? -1)
@@ -337,6 +338,17 @@ export class NamespaceReader implements NamespaceLinks {
       searchLimit: (path: string) => {
         const row = owner(path)
         return row?.searchLimit == null ? null : bound(row, row.searchLimit)
+      },
+      exclude: (path: string) => {
+        const row = owner(path)
+        return row === null
+          ? []
+          : excludeBound(
+              { commandLimits: new Map(row.commandLimits ?? []), defaultLimit: new Limit() },
+              command,
+              row.workspaceLimits ?? {},
+              profile,
+            )
       },
       concurrentReads: (path: string) => owner(path)?.concurrentReads ?? 1,
       keepsListings: (path: string) => owner(path)?.keepsListings ?? false,

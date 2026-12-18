@@ -388,6 +388,22 @@ async def test_narrow_paths_big_files_do_not_rescue_a_truncated_answer(repo):
     assert out is None
 
 
+@pytest.mark.asyncio
+async def test_narrow_paths_big_files_do_not_rescue_an_answer_with_no_hit(
+    repo,
+):
+    # The index trails a push, so an answer naming nothing is not trusted;
+    # a big file it never indexes must not make it look like one that did.
+    await repo.create(
+        {"src/a.txt": b"needle\n", "src/w.bin": b"x\n".ljust(SEARCH_LIMIT)}
+    )
+    await repo.answer("search", _body([]))
+    accessor = repo.accessor()
+    await ensure_tree(accessor)
+    out = await narrow_paths(accessor, "needle", [PathSpec.from_str_path("/")])
+    assert out is None
+
+
 REFUSED_AT_4 = b"more than 4 files in scope (walk_limit); narrow the path\n"
 
 STOPPED_AT_4 = b"stopped after 4 files (walk_limit); narrow the path\n"
@@ -416,9 +432,9 @@ async def _run(
         await ws.close()
 
 
-def _ram() -> RAMVFS:
+def _ram(files: dict[str, bytes] | None = None) -> RAMVFS:
     vfs = RAMVFS()
-    for key, data in REPO.items():
+    for key, data in (REPO if files is None else files).items():
         parts = key.split("/")
         for depth in range(1, len(parts)):
             vfs._store.dirs.add("/" + "/".join(parts[:depth]))
@@ -641,17 +657,18 @@ async def test_a_narrowed_search_past_the_scope_cap_stops_there(
 
 
 @pytest.mark.asyncio
-async def test_a_binary_the_walk_skips_does_not_count_to_the_cap(
+async def test_a_binary_file_the_walk_finds_is_read_and_counts_to_the_cap(
     repo, monkeypatch
 ):
-    # Code search never indexes a big file, so the answer names it; the walk
-    # skips a binary extension without -a, so it is not a read to cap.
+    # Code search never indexes a binary file, so the walk reads each one it
+    # finds, whatever the answer, and counts it toward the cap.
     monkeypatch.setattr("mirage.core.github.search.SCOPE_WARN", 1)
     weights = {f"w{i}.bin": REPO["big.txt"] for i in range(2)}
+    files = dict(REPO) | weights
     line = "grep -rw import /gh"
-    await repo.create(dict(REPO) | weights)
+    await repo.create(files)
     vfs = build_vfs("github", _config(repo))
-    assert await _run(vfs, line, 3) == await _run(_ram(), line)
+    assert await _run(vfs, line, 5) == await _run(_ram(files), line)
     assert await repo.count("search") == 1
 
 

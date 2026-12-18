@@ -45,6 +45,7 @@ limit_fields = (
     "max_lines",
     "timeout_seconds",
     "walk_limit",
+    "exclude",
     "on_exceed",
 )
 
@@ -291,6 +292,8 @@ class Composition:
                     for key in ("max_bytes", "max_lines", "walk_limit"):
                         if fields.get(key) is not None:
                             fields[key] = str(fields[key])
+                    if fields.get("exclude") is not None:
+                        fields["exclude"] = list(fields["exclude"])
                     limits.append({"action": index, "value": fields})
                 response = {**identity, "routes": routes, "limits": limits}
             case _:

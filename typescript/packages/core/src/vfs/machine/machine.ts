@@ -111,6 +111,8 @@ export class MachineVFS extends BaseVFS {
   override readonly indexTtl: number = 0
   override readonly sizesAlwaysKnown: boolean = true
   override readonly readsRanges: boolean = true
+  // Its search greps every file's bytes on the machine.
+  override readonly unsearchable: readonly string[] = []
   override walkLimit: number = LOCAL_WALK_LIMIT
   readonly config: MachineVFSConfig
   override readonly accessor: MachineAccessor

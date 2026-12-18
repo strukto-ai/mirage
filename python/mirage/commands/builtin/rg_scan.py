@@ -36,7 +36,6 @@ from mirage.errors.constants import WALK_ERRORS
 from mirage.errors.fs import fs_strerror
 from mirage.errors.posix import LINUX_ERRNO
 from mirage.types import FileStat, FileType, PathSpec, StatFn
-from mirage.utils.filetype import BINARY_EXTENSIONS, get_extension
 from mirage.utils.path import respell_one
 from mirage.view.types import MountIsRoot, MountRoot
 
@@ -121,9 +120,9 @@ class WalkFilter:
     everything after it, then --ignore-file's rules, then ``-t``/``-T``,
     and a dot entry is left out unless a glob, a rule or a ``-t`` type kept
     it or ``--hidden`` is on. A file
-    is also left out past ``--max-filesize``, and for a binary extension
-    unless ``-a``/``--binary`` asked for it. A name on the line is never
-    filtered: only walked entries are.
+    is also left out past ``--max-filesize``, and when its mount's
+    ``exclude`` names it. A name on the line is never filtered: only walked
+    entries are.
 
     Args:
         overrides (Overrides): -g and --iglob.
@@ -132,8 +131,9 @@ class WalkFilter:
         max_depth (int | None): -d, the deepest entry kept (1 is the
             operand's own children).
         max_filesize (int | None): --max-filesize, in bytes.
-        binary (bool): keep binary-extension files.
         ignores (IgnoreRules): --ignore-file's rules.
+        excluded (Callable[[str], bool] | None): whether a walked file's
+            mount leaves it unread, by its virtual path.
     """
 
     overrides: Overrides
@@ -141,8 +141,8 @@ class WalkFilter:
     hidden: bool
     max_depth: int | None
     max_filesize: int | None
-    binary: bool
     ignores: IgnoreRules = IgnoreRules()
+    excluded: Callable[[str], bool] | None = None
 
     def admits(
         self,
@@ -182,16 +182,19 @@ class WalkFilter:
             or not name.startswith(".")
         )
 
-    def may_admit(self, candidate: str, name: str, is_dir: bool) -> bool:
+    def may_admit(
+        self, candidate: str, name: str, is_dir: bool, path: str | None = None
+    ) -> bool:
         """Whether the walk can keep an entry, whatever the ignore files,
         --ignore-file's rules, the dot rule and --max-filesize say of it:
         False only for an entry a ``-g`` glob drops, a file whose types
-        leave it out, or a binary-extension file the walk skips.
+        leave it out, or a file its mount's ``exclude`` names.
 
         Args:
             candidate (str): the entry's path as the globs match it.
             name (str): the entry's file name.
             is_dir (bool): whether it is a directory.
+            path (str | None): its virtual path, which ``excluded`` reads.
         """
         verdict = self.overrides.verdict(candidate, is_dir)
         if verdict is Verdict.IGNORE:
@@ -203,7 +206,7 @@ class WalkFilter:
             and self.types.verdict(name, False) is Verdict.IGNORE
         ):
             return False
-        return self.binary or get_extension(name) not in BINARY_EXTENSIONS
+        return not self._excludes(path)
 
     def admits_file(
         self,
@@ -211,6 +214,7 @@ class WalkFilter:
         name: str,
         stat: FileStat | None,
         files: Verdict = Verdict.NONE,
+        path: str | None = None,
     ) -> bool:
         """Whether a walked file is searched.
 
@@ -219,6 +223,7 @@ class WalkFilter:
             name (str): the file's name.
             stat (FileStat | None): its stat, when the walk has one.
             files (Verdict): what the walked directory's ignore files said.
+            path (str | None): its virtual path, which ``excluded`` reads.
         """
         if not self.admits(candidate, name, False, files):
             return False
@@ -229,7 +234,14 @@ class WalkFilter:
             and size > self.max_filesize
         ):
             return False
-        return self.binary or get_extension(name) not in BINARY_EXTENSIONS
+        return not self._excludes(path)
+
+    def _excludes(self, path: str | None) -> bool:
+        return (
+            path is not None
+            and self.excluded is not None
+            and self.excluded(path)
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -717,7 +729,7 @@ class _Walker:
                     ):
                         yield found
             elif s.type is FileType.FILE and self.walk.admits_file(
-                candidate, name, s, files
+                candidate, name, s, files, child
             ):
                 yield Haystack(
                     child,
@@ -789,7 +801,7 @@ class _Walker:
                 ):
                     yield found
         elif s.type is FileType.FILE and self.walk.admits_file(
-            candidate, name, s, files
+            candidate, name, s, files, link
         ):
             yield Haystack(
                 target,

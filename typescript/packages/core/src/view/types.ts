@@ -101,11 +101,17 @@ export interface MountView {
   answers(path: string, name: string): boolean
   // The globs its search covers; null for every file.
   searchable(path: string): readonly string[] | null
+  // The file names the search of the mount serving a path leaves out (its
+  // VFS's `unsearchable`): grep and rg read them whatever it says.
+  unsearchable?(path: string): readonly string[]
   // The most files one command walks under a directory of the mount serving
   // a path (its VFS's `walkLimit`), -1 for no cap, so a walk that crosses
   // mounts charges each entry to its own backend.
   walkLimit?(path: string): number
   searchLimit?(path: string): number | null
+  // The name patterns a recursive grep or rg leaves unread under a path: its
+  // mount's `exclude` for the command running.
+  exclude?(path: string): readonly string[]
   // How many reads the mount serving a directory admits at once.
   readonly concurrentReads?: (path: string) => number
   // Whether the mount serving a path keeps listings past the command that

@@ -26,7 +26,6 @@ from mirage.core.github.pushdown import (
 from mirage.core.github.repo import ensure_default_branch, ensure_ref
 from mirage.core.github.tree import ensure_tree
 from mirage.types import PathSpec
-from mirage.utils.filetype import BINARY_EXTENSIONS, get_extension
 from mirage.utils.key_prefix import mount_key, mount_prefix_of, raw_path_of
 
 logger = logging.getLogger(__name__)
@@ -100,10 +99,11 @@ async def narrow_paths(
     """Use GitHub code search to narrow grep/rg scopes to candidate files.
 
     Returns None whenever the narrowed set cannot be trusted as a superset
-    of what a full scan would read (a search failure, or an answer that is
-    not the whole set), so the caller falls back to the full scan. A trusted
-    set also carries every file code search never indexes, which no answer
-    can name; those come from the accessor's tree.
+    of what a full scan would read (a search failure, an answer that is not
+    the whole set, or one with no hit, which an index trailing a push
+    gives), so the caller falls back to the full scan. A trusted set also
+    carries every file code search never indexes, which no answer can name;
+    those come from the accessor's tree.
 
     Args:
         accessor (GitHubAccessor): backend handle: the repository, its
@@ -122,6 +122,7 @@ async def narrow_paths(
         return []
     mount_prefix = mount_prefix_of(paths[0].virtual, paths[0].vfs_path)
     narrowed: list[str] = []
+    found = 0
     for p in paths:
         key = raw_path_of(p)
         path_filter = key.strip("/")
@@ -148,11 +149,14 @@ async def narrow_paths(
             for r in results
             if r.path == path_filter or r.path.startswith(scope_prefix)
         ]
+        found += len(hits)
         seen = set(hits)
         narrowed.extend(hits)
         narrowed.extend(
             k for k in unsearchable_keys(accessor.tree, key) if k not in seen
         )
+    if not found:
+        return None
     out: list[PathSpec] = []
     for n in narrowed:
         virtual = mount_prefix + "/" + n.lstrip("/")
@@ -187,8 +191,7 @@ async def files_containing(
     as plain terms (``search_safe``), and an answer that is the whole set
     (``narrow_paths``, which adds back every file the search never
     indexes). An empty answer is not trusted either: the index trails
-    a push. A file with a binary extension is left out: the walk reads
-    one only under ``-a``, and then whatever the answer says.
+    a push.
 
     Args:
         accessor (GitHubAccessor): backend handle.
@@ -204,11 +207,4 @@ async def files_containing(
     ):
         return None
     narrowed = await narrow_paths(accessor, text, under)
-    if narrowed is None:
-        return None
-    texts = [
-        p
-        for p in narrowed
-        if get_extension(p.virtual) not in BINARY_EXTENSIONS
-    ]
-    return texts or None
+    return narrowed or None

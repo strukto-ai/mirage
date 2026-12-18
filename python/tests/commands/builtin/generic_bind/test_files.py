@@ -40,7 +40,7 @@ from mirage.errors.types import GlobLimitError
 from mirage.io import IOResult
 from mirage.io.types import OpReport, materialize
 from mirage.mount.changes import RecentChanges
-from mirage.types import FileStat, FileType, MountMode, PathSpec
+from mirage.types import FileStat, FileType, Limit, MountMode, PathSpec
 from mirage.utils.clock import ManualClock
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
@@ -398,6 +398,29 @@ async def test_a_walk_on_a_local_mount_holds_ahead_while_it_reads_what_it_lists(
     assert printed[0] == printed[1]
     assert held.reads == [f"/r/d/f{n}" for n in reads]
     assert held.batches == [[f"/r/d/f{n}" for n in b] for b in batches]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("held", [False, True], ids=["kept", "held"])
+async def test_a_walk_fetches_no_file_its_mounts_exclude_names_ahead(held):
+    # The walk leaves the excluded .bin files unread, and read-ahead, which
+    # warms what follows each read, fetches none of them either; a .bin
+    # named on the line is still read.
+    vfs = HeldRAM() if held else BatchedRAM()
+    vfs._store.dirs.add("/d")
+    names = [f"f{i:02}" + (".bin" if i % 3 == 2 else "") for i in range(12)]
+    vfs._store.files.update({f"/d/{n}": b"x\n" for n in names})
+    mount = (vfs, MountMode.READ, {"@all": Limit(exclude=("*.bin",))})
+    with Workspace(
+        {"/r/": mount}, cache=None if held else CacheConfig()
+    ) as ws:
+        out = await (await ws.shell("grep -rc x /r/d")).stdout_str()
+        fetched = vfs.reads + [p for batch in vfs.batches for p in batch]
+        named = await (await ws.shell("grep -c x /r/d/f02.bin")).stdout_str()
+    kept = [f"/r/d/{n}" for n in names if not n.endswith(".bin")]
+    assert out.count(":1\n") == len(kept) == 8 and ".bin" not in out
+    assert sorted(fetched) == kept
+    assert named == "1\n"
 
 
 @pytest.mark.asyncio

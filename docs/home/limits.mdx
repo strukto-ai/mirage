@@ -149,6 +149,7 @@ const ws = new Workspace(
 | `max_lines`, `max_bytes` | A command's printed output; `null` for no cap |
 | `on_exceed` | `truncate` (default) prints the capped output, a notice on stderr and keeps the exit code; `error` drops the output and exits 1, so `&&` and `\|\|` see a failure |
 | `walk_limit` | The entries one walk lists on a mount, `-1` for no cap; see [walks](/home/integration/walks) |
+| `exclude` | The files a recursive `grep` or `rg` leaves unread on the mount, as shell patterns matched against a file's name; see [exclude](/home/integration/search#exclude) |
 | `timeout_seconds` | A line's time, on the `@line` entry only; see [Line time](#line-time) |
 
 - A key is a command's name, `"@all"` for every command, or `"@line"` for the

@@ -18,6 +18,7 @@ import {
   ALL_COMMANDS,
   checkCommandLimits,
   DEFAULT_COMMAND_LIMITS,
+  excludeBound,
   LINE,
   LINE_TIMEOUT_SECONDS,
   lineTimeout,
@@ -251,5 +252,39 @@ describe('checkCommandLimits', () => {
     }).toThrow(
       `workspace: command_limits['${name}']: not a command or a group; the groups are '@all' and '@line'`,
     )
+  })
+})
+
+// Twins of test_aggr_joins_every_exclude_pattern_once,
+// test_a_layer_naming_exclude_replaces_the_layers_below and
+// test_exclude_resolves_command_mount_workspace_then_profile.
+describe('exclude', () => {
+  it('joins every pattern once across limits', () => {
+    const merged = Limit.aggr([
+      new Limit({ exclude: ['*.bin', '*.h5'] }),
+      new Limit({ exclude: ['*.h5', '*.npy'] }),
+      new Limit({ maxLines: 3 }),
+    ])
+    expect(merged?.exclude).toEqual(['*.bin', '*.h5', '*.npy'])
+  })
+
+  it('takes the most specific layer that names it, an empty list lifting it', () => {
+    const mount = new Limit({ exclude: ['*.bin'], walkLimit: 5 })
+    const out = Limit.layered([new Limit({ exclude: ['*.npy'] }), mount])
+    expect([out?.exclude, out?.walkLimit]).toEqual([['*.npy'], 5])
+    expect(Limit.layered([new Limit({ exclude: [] }), mount])?.exclude).toEqual([])
+  })
+
+  it('resolves for the command, then the mount, then the profile', () => {
+    expect(
+      excludeBound(mountOf({ [ALL_COMMANDS]: new Limit({ exclude: ['*.bin'] }) }), 'grep'),
+    ).toEqual(['*.bin'])
+    const grepOnly = mountOf({ grep: new Limit({ exclude: ['*.h5'] }) })
+    expect(excludeBound(grepOnly, 'grep')).toEqual(['*.h5'])
+    expect(excludeBound(grepOnly, 'rg')).toEqual([])
+    expect(excludeBound(mountOf(), 'rg')).toEqual([])
+    expect(excludeBound(mountOf(), 'rg', {}, { rg: new Limit({ exclude: ['*.pt'] }) })).toEqual([
+      '*.pt',
+    ])
   })
 })

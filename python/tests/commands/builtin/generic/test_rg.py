@@ -16,6 +16,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.io.stream import OutputStream
 from mirage.rs.stream import OpenStream
 from mirage.types import (
+    Limit,
     MountMode,
     PathSpec,
     WalkErrno,
@@ -2385,3 +2386,59 @@ async def test_unstarted_output_releases_the_search_engine(monkeypatch, path):
     assert len(opened) == 1 and opened[0].live
     await output.aclose()
     assert not opened[0].live
+
+
+@pytest.mark.asyncio
+async def test_follow_judges_a_link_against_exclude_by_its_walked_name():
+    # A mount's exclude matches the name the walk finds, as grep's
+    # --exclude does, so a link is judged by its own name, not its target's.
+    ws = Workspace(
+        {
+            "/data": (
+                RAMVFS(),
+                MountMode.WRITE,
+                {"@all": Limit(exclude=("*.gguf",))},
+            )
+        },
+        mode=MountMode.WRITE,
+    )
+    try:
+        seeded = await ws.shell(
+            "cd /data && printf 'needle\\n' > weights.gguf"
+            " && printf 'needle\\n' > notes.txt"
+            " && ln -s weights.gguf link.txt && ln -s notes.txt link.gguf"
+        )
+        assert seeded.exit_code == 0, seeded.stderr
+        found = await ws.shell("rg -L --sort path needle /data")
+        assert (
+            found.stdout == b"/data/link.txt:needle\n/data/notes.txt:needle\n"
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_an_excluded_ignore_file_still_gives_rg_its_rules():
+    # ripgrep 14.1.1 reads a .ignore its own -g '!.ignore' leaves out for
+    # its rules; a mount's exclude leaves it out the same way.
+    ws = Workspace(
+        {
+            "/data": (
+                RAMVFS(),
+                MountMode.WRITE,
+                {"@all": Limit(exclude=(".ignore",))},
+            )
+        },
+        mode=MountMode.WRITE,
+    )
+    try:
+        seeded = await ws.shell(
+            "printf 'needle\\n' > /data/a.txt"
+            " && printf 'needle\\n' > /data/b.txt"
+            " && printf 'a.txt\\n' > /data/.ignore"
+        )
+        assert seeded.exit_code == 0, seeded.stderr
+        found = await ws.shell("rg --sort path needle /data")
+        assert found.stdout == b"/data/b.txt:needle\n"
+    finally:
+        await ws.close()

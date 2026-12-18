@@ -140,7 +140,8 @@ class SearchTerms:
         ignore_case (bool): the match folds case.
         line_output (bool): the output shows matching lines and nothing
             positional, so a file's matching lines can stand in for it.
-        reads_binary (bool): the walk also reads binary-extension files.
+        reads_binary (bool): the walk searches binary files as text (-a,
+            rg's --text, --binary or -z), so no search stands in for it.
     """
 
     texts: tuple[str, ...]

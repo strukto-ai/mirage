@@ -33,7 +33,7 @@ import type {
 import { CapacityState, ListingVersion } from '../types.ts'
 import { methodName, vfsCall } from './call.ts'
 import type { StorageUsage } from './capacity.ts'
-import { WALK_LIMIT } from './constants.ts'
+import { UNSEARCHABLE, WALK_LIMIT } from './constants.ts'
 import type { RedactedSchema } from './secrets.ts'
 import { redactedConfigDump } from './secrets.ts'
 import type {
@@ -285,6 +285,12 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * answer, as a full scan would.
    */
   readonly searchable: readonly string[] | null = null
+  /**
+   * The file names its search leaves out, as globs matched against a file's
+   * name: grep and rg read such a file whatever the answer, as a full scan
+   * would. A backend whose search reads every file's bytes leaves none out.
+   */
+  readonly unsearchable: readonly string[] = UNSEARCHABLE
 
   /**
    * Search covers every file and omitted entries have no access failures.

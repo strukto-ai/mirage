@@ -13,9 +13,12 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import fnmatch
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from mirage.commands.spec.flag_view import FlagView
+from mirage.utils.filetype import name_matches
+from mirage.view.types import MountView
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,3 +114,21 @@ def dir_admitted(path: str, filters: WalkFilters) -> bool:
     return not any(
         fnmatch.fnmatchcase(base, glob) for glob in filters.exclude_dir
     )
+
+
+def excluded_by(mounts: MountView | None) -> Callable[[str], bool] | None:
+    """A walked file's test against its mount's ``exclude``: whether the
+    patterns the mount names for the command running match the file's
+    name. None when no mount names any.
+
+    Args:
+        mounts (MountView | None): the command's mounts.
+    """
+    lookup = None if mounts is None else mounts.exclude
+    if lookup is None:
+        return None
+
+    def excluded(path: str) -> bool:
+        return name_matches(path, lookup(path))
+
+    return excluded

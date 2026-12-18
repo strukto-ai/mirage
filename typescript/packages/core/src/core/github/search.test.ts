@@ -273,6 +273,14 @@ describe('narrowPaths', () => {
     expect(again?.map((p) => p.virtual)).toEqual(['/src/a.py', '/src/big.bin'])
   })
 
+  it('returns null for an answer with no hit, whatever it never indexes', async () => {
+    // The index trails a push, so an answer naming nothing is not trusted;
+    // a big file it never indexes must not make it look like one that did.
+    await repo.create({ 'src/a.txt': 'needle\n', 'src/w.bin': 'x\n'.padEnd(SEARCH_LIMIT) })
+    await repo.answer('search', found([], false))
+    expect(await narrowPaths(await loaded(), 'needle', [scope('src')])).toBeNull()
+  })
+
   it('adds big files only from the scope', async () => {
     // A big file elsewhere would put lines from outside the operand in the
     // output.

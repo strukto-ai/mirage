@@ -77,6 +77,7 @@ export interface SqlVFSOptions {
 export class SqlVFS extends BaseVFS<SqlAccessor> {
   override readonly name: string = VFSName.SQL
   override readonly searchCoversTree: boolean = true
+  override readonly unsearchable: readonly string[] = []
   override readonly cachesReads: boolean = false
   // byte store: stat() sizes every file from metadata
   override readonly sizesAlwaysKnown: boolean = true

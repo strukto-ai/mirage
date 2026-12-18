@@ -27,6 +27,7 @@ from mirage.utils.filetype import (
     content_type_for_path,
     get_extension,
     mime_type_for,
+    name_matches,
 )
 
 _FIXTURE = (
@@ -112,3 +113,11 @@ def test_mime_type_for_uses_the_fixed_table():
 )
 def test_get_extension(path, extension):
     assert get_extension(path) == extension
+
+
+def test_name_matches_reads_the_file_name_alone():
+    assert name_matches("/models/m.safetensors", ("*.safetensors",))
+    assert name_matches("a/b/data.parquet/", ("*.parquet",))
+    assert not name_matches("/models.bin/readme.md", ("*.bin",))
+    assert not name_matches("/a/B.BIN", ("*.bin",))
+    assert not name_matches("/a/b.bin", ())

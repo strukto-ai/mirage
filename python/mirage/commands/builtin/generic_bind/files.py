@@ -34,6 +34,7 @@ from typing import Any, cast
 
 from mirage.commands.builtin.constants import WALK_ROWS
 from mirage.commands.builtin.generic_bind.dispatch import caller_stream
+from mirage.commands.builtin.grep_select import excluded_by
 from mirage.commands.builtin.utils.links import (
     crosses_mounts,
     follow_of,
@@ -326,7 +327,10 @@ class ReadAhead:
     warmed waits for it, so it is served warm instead of fetching the
     file again; a write in between drops the cached copy as it drops any.
     A path in neither the operands nor the latest ``LISTINGS`` listings
-    and subtree answers warms nothing.
+    and subtree answers warms nothing. A listed file the mount's
+    ``exclude`` names for the command (``excluded``) is never fetched
+    ahead: the walk leaves it unread, and a command that reads it anyway
+    reads it then. An operand is fetched whatever its name.
 
     On a mount that holds its data locally, and on a store in a workspace
     that keeps no reads, there is no read cache to warm: the dispatcher
@@ -352,6 +356,8 @@ class ReadAhead:
             each glob resolves to follow them in the order resolved.
         walk_limit (Callable[[str], int] | None): how many entries a walk
             lists below a folder, -1 for any number; None caps nothing.
+        excluded (Callable[[str], bool] | None): whether the mount's
+            ``exclude`` names a listed file; None names none.
     """
 
     def __init__(
@@ -359,9 +365,11 @@ class ReadAhead:
         dispatch: DispatchFn,
         paths: Sequence[PathSpec],
         walk_limit: Callable[[str], int] | None = None,
+        excluded: Callable[[str], bool] | None = None,
     ):
         self.inner = dispatch
         self.walk_limit = walk_limit
+        self.excluded = excluded
         self.operands = _Run([], sent=1, order={})
         self.specs: dict[str, PathSpec] = {}
         self.stats: dict[str, FileStat] = {}
@@ -523,6 +531,9 @@ class ReadAhead:
                 and run.names[run.sent] in run.warming
             ):
                 run.sent += 1
+            excluded = self.excluded
+            if excluded is not None and run is not self.operands:
+                names = [n for n in names if not excluded(n)]
             if names:
                 run.latest = len(names)
                 specs = [
@@ -538,7 +549,7 @@ class ReadAhead:
                 for name in names:
                     run.warming[name] = task
                 if start == at:
-                    pending = run.warming.pop(path.virtual)
+                    pending = run.warming.pop(path.virtual, None)
         if pending is None:
             return None
         batch = await asyncio.shield(pending)
@@ -1243,7 +1254,10 @@ def command_files(
         raise TypeError(f"{name}: no workspace files")
     mounts = mounts_of(ctx)
     ahead = ReadAhead(
-        vfs.dispatch, paths, None if mounts is None else mounts.walk_limit
+        vfs.dispatch,
+        paths,
+        None if mounts is None else mounts.walk_limit,
+        excluded_by(mounts),
     )
     dispatch = ahead.dispatch
     crossing = crosses_mounts(ctx)

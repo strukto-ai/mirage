@@ -12,6 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import fnmatch
+from collections.abc import Sequence
+
 from mirage.types import ContentType
 
 # The rendering hint by extension, what `content_type_for_path` answers
@@ -156,40 +159,19 @@ COMPOUND_EXTENSIONS = frozenset(
 )
 
 
-# Extensions a recursive grep skips without reading. Two families, and
-# the second is load-bearing for any remote mount: the columnar formats
-# were here first, and the model-weight formats joined them because a
-# `grep -r` over a Hugging Face model repo otherwise downloads every
-# checkpoint in it to search bytes that cannot contain a text match --
-# 41 GB of transfer for one grep of openai/gpt-oss-20b. GNU has no such
-# list (it sniffs the bytes it has already read off local disk), so this
-# is a deliberate divergence that only costs a network fetch, and `-a`
-# turns it off exactly as GNU's own binary handling does.
-BINARY_EXTENSIONS = frozenset(
-    {
-        ".parquet",
-        ".orc",
-        ".feather",
-        ".arrow",
-        ".ipc",
-        ".hdf5",
-        ".h5",
-        ".safetensors",
-        ".gguf",
-        ".ggml",
-        ".bin",
-        ".pt",
-        ".pth",
-        ".ckpt",
-        ".onnx",
-        ".npy",
-        ".npz",
-        ".msgpack",
-        ".tflite",
-        ".pb",
-        ".model",
-    }
-)
+def name_matches(path: str, globs: Sequence[str]) -> bool:
+    """Whether a path's file name matches one of ``globs``, shell
+    patterns matched case sensitively against the name alone, as grep's
+    ``--exclude`` matches a file it finds below a folder.
+
+    Args:
+        path (str): the file's path, any path space.
+        globs (Sequence[str]): the patterns.
+    """
+    if not globs:
+        return False
+    name = path.rstrip("/").rsplit("/", 1)[-1]
+    return any(fnmatch.fnmatchcase(name, glob) for glob in globs)
 
 
 def get_extension(path: str | None) -> str | None:

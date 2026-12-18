@@ -14,7 +14,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { materialize, type ByteSource, type IOResult } from '../../../io/types.ts'
-import { FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
+import { FileStat, FileType, Limit, MountMode, PathSpec } from '../../../types.ts'
 import type { Context } from '../../config.ts'
 import { eacces, enoent } from '../../../errors/fs.ts'
 import { OpenStream } from '../../../rs/stream.ts'
@@ -1525,6 +1525,48 @@ it.each([
       stderr,
       status,
     ])
+  } finally {
+    await ws.close()
+  }
+})
+
+// Twin of test_follow_judges_a_link_against_exclude_by_its_walked_name: a
+// mount's exclude matches the name the walk finds, as grep's --exclude does.
+it('judges a followed link against exclude by its walked name', async () => {
+  const ws = new Workspace(
+    {
+      '/data': [new RAMVFS(), MountMode.WRITE, { '@all': new Limit({ exclude: ['*.gguf'] }) }],
+    },
+    { mode: MountMode.WRITE },
+  )
+  try {
+    const seeded = await ws.shell(
+      "cd /data && printf 'needle\\n' > weights.gguf && printf 'needle\\n' > notes.txt && ln -s weights.gguf link.txt && ln -s notes.txt link.gguf",
+    )
+    expect([seeded.stderrText, seeded.exitCode]).toEqual(['', 0])
+    const found = await ws.shell('rg -L --sort path needle /data')
+    expect(found.stdoutText).toBe('/data/link.txt:needle\n/data/notes.txt:needle\n')
+  } finally {
+    await ws.close()
+  }
+})
+
+// Twin of test_an_excluded_ignore_file_still_gives_rg_its_rules: ripgrep
+// 14.1.1 reads a .ignore its own -g '!.ignore' leaves out for its rules.
+it('takes the rules of an ignore file the mount excludes', async () => {
+  const ws = new Workspace(
+    {
+      '/data': [new RAMVFS(), MountMode.WRITE, { '@all': new Limit({ exclude: ['.ignore'] }) }],
+    },
+    { mode: MountMode.WRITE },
+  )
+  try {
+    const seeded = await ws.shell(
+      "printf 'needle\\n' > /data/a.txt && printf 'needle\\n' > /data/b.txt && printf 'a.txt\\n' > /data/.ignore",
+    )
+    expect([seeded.stderrText, seeded.exitCode]).toEqual(['', 0])
+    const found = await ws.shell('rg --sort path needle /data')
+    expect(found.stdoutText).toBe('/data/b.txt:needle\n')
   } finally {
     await ws.close()
   }

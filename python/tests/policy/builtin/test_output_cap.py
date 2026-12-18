@@ -22,6 +22,7 @@ from mirage.policy.builtin.output_cap import (
     DEFAULT_COMMAND_LIMITS,
     LINE_TIMEOUT_SECONDS,
     check_command_limits,
+    exclude_bound,
     line_timeout,
     resolve_limit,
     resolve_producer,
@@ -240,3 +241,15 @@ def test_resolve_producer_aggregates_tightest_across_prefixes():
 
 def test_resolve_producer_empty_command_has_no_bound():
     assert resolve_producer(Producer(command=""), _mounts({})) is None
+
+
+def test_exclude_resolves_command_mount_workspace_then_profile():
+    mount = _mount({"@all": Limit(exclude=("*.bin",))})
+    assert exclude_bound(mount, "grep") == ("*.bin",)
+    grep_only = _mount({"grep": Limit(exclude=("*.h5",))})
+    assert exclude_bound(grep_only, "grep") == ("*.h5",)
+    assert exclude_bound(grep_only, "rg") == ()
+    assert exclude_bound(_mount(), "rg") == ()
+    assert exclude_bound(
+        _mount(), "rg", profile_limits={"rg": Limit(exclude=("*.pt",))}
+    ) == ("*.pt",)

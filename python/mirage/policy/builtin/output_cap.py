@@ -138,6 +138,37 @@ def walk_bound(
     return found.walk_limit
 
 
+def exclude_bound(
+    mount: LimitMount,
+    command: str | None = None,
+    workspace_limits: Mapping[str, Limit] | None = None,
+    profile_limits: Mapping[str, Limit] | None = None,
+) -> tuple[str, ...]:
+    """The files a recursive grep or rg leaves unread on ``mount``.
+
+    The ``exclude`` of ``command``, resolved as ``resolve_limit``
+    resolves every bound; none when no layer names it.
+
+    Args:
+        mount (LimitMount): the mount walked.
+        command (str | None): the command walking, None for none.
+        workspace_limits (Mapping[str, Limit] | None): the workspace
+            defaults, keyed by command.
+        profile_limits (Mapping[str, Limit] | None): the session
+            profile's overrides, keyed by command.
+    """
+    found = resolve_limit(
+        ALL_COMMANDS if command is None else command,
+        [mount],
+        None,
+        workspace_limits=workspace_limits,
+        profile_limits=profile_limits,
+    )
+    if found is None or found.exclude is None:
+        return ()
+    return found.exclude
+
+
 def configured_walk_bound(
     mount: LimitMount,
     command: str,

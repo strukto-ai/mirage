@@ -89,8 +89,8 @@ export enum RegexSyntax {
  * one held by every match; whether each is needed only as a whole word;
  * whether the match folds case; whether the output shows matching lines and
  * nothing positional, so a file's matching lines can stand in for it; and
- * whether the walk also reads binary-extension files. Mirrors Python's
- * `SearchTerms`.
+ * whether the walk searches binary files as text (-a, rg's --text, --binary
+ * or -z), so no search stands in for it. Mirrors Python's `SearchTerms`.
  */
 export interface SearchTerms {
   readonly texts: readonly string[]

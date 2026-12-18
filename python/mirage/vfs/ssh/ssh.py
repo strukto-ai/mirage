@@ -61,6 +61,8 @@ class SSHVFS(BaseVFS):
     index_ttl: float = 60
 
     reads_ranges: bool = True
+    # Its search greps every file's bytes on the host.
+    unsearchable: tuple[str, ...] = ()
 
     def __init__(self, config: SSHConfig) -> None:
         super().__init__()

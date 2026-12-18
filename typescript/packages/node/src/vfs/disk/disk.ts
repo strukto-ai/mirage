@@ -112,6 +112,7 @@ export class DiskVFS extends BaseVFS {
   // searchFiles alone: a filesContaining asked after a declined searchFiles
   // would read the same files to decline again.
   override readonly searchCoversTree: boolean = true
+  override readonly unsearchable: readonly string[] = []
   override readonly accessor: DiskAccessor
   override readonly usage: StorageUsage | null
 

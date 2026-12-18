@@ -58,6 +58,7 @@ const resultSchema = z.object({
         .union([z.number(), z.string().transform(Number)])
         .nullable()
         .optional(),
+      exclude: z.array(z.string()).nullable().optional(),
       on_exceed: z.enum(OnExceed).nullable().optional(),
     })
     .nullable(),
@@ -98,6 +99,7 @@ const limitFields = {
   maxLines: 'max_lines',
   timeoutSeconds: 'timeout_seconds',
   walkLimit: 'walk_limit',
+  exclude: 'exclude',
   onExceed: 'on_exceed',
 } as const
 
@@ -266,6 +268,10 @@ export class Composition {
           if (index === undefined) throw new Error('invalid policy limit reference')
           const fields: Record<string, util.JSONType> = {}
           for (const key of fieldsSet) {
+            if (key === 'exclude') {
+              fields[limitFields[key]] = action.exclude === null ? null : [...action.exclude]
+              continue
+            }
             const value = action[key]
             fields[limitFields[key]] =
               typeof value === 'number' && key !== 'timeoutSeconds'

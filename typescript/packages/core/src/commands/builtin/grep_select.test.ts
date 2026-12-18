@@ -13,7 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { type FileGlob, fileAdmitted, parseFileGlobs } from './grep_select.ts'
+import { type FileGlob, excludedBy, fileAdmitted, parseFileGlobs } from './grep_select.ts'
+import type { MountView } from '../../view/types.ts'
 import { SPECS } from '../spec/index.ts'
 import { FlagView } from '../spec/flag_view.ts'
 
@@ -61,5 +62,31 @@ describe('parseFileGlobs', () => {
       { glob: '*.tex', admit: true },
       { glob: 'notes.*', admit: false },
     ])
+  })
+})
+
+// Twins of test_excluded_by_asks_the_mount_serving_each_file and
+// test_excluded_by_needs_a_mount_view_that_answers.
+describe('excludedBy', () => {
+  const mounts = (exclude?: (path: string) => readonly string[]): MountView => ({
+    descendants: () => [],
+    visibleDescendants: () => [],
+    isRoot: () => false,
+    rootOf: () => '/',
+    answers: () => false,
+    searchable: () => null,
+    ...(exclude === undefined ? {} : { exclude }),
+  })
+
+  it('asks the mount serving each file', () => {
+    const excluded = excludedBy(mounts((path) => (path.startsWith('/models/') ? ['*.bin'] : [])))
+    expect(excluded?.('/models/w.bin')).toBe(true)
+    expect(excluded?.('/data/w.bin')).toBe(false)
+    expect(excluded?.('/models/readme.md')).toBe(false)
+  })
+
+  it('needs a mount view that answers', () => {
+    expect(excludedBy(undefined)).toBeNull()
+    expect(excludedBy(mounts())).toBeNull()
   })
 })

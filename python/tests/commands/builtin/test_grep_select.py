@@ -1,11 +1,13 @@
 from mirage.commands.builtin.grep_select import (
     FileGlob,
     WalkFilters,
+    excluded_by,
     file_admitted,
     parse_file_globs,
 )
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.view.types import MountView
 
 
 def _rules(*pairs: tuple[str, bool]) -> WalkFilters:
@@ -52,3 +54,29 @@ def test_parse_file_globs_reads_dests_in_typed_order():
         FileGlob(glob="*.tex", admit=True),
         FileGlob(glob="notes.*", admit=False),
     )
+
+
+def _mounts(exclude) -> MountView:
+    return MountView(
+        descendants=lambda path: [],
+        visible_descendants=lambda path: [],
+        is_root=lambda path: False,
+        root_of=lambda path: "/",
+        exclude=exclude,
+    )
+
+
+def test_excluded_by_asks_the_mount_serving_each_file():
+    def exclude(path: str) -> tuple[str, ...]:
+        return ("*.bin",) if path.startswith("/models/") else ()
+
+    excluded = excluded_by(_mounts(exclude))
+    assert excluded is not None
+    assert excluded("/models/w.bin")
+    assert not excluded("/data/w.bin")
+    assert not excluded("/models/readme.md")
+
+
+def test_excluded_by_needs_a_mount_view_that_answers():
+    assert excluded_by(None) is None
+    assert excluded_by(_mounts(None)) is None

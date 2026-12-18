@@ -30,6 +30,7 @@ export interface MountRow {
   readonly visible?: ((sessionId: string | null) => boolean) | null
   readonly calls?: ReadonlySet<string>
   readonly searchable?: readonly string[] | null
+  readonly unsearchable?: readonly string[]
   readonly walkLimit?: number
   readonly searchLimit?: number | null
   readonly concurrentReads?: number

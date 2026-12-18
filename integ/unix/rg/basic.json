@@ -205,7 +205,7 @@
       }
     },
     {
-      "id": "rg_columnar_skip",
+      "id": "rg_reads_a_columnar_file_as_any_file",
       "seq": 466,
       "targets": [
         "ram",
@@ -230,10 +230,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "rg world /data/rgm/d1",
+      "command": "rg world /data/rgm/d1 | sort",
       "expect": {
         "exit": 0,
-        "stdout": "/data/rgm/d1/f1.txt:world\n",
+        "stdout": "/data/rgm/d1/f1.txt:world\n/data/rgm/d1/skip.parquet:world\n",
         "stderr": ""
       }
     },

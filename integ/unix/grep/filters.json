@@ -176,7 +176,7 @@
       }
     },
     {
-      "id": "grep_dash_a_reads_binary_extensions_in_the_walk",
+      "id": "grep_reads_binary_extensions_in_the_walk_with_or_without_a",
       "seq": 962325,
       "targets": [
         "ram",
@@ -206,7 +206,101 @@
       "command": "echo 'score binary' | tee /data/gflt/d.parquet > /dev/null && grep -r score /data/gflt | grep -c parquet; grep -ra score /data/gflt | grep -c parquet",
       "expect": {
         "exit": 0,
-        "stdout": "0\n1\n",
+        "stdout": "1\n1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "grep_and_rg_leave_a_file_the_profile_excludes_unread",
+      "seq": 16100290,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session_profiles": {
+        "loop-test": {
+          "command_limits": {
+            "@all": {
+              "exclude": [
+                "*.parquet"
+              ]
+            }
+          }
+        }
+      },
+      "session": "loop-test",
+      "command": "mkdir -p /data/gexa && echo 'score binary' > /data/gexa/d.parquet && echo 'score text' > /data/gexa/t.txt && grep -r score /data/gexa; rg score /data/gexa; grep score /data/gexa/d.parquet; rg score /data/gexa/d.parquet; rm -rf /data/gexa",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/gexa/t.txt:score text\n/data/gexa/t.txt:score text\nscore binary\nscore binary\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "rg_reads_a_file_only_grep_excludes",
+      "seq": 16100291,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session_profiles": {
+        "loop-test": {
+          "command_limits": {
+            "grep": {
+              "exclude": [
+                "*.parquet"
+              ]
+            }
+          }
+        }
+      },
+      "session": "loop-test",
+      "command": "mkdir -p /data/gexb && echo 'score binary' > /data/gexb/d.parquet && echo 'score text' > /data/gexb/t.txt && grep -r score /data/gexb; rg score /data/gexb | sort; rm -rf /data/gexb",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/gexb/t.txt:score text\n/data/gexb/d.parquet:score binary\n/data/gexb/t.txt:score text\n",
         "stderr": ""
       }
     },
@@ -276,7 +370,7 @@
       "command": "grep -r --exclude='notes.*' --include='*.tex' score /data/gflt | sort",
       "expect": {
         "exit": 0,
-        "stdout": "/data/gflt/notes.tex:score 9\n/data/gflt/sub/inner.tex:score 7\n",
+        "stdout": "/data/gflt/d.parquet:score binary\n/data/gflt/notes.tex:score 9\n/data/gflt/sub/inner.tex:score 7\n",
         "stderr": ""
       }
     },
@@ -311,7 +405,7 @@
       "command": "grep -rn --exclude='*.log' --include='*.zzz' score /data/gflt | sort",
       "expect": {
         "exit": 0,
-        "stdout": "/data/gflt/notes.tex:1:score 9\n/data/gflt/notes.txt:1:score 8\n/data/gflt/sub/inner.tex:1:score 7\n",
+        "stdout": "/data/gflt/d.parquet:1:score binary\n/data/gflt/notes.tex:1:score 9\n/data/gflt/notes.txt:1:score 8\n/data/gflt/sub/inner.tex:1:score 7\n",
         "stderr": ""
       }
     },
