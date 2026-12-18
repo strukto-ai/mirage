@@ -37,9 +37,8 @@ An empty stream means no matches.
               super().__init__()
               self.db = db
 
-          def search_files(
-              self, scope, *, texts, whole_word, ignore_case, inline_bytes
-          ):
+          def search_files(self, scope, query, *, controls):
+              texts = query.texts
               unsupported = any(len(t) < 3 or not t.isascii() for t in texts)
               if scope.vfs_path or unsupported:
                   return None
@@ -82,13 +81,15 @@ An empty stream means no matches.
       ```typescript search.ts
       import { DatabaseSync } from 'node:sqlite'
       import { PathSpec, RAMVFS, Workspace } from '@struktoai/mirage-node'
+      import type { FileSearchControls, FileSearchQuery } from '@struktoai/mirage-node'
 
       class Notes extends RAMVFS {
         readonly db = new DatabaseSync(':memory:')
 
         override searchFiles(
           scope: PathSpec,
-          { texts }: Parameters<RAMVFS['searchFiles']>[1],
+          { texts }: FileSearchQuery,
+          _controls: FileSearchControls,
         ) {
           const unsupported = texts.some(
             t => t.length < 3 || /[^\x00-\x7f]/.test(t)
@@ -138,8 +139,14 @@ An empty stream means no matches.
   ```
 </Accordion>
 
-Include `stat` or complete `content` bytes to save a request. After
-`inline_bytes` (`inlineBytes`), keep sending paths. Raise on cursor failure.
+Use `query` for literal terms and path checks. Yield each candidate's
+path and include `stat` to save a lookup. Inline complete file bodies
+within the total `controls.inline_bytes` (`controls.inlineBytes`) budget.
+Keep yielding paths when bodies don't fit. Raise if the cursor fails.
+
+In TypeScript, use `controls.signal` for cancellation and `controls.handed`
+for metadata requested through `handed.searchFiles`. In Python, request
+metadata by naming the keyword parameters.
 
 <Accordion title="Can my index answer this query?">
   - Match any literal in `texts`. Extra files are safe. Missing files hide matches.
@@ -148,15 +155,14 @@ Include `stat` or complete `content` bytes to save a request. After
   - `ignore_case` (`ignoreCase`, `-i`) includes Unicode variants such as `ſ`
     and `K`. Include text `rg` can decode, such as UTF-16 with a byte-order
     mark, or decline.
-  - Optionally take `admits` to skip what the command never searches:
-    `admits("a/b.txt", False)` is false for a file the walk leaves out
-    (`--include`, `--exclude`, `-g`, `--iglob`, `-t`, `-T`, `--max-depth`, or a
-    binary extension such as `.npy` without `-a`), and `admits("a", True)` for
-    a folder it never enters (`--exclude-dir`, `-g`, `--max-depth`). Keys are
-    relative to `scope`. Keep `.git`, `.gitignore`, `.ignore` and `.rgignore`
-    whatever it answers: `rg` reads them. Python passes `admits` only to a
-    `search_files` whose signature names it; in TypeScript it is an optional
-    field of the options.
+  - `query.should_search_file("a/b.txt")` (`shouldSearchFile`) checks
+    whether the walk may search a file. `query.should_enter_directory("a")`
+    (`shouldEnterDirectory`) checks whether the walk may enter a directory.
+    Both take paths relative to `scope`. The checks account for flags such
+    as `--include`, `--exclude`, `--exclude-dir`, `-g`, `--iglob`, `-t`,
+    `-T` and `--max-depth`. When set, `query.max_filesize` (`maxFilesize`)
+    is the largest regular file the walk searches, in bytes. Keep `.git`,
+    `.gitignore`, `.ignore` and `.rgignore` for ignore discovery.
   - Mirage combines patterns from `-e` and `-f` before searching. An empty pattern file adds no patterns.
   - Mirage skips the index for `grep -rv`, `rg --stats` and patterns
     without a safe literal.

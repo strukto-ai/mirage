@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SqlAccessor } from '../../accessor/sql.ts'
-import type { FileEntry, PathSpec } from '../../types.ts'
+import type { FileEntry, FileSearchQuery, PathSpec } from '../../types.ts'
 import { norm } from '../../utils/path.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { mountedPath } from '../../utils/key_prefix.ts'
@@ -40,12 +40,15 @@ async function candidates(
   texts: readonly string[],
   ignoreCase: boolean,
   inlineBytes: number | null,
+  maxFilesize?: number,
 ): Promise<SqlRow[] | null> {
   const grouped = inlineBytes !== null
+  const sizeLimited =
+    grouped && maxFilesize !== undefined && maxFilesize >= 0 && Number.isSafeInteger(maxFilesize)
   if (
     accessor.driver.dialect !== SqlDialect.SQLITE ||
     !texts.length ||
-    6 * texts.length + 5 > MAX_PARAMS
+    6 * texts.length + 5 + Number(sizeLimited) > MAX_PARAMS
   )
     return null
   const literals = new Set<string>()
@@ -65,6 +68,7 @@ async function candidates(
   const chunkSize = await accessor.chunkSize()
   const names = [...accessor.rootNames, ...namesOf(norm(path.mountPath))]
   const params: SqlValue[] = [names.map((name) => name + '/').join('')]
+  if (sizeLimited) params.push(maxFilesize)
   for (const literal of literals) {
     const needle = new TextEncoder().encode(literal.slice(0, chunkSize))
     const cut = Math.ceil(needle.length / 2)
@@ -79,7 +83,8 @@ async function candidates(
     const small = Math.min(room, 8 * chunkSize)
     params.push(small, small, room)
   }
-  const rows = await accessor.query(candidateFiles(ignoreCase, literals.size, grouped), params)
+  const sql = candidateFiles(ignoreCase, literals.size, grouped, sizeLimited)
+  const rows = await accessor.query(sql, params)
   return rows[0]?.rel === null ? null : rows
 }
 
@@ -99,11 +104,17 @@ export async function filesContaining(
 export async function searchFiles(
   accessor: SqlAccessor,
   path: PathSpec,
-  texts: readonly string[],
-  ignoreCase: boolean,
+  query: FileSearchQuery,
   inlineBytes: number,
 ): Promise<AsyncIterable<FileEntry> | null> {
-  const rows = await candidates(accessor, path, texts, ignoreCase, inlineBytes)
+  const rows = await candidates(
+    accessor,
+    path,
+    query.texts,
+    query.ignoreCase,
+    inlineBytes,
+    query.maxFilesize,
+  )
   if (rows === null) return null
   const files = new Map<string, SqlRow[]>()
   for (const row of rows) {

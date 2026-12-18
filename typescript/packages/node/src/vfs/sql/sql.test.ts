@@ -502,12 +502,17 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     await ops(vfs).write(at('/src/hit'), enc.encode('TERM12'))
     await ops(vfs).write(at('/outside'), enc.encode('TERM12'))
     for (const count of [13, 15, 16]) {
-      const hits = await vfs.searchFiles(at('/src'), {
-        texts: Array.from({ length: count }, (_, i) => 'term' + String(i).padStart(2, '0')),
-        ignoreCase: true,
-        wholeWord: false,
-        inlineBytes: 100,
-      })
+      const hits = await vfs.searchFiles(
+        at('/src'),
+        {
+          texts: Array.from({ length: count }, (_, i) => 'term' + String(i).padStart(2, '0')),
+          ignoreCase: true,
+          wholeWord: false,
+          shouldSearchFile: () => true,
+          shouldEnterDirectory: () => true,
+        },
+        { inlineBytes: 100 },
+      )
       if (count > 15 || driver.dialect !== SqlDialect.SQLITE) {
         expect(hits).toBeNull()
       } else {
@@ -755,11 +760,16 @@ it('resolves a replaced SQLite search scope in the same snapshot as its hits', a
       return query(sql, params)
     })
     const flags = { ignoreCase: false, wholeWord: false }
-    const hits = await vfs.searchFiles(at('/src'), {
-      ...flags,
-      texts: ['match', 'other'],
-      inlineBytes: 100,
-    })
+    const hits = await vfs.searchFiles(
+      at('/src'),
+      {
+        ...flags,
+        texts: ['match', 'other'],
+        shouldSearchFile: () => true,
+        shouldEnterDirectory: () => true,
+      },
+      { inlineBytes: 100 },
+    )
     spy.mockRestore()
     if (hits === null) throw new Error('SQLite declined grouped search')
     const rows = []
@@ -804,6 +814,43 @@ it('groups SQL literals and replays complete small hits without a second walk', 
   }
 })
 
+it('applies the SQLite size limit before the grouped candidate cap', async () => {
+  const vfs = new SqlVFS()
+  try {
+    await vfs.batchWrite(
+      Array.from(
+        { length: 65 },
+        (_, i) => [at('/large' + String(i)), enc.encode('needle!')] as const,
+      ),
+    )
+    await ops(vfs).write(at('/equal'), enc.encode('needle'))
+    await ops(vfs).write(at('/.rgignore'), enc.encode('ignored\n'))
+    const hits = await vfs.searchFiles(
+      at('/'),
+      {
+        texts: ['needle'],
+        wholeWord: false,
+        ignoreCase: false,
+        maxFilesize: 6,
+        shouldSearchFile: () => true,
+        shouldEnterDirectory: () => true,
+      },
+      { inlineBytes: 14 },
+    )
+    if (hits === null) throw new Error('SQLite declined grouped search')
+    const rows = new Map<string, Uint8Array | undefined>()
+    for await (const hit of hits) rows.set(hit.path.virtual, hit.content)
+    expect(rows).toEqual(
+      new Map([
+        ['/equal', enc.encode('needle')],
+        ['/.rgignore', enc.encode('ignored\n')],
+      ]),
+    )
+  } finally {
+    await vfs.close()
+  }
+})
+
 it('bounds inline SQLite search bytes without dropping paths or splitting files', async () => {
   const vfs = new SqlVFS()
   try {
@@ -811,7 +858,17 @@ it('bounds inline SQLite search bytes without dropping paths or splitting files'
     await ops(vfs).write(at('/a'), bytes)
     await ops(vfs).write(at('/b'), enc.encode('second'))
     const search = (inlineBytes: number, texts = ['ABCDEF', 'second']) =>
-      vfs.searchFiles(at('/'), { texts, inlineBytes, ignoreCase: false, wholeWord: false })
+      vfs.searchFiles(
+        at('/'),
+        {
+          texts,
+          ignoreCase: false,
+          wholeWord: false,
+          shouldSearchFile: () => true,
+          shouldEnterDirectory: () => true,
+        },
+        { inlineBytes },
+      )
     const all = await search(2 * DEFAULT_CHUNK_SIZE)
     const rows = []
     if (all === null) throw new Error('SQLite declined grouped search')

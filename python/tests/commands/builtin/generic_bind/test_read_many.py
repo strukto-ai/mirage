@@ -13,15 +13,22 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections.abc import AsyncIterator, Sequence
-from typing import Any
 
 import pytest
 
 from mirage import MissingPathError
 from mirage.errors.fs import enoent
 from mirage.policy import Policy, VfsContext, VfsResultContext
-from mirage.types import FileRead, FileStat, FileType, MountMode, PathSpec
+from mirage.types import (
+    FileRead,
+    FileSearchQuery,
+    FileStat,
+    FileType,
+    MountMode,
+    PathSpec,
+)
 from mirage.vfs.base import BaseVFS
+from mirage.vfs.types import FileSearchControls
 from mirage.workspace import Workspace
 
 pytestmark = pytest.mark.asyncio
@@ -308,7 +315,13 @@ class ConfirmedVFS(GroupedVFS):
             return b"1\n"
         raise MissingPathError(path)
 
-    async def search_files(self, scope: PathSpec, **kwargs: Any) -> None:
+    async def search_files(
+        self,
+        scope: PathSpec,
+        query: FileSearchQuery,
+        *,
+        controls: FileSearchControls,
+    ) -> None:
         pytest.fail(f"unexpected search of {scope}")
 
 

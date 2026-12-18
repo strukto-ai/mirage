@@ -40,6 +40,7 @@ from mirage.observe.context import RecordingScope
 from mirage.types import (
     CapacityState,
     FileEntry,
+    FileSearchQuery,
     FileType,
     MountMode,
     PathSpec,
@@ -57,6 +58,7 @@ from mirage.vfs.sql.types import (
     SqlValue,
 )
 from mirage.vfs.testing import MutationFixture, check_mutation_contract
+from mirage.vfs.types import FileSearchControls
 from mirage.workspace import Workspace
 from mirage.workspace.mount.namespace.store import RecordNamespaceStore
 from mirage.workspace.record.sql import RECORD_SQL, SqlRecordClient
@@ -403,10 +405,12 @@ async def test_grouped_sql_search_at_the_bind_limit(vfs: SqlVFS) -> None:
     for count in (13, 15, 16):
         hits = await vfs.search_files(
             at("/src"),
-            texts=tuple(f"term{i:02}" for i in range(count)),
-            ignore_case=True,
-            whole_word=False,
-            inline_bytes=100,
+            FileSearchQuery(
+                tuple(f"term{i:02}" for i in range(count)),
+                whole_word=False,
+                ignore_case=True,
+            ),
+            controls=FileSearchControls(100),
         )
         if count > 15 or vfs.accessor.driver.dialect != SqlDialect.SQLITE:
             assert hits is None
@@ -437,10 +441,10 @@ async def test_grouped_sql_search_resolves_scope_with_hits() -> None:
         with patch.object(vfs.accessor, "query", move_before_search):
             hits = await vfs.search_files(
                 at("/src"),
-                texts=("match", "other"),
-                ignore_case=False,
-                whole_word=False,
-                inline_bytes=100,
+                FileSearchQuery(
+                    ("match", "other"), whole_word=False, ignore_case=False
+                ),
+                controls=FileSearchControls(100),
             )
         assert hits is not None
         assert [(h.path.virtual, h.content) async for h in hits] == [
@@ -497,6 +501,34 @@ async def test_grouped_sql_search_reuses_complete_small_hits() -> None:
 
 
 @pytest.mark.asyncio
+async def test_grouped_sql_search_applies_size_before_candidate_cap() -> None:
+    vfs = SqlVFS()
+    try:
+        await vfs.batch_write(
+            [(at(f"/large{i}"), b"needle!") for i in range(65)]
+        )
+        await vfs.write(at("/equal"), b"needle")
+        await vfs.write(at("/.rgignore"), b"ignored\n")
+        hits = await vfs.search_files(
+            at("/"),
+            FileSearchQuery(
+                ("needle",),
+                whole_word=False,
+                ignore_case=False,
+                max_filesize=6,
+            ),
+            controls=FileSearchControls(14),
+        )
+        assert hits is not None
+        assert {hit.path.virtual: hit.content async for hit in hits} == {
+            "/equal": b"needle",
+            "/.rgignore": b"ignored\n",
+        }
+    finally:
+        await vfs.close()
+
+
+@pytest.mark.asyncio
 async def test_grouped_sql_search_bounded_inline_bytes() -> None:
     vfs = SqlVFS()
     try:
@@ -509,10 +541,8 @@ async def test_grouped_sql_search_bounded_inline_bytes() -> None:
         ) -> AsyncIterator[FileEntry] | None:
             return await vfs.search_files(
                 at("/"),
-                texts=texts,
-                ignore_case=False,
-                whole_word=False,
-                inline_bytes=limit,
+                FileSearchQuery(texts, whole_word=False, ignore_case=False),
+                controls=FileSearchControls(limit),
             )
 
         full = await search(2 * CS)

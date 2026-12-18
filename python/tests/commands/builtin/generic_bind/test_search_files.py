@@ -14,7 +14,7 @@
 
 import json
 import sqlite3
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
@@ -22,12 +22,21 @@ from typing import Literal
 
 import pytest
 
+from mirage.cache.index.store import IndexCacheStore
 from mirage.errors.fs import enoent
 from mirage.rs.stream import OpenStream
-from mirage.types import FileEntry, FileStat, FileType, Limit, PathSpec
+from mirage.types import (
+    FileEntry,
+    FileSearchQuery,
+    FileStat,
+    FileType,
+    Limit,
+    PathSpec,
+)
 from mirage.utils.clock import ManualClock
 from mirage.utils.key_prefix import mounted_path, normalize
 from mirage.vfs.base import BaseVFS
+from mirage.vfs.types import FileSearchControls
 from mirage.workspace import Workspace
 
 pytestmark = pytest.mark.asyncio
@@ -168,19 +177,20 @@ class IndexedSQLiteVFS(SQLiteVFS):
     async def search_files(
         self,
         scope: PathSpec,
+        query: FileSearchQuery,
         *,
-        texts: tuple[str, ...],
-        ignore_case: bool,
-        whole_word: bool,
-        inline_bytes: int,
+        controls: FileSearchControls,
     ) -> AsyncIterator[FileEntry] | None:
-        self.searches.append((scope.virtual, texts, ignore_case, whole_word))
+        texts = query.texts
+        self.searches.append(
+            (scope.virtual, texts, query.ignore_case, query.whole_word)
+        )
         if self.decline or any(len(text) < 3 for text in texts):
             return None
         remaining = (
-            inline_bytes
+            controls.inline_bytes
             if self.inline_cap is None
-            else min(inline_bytes, self.inline_cap)
+            else min(controls.inline_bytes, self.inline_cap)
         )
         return self._candidates(scope, texts, remaining)
 
@@ -332,14 +342,19 @@ async def test_search_keeps_aged_unrelated_writes_precise(
         workspace = Workspace({"/db": db}, clock=clock)
         original = db.search_files
 
-        async def search(scope: PathSpec, **options):
+        async def search(
+            scope: PathSpec,
+            query: FileSearchQuery,
+            *,
+            controls: FileSearchControls,
+        ):
             redirect = await workspace.shell("echo discarded > /dev/null")
             assert redirect.exit_code == 0
             if overflow:
                 for index in range(128):
                     workspace.registry.changes.note(f"/elsewhere{index}")
             clock.advance(1)
-            return await original(scope, **options)
+            return await original(scope, query, controls=controls)
 
         monkeypatch.setattr(db, "search_files", search)
         try:
@@ -714,26 +729,19 @@ async def test_search_hits_stay_within_each_operand(operands: str) -> None:
 class AdmittingSQLiteVFS(IndexedSQLiteVFS):
     def __init__(self) -> None:
         super().__init__()
-        self.admitted: list[Callable[[str, bool], bool]] = []
+        self.admitted: list[FileSearchQuery] = []
 
     async def search_files(
         self,
         scope: PathSpec,
+        query: FileSearchQuery,
         *,
-        texts: tuple[str, ...],
-        ignore_case: bool,
-        whole_word: bool,
-        inline_bytes: int,
-        admits: Callable[[str, bool], bool],
+        controls: FileSearchControls,
+        index: IndexCacheStore | None = None,
     ) -> AsyncIterator[FileEntry] | None:
-        self.admitted.append(admits)
-        return await super().search_files(
-            scope,
-            texts=texts,
-            ignore_case=ignore_case,
-            whole_word=whole_word,
-            inline_bytes=inline_bytes,
-        )
+        self.admitted.append(query)
+        self.index = index
+        return await super().search_files(scope, query, controls=controls)
 
 
 class AnyKeywordSQLiteVFS(IndexedSQLiteVFS):
@@ -742,10 +750,10 @@ class AnyKeywordSQLiteVFS(IndexedSQLiteVFS):
         self.handed: list[str] = []
 
     async def search_files(
-        self, scope: PathSpec, **kwargs
+        self, scope: PathSpec, query: FileSearchQuery, **kwargs
     ) -> AsyncIterator[FileEntry] | None:
         self.handed = sorted(kwargs)
-        return await super().search_files(scope, **kwargs)
+        return await super().search_files(scope, query, **kwargs)
 
 
 @pytest.mark.parametrize(
@@ -763,21 +771,21 @@ class AnyKeywordSQLiteVFS(IndexedSQLiteVFS):
         ),
     ],
 )
-async def test_a_search_naming_admits_is_handed_what_the_walk_searches(
+async def test_search_query_exposes_path_checks_and_opt_in_index(
     command: str,
     kept: list[tuple[str, bool]],
     dropped: list[tuple[str, bool]],
 ) -> None:
     db = AdmittingSQLiteVFS()
     assert await _shell(db, command) == await _shell(SQLiteVFS(), command)
-    [admits] = db.admitted
-    assert all(admits(key, is_dir) for key, is_dir in kept)
-    assert not any(admits(key, is_dir) for key, is_dir in dropped)
+    [query] = db.admitted
+    assert isinstance(db.index, IndexCacheStore)
+    checks = {
+        False: query.should_search_file,
+        True: query.should_enter_directory,
+    }
+    assert all(checks[is_dir](key) for key, is_dir in kept)
+    assert not any(checks[is_dir](key) for key, is_dir in dropped)
     other = AnyKeywordSQLiteVFS()
     assert await _shell(other, command) == await _shell(SQLiteVFS(), command)
-    assert other.handed == [
-        "ignore_case",
-        "inline_bytes",
-        "texts",
-        "whole_word",
-    ]
+    assert other.handed == ["controls"]

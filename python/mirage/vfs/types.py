@@ -17,6 +17,18 @@ BatchStream = AsyncIterator[T] | Awaitable[AsyncIterator[T] | None] | None
 WriteResult = FileStat | None
 
 
+@dataclass(frozen=True, slots=True)
+class FileSearchControls:
+    """How to run the search and stream its results.
+
+    Execution limits belong here. They do not change which files can match.
+    ``inline_bytes`` is the budget for complete file bodies across the stream.
+    Keep yielding paths when it runs out.
+    """
+
+    inline_bytes: int
+
+
 class MountCommandSpec(Protocol):
     """The read-only grammar shared by flat commands and CLI trees."""
 

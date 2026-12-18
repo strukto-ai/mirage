@@ -23,7 +23,6 @@ import {
   LINK_TARGET_KEY,
   MountMode,
   PathSpec,
-  type SearchFilter,
   VFSName,
 } from '@struktoai/mirage-core/types'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
@@ -895,33 +894,36 @@ describe('rg under a max depth', () => {
       expect([shallow.stdoutText, shallow.exitCode]).toEqual(['./a.txt\n', 0])
       const deeper = await ws.shell('cd /w/d && rg -d 2 -l needle . | sort')
       expect(deeper.stdoutText).toBe('./a.txt\n./deep/b.txt\n')
-      const [one, two] = search.mock.calls.map(([, options]) => options.admits)
-      if (one === undefined || two === undefined) throw new Error('no admits handed')
-      expect([one('a.txt', false), one('deep', true), one('deep/b.txt', false)]).toEqual([
+      const [one, two] = search.mock.calls.map(([, query]) => query)
+      if (one === undefined || two === undefined) throw new Error('missing file search query')
+      expect([
+        one.shouldSearchFile('a.txt'),
+        one.shouldEnterDirectory('deep'),
+        one.shouldSearchFile('deep/b.txt'),
+      ]).toEqual([true, false, false])
+      expect([two.shouldEnterDirectory('deep'), two.shouldSearchFile('deep/b.txt')]).toEqual([
         true,
-        false,
-        false,
+        true,
       ])
-      expect([two('deep', true), two('deep/b.txt', false)]).toEqual([true, true])
       const limited = await ws.shell(
         "cd /w/d && rg -l -d 1 -t txt -g '!b*' --max-filesize 6 needle .",
       )
       expect([limited.stdoutText, limited.stderrText, limited.exitCode]).toEqual(['', '', 1])
-      const bound: SearchFilter | undefined = search.mock.calls[2]?.[1].admits
-      if (bound === undefined) throw new Error('no admits handed')
+      const bound = search.mock.calls[2]?.[1]
+      if (bound === undefined) throw new Error('missing file search query')
       expect(bound.maxFilesize).toBe(6)
       expect([
-        bound('a.txt', false),
-        bound('deep', true),
-        bound('b.txt', false),
-        bound('a.js', false),
+        bound.shouldSearchFile('a.txt'),
+        bound.shouldEnterDirectory('deep'),
+        bound.shouldSearchFile('b.txt'),
+        bound.shouldSearchFile('a.js'),
       ]).toEqual([true, false, false, false])
       for (const cmd of ['grep -rm0 needle .', 'rg -m0 needle .']) {
         const result = await ws.shell(`cd /w/d && ${cmd}`)
         expect([result.stdoutText, result.exitCode]).toEqual(['', 1])
-        const filter = search.mock.calls.at(-1)?.[1].admits
-        expect(filter?.('deep', true)).toBe(true)
-        expect(filter?.('a.txt', false)).toBe(false)
+        const filter = search.mock.calls.at(-1)?.[1]
+        expect(filter?.shouldEnterDirectory('deep')).toBe(true)
+        expect(filter?.shouldSearchFile('a.txt')).toBe(false)
       }
       expect(search).toHaveBeenCalledTimes(5)
     } finally {

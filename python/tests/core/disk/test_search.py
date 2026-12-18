@@ -24,7 +24,7 @@ from mirage.accessor.disk import DiskAccessor
 from mirage.core.disk import search as disk_search
 from mirage.core.disk.search import CHUNK, MAX_CANDIDATES, search_files
 from mirage.core.disk.stat import stat
-from mirage.types import FileEntry, PathSpec, SearchFilter
+from mirage.types import FileEntry, FileSearchQuery, PathSpec
 
 
 def _tree(root: Path) -> None:
@@ -58,8 +58,7 @@ async def _named(
     found = await search_files(
         DiskAccessor(root),
         PathSpec.from_str_path("/src"),
-        (text,),
-        ignore_case,
+        FileSearchQuery((text,), whole_word=False, ignore_case=ignore_case),
         0,
         limit,
     )
@@ -126,8 +125,7 @@ async def test_a_scope_that_is_no_folder_reads_every_file(tmp_path, scope):
     found = await search_files(
         DiskAccessor(tmp_path),
         PathSpec.from_str_path(scope),
-        ("NEEDLE",),
-        False,
+        FileSearchQuery(("NEEDLE",), whole_word=False, ignore_case=False),
         0,
         -1,
     )
@@ -254,10 +252,9 @@ def test_a_scan_told_to_stop_answers_nothing(tmp_path):
             DiskAccessor(tmp_path),
             PathSpec.from_str_path("/src"),
             [b"NEEDLE"],
-            False,
+            FileSearchQuery(("NEEDLE",), whole_word=False, ignore_case=False),
             -1,
             0,
-            None,
             stop,
         )
         is None
@@ -289,10 +286,9 @@ def test_only_files_that_fit_the_room_left_keep_their_bytes(
         DiskAccessor(tmp_path),
         PathSpec.from_str_path("/src"),
         [b"NEEDLE"],
-        False,
+        FileSearchQuery(("NEEDLE",), whole_word=False, ignore_case=False),
         -1,
         3 * CHUNK,
-        None,
         threading.Event(),
     )
     assert found is not None
@@ -309,10 +305,9 @@ def test_a_file_that_does_not_match_leaves_its_room_to_the_next(tmp_path):
         DiskAccessor(tmp_path),
         PathSpec.from_str_path("/src"),
         [b"NEEDLE"],
-        False,
+        FileSearchQuery(("NEEDLE",), whole_word=False, ignore_case=False),
         -1,
         100,
-        None,
         threading.Event(),
     )
     assert found is not None
@@ -353,9 +348,9 @@ def test_a_count_told_to_stop_takes_no_further_entry(tmp_path, monkeypatch):
         folder: str,
         stopped: threading.Event,
         unread: bool = False,
-        admits: Callable[[str, bool], bool] | None = None,
+        should_enter_directory: Callable[[str], bool] | None = None,
     ) -> Iterator[tuple[str, int, os.DirEntry[str], bool]]:
-        for row in walk(fd, folder, stopped, unread, admits):
+        for row in walk(fd, folder, stopped, unread, should_enter_directory):
             taken.append(row[0])
             stop.set()
             yield row
@@ -366,10 +361,9 @@ def test_a_count_told_to_stop_takes_no_further_entry(tmp_path, monkeypatch):
             DiskAccessor(tmp_path),
             PathSpec.from_str_path("/src"),
             [b"NEEDLE"],
-            False,
+            FileSearchQuery(("NEEDLE",), whole_word=False, ignore_case=False),
             10,
             0,
-            None,
             stop,
         )
         is None
@@ -393,12 +387,12 @@ def test_a_scan_told_to_stop_mid_walk_enters_no_further_folder(
         folder: str,
         stopped: threading.Event,
         unread: bool = False,
-        admits: Callable[[str, bool], bool] | None = None,
+        should_enter_directory: Callable[[str], bool] | None = None,
     ) -> Iterator[tuple[str, int, os.DirEntry[str], bool]]:
         listed.append(folder)
         if folder == "a/":
             stop.set()
-        return walk(fd, folder, stopped, unread, admits)
+        return walk(fd, folder, stopped, unread, should_enter_directory)
 
     monkeypatch.setattr(disk_search, "_walk", listing)
     assert (
@@ -406,10 +400,9 @@ def test_a_scan_told_to_stop_mid_walk_enters_no_further_folder(
             DiskAccessor(tmp_path),
             PathSpec.from_str_path("/src"),
             [b"NEEDLE"],
-            False,
+            FileSearchQuery(("NEEDLE",), whole_word=False, ignore_case=False),
             limit,
             0,
-            None,
             stop,
         )
         is None
@@ -452,11 +445,15 @@ async def test_size_limit_skips_body_reads_but_keeps_ignore_files(
     found = await search_files(
         DiskAccessor(tmp_path),
         PathSpec.from_str_path("/src"),
-        ("NEEDLE",),
-        False,
+        FileSearchQuery(
+            ("NEEDLE",),
+            whole_word=False,
+            ignore_case=False,
+            should_search_file=lambda key: key != "excluded",
+            max_filesize=limit,
+        ),
         6,
         -1,
-        SearchFilter(lambda key, is_dir: key != "excluded", limit),
     )
     assert found is not None
     hits = sorted([entry.path.virtual async for entry in found])
@@ -503,11 +500,15 @@ async def test_entries_the_walk_never_searches_are_left_out_unread(
     found = await search_files(
         DiskAccessor(tmp_path),
         PathSpec.from_str_path("/src"),
-        ("NEEDLE",),
-        False,
+        FileSearchQuery(
+            ("NEEDLE",),
+            whole_word=False,
+            ignore_case=False,
+            should_search_file=lambda key: admits(key, False),
+            should_enter_directory=lambda key: admits(key, True),
+        ),
         0,
         -1,
-        admits,
     )
     assert found is not None
     assert sorted([entry.path.virtual async for entry in found]) == [
@@ -643,8 +644,7 @@ async def test_grouped_search_keeps_small_bytes_with_stats_and_markers(
         found = await search_files(
             accessor,
             PathSpec.from_str_path("/src"),
-            texts,
-            False,
+            FileSearchQuery(texts, whole_word=False, ignore_case=False),
             inline_bytes,
             -1,
         )

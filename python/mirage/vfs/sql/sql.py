@@ -51,6 +51,7 @@ from mirage.types import (
     CapacityResult,
     CapacityState,
     FileEntry,
+    FileSearchQuery,
     FileStat,
     PathSpec,
     VFSName,
@@ -60,6 +61,7 @@ from mirage.vfs.capacity import Charge, SizeOf, charge, charge_batch
 from mirage.vfs.constants import LOCAL_WALK_LIMIT
 from mirage.vfs.sql.driver import SqliteDriver
 from mirage.vfs.sql.types import SqlDriver
+from mirage.vfs.types import FileSearchControls
 
 
 class SqlVFS(BaseVFS):
@@ -213,14 +215,15 @@ class SqlVFS(BaseVFS):
     async def search_files(
         self,
         scope: PathSpec,
+        query: FileSearchQuery,
         *,
-        texts: tuple[str, ...],
-        whole_word: bool,
-        ignore_case: bool,
-        inline_bytes: int,
+        controls: FileSearchControls,
     ) -> AsyncIterator[FileEntry] | None:
         return await _search_files(
-            self.accessor, scope, texts, ignore_case, inline_bytes
+            self.accessor,
+            scope,
+            query,
+            controls.inline_bytes,
         )
 
     async def files_containing(

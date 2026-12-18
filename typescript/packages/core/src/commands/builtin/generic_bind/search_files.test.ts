@@ -158,7 +158,8 @@ class IndexedSQLiteVFS extends SQLiteVFS {
 
   override searchFiles(
     scope: PathSpec,
-    { texts, ignoreCase, wholeWord, inlineBytes }: Parameters<BaseVFS['searchFiles']>[1],
+    { texts, ignoreCase, wholeWord }: Parameters<BaseVFS['searchFiles']>[1],
+    { inlineBytes }: Parameters<BaseVFS['searchFiles']>[2],
   ): Promise<AsyncIterable<FileEntry> | null> {
     this.searches.push([scope.virtual, texts, ignoreCase, wholeWord])
     if (this.options.decline === true || texts.some((text) => text.length < 3)) {
@@ -329,7 +330,7 @@ describe('grouped search through Workspace.shell', () => {
       const db = new IndexedSQLiteVFS()
       const workspace = new Workspace({ '/db': db }, { clock })
       const original = db.searchFiles.bind(db)
-      vi.spyOn(db, 'searchFiles').mockImplementation(async (scope, options) => {
+      vi.spyOn(db, 'searchFiles').mockImplementation(async (scope, query, controls) => {
         const redirect = await workspace.shell('echo discarded > /dev/null')
         expect(redirect.exitCode).toBe(0)
         if (overflow) {
@@ -337,7 +338,7 @@ describe('grouped search through Workspace.shell', () => {
             workspace.registry.changes.note(`/elsewhere${String(index)}`)
         }
         clock.advance(1)
-        return original(scope, options)
+        return original(scope, query, controls)
       })
       try {
         const result = await workspace.shell(CASES.rg)
@@ -658,20 +659,43 @@ describe('grouped search through Workspace.shell', () => {
 })
 
 class AdmittingSQLiteVFS extends IndexedSQLiteVFS {
-  readonly admitted: ((key: string, isDir: boolean) => boolean)[] = []
+  override readonly handed = { searchFiles: ['index'] } as const
+  readonly queries: Parameters<BaseVFS['searchFiles']>[1][] = []
+  readonly controls: Parameters<BaseVFS['searchFiles']>[2][] = []
 
   override searchFiles(
     scope: PathSpec,
-    options: Parameters<BaseVFS['searchFiles']>[1],
+    query: Parameters<BaseVFS['searchFiles']>[1],
+    controls: Parameters<BaseVFS['searchFiles']>[2],
   ): Promise<AsyncIterable<FileEntry> | null> {
-    if (options.admits !== undefined) this.admitted.push(options.admits)
-    return super.searchFiles(scope, options)
+    this.queries.push(query)
+    this.controls.push(controls)
+    return super.searchFiles(scope, query, controls)
   }
 }
 
-// What the walk searches reaches a search that reads `admits`. Mirrors
-// test_search_files.py's test_a_search_naming_admits_is_handed_what_the_walk_searches.
-describe('a search reading admits', () => {
+describe('file search query', () => {
+  it('forwards line cancellation to the search hook', async () => {
+    const db = new IndexedSQLiteVFS()
+    const workspace = new Workspace({ '/db': db })
+    const controller = new AbortController()
+    let searchSignal: AbortSignal | undefined
+    vi.spyOn(db, 'searchFiles').mockImplementation((_scope, _query, controls) => {
+      searchSignal = controls.signal
+      controller.abort()
+      return Promise.resolve(null)
+    })
+    try {
+      await expect(workspace.shell(CASES.rg, { signal: controller.signal })).rejects.toMatchObject({
+        name: 'AbortError',
+      })
+      expect(searchSignal?.aborted).toBe(true)
+    } finally {
+      await workspace.close()
+      db.db.close()
+    }
+  })
+
   it.each([
     [
       'grep -rl --include=b --exclude-dir=skip transcript /db',
@@ -698,9 +722,12 @@ describe('a search reading admits', () => {
   ] as const)('is handed what the walk of %s searches', async (command, kept, dropped) => {
     const db = new AdmittingSQLiteVFS()
     expect(await shell(db, command)).toEqual(await shell(new SQLiteVFS(), command))
-    expect(db.admitted).toHaveLength(1)
-    const admits = db.admitted[0]
-    if (admits === undefined) throw new Error('no admits handed')
+    expect(db.queries).toHaveLength(1)
+    const query = db.queries[0]
+    if (query === undefined) throw new Error('missing file search query')
+    expect(db.controls[0]?.handed?.index).toBeDefined()
+    const admits = (key: string, isDir: boolean) =>
+      isDir ? query.shouldEnterDirectory(key) : query.shouldSearchFile(key)
     expect(kept.every(([key, isDir]) => admits(key, isDir))).toBe(true)
     expect(dropped.some(([key, isDir]) => admits(key, isDir))).toBe(false)
   })

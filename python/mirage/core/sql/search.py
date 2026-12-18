@@ -24,7 +24,7 @@ from mirage.core.sql.constants import (
 from mirage.core.sql.data import fill_bytes
 from mirage.core.sql.inode import inode_of, inode_stat, is_file
 from mirage.core.sql.path import names_of
-from mirage.types import FileEntry, PathSpec
+from mirage.types import FileEntry, FileSearchQuery, PathSpec
 from mirage.utils.key_prefix import mounted_path
 from mirage.utils.path import norm
 from mirage.vfs.sql.types import SqlDialect, SqlRow, SqlValue
@@ -41,16 +41,21 @@ async def _candidates(
     texts: tuple[str, ...],
     ignore_case: bool,
     inline_bytes: int | None,
+    *,
+    max_filesize: int | None = None,
 ) -> list[SqlRow] | None:
     """Find possible matches in SQLite chunk rows. A printable ASCII needle
     no longer than a chunk spans at most two rows. One of its halves must
     appear in full. Keep potential UTF-16 files for rg's BOM decoding.
     """
     grouped = inline_bytes is not None
+    size_limited = (
+        grouped and max_filesize is not None and 0 <= max_filesize < 2**53
+    )
     if (
         accessor.driver.dialect != SqlDialect.SQLITE
         or not texts
-        or 6 * len(texts) + 5 > MAX_PARAMS
+        or 6 * len(texts) + 5 + size_limited > MAX_PARAMS
     ):
         return None
     literals: dict[str, None] = {}
@@ -70,6 +75,8 @@ async def _candidates(
     chunk_size = await accessor.chunk_size()
     names = (*accessor.root_names, *names_of(norm(path.mount_path)))
     params: list[SqlValue] = ["".join(f"{name}/" for name in names)]
+    if size_limited:
+        params.append(max_filesize)
     for literal in literals:
         needle = literal[:chunk_size].encode("ascii")
         cut = (len(needle) + 1) // 2
@@ -82,9 +89,10 @@ async def _candidates(
         room = min(READ_RUN_BYTES, inline_bytes)
         small = min(room, 8 * chunk_size)
         params.extend((small, small, room))
-    rows = await accessor.query(
-        candidate_files(ignore_case, len(literals), grouped), params
+    sql = candidate_files(
+        ignore_case, len(literals), grouped, size_limited=size_limited
     )
+    rows = await accessor.query(sql, params)
     return None if rows and rows[0]["rel"] is None else rows
 
 
@@ -102,12 +110,18 @@ async def files_containing(
 async def search_files(
     accessor: SqlAccessor,
     path: PathSpec,
-    texts: tuple[str, ...],
-    ignore_case: bool,
+    query: FileSearchQuery,
     inline_bytes: int,
 ) -> AsyncIterator[FileEntry] | None:
     """A single snapshot supplies the candidates, stats and complete small bodies."""
-    rows = await _candidates(accessor, path, texts, ignore_case, inline_bytes)
+    rows = await _candidates(
+        accessor,
+        path,
+        query.texts,
+        query.ignore_case,
+        inline_bytes,
+        max_filesize=query.max_filesize,
+    )
     if rows is None:
         return None
     files: dict[str, list[SqlRow]] = {}

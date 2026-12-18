@@ -94,6 +94,7 @@ if TYPE_CHECKING:
         DriftPolicy,
         FileEntry,
         FileRead,
+        FileSearchQuery,
         FileStat,
         FileType,
         Limit,
@@ -120,6 +121,7 @@ if TYPE_CHECKING:
         check_read_contract,
         run_with_versions,
     )
+    from mirage.vfs.types import FileSearchControls
     from mirage.workspace import (
         ExecutionNode,
         Session,
@@ -154,8 +156,10 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "FlagView",
     ),
     "mirage.errors.fs": ("MissingPathError",),
+    "mirage.vfs.types": ("FileSearchControls",),
     "mirage.types": (
         "FileEntry",
+        "FileSearchQuery",
         "FileRead",
         "FileStat",
         "MountBackend",
@@ -261,6 +265,8 @@ __all__ = [
     "Deny",
     "ExecutionNode",
     "FileEntry",
+    "FileSearchControls",
+    "FileSearchQuery",
     "FileRead",
     "FileStat",
     "FuseManager",

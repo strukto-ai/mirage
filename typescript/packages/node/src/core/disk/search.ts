@@ -17,7 +17,7 @@ import { close as fsClose, fstat as fsFstat, open as fsOpen, read as fsRead } fr
 import { constants, lstat, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { DiskAccessor } from '../../accessor/disk.ts'
-import type { FileEntry, FileStat, PathSpec, SearchFilter } from '@struktoai/mirage-core/types'
+import type { FileEntry, FileSearchQuery, FileStat, PathSpec } from '@struktoai/mirage-core/types'
 import { wallNs } from '@struktoai/mirage-core/utils/dates'
 import { BINARY_EXTENSIONS, getExtension } from '@struktoai/mirage-core/utils/filetype'
 import { mountedPath } from '@struktoai/mirage-core/utils/key_prefix'
@@ -160,17 +160,17 @@ async function holds(
  *
  * A hidden entry and all below it are left unread, and so is all below a
  * folder holding one of rg's ignore files or a repository: rg may never
- * search them, and grep reads them itself. A folder `admits` answers false
- * for is listed but not entered. Once `signal` is aborted the walk lists,
- * yields and enters nothing more.
+ * search them, and grep reads them itself. A folder `shouldEnterDirectory`
+ * answers false for is listed but not entered. Once `signal` is aborted the
+ * walk lists, yields and enters nothing more.
  *
  * @param dir the host folder
  * @param folder its path from the folder the walk began in, with a trailing
  *   slash; empty for that folder
  * @param proven the identity `dir` was proven as
  * @param unread whether the search leaves this folder unread
- * @param admits whether the command's walk may search an entry, by its path
- *   and whether it is a folder; undefined for every entry
+ * @param shouldEnterDirectory whether the command's walk may enter a folder,
+ *   by its path; undefined for every folder
  * @param signal the search's abort signal
  */
 async function* walk(
@@ -178,7 +178,7 @@ async function* walk(
   folder: string,
   proven: BigIntStats,
   unread = false,
-  admits?: (key: string, isDir: boolean) => boolean,
+  shouldEnterDirectory?: (key: string) => boolean,
   signal?: AbortSignal,
 ): AsyncGenerator<[string, string, Dirent, BigIntStats, boolean]> {
   const stopped = (): boolean => signal?.aborted === true
@@ -198,7 +198,7 @@ async function* walk(
   for (const entry of entries) {
     if (stopped()) return
     if (!entry.isDirectory()) continue
-    if (admits !== undefined && !admits(folder + entry.name, true)) continue
+    if (shouldEnterDirectory !== undefined && !shouldEnterDirectory(folder + entry.name)) continue
     const child = join(dir, entry.name)
     const seen = await lstat(child, { bigint: true })
     const parent = await stat(dir, { bigint: true })
@@ -210,7 +210,7 @@ async function* walk(
       `${folder}${entry.name}/`,
       seen,
       left || entry.name.startsWith('.'),
-      admits,
+      shouldEnterDirectory,
       signal,
     )
   }
@@ -240,14 +240,14 @@ async function over(
  * every file there.
  *
  * Every regular file but those `walk` leaves unread, those with a binary
- * extension, which the walk reads only under -a, and those `admits` excludes
+ * extension, which the walk reads only under -a, and those the query excludes
  * by name or size is read, `width` at once, and each read keeps its
  * folder's path naming the folder proven, as a batch read does. A read sets
  * aside room for its file's bytes before it starts, so the reads at once hold
  * no more than `keep` together, and a file the room left cannot hold is read
- * only to its first match. A file
- * `admits` answers false for is left out, with every file below a folder it
- * answers false for. A file left unread, a host link the mount shows, and an
+ * only to its first match. A file the query excludes is left out, with every
+ * file below a folder it excludes. A file left unread, a host link the mount
+ * shows, and an
  * entry that is neither a regular file nor a folder, is a candidate unread,
  * so the walk meets it as it would anyway; a link the mount hides is left
  * out, as every listing leaves it out. rg's ignore files and repository markers are
@@ -262,12 +262,10 @@ async function over(
  * @param accessor the mount's disk handle
  * @param spec the folder searched
  * @param needles the bytes, one character a byte, one of which a match holds
- * @param ignoreCase whether ASCII letters compare without case
+ * @param query case, path and size checks
  * @param limit the mount's walk limit; -1 for none
  * @param keep the most bytes of candidates to return
  * @param width how many files are read at once (`concurrentReads`)
- * @param admits whether the command's walk may search an entry, by its path
- *   and whether it is a folder; undefined for every entry
  * @param signal the search's abort signal, which ends the walk and leaves
  *   every file unread
  */
@@ -275,11 +273,10 @@ async function scan(
   accessor: DiskAccessor,
   spec: PathSpec,
   needles: readonly string[],
-  ignoreCase: boolean,
+  query: FileSearchQuery,
   limit: number,
   keep: number,
   width: number,
-  admits?: SearchFilter,
   signal?: AbortSignal,
 ): Promise<[string, FileStat | null, Uint8Array | null][] | null> {
   const root = accessor.root
@@ -319,10 +316,10 @@ async function scan(
         info = await described()
         if (!info.isFile()) throw new Error(`${file} changed during the search`)
         const size = Number(info.size)
-        if (marker || admits?.maxFilesize === undefined || size <= admits.maxFilesize) {
+        if (marker || query.maxFilesize === undefined || size <= query.maxFilesize) {
           share = size <= room ? size : 0
           room -= share
-          ;[hit, data] = await holds(fd, size, needles, ignoreCase, share, signal)
+          ;[hit, data] = await holds(fd, size, needles, query.ignoreCase, share, signal)
           if (hit || marker) info = await described()
         }
       } finally {
@@ -357,14 +354,14 @@ async function scan(
         '',
         top,
         false,
-        admits,
+        (key) => query.shouldEnterDirectory(key),
         signal,
       )) {
         if (failed !== null || found.length > MAX_CANDIDATES || signal?.aborted === true) break
         const marker = IGNORE_NAMES.has(entry.name)
         if (entry.isDirectory()) {
           if (marker) found.push([rel, null, null])
-        } else if (!marker && admits !== undefined && entry.isFile() && !admits(rel, false)) {
+        } else if (!marker && entry.isFile() && !query.shouldSearchFile(rel)) {
           continue
         } else if (
           unread ||
@@ -402,45 +399,27 @@ async function scan(
   return found.length > MAX_CANDIDATES ? null : found
 }
 
-/**
- * The candidates below `scope` for any of `texts`, from one read of every file
- * the command's walk may search (`scan`), each regular one with its stat and,
- * while they fit in `inlineBytes` together, its bytes. Mirrors Python's
- * `search_files`.
- *
- * @param accessor the mount's disk handle
- * @param scope the folder searched
- * @param texts alternative literals
- * @param ignoreCase whether ASCII letters compare without case
- * @param inlineBytes the most bytes of contents to return
- * @param limit the mount's walk limit; -1 for none
- * @param width how many files are read at once (`concurrentReads`)
- * @param admits whether the command's walk may search an entry, by its path
- *   from `scope` and whether it is a folder; undefined for every entry
- * @param signal the search's abort signal, which stops the scan
- */
+/** Return candidate paths with complete bodies that fit the inline budget. */
 export async function searchFiles(
   accessor: DiskAccessor,
   scope: PathSpec,
-  texts: readonly string[],
-  ignoreCase: boolean,
+  query: FileSearchQuery,
   inlineBytes: number,
   limit: number,
   width: number,
-  admits?: SearchFilter,
   signal?: AbortSignal,
 ): Promise<AsyncIterable<FileEntry> | null> {
+  const { texts, ignoreCase } = query
   const needles = literals(texts, ignoreCase)
   if (needles === null) return null
   const found = await scan(
     accessor,
     scope,
     needles,
-    ignoreCase,
+    query,
     limit,
     Math.max(inlineBytes, 0),
     width,
-    admits,
     signal,
   )
   if (found === null) return null

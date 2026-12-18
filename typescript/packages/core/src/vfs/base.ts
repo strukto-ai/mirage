@@ -23,6 +23,7 @@ import type {
   CapacityResult,
   DirListing,
   FileEntry,
+  FileSearchQuery,
   FileRead,
   FileStat,
   PathSpec,
@@ -35,7 +36,13 @@ import type { StorageUsage } from './capacity.ts'
 import { WALK_LIMIT } from './constants.ts'
 import type { RedactedSchema } from './secrets.ts'
 import { redactedConfigDump } from './secrets.ts'
-import type { BatchStream, MountCommand, VFSStateBase, WriteResult } from './types.ts'
+import type {
+  BatchStream,
+  FileSearchControls,
+  MountCommand,
+  VFSStateBase,
+  WriteResult,
+} from './types.ts'
 import { type ConfigState, Effect, type Handed, Target } from './types.ts'
 
 // The accessor a driver that brings none runs over: the default Python's
@@ -542,28 +549,18 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * candidates are checked by the command. Throw on failure.
    *
    * @param scope directory on this mount. Use mountedPath(scope, '/' + key).
-   * @param options `texts` (readonly string[]) gives alternative literals.
-   *   With `ignoreCase`, include all Unicode simple case variants (including
-   *   ſ for s and K for k) or decline. `wholeWord` requests word matches. `inlineBytes`
-   *   (number) bounds the sum of all complete file bodies returned. An
-   *   override reading `admits` may leave out an entry the command's walk
-   *   never searches: one whose key (`a/b.txt`) and folder flag it answers
-   *   false for, with everything below such a folder. Keep `.git`,
-   *   `.gitignore`, `.ignore` and `.rgignore` whatever it answers: rg reads
-   *   them to decide what it searches.
+   * @param query match any of the alternative literals in `texts`. With
+   *   `ignoreCase`, include all Unicode simple case variants (including ſ for
+   *   s and K for k) or decline. `wholeWord` requests whole-word matches.
+   *   Path checks take keys relative to the scope. Keep `.git`, `.gitignore`,
+   *   `.ignore` and `.rgignore` regardless of the checks.
+   * @param controls aggregate inline byte budget, signal and requested metadata.
    */
   @vfsCall({ effect: Effect.READ, target: Target.DIR, subtree: true })
   searchFiles(
     _scope: PathSpec,
-    _options: {
-      texts: readonly string[]
-      wholeWord: boolean
-      ignoreCase: boolean
-      inlineBytes: number
-      admits?: (key: string, isDir: boolean) => boolean
-    },
-    _handed?: Handed,
-    _signal?: AbortSignal,
+    _query: FileSearchQuery,
+    _controls: FileSearchControls,
   ): BatchStream<FileEntry> {
     return null
   }
