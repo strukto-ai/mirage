@@ -324,7 +324,8 @@ function uploadChunk(ctx: GwsCtx): Reply {
   if (total !== null && session.total !== undefined && total !== session.total) {
     return badRange()
   }
-  if (total !== null && held.length > total) return badRange()
+  const bound = total ?? session.total ?? null
+  if (bound !== null && held.length > bound) return badRange()
   if (total === null || held.length < total) {
     session.content = held
     if (total !== null) session.total = total

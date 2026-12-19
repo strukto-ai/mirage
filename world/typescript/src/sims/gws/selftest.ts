@@ -3269,6 +3269,12 @@ async function testSharedWorld(): Promise<void> {
       body: 'stage',
     })
     assert.equal(shorter.status, 400, 'a total other than the length it opened with')
+    const longer = await fetch(session, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer default:${ana}`, 'Content-Range': 'bytes 0-7/*' },
+      body: 'stagedxx',
+    })
+    assert.equal(longer.status, 400, 'a part past the length it opened with, its total open')
     assert.equal((await put(ana)).status, 200, 'its opener finishes it')
     assert.ok((await names(ana)).includes('Staged'), 'as hers')
     assert.ok(!(await names(ben)).includes('Staged'), 'not shared with him')
