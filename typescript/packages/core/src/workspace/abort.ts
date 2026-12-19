@@ -129,8 +129,10 @@ export function guardDispatch(
       throw makeAbortError(fired)
     }
     // A landing answers to no abort, as Python's dispatcher checks.
-    const stopped = (): boolean => signal?.aborted === true && !inLanding()
-    if (stopped()) return refuse(signal as AbortSignal)
+    const stopped = (): AbortSignal | null =>
+      signal?.aborted === true && !inLanding() ? signal : null
+    const fired = stopped()
+    if (fired !== null) return refuse(fired)
     if (together === null) {
       together = budget.run()
       queueMicrotask(() => {
@@ -140,7 +142,8 @@ export function guardDispatch(
     const pending = together
     if (pending === undefined) return dispatch(op, path, args, kwargs, report, caller)
     return pending.then(() => {
-      if (stopped()) return refuse(signal as AbortSignal)
+      const late = stopped()
+      if (late !== null) return refuse(late)
       return dispatch(op, path, args, kwargs, report, caller)
     })
   }

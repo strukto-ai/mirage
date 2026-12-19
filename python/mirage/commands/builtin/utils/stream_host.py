@@ -337,9 +337,15 @@ class StreamHost:
             self.scratch.add(str(request["path"]))
             return Served({})
         if op in ("unlink", "mkdir", "stat", "rmdir"):
-            if op == "unlink":
+            served = await self._path_op(op, str(request["path"]))
+            # A scratch file stays named until it is gone, so a refused
+            # or cancelled unlink is tried again at close.
+            if op == "unlink" and served.reply.get("errno") in (
+                None,
+                "ENOENT",
+            ):
                 self.scratch.discard(str(request["path"]))
-            return await self._path_op(op, str(request["path"]))
+            return served
         if op == "chmod":
             mode = int(str(request["mode"]))
             return await self._set_attrs(str(request["path"]), {"mode": mode})

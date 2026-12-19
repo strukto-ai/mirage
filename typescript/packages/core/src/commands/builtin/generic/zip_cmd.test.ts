@@ -26,7 +26,11 @@ class Stalled extends RAMVFS {
 
 async function* held(signal?: AbortSignal): AsyncIterable<Uint8Array> {
   yield ENC.encode('x')
-  await new Promise<void>((resolve) => signal?.addEventListener('abort', () => resolve()))
+  await new Promise<void>((resolve) => {
+    signal?.addEventListener('abort', () => {
+      resolve()
+    })
+  })
 }
 
 // Poll until `done` holds, a bounded wait on the store rather than a sleep.

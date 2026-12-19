@@ -1557,15 +1557,18 @@ async function sayWhereStuck(ws: Workspace, where: string, ended: AbortSignal): 
 }
 
 // Whether each call is spelled as its expected one, a `?` there standing for
-// any one character, as in a name a command draws (zip's `ziXXXXXX`).
+// any one character, as in a name a command draws (zip's `ziXXXXXX`). Both
+// are read by code point, as Python reads them.
 function callsMatch(actual: readonly string[], expected: readonly string[]): boolean {
   return (
     actual.length === expected.length &&
-    actual.every(
-      (call, at) =>
-        call.length === expected[at]!.length &&
-        [...call].every((char, i) => expected[at]![i] === '?' || expected[at]![i] === char),
-    )
+    actual.every((call, at) => {
+      const made = [...call]
+      const want = [...(expected[at] ?? '')]
+      return (
+        made.length === want.length && made.every((char, i) => want[i] === '?' || want[i] === char)
+      )
+    })
   )
 }
 
