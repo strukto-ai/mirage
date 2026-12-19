@@ -26,9 +26,10 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
+from mirage import ReadDirOptions
 from mirage.cache.errors import Unshared
 from mirage.cache.file.config import CacheConfig
-from mirage.cache.index import NULL_INDEX, IndexCacheStore
+from mirage.cache.index import NULL_INDEX, IndexCacheStore, IndexConfig
 from mirage.cache.index.scope import command_scope
 from mirage.cache.staged.stage import Stage
 from mirage.commands.cli.types import CLI, CLIHandler
@@ -4167,12 +4168,12 @@ class CutRAM(RAMVFS):
         for name in ("a", "b", "sec"):
             self._store.files[f"/d/{name}"] = b""
 
-    async def readdir(self, path, limit=None):
-        self.asked.append(limit)
+    async def readdir(self, path, *, options=ReadDirOptions()):
+        self.asked.append(options.limit)
         rows = list(await super().readdir(path))
-        if limit is None or len(rows) < limit:
+        if options.limit is None or len(rows) < options.limit:
             return rows
-        return DirListing(rows[:limit], partial=True)
+        return DirListing(rows[: options.limit], partial=True)
 
 
 @pytest.mark.asyncio
@@ -4186,25 +4187,79 @@ async def test_a_cut_listing_is_not_kept_as_the_whole_directory():
 
 
 class KeywordRAM(RAMVFS):
-    """A RAM mount whose listing names ``limit`` beside taking any
+    """A RAM mount whose listing names ``options`` beside taking any
     keyword."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.asked: list[int | None] = []
+        self.asked: list[ReadDirOptions] = []
         self._store.dirs.add("/d")
 
-    async def readdir(self, path, limit=None, **kwargs):
-        self.asked.append(limit)
+    async def readdir(self, path, *, options=ReadDirOptions(), **kwargs):
+        self.asked.append(options)
         return await super().readdir(path)
 
 
 @pytest.mark.asyncio
-async def test_a_listing_taking_any_keyword_is_handed_the_limit_it_names():
+async def test_a_listing_taking_any_keyword_is_handed_the_options_it_names():
     vfs = KeywordRAM()
     with Workspace({"/ram/": vfs}) as ws:
         await ws.dispatch("readdir", _path("/ram/d"), limit=2)
-    assert vfs.asked == [2]
+    assert vfs.asked == [ReadDirOptions(limit=2)]
+
+
+@pytest.mark.asyncio
+async def test_direct_readdir_rejects_provider_options():
+    vfs = KeywordRAM()
+    with Workspace({"/ram": vfs}) as ws:
+        with pytest.raises(
+            TypeError, match="unexpected keyword argument 'options'"
+        ):
+            await ws.dispatch(
+                "readdir",
+                _path("/ram/d"),
+                options=ReadDirOptions(remaining_depth=5),
+            )
+    assert vfs.asked == []
+
+
+def _unexpected_read_depth() -> int:
+    pytest.fail("raw dispatcher forwarded an internal callback")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name,level", [("readdir", {}), ("read_tree", {"level": True})]
+)
+async def test_raw_directory_dispatch_cannot_request_deeper_provider_work(
+    name, level
+):
+    vfs = KeywordRAM()
+    path = _path("/ram/d")
+    with Workspace({"/ram": Mount(vfs, index=IndexConfig(ttl=600))}) as ws:
+        await ws.dispatch(
+            name,
+            path,
+            limit=2,
+            _directory_read_depth={"path": path, "depth": 5},
+            _read_depth=_unexpected_read_depth,
+            **level,
+        )
+    assert vfs.asked == [ReadDirOptions(limit=2)]
+
+
+@pytest.mark.asyncio
+async def test_a_bare_kwargs_listing_does_not_opt_in_to_options():
+    class Bare(RAMVFS):
+        async def readdir(self, path, **kwargs):
+            assert set(kwargs) == {"index"}
+            return await super().readdir(path)
+
+    vfs = Bare()
+    vfs._store.dirs.update({"/d", "/d/sub"})
+    with Workspace({"/ram": vfs}) as ws:
+        output = await ws.shell("find /ram/d -maxdepth 2")
+    assert output.stdout == b"/ram/d\n/ram/d/sub\n"
 
 
 @pytest.mark.asyncio

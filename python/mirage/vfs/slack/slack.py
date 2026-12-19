@@ -29,6 +29,7 @@ from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.slack.config import SlackConfig
+from mirage.vfs.types import ReadDirOptions
 
 VFS_MD = """\
 ```text
@@ -104,9 +105,10 @@ class SlackVFS(BaseVFS):
         self,
         path: PathSpec,
         entry: FileStat | None = None,
-        limit: int | None = None,
+        *,
+        options: ReadDirOptions = ReadDirOptions(),
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, entry, limit=limit)
+        return await _readdir(self.accessor, path, entry, limit=options.limit)
 
     async def read(
         self,

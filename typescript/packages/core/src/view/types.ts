@@ -16,6 +16,12 @@ import type { IndexCacheStore } from '../cache/index/store.ts'
 import type { ByteSource, IOResult, OpReport } from '../io/types.ts'
 import { type ShellValue, type VarAttr } from '../shell/variable.ts'
 import type { FileStat, Limit, MountMode, PathSpec, SetAttrFields, Visibility } from '../types.ts'
+import type { WALK_REMAINING_DEPTH } from './constants.ts'
+
+interface DirectoryReadDepth {
+  readonly path: PathSpec
+  readonly depth: number
+}
 
 /**
  * The keywords an op carries through the dispatcher: the mount's index, the
@@ -25,6 +31,7 @@ import type { FileStat, Limit, MountMode, PathSpec, SetAttrFields, Visibility } 
 export interface OpKwargs {
   index?: IndexCacheStore
   filetype?: string | null
+  [WALK_REMAINING_DEPTH]?: DirectoryReadDepth | (() => number)
   [k: string]: unknown
 }
 

@@ -45,6 +45,19 @@ export interface Handed {
 }
 
 /**
+ * Optional information about one directory read. Providers may ignore these
+ * fields. Any future field must default to existing behavior and be safe to ignore.
+ */
+export interface ReadDirOptions extends Handed {
+  /**
+   * Useful levels below this directory, with immediate children at 1.
+   * The host supplies 1 for ordinary reads. Higher values invite complete
+   * descendant listings in `DirListing.seeds`.
+   */
+  readonly remainingDepth?: number
+}
+
+/**
  * How to run the search and stream its results.
  *
  * Execution limits, cancellation and requested metadata belong here.

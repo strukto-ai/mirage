@@ -359,12 +359,11 @@ class BaseVFS:
     async def readdir(self, path: PathSpec) -> list[FileStat] | DirListing:
         """List the children of a directory, each as its stat answers it.
 
-        A readdir that also takes ``limit: int | None`` is handed, on a
-        walk, the most entries the walk can still use; it may stop once it
-        holds that many and answer them as ``DirListing(rows,
-        partial=True)``. A glob hands the word it matches as
-        ``path.pattern``; a backend that filters by it answers
-        ``partial=True`` too.
+        A provider can implement just ``readdir(path)`` or explicitly accept
+        ``*, options: ReadDirOptions = ReadDirOptions()``. If it stops at
+        ``options.limit`` before completing the listing, it answers
+        ``DirListing(rows, partial=True)``. A backend that filters by
+        ``path.pattern`` also answers ``partial=True``.
 
         Args:
             path (PathSpec): the directory.

@@ -52,7 +52,7 @@ from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileRead, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.s3.config import S3Config
-from mirage.vfs.types import BatchStream
+from mirage.vfs.types import BatchStream, ReadDirOptions
 
 
 def _aws_endpoint(endpoint: str) -> bool:
@@ -137,9 +137,9 @@ class S3VFS(BaseVFS):
         return _declared_endpoint(self.config)
 
     async def readdir(
-        self, path: PathSpec, limit: int | None = None
+        self, path: PathSpec, *, options: ReadDirOptions = ReadDirOptions()
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, limit)
+        return await _readdir(self.accessor, path, options.limit)
 
     async def read(
         self,

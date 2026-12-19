@@ -30,6 +30,7 @@ from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.hf_buckets.config import HfBucketsConfig
+from mirage.vfs.types import ReadDirOptions
 
 
 class HfBucketsVFS(BaseVFS):
@@ -53,9 +54,9 @@ class HfBucketsVFS(BaseVFS):
         self.accessor = HfBucketsAccessor(self.config)
 
     async def readdir(
-        self, path: PathSpec, limit: int | None = None
+        self, path: PathSpec, *, options: ReadDirOptions = ReadDirOptions()
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, limit)
+        return await _readdir(self.accessor, path, options.limit)
 
     async def read(
         self, path: PathSpec, offset: int = 0, size: int | None = None

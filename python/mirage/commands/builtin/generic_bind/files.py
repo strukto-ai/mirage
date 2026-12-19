@@ -81,7 +81,12 @@ from mirage.types import (
 from mirage.utils.glob_walk import ResolveGlobFn, make_resolve_glob
 from mirage.utils.hidden import move_reveals
 from mirage.utils.path import CycleError
-from mirage.view.types import MountView, SessionAccess
+from mirage.view.constants import WALK_REMAINING_DEPTH
+from mirage.view.types import (
+    MountView,
+    SessionAccess,
+    _DirectoryReadDepth,
+)
 from mirage.workspace.dispatcher.read_batch import (
     READ_AHEAD_BYTES,
     READ_AHEAD_HELD,
@@ -895,6 +900,17 @@ async def dispatched_call(
     return result
 
 
+def _listing_options(
+    path: PathSpec, limit: int | None, remaining_depth: int
+) -> dict[str, Any]:
+    options: dict[str, Any] = {} if limit is None else {"limit": limit}
+    if remaining_depth > 1:
+        options[WALK_REMAINING_DEPTH] = _DirectoryReadDepth(
+            path, remaining_depth
+        )
+    return options
+
+
 def dispatched_read_tree(
     dispatch: DispatchFn,
     mounts: MountView | None,
@@ -931,7 +947,11 @@ def dispatched_read_tree(
     """
 
     async def read_tree(
-        path: PathSpec, limit: int | None = None, level: bool = False
+        path: PathSpec,
+        limit: int | None = None,
+        level: bool = False,
+        *,
+        remaining_depth: int = 1,
     ) -> dict[str, FileStat] | None:
         try:
             at = path.virtual if landing is None else landing(path.virtual)
@@ -957,7 +977,9 @@ def dispatched_read_tree(
                 "read_tree",
                 path,
                 nofollow=True,
-                **({} if limit is None else {"limit": limit}),
+                **_listing_options(
+                    path, limit, remaining_depth if level else 1
+                ),
                 **({"level": True} if level else {}),
             ),
         )
@@ -1386,10 +1408,16 @@ def command_files(
             return cast(FileStat, found)
 
         async def crossing_readdir(
-            path: PathSpec, nofollow: bool = False, limit: int | None = None
+            path: PathSpec,
+            nofollow: bool = False,
+            limit: int | None = None,
+            *,
+            remaining_depth: int = 1,
         ) -> list[str]:
             entries, _ = await dispatch(
-                "readdir", path, **({} if limit is None else {"limit": limit})
+                "readdir",
+                path,
+                **_listing_options(path, limit, remaining_depth),
             )
             return cast(list[str], entries)
 
@@ -1409,9 +1437,13 @@ def command_files(
             return await _dispatched_stat(dispatch, path)
 
         async def readdir_at(
-            path: PathSpec, nofollow: bool = False, limit: int | None = None
+            path: PathSpec,
+            nofollow: bool = False,
+            limit: int | None = None,
+            *,
+            remaining_depth: int = 1,
         ) -> list[str]:
-            asked: dict[str, Any] = {} if limit is None else {"limit": limit}
+            asked = _listing_options(path, limit, remaining_depth)
             if nofollow:
                 asked["nofollow"] = True
             return cast(list[str], await call("readdir", path, **asked))

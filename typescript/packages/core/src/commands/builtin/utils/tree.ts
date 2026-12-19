@@ -43,11 +43,17 @@ export type ReadTree = (
   path: PathSpec,
   limit?: number,
   level?: boolean,
+  remainingDepth?: number,
 ) => Promise<Map<string, FileStat> | null>
 
 export type WalkTree = (path: PathSpec) => Promise<AsyncIterable<[string, FileStat][]> | null>
 
-export type WalkCall<R> = (path: PathSpec, nofollow?: boolean, limit?: number) => Promise<R>
+export type WalkCall<R> = (
+  path: PathSpec,
+  nofollow?: boolean,
+  limit?: number,
+  remainingDepth?: number,
+) => Promise<R>
 
 type DirectoryLevel = [Map<string, FileStat>, string[]] | null
 type SiblingReads = Map<string, Promise<LevelOutcome>>
@@ -247,10 +253,19 @@ export class WalkBudget {
    * `readdir` of `directory`, cut to what the walk may still list; the
    * backend is handed the `limit` past which it may stop.
    */
-  async listing(readdir: WalkCall<string[]>, directory: PathSpec): Promise<string[]> {
+  async listing(
+    readdir: WalkCall<string[]>,
+    directory: PathSpec,
+    remainingDepth?: number,
+  ): Promise<string[]> {
     if (!this.opens(directory.virtual)) return []
     const limit = this.listingLimit(directory.virtual)
-    const names = await (limit === null ? readdir(directory) : readdir(directory, false, limit))
+    const names = await readdir(
+      directory,
+      limit === null ? undefined : false,
+      limit ?? undefined,
+      remainingDepth,
+    )
     return names.filter(() => this.spend(directory.virtual))
   }
 }
@@ -307,10 +322,11 @@ async function level(
   readTree: ReadTree,
   path: PathSpec,
   limit: number | undefined,
+  remainingDepth?: number,
 ): Promise<DirectoryLevel> {
   let found: Map<string, FileStat> | null
   try {
-    found = await readTree(path, limit, true)
+    found = await readTree(path, limit, true, remainingDepth)
   } catch (err) {
     if ((err as Partial<WalkDeclinedError>).declined === true || isEnotdir(err)) return null
     if ((err as { code?: unknown }).code !== 'ENOTSUP') throw err
@@ -408,6 +424,7 @@ export function treeWalk<D, S>(
     path: PathSpec,
     virtual: string,
     limit: number | undefined,
+    remainingDepth: number | undefined,
   ): Promise<LevelOutcome | undefined> => {
     if (readTree === undefined || concurrentReads === undefined) return
     signal?.throwIfAborted()
@@ -424,7 +441,7 @@ export function treeWalk<D, S>(
     const room = Math.floor(concurrentReads(virtual)) - pending.size - 1
     const count = limit === undefined ? room : Math.min(room, limit - 2)
     const read = (spec: PathSpec): Promise<LevelOutcome> =>
-      level(readTree, spec, limit).then(
+      level(readTree, spec, limit, remainingDepth).then(
         (answer) => ({ answer }),
         (error: unknown) => ({ error }),
       )
@@ -457,7 +474,7 @@ export function treeWalk<D, S>(
     }
     return abortable(current, signal)
   }
-  const treeReaddir: WalkCall<D> = async (path, nofollow, limit) => {
+  const treeReaddir: WalkCall<D> = async (path, nofollow, limit, remainingDepth) => {
     await budget.run()
     const virtual = rstripSlash(path.virtual) || '/'
     let last = ancestors.at(-1)
@@ -513,11 +530,15 @@ export function treeWalk<D, S>(
     } else if (readTree !== undefined && answerable(path) && path.pattern === null) {
       if (limit !== undefined || !levels.has(virtual)) {
         const prepared =
-          concurrentReads === undefined ? undefined : await siblingLevel(path, virtual, limit)
+          concurrentReads === undefined
+            ? undefined
+            : await siblingLevel(path, virtual, limit, remainingDepth)
         if (prepared !== undefined && 'error' in prepared) throw prepared.error
         levels.set(
           virtual,
-          prepared === undefined ? await level(readTree, path, limit) : prepared.answer,
+          prepared === undefined
+            ? await level(readTree, path, limit, remainingDepth)
+            : prepared.answer,
         )
       }
       const answer = levels.get(virtual)
@@ -534,7 +555,7 @@ export function treeWalk<D, S>(
         return answer[1].map((name) => base + name) as D
       }
     }
-    return readdir(path, nofollow, limit)
+    return readdir(path, nofollow, limit, remainingDepth)
   }
   const treeStat: WalkCall<S> = async (path, nofollow) => {
     await budget.run()
@@ -561,12 +582,12 @@ export function deferSubtrees(read: ReadTree): ReadTree {
   const parents = new Map<string, [PathSpec, number | undefined]>()
   const children = new Set<string>()
   const ready = new Map<string, Map<string, FileStat>>()
-  return async (path, limit, level = false) => {
+  return async (path, limit, level = false, remainingDepth) => {
     const key = rstripSlash(path.virtual) || '/'
     if (level) {
       const prior = first.get(key)
       first.delete(key)
-      return prior ?? read(path, limit, true)
+      return prior ?? read(path, limit, true, remainingDepth)
     }
     if (!answerable(path) || path.pattern !== null) return read(path, limit)
     const hit = ready.get(key)

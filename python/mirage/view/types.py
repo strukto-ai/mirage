@@ -22,6 +22,15 @@ from mirage.types import FileStat, Limit, MountMode, PathSpec, Visibility
 
 T = TypeVar("T")
 
+
+@dataclass(frozen=True, slots=True)
+class _DirectoryReadDepth:
+    """A built-in walk's advice, bound to its dispatch path."""
+
+    path: PathSpec
+    depth: int
+
+
 # Stat one virtual path through the workspace rather than one backend, so
 # a path under another mount still answers; None when nothing is there.
 # What a traversal command asks about its own start point, which decides

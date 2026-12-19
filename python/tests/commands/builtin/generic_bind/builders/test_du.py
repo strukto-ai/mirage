@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from mirage import ReadDirOptions
 from mirage.commands.builtin.generic_bind import generic
 from mirage.commands.config import Context
 from mirage.context import reset_caller, set_mount_gate
@@ -311,11 +312,11 @@ class CutRAM(RAMVFS):
     read_tree = BaseVFS.read_tree
     walk_limit = 2
 
-    async def readdir(self, path, limit=None):
+    async def readdir(self, path, *, options=ReadDirOptions()):
         rows = list(await super().readdir(path))
-        if limit is None or len(rows) < limit:
+        if options.limit is None or len(rows) < options.limit:
             return rows
-        return DirListing(rows[:limit], partial=True)
+        return DirListing(rows[: options.limit], partial=True)
 
 
 @pytest.mark.asyncio

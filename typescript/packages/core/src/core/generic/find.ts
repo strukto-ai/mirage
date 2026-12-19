@@ -45,7 +45,12 @@ import { getLogger } from '../../utils/log.ts'
 const logger = getLogger('mirage.core.generic.find')
 
 export interface WalkFindDeps {
-  readdir: (spec: PathSpec, nofollow?: boolean, limit?: number) => Promise<string[]>
+  readdir: (
+    spec: PathSpec,
+    nofollow?: boolean,
+    limit?: number,
+    remainingDepth?: number,
+  ) => Promise<string[]>
   stat: (spec: PathSpec) => Promise<FileStat>
   // The table's stat and readdir see the namespace's links, so a link is an
   // entry like any other, kind `l`. Under -L (`follow`, the links it follows)
@@ -74,7 +79,7 @@ export interface WalkFindDeps {
   enters?: (virtual: string) => boolean
   // The walk's own listing of a directory through the readdir it is handed,
   // where the caller bounds it; absent lists with `readdir`.
-  listing?: (readdir: WalkFindDeps['readdir'], spec: PathSpec) => Promise<string[]>
+  listing?: (readdir: WalkFindDeps['readdir'], spec: PathSpec, depth: number) => Promise<string[]>
   // The namespace's links whether or not the walk follows them, which
   // -xtype reads past.
   links?: LinkView | null
@@ -272,9 +277,9 @@ export async function* walkFind(
   let held: [string, string[]] | null = null
   const deps: WalkFindDeps = {
     ...found,
-    readdir: async (spec, nofollow, limit) => {
+    readdir: async (spec, nofollow, limit, remainingDepth) => {
       if (held !== null && held[0] === spec.virtual) return held[1]
-      const names = await found.readdir(spec, nofollow, limit)
+      const names = await found.readdir(spec, nofollow, limit, remainingDepth)
       held = [spec.virtual, names]
       return names
     },
@@ -367,7 +372,7 @@ export async function* walkFind(
     try {
       children = await (deps.listing === undefined
         ? deps.readdir(spec)
-        : deps.listing(deps.readdir, spec))
+        : deps.listing(deps.readdir, spec, depth))
     } catch (err) {
       if (isEnoent(err)) {
         // Only vanished dirs are skipped; API errors (rate limit, auth)

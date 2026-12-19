@@ -9,6 +9,7 @@ from mirage.core.wandb.stat import stat
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS
+from mirage.vfs.types import ReadDirOptions
 
 VFS_MD = """\
 ```text
@@ -49,9 +50,10 @@ class WandbVFS(BaseVFS):
         self,
         path: PathSpec,
         index: IndexCacheStore | None = None,
-        limit: int | None = None,
+        *,
+        options: ReadDirOptions = ReadDirOptions(),
     ) -> list[FileStat] | DirListing:
-        return await readdir(self.accessor, path, index, limit)
+        return await readdir(self.accessor, path, index, options.limit)
 
     async def read(self, path: PathSpec) -> ByteSource:
         return read_stream(self.accessor, path)

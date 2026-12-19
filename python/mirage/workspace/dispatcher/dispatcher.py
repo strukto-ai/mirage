@@ -195,7 +195,9 @@ from mirage.vfs.base import BaseVFS
 from mirage.vfs.call import declared
 from mirage.vfs.constants import WRITE_EFFECTS
 from mirage.vfs.types import Effect, Target, VfsCall
+from mirage.view.constants import WALK_REMAINING_DEPTH
 from mirage.view.namespace_view import merge_readdir, namespace_listing
+from mirage.view.types import _DirectoryReadDepth
 from mirage.workspace.dispatcher.constants import (
     CALLS,
     COPY_OPS,
@@ -1194,6 +1196,7 @@ class _Call:
         follow_events (list[WalkEventRow] | None): what the follow of the
             final name and the other arguments' walks found, to apply once
             the op gets there; None to ask again.
+        remaining_depth (int): depth advice carried by this directory read.
     """
 
     name: str
@@ -1227,6 +1230,7 @@ class _Call:
     )
     vis_config: bytes | None = None
     follow_events: list[WalkEventRow] | None = None
+    remaining_depth: int = 1
 
     @property
     def window(self) -> tuple[int, int | None]:
@@ -1916,6 +1920,16 @@ class Dispatcher:
         direct = name == "read" and bool(kwargs.pop("direct", False))
         warm = name == "read" and bool(kwargs.pop("warm", False))
         fresh = name == "stat" and bool(kwargs.pop("fresh", False))
+        depth = kwargs.pop(WALK_REMAINING_DEPTH, None)
+        if name == "readdir" and "options" in kwargs:
+            raise TypeError(
+                "readdir() got an unexpected keyword argument 'options'"
+            )
+        listing = name == "readdir" or (
+            name == "read_tree" and bool(kwargs.get("level"))
+        )
+        if listing:
+            kwargs.pop("_read_depth", None)
         # The command's gate judges its own calls; a metadata call passes,
         # as its guards let stat pass, unless it only asks admission, and a
         # walk guard reads nothing: the rule judges each read it guards. A
@@ -1966,6 +1980,14 @@ class Dispatcher:
         call.warm = warm
         call.fresh = fresh
         call.seat = seat if name == "write" else None
+        if (
+            listing
+            and isinstance(depth, _DirectoryReadDepth)
+            and depth.path is path
+            and type(depth.depth) is int
+            and depth.depth > 1
+        ):
+            call.remaining_depth = depth.depth
         await self._refuse_rename(call)
         if report is not None:
             report.path = call.path.virtual
@@ -4118,6 +4140,56 @@ class Dispatcher:
             return mount.cache_manager
         return None
 
+    async def _admit_directory_depth(
+        self, call: _Call, mount: MountEntry
+    ) -> Callable[[], int] | None:
+        path = call.path.virtual
+        caller = call.caller
+        gate = caller.rule_gate or caller.gate
+        if (
+            mount.index.ttl <= 0
+            or caller.explaining is not None
+            or call.path.pattern is not None
+            or path != call.typed.virtual
+            or hidden_under(call.vis, path)
+            or (gate is not None and gate.scopes(path))
+        ):
+            return None
+        registry = self._namespace.registry
+        policies = registry.policies
+        generation = policies.generation
+        guarded = await policies.wants_for(
+            "pre_vfs", _session_id(caller), coded_only=gate is not None
+        ) or await policies.wants_for("post_vfs", _session_id(caller))
+        if any(event.is_set() for event in caller.aborts or ()):
+            raise MirageAbortError()
+        if guarded:
+            return None
+
+        def on_miss() -> int:
+            if any(event.is_set() for event in caller.aborts or ()):
+                raise MirageAbortError()
+            stage = caller.stage
+            links = self._namespace.symlink_targets()
+            below = path.rstrip("/") + "/"
+            if (
+                policies.generation != generation
+                or call.vis is not caller.visibility
+                or mount.retiring
+                or self._namespace.try_mount_for(path) is not mount
+                or (stage is not None and stage.open and stage.under(path))
+                or len(links) != len(self._namespace.nodes)
+                or any(under_path(link, path) for link in links)
+                or any(
+                    other is not mount and other.prefix.startswith(below)
+                    for other in registry.mounts()
+                )
+            ):
+                return 1
+            return call.remaining_depth
+
+        return on_miss
+
     async def _call(
         self,
         call: _Call,
@@ -4210,6 +4282,10 @@ class Dispatcher:
                     await self._reconciler.reconcile_read(
                         mount, call.path.virtual
                     )
+                if call.remaining_depth > 1:
+                    advice = await self._admit_directory_depth(call, mount)
+                    if advice is not None:
+                        kwargs = {**kwargs, "_read_depth": advice}
                 probed = _probed(call, mount)
                 result = (
                     probed

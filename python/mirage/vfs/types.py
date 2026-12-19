@@ -17,6 +17,26 @@ BatchStream = AsyncIterator[T] | Awaitable[AsyncIterator[T] | None] | None
 WriteResult = FileStat | None
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ReadDirOptions:
+    """Advisory options for a directory provider.
+
+    Providers may ignore these fields. New fields must default to existing
+    behavior and be safe for providers to ignore.
+
+    Args:
+        limit (int | None): entries the caller can use from this directory,
+            including any overflow sentinel. None means no cap was supplied.
+        remaining_depth (int): positive bound on useful levels below this
+            directory. Its immediate children are at one. At one, no
+            additional descendant fetch is requested. A provider may return
+            any subset of complete descendant listings as ``DirListing.seeds``.
+    """
+
+    limit: int | None = None
+    remaining_depth: int = 1
+
+
 @dataclass(frozen=True, slots=True)
 class FileSearchControls:
     """How to run the search and stream its results.

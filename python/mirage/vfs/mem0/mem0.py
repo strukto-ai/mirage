@@ -23,6 +23,7 @@ from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, SearchQuery, VFSName
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.mem0.config import Mem0Config
+from mirage.vfs.types import ReadDirOptions
 
 VFS_MD = """\
 ```text
@@ -47,9 +48,9 @@ class Mem0VFS(BaseVFS):
         self.accessor = Mem0Accessor(self.config)
 
     async def readdir(
-        self, path: PathSpec, limit: int | None = None
+        self, path: PathSpec, *, options: ReadDirOptions = ReadDirOptions()
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, limit=limit)
+        return await _readdir(self.accessor, path, limit=options.limit)
 
     async def read(
         self, path: PathSpec, entry: FileStat | None = None

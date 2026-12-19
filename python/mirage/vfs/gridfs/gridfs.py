@@ -37,6 +37,7 @@ from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.gridfs.config import GridFSConfig
+from mirage.vfs.types import ReadDirOptions
 
 
 class GridFSVFS(BaseVFS):
@@ -58,9 +59,9 @@ class GridFSVFS(BaseVFS):
         self.accessor = GridFSAccessor(self.config)
 
     async def readdir(
-        self, path: PathSpec, limit: int | None = None
+        self, path: PathSpec, *, options: ReadDirOptions = ReadDirOptions()
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, limit)
+        return await _readdir(self.accessor, path, options.limit)
 
     async def read(
         self, path: PathSpec, offset: int = 0, size: int | None = None

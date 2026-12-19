@@ -44,6 +44,7 @@ from mirage.types import (
     VFSName,
 )
 from mirage.vfs.base import BaseVFS
+from mirage.vfs.types import ReadDirOptions
 
 
 class OneDriveVFS(BaseVFS):
@@ -74,9 +75,9 @@ class OneDriveVFS(BaseVFS):
         self.accessor = OneDriveAccessor(self.config)
 
     async def readdir(
-        self, path: PathSpec, limit: int | None = None
+        self, path: PathSpec, *, options: ReadDirOptions = ReadDirOptions()
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, limit)
+        return await _readdir(self.accessor, path, options.limit)
 
     async def read(
         self,
