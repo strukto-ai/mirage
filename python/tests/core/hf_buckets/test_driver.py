@@ -94,16 +94,16 @@ async def test_list_children_maps_the_self_entry_to_a_marker(make_acc, bucket):
 
 
 @pytest.mark.asyncio
-async def test_list_subtree_of_a_file_stem_yields_only_itself(make_acc):
+async def test_list_subtree_of_a_prefix_naming_a_file_yields_nothing(make_acc):
     op = await _op(make_acc, {"a/b.txt": b"123", "a/b.txt.bak": b"x"})
-    got = [(t.key, t.size) async for t in DRIVER.list_subtree(op, "a/b.txt")]
-    assert got == [("a/b.txt", 3)]
+    got = [(t.key, t.size) async for t in DRIVER.list_subtree(op, "a/b.txt/")]
+    assert got == []
 
 
 @pytest.mark.asyncio
 async def test_list_subtree_does_not_match_sibling_name_prefixes(make_acc):
     op = await _op(make_acc, {"a/b/c.txt": b"12", "a/bc.txt": b"345"})
-    got = [(t.key, t.size) async for t in DRIVER.list_subtree(op, "a/b")]
+    got = [(t.key, t.size) async for t in DRIVER.list_subtree(op, "a/b/")]
     assert got == [("a/b/c.txt", 2)]
 
 
@@ -222,21 +222,15 @@ async def _dated(bucket) -> None:
     await bucket.run.answer_next("GET", TREE, 200, dated)
 
 
-# A listing's row carries the time its page dates it by. A file stem is
-# answered by opendal's stat, which reports no time for a bucket file
-# however the HEAD is dated (probed against the binding), so a stem's row
-# has none.
+# A listing's row carries the time its page dates it by.
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "path,modified",
-    [("data", WHEN), ("data", None), ("data/a.txt", None)],
-)
+@pytest.mark.parametrize("modified", [WHEN, None])
 async def test_recursive_rows_preserve_modification_time(
-    make_acc, bucket, path, modified
+    make_acc, bucket, modified
 ):
     op = await _op(make_acc, {"data/a.txt": b"old"})
     if modified is not None:
         await _dated(bucket)
-    rows = [row async for row in DRIVER.list_subtree(op, path)]
+    rows = [row async for row in DRIVER.list_subtree(op, "data/")]
     assert len(rows) == 1
     assert rows[0].modified == (modified.isoformat() if modified else "")

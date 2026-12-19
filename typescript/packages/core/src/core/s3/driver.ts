@@ -142,16 +142,11 @@ async function* listChildren(conn: S3Conn, pfx: string): AsyncIterable<ChildEntr
   }
 }
 
-async function* listSubtree(conn: S3Conn, stem: string): AsyncIterable<TreeEntry> {
-  // The prefix listing also matches sibling keys sharing the stem as a
-  // name prefix ("data-old" under stem "data"), so each key is checked
-  // against the exact stem or the slashed subtree.
-  const base = stem !== '' ? `${stem}/` : ''
-  for await (const page of listPages(conn, { Bucket: conn.config.bucket, Prefix: stem })) {
+async function* listSubtree(conn: S3Conn, pfx: string): AsyncIterable<TreeEntry> {
+  for await (const page of listPages(conn, { Bucket: conn.config.bucket, Prefix: pfx })) {
     for (const obj of page.Contents ?? []) {
       const okey = obj.Key
       if (okey === undefined) continue
-      if (!(okey === stem || okey.startsWith(base))) continue
       const etag = etagOf(obj)
       yield {
         key: okey,

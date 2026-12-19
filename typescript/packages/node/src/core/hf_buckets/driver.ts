@@ -90,24 +90,19 @@ async function* listChildren(conn: HfConn, pfx: string): AsyncIterable<ChildEntr
   }
 }
 
-async function* listSubtree(conn: HfConn, stem: string): AsyncIterable<TreeEntry> {
-  if (stem !== '') {
+async function* listSubtree(conn: HfConn, pfx: string): AsyncIterable<TreeEntry> {
+  if (pfx !== '') {
     let md: Metadata | null = null
     try {
-      md = await conn.op.stat(stem)
+      md = await conn.op.stat(rstripSlash(pfx))
     } catch (err) {
       if (!isNotFound(err)) throw err
     }
-    if (md !== null && !md.isDirectory()) {
-      // A repo cannot hold a file and a directory of the same name, so
-      // a stem that is a file has nothing under it.
-      const size = sizeOf(md)
-      const modified = md.lastModified ?? ''
-      yield size === null ? { key: stem, modified } : { key: stem, size, modified }
-      return
-    }
+    // A repo cannot hold a file and a directory of the same name, so a
+    // prefix naming a file has nothing under it.
+    if (md !== null && !md.isDirectory()) return
   }
-  const base = stem !== '' ? `${stem}/` : '/'
+  const base = pfx !== '' ? pfx : '/'
   let entries
   try {
     entries = await conn.op.list(base, { recursive: true })

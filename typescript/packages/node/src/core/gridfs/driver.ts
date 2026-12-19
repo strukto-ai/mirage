@@ -33,7 +33,6 @@ import { toIsoZ } from '@struktoai/mirage-core/utils/dates'
 import type { GridFSAccessor } from '../../accessor/gridfs.ts'
 import {
   bucket,
-  escapeRegex,
   fileById,
   filesColl,
   type GridFSFileDoc,
@@ -49,14 +48,6 @@ import { SCOPE_ERROR, TRASH_PREFIX } from './constants.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 
 const logger = getLogger('mirage.core.gridfs.driver')
-
-/** Match the file at `stem` plus everything beneath it. */
-function subtreeQuery(stem: string): Record<string, unknown> {
-  if (stem === '') return prefixQuery('')
-  return {
-    $or: [{ filename: stem }, { filename: { $regex: `^${escapeRegex(stem + '/')}` } }],
-  }
-}
 
 function keyPrefixOf(accessor: GridFSAccessor): string {
   return accessor.config.keyPrefix ?? ''
@@ -93,8 +84,8 @@ async function* listChildren(conn: GridFSAccessor, pfx: string): AsyncIterable<C
   }
 }
 
-async function* listSubtree(conn: GridFSAccessor, stem: string): AsyncIterable<TreeEntry> {
-  for await (const doc of iterLatest(conn, subtreeQuery(stem))) {
+async function* listSubtree(conn: GridFSAccessor, pfx: string): AsyncIterable<TreeEntry> {
+  for await (const doc of iterLatest(conn, prefixQuery(pfx))) {
     yield {
       key: doc.filename,
       size: doc.length,

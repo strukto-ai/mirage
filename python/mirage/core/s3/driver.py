@@ -146,18 +146,11 @@ async def _list_children(conn: S3Conn, pfx: str) -> AsyncIterator[ChildEntry]:
                 yield ChildEntry(key=obj["Key"], kind="marker")
 
 
-async def _list_subtree(conn: S3Conn, stem: str) -> AsyncIterator[TreeEntry]:
-    # The prefix listing also matches sibling keys sharing the stem as a
-    # name prefix ("data-old" under stem "data"), so each key is checked
-    # against the exact stem or the slashed subtree.
-    base = (stem + "/") if stem else ""
-    async for page in _list_pages(conn, stem):
+async def _list_subtree(conn: S3Conn, pfx: str) -> AsyncIterator[TreeEntry]:
+    async for page in _list_pages(conn, pfx):
         for obj in page.get("Contents") or []:
-            okey = obj["Key"]
-            if not (okey == stem or okey.startswith(base)):
-                continue
             yield TreeEntry(
-                key=okey,
+                key=obj["Key"],
                 size=obj.get("Size", 0),
                 modified=_iso_of(obj.get("LastModified")),
                 fingerprint=_etag_of(obj) or None,

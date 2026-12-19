@@ -13,10 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import logging
-import re
 from collections.abc import AsyncIterator
 from contextlib import aclosing, asynccontextmanager
-from typing import Any
 
 from bson import ObjectId
 from gridfs.errors import NoFile
@@ -50,22 +48,6 @@ from mirage.types import PathSpec
 from mirage.utils.dates import to_iso_z
 
 logger = logging.getLogger(__name__)
-
-
-def subtree_query(stem: str) -> dict[str, Any]:
-    """Match the file at ``stem`` plus everything beneath it.
-
-    Args:
-        stem (str): backend key with no trailing slash.
-    """
-    if not stem:
-        return prefix_query("")
-    return {
-        "$or": [
-            {"filename": stem},
-            {"filename": {"$regex": "^" + re.escape(stem + "/")}},
-        ]
-    }
 
 
 def _key_prefix_of(accessor: GridFSAccessor) -> str:
@@ -106,9 +88,9 @@ async def _list_children(
 
 
 async def _list_subtree(
-    conn: GridFSAccessor, stem: str
+    conn: GridFSAccessor, pfx: str
 ) -> AsyncIterator[TreeEntry]:
-    async for doc in iter_latest(conn, subtree_query(stem)):
+    async for doc in iter_latest(conn, prefix_query(pfx)):
         upload = doc.get("uploadDate")
         yield TreeEntry(
             key=doc["filename"],
