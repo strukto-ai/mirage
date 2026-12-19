@@ -30,7 +30,7 @@ TypeScript: `readMany(paths, { firstLines, lastLines })`.
 | --- | --- |
 | A file | `yield FileRead(path, data, stat)` |
 | Known to be missing | `yield MissingPathError(path)` |
-| A folder, or you're unsure | Skip it. Mirage calls `read` or `stat` for it. |
+| A folder, or you're unsure | Skip it. Mirage calls `stat` for every path you skip, all at once, then `read` for any file it finds. |
 | Any path, when you can't batch this call | `return` before the first `yield` |
 
 - `stat` describes the whole file, even when `data` is only some lines.
