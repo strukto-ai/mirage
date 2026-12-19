@@ -1556,6 +1556,19 @@ async function sayWhereStuck(ws: Workspace, where: string, ended: AbortSignal): 
   await printStdinHolders(ended)
 }
 
+// Whether each call is spelled as its expected one, a `?` there standing for
+// any one character, as in a name a command draws (zip's `ziXXXXXX`).
+function callsMatch(actual: readonly string[], expected: readonly string[]): boolean {
+  return (
+    actual.length === expected.length &&
+    actual.every(
+      (call, at) =>
+        call.length === expected[at]!.length &&
+        [...call].every((char, i) => expected[at]![i] === '?' || expected[at]![i] === char),
+    )
+  )
+}
+
 async function runStep(
   ws: Workspace,
   caseId: string,
@@ -1600,7 +1613,7 @@ async function runStep(
   }
   if (step.expect?.native_calls !== undefined) {
     const actual = nativeBefore.flatMap(({ log, offset }) => log.slice(offset))
-    if (JSON.stringify(actual) !== JSON.stringify(step.expect.native_calls))
+    if (!callsMatch(actual, step.expect.native_calls))
       problems.push(
         `${caseId} ${label}: native calls ${JSON.stringify(actual)}, expected ${JSON.stringify(step.expect.native_calls)}`,
       )

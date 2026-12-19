@@ -379,6 +379,7 @@ impl Host {
                 self.mtimes.insert(path, mtime);
                 (json!({}), Vec::new())
             }
+            "scratch" => (json!({}), Vec::new()),
             "unlink" => {
                 let path = text(&request["path"]);
                 if self.links.remove(&path).is_some() || self.files.remove(&path).is_some() {

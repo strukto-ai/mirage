@@ -626,7 +626,8 @@
               "stat /db/dir/sub",
               "stat /db/dir/sub/b.txt",
               "stat /db/dir/sub/c.log",
-              "stat /db/notes.zip"
+              "stat /db/notes.zip",
+              "stat /db/zi??????"
             ],
             "backend_reads": {"/db/dir/a.txt": 1, "/db/dir/sub/b.txt": 1, "/db/dir/sub/c.log": 0, "/db/notes.zip": 1},
             "backend_counts": {"read_tree": 1, "tree_entries": 4, "readdir": 0, "read": 3}
