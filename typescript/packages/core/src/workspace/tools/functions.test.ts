@@ -31,7 +31,7 @@ import '../../clis/slack.ts'
 import '../../clis/trello.ts'
 import '../../clis/tvly.ts'
 import { NOOPAccessor } from '../../accessor/base.ts'
-import { isRecord } from '../../utils/records.ts'
+import { isRecord, records } from '../../utils/records.ts'
 import { TOOLS, bearerConfig, servedMcp } from '../../../tests/fixtures/mcp_server.ts'
 import { SPEC as OPENAPI_SPEC, servedOpenapi } from '../../../tests/fixtures/openapi_server.ts'
 import { functionsCli } from '../../commands/cli/functions/build.ts'
@@ -62,6 +62,7 @@ import {
   functionsOf,
   installedFunctions,
 } from './functions.ts'
+import { definitions, listing } from './search.ts'
 import type { CLIInstall, CLIShell } from './types.ts'
 
 const ENC = new TextEncoder()
@@ -202,7 +203,7 @@ describe('functionsOf', () => {
       annotations,
       description: 'List items.',
       inputSchema: { type: 'object' },
-      definition: { outputSchema },
+      definition: { outputSchema, annotations },
     }))
     const remote = installOf('server', buildCli({ title: 'Items', tools }))
     const table = installedFunctions(
@@ -220,6 +221,21 @@ describe('functionsOf', () => {
     expect(table.get('mcp__pager__list')?.owner).toBe(pager.activity)
     expect(table.get('inspect_items')?.kind).toBe('mcp')
     expect(table.get('inspect_items')?.owner).toBe(remote.activity)
+    const entries = new Map(records(listing(table)).map((row) => [row.name, row]))
+    expect(entries.get('mcp__pager__list')).toMatchObject({
+      outputSchema,
+      annotations: { readOnlyHint: true },
+    })
+    for (const name of ['mcp__pager__ack', 'mcp__pager__raw']) {
+      expect(entries.get(name)).toMatchObject({
+        outputSchema,
+        annotations: { readOnlyHint: false },
+      })
+    }
+    expect(entries.get('ambiguous')?.annotations).toEqual({
+      readOnlyHint: true,
+      destructiveHint: true,
+    })
   })
 
   it('names a CLI function after its install and verbs and keeps the MCP tool name', () => {
@@ -1319,6 +1335,61 @@ describe('callFunction', () => {
     (exitCode: number, out: string, err: string): CLIShell =>
     () =>
       Promise.resolve(new IOResult({ exitCode, stdout: ENC.encode(out), stderr: ENC.encode(err) }))
+
+  it('preserves scalar MCP results and rejects invalid declared JSON', () => {
+    if (ack === undefined) throw new Error('no function')
+    const count = ack.withRegistration({ outputSchema: { type: 'integer' } })
+    expect(count.mcpResult('0', false).structuredContent).toEqual({ result: 0 })
+    const detail = ack.withRegistration({ outputSchema: { type: 'object' } })
+    for (const text of ['invalid', '[]', '['.repeat(110) + ']'.repeat(110)]) {
+      const result = detail.mcpResult(text, false)
+      expect(result.isError).toBe(true)
+      expect(result).not.toHaveProperty('structuredContent')
+    }
+    expect(detail.mcpResult('{}', true)).not.toHaveProperty('structuredContent')
+  })
+
+  it('describes the structured OpenAPI result in tool search', async () => {
+    const rows = { type: 'array', items: { type: 'integer' } }
+    const page = { type: 'object', properties: { items: rows } }
+    const spec = structuredClone(OPENAPI_SPEC)
+    for (const [path, schema] of [
+      ['/items', rows],
+      ['/pages', page],
+    ] as const) {
+      Object.assign(spec.paths[path].get, {
+        responses: { '200': { content: { 'application/json': { schema } } } },
+      })
+    }
+    const cli = openapiCliOf(buildSource(spec))
+    const table = installedFunctions(new Map([['items', installOf('items', cli)]]))
+    const items = table.get('mcp__items__list_items')
+    const pages = table.get('mcp__items__list_pages')
+    if (!items || !pages) throw new Error('missing OpenAPI operation')
+    const wrapped = { type: 'object', properties: { result: rows }, required: ['result'] }
+    for (const [fn, outputSchema] of [
+      [pages, page],
+      [items, wrapped],
+    ] as const) {
+      expect(definitions(table, { query: fn.name })).toEqual({
+        tools: [
+          {
+            name: fn.name,
+            description: fn.description,
+            inputSchema: fn.inputSchema,
+            outputSchema,
+            annotations: { readOnlyHint: true },
+          },
+        ],
+      })
+    }
+    const shell = shellOf(0, '[1,2]\n', '')
+    expect(await callFunction(items, {}, shell, 'codex')).toMatchObject({
+      isError: false,
+      structuredContent: { result: [1, 2] },
+    })
+    expect(await callFunction(items, {}, shell, 'claude_code')).toEqual([1, 2])
+  })
 
   it('still enforces uniqueItems on OpenAPI operations', async () => {
     const spec = structuredClone(OPENAPI_SPEC)

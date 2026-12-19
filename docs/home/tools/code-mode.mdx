@@ -174,6 +174,17 @@ The top-level `code_mode` setting in `workspace.yaml` picks the shape.
 | Failure | `isError: true` with the error in `content` | Python raises `RuntimeError`. JavaScript throws `McpToolError`. |
 | JavaScript output | `text(value)` prints, `exit()` stops early | The last expression and anything `log(...)` prints |
 
+Generated CLI and OpenAPI tools include `outputSchema` in their MCP
+definitions when the handler declares a JSON result or the API describes
+one unambiguous JSON success response. A tool gets `readOnlyHint: true`
+only when every invocation is read-only.
+
+MCP and `codex` keep the original text in `content`. For an object schema,
+read the object directly from `structuredContent`. For other declared
+schemas, read `structuredContent.result`. For example, a tool returning
+`[10, 15]` with an array schema gives you `{"result": [10, 15]}` in
+`structuredContent`.
+
 ## Keep a value for a later program
 
 Each program starts with fresh variables, so it imports `asyncio` and

@@ -159,9 +159,28 @@ class ToolFunction:
 
     @property
     def definition(self) -> dict[str, JsonValue] | None:
-        """Preserve the provider's original tool metadata through discovery."""
+        """The MCP definition for discovery, preserving native provider metadata."""
         if self.tool is None:
-            return None
+            if not self.read_only and self.output_schema is None:
+                return None
+            entry: dict[str, JsonValue] = {
+                "name": self.name,
+                "description": self.description,
+                "inputSchema": dict(self.input_schema),
+                "annotations": {"readOnlyHint": self.read_only},
+            }
+            if self.output_schema is not None:
+                schema = dict(self.output_schema)
+                entry["outputSchema"] = (
+                    schema
+                    if schema.get("type") == "object"
+                    else {
+                        "type": "object",
+                        "properties": {"result": schema},
+                        "required": ["result"],
+                    }
+                )
+            return entry
         return {
             **(
                 self.tool.definition
@@ -173,6 +192,34 @@ class ToolFunction:
             ),
             "name": self.name,
         }
+
+    def mcp_result(self, text: str, failed: bool) -> dict[str, JsonValue]:
+        """Render a generated call for MCP or Code Mode.
+
+        Args:
+            text (str): the command's original output.
+            failed (bool): whether the command failed.
+        """
+        result: dict[str, JsonValue] = {
+            "content": [{"type": "text", "text": text}],
+            "isError": failed,
+        }
+        if failed:
+            return result
+        schema = self.output_schema
+        try:
+            value = _parsed(text, strict=schema is not None)
+        except ValueError:
+            logger.debug("a tool returned invalid or deeply nested JSON")
+            result["isError"] = True
+            return result
+        if schema is not None and schema.get("type") != "object":
+            result["structuredContent"] = {"result": value}
+        elif isinstance(value, dict):
+            result["structuredContent"] = value
+        elif schema is not None:
+            result["isError"] = True
+        return result
 
     def line(self, arguments: Mapping[str, JsonValue]) -> str:
         """The shell line a call with ``arguments`` runs.
@@ -873,25 +920,30 @@ def python_functions(
 _MAX_DEPTH = 100
 
 
-def _parsed(text: str) -> JsonValue:
+def _parsed(text: str, *, strict: bool = False) -> JsonValue:
     """``text`` read as the JSON it holds, else ``text`` itself. A reply
     nesting deeper than ``_MAX_DEPTH`` levels stays text: a runtime's
     bridge encodes a value a frame or more a level, and text crosses any.
 
     Args:
         text (str): what a function's line printed.
+        strict (bool): require a JSON value for a declared result schema.
     """
-    if text.lstrip(" \t\n\r")[:1] not in ("{", "["):
+    if not strict and text.lstrip(" \t\n\r")[:1] not in ("{", "["):
         return text
     try:
         value: JsonValue = json.loads(text, parse_constant=_no_constant)
     except (ValueError, RecursionError) as error:
+        if strict:
+            raise ValueError("invalid JSON result") from error
         logger.debug(
             "a function answered text that opens like JSON and is not: %s",
             error,
         )
         return text
     if _deeper(value, _MAX_DEPTH):
+        if strict:
+            raise ValueError("JSON result too deep")
         logger.debug(
             "a function answered JSON nested past %d levels", _MAX_DEPTH
         )
@@ -939,8 +991,9 @@ async def call_function(
     raises its error text. ``codex`` answers an MCP result,
     ``{"content": [{"type": "text", "text": ...}], "isError": ...}``, for
     a line that fails too; a line that succeeds printing a JSON object,
-    such as an API's reply, also answers it as ``structuredContent``, as
-    an MCP server sends a structured result.
+    such as an API's reply, also answers it as ``structuredContent``.
+    MCP requires an object, so other declared JSON results go under
+    ``structuredContent.result``.
 
     Args:
         function (ToolFunction): the function.
@@ -953,14 +1006,7 @@ async def call_function(
     """
     text, failed = await invoke_function(function, arguments, shell)
     if mode == "codex":
-        result: dict[str, JsonValue] = {
-            "content": [{"type": "text", "text": text}],
-            "isError": failed,
-        }
-        structured = None if failed else _parsed(text)
-        if isinstance(structured, dict):
-            result["structuredContent"] = structured
-        return result
+        return function.mcp_result(text, failed)
     if failed:
         raise FunctionError(function.name, text)
     return _parsed(text)

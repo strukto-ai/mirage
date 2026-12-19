@@ -5,12 +5,24 @@ import pytest
 from mcp import Client
 from mcp.server.subscriptions import ToolsListChanged
 from mcp.shared.exceptions import MCPError
-from mcp.types import INVALID_PARAMS, CallToolResult, Tool
+from mcp.types import INVALID_PARAMS, CallToolResult, TextContent, Tool
 
-from mirage import RAMVFS, MountMode, Workspace, functions_cli
+from mirage import (
+    CLI,
+    RAMVFS,
+    CLIHandler,
+    CommandSpec,
+    IOResult,
+    MountMode,
+    Workspace,
+    functions_cli,
+)
+from mirage.accessor.base import NOOPAccessor
+from mirage.commands.config import Context
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.server.mcp.server import MirageMcpServer
 from mirage.server.vfs_calls import VFS_CALLS
+from mirage.types import JsonValue, PathSpec
 from mirage.workspace.tools.constants import MCP_TOOL_NAMES
 from mirage.workspace.tools.tool_operations import MCPTool, ToolResult
 
@@ -435,6 +447,57 @@ def cancel():
                 await client.call_tool("mcp__orders__quote", {"weight": 2})
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_mcp_lists_cli_result_schema_and_returns_structured_content(
+    workspace: Workspace,
+) -> None:
+    schema: dict[str, JsonValue] = {
+        "type": "object",
+        "properties": {"id": {"type": "integer"}},
+    }
+    reply = '{"id": 42}'
+
+    async def order(
+        _accessor: NOOPAccessor,
+        _paths: list[PathSpec],
+        _texts: list[str],
+        _ctx: Context,
+    ) -> tuple[bytes, IOResult]:
+        return reply.encode(), IOResult()
+
+    cli = CLI(
+        spec=CommandSpec(
+            name="orders",
+            subcommands=(CommandSpec(name="get"), CommandSpec(name="create")),
+        ),
+        handlers={
+            "get": CLIHandler(fn=order, output_schema=schema),
+            "create": CLIHandler(fn=order, write=True, output_schema=schema),
+        },
+    )
+    workspace.register_cli("orders", cli, mcp=True)
+    server = MirageMcpServer(workspace)
+    try:
+        async with Client(server.server) as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            get = tools["mcp__orders__get"]
+            assert get.output_schema == schema
+            assert get.annotations is not None
+            assert get.annotations.read_only_hint is True
+            create = tools["mcp__orders__create"]
+            assert create.output_schema == schema
+            assert not (
+                create.annotations and create.annotations.read_only_hint
+            )
+            result = await client.call_tool(get.name, {})
+            assert not result.is_error
+            assert isinstance(result.content[0], TextContent)
+            assert result.content[0].text == reply
+            assert result.structured_content == {"id": 42}
+    finally:
+        await workspace.close()
 
 
 @pytest.mark.asyncio

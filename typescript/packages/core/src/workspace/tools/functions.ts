@@ -159,7 +159,23 @@ export class ToolFunction {
   }
 
   get definition(): Readonly<Record<string, JsonValue>> | undefined {
-    if (!this.tool) return undefined
+    if (!this.tool) {
+      const schema = this.outputSchema
+      if (!this.readOnly && schema === null) return undefined
+      const entry: Record<string, JsonValue> = {
+        name: this.name,
+        description: this.description,
+        inputSchema: this.inputSchema,
+        annotations: { readOnlyHint: this.readOnly },
+      }
+      if (schema !== null) {
+        entry.outputSchema =
+          schema.type === 'object'
+            ? schema
+            : { type: 'object', properties: { result: schema }, required: ['result'] }
+      }
+      return entry
+    }
     return {
       ...(this.tool.definition ?? {
         description: this.description,
@@ -168,6 +184,26 @@ export class ToolFunction {
       }),
       name: this.name,
     }
+  }
+
+  /** Render a generated call for MCP or Code Mode. */
+  mcpResult(text: string, failed: boolean): Record<string, JsonValue> {
+    const result: Record<string, JsonValue> = { content: [{ type: 'text', text }], isError: failed }
+    if (failed) return result
+    const schema = this.outputSchema
+    let value: JsonValue
+    try {
+      value = parsed(text, schema !== null)
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+      logger.debug?.('a tool returned invalid or deeply nested JSON')
+      result.isError = true
+      return result
+    }
+    if (schema !== null && schema.type !== 'object') result.structuredContent = { result: value }
+    else if (isRecord(value)) result.structuredContent = value
+    else if (schema !== null) result.isError = true
+    return result
   }
 
   /** The shell line a call with `given` runs; throws for an argument the subcommand cannot take. */
@@ -758,17 +794,19 @@ const MAX_DEPTH = 100
  * deeper than MAX_DEPTH levels stays text: a runtime's bridge encodes a value
  * a frame or more a level, and text crosses any.
  */
-function parsed(text: string): JsonValue {
+function parsed(text: string, strict = false): JsonValue {
   const start = text.replace(/^[ \t\n\r]+/, '')
-  if (!start.startsWith('{') && !start.startsWith('[')) return text
+  if (!strict && !start.startsWith('{') && !start.startsWith('[')) return text
   let value: JsonValue
   try {
     value = JSON.parse(text) as JsonValue
   } catch (error) {
+    if (strict) throw error
     logger.debug?.('a function answered text that opens like JSON and is not', error)
     return text
   }
   if (deeper(value, MAX_DEPTH)) {
+    if (strict) throw new SyntaxError('JSON result too deep')
     logger.debug?.(`a function answered JSON nested past ${String(MAX_DEPTH)} levels`)
     return text
   }
@@ -798,8 +836,8 @@ function deeper(value: JsonValue, limit: number): boolean {
  * error text (`FunctionError`). `codex` answers an MCP result,
  * `{content: [{type: 'text', text}], isError}`, for a line that fails too; a
  * line that succeeds printing a JSON object, such as an API's reply, also
- * answers it as `structuredContent`, as an MCP server sends a structured
- * result. Mirrors Python's `call_function`.
+ * answers it as `structuredContent`. MCP requires an object, so other
+ * declared JSON results go under `structuredContent.result`.
  */
 export async function callFunction(
   one: ToolFunction,
@@ -809,12 +847,7 @@ export async function callFunction(
   signal?: AbortSignal,
 ): Promise<JsonValue> {
   const [text, failed] = await invokeFunction(one, given, (line, call) => shell(line, call, signal))
-  if (mode === 'codex') {
-    const structured = failed ? null : parsed(text)
-    return isRecord(structured)
-      ? { content: [{ type: 'text', text }], isError: failed, structuredContent: structured }
-      : { content: [{ type: 'text', text }], isError: failed }
-  }
+  if (mode === 'codex') return one.mcpResult(text, failed)
   if (failed) throw new FunctionError(one.name, text)
   return parsed(text)
 }

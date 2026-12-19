@@ -373,7 +373,9 @@ export class MirageToolOperations {
           ...(cliCall ? { cliCall } : {}),
         }),
     )
-    return failed ? errorResult(text) : textResult(text)
+    if (current.outputSchema === null) return failed ? errorResult(text) : textResult(text)
+    const mcp = current.mcpResult(text, failed)
+    return { ...(mcp.isError === true ? errorResult(text) : textResult(text)), mcp }
   }
 
   /** List visible installed sources, one per source. */

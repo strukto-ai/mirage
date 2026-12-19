@@ -60,6 +60,7 @@ from mirage.workspace.tools.functions import (
     functions_of,
     installed_functions,
 )
+from mirage.workspace.tools.search import definitions, listing
 from mirage.workspace.tools.types import CLIInstall, CLIInvocation, CLIShell
 from tests.fixtures.mcp_server import TOOLS, served_mcp
 from tests.fixtures.openapi_server import SPEC as OPENAPI_SPEC
@@ -209,7 +210,10 @@ def test_registered_result_schemas_keep_static_effects_and_identity() -> None:
             description="List items.",
             input_schema={"type": "object"},
             annotations=annotations,
-            definition={"outputSchema": schema},
+            definition={
+                "outputSchema": schema,
+                "annotations": dict(annotations),
+            },
         )
         for name, annotations in (
             ("inspect_items", {"readOnlyHint": True}),
@@ -228,6 +232,20 @@ def test_registered_result_schemas_keep_static_effects_and_identity() -> None:
     assert table["mcp__pager__list"].owner is pager.activity
     assert table["inspect_items"].kind == "mcp"
     assert table["inspect_items"].owner is remote.activity
+    entries = {
+        str(row["name"]): row
+        for row in listing(table)
+        if isinstance(row, dict)
+    }
+    assert entries["mcp__pager__list"]["outputSchema"] == schema
+    assert entries["mcp__pager__list"]["annotations"] == {"readOnlyHint": True}
+    for name in ("mcp__pager__ack", "mcp__pager__raw"):
+        assert entries[name]["outputSchema"] == schema
+        assert entries[name]["annotations"] == {"readOnlyHint": False}
+    assert entries["ambiguous"]["annotations"] == {
+        "readOnlyHint": True,
+        "destructiveHint": True,
+    }
 
 
 def test_a_specs_options_and_operands_are_one_objects_properties() -> None:
@@ -1488,6 +1506,58 @@ def _shell_of(exit_code: int, out: str, err: str) -> CLIShell:
 
 
 GIVEN = {"incident_id": "INC-1", "by": "sam"}
+
+
+def test_declared_mcp_results_preserve_scalars_and_reject_invalid_json() -> (
+    None
+):
+    ack = functions_of(CLIInstall("pager", PAGER))[0]
+    count = replace(ack, output_schema={"type": "integer"})
+    assert count.mcp_result("0", False)["structuredContent"] == {"result": 0}
+    detail = replace(ack, output_schema={"type": "object"})
+    for text in ("invalid", "[]", "[" * 110 + "]" * 110):
+        result = detail.mcp_result(text, False)
+        assert result["isError"] is True
+        assert "structuredContent" not in result
+    assert "structuredContent" not in detail.mcp_result("{}", True)
+
+
+@pytest.mark.asyncio
+async def test_openapi_search_describes_the_structured_result() -> None:
+    rows = {"type": "array", "items": {"type": "integer"}}
+    page = {"type": "object", "properties": {"items": rows}}
+    spec = copy.deepcopy(OPENAPI_SPEC)
+    for path, schema in (("/items", rows), ("/pages", page)):
+        spec["paths"][path]["get"]["responses"] = {
+            "200": {"content": {"application/json": {"schema": schema}}}
+        }
+    cli = openapi_cli_of(build_source(spec))
+    table = installed_functions({"items": CLIInstall("items", cli)})
+    items = table["mcp__items__list_items"]
+    pages = table["mcp__items__list_pages"]
+    wrapped = {
+        "type": "object",
+        "properties": {"result": rows},
+        "required": ["result"],
+    }
+    for fn, output in ((pages, page), (items, wrapped)):
+        assert definitions(table, {"query": fn.name}) == {
+            "tools": [
+                {
+                    "name": fn.name,
+                    "description": fn.description,
+                    "inputSchema": fn.input_schema,
+                    "outputSchema": output,
+                    "annotations": {"readOnlyHint": True},
+                }
+            ]
+        }
+    shell = _shell_of(0, "[1,2]\n", "")
+    result = await call_function(items, {}, shell, "codex")
+    assert isinstance(result, dict)
+    assert result["isError"] is False
+    assert result["structuredContent"] == {"result": [1, 2]}
+    assert await call_function(items, {}, shell, "claude_code") == [1, 2]
 
 
 @pytest.mark.asyncio
