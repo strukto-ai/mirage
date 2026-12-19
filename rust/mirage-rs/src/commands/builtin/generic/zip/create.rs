@@ -938,6 +938,8 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
         Some(_) => None,
         None => {
             let temp = temp_beside(&host, &config.output, config.seed).await;
+            let scratch = Request::Scratch { path: temp.clone() };
+            host.ask(scratch).await;
             let open = Request::Write {
                 path: temp.clone(),
                 mode: WriteMode::Create,

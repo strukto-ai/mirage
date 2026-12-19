@@ -1617,6 +1617,22 @@ async def _say_where_stuck(ws: Workspace, where: str) -> None:
     await _print_stdin_holders(err)
 
 
+def _calls_match(actual: list[str], expected: list[str]) -> bool:
+    """Whether each call is spelled as its expected one, a ``?`` there
+    standing for any one character, as in a name a command draws (zip's
+    ``ziXXXXXX``).
+
+    Args:
+        actual (list[str]): the calls made.
+        expected (list[str]): the calls the step expects.
+    """
+    return len(actual) == len(expected) and all(
+        len(call) == len(want)
+        and all(w in ("?", c) for c, w in zip(call, want, strict=True))
+        for call, want in zip(actual, expected, strict=True)
+    )
+
+
 async def _run_step(
     ws: Workspace,
     case_id: str,
@@ -1657,7 +1673,7 @@ async def _run_step(
         actual = [
             call for log, offset in native_before for call in log[offset:]
         ]
-        if actual != native_expected:
+        if not _calls_match(actual, native_expected):
             problems.append(
                 f"{case_id} {label}: native calls {actual!r}, "
                 f"expected {native_expected!r}"

@@ -1,10 +1,38 @@
 import { expect, it } from 'vitest'
-import { MountMode } from '../../../types.ts'
+import type { ByteSource } from '../../../io/types.ts'
+import { MountMode, type PathSpec } from '../../../types.ts'
+import type { Handed } from '../../../vfs/types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { FaultRAM } from '../../../test-utils.ts'
 
 const DEC = new TextDecoder()
+const ENC = new TextEncoder()
+
+// A RAM mount whose read of `stall` hands out a byte, then waits until the
+// read is withdrawn, as a slow store holds a read open.
+class Stalled extends RAMVFS {
+  override read(
+    path: PathSpec,
+    handed?: Handed,
+    offset = 0,
+    size: number | null = null,
+    signal?: AbortSignal,
+  ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
+    if (path.virtual.endsWith('/stall')) return held(signal)
+    return super.read(path, handed, offset, size, signal)
+  }
+}
+
+async function* held(signal?: AbortSignal): AsyncIterable<Uint8Array> {
+  yield ENC.encode('x')
+  await new Promise<void>((resolve) => signal?.addEventListener('abort', () => resolve()))
+}
+
+// Poll until `done` holds, a bounded wait on the store rather than a sleep.
+async function until(done: () => boolean): Promise<void> {
+  for (let at = 0; at < 1000 && !done(); at++) await new Promise((r) => setTimeout(r, 10))
+}
 
 async function shell(line: string): Promise<[number, string, string]> {
   const ws = new Workspace({ '/data/': new RAMVFS() }, { mode: MountMode.WRITE })
@@ -257,6 +285,29 @@ it.each([
       stderr,
       status,
     ])
+  } finally {
+    await ws.close()
+  }
+})
+
+it('leaves no temporary file when a zip is aborted partway', async () => {
+  const vfs = new Stalled()
+  vfs.loadState({
+    type: 'ram',
+    files: { '/a': ENC.encode('alpha'), '/stall': ENC.encode('slow') },
+    dirs: ['/'],
+  })
+  const names = (): string[] => Object.keys(vfs.getState().files ?? {}).sort()
+  const ws = new Workspace({ '/data/': vfs }, { mode: MountMode.WRITE })
+  try {
+    const abort = new AbortController()
+    const run = ws.shell('zip -q /data/z.zip /data/a /data/stall', { signal: abort.signal })
+    await until(() => names().length === 3)
+    expect(names()[2]).toMatch(/^\/zi/)
+    abort.abort()
+    await Promise.resolve(run).catch(() => undefined)
+    await until(() => names().length === 2)
+    expect(names()).toEqual(['/a', '/stall'])
   } finally {
     await ws.close()
   }

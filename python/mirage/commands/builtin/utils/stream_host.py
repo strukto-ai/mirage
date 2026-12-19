@@ -34,7 +34,7 @@ from mirage.commands.builtin.utils.stream import (
     stdin_unopened,
 )
 from mirage.commands.quote import quote_text
-from mirage.context.session_context import current_caller
+from mirage.context.session_context import current_caller, run_landing
 from mirage.errors.classify import classify
 from mirage.errors.constants import FS_ERRORS, WALK_ERRORS
 from mirage.errors.fs import (
@@ -195,6 +195,9 @@ class StreamHost:
         self.named: dict[int, PathSpec] = {}
         self.spools: dict[int, ByteSpool] = {}
         self.outputs: dict[str, ByteWriter] = {}
+        # Files the stream writes and moves or removes before it ends,
+        # removed at close when it ends first.
+        self.scratch: set[str] = set()
         self.errors = ByteSpool()
 
     async def stdin_view(
@@ -330,7 +333,12 @@ class StreamHost:
             return Served({})
         if op == "write":
             return await self._write(request, data)
+        if op == "scratch":
+            self.scratch.add(str(request["path"]))
+            return Served({})
         if op in ("unlink", "mkdir", "stat", "rmdir"):
+            if op == "unlink":
+                self.scratch.discard(str(request["path"]))
             return await self._path_op(op, str(request["path"]))
         if op == "chmod":
             mode = int(str(request["mode"]))
@@ -560,6 +568,17 @@ class StreamHost:
             return Served(_failure(exc))
         return Served({})
 
+    async def _remove(self, name: str) -> None:
+        """Remove a scratch file the stream left, as a landing, which goes
+        however the run ended; one already gone is left alone."""
+        if self.dispatch is None:
+            return
+        path = PathSpec.from_str_path(text_view(name), cwd=self.cwd.virtual)
+        try:
+            await run_landing(self.dispatch("unlink", path))
+        except WALK_ERRORS as exc:
+            logger.debug("scratch file %s not removed: %s", path.virtual, exc)
+
     async def _path_op(self, op: str, name: str) -> Served:
         """Unlink, make (one level) or stat a path; a stat answers what
         stands there, ``dir`` or ``file``, with its permission bits, its
@@ -660,6 +679,7 @@ class StreamHost:
         try:
             if op == "rename":
                 await self.dispatch("rename", src, dst=dst)
+                self.scratch.discard(source)
             else:
                 await self._keep(src, dst)
         except WALK_ERRORS as exc:
@@ -836,11 +856,17 @@ class StreamHost:
         return Served(reply, output=stdout)
 
     async def close(self) -> None:
-        """Let go of every input, spool and uncommitted write."""
+        """Let go of every input, spool and uncommitted write, and remove
+        every scratch file the stream left, as a run cancelled or failed
+        partway leaves them."""
         writers = list(self.outputs.values())
         self.outputs.clear()
         for writer in writers:
             await writer.abort()
+        scratch = sorted(self.scratch)
+        self.scratch.clear()
+        for name in scratch:
+            await self._remove(name)
         inputs = list(self.inputs.values())
         self.inputs.clear()
         for source in inputs:

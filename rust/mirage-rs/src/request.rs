@@ -102,6 +102,11 @@ pub(crate) enum Request {
     Unlink {
         path: Vec<u8>,
     },
+    /// A file the run writes and moves or removes before it ends, which
+    /// the host removes when the run ends first, cancelled or failed.
+    Scratch {
+        path: Vec<u8>,
+    },
     /// What stands at a path: a directory, a file, a link that leads to
     /// nothing found, or nothing.
     Stat {
@@ -348,6 +353,10 @@ impl Request {
             }
             Request::Unlink { path } => {
                 put("op", "unlink".into());
+                put("path", latin1(path));
+            }
+            Request::Scratch { path } => {
+                put("op", "scratch".into());
                 put("path", latin1(path));
             }
             Request::Stat { path } => {

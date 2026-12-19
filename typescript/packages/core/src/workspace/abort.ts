@@ -19,6 +19,7 @@ import { makeAbortError } from '../utils/abort.ts'
 import {
   type CallerDispatchFn,
   currentCaller,
+  inLanding,
   lineFrames,
   bindCaller,
 } from '../context/session_context.ts'
@@ -127,7 +128,9 @@ export function guardDispatch(
       }
       throw makeAbortError(fired)
     }
-    if (signal?.aborted === true) return refuse(signal)
+    // A landing answers to no abort, as Python's dispatcher checks.
+    const stopped = (): boolean => signal?.aborted === true && !inLanding()
+    if (stopped()) return refuse(signal as AbortSignal)
     if (together === null) {
       together = budget.run()
       queueMicrotask(() => {
@@ -137,7 +140,7 @@ export function guardDispatch(
     const pending = together
     if (pending === undefined) return dispatch(op, path, args, kwargs, report, caller)
     return pending.then(() => {
-      if (signal?.aborted === true) return refuse(signal)
+      if (stopped()) return refuse(signal as AbortSignal)
       return dispatch(op, path, args, kwargs, report, caller)
     })
   }

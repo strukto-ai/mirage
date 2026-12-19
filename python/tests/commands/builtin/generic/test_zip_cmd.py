@@ -1,12 +1,36 @@
+import asyncio
 import io
 import zipfile
+from collections.abc import AsyncIterator, Awaitable
 
 import pytest
 
-from mirage.types import MountMode
+from mirage.io.types import ByteSource
+from mirage.types import MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from tests.fixtures.fault_ram import FaultRAM
+
+
+class _Stalled(RAMVFS):
+    """A RAM mount whose read of ``stall`` hands out a byte, then waits
+    for ever, as a slow store holds a read open."""
+
+    def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> Awaitable[ByteSource] | AsyncIterator[bytes]:
+        if path.virtual.endswith("/stall"):
+            return _held()
+        return super().read(path, offset, size)
+
+
+async def _held() -> AsyncIterator[bytes]:
+    yield b"x"
+    await asyncio.Event().wait()
+
+
+def _names(vfs: RAMVFS) -> list[str]:
+    return sorted(vfs.get_state()["files"])
 
 
 async def _zip(
@@ -517,5 +541,28 @@ async def test_zip_refusals_answer_as_gnu_does(
             await io.stderr_str(),
             io.exit_code,
         ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_zip_cancelled_partway_leaves_no_temporary_file() -> None:
+    vfs = _Stalled()
+    vfs.load_state(
+        {"files": {"/a": b"alpha", "/stall": b"slow"}, "dirs": ["/"]}
+    )
+    ws = Workspace({"/data/": vfs}, mode=MountMode.WRITE)
+    try:
+        run = asyncio.create_task(
+            ws.shell("zip -q /data/z.zip /data/a /data/stall")
+        )
+        async with asyncio.timeout(10):
+            while len(_names(vfs)) < 3:
+                await asyncio.sleep(0.01)
+        assert _names(vfs)[2].startswith("/zi")
+        run.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await run
+        assert _names(vfs) == ["/a", "/stall"]
     finally:
         await ws.close()

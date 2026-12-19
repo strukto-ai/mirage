@@ -22,7 +22,7 @@ import {
 } from '../../../utils/dates.ts'
 import { zoneFromEnv } from '../../../utils/timezone.ts'
 import type { util } from 'zod'
-import { currentCaller } from '../../../context/session_context.ts'
+import { currentCaller, runLanding } from '../../../context/session_context.ts'
 import { classify } from '../../../errors/classify.ts'
 import {
   eexist,
@@ -54,6 +54,7 @@ import {
   type SetAttrFields,
 } from '../../../types.ts'
 import { concat } from '../../../utils/bytes.ts'
+import { getLogger } from '../../../utils/log.ts'
 import { CycleError } from '../../../utils/path.ts'
 import { posixMode } from '../../../utils/stat_view.ts'
 import type { Context } from '../../config.ts'
@@ -66,6 +67,7 @@ import { isStdin, rangedStream, resolveSource, stdinByName, stdinUnopened } from
 // The operands a program reads its standard input by: `-`, and the paths that
 // name descriptor 0.
 const STDIN_NAMES: ReadonlySet<string> = new Set(['-', ...STDIN_PATHS])
+const logger = getLogger('mirage.commands.builtin.utils.stream_host')
 
 async function* spooled(spool: ByteSpool): AsyncIterable<Uint8Array> {
   try {
@@ -119,6 +121,9 @@ export class StreamHost {
   private readonly named = new Map<number, PathSpec>()
   private readonly spools = new Map<number, ByteSpool>()
   private readonly outputs = new Map<string, ByteWriter>()
+  // Files the stream writes and moves or removes before it ends, removed at
+  // close when it ends first.
+  private readonly scratch = new Set<string>()
   private readonly lengths = new Map<string, number | null>()
   private readonly reuses: boolean
   private taken = false
@@ -262,11 +267,17 @@ export class StreamHost {
       }
       case 'write':
         return this.write(request, data)
+      case 'scratch':
+        this.scratch.add(typeof request.path === 'string' ? request.path : '')
+        return { reply: {} }
       case 'unlink':
       case 'mkdir':
       case 'stat':
-      case 'rmdir':
-        return this.pathOp(request.op, typeof request.path === 'string' ? request.path : '')
+      case 'rmdir': {
+        const path = typeof request.path === 'string' ? request.path : ''
+        if (request.op === 'unlink') this.scratch.delete(path)
+        return this.pathOp(request.op, path)
+      }
       case 'chmod':
         return this.setAttrs(typeof request.path === 'string' ? request.path : '', {
           mode: typeof request.mode === 'number' ? request.mode : 0,
@@ -597,6 +608,22 @@ export class StreamHost {
   }
 
   /** Unlink, make (one level) or stat a path; a stat answers what stands there, `dir` or `file`, with its permission bits and time, or why it found nothing. */
+  /**
+   * Remove a scratch file the stream left, as a landing, which goes however
+   * the run ended; one already gone is left alone.
+   */
+  private async remove(name: string): Promise<void> {
+    const dispatch = dispatchOf(this.ctx)
+    if (dispatch === undefined) return
+    const path = PathSpec.fromStrPath(textView(name), undefined, this.ctx.cwd)
+    try {
+      await runLanding(() => dispatch('unlink', path))
+    } catch (error) {
+      if (!isWalkError(error)) throw error
+      logger.debug?.(`scratch file ${path.virtual} not removed`, error)
+    }
+  }
+
   private async pathOp(op: 'unlink' | 'mkdir' | 'stat' | 'rmdir', name: string): Promise<Served> {
     const dispatch = dispatchOf(this.ctx)
     if (dispatch === undefined) return { reply: { fatal: 'file output requires a workspace' } }
@@ -699,8 +726,10 @@ export class StreamHost {
     const src = PathSpec.fromStrPath(textView(source), undefined, this.ctx.cwd)
     const dst = PathSpec.fromStrPath(textView(target), undefined, this.ctx.cwd)
     try {
-      if (op === 'rename') await dispatch('rename', src, [dst])
-      else await this.keep(dispatch, src, dst)
+      if (op === 'rename') {
+        await dispatch('rename', src, [dst])
+        this.scratch.delete(source)
+      } else await this.keep(dispatch, src, dst)
     } catch (error) {
       if (!isWalkError(error)) throw error
       return { reply: failure(error) }
@@ -796,11 +825,18 @@ export class StreamHost {
     return { reply: { status }, output: stdout }
   }
 
-  /** Let go of every input, spool and uncommitted write. */
+  /**
+   * Let go of every input, spool and uncommitted write, and remove every
+   * scratch file the stream left, as a run cancelled or failed partway
+   * leaves them.
+   */
   async close(): Promise<void> {
     const writers = [...this.outputs.values()]
     this.outputs.clear()
     for (const writer of writers) await writer.abort()
+    const scratch = [...this.scratch].sort()
+    this.scratch.clear()
+    for (const name of scratch) await this.remove(name)
     const inputs = [...this.inputs.values()]
     this.inputs.clear()
     for (const source of inputs) await close(source)
