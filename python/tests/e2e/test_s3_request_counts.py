@@ -503,3 +503,27 @@ async def test_s3_find_lists_no_pruned_folder():
             assert counts["list"] == 1
         finally:
             await ws.close()
+
+
+# A walk of one folder lists that folder's keys alone: a sibling whose name
+# begins with the folder's (docs-old beside docs) is a different folder, so
+# none of its keys are listed, whether the walk reads the subtree whole or
+# streams it.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("walk_limit", [None, -1], ids=["bounded", "streamed"])
+async def test_s3_find_lists_no_sibling_sharing_the_folder_name(walk_limit):
+    objects = {f"docs/{n:03d}": b"x" for n in range(250)}
+    objects.update({f"docs-old/{n:04d}": b"x" for n in range(1000)})
+    session = MultiBucketSession({"bucket": objects})
+    session._client.page_size = 100
+    vfs = _s3_vfs()
+    if walk_limit is not None:
+        vfs.walk_limit = walk_limit
+    with _counted(session) as counts:
+        ws = Workspace({"/s3": (vfs, MountMode.READ)})
+        try:
+            io = await ws.shell("find /s3/docs -type f | wc -l")
+            assert await io.stdout_str() == "250\n"
+            assert counts["list"] == 4
+        finally:
+            await ws.close()

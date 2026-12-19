@@ -103,10 +103,9 @@ async def list_children(
             yield ChildEntry(key=child, kind="d")
 
 
-async def list_subtree(conn: FakeStore, stem: str) -> AsyncIterator[TreeEntry]:
-    for key in conn.under(""):
-        if not stem or key == stem or key.startswith(stem + "/"):
-            yield TreeEntry(key=key, size=len(conn.objects[key]))
+async def list_subtree(conn: FakeStore, pfx: str) -> AsyncIterator[TreeEntry]:
+    for key in conn.under(pfx):
+        yield TreeEntry(key=key, size=len(conn.objects[key]))
 
 
 async def head(conn: FakeStore, key: str) -> ObjectMeta | None:

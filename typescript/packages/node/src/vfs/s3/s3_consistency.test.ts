@@ -641,6 +641,38 @@ describe('S3 cache consistency (mocked)', () => {
     }
   })
 
+  // Twin of test_s3_find_lists_no_sibling_sharing_the_folder_name: a walk of
+  // one folder lists that folder's keys alone. A sibling whose name begins
+  // with the folder's (docs-old beside docs) is a different folder, so none
+  // of its keys are listed, whether the walk reads the subtree whole or
+  // streams it.
+  for (const [label, walkLimit] of [
+    ['bounded', null],
+    ['streamed', -1],
+  ] as const) {
+    it(`find lists no sibling sharing the folder name (${label})`, async () => {
+      for (let n = 0; n < 250; n += 1) {
+        mock.store.set(BUCKET, `docs/${String(n).padStart(3, '0')}`, ENC.encode('x'))
+      }
+      for (let n = 0; n < 1000; n += 1) {
+        mock.store.set(BUCKET, `docs-old/${String(n).padStart(4, '0')}`, ENC.encode('x'))
+      }
+      mock.pageSize = 100
+      const vfs = new S3VFS(makeConfig())
+      if (walkLimit !== null) vfs.walkLimit = walkLimit
+      const ws = new Workspace({ '/s3/': vfs }, { mode: MountMode.READ })
+      try {
+        const listings = mock.commandCalls(ListObjectsV2Command)
+        const io = await ws.shell('find /s3/docs -type f | wc -l')
+        expect(DEC.decode(io.stdout).trim()).toBe('250')
+        expect(mock.commandCalls(ListObjectsV2Command) - listings).toBe(4)
+      } finally {
+        mock.pageSize = null
+        await ws.close()
+      }
+    })
+  }
+
   it('a tokenless entry costs one extra GET, then carries the ETag', async () => {
     // The measured price of storing no token instead of a fabricated md5.
     // On s3 the ETag of a simple unencrypted PUT *is* md5(content), so the

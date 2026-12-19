@@ -283,9 +283,11 @@ class ObjectStoreDriver(Generic[A, C]):
         list_children (Callable): one-level listing of a prefix as
             :class:`ChildEntry` items; may repeat directories, the kit
             deduplicates.
-        list_subtree (Callable): the key at ``stem`` itself plus every
-            key under ``stem + "/"`` — du's walk, which must not
-            match sibling keys sharing the stem as a name prefix.
+        list_subtree (Callable): every key under a directory prefix
+            (``"docs/"``, or ``""`` for the whole store), markers
+            included, in one recursive listing; never a key outside it,
+            such as a sibling sharing the name's first letters
+            (``docs-old/``) or a file named like the directory.
         head (Callable): point lookup of one key, None when absent;
             a key the store refuses this caller raises PermissionError,
             which stat and mkdir check against ``probe_prefix``; other

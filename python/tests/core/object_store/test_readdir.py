@@ -114,7 +114,7 @@ def test_tree_declines_what_readdir_lists_its_own_way(accessor, objects):
 
 
 def test_tree_declines_a_row_without_a_size(accessor):
-    async def list_subtree(conn, stem):
+    async def list_subtree(conn, pfx):
         yield TreeEntry(key="dir/a.txt", size=None)
 
     driver = replace(
@@ -310,8 +310,8 @@ def test_walk_lists_no_further_than_its_reader_reads(accessor):
     pulled: list[str] = []
     base = make_driver(store)
 
-    async def list_subtree(conn, stem):
-        async for entry in base.list_subtree(conn, stem):
+    async def list_subtree(conn, pfx):
+        async for entry in base.list_subtree(conn, pfx):
             pulled.append(entry.key)
             yield entry
 
@@ -336,8 +336,8 @@ def test_walk_hands_on_a_directory_above_empty_segments_early(accessor):
     pulled: list[str] = []
     base = make_driver(store)
 
-    async def list_subtree(conn, stem):
-        async for entry in base.list_subtree(conn, stem):
+    async def list_subtree(conn, pfx):
+        async for entry in base.list_subtree(conn, pfx):
             pulled.append(entry.key)
             yield entry
 

@@ -98,22 +98,18 @@ async def _list_children(conn: HfConn, pfx: str) -> AsyncIterator[ChildEntry]:
         return
 
 
-async def _list_subtree(conn: HfConn, stem: str) -> AsyncIterator[TreeEntry]:
-    if stem:
+async def _list_subtree(conn: HfConn, pfx: str) -> AsyncIterator[TreeEntry]:
+    if pfx:
         md = None
         try:
-            md = await conn.op.stat(stem)
+            md = await conn.op.stat(pfx.rstrip("/"))
         except NotFound:
             md = None
         if md is not None and md.mode != EntryMode.Dir:
             # A repo cannot hold a file and a directory of the same name,
-            # so a stem that is a file has nothing under it.
-            modified = md.last_modified.isoformat() if md.last_modified else ""
-            yield TreeEntry(
-                key=stem, size=md.content_length, modified=modified
-            )
+            # so a prefix naming a file has nothing under it.
             return
-    base = stem + "/" if stem else "/"
+    base = pfx or "/"
     try:
         async for entry in await conn.op.list(base, recursive=True):
             rel = entry.path

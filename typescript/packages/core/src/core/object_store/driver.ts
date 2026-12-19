@@ -170,11 +170,12 @@ export interface ObjectStoreDriver<A extends Accessor, C> {
    */
   listChildren: (conn: C, pfx: string) => AsyncIterable<ChildEntry>
   /**
-   * The key at `stem` itself plus every key under `stem + '/'` — du's
-   * walk, which must not match sibling keys sharing the stem as a
-   * name prefix.
+   * Every key under a directory prefix (`'docs/'`, or `''` for the whole
+   * store), markers included, in one recursive listing; never a key
+   * outside it, such as a sibling sharing the name's first letters
+   * (`docs-old/`) or a file named like the directory.
    */
-  listSubtree: (conn: C, stem: string) => AsyncIterable<TreeEntry>
+  listSubtree: (conn: C, pfx: string) => AsyncIterable<TreeEntry>
   /**
    * Point lookup of one key, null when absent; a key the store refuses this
    * caller throws EACCES, which stat and mkdir check against `probePrefix`; other

@@ -140,10 +140,10 @@ export function makeReaddir<A extends Accessor, C>(driver: ObjectStoreDriver<A, 
 }
 
 /**
- * Every key at and under a path, in one recursive listing: the key at the path
- * itself and every key under it, as `listSubtree` gives them, markers
- * included; null once the listing passes `limit` keys, before it pages
- * further. Mirrors Python's `read_tree`.
+ * Every key under a directory, in one recursive listing: every key under the
+ * directory's prefix, as `listSubtree` gives them, markers included; null
+ * once the listing passes `limit` keys, before it pages further. Mirrors
+ * Python's `read_tree`.
  */
 export async function readTree<A extends Accessor, C>(
   driver: ObjectStoreDriver<A, C>,
@@ -151,11 +151,11 @@ export async function readTree<A extends Accessor, C>(
   path: PathSpec,
   limit?: number,
 ): Promise<TreeEntry[] | null> {
-  const stem = rstripSlash(kp.apply(driver.keyPrefixOf(accessor), path.mountPath))
+  const prefix = kp.applyDir(driver.keyPrefixOf(accessor), path.mountPath)
   const { conn, close } = await driver.connect(accessor)
   const entries: TreeEntry[] = []
   try {
-    for await (const entry of driver.listSubtree(conn, stem)) {
+    for await (const entry of driver.listSubtree(conn, prefix)) {
       entries.push(entry)
       if (limit !== undefined && entries.length > limit) return null
     }
@@ -209,13 +209,11 @@ function rootRow(path: PathSpec): FileStat {
 export function makeTree<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>): TreeFn<A> {
   return async (accessor, path, limit) => {
     const rows = await readTree(driver, accessor, path, limit)
-    if (rows === null) return null
+    if (rows === null || rows.length === 0) return null
     const prefix = kp.applyDir(driver.keyPrefixOf(accessor), path.mountPath)
-    if (!rows.some((row) => row.key.startsWith(prefix))) return null
     const found = new Map<string, FileStat>()
     const dirs = new Set<string>()
     for (const row of rows) {
-      if (!row.key.startsWith(prefix)) continue
       const raw = row.key.slice(prefix.length)
       const isDir = raw.endsWith('/')
       const rel = rstripSlash(raw)
@@ -287,9 +285,7 @@ function settlesAt(rel: string, isDir: boolean): string {
  */
 export function makeWalk<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>): WalkFn<A> {
   return async function* walk(accessor, path) {
-    const kpfx = driver.keyPrefixOf(accessor)
-    const stem = rstripSlash(kp.apply(kpfx, path.mountPath))
-    const prefix = kp.applyDir(kpfx, path.mountPath)
+    const prefix = kp.applyDir(driver.keyPrefixOf(accessor), path.mountPath)
     const dirs = new Set<string>()
     const files = new Map<string, FileStat>()
     const held: [order: string, settles: string, placed: number, rel: string, row: FileStat][] = []
@@ -356,8 +352,7 @@ export function makeWalk<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>)
     }
     const { conn, close } = await driver.connect(accessor)
     try {
-      for await (const entry of driver.listSubtree(conn, stem)) {
-        if (!entry.key.startsWith(prefix)) continue
+      for await (const entry of driver.listSubtree(conn, prefix)) {
         listed = true
         const key = entry.key.slice(prefix.length)
         const rel = rstripSlash(key)

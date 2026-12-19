@@ -161,9 +161,9 @@ async def read_tree(
     path: PathSpec,
     limit: int | None = None,
 ) -> list[TreeEntry] | None:
-    """Every key at and under a path, in one recursive listing.
+    """Every key under a directory, in one recursive listing.
 
-    The rows are the key at the path itself and every key under it, as
+    The rows are every key under the directory's prefix, as
     ``list_subtree`` gives them, markers included; None once the listing
     passes ``limit`` keys, before it pages further.
 
@@ -173,11 +173,10 @@ async def read_tree(
         path (PathSpec): operand root.
         limit (int | None): the most keys a walk can still use.
     """
-    kpfx = driver.key_prefix_of(accessor)
-    stem = kp.apply(kpfx, path.mount_path).rstrip("/")
+    prefix = kp.apply_dir(driver.key_prefix_of(accessor), path.mount_path)
     rows: list[TreeEntry] = []
     async with driver.connect(accessor) as conn:
-        async for entry in driver.list_subtree(conn, stem):
+        async for entry in driver.list_subtree(conn, prefix):
             rows.append(entry)
             if limit is not None and len(rows) > limit:
                 return None
@@ -244,17 +243,12 @@ def make_tree(driver: ObjectStoreDriver[A, C]) -> TreeFn[A]:
             limit (int | None): the most entries a walk can still keep.
         """
         rows = await read_tree(driver, accessor, path, limit)
-        if rows is None:
+        if not rows:
             return None
-        kpfx = driver.key_prefix_of(accessor)
-        prefix = kp.apply_dir(kpfx, path.mount_path)
-        if not any(row.key.startswith(prefix) for row in rows):
-            return None
+        prefix = kp.apply_dir(driver.key_prefix_of(accessor), path.mount_path)
         found: dict[str, FileStat] = {}
         dirs: set[str] = set()
         for row in rows:
-            if not row.key.startswith(prefix):
-                continue
             rel = row.key[len(prefix) :]
             is_dir = rel.endswith("/")
             rel = rel.rstrip("/")
@@ -340,9 +334,7 @@ def make_walk(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
             accessor (Accessor): backend accessor.
             path (PathSpec): the directory.
         """
-        kpfx = driver.key_prefix_of(accessor)
-        stem = kp.apply(kpfx, path.mount_path).rstrip("/")
-        prefix = kp.apply_dir(kpfx, path.mount_path)
+        prefix = kp.apply_dir(driver.key_prefix_of(accessor), path.mount_path)
         dirs: set[str] = set()
         files: dict[str, FileStat] = {}
         held: list[tuple[str, str, int, str, FileStat]] = []
@@ -383,9 +375,7 @@ def make_walk(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
             return out
 
         async with driver.connect(accessor) as conn:
-            async for entry in driver.list_subtree(conn, stem):
-                if not entry.key.startswith(prefix):
-                    continue
+            async for entry in driver.list_subtree(conn, prefix):
                 listed = True
                 key = entry.key[len(prefix) :]
                 rel = key.rstrip("/")
