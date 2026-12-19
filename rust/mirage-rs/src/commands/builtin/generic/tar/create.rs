@@ -291,7 +291,16 @@ pub(super) async fn members(
         ..Rows::default()
     };
     let (mut planned, mut count) = (Members::<Entry>::new(), 0);
-    while let Some(entry) = planned.next(out.host).await {
+    loop {
+        let entry = match planned.next(out.host).await {
+            Ok(Some(entry)) => entry,
+            Ok(None) => break,
+            Err(text) => {
+                said.push(Said::Notice([b"tar: ".as_slice(), &text].concat()));
+                status = FAILED;
+                break;
+            }
+        };
         let (entry, index) = (&entry, count);
         count += 1;
         hear(config, &mut heard, index, &mut said);

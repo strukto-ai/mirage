@@ -232,6 +232,17 @@ fn a_repeated_name_is_refused_before_any_member_is_read() {
 }
 
 #[test]
+fn a_member_the_host_cannot_describe_fails_the_run() {
+    let mut host = Host::with(&[("a", "1"), ("b", "2"), ("c", "3")], "");
+    let mut bad = file("c", 4);
+    bad["size"] = json!(-1);
+    let (status, _, err) = zip(&mut host, "z.zip", json!([file("a", 2), file("b", 3), bad]));
+    assert_eq!(status, 1);
+    assert!(err.starts_with("zip: bad planned member: "), "{err}");
+    assert!(!host.files.keys().any(|name| name.contains("zi")));
+}
+
+#[test]
 fn a_delete_refuses_the_names_a_refresh_would_repeat() {
     let mut host = Host::with(&[("a/x", "1"), ("b/x", "2")], "");
     assert_eq!(

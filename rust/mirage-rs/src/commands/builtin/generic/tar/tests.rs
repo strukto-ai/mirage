@@ -669,6 +669,18 @@ fn a_failed_read_leaves_the_archive_alone() {
 }
 
 #[test]
+fn a_member_the_host_cannot_describe_fails_the_run() {
+    let mut host = two();
+    let mut bad = file("b.txt", 3, None);
+    bad["size"] = json!(-1);
+    let config = json!({"archive": "a.tar", "output": "a.tar",
+        "members": [file("a.txt", 2, None), file("a.txt", 2, None), bad]});
+    let (status, _, err) = run(&mut host, config);
+    assert_eq!(status, 2);
+    assert!(err.starts_with("tar: bad planned member: "), "{err}");
+}
+
+#[test]
 fn absolute_names_still_lose_stripped_components() {
     let mut host = two();
     packed(&mut host, json!([file("a.txt", 2, None)]));

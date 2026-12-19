@@ -56,32 +56,35 @@ impl<T: DeserializeOwned> Members<T> {
         }
     }
 
-    /// The next planned member, None once the plan is used up.
-    pub(crate) async fn next(&mut self, host: &Host) -> Option<T> {
+    /// The next planned member, None once the plan is used up; what was
+    /// wrong when the host could not hand a batch over or handed over one
+    /// that is not a list of the run's members.
+    pub(crate) async fn next(&mut self, host: &Host) -> Result<Option<T>, Vec<u8>> {
         while self.batch.is_empty() && !self.ended {
             let start = !std::mem::replace(&mut self.started, true);
             let (reply, data) = host.ask(Request::Members { start }).await;
-            assert!(!failed(&reply), "the host could not hand over its plan");
-            let batch: Vec<T> =
-                serde_json::from_slice(&data).expect("the host plans members as a JSON list");
-            assert!(
-                reply.end || !batch.is_empty(),
-                "the host handed over an empty batch before the end of its plan"
-            );
+            if failed(&reply) {
+                return Err(failure_text(&reply));
+            }
+            let batch: Vec<T> = serde_json::from_slice(&data)
+                .map_err(|err| format!("bad planned member: {err}").into_bytes())?;
+            if !reply.end && batch.is_empty() {
+                return Err(b"bad planned member: an empty batch before the plan's end".to_vec());
+            }
             self.ended = reply.end;
             self.batch.extend(batch);
         }
-        self.batch.pop_front()
+        Ok(self.batch.pop_front())
     }
 
     /// Every planned member not yet taken, for a run that needs them all
     /// before it writes any.
-    pub(crate) async fn rest(&mut self, host: &Host) -> Vec<T> {
+    pub(crate) async fn rest(&mut self, host: &Host) -> Result<Vec<T>, Vec<u8>> {
         let mut rest = Vec::new();
-        while let Some(member) = self.next(host).await {
+        while let Some(member) = self.next(host).await? {
             rest.push(member);
         }
-        rest
+        Ok(rest)
     }
 }
 

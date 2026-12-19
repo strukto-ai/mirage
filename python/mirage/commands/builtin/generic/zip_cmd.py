@@ -156,11 +156,17 @@ async def zip_generic(
         raise ValueError("zip: usage: zip archive.zip file1 [file2 ...]")
     archive = paths[0]
     reads = [archive]
-    # Each operand's members, stamped as its walk found them, with the base
-    # and spelling they are named by.
+    # Each operand's members, stamped as its walk found them (the local
+    # time, then what recorded_stamp gives), with the base and spelling they
+    # are named by.
     scans: list[
         tuple[
-            list[tuple[Entry, tuple[int | None, int | None, int | None]]],
+            list[
+                tuple[
+                    Entry,
+                    tuple[int | None, int | None, int | None, int | None],
+                ]
+            ],
             str,
             str,
         ]
@@ -223,21 +229,20 @@ async def zip_generic(
             shown = respell_one(crossing, base, raw)
             warnings.append(byte_view(f"{shown}: {OTHER_FILESYSTEM}"))
         stamped: list[
-            tuple[Entry, tuple[int | None, int | None, int | None]]
+            tuple[Entry, tuple[int | None, int | None, int | None, int | None]]
         ] = []
         for entry in scan.entries:
             read = entry.read
             # Info-ZIP never stores the archive it is writing.
             if read is not None and read.virtual == archive.virtual:
                 continue
-            stamped.append(
-                (
-                    entry,
-                    (link_time(links, entry.name_path), None, None)
-                    if entry.kind == "link"
-                    else await recorded_stamp(stat, read or entry.stamped),
-                )
+            mtime, mode, size = (
+                (link_time(links, entry.name_path), None, None)
+                if entry.kind == "link"
+                else await recorded_stamp(stat, read or entry.stamped)
             )
+            local = None if mtime is None else local_seconds(mtime, zone)
+            stamped.append((entry, (local, mtime, mode, size)))
         # Info-ZIP walks a bare `.` with an empty prefix, so what it finds
         # there is named bare.
         scans.append((stamped, base, "" if raw == "." else raw))
@@ -249,7 +254,7 @@ async def zip_generic(
         # plan starts them over.
         del reads[planned:]
         for stamped, base, spelling in scans:
-            for entry, (mtime, mode, size) in stamped:
+            for entry, (local, mtime, mode, size) in stamped:
                 read = entry.read
                 item: dict[str, JsonValue] = {
                     "spelled": byte_view(
@@ -257,9 +262,7 @@ async def zip_generic(
                     ),
                     "kind": entry.kind,
                     "target": byte_view(entry.target),
-                    "mtime": (
-                        None if mtime is None else local_seconds(mtime, zone)
-                    ),
+                    "mtime": local,
                     "utc": mtime,
                     "mode": mode,
                     "size": size,

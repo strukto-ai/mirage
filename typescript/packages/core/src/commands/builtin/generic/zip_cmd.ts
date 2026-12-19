@@ -146,9 +146,14 @@ export async function zipGeneric(
   const reads: PathSpec[] = [archive]
   // A member's DOS stamp records the session's local time.
   const zone = zoneFromEnv(ctx.env)
-  // Each operand's members, stamped as its walk found them, with the base
-  // and spelling they are named by.
-  const scans: [[Entry, Awaited<ReturnType<typeof recordedStamp>>][], string, string][] = []
+  // Each operand's members, stamped as its walk found them (the local time,
+  // then what recordedStamp gives), with the base and spelling they are
+  // named by.
+  const scans: [
+    [Entry, [number | null, ...Awaited<ReturnType<typeof recordedStamp>>]][],
+    string,
+    string,
+  ][] = []
   const warnings: string[] = []
   const operands = paths.slice(1)
   let lines: string[] = []
@@ -207,17 +212,17 @@ export async function zipGeneric(
     for (const crossing of scan.crossings) {
       warnings.push(byteView(`${respellOne(crossing, base, raw)}: ${OTHER_FILESYSTEM}`))
     }
-    const stamped: [Entry, Awaited<ReturnType<typeof recordedStamp>>][] = []
+    const stamped: [Entry, [number | null, ...Awaited<ReturnType<typeof recordedStamp>>]][] = []
     for (const entry of scan.entries) {
       const read = entry.read ?? null
       // Info-ZIP never stores the archive it is writing.
       if (read !== null && read.virtual === archive.virtual) continue
-      stamped.push([
-        entry,
+      const [mtime, mode, size] =
         entry.kind === 'link'
           ? [linkTime(links, entry.namePath), null, null]
-          : await recordedStamp(deps.stat, read ?? entry.stamped ?? null),
-      ])
+          : await recordedStamp(deps.stat, read ?? entry.stamped ?? null)
+      const local = mtime === null ? null : localSeconds(mtime, zone)
+      stamped.push([entry, [local, mtime, mode, size]])
     }
     // Info-ZIP walks a bare `.` with an empty prefix, so what it finds there
     // is named bare.
@@ -230,13 +235,13 @@ export async function zipGeneric(
   function* found(): Generator<util.JSONType> {
     reads.length = planned
     for (const [stamped, base, spelling] of scans) {
-      for (const [entry, [mtime, mode, size]] of stamped) {
+      for (const [entry, [local, mtime, mode, size]] of stamped) {
         const read = entry.read ?? null
         const item: Record<string, util.JSONType> = {
           spelled: byteView(respellOne(entry.namePath, base, spelling)),
           kind: entry.kind,
           target: byteView(entry.target ?? ''),
-          mtime: mtime === null ? null : localSeconds(mtime, zone),
+          mtime: local,
           utc: mtime,
           mode,
           size,

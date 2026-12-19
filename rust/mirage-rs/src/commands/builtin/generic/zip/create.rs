@@ -314,17 +314,18 @@ enum Source<'a> {
 }
 
 impl Source<'_> {
-    /// The next member to add, with its name.
-    async fn next(&mut self, host: &Host) -> Option<(Vec<u8>, Found)> {
+    /// The next member to add, with its name; what was wrong when the host
+    /// could not hand its plan over.
+    async fn next(&mut self, host: &Host) -> Result<Option<(Vec<u8>, Found)>, Vec<u8>> {
         match self {
-            Source::Named(members) => members.next(),
+            Source::Named(members) => Ok(members.next()),
             Source::Planned(planned, namer, adds) => {
-                while let Some(found) = planned.next(host).await {
+                while let Some(found) = planned.next(host).await? {
                     if let Some(name) = namer.name(&found).filter(|_| *adds) {
-                        return Some((name, found));
+                        return Ok(Some((name, found)));
                     }
                 }
-                None
+                Ok(None)
             }
         }
     }
@@ -333,12 +334,12 @@ impl Source<'_> {
 /// The first name two paths share in the host's whole plan, worded, or
 /// empty: a new archive's plan is named through once before any member is
 /// read or written, as one that stands is.
-async fn repeated_in_plan(host: &Host, config: &Config) -> Vec<u8> {
+async fn repeated_in_plan(host: &Host, config: &Config) -> Result<Vec<u8>, Vec<u8>> {
     let (mut planned, mut namer) = (Members::<Found>::new(), Namer::new(config));
-    while let Some(found) = planned.next(host).await {
+    while let Some(found) = planned.next(host).await? {
         namer.name(&found);
     }
-    namer.repeated()
+    Ok(namer.repeated())
 }
 
 /// A member's stored bytes in a spool: a new member's after its header,
@@ -996,8 +997,13 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
             REPEATED_EXIT,
         )
     };
+    let bad_plan = |text: &[u8]| fail(&[b"zip: ", text, b"\n"].concat(), false, 1);
     if config.delete {
-        let (_, repeated) = plan(&config, Members::new().rest(&host).await, stored);
+        let found = match Members::new().rest(&host).await {
+            Ok(found) => found,
+            Err(text) => return bad_plan(&text),
+        };
+        let (_, repeated) = plan(&config, found, stored);
         if !repeated.is_empty() {
             return refuse_repeated(repeated);
         }
@@ -1022,7 +1028,10 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
         .map(|(i, r)| (r.name.clone(), i))
         .collect();
     let mut source = if old.is_some() {
-        let found = Members::new().rest(&host).await;
+        let found = match Members::new().rest(&host).await {
+            Ok(found) => found,
+            Err(text) => return bad_plan(&text),
+        };
         let (mut members, repeated) = plan(&config, found, stored);
         if !repeated.is_empty() {
             return refuse_repeated(repeated);
@@ -1037,14 +1046,20 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
         members.sort_by_key(|(name, _)| order.get(name.as_slice()).copied().unwrap_or(order.len()));
         Source::Named(members.into_iter())
     } else {
-        let repeated = repeated_in_plan(&host, &config).await;
+        let repeated = match repeated_in_plan(&host, &config).await {
+            Ok(repeated) => repeated,
+            Err(text) => return bad_plan(&text),
+        };
         if !repeated.is_empty() {
             return refuse_repeated(repeated);
         }
         let adds = config.update || !config.freshen;
         Source::Planned(Members::new(), Namer::new(&config), adds)
     };
-    let mut next = source.next(&host).await;
+    let mut next = match source.next(&host).await {
+        Ok(next) => next,
+        Err(text) => return bad_plan(&text),
+    };
     if next.is_none() && !config.comment_archive {
         if config.test && old.is_some() {
             if !config.quiet {
@@ -1105,8 +1120,12 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
         let member = match next.take() {
             Some(member) => member,
             None => match source.next(&host).await {
-                Some(member) => member,
-                None => break,
+                Ok(Some(member)) => member,
+                Ok(None) => break,
+                Err(text) => {
+                    discard(&host, streamed.as_deref()).await;
+                    return bad_plan(&text);
+                }
             },
         };
         let (name, found, index) = (&member.0, &member.1, count);
