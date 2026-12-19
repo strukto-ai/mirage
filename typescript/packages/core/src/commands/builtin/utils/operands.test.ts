@@ -18,6 +18,7 @@ import { FileStat, FileType, PathSpec } from '../../../types.ts'
 import { eacces, enoent } from '../../../errors/fs.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import {
+  eachOperand,
   errorsFirst,
   inOrder,
   mountPoints,
@@ -325,4 +326,21 @@ describe('inOrder', () => {
     expect(callers).toHaveLength(1)
     expect(callers[0]).toBe(command)
   })
+})
+
+// The second item fails first and the first after it, so a loop over the items
+// would have met the first item's failure; the third never settles, and is no
+// longer waited on once that failure lands.
+it('eachOperand throws the first failure in operand order', async () => {
+  const fn = async (item: number): Promise<number> => {
+    if (item === 0) {
+      for (let turn = 0; turn < 3; turn++) {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      }
+      throw new Error('first')
+    }
+    if (item === 1) throw new Error('second')
+    return new Promise<number>(() => undefined)
+  }
+  await expect(eachOperand([0, 1, 2], fn)).rejects.toThrow('first')
 })

@@ -267,7 +267,9 @@ describe('lsGeneric', () => {
       if (name === asked && at >= 0) {
         flight.now += 1
         flight.peak = Math.max(flight.peak, flight.now)
-        for (let turn = at; turn < paths.length; turn++) await Promise.resolve()
+        for (let turn = at; turn < paths.length; turn++) {
+          await new Promise((resolve) => setTimeout(resolve, 0))
+        }
         flight.now -= 1
       }
       return answer

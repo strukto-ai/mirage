@@ -23,7 +23,8 @@ import { eisdir, enoent, isDotWalkError, isFsError, isReadFailure } from '../../
 import { fsErrorLine } from '../../../errors/render.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
-import { boundedMap } from '../../../concurrency/limiter.ts'
+import { boundedMap, boundedMapStream } from '../../../concurrency/limiter.ts'
+import { abortable } from '../../../utils/abort.ts'
 import { OPERAND_CONCURRENCY } from '../constants.ts'
 import { encodeText } from '../../../shell/bytes.ts'
 import { concat } from '../../../utils/bytes.ts'
@@ -180,6 +181,32 @@ function statted(
     },
     OPERAND_CONCURRENCY,
   )
+}
+
+/**
+ * Each item's `fn`, `workers` at once, answered in item order as a loop over
+ * the items answers them: the first item whose `fn` throws is the one that
+ * throws here, and the work still out then is no longer waited on. Mirrors
+ * Python's `each_operand`.
+ */
+export async function eachOperand<T, R>(
+  items: readonly T[],
+  fn: (item: T) => Promise<R>,
+  workers = OPERAND_CONCURRENCY,
+): Promise<R[]> {
+  // eslint-disable-next-line @typescript-eslint/require-await
+  const listed = async function* (): AsyncGenerator<T> {
+    yield* items
+  }
+  const answers: R[] = []
+  for await (const answer of boundedMapStream(
+    listed,
+    (item, stop) => abortable(fn(item), stop),
+    workers,
+  )) {
+    answers.push(answer)
+  }
+  return answers
 }
 
 /**

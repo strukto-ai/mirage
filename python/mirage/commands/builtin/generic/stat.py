@@ -4,7 +4,6 @@ from functools import partial
 from itertools import groupby
 from typing import cast
 
-from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
 from mirage.commands.builtin.utils.formatting import (
     full_iso_time,
     id_text,
@@ -24,7 +23,11 @@ from mirage.commands.builtin.utils.links import (
     mounts_of,
     stdin_link,
 )
-from mirage.commands.builtin.utils.operands import at_offsets, operand_stat
+from mirage.commands.builtin.utils.operands import (
+    at_offsets,
+    each_operand,
+    operand_stat,
+)
 from mirage.commands.builtin.utils.output import format_records
 from mirage.commands.builtin.utils.paths import vfs_stat_path
 from mirage.commands.builtin.utils.stream import is_stdin, stdin_fstat
@@ -37,7 +40,6 @@ from mirage.commands.spec.usage import (
     word_refusal_error,
 )
 from mirage.commands.spec.word_choice import WordMatch, match_word
-from mirage.concurrency.limiter import bounded_map
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import enoent, fs_strerror
 from mirage.errors.render import fs_error_line
@@ -923,7 +925,7 @@ async def _file_systems(
     failed = False
     # The operands are asked about together, OPERAND_CONCURRENCY at once,
     # and reported in operand order.
-    answers = await bounded_map(paths, found, OPERAND_CONCURRENCY)
+    answers = await each_operand(paths, found)
     for p, answer in zip(paths, answers, strict=True):
         if answer is None:
             notes.append((len(lines), 0, encode_text(f"stat: {_FS_STDIN}\n")))
@@ -1048,7 +1050,7 @@ async def stat(
     failed = False
     # The operands are stat'ed together, OPERAND_CONCURRENCY at once, and
     # reported in operand order.
-    stats = await bounded_map(paths, found, OPERAND_CONCURRENCY)
+    stats = await each_operand(paths, found)
     for p, s in zip(paths, stats, strict=True):
         if isinstance(s, Exception):
             # GNU stat keeps reporting the remaining operands, exit 1.

@@ -32,8 +32,7 @@ import { listedNames } from '../utils/files0.ts'
 import { mountsOf } from '../utils/links.ts'
 import type { MountView } from '../../../view/types.ts'
 import { chunks } from '../../../io/cooperative.ts'
-import { boundedMap } from '../../../concurrency/limiter.ts'
-import { atOffsets } from '../utils/operands.ts'
+import { atOffsets, eachOperand } from '../utils/operands.ts'
 import { formatRecords } from '../utils/output.ts'
 import { isStdin, regularInput, resolveSource, stdinStream } from '../utils/stream.ts'
 
@@ -339,13 +338,14 @@ async function formatMulti(
     paths[0] === undefined ? 1 : (mountsOf(ctx)?.concurrentReads?.(paths[0].virtual) ?? 1)
   const presized =
     sized !== null && listedFrom === null && paths.length > 1 && together > 1
-      ? await boundedMap(
+      ? await eachOperand(
           paths,
           async (p): Promise<{ size: number | null } | { error: unknown } | null> => {
             if (isStdin(p)) return null
             try {
               return { size: (await sized(p)) ?? (await wc(stream(p), ctx, parsed)).bytes }
             } catch (error) {
+              if (!isFsError(error)) throw error
               return { error }
             }
           },

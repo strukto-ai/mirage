@@ -320,7 +320,7 @@ describe('stat -c directive formatting', () => {
       flight.now += 1
       flight.peak = Math.max(flight.peak, flight.now)
       for (let turn = names.indexOf(p.virtual); turn < names.length; turn++) {
-        await Promise.resolve()
+        await new Promise((resolve) => setTimeout(resolve, 0))
       }
       flight.now -= 1
       if (p.virtual === '/data/gone') throw enoent(p)

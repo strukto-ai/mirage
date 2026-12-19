@@ -20,10 +20,11 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
+from contextlib import aclosing
 from dataclasses import replace
 
 from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
-from mirage.concurrency.limiter import bounded_map
+from mirage.concurrency.limiter import bounded_map, bounded_map_stream
 from mirage.context.session_context import calls_as, current_caller
 from mirage.errors.constants import FS_ERRORS, READ_FAILURES
 from mirage.errors.fs import eisdir, enoent
@@ -229,6 +230,30 @@ async def _statted(
             return exc.with_traceback(None)
 
     return await bounded_map(paths, one, OPERAND_CONCURRENCY)
+
+
+async def each_operand[T, R](
+    items: Sequence[T],
+    fn: Callable[[T], Awaitable[R]],
+    workers: int = OPERAND_CONCURRENCY,
+) -> list[R]:
+    """Each item's ``fn``, ``workers`` at once, answered in item order as
+    a loop over the items answers them: the first item whose ``fn``
+    raises is the one that raises here, and the work still out then is
+    cancelled. Mirrors TypeScript's ``eachOperand``.
+
+    Args:
+        items (Sequence[T]): the operands, or what stands for each.
+        fn (Callable[[T], Awaitable[R]]): the work for one.
+        workers (int): how many are out at once.
+    """
+
+    async def listed() -> AsyncIterator[T]:
+        for item in items:
+            yield item
+
+    async with aclosing(bounded_map_stream(listed(), fn, workers)) as answers:
+        return [answer async for answer in answers]
 
 
 def in_order[T](

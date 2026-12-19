@@ -16,9 +16,7 @@ import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { matchWord } from '../../spec/word_choice.ts'
-import { atOffsets, operandStat } from '../utils/operands.ts'
-import { OPERAND_CONCURRENCY } from '../constants.ts'
-import { boundedMap } from '../../../concurrency/limiter.ts'
+import { atOffsets, eachOperand, operandStat } from '../utils/operands.ts'
 import { MemoryExhausted } from '../../../io/errors.ts'
 import { checkMemory } from '../../../io/memory.ts'
 import { IOResult } from '../../../io/types.ts'
@@ -675,11 +673,7 @@ async function fileSystems(
   let failed = false
   // The operands are asked about together, OPERAND_CONCURRENCY at once, and
   // reported in operand order.
-  const answers = await boundedMap(
-    paths,
-    async (p) => [p, await found(p)] as const,
-    OPERAND_CONCURRENCY,
-  )
+  const answers = await eachOperand(paths, async (p) => [p, await found(p)] as const)
   for (const [p, answer] of answers) {
     if (answer === null) {
       notes.push([lines.length, 0, `stat: ${FS_STDIN}\n`])
@@ -801,11 +795,7 @@ export async function statGeneric(
   }
   // The operands are stat'ed together, OPERAND_CONCURRENCY at once, and
   // reported in operand order.
-  const stats = await boundedMap(
-    paths,
-    async (p) => [p, await found(p)] as const,
-    OPERAND_CONCURRENCY,
-  )
+  const stats = await eachOperand(paths, async (p) => [p, await found(p)] as const)
   for (const [p, s] of stats) {
     if ('error' in s) {
       // GNU stat keeps reporting the remaining operands, exit 1.

@@ -17,7 +17,6 @@ from contextlib import aclosing
 from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
-from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
 from mirage.commands.builtin.generic.sort import engine_config
 from mirage.commands.builtin.utils import formatting
 from mirage.commands.builtin.utils.identity import Identity, identity_of
@@ -27,7 +26,11 @@ from mirage.commands.builtin.utils.links import (
     owed_names,
     stdin_link,
 )
-from mirage.commands.builtin.utils.operands import at_offsets, say
+from mirage.commands.builtin.utils.operands import (
+    at_offsets,
+    each_operand,
+    say,
+)
 from mirage.commands.builtin.utils.output import (
     format_optional_records,
     format_records,
@@ -40,7 +43,6 @@ from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import REFUSED
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
-from mirage.concurrency.limiter import bounded_map
 from mirage.errors.classify import is_entry_error
 from mirage.errors.constants import MISS_ERRORS, WALK_ERRORS
 from mirage.errors.fs import enoent, fs_strerror, strerror_of
@@ -1455,10 +1457,8 @@ async def _sort_operands(
     time_kind: LsTimeKind = LsTimeKind.MTIME,
     quote: Quote | None = None,
 ) -> list[Operand]:
-    keys = await bounded_map(
-        operands,
-        functools.partial(_operand_key, sort_by=sort_by, stat=stat),
-        OPERAND_CONCURRENCY,
+    keys = await each_operand(
+        operands, functools.partial(_operand_key, sort_by=sort_by, stat=stat)
     )
     return [
         operands[i]
@@ -1822,7 +1822,7 @@ async def ls(
         # printed with no headers.
         rows: list[FileStat] = []
         row_hrefs: list[str] = []
-        found_rows = await bounded_map(
+        found_rows = await each_operand(
             paths,
             functools.partial(
                 _operand_row,
@@ -1832,7 +1832,6 @@ async def ls(
                 stdin=stdin,
                 deref=deref,
             ),
-            OPERAND_CONCURRENCY,
         )
         for p, row in zip(paths, found_rows, strict=True):
             if isinstance(row, LsWarning):
@@ -1912,9 +1911,7 @@ async def ls(
 
     # The operands are probed together, OPERAND_CONCURRENCY at once, and
     # reported in operand order.
-    for operand, p_ws, budget in await bounded_map(
-        paths, probed, OPERAND_CONCURRENCY
-    ):
+    for operand, p_ws, budget in await each_operand(paths, probed):
         warnings.extend(p_ws)
         if budget is not None:
             budgets[id(operand)] = budget

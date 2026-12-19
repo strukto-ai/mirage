@@ -7,7 +7,7 @@ from typing import Any, Callable, TypeAlias
 
 from mirage.commands.builtin.utils.files0 import listed_names
 from mirage.commands.builtin.utils.links import mounts_of
-from mirage.commands.builtin.utils.operands import at_offsets
+from mirage.commands.builtin.utils.operands import at_offsets, each_operand
 from mirage.commands.builtin.utils.output import format_records
 from mirage.commands.builtin.utils.stream import (
     is_stdin,
@@ -22,7 +22,6 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import usage_hint, word_refusal_error
 from mirage.commands.spec.word_choice import WordMatch, match_word
-from mirage.concurrency.limiter import bounded_map
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror, is_unopened
 from mirage.errors.render import ZERO_LENGTH_NAME, fs_error_line
@@ -508,7 +507,7 @@ async def format_multi(
             except FS_ERRORS as exc:
                 return None, exc
 
-        presized = await bounded_map(paths, size_or_error, together)
+        presized = await each_operand(paths, size_or_error, together)
 
     async def size_at(run: int, path: PathSpec) -> int | None:
         early = None if presized is None else presized[run]

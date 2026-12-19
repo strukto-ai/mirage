@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import gc
 from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock
@@ -19,6 +20,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from mirage.commands.builtin.utils.operands import (
+    each_operand,
     in_order,
     mount_points,
     normalized_read,
@@ -256,3 +258,29 @@ async def test_in_order_opens_an_operand_as_the_command_that_asked():
         reset_caller(token)
     assert [chunk async for chunk in out] == [b"a"]
     assert len(callers) == 1 and callers[0] is command
+
+
+@pytest.mark.asyncio
+async def test_each_operand_raises_the_first_failure_in_operand_order():
+    # The second item fails first and the first after it, so a loop over
+    # the items would have met the first item's failure; the third is
+    # still out when that failure lands, and is cancelled.
+    cancelled = asyncio.Event()
+
+    async def fn(item: int) -> int:
+        if item == 0:
+            for _ in range(3):
+                await asyncio.sleep(0)
+            raise ValueError("first")
+        if item == 1:
+            raise RuntimeError("second")
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        return item
+
+    with pytest.raises(ValueError, match="first"):
+        await each_operand([0, 1, 2], fn)
+    assert cancelled.is_set()
