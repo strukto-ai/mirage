@@ -13,4 +13,12 @@ The tables are laid out as [AgentFS](https://github.com/tursodatabase/agentfs)'s
 - `fs_dentry`: each entry's name under its parent folder.
 - `fs_data`: a file's bytes, in rows of the database's chunk size (4 KiB unless
   the database says otherwise).
-- `fs_config`: the chunk size.
+- `fs_config`: the chunk size, and one row for each whole-file replacement in
+  progress.
+
+A command that replaces a file whole, such as `sed -i`, writes the new bytes to
+an `fs_inode` row that no entry names yet. Once the output has ended, one
+transaction gives the file's name to that row and drops the old one, so a
+reader sees the old file or the new one, never part of it. If the process stops
+partway, the next such write clears what was left behind, once it has gone an
+hour without new bytes.

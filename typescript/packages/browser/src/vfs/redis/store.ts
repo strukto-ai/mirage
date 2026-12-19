@@ -13,10 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import {
+  COMMIT_STAGE_SCRIPT,
   KEY_BATCH,
   READ_FILES_SCRIPT,
   READ_WINDOWS_SCRIPT,
   SCAN_COUNT,
+  STAGE_TTL,
   TRUNCATE_SCRIPT,
 } from '@struktoai/mirage-core/vfs/redis/constants'
 import type { RedisRestore, RedisStoreLike } from '@struktoai/mirage-core/vfs/redis/store'
@@ -525,6 +527,38 @@ export class UpstashRedisStore implements RedisStoreLike {
         String(offset + at),
       ])
     }
+  }
+
+  async openStage(path: string): Promise<string> {
+    const stage = `${this.keyPrefix}tmp:${path}:${crypto.randomUUID()}`
+    await this.command(['SET', stage, '', 'EX', STAGE_TTL])
+    return stage
+  }
+
+  async appendStage(stage: string, data: Uint8Array): Promise<void> {
+    for (let offset = 0; offset < data.byteLength; offset += this.maxRequestBytes) {
+      await this.raw('append', stage, data.subarray(offset, offset + this.maxRequestBytes))
+    }
+    await this.command(['EXPIRE', stage, STAGE_TTL])
+  }
+
+  async commitStage(stage: string, path: string, ts: string, size: number): Promise<boolean> {
+    return (
+      (await this.command([
+        'EVAL',
+        COMMIT_STAGE_SCRIPT,
+        3,
+        stage,
+        this.fk(path),
+        this.mk(path),
+        ts,
+        size,
+      ])) === 1
+    )
+  }
+
+  async dropStage(stage: string): Promise<void> {
+    await this.command(['DEL', stage])
   }
 
   async truncateFile(

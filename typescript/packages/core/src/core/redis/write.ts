@@ -18,13 +18,66 @@ import { materialize, type ByteSource } from '../../io/types.ts'
 import { VFSName } from '../../types.ts'
 import type { PathSpec } from '../../types.ts'
 import type { RedisAccessor } from '../../accessor/redis.ts'
+import { fsError } from '../../errors/fs.ts'
 import { checkDestParents, checkWriteTarget } from './dest.ts'
 import { nowIso } from '../../utils/dates.ts'
+import { getLogger } from '../../utils/log.ts'
 import { norm } from '../../utils/path.ts'
+import { concat } from '../../utils/bytes.ts'
+import { STAGE_BYTES } from '../../vfs/redis/constants.ts'
+
+const logger = getLogger('mirage.core.redis.write')
 
 /**
- * Replace a file's bytes, or add them to its end. Bytes land at once, as does
- * a stream under `atomic`, staged until it ends. Any other stream lands as it
+ * Replace a file's bytes with a stream that shows nothing until it has ended
+ * whole, without holding it: its blocks of `STAGE_BYTES` go to a stage key,
+ * which one script then renames over the file's, as a temporary file is
+ * renamed over it. A stage a failure leaves goes at once; one a crash leaves
+ * expires. The bytes the file holds. Mirrors Python's `_land_staged`.
+ */
+async function landStaged(
+  accessor: RedisAccessor,
+  path: PathSpec,
+  p: string,
+  data: ByteSource,
+): Promise<number> {
+  const store = accessor.store
+  const stage = await store.openStage(p)
+  let size = 0
+  let pending: Uint8Array[] = []
+  let held = 0
+  const flush = async (): Promise<void> => {
+    if (held === 0) return
+    const block = concat(pending)
+    pending = []
+    held = 0
+    await store.appendStage(stage, block)
+    size += block.byteLength
+  }
+  try {
+    for await (const chunk of chunks(data)) {
+      if (chunk.byteLength === 0) continue
+      pending.push(chunk)
+      held += chunk.byteLength
+      if (held >= STAGE_BYTES) await flush()
+    }
+    await flush()
+    if (!(await store.commitStage(stage, p, nowIso(), size))) throw fsError(path, 'EIO')
+  } catch (err) {
+    try {
+      await store.dropStage(stage)
+    } catch (dropped) {
+      logger.debug?.('could not drop the stage of a failed write', dropped)
+    }
+    throw err
+  }
+  return size
+}
+
+/**
+ * Replace a file's bytes, or add them to its end. Bytes land at once. A
+ * replacing stream under `atomic` goes to a stage key, renamed over the
+ * file's once it ends (`landStaged`). Any other stream lands as it
  * arrives, so a reader watches the file grow: a replacement at its own
  * position (`SETRANGE`), as an open file's offset keeps it. An append goes at
  * the file's end (`APPEND`, which also creates a missing one), so another
@@ -44,6 +97,10 @@ export async function write(
   await checkDestParents(store, path, p)
   await checkWriteTarget(store, path, p)
   const op = append ? 'append' : 'write'
+  if (atomic && !append && !(data instanceof Uint8Array)) {
+    record(op, path.virtual, VFSName.REDIS, await landStaged(accessor, path, p, data), timer)
+    return
+  }
   if (data instanceof Uint8Array || atomic) {
     const whole = await materialize(data)
     if (!append) await store.setFile(p, whole)

@@ -18,16 +18,19 @@ import { materialize, type ByteSource } from '../../io/types.ts'
 import { record, startOp } from '../../observe/context.ts'
 import { VFSName, type PathSpec } from '../../types.ts'
 import { concat } from '../../utils/bytes.ts'
+import { getLogger } from '../../utils/log.ts'
 import type { SqlStatement } from '../../vfs/sql/types.ts'
-import { FILE, FLUSH_BYTES } from './constants.ts'
+import { FILE, FLUSH_BYTES, SQL } from './constants.ts'
 import { placeBytes } from './data.ts'
 import {
   byEntry,
   byIno,
+  dropInodes,
   inodeAt,
   makeNode,
   nowStamp,
   resizedFrom,
+  touched,
   type Inode,
   type Stamp,
 } from './inode.ts'
@@ -43,8 +46,19 @@ import {
   type Walk,
 } from './path.ts'
 
+const logger = getLogger('mirage.core.sql.write')
+
 // The tries a write that read a file gets when other writers keep changing it.
 const TRIES = 3
+
+// What an `fs_config` key of a stage starts with: an atomic stream lands on
+// an inode no entry names, whose row holds the second its last block landed,
+// until one batch names it in the file's place.
+const STAGE = 'stage:'
+
+// The seconds a stage goes without a block before a later atomic write takes
+// it for one a crash left.
+const STAGE_IDLE = 3600
 
 // Land what `build` makes of the file as last read. When another writer
 // changed it since (the guard in `resizedFrom` failed the batch whole), read
@@ -119,14 +133,185 @@ async function replace(
   await landFresh(accessor, existing, (n) => landing(accessor, w, n, data, false))
 }
 
+// The statements that drop stages: each inode no entry names, with its
+// bytes, and its row.
+function dropStages(accessor: SqlAccessor, inos: readonly number[]): SqlStatement[] {
+  return [
+    ...dropInodes(accessor, inos),
+    ...inos.map((ino) => ({
+      sql: 'DELETE FROM fs_config WHERE key = ?',
+      params: [STAGE + String(ino)],
+    })),
+  ]
+}
+
+// A new stage: an empty inode no entry names, and its row. The stages a crash
+// left go first.
+async function openStage(accessor: SqlAccessor): Promise<number> {
+  const [seconds, nanoseconds] = nowStamp(accessor)
+  const stale = (await accessor.query(SQL.stages))
+    .filter((row) => seconds - Number(row.value) >= STAGE_IDLE)
+    .map((row) => Number(String(row.key).slice(STAGE.length)))
+  if (stale.length > 0) await accessor.batch(dropStages(accessor, stale))
+  const [row] = await accessor.query(`${SQL.newInode} RETURNING ino`, [
+    FILE,
+    0,
+    seconds,
+    nanoseconds,
+  ])
+  const ino = Number(row?.ino)
+  try {
+    await accessor.batch([
+      {
+        sql: 'INSERT INTO fs_config (key, value) VALUES (?, ?)',
+        params: [STAGE + String(ino), String(seconds)],
+      },
+    ])
+  } catch (err) {
+    try {
+      await accessor.batch(dropInodes(accessor, [ino]))
+    } catch (dropped) {
+      logger.debug?.('could not drop a stage left unregistered', dropped)
+    }
+    throw err
+  }
+  return ino
+}
+
+// Land `data` on the stage `FLUSH_BYTES` at a time, each block with the
+// second it landed on the stage's row; the bytes it holds.
+async function fillStage(accessor: SqlAccessor, stage: number, data: ByteSource): Promise<number> {
+  let size = 0
+  let pending: Uint8Array[] = []
+  let held = 0
+  const flush = async (): Promise<void> => {
+    if (held === 0) return
+    const block = concat(pending)
+    pending = []
+    held = 0
+    const node: Inode | null =
+      size === 0 ? null : { ino: stage, mode: FILE, size, mtime: 0, mtimeNsec: 0 }
+    const [seconds] = nowStamp(accessor)
+    await accessor.batch([
+      ...(await placeBytes(accessor, byIno(stage), node, size, block)),
+      {
+        sql: 'UPDATE fs_config SET value = ? WHERE key = ?',
+        params: [String(seconds), STAGE + String(stage)],
+      },
+    ])
+    size += block.byteLength
+  }
+  for await (const chunk of chunks(data)) {
+    if (chunk.byteLength === 0) continue
+    pending.push(chunk)
+    held += chunk.byteLength
+    if (held >= FLUSH_BYTES) await flush()
+  }
+  await flush()
+  return size
+}
+
+// Name the stage in the file's place in one batch, as rename(2) puts a file
+// over another: the entry names the stage, the inode it named goes unless
+// another entry names it, and on a synced database the stage takes its
+// attributes. The entry goes only while it names the inode the walk found, so
+// a file another writer put there since fails the batch, which walks again.
+async function nameStage(
+  accessor: SqlAccessor,
+  path: PathSpec,
+  walked: Walk,
+  stage: number,
+  size: number,
+): Promise<void> {
+  let w = walked
+  for (let tries = 1; ; tries++) {
+    const existing = target(w)
+    const parent = parentRef(w)
+    const [seconds, nanoseconds] = nowStamp(accessor, existing)
+    const statements: SqlStatement[] = [
+      {
+        sql: 'UPDATE fs_inode SET size = ?, mtime = ?, mtime_nsec = ? WHERE ino = ?',
+        params: [size, seconds, nanoseconds, stage],
+      },
+    ]
+    if (existing !== null) {
+      statements.push({
+        sql: `DELETE FROM fs_dentry WHERE parent_ino = ${parent.sql} AND name = ? AND ino = ?`,
+        params: [...parent.params, leaf(w), existing.ino],
+      })
+    }
+    statements.push({
+      sql: `INSERT INTO fs_dentry (name, parent_ino, ino)
+        VALUES (?, (SELECT ino FROM fs_inode WHERE ino = ${parent.sql}),
+          (SELECT ino FROM fs_inode WHERE ino = ?))`,
+      params: [leaf(w), ...parent.params, stage],
+    })
+    if (existing === null) {
+      statements.push(touched(parent, [seconds, nanoseconds]))
+    } else {
+      if (accessor.synced()) {
+        statements.push({
+          sql: `INSERT INTO sync_attr (ino, perm, link_target, mtime_generation)
+            SELECT ?, perm, link_target, mtime_generation FROM sync_attr WHERE ino = ?`,
+          params: [stage, existing.ino],
+        })
+      }
+      statements.push(...dropInodes(accessor, [existing.ino]))
+    }
+    statements.push({ sql: 'DELETE FROM fs_config WHERE key = ?', params: [STAGE + String(stage)] })
+    try {
+      await accessor.batch(statements)
+      return
+    } catch (err) {
+      const fresh = await walk(accessor, path)
+      const moved = target(fresh)?.ino !== existing?.ino || parentRef(fresh).sql !== parent.sql
+      if (tries === TRIES || !moved) throw err
+      checkDestParents(fresh, path)
+      checkArchivePath(accessor, fresh, path)
+      checkWriteTarget(fresh, path)
+      w = fresh
+    }
+  }
+}
+
+/**
+ * Replace a file's bytes with a stream that shows nothing until it has ended
+ * whole, without holding it: its blocks land on a stage, an inode no entry
+ * names, which one batch then names in the file's place, as a temporary file
+ * is renamed over it. A stage a failure leaves goes at once; one a crash
+ * leaves, with a later atomic write. The bytes the file holds. Mirrors
+ * Python's `_land_staged`.
+ */
+async function landStaged(
+  accessor: SqlAccessor,
+  path: PathSpec,
+  w: Walk,
+  data: ByteSource,
+): Promise<number> {
+  const stage = await openStage(accessor)
+  try {
+    const size = await fillStage(accessor, stage, data)
+    await nameStage(accessor, path, w, stage, size)
+    return size
+  } catch (err) {
+    try {
+      await accessor.batch(dropStages(accessor, [stage]))
+    } catch (dropped) {
+      logger.debug?.('could not drop the stage of a failed write', dropped)
+    }
+    throw err
+  }
+}
+
 /**
  * Replace a file's bytes, or add them to its end. Bytes land in one
- * transaction, as does a stream under `atomic`, staged until it ends. Any
- * other stream lands `FLUSH_BYTES` at a time, so a reader watches the file
- * grow: a replacement empties the file first and writes at its own position,
- * an append writes past the file's end. An append that brings nothing leaves
- * an existing file as it was (`true >> f`). `walked` is the path as its caller
- * walked it a step ago, which saves walking it again. Mirrors Python's `write`.
+ * transaction. A replacing stream under `atomic` lands on a stage, named in
+ * the file's place once it ends (`landStaged`). Any other stream lands
+ * `FLUSH_BYTES` at a time, so a reader watches the file grow: a replacement
+ * empties the file first and writes at its own position, an append writes
+ * past the file's end. An append that brings nothing leaves an existing file
+ * as it was (`true >> f`). `walked` is the path as its caller walked it a step
+ * ago, which saves walking it again. Mirrors Python's `write`.
  */
 export async function write(
   accessor: SqlAccessor,
@@ -143,6 +328,10 @@ export async function write(
   checkWriteTarget(w, path)
   const op = append ? 'append' : 'write'
   const existing = target(w)
+  if (atomic && !append && !(data instanceof Uint8Array)) {
+    record(op, path.virtual, VFSName.SQL, await landStaged(accessor, path, w, data), timer)
+    return
+  }
   if (data instanceof Uint8Array || atomic) {
     const whole = await materialize(data)
     if (append && whole.byteLength === 0 && existing !== null) return

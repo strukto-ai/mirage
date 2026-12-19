@@ -18,6 +18,7 @@ import { mountKey } from '@struktoai/mirage-core/utils/key_prefix'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RedisAccessor } from '@struktoai/mirage-core/accessor/redis'
 import { RedisStore } from '../../vfs/redis/store.ts'
+import { STAGE_BYTES, STAGE_TTL } from '@struktoai/mirage-core/vfs/redis/constants'
 import { copy } from '@struktoai/mirage-core/core/redis/copy'
 import { create } from '@struktoai/mirage-core/core/redis/create'
 import { exists } from '@struktoai/mirage-core/core/redis/exists'
@@ -217,6 +218,78 @@ describe.skipIf(skip)('core/redis ops', () => {
     release()
     await writing
     expect(DEC.decode((await store.getFile('/f')) ?? new Uint8Array())).toBe('new')
+  })
+
+  async function stages(): Promise<string[]> {
+    const c = await store.client()
+    const keys: string[] = []
+    for await (const page of c.scanIterator({ MATCH: `${prefix}tmp:*` })) {
+      keys.push(...(Array.isArray(page) ? page : [page]))
+    }
+    return keys
+  }
+
+  it('streams an atomic write to a stage that expires and lands for good', async () => {
+    let release = (): void => undefined
+    const hold = new Promise<void>((resolve) => (release = resolve))
+    // A block's worth of bytes goes to the stage while the file keeps its old ones.
+    const block = new Uint8Array(STAGE_BYTES).fill(110)
+    async function* quiet(): AsyncIterable<Uint8Array> {
+      yield block.subarray(0, 9)
+      yield block.subarray(9)
+      await hold
+    }
+    await write(acc, spec('/f'), ENC.encode('old'))
+    const writing = write(acc, spec('/f'), quiet(), false, true)
+    const c = await store.client()
+    let staged = 0
+    for (let i = 0; i < 100 && staged !== STAGE_BYTES; i++) {
+      const [stage] = await stages()
+      staged = stage === undefined ? 0 : await c.strLen(stage)
+      if (staged !== STAGE_BYTES) await new Promise((r) => setTimeout(r, 10))
+    }
+    expect(staged).toBe(STAGE_BYTES)
+    expect(DEC.decode((await store.getFile('/f')) ?? new Uint8Array())).toBe('old')
+    const [stage] = await stages()
+    const ttl = await c.ttl(stage ?? '')
+    expect(ttl).toBeGreaterThan(0)
+    expect(ttl).toBeLessThanOrEqual(STAGE_TTL)
+    release()
+    await writing
+    expect(await store.getFile('/f')).toEqual(block)
+    expect(await c.ttl(store.fk('/f'))).toBe(-1)
+    expect(await stages()).toEqual([])
+  })
+
+  it('drops the stage of an atomic stream that fails', async () => {
+    await write(acc, spec('/f'), ENC.encode('old'))
+    // eslint-disable-next-line @typescript-eslint/require-await
+    async function* failing(): AsyncIterable<Uint8Array> {
+      yield ENC.encode('new')
+      throw new Error('the source failed')
+    }
+    await expect(write(acc, spec('/f'), failing(), false, true)).rejects.toThrow(
+      'the source failed',
+    )
+    expect(DEC.decode((await store.getFile('/f')) ?? new Uint8Array())).toBe('old')
+    expect(await stages()).toEqual([])
+  })
+
+  it('fails an atomic stream whose stage expired, changing nothing', async () => {
+    // Even once a later block made the stage again without the bytes before it.
+    await write(acc, spec('/f'), ENC.encode('old'))
+    await store.setModified('/f', '2020-01-01T00:00:00Z')
+    async function* outlived(): AsyncIterable<Uint8Array> {
+      yield new Uint8Array(STAGE_BYTES).fill(110)
+      for (const stage of await stages()) await store.dropStage(stage)
+      yield ENC.encode('tail')
+    }
+    await expect(write(acc, spec('/f'), outlived(), false, true)).rejects.toMatchObject({
+      code: 'EIO',
+    })
+    expect(DEC.decode((await store.getFile('/f')) ?? new Uint8Array())).toBe('old')
+    expect(await store.getModified('/f')).toBe('2020-01-01T00:00:00Z')
+    expect(await stages()).toEqual([])
   })
 
   it('writeBytes fails when parent is missing', async () => {

@@ -168,6 +168,9 @@ export const SQL = {
   chunks: `SELECT chunk_index, data FROM fs_data
     WHERE ino = ? AND chunk_index >= ? AND chunk_index <= ? ORDER BY chunk_index`,
   usedBytes: `SELECT COALESCE(SUM(size), 0) AS n FROM fs_inode WHERE mode = ${String(FILE)}`,
+  // The row of every stage an atomic write streams to: its inode in the key,
+  // the second its last block landed in the value.
+  stages: "SELECT key, value FROM fs_config WHERE key LIKE 'stage:%'",
   newInode: 'INSERT INTO fs_inode (mode, size, mtime, mtime_nsec) VALUES (?, ?, ?, ?)',
   setBase: `INSERT INTO fs_config (key, value)
     SELECT 'restore_base', CAST(MAX(ino) AS TEXT) FROM fs_inode`,

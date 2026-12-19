@@ -68,7 +68,9 @@ class NextcloudVFS(BaseVFS):
     async def exists(self, path: PathSpec) -> bool:
         return await _exists(self.accessor, path)
 
-    async def write(self, path: PathSpec, data: ByteSource) -> None:
+    async def write(
+        self, path: PathSpec, data: ByteSource, *, atomic: bool = False
+    ) -> None:
         await _write(self.accessor, path, data)
 
     async def create(self, path: PathSpec) -> None:

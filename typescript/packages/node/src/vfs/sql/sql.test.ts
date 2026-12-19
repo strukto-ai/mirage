@@ -20,8 +20,10 @@ import {
   DEFAULT_CHUNK_SIZE,
   DIR,
   FILE,
+  FLUSH_BYTES,
   READ_RUN_BYTES,
 } from '@struktoai/mirage-core/core/sql/constants'
+import { nowStamp } from '@struktoai/mirage-core/core/sql/inode'
 import { walk } from '@struktoai/mirage-core/core/sql/path'
 import { pwrite } from '@struktoai/mirage-core/core/sql/pwrite'
 import { materialize } from '@struktoai/mirage-core/io/types'
@@ -602,6 +604,102 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     expect(dec.decode(await bytes(vfs, '/s'))).toBe('abcd')
     await vfs.append(at('/s'), parts())
     expect(dec.decode(await bytes(vfs, '/s'))).toBe('abcdabcd')
+  })
+
+  // The inodes no entry names and the stage rows the database holds.
+  async function stages(): Promise<[number[], string[]]> {
+    const unnamed = await driver.query(
+      'SELECT i.ino FROM fs_inode i WHERE i.ino <> 1 AND NOT EXISTS (SELECT 1 FROM fs_dentry d WHERE d.ino = i.ino)',
+    )
+    const rows = await driver.query("SELECT key FROM fs_config WHERE key LIKE 'stage:%'")
+    return [unnamed.map((r) => Number(r.ino)), rows.map((r) => String(r.key))]
+  }
+
+  it('shows nothing of an atomic stream until it ends', async () => {
+    // Past a block's worth of bytes the stream lands on a stage, and the file
+    // keeps its old bytes until the stream has ended whole.
+    await ops(vfs).write(at('/f'), enc.encode('old'))
+    const big = new Uint8Array(FLUSH_BYTES + 5).fill(120)
+    const seen: string[] = []
+    async function* parts(): AsyncIterable<Uint8Array> {
+      yield big
+      seen.push(dec.decode(await bytes(vfs, '/f')))
+      yield enc.encode('tail')
+    }
+    await vfs.write(at('/f'), parts(), undefined, undefined, true)
+    expect(seen).toEqual(['old'])
+    const landed = await bytes(vfs, '/f')
+    expect(landed.byteLength).toBe(big.byteLength + 4)
+    expect(dec.decode(landed.subarray(big.byteLength))).toBe('tail')
+    expect((await ops(vfs).stat(at('/f'))).size).toBe(big.byteLength + 4)
+    await vfs.write(at('/new'), streamed('made'), undefined, undefined, true)
+    expect(dec.decode(await bytes(vfs, '/new'))).toBe('made')
+    expect(await stages()).toEqual([[], []])
+  })
+
+  it('drops the stage of an atomic stream that fails', async () => {
+    await ops(vfs).write(at('/f'), enc.encode('old'))
+    // eslint-disable-next-line @typescript-eslint/require-await
+    async function* parts(): AsyncIterable<Uint8Array> {
+      yield new Uint8Array(FLUSH_BYTES + 1)
+      throw new Error('the source failed')
+    }
+    await expect(vfs.write(at('/f'), parts(), undefined, undefined, true)).rejects.toThrow(
+      'the source failed',
+    )
+    expect(dec.decode(await bytes(vfs, '/f'))).toBe('old')
+    expect(await stages()).toEqual([[], []])
+  })
+
+  it('lands an atomic stream over what took the name, never over a directory', async () => {
+    await ops(vfs).write(at('/f'), enc.encode('old'))
+    async function* theirs(): AsyncIterable<Uint8Array> {
+      yield enc.encode('mine')
+      await vfs.unlink(at('/f'))
+      await ops(vfs).write(at('/f'), enc.encode('theirs'))
+    }
+    await vfs.write(at('/f'), theirs(), undefined, undefined, true)
+    expect(dec.decode(await bytes(vfs, '/f'))).toBe('mine')
+    expect(await stages()).toEqual([[], []])
+    async function* folder(): AsyncIterable<Uint8Array> {
+      yield enc.encode('mine')
+      await vfs.unlink(at('/f'))
+      await vfs.mkdir(at('/f'))
+    }
+    await expect(vfs.write(at('/f'), folder(), undefined, undefined, true)).rejects.toMatchObject({
+      code: 'EISDIR',
+    })
+    expect((await ops(vfs).stat(at('/f'))).type).toBe(FileType.DIRECTORY)
+    expect(await stages()).toEqual([[], []])
+  })
+
+  it('drops the stages a crash left an hour idle with the next atomic write', async () => {
+    // A younger stage, maybe another writer's, stays.
+    const [now] = nowStamp(vfs.accessor)
+    const left: number[] = []
+    for (const idle of [3600, 10]) {
+      const [row] = await driver.query(
+        'INSERT INTO fs_inode (mode, size, mtime, mtime_nsec) VALUES (?, 0, 0, 0) RETURNING ino',
+        [FILE],
+      )
+      const ino = Number(row?.ino)
+      left.push(ino)
+      await driver.batch([
+        {
+          sql: 'INSERT INTO fs_data (ino, chunk_index, data) VALUES (?, 0, ?)',
+          params: [ino, enc.encode('partial')],
+        },
+        {
+          sql: 'INSERT INTO fs_config (key, value) VALUES (?, ?)',
+          params: [`stage:${String(ino)}`, String(now - idle)],
+        },
+      ])
+    }
+    await vfs.write(at('/f'), streamed('new'), undefined, undefined, true)
+    expect(dec.decode(await bytes(vfs, '/f'))).toBe('new')
+    expect(await stages()).toEqual([[left[1]], [`stage:${String(left[1])}`]])
+    const data = await driver.query('SELECT ino FROM fs_data WHERE ino IN (?, ?)', left)
+    expect(data.map((r) => Number(r.ino))).toEqual([left[1]])
   })
 
   it('moves a tree with one entry and removes it whole', async () => {

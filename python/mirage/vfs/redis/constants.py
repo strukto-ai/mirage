@@ -10,6 +10,29 @@ SCAN_COUNT = 1000
 # Maximum keys in one pipeline of file lengths.
 KEY_BATCH = 500
 
+# The seconds a stage key an atomic write streams to outlives its last
+# block, so one a crash left expires.
+STAGE_TTL = 3600
+
+# The bytes an atomic write gathers before it adds them to its stage: Redis
+# copies a growing value on many appends, so a block this size costs one
+# fifth of the time 256 KiB blocks do.
+STAGE_BYTES = 1024 * 1024
+
+# Name a stage in a file's place: its key renamed over the file's, kept
+# past the stage's expiry, and the file's time set. KEYS: stage, file,
+# modified. ARGV: the time, the bytes the writer sent. Returns 0, with
+# nothing changed, once the stage has expired, or holds other than those
+# bytes, as one a later block made again after it expired does.
+COMMIT_STAGE_SCRIPT = """
+if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
+if redis.call('STRLEN', KEYS[1]) ~= tonumber(ARGV[2]) then return 0 end
+redis.call('RENAME', KEYS[1], KEYS[2])
+redis.call('PERSIST', KEYS[2])
+redis.call('SET', KEYS[3], ARGV[1])
+return 1
+"""
+
 TRUNCATE_SCRIPT = """
 if ARGV[3] == '1' and redis.call('EXISTS', KEYS[1]) == 0 then
     return 0

@@ -67,6 +67,12 @@ the `rediss://` URL its console prints.
 `/redis/logs/app.log` is the key `<prefix>file:/logs/app.log`. Folders live in
 the set `<prefix>dir`, and modified times in `<prefix>modified:<path>`.
 
+A command that replaces a file whole, such as `sed -i`, writes the new bytes to
+a key `<prefix>tmp:<path>:<id>` and, once the output has ended, renames it over
+the file's key in one step, so a reader sees the old file or the new one, never
+part of it. That key expires an hour after its last bytes, so one a stopped
+process left behind goes on its own.
+
 ## Behavior
 
 - **Key prefix:** a different `key_prefix` keeps one workspace's files apart
