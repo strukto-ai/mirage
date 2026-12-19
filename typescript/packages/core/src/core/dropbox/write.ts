@@ -94,7 +94,7 @@ async function uploadPrepared(
   const timer = startOp()
   let entry: unknown
   try {
-    entry = await dropboxUpload(tm, apiPath, data, rev)
+    entry = await dropboxUpload(tm, apiPath, data, rev, cond.kind === 'absent')
   } catch (err) {
     throw (await refused(path, err, cond, rev)) ?? err
   }

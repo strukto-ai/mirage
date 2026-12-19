@@ -22,6 +22,7 @@ import { isUnsatisfiableRange, rangeHeader, windowSizes } from '../../utils/rang
 import { getLogger } from '../../utils/log.ts'
 import {
   createS3Client,
+  discardBody,
   isConditionLost,
   isDenied,
   isNotFound,
@@ -167,7 +168,14 @@ export async function* readStream(
     }
     const rec = recordStream('read', virtual, VFSName.S3)
     const { fingerprint, revision } = fpRevFromS3Response(answer)
-    onVersion?.(fingerprint)
+    try {
+      onVersion?.(fingerprint)
+    } catch (err) {
+      // A version refused on the answer's headers ends the read before its
+      // body is read, and the body's transfer with it.
+      await discardBody(answer.Body)
+      throw err
+    }
     if (rec !== null) {
       rec.fingerprint = fingerprint
       rec.revision = revision
@@ -283,15 +291,24 @@ export async function* readStream(
  * @param path the object path
  * @param offset first byte to read
  * @param size how many bytes, or null for the rest of the object
+ * @param version the ETag the bytes must come from, or null to pin nothing
  */
 export async function readRange(
   accessor: S3Accessor,
   path: PathSpec,
   offset: number,
   size: number | null,
+  version: string | null = null,
 ): Promise<Uint8Array> {
   if (accessor.config.presignedUrlProvider === undefined) {
-    return read(accessor, path, size === null ? { offset } : { offset, size })
+    return read(accessor, path, size === null ? { offset } : { offset, size }, version)
   }
-  return materialize(sliceStream(readStream(accessor, path), offset, size))
+  // A presigned GET carries no If-Match, so the ETag its answer names is
+  // held to `version` on its headers: a refused answer's body is cancelled
+  // before any of it is read. An ETag the answer does not show cannot be
+  // checked.
+  const held = (etag: string | null): void => {
+    if (version !== null && etag !== null && etag !== version) throw fsError(path, 'EIO')
+  }
+  return materialize(sliceStream(readStream(accessor, path, held), offset, size))
 }

@@ -401,7 +401,11 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * an `async *` one that yields chunks. Mirage collects a stream for a
    * caller that needs the bytes whole and hands bytes to a streaming caller
    * as one chunk. A window reaches this only when `readsRanges` is set: the
-   * caller otherwise reads the whole file and slices it.
+   * caller otherwise reads the whole file and slices it. A window comes with
+   * `handed.version`, the token of the stat its reader sized the file by
+   * (`FileStat.fingerprint`), and a read that checks it fails with EIO once
+   * the file is another version, so the windows of one reading are one
+   * version of the file, as the reads through one descriptor are.
    * Throw MissingPathError only if the key also rules out a directory,
    * including one implied by deeper keys.
    */

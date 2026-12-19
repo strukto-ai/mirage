@@ -189,6 +189,13 @@ export interface CommandFiles {
    * the mount view says: where it does not, a shortcut is not taken.
    */
   readonly answers: (name: string) => boolean
+  /**
+   * The version each file was at when the command took its size from the
+   * backend (`fileSize`), by virtual path; every window `read` reads of such
+   * a file is held to it, so the windows are one version of the file, as the
+   * reads through one descriptor are.
+   */
+  readonly versions: Map<string, string>
 }
 
 /**
@@ -918,14 +925,23 @@ export function dispatchedWalkTree(
 }
 
 /** A command's streamed read of the stored bytes, or a window of them, at the
- * dispatcher, opened at the first pull as a backend stream is. */
+ * dispatcher, opened at the first pull as a backend stream is. A window's
+ * `version`, the token of the stat its file was sized by, holds it to that
+ * version where the store checks one. */
 async function* dispatchedStream(
   dispatch: DispatchFn,
   path: PathSpec,
   offset = 0,
   size: number | null = null,
+  version?: string,
 ): AsyncIterable<Uint8Array> {
-  const [data] = await dispatch('read', path, [], { stream: true, filetype: null, offset, size })
+  const [data] = await dispatch('read', path, [], {
+    stream: true,
+    filetype: null,
+    offset,
+    size,
+    ...(version === undefined ? {} : { version }),
+  })
   yield* ensureStream(data as ByteSource)
 }
 
@@ -1040,7 +1056,9 @@ export function statSize(files: CommandFiles): (p: PathSpec) => Promise<number |
  * (`fresh`), and a file whose size moved since the listing is read: whether
  * that read serves the listed version (a GitHub blob the listing named) or the
  * current one, it is what the command counts. A stat the command's batch read
- * took from the backend (`batchStat`) is that check already. Mirrors Python's
+ * took from the backend (`batchStat`) is that check already. The version that
+ * stat from the backend names is kept in `files.versions`, so the windows the
+ * command reads of the file are of that version. Mirrors Python's
  * `file_size`.
  */
 export function fileSize(
@@ -1052,11 +1070,17 @@ export function fileSize(
     if (READINGS.get(ctx)?.stream != null || (opened && crossesMounts(ctx))) return null
     if (revisionFor(p.virtual) !== null) return null
     if (await files.isWarm(p)) return null
-    const held = await files.batchStat(p)
+    let held = await files.batchStat(p)
     const size = regularSize(held ?? (await statRefusingDirs(files, ctx, p)), opened)
-    if (size === null || held !== null || ctx.vfs === undefined) return size
-    const [now] = await ctx.vfs.dispatch('stat', p, [], { fresh: true })
-    return now instanceof FileStat && now.size === size ? size : null
+    if (size === null) return null
+    if (held === null) {
+      if (ctx.vfs === undefined) return size
+      const [now] = await ctx.vfs.dispatch('stat', p, [], { fresh: true })
+      if (!(now instanceof FileStat) || now.size !== size) return null
+      held = now
+    }
+    if (held.fingerprint !== null) files.versions.set(p.virtual, held.fingerprint)
+    return size
   }
 }
 
@@ -1206,6 +1230,7 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
       return stream?.(ctx, path) ?? dispatchedStream(read, path)
     }
   }
+  const versions = new Map<string, string>()
   const read = (
     path: PathSpec,
     offset = 0,
@@ -1214,7 +1239,7 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
     const source =
       offset === 0 && size === null
         ? rawStream(path)
-        : dispatchedStream(dispatch, path, offset, size)
+        : dispatchedStream(dispatch, path, offset, size, versions.get(path.virtual))
     return reading === undefined ? source : chunks(source, ctx.signal, reading.split)
   }
   // A run across mounts runs in no mount's cache scope: it takes an operand's
@@ -1432,5 +1457,6 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
       (prefix !== undefined && name === 'first_lines') ||
       (suffix !== undefined && name === 'last_lines') ||
       answers(name),
+    versions,
   }
 }

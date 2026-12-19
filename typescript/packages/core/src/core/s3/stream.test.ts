@@ -429,6 +429,23 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
   })
 })
 
+// Twin of tests/core/s3/test_read.py's
+// test_a_window_held_to_a_version_fails_once_the_object_is_replaced: a window
+// read with the version its reader sized the file by goes out with If-Match,
+// so the object replaced since fails the read (EIO), as one replaced in the
+// middle of a stream does, and no window of another version reaches the
+// reader.
+describe('core/s3 readRange holds a window to a version', () => {
+  it('fails the window once the object is replaced', async () => {
+    const store = new RangedStore(text('first version\n'))
+    const accessor = sdkAccessor(store)
+    expect(DEC.decode(await readRange(accessor, PATH, 6, 7, 'e1'))).toBe('version')
+    expect(store.asked[0]?.IfMatch).toBe('"e1"')
+    store.etag = '"e2"'
+    await expect(readRange(accessor, PATH, 6, 7, 'e1')).rejects.toMatchObject({ code: 'EIO' })
+  })
+})
+
 describe('core/s3 readRange on the presigned browser path', () => {
   it('returns the window, never the whole object', async () => {
     // The bug this pins: the presigned shim carries no Range, so a reader that
@@ -457,6 +474,57 @@ describe('core/s3 readRange on the presigned browser path', () => {
     serve(text(BODY))
     const got = await readRange(browserAccessor(), PATH, 7, null)
     expect(DEC.decode(got)).toBe('789')
+  })
+
+  // The presigned GET carries no If-Match, so the ETag its answer names is
+  // held to the version instead: a window of another version fails (EIO)
+  // before any of its bytes go out, and the GET stays header-free.
+  it('fails a window held to another version than the answer names', async () => {
+    const served = serve(text(BODY))
+    expect(DEC.decode(await readRange(browserAccessor(), PATH, 2, 3, 'tag'))).toBe('234')
+    await expect(readRange(browserAccessor(), PATH, 2, 3, 'other')).rejects.toMatchObject({
+      code: 'EIO',
+    })
+    expect(served.requests.every((r) => r.headers === undefined)).toBe(true)
+  })
+
+  // A refused answer's transfer stops with it, as an early-stopping reader's
+  // does: the rest of the object never arrives.
+  it('cancels the transfer of a window it refuses', async () => {
+    const served = serve(new Uint8Array(CHUNK * 4))
+    await expect(readRange(browserAccessor(), PATH, 0, 10, 'other')).rejects.toMatchObject({
+      code: 'EIO',
+    })
+    expect(served.cancelled).toBe(true)
+    expect(served.chunks).toBeLessThan(4)
+  })
+
+  // The answer's headers already name another version, so the read is refused
+  // there, its body cancelled unread: a body that never sends a byte does not
+  // hold the refusal back.
+  it('refuses a window on its headers without waiting for its body', async () => {
+    let cancelled = false
+    const original = globalThis.fetch
+    const stalled = (): Promise<Response> =>
+      Promise.resolve(
+        new Response(
+          new ReadableStream<Uint8Array>({
+            pull: () => new Promise<void>(() => undefined),
+            cancel: () => {
+              cancelled = true
+            },
+          }),
+          { status: 200, headers: { etag: '"tag"' } },
+        ),
+      )
+    globalThis.fetch = vi.fn(stalled) as unknown as typeof globalThis.fetch
+    restore = () => {
+      globalThis.fetch = original
+    }
+    await expect(readRange(browserAccessor(), PATH, 0, 10, 'other')).rejects.toMatchObject({
+      code: 'EIO',
+    })
+    expect(cancelled).toBe(true)
   })
 
   it('is empty for a window that starts past the end', async () => {

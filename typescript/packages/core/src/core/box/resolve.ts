@@ -25,6 +25,7 @@ import {
 } from './api.ts'
 import { BoxApiError } from './client.ts'
 import { ACTIVE, ALL_FILES_FOLDER_ID, SHA1, TRASH_FOLDER_ID } from './constants.ts'
+import { parentSpec } from '../hierarchy/probe.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.core.box.resolve')
@@ -190,4 +191,23 @@ export async function liveItem(
     if (item !== null && namesThisPath(accessor, item, path)) return item
   }
   return resolveItem(accessor, pathParts(path))
+}
+
+/**
+ * The folder a checked create at `path` lands in, asked live, as `liveItem`
+ * asks: the listed parent row can name a folder another client has since
+ * moved, and a new file sent to its id would land at the folder's new path. A
+ * missing or non-directory parent names the operand, as `parentFolder` does.
+ * Mirrors Python's `live_parent_folder`.
+ */
+export async function liveParentFolder(
+  accessor: BoxAccessor,
+  path: PathSpec,
+  parent: FileStat | null | undefined,
+): Promise<string> {
+  if (pathParts(path).length <= 1) return accessor.rootFolderId
+  const found = await liveItem(accessor, parentSpec(path), itemOf(parent))
+  if (found === null) throw enoent(path.virtual)
+  if (found.type !== 'folder') throw enotdir(path.virtual)
+  return found.id
 }

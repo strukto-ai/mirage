@@ -158,7 +158,8 @@ async function bodyFromResponse(resp: Response): Promise<AsyncIterable<Uint8Arra
     })()
   }
   const reader = stream.getReader()
-  return (async function* () {
+  const lock = { settled: false }
+  const body = (async function* () {
     let drained = false
     try {
       for (;;) {
@@ -174,10 +175,23 @@ async function bodyFromResponse(resp: Response): Promise<AsyncIterable<Uint8Arra
       // the transfer to stop with it. Releasing the lock alone leaves the body
       // downloading, so the bytes it went out of its way not to ask for arrive
       // anyway; cancel() is what actually aborts it.
-      if (!drained) await reader.cancel()
-      reader.releaseLock()
+      if (!lock.settled) {
+        lock.settled = true
+        if (!drained) await reader.cancel()
+        reader.releaseLock()
+      }
     }
   })()
+  // A body refused on its headers is never iterated, and a generator never
+  // started runs no finally: `cancel` aborts its transfer then.
+  return Object.assign(body, {
+    cancel: async (): Promise<void> => {
+      if (lock.settled) return
+      lock.settled = true
+      await reader.cancel()
+      reader.releaseLock()
+    },
+  })
 }
 
 function keyFromInput(input: Record<string, unknown>): string {

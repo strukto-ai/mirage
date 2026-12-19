@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { conditionVersion, stale } from '../../cache/context.ts'
+import { conditionBasis, conditionVersion, stale } from '../../cache/context.ts'
 import type { WriteCondition } from '../../cache/types.ts'
 import type { StaleWriteError } from '../../errors/types.ts'
 import type { PathSpec } from '../../types.ts'
@@ -179,6 +179,11 @@ export async function refused(
   cond: WriteCondition | null,
   rev: string | null,
 ): Promise<StaleWriteError | null> {
+  if (cond?.kind === 'absent') {
+    if (!(err instanceof DropboxApiError)) return null
+    if (!LOST_SUMMARIES.some((s) => err.summary.startsWith(s))) return null
+    return stale(path, { version: conditionBasis(cond) })
+  }
   if (rev === null || rev === '' || !(err instanceof DropboxApiError)) return null
   if (![...LOST_SUMMARIES, ...GONE_SUMMARIES].some((s) => err.summary.startsWith(s))) return null
   return stale(path, { version: conditionVersion(cond) })

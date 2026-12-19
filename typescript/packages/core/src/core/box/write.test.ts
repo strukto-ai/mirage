@@ -105,17 +105,33 @@ function text(bytes: Uint8Array): string {
 }
 
 describe('box write ops', () => {
-  it('refuses a create-only write it cannot condition', async () => {
-    await data()
+  // A create goes out as a new file, with no look at the path first: Box
+  // refuses it while a file by that name is there.
+  it('uploads a create as a new file', async () => {
+    const ids = await data()
     await account.run.recordRequests()
+    await replace(account.accessor(ids.data), {
+      path: spec('/new.txt'),
+      body: ENC.encode('ours'),
+      condition: { kind: 'absent' },
+    })
+    expect(await account.run.requests()).toEqual([`POST ${NEW_FILE_ROUTE}`])
+    const made = await account.child(ids.data, 'new.txt')
+    expect(text(await account.read(made.id))).toBe('ours')
+  })
+
+  // Box answers a new file by a name in use with a 409: the file there stays,
+  // and the write is stale.
+  it('refuses a create onto a file there', async () => {
+    const ids = await data()
     await expect(
-      replace(account.accessor(), {
-        path: spec('/data/new.txt'),
+      replace(account.accessor(ids.data), {
+        path: spec('/a.txt'),
         body: ENC.encode('ours'),
         condition: { kind: 'absent' },
       }),
-    ).rejects.toMatchObject({ code: 'ENOTSUP' })
-    expect(await account.run.requests()).toEqual([])
+    ).rejects.toMatchObject({ code: 'STALE_WRITE' })
+    expect(text(await account.read(ids.a))).toBe('hello')
   })
 
   it('commits the explicit condition instead of the ambient cached version', async () => {
@@ -173,11 +189,14 @@ describe('box write ops', () => {
     expect(text(await account.read(ids.a))).toBe('later')
   })
 
-  it('closes an already-started body when create-only is unsupported', async () => {
+  // The root is no file, which refuses the write before its body is read.
+  it('closes an already-started body it refuses', async () => {
     let closed = false
+    const pulled: string[] = []
     async function* source(): AsyncGenerator<Uint8Array> {
       try {
         yield await Promise.resolve(ENC.encode('head'))
+        pulled.push('tail')
         yield ENC.encode('tail')
       } finally {
         closed = true
@@ -186,13 +205,9 @@ describe('box write ops', () => {
     const body = source()
     await body.next()
     await expect(
-      replace(account.accessor(), {
-        path: spec('/data/new.txt'),
-        body,
-        condition: { kind: 'absent' },
-      }),
-    ).rejects.toMatchObject({ code: 'ENOTSUP' })
-    expect(closed).toBe(true)
+      replace(account.accessor(), { path: spec('/'), body, condition: { kind: 'any' } }),
+    ).rejects.toMatchObject({ code: 'EISDIR' })
+    expect([closed, pulled]).toEqual([true, []])
   })
 
   it('uploads a new file under the resolved parent', async () => {
@@ -219,6 +234,26 @@ describe('box write ops', () => {
     )
     expect(text(await account.read(ids.a))).toBe('OVER')
     expect(await account.names(ids.data)).toEqual(['a.txt', 'dst', 'sub'])
+  })
+
+  // Twin of test_a_create_lands_in_the_folder_at_the_parent_path_now: the
+  // listing named /data/sub; another client then renamed it and made a new
+  // sub. A create asks for the folder at the parent path live, so the file
+  // lands in the new sub, not in the one the listed row names.
+  it('lands a create in the folder at the parent path now', async () => {
+    const ids = await data()
+    const accessor = account.accessor()
+    const listed = await handed(accessor, spec('/data/sub/new.txt'))
+    await account.run.call('PUT', `/2.0/folders/${ids.sub}`, { json: { name: 'moved' } })
+    const now = await account.mkdir('sub', ids.data)
+    await replace(
+      accessor,
+      { path: spec('/data/sub/new.txt'), body: ENC.encode('ours'), condition: { kind: 'absent' } },
+      listed,
+    )
+    const made = await account.child(now, 'new.txt')
+    expect(text(await account.read(made.id))).toBe('ours')
+    expect(await account.names(ids.sub)).toEqual([])
   })
 
   it('lands a write on the file at the path now', async () => {

@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import errno
 import json
 from dataclasses import replace
 
@@ -93,6 +94,44 @@ async def test_a_ranged_read_of_a_handed_row_carries_the_range(account):
     await account.run.record_requests("dropbox-api-arg", "range")
     await read(account.accessor(), NOTE_PATH, offset=1, size=2, entry=NOTE)
     assert await _downloads(account) == [("/note.txt", "bytes=1-2")]
+
+
+# A window read with the version its reader sized the file by checks the
+# content hash its own download names: once the file holds other bytes the
+# read fails (EIO), as an S3 window sent with If-Match does, rather than
+# hand a window of another version.
+@pytest.mark.asyncio
+async def test_a_window_held_to_a_version_fails_once_the_file_changed(
+    account,
+):
+    stored = await account.put("/note.txt", b"first version\n")
+    version = stored["content_hash"]
+    accessor = account.accessor()
+    try:
+        window = await call(
+            read,
+            readdir,
+            accessor,
+            NOTE_PATH,
+            offset=6,
+            size=7,
+            version=version,
+        )
+        assert window == b"version"
+        await account.put("/note.txt", b"other bytes!\n")
+        with pytest.raises(OSError) as raised:
+            await call(
+                read,
+                readdir,
+                accessor,
+                NOTE_PATH,
+                offset=6,
+                size=7,
+                version=version,
+            )
+    finally:
+        await accessor.close()
+    assert raised.value.errno == errno.EIO
 
 
 @pytest.mark.asyncio

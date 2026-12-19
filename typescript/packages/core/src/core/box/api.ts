@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { conditionVersion, stale } from '../../cache/context.ts'
+import { conditionBasis, conditionVersion, stale } from '../../cache/context.ts'
 import type { WriteCondition } from '../../cache/types.ts'
 import { enoent } from '../../errors/fs.ts'
 import type { StaleWriteError } from '../../errors/types.ts'
@@ -32,7 +32,7 @@ import {
   boxUploadMultipart,
   boxUploadSession,
 } from './client.ts'
-import { GONE_STATUS, LOST_STATUS, UPLOAD_SESSION_MIN } from './constants.ts'
+import { CONFLICT_STATUS, GONE_STATUS, LOST_STATUS, UPLOAD_SESSION_MIN } from './constants.ts'
 
 /**
  * The refusal an `If-Match` request met (412 changed, 404 gone), null for any
@@ -44,6 +44,10 @@ export async function refused(
   cond: WriteCondition | null,
   etag: string | null,
 ): Promise<StaleWriteError | null> {
+  if (cond?.kind === 'absent') {
+    if (!(err instanceof BoxApiError) || err.status !== CONFLICT_STATUS) return null
+    return stale(path, { version: conditionBasis(cond) })
+  }
   if (etag === null || etag === '' || !(err instanceof BoxApiError)) return null
   if (err.status !== LOST_STATUS && err.status !== GONE_STATUS) return null
   return stale(path, { version: conditionVersion(cond) })

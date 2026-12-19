@@ -30,6 +30,7 @@ from mirage.core.box.constants import (
     SHA1,
     TRASH_FOLDER_ID,
 )
+from mirage.core.hierarchy.probe import parent_spec
 from mirage.errors.fs import enoent, enotdir
 from mirage.types import FileStat, FileType, PathSpec
 
@@ -238,3 +239,27 @@ async def live_item(
             if names_this_path(accessor, item, path):
                 return item
     return await resolve_item(accessor, path_parts(path))
+
+
+async def live_parent_folder(
+    accessor: BoxAccessor, path: PathSpec, parent: FileStat | None
+) -> str:
+    """The folder a checked create at ``path`` lands in, asked live, as
+    ``live_item`` asks: the listed parent row can name a folder another
+    client has since moved, and a new file sent to its id would land at
+    the folder's new path. A missing or non-directory parent names the
+    operand, as ``parent_folder`` does.
+
+    Args:
+        accessor (BoxAccessor): Box accessor.
+        path (PathSpec): the path being created.
+        parent (FileStat | None): what the listing names at its parent.
+    """
+    if len(path_parts(path)) <= 1:
+        return accessor.root_folder_id
+    found = await live_item(accessor, parent_spec(path), item_of(parent))
+    if found is None:
+        raise enoent(path.virtual)
+    if found.get("type") != "folder":
+        raise enotdir(path.virtual)
+    return cast(str, found["id"])

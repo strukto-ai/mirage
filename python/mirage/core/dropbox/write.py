@@ -19,7 +19,7 @@ from mirage.cache.context import (
     require_supported,
     write_condition,
 )
-from mirage.cache.types import ReplaceRequest, WriteCondition
+from mirage.cache.types import AbsentWrite, ReplaceRequest, WriteCondition
 from mirage.core.dropbox.api import lookup, refused
 from mirage.core.dropbox.client import DropboxApiError, dropbox_upload
 from mirage.core.dropbox.constants import CONDITION_SUPPORT
@@ -102,7 +102,9 @@ async def upload_prepared(
         rev = await native_condition(path, cond, live, "put")
     timer = start_op()
     try:
-        entry = await dropbox_upload(tm, api_path, data, rev)
+        entry = await dropbox_upload(
+            tm, api_path, data, rev, add=isinstance(cond, AbsentWrite)
+        )
     except DropboxApiError as exc:
         raise (await refused(path, exc, cond, rev)) or exc
     stored = upload_stat(entry, stat_from_entry, path.virtual)

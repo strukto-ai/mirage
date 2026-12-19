@@ -20,6 +20,7 @@ import pytest
 from mirage.cache.context import write_condition
 from mirage.cache.types import (
     ABSENT_WRITE,
+    ANY_WRITE,
     MatchWrite,
     ReplaceRequest,
     WriteContext,
@@ -31,7 +32,7 @@ from mirage.context.session_context import (
 )
 from mirage.core.dropbox.create import create
 from mirage.core.dropbox.write import replace, write
-from mirage.errors.types import OperationNotSupportedError, StaleWriteError
+from mirage.errors.types import StaleWriteError
 from mirage.observe.context import RecordingScope
 from mirage.types import PathSpec
 
@@ -40,14 +41,40 @@ METADATA_ROUTE = "/2/files/get_metadata"
 
 
 @pytest.mark.asyncio
-async def test_create_only_write_refuses_without_native_support(account):
+async def test_a_create_uploads_in_add_mode(account):
+    # A create stores the file only while nothing is at the path: add mode
+    # with no renaming, strictly, so the same bytes there clash too
+    # (Dropbox's files/upload reference).
     path = PathSpec.from_str_path("/new.txt")
-    await account.run.record_requests()
-    with pytest.raises(OperationNotSupportedError):
+    await account.run.record_requests("dropbox-api-arg")
+    await replace(
+        account.accessor(), ReplaceRequest(path, b"ours", ABSENT_WRITE)
+    )
+    (sent,) = await account.run.headers("POST", UPLOAD_ROUTE)
+    arg = json.loads(sent["dropbox-api-arg"])
+    assert (arg["mode"], arg["autorename"], arg["strict_conflict"]) == (
+        "add",
+        False,
+        True,
+    )
+    assert await account.read("/new.txt") == b"ours"
+
+
+@pytest.mark.asyncio
+async def test_a_create_another_writer_beat_is_refused(account):
+    # Dropbox answers add mode's clash with a 409 path/conflict: the file
+    # another writer made first stays, and the write is stale.
+    path = PathSpec.from_str_path("/new.txt")
+    await account.run.answer_next(
+        "POST",
+        UPLOAD_ROUTE,
+        409,
+        {"error_summary": "path/conflict/file/..", "error": {}},
+    )
+    with pytest.raises(StaleWriteError):
         await replace(
             account.accessor(), ReplaceRequest(path, b"ours", ABSENT_WRITE)
         )
-    assert await account.run.bodies("POST", UPLOAD_ROUTE) == []
     assert await account.names() == []
 
 
@@ -108,22 +135,29 @@ async def test_a_replacement_names_the_rev_it_checked(account):
 @pytest.mark.asyncio
 async def test_rejected_replacement_closes_started_source(account):
     closed = []
+    pulled = []
     path = PathSpec.from_str_path("/note.txt")
 
     async def body():
         try:
             yield b"head"
+            pulled.append(b"tail")
             yield b"tail"
         finally:
             closed.append(True)
 
     source = body()
     assert await anext(source) == b"head"
-    with pytest.raises(OperationNotSupportedError):
+    # The name is spelled otherwise there, which refuses the write before
+    # its body is read.
+    await account.run.answer_next(
+        "POST", METADATA_ROUTE, 200, {".tag": "file", "name": "Note.txt"}
+    )
+    with pytest.raises(FileNotFoundError):
         await replace(
-            account.accessor(), ReplaceRequest(path, source, ABSENT_WRITE)
+            account.accessor(), ReplaceRequest(path, source, ANY_WRITE)
         )
-    assert closed == [True]
+    assert (closed, pulled) == ([True], [])
 
 
 # Dropbox's files/upload reference: add mode, the default, never overwrites.

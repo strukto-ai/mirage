@@ -700,10 +700,12 @@ function withoutContent(entry: FileEntry): FileEntry {
   return entry.stat === undefined ? { path: entry.path } : { path: entry.path, stat: entry.stat }
 }
 
-/** A read's kwargs with its range dropped: the whole file. */
+/** A read's kwargs with its range, and the version the range is pinned to, dropped: the whole file. */
 function wholeRead(kwargs: OpKwargs): OpKwargs {
   return Object.fromEntries(
-    Object.entries(kwargs).filter(([key]) => key !== 'offset' && key !== 'size'),
+    Object.entries(kwargs).filter(
+      ([key]) => key !== 'offset' && key !== 'size' && key !== 'version',
+    ),
   ) as OpKwargs
 }
 
@@ -3599,7 +3601,8 @@ export class Dispatcher {
    * never by handing back the whole file: the window is what the caller
    * asked for instead of the file, and git reads pack indexes this way.
    * sliceWindow is the same helper the ranged read op falls back to, so
-   * warm and cold agree.
+   * warm and cold agree. A window pinned to a version is answered only by a
+   * copy of that version.
    * Mirrors Python's Dispatcher._serve_cached.
    */
   private async serveCached(
@@ -3611,8 +3614,10 @@ export class Dispatcher {
     if (call.direct || !mount.cachesReads || !DISPATCH_READ_OPS.has(call.name)) return null
     const held = await this.cache.getVersioned(call.path.virtual)
     const cached = held?.[0] ?? null
+    const pinned = call.kwargs?.version
     if (
       cached === null ||
+      (typeof pinned === 'string' && held?.[1] !== pinned) ||
       retracted(call.path.virtual) ||
       !(await this.reconciler.mayServeCached(mount, call.path.virtual)) ||
       this.rendersRead(call, mount) ||

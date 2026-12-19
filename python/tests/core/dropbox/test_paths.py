@@ -181,7 +181,7 @@ async def test_alias_never_uploads(dropbox_accessor, monkeypatch, key):
 
 
 @pytest.mark.asyncio
-async def test_alias_is_not_reinterpreted_as_an_unsupported_create(
+async def test_alias_is_not_reinterpreted_as_a_create(
     dropbox_accessor, monkeypatch
 ):
     async def metadata(tm, path):

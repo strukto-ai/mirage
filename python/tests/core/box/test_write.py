@@ -21,6 +21,7 @@ import pytest
 from mirage.cache.context import write_condition
 from mirage.cache.types import (
     ABSENT_WRITE,
+    ANY_WRITE,
     MatchWrite,
     ReplaceRequest,
     WriteContext,
@@ -38,7 +39,7 @@ from mirage.core.box.rename import rename
 from mirage.core.box.rmdir import rm_r, rmdir
 from mirage.core.box.unlink import unlink
 from mirage.core.box.write import replace, write
-from mirage.errors.types import OperationNotSupportedError, StaleWriteError
+from mirage.errors.types import StaleWriteError
 from mirage.observe.context import RecordingScope
 from mirage.types import FileStat, FileType, MountMode, PathSpec
 from mirage.vfs.box import BoxVFS
@@ -90,15 +91,31 @@ def _recorded(scope: RecordingScope) -> list[tuple[str, str]]:
 
 
 @pytest.mark.asyncio
-async def test_create_only_write_refuses_without_native_support(account):
-    await _data(account)
+async def test_a_create_uploads_a_new_file(account):
+    # A create goes out as a new file, with no look at the path first: Box
+    # refuses it while a file by that name is there.
+    ids = await _data(account)
     await account.run.record_requests()
-    with pytest.raises(OperationNotSupportedError):
+    await replace(
+        account.accessor(ids["data"]),
+        ReplaceRequest(_spec("/new.txt"), b"ours", ABSENT_WRITE),
+    )
+    assert await account.run.requests() == [f"POST {NEW_FILE_ROUTE}"]
+    made = await account.child(ids["data"], "new.txt")
+    assert await account.read(made["id"]) == b"ours"
+
+
+@pytest.mark.asyncio
+async def test_a_create_onto_a_file_there_is_refused(account):
+    # Box answers a new file by a name in use with a 409: the file there
+    # stays, and the write is stale.
+    ids = await _data(account)
+    with pytest.raises(StaleWriteError):
         await replace(
-            account.accessor(),
-            ReplaceRequest(_spec("/data/new.txt"), b"ours", ABSENT_WRITE),
+            account.accessor(ids["data"]),
+            ReplaceRequest(_spec("/a.txt"), b"ours", ABSENT_WRITE),
         )
-    assert await account.run.requests() == []
+    assert await account.read(ids["a.txt"]) == HELLO
 
 
 @pytest.mark.asyncio
@@ -159,22 +176,24 @@ async def test_a_replacement_sends_the_etag_of_the_version_it_checked(
 @pytest.mark.asyncio
 async def test_rejected_replacement_closes_started_source(account):
     closed = []
-    path = _spec("/data/new.txt")
+    pulled = []
 
     async def body():
         try:
             yield b"head"
+            pulled.append(b"tail")
             yield b"tail"
         finally:
             closed.append(True)
 
     source = body()
     assert await anext(source) == b"head"
-    with pytest.raises(OperationNotSupportedError):
+    # The root is no file, which refuses the write before its body is read.
+    with pytest.raises(IsADirectoryError):
         await replace(
-            account.accessor(), ReplaceRequest(path, source, ABSENT_WRITE)
+            account.accessor(), ReplaceRequest(_spec("/"), source, ANY_WRITE)
         )
-    assert closed == [True]
+    assert (closed, pulled) == ([True], [])
 
 
 @pytest.mark.asyncio
@@ -195,6 +214,28 @@ async def test_write_existing_file_uploads_version(account):
     )
     assert await account.read(ids["a.txt"]) == b"OVER"
     assert await account.names(ids["data"]) == ["a.txt", "dst", "sub"]
+
+
+@pytest.mark.asyncio
+async def test_a_create_lands_in_the_folder_at_the_parent_path_now(account):
+    # The listing named /data/sub; another client then renamed it and made
+    # a new sub. A create asks for the folder at the parent path live, so the
+    # file lands in the new sub, not in the one the listed row names.
+    ids = await _data(account)
+    accessor = account.accessor()
+    listed = await entry_at(readdir, accessor, _spec("/data/sub"))
+    await account.run.call(
+        "PUT", f"/2.0/folders/{ids['sub']}", json={"name": "moved"}
+    )
+    now = await account.mkdir("sub", ids["data"])
+    await replace(
+        accessor,
+        ReplaceRequest(_spec("/data/sub/new.txt"), b"ours", ABSENT_WRITE),
+        parent=listed,
+    )
+    made = await account.child(now, "new.txt")
+    assert await account.read(made["id"]) == b"ours"
+    assert await account.names(ids["sub"]) == []
 
 
 @pytest.mark.asyncio

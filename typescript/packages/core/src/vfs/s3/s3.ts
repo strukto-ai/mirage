@@ -121,14 +121,14 @@ export class S3VFS extends BaseVFS<S3Accessor> {
 
   override read(
     path: PathSpec,
-    _handed?: Handed,
+    handed?: Handed,
     offset = 0,
     size: number | null = null,
   ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
     // The root names no object: a GET of the bare bucket answers its listing.
     if (stripSlash(path.mountPath) === '') throw eisdir(path)
     if (offset === 0 && size === null) return s3Stream(this.accessor, path)
-    return s3ReadRange(this.accessor, path, offset, size)
+    return s3ReadRange(this.accessor, path, offset, size, handed?.version ?? null)
   }
 
   override stat(path: PathSpec): Promise<FileStat> {

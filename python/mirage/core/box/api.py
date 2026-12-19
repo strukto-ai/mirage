@@ -15,8 +15,8 @@
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, Literal, Required, TypedDict, TypeVar, cast
 
-from mirage.cache.context import condition_version, stale
-from mirage.cache.types import WriteCondition
+from mirage.cache.context import condition_basis, condition_version, stale
+from mirage.cache.types import AbsentWrite, WriteCondition
 from mirage.core.box.client import (
     BoxApiError,
     BoxTokenManager,
@@ -31,6 +31,7 @@ from mirage.core.box.client import (
     box_upload_session,
 )
 from mirage.core.box.constants import (
+    CONFLICT_STATUS,
     GONE_STATUS,
     LOST_STATUS,
     UPLOAD_SESSION_MIN,
@@ -75,7 +76,8 @@ async def refused(
     cond: WriteCondition | None,
     etag: str | None,
 ) -> StaleWriteError | None:
-    """The refusal an ``If-Match`` request met (412 changed, 404 gone).
+    """The refusal an ``If-Match`` request met (412 changed, 404 gone),
+    or a create (409, a file by that name is there).
 
     Args:
         path (PathSpec): the path the request wrote.
@@ -83,6 +85,10 @@ async def refused(
         cond (WriteCondition | None): the write's condition.
         etag (str | None): the etag sent, None if the request went plain.
     """
+    if isinstance(cond, AbsentWrite):
+        if exc.status != CONFLICT_STATUS:
+            return None
+        return await stale(path, version=condition_basis(cond))
     if not etag or exc.status not in (LOST_STATUS, GONE_STATUS):
         return None
     return await stale(path, version=condition_version(cond))

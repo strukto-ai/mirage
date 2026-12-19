@@ -73,11 +73,17 @@ class AsyncMockS3Client:
         self.objects = objects
 
     async def get_object(
-        self, Bucket: str, Key: str, Range: str | None = None
+        self,
+        Bucket: str,
+        Key: str,
+        Range: str | None = None,
+        IfMatch: str | None = None,
     ) -> dict:
         del Bucket
         if Key not in self.objects:
             raise _mock_s3_error("NoSuchKey")
+        if IfMatch is not None and IfMatch != f'"{Key}"':
+            raise _mock_s3_error("PreconditionFailed")
         data = self.objects[Key]
         if Range is not None:
             data = _slice_range(data, Range)

@@ -357,16 +357,19 @@ def _takes_index(fn: Callable[..., Any]) -> bool:
 
 
 def _handed_on(
-    fn: Callable[..., Any], index: IndexCacheStore, **stats: FileStat | None
+    fn: Callable[..., Any],
+    index: IndexCacheStore,
+    **stats: FileStat | str | None,
 ) -> dict[str, Any]:
     """The keywords a mount wrapper passes on to the backend function it
     wraps: its index where it takes one, and each stat it declares that
-    was found.
+    was found, as it does a ranged read's ``version``.
 
     Args:
         fn (Callable[..., Any]): the backend function.
         index (IndexCacheStore): the mount's index.
-        **stats (FileStat | None): the stats the mount resolved.
+        **stats (FileStat | str | None): the stats the mount resolved,
+            and the version a window is pinned to.
     """
     target = fn.func if isinstance(fn, functools.partial) else fn
     names = _parameters(getattr(target, "__func__", target))
@@ -608,6 +611,7 @@ async def _read_window(
     size: int | None = None,
     entry: FileStat | None = None,
     parent: FileStat | None = None,
+    version: str | None = None,
 ) -> bytes:
     """A read, honoring a byte window when one is asked for.
 
@@ -634,15 +638,20 @@ async def _read_window(
             declares it; None hands nothing.
         parent (FileStat | None): what is at the folder holding
             ``path``, for a ``read`` that declares it; None hands nothing.
+        version (str | None): the token of the stat the reader sized the
+            file by, for a ranged ``read`` that declares it; None pins
+            nothing.
     """
     if size == 0:
         return b""
     whole = not offset and size is None
-    handed = _handed_on(read, index, entry=entry, parent=parent)
     if ranges and not whole:
+        pinned = _handed_on(
+            read, index, entry=entry, parent=parent, version=version
+        )
         try:
             return await _collected(
-                read(path, offset=offset, size=size, **handed),
+                read(path, offset=offset, size=size, **pinned),
                 path,
                 False,
                 index.clock,
@@ -652,6 +661,7 @@ async def _read_window(
             if not is_unsatisfiable_range(exc):
                 raise
             return b""
+    handed = _handed_on(read, index, entry=entry, parent=parent)
     data = await _collected(
         read(path, **handed), path, True, index.clock, counted
     )

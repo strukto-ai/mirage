@@ -633,7 +633,10 @@
         "opfs",
         "s3",
         "s3-prefix",
-        "ssh"
+        "ssh",
+        "dropbox",
+        "dropbox-root",
+        "box"
       ],
       "command": "( : <>/data/fd_readwrite_create; test -f /data/fd_readwrite_create; echo created=$?; echo keep >/data/f; set -C; : <>/data/f; cat /data/f; rm -f /data/fd_readwrite_create )",
       "expect": {
@@ -1481,16 +1484,13 @@
         "gridfs-prefix",
         "hf",
         "hf-prefix",
-        "dropbox",
-        "dropbox-root",
         "onedrive",
         "sharepoint",
         "sharepoint-prefix",
         "nextcloud",
         "tidb-filesystem",
         "gdrive",
-        "gdrive-folder",
-        "box"
+        "gdrive-folder"
       ],
       "command": "( : <>/data/fd_readwrite_create; test -f /data/fd_readwrite_create; echo created=$?; echo keep >/data/f; set -C; : <>/data/f; cat /data/f; rm -f /data/fd_readwrite_create )",
       "expect": {

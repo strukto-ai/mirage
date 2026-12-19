@@ -100,7 +100,7 @@ describe('case-aliased ancestors', () => {
   })
 })
 
-it('does not reinterpret an alias as an unsupported create', async () => {
+it('does not reinterpret an alias as a create', async () => {
   vi.mocked(client.dropboxRpc).mockResolvedValue({ '.tag': 'file', name: 'secret.txt' })
   const accessor = new DropboxAccessor({ tokenManager: {} as Client.DropboxTokenManager })
   await expect(

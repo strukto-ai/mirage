@@ -94,10 +94,11 @@ class DropboxVFS(BaseVFS):
         offset: int = 0,
         size: int | None = None,
         entry: FileStat | None = None,
+        version: str | None = None,
     ) -> ByteSource:
         if not offset and size is None:
             return _stream(self.accessor, path, entry)
-        return await _read(self.accessor, path, offset, size, entry)
+        return await _read(self.accessor, path, offset, size, entry, version)
 
     async def stat(self, path: PathSpec) -> FileStat:
         return await _stat(self.accessor, path)

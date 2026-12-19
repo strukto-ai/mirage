@@ -1049,7 +1049,12 @@ class _DropboxConnection:
         yield data
 
     async def upload(
-        self, tm: Any, path: str, data: Any, mode: Any = None
+        self,
+        tm: Any,
+        path: str,
+        data: Any,
+        mode: Any = None,
+        add: bool = False,
     ) -> dict[str, Any]:
         if hasattr(data, "read") and hasattr(data, "size"):
             content = await data.read(0, data.size)
@@ -1059,7 +1064,9 @@ class _DropboxConnection:
             content = bytes(data)
 
         async def perform() -> dict[str, Any]:
-            return self._fake.handle_upload(path, content, mode=mode)
+            return self._fake.handle_upload(
+                path, content, mode="add" if add else mode
+            )
 
         return await self._network.request(
             "dropbox:upload",

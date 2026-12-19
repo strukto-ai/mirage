@@ -105,7 +105,10 @@
         "disk",
         "s3",
         "s3-prefix",
-        "ssh"
+        "ssh",
+        "dropbox",
+        "dropbox-root",
+        "box"
       ],
       "command": "printf '6162' > /data2/xm_xxd_missing.hex; xxd -r -p /data2/xm_xxd_missing.hex /data/xm_xxd_missing; echo reverse=$?; test -e /data/xm_xxd_missing; echo exists=$?; cat /data/xm_xxd_missing; echo; cat /data2/xm_xxd_missing.hex; echo; rm -f /data2/xm_xxd_missing.hex /data/xm_xxd_missing",
       "expect": {
@@ -125,15 +128,12 @@
         "gridfs-prefix",
         "hf",
         "hf-prefix",
-        "dropbox",
-        "dropbox-root",
         "onedrive",
         "sharepoint",
         "nextcloud",
         "tidb-filesystem",
         "gdrive",
-        "gdrive-folder",
-        "box"
+        "gdrive-folder"
       ],
       "command": "printf '6162' > /data2/xm_xxd_missing.hex; xxd -r -p /data2/xm_xxd_missing.hex /data/xm_xxd_missing; echo reverse=$?; test -e /data/xm_xxd_missing; echo exists=$?; cat /data2/xm_xxd_missing.hex; echo; rm -f /data2/xm_xxd_missing.hex /data/xm_xxd_missing",
       "expect": {

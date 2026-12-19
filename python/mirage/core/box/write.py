@@ -19,7 +19,12 @@ from mirage.cache.context import (
     write_condition,
     writes_conditioned,
 )
-from mirage.cache.types import AnyWrite, ReplaceRequest, WriteCondition
+from mirage.cache.types import (
+    AbsentWrite,
+    AnyWrite,
+    ReplaceRequest,
+    WriteCondition,
+)
 from mirage.core.box.api import refused, upload_file_version, upload_new_file
 from mirage.core.box.client import BoxApiError
 from mirage.core.box.constants import CONDITION_SUPPORT, CONFLICT_STATUS
@@ -29,6 +34,7 @@ from mirage.core.box.resolve import (
     item_of,
     live_item,
     live_item_of,
+    live_parent_folder,
     parent_folder,
     path_parts,
 )
@@ -153,13 +159,22 @@ async def upload_prepared(
     tm = accessor.token_manager
     timer = start_op()
     # What is there now: the listed row can be older than the path's file,
-    # and older than the read a held version came from.
+    # and older than the read a held version came from. A create needs no
+    # look: it goes out as a new file, which Box refuses while one by that
+    # name is there.
+    creates = isinstance(cond, AbsentWrite)
     existing = (
-        await live_item(accessor, path, item_of(entry))
+        None
+        if creates
+        else await live_item(accessor, path, item_of(entry))
         if writes_conditioned() or not isinstance(cond, AnyWrite)
         else await live_item_of(accessor, path, entry)
     )
-    etag = await native_condition(path, cond, live_of(existing), "put")
+    etag = (
+        None
+        if creates
+        else await native_condition(path, cond, live_of(existing), "put")
+    )
     try:
         if existing is not None and existing.get("type") == "file":
             # Overwrite uploads a new version under the same id, keeping
@@ -175,7 +190,7 @@ async def upload_prepared(
         else:
             reply = await upload_new_file(
                 tm,
-                parent_folder(accessor, path, parent),
+                await live_parent_folder(accessor, path, parent),
                 path_parts(path)[-1],
                 data,
             )

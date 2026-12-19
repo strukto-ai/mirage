@@ -1485,7 +1485,10 @@
         "opfs",
         "s3",
         "s3-prefix",
-        "ssh"
+        "ssh",
+        "dropbox",
+        "dropbox-root",
+        "box"
       ],
       "command": "mkdir -p /data/r6 && cd /data/r6 && echo hi > f && cat f > f && wc -c < f && wc -c f > f && cat f && ls > out && cat out && cat > f < f && wc -c < f && ls >> app && cat app; cd / && rm -r /data/r6",
       "expect": {
@@ -2175,16 +2178,13 @@
         "gridfs",
         "databricks-prefix",
         "gridfs-prefix",
-        "dropbox",
-        "dropbox-root",
         "onedrive",
         "sharepoint",
         "sharepoint-prefix",
         "nextcloud",
         "tidb-filesystem",
         "gdrive",
-        "gdrive-folder",
-        "box"
+        "gdrive-folder"
       ],
       "command": "mkdir -p /data/r6 && cd /data/r6 && echo hi > f && cat f > f && wc -c < f && wc -c f > f && cat f && ls > out && cat out && cat > f < f && wc -c < f && ls >> app && cat app; test ! -e app && echo absent; cd /",
       "expect": {

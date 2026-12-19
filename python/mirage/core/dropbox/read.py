@@ -29,7 +29,8 @@ from mirage.core.dropbox.constants import (
 from mirage.core.dropbox.fingerprint import result_of, result_token
 from mirage.core.dropbox.paths import check_path, dropbox_path_of
 from mirage.core.hierarchy.probe import file_entry
-from mirage.errors.fs import eisdir, enoent
+from mirage.errors.fs import eisdir, enoent, fs_error
+from mirage.errors.types import FsCondition
 from mirage.observe.context import record, record_stream, start_op
 from mirage.types import FileStat, PathSpec
 from mirage.utils.ranges import window_for
@@ -61,6 +62,7 @@ async def read(
     offset: int = 0,
     size: int | None = None,
     entry: FileStat | None = None,
+    version: str | None = None,
 ) -> bytes:
     """Read a file, optionally only a byte range of it.
 
@@ -70,9 +72,11 @@ async def read(
         offset (int): first byte to read.
         size (int | None): how many bytes, or None for the rest.
         entry (FileStat | None): what is at the path.
+        version (str | None): the content hash the bytes must come from;
+            None pins nothing.
     """
     file_entry(path, entry)
-    return await read_by_path(accessor, path, offset, size)
+    return await read_by_path(accessor, path, offset, size, version)
 
 
 async def read_by_path(
@@ -80,17 +84,23 @@ async def read_by_path(
     path: PathSpec,
     offset: int = 0,
     size: int | None = None,
+    version: str | None = None,
 ) -> bytes:
     """Read an exactly spelled path without requiring a listing entry.
 
     Rewrites use the same spelling guard as uploads, so treating an alias
     as absent cannot turn a truncate into an overwrite of another name.
+    The download names the file's content hash, on a window too, so a
+    ``version`` the file no longer is fails the read (EIO), as an S3
+    window sent with ``If-Match`` does.
 
     Args:
         accessor (DropboxAccessor): Dropbox accessor.
         path (PathSpec): the path to read.
         offset (int): first byte to read.
         size (int | None): how many bytes, or None for the rest.
+        version (str | None): the content hash the bytes must come from;
+            None pins nothing.
     """
     await check_path(accessor, path)
     window = window_for(offset, size)
@@ -108,6 +118,8 @@ async def read_by_path(
     record(
         "read", path.virtual, "dropbox", len(data), timer, fingerprint=token
     )
+    if version is not None and token is not None and token != version:
+        raise fs_error(path.virtual, FsCondition.EIO)
     if window is None and writes_conditioned():
         publish_read(path.virtual, data, token)
     return data

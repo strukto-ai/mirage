@@ -15,7 +15,7 @@
 import type { S3Accessor } from '../../accessor/s3.ts'
 import { publishRead } from '../../cache/context.ts'
 import { boundedMapStream } from '../../concurrency/limiter.ts'
-import { eacces, enoent } from '../../errors/fs.ts'
+import { eacces, enoent, fsError } from '../../errors/fs.ts'
 import { record, revisionFor, startOp } from '../../observe/context.ts'
 import type { FileRead, ReadRange } from '../../types.ts'
 import { VFSName, type PathSpec } from '../../types.ts'
@@ -27,9 +27,10 @@ import { LINE_WINDOW } from '../generic/constants.ts'
 import { leadingLines, trailingLines } from '../generic/lines.ts'
 import { objectStat } from '../object_store/stat.ts'
 import { BATCH_READS, ERROR_CODE } from './constants.ts'
-import { DRIVER, metaOf } from './driver.ts'
+import { DRIVER, metaOf, quoted } from './driver.ts'
 import {
   createS3Client,
+  isConditionLost,
   isDenied,
   isNotFound,
   loadS3Module,
@@ -57,10 +58,17 @@ export function fpRevFromS3Response(resp: { ETag?: string | null; VersionId?: st
   return { fingerprint, revision: vid }
 }
 
+/**
+ * Read bytes from S3, with optional range read. A `version` goes out as
+ * `If-Match`, so the object replaced or removed since that ETag fails the
+ * read (EIO), as one replaced in the middle of a stream does. Mirrors
+ * Python's `read`.
+ */
 export async function read(
   accessor: S3Accessor,
   path: PathSpec,
   options: ReadRange = {},
+  version: string | null = null,
 ): Promise<Uint8Array> {
   const virtual = path.virtual
   const rawPath = rawPathOf(path)
@@ -74,6 +82,8 @@ export async function read(
   const pinnedRevision = revisionFor(virtual)
   if (pinnedRevision !== null) {
     input.VersionId = pinnedRevision
+  } else if (version !== null) {
+    input.IfMatch = quoted(version)
   }
   const range = rangeHeader(options.offset ?? 0, options.size ?? null)
   if (range !== null) input.Range = range
@@ -98,6 +108,9 @@ export async function read(
     if (range === null) publishRead(virtual, bytes, fingerprint)
     return bytes
   } catch (err) {
+    if (input.IfMatch !== undefined && (isConditionLost(err) || isNotFound(err))) {
+      throw fsError(path, 'EIO')
+    }
     if (isNotFound(err)) {
       throw enoent(path)
     }

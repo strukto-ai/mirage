@@ -91,6 +91,41 @@ async def test_tac_reads_each_window_of_a_large_file_in_one_request():
         await ws.close()
 
 
+class _Pinned(RAMVFS):
+    """A RAM mount whose stat names a version and whose read takes one,
+    keeping the version each read of ``big`` was handed."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.pins: list[str | None] = []
+
+    async def stat(self, path):
+        info = await super().stat(path)
+        return replace(info, fingerprint="v1")
+
+    def read(self, path, offset=0, size=None, version=None):
+        if path.virtual.endswith("/big"):
+            self.pins.append(version)
+        return super().read(path, offset, size)
+
+
+# Each window tac reads is held to the version of the stat it sized the
+# file by, so a store that checks one fails the read (EIO) rather than
+# splice two versions of the file.
+@pytest.mark.asyncio
+async def test_tac_holds_each_window_to_the_version_it_sized_the_file_by():
+    body = b"".join(b"%07d\n" % n for n in range(1, 40001))
+    vfs = _Pinned()
+    await vfs.write(PathSpec.from_str_path("/big"), body)
+    ws = Workspace({"/data": vfs}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell("tac /data/big | wc -c")
+        assert await io.stdout_str() == f"{len(body)}\n"
+        assert vfs.pins == ["v1", "v1", "v1"]
+    finally:
+        await ws.close()
+
+
 def test_tac_reports_a_missing_operand_and_goes_on(env):
     env.create_file("f.txt", b"1\n2\n")
     assert env.run("tac /data/nosuch /data/f.txt") == "2\n1\n"

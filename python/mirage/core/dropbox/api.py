@@ -14,8 +14,8 @@
 
 from typing import Any, Literal, Required, TypedDict, cast
 
-from mirage.cache.context import condition_version, stale
-from mirage.cache.types import WriteCondition
+from mirage.cache.context import condition_basis, condition_version, stale
+from mirage.cache.types import AbsentWrite, WriteCondition
 from mirage.core.dropbox.client import (
     DropboxApiError,
     DropboxTokenManager,
@@ -95,7 +95,8 @@ async def refused(
     cond: WriteCondition | None,
     rev: str | None,
 ) -> StaleWriteError | None:
-    """The refusal a write sent with a rev met, None for any other failure.
+    """The refusal a write sent with a rev, or as a create, met; None for
+    any other failure.
 
     Args:
         path (PathSpec): the path the write named.
@@ -103,6 +104,10 @@ async def refused(
         cond (WriteCondition | None): the write's condition.
         rev (str | None): the rev sent, None if the write went plain.
     """
+    if isinstance(cond, AbsentWrite):
+        if not exc.summary.startswith(LOST_SUMMARIES):
+            return None
+        return await stale(path, version=condition_basis(cond))
     if not rev or not exc.summary.startswith(LOST_SUMMARIES + GONE_SUMMARIES):
         return None
     return await stale(path, version=condition_version(cond))

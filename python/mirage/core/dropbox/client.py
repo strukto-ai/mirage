@@ -150,12 +150,15 @@ async def dropbox_upload(
     path: str,
     data: bytes | ByteSpool,
     rev: str | None = None,
+    add: bool = False,
 ) -> JsonValue:
     """Upload one file, overwriting, and return the reply as decoded.
 
     Given a ``rev``, the upload goes in ``update`` mode: Dropbox stores it
     only while the file is still that revision, and answers a 409
-    ``path/conflict`` otherwise.
+    ``path/conflict`` otherwise. With ``add`` it goes in ``add`` mode,
+    strictly: Dropbox stores it only while nothing is at the path, the
+    same bytes included, and answers that 409 otherwise.
 
     The reply is the stored FileMetadata; it is not checked here, since
     the upload has landed once the call returns and the writer's
@@ -168,9 +171,10 @@ async def dropbox_upload(
         path (str): the Dropbox path to write.
         data (bytes | ByteSpool): file content.
         rev (str | None): the revision the file must still be, or None.
+        add (bool): store it only while nothing is at the path.
     """
     if size_of(data) > SIMPLE_UPLOAD_MAX:
-        return await dropbox_upload_session(tm, path, data, rev)
+        return await dropbox_upload_session(tm, path, data, rev, add)
     if isinstance(data, ByteSpool):
         data = await data.read(0, data.size)
     headers = await dropbox_auth_headers(tm)
@@ -178,6 +182,8 @@ async def dropbox_upload(
     if rev is not None:
         arg["mode"] = {".tag": "update", "update": rev}
         arg["autorename"] = False
+    elif add:
+        arg.update(mode="add", autorename=False, strict_conflict=True)
     headers["Dropbox-API-Arg"] = json.dumps(arg)
     headers["Content-Type"] = "application/octet-stream"
     resp = await api_request(
@@ -283,6 +289,7 @@ async def dropbox_upload_session(
     path: str,
     data: bytes | ByteSpool,
     rev: str | None,
+    add: bool = False,
 ) -> JsonValue:
     total = size_of(data)
     opened = await _session_request(tm, path, "start", {"close": False}, b"")
@@ -291,6 +298,8 @@ async def dropbox_upload_session(
     commit: dict[str, Any] = {"path": path, "mode": "overwrite", "mute": True}
     if rev is not None:
         commit.update(mode={".tag": "update", "update": rev}, autorename=False)
+    elif add:
+        commit.update(mode="add", autorename=False, strict_conflict=True)
     while offset < total:
         body = await slice_of(data, offset, UPLOAD_CHUNK)
         await _session_request(

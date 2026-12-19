@@ -159,6 +159,9 @@ export async function dropboxRpc(
  * Upload one file, overwriting, and return the reply as decoded. Given a
  * `rev`, the upload goes in `update` mode: Dropbox stores it only while the
  * file is still that revision, and answers a 409 `path/conflict` otherwise.
+ * With `add` it goes in `add` mode, strictly: Dropbox stores it only while
+ * nothing is at the path, the same bytes included, and answers that 409
+ * otherwise.
  *
  * The reply is the stored FileMetadata; it is not checked here, since the
  * upload has landed once the call returns and the writer's `uploadToken`
@@ -171,14 +174,17 @@ export async function dropboxUpload(
   path: string,
   data: Uint8Array | ByteSpool,
   rev: string | null = null,
+  add = false,
 ): Promise<unknown> {
-  if (sizeOf(data) > SIMPLE_UPLOAD_MAX) return dropboxUploadSession(tm, path, data, rev)
+  if (sizeOf(data) > SIMPLE_UPLOAD_MAX) return dropboxUploadSession(tm, path, data, rev, add)
   if (data instanceof ByteSpool) data = await data.read(0, data.size)
   const headers = await dropboxAuthHeaders(tm)
   const arg: Record<string, JsonValue> =
-    rev === null
-      ? { path, mode: 'overwrite', mute: true }
-      : { path, mode: { '.tag': 'update', update: rev }, mute: true, autorename: false }
+    rev !== null
+      ? { path, mode: { '.tag': 'update', update: rev }, mute: true, autorename: false }
+      : add
+        ? { path, mode: 'add', mute: true, autorename: false, strict_conflict: true }
+        : { path, mode: 'overwrite', mute: true }
   const resp = (await apiRequest('POST', `${tm.contentBase}/files/upload`, {
     timeout: tm.timeout,
     errorOf: errorOf(`upload ${path}`),
@@ -280,6 +286,7 @@ async function dropboxUploadSession(
   path: string,
   data: Uint8Array | ByteSpool,
   rev: string | null,
+  add = false,
 ): Promise<unknown> {
   const total = sizeOf(data)
   const opened = (await sessionRequest(tm, path, 'start', { close: false }, new Uint8Array())) as {
@@ -288,9 +295,11 @@ async function dropboxUploadSession(
   const sessionId = opened.session_id
   let offset = 0
   const commit: Record<string, JsonValue> =
-    rev === null
-      ? { path, mode: 'overwrite', mute: true }
-      : { path, mode: { '.tag': 'update', update: rev }, mute: true, autorename: false }
+    rev !== null
+      ? { path, mode: { '.tag': 'update', update: rev }, mute: true, autorename: false }
+      : add
+        ? { path, mode: 'add', mute: true, autorename: false, strict_conflict: true }
+        : { path, mode: 'overwrite', mute: true }
   while (offset < total) {
     const body = await sliceOf(data, offset, UPLOAD_CHUNK)
     await sessionRequest(

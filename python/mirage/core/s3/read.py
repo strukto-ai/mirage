@@ -26,13 +26,16 @@ from mirage.core.object_store.stat import object_stat
 from mirage.core.s3.client import (
     closing_body,
     create_s3_client,
+    is_condition_lost,
     is_denied,
+    is_not_found,
     s3_key,
 )
 from mirage.core.s3.constants import BATCH_READS, ERROR_CODE
-from mirage.core.s3.driver import DRIVER, meta_of
+from mirage.core.s3.driver import DRIVER, _quoted, meta_of
 from mirage.core.s3.types import S3Conn
-from mirage.errors.fs import eacces, enoent
+from mirage.errors.fs import eacces, enoent, fs_error
+from mirage.errors.types import FsCondition
 from mirage.observe.context import record, revision_for, start_op
 from mirage.types import FileRead, PathSpec
 from mirage.utils.key_prefix import raw_path_of
@@ -67,14 +70,21 @@ async def read(
     path_spec: PathSpec,
     offset: int = 0,
     size: int | None = None,
+    version: str | None = None,
 ) -> bytes:
     """Read bytes from S3, with optional range read.
+
+    A ``version`` goes out as ``If-Match``, so the object replaced or
+    removed since that ETag fails the read (EIO), as one replaced in the
+    middle of a stream does.
 
     Args:
         accessor (S3Accessor): S3 accessor.
         path_spec (PathSpec): Object path.
         offset (int): Byte offset for range reads.
         size (int | None): Number of bytes for range reads.
+        version (str | None): the ETag the bytes must come from; None
+            pins nothing.
     """
     virtual = path_spec.virtual
     path = path_spec.mount_path
@@ -84,6 +94,8 @@ async def read(
     pinned_revision = revision_for(virtual)
     if pinned_revision is not None:
         kwargs["VersionId"] = pinned_revision
+    elif version is not None:
+        kwargs["IfMatch"] = _quoted(version)
     window = range_header(offset, size)
     if window is not None:
         kwargs["Range"] = window
@@ -111,6 +123,10 @@ async def read(
             publish_read(virtual, data, fingerprint)
         return data
     except Exception as exc:
+        if "IfMatch" in kwargs and (
+            is_condition_lost(exc) or is_not_found(exc)
+        ):
+            raise fs_error(virtual, FsCondition.EIO) from exc
         if (
             hasattr(exc, "response")
             and exc.response.get("Error", {}).get("Code") == "NoSuchKey"

@@ -219,7 +219,7 @@ function put(conn: S3Conn, key: string, data: Uint8Array): Promise<ObjectMeta | 
 }
 
 // Tokens are stored unquoted (`etagOf`); the wire takes the quoted form.
-function quoted(token: string): string {
+export function quoted(token: string): string {
   return token.startsWith('"') ? token : `"${token}"`
 }
 
