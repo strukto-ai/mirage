@@ -151,6 +151,36 @@ describe('gdrive write', () => {
     expect(rows.map((row) => row.id).sort()).toEqual(held)
   })
 
+  // A stream goes out as it is read: once more than a chunk has come, the
+  // first chunk is sent while the rest is still to come.
+  it('sends a chunk before the stream ends', async () => {
+    const seen: number[] = []
+    async function* source(): AsyncGenerator<Uint8Array> {
+      for (let i = 0; i < 3; i++) yield new Uint8Array(4 * MIB).fill(120)
+      seen.push((await account.asked('PUT', UPLOAD)).length)
+      yield ENC.encode('tail')
+    }
+    await account.run.recordRequests()
+    const accessor = account.driveAccessor()
+    await write(accessor, spec('/a'), source(), await handedAt(readdir, accessor, spec('/a')))
+    const item = await account.find('a')
+    expect((await account.content(item?.id ?? '')).length).toBe(12 * MIB + 4)
+    expect(seen).toEqual([1])
+  })
+
+  // A stream that fails midway leaves its session unfinished, so no file is
+  // made.
+  it('makes no file when its stream fails midway', async () => {
+    async function* source(): AsyncGenerator<Uint8Array> {
+      yield await Promise.resolve(new Uint8Array(12 * MIB).fill(120))
+      throw new Error('the source failed')
+    }
+    const accessor = account.driveAccessor()
+    const handed = await handedAt(readdir, accessor, spec('/a'))
+    await expect(write(accessor, spec('/a'), source(), handed)).rejects.toThrow('the source failed')
+    expect(await account.items()).toEqual([])
+  })
+
   it('missing parent raises ENOENT', async () => {
     await expect(written('/no/f.txt', 'x')).rejects.toMatchObject({ code: 'ENOENT' })
   })

@@ -15,6 +15,7 @@
 import hashlib
 import json
 from collections.abc import AsyncGenerator, Sequence
+from contextlib import aclosing
 from enum import Enum
 from typing import Any, Required, TypedDict, cast
 
@@ -32,7 +33,9 @@ from mirage.core.google.client import (
     google_send_bytes,
 )
 from mirage.core.google.constants import SIMPLE_UPLOAD_MAX
-from mirage.io.spool import ByteSpool, size_of
+from mirage.io.cooperative import chunks
+from mirage.io.stream import async_chain
+from mirage.io.types import ByteSource
 from mirage.utils.ranges import ByteWindow
 
 
@@ -662,100 +665,115 @@ async def create_folder(
     )
 
 
+async def _upload(
+    token_manager: TokenManager,
+    method: str,
+    url: str,
+    metadata: dict[str, Any],
+    data: ByteSource,
+    mime_type: str,
+) -> dict[str, Any]:
+    """Send a file's bytes as they are read, by the protocol Drive's
+    upload guide picks for them: a payload that ends within
+    ``SIMPLE_UPLOAD_MAX`` goes in one request, multipart when there is
+    metadata to send with it and media otherwise; a longer one resumable.
+
+    Args:
+        token_manager (TokenManager): OAuth2 token manager.
+        method (str): POST to make a file, PATCH to change one.
+        url (str): the upload URL.
+        metadata (dict[str, Any]): the file's metadata, empty for none.
+        data (ByteSource): file content, consumed.
+        mime_type (str): content MIME type.
+    """
+    params = {"supportsAllDrives": "true", "fields": ITEM_FIELDS}
+    async with aclosing(chunks(data)) as source:
+        head = bytearray()
+        while len(head) <= SIMPLE_UPLOAD_MAX:
+            piece = await anext(source, None)
+            if piece is None:
+                break
+            head += piece
+        if len(head) > SIMPLE_UPLOAD_MAX:
+            return await google_resumable(
+                token_manager,
+                method,
+                url,
+                metadata,
+                async_chain([bytes(head), source]),
+                mime_type,
+                params,
+            )
+    if metadata:
+        body, content_type = _multipart_related(
+            metadata, bytes(head), mime_type
+        )
+        kind = "multipart"
+    else:
+        body, content_type, kind = bytes(head), mime_type, "media"
+    return await google_send_bytes(
+        token_manager,
+        method,
+        url,
+        body,
+        content_type,
+        params={"uploadType": kind, **params},
+    )
+
+
 async def upload_file(
     token_manager: TokenManager,
     name: str,
     parent_id: str,
-    data: bytes | ByteSpool,
+    data: ByteSource,
     mime_type: str = DEFAULT_UPLOAD_MIME,
 ) -> dict[str, Any]:
-    """Create a Drive file with content via a multipart upload.
-
-    A payload past ``SIMPLE_UPLOAD_MAX`` uses the resumable protocol.
+    """Create a Drive file from bytes as they are read.
 
     Args:
         token_manager (TokenManager): OAuth2 token manager.
         name (str): file name.
         parent_id (str): parent folder ID.
-        data (bytes | ByteSpool): file content.
+        data (ByteSource): file content, consumed.
         mime_type (str): content MIME type.
 
     Returns:
         dict: created file metadata.
     """
-    metadata = {"name": name, "parents": [parent_id]}
-    if size_of(data) > SIMPLE_UPLOAD_MAX:
-        return await google_resumable(
-            token_manager,
-            "POST",
-            f"{drive_upload_base(token_manager)}/files",
-            metadata,
-            data,
-            mime_type,
-            {"supportsAllDrives": "true", "fields": ITEM_FIELDS},
-        )
-    if isinstance(data, ByteSpool):
-        data = await data.read(0, data.size)
-
-    body, content_type = _multipart_related(metadata, data, mime_type)
-    url = f"{drive_upload_base(token_manager)}/files"
-    return await google_send_bytes(
+    return await _upload(
         token_manager,
         "POST",
-        url,
-        body,
-        content_type,
-        params={
-            "uploadType": "multipart",
-            "supportsAllDrives": "true",
-            "fields": ITEM_FIELDS,
-        },
+        f"{drive_upload_base(token_manager)}/files",
+        {"name": name, "parents": [parent_id]},
+        data,
+        mime_type,
     )
 
 
 async def update_file_content(
     token_manager: TokenManager,
     file_id: str,
-    data: bytes | ByteSpool,
+    data: ByteSource,
     mime_type: str = DEFAULT_UPLOAD_MIME,
 ) -> dict[str, Any]:
-    """Replace an existing Drive file's content.
-
-    A payload past ``SIMPLE_UPLOAD_MAX`` uses the resumable protocol.
+    """Replace an existing Drive file's content from bytes as they are read.
 
     Args:
         token_manager (TokenManager): OAuth2 token manager.
         file_id (str): file ID.
-        data (bytes | ByteSpool): new content.
+        data (ByteSource): new content, consumed.
         mime_type (str): content MIME type.
 
     Returns:
         dict: updated file metadata.
     """
-    if size_of(data) > SIMPLE_UPLOAD_MAX:
-        return await google_resumable(
-            token_manager,
-            "PATCH",
-            f"{drive_upload_base(token_manager)}/files/{file_id}",
-            {},
-            data,
-            mime_type,
-            {"supportsAllDrives": "true", "fields": ITEM_FIELDS},
-        )
-    if isinstance(data, ByteSpool):
-        data = await data.read(0, data.size)
-    url = f"{drive_upload_base(token_manager)}/files/{file_id}"
-    return await google_send_bytes(
+    return await _upload(
         token_manager,
         "PATCH",
-        url,
+        f"{drive_upload_base(token_manager)}/files/{file_id}",
+        {},
         data,
         mime_type,
-        params={
-            "uploadType": "media",
-            "supportsAllDrives": "true",
-            "fields": ITEM_FIELDS,
-        },
     )
 
 

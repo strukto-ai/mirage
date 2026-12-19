@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -33,7 +33,6 @@ from mirage.core.dropbox.constants import (
     DROPBOX_API_BASE,
     DROPBOX_CONTENT_BASE,
 )
-from mirage.io.spool import ByteSpool
 from mirage.utils.ranges import ByteWindow
 from mirage.vfs.dropbox.config import DropboxConfig
 
@@ -240,43 +239,44 @@ async def test_an_upload_with_a_non_json_body_hands_it_back_unchecked():
 MIB = 1024 * 1024
 
 
+async def _pieces(data: bytes) -> AsyncIterator[bytes]:
+    for at in range(0, len(data), MIB):
+        yield data[at : at + MIB]
+
+
 # Dropbox's files/upload takes up to 150 MB (its API docs, not probed);
-# past 8 MiB an upload takes a session whatever holds the bytes.
+# past 8 MiB an upload takes a session, from bytes or a stream alike.
 @pytest.mark.asyncio
-@pytest.mark.parametrize("spooled", [False, True], ids=["bytes", "spool"])
+@pytest.mark.parametrize("streamed", [False, True], ids=["bytes", "stream"])
 @pytest.mark.parametrize("size", [8 * MIB, 8 * MIB + 1])
-async def test_a_dropbox_upload_takes_a_session_only_past_8_mib(spooled, size):
+async def test_a_dropbox_upload_takes_a_session_only_past_8_mib(
+    streamed, size
+):
     tm = DropboxTokenManager(make_config())
     tm.seed("tok", float("inf"))
     base = f"{tm.content_base}/files/upload_session"
     payload = b"x" * size
-    async with ByteSpool() as spool:
-        await spool.append(payload)
-        with aioresponses() as m:
-            m.post(UPLOAD_URL, payload={"name": "file"})
-            m.post(f"{base}/start", payload={"session_id": "s"})
-            m.post(f"{base}/append_v2", payload=None, repeat=True)
-            m.post(f"{base}/finish", payload={"name": "file"})
-            got = await dropbox_upload(
-                tm, "/file", spool if spooled else payload
+    with aioresponses() as m:
+        m.post(UPLOAD_URL, payload={"name": "file"})
+        m.post(f"{base}/start", payload={"session_id": "s"})
+        m.post(f"{base}/append_v2", payload=None, repeat=True)
+        m.post(f"{base}/finish", payload={"name": "file"})
+        got = await dropbox_upload(
+            tm, "/file", _pieces(payload) if streamed else payload
+        )
+        assert got == {"name": "file"}
+        assert {
+            str(url): len(calls) for (_, url), calls in m.requests.items()
+        } == (
+            {UPLOAD_URL: 1}
+            if size <= 8 * MIB
+            else {f"{base}/start": 1, f"{base}/finish": 1}
+        )
+        if size <= 8 * MIB:
+            assert (
+                m.requests[("POST", URL(UPLOAD_URL))][0].kwargs["data"]
+                == payload
             )
-            assert got == {"name": "file"}
-            assert {
-                str(url): len(calls) for (_, url), calls in m.requests.items()
-            } == (
-                {UPLOAD_URL: 1}
-                if size <= 8 * MIB
-                else {
-                    f"{base}/start": 1,
-                    f"{base}/append_v2": 2,
-                    f"{base}/finish": 1,
-                }
-            )
-            if size <= 8 * MIB:
-                assert (
-                    m.requests[("POST", URL(UPLOAD_URL))][0].kwargs["data"]
-                    == payload
-                )
     await tm.close()
 
 
@@ -299,59 +299,50 @@ async def test_a_session_upload_with_a_non_json_finish_hands_it_back():
     await tm.close()
 
 
+# The first chunk opens the session, each later full one appends at the
+# offset sent so far, and the tail finishes it under the commit.
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("fail", "spooled"),
+    ("fail", "streamed"),
     [(False, True), (False, False), (True, True)],
-    ids=["spool", "bytes", "conflict"],
+    ids=["stream", "bytes", "conflict"],
 )
-async def test_upload_session_chunks_and_conditional_commit(fail, spooled):
+async def test_upload_session_chunks_and_conditional_commit(fail, streamed):
     tm = DropboxTokenManager(make_config())
     tm.seed("tok", float("inf"))
     base = f"{tm.content_base}/files/upload_session"
-    # A distinct tail, so a window read from the wrong offset differs.
-    payload = b"x" * (8 * MIB) + b"abcdefg"
-    async with ByteSpool() as spool:
-        await spool.append(payload)
-        data = spool if spooled else payload
-        with (
-            aioresponses() as m,
-            patch.object(spool, "read", wraps=spool.read) as read,
-        ):
-            m.post(base + "/start", payload={"session_id": "session"})
-            m.post(base + "/append_v2", payload=None, repeat=True)
-            m.post(
-                base + "/finish",
-                status=409 if fail else 200,
-                payload={"error_summary": "path/conflict"}
-                if fail
-                else {"name": "file"},
-            )
-            if fail:
-                with pytest.raises(DropboxApiError):
-                    await dropbox_upload(tm, "/file", data, "rev1")
-            else:
-                assert await dropbox_upload(tm, "/file", data, "rev1") == {
-                    "name": "file"
-                }
-            appends = m.requests[("POST", URL(base + "/append_v2"))]
-            bodies = [c.kwargs["data"] for c in appends]
-            assert b"".join(bodies) == payload
-            assert [len(body) for body in bodies] == [8 * MIB, 7]
-            assert [
-                json.loads(c.kwargs["headers"]["Dropbox-API-Arg"])["cursor"][
-                    "offset"
-                ]
-                for c in appends
-            ] == [0, 8 * MIB]
-            finish = m.requests[("POST", URL(base + "/finish"))][0].kwargs
-            arg = json.loads(finish["headers"]["Dropbox-API-Arg"])
-            assert arg["cursor"]["offset"] == len(payload)
-            # One window per read: the spool is never loaded whole.
-            assert all(c.args[1] <= 8 * MIB for c in read.await_args_list)
-            assert arg["commit"]["mode"] == {
-                ".tag": "update",
-                "update": "rev1",
+    # Each chunk distinct, so one sent from the wrong offset differs.
+    payload = b"a" * (8 * MIB) + b"b" * (8 * MIB) + b"abcdefg"
+    data = _pieces(payload) if streamed else payload
+    with aioresponses() as m:
+        m.post(base + "/start", payload={"session_id": "session"})
+        m.post(base + "/append_v2", payload=None, repeat=True)
+        m.post(
+            base + "/finish",
+            status=409 if fail else 200,
+            payload={"error_summary": "path/conflict"}
+            if fail
+            else {"name": "file"},
+        )
+        if fail:
+            with pytest.raises(DropboxApiError):
+                await dropbox_upload(tm, "/file", data, "rev1")
+        else:
+            assert await dropbox_upload(tm, "/file", data, "rev1") == {
+                "name": "file"
             }
-            assert len(appends) == 2
+        sent = {
+            step: m.requests[("POST", URL(f"{base}/{step}"))]
+            for step in ("start", "append_v2", "finish")
+        }
+    assert [len(calls) for calls in sent.values()] == [1, 1, 1]
+    start, append, finish = (calls[0].kwargs for calls in sent.values())
+    assert start["data"] == payload[: 8 * MIB]
+    assert append["data"] == payload[8 * MIB : 16 * MIB]
+    assert finish["data"] == b"abcdefg"
+    cursor = json.loads(append["headers"]["Dropbox-API-Arg"])["cursor"]
+    assert cursor == {"session_id": "session", "offset": 8 * MIB}
+    arg = json.loads(finish["headers"]["Dropbox-API-Arg"])
+    assert arg["cursor"] == {"session_id": "session", "offset": 16 * MIB}
+    assert arg["commit"]["mode"] == {".tag": "update", "update": "rev1"}
     await tm.close()

@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import AsyncIterator
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -34,7 +36,7 @@ from mirage.core.google.drive import (
     update_file_content,
     upload_file,
 )
-from mirage.io.spool import ByteSpool
+from mirage.io.types import materialize
 
 
 @pytest.fixture
@@ -456,45 +458,53 @@ UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
 MIB = 1024 * 1024
 
 
+async def _pieces(data: bytes) -> AsyncIterator[bytes]:
+    for at in range(0, len(data), MIB):
+        yield data[at : at + MIB]
+
+
 # Drive takes at most 5 MB in one multipart or media request (its upload
-# guide, not probed), so past 4 MiB an upload goes resumable whatever holds
-# the bytes.
+# guide, not probed), so past 4 MiB an upload goes resumable, from bytes or
+# a stream alike.
 @pytest.mark.asyncio
 @pytest.mark.parametrize("updating", [False, True], ids=["create", "update"])
-@pytest.mark.parametrize("spooled", [False, True], ids=["bytes", "spool"])
+@pytest.mark.parametrize("streamed", [False, True], ids=["bytes", "stream"])
 @pytest.mark.parametrize("size", [4 * MIB, 4 * MIB + 1])
 async def test_a_drive_upload_past_4_mib_goes_resumable(
-    token_manager, updating, spooled, size
+    token_manager, updating, streamed, size
 ):
     payload = b"a" * size
-    async with ByteSpool() as spool:
-        await spool.append(payload)
-        data = spool if spooled else payload
-        with (
-            patch(
-                "mirage.core.google.drive.google_resumable",
-                new_callable=AsyncMock,
-                return_value={"id": "resumed"},
-            ) as resumable,
-            patch(
-                "mirage.core.google.drive.google_send_bytes",
-                new_callable=AsyncMock,
-                return_value={"id": "sent"},
-            ) as single,
-        ):
-            if updating:
-                reply = await update_file_content(token_manager, "f1", data)
-            else:
-                reply = await upload_file(token_manager, "a.txt", "p1", data)
+    data = _pieces(payload) if streamed else payload
+    resumed: list[bytes] = []
+
+    async def resumable(*args: Any) -> dict[str, Any]:
+        resumed.append(await materialize(args[4]))
+        return {"id": "resumed"}
+
+    with (
+        patch(
+            "mirage.core.google.drive.google_resumable",
+            new=AsyncMock(side_effect=resumable),
+        ) as resume,
+        patch(
+            "mirage.core.google.drive.google_send_bytes",
+            new_callable=AsyncMock,
+            return_value={"id": "sent"},
+        ) as single,
+    ):
+        if updating:
+            reply = await update_file_content(token_manager, "f1", data)
+        else:
+            reply = await upload_file(token_manager, "a.txt", "p1", data)
     if size <= 4 * MIB:
         assert reply == {"id": "sent"}
-        resumable.assert_not_awaited()
+        resume.assert_not_awaited()
         body = single.await_args.args[3]
         assert body == payload if updating else payload in body
         return
     assert reply == {"id": "resumed"}
     single.assert_not_awaited()
-    args = resumable.await_args.args
+    args = resume.await_args.args
     assert args[:4] == (
         (token_manager, "PATCH", f"{UPLOAD}/f1", {})
         if updating
@@ -505,8 +515,8 @@ async def test_a_drive_upload_past_4_mib_goes_resumable(
             {"name": "a.txt", "parents": ["p1"]},
         )
     )
-    # The input itself: a spool is streamed from, never read into memory.
-    assert args[4] is data
+    # Every byte goes on to the session, the ones read to choose it first.
+    assert resumed == [payload]
     assert args[5:] == (
         DEFAULT_UPLOAD_MIME,
         {"supportsAllDrives": "true", "fields": ITEM_FIELDS},

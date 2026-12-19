@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import hashlib
+from collections.abc import AsyncIterator
 
 import pytest
 
@@ -127,6 +128,44 @@ async def test_a_resumable_upload_skips_the_ids_a_loaded_world_holds(
     assert await google_account.content(item["id"]) == data
     rows = await google_account.run.rows("driveUploads")
     assert sorted(row["id"] for row in rows) == held
+
+
+# A stream goes out as it is read: once more than a chunk has come, the
+# first chunk is sent while the rest is still to come.
+@pytest.mark.asyncio
+async def test_a_streamed_write_sends_a_chunk_before_the_stream_ends(
+    google_account,
+):
+    seen: list[int] = []
+
+    async def source() -> AsyncIterator[bytes]:
+        for _ in range(3):
+            yield b"x" * (4 * MIB)
+        seen.append(len(await google_account.asked("PUT", UPLOAD)))
+        yield b"tail"
+
+    await google_account.run.record_requests()
+    accessor = google_account.drive_accessor()
+    await call(write, readdir, accessor, spec("/a"), source())
+    item = await google_account.find("a")
+    assert await google_account.content(item["id"]) == (
+        b"x" * (12 * MIB) + b"tail"
+    )
+    assert seen == [1]
+
+
+# A stream that fails midway leaves its session unfinished, so no file is
+# made.
+@pytest.mark.asyncio
+async def test_a_stream_that_fails_midway_makes_no_file(google_account):
+    async def source() -> AsyncIterator[bytes]:
+        yield b"x" * (12 * MIB)
+        raise OSError("the source failed")
+
+    accessor = google_account.drive_accessor()
+    with pytest.raises(OSError, match="the source failed"):
+        await call(write, readdir, accessor, spec("/a"), source())
+    assert await google_account.items() == []
 
 
 @pytest.mark.asyncio

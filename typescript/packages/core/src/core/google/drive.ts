@@ -12,7 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { ByteSpool, sizeOf } from '../../io/spool.ts'
+import { chunks } from '../../io/cooperative.ts'
+import { asyncChain } from '../../io/stream.ts'
+import type { ByteSource } from '../../io/types.ts'
+import { concat } from '../../utils/bytes.ts'
 import { sha256Hex } from '../../utils/hash.ts'
 import type { ByteWindow } from '../../utils/ranges.ts'
 import type { TokenManager } from './client.ts'
@@ -471,62 +474,77 @@ export async function createFolder(
   })) as DriveFile
 }
 
-// A payload past `SIMPLE_UPLOAD_MAX` uses the resumable protocol.
+// Sends a file's bytes as they are read, by the protocol Drive's upload guide
+// picks for them: a payload that ends within `SIMPLE_UPLOAD_MAX` goes in one
+// request, multipart when there is metadata to send with it and media
+// otherwise; a longer one resumable. `signal` stops the read.
+async function upload(
+  tm: TokenManager,
+  method: 'POST' | 'PATCH',
+  url: string,
+  metadata: Record<string, unknown>,
+  data: ByteSource,
+  mimeType: string,
+  signal?: AbortSignal,
+): Promise<DriveFile> {
+  const params = { supportsAllDrives: 'true', fields: ITEM_FIELDS }
+  const source = chunks(data, signal)
+  const head: Uint8Array[] = []
+  let size = 0
+  while (size <= SIMPLE_UPLOAD_MAX) {
+    const next = await source.next()
+    if (next.done === true) break
+    head.push(next.value)
+    size += next.value.byteLength
+  }
+  if (size > SIMPLE_UPLOAD_MAX) {
+    const rest = asyncChain([concat(head), source])
+    return (await googleResumable(
+      tm,
+      method,
+      url,
+      metadata,
+      rest,
+      mimeType,
+      params,
+      signal,
+    )) as DriveFile
+  }
+  const whole = concat(head)
+  const multipart = Object.keys(metadata).length > 0
+  const { body, contentType } = multipart
+    ? await multipartRelated(metadata, whole, mimeType)
+    : { body: whole, contentType: mimeType }
+  return (await googleSendBytes(tm, method, url, body, contentType, {
+    uploadType: multipart ? 'multipart' : 'media',
+    ...params,
+  })) as DriveFile
+}
+
+// Creates a Drive file from bytes as they are read; `signal` stops the read.
 export async function uploadFile(
   tm: TokenManager,
   name: string,
   parentId: string,
-  data: Uint8Array | ByteSpool,
+  data: ByteSource,
   mimeType: string = DEFAULT_UPLOAD_MIME,
+  signal?: AbortSignal,
 ): Promise<DriveFile> {
-  if (sizeOf(data) > SIMPLE_UPLOAD_MAX)
-    return (await googleResumable(
-      tm,
-      'POST',
-      `${driveUploadBase(tm)}/files`,
-      { name, parents: [parentId] },
-      data,
-      mimeType,
-      { supportsAllDrives: 'true', fields: ITEM_FIELDS },
-    )) as DriveFile
-  if (data instanceof ByteSpool) data = await data.read(0, data.size)
-  const { body, contentType } = await multipartRelated(
-    { name, parents: [parentId] },
-    data,
-    mimeType,
-  )
-  const url = `${driveUploadBase(tm)}/files`
-  return (await googleSendBytes(tm, 'POST', url, body, contentType, {
-    uploadType: 'multipart',
-    supportsAllDrives: 'true',
-    fields: ITEM_FIELDS,
-  })) as DriveFile
+  const metadata = { name, parents: [parentId] }
+  return upload(tm, 'POST', `${driveUploadBase(tm)}/files`, metadata, data, mimeType, signal)
 }
 
-// A payload past `SIMPLE_UPLOAD_MAX` uses the resumable protocol.
+// Replaces an existing Drive file's content from bytes as they are read;
+// `signal` stops the read.
 export async function updateFileContent(
   tm: TokenManager,
   fileId: string,
-  data: Uint8Array | ByteSpool,
+  data: ByteSource,
   mimeType: string = DEFAULT_UPLOAD_MIME,
+  signal?: AbortSignal,
 ): Promise<DriveFile> {
-  if (sizeOf(data) > SIMPLE_UPLOAD_MAX)
-    return (await googleResumable(
-      tm,
-      'PATCH',
-      `${driveUploadBase(tm)}/files/${fileId}`,
-      {},
-      data,
-      mimeType,
-      { supportsAllDrives: 'true', fields: ITEM_FIELDS },
-    )) as DriveFile
-  if (data instanceof ByteSpool) data = await data.read(0, data.size)
   const url = `${driveUploadBase(tm)}/files/${fileId}`
-  return (await googleSendBytes(tm, 'PATCH', url, data, mimeType, {
-    uploadType: 'media',
-    supportsAllDrives: 'true',
-    fields: ITEM_FIELDS,
-  })) as DriveFile
+  return upload(tm, 'PATCH', url, {}, data, mimeType, signal)
 }
 
 // Patch file metadata (rename and/or move between parents).

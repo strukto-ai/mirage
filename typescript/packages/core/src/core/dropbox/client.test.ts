@@ -12,7 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { ByteSpool } from '../../io/spool.ts'
 import { DropboxApiError } from './client.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -205,11 +204,18 @@ describe('dropboxUpload', () => {
 
 const MIB = 1024 * 1024
 
+async function* pieces(data: Uint8Array): AsyncIterable<Uint8Array> {
+  for (let at = 0; at < data.length; at += MIB)
+    yield await Promise.resolve(data.subarray(at, at + MIB))
+}
+
 // Dropbox's files/upload takes up to 150 MB (its API docs, not probed); past
-// 8 MiB an upload takes a session whatever holds the bytes.
-it.each([false, true].flatMap((spooled) => [8 * MIB, 8 * MIB + 1].map((size) => [spooled, size])))(
-  'a dropbox upload takes a session only past 8 MiB (spooled %s, %i bytes)',
-  async (spooled, size) => {
+// 8 MiB an upload takes a session, from bytes or a stream alike.
+it.each(
+  [false, true].flatMap((streamed) => [8 * MIB, 8 * MIB + 1].map((size) => [streamed, size])),
+)(
+  'a dropbox upload takes a session only past 8 MiB (streamed %s, %i bytes)',
+  async (streamed, size) => {
     const urls: string[] = []
     const bodies: unknown[] = []
     vi.stubGlobal(
@@ -224,26 +230,14 @@ it.each([false, true].flatMap((spooled) => [8 * MIB, 8 * MIB + 1].map((size) => 
       }),
     )
     const payload = new Uint8Array(size as number).fill(120)
-    const spool = new ByteSpool()
-    try {
-      await spool.append(payload)
-      expect(await dropboxUpload(tokenManager(), '/file', spooled ? spool : payload)).toEqual({
-        name: 'file',
-      })
-      const base = 'https://content.dropboxapi.com/2/files'
-      if ((size as number) <= 8 * MIB) {
-        expect(urls).toEqual([`${base}/upload`])
-        expect(Buffer.compare(bodies[0] as Uint8Array, payload)).toBe(0)
-      } else
-        expect(urls).toEqual([
-          `${base}/upload_session/start`,
-          `${base}/upload_session/append_v2`,
-          `${base}/upload_session/append_v2`,
-          `${base}/upload_session/finish`,
-        ])
-    } finally {
-      await spool.close()
-    }
+    expect(
+      await dropboxUpload(tokenManager(), '/file', streamed === true ? pieces(payload) : payload),
+    ).toEqual({ name: 'file' })
+    const base = 'https://content.dropboxapi.com/2/files'
+    if ((size as number) <= 8 * MIB) {
+      expect(urls).toEqual([`${base}/upload`])
+      expect(Buffer.compare(bodies[0] as Uint8Array, payload)).toBe(0)
+    } else expect(urls).toEqual([`${base}/upload_session/start`, `${base}/upload_session/finish`])
   },
 )
 
@@ -261,13 +255,15 @@ it('a session upload hands a non-JSON finish back, as files/upload does', async 
   expect(await dropboxUpload(tokenManager(), '/file', new Uint8Array(8 * MIB + 1))).toBe('not json')
 })
 
+// The first chunk opens the session, each later full one appends at the
+// offset sent so far, and the tail finishes it under the commit.
 it.each([
   [false, true],
   [false, false],
   [true, true],
 ])(
-  'upload sessions chunk and preserve conditional commit (failure %s, spooled %s)',
-  async (fail, spooled) => {
+  'upload sessions chunk and preserve conditional commit (failure %s, streamed %s)',
+  async (fail, streamed) => {
     const requests: { url: string; init: RequestInit }[] = []
     vi.stubGlobal(
       'fetch',
@@ -282,43 +278,29 @@ it.each([
         return Response.json(null)
       }),
     )
-    // A distinct tail, so a window read from the wrong offset differs.
-    const payload = new Uint8Array(8 * MIB + 7).fill(120)
-    payload.set(new TextEncoder().encode('abcdefg'), 8 * MIB)
-    const spool = new ByteSpool()
-    try {
-      await spool.append(payload)
-      const read = vi.spyOn(spool, 'read')
-      const uploading = dropboxUpload(tokenManager(), '/file', spooled ? spool : payload, 'rev1')
-      if (fail) await expect(uploading).rejects.toBeInstanceOf(DropboxApiError)
-      else expect(await uploading).toEqual({ name: 'file' })
-      const appends = requests.filter((r) => r.url.endsWith('/append_v2'))
-      const bodies = appends.map((r) => r.init.body as Uint8Array)
-      expect(bodies.map((b) => b.length)).toEqual([8 * MIB, 7])
-      expect(Buffer.compare(bodies[0] ?? new Uint8Array(), payload.subarray(0, 8 * MIB))).toBe(0)
-      expect(Buffer.compare(bodies[1] ?? new Uint8Array(), payload.subarray(8 * MIB))).toBe(0)
-      expect(
-        appends.map(
-          (r) =>
-            (
-              JSON.parse(new Headers(r.init.headers).get('Dropbox-API-Arg') ?? '{}') as {
-                cursor: { offset: number }
-              }
-            ).cursor.offset,
-        ),
-      ).toEqual([0, 8 * MIB])
-      const finish = requests.find((r) => r.url.endsWith('/finish'))
-      const arg = JSON.parse(new Headers(finish?.init.headers).get('Dropbox-API-Arg') ?? '{}') as {
-        cursor: { offset: number }
+    // Each chunk distinct, so one sent from the wrong offset differs.
+    const payload = new Uint8Array(16 * MIB + 7)
+    payload.fill(97, 0, 8 * MIB)
+    payload.fill(98, 8 * MIB, 16 * MIB)
+    payload.set(new TextEncoder().encode('abcdefg'), 16 * MIB)
+    const data = streamed ? pieces(payload) : payload
+    const uploading = dropboxUpload(tokenManager(), '/file', data, 'rev1')
+    if (fail) await expect(uploading).rejects.toBeInstanceOf(DropboxApiError)
+    else expect(await uploading).toEqual({ name: 'file' })
+    const sent = (step: string): { url: string; init: RequestInit }[] =>
+      requests.filter((r) => r.url.endsWith(`/upload_session/${step}`))
+    expect(['start', 'append_v2', 'finish'].map((step) => sent(step).length)).toEqual([1, 1, 1])
+    const body = (step: string): Uint8Array => sent(step)[0]?.init.body as Uint8Array
+    const arg = (step: string): { cursor: unknown; commit: { mode: unknown } } =>
+      JSON.parse(new Headers(sent(step)[0]?.init.headers).get('Dropbox-API-Arg') ?? '{}') as {
+        cursor: unknown
         commit: { mode: unknown }
       }
-      expect(arg.cursor.offset).toBe(payload.length)
-      // One window per read: the spool is never loaded whole.
-      expect(read.mock.calls.every(([, size]) => size <= 8 * MIB)).toBe(true)
-      expect(arg.commit.mode).toEqual({ '.tag': 'update', update: 'rev1' })
-      expect(appends).toHaveLength(2)
-    } finally {
-      await spool.close()
-    }
+    expect(Buffer.compare(body('start'), payload.subarray(0, 8 * MIB))).toBe(0)
+    expect(Buffer.compare(body('append_v2'), payload.subarray(8 * MIB, 16 * MIB))).toBe(0)
+    expect(Buffer.compare(body('finish'), payload.subarray(16 * MIB))).toBe(0)
+    expect(arg('append_v2').cursor).toEqual({ session_id: 'session', offset: 8 * MIB })
+    expect(arg('finish').cursor).toEqual({ session_id: 'session', offset: 16 * MIB })
+    expect(arg('finish').commit.mode).toEqual({ '.tag': 'update', update: 'rev1' })
   },
 )

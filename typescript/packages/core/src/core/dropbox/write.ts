@@ -15,7 +15,6 @@
 import { CONDITION_SUPPORT } from './constants.ts'
 import { requireSupported } from '../../cache/context.ts'
 import { chunks } from '../../io/cooperative.ts'
-import { ByteSpool, sizeOf } from '../../io/spool.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { closeQuietly } from '../../io/stream.ts'
 import type { ReplaceRequest, WriteCondition } from '../../cache/types.ts'
@@ -30,28 +29,25 @@ import { dropboxUpload } from './client.ts'
 import { checkPath, dropboxPathOf } from './paths.ts'
 import { statFromEntry } from './readdir.ts'
 
-// A write past `SIMPLE_UPLOAD_MAX` uses an upload session, and a stream is
-// spooled first, as its size picks the upload; `signal` stops it. A held
-// version costs one get_metadata and goes out as the file's rev in `update`
-// mode. Answers the stored file's stat, null for a reply that names none.
+// Uploads a body as it is read (see `dropboxUpload`); `signal` stops the
+// read. A held version costs one get_metadata and goes out as the file's rev
+// in `update` mode. Answers the stored file's stat, null for a reply that
+// names none.
 export async function write(
   accessor: DropboxAccessor,
   path: PathSpec,
-  data: ByteSource | ByteSpool,
+  data: ByteSource,
   signal?: AbortSignal,
 ): Promise<FileStat | null> {
-  if (!(data instanceof Uint8Array) && !(data instanceof ByteSpool)) {
-    const spool = new ByteSpool()
-    try {
-      await spool.fill(chunks(data, signal))
-      return await write(accessor, path, spool)
-    } finally {
-      await spool.close()
-    }
+  let condition: WriteCondition
+  try {
+    condition = await writeCondition(path, 'put')
+    await checkPath(accessor, path)
+  } catch (error) {
+    await closeQuietly(data)
+    throw error
   }
-  const condition = await writeCondition(path, 'put')
-  await checkPath(accessor, path)
-  return uploadPrepared(accessor, path, data, condition)
+  return uploadPrepared(accessor, path, data, condition, signal)
 }
 
 export async function replace(
@@ -66,40 +62,44 @@ export async function replace(
     await closeQuietly(request.body)
     throw error
   }
-  if (!(request.body instanceof Uint8Array)) {
-    const spool = new ByteSpool()
-    try {
-      await spool.fill(chunks(request.body, signal))
-      return await uploadPrepared(accessor, request.path, spool, request.condition)
-    } finally {
-      await spool.close()
-    }
-  }
-  return uploadPrepared(accessor, request.path, request.body, request.condition)
+  return uploadPrepared(accessor, request.path, request.body, request.condition, signal)
 }
 
 async function uploadPrepared(
   accessor: DropboxAccessor,
   path: PathSpec,
-  data: Uint8Array | ByteSpool,
+  data: ByteSource,
   cond: WriteCondition,
+  signal?: AbortSignal,
 ): Promise<FileStat | null> {
   const tm = accessor.tokenManager
   const apiPath = dropboxPathOf(accessor, path)
-  requireSupported(CONDITION_SUPPORT, 'dropbox', path, 'put', cond)
-  let rev: string | null = null
-  if (cond.kind === 'match' && cond.version !== '') {
-    rev = await nativeCondition(path, cond, liveOf(await lookup(tm, apiPath)), 'put')
+  let size = 0
+  async function* counted(): AsyncIterable<Uint8Array> {
+    for await (const part of chunks(data, signal)) {
+      size += part.byteLength
+      yield part
+    }
   }
-  const timer = startOp()
   let entry: unknown
+  let timer: ReturnType<typeof startOp>
   try {
-    entry = await dropboxUpload(tm, apiPath, data, rev, cond.kind === 'absent')
-  } catch (err) {
-    throw (await refused(path, err, cond, rev)) ?? err
+    requireSupported(CONDITION_SUPPORT, 'dropbox', path, 'put', cond)
+    let rev: string | null = null
+    if (cond.kind === 'match' && cond.version !== '') {
+      rev = await nativeCondition(path, cond, liveOf(await lookup(tm, apiPath)), 'put')
+    }
+    timer = startOp()
+    try {
+      entry = await dropboxUpload(tm, apiPath, counted(), rev, cond.kind === 'absent', signal)
+    } catch (err) {
+      throw (await refused(path, err, cond, rev)) ?? err
+    }
+  } finally {
+    await closeQuietly(data)
   }
   const stored = uploadStat(entry as DropboxEntry | null, statFromEntry, path.virtual)
-  record('write', path.virtual, 'dropbox', sizeOf(data), timer, {
+  record('write', path.virtual, 'dropbox', size, timer, {
     fingerprint: stored?.fingerprint ?? null,
   })
   return stored

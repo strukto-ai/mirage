@@ -229,8 +229,6 @@ describe('dropbox write', () => {
     const sent = await account.run.requests()
     expect(sent.filter((line) => line.includes('upload_session'))).toEqual([
       'POST /2/files/upload_session/start',
-      'POST /2/files/upload_session/append_v2',
-      'POST /2/files/upload_session/append_v2',
       'POST /2/files/upload_session/finish',
     ])
     expect(Buffer.compare(await account.read('/big.bin'), ours)).toBe(0)
@@ -242,6 +240,35 @@ describe('dropbox write', () => {
       }),
     ).rejects.toMatchObject({ code: 'STALE_WRITE' })
     expect(Buffer.compare(await account.read('/big.bin'), ours)).toBe(0)
+  })
+
+  // A stream goes out as it is read: once more than a chunk has come, the
+  // session is open while the rest is still to come.
+  it('opens its session before the stream ends', async () => {
+    const seen: string[][] = []
+    async function* source(): AsyncGenerator<Uint8Array> {
+      for (let i = 0; i < 3; i++) yield new Uint8Array(4 * MIB).fill(120)
+      const sent = await account.run.requests()
+      seen.push(sent.filter((line) => line.includes('upload_session')))
+      yield ENC.encode('tail')
+    }
+    await account.run.recordRequests()
+    await write(account.accessor(), spec('/a'), source())
+    expect(seen).toEqual([['POST /2/files/upload_session/start']])
+    expect((await account.read('/a')).length).toBe(12 * MIB + 4)
+  })
+
+  // A stream that fails midway leaves its session unfinished, so nothing
+  // lands at the path.
+  it('leaves nothing when its stream fails midway', async () => {
+    async function* source(): AsyncGenerator<Uint8Array> {
+      yield await Promise.resolve(new Uint8Array(12 * MIB).fill(120))
+      throw new Error('the source failed')
+    }
+    await expect(write(account.accessor(), spec('/a'), source())).rejects.toThrow(
+      'the source failed',
+    )
+    expect(await account.names()).toEqual([])
   })
 
   // A loaded world may hold upload sessions of its own; a new session takes

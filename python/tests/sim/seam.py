@@ -28,6 +28,7 @@ import mirage.core.discord.history as discord_history
 import mirage.core.discord.read as discord_read
 import mirage.core.discord.readdir as discord_readdir
 from mirage.accessor.google_api import GoogleApiAccessor
+from mirage.io.types import materialize
 from mirage.utils.dates import to_iso_z
 from tests.e2e.s3_mock import CONDITION_KEYS, S3_SESSION, MultiBucketS3Client
 from tests.sim.discord import FakeDiscordApi
@@ -1056,12 +1057,7 @@ class _DropboxConnection:
         mode: Any = None,
         add: bool = False,
     ) -> dict[str, Any]:
-        if hasattr(data, "read") and hasattr(data, "size"):
-            content = await data.read(0, data.size)
-        elif isinstance(data, bytes):
-            content = data
-        else:
-            content = bytes(data)
+        content = await materialize(data)
 
         async def perform() -> dict[str, Any]:
             return self._fake.handle_upload(

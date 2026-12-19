@@ -21,6 +21,7 @@ from typing import Any, cast
 import aiohttp
 
 from mirage.core.api.client import (
+    ApiResponse,
     ErrorOf,
     ReadMode,
     RetryPolicy,
@@ -50,7 +51,8 @@ from mirage.core.google.constants import (
     UPLOAD_CHUNK,
     WRITE_RETRY_STATUSES,
 )
-from mirage.io.spool import ByteSpool, size_of, slice_of
+from mirage.io.cooperative import chunks
+from mirage.io.types import ByteSource
 from mirage.types import JsonValue
 from mirage.utils.clock import Clock
 from mirage.utils.ranges import ByteWindow
@@ -481,19 +483,32 @@ async def google_resumable(
     method: str,
     url: str,
     metadata: dict[str, Any],
-    data: bytes | ByteSpool,
+    data: ByteSource,
     mime_type: str,
     params: dict[str, str],
 ) -> dict[str, Any]:
-    total = size_of(data)
+    """Send a file's bytes through a resumable upload as they are read.
+
+    The session opens with no length, which a stream has only once it
+    ends. One ``UPLOAD_CHUNK`` is held at a time, sent once a later byte
+    shows it is not the last, with its range's total left open (``*``);
+    the last chunk names the total. A PUT Drive took only part of is
+    answered 308 with the bytes it holds, and the rest goes again.
+
+    Args:
+        tm (TokenManager): OAuth2 token manager.
+        method (str): POST to make a file, PATCH to change one.
+        url (str): the upload URL.
+        metadata (dict[str, Any]): the file's metadata.
+        data (ByteSource): file content, consumed.
+        mime_type (str): content MIME type.
+        params (dict[str, str]): query parameters of the opening request.
+    """
     location = await google_request(
         tm,
         method,
         url,
-        headers={
-            "X-Upload-Content-Type": mime_type,
-            "X-Upload-Content-Length": str(total),
-        },
+        headers={"X-Upload-Content-Type": mime_type},
         params={**params, "uploadType": "resumable"},
         json_body=metadata,
         read="location",
@@ -501,24 +516,26 @@ async def google_resumable(
     )
     if not location:
         raise RuntimeError("Drive upload session returned no Location")
+    held = bytearray()
     offset = 0
-    while offset < total:
-        chunk = await slice_of(data, offset, UPLOAD_CHUNK)
-        response = await google_request(
+
+    async def put(size: int, total: str) -> ApiResponse | None:
+        nonlocal offset
+        sent = (
+            f"bytes {offset}-{offset + size - 1}/{total}"
+            if size
+            else f"bytes */{total}"
+        )
+        response: ApiResponse = await google_request(
             tm,
             "PUT",
             location,
-            headers={
-                "Content-Type": mime_type,
-                "Content-Range": (
-                    f"bytes {offset}-{offset + len(chunk) - 1}/{total}"
-                ),
-            },
-            data=chunk,
+            headers={"Content-Type": mime_type, "Content-Range": sent},
+            data=bytes(held[:size]),
             read="response",
         )
         if response.status in (200, 201):
-            return cast(dict[str, Any], response.data)
+            return response
         if response.status != 308:
             raise RuntimeError(
                 f"Unexpected Drive upload status: {response.status}"
@@ -527,7 +544,19 @@ async def google_resumable(
         next_offset = (
             int(acknowledged.rsplit("-", 1)[-1]) + 1 if acknowledged else 0
         )
-        if not offset < next_offset <= offset + len(chunk):
+        if not offset < next_offset <= offset + size:
             raise RuntimeError("Drive upload session made no progress")
+        del held[: next_offset - offset]
         offset = next_offset
-    raise RuntimeError("Drive upload session did not commit")
+        return None
+
+    async with aclosing(chunks(data)) as source:
+        async for piece in source:
+            held += piece
+            while len(held) > UPLOAD_CHUNK:
+                await put(UPLOAD_CHUNK, "*")
+    total = str(offset + len(held))
+    while True:
+        done = await put(len(held), total)
+        if done is not None:
+            return cast(dict[str, Any], done.data)

@@ -12,8 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { ByteSpool } from '../../io/spool.ts'
-import { sizeOf, sliceOf } from '../../io/spool.ts'
+import { chunks } from '../../io/cooperative.ts'
+import type { ByteSource } from '../../io/types.ts'
+import { concat } from '../../utils/bytes.ts'
 import type { ApiRequestOptions, ApiResponse, ErrorOf, RetryPolicy } from '../api/client.ts'
 import type { GoogleConfig } from './config.ts'
 import {
@@ -345,21 +346,26 @@ export async function* googleGetStream(
   })
 }
 
+/**
+ * Send a file's bytes through a resumable upload as they are read. The
+ * session opens with no length, which a stream has only once it ends. One
+ * `UPLOAD_CHUNK` is held at a time, sent once a later byte shows it is not the
+ * last, with its range's total left open (`*`); the last chunk names the
+ * total. A PUT Drive took only part of is answered 308 with the bytes it
+ * holds, and the rest goes again. `signal` stops the read.
+ */
 export async function googleResumable(
   tm: TokenManager,
   method: 'POST' | 'PATCH',
   url: string,
   metadata: Record<string, unknown>,
-  data: Uint8Array | ByteSpool,
+  data: ByteSource,
   mimeType: string,
   params: Record<string, string>,
+  signal?: AbortSignal,
 ): Promise<unknown> {
-  const total = sizeOf(data)
   const location = await googleRequest(tm, method, url, {
-    headers: {
-      'X-Upload-Content-Type': mimeType,
-      'X-Upload-Content-Length': String(total),
-    },
+    headers: { 'X-Upload-Content-Type': mimeType },
     params: { ...params, uploadType: 'resumable' },
     json: metadata,
     read: 'location',
@@ -367,25 +373,43 @@ export async function googleResumable(
   })
   if (typeof location !== 'string' || location === '')
     throw new Error('Drive upload session returned no Location')
+  let held: Uint8Array[] = []
+  let used = 0
   let offset = 0
-  while (offset < total) {
-    const chunk = await sliceOf(data, offset, UPLOAD_CHUNK)
+  // PUTs the first `size` held bytes: the response once Drive has made the
+  // file, null while it wants more.
+  const put = async (size: number, total: string): Promise<ApiResponse | null> => {
+    const joined = concat(held)
+    const range =
+      size === 0
+        ? `bytes */${total}`
+        : `bytes ${String(offset)}-${String(offset + size - 1)}/${total}`
     const response = (await googleRequest(tm, 'PUT', location, {
-      headers: {
-        'Content-Type': mimeType,
-        'Content-Range': `bytes ${String(offset)}-${String(offset + chunk.length - 1)}/${String(total)}`,
-      },
-      body: chunk as unknown as BodyInit,
+      headers: { 'Content-Type': mimeType, 'Content-Range': range },
+      body: joined.subarray(0, size) as unknown as BodyInit,
       read: 'response',
     })) as ApiResponse
-    if (response.status === 200 || response.status === 201) return response.data
+    if (response.status === 200 || response.status === 201) return response
     if (response.status !== 308)
       throw new Error(`Unexpected Drive upload status: ${String(response.status)}`)
     const acknowledged = response.headers.range ?? ''
     const next = acknowledged === '' ? 0 : Number(acknowledged.split('-').at(-1)) + 1
-    if (!Number.isSafeInteger(next) || next <= offset || next > offset + chunk.length)
+    if (!Number.isSafeInteger(next) || next <= offset || next > offset + size)
       throw new Error('Drive upload session made no progress')
+    const kept = joined.slice(next - offset)
+    held = [kept]
+    used = kept.byteLength
     offset = next
+    return null
   }
-  throw new Error('Drive upload session did not commit')
+  for await (const piece of chunks(data, signal)) {
+    held.push(piece)
+    used += piece.byteLength
+    while (used > UPLOAD_CHUNK) await put(UPLOAD_CHUNK, '*')
+  }
+  const total = String(offset + used)
+  for (;;) {
+    const done = await put(used, total)
+    if (done !== null) return done.data
+  }
 }

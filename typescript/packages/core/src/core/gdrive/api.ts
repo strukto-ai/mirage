@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { ByteSpool } from '../../io/spool.ts'
+import type { ByteSource } from '../../io/types.ts'
 import type { ByteWindow } from '../../utils/ranges.ts'
 import type { TokenManager } from '../google/client.ts'
 import * as drive from '../google/drive.ts'
@@ -51,8 +51,8 @@ export interface DriveApi {
   downloadFile(fileId: string, window?: ByteWindow): Promise<Uint8Array>
   downloadFileStream(fileId: string): AsyncGenerator<Uint8Array, void>
   createFolder(name: string, parentId: string): Promise<DriveFile>
-  uploadFile(name: string, parentId: string, data: Uint8Array | ByteSpool): Promise<DriveFile>
-  updateFileContent(fileId: string, data: Uint8Array | ByteSpool): Promise<DriveFile>
+  uploadFile(name: string, parentId: string, data: ByteSource): Promise<DriveFile>
+  updateFileContent(fileId: string, data: ByteSource): Promise<DriveFile>
   patchFile(
     fileId: string,
     opts: { body: Record<string, unknown>; addParents?: string; removeParents?: string },
@@ -136,11 +136,11 @@ export class DriveClient implements DriveApi {
     return drive.createFolder(this.tokenManager, name, parentId)
   }
 
-  uploadFile(name: string, parentId: string, data: Uint8Array | ByteSpool): Promise<DriveFile> {
+  uploadFile(name: string, parentId: string, data: ByteSource): Promise<DriveFile> {
     return drive.uploadFile(this.tokenManager, name, parentId, data)
   }
 
-  updateFileContent(fileId: string, data: Uint8Array | ByteSpool): Promise<DriveFile> {
+  updateFileContent(fileId: string, data: ByteSource): Promise<DriveFile> {
     return drive.updateFileContent(this.tokenManager, fileId, data)
   }
 

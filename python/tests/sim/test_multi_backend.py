@@ -324,7 +324,7 @@ def test_sim_hold_non_s3_backend():
 
 
 def test_sim_dropbox_spooled_upload():
-    """Verify streamed writer input (ByteSpool) uploads cleanly from S3 to Dropbox."""
+    """Verify streamed writer input uploads cleanly from S3 to Dropbox."""
     s3_files = {
         "large_blob.bin": b"hello streamed world from s3 to dropbox" * 100
     }

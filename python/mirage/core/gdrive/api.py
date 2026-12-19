@@ -24,7 +24,7 @@ from mirage.core.google.drive import (
     DriveFile,
     SharedDrive,
 )
-from mirage.io.spool import ByteSpool
+from mirage.io.types import ByteSource
 from mirage.utils.ranges import ByteWindow
 
 
@@ -85,11 +85,11 @@ class DriveApi(Protocol):
     ) -> dict[str, Any]: ...
 
     async def upload_file(
-        self, name: str, parent_id: str, data: bytes | ByteSpool
+        self, name: str, parent_id: str, data: ByteSource
     ) -> dict[str, Any]: ...
 
     async def update_file_content(
-        self, file_id: str, data: bytes | ByteSpool
+        self, file_id: str, data: ByteSource
     ) -> dict[str, Any]: ...
 
     async def patch_file(
@@ -206,14 +206,14 @@ class DriveClient:
         return await drive.create_folder(self.token_manager, name, parent_id)
 
     async def upload_file(
-        self, name: str, parent_id: str, data: bytes | ByteSpool
+        self, name: str, parent_id: str, data: ByteSource
     ) -> dict[str, Any]:
         return await drive.upload_file(
             self.token_manager, name, parent_id, data
         )
 
     async def update_file_content(
-        self, file_id: str, data: bytes | ByteSpool
+        self, file_id: str, data: ByteSource
     ) -> dict[str, Any]:
         return await drive.update_file_content(
             self.token_manager, file_id, data

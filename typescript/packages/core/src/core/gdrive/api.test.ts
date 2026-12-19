@@ -24,7 +24,6 @@ vi.mock('../google/drive.ts', async (importOriginal) => {
   return faked
 })
 
-import { ByteSpool } from '../../io/spool.ts'
 import type { ByteWindow } from '../../utils/ranges.ts'
 import * as drive from '../google/drive.ts'
 import { TokenManager } from '../google/client.ts'
@@ -36,7 +35,9 @@ const TOKEN_MANAGER = new TokenManager({ clientId: 'cid', refreshToken: 'rt' })
 const WINDOW: ByteWindow = { offset: 2, size: 4 }
 const REVISION_WINDOW: ByteWindow = { offset: 7, size: null }
 const BYTES = new Uint8Array([1, 2, 3])
-const SPOOL = new ByteSpool()
+const STREAM = (async function* (): AsyncGenerator<Uint8Array> {
+  yield await Promise.resolve(BYTES)
+})()
 
 interface Delegation {
   args: unknown[]
@@ -80,9 +81,9 @@ const DELEGATIONS: { [K in keyof DriveApi]: Delegation & { args: Parameters<Driv
     sent: ['a.txt', 'p4', BYTES],
   },
   updateFileContent: {
-    args: ['f6', SPOOL],
+    args: ['f6', STREAM],
     wire: drive.updateFileContent,
-    sent: ['f6', SPOOL],
+    sent: ['f6', STREAM],
   },
   patchFile: {
     args: ['f7', { body: { name: 'b' }, addParents: 'p6', removeParents: 'p5' }],
