@@ -163,6 +163,9 @@ pub(super) struct Config {
     comment_archive: bool,
     #[serde(deserialize_with = "crate::latin1_list")]
     stdin_lines: Vec<Vec<u8>>,
+    /// Two words from the workspace's random source, which a new
+    /// archive's temporary name is drawn from.
+    seed: [u32; 2],
 }
 
 /// Little-endian fields, each a value and its width in bytes.
@@ -934,7 +937,7 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
     let streamed = match &old {
         Some(_) => None,
         None => {
-            let temp = temp_beside(&host, &config.output).await;
+            let temp = temp_beside(&host, &config.output, config.seed).await;
             let open = Request::Write {
                 path: temp.clone(),
                 mode: WriteMode::Create,
@@ -1156,27 +1159,34 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
 }
 
 /// A name beside `output` that nothing stands at, as Info-ZIP's mkstemp
-/// makes `ziXXXXXX`: six letters drawn from the clock and stepped on.
-async fn temp_beside(host: &Host, output: &[u8]) -> Vec<u8> {
+/// makes `ziXXXXXX`: six letters drawn from the run's seed, drawn again
+/// while a name is taken. No store creates a name only when it is free,
+/// so the seed comes from the workspace's random source, as mktemp's
+/// names do, and two runs started at one instant draw apart.
+async fn temp_beside(host: &Host, output: &[u8], seed: [u32; 2]) -> Vec<u8> {
     let dir = output
         .iter()
         .rposition(|&b| b == b'/')
         .map_or(&output[..0], |at| &output[..=at]);
-    let (_, data) = host.ask(Request::Clock).await;
-    let (secs, nanos) = serde_json::from_slice::<(i64, u32)>(&data).unwrap_or((0, 0));
-    let mut state = secs.unsigned_abs().wrapping_mul(1_000_000_007) ^ u64::from(nanos);
+    let mut state = (u64::from(seed[0]) << 32) | u64::from(seed[1]);
     loop {
-        let mut name = [dir, b"zi"].concat();
-        for _ in 0..6 {
-            state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            name.push(TEMP_LETTERS[((state >> 33) % TEMP_LETTERS.len() as u64) as usize]);
-        }
+        let name = temp_name(dir, &mut state);
         if host.stat(&name).await.is_none() {
             return name;
         }
     }
+}
+
+/// The next `ziXXXXXX` name in `dir` from `state`, which it steps on.
+pub(super) fn temp_name(dir: &[u8], state: &mut u64) -> Vec<u8> {
+    let mut name = [dir, b"zi"].concat();
+    for _ in 0..6 {
+        *state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        name.push(TEMP_LETTERS[((*state >> 33) % TEMP_LETTERS.len() as u64) as usize]);
+    }
+    name
 }
 
 /// The members packed since the last batch into the archive being

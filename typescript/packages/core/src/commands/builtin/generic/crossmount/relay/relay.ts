@@ -104,7 +104,7 @@ export async function runRelay(
   if (cmdName === 'unzip')
     return runUnzip(scopes, textArgs, flagKwargs, dispatch, cwd, sessionView?.snapshot())
   if (cmdName === 'zip')
-    return runZip(scopes, flagKwargs, dispatch, vfs, cwd, stdin, sessionView?.snapshot())
+    return runZip(scopes, flagKwargs, dispatch, vfs, cwd, stdin, sessionView?.snapshot(), ids)
   const builder = DISPATCH_BUILDERS.get(cmdName)
   if (builder !== undefined) {
     return runDispatch(

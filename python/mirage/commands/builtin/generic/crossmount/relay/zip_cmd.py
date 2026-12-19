@@ -32,6 +32,7 @@ from mirage.commands.spec.types import FlagValue
 from mirage.io.types import ByteSource
 from mirage.runtime.types import DispatchFn
 from mirage.types import PathSpec
+from mirage.utils.ids import IdSource
 from mirage.utils.timezone import zone_from_env
 from mirage.workspace.files import Files
 
@@ -44,6 +45,7 @@ async def run_zip(
     cwd: str = "/",
     stdin: ByteSource | None = None,
     env: dict[str, str] | None = None,
+    ids: IdSource | None = None,
 ) -> CrossResult:
     """Run a zip whose archive and operands span mounts.
 
@@ -63,6 +65,8 @@ async def run_zip(
         stdin (ByteSource | None): What ``-@``, ``-c`` and ``-z`` read.
         env (dict[str, str] | None): The session's environment, whose
             ``TZ`` a member's DOS time is written in.
+        ids (IdSource | None): the workspace's random source, which a
+            new archive's temporary name is drawn from.
     """
     prim = transfer_primitives(dispatch)
     links = link_view(vfs)
@@ -93,4 +97,5 @@ async def run_zip(
         mounts=mount_view(vfs),
         stdin=stdin,
         zone=zone_from_env(env),
+        ids=ids,
     )
