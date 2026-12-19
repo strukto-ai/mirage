@@ -257,6 +257,7 @@ function openUpload(ctx: GwsCtx, item: DriveItem | undefined): Reply {
   ctx.db.uploads.set(id, {
     id,
     ...(item === undefined ? {} : { fileId: item.id }),
+    ...(ctx.db.viewer === undefined ? {} : { viewer: ctx.db.viewer }),
     metadata,
     mimeType: header(ctx.headers, 'x-upload-content-type'),
     content: Buffer.alloc(0),
@@ -271,32 +272,50 @@ function openUpload(ctx: GwsCtx, item: DriveItem | undefined): Reply {
 const CHUNK_RANGE = /^bytes (\d+)-(\d+)\/(\d+|\*)$/
 const STATUS_RANGE = /^bytes \*\/(\d+|\*)$/
 
-// One PUT to a resumable session. A chunk is placed at the offset its
-// Content-Range names, so a resent one is not stored twice. Until the bytes
-// held reach the total a range declares (`*` declares none yet), the answer
-// is 308 with what is held, and the PUT that reaches it makes or changes the
-// file. An empty PUT ranged `bytes */<total>` asks how far the session is,
-// and completes it when that total is what it holds; one with no
-// Content-Range sends the whole file at once.
+function badRange(): Reply {
+  return driveError(400, 'Failed to parse Content-Range header.', 'badRequest')
+}
+
+// One PUT to a resumable session, answered only to whoever opened it. A
+// chunk is placed at the offset its Content-Range names, so a resent one is
+// not stored twice, and one whose range disagrees with its body or its total
+// is refused with the session left as it was. Until the bytes held reach
+// the total a range declares (`*` declares none yet), the answer is 308 with
+// what is held, and the PUT that reaches it makes or changes the file. An
+// empty PUT ranged `bytes */<total>` asks how far the session is, and
+// completes it when that total is what it holds; one with no Content-Range
+// sends the whole file at once.
 function uploadChunk(ctx: GwsCtx): Reply {
   const session = ctx.db.uploads.get(ctx.query.get('upload_id') ?? '')
-  if (session === undefined || session.fileId !== ctx.params.id) return NOT_FOUND
-  const range = header(ctx.headers, 'content-range')
-  const asked = STATUS_RANGE.exec(range)
-  const chunk = CHUNK_RANGE.exec(range)
-  let held = session.content
-  let total: string
-  if (asked !== null) {
-    total = asked[1] ?? '*'
-  } else if (chunk === null) {
-    held = ctx.body
-    total = String(held.length)
-  } else {
-    const start = Number(chunk[1])
-    if (start <= held.length) held = Buffer.concat([held, ctx.body.subarray(held.length - start)])
-    total = chunk[3] ?? '*'
+  if (
+    session === undefined ||
+    session.fileId !== ctx.params.id ||
+    session.viewer !== ctx.db.viewer
+  ) {
+    return NOT_FOUND
   }
-  if (total === '*' || held.length < Number(total)) {
+  const range = header(ctx.headers, 'content-range')
+  let held = session.content
+  let total: number | null = ctx.body.length
+  if (range === '') {
+    held = ctx.body
+  } else {
+    const asked = STATUS_RANGE.exec(range)
+    const chunk = CHUNK_RANGE.exec(range)
+    const declared = (asked ?? chunk)?.at(-1)
+    if (declared === undefined) return badRange()
+    total = declared === '*' ? null : Number(declared)
+    if (chunk !== null) {
+      const start = Number(chunk[1])
+      const end = Number(chunk[2])
+      if (end - start + 1 !== ctx.body.length || (total !== null && end >= total)) {
+        return badRange()
+      }
+      if (start <= held.length) held = Buffer.concat([held, ctx.body.subarray(held.length - start)])
+    }
+  }
+  if (total !== null && held.length > total) return badRange()
+  if (total === null || held.length < total) {
     session.content = held
     const progress = held.length === 0 ? {} : { Range: `bytes=0-${String(held.length - 1)}` }
     return { status: 308, headers: progress }

@@ -428,6 +428,7 @@ export interface Rows {
     tenant: string
     id: string
     fileId: string | null
+    viewer: string | null
     metadata: string
     mimeType: string
     content: Uint8Array<ArrayBuffer>
@@ -735,6 +736,7 @@ export function buildRows(
       tenant,
       id: upload.id,
       fileId: orNull(upload.fileId),
+      viewer: orNull(upload.viewer),
       metadata: JSON.stringify(upload.metadata),
       mimeType: upload.mimeType,
       content: blob(upload.content),

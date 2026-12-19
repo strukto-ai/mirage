@@ -228,6 +228,7 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
     st.uploads.set(row.id, {
       id: row.id,
       ...(row.fileId === null ? {} : { fileId: row.fileId }),
+      ...(row.viewer === null ? {} : { viewer: row.viewer }),
       metadata: obj(row.metadata),
       mimeType: row.mimeType,
       content: bytes(row.content),

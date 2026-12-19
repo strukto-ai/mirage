@@ -392,8 +392,14 @@ export async function openSession(
   closed: boolean,
   minter: Minter,
 ): Promise<string> {
-  const n = minter.next('session')
-  const id = `pid_upload_session:${String(n)}`
+  // A loaded world may hold sessions of its own, whose ids are taken.
+  let n = minter.next('session')
+  let id = `pid_upload_session:${String(n)}`
+  const held = 'SELECT id FROM DropboxUploadSession WHERE tenant = ? AND id = ?'
+  while (one(db, held, tenant, id) !== null) {
+    n = minter.next('session')
+    id = `pid_upload_session:${String(n)}`
+  }
   exec(
     db,
     'INSERT INTO DropboxUploadSession (tenant, id, content, closed, seq) ' +

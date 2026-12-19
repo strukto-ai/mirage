@@ -2606,6 +2606,11 @@ async function main(): Promise<void> {
       })
       check('a part short of the total is 308', part.status === 308)
       await agree('a resumable upload part way')
+      const refused = async (range: string, body: string): Promise<number> =>
+        (await api(session, T, { method: 'PUT', body, headers: { 'Content-Range': range } })).status
+      check('a range that does not parse is 400', (await refused('bytes=8-11/12', 'once')) === 400)
+      check('a range longer than its body is 400', (await refused('bytes 8-12/13', 'once')) === 400)
+      check('a total short of what is held is 400', (await refused('bytes */4', '')) === 400)
       const last = await api(session, T, {
         method: 'PUT',
         body: 'once',
@@ -3228,6 +3233,25 @@ async function testSharedWorld(): Promise<void> {
     })
     assert.equal(discovery.status, 200)
     assert.deepEqual(field((await as(eve, 'GET', children)).body.files, 'name'), ['Budget'])
+
+    // A resumable session answers only whoever opened it: the sim counts its
+    // ids, so another person could otherwise finish one they only guessed.
+    const opened = await fetch(`${home.endpoint}/upload/drive/v3/files?uploadType=resumable`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer default:${ana}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Staged' }),
+    })
+    const session = opened.headers.get('location') ?? ''
+    const put = (who: string): Promise<Response> =>
+      fetch(session, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer default:${who}`, 'Content-Range': 'bytes 0-5/6' },
+        body: 'staged',
+      })
+    assert.equal((await put(ben)).status, 404, "another's session is not there")
+    assert.equal((await put(ana)).status, 200, 'its opener finishes it')
+    assert.ok((await names(ana)).includes('Staged'), 'as hers')
+    assert.ok(!(await names(ben)).includes('Staged'), 'not shared with him')
     process.stdout.write('gws shared world regressions passed\n')
   } finally {
     await home.close()

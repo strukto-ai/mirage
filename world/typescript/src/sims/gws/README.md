@@ -14,7 +14,7 @@ A world is a folder of JSONL files, one file per table and one row per line:
 - A `binary` column takes base64 text.
 - A child row names its parent by the parent's key column, or sits in a list under its parent's row.
 
-Schema sha256: `478885e78013f5f0a3e407643c6093d71b9b088c20699797bad566406033a74c`. A world that holds another digest in a
+Schema sha256: `1e14560494de90e5b438054c3e7834eb5e25d02d7eca7e80dc22c348df986117`. A world that holds another digest in a
 `schema.sha256` file beside its tables is refused.
 
 | File | Table | Key |
@@ -186,6 +186,7 @@ Table `DriveUpload`; key `id`.
 | --- | --- | --- | --- | --- |
 | `id` | string | yes |  |  |
 | `fileId` | string | no |  |  |
+| `viewer` | string | no |  |  |
 | `metadata` | string | no | `"{}"` |  |
 | `mimeType` | string | no | `""` |  |
 | `content` | binary | no | `""` |  |
@@ -670,6 +671,8 @@ dataset_info:
       - name: id
         dtype: string
       - name: fileId
+        dtype: string
+      - name: viewer
         dtype: string
       - name: metadata
         dtype: string

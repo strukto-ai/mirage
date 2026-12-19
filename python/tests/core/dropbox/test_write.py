@@ -220,6 +220,17 @@ async def test_a_write_past_8_mib_lands_through_a_session(account):
     assert await account.read("/big.bin") == ours
 
 
+# A loaded world may hold upload sessions of its own; a new session takes
+# an id none of them has.
+@pytest.mark.asyncio
+async def test_a_session_skips_the_ids_a_loaded_world_holds(account):
+    held = [{"id": f"pid_upload_session:{n}"} for n in range(1, 100)]
+    await account.run.add_rows({"dropboxUploadSessions": held})
+    ours = b"x" * (8 * MIB) + b"abcdefg"
+    await write(account.accessor(), PathSpec.from_str_path("/big.bin"), ours)
+    assert await account.read("/big.bin") == ours
+
+
 @pytest.mark.asyncio
 async def test_write_uploads_through_subfolder_root(account):
     await account.mkdir("/Team/data")

@@ -244,6 +244,18 @@ describe('dropbox write', () => {
     expect(Buffer.compare(await account.read('/big.bin'), ours)).toBe(0)
   })
 
+  // A loaded world may hold upload sessions of its own; a new session takes
+  // an id none of them has.
+  it('opens a session under an id a loaded world does not hold', async () => {
+    const held = Array.from({ length: 99 }, (_, n) => ({
+      id: `pid_upload_session:${String(n + 1)}`,
+    }))
+    await account.run.addRows({ dropboxUploadSessions: held })
+    const ours = new Uint8Array(8 * MIB + 7).fill(120)
+    await write(account.accessor(), spec('/big.bin'), ours)
+    expect(Buffer.compare(await account.read('/big.bin'), ours)).toBe(0)
+  })
+
   it('uploads through the subfolder mount root', async () => {
     await account.mkdir('/Team/data')
     await write(account.accessor('/Team/data'), spec('/note.txt'), new Uint8Array([104]))

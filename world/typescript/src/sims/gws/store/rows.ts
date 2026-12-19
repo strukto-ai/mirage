@@ -110,6 +110,7 @@ export interface DriveUpload {
   tenant: string
   id: string
   fileId: string | null
+  viewer: string | null
   metadata: string
   mimeType: string
   content: Uint8Array
