@@ -16,11 +16,15 @@ import asyncio
 import weakref
 from collections.abc import AsyncIterator, Awaitable
 from typing import cast
+from uuid import uuid4
 
 from mirage.vfs.redis.constants import (
+    APPEND_STAGE_SCRIPT,
+    COMMIT_STAGE_SCRIPT,
     READ_FILES_SCRIPT,
     READ_WINDOWS_SCRIPT,
     SCAN_COUNT,
+    STAGE_TTL,
     TRUNCATE_SCRIPT,
 )
 
@@ -234,6 +238,69 @@ class RedisStore:
         self, path: str, offset: int, data: bytes
     ) -> None:
         await self._client.setrange(self._fk(path), offset, data)
+
+    async def open_stage(self, path: str) -> str:
+        """An empty stage for ``path``: a key beside the files that an
+        atomic write streams to, expiring ``STAGE_TTL`` seconds after its
+        last block.
+
+        Args:
+            path (str): the file the stage replaces.
+
+        Returns:
+            str: the stage's key.
+        """
+        stage = f"{self._prefix}tmp:{path}:{uuid4().hex}"
+        await self._client.set(stage, b"", ex=STAGE_TTL)
+        return stage
+
+    async def append_stage(self, stage: str, data: bytes) -> bool:
+        """Put the stage's expiry off and add ``data`` to its end.
+
+        Args:
+            stage (str): the stage's key.
+            data (bytes): the next block.
+
+        Returns:
+            bool: False, with nothing added, once the stage expired.
+        """
+        added = await cast(
+            "Awaitable[int]",
+            self._client.eval(APPEND_STAGE_SCRIPT, 1, stage, data, STAGE_TTL),
+        )
+        return bool(added)
+
+    async def commit_stage(
+        self, stage: str, path: str, ts: str, size: int
+    ) -> bool:
+        """Name the stage in the file's place at once, and stamp it.
+
+        Args:
+            stage (str): the stage's key.
+            path (str): the file.
+            ts (str): its modification time.
+            size (int): the bytes the writer sent to the stage.
+
+        Returns:
+            bool: False, with nothing changed, once the stage expired or
+                holds other than ``size`` bytes.
+        """
+        landed = await cast(
+            "Awaitable[int]",
+            self._client.eval(
+                COMMIT_STAGE_SCRIPT,
+                3,
+                stage,
+                self._fk(path),
+                self._mk(path),
+                ts,
+                size,
+            ),
+        )
+        return bool(landed)
+
+    async def drop_stage(self, stage: str) -> None:
+        await self._client.delete(stage)
 
     async def truncate_file(
         self, path: str, length: int, modified: str, no_create: bool = False

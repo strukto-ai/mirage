@@ -13,9 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SqlAccessor } from '../../accessor/sql.ts'
+import { fsError } from '../../errors/fs.ts'
+import type { PathSpec } from '../../types.ts'
 import type { SqlRow, SqlStatement, SqlValue } from '../../vfs/sql/types.ts'
 import { SQL } from './constants.ts'
-import { byIno, insertRows, type Inode, type InoRef } from './inode.ts'
+import { byIno, inodeAt, insertRows, type Inode, type InoRef } from './inode.ts'
 
 function bytesOf(value: SqlValue | undefined): Uint8Array {
   return value instanceof Uint8Array ? value : new Uint8Array(0)
@@ -32,29 +34,59 @@ export async function readBytes(
   offset = 0,
   length: number | null = null,
 ): Promise<Uint8Array> {
+  return (await readWindow(accessor, node, offset, length))[0]
+}
+
+/**
+ * `readBytes`, and whether a row was there for every chunk the bytes span:
+ * one missing is a hole the file never wrote, or the inode gone while it was
+ * read. Mirrors Python's `read_window`.
+ */
+export async function readWindow(
+  accessor: SqlAccessor,
+  node: Inode,
+  offset = 0,
+  length: number | null = null,
+): Promise<[Uint8Array, boolean]> {
   const stop = length === null ? node.size : Math.min(offset + length, node.size)
-  if (stop <= offset) return new Uint8Array(0)
+  if (stop <= offset) return [new Uint8Array(0), true]
   const cs = await accessor.chunkSize()
-  if (stop - offset < cs && Math.floor(offset / cs) === Math.floor((stop - 1) / cs)) {
+  const first = Math.floor(offset / cs)
+  const last = Math.floor((stop - 1) / cs)
+  if (stop - offset < cs && first === last) {
     const [row] = await accessor.query(SQL.chunkSlice, [
       (offset % cs) + 1,
       stop - offset,
       node.ino,
-      Math.floor(offset / cs),
+      first,
     ])
     const data = bytesOf(row?.data)
     if (data.length === stop - offset)
-      return new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+      return [new Uint8Array(data.buffer, data.byteOffset, data.byteLength), true]
     const out = new Uint8Array(stop - offset)
     out.set(data)
-    return out
+    return [out, row !== undefined]
   }
-  const rows = await accessor.query(SQL.chunks, [
-    node.ino,
-    Math.floor(offset / cs),
-    Math.floor((stop - 1) / cs),
-  ])
-  return fillBytes(rows, cs, offset, stop)
+  const rows = await accessor.query(SQL.chunks, [node.ino, first, last])
+  return [fillBytes(rows, cs, offset, stop), rows.length === last - first + 1]
+}
+
+/**
+ * `readWindow` of a file a command reads: a missing row whose inode has gone
+ * since the walk, removed or replaced, fails the read (EIO), as a file
+ * replaced in the middle of a read does on an object store, rather than read
+ * as zeros. Mirrors Python's `read_held`.
+ */
+export async function readHeld(
+  accessor: SqlAccessor,
+  node: Inode,
+  path: PathSpec,
+  offset = 0,
+  length: number | null = null,
+): Promise<Uint8Array> {
+  const [data, whole] = await readWindow(accessor, node, offset, length)
+  if (!whole && (await inodeAt(accessor, node.ino)) === null) throw fsError(path, 'EIO')
+  return data
 }
 
 /**

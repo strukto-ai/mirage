@@ -20,6 +20,7 @@ import {
   DEFAULT_CHUNK_SIZE,
   DIR,
   FILE,
+  FLUSH_BYTES,
   READ_RUN_BYTES,
 } from '@struktoai/mirage-core/core/sql/constants'
 import { walk } from '@struktoai/mirage-core/core/sql/path'
@@ -602,6 +603,199 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     expect(dec.decode(await bytes(vfs, '/s'))).toBe('abcd')
     await vfs.append(at('/s'), parts())
     expect(dec.decode(await bytes(vfs, '/s'))).toBe('abcdabcd')
+  })
+
+  // The inodes no entry names and the stage rows the database holds.
+  async function stages(): Promise<[number[], string[]]> {
+    const unnamed = await driver.query(
+      'SELECT i.ino FROM fs_inode i WHERE i.ino <> 1 AND NOT EXISTS (SELECT 1 FROM fs_dentry d WHERE d.ino = i.ino)',
+    )
+    const rows = await driver.query("SELECT key FROM fs_config WHERE key LIKE 'stage:%'")
+    return [unnamed.map((r) => Number(r.ino)), rows.map((r) => String(r.key))]
+  }
+
+  it('shows nothing of an atomic stream until it ends', async () => {
+    // Past a block's worth of bytes the stream lands on a stage, and the file
+    // keeps its old bytes until the stream has ended whole.
+    await ops(vfs).write(at('/f'), enc.encode('old'))
+    const big = new Uint8Array(FLUSH_BYTES + 5).fill(120)
+    const seen: string[] = []
+    async function* parts(): AsyncIterable<Uint8Array> {
+      yield big
+      seen.push(dec.decode(await bytes(vfs, '/f')))
+      yield enc.encode('tail')
+    }
+    await vfs.write(at('/f'), parts(), undefined, undefined, true)
+    expect(seen).toEqual(['old'])
+    const landed = await bytes(vfs, '/f')
+    expect(landed.byteLength).toBe(big.byteLength + 4)
+    expect(dec.decode(landed.subarray(big.byteLength))).toBe('tail')
+    expect((await ops(vfs).stat(at('/f'))).size).toBe(big.byteLength + 4)
+    await vfs.write(at('/new'), streamed('made'), undefined, undefined, true)
+    expect(dec.decode(await bytes(vfs, '/new'))).toBe('made')
+    expect(await stages()).toEqual([[], []])
+  })
+
+  it('drops the stage of an atomic stream that fails', async () => {
+    await ops(vfs).write(at('/f'), enc.encode('old'))
+    // eslint-disable-next-line @typescript-eslint/require-await
+    async function* parts(): AsyncIterable<Uint8Array> {
+      yield new Uint8Array(FLUSH_BYTES + 1)
+      throw new Error('the source failed')
+    }
+    await expect(vfs.write(at('/f'), parts(), undefined, undefined, true)).rejects.toThrow(
+      'the source failed',
+    )
+    expect(dec.decode(await bytes(vfs, '/f'))).toBe('old')
+    expect(await stages()).toEqual([[], []])
+  })
+
+  it('lands an atomic stream over what took the name, never over a directory', async () => {
+    await ops(vfs).write(at('/f'), enc.encode('old'))
+    async function* theirs(): AsyncIterable<Uint8Array> {
+      yield enc.encode('mine')
+      await vfs.unlink(at('/f'))
+      await ops(vfs).write(at('/f'), enc.encode('theirs'))
+    }
+    await vfs.write(at('/f'), theirs(), undefined, undefined, true)
+    expect(dec.decode(await bytes(vfs, '/f'))).toBe('mine')
+    expect(await stages()).toEqual([[], []])
+    async function* folder(): AsyncIterable<Uint8Array> {
+      yield enc.encode('mine')
+      await vfs.unlink(at('/f'))
+      await vfs.mkdir(at('/f'))
+    }
+    await expect(vfs.write(at('/f'), folder(), undefined, undefined, true)).rejects.toMatchObject({
+      code: 'EISDIR',
+    })
+    expect((await ops(vfs).stat(at('/f'))).type).toBe(FileType.DIRECTORY)
+    expect(await stages()).toEqual([[], []])
+  })
+
+  it('drops the stages a crash left an hour idle with the next atomic write', async () => {
+    // Idle on the host's clock: a younger stage, maybe another writer's,
+    // stays, even after a file stamped far ahead moved the times files are given.
+    await ops(vfs).write(at('/ahead'), enc.encode('x'))
+    const [ahead] = await driver.query("SELECT ino FROM fs_dentry WHERE name = 'ahead'")
+    await driver.batch([
+      {
+        sql: 'UPDATE fs_inode SET mtime = ? WHERE ino = ?',
+        params: [4102444800, Number(ahead?.ino)],
+      },
+    ])
+    await ops(vfs).write(at('/ahead'), enc.encode('y'))
+    const now = Math.floor(Date.now() / 1000)
+    const left: number[] = []
+    for (const [n, idle] of [3600, 10].entries()) {
+      const [row] = await driver.query(
+        'INSERT INTO fs_inode (mode, size, mtime, mtime_nsec) VALUES (?, 0, 0, 0) RETURNING ino',
+        [FILE],
+      )
+      const ino = Number(row?.ino)
+      left.push(ino)
+      await driver.batch([
+        {
+          sql: 'INSERT INTO fs_data (ino, chunk_index, data) VALUES (?, 0, ?)',
+          params: [ino, enc.encode('partial')],
+        },
+        {
+          sql: 'INSERT INTO fs_config (key, value) VALUES (?, ?)',
+          params: [`stage:${String(ino)}`, `${String(now - idle)} left${String(n)}`],
+        },
+      ])
+    }
+    await vfs.write(at('/f'), streamed('new'), undefined, undefined, true)
+    expect(dec.decode(await bytes(vfs, '/f'))).toBe('new')
+    expect(await stages()).toEqual([[left[1]], [`stage:${String(left[1])}`]])
+    const data = await driver.query('SELECT ino FROM fs_data WHERE ino IN (?, ?)', left)
+    expect(data.map((r) => Number(r.ino))).toEqual([left[1]])
+  })
+
+  it('keeps a stage whose writer landed a block since the sweep read it', async () => {
+    // The sweep drops a stage only while its row holds what the sweep read.
+    const [row] = await driver.query(
+      'INSERT INTO fs_inode (mode, size, mtime, mtime_nsec) VALUES (?, 0, 0, 0) RETURNING ino',
+      [FILE],
+    )
+    const ino = Number(row?.ino)
+    const old = Math.floor(Date.now() / 1000) - 3600
+    await driver.batch([
+      {
+        sql: 'INSERT INTO fs_config (key, value) VALUES (?, ?)',
+        params: [`stage:${String(ino)}`, `${String(old)} theirs`],
+      },
+    ])
+    racing(driver, [
+      `UPDATE fs_config SET value = '${String(old + 3600)} theirs' WHERE key = 'stage:${String(ino)}'`,
+    ])
+    await vfs.write(at('/f'), streamed('new'), undefined, undefined, true)
+    expect(dec.decode(await bytes(vfs, '/f'))).toBe('new')
+    expect(await stages()).toEqual([[ino], [`stage:${String(ino)}`]])
+  })
+
+  it('fails a stream whose stage a sweep dropped, leaving none of its bytes', async () => {
+    // At its next block (EIO), rather than land them where nothing will name them.
+    await ops(vfs).write(at('/f'), enc.encode('old'))
+    async function* parts(): AsyncIterable<Uint8Array> {
+      yield new Uint8Array(FLUSH_BYTES + 1).fill(120)
+      const [row] = await driver.query("SELECT key FROM fs_config WHERE key LIKE 'stage:%'")
+      const ino = Number(String(row?.key).split(':')[1])
+      await driver.batch([
+        { sql: "DELETE FROM fs_config WHERE key LIKE 'stage:%'" },
+        { sql: `DELETE FROM fs_data WHERE ino = ${String(ino)}` },
+        { sql: `DELETE FROM fs_inode WHERE ino = ${String(ino)}` },
+      ])
+      yield new Uint8Array(FLUSH_BYTES + 1).fill(121)
+    }
+    await expect(vfs.write(at('/f'), parts(), undefined, undefined, true)).rejects.toMatchObject({
+      code: 'EIO',
+    })
+    expect(dec.decode(await bytes(vfs, '/f'))).toBe('old')
+    expect(await stages()).toEqual([[], []])
+    expect(
+      await driver.query('SELECT ino FROM fs_data WHERE ino NOT IN (SELECT ino FROM fs_inode)'),
+    ).toEqual([])
+  })
+
+  it('drops a stage that was not handed back at once', async () => {
+    // Its row lost on the way, rather than wait an hour for the sweep.
+    const query = driver.query.bind(driver)
+    let lost = false
+    driver.query = async (sql, params) => {
+      if (!lost && sql.startsWith('SELECT key FROM fs_config WHERE key LIKE')) {
+        lost = true
+        throw new Error('the answer was lost')
+      }
+      return query(sql, params)
+    }
+    await expect(vfs.write(at('/f'), streamed('new'), undefined, undefined, true)).rejects.toThrow(
+      'the answer was lost',
+    )
+    driver.query = query
+    expect(await stages()).toEqual([[], []])
+  })
+
+  it('fails a read whose file went in the middle, and reads a hole as zeros', async () => {
+    // Removed or replaced whole, rather than read the rest as zeros.
+    const body = new Uint8Array(2 * FLUSH_BYTES + 7).fill(7)
+    for (const gone of ['rm', 'replace']) {
+      await ops(vfs).write(at('/f'), body)
+      const source = (vfs.read(at('/f')) as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()
+      const first = (await source.next()).value as Uint8Array
+      expect(Buffer.from(first).equals(Buffer.from(body.subarray(0, first.byteLength)))).toBe(true)
+      if (gone === 'rm') await vfs.unlink(at('/f'))
+      else await vfs.write(at('/f'), streamed('new'), undefined, undefined, true)
+      const rest = async (): Promise<void> => {
+        for (let next = await source.next(); next.done !== true; next = await source.next());
+      }
+      await expect(rest()).rejects.toMatchObject({ code: 'EIO' })
+    }
+    await ops(vfs).write(at('/f'), new Uint8Array())
+    await vfs.truncate(at('/f'), 3 * DEFAULT_CHUNK_SIZE)
+    expect(await bytes(vfs, '/f')).toEqual(new Uint8Array(3 * DEFAULT_CHUNK_SIZE))
+    expect(await bytes(vfs, '/f', DEFAULT_CHUNK_SIZE, DEFAULT_CHUNK_SIZE)).toEqual(
+      new Uint8Array(DEFAULT_CHUNK_SIZE),
+    )
   })
 
   it('moves a tree with one entry and removes it whole', async () => {

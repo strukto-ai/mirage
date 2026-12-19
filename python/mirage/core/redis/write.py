@@ -12,10 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 from contextlib import aclosing
 
 from mirage.accessor.redis import RedisAccessor
 from mirage.core.redis.dest import check_dest_parents, check_write_target
+from mirage.errors.fs import FsCondition, fs_error
 from mirage.io.cooperative import chunks
 from mirage.io.stream import materialize
 from mirage.io.types import ByteSource
@@ -23,6 +25,53 @@ from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
 from mirage.utils.dates import now_iso
 from mirage.utils.path import norm
+from mirage.vfs.redis.constants import STAGE_BYTES
+
+logger = logging.getLogger(__name__)
+
+
+async def _land_staged(
+    accessor: RedisAccessor, path_spec: PathSpec, p: str, data: ByteSource
+) -> int:
+    """Replace a file's bytes with a stream that shows nothing until it
+    has ended whole, without holding it: its blocks of ``STAGE_BYTES``
+    go to a stage key,
+    which one script then renames over the file's, as a temporary file
+    is renamed over it. A stage a failure leaves goes at once; one a
+    crash leaves expires. The bytes the file holds. Mirrors TypeScript's
+    ``landStaged``.
+
+    Args:
+        accessor (RedisAccessor): the Redis store.
+        path_spec (PathSpec): the file.
+        p (str): its normalized mount path.
+        data (ByteSource): the stream, consumed once.
+    """
+    store = accessor.store
+    stage = await store.open_stage(p)
+    size = 0
+    pending = bytearray()
+    try:
+        async with aclosing(chunks(data)) as source:
+            async for chunk in source:
+                pending.extend(chunk)
+                if len(pending) >= STAGE_BYTES:
+                    if not await store.append_stage(stage, bytes(pending)):
+                        raise fs_error(path_spec, FsCondition.EIO)
+                    size += len(pending)
+                    pending.clear()
+        if pending and not await store.append_stage(stage, bytes(pending)):
+            raise fs_error(path_spec, FsCondition.EIO)
+        size += len(pending)
+        if not await store.commit_stage(stage, p, now_iso(), size):
+            raise fs_error(path_spec, FsCondition.EIO)
+    except BaseException:
+        try:
+            await store.drop_stage(stage)
+        except Exception as exc:
+            logger.debug("could not drop the stage of a failed write: %s", exc)
+        raise
+    return size
 
 
 async def write(
@@ -34,8 +83,9 @@ async def write(
 ) -> None:
     """Replace a file's bytes, or add them to its end.
 
-    Bytes land at once, as does a stream under ``atomic``, staged until
-    it ends. Any other stream lands as it arrives, so a reader watches
+    Bytes land at once. A replacing stream under ``atomic`` goes to a
+    stage key, renamed over the file's once it ends (``_land_staged``).
+    Any other stream lands as it arrives, so a reader watches
     the file grow: a replacement at its own position (``SETRANGE``), as
     an open file's offset keeps it. An append goes at the file's end
     (``APPEND``, which also creates a missing one), so another appender's
@@ -56,6 +106,10 @@ async def write(
     await check_dest_parents(store, path_spec, p)
     await check_write_target(store, path_spec, p)
     op = "append" if append else "write"
+    if atomic and not append and not isinstance(data, bytes):
+        size = await _land_staged(accessor, path_spec, p, data)
+        record(op, path_spec.virtual, "redis", size, timer)
+        return
     if isinstance(data, bytes) or atomic:
         whole = await materialize(data)
         if not append:

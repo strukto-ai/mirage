@@ -13,10 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import {
+  COMMIT_STAGE_SCRIPT,
   KEY_BATCH,
   READ_FILES_SCRIPT,
   READ_WINDOWS_SCRIPT,
   SCAN_COUNT,
+  STAGE_TTL,
   TRUNCATE_SCRIPT,
 } from '@struktoai/mirage-core/vfs/redis/constants'
 import type { RedisRestore, RedisStoreLike } from '@struktoai/mirage-core/vfs/redis/store'
@@ -56,6 +58,20 @@ interface RestTarget {
 }
 
 type CommandArg = string | number
+
+/**
+ * Move a block from its own key to a stage's end once the stage's expiry is
+ * put off, so a stage that expired is never made again without one. KEYS:
+ * stage, block. ARGV: the seconds the stage keeps. Returns 0, with the block
+ * dropped and nothing added, once the stage expired.
+ */
+export const STAGE_BLOCK_SCRIPT = `
+local block = redis.call('GET', KEYS[2])
+redis.call('DEL', KEYS[2])
+if not block or redis.call('EXPIRE', KEYS[1], ARGV[1]) == 0 then return 0 end
+redis.call('APPEND', KEYS[1], block)
+return 1
+`
 
 /**
  * Where the requests go and what they carry. Upstash hands out one secret
@@ -287,7 +303,7 @@ export class UpstashRedisStore implements RedisStoreLike {
   }
 
   private async raw(
-    command: 'set' | 'append' | 'setrange',
+    command: 'set' | 'setex' | 'append' | 'setrange',
     key: string,
     data: Uint8Array,
     args: readonly string[] = [],
@@ -525,6 +541,46 @@ export class UpstashRedisStore implements RedisStoreLike {
         String(offset + at),
       ])
     }
+  }
+
+  async openStage(path: string): Promise<string> {
+    const stage = `${this.keyPrefix}tmp:${path}:${crypto.randomUUID()}`
+    await this.command(['SET', stage, '', 'EX', STAGE_TTL])
+    return stage
+  }
+
+  async appendStage(stage: string, data: Uint8Array): Promise<boolean> {
+    // A script cannot take a request's raw bytes, so each piece lands on a
+    // block key of its own that expires as the stage does, and one script
+    // moves it to the stage's end once it has put the stage's expiry off.
+    const block = `${stage}:block`
+    for (let offset = 0; offset < data.byteLength; offset += this.maxRequestBytes) {
+      await this.raw('setex', block, data.subarray(offset, offset + this.maxRequestBytes), [
+        String(STAGE_TTL),
+      ])
+      const moved = await this.integer(['EVAL', STAGE_BLOCK_SCRIPT, 2, stage, block, STAGE_TTL])
+      if (moved === 0) return false
+    }
+    return true
+  }
+
+  async commitStage(stage: string, path: string, ts: string, size: number): Promise<boolean> {
+    return (
+      (await this.command([
+        'EVAL',
+        COMMIT_STAGE_SCRIPT,
+        3,
+        stage,
+        this.fk(path),
+        this.mk(path),
+        ts,
+        size,
+      ])) === 1
+    )
+  }
+
+  async dropStage(stage: string): Promise<void> {
+    await this.command(['DEL', stage, `${stage}:block`])
   }
 
   async truncateFile(

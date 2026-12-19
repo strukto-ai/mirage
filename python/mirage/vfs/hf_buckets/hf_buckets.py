@@ -75,7 +75,9 @@ class HfBucketsVFS(BaseVFS):
     ) -> dict[str, FileStat] | None:
         return await _tree(self.accessor, path, limit)
 
-    async def write(self, path: PathSpec, data: ByteSource) -> FileStat | None:
+    async def write(
+        self, path: PathSpec, data: ByteSource, *, atomic: bool = False
+    ) -> FileStat | None:
         return await _write(self.accessor, path, data)
 
     async def create(self, path: PathSpec) -> FileStat | None:

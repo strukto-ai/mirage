@@ -18,10 +18,12 @@ import { encodeBase64 } from '@struktoai/mirage-core/utils/base64'
 import { OPFSAccessor } from '../src/accessor/opfs.ts'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
 import {
+  COMMIT_STAGE_SCRIPT,
   READ_FILES_SCRIPT,
   READ_WINDOWS_SCRIPT,
   TRUNCATE_SCRIPT,
 } from '@struktoai/mirage-core/vfs/redis/constants'
+import { STAGE_BLOCK_SCRIPT } from '../src/vfs/redis/store.ts'
 
 export function spec(p: string): PathSpec {
   return PathSpec.fromStrPath(p)
@@ -291,6 +293,8 @@ function wrongArity(name: string): Error {
  */
 class FakeRedis {
   readonly data = new Map<string, StoredValue>()
+  /** The seconds each key with an expiry was last given; it never runs out. */
+  readonly ttls = new Map<string, number>()
   private readonly scanPageSize: number
 
   constructor(scanPageSize: number) {
@@ -338,6 +342,27 @@ class FakeRedis {
         return 'PONG'
       case 'EVAL': {
         // The real Redis tests execute the Lua; this fake models its REST contract.
+        if (key === COMMIT_STAGE_SCRIPT) {
+          if (rest.length !== 7 || argText(rest[1] ?? '') !== '3') throw wrongArity(name)
+          const [stage, file, modified] = [2, 3, 4].map((i) => argText(rest[i] ?? ''))
+          const held = this.bytesAt(stage ?? '')
+          if (held?.length !== Number(argText(rest[6] ?? '-1'))) return 0
+          this.exec(['RENAME', stage ?? '', file ?? ''])
+          this.ttls.delete(file ?? '')
+          this.exec(['SET', modified ?? '', rest[5] ?? ''])
+          return 1
+        }
+        if (key === STAGE_BLOCK_SCRIPT) {
+          if (rest.length !== 5 || argText(rest[1] ?? '') !== '2') throw wrongArity(name)
+          const stage = argText(rest[2] ?? '')
+          const block = argText(rest[3] ?? '')
+          const bytes = this.bytesAt(block)
+          this.exec(['DEL', block])
+          if (bytes === null || !this.data.has(stage)) return 0
+          this.ttls.set(stage, Number(argText(rest[4] ?? '0')))
+          this.exec(['APPEND', stage, bytes])
+          return 1
+        }
         if (key === READ_FILES_SCRIPT) {
           const count = Number(argText(rest[1] ?? '0'))
           if (rest.length !== count + 4) throw wrongArity(name)
@@ -385,10 +410,28 @@ class FakeRedis {
         if (rest.length !== 1) throw wrongArity(name)
         return this.bytesAt(key)
       case 'SET': {
-        if (rest.length !== 2) throw wrongArity(name)
+        const ex = rest.length === 4 && argText(rest[2] ?? '').toUpperCase() === 'EX'
+        if (rest.length !== 2 && !ex) throw wrongArity(name)
         this.data.set(key, { kind: 'string', data: argBytes(rest[1] ?? '').slice() })
+        if (ex) this.ttls.set(key, Number(argText(rest[3] ?? '0')))
+        else this.ttls.delete(key)
         return 'OK'
       }
+      case 'SETEX': {
+        if (rest.length !== 3) throw wrongArity(name)
+        this.data.set(key, { kind: 'string', data: argBytes(rest[2] ?? '').slice() })
+        this.ttls.set(key, Number(argText(rest[1] ?? '0')))
+        return 'OK'
+      }
+      case 'EXPIRE': {
+        if (rest.length !== 2) throw wrongArity(name)
+        if (!this.data.has(key)) return 0
+        this.ttls.set(key, Number(argText(rest[1] ?? '0')))
+        return 1
+      }
+      case 'TTL':
+        if (rest.length !== 1) throw wrongArity(name)
+        return this.data.has(key) ? (this.ttls.get(key) ?? -1) : -2
       case 'APPEND': {
         if (rest.length !== 2) throw wrongArity(name)
         const next = concatBytes(this.bytesAt(key) ?? new Uint8Array(0), argBytes(rest[1] ?? ''))
@@ -418,8 +461,13 @@ class FakeRedis {
         if (rest.length !== 2) throw wrongArity(name)
         const v = this.data.get(key)
         if (v === undefined) throw new Error('ERR no such key')
+        const to = argText(rest[1] ?? '')
+        const ttl = this.ttls.get(key)
         this.data.delete(key)
-        this.data.set(argText(rest[1] ?? ''), v)
+        this.ttls.delete(key)
+        this.data.set(to, v)
+        if (ttl === undefined) this.ttls.delete(to)
+        else this.ttls.set(to, ttl)
         return 'OK'
       }
       case 'DEL':
@@ -429,7 +477,10 @@ class FakeRedis {
         for (const k of rest) {
           const present = this.data.has(argText(k))
           if (present) count++
-          if (present && name === 'DEL') this.data.delete(argText(k))
+          if (present && name === 'DEL') {
+            this.data.delete(argText(k))
+            this.ttls.delete(argText(k))
+          }
         }
         return count
       }

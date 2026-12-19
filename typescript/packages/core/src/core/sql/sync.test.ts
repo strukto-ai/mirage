@@ -39,7 +39,7 @@ import {
   type SyncSqlDriver,
 } from '../../vfs/sql/types.ts'
 import { ARCHIVE_ENTRY_LIMIT } from '../../io/sync_archive.ts'
-import { FLUSH_BYTES, READ_BYTES, SQL, TREE_ENTRY_BYTES } from './constants.ts'
+import { FILE, FLUSH_BYTES, READ_BYTES, SQL, TREE_ENTRY_BYTES } from './constants.ts'
 import { mkdir } from './mkdir.ts'
 import { pwrite } from './pwrite.ts'
 import { read } from './read.ts'
@@ -808,6 +808,27 @@ describe('SqlSync', () => {
     expect(await listing(sync)).toEqual(['keep', 'new', 'new/y'])
     expect(DEC.decode(await read(sync.accessor, at('/keep')))).toBe('new')
     expect(inodeCount(driver)).toBe(4)
+  })
+
+  it('keeps a registered atomic write stage when the database is activated again', async () => {
+    // An inode a crash left unnamed goes; one an atomic write registered as
+    // its stage stays, for that write or the sweep of a later one.
+    const driver = fileDriver()
+    await hydrated(driver)
+    const made = driver.db.prepare(
+      'INSERT INTO fs_inode (mode, size, mtime, mtime_nsec) VALUES (?, 0, 0, 0) RETURNING ino',
+    )
+    const staged = Number((made.get(FILE) as SqlRow).ino)
+    const left = Number((made.get(FILE) as SqlRow).ino)
+    driver.db
+      .prepare('INSERT INTO fs_config (key, value) VALUES (?, ?)')
+      .run(`stage:${String(staged)}`, '0 token')
+    await opened(driver)
+    const inos = (driver.db.prepare('SELECT ino FROM fs_inode').all() as SqlRow[]).map((row) =>
+      Number(row.ino),
+    )
+    expect(inos).toContain(staged)
+    expect(inos).not.toContain(left)
   })
 
   it('reclaims removed and replaced subtrees in a delta', async () => {

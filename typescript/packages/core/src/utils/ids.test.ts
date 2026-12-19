@@ -79,6 +79,8 @@ const KEPT_ON_PROCESS_RANDOMNESS: Record<string, string> = {
     "a replaced destination waits under a staged name in the service, so a seeded name would collide with an earlier run's leftover",
   'core/machine/write.ts crypto.randomUUID':
     "a staged or atomic upload's temp name lives on the machine, so a seeded name would collide with an earlier run's leftover",
+  'core/sql/write.ts uuid7':
+    "a stage's row is keyed in a database other processes write too, so a seeded name would collide with theirs or an earlier run's leftover",
   'execution/job/table.ts crypto.randomUUID':
     "a job table's lease and its jobs' consoles are named in a store other processes share, so a seeded name would collide with theirs",
   'workspace/dispatcher/dispatcher.ts crypto.randomUUID':

@@ -26,6 +26,7 @@ import pytest
 
 from mirage.accessor.sql import SqlAccessor
 from mirage.core.sql.constants import (
+    FILE,
     FLUSH_BYTES,
     READ_BYTES,
     SQL,
@@ -536,6 +537,35 @@ async def test_delta_reclaims_removed_and_replaced_subtrees(
     totals = (await sync.state()).totals
     assert totals is not None
     assert (totals.entries, totals.bytes) == (2, 2)
+
+
+# An inode a crash left unnamed goes when the database is activated
+# again; one an atomic write registered as its stage stays, for that
+# write or the sweep of a later one.
+@pytest.mark.asyncio
+async def test_activation_keeps_a_registered_atomic_write_stage(
+    driver: HookedDriver,
+) -> None:
+    await hydrated(driver)
+    inner = driver.inner
+    made = (
+        "INSERT INTO fs_inode (mode, size, mtime, mtime_nsec)"
+        " VALUES (?, 0, 0, 0) RETURNING ino"
+    )
+    staged = int(inner.query(made, (FILE,))[0]["ino"])
+    left = int(inner.query(made, (FILE,))[0]["ino"])
+    inner.batch(
+        [
+            SqlStatement(
+                "INSERT INTO fs_config (key, value) VALUES (?, ?)",
+                (f"stage:{staged}", "0 token"),
+            )
+        ]
+    )
+    await opened(driver)
+    inos = {int(row["ino"]) for row in inner.query("SELECT ino FROM fs_inode")}
+    assert staged in inos
+    assert left not in inos
 
 
 @pytest.mark.asyncio

@@ -18,7 +18,7 @@ import { VFSName, type PathSpec } from '../../types.ts'
 import { norm } from '../../utils/path.ts'
 import type { SqlRow } from '../../vfs/sql/types.ts'
 import { entriesNamed, MAX_PARAMS, READ_RUN_BYTES, rowsOf } from './constants.ts'
-import { fillBytes, readBytes } from './data.ts'
+import { fillBytes, readHeld } from './data.ts'
 import { type Inode, inodeOf, isDir, isFile } from './inode.ts'
 import { checkFileOperand, found, namesOf, target, walk } from './path.ts'
 
@@ -38,7 +38,7 @@ export async function read(
   const timer = startOp()
   const node = found(await walk(accessor, path), path)
   checkFileOperand(node, path)
-  const data = await readBytes(accessor, node, options?.offset ?? 0, options?.size ?? null)
+  const data = await readHeld(accessor, node, path, options?.offset ?? 0, options?.size ?? null)
   record('read', path.virtual, VFSName.SQL, data.byteLength, timer)
   return data
 }

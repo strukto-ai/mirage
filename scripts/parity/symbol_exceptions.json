@@ -152,6 +152,11 @@
     "normalizeRootPath": "Python normalizes root_path in a field validator on the pydantic model; the zod schema takes the same normalization as a transform function."
    }
   },
+  "vfs/redis/store": {
+   "typescript_only": {
+    "STAGE_BLOCK_SCRIPT": "The browser store reaches Upstash over REST, whose raw-body requests a script cannot take, so a stage's block goes to a key of its own first. Python's store, like the Node and Cloudflare ones, sends the block to APPEND_STAGE_SCRIPT itself."
+   }
+  },
   "vfs/ram/store": {
    "python_only": {
     "_FileStore": "Python RAM and device stores share a structural mapping contract because device listings return lists rather than dict views; TypeScript uses its native Map surface."

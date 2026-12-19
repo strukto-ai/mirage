@@ -18,6 +18,7 @@ import errno
 import functools
 import sqlite3
 import threading
+import time
 from collections.abc import AsyncIterator, Sequence
 from unittest.mock import AsyncMock, patch
 
@@ -30,6 +31,7 @@ from mirage.core.sql.constants import (
     DEFAULT_CHUNK_SIZE,
     DIR,
     FILE,
+    FLUSH_BYTES,
     READ_RUN_BYTES,
     clear_under,
 )
@@ -944,6 +946,256 @@ async def test_a_stream_lands_as_it_arrives(vfs: SqlVFS):
     assert await whole(vfs, "/s") == b"abcd"
     await vfs.append(at("/s"), parts())
     assert await whole(vfs, "/s") == b"abcdabcd"
+
+
+async def _stages(vfs: SqlVFS) -> tuple[list[int], list[str]]:
+    """The inodes no entry names and the stage rows the database holds."""
+    unnamed = await vfs.accessor.query(
+        "SELECT i.ino FROM fs_inode i WHERE i.ino <> 1 AND NOT EXISTS"
+        " (SELECT 1 FROM fs_dentry d WHERE d.ino = i.ino)"
+    )
+    rows = await vfs.accessor.query(
+        "SELECT key FROM fs_config WHERE key LIKE 'stage:%'"
+    )
+    return [int(r["ino"]) for r in unnamed], [str(r["key"]) for r in rows]
+
+
+# An atomic stream lands on a stage past a block's worth of bytes, and the
+# file keeps its old bytes until the stream has ended whole.
+@pytest.mark.asyncio
+async def test_an_atomic_stream_shows_nothing_until_it_ends(vfs: SqlVFS):
+    await vfs.write(at("/f"), b"old")
+    big = b"x" * (FLUSH_BYTES + 5)
+    seen: list[bytes] = []
+
+    async def parts() -> AsyncIterator[bytes]:
+        yield big
+        seen.append(await whole(vfs, "/f"))
+        yield b"tail"
+
+    await vfs.write(at("/f"), parts(), atomic=True)
+    assert seen == [b"old"]
+    assert await whole(vfs, "/f") == big + b"tail"
+    assert (await vfs.stat(at("/f"))).size == len(big) + 4
+    await vfs.write(at("/new"), _streamed(b"made"), atomic=True)
+    assert await whole(vfs, "/new") == b"made"
+    assert await _stages(vfs) == ([], [])
+
+
+# A stream that fails leaves the file as it was and its stage gone.
+@pytest.mark.asyncio
+async def test_a_failed_atomic_stream_drops_its_stage(vfs: SqlVFS):
+    await vfs.write(at("/f"), b"old")
+
+    async def parts() -> AsyncIterator[bytes]:
+        yield b"x" * (FLUSH_BYTES + 1)
+        raise OSError(errno.EIO, "the source failed")
+
+    with pytest.raises(OSError, match="the source failed"):
+        await vfs.write(at("/f"), parts(), atomic=True)
+    assert await whole(vfs, "/f") == b"old"
+    assert await _stages(vfs) == ([], [])
+
+
+# A file another writer put in the name mid-stream is replaced in turn; a
+# directory put there fails the write, which drops its stage.
+@pytest.mark.asyncio
+async def test_an_atomic_stream_lands_over_what_took_the_name(vfs: SqlVFS):
+    await vfs.write(at("/f"), b"old")
+
+    async def theirs() -> AsyncIterator[bytes]:
+        yield b"mine"
+        await vfs.unlink(at("/f"))
+        await vfs.write(at("/f"), b"theirs")
+
+    await vfs.write(at("/f"), theirs(), atomic=True)
+    assert await whole(vfs, "/f") == b"mine"
+    assert await _stages(vfs) == ([], [])
+
+    async def folder() -> AsyncIterator[bytes]:
+        yield b"mine"
+        await vfs.unlink(at("/f"))
+        await vfs.mkdir(at("/f"))
+
+    with pytest.raises(IsADirectoryError):
+        await vfs.write(at("/f"), folder(), atomic=True)
+    assert (await vfs.stat(at("/f"))).type == FileType.DIRECTORY
+    assert await _stages(vfs) == ([], [])
+
+
+# A stage a crash left goes with the next atomic write once it has gone an
+# hour without a block on the host's clock; a younger one, maybe another
+# writer's, stays, even after a file stamped far ahead moved the times files
+# are given.
+@pytest.mark.asyncio
+async def test_an_atomic_write_drops_the_stages_a_crash_left(vfs: SqlVFS):
+    accessor = vfs.accessor
+    await vfs.write(at("/ahead"), b"x")
+    await accessor.batch(
+        [
+            SqlStatement(
+                "UPDATE fs_inode SET mtime = ? WHERE ino = ?",
+                (
+                    4102444800,
+                    (
+                        await vfs.accessor.query(
+                            "SELECT ino FROM fs_dentry WHERE name = 'ahead'"
+                        )
+                    )[0]["ino"],
+                ),
+            )
+        ]
+    )
+    await vfs.write(at("/ahead"), b"y")
+    now = int(time.time())
+    left: list[int] = []
+    for n, idle in enumerate((3600, 10)):
+        rows = await accessor.query(
+            "INSERT INTO fs_inode (mode, size, mtime, mtime_nsec)"
+            " VALUES (?, 0, 0, 0) RETURNING ino",
+            (FILE,),
+        )
+        ino = int(rows[0]["ino"])
+        left.append(ino)
+        await accessor.batch(
+            [
+                SqlStatement(
+                    "INSERT INTO fs_data (ino, chunk_index, data)"
+                    " VALUES (?, 0, ?)",
+                    (ino, b"partial"),
+                ),
+                SqlStatement(
+                    "INSERT INTO fs_config (key, value) VALUES (?, ?)",
+                    (f"stage:{ino}", f"{now - idle} left{n}"),
+                ),
+            ]
+        )
+    await vfs.write(at("/f"), _streamed(b"new"), atomic=True)
+    assert await whole(vfs, "/f") == b"new"
+    assert await _stages(vfs) == ([left[1]], [f"stage:{left[1]}"])
+    data = await accessor.query(
+        "SELECT ino FROM fs_data WHERE ino IN (?, ?)", tuple(left)
+    )
+    assert [int(r["ino"]) for r in data] == [left[1]]
+
+
+# The sweep drops a stage only while its row holds what the sweep read: a
+# writer that landed a block since keeps it.
+@pytest.mark.asyncio
+async def test_the_sweep_keeps_a_stage_its_writer_moved_on(vfs: SqlVFS):
+    accessor = vfs.accessor
+    rows = await accessor.query(
+        "INSERT INTO fs_inode (mode, size, mtime, mtime_nsec)"
+        " VALUES (?, 0, 0, 0) RETURNING ino",
+        (FILE,),
+    )
+    ino = int(rows[0]["ino"])
+    old = int(time.time()) - 3600
+    await accessor.batch(
+        [
+            SqlStatement(
+                "INSERT INTO fs_config (key, value) VALUES (?, ?)",
+                (f"stage:{ino}", f"{old} theirs"),
+            )
+        ]
+    )
+    racing(
+        vfs,
+        [
+            f"UPDATE fs_config SET value = '{old + 3600} theirs'"
+            f" WHERE key = 'stage:{ino}'"
+        ],
+    )
+    await vfs.write(at("/f"), _streamed(b"new"), atomic=True)
+    assert await whole(vfs, "/f") == b"new"
+    assert await _stages(vfs) == ([ino], [f"stage:{ino}"])
+
+
+# A stream that stood still while a sweep dropped its stage fails at its
+# next block (EIO) and leaves none of its bytes, rather than land them
+# where nothing will name them.
+@pytest.mark.asyncio
+async def test_a_stream_whose_stage_a_sweep_dropped_fails(vfs: SqlVFS):
+    accessor = vfs.accessor
+    await vfs.write(at("/f"), b"old")
+
+    async def parts() -> AsyncIterator[bytes]:
+        yield b"x" * (FLUSH_BYTES + 1)
+        rows = await accessor.query(
+            "SELECT key FROM fs_config WHERE key LIKE 'stage:%'"
+        )
+        ino = int(str(rows[0]["key"]).split(":")[1])
+        await accessor.batch(
+            [
+                SqlStatement("DELETE FROM fs_config WHERE key LIKE 'stage:%'"),
+                SqlStatement(f"DELETE FROM fs_data WHERE ino = {ino}"),
+                SqlStatement(f"DELETE FROM fs_inode WHERE ino = {ino}"),
+            ]
+        )
+        yield b"y" * (FLUSH_BYTES + 1)
+
+    with pytest.raises(OSError) as raised:
+        await vfs.write(at("/f"), parts(), atomic=True)
+    assert raised.value.errno == errno.EIO
+    assert await whole(vfs, "/f") == b"old"
+    assert await _stages(vfs) == ([], [])
+    stray = await accessor.query(
+        "SELECT ino FROM fs_data WHERE ino NOT IN (SELECT ino FROM fs_inode)"
+    )
+    assert stray == []
+
+
+# A stage made but not handed back, its row lost on the way, goes at once
+# rather than wait an hour for the sweep.
+@pytest.mark.asyncio
+async def test_a_stage_not_handed_back_goes_at_once(vfs: SqlVFS):
+    accessor = vfs.accessor
+    query = accessor.query
+    lost: list[str] = []
+
+    async def losing(
+        sql: str, params: Sequence[SqlValue] = ()
+    ) -> list[SqlRow]:
+        if (
+            sql.startswith("SELECT key FROM fs_config WHERE key LIKE")
+            and not lost
+        ):
+            lost.append(sql)
+            raise OSError(errno.EIO, "the answer was lost")
+        return await query(sql, params)
+
+    accessor.query = losing  # type: ignore[method-assign]
+    with pytest.raises(OSError, match="the answer was lost"):
+        await vfs.write(at("/f"), _streamed(b"new"), atomic=True)
+    accessor.query = query  # type: ignore[method-assign]
+    assert await _stages(vfs) == ([], [])
+
+
+# A read whose file went in the middle, removed or replaced whole, fails
+# (EIO) rather than read the rest as zeros; a hole the file never wrote
+# still reads as zeros.
+@pytest.mark.asyncio
+async def test_a_read_whose_file_went_fails(vfs: SqlVFS):
+    body = bytes(range(1, 256)) * (2 * FLUSH_BYTES // 255 + 1)
+    for gone in ("rm", "replace"):
+        await vfs.write(at("/f"), body)
+        stream = await vfs.read(at("/f"))
+        assert not isinstance(stream, bytes)
+        source = aiter(stream)
+        first = await anext(source)
+        assert first == body[: len(first)]
+        if gone == "rm":
+            await vfs.unlink(at("/f"))
+        else:
+            await vfs.write(at("/f"), _streamed(b"new"), atomic=True)
+        with pytest.raises(OSError) as raised:
+            async for _ in source:
+                pass
+        assert raised.value.errno == errno.EIO
+    await vfs.write(at("/f"), b"")
+    await vfs.truncate(at("/f"), 3 * CS)
+    assert await whole(vfs, "/f") == bytes(3 * CS)
+    assert await vfs.read(at("/f"), CS, CS) == bytes(CS)
 
 
 @pytest.mark.asyncio

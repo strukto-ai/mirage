@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import errno
 import os
 
 import pytest
@@ -22,6 +23,7 @@ from mirage.accessor.redis import RedisAccessor
 from mirage.core.redis.write import batch_write, write
 from mirage.observe.context import RecordingScope
 from mirage.types import PathSpec
+from mirage.vfs.redis.constants import STAGE_BYTES, STAGE_TTL
 from mirage.vfs.redis.store import RedisStore
 
 REDIS_URL = os.environ.get("REDIS_URL", "")
@@ -307,6 +309,86 @@ async def test_an_atomic_streamed_write_lands_at_its_end(accessor):
     hold.set()
     await writing
     assert await accessor.store.get_file("/f") == b"new"
+
+
+async def _stages(accessor) -> list[str]:
+    store = accessor.store
+    pattern = f"{store.key_prefix}tmp:*"
+    return [k async for k in store._client.scan_iter(pattern)]
+
+
+# The stream goes to a stage key that expires unless a block keeps it,
+# and lands over the file in one step, kept for good.
+@pytest.mark.asyncio
+async def test_an_atomic_stream_goes_to_a_stage_that_expires(accessor):
+    store = accessor.store
+    await store.set_file("/f", b"old")
+    block = b"n" * STAGE_BYTES
+    hold = asyncio.Event()
+    writing = asyncio.create_task(
+        write(
+            accessor,
+            _spec("f"),
+            _quiet([block[:9], block[9:]], hold),
+            atomic=True,
+        )
+    )
+    staged = await _settle(lambda: _stage_bytes(accessor), block)
+    assert staged == block
+    assert await store.get_file("/f") == b"old"
+    [stage] = await _stages(accessor)
+    assert 0 < await store._client.ttl(stage) <= STAGE_TTL
+    hold.set()
+    await writing
+    assert await store.get_file("/f") == block
+    assert await store._client.ttl(store._fk("/f")) == -1
+    assert await store.get_modified("/f") is not None
+    assert await _stages(accessor) == []
+
+
+async def _stage_bytes(accessor) -> bytes | None:
+    stages = await _stages(accessor)
+    if len(stages) != 1:
+        return None
+    return await accessor.store._client.get(stages[0])
+
+
+# A stream that fails leaves the file as it was and its stage gone.
+@pytest.mark.asyncio
+async def test_a_failed_atomic_stream_drops_its_stage(accessor):
+    await accessor.store.set_file("/f", b"old")
+
+    async def failing():
+        yield b"new"
+        raise OSError(errno.EIO, "the source failed")
+
+    with pytest.raises(OSError, match="the source failed"):
+        await write(accessor, _spec("f"), failing(), atomic=True)
+    assert await accessor.store.get_file("/f") == b"old"
+    assert await _stages(accessor) == []
+
+
+# A stage that expired before its stream ended fails the write (EIO) and
+# changes nothing, its time included, even once a later block made the
+# stage again without the bytes before it.
+@pytest.mark.asyncio
+async def test_an_atomic_stream_whose_stage_expired_fails(accessor):
+    store = accessor.store
+    await store.set_file("/f", b"old")
+    await store.set_modified("/f", "2020-01-01T00:00:00Z")
+
+    async def outlived():
+        yield b"n" * STAGE_BYTES
+        for stage in await _stages(accessor):
+            await store.drop_stage(stage)
+        yield b"tail"
+
+    with pytest.raises(OSError) as raised:
+        await write(accessor, _spec("f"), outlived(), atomic=True)
+    assert raised.value.errno == errno.EIO
+    assert await store.get_file("/f") == b"old"
+    assert await store.get_modified("/f") == "2020-01-01T00:00:00Z"
+    assert await _stages(accessor) == []
 
 
 # A replacement writes at its own position (SETRANGE): a truncation behind

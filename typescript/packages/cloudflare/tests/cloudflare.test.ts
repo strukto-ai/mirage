@@ -273,6 +273,25 @@ describe('mirage in workerd', () => {
       expect(size?.stdout.trim()).toBe('3000000')
     })
 
+    // A file replaced whole lands on a stage a block at a time, past one block
+    // here, and takes the name once the output has ended.
+    it(`replaces a file whole with sed -i in SQL on ${on}`, async () => {
+      const id = `t-${on}-${crypto.randomUUID()}`
+      const f = `/s/${id}/n`
+      const replaced = await sql(id, [
+        `mkdir -p /s/${id} && seq 1 400000 > ${f} && wc -c < ${f}`,
+        `sed -i 's/^1/X/' ${f}`,
+      ])
+      expect(replaced).toEqual([
+        { exit: 0, stdout: '2688895\n', stderr: '' },
+        { exit: 0, stdout: '', stderr: '' },
+      ])
+      const [read] = await sql(id, [
+        `head -3 ${f} && grep -c ^X ${f} && wc -c < ${f} && ls /s/${id}`,
+      ])
+      expect(read).toEqual({ exit: 0, stdout: 'X\n2\n3\n111111\n2688895\nn\n', stderr: '' })
+    })
+
     it(`runs ast-grep on SQLite with a 100 MiB workspace on ${on}`, async () => {
       const id = `ast-${crypto.randomUUID()}`
       const dir = `/s/${id}`

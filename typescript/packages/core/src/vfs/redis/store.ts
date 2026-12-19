@@ -80,6 +80,23 @@ export interface RedisStoreLike {
   appendFile(path: string, data: Uint8Array): Promise<void>
   /** Write bytes at an offset, zero-filling a shorter file up to it (`SETRANGE`). */
   setFileRange(path: string, offset: number, data: Uint8Array): Promise<void>
+  /**
+   * An empty stage for `path`: a key beside the files that an atomic write
+   * streams to, expiring `STAGE_TTL` seconds after its last block. Answers its key.
+   */
+  openStage(path: string): Promise<string>
+  /**
+   * Put the stage's expiry off and add a block to its end
+   * (`APPEND_STAGE_SCRIPT`); false, with nothing added, once it expired.
+   */
+  appendStage(stage: string, data: Uint8Array): Promise<boolean>
+  /**
+   * Name the stage in the file's place at once and stamp it `ts`
+   * (`COMMIT_STAGE_SCRIPT`); false, with nothing changed, once it expired or
+   * holds other than the `size` bytes the writer sent it.
+   */
+  commitStage(stage: string, path: string, ts: string, size: number): Promise<boolean>
+  dropStage(stage: string): Promise<void>
   truncateFile(path: string, length: number, modified: string, noCreate?: boolean): Promise<boolean>
   delFile(path: string): Promise<void>
   hasFile(path: string): Promise<boolean>

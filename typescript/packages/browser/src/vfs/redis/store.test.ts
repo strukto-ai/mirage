@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { KEY_BATCH, READ_FILES_SCRIPT } from '@struktoai/mirage-core/vfs/redis/constants'
+import { KEY_BATCH, READ_FILES_SCRIPT, STAGE_TTL } from '@struktoai/mirage-core/vfs/redis/constants'
 import { describe, expect, it } from 'vitest'
 import { createFakeUpstash } from '../../../tests/test-utils.ts'
 import { RedisVFS } from './redis.ts'
@@ -116,6 +116,44 @@ describe('UpstashRedisStore', () => {
     expect(await counted.statMany(paths)).toEqual(singles)
     expect(sizes).toEqual([8])
     expect(singles[0]).toEqual([{ mode: '420' }, 5, '2026-01-01T00:00:00+00:00'])
+  })
+
+  it('streams a stage in pieces under maxRequestBytes and lands it for good', async () => {
+    // Each piece goes to a block key that expires, then to the stage's end;
+    // the file the stage becomes keeps no expiry, and no stage key is left.
+    const { fake, store } = make({ maxRequestBytes: 100 })
+    const stage = await store.openStage('/f')
+    expect(fake.exec(['TTL', stage])).toBe(STAGE_TTL)
+    const data = Uint8Array.from({ length: 250 }, (_, i) => i)
+    expect(await store.appendStage(stage, data)).toBe(true)
+    expect(await store.appendStage(stage, ALL_BYTES)).toBe(true)
+    expect(await store.commitStage(stage, '/f', '2026-01-01T00:00:00Z', 250)).toBe(false)
+    expect(await store.commitStage(stage, '/f', '2026-01-01T00:00:00Z', 506)).toBe(true)
+    const whole = new Uint8Array(506)
+    whole.set(data)
+    whole.set(ALL_BYTES, 250)
+    expect(await store.getFile('/f')).toEqual(whole)
+    expect(await store.getModified('/f')).toBe('2026-01-01T00:00:00Z')
+    expect(fake.exec(['TTL', 'mirage:fs:file:/f'])).toBe(-1)
+    expect(fake.keys().filter((k) => k.includes(':tmp:'))).toEqual([])
+  })
+
+  it('adds nothing to a stage that expired and makes no key for it', async () => {
+    const { fake, store } = make()
+    const stage = await store.openStage('/f')
+    fake.exec(['DEL', stage])
+    expect(await store.appendStage(stage, ENC.encode('late'))).toBe(false)
+    expect(fake.keys().filter((k) => k.includes(':tmp:'))).toEqual([])
+    expect(await store.commitStage(stage, '/f', 'now', 4)).toBe(false)
+    expect(await store.getFile('/f')).toBeNull()
+  })
+
+  it('drops a stage with the block a failed move left beside it', async () => {
+    const { fake, store } = make()
+    const stage = await store.openStage('/f')
+    fake.exec(['SETEX', `${stage}:block`, '3600', 'piece'])
+    await store.dropStage(stage)
+    expect(fake.keys().filter((k) => k.includes(':tmp:'))).toEqual([])
   })
 
   it('setFile and getFile round-trip every byte value', async () => {

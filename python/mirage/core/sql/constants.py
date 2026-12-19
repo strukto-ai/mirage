@@ -175,6 +175,9 @@ SQL: dict[str, str] = {
     WHERE ino = ? AND chunk_index >= ? AND chunk_index <= ? ORDER BY chunk_index""",
     "used_bytes": "SELECT COALESCE(SUM(size), 0) AS n FROM fs_inode"
     f" WHERE mode = {FILE}",
+    # The row of every stage an atomic write streams to: its inode in the
+    # key; the second its last block landed and a token in the value.
+    "stages": "SELECT key, value FROM fs_config WHERE key LIKE 'stage:%'",
     "new_inode": "INSERT INTO fs_inode (mode, size, mtime, mtime_nsec)"
     " VALUES (?, ?, ?, ?)",
     "set_base": "INSERT INTO fs_config (key, value)"
