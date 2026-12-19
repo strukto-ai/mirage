@@ -340,10 +340,14 @@ async function formatMulti(
     sized !== null && listedFrom === null && paths.length > 1 && together > 1
       ? await eachOperand(
           paths,
-          async (p): Promise<{ size: number | null } | { error: unknown } | null> => {
+          async (p, stop): Promise<{ size: number | null } | { error: unknown } | null> => {
             if (isStdin(p)) return null
             try {
-              return { size: (await sized(p)) ?? (await wc(stream(p), ctx, parsed)).bytes }
+              // Once another operand has failed, a read not yet started never
+              // starts and one under way stops at its next pull.
+              const size =
+                (await sized(p)) ?? (await wc(chunks(stream(p), stop, false), ctx, parsed)).bytes
+              return { size }
             } catch (error) {
               if (!isFsError(error)) throw error
               return { error }

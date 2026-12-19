@@ -186,12 +186,13 @@ function statted(
 /**
  * Each item's `fn`, `workers` at once, answered in item order as a loop over
  * the items answers them: the first item whose `fn` throws is the one that
- * throws here, and the work still out then is no longer waited on. Mirrors
- * Python's `each_operand`.
+ * throws here. The work still out then is told to stop through `stop`, which
+ * it checks before each call it makes, and is no longer waited on. Mirrors
+ * Python's `each_operand`, whose work is cancelled instead.
  */
 export async function eachOperand<T, R>(
   items: readonly T[],
-  fn: (item: T) => Promise<R>,
+  fn: (item: T, stop: AbortSignal) => Promise<R>,
   workers = OPERAND_CONCURRENCY,
 ): Promise<R[]> {
   // eslint-disable-next-line @typescript-eslint/require-await
@@ -201,7 +202,7 @@ export async function eachOperand<T, R>(
   const answers: R[] = []
   for await (const answer of boundedMapStream(
     listed,
-    (item, stop) => abortable(fn(item), stop),
+    (item, stop) => abortable(fn(item, stop), stop),
     workers,
   )) {
     answers.push(answer)

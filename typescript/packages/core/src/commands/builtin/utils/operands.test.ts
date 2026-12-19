@@ -329,10 +329,11 @@ describe('inOrder', () => {
 })
 
 // The second item fails first and the first after it, so a loop over the items
-// would have met the first item's failure; the third never settles, and is no
-// longer waited on once that failure lands.
+// would have met the first item's failure; the third never settles, is told to
+// stop once that failure lands, and is no longer waited on.
 it('eachOperand throws the first failure in operand order', async () => {
-  const fn = async (item: number): Promise<number> => {
+  let third: AbortSignal | undefined
+  const fn = async (item: number, stop: AbortSignal): Promise<number> => {
     if (item === 0) {
       for (let turn = 0; turn < 3; turn++) {
         await new Promise((resolve) => setTimeout(resolve, 0))
@@ -340,7 +341,9 @@ it('eachOperand throws the first failure in operand order', async () => {
       throw new Error('first')
     }
     if (item === 1) throw new Error('second')
+    third = stop
     return new Promise<number>(() => undefined)
   }
   await expect(eachOperand([0, 1, 2], fn)).rejects.toThrow('first')
+  expect(third?.aborted).toBe(true)
 })

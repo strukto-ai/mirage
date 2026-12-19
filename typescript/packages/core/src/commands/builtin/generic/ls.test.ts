@@ -295,6 +295,34 @@ describe('lsGeneric', () => {
     expect(flight.peak).toBe(paths.length)
   })
 
+  // An operand failing with an error ls does not report per operand fails the
+  // command; an operand whose listing lands after that stats none of its
+  // entries.
+  it('asks nothing more about the other operands once one fails', async () => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const asked: string[] = []
+    const failing = async (p: PathSpec): Promise<string[]> => {
+      if (key(p) === '/a') throw new Error('backend down')
+      await held
+      return ['/b/x', '/b/y']
+    }
+    const counted = (p: PathSpec): Promise<FileStat> => {
+      asked.push(key(p))
+      return Promise.resolve(
+        new FileStat({ name: key(p).split('/').pop() ?? '', type: FileType.FILE }),
+      )
+    }
+    await expect(
+      lsGeneric(['/a', '/b'].map(spec), ctx({ classify: true }), failing, counted),
+    ).rejects.toThrow('backend down')
+    release()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(asked).toEqual([])
+  })
+
   // On a mount that keeps no listing index each entry's stat is a
   // backend request; a whole directory's worth at once is a burst.
   it('stats one entry at a time', async () => {

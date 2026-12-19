@@ -340,6 +340,36 @@ async def test_ls_asks_for_its_operands_together(options, asked, out):
 
 
 @pytest.mark.asyncio
+async def test_ls_asks_nothing_more_about_the_other_operands_once_one_fails():
+    # An operand failing with an error ls does not report per operand fails
+    # the command; an operand whose listing would land after that stats
+    # none of its entries.
+    held = asyncio.Event()
+    asked: list[str] = []
+
+    async def failing(p: PathSpec, *args, **kwargs) -> list[str]:
+        if p.virtual == "/a":
+            raise RuntimeError("backend down")
+        await held.wait()
+        return ["/b/x", "/b/y"]
+
+    async def counted(p: PathSpec, *args, **kwargs) -> FileStat:
+        asked.append(p.virtual)
+        return _file(p.virtual.rsplit("/", 1)[-1])
+
+    with pytest.raises(RuntimeError, match="backend down"):
+        await ls(
+            [_spec("/a"), _spec("/b")],
+            readdir=failing,
+            stat=counted,
+            indicator=LsIndicator.CLASSIFY,
+        )
+    held.set()
+    await asyncio.sleep(0)
+    assert asked == []
+
+
+@pytest.mark.asyncio
 async def test_ls_all_measures_each_name_once_for_width_sort():
     tree = {"/": _dir("/")}
     for name in ("apple.txt", "Banana.txt", "CHERRY.txt"):

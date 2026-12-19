@@ -658,10 +658,12 @@ async function fileSystems(
 ): Promise<CommandFnResult> {
   const found = async (
     p: PathSpec,
+    stop: AbortSignal,
   ): Promise<{ system: [string, CapacityResult] } | { error: unknown } | null> => {
     if (p.rawPath === '-') return null
     try {
       await probe(p)
+      stop.throwIfAborted()
       return { system: statfs !== null ? await statfs(p) : NO_FILE_SYSTEM }
     } catch (e) {
       if (!isFsError(e)) throw e
@@ -673,7 +675,7 @@ async function fileSystems(
   let failed = false
   // The operands are asked about together, OPERAND_CONCURRENCY at once, and
   // reported in operand order.
-  const answers = await eachOperand(paths, async (p) => [p, await found(p)] as const)
+  const answers = await eachOperand(paths, async (p, stop) => [p, await found(p, stop)] as const)
   for (const [p, answer] of answers) {
     if (answer === null) {
       notes.push([lines.length, 0, `stat: ${FS_STDIN}\n`])

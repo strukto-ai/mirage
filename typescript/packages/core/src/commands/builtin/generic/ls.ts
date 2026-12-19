@@ -1528,11 +1528,26 @@ export async function lsGeneric(
   const budgets = new Map<Operand, WalkBudget>()
   // The operands are probed together, OPERAND_CONCURRENCY at once, and
   // reported in operand order.
-  const probes = await eachOperand(targets, async (p) => {
+  const probes = await eachOperand(targets, async (p, stop) => {
     const budget = recursive ? new WalkBudget(p, walkOpts.mounts) : undefined
     const opts = budget === undefined ? walkOpts : { ...walkOpts, budget }
     const said: LsWarning[] = []
-    const operand = await probeOperand(readdir, stat, p, opts, said, true)
+    // Once another operand has failed, this one asks the backend for nothing
+    // more: not its listing, nor a stat of an entry in it.
+    const operand = await probeOperand(
+      (...args) => {
+        stop.throwIfAborted()
+        return readdir(...args)
+      },
+      (path) => {
+        stop.throwIfAborted()
+        return stat(path)
+      },
+      p,
+      opts,
+      said,
+      true,
+    )
     return { operand, said, budget }
   })
   for (const { operand, said, budget } of probes) {
