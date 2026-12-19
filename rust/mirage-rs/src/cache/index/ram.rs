@@ -616,11 +616,18 @@ impl<R> RAMIndex<R> {
             Some(last) => *last = at,
             None => {
                 self.used.insert(folder.into(), at);
-                if self.used.len() > 2 * self.listings.len() + USED_SLACK {
-                    let listings = &self.listings;
-                    self.used.retain(|key, _| listings.contains_key(key));
-                }
+                self.bound_used();
             }
+        }
+    }
+
+    /// Past twice the listings held (and `USED_SLACK`), forget the uses of
+    /// folders holding no listing; asked whenever a use is added or a
+    /// listing goes.
+    fn bound_used(&mut self) {
+        if self.used.len() > 2 * self.listings.len() + USED_SLACK {
+            let listings = &self.listings;
+            self.used.retain(|key, _| listings.contains_key(key));
         }
     }
 
@@ -685,6 +692,7 @@ impl<R> RAMIndex<R> {
             self.released.push(row.row);
         }
         self.shed_past = limit.max(self.entries.table.len() + limit / 4);
+        self.bound_used();
     }
 
     /// A stamp no listing has held.
@@ -1300,6 +1308,7 @@ impl<R> RAMIndex<R> {
         let Some(listing) = self.listings.remove(path) else {
             return;
         };
+        self.bound_used();
         let prefix = prefix_of(path);
         let mut key = prefix.clone();
         for name in listing.children.names() {
@@ -1348,6 +1357,7 @@ impl<R> RAMIndex<R> {
         self.used.retain(|key, _| !doomed(key));
         self.shed.retain(|key| !doomed(key));
         self.lower_shed_past();
+        self.bound_used();
     }
 
     /// Expire every listing without dropping it, so a lookup tells an
@@ -1557,6 +1567,18 @@ mod tests {
             store.invalidate_dir(folder.as_bytes());
         }
         assert!(store.used.is_empty());
+        for folder in &folders {
+            set(&mut store, folder, &[], 0.0);
+        }
+        for at in 0..2000 {
+            let key = format!("/r{at}/f");
+            store.put(key.as_bytes(), 0, false);
+            store.invalidate_entry(key.as_bytes());
+        }
+        for folder in &folders {
+            store.invalidate_dir(folder.as_bytes());
+        }
+        assert!(store.used.len() <= 2 * store.listings.len() + USED_SLACK);
     }
 
     #[test]
