@@ -246,21 +246,26 @@ describe('StreamHost', () => {
     const files = new Map<string, string>([
       ['/out/ziA', 'partial'],
       ['/out/ziB', 'done'],
+      ['/out/ziD', 'held'],
     ])
+    // The store refuses the first unlink of ziD, as a busy file is refused.
+    const refused = new Set(['/out/ziD'])
     const calls: string[] = []
-    const dispatch = async (
+    const dispatch = (
       op: string,
       p: PathSpec,
       args: readonly unknown[] = [],
     ): Promise<[unknown, IOResult]> => {
       calls.push(`${op} ${p.virtual}`)
+      if (op === 'unlink' && refused.delete(p.virtual))
+        return Promise.reject(Object.assign(new Error(p.virtual), { code: 'EACCES' }))
       if (op === 'unlink' && !files.delete(p.virtual))
-        throw Object.assign(new Error(p.virtual), { code: 'ENOENT' })
+        return Promise.reject(Object.assign(new Error(p.virtual), { code: 'ENOENT' }))
       if (op === 'rename') {
         files.set((args[0] as PathSpec).virtual, files.get(p.virtual) ?? '')
         files.delete(p.virtual)
       }
-      return [null, new IOResult()]
+      return Promise.resolve([null, new IOResult()])
     }
     const ctx = {
       stdin: null,
@@ -269,17 +274,25 @@ describe('StreamHost', () => {
       vfs: new Files(dispatch, null, null, { logOps: false }),
     } as unknown as Context
     const h = new StreamHost([], () => parts(), ctx)
-    for (const path of ['/out/ziA', '/out/ziB', '/out/ziC']) {
+    for (const path of ['/out/ziA', '/out/ziB', '/out/ziC', '/out/ziD', '/out/ziE']) {
       expect((await h.serve({ op: 'scratch', path }, new Uint8Array())).reply).toEqual({})
     }
     await h.serve({ op: 'rename', path: '/out/ziB', to: '/out/z.zip' }, new Uint8Array())
     await h.serve({ op: 'unlink', path: '/out/ziC' }, new Uint8Array())
+    const busy = await h.serve({ op: 'unlink', path: '/out/ziD' }, new Uint8Array())
+    expect(busy.reply.errno).toBe('EACCES')
     await h.close()
     expect([...files]).toEqual([['/out/z.zip', 'done']])
     expect(calls.filter((call) => call.startsWith('unlink'))).toEqual([
       'unlink /out/ziC',
+      'unlink /out/ziD',
       'unlink /out/ziA',
+      'unlink /out/ziD',
+      'unlink /out/ziE',
     ])
+    const bare = host({})
+    await bare.serve({ op: 'scratch', path: '/out/ziF' }, new Uint8Array())
+    await bare.close()
   })
 
   it('makes a link only where nothing stands', async () => {

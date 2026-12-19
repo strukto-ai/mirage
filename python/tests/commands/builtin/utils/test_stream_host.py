@@ -325,7 +325,13 @@ async def test_a_kept_copy_lands_as_a_rename_would_put_it() -> None:
 
 @pytest.mark.asyncio
 async def test_a_scratch_file_the_stream_left_goes_at_close() -> None:
-    files: dict[str, bytes] = {"/out/ziA": b"partial", "/out/ziB": b"done"}
+    files: dict[str, bytes] = {
+        "/out/ziA": b"partial",
+        "/out/ziB": b"done",
+        "/out/ziD": b"held",
+    }
+    # The store refuses the first unlink of ziD, as a busy file is refused.
+    refused = {"/out/ziD"}
     calls: list[str] = []
 
     async def dispatch(
@@ -337,6 +343,9 @@ async def test_a_scratch_file_the_stream_left_goes_at_close() -> None:
         **kwargs: Any,
     ) -> tuple[FileStat | bytes | None, IOResult]:
         calls.append(f"{name} {path.virtual}")
+        if name == "unlink" and path.virtual in refused:
+            refused.discard(path.virtual)
+            raise PermissionError(errno.EACCES, "Permission denied")
         if name == "unlink":
             if path.virtual not in files:
                 raise FileNotFoundError(
@@ -351,19 +360,27 @@ async def test_a_scratch_file_the_stream_left_goes_at_close() -> None:
         yield b""
 
     host = StreamHost([], stream, None, dispatch, ROOT_CWD)
-    for name in ("/out/ziA", "/out/ziB", "/out/ziC"):
+    for name in ("/out/ziA", "/out/ziB", "/out/ziC", "/out/ziD", "/out/ziE"):
         scratch = await host.serve({"op": "scratch", "path": name}, b"")
         assert scratch.reply == {}
     await host.serve(
         {"op": "rename", "path": "/out/ziB", "to": "/out/z.zip"}, b""
     )
     await host.serve({"op": "unlink", "path": "/out/ziC"}, b"")
+    busy = await host.serve({"op": "unlink", "path": "/out/ziD"}, b"")
+    assert busy.reply["errno"] == "EACCES"
     await host.close()
     assert files == {"/out/z.zip": b"done"}
     assert [call for call in calls if call.startswith("unlink")] == [
         "unlink /out/ziC",
+        "unlink /out/ziD",
         "unlink /out/ziA",
+        "unlink /out/ziD",
+        "unlink /out/ziE",
     ]
+    bare = _host({})
+    await bare.serve({"op": "scratch", "path": "/out/ziF"}, b"")
+    await bare.close()
 
 
 @pytest.mark.asyncio

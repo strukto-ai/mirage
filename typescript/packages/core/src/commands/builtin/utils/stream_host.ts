@@ -55,6 +55,7 @@ import {
 } from '../../../types.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { compareCodePoints } from '../../../utils/sort.ts'
 import { CycleError } from '../../../utils/path.ts'
 import { posixMode } from '../../../utils/stat_view.ts'
 import type { Context } from '../../config.ts'
@@ -268,15 +269,20 @@ export class StreamHost {
       case 'write':
         return this.write(request, data)
       case 'scratch':
-        this.scratch.add(typeof request.path === 'string' ? request.path : '')
+        this.scratch.add(request.path as string)
         return { reply: {} }
       case 'unlink':
       case 'mkdir':
       case 'stat':
       case 'rmdir': {
         const path = typeof request.path === 'string' ? request.path : ''
-        if (request.op === 'unlink') this.scratch.delete(path)
-        return this.pathOp(request.op, path)
+        const served = await this.pathOp(request.op, path)
+        // A scratch file stays named until it is gone, so a refused or
+        // withdrawn unlink is tried again at close.
+        const errno = served.reply.errno
+        if (request.op === 'unlink' && (errno === undefined || errno === 'ENOENT'))
+          this.scratch.delete(path)
+        return served
       }
       case 'chmod':
         return this.setAttrs(typeof request.path === 'string' ? request.path : '', {
@@ -834,7 +840,7 @@ export class StreamHost {
     const writers = [...this.outputs.values()]
     this.outputs.clear()
     for (const writer of writers) await writer.abort()
-    const scratch = [...this.scratch].sort()
+    const scratch = [...this.scratch].sort(compareCodePoints)
     this.scratch.clear()
     for (const name of scratch) await this.remove(name)
     const inputs = [...this.inputs.values()]
