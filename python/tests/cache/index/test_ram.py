@@ -288,3 +288,30 @@ async def test_a_folder_refreshed_again_is_buried_once(store):
         Evicted("/d/sub", folder=True),
         Evicted("/d/a", folder=False),
     ]
+
+
+def _rows(folder: str, count: int) -> list[tuple[str, FileStat]]:
+    return [
+        (f"f{at}", FileStat(name=f"f{at}", type=FileType.FILE))
+        for at in range(count)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_past_its_row_limit_a_store_sheds_the_folder_used_longest_ago():
+    store = RAMIndexCacheStore(ttl=60, rows=12)
+    for folder in ("/a", "/b", "/c"):
+        await store.set_dir(folder, _rows(folder, 4))
+    assert (await store.list_dir("/a")).entries is not None
+    await store.set_dir("/d", _rows("/d", 4))
+    for folder in ("/b", "/c"):
+        listed = await store.list_dir(folder)
+        assert listed.status == LookupStatus.NOT_FOUND
+        assert (await store.get(f"{folder}/f0")).status == (
+            LookupStatus.NOT_FOUND
+        )
+    for folder in ("/a", "/d"):
+        assert len((await store.list_dir(folder)).entries or []) == 4
+    assert len(await store.entries()) == 8
+    gone = await store.set_dir("/b", _rows("/b", 1))
+    assert [child.path for child in gone] == ["/b/f1", "/b/f2", "/b/f3"]

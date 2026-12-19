@@ -146,13 +146,15 @@ impl RAMIndex {
 #[pymethods]
 impl RAMIndex {
     /// Args: `ttl`, the seconds a listing lives when its writer names no
-    /// expiry; `directory`, the row type that marks a directory.
+    /// expiry; `directory`, the row type that marks a directory; `rows`,
+    /// the most rows held before a write sheds the folders used longest
+    /// ago, None for no bound.
     #[new]
-    fn new(ttl: f64, directory: Py<PyAny>) -> Self {
-        Self {
-            inner: Inner::new(ttl),
-            directory,
-        }
+    #[pyo3(signature = (ttl, directory, rows=None))]
+    fn new(ttl: f64, directory: Py<PyAny>, rows: Option<usize>) -> Self {
+        let mut inner = Inner::new(ttl);
+        inner.set_limit(rows);
+        Self { inner, directory }
     }
 
     #[getter]

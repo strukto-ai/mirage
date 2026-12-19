@@ -144,6 +144,9 @@ export class MountRegistry {
   diff?: DiffComputer
   private readonly indexConfig: IndexConfig | undefined
   private readonly workspaceId: string | undefined
+  // The most rows each RAM index it builds holds, from max_memory; null for
+  // no bound.
+  private readonly indexRows: number | null
   sessionProcesses?: (session: SessionState) => SessionProcesses
   // Fetches the managed names a tree a mount serves reads, once the executor
   // has picked that mount; the workspace sets it.
@@ -487,6 +490,8 @@ export class MountRegistry {
       writes?: Record<string, WritePolicy>
       /** Scopes the redis index stores this registry builds. */
       workspaceId?: string
+      /** The most rows each RAM index this registry builds holds; null for no bound. */
+      indexRows?: number | null
     } = {},
     readonly io: IOConfig = new IOConfig(),
     readonly clock: Clock = new SystemClock(),
@@ -496,6 +501,7 @@ export class MountRegistry {
     this.changes = new RecentChanges(clock, KERNEL_CACHE_SECONDS)
     this.indexConfig = placements.index
     this.workspaceId = placements.workspaceId
+    this.indexRows = placements.indexRows ?? null
     const list: MountEntry[] = []
     const seen = new Set<string>()
     const overrides: Record<string, MountMode> = {}
@@ -601,6 +607,7 @@ export class MountRegistry {
       this.clock,
       this.workspaceId,
       this.ids,
+      this.indexRows,
     )
   }
 

@@ -1705,6 +1705,29 @@ async def test_a_notice_is_waited_out_on_both_sides_of_a_move():
 
 
 @pytest.mark.asyncio
+async def test_a_mount_index_holds_rows_worth_a_share_of_max_memory():
+    # A quarter of 64 KiB at 1 KiB a row: 16 rows, so three folders of
+    # eight files shed the ones listed longest ago, and a listing shed
+    # reads from the mount again.
+    ws = Workspace(
+        {"/data": RAMVFS()}, mode=MountMode.WRITE, max_memory=64 * 1024
+    )
+    try:
+        line = (
+            "for d in a b c; do mkdir /data/$d; "
+            "for f in 1 2 3 4 5 6 7 8; do : > /data/$d/$f; done; "
+            "ls /data/$d > /dev/null; done"
+        )
+        assert (await ws.shell(line)).exit_code == 0
+        data = next(m for m in ws.registry.mounts() if m.prefix == "/data/")
+        assert len(await data.index.entries()) <= 16
+        listing = await ws.shell("ls /data/a")
+        assert await listing.stdout_str() == "1\n2\n3\n4\n5\n6\n7\n8\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("max_memory", ["4GB", "8GB"])
 async def test_a_line_runs_under_a_max_memory_past_4_gib(max_memory):
     # The TypeScript shell and jq run as 32-bit Wasm and take a cap past

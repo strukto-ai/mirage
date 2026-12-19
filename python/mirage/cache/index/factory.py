@@ -15,7 +15,11 @@
 from collections.abc import Callable
 
 from mirage.cache.index.config import IndexConfig, RedisIndexConfig
-from mirage.cache.index.constants import DEFAULT_KEY_PREFIX
+from mirage.cache.index.constants import (
+    DEFAULT_KEY_PREFIX,
+    MEMORY_SHARE,
+    ROW_BYTES,
+)
 from mirage.cache.index.ram import RAMIndexCacheStore
 from mirage.cache.index.store import IndexCacheStore
 from mirage.utils.clock import Clock
@@ -29,6 +33,7 @@ def build_index(
     clock: Clock | None = None,
     workspace_id: str | None = None,
     ids: IdSource | None = None,
+    rows: int | None = None,
 ) -> IndexCacheStore:
     """The index store a mount runs its driver under.
 
@@ -50,9 +55,11 @@ def build_index(
         ids (IdSource | None): the workspace's id source, which a redis
             store draws its generation and lease tokens from; None means
             the system source.
+        rows (int | None): the most rows a RAM store holds before it
+            sheds folders (``row_limit``); None for no bound.
     """
     if config is None:
-        return RAMIndexCacheStore(ttl=ttl, clock=clock)
+        return RAMIndexCacheStore(ttl=ttl, clock=clock, rows=rows)
     if isinstance(config, RedisIndexConfig):
         redis_store: Callable[..., IndexCacheStore] = optional_attr(
             "mirage.cache.index.redis:RedisIndexCacheStore",
@@ -72,4 +79,18 @@ def build_index(
             clock=clock,
             ids=ids,
         )
-    return RAMIndexCacheStore(ttl=config.ttl, clock=clock)
+    return RAMIndexCacheStore(ttl=config.ttl, clock=clock, rows=rows)
+
+
+def row_limit(max_memory: int | None) -> int | None:
+    """The rows a RAM index holds under a workspace's ``max_memory``:
+    a ``MEMORY_SHARE`` of it at ``ROW_BYTES`` a row. Shedding a folder
+    changes no answer, only which ones the backend is asked again.
+
+    Args:
+        max_memory (int | None): the workspace's limit in bytes, None
+            for no cap.
+    """
+    if max_memory is None:
+        return None
+    return max_memory // MEMORY_SHARE // ROW_BYTES

@@ -22,7 +22,29 @@ function mkEntry(id: string, name: string): FileStat {
   return new FileStat({ name, type: FileType.FILE, fingerprint: id })
 }
 
+function rows(count: number): [string, FileStat][] {
+  return Array.from({ length: count }, (_, at) => {
+    const name = `f${String(at)}`
+    return [name, new FileStat({ name, type: FileType.FILE })]
+  })
+}
+
 describe('RAMIndexCacheStore', () => {
+  it('sheds the folders used longest ago past its row limit', async () => {
+    const store = new RAMIndexCacheStore({ ttl: 60, rows: 12 })
+    for (const folder of ['/a', '/b', '/c']) await store.setDir(folder, rows(4))
+    expect((await store.listDir('/a')).entries).not.toBeNull()
+    await store.setDir('/d', rows(4))
+    for (const folder of ['/b', '/c']) {
+      expect((await store.listDir(folder)).status).toBe(LookupStatus.NOT_FOUND)
+      expect((await store.get(`${folder}/f0`)).status).toBe(LookupStatus.NOT_FOUND)
+    }
+    for (const folder of ['/a', '/d']) expect((await store.listDir(folder)).entries).toHaveLength(4)
+    expect((await store.entries()).size).toBe(8)
+    const gone = await store.setDir('/b', rows(1))
+    expect(gone.map((child) => child.path)).toEqual(['/b/f1', '/b/f2', '/b/f3'])
+  })
+
   it('preserves siblings and exclusions when many folders disappear', async () => {
     const store = new RAMIndexCacheStore()
     const names = Array.from({ length: 10 }, (_, i) => `d${String(i)}`)

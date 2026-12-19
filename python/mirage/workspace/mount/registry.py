@@ -232,6 +232,9 @@ class MountRegistry:
         # The workspace's max_memory, over the bytes its RAM mounts hold;
         # None for no cap.
         self.memory: MemoryBudget | None = None
+        # The most rows each RAM index it builds holds, from max_memory;
+        # None for no bound.
+        self.index_rows: int | None = None
         self.body_limit = MAX_BODY_BYTES
         # The workspace's max_env, the bytes each session's shell state
         # may hold; None for no cap.
@@ -644,6 +647,7 @@ class MountRegistry:
                     self.clock,
                     self.workspace_id,
                     self.ids,
+                    self.index_rows,
                 )
             m = MountEntry(
                 norm_prefix,

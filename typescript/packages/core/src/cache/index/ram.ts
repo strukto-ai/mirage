@@ -61,9 +61,14 @@ function rowsOf(entries: readonly (readonly [string, FileStat])[]): [string, Fil
 export class RAMIndexCacheStore extends IndexCacheStore {
   readonly rs: RAMIndex<FileStat>
 
-  constructor(options: { ttl?: number; clock?: Clock } = {}) {
+  /**
+   * @param options.rows the most rows held before a write sheds the folders
+   *   used longest ago, each listing and row they hold going whole; null for
+   *   no bound
+   */
+  constructor(options: { ttl?: number; clock?: Clock; rows?: number | null } = {}) {
     super(options.clock)
-    this.rs = new RAMIndex<FileStat>(options.ttl ?? 600)
+    this.rs = new RAMIndex<FileStat>(options.ttl ?? 600, options.rows ?? null)
   }
 
   get ttl(): number {

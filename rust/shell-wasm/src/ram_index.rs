@@ -85,11 +85,14 @@ pub(crate) fn call(op: &str, args: &mut Args) -> Reply {
     STORES.with_borrow_mut(|stores| {
         if op == "new" {
             let ttl = read_now(args)?;
+            let rows = args.maybe()?.map(|item| one(item, Args::int)).transpose()?;
             stores.next = stores.next.wrapping_add(1).max(1);
             while stores.held.contains_key(&stores.next) {
                 stores.next = stores.next.wrapping_add(1).max(1);
             }
-            stores.held.insert(stores.next, RAMIndex::new(ttl));
+            let mut store = RAMIndex::new(ttl);
+            store.set_limit(rows.and_then(|rows| usize::try_from(rows).ok()));
+            stores.held.insert(stores.next, store);
             return Ok(Item::int(stores.next));
         }
         let handle = args.handle()?;

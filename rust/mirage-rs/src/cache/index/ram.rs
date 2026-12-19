@@ -533,6 +533,8 @@ fn child_below<'p>(folder: &[u8], path: &'p [u8]) -> Option<(&'p [u8], bool)> {
 /// and takes back individual replacements and removals in `released`.
 /// Clearing the entire store drops all rows together on both sides.
 /// A folder holds its children by name, so a key's bytes are held once.
+/// Past its row limit the index sheds the folders used longest ago
+/// (`shed`).
 #[derive(Debug)]
 pub struct RAMIndex<R> {
     ttl: f64,
@@ -547,6 +549,16 @@ pub struct RAMIndex<R> {
     tombstones: Map<Held, Names>,
     /// Rows replaced or dropped since the host last took them.
     pub released: Vec<R>,
+    /// The most rows held before a write sheds folders, None for no bound.
+    limit: Option<usize>,
+    /// The row count past which a write sheds: the limit, or more after a
+    /// shed that had to keep a folder holding more than it freed.
+    shed_past: usize,
+    /// When each folder holding rows or a listing was last listed or
+    /// written, as a count of uses.
+    used: Map<Held, u64>,
+    /// The last use counted.
+    uses: u64,
 }
 
 impl<R> RAMIndex<R> {
@@ -562,11 +574,87 @@ impl<R> RAMIndex<R> {
             listings: Map::default(),
             tombstones: Map::default(),
             released: Vec::new(),
+            limit: None,
+            shed_past: usize::MAX,
+            used: Map::default(),
+            uses: 0,
         }
     }
 
     pub fn ttl(&self) -> f64 {
         self.ttl
+    }
+
+    /// Bound the rows held at `rows`, None for no bound.
+    pub fn set_limit(&mut self, rows: Option<usize>) {
+        self.limit = rows;
+        self.shed_past = rows.unwrap_or(usize::MAX);
+    }
+
+    /// Count a use of `folder`, listed or written.
+    fn use_folder(&mut self, folder: &[u8]) {
+        self.uses += 1;
+        let at = self.uses;
+        match self.used.get_mut(folder) {
+            Some(last) => *last = at,
+            None => {
+                self.used.insert(folder.into(), at);
+            }
+        }
+    }
+
+    /// Past the row limit, drop the folders used longest ago until a
+    /// quarter of the limit is free, each as `invalidate_dir` drops one:
+    /// its listing and every row it holds go, and the names it listed stay
+    /// as tombstones, so its next complete listing still reports what
+    /// left. `keep`, the folder the write was in, stays; when it alone
+    /// holds more than a shed can free, the next shed waits for a quarter
+    /// of the limit more rows.
+    fn shed(&mut self, keep: &[u8]) {
+        let rows = self.entries.table.len();
+        let Some(limit) = self.limit.filter(|_| rows > self.shed_past) else {
+            return;
+        };
+        let target = limit - limit / 4;
+        let mut held: Map<&[u8], usize> = Map::default();
+        for row in self.entries.iter() {
+            *held.entry(folder_of(&row.key)).or_default() += 1;
+        }
+        let listings = &self.listings;
+        self.used
+            .retain(|folder, _| held.contains_key(&folder[..]) || listings.contains_key(folder));
+        let mut order: Vec<(u64, &[u8], usize)> = held
+            .iter()
+            .filter(|(folder, _)| **folder != keep)
+            .map(|(folder, count)| {
+                let last = self.used.get(*folder).copied().unwrap_or(0);
+                (last, *folder, *count)
+            })
+            .collect();
+        order.sort_unstable();
+        let mut left = rows;
+        let mut doomed: Set<Held> = Set::default();
+        for (_, folder, count) in order {
+            if left <= target {
+                break;
+            }
+            left -= count;
+            doomed.insert(folder.into());
+        }
+        drop(held);
+        for folder in &doomed {
+            self.bury_listed(folder);
+            self.listings.remove(folder);
+            self.used.remove(folder);
+        }
+        for row in self
+            .entries
+            .table
+            .extract_if(|row| doomed.contains(folder_of(&row.key)))
+        {
+            self.released.push(row.row);
+        }
+        self.shed_past = limit.max(self.entries.table.len() + limit / 4);
     }
 
     /// A stamp no listing has held.
@@ -579,6 +667,7 @@ impl<R> RAMIndex<R> {
         if let Some(old) = self.entries.set(key, row, dir) {
             self.released.push(old);
         }
+        self.use_folder(folder_of(key));
     }
 
     fn drop_row(&mut self, key: &[u8]) {
@@ -689,7 +778,9 @@ impl<R> RAMIndex<R> {
         }
         for (folder, _) in &children {
             self.remember_directory(folder);
+            self.use_folder(folder);
         }
+        self.shed(b"");
     }
 
     pub fn get(&self, key: &[u8]) -> Option<&Row<R>> {
@@ -712,6 +803,7 @@ impl<R> RAMIndex<R> {
         if dir {
             self.touch(key);
         }
+        self.shed(folder_of(key));
     }
 
     /// Keep a row a create just made, named in its parent's listing: a
@@ -770,6 +862,7 @@ impl<R> RAMIndex<R> {
         if dir {
             self.touch(key);
         }
+        self.shed(folder);
     }
 
     /// Replace a row that is there, without renewing its listing: false
@@ -794,6 +887,7 @@ impl<R> RAMIndex<R> {
         if now >= expiry {
             return Listed::Expired;
         }
+        self.use_folder(path);
         let prefix = prefix_of(path);
         let children = match child {
             None => {
@@ -908,6 +1002,8 @@ impl<R> RAMIndex<R> {
             },
         );
         self.remember_directory(path);
+        self.use_folder(path);
+        self.shed(path);
         Some(gone)
     }
 
@@ -1188,11 +1284,13 @@ impl<R> RAMIndex<R> {
     /// Drop the tables without collecting every slot for the host. Retire
     /// refills in flight and never reuse a stamp a gate has already seen.
     pub fn clear(&mut self) {
+        let limit = self.limit;
         *self = Self {
             observation: self.observation,
             stamps: self.stamps,
             ..Self::new(self.ttl)
         };
+        self.set_limit(limit);
         self.refuse_refills();
     }
 }
@@ -1247,6 +1345,69 @@ mod tests {
         assert_ne!(store.refill_token(), token);
         set(&mut store, "/d", &[("g", false)], 2.0);
         assert!(store.stamps > stamp);
+    }
+
+    fn four(store: &mut RAMIndex<u32>, path: &str, now: f64) -> Vec<Evicted> {
+        set(
+            store,
+            path,
+            &[("a", false), ("b", false), ("c", false), ("d", false)],
+            now,
+        )
+    }
+
+    #[test]
+    fn past_its_limit_the_index_sheds_the_folders_used_longest_ago() {
+        let mut store = RAMIndex::new(10.0);
+        store.set_limit(Some(12));
+        four(&mut store, "/a", 0.0);
+        four(&mut store, "/b", 0.0);
+        four(&mut store, "/c", 0.0);
+        assert!(store.released.is_empty());
+        assert!(store.list_dir(b"/a", None, 1.0).entries().is_some());
+        four(&mut store, "/d", 1.0);
+        assert_eq!(store.entries().count(), 8);
+        assert_eq!(store.released.len(), 8);
+        for folder in [&b"/b"[..], b"/c"] {
+            assert_eq!(store.list_dir(folder, None, 1.0), Listed::Missing);
+            assert!(store.get(&[folder, b"/a"].concat()).is_none());
+        }
+        for folder in [&b"/a"[..], b"/d"] {
+            assert_eq!(
+                store.list_dir(folder, None, 1.0).entries().unwrap().len(),
+                4
+            );
+        }
+        let gone = set(&mut store, "/b", &[("a", false)], 2.0);
+        let paths: Vec<_> = gone.iter().map(|child| child.path.clone()).collect();
+        assert_eq!(
+            paths,
+            [b"/b/b".to_vec(), b"/b/c".to_vec(), b"/b/d".to_vec()]
+        );
+    }
+
+    #[test]
+    fn a_shed_keeps_the_folder_written_however_many_rows_it_holds() {
+        let mut store = RAMIndex::new(10.0);
+        store.set_limit(Some(4));
+        set(&mut store, "/a", &[("x", false)], 0.0);
+        let names: Vec<String> = (0..8).map(|at| format!("f{at}")).collect();
+        let rows: Vec<(&str, bool)> = names.iter().map(|name| (name.as_str(), false)).collect();
+        set(&mut store, "/big", &rows, 0.0);
+        assert_eq!(store.list_dir(b"/a", None, 1.0), Listed::Missing);
+        assert_eq!(store.entries().count(), 8);
+        set(&mut store, "/c", &[("y", false)], 1.0);
+        assert_eq!(store.entries().count(), 9);
+        assert!(store.list_dir(b"/big", None, 1.0).entries().is_some());
+        store.clear();
+        set(
+            &mut store,
+            "/e",
+            &[("a", false), ("b", false), ("c", false)],
+            2.0,
+        );
+        set(&mut store, "/f", &[("a", false), ("b", false)], 2.0);
+        assert_eq!(store.list_dir(b"/e", None, 3.0), Listed::Missing);
     }
 
     #[test]

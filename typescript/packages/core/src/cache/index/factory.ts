@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { IndexType, type IndexConfig, type RedisIndexConfig } from './config.ts'
-import { DEFAULT_KEY_PREFIX } from './constants.ts'
+import { DEFAULT_KEY_PREFIX, MEMORY_SHARE, ROW_BYTES } from './constants.ts'
 import { RAMIndexCacheStore } from './ram.ts'
 import { RedisIndexCacheStore } from './redis.ts'
 import type { IndexCacheStore } from './store.ts'
@@ -35,6 +35,8 @@ import type { IdSource } from '../../utils/ids.ts'
  *   keeps the shared default
  * @param ids the workspace's id source, which a redis store draws its
  *   generation and lease tokens from; undefined means the system source
+ * @param rows the most rows a RAM store holds before it sheds folders
+ *   (`rowLimit`); null for no bound
  */
 export function buildIndex(
   config: IndexConfig | undefined,
@@ -42,9 +44,10 @@ export function buildIndex(
   clock?: Clock,
   workspaceId?: string,
   ids?: IdSource,
+  rows: number | null = null,
 ): IndexCacheStore {
   const timed = clock === undefined ? {} : { clock }
-  if (config === undefined) return new RAMIndexCacheStore({ ttl, ...timed })
+  if (config === undefined) return new RAMIndexCacheStore({ ttl, ...timed, rows })
   if (config.type === IndexType.REDIS) {
     const redis = config as RedisIndexConfig
     return new RedisIndexCacheStore({
@@ -57,5 +60,17 @@ export function buildIndex(
         (workspaceId === undefined ? DEFAULT_KEY_PREFIX : `${DEFAULT_KEY_PREFIX}${workspaceId}:`),
     })
   }
-  return new RAMIndexCacheStore({ ttl: config.ttl ?? 600, ...timed })
+  return new RAMIndexCacheStore({ ttl: config.ttl ?? 600, ...timed, rows })
+}
+
+/**
+ * The rows a RAM index holds under a workspace's max_memory: a
+ * `MEMORY_SHARE` of it at `ROW_BYTES` a row. Shedding a folder changes no
+ * answer, only which ones the backend is asked again. Mirrors Python's
+ * `row_limit`.
+ *
+ * @param maxMemory the workspace's limit in bytes, null for no cap
+ */
+export function rowLimit(maxMemory: number | null): number | null {
+  return maxMemory === null ? null : Math.floor(maxMemory / MEMORY_SHARE / ROW_BYTES)
 }

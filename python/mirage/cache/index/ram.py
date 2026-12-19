@@ -77,11 +77,19 @@ class RAMIndexCacheStore(IndexCacheStore):
         ttl (float): seconds a listing lives when its writer names no expiry.
         clock (Clock | None): the clock expiries are stamped and compared
             on; None means the system clock.
+        rows (int | None): the most rows held before a write sheds the
+            folders used longest ago, each listing and row they hold
+            going whole; None for no bound.
     """
 
-    def __init__(self, ttl: float = 600, clock: Clock | None = None) -> None:
+    def __init__(
+        self,
+        ttl: float = 600,
+        clock: Clock | None = None,
+        rows: int | None = None,
+    ) -> None:
         super().__init__(clock)
-        self.rs = RAMIndex(ttl, FileType.DIRECTORY)
+        self.rs = RAMIndex(ttl, FileType.DIRECTORY, rows)
 
     def seed(
         self,

@@ -19,6 +19,7 @@ import {
   normalizeIndexConfig,
   type RedisIndexConfig,
 } from '../../cache/index/config.ts'
+import { rowLimit } from '../../cache/index/factory.ts'
 import { ListingCheckStore } from '../../cache/index/ram.ts'
 import { KeyLock } from '../../cache/lock.ts'
 import { buildToolEntries, type ConfigHost, type ToolBlock } from '../../config.ts'
@@ -561,6 +562,7 @@ export class Workspace {
         defaultWrite: this.writeDefault,
         writes: normalized.write,
         workspaceId: this.wsId,
+        indexRows: rowLimit(this.memoryLimit(options)),
       },
       this.io,
       this.clock,
@@ -926,6 +928,15 @@ export class Workspace {
     )
   }
 
+  /** The workspace's max_memory in bytes under the host's ceiling; null for no cap. */
+  private memoryLimit(options: WorkspaceOptions): number | null {
+    const maxMemory = options.maxMemory === undefined ? MAX_MEMORY : options.maxMemory
+    return underCeiling(
+      maxMemory === null ? null : parseLimit(maxMemory, 'max_memory'),
+      options.ceilings?.maxMemory,
+    )
+  }
+
   /** Set the workspace's bounds on its registry. */
   private applyLimits(options: WorkspaceOptions): void {
     checkCommandLimits(options.commandLimits ?? {}, 'workspace', true)
@@ -936,11 +947,7 @@ export class Workspace {
       options.maxBodyBytes == null
         ? MAX_BODY_BYTES
         : parseLimit(options.maxBodyBytes, 'max_body_bytes')
-    const maxMemory = options.maxMemory === undefined ? MAX_MEMORY : options.maxMemory
-    const memory = underCeiling(
-      maxMemory === null ? null : parseLimit(maxMemory, 'max_memory'),
-      this.registry.ceilings.maxMemory,
-    )
+    const memory = this.memoryLimit(options)
     this.registry.memory =
       memory === null ? null : new MemoryBudget(memory, () => this.registry.heldInMemory())
     const maxEnv = options.maxEnv === undefined ? MAX_ENV : options.maxEnv

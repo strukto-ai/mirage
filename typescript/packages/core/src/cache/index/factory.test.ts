@@ -15,12 +15,29 @@
 import { describe, expect, it } from 'vitest'
 
 import { IndexType, LookupStatus, type RedisIndexConfig } from './config.ts'
-import { buildIndex } from './factory.ts'
+import { buildIndex, rowLimit } from './factory.ts'
 import { RAMIndexCacheStore } from './ram.ts'
 import { RedisIndexCacheStore } from './redis.ts'
+import { FileStat, FileType } from '../../types.ts'
 import { ManualClock } from '../../utils/clock.ts'
 
+describe('rowLimit', () => {
+  it('holds rows worth a quarter of max_memory', () => {
+    expect(rowLimit(96 * 1024 * 1024)).toBe(24576)
+    expect(rowLimit(null)).toBeNull()
+  })
+})
+
 describe('buildIndex', () => {
+  it('builds a RAM store that sheds past the row limit it is given', async () => {
+    const store = buildIndex(undefined, 60, undefined, undefined, undefined, 2)
+    await store.setDir('/a', [])
+    for (const key of ['/a/f', '/b/f', '/c/f'])
+      await store.put(key, new FileStat({ name: 'f', type: FileType.FILE }))
+    expect((await store.listDir('/a')).status).toBe(LookupStatus.NOT_FOUND)
+    expect((await store.entries()).size).toBe(2)
+  })
+
   it('builds a RAM store at the driver TTL when no config names one', async () => {
     const store = buildIndex(undefined, -1)
     expect(store).toBeInstanceOf(RAMIndexCacheStore)
