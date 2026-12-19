@@ -499,6 +499,34 @@ describe('core/s3 readRange on the presigned browser path', () => {
     expect(served.chunks).toBeLessThan(4)
   })
 
+  // The answer's headers already name another version, so the read is refused
+  // there, its body cancelled unread: a body that never sends a byte does not
+  // hold the refusal back.
+  it('refuses a window on its headers without waiting for its body', async () => {
+    let cancelled = false
+    const original = globalThis.fetch
+    const stalled = (): Promise<Response> =>
+      Promise.resolve(
+        new Response(
+          new ReadableStream<Uint8Array>({
+            pull: () => new Promise<void>(() => undefined),
+            cancel: () => {
+              cancelled = true
+            },
+          }),
+          { status: 200, headers: { etag: '"tag"' } },
+        ),
+      )
+    globalThis.fetch = vi.fn(stalled) as unknown as typeof globalThis.fetch
+    restore = () => {
+      globalThis.fetch = original
+    }
+    await expect(readRange(browserAccessor(), PATH, 0, 10, 'other')).rejects.toMatchObject({
+      code: 'EIO',
+    })
+    expect(cancelled).toBe(true)
+  })
+
   it('is empty for a window that starts past the end', async () => {
     serve(text(BODY))
     expect(await readRange(browserAccessor(), PATH, 99, 4)).toEqual(new Uint8Array(0))

@@ -22,6 +22,7 @@ import { isUnsatisfiableRange, rangeHeader, windowSizes } from '../../utils/rang
 import { getLogger } from '../../utils/log.ts'
 import {
   createS3Client,
+  discardBody,
   isConditionLost,
   isDenied,
   isNotFound,
@@ -167,7 +168,14 @@ export async function* readStream(
     }
     const rec = recordStream('read', virtual, VFSName.S3)
     const { fingerprint, revision } = fpRevFromS3Response(answer)
-    onVersion?.(fingerprint)
+    try {
+      onVersion?.(fingerprint)
+    } catch (err) {
+      // A version refused on the answer's headers ends the read before its
+      // body is read, and the body's transfer with it.
+      await discardBody(answer.Body)
+      throw err
+    }
     if (rec !== null) {
       rec.fingerprint = fingerprint
       rec.revision = revision
@@ -296,24 +304,11 @@ export async function readRange(
     return read(accessor, path, size === null ? { offset } : { offset, size }, version)
   }
   // A presigned GET carries no If-Match, so the ETag its answer names is
-  // held to `version` before any of its bytes go out. The check runs on the
-  // first chunk, so a refused answer ends a started read, which cancels its
-  // transfer; an ETag the answer does not show cannot be checked.
-  const answered: { etag: string | null } = { etag: null }
-  const source = readStream(accessor, path, (etag) => {
-    answered.etag = etag
-  })
-  const check = (): void => {
-    if (version !== null && answered.etag !== null && answered.etag !== version) {
-      throw fsError(path, 'EIO')
-    }
+  // held to `version` on its headers: a refused answer's body is cancelled
+  // before any of it is read. An ETag the answer does not show cannot be
+  // checked.
+  const held = (etag: string | null): void => {
+    if (version !== null && etag !== null && etag !== version) throw fsError(path, 'EIO')
   }
-  async function* held(): AsyncIterable<Uint8Array> {
-    for await (const chunk of source) {
-      check()
-      yield chunk
-    }
-    check()
-  }
-  return materialize(sliceStream(held(), offset, size))
+  return materialize(sliceStream(readStream(accessor, path, held), offset, size))
 }
