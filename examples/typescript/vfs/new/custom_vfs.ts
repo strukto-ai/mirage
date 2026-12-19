@@ -31,10 +31,12 @@ import {
   IOResult,
   MountMode,
   type PathSpec,
+  type ReadDirOptions,
   registerVfs,
   Workspace,
 } from "@struktoai/mirage-node";
 import { type ByteSource, materialize } from "@struktoai/mirage-core/io/types";
+import { DirListing } from "@struktoai/mirage-core/types";
 import { mountedPath } from "@struktoai/mirage-core/utils/key_prefix";
 import { rstripSlash } from "@struktoai/mirage-core/utils/slash";
 
@@ -114,13 +116,21 @@ function row(name: string, found: Tree | string, knownSizes: boolean): FileStat 
 class PagesVFS extends BaseVFS<WikiAccessor> {
   // Each child is listed as its stat answers it, so a listing also
   // answers the stats of what it names.
-  override readdir(path: PathSpec): Promise<FileStat[]> {
+  override readdir(path: PathSpec, options?: ReadDirOptions): Promise<DirListing> {
     const found = node(this.accessor.pages, path.vfsPath);
     if (typeof found === "string") throw enotdir(path);
     const known = this.accessor.knownSizes;
-    return Promise.resolve(
-      Object.entries(found).map(([name, child]) => row(name, child, known)),
-    );
+    const rows = (folder: Tree) =>
+      Object.entries(folder).map(([name, child]) => row(name, child, known));
+
+    // A bounded walk can reuse complete listings one level deeper.
+    const seeds = new Map<string, FileStat[]>();
+    if ((options?.remainingDepth ?? 1) > 1) {
+      for (const [name, child] of Object.entries(found)) {
+        if (typeof child !== "string") seeds.set(name, rows(child));
+      }
+    }
+    return Promise.resolve(new DirListing({ entries: rows(found), seeds }));
   }
 
   // readsRanges stays false, so a byte window is cut from the whole page
@@ -282,10 +292,10 @@ async function main(): Promise<void> {
   );
 
   for (const line of [
+    "find /wiki -maxdepth 2 -name '*.md'",
     "ls /wiki/guides",
     "cat /wiki/notes.md",
     "grep -r Quickstart /wiki/",
-    "find /wiki -name '*.md'",
     "wc -l /wiki/guides/quickstart.md",
     "wiki_titles",
     "cat /wiki/missing.md",

@@ -214,7 +214,7 @@ async def walk_find(
     root: FileStat | None = None,
     loops: list[tuple[str, str]] | None = None,
     enters: Callable[[str], bool] | None = None,
-    listing: Callable[[ReaddirFn, PathSpec], Awaitable[list[str]]]
+    listing: Callable[[ReaddirFn, PathSpec, int], Awaitable[list[str]]]
     | None = None,
     links: LinkView | None = None,
     stopped: list[str] | None = None,
@@ -271,7 +271,7 @@ async def walk_find(
             directory's virtual path: one it fails is an entry still, and
             ``-empty`` still reads it, but the walk does not descend.
         listing (Callable | None): the walk's own listing of a directory
-            through the readdir it is handed, where the caller bounds it;
+            through the readdir it is handed, at the given frame depth;
             None lists with ``readdir``.
         links (LinkView | None): the namespace's links whether or not the
             walk follows them, which ``-xtype`` reads past.
@@ -411,7 +411,9 @@ async def walk_find(
         )
         try:
             children = await (
-                listed(spec) if listing is None else listing(listed, spec)
+                listed(spec)
+                if listing is None
+                else listing(listed, spec, depth)
             )
         except (FileNotFoundError, NotADirectoryError) as exc:
             # Only vanished dirs are skipped; API errors (rate limit, auth)

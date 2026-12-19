@@ -43,7 +43,7 @@ import type {
   VFSStateBase,
   WriteResult,
 } from './types.ts'
-import { type ConfigState, Effect, type Handed, Target } from './types.ts'
+import { type ConfigState, Effect, type Handed, type ReadDirOptions, Target } from './types.ts'
 
 // The accessor a driver that brings none runs over: the default Python's
 // `BaseVFS.accessor` class attribute carries too, so a mount and a caller
@@ -383,14 +383,14 @@ export class BaseVFS<A extends Accessor = Accessor> {
   /**
    * List the children of a directory, each as its stat answers it.
    *
-   * On a walk, `handed.limit` is the most entries the walk can still use;
+   * On a walk, `options.limit` includes any extra entry used to detect overflow;
    * a readdir may stop once it holds that many and answer them as
    * `new DirListing({ entries, partial: true })`. A glob hands the word it
    * matches as `path.pattern`; a backend that filters by it answers
    * `partial: true` too. Mirrors Python's `readdir`.
    */
   @vfsCall({ effect: Effect.READ, target: Target.DIR })
-  readdir(path: PathSpec, _handed?: Handed): Promise<readonly FileStat[] | DirListing> {
+  readdir(path: PathSpec, _options?: ReadDirOptions): Promise<readonly FileStat[] | DirListing> {
     return Promise.reject(enotsup(this.name, 'readdir', path))
   }
 

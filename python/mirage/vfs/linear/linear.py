@@ -22,6 +22,7 @@ from mirage.core.linear.search import files_containing as _files_containing
 from mirage.core.linear.stat import stat as _stat
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS
+from mirage.vfs.types import ReadDirOptions
 
 VFS_MD = """\
 ```text
@@ -102,9 +103,10 @@ class LinearVFS(BaseVFS):
         self,
         path: PathSpec,
         entry: FileStat | None = None,
-        limit: int | None = None,
+        *,
+        options: ReadDirOptions = ReadDirOptions(),
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, entry, limit=limit)
+        return await _readdir(self.accessor, path, entry, limit=options.limit)
 
     async def read(
         self, path: PathSpec, parent: FileStat | None = None

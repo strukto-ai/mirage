@@ -172,6 +172,7 @@ from mirage.vfs.types import (
     Effect,
     FileSearchControls,
     MountCommand,
+    ReadDirOptions,
     WriteResult,
 )
 from mirage.view.types import SessionAccess, StatPath
@@ -301,12 +302,10 @@ def _taken(
 ) -> dict[str, Any]:
     """The keywords of ``kwargs`` that ``fn`` takes.
 
-    The mount hands every function its ``index``, a walk hands a listing
-    its ``limit``. A function that takes any keyword is handed ``limit``
-    only by name. Search overrides also have to name ``index``. Every
-    other keyword is the caller's,
-    and one the function does not take is the TypeError a direct call
-    would raise, never silently dropped.
+    The mount hands every function its ``index``. A readdir must name
+    ``options``, and a read_tree must name ``limit``, to receive them.
+    Search overrides also have to name ``index``. Other keywords belong to
+    the caller. An unexpected one raises the same TypeError as a direct call.
 
     Args:
         name (str): the function the caller named, which the error names.
@@ -316,12 +315,16 @@ def _taken(
     bound = fn.func if isinstance(fn, functools.partial) else fn
     target = getattr(bound, "__func__", bound)
     names = _parameters(target)
-    listing = name in ("readdir", "read_tree")
-    hint = "limit" if listing else ""
+    hint = {"readdir": "options", "read_tree": "limit"}.get(name, "")
     if names is None:
         parameters = inspect.signature(target).parameters
+        parameter = parameters.get(hint)
+        declared_hint = parameter is not None and parameter.kind in (
+            inspect.Parameter.KEYWORD_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        )
         handed = {
-            k: v for k, v in kwargs.items() if k != hint or k in parameters
+            k: v for k, v in kwargs.items() if k != hint or declared_hint
         }
         if name == "search_files" and "index" not in parameters:
             return {k: v for k, v in handed.items() if k != "index"}
@@ -2604,11 +2607,16 @@ class MountEntry:
         if stored is not None:
             return stored
         refill = await index.refill_token()
-        listed = await readdir(path, **_handed_on(readdir, index, **handed))
+        listed = await self._invoke(
+            "readdir", readdir, path, (), _handed_on(readdir, index, **handed)
+        )
         return await keep_listing(index, key, listed, refill, fetched)
 
     async def _level(
-        self, virtual: str, limit: int | None
+        self,
+        virtual: str,
+        limit: int | None,
+        read_depth: Callable[[], int] | None,
     ) -> dict[str, FileStat] | None:
         """One level of a subtree read: the directory's listing, as
         ``readdir`` answers it, each child keyed by its name with the row
@@ -2623,6 +2631,7 @@ class MountEntry:
         Args:
             virtual (str): the directory.
             limit (int | None): the listing's limit, as a walk hands it.
+            read_depth (Callable | None): depth advice to admit on a miss.
         """
         index = self.index
         if (
@@ -2632,7 +2641,7 @@ class MountEntry:
         ):
             return None
         names = await self.call(
-            "readdir", virtual, **({} if limit is None else {"limit": limit})
+            "readdir", virtual, limit=limit, _read_depth=read_depth
         )
         listing = await index.list_dir(
             index_key(self.prefix, self._scope(virtual))
@@ -2930,7 +2939,21 @@ class MountEntry:
             )
             args = (query,)
             kwargs["controls"] = FileSearchControls(kwargs.pop("inline_bytes"))
-        result = fn(scope, *args, **_taken(name, fn, kwargs))
+        read_depth = None
+        if name == "readdir":
+            kwargs = kwargs.copy()
+            read_depth = kwargs.pop("_read_depth", None)
+            limit = kwargs.pop("limit", None)
+            kwargs["options"] = None
+        passed = _taken(name, fn, kwargs)
+        if name == "readdir" and "options" in passed:
+            depth = 1
+            if read_depth is not None and kwargs["index"] is self.index:
+                depth = read_depth()
+            passed["options"] = ReadDirOptions(
+                limit=limit, remaining_depth=depth
+            )
+        result = fn(scope, *args, **passed)
         if inspect.isawaitable(result):
             result = await result
         return result
@@ -3017,7 +3040,9 @@ class MountEntry:
         """
         virtual = path if isinstance(path, str) else path.virtual
         if name == "read_tree" and kwargs.pop("level", False):
-            return await self._level(virtual, kwargs.get("limit"))
+            return await self._level(
+                virtual, kwargs.get("limit"), kwargs.get("_read_depth")
+            )
         async with self.use():
             filetype = (
                 kwargs.pop("filetype")

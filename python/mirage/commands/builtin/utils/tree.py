@@ -330,6 +330,8 @@ class WalkBudget:
         self,
         readdir: Callable[..., Awaitable[list[str]]],
         directory: PathSpec,
+        *,
+        remaining_depth: int = 1,
     ) -> list[str]:
         """``readdir`` of ``directory``, cut to what the walk may still
         list; the backend is handed the ``limit`` past which it may stop.
@@ -337,15 +339,15 @@ class WalkBudget:
         Args:
             readdir (Callable): the walk's readdir.
             directory (PathSpec): the directory to list.
+            remaining_depth (int): useful descendant levels for this walk.
         """
         if not self.opens(directory.virtual):
             return []
         limit = self.listing_limit(directory.virtual)
-        names = await (
-            readdir(directory)
-            if limit is None
-            else readdir(directory, limit=limit)
-        )
+        options = {} if limit is None else {"limit": limit}
+        if remaining_depth > 1:
+            options["remaining_depth"] = remaining_depth
+        names = await readdir(directory, **options)
         return [name for name in names if self.spend(directory.virtual)]
 
 
@@ -412,7 +414,10 @@ class SiblingReads:
 
 
 async def _level(
-    read_tree: ReadTree, path: PathSpec, limit: int | None
+    read_tree: ReadTree,
+    path: PathSpec,
+    limit: int | None,
+    remaining_depth: int,
 ) -> DirectoryLevel:
     """One level of ``path``: each child's stat by its name, and the
     listing, in the order the answer gives it; None where the read gives
@@ -424,13 +429,13 @@ async def _level(
         read_tree (ReadTree): the walk's ``read_tree``.
         path (PathSpec): the directory.
         limit (int | None): the listing's limit.
+        remaining_depth (int): useful descendant levels for this walk.
     """
     try:
-        found = await (
-            read_tree(path, level=True)
-            if limit is None
-            else read_tree(path, limit=limit, level=True)
-        )
+        options = {} if limit is None else {"limit": limit}
+        if remaining_depth > 1:
+            options["remaining_depth"] = remaining_depth
+        found = await read_tree(path, level=True, **options)
     except (WalkDeclinedError, NotADirectoryError):
         return None
     except OperationNotSupportedError as exc:
@@ -541,7 +546,7 @@ def tree_walk(
         return None
 
     async def next_level(
-        read: ReadTree, path: PathSpec, limit: int | None
+        read: ReadTree, path: PathSpec, limit: int | None, remaining_depth: int
     ) -> DirectoryLevel:
         virtual = path.virtual.rstrip("/") or "/"
         parent = virtual.rpartition("/")[0] or "/"
@@ -564,12 +569,16 @@ def tree_walk(
                         vfs_path=name.strip("/"),
                     )
                     reads.pending[name] = asyncio.create_task(
-                        _level(read, spec, limit)
+                        _level(read, spec, limit, remaining_depth)
                     )
-        return await _level(read, path, limit)
+        return await _level(read, path, limit, remaining_depth)
 
     async def tree_readdir(
-        path: PathSpec, *args: Any, limit: int | None = None, **kwargs: Any
+        path: PathSpec,
+        *args: Any,
+        limit: int | None = None,
+        remaining_depth: int = 1,
+        **kwargs: Any,
     ) -> Any:
         await budget.run()
         virtual = path.virtual.rstrip("/") or "/"
@@ -626,7 +635,9 @@ def tree_walk(
                 return [base + name for name in listing]
         elif read_tree is not None and _answerable(path) and not path.pattern:
             if limit is not None or virtual not in levels:
-                levels[virtual] = await next_level(read_tree, path, limit)
+                levels[virtual] = await next_level(
+                    read_tree, path, limit, remaining_depth
+                )
             level = levels[virtual]
             if level is not None:
                 base = virtual.rstrip("/") + "/"
@@ -639,11 +650,11 @@ def tree_walk(
                         )
                     )
                 return [base + name for name in level[1]]
-        return await (
-            readdir(path, *args, **kwargs)
-            if limit is None
-            else readdir(path, *args, limit=limit, **kwargs)
-        )
+        if limit is not None:
+            kwargs["limit"] = limit
+        if remaining_depth > 1:
+            kwargs["remaining_depth"] = remaining_depth
+        return await readdir(path, *args, **kwargs)
 
     async def tree_stat(path: PathSpec, *args: Any, **kwargs: Any) -> Any:
         await budget.run()

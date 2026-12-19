@@ -14,7 +14,16 @@
 
 import { expect, it } from 'vitest'
 import { walkKey } from '../../../../core/object_store/readdir.ts'
-import { FileStat, FileType, type PathSpec } from '../../../../types.ts'
+import type { ReadDirOptions } from '../../../../index.ts'
+import {
+  DEFAULT_READ_TTL,
+  DirListing,
+  FileStat,
+  FileType,
+  MountMode,
+  PathSpec,
+  ReadPolicy,
+} from '../../../../types.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { BaseVFS } from '../../../../vfs/base.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
@@ -43,6 +52,216 @@ class AskedRAM extends RAMVFS {
 }
 Object.defineProperty(AskedRAM.prototype, 'readTree', {
   value: (BaseVFS.prototype as unknown as Record<string, unknown>).readTree,
+})
+
+class DepthCatalog extends BaseVFS {
+  override readonly name = 'depth-catalog'
+  override readonly local = true
+  override readonly handed = { readdir: ['entry', 'index'] } as const
+  override walkLimit = 1000
+  readonly asked: [string, ReadDirOptions | undefined][] = []
+  private readonly ram = new RAMVFS()
+
+  constructor() {
+    super()
+    for (const path of ['/a', '/a/child', '/b', '/c', '/c/child']) this.ram.store.dirs.add(path)
+    for (const path of ['/a/child/file', '/c/child/file']) {
+      this.ram.store.files.set(path, ENC.encode('x'))
+    }
+  }
+
+  override stat(path: PathSpec): Promise<FileStat> {
+    return this.ram.stat(path)
+  }
+
+  override async readdir(path: PathSpec, options?: ReadDirOptions): Promise<DirListing> {
+    this.asked.push([path.virtual, options])
+    const entries = await this.ram.readdir(path)
+    const limit = options?.limit ?? entries.length
+    if (entries.length > limit)
+      return new DirListing({ entries: entries.slice(0, limit), partial: true })
+    if ((options?.remainingDepth ?? 1) <= 1 || path.virtual !== '/db')
+      return new DirListing({ entries })
+    return new DirListing({
+      entries,
+      seeds: new Map([
+        ['a', await this.ram.readdir(PathSpec.fromStrPath(path.child('a'), 'a'))],
+        ['b', await this.ram.readdir(PathSpec.fromStrPath(path.child('b'), 'b'))],
+      ]),
+    })
+  }
+
+  depths(): [string, number | undefined][] {
+    return this.asked.map(([path, options]) => [path, options?.remainingDepth])
+  }
+}
+
+it.each([ReadPolicy.BOUNDED, ReadPolicy.FRESH])(
+  'reuses only complete directory seeds for %s reads',
+  async (policy) => {
+    const vfs = new DepthCatalog()
+    const ws = new Workspace(
+      { '/db': vfs },
+      { read: { policy, ttl: DEFAULT_READ_TTL }, index: { ttl: 600 } },
+    )
+    try {
+      const result = await ws.shell('find /db -maxdepth 2 -type d')
+      expect(result.exitCode).toBe(0)
+      expect(DEC.decode(result.stdout)).toBe('/db\n/db/a\n/db/a/child\n/db/b\n/db/c\n/db/c/child\n')
+      expect(vfs.depths()).toEqual([
+        ['/db', 2],
+        ['/db/c', 1],
+      ])
+      const root = vfs.asked[0]?.[1]
+      expect(root?.limit).toBe(1001)
+      expect(root?.index).toBe(ws.mount('/db').index)
+      expect(Object.isFrozen(root)).toBe(true)
+      expect(vfs.asked[1]?.[1]?.entry?.name).toBe('c')
+    } finally {
+      await ws.close()
+    }
+  },
+)
+
+it('keeps a warm root and passes frame depth to sibling misses', async () => {
+  const vfs = new DepthCatalog()
+  const ws = new Workspace({ '/db': vfs }, { index: { ttl: 600 } })
+  try {
+    expect(await ws.vfs.readdir('/db')).toEqual(['/db/a', '/db/b', '/db/c'])
+    expect(vfs.depths()).toEqual([['/db', 1]])
+    vfs.asked.length = 0
+    const result = await ws.shell('find /db -maxdepth 3 -type f')
+    expect(result.exitCode).toBe(0)
+    expect(DEC.decode(result.stdout)).toBe('/db/a/child/file\n/db/c/child/file\n')
+    expect(vfs.depths().sort()).toEqual([
+      ['/db/a', 2],
+      ['/db/a/child', 1],
+      ['/db/b', 2],
+      ['/db/c', 2],
+      ['/db/c/child', 1],
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
+it('leaves a partial direct listing subject to the traversal budget', async () => {
+  const vfs = new DepthCatalog()
+  vfs.walkLimit = 1
+  const ws = new Workspace({ '/db': vfs })
+  try {
+    const result = await ws.shell('find /db -maxdepth 2')
+    expect(result.exitCode).toBe(1)
+    expect(DEC.decode(result.stdout)).toBe('/db\n/db/a\n')
+    expect(DEC.decode(result.stderr)).toContain('walk_limit')
+    expect(vfs.depths()).toEqual([['/db', 2]])
+    expect(vfs.asked[0]?.[1]?.limit).toBe(2)
+  } finally {
+    await ws.close()
+  }
+})
+
+it.each([
+  'find /db -maxdepth 3 -empty',
+  'find /db -maxdepth 3 -name a -prune -o -print',
+  'find /db -maxdepth 3 -name a -print -quit',
+  'find -H /db -maxdepth 3',
+  'find -L /db -maxdepth 3',
+  'find /db -maxdepth 3 -xdev',
+])('uses ordinary listings for %s', async (line) => {
+  const vfs = new DepthCatalog()
+  const ws = new Workspace({ '/db': vfs })
+  try {
+    expect((await ws.shell(line)).exitCode).toBe(0)
+    expect(vfs.asked.length).toBeGreaterThan(0)
+    expect(vfs.asked.every(([, options]) => options?.remainingDepth === 1)).toBe(true)
+  } finally {
+    await ws.close()
+  }
+})
+
+it('keeps guarded and raw requests ordinary', async () => {
+  const vfs = new DepthCatalog()
+  const ws = new Workspace({ '/db': vfs }, { policies: [{ postVfs: () => null }] })
+  try {
+    await expect(ws.dispatch('readdir', '/db', [], { remainingDepth: 4 })).rejects.toThrow(
+      /unexpected keyword argument/,
+    )
+    await expect(
+      ws.dispatch('readdir', '/db', [], { options: { remainingDepth: 4 } }),
+    ).rejects.toThrow(/unexpected keyword argument 'options'/)
+    expect(vfs.asked).toEqual([])
+    const result = await ws.shell('find /db -maxdepth 2 -type d')
+    expect(result.exitCode).toBe(0)
+    expect(vfs.depths().sort()).toEqual([
+      ['/db', 1],
+      ['/db/a', 1],
+      ['/db/b', 1],
+      ['/db/c', 1],
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
+it('keeps ancestor-link operands ordinary', async () => {
+  const vfs = new DepthCatalog()
+  const ws = new Workspace({ '/db': vfs }, { mode: MountMode.WRITE })
+  try {
+    expect((await ws.shell('ln -s /db/a /db/alias')).exitCode).toBe(0)
+    vfs.asked.length = 0
+    const result = await ws.shell('find /db/alias/child -maxdepth 3')
+    expect(result.exitCode).toBe(0)
+    expect(DEC.decode(result.stdout)).toBe('/db/alias/child\n/db/alias/child/file\n')
+    expect(vfs.depths()).toContainEqual(['/db/a/child', 1])
+    expect(vfs.asked.every(([, options]) => options?.remainingDepth === 1)).toBe(true)
+  } finally {
+    await ws.close()
+  }
+})
+
+it('keeps reads above a hidden child mount ordinary', async () => {
+  const vfs = new DepthCatalog()
+  const ws = new Workspace({ '/db': vfs, '/db/c/hidden': new RAMVFS() })
+  try {
+    ws.mount('/db/c/hidden').visible = () => false
+    const result = await ws.shell('find /db -maxdepth 3 -type d')
+    expect(result.exitCode).toBe(0)
+    expect(DEC.decode(result.stdout)).toBe('/db\n/db/a\n/db/a/child\n/db/b\n/db/c\n/db/c/child\n')
+    expect(vfs.depths()).toContainEqual(['/db', 1])
+    expect(vfs.depths()).toContainEqual(['/db/c', 1])
+  } finally {
+    await ws.close()
+  }
+})
+
+it('passes the current frame depth once a walk enters a nested mount', async () => {
+  const outer = new DepthCatalog()
+  const inner = new DepthCatalog()
+  const ws = new Workspace({ '/db': outer, '/db/c': inner })
+  try {
+    const result = await ws.shell('find /db -maxdepth 3 -type d')
+    expect(result.exitCode).toBe(0)
+    expect(DEC.decode(result.stdout)).toContain('/db/c\n/db/c/a\n/db/c/a/child\n')
+    expect(outer.depths()).toContainEqual(['/db', 1])
+    expect(inner.depths()).toContainEqual(['/db/c', 2])
+  } finally {
+    await ws.close()
+  }
+})
+
+it('keeps zero-TTL walks ordinary', async () => {
+  const vfs = new DepthCatalog()
+  const ws = new Workspace({ '/db': vfs }, { index: { ttl: 0 } })
+  try {
+    const result = await ws.shell('find /db -maxdepth 2 -type d')
+    expect(result.exitCode).toBe(0)
+    expect(DEC.decode(result.stdout)).toBe('/db\n/db/a\n/db/a/child\n/db/b\n/db/c\n/db/c/child\n')
+    expect(vfs.asked.length).toBeGreaterThan(0)
+    expect(vfs.asked.every(([, options]) => options?.remainingDepth === 1)).toBe(true)
+  } finally {
+    await ws.close()
+  }
 })
 
 // Twin of test_a_walk_hands_its_listing_the_limit.

@@ -41,6 +41,7 @@ import { moveReveals } from '../../../utils/hidden.ts'
 import { CycleError } from '../../../utils/path.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
+import { WALK_REMAINING_DEPTH } from '../../../view/constants.ts'
 import type { MountView, SessionAccess } from '../../../view/types.ts'
 import {
   READ_AHEAD_BYTES,
@@ -63,7 +64,7 @@ import {
 import { WALK_ROWS } from '../constants.ts'
 import { excludedBy } from '../grep_select.ts'
 import { isStdin, regularSize } from '../utils/stream.ts'
-import { type ReadTree, type WalkTree, deferSubtrees } from '../utils/tree.ts'
+import { type ReadTree, type WalkCall, type WalkTree, deferSubtrees } from '../utils/tree.ts'
 import { treeHas } from '../../../core/generic/find_eval.ts'
 import { callerStream } from './dispatch.ts'
 import { getLogger } from '../../../utils/log.ts'
@@ -92,7 +93,7 @@ export interface CommandFiles {
   /** The entry at `path` itself, as lstat answers. */
   readonly stat: (path: PathSpec) => Promise<FileStat>
   readonly exists: (path: PathSpec) => Promise<boolean>
-  readonly readdir: (path: PathSpec, nofollow?: boolean, limit?: number) => Promise<string[]>
+  readonly readdir: WalkCall<string[]>
   /**
    * `read(path, offset?, size?)`: the stored bytes or a window of them,
    * opened at the first pull; `materialize` collects them.
@@ -826,6 +827,13 @@ export async function dispatchedCall(
   return result
 }
 
+function listingOptions(path: PathSpec, limit?: number, remainingDepth = 1) {
+  return {
+    ...(limit === undefined ? {} : { limit }),
+    ...(remainingDepth > 1 ? { [WALK_REMAINING_DEPTH]: { path, depth: remainingDepth } } : {}),
+  }
+}
+
 /**
  * The `readTree` a walk through the dispatcher takes, asked only where the
  * mount a subtree lands on answers one; elsewhere null, and the walk lists
@@ -854,7 +862,7 @@ export function dispatchedReadTree(
   landing: ((virtual: string) => string) | null,
   crossing: boolean,
 ): ReadTree {
-  return async (path, limit, level = false) => {
+  return async (path, limit, level = false, remainingDepth) => {
     let at: string
     try {
       at = landing === null ? path.virtual : landing(path.virtual)
@@ -871,7 +879,7 @@ export function dispatchedReadTree(
       return null
     return (await dispatchedCall(dispatch, 'read_tree', path, [], {
       nofollow: true,
-      ...(limit === undefined ? {} : { limit }),
+      ...listingOptions(path, limit, level ? remainingDepth : undefined),
       ...(level ? { level: true } : {}),
     })) as Map<string, FileStat> | null
   }
@@ -1191,7 +1199,7 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
       : (...args) => (hasAborted(signal) ? Promise.reject(makeAbortError(signal)) : fn(...args))
 
   let rawStat: (path: PathSpec) => Promise<FileStat>
-  let rawReaddir: (path: PathSpec, nofollow?: boolean, limit?: number) => Promise<string[]>
+  let rawReaddir: WalkCall<string[]>
   let rawStream: (path: PathSpec) => AsyncIterable<Uint8Array>
   if (crossing) {
     // A run across mounts can hand its output on as it drains, after its
@@ -1205,16 +1213,18 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
     )
     rawReaddir = callsAs(
       caller,
-      async (path: PathSpec, _nofollow?: boolean, limit?: number) =>
-        (await dispatch('readdir', path, [], limit === undefined ? {} : { limit }))[0] as string[],
+      async (path, _nofollow, limit, remainingDepth) =>
+        (
+          await dispatch('readdir', path, [], listingOptions(path, limit, remainingDepth))
+        )[0] as string[],
     )
     rawStream = (path) => callerStream(dispatch, caller, path)
   } else {
     rawStat = async (path) => (await offered?.stat(path)) ?? dispatchedStat(dispatch, path)
-    rawReaddir = async (path, nofollow, limit) =>
+    rawReaddir = async (path, nofollow, limit, remainingDepth) =>
       (await call('readdir', path, [], {
         ...(nofollow === true ? { nofollow } : {}),
-        ...(limit === undefined ? {} : { limit }),
+        ...listingOptions(path, limit, remainingDepth),
       })) as string[]
     const stream = reading?.stream ?? null
     const heldStream = async function* (path: PathSpec, batch: FileBatch) {

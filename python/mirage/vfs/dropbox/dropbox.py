@@ -51,6 +51,7 @@ from mirage.types import (
 )
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.dropbox.config import DropboxConfig
+from mirage.vfs.types import ReadDirOptions
 
 
 class DropboxVFS(BaseVFS):
@@ -84,9 +85,9 @@ class DropboxVFS(BaseVFS):
         self.accessor = DropboxAccessor(config, DropboxTokenManager(config))
 
     async def readdir(
-        self, path: PathSpec, limit: int | None = None
+        self, path: PathSpec, *, options: ReadDirOptions = ReadDirOptions()
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, limit)
+        return await _readdir(self.accessor, path, options.limit)
 
     async def read(
         self,
