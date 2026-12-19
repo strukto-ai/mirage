@@ -1276,7 +1276,7 @@ async function cliEntry(
   name: string,
   block: ToolBlock<ToolSource>,
   host?: ConfigHost,
-): Promise<string | CLI> {
+): Promise<CLI> {
   const { source, machine = IN_PROCESS } = block
   if (source.program !== undefined)
     return new CLI({ spec: new CommandSpec({ name }), program: source.program, machine })
@@ -1305,7 +1305,7 @@ async function cliEntry(
   if (required !== machine) {
     throw new Error(`tools entry '${name}': cli '${ref}' runs on '${required}', not '${machine}'`)
   }
-  if (!isRef) return ref
+  if (!isRef) return value as CLI
   return value instanceof CLI ? value : new CLI(value as CLI)
 }
 
@@ -1380,7 +1380,7 @@ async function registrations(
     const interfaces = toolInterfaces(name, source, requested)
     const key = interfaces.alias
     const config = await resolveConfigSecrets(toolSettings(block), sources, `tools.${name}.config`)
-    let spec: CLI | string
+    let spec: CLI
     if (source.mcp !== undefined) {
       try {
         const server = await mcpSource(config, machines.get(block.machine ?? '') ?? null)
@@ -1401,7 +1401,14 @@ async function registrations(
     } else {
       spec = await cliEntry(key, block, host)
     }
-    out[name] = { spec, config, interfaces }
+    out[name] = {
+      spec,
+      config,
+      interfaces:
+        spec.program != null && requested.code_mode === undefined
+          ? { ...interfaces, codeMode: false }
+          : interfaces,
+    }
   }
   return out
 }

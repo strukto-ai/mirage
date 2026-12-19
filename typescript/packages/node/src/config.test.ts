@@ -13,7 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import { buildToolEntries } from '@struktoai/mirage-core/config'
 import { networkRule, runWithNetwork } from '@struktoai/mirage-core/io/network'
-import { registerCliSpec, unregisterCliSpec } from '@struktoai/mirage-core/commands/cli/specs'
+import {
+  cliSpecFor,
+  registerCliSpec,
+  unregisterCliSpec,
+} from '@struktoai/mirage-core/commands/cli/specs'
 import { CLI } from '@struktoai/mirage-core/commands/cli/types'
 import { CommandSpec } from '@struktoai/mirage-core/commands/spec/types'
 import { Runtime } from '@struktoai/mirage-core/runtime/base'
@@ -1185,16 +1189,52 @@ describe('tools section', () => {
     const args = await configToWorkspaceArgs(cfg)
     expect(args.options.tools).toEqual({
       sl: {
-        spec: 'slack',
+        spec: cliSpecFor('slack'),
         config: { token: 'x' },
         interfaces: { alias: 'sl', shell: true, codeMode: true, mcp: false },
       },
       bare: {
-        spec: 'gws',
+        spec: cliSpecFor('gws'),
         config: {},
         interfaces: { alias: 'bare', shell: true, codeMode: true, mcp: false },
       },
     })
+  })
+
+  it('keeps the CLI checked during configuration if its name is registered again', async () => {
+    const spec = new CommandSpec({ name: 'reporter' })
+    const original = new CLI({ spec, script: new ScriptSource('print(1)') })
+    const program = new CLI({ spec, machine: 'box', program: '/opt/reporter' })
+    const tool = { source: { cli: 'reporter' } }
+    const cfg = loadWorkspaceConfig({
+      mounts: {},
+      tools: {
+        bare: tool,
+        shared: { ...tool, interfaces: { cli: 'reports', mcp: true } },
+      },
+    })
+    registerCliSpec(original)
+    const args = await configToWorkspaceArgs(cfg).finally(() => {
+      unregisterCliSpec('reporter')
+    })
+    registerCliSpec(program)
+    try {
+      await expect(configToWorkspaceArgs(cfg)).rejects.toThrow(/runs on 'box', not 'in_process'/)
+      const ws = new Workspace(args.mounts, args.options)
+      try {
+        const bare = ws.clis().get('bare')
+        expect(bare?.cli).toBe(original)
+        expect(bare?.codeMode).toBe(true)
+        const shared = ws.clis().get('reports')
+        expect(shared?.cli).toBe(original)
+        expect(shared?.mcp).toBe(true)
+        expect(shared?.codeMode).toBe(true)
+      } finally {
+        await ws.close()
+      }
+    } finally {
+      unregisterCliSpec('reporter')
+    }
   })
 
   it('sets code mode and MCP independently per CLI install', async () => {
@@ -1334,7 +1374,7 @@ describe('tools section', () => {
   it('live tools without a file host can use builtins and refuse file sources', async () => {
     const git = { source: { cli: 'git' } }
     const entries = await buildToolEntries({ git }, new Map(), {}, true)
-    expect(entries.git?.spec).toBe('git')
+    expect(entries.git?.spec).toBe(cliSpecFor('git'))
     for (const source of [
       { script: 'script.py' },
       { functions: 'tool.py' },
@@ -1484,7 +1524,7 @@ describe('tools section', () => {
   it('a cli entry installs a registered CLI from another core copy as it is', async () => {
     // Another copy of core builds a CLI this one's constructor would refuse
     // (its accessor is not this copy's noopAccessor), so the machine check
-    // reads the registered object and the name passes through untouched.
+    // reads the registered object and passes it through untouched.
     const local = new CLI({
       spec: new CommandSpec({ name: 'foreignpager' }),
       script: new ScriptSource('print(1)'),
@@ -1499,7 +1539,7 @@ describe('tools section', () => {
           tools: { p: { source: { cli: 'foreignpager' }, machine: 'in_process' } },
         }),
       )
-      expect(options.tools?.p?.spec).toBe('foreignpager')
+      expect(options.tools?.p?.spec).toBe(foreign)
     } finally {
       unregisterCliSpec('foreignpager')
     }
@@ -1823,13 +1863,13 @@ describe('tools CLI reference', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('a bare name still travels as a name', async () => {
+  it('resolves a bare name to the checked CLI', async () => {
     const cfg = loadWorkspaceConfig({
       mounts: { '/data': { vfs: 'ram' } },
       tools: { sl: { source: { cli: 'slack' }, machine: 'in_process' } },
     })
     const args = await configToWorkspaceArgs(cfg)
-    expect(args.options.tools?.sl?.spec).toBe('slack')
+    expect(args.options.tools?.sl?.spec).toBe(cliSpecFor('slack'))
   })
 
   it('refuses a ref that resolves to something other than a CLI', async () => {
@@ -2305,7 +2345,7 @@ describe('a mount or CLI credential from the secrets plane', () => {
       }),
     )
     expect(args.options.tools?.sl).toMatchObject({
-      spec: 'slack',
+      spec: cliSpecFor('slack'),
       config: { token: 'xoxb-for-the-cli' },
     })
   })
@@ -2325,7 +2365,7 @@ describe('a mount or CLI credential from the secrets plane', () => {
       }),
     )
     expect(args.options.tools?.sl).toMatchObject({
-      spec: 'slack',
+      spec: cliSpecFor('slack'),
       config: { token: 'xoxb-ambient' },
     })
   })

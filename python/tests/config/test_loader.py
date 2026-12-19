@@ -25,7 +25,11 @@ from mirage import MountBackend, MountMode, Workspace
 from mirage.cache.file.config import CacheConfig, RedisCacheConfig
 from mirage.cache.index import IndexConfig, RedisIndexConfig
 from mirage.commands.cli.mcp import MCPToolsError
-from mirage.commands.cli.specs import register_cli_spec, unregister_cli_spec
+from mirage.commands.cli.specs import (
+    cli_spec_for,
+    register_cli_spec,
+    unregister_cli_spec,
+)
 from mirage.commands.cli.types import CLI
 from mirage.commands.spec.types import CommandSpec
 from mirage.config import (
@@ -945,11 +949,48 @@ async def test_tools_section_parses_and_maps_to_kwargs():
         ("sl", "slack", {"token": "x"}),
         ("bare", "gws", {}),
     ):
-        assert tools[name]["spec"] == spec
+        assert tools[name]["spec"] is cli_spec_for(spec)
         assert tools[name]["config"] == config
         interfaces = tools[name]["interfaces"]
         assert interfaces.alias == name and interfaces.shell
         assert interfaces.code_mode and not interfaces.mcp
+
+
+def test_prepared_tools_keep_the_cli_checked_during_configuration():
+    spec = CommandSpec(name="reporter")
+    original = CLI(spec=spec, script=ScriptSource("print(1)"))
+    program = CLI(spec=spec, machine="box", program="/opt/reporter")
+    tool = {"source": {"cli": "reporter"}}
+    config = load_config(
+        {
+            "mounts": {},
+            "tools": {
+                "bare": tool,
+                "shared": {
+                    **tool,
+                    "interfaces": {"cli": "reports", "mcp": True},
+                },
+            },
+        }
+    )
+    register_cli_spec(original)
+    try:
+        kwargs = config.to_workspace_kwargs()
+    finally:
+        unregister_cli_spec("reporter")
+    register_cli_spec(program)
+    try:
+        with pytest.raises(
+            ValueError, match="runs on 'box', not 'in_process'"
+        ):
+            config.to_workspace_kwargs()
+        with Workspace(**kwargs) as ws:
+            bare = ws.clis()["bare"]
+            assert bare.cli is original and bare.code_mode
+            shared = ws.clis()["reports"]
+            assert shared.cli is original and shared.mcp and shared.code_mode
+    finally:
+        unregister_cli_spec("reporter")
 
 
 @pytest.mark.asyncio
@@ -1548,7 +1589,7 @@ tools:
 
 
 @pytest.mark.asyncio
-async def test_tools_registered_name_reference_is_left_alone(tmp_path):
+async def test_tools_registered_name_resolves_to_the_checked_cli(tmp_path):
     cfg_file = tmp_path / "ws.yaml"
     cfg_file.write_text("""\
 mounts:
@@ -1560,8 +1601,9 @@ tools:
     machine: in_process
 """)
     cfg = load_config(cfg_file)
-    ref = cfg.to_workspace_kwargs()["tools"]["sl"]["spec"]
-    assert ref == "slack"
+    assert cfg.to_workspace_kwargs()["tools"]["sl"]["spec"] is cli_spec_for(
+        "slack"
+    )
 
 
 @pytest.mark.asyncio

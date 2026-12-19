@@ -826,7 +826,7 @@ def _build_machines(
     return out
 
 
-def _cli_entry(name: str, block: ToolBlock) -> str | CLI:
+def _cli_entry(name: str, block: ToolBlock) -> CLI:
     """Build a local CLI from a tool source.
 
     Args:
@@ -858,7 +858,7 @@ def _cli_entry(name: str, block: ToolBlock) -> str | CLI:
             f"tools entry {name!r}: cli {ref!r} runs on "
             f"{resolved.machine!r}, not {block.machine!r}"
         )
-    return resolved if ":" in ref else ref
+    return resolved
 
 
 def _tool_interfaces(name: str, block: ToolBlock) -> ResolvedToolInterfaces:
@@ -882,7 +882,7 @@ def _registrations(
         interfaces = _tool_interfaces(name, block)
         key = interfaces.alias
         native = "mcp" in block.source
-        spec: str | CLI | MCPSource
+        spec: CLI | MCPSource
         if native or "openapi" in block.source:
             if name not in built:
                 raise ValueError(
@@ -892,6 +892,10 @@ def _registrations(
             spec = built[name]
         else:
             spec = _cli_entry(key, block)
+        if isinstance(spec, CLI) and spec.program is not None:
+            interfaces = replace(
+                interfaces, code_mode=block.interfaces.get("code_mode", False)
+            )
         entries[name] = ToolRegistration(
             spec=spec, config=tool_settings(block), interfaces=interfaces
         )
