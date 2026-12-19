@@ -95,6 +95,7 @@ from mirage.commands.spec.standard import (
     has_injected_version,
 )
 from mirage.commands.spec.types import FlagValue
+from mirage.concurrency.limiter import bounded_map
 from mirage.context import (
     Caller,
     bind_caller,
@@ -140,6 +141,7 @@ from mirage.types import (
     DEFAULT_READ_SPEC,
     FileChangeKind,
     FileEntry,
+    FileRead,
     FileStat,
     FileType,
     Limit,
@@ -3265,6 +3267,7 @@ class MountEntry:
         limit: int,
         first_lines: int | None,
         last_lines: int | None,
+        explicit: bool = False,
     ) -> list[FileEntry | MissingPathError] | None:
         """Collect only requested answers while the mount is held.
 
@@ -3273,12 +3276,18 @@ class MountEntry:
         not sent when they answer every one. A whole read skips files
         the stored listings size past the remaining budget; the VFS gets
         that budget as ``inline_bytes`` if its ``read_many`` accepts it.
+        An explicit request for bytes names a command's own operands,
+        which it opens one by one: each one the VFS was asked for and left
+        out is stat'ed (``_with_misses``). A request for stats alone
+        leaves them to the command, which may list a folder rather than
+        stat it.
 
         Args:
             paths (list[str]): admitted virtual files.
             limit (int): maximum bytes to hold for this command.
             first_lines (int | None): requested prefix.
             last_lines (int | None): requested suffix.
+            explicit (bool): whether the paths are a command's operands.
         """
         scopes = {path: self._scope(path) for path in paths}
         whole = first_lines is None and last_lines is None
@@ -3288,7 +3297,12 @@ class MountEntry:
 
         async def collect() -> list[FileEntry | MissingPathError] | None:
             return await self._read_many(
-                scopes, limit, first_lines, last_lines, inline_bytes
+                scopes,
+                limit,
+                first_lines,
+                last_lines,
+                inline_bytes,
+                explicit=explicit and not rows_only,
             )
 
         async with self.use():
@@ -3318,6 +3332,7 @@ class MountEntry:
         last_lines: int | None,
         inline_bytes: int,
         each: int | None = None,
+        explicit: bool = False,
     ) -> list[FileEntry | MissingPathError] | None:
         """The VFS's ``read_many`` answer for ``scopes``, only its
         unambiguous rows, or None when it declines.
@@ -3333,6 +3348,8 @@ class MountEntry:
             each (int | None): the most bytes one file may answer with,
                 None for no bound; a longer one is left out before it
                 counts toward ``limit``.
+            explicit (bool): whether to add a row for each of ``scopes``
+                the VFS left out and a stat finds missing.
         """
         hook = self.vfs.read_many
         names = _parameters(getattr(hook, "__func__", hook))
@@ -3350,13 +3367,60 @@ class MountEntry:
         if stream is None:
             return None
         return await BatchCollector().reads(
-            stream,
+            self._with_misses(stream, scopes) if explicit else stream,
             scopes,
             limit,
             first_lines is None and last_lines is None,
             first_lines == 0,
             each=each,
         )
+
+    async def _with_misses(
+        self,
+        stream: AsyncIterator[FileRead | MissingPathError],
+        scopes: Mapping[str, PathSpec],
+    ) -> AsyncIterator[FileRead | MissingPathError]:
+        """``stream``'s rows, then a miss for each of ``scopes`` they left
+        out that a stat finds nothing at. The stats are asked as many at
+        once as the VFS reads, so the operands a batch did not answer
+        (missing ones) cost one round between them, and the misses count
+        toward the batch's memory like the VFS's own. A path a stat finds
+        stays out, for its own read, which takes the stat from the
+        running command's probe (``call``); so does a path whose stat
+        fails.
+
+        Args:
+            stream (AsyncIterator[FileRead | MissingPathError]): the VFS's
+                rows.
+            scopes (Mapping[str, PathSpec]): the requested files by
+                virtual path, keyed below the mount.
+        """
+        seen: set[str] = set()
+        try:
+            async for row in stream:
+                seen.add(row.path.virtual)
+                yield row
+        finally:
+            await close_quietly(stream)
+        left = [
+            scope for virtual, scope in scopes.items() if virtual not in seen
+        ]
+
+        async def missing(scope: PathSpec) -> bool:
+            try:
+                await self.call("stat", scope.virtual)
+            except FileNotFoundError:
+                return True
+            except Exception as exc:
+                logger.debug("%s left to its own read: %s", scope.virtual, exc)
+            return False
+
+        found = await bounded_map(
+            left, missing, max(1, self.vfs.concurrent_reads)
+        )
+        for scope, gone in zip(left, found, strict=True):
+            if gone:
+                yield MissingPathError(scope)
 
     async def _listed_size(self, scope: PathSpec) -> int | None:
         """The file's size from the stored listings, or None.

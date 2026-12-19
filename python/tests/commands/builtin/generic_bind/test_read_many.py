@@ -348,6 +348,119 @@ async def test_files_a_batch_leaves_out_are_checked_together(
     assert not vfs.reads and not vfs.listings
 
 
+class FlakyStatVFS(GroupedVFS):
+    """A mount whose first stat of a path fails with an error that names
+    no file condition, as a store's client may, and answers after."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.failed: set[str] = set()
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        if path.vfs_path not in self.failed:
+            self.failed.add(path.vfs_path)
+            self.stats.append(path.vfs_path)
+            raise RuntimeError("store hiccup")
+        return await super().stat(path)
+
+
+async def test_a_left_out_file_whose_stat_fails_is_left_to_its_own_read() -> (
+    None
+):
+    """The batch keeps what it answered, and a file whose check failed is
+    asked again when the command reaches it."""
+    vfs = FlakyStatVFS()
+    assert await _run(vfs, "cat /db/a /db/m1") == (
+        "one\ntwo\n",
+        "cat: /db/m1: No such file or directory\n",
+        1,
+    )
+    assert vfs.groups == [(["a", "m1"], None, None)]
+    assert vfs.stats == ["m1", "m1"]
+    assert not vfs.reads
+
+
+async def test_misses_count_toward_the_batch_memory() -> None:
+    """A batch whose misses outgrow what the workspace has left is
+    dropped, as one whose own rows do, and each file is then checked on
+    its own."""
+    deep = "/".join(["d" * 200] * 40)
+    keys = [f"{name}/{deep}" for name in ("x", "y", "z")]
+    vfs = GroupedVFS()
+    workspace = Workspace({"/db": vfs}, max_memory=32 * 1024)
+    try:
+        result = await workspace.shell(
+            "cat " + " ".join(f"/db/{key}" for key in keys)
+        )
+        assert result.exit_code == 1
+        assert await result.stdout_str() == ""
+        assert await result.stderr_str() == "".join(
+            f"cat: /db/{key}: No such file or directory\n" for key in keys
+        )
+    finally:
+        await workspace.close()
+    assert vfs.groups == [(keys, None, None)]
+    assert sorted(vfs.stats) == sorted(keys * 2)
+
+
+class GrownVFS(GroupedVFS):
+    """A mount whose root listing also names a folder ``dir``, and whose
+    file ``a`` grows to 20 bytes once ``grown`` is set."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.grown = False
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        if path.vfs_path == "a" and self.grown:
+            self.stats.append("a")
+            return FileStat(name="a", type=FileType.FILE, size=20)
+        if path.vfs_path == "dir":
+            self.stats.append("dir")
+            return FileStat(name="dir", type=FileType.DIRECTORY)
+        return await super().stat(path)
+
+    async def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> bytes:
+        if path.vfs_path == "a" and self.grown:
+            self.reads.append("a")
+            return (b"x" * 20)[offset:][:size]
+        return await super().read(path, offset, size)
+
+    async def readdir(self, path: PathSpec) -> list[FileStat]:
+        rows = await super().readdir(path)
+        if path.vfs_path:
+            return rows
+        return [*rows, FileStat(name="dir", type=FileType.DIRECTORY)]
+
+
+async def test_a_listed_file_keeps_its_fresh_size_beside_a_miss() -> None:
+    """A batch for stats alone gains no row of its own: a file the stored
+    listing sizes still meets its own fresh check beside a miss, so a
+    file grown since the listing is counted whole."""
+    vfs = GrownVFS()
+    workspace = Workspace({"/db": vfs})
+    try:
+        await workspace.shell("ls /db > /dev/null")
+        vfs.grown = True
+        vfs.stats.clear()
+        vfs.groups.clear()
+        result = await workspace.shell("wc -c /db/a /db/dir/m")
+        assert (
+            await result.stdout_str(),
+            await result.stderr_str(),
+            result.exit_code,
+        ) == (
+            "20 /db/a\n20 total\n",
+            "wc: /db/dir/m: No such file or directory\n",
+            1,
+        )
+    finally:
+        await workspace.close()
+    assert vfs.groups == [(["dir/m"], 0, None)]
+
+
 @pytest.mark.parametrize(
     "issue", ["duplicate_missing", "wrong_missing", "partial_missing"]
 )

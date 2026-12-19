@@ -339,6 +339,58 @@ class StatsTogetherVFS extends GroupedVFS {
   }
 }
 
+// A mount whose first stat of a path fails with an error that names no file
+// condition, as a store's client may, and answers after.
+class FlakyStatVFS extends GroupedVFS {
+  readonly failed = new Set<string>()
+
+  override async stat(path: PathSpec): Promise<FileStat> {
+    if (!this.failed.has(path.vfsPath)) {
+      this.failed.add(path.vfsPath)
+      this.stats.push(path.vfsPath)
+      throw new Error('store hiccup')
+    }
+    return super.stat(path)
+  }
+}
+
+// A mount whose root listing also names a folder `dir`, and whose file `a`
+// grows to 20 bytes once `grown` is set.
+class GrownVFS extends GroupedVFS {
+  grown = false
+
+  override async stat(path: PathSpec): Promise<FileStat> {
+    if (path.vfsPath === 'a' && this.grown) {
+      this.stats.push('a')
+      return new FileStat({ name: 'a', type: FileType.FILE, size: 20 })
+    }
+    if (path.vfsPath === 'dir') {
+      this.stats.push('dir')
+      return new FileStat({ name: 'dir', type: FileType.DIRECTORY })
+    }
+    return super.stat(path)
+  }
+
+  override async read(
+    path: PathSpec,
+    handed?: Handed,
+    offset = 0,
+    size: number | null = null,
+  ): Promise<Uint8Array> {
+    if (path.vfsPath === 'a' && this.grown) {
+      this.reads.push('a')
+      return encoder.encode('x'.repeat(20)).slice(offset, size === null ? undefined : offset + size)
+    }
+    return super.read(path, handed, offset, size)
+  }
+
+  override async readdir(path: PathSpec): Promise<FileStat[]> {
+    const rows = await super.readdir(path)
+    if (path.vfsPath !== '') return rows
+    return [...rows, new FileStat({ name: 'dir', type: FileType.DIRECTORY })]
+  }
+}
+
 describe('confirmed absence through Workspace.shell', () => {
   it.each([true, false])('uses one batch with or without a file (%s)', async (withFile) => {
     const vfs = new GroupedVFS('missing')
@@ -379,6 +431,70 @@ describe('confirmed absence through Workspace.shell', () => {
       expect(vfs.listings).toEqual([])
     },
   )
+
+  // The batch keeps what it answered, and a file whose check failed is asked
+  // again when the command reaches it.
+  it('leaves a left-out file whose stat fails to its own read', async () => {
+    const vfs = new FlakyStatVFS()
+    expect(await run(vfs, 'cat /db/a /db/m1')).toEqual([
+      'one\ntwo\n',
+      'cat: /db/m1: No such file or directory\n',
+      1,
+    ])
+    expect(vfs.groups).toEqual([[['a', 'm1'], undefined, undefined]])
+    expect(vfs.stats).toEqual(['m1', 'm1'])
+    expect(vfs.reads).toEqual([])
+  })
+
+  // A batch whose misses outgrow what the workspace has left is dropped, as
+  // one whose own rows do, and each file is then checked on its own.
+  it('counts misses toward the batch memory', async () => {
+    const deep = Array.from({ length: 40 }, () => 'd'.repeat(200)).join('/')
+    const keys = ['x', 'y', 'z'].map((name) => `${name}/${deep}`)
+    const vfs = new GroupedVFS()
+    const workspace = new Workspace({ '/db': vfs }, { maxMemory: 32 * 1024 })
+    try {
+      const result = await workspace.shell('cat ' + keys.map((key) => `/db/${key}`).join(' '))
+      const decoder = new TextDecoder()
+      expect([
+        decoder.decode(result.stdout),
+        decoder.decode(result.stderr),
+        result.exitCode,
+      ]).toEqual([
+        '',
+        keys.map((key) => `cat: /db/${key}: No such file or directory\n`).join(''),
+        1,
+      ])
+    } finally {
+      await workspace.close()
+    }
+    expect(vfs.groups).toEqual([[keys, undefined, undefined]])
+    expect([...vfs.stats].sort()).toEqual([...keys, ...keys].sort())
+  })
+
+  // A batch for stats alone gains no row of its own: a file the stored listing
+  // sizes still meets its own fresh check beside a miss, so a file grown since
+  // the listing is counted whole.
+  it('keeps a listed file fresh beside a miss', async () => {
+    const vfs = new GrownVFS()
+    const workspace = new Workspace({ '/db': vfs })
+    try {
+      await workspace.shell('ls /db > /dev/null')
+      vfs.grown = true
+      vfs.stats.length = 0
+      vfs.groups.length = 0
+      const result = await workspace.shell('wc -c /db/a /db/dir/m')
+      const decoder = new TextDecoder()
+      expect([
+        decoder.decode(result.stdout),
+        decoder.decode(result.stderr),
+        result.exitCode,
+      ]).toEqual(['20 /db/a\n20 total\n', 'wc: /db/dir/m: No such file or directory\n', 1])
+    } finally {
+      await workspace.close()
+    }
+    expect(vfs.groups).toEqual([[['dir/m'], 0, undefined]])
+  })
 
   it.each(['duplicate_missing', 'wrong_missing', 'partial_missing'])(
     'falls back for an ambiguous missing member (%s)',

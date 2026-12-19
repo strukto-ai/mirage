@@ -61,7 +61,7 @@ from mirage.commands.builtin.utils.paths import (
     read_hit_a_dir,
     walk_spelling,
 )
-from mirage.concurrency.limiter import ConcurrencyLimiter, bounded_map
+from mirage.concurrency.limiter import ConcurrencyLimiter
 from mirage.context import (
     Caller,
     bind_caller,
@@ -2224,73 +2224,24 @@ class Dispatcher:
             )
         ):
             return None
-        names = list(admitted)
-
-        async def collect() -> list[FileEntry | MissingPathError] | None:
-            rows = await mount.read_many(
-                names, READ_AHEAD_BYTES, first_lines, last_lines
-            )
-            if rows is None:
-                return None
-            return rows + await self._left_out(
-                mount, names, rows, first_lines == 0
-            )
-
         try:
             return await self._file_batch(
                 next(iter(admitted.values())),
                 mount,
                 False,
                 generation,
-                collect,
+                lambda: mount.read_many(
+                    list(admitted),
+                    READ_AHEAD_BYTES,
+                    first_lines,
+                    last_lines,
+                    explicit=True,
+                ),
                 explicit=True,
             )
         except FS_ERRORS + (MemoryExhausted,) as exc:
             logger.debug("read-ahead on %s dropped: %s", mount.prefix, exc)
             return None
-
-    async def _left_out(
-        self,
-        mount: MountEntry,
-        names: list[str],
-        rows: list[FileEntry | MissingPathError],
-        rows_only: bool,
-    ) -> list[FileEntry | MissingPathError]:
-        """Rows for the files a batch read left out, each asked with a
-        stat, as many at once as the mount reads, so the operands it did
-        not answer (missing ones) cost one round between them. A miss
-        joins the batch as one; a file's row joins only a batch that asks
-        for stats alone, since a whole read holds a row for bytes it has.
-
-        Args:
-            mount (MountEntry): the mount read.
-            names (list[str]): the virtual files asked for.
-            rows (list[FileEntry | MissingPathError]): the read's answer.
-            rows_only (bool): whether the batch asks for stats alone.
-        """
-        prefix = mount.prefix.rstrip("/")
-        answered = {prefix + "/" + row.path.vfs_path for row in rows}
-        left = [name for name in names if name not in answered]
-
-        async def checked(name: str) -> FileEntry | MissingPathError | None:
-            path = PathSpec(
-                virtual=name,
-                directory=name.rsplit("/", 1)[0] or "/",
-                vfs_path=mount_key(name, prefix),
-            )
-            try:
-                row = await mount.call("stat", name)
-            except FileNotFoundError:
-                return MissingPathError(path)
-            except FS_ERRORS as exc:
-                logger.debug("%s left to its own read: %s", name, exc)
-                return None
-            return FileEntry(path, stat=row) if rows_only else None
-
-        found = await bounded_map(
-            left, checked, max(1, mount.vfs.concurrent_reads)
-        )
-        return [row for row in found if row is not None]
 
     async def _batch_read_call(
         self, path: PathSpec, mount: MountEntry, caller: Caller, mark: VfsCall
