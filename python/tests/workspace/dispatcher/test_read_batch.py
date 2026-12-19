@@ -92,3 +92,23 @@ def test_a_file_the_callers_unit_holds_is_not_handed_out():
         assert batch.take("/r/link") is None
     finally:
         reset_caller(token)
+
+
+def test_a_policy_or_visibility_changed_since_the_reads_drops_every_held_file():
+    # Held bytes were checked against the policies and the visibility of
+    # their reads; once those change, each read is made and meets them.
+    stands = [True]
+    changes = RecentChanges(ManualClock(), 1)
+    batch = ReadBatch(
+        holds=True,
+        held={
+            "/r/a": HeldFile("/r/a", b"a\n"),
+            "/r/b": HeldFile("/r/b", b"b\n"),
+        },
+        changes=changes,
+        count=changes.count,
+        checks_stand=lambda: stands[-1],
+    )
+    assert batch.take("/r/a") == b"a\n"
+    stands.append(False)
+    assert batch.take("/r/b") is None

@@ -78,6 +78,28 @@ describe('ReadBatch', () => {
     expect(held.take('/r/b')).toBeNull()
   })
 
+  // Twin of
+  // test_a_policy_or_visibility_changed_since_the_reads_drops_every_held_file:
+  // held bytes were checked against the policies and the visibility of their
+  // reads; once those change, each read is made and meets them.
+  it('drops every held file once a policy or the visibility changed', () => {
+    const stands = [true]
+    const changes = new RecentChanges(new ManualClock(), 1)
+    const held = new ReadBatch({
+      holds: true,
+      held: new Map([
+        ['/r/a', { followed: '/r/a', data: ENC.encode('a\n') }],
+        ['/r/b', { followed: '/r/b', data: ENC.encode('b\n') }],
+      ]),
+      changes,
+      count: changes.count,
+      checksStand: () => stands[stands.length - 1] ?? true,
+    })
+    expect(held.take('/r/a')).toEqual(ENC.encode('a\n'))
+    stands.push(false)
+    expect(held.take('/r/b')).toBeNull()
+  })
+
   // Twin of test_a_batch_that_holds_nothing_hands_out_nothing.
   it('hands out nothing from a batch that holds nothing', () => {
     const held = new ReadBatch({ kept: true })

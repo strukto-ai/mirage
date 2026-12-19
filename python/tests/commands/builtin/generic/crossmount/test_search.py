@@ -842,3 +842,40 @@ async def test_a_search_across_mounts_walks_an_operand_before_later_stats_land()
         assert waited == [True]
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_reader_that_stops_waits_on_no_later_operand_stat():
+    # The later operand's stat, asked ahead, never answers; the reader
+    # stops after the first operand's output and is not held up by it.
+    paths = (PathSpec.from_str_path("/m1/a"), PathSpec.from_str_path("/m2/b"))
+    stalled = asyncio.Event()
+
+    async def dispatch(
+        op: str, path: PathSpec, **_: Any
+    ) -> tuple[FileStat, IOResult]:
+        if op == "stat" and path.virtual == "/m2/b":
+            await stalled.wait()
+        return await _file(op, path)
+
+    async def run(cmd, operands, words, bag, **_):
+        target = operands[0].virtual
+
+        async def out():
+            yield f"{target}:x\n".encode()
+
+        return out(), IOResult()
+
+    stream, _ = await run_search(
+        SearchRequest(
+            name="grep", paths=paths, texts=("x",), flags={"recursive": True}
+        ),
+        SearchContext(
+            dispatch=dispatch, run_native=run, files=None, cwd="/", utf8=False
+        ),
+    )
+    try:
+        async with aclosing(stream) as output:
+            assert await anext(output) == b"/m1/a:x\n"
+    finally:
+        stalled.set()

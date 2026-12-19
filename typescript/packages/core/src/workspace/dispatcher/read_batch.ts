@@ -73,6 +73,12 @@ export class ReadBatch {
    */
   readonly currentLinks: (() => ReadonlyMap<string, string>) | null
   /**
+   * Answers whether the policies and the session's visibility the reads were
+   * checked against still stand, as a reused answer must; null while nothing
+   * is held.
+   */
+  readonly checksStand: (() => boolean) | null
+  /**
    * How many files the mounts it warmed, and the live sources it reads file
    * by file, read at once, the fewest any of them does
    * (`BaseVFS.concurrentReads`); null when there are none.
@@ -88,6 +94,7 @@ export class ReadBatch {
       count?: number
       links?: ReadonlyMap<string, string> | null
       currentLinks?: (() => ReadonlyMap<string, string>) | null
+      checksStand?: (() => boolean) | null
       concurrentReads?: number | null
     } = {},
   ) {
@@ -98,14 +105,16 @@ export class ReadBatch {
     this.count = fields.count ?? 0
     this.links = fields.links ?? null
     this.currentLinks = fields.currentLinks ?? null
+    this.checksStand = fields.checksStand ?? null
     this.concurrentReads = fields.concurrentReads ?? null
   }
 
   /**
    * The bytes held for `virtual`, handed out once; null when none are held, a
-   * change has reached the file or a link has changed since they were read, or
-   * the caller's unit holds a write of it, which its read is served from
-   * instead.
+   * change has reached the file, a link, a policy or the session's visibility
+   * has changed since they were read, or the caller's unit holds a write of it,
+   * which its read is served from instead. A read left to make meets every
+   * check in force then.
    *
    * @param virtual the path as the caller names it.
    */
@@ -115,6 +124,7 @@ export class ReadBatch {
     if (held === undefined || this.changes === null) return null
     if (this.currentLinks !== null && this.currentLinks() !== this.links) return null
     if (this.changes.reachedSince(this.count, [virtual, held.followed])) return null
+    if (this.checksStand !== null && !this.checksStand()) return null
     const stage = currentCaller().stage
     if (stage?.open === true && (stage.held(virtual) ?? stage.held(held.followed)) !== null)
       return null

@@ -40,6 +40,8 @@ from mirage.errors.types import GlobLimitError
 from mirage.io import IOResult
 from mirage.io.types import OpReport, materialize
 from mirage.mount.changes import RecentChanges
+from mirage.policy import Action, Deny, Policy
+from mirage.policy.types import VfsContext
 from mirage.types import FileStat, FileType, Limit, MountMode, PathSpec
 from mirage.utils.clock import ManualClock
 from mirage.vfs.disk import DiskVFS
@@ -309,6 +311,40 @@ async def test_a_glob_read_on_a_live_source_reads_ahead_its_files(cache):
         assert await out.stdout_str() == "x\n" * 12
     assert vfs.reads == ["/r/f00"]
     assert vfs.batches == [[f"/r{name}" for name in names[1:]]]
+
+
+class DenyC(Policy):
+    async def pre_vfs(self, ctx: VfsContext) -> Action | None:
+        if ctx.call.name == "read" and ctx.path.virtual == "/r/c":
+            return Deny("sealed")
+        return None
+
+
+class SealingRAM(RAMVFS):
+    """Installs a policy refusing reads of c as its read-ahead reads c."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.ws: Workspace | None = None
+
+    async def read(self, path, offset=0, size=None):
+        if path.virtual == "/r/c" and self.ws is not None:
+            self.ws.policies.add(DenyC())
+        return await super().read(path, offset, size)
+
+
+@pytest.mark.asyncio
+async def test_a_held_file_meets_a_policy_installed_after_it_was_read_ahead():
+    # c is read ahead while a policy refusing it is installed: its read
+    # meets that policy instead of being answered from the held bytes.
+    vfs = SealingRAM()
+    vfs._store.files.update({"/a": b"a\n", "/b": b"b\n", "/c": b"c\n"})
+    with Workspace({"/r/": vfs}) as ws:
+        vfs.ws = ws
+        out = await ws.shell("cat /r/a /r/b /r/c")
+        assert await out.stdout_str() == "a\nb\n"
+        assert await out.stderr_str() == "cat: /r/c: Permission denied\n"
+        assert out.exit_code == 1
 
 
 class OneByOneLiveRAM(RAMVFS):

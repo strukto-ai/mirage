@@ -3121,6 +3121,8 @@ class Dispatcher:
         gate = caller.rule_gate
         changes = self._namespace.registry.changes
         count = changes.count
+        generation = policies.generation
+        vis = caller.visibility
         links = self._namespace.symlink_targets()
         judged = await policies.wants_for("post_vfs", _session_id(caller))
         holdable = False
@@ -3198,6 +3200,14 @@ class Dispatcher:
             count=count,
             links=links if held else None,
             current_links=self._namespace.symlink_targets if held else None,
+            checks_stand=(
+                lambda: (
+                    policies.generation == generation
+                    and caller.visibility is vis
+                )
+            )
+            if held
+            else None,
             concurrent_reads=min(
                 [
                     *(m.vfs.concurrent_reads for m, _, _ in batches.values()),
