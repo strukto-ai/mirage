@@ -642,9 +642,12 @@ impl<R> RAMIndex<R> {
     /// quarter of the limit is free, each as `invalidate_dir` drops one:
     /// its listing and every row it holds go, and the names it listed stay
     /// as tombstones, so its next complete listing still reports what
-    /// left. `keep`, the folder the write was in, stays; when it alone
-    /// holds more than a shed can free, the next shed waits for a quarter
-    /// of the limit more rows.
+    /// left. `keep`, the folder the write was in, stays with every folder
+    /// above it, so a listing and the seeds below it one fetch writes keep
+    /// each other; when they alone hold more than a shed can free, the
+    /// next shed waits for a quarter of the limit more rows. A shed that
+    /// drops a listing refuses every refill taken before it, as a newer
+    /// listing it dropped no longer stands in an older fetch's way.
     fn shed(&mut self, keep: &[u8]) {
         let rows = self.entries.table.len();
         let Some(limit) = self.limit.filter(|_| rows > self.shed_past) else {
@@ -660,7 +663,7 @@ impl<R> RAMIndex<R> {
             .retain(|folder, _| held.contains_key(&folder[..]) || listings.contains_key(folder));
         let mut order: Vec<(u64, &[u8], usize)> = held
             .iter()
-            .filter(|(folder, _)| **folder != keep)
+            .filter(|(folder, _)| !under_path(keep, folder))
             .map(|(folder, count)| {
                 let last = self.used.get(*folder).copied().unwrap_or(0);
                 (last, *folder, *count)
@@ -677,12 +680,17 @@ impl<R> RAMIndex<R> {
             doomed.insert(folder.into());
         }
         drop(held);
+        let mut listed = false;
         for folder in &doomed {
             self.bury_listed(folder);
             if self.listings.remove(folder).is_some() {
                 self.shed.insert(folder.clone());
+                listed = true;
             }
             self.used.remove(folder);
+        }
+        if listed {
+            self.refuse_refills();
         }
         for row in self
             .entries
@@ -1478,6 +1486,54 @@ mod tests {
         assert!(store.shed.contains(&b"/c"[..]));
         store.invalidate_prefix(b"/c", &[], false);
         assert!(!store.holds_subtree(b"/c"));
+    }
+
+    #[test]
+    fn a_shed_keeps_the_folders_above_the_one_written() {
+        let mut store = RAMIndex::new(10.0);
+        store.set_limit(Some(4));
+        set(
+            &mut store,
+            "/base",
+            &[("base.json", false), ("table", true)],
+            0.0,
+        );
+        set(
+            &mut store,
+            "/base/table",
+            &[("a", false), ("b", false), ("c", false)],
+            0.0,
+        );
+        assert!(store.get(b"/base/base.json").is_some());
+        assert!(store.list_dir(b"/base", None, 1.0).entries().is_some());
+    }
+
+    #[test]
+    fn a_shed_that_drops_a_listing_refuses_older_refills() {
+        let mut store = RAMIndex::new(10.0);
+        store.set_limit(Some(4));
+        let token = store.refill_token().to_string();
+        set(&mut store, "/a", &[("x", false), ("y", false)], 0.0);
+        set(
+            &mut store,
+            "/b",
+            &[("1", false), ("2", false), ("3", false), ("4", false)],
+            0.0,
+        );
+        assert_eq!(store.list_dir(b"/a", None, 1.0), Listed::Missing);
+        let refilled = store.set_dir(
+            b"/a",
+            vec![(&b"x"[..], 7, false)],
+            None,
+            false,
+            true,
+            &[],
+            None,
+            Some(token.as_bytes()),
+            1.0,
+        );
+        assert!(refilled.is_none());
+        assert_eq!(store.list_dir(b"/a", None, 1.0), Listed::Missing);
     }
 
     #[test]
