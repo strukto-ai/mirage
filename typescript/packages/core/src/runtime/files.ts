@@ -418,12 +418,11 @@ export class RuntimeFiles {
    * mode bits a create gives the file; null takes the mount's default.
    */
   async open(path: string, mode: OpenMode, perm: number | null = null): Promise<number> {
-    // The links are followed first, so a cycle fails before a handle
-    // opens; the mount is asked once the open is done, so one added while
-    // it ran is the one the file is on.
-    const name = this.walked(path)
+    // The mount is asked of the file the open reached, once it is done: a
+    // link retargeted or a mount added while it ran is what the handle is
+    // on.
     const fd = await this.onCore((core) => core.open(path, mode, perm))
-    const mount = this.mountOf(name)
+    const mount = this.mountOf(this.core?.handles.get(fd)?.key ?? path)
     if (mount !== null) this.openedOn.set(fd, mount)
     return fd
   }

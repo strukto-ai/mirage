@@ -817,6 +817,35 @@ class _HeldStatRAM(RAMVFS):
 
 
 @pytest.mark.asyncio
+async def test_an_open_file_names_the_mount_its_open_reached():
+    # A link retargeted while the open waits on its stat leaves the handle
+    # on the new target, so the device is the mount that file is on.
+    held = _HeldStatRAM()
+    with Workspace({"/a": held, "/b": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        await ws.vfs.write("/a/f", b"a")
+        await ws.vfs.write("/b/f", b"b")
+        await ws.shell("ln -s /a/f /a/link")
+        files = RuntimeFiles(
+            ws.vfs.dispatch,
+            asyncio.get_running_loop(),
+            PrefixResolver(lambda: ["/a/", "/b/"]),
+            files=ws.vfs,
+        )
+        gate: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        held.armed = gate
+        opening = asyncio.create_task(files.open("/a/link", parse_mode("r")))
+        await held.entered.wait()
+        await ws.shell("rm /a/link; ln -s /b/f /a/link")
+        gate.set_result(None)
+        fh = await opening
+        try:
+            assert await files.pread(fh, 0, 1) == b"b"
+            assert (await files.fstat(fh)).mount == "/b"
+        finally:
+            await files.close(fh)
+
+
+@pytest.mark.asyncio
 async def test_a_landing_goes_through_beside_a_cancelled_guest_call():
     # A run cancelled with a guest call still under way lands what it
     # wrote all the same; only that call stops.

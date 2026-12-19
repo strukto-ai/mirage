@@ -669,12 +669,12 @@ class RuntimeFiles:
             perm (int | None): the mode bits a create gives the file;
                 None takes the mount's default.
         """
-        # The links are followed first, so a cycle fails before a handle
-        # opens; the mount is asked once the open is done, so one added
-        # while it ran is the one the file is on.
-        name = self.walked(path)
+        # The mount is asked of the file the open reached, once it is
+        # done: a link retargeted or a mount added while it ran is what
+        # the handle is on.
         fh = await self._on_core(lambda core: core.open(path, mode, perm))
-        self._opened_on[fh] = self.mount_of(name)
+        held = None if self._core is None else self._core.handles.get(fh)
+        self._opened_on[fh] = self.mount_of(path if held is None else held.key)
         return fh
 
     async def pread(self, fh: int, offset: int, size: int) -> bytes:
