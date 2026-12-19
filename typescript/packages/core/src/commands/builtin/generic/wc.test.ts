@@ -413,8 +413,9 @@ const UNSIZED = new Map([
 ])
 
 // A mount whose stat knows no size and whose batch read answers stats alone,
-// so `wc -c` reads each file; a read yields a turn first, counting how many
-// run at once.
+// so `wc -c` reads each file; a read waits for the others to arrive, a bounded
+// number of loop turns so reads made one at a time still finish, counting how
+// many run at once.
 class UnsizedVFS extends BaseVFS {
   running = 0
   most = 0
@@ -440,7 +441,9 @@ class UnsizedVFS extends BaseVFS {
     this.running += 1
     this.most = Math.max(this.most, this.running)
     try {
-      await new Promise((resolve) => setTimeout(resolve, 0))
+      for (let turn = 0; turn < 200 && this.running < UNSIZED.size; turn++) {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      }
       const data = new TextEncoder().encode(UNSIZED.get(path.vfsPath) ?? '')
       return data.slice(offset, size === null ? undefined : offset + size)
     } finally {

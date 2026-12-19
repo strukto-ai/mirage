@@ -809,8 +809,9 @@ UNSIZED = {"a": b"x", "b": b"xx", "c": b"xxx"}
 
 class UnsizedVFS(BaseVFS):
     """A mount whose stat knows no size and whose batch read answers stats
-    alone, so ``wc -c`` reads each file; a read yields a turn first,
-    counting how many run at once."""
+    alone, so ``wc -c`` reads each file; a read waits for the others to
+    arrive, a bounded number of loop turns so reads made one at a time
+    still finish, counting how many run at once."""
 
     name = "unsized"
 
@@ -832,7 +833,10 @@ class UnsizedVFS(BaseVFS):
         self.running += 1
         self.most = max(self.most, self.running)
         try:
-            await asyncio.sleep(0)
+            for _ in range(200):
+                if self.running >= len(UNSIZED):
+                    break
+                await asyncio.sleep(0)
             return UNSIZED[path.vfs_path][offset:][:size]
         finally:
             self.running -= 1
