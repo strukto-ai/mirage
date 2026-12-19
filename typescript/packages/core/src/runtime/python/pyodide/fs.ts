@@ -12,28 +12,19 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { epochToIso } from '../../../../utils/dates.ts'
-import { FileStat, type SetAttrFields } from '../../../../types.ts'
-import {
-  BLKSIZE,
-  DIR_MODE,
-  FILE_MODE,
-  FLAGS,
-  LINK_MODE,
-  SEEK_CUR,
-  SEEK_END,
-  UMASK,
-} from './constants.ts'
+import { epochToIso } from '../../../utils/dates.ts'
+import { FileStat, type SetAttrFields } from '../../../types.ts'
+import { FLAGS, LINK_MODE, SEEK_CUR, SEEK_END, UMASK } from './constants.ts'
 import { errnoError } from './errors.ts'
-import { classify } from '../../../../errors/index.ts'
-import { isMissingPath } from '../../../../errors/fs.ts'
-import { entryName } from '../../../../utils/remnants.ts'
-import { S_IFCHR, S_IFMT } from '../../../../utils/stat_view.ts'
-import { openMode } from '../../../handles/mode.ts'
-import { posixStat } from '../../../stat.ts'
-import type { VFSEntry, VFSStat } from '../../../types.ts'
+import { classify } from '../../../errors/index.ts'
+import { entryName } from '../../../utils/remnants.ts'
+import { S_IFCHR } from '../../../utils/stat_view.ts'
+import { openMode } from '../../handles/mode.ts'
+import type { VFSEntry, VFSStat } from '../../types.ts'
 import type { MirageMutation, MutationJournal } from './journal.ts'
+import { dirNames, ownRow } from './list.ts'
 import { NodeTable } from './nodes.ts'
+import { deviceRow, fsAttr, isCharDevice, nodeMode, takeOwner } from './stat.ts'
 import type {
   ErrnoCodes,
   FlushFailure,
@@ -47,10 +38,6 @@ import type {
   StreamOps,
   SyncVFS,
 } from './types.ts'
-import { getLogger } from '../../../../utils/log.ts'
-
-const logger = getLogger('mirage.runtime.python.pyodide.fs.fs')
-
 // Emscripten's MEMFS makes these three at startup and its own stderr capture
 // reopens /dev/stderr when a run ends (`API.restore_stderr`). Mounting mirage's
 // /dev on top hid them, so that reopen raised ENOENT out of a filesystem
@@ -69,10 +56,6 @@ const STD_STREAM_RDEV: ReadonlyMap<string, number> = new Map([
 const NULL_RDEV = 0x103
 
 const EOF_ON_READ_RDEV: ReadonlySet<number> = new Set([NULL_RDEV, ...STD_STREAM_RDEV.values()])
-
-function isCharDevice(mode: number): boolean {
-  return (mode & S_IFMT) === S_IFCHR
-}
 
 /**
  * The metadata a `setattr` actually changes, or null when it changes
@@ -108,28 +91,6 @@ export function changedAttrs(node: FSNode, attr: SetAttr): SetAttrFields | null 
     fields.mtime = epochToIso(attr.mtime / 1000)
   }
   return Object.keys(fields).length === 0 ? null : fields
-}
-
-/**
- * A name a repeat listing found, classified by its own stat as the
- * first listing's file adapter classifies it, or left as the listing's row
- * when that stat fails, the way the file adapter degrades one.
- */
-function ownRow(sync: SyncVFS, path: string, entry: VFSEntry): VFSEntry | VFSStat {
-  if (entry.isDir) return entry
-  try {
-    return sync.stat(path)
-  } catch (error) {
-    if (!isMissingPath(error)) logger.warn?.(`mirage: cannot stat ${path}: ${String(error)}`)
-    return entry
-  }
-}
-
-/** The owner a mount's row reports, kept on the node `getattr` reads; the
- * owner and the group each on its own, since a chown may set either. */
-function takeOwner(node: FSNode, stat: VFSStat | VFSEntry): void {
-  if (typeof stat.uid === 'number') node.uid = stat.uid
-  if (typeof stat.gid === 'number') node.gid = stat.gid
 }
 
 /**
@@ -239,40 +200,14 @@ export class PyodideFs {
     // The core's row, so one path reports one inode whoever asks, what an
     // open handle wrote and has not landed counted and the policies
     // judging it as a stat of its path. A device is the tree's own.
-    let row: VFSStat = {
-      size: 0,
-      isDir: false,
-      mode: node.mode,
-      uid: node.uid ?? 0,
-      gid: node.gid ?? 0,
-      rdev: node.rdev,
-      atimeMs: node.atime,
-      mtimeMs: node.mtime,
-    }
-    if (!isCharDevice(node.mode)) {
-      const sync = this.sync
-      row = this.readThrough([], () =>
-        fh === undefined ? sync.stat(this.nodes.pathOf(node)) : sync.fstat(fh),
-      )
-      if (node.unclassified === true) this.classifyNode(node, row)
-      if (row.isDir) row = { ...row, size: BLKSIZE }
-    }
-    const posix = posixStat(row, path, '/')
-    return {
-      dev: posix.dev,
-      ino: posix.ino,
-      mode: posix.mode,
-      nlink: node.unlinked === true ? 0 : posix.nlink,
-      uid: posix.uid,
-      gid: posix.gid,
-      rdev: posix.rdev,
-      size: posix.size,
-      atime: new Date(posix.atimeMs),
-      mtime: new Date(posix.mtimeMs),
-      ctime: new Date(node.ctime),
-      blksize: posix.blksize,
-      blocks: posix.blocks,
-    }
+    if (isCharDevice(node.mode)) return fsAttr(deviceRow(node), node, path, '/')
+    const sync = this.sync
+    const row = this.readThrough([], () =>
+      fh === undefined ? sync.stat(this.nodes.pathOf(node)) : sync.fstat(fh),
+    )
+    if (node.unclassified === true) this.classifyNode(node, row)
+    const named = row.name ?? path
+    return fsAttr(row, node, named, this.mountOf(named) ?? '/')
   }
 
   private setattr(node: FSNode, attr: SetAttr): void {
@@ -468,7 +403,7 @@ export class PyodideFs {
       }
       node.listed = true
     })
-    return ['.', '..', ...this.nodes.childNames(node)]
+    return dirNames(this.nodes.childNames(node))
   }
 
   invalidate(): void {
@@ -525,8 +460,7 @@ export class PyodideFs {
     const target = stat.isLink
       ? this.sync.readlink(this.nodes.pathOf(parent) + '/' + name)
       : undefined
-    const mode = stat.isLink ? LINK_MODE : (stat.mode ?? (stat.isDir ? DIR_MODE : FILE_MODE))
-    const node = this.nodes.makeNode(parent, name, mode, stat.rdev ?? 0)
+    const node = this.nodes.makeNode(parent, name, nodeMode(stat), stat.rdev ?? 0)
     if ('source' in stat) node.source = stat.source
     if (stat.mtimeMs !== undefined) node.atime = node.mtime = node.ctime = stat.mtimeMs
     if (stat.atimeMs !== undefined) node.atime = stat.atimeMs

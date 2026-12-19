@@ -351,8 +351,8 @@ importers:
         specifier: ^10.1.4
         version: 10.2.1
       pyodide:
-        specifier: ^314.0.5
-        version: 314.0.5
+        specifier: ^314.0.8
+        version: 314.0.8
       redis:
         specifier: ^5.0.0
         version: 5.12.1(@opentelemetry/api@1.10.0)
@@ -810,8 +810,8 @@ importers:
         specifier: ^8.13.0
         version: 8.20.0
       pyodide:
-        specifier: ^314.0.5
-        version: 314.0.5
+        specifier: ^314.0.8
+        version: 314.0.8
       ssh2:
         specifier: ^1.16.0
         version: 1.17.0
@@ -6883,8 +6883,8 @@ packages:
   pure-rand@8.4.2:
     resolution: {integrity: sha512-vvuOGgcuPJAirlHvuQw1TrOiw7ptaIXXmIbNuiNOY6lNGJJH49PQ1Kj4nd783nPdQhQdicgOjVI2yI/9BD6/Ng==}
 
-  pyodide@314.0.5:
-    resolution: {integrity: sha512-Dl5rvbSMQP0hC3Yp61F+lr4o1vwrWZpapmJajt4KTlGWTeso7WLAp6HOIMC+26NeXjCCEF8dXw7FJ0nfQRTyPg==}
+  pyodide@314.0.8:
+    resolution: {integrity: sha512-74Wq1kXOC+CCEzAfxuRAO701nAcCMLjf8NrwvWpu8S41dVMXwXmLQ05dYB+F4e46AdnGo0oq7YHSVUpHsoarLQ==}
     engines: {node: '>=18.0.0'}
 
   qs@6.16.1:
@@ -14006,7 +14006,7 @@ snapshots:
 
   pure-rand@8.4.2: {}
 
-  pyodide@314.0.5:
+  pyodide@314.0.8:
     dependencies:
       '@types/emscripten': 1.41.5
       ws: 8.23.1

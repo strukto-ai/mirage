@@ -25,7 +25,15 @@ describe('posixStat', () => {
     )
     expect([st.nlink, st.blocks, st.blksize]).toEqual([1, 2, 4096])
     expect([st.atimeMs, st.mtimeMs, st.ctimeMs]).toEqual([5, 5, 5])
-    expect([st.ino, st.dev]).toEqual([ident('/data/f.txt'), ident('/data')])
+    expect([st.ino, st.dev]).toEqual([ident('/data/f.txt'), ident('/data/')])
+  })
+
+  it('names one device for a mount however its prefix is spelled', () => {
+    const row = { size: 1, isDir: false, mode: 0o100644 }
+    const devices = new Set(
+      ['/data', '/data/', 'data'].map((prefix) => posixStat(row, '/data/f.txt', prefix).dev),
+    )
+    expect([...devices]).toEqual([ident('/data/')])
   })
 
   it('takes the fallback for an owner and access time the row lacks', () => {

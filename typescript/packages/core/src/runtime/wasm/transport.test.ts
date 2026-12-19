@@ -15,7 +15,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { serviceWorker } from '../../../tests/runtime/python/pyodide/fixtures/service_worker.ts'
 import { enoent } from '../../errors/fs.ts'
-import type { VfsRequest } from '../python/pyodide/worker/types.ts'
+import type { VfsRequest } from '../python/pyodide/types.ts'
 import {
   answerOverBridge,
   bridged,
@@ -74,10 +74,12 @@ async function bridgedCall(operation: () => Promise<unknown>): Promise<unknown> 
   const posted: VfsRequest[] = []
   const value = requestOverBridge(
     (message) => posted.push(message),
-    { op: 'stat' as const, path: '/a' },
+    { op: 'files' as const, path: '/a', method: 'stat' as const, args: ['/a'] },
     PAGE,
   )
-  expect(posted).toEqual([{ op: 'stat', path: '/a', kind: 'vfs', id: ID }])
+  expect(posted).toEqual([
+    { op: 'files', path: '/a', method: 'stat', args: ['/a'], kind: 'vfs', id: ID },
+  ])
   return value
 }
 
@@ -109,7 +111,8 @@ describe('the service worker bridge', () => {
       xhrAnswering({ status: 404, body: new ArrayBuffer(0), format: null }),
     )
     vi.spyOn(crypto, 'randomUUID').mockReturnValue(ID)
-    expect(() => requestOverBridge(() => undefined, { op: 'stat', path: '/a' }, PAGE)).toThrow(
+    const stat = { op: 'files' as const, path: '/a', method: 'stat' as const, args: ['/a'] }
+    expect(() => requestOverBridge(() => undefined, stat, PAGE)).toThrow(
       "the guest worker's file bridge answered 404",
     )
   })

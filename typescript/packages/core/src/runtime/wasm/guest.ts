@@ -15,7 +15,7 @@
 import type { OpenMode } from '../handles/mode.ts'
 import type { VFSStat } from '../types.ts'
 import type { GuestCall } from './execution.ts'
-import type { GuestFile, GuestView } from './fs.ts'
+import type { GuestFile, GuestFiles } from './fs.ts'
 
 /** What carries a guest's calls to its host: a worker's blocking bridge. */
 export type GuestCaller = (request: GuestCall) => unknown
@@ -51,35 +51,36 @@ function guestFile(
 }
 
 /**
- * The run's view as its guest sees it, each call made through `call`, which
+ * The run's files as its guest reaches them, each call made through `call`, which
  * blocks on the worker's bridge for the answer.
  *
  * @param call - carries one call to the host.
  */
-export function guestView(call: GuestCaller): GuestView {
-  const viewCall = (method: string, ...args: unknown[]): unknown =>
-    call({ op: 'view', method, args })
+export function guestFiles(call: GuestCaller): GuestFiles {
+  const filesCall = (method: string, ...args: unknown[]): unknown =>
+    call({ op: 'files', method, args })
   return {
-    stat: (path) => viewCall('stat', path) as VFSStat,
-    lstat: (path) => viewCall('lstat', path) as VFSStat,
+    prefixes: () => filesCall('prefixes') as string[],
+    stat: (path) => filesCall('stat', path) as VFSStat,
+    lstat: (path) => filesCall('lstat', path) as VFSStat,
     statOrNull: (path, nofollow = false) =>
-      viewCall('statOrNull', path, nofollow) as VFSStat | null,
+      filesCall('statOrNull', path, nofollow) as VFSStat | null,
     open: (path, mode) => {
-      const { id, opened, inode } = viewCall('open', path, mode) as {
+      const { id, opened, inode } = filesCall('open', path, mode) as {
         id: number
         opened: string
         inode: string
       }
       return guestFile(call, id, mode, opened, inode)
     },
-    unlink: (path) => viewCall('unlink', path),
-    mkdir: (path) => viewCall('mkdir', path),
-    rmdir: (path) => viewCall('rmdir', path),
-    rename: (src, dst) => viewCall('rename', src, dst),
-    symlink: (path, target) => viewCall('symlink', path, target),
-    walked: (path, follow = true) => viewCall('walked', path, follow) as string,
-    readlink: (path) => viewCall('readlink', path) as string,
-    setattr: (path, atime, mtime, nofollow) => viewCall('setattr', path, atime, mtime, nofollow),
-    readdir: (path) => viewCall('readdir', path) as [string, number][],
+    unlink: (path) => filesCall('unlink', path),
+    mkdir: (path) => filesCall('mkdir', path),
+    rmdir: (path) => filesCall('rmdir', path),
+    rename: (src, dst) => filesCall('rename', src, dst),
+    symlink: (path, target) => filesCall('symlink', path, target),
+    walked: (path, follow = true) => filesCall('walked', path, follow) as string,
+    readlink: (path) => filesCall('readlink', path) as string,
+    setattr: (path, atime, mtime, nofollow) => filesCall('setattr', path, atime, mtime, nofollow),
+    readdir: (path) => filesCall('readdir', path) as [string, number][],
   }
 }

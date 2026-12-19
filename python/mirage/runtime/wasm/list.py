@@ -13,6 +13,26 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import struct
+from collections.abc import Iterable
+
+from mirage.runtime.types import VFSEntry
+from mirage.runtime.wasm.stat import filetype_of
+from mirage.utils.remnants import entry_name
+
+
+def typed_names(entries: Iterable[VFSEntry]) -> list[tuple[str, int]]:
+    """A listing as the (name, preview1 filetype) pairs fd_readdir packs,
+    one per name, sorted.
+
+    Args:
+        entries (Iterable[VFSEntry]): the mount's rows for the directory.
+    """
+    out: dict[str, int] = {}
+    for entry in entries:
+        base = entry_name(entry.path)
+        if base:
+            out[base] = filetype_of(entry)
+    return sorted(out.items())
 
 
 def pack_dirent(index: int, name: bytes, filetype: int) -> bytes:

@@ -23,28 +23,23 @@ from mirage.runtime.handles.mode import OpenMode
 from mirage.runtime.types import VFSEntry, VFSStat
 from mirage.runtime.wasm.build import BuildDir
 from mirage.runtime.wasm.constants import READONLY_HINT
-from mirage.runtime.wasm.stat import filetype_of
+from mirage.runtime.wasm.list import typed_names
 from mirage.utils.path import owner_prefix
-from mirage.utils.remnants import entry_name
 
 
-class WasmView:
-    """The filesystem a wasm guest sees, over two sources.
+class WasiFiles:
+    """`RuntimeFiles` as a WASI guest reaches it: blocking, and beside the
+    interpreter's own files.
 
-    Routing is the wasm tier's own problem: a guest here is a whole
-    interpreter, so its own build directory has to stay visible beside
-    the workspace mounts. A mount prefix always wins, anything else
-    falls to the build, and a path neither side holds is ENOENT.
-
-    A host function cannot await, so each call here blocks its thread
-    until the workspace's op is done (``RuntimeFiles.wait``).
-
-    Its second job is shape. `RuntimeFiles` answers in virtual paths
-    and one `VFSStat` per path; preview1 asks in `(name, filetype)`
-    pairs and errno, and its filestat record has no mode field at all,
-    so the type bits are read out of the mode and the rest is dropped.
-    Translating between them is why quickjs still builds one of these
-    even with no build directory to route to.
+    `WasiFs` calls these as `MontyFs` calls `RuntimeFiles`, by the same
+    op names, with the rule every guest file adapter keeps: structure is
+    open, content goes only through the runtime's view
+    (``RuntimeFiles.serves``). Two things set a WASI guest apart. A host
+    function cannot await, so each call blocks its thread until the
+    workspace's op is done (``RuntimeFiles.wait``). And a guest here is
+    a whole interpreter, so its build directory stays visible beside the
+    workspace mounts: a mount prefix always wins, anything else falls to
+    the build, and a path neither side holds is ENOENT.
 
     Args:
         host_root (str | None): the interpreter build directory, served
@@ -70,6 +65,11 @@ class WasmView:
         """Cancel the workspace operations owned by this guest."""
         if self._files is not None:
             await self._files.abort()
+
+    def prefixes(self) -> list[str]:
+        """The workspace's mount prefixes, longest first, `/` included;
+        none with no workspace attached."""
+        return [] if self._files is None else self._files.prefixes()
 
     def _prefixes(self) -> list[str]:
         """Non-root prefixes own their complete subtree; a root mount takes
@@ -427,13 +427,8 @@ class WasmView:
         return build.readdir(path)
 
     def _readdir_files(self, path: str) -> list[tuple[str, int]]:
-        entries: dict[str, int] = {}
         files = self._require_files()
-        for entry in files.wait(files.readdir(path)):
-            base = entry_name(entry.path)
-            if base:
-                entries[base] = filetype_of(entry)
-        return sorted(entries.items())
+        return typed_names(files.wait(files.readdir(path)))
 
     def _readdir_root(self) -> list[tuple[str, int]]:
         """Merge the build directory's root listing with the file API's.

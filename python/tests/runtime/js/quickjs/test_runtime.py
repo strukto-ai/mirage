@@ -30,7 +30,7 @@ from mirage.runtime.js.quickjs.execution import module_source
 from mirage.runtime.js.quickjs.functions import functions_preamble
 from mirage.runtime.js.quickjs.node import node_preamble
 from mirage.runtime.types import CommandRuntime, Program, RunAnswer, RunResult
-from mirage.runtime.wasm import WasmView
+from mirage.runtime.wasm import WasiFiles
 from mirage.types import JsonValue, PathSpec
 from mirage.vfs.ram import RAMVFS
 
@@ -198,7 +198,7 @@ async def test_version_commands_report_the_quickjs_engine():
             argv=["qjs", "--version"],
             stdin=None,
             env=[],
-            fs=WasmView(),
+            fs=WasiFiles(),
             output=output,
             errors=errors,
         )

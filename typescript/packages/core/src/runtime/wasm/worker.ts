@@ -14,7 +14,7 @@
 
 import type { GuestCall, GuestReply, GuestRun } from './execution.ts'
 import { GuestExit, WasiFs, wasiImports } from './fs.ts'
-import { guestView } from './guest.ts'
+import { guestFiles } from './guest.ts'
 import { failureText, requestOverBridge, requestSync } from './transport.ts'
 
 // The worker a wasm guest runs on: the module runs here, blocking this
@@ -38,12 +38,12 @@ const call = (request: GuestCall): unknown =>
   (bridge === undefined ? requestSync(post, request) : requestOverBridge(post, request, bridge)) ??
   null
 
-const view = guestView(call)
+const files = guestFiles(call)
 
 async function run(request: GuestRun): Promise<void> {
   bridge = request.bridge
   const wasi = new WasiFs(
-    view,
+    files,
     request.piped ? (size) => call({ op: 'stdin', args: [size] }) as Uint8Array : null,
     (fd, bytes) => call({ op: 'output', args: [fd, bytes] }) as boolean,
     (ms) => call({ op: 'sleep', args: [ms] }) as boolean,

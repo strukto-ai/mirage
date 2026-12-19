@@ -19,8 +19,6 @@
    "generated": "core/src/generated holds build artifacts its scripts embed (the mirage-rs wasm module, quickjs, pyodide and its workers), not source modules.",
    "cli/bin": "An npm package declares its executable as a real file under bin/; python declares console_scripts in pyproject.toml instead.",
    "server/bin": "Same npm bin convention as cli/bin.",
-   "runtime/python/pyodide/worker": "Pyodide worker transport for synchronous WASM filesystem callbacks. Python bridges WASI from a native thread and has no JavaScript worker transport.",
-   "runtime/python/pyodide/fs": "The Emscripten filesystem adapter for Pyodide. Python uses the shared WASI host or native filesystem integration instead.",
    "agents/pi": "Ecosystem split: pi is an npm-only coding agent.",
    "agents/pi_durable": "Ecosystem split: Pi Durable is an npm-only agent runtime.",
    "agents/pi_durable/remote": "Ecosystem split: Pi Durable is an npm-only agent runtime, and this is its entry for a workspace a Mirage server holds, which keeps the in-process workspace out of a Worker's bundle.",

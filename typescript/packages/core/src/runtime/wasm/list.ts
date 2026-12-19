@@ -12,6 +12,25 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { VFSEntry } from '../types.ts'
+import { entryName } from '../../utils/remnants.ts'
+import { filetypeOf } from './stat.ts'
+
+/**
+ * A listing as the `[name, preview1 filetype]` pairs fd_readdir packs, one
+ * per name, sorted.
+ *
+ * @param entries - the mount's rows for the directory.
+ */
+export function typedNames(entries: Iterable<VFSEntry>): [string, number][] {
+  const out = new Map<string, number>()
+  for (const entry of entries) {
+    const base = entryName(entry.path)
+    if (base !== '') out.set(base, filetypeOf(entry))
+  }
+  return [...out].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+}
+
 /**
  * Encode one fd_readdir entry; d_next and d_ino are the entry's index + 1.
  *

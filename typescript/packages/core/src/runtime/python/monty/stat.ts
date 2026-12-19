@@ -12,7 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { DIR_SIZE, S_IFDIR, S_IFMT, S_IFREG } from '../../../utils/stat_view.ts'
+import { S_IFDIR, S_IFMT, S_IFREG } from '../../../utils/stat_view.ts'
+import { posixStat } from '../../stat.ts'
 import type { VFSStat } from '../../types.ts'
 import type { MontyFsBits } from './loader.ts'
 
@@ -47,36 +48,30 @@ export function isDirRow(st: VFSStat): boolean {
 
 /**
  * One mount row as the guest's stat fields, spelled the way CPython
- * spells them because the guest reads them by those names.
- *
- * The numbers are monty's own `StatResult.file_stat` / `dir_stat`
- * rules, replicated rather than imported because the JS package
- * exports no `StatResult`: the type bits come from the row, the
- * permission bits from its mode, and a directory reports 4096 bytes
- * and two links whatever the backend said, a file one link. Keeping
- * the two hosts on one rule is the whole point —
- * `python/mirage/runtime/python/monty/stat.py` reaches the same
- * numbers by calling the constructors.
+ * spells them because the guest reads them by those names, from the
+ * stat every runtime shares (`posixStat`), so an inode, a device, a
+ * link count or an owner is the same number on every runtime. An
+ * unknown modification time reads as epoch zero rather than the host
+ * clock. Mirrors `python/mirage/runtime/python/monty/stat.py`.
  *
  * Args:
  *   st: the mount's row for the path.
+ *   path: the path, which names the inode when the row names none.
+ *   prefix: the owning mount's prefix, which names the device.
  */
-export function statFields(st: VFSStat) {
-  const type = fileType(st)
-  // Seconds, as CPython reports them; an unknown stamp is 0 rather
-  // than the host clock.
-  const stamp = (st.mtimeMs ?? 0) / 1000
+export function statFields(st: VFSStat, path: string, prefix: string) {
+  const posix = posixStat(st, path, prefix)
   return {
-    st_mode: type | (st.mode & 0o7777),
-    st_ino: 0,
-    st_dev: 0,
-    st_nlink: type === S_IFDIR ? 2 : 1,
-    st_uid: 0,
-    st_gid: 0,
-    st_size: type === S_IFDIR ? DIR_SIZE : st.size,
-    st_atime: stamp,
-    st_mtime: stamp,
-    st_ctime: stamp,
+    st_mode: fileType(st) | (posix.mode & 0o7777),
+    st_ino: posix.ino,
+    st_dev: posix.dev,
+    st_nlink: posix.nlink,
+    st_uid: posix.uid,
+    st_gid: posix.gid,
+    st_size: posix.size,
+    st_atime: posix.atimeMs / 1000,
+    st_mtime: posix.mtimeMs / 1000,
+    st_ctime: posix.ctimeMs / 1000,
   }
 }
 
@@ -98,7 +93,12 @@ export function statFields(st: VFSStat) {
  * Args:
  *   bits: the loaded engine's pieces.
  *   st: the mount's row for the path.
+ *   path: the path, which names the inode.
+ *   prefix: the owning mount's prefix, which names the device.
  */
-export function statResult(bits: MontyFsBits, st: VFSStat): object {
-  return new bits.ClassInstance(statFields(st), { name: 'stat_result', eagerAttrs: 'all' })
+export function statResult(bits: MontyFsBits, st: VFSStat, path: string, prefix: string): object {
+  return new bits.ClassInstance(statFields(st, path, prefix), {
+    name: 'stat_result',
+    eagerAttrs: 'all',
+  })
 }

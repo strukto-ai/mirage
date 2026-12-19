@@ -231,9 +231,10 @@ class MontyFs(AbstractOS):
             path (PurePosixPath): the guest path to stat.
         """
         row = await self._row(path)
-        if row is None:
+        if row is None or self._files is None:
             raise guest_error(FsCondition.ENOENT, str(path))
-        return stat_result(row)
+        name = row.name or str(path)
+        return stat_result(row, name, self._files.mount_of(name) or "/")
 
     async def path_iterdir(self, path: PurePosixPath) -> list[PurePosixPath]:
         files = self._structure(path)

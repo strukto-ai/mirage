@@ -87,9 +87,8 @@ it('rings the carrier again while a sent signal or a hold waits to be taken', as
 it('cancels a VFS wait after Pyodide has consumed the interrupt cell', () => {
   const cells = new Int32Array(new SharedArrayBuffer(16))
   Atomics.store(cells, 1, 1)
-  expect(() => requestSync(() => undefined, { op: 'stat', path: '/data/hang' }, cells)).toThrow(
-    'interrupted',
-  )
+  const stat = { op: 'files', path: '/data/hang', method: 'stat', args: ['/data/hang'] }
+  expect(() => requestSync(() => undefined, stat, cells)).toThrow('interrupted')
 })
 
 it('keeps signals above 32 apart from those below', () => {

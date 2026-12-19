@@ -12,7 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { FsCondition } from '../../../errors/index.ts'
 import { failureText } from '../../wasm/transport.ts'
+import type { ErrnoCodes, FSHost } from './types.ts'
 
 export class PyodideUnavailableError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
@@ -53,4 +55,49 @@ export class PyodideMemoryError extends Error {
     super(`MemoryError: the run passed max_memory (${limit})`)
     this.name = 'PyodideMemoryError'
   }
+}
+
+// Condition -> the name the interpreter's own errno table knows it by.
+// Identity except for mirage's own conditions: the interpreter calls
+// "attribute not set" ENODATA and a lost conditional write ESTALE.
+const CONDITION_KEY: Record<FsCondition, keyof ErrnoCodes> = {
+  EBADF: 'EBADF',
+  ENOENT: 'ENOENT',
+  ENOTDIR: 'ENOTDIR',
+  EISDIR: 'EISDIR',
+  EEXIST: 'EEXIST',
+  EACCES: 'EACCES',
+  EPERM: 'EPERM',
+  ENOTEMPTY: 'ENOTEMPTY',
+  EXDEV: 'EXDEV',
+  ENOTSUP: 'ENOTSUP',
+  ELOOP: 'ELOOP',
+  EINVAL: 'EINVAL',
+  EIO: 'EIO',
+  EBUSY: 'EBUSY',
+  EROFS: 'EROFS',
+  EFBIG: 'EFBIG',
+  EDQUOT: 'EDQUOT',
+  EPIPE: 'EPIPE',
+  ENXIO: 'ENXIO',
+  NO_XATTR: 'ENODATA',
+  STALE_WRITE: 'ESTALE',
+}
+
+/**
+ * Build the error a guest syscall should fail with.
+ *
+ * Both halves come from the running interpreter: the constructor so the
+ * kernel recognizes it as an errno rather than a crash, and the number
+ * so it is musl's and not a literal that happens to be right on Linux.
+ * A name this build's table does not define answers EIO rather than
+ * ErrnoError(undefined).
+ *
+ * Args:
+ *   host: the Emscripten FS namespace supplying `ErrnoError`.
+ *   codes: that interpreter's errno table (`pyodide.ERRNO_CODES`).
+ *   code: name of the condition to report.
+ */
+export function errnoError(host: FSHost, codes: ErrnoCodes, code: FsCondition): Error {
+  return new host.ErrnoError(codes[CONDITION_KEY[code]] ?? codes.EIO)
 }

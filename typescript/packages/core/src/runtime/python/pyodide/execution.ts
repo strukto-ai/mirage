@@ -15,7 +15,7 @@
 import source from '../../../generated/pyodide.ts'
 import type { FlagValue } from '../../../commands/spec/types.ts'
 import type { PyodideInterface } from './loader.ts'
-import type { XattrOp } from './fs/types.ts'
+import type { XattrOp } from './types.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { type GuestSignals, guestSignals } from './interrupt.ts'
 

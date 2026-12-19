@@ -1349,7 +1349,7 @@
     "CALLS": "The preview1 names wasiImports serves, the twin of _spec's keys.",
     "GuestExit": "Unwinds _start for proc_exit or a stop met in a host call, which Python's TERMINATION_SHIM does by trapping.",
     "GuestFile": "An open file of the host's, answered across the bridge; Python's WasiFs holds the Descriptor itself.",
-    "GuestView": "The run's WasmView, answered across the bridge; Python's WasiFs holds the view itself.",
+    "GuestFiles": "The run's WasiFiles, answered across the bridge; Python's WasiFs holds them itself.",
     "clockNs": "Reads the clocks preview1 asks for in nanoseconds; Python's time module answers in them (time.time_ns, monotonic_ns).",
     "wasiImports": "The import table for WebAssembly.instantiate, the twin of install_wasi_fs.",
     "failed": "Maps a failed import to its errno, passing GuestExit through, which _call_guarded does in Python."

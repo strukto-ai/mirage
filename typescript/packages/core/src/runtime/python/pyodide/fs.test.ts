@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { loadPyodideRuntime, type PyodideInterface } from '../loader.ts'
-import { PrefixResolver } from '../../../resolver.ts'
-import { RuntimeFiles } from '../../../files.ts'
+import { loadPyodideRuntime, type PyodideInterface } from './loader.ts'
+import { PrefixResolver } from '../../resolver.ts'
+import { RuntimeFiles } from '../../files.ts'
 import {
   applyMutation,
   createJournal,
@@ -23,12 +23,12 @@ import {
   type MutationJournal,
 } from './journal.ts'
 import { changedAttrs, PyodideFs } from './fs.ts'
-import type { BridgeDispatchFn, VFSEntry, VFSStat } from '../../../types.ts'
+import type { BridgeDispatchFn, VFSEntry, VFSStat } from '../../types.ts'
 import { DIR_MODE, FILE_MODE } from './constants.ts'
 import type { FSNode, SyncVFS } from './types.ts'
-import { ContentType, FileStat, FileType, type SetAttrFields } from '../../../../types.ts'
-import { overlaid } from '../../../handles/file_handle.ts'
-import type { OpenMode } from '../../../handles/mode.ts'
+import { ContentType, FileStat, FileType, type SetAttrFields } from '../../../types.ts'
+import { overlaid } from '../../handles/file_handle.ts'
+import type { OpenMode } from '../../handles/mode.ts'
 
 const enc = new TextEncoder()
 

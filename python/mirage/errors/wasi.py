@@ -67,7 +67,7 @@ def errno_for(exc: BaseException) -> int:
     class to tell apart, answers EIO for both.
 
     Args:
-        exc (BaseException): exception raised by a WasmView operation.
+        exc (BaseException): exception raised by a WasiFiles operation.
     """
     condition = classify(exc)
     if condition is not None:

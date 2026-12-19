@@ -1,5 +1,5 @@
 import { runInNewContext } from 'node:vm'
-import { SCRIPT } from '../../../../../src/runtime/python/pyodide/worker/service_worker.ts'
+import { SCRIPT } from '../../../../../src/runtime/python/pyodide/service_worker.ts'
 
 type Listener = (event: unknown) => void
 

@@ -13,8 +13,10 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from dataclasses import dataclass
+from stat import S_IFMT, S_ISDIR
 
 from mirage.runtime.types import VFSStat
+from mirage.utils.path import norm_dir
 from mirage.utils.stat_view import BLKSIZE, BLOCK_UNIT, ident
 
 
@@ -32,7 +34,9 @@ class PosixStat:
         ino (int): the path's id.
         dev (int): the owning mount's id.
         nlink (int): the row's link count, else 2 for a directory, its
-            parent's entry and its own .; 1 for anything else.
+            parent's entry and its own .; 1 for anything else. The
+            mode's type bits say which it is, the row's directory flag
+            only when the mode carries none.
         uid (int): the owner the row reports, else the fallback.
         gid (int): the group, read the same way.
         rdev (int): a device's numbers, 0 for anything else.
@@ -76,18 +80,20 @@ def posix_stat(
         row (VFSStat): the mount's row for the path.
         path (str): the path, which names the inode when the row names
             none of its own.
-        prefix (str): the owning mount's prefix, which names the device.
+        prefix (str): the owning mount's prefix, which names the device
+            whichever way it is spelled (``/data`` or ``/data/``).
         uid (int): the owner a row without one reports: a host
             process's own, 0 in a sandbox.
         gid (int): the group, read the same way.
         unknown_ns (int): what an unknown modification time reads as.
     """
     mtime = unknown_ns if row.mtime_ns is None else row.mtime_ns
+    directory = S_ISDIR(row.mode) if S_IFMT(row.mode) else row.is_dir
     return PosixStat(
         mode=row.mode,
         ino=ident(row.name or path),
-        dev=ident(prefix),
-        nlink=row.nlink if row.nlink is not None else 2 if row.is_dir else 1,
+        dev=ident(norm_dir(prefix)),
+        nlink=row.nlink if row.nlink is not None else 2 if directory else 1,
         uid=uid if row.uid is None else row.uid,
         gid=gid if row.gid is None else row.gid,
         rdev=row.rdev,

@@ -12,7 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { BLKSIZE, BLOCK_UNIT, ident } from '../utils/stat_view.ts'
+import { normDir } from '../utils/path.ts'
+import { BLKSIZE, BLOCK_UNIT, S_IFDIR, S_IFMT, ident } from '../utils/stat_view.ts'
 import type { VFSStat } from './types.ts'
 
 /**
@@ -20,7 +21,9 @@ import type { VFSStat } from './types.ts'
  * every runtime that answers a guest's stat (the host entry points,
  * QuickJS) reads and spells in its own shape, so a link count, an owner,
  * a block count or an inode is the same number whichever one is asked.
- * `nlink` is the row's count, else 2 for a directory and 1 otherwise;
+ * `nlink` is the row's count, else 2 for a directory and 1 otherwise, the
+ * mode's type bits saying which it is (the row's `isDir` only when the
+ * mode carries none);
  * `blocks` the row's, else its bytes in 512-byte units. The access time is the
  * modification time when the row has none, and the change time always
  * is. Mirrors Python's `runtime/stat.PosixStat`.
@@ -45,8 +48,9 @@ export interface PosixStat {
  * The POSIX stat a runtime reports for one mount row. `uid` and `gid`
  * are what a row without an owner reports (a host process's own, 0 in a
  * sandbox), and `unknownMs` what an unknown modification time reads as.
- * `path` names the inode when the row names none of its own. Mirrors
- * Python's `posix_stat`.
+ * `path` names the inode when the row names none of its own, and
+ * `prefix` the device whichever way it is spelled (`/data` or `/data/`).
+ * Mirrors Python's `posix_stat`.
  */
 export function posixStat(
   row: VFSStat,
@@ -55,11 +59,13 @@ export function posixStat(
   fallback: { uid?: number; gid?: number; unknownMs?: number } = {},
 ): PosixStat {
   const mtime = row.mtimeMs ?? fallback.unknownMs ?? 0
+  const type = row.mode & S_IFMT
+  const directory = type !== 0 ? type === S_IFDIR : row.isDir
   return {
     mode: row.mode,
     ino: ident(row.name ?? path),
-    dev: ident(prefix),
-    nlink: row.nlink ?? (row.isDir ? 2 : 1),
+    dev: ident(normDir(prefix)),
+    nlink: row.nlink ?? (directory ? 2 : 1),
     uid: row.uid ?? fallback.uid ?? 0,
     gid: row.gid ?? fallback.gid ?? 0,
     rdev: row.rdev ?? 0,

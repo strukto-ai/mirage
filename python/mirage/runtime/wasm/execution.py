@@ -27,9 +27,9 @@ from mirage.concurrency.limiter import settle
 from mirage.io.async_line_iterator import AsyncLineIterator
 from mirage.io.types import ByteSource
 from mirage.runtime.types import OutputFn
+from mirage.runtime.wasm.files import WasiFiles
 from mirage.runtime.wasm.fs import WasiFs, install_wasi_fs
 from mirage.runtime.wasm.loader import engine_config, wasmtime
-from mirage.runtime.wasm.view import WasmView
 from mirage.shell.constants import INTERRUPTED_STATUS
 
 logger = logging.getLogger(__name__)
@@ -85,9 +85,9 @@ class WasmExecution:
     epoch bump from reaching concurrent runs.
 
     Filesystem imports are intercepted: every fd_*/path_* call the guest
-    makes lands in WasiFs host functions backed by the caller's WasmView
-    router, so the run sees exactly what the router serves (interpreter
-    build read-only, workspace mounts through dispatch) — no host
+    makes lands in WasiFs host functions backed by the caller's
+    WasiFiles, so the run sees exactly what those serve (interpreter
+    build read-only, workspace mounts through dispatch): no host
     filesystem, no network, only the passed environment.
 
     Args:
@@ -218,7 +218,7 @@ class WasmExecution:
         argv: list[str],
         stdin: ByteSource | None,
         env: list[tuple[str, str]],
-        fs: WasmView,
+        fs: WasiFiles,
         output: OutputFn,
         errors: OutputFn,
         max_memory: int | None = None,
@@ -237,7 +237,7 @@ class WasmExecution:
             stdin (ByteSource | None): the run's stdin, which the guest
                 takes as it reads it, as from a pipe.
             env (list[tuple[str, str]]): environment as (name, value) pairs.
-            fs (WasmView): path router serving the run's filesystem.
+            fs (WasiFiles): the files the run's guest reaches.
             output (OutputFn): receives stdout as the guest writes it.
             errors (OutputFn): the same for stderr.
             max_memory (int | None): the linear memory this run may grow
@@ -359,7 +359,7 @@ class WasmExecution:
         argv: list[str],
         stdin: Callable[[int], bytes] | None,
         env: list[tuple[str, str]],
-        fs: WasmView,
+        fs: WasiFiles,
         canceled: threading.Event,
         output: Callable[[bytes], None],
         errors: Callable[[bytes], None],

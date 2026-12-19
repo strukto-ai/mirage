@@ -12,30 +12,30 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { noWorker, PyodideMemoryError, PyodideUnavailableError } from '../errors.ts'
-import { watchMemory } from '../watchdog.ts'
-import { memoryLimit } from '../../../config.ts'
-import { classify } from '../../../../errors/classify.ts'
-import { CommandTimeoutError } from '../../../../errors/types.ts'
-import type { Context } from '../../../../commands/config.ts'
-import { currentCaller, bindCaller } from '../../../../context/session_context.ts'
-import type { RunResult } from '../../../types.ts'
-import type { RuntimeFiles } from '../../../files.ts'
-import { READ } from '../../../handles/mode.ts'
-import { applyMutation } from '../fs/journal.ts'
-import type { FlushFailure } from '../fs/types.ts'
-import { compiledModule } from '../../../../rs/stream.ts'
+import { noWorker, PyodideMemoryError, PyodideUnavailableError } from './errors.ts'
+import { watchMemory } from './watchdog.ts'
+import { memoryLimit } from '../../config.ts'
+import { classify } from '../../../errors/classify.ts'
+import { CommandTimeoutError } from '../../../errors/types.ts'
+import type { Context } from '../../../commands/config.ts'
+import { currentCaller, bindCaller } from '../../../context/session_context.ts'
+import type { BridgeDispatchFn, RunResult } from '../../types.ts'
+import type { RuntimeFiles } from '../../files.ts'
+import { type OpenMode, READ } from '../../handles/mode.ts'
+import { applyMutation } from './journal.ts'
+import type { FilesMethod, FlushFailure } from './types.ts'
+import { compiledModule } from '../../../rs/stream.ts'
 import {
   answerOverBridge,
   failureText,
   respond,
   serviceWorkerBridge,
-} from '../../../wasm/transport.ts'
-import { STOP_GRACE_SECONDS, STOP_POLL_SECONDS, stopSignal } from '../../../../machine/constants.ts'
-import { SIGKILL } from '../../../../shell/constants.ts'
+} from '../../wasm/transport.ts'
+import { STOP_GRACE_SECONDS, STOP_POLL_SECONDS, stopSignal } from '../../../machine/constants.ts'
+import { SIGKILL } from '../../../shell/constants.ts'
 import { GuestProcessTable } from './process.ts'
-import { clearSignals, endedOn, holdGuest, INTERRUPT_BYTES, sendSignal } from '../interrupt.ts'
-import { mergeSignals, stopSignal as namedBy } from '../../../../utils/abort.ts'
+import { clearSignals, endedOn, holdGuest, INTERRUPT_BYTES, sendSignal } from './interrupt.ts'
+import { mergeSignals, stopSignal as namedBy } from '../../../utils/abort.ts'
 import type {
   ExecuteRequest,
   HostStdio,
@@ -44,9 +44,9 @@ import type {
   WorkerPort,
   WorkerResult,
 } from './types.ts'
-import { getLogger } from '../../../../utils/log.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-const logger = getLogger('mirage.runtime.python.pyodide.worker.client')
+const logger = getLogger('mirage.runtime.python.pyodide.client')
 
 async function createPort(): Promise<WorkerPort | null> {
   const node = (globalThis as { process?: { versions?: { node?: string } } }).process?.versions
@@ -55,7 +55,7 @@ async function createPort(): Promise<WorkerPort | null> {
     if (typeof SharedArrayBuffer === 'undefined') return null
     const { Worker } = await import('node:worker_threads')
     const url = new URL(
-      import.meta.url.endsWith('.ts') ? './entry.ts' : './entry.js',
+      import.meta.url.endsWith('.ts') ? './worker.ts' : './worker.js',
       import.meta.url,
     )
     const worker = new Worker(url, {
@@ -460,31 +460,11 @@ export class PyodideWorkerClient {
         // first, as a child would read it from the page cache.
         for (const open of handles) await files.fsync(open)
         return processes.call(request.payload ?? '{}')
-      case 'open': {
-        const opened = await files.open(request.path, request.mode ?? READ)
-        handles.add(opened)
-        return opened
-      }
-      case 'pread':
-        return files.pread(fh, request.offset ?? 0, request.size ?? 0)
-      case 'pwrite':
-        return files.pwrite(fh, request.offset ?? 0, request.bytes ?? new Uint8Array())
-      case 'fstat':
-        return files.fstat(fh)
-      case 'ftruncate':
-        return files.ftruncate(fh, request.size ?? 0)
-      case 'close':
-        handles.delete(fh)
-        return files.close(fh)
-      case 'stat':
-        return files.stat(request.path, true)
-      case 'readdir':
-        return files.readdir(request.path, request.classify ?? true)
-      case 'readlink':
-        return files.readlink(request.path)
+      case 'files':
+        return this.filesCall(files, handles, request.method, request.args ?? [])
       case 'dispatch': {
         if (request.args === undefined) throw new Error('missing bridge arguments')
-        return files.bridge(...request.args)
+        return files.bridge(...(request.args as Parameters<BridgeDispatchFn>))
       }
       case 'flush': {
         const mutations = request.mutations ?? []
@@ -503,5 +483,49 @@ export class PyodideWorkerClient {
         return undefined
       }
     }
+  }
+
+  /**
+   * One `RuntimeFiles` op the worker called by its own name, with its own
+   * arguments; an open handle is kept so a child process sees what it wrote.
+   *
+   * @param files the run's files.
+   * @param handles the core handles the worker holds open.
+   * @param method the op.
+   * @param args its arguments.
+   */
+  private filesCall(
+    files: RuntimeFiles,
+    handles: Set<number>,
+    method: FilesMethod | undefined,
+    args: unknown[],
+  ): Promise<unknown> {
+    switch (method) {
+      case 'open':
+        return files
+          .open(args[0] as string, (args[1] as OpenMode | undefined) ?? READ)
+          .then((opened) => {
+            handles.add(opened)
+            return opened
+          })
+      case 'pread':
+        return files.pread(args[0] as number, args[1] as number, args[2] as number)
+      case 'pwrite':
+        return files.pwrite(args[0] as number, args[1] as number, args[2] as Uint8Array)
+      case 'fstat':
+        return files.fstat(args[0] as number)
+      case 'ftruncate':
+        return files.ftruncate(args[0] as number, args[1] as number)
+      case 'close':
+        handles.delete(args[0] as number)
+        return files.close(args[0] as number)
+      case 'stat':
+        return files.stat(args[0] as string, args[1] === true)
+      case 'readdir':
+        return files.readdir(args[0] as string, args[1] !== false)
+      case 'readlink':
+        return files.readlink(args[0] as string)
+    }
+    return Promise.reject(new Error(`unknown files call: ${String(method)}`))
   }
 }

@@ -16,9 +16,9 @@ import { enoent, enotdir } from '../../errors/fs.ts'
 import { errnoFor, wasiErrno } from '../../errors/wasi.ts'
 import { FileTable } from '../handles/file_table.ts'
 import type { OpenMode } from '../handles/mode.ts'
-import { posixStat } from '../stat.ts'
+import { type PosixStat, posixStat } from '../stat.ts'
 import type { VFSStat } from '../types.ts'
-import { posixNormpath } from '../../utils/path.ts'
+import { ownerPrefix, posixNormpath } from '../../utils/path.ts'
 import { CHAR_MODE } from '../../utils/stat_view.ts'
 import {
   FDFLAG_APPEND,
@@ -51,7 +51,7 @@ const DEC = new TextDecoder()
 type FdKind = 'stdin' | 'stdout' | 'stderr' | 'dir' | 'file' | 'host'
 
 /**
- * One open file the run's view handed out, answered by the host: the
+ * One open file the run's files handed out, answered by the host: the
  * guest's twin of the `Descriptor` it holds there.
  */
 export interface GuestFile {
@@ -78,8 +78,10 @@ export interface GuestFile {
   unlinked(): boolean
 }
 
-/** The run's `WasmView`, as the host answers it. */
-export interface GuestView {
+/** The run's `WasiFiles`, as the host answers it. */
+export interface GuestFiles {
+  /** The workspace's mount prefixes, longest first, `/` included. */
+  prefixes(): string[]
   stat(path: string): VFSStat
   lstat(path: string): VFSStat
   statOrNull(path: string, nofollow?: boolean): VFSStat | null
@@ -180,11 +182,11 @@ class FdEntry {
 }
 
 /**
- * Preview1 host functions over the run's view. One per run: it owns the
+ * Preview1 host functions over the run's files. One per run: it owns the
  * guest fd table (stdin, stdout and stderr plus one preopen at "/"),
  * keeps each open file's writes on the host until its close (or the
  * guest's exit), and translates the preview1 ABI (iovecs, filestats,
- * dirents) for the view. Mirrors Python's `WasiFs`, the args, environment
+ * dirents) for those files. Mirrors Python's `WasiFs`, the args, environment
  * and clock calls included, which wasmtime serves natively there.
  *
  * @param fs - the files the guest sees.
@@ -209,9 +211,12 @@ export class WasiFs {
   private readonly fds = new FileTable<FdEntry>(4)
   private asking = new Uint8Array()
   private answers = new Uint8Array()
+  // The run's mount prefixes, read at the first stat, which name a file's
+  // device.
+  private mounts: readonly string[] | null = null
 
   constructor(
-    private readonly fs: GuestView,
+    private readonly fs: GuestFiles,
     stdin: ((size: number) => Uint8Array) | null,
     private readonly output: (fd: 1 | 2, bytes: Uint8Array) => boolean,
     private readonly wait: (ms: number) => boolean,
@@ -676,6 +681,18 @@ export class WasiFs {
     return OK
   }
 
+  /**
+   * The stat every runtime shares for one row, its device the mount the
+   * file is on.
+   *
+   * @param row - the mount's row.
+   * @param path - the path that names the inode when the row names none.
+   */
+  private posix(row: VFSStat, path: string): PosixStat {
+    this.mounts ??= this.fs.prefixes()
+    return posixStat(row, path, ownerPrefix(this.mounts, row.name ?? path) ?? '/')
+  }
+
   fd_filestat_get(fd: number, buf: number): number {
     const entry = this.fds.get(fd)
     if (entry === undefined) return EBADF
@@ -683,12 +700,12 @@ export class WasiFs {
     if (entry.kind === 'file' && entry.file !== null) {
       // The core's row, its size the handle's, which counts what it wrote
       // and has not landed.
-      const posix = posixStat(entry.file.fstat(), entry.file.inode, '/')
+      const posix = this.posix(entry.file.fstat(), entry.file.inode)
       const unlinked = entry.file.unlinked()
       packed = packFilestat(unlinked ? { ...posix, nlink: 0 } : posix, FT_REG)
     } else if (entry.kind === 'dir') {
       const row = this.fs.stat(entry.path)
-      packed = packFilestat(posixStat(row, entry.path, '/'), FT_DIR)
+      packed = packFilestat(this.posix(row, entry.path), FT_DIR)
     } else {
       const stream: VFSStat = { size: 0, isDir: false, mode: CHAR_MODE }
       packed = packFilestat(posixStat(stream, `/dev/fd/${String(fd)}`, '/'), FT_CHR)
@@ -711,7 +728,7 @@ export class WasiFs {
     const follow = (flags & LOOKUP_SYMLINK_FOLLOW) !== 0 || path.endsWith('/')
     const st = follow ? this.fs.stat(path) : this.fs.lstat(path)
     if (path.endsWith('/') && !st.isDir) return ENOTDIR
-    this.store(buf, packFilestat(posixStat(st, path, '/'), filetypeOf(st)))
+    this.store(buf, packFilestat(this.posix(st, path), filetypeOf(st)))
     return OK
   }
 

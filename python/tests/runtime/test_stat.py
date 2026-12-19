@@ -22,7 +22,16 @@ def test_a_file_row_reads_as_one_link_in_512_byte_blocks():
     st = posix_stat(row, "/data/f.txt", "/data")
     assert (st.nlink, st.blocks, st.blksize) == (1, 2, 4096)
     assert (st.atime_ns, st.mtime_ns, st.ctime_ns) == (5, 5, 5)
-    assert (st.ino, st.dev) == (ident("/data/f.txt"), ident("/data"))
+    assert (st.ino, st.dev) == (ident("/data/f.txt"), ident("/data/"))
+
+
+def test_a_mount_names_one_device_however_its_prefix_is_spelled():
+    row = VFSStat(size=1, is_dir=False, mode=0o100644)
+    devices = {
+        posix_stat(row, "/data/f.txt", prefix).dev
+        for prefix in ("/data", "/data/", "data")
+    }
+    assert devices == {ident("/data/")}
 
 
 def test_an_owner_and_access_time_the_row_lacks_take_the_fallback():

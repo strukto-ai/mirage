@@ -20,7 +20,7 @@ import type { VFSStat } from '../types.ts'
 import { DIR_MODE, FILE_MODE } from '../../utils/stat_view.ts'
 import { FST_ATIM, FST_ATIM_NOW, FST_MTIM, FT_DIR, FT_REG, HOST_FD } from './constants.ts'
 import { EBADF, EIO, ENOENT, ENOTDIR, EPIPE, ESPIPE, OK } from './errors.ts'
-import { GuestExit, type GuestFile, type GuestView, WasiFs, wasiImports } from './fs.ts'
+import { GuestExit, type GuestFile, type GuestFiles, WasiFs, wasiImports } from './fs.ts'
 
 const ENC = new TextEncoder()
 const DIR: VFSStat = { size: 0, isDir: true, mode: DIR_MODE }
@@ -29,8 +29,8 @@ const FILE: VFSStat = { size: 4, isDir: false, mode: FILE_MODE }
 const PATH = 1024
 const OUT = 2048
 
-/** A view over one directory holding one file, its calls recorded. */
-function view(overrides: Partial<GuestView> = {}): GuestView & { calls: unknown[][] } {
+/** The files of one directory holding one file, their calls recorded. */
+function view(overrides: Partial<GuestFiles> = {}): GuestFiles & { calls: unknown[][] } {
   const calls: unknown[][] = []
   const rows: Record<string, VFSStat> = { '/': DIR, '/d': DIR, '/d/f.txt': FILE }
   const row = (path: string): VFSStat => {
@@ -40,6 +40,7 @@ function view(overrides: Partial<GuestView> = {}): GuestView & { calls: unknown[
   }
   return {
     calls,
+    prefixes: () => ['/'],
     stat: row,
     lstat: row,
     statOrNull: (path) => rows[path] ?? null,
@@ -105,7 +106,7 @@ function file(failClose: Error | null = null): GuestFile & { calls: string[] } {
 }
 
 function guest(
-  fs: GuestView,
+  fs: GuestFiles,
   streams: {
     output?: (fd: 1 | 2, bytes: Uint8Array) => boolean
     wait?: (ms: number) => boolean

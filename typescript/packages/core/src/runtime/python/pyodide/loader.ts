@@ -14,12 +14,12 @@
 
 import { resolveHome } from '../../config.ts'
 import { PyodideUnavailableError } from './errors.ts'
-import type { ErrnoCodes, FSHost, FSType } from './fs/types.ts'
+import type { ErrnoCodes, FSHost, FSType } from './types.ts'
 import { sealNetwork, type NetworkHost } from './network.ts'
 
 const noopIo = (): void => undefined
 
-const PYODIDE_CDN_VERSION = '314.0.5'
+const PYODIDE_CDN_VERSION = '314.0.8'
 const PYODIDE_CDN_URL = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_CDN_VERSION}/full/`
 
 const PYODIDE_HOME_ENV = 'MIRAGE_PYODIDE_HOME'
@@ -98,7 +98,7 @@ export async function loadPyodideRuntime(
     resolveHome(options, PYODIDE_HOME_ENV) ??
     (await resolveNodeIndexURL()) ??
     (isNode() ? null : PYODIDE_CDN_URL)
-  // A browser worker starts from a blob (worker/client.ts), where neither
+  // A browser worker starts from a blob (client.ts), where neither
   // a bare specifier nor a relative path resolves, so it loads pyodide's
   // loader and every other asset from the distribution's absolute URL, a
   // path read from the page's origin. The page loads from the same URL, so

@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it } from 'vitest'
-import { FT_DIR, FT_REG } from './constants.ts'
-import { packDirent } from './list.ts'
+import { FT_DIR, FT_REG, FT_UNKNOWN } from './constants.ts'
+import { packDirent, typedNames } from './list.ts'
 
 const ENC = new TextEncoder()
 
@@ -32,4 +32,18 @@ it('carries the cookie, the name and the type', () => {
     view.getUint8(20),
   ]).toEqual([5n, 5n, 5, FT_REG])
   expect(new TextDecoder().decode(record.subarray(24))).toBe('f.txt')
+})
+
+it('reads a listing as sorted names with their types', () => {
+  expect(
+    typedNames([
+      { path: '/d/b.txt', size: 1, isDir: false, mode: 0o100644 },
+      { path: '/d/a/', size: 0, isDir: true, mode: 0o40755 },
+      { path: '/d/c', size: 0, isDir: false },
+    ]),
+  ).toEqual([
+    ['a', FT_DIR],
+    ['b.txt', FT_REG],
+    ['c', FT_UNKNOWN],
+  ])
 })

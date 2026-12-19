@@ -27,7 +27,7 @@ import {
   serviceWorkerBridge,
 } from './transport.ts'
 import { capMemory, KEPT_COMPILATIONS, pagesFor, startRefusal } from './limit.ts'
-import type { WasmView } from './view.ts'
+import type { WasiFiles } from './files.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.runtime.wasm.execution')
@@ -62,7 +62,7 @@ export type HostAnswer = (request: Uint8Array) => Promise<Uint8Array>
 
 /** One blocking call the guest makes of the host. */
 export interface GuestCall {
-  op: 'view' | 'file' | 'stdin' | 'output' | 'sleep' | 'ask'
+  op: 'files' | 'file' | 'stdin' | 'output' | 'sleep' | 'ask'
   method?: string
   /** The open file a `file` call is on: its core handle. */
   file?: number
@@ -195,11 +195,11 @@ export interface GuestEnd {
 
 /**
  * The host's side of one run, wherever its guest runs: it answers each
- * call the guest makes over the run's view, input and output, hands what
+ * call the guest makes on the run's files, input and output, hands what
  * the guest writes to the run's sinks, and lands the files the guest left
  * open.
  *
- * @param view - the files the guest sees.
+ * @param files - the files the guest sees.
  * @param stdin - the run's input, which the guest takes as it reads it.
  * @param output - receives stdout as the guest writes it.
  * @param errors - the same for stderr.
@@ -211,7 +211,7 @@ export class GuestHost {
   private readonly reader: AsyncLineIterator | null
 
   constructor(
-    private readonly view: WasmView,
+    private readonly files: WasiFiles,
     stdin: ByteSource | null,
     private readonly output: OutputFn,
     private readonly errors: OutputFn,
@@ -230,11 +230,11 @@ export class GuestHost {
   async answer(call: GuestCall): Promise<unknown> {
     const args = call.args ?? []
     switch (call.op) {
-      // The view's files stop with the run, and the run's end waits for
+      // The run's files stop with it, and the run's end waits for
       // a call under way, as Python's abort joins it, so a file it
       // opens is among those the end lands.
-      case 'view':
-        return this.viewCall(call.method ?? '', args)
+      case 'files':
+        return this.filesCall(call.method ?? '', args)
       case 'file':
         return this.fileCall(call.file ?? -1, call.method ?? '', args)
       case 'stdin':
@@ -296,46 +296,48 @@ export class GuestHost {
     this.open.clear()
   }
 
-  private async viewCall(method: string, args: unknown[]): Promise<unknown> {
-    const view = this.view
+  private async filesCall(method: string, args: unknown[]): Promise<unknown> {
+    const files = this.files
     const path = args[0] as string
     switch (method) {
+      case 'prefixes':
+        return files.prefixes()
       case 'stat':
-        return crossing(await view.stat(path))
+        return crossing(await files.stat(path))
       case 'lstat':
-        return crossing(await view.lstat(path))
+        return crossing(await files.lstat(path))
       case 'statOrNull':
-        return crossing(await view.statOrNull(path, args[1] === true))
+        return crossing(await files.statOrNull(path, args[1] === true))
       case 'open': {
-        const file = await view.open(path, args[1] as OpenMode)
+        const file = await files.open(path, args[1] as OpenMode)
         this.open.set(file.fd, file)
         return { id: file.fd, opened: file.opened, inode: file.inode }
       }
       case 'unlink':
-        return view.unlink(path)
+        return files.unlink(path)
       case 'mkdir':
-        return view.mkdir(path)
+        return files.mkdir(path)
       case 'rmdir':
-        return view.rmdir(path)
+        return files.rmdir(path)
       case 'rename':
-        return view.rename(path, args[1] as string)
+        return files.rename(path, args[1] as string)
       case 'symlink':
-        return view.symlink(path, args[1] as string)
+        return files.symlink(path, args[1] as string)
       case 'walked':
-        return view.walked(path, args[1] !== false)
+        return files.walked(path, args[1] !== false)
       case 'readlink':
-        return view.readlink(path)
+        return files.readlink(path)
       case 'setattr':
-        return view.setattr(
+        return files.setattr(
           path,
           args[1] as string | null,
           args[2] as string | null,
           args[3] === true,
         )
       case 'readdir':
-        return view.readdir(path)
+        return files.readdir(path)
     }
-    throw new Error(`unknown view call: ${method}`)
+    throw new Error(`unknown files call: ${method}`)
   }
 
   private async fileCall(id: number, method: string, args: unknown[]): Promise<unknown> {
@@ -381,9 +383,9 @@ export class GuestHost {
  * ends its worker, the only way to stop a guest that never calls out.
  *
  * Filesystem imports are answered here: every fd and path call the guest
- * makes lands in its `WasiFs`, whose view and open files are this run's
- * `WasmView` and its descriptors, so the run sees exactly what the view
- * serves, only the passed environment, and no network.
+ * makes lands in its `WasiFs`, whose files and open files are this run's
+ * `WasiFiles` and its descriptors, so the run sees exactly what those
+ * serve, only the passed environment, and no network.
  *
  * @param source - the module's bytes.
  * @param trapPrefix - the command name a wasm trap's stderr line starts with.
@@ -443,7 +445,7 @@ export class WasmExecution {
    * @param argv - full argv, the program name included.
    * @param stdin - the run's input, which the guest takes as it reads it.
    * @param env - the environment as `[name, value]` pairs.
-   * @param view - the files the guest sees.
+   * @param files - the files the guest sees.
    * @param output - receives stdout as the guest writes it.
    * @param errors - the same for stderr.
    * @param stop - ends the run.
@@ -453,7 +455,7 @@ export class WasmExecution {
     argv: string[],
     stdin: ByteSource | null,
     env: [string, string][],
-    view: WasmView,
+    files: WasiFiles,
     output: OutputFn,
     errors: OutputFn,
     stop?: AbortSignal,
@@ -476,7 +478,7 @@ export class WasmExecution {
     // ends with it.
     const ended = new AbortController()
     const halt = stop === undefined ? ended.signal : AbortSignal.any([stop, ended.signal])
-    const host = new GuestHost(view, stdin, output, errors, halt, this.trapPrefix, ask)
+    const host = new GuestHost(files, stdin, output, errors, halt, this.trapPrefix, ask)
     const state = { stopped: false }
     let fail = (error: Error): void => {
       throw error

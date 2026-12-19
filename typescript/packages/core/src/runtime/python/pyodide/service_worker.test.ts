@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { serviceWorker } from '../../../../../tests/runtime/python/pyodide/fixtures/service_worker.ts'
-import { FORMAT, PARAM } from '../../../wasm/transport.ts'
+import { serviceWorker } from '../../../../tests/runtime/python/pyodide/fixtures/service_worker.ts'
+import { FORMAT, PARAM } from '../../wasm/transport.ts'
 
 const PAGE = 'https://app.test/index.html'
 

@@ -15,7 +15,7 @@
 import { readFileSync } from 'node:fs'
 import type { Context } from '../../../commands/config.ts'
 import type { Program, RunAnswer } from '../../types.ts'
-import { PyodideWorkerClient } from './worker/client.ts'
+import { PyodideWorkerClient } from './client.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { FileStat, FileType, PathSpec } from '../../../types.ts'
 import { getCurrentSession, setCurrentSession } from '../../../context/session_context.ts'

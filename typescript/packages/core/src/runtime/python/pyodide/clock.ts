@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Zone, ZoneParts } from '../../../../utils/timezone.ts'
+import type { Zone, ZoneParts } from '../../../utils/timezone.ts'
 
 type Field = 'year' | 'month' | 'day' | 'weekday' | 'hour' | 'minute' | 'second' | 'ms'
 
