@@ -81,6 +81,22 @@ describe('buildSource', () => {
     expect(operation(doc, 'list-items').outputSchema).toBeUndefined()
   })
 
+  it('keeps the command for invalid response array indices', () => {
+    const doc = items()
+    doc.servers = []
+    for (const ref of [
+      '#/servers/²',
+      `#/servers/${'9'.repeat(5000)}`,
+      '#/paths/~1items~1%7Bid%7D/parameters/00/schema',
+    ]) {
+      const media = { schema: { $ref: ref } }
+      at(doc, 'paths', '/items', 'get').responses = {
+        '200': { content: { 'application/json': media } },
+      }
+      expect(operation(doc, 'list-items').outputSchema).toBeUndefined()
+    }
+  })
+
   it('makes every operation a command in document order', () => {
     const source = buildSource(items())
     expect(source.title).toBe('Items')

@@ -79,6 +79,20 @@ def test_unsupported_response_keeps_the_command_without_a_schema(
     assert _operation(items, "list-items").output_schema is None
 
 
+def test_invalid_response_array_indices_keep_the_command(items):
+    items["servers"] = []
+    for ref in (
+        "#/servers/²",
+        "#/servers/" + "9" * 5000,
+        "#/paths/~1items~1%7Bid%7D/parameters/00/schema",
+    ):
+        media = {"schema": {"$ref": ref}}
+        items["paths"]["/items"]["get"]["responses"] = {
+            "200": {"content": {"application/json": media}}
+        }
+        assert _operation(items, "list-items").output_schema is None
+
+
 def test_the_summary_leads_and_the_description_follows(items):
     assert _operation(items, "create-item").description == (
         "Create an item.\nStores it."

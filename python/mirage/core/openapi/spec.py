@@ -877,10 +877,11 @@ def _pointer(document: Mapping[str, Any], ref: str) -> Any:
             current = current[key]
         elif (
             isinstance(current, list)
-            and key.isdigit()
-            and int(key) < len(current)
+            and len(key) <= len(str(len(current)))
+            and re.fullmatch(r"0|[1-9][0-9]*", key)
+            and (index := int(key)) < len(current)
         ):
-            current = current[int(key)]
+            current = current[index]
         else:
             raise OpenAPISpecError(f"$ref {ref!r} points at nothing")
     return current

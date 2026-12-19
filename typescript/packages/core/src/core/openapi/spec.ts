@@ -801,7 +801,12 @@ function pointer(document: Doc, ref: string): unknown {
     const key = decodedPart(part).replaceAll('~1', '/').replaceAll('~0', '~')
     if (isDoc(current) && key in current) {
       current = current[key]
-    } else if (Array.isArray(current) && /^\d+$/.test(key) && Number(key) < current.length) {
+    } else if (
+      Array.isArray(current) &&
+      key.length <= String(current.length).length &&
+      /^(?:0|[1-9][0-9]*)$/.test(key) &&
+      Number(key) < current.length
+    ) {
       current = (current as unknown[])[Number(key)]
     } else {
       throw new OpenAPISpecError(`$ref '${ref}' points at nothing`)
