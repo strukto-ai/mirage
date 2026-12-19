@@ -43,6 +43,8 @@ from mirage.core.sql.path import (
     target,
     walk,
 )
+from mirage.errors.fs import fs_error
+from mirage.errors.types import FsCondition
 from mirage.io.cooperative import chunks
 from mirage.io.stream import materialize
 from mirage.io.types import ByteSource
@@ -57,11 +59,14 @@ logger = logging.getLogger(__name__)
 # changing it.
 _TRIES = 3
 
-# What an ``fs_config`` key of a stage starts with: an atomic stream lands
-# on an inode no entry names, whose row, keyed by a fresh id, holds the
-# second its last block landed and the inode, until one batch names it in
-# the file's place.
+# What an ``fs_config`` key of a stage starts with, the inode after it: an
+# atomic stream lands on an inode no entry names, whose row holds the
+# second its last block landed, until one batch names it in the file's
+# place.
 _STAGE = "stage:"
+
+# What a stage's row holds while a batch drops the stage.
+_REAPING = "reaping"
 
 # The seconds a stage goes without a block before a later atomic write
 # takes it for one a crash left.
@@ -150,10 +155,12 @@ async def _replace(
 
 @dataclass(frozen=True)
 class _Stage:
-    """A stage: its ``fs_config`` key and the inode it lands on."""
+    """A stage: its ``fs_config`` key, the inode it lands on, and its
+    row's token."""
 
     key: str
     ino: int
+    token: str
 
 
 def _wall_seconds() -> int:
@@ -163,68 +170,126 @@ def _wall_seconds() -> int:
     return int(time.time())
 
 
-def _stage_value(ino: int) -> str:
-    """What a stage's row holds: the second its last block landed and
-    its inode.
+def _stage_value(token: str) -> str:
+    """What a stage's row holds: the second its last block landed, and a
+    token no other stage's row holds.
 
     Args:
-        ino (int): the stage's inode.
+        token (str): the stage's token.
     """
-    return f"{_wall_seconds()} {ino}"
+    return f"{_wall_seconds()} {token}"
 
 
-def _drop_stages(
-    accessor: SqlAccessor, stages: list[_Stage]
+def _reap_stage(
+    accessor: SqlAccessor, key: str, ino: int, value: str | None
 ) -> list[SqlStatement]:
-    """The statements that drop stages: each inode no entry names, with
-    its bytes, and its row.
+    """The statements that drop a stage, claimed through its row first:
+    while the row holds ``value`` (any, when None) it is marked as going,
+    and only on that mark does the stage's inode go, with its bytes, and
+    only while no entry names it. Every batch of its writer touches the
+    row first, so a database that runs batches side by side (Postgres)
+    holds one until the other has ended, and a stage is never dropped
+    under a write that landed.
 
     Args:
         accessor (SqlAccessor): the database.
-        stages (list[_Stage]): the stages.
+        key (str): the stage's row.
+        ino (int): the stage's inode.
+        value (str | None): what the row must hold; None for any.
     """
+    claimed = (
+        "EXISTS (SELECT 1 FROM fs_config c"
+        f" WHERE c.key = ? AND c.value = '{_REAPING}')"
+    )
+    guard = "" if value is None else " AND value = ?"
     return [
-        *drop_inodes(accessor, [stage.ino for stage in stages]),
+        SqlStatement(
+            f"UPDATE fs_config SET value = '{_REAPING}' WHERE key = ?{guard}",
+            (key,) if value is None else (key, value),
+        ),
         *(
-            SqlStatement("DELETE FROM fs_config WHERE key = ?", (stage.key,))
-            for stage in stages
+            SqlStatement(
+                f"{statement.sql} AND {claimed}", (*statement.params, key)
+            )
+            for statement in drop_inodes(accessor, [ino])
+        ),
+        SqlStatement(
+            f"DELETE FROM fs_config WHERE key = ? AND value = '{_REAPING}'",
+            (key,),
         ),
     ]
 
 
-async def _open_stage(accessor: SqlAccessor) -> _Stage:
-    """A new stage: an empty inode no entry names and its row, made in
-    one batch, so no stop leaves one without the other. The stages a
-    crash left go first.
+async def _registered(
+    accessor: SqlAccessor, value: str, token: str
+) -> _Stage | None:
+    """The stage whose row holds ``value``, None for none.
 
     Args:
         accessor (SqlAccessor): the database.
+        value (str): what the row holds.
+        token (str): the stage's token.
+    """
+    rows = await accessor.query(
+        f"SELECT key FROM fs_config WHERE key LIKE '{_STAGE}%' AND value = ?",
+        (value,),
+    )
+    if not rows:
+        return None
+    key = str(rows[0]["key"])
+    return _Stage(key, int(key[len(_STAGE) :]), token)
+
+
+async def _open_stage(accessor: SqlAccessor, path: PathSpec) -> _Stage:
+    """A new stage: an empty inode no entry names and its row, made in
+    one batch, so no stop leaves one without the other, and dropped again
+    when the stage cannot be handed back. The stages a crash left go
+    first.
+
+    Args:
+        accessor (SqlAccessor): the database.
+        path (PathSpec): the file the stage replaces.
     """
     now = _wall_seconds()
-    stale: list[_Stage] = []
     for row in await accessor.query(SQL["stages"]):
-        parts = str(row["value"]).split(" ")
-        if len(parts) == 2 and now - int(parts[0]) >= _STAGE_IDLE:
-            stale.append(_Stage(str(row["key"]), int(parts[1])))
-    if stale:
-        await accessor.batch(_drop_stages(accessor, stale))
-    key = _STAGE + uuid7()
+        key, value = str(row["key"]), str(row["value"])
+        if now - int(value.split(" ")[0]) >= _STAGE_IDLE:
+            await accessor.batch(
+                _reap_stage(accessor, key, int(key[len(_STAGE) :]), value)
+            )
+    token = uuid7()
+    value = f"{now} {token}"
     seconds, nanoseconds = now_stamp(accessor)
     last_ino = LAST_INO[accessor.driver.dialect]
-    await accessor.batch(
-        [
-            SqlStatement(SQL["new_inode"], (FILE, 0, seconds, nanoseconds)),
-            SqlStatement(
-                "INSERT INTO fs_config (key, value) VALUES (?,"
-                f" CAST(? AS TEXT) || ' ' || CAST({last_ino} AS TEXT))",
-                (key, str(now)),
-            ),
-        ]
-    )
-    rows = await accessor.query(
-        "SELECT value FROM fs_config WHERE key = ?", (key,)
-    )
-    return _Stage(key, int(str(rows[0]["value"]).split(" ")[1]))
+    try:
+        await accessor.batch(
+            [
+                SqlStatement(
+                    SQL["new_inode"], (FILE, 0, seconds, nanoseconds)
+                ),
+                SqlStatement(
+                    "INSERT INTO fs_config (key, value) VALUES"
+                    f" ('{_STAGE}' || CAST({last_ino} AS TEXT), ?)",
+                    (value,),
+                ),
+            ]
+        )
+        stage = await _registered(accessor, value, token)
+        if stage is None:
+            raise fs_error(path, FsCondition.EIO)
+        return stage
+    except BaseException:
+        try:
+            left = await _registered(accessor, value, token)
+            if left is not None:
+                await accessor.batch(
+                    _reap_stage(accessor, left.key, left.ino, None)
+                )
+        except Exception as exc:
+            logger.debug(
+                "could not drop a stage that was not handed back: %s", exc
+            )
+        raise
 
 
 async def _fill_stage(
@@ -256,12 +321,12 @@ async def _fill_stage(
         )
         await accessor.batch(
             [
-                *await place_bytes(
-                    accessor, by_ino(stage.ino), node, size, block
-                ),
                 SqlStatement(
                     "UPDATE fs_config SET value = ? WHERE key = ?",
-                    (_stage_value(stage.ino), stage.key),
+                    (_stage_value(stage.token), stage.key),
+                ),
+                *await place_bytes(
+                    accessor, by_ino(stage.ino), node, size, block
                 ),
             ]
         )
@@ -306,11 +371,12 @@ async def _name_stage(
         parent = parent_ref(w)
         seconds, nanoseconds = now_stamp(accessor, existing)
         statements = [
+            SqlStatement("DELETE FROM fs_config WHERE key = ?", (stage.key,)),
             SqlStatement(
                 "UPDATE fs_inode SET size = ?, mtime = ?, mtime_nsec = ?"
                 " WHERE ino = ?",
                 (size, seconds, nanoseconds, stage.ino),
-            )
+            ),
         ]
         if existing is not None:
             statements.append(
@@ -342,9 +408,6 @@ async def _name_stage(
                     )
                 )
             statements += drop_inodes(accessor, [existing.ino])
-        statements.append(
-            SqlStatement("DELETE FROM fs_config WHERE key = ?", (stage.key,))
-        )
         try:
             await accessor.batch(statements)
             return
@@ -379,13 +442,15 @@ async def _land_staged(
         w (Walk): the file as walked.
         data (ByteSource): the stream, consumed once.
     """
-    stage = await _open_stage(accessor)
+    stage = await _open_stage(accessor, path)
     try:
         size = await _fill_stage(accessor, stage, data)
         await _name_stage(accessor, path, w, stage, size)
     except BaseException:
         try:
-            await accessor.batch(_drop_stages(accessor, [stage]))
+            await accessor.batch(
+                _reap_stage(accessor, stage.key, stage.ino, None)
+            )
         except Exception as exc:
             logger.debug("could not drop the stage of a failed write: %s", exc)
         raise

@@ -147,10 +147,13 @@ TOP_INO = """SELECT MAX(
     COALESCE((SELECT MAX(ino) FROM fs_inode), 0)) AS top"""
 
 # Inodes no entry names, other than the root: a stage a crash left, or
-# bodies a splice unnamed.
+# bodies a splice unnamed. A registered atomic write's stage is left to
+# its writer, or to the sweep of a later atomic write.
 UNNAMED = f"""SELECT i.ino FROM fs_inode i
   WHERE i.ino <> {ROOT_INO}
     AND NOT EXISTS (SELECT 1 FROM fs_dentry d WHERE d.ino = i.ino)
+    AND NOT EXISTS (SELECT 1 FROM fs_config c
+      WHERE c.key = 'stage:' || CAST(i.ino AS TEXT))
   LIMIT 500"""
 
 # A lease phase.

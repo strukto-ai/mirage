@@ -700,25 +700,65 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
         },
         {
           sql: 'INSERT INTO fs_config (key, value) VALUES (?, ?)',
-          params: [`stage:left${String(n)}`, `${String(now - idle)} ${String(ino)}`],
+          params: [`stage:${String(ino)}`, `${String(now - idle)} left${String(n)}`],
         },
       ])
     }
     await vfs.write(at('/f'), streamed('new'), undefined, undefined, true)
     expect(dec.decode(await bytes(vfs, '/f'))).toBe('new')
-    expect(await stages()).toEqual([[left[1]], ['stage:left1']])
+    expect(await stages()).toEqual([[left[1]], [`stage:${String(left[1])}`]])
     const data = await driver.query('SELECT ino FROM fs_data WHERE ino IN (?, ?)', left)
     expect(data.map((r) => Number(r.ino))).toEqual([left[1]])
   })
 
+  it('keeps a stage whose writer landed a block since the sweep read it', async () => {
+    // The sweep drops a stage only while its row holds what the sweep read.
+    const [row] = await driver.query(
+      'INSERT INTO fs_inode (mode, size, mtime, mtime_nsec) VALUES (?, 0, 0, 0) RETURNING ino',
+      [FILE],
+    )
+    const ino = Number(row?.ino)
+    const old = Math.floor(Date.now() / 1000) - 3600
+    await driver.batch([
+      {
+        sql: 'INSERT INTO fs_config (key, value) VALUES (?, ?)',
+        params: [`stage:${String(ino)}`, `${String(old)} theirs`],
+      },
+    ])
+    racing(driver, [
+      `UPDATE fs_config SET value = '${String(old + 3600)} theirs' WHERE key = 'stage:${String(ino)}'`,
+    ])
+    await vfs.write(at('/f'), streamed('new'), undefined, undefined, true)
+    expect(dec.decode(await bytes(vfs, '/f'))).toBe('new')
+    expect(await stages()).toEqual([[ino], [`stage:${String(ino)}`]])
+  })
+
+  it('drops a stage that was not handed back at once', async () => {
+    // Its row lost on the way, rather than wait an hour for the sweep.
+    const query = driver.query.bind(driver)
+    let lost = false
+    driver.query = async (sql, params) => {
+      if (!lost && sql.startsWith('SELECT key FROM fs_config WHERE key LIKE')) {
+        lost = true
+        throw new Error('the answer was lost')
+      }
+      return query(sql, params)
+    }
+    await expect(vfs.write(at('/f'), streamed('new'), undefined, undefined, true)).rejects.toThrow(
+      'the answer was lost',
+    )
+    driver.query = query
+    expect(await stages()).toEqual([[], []])
+  })
+
   it('fails a read whose file went in the middle, and reads a hole as zeros', async () => {
     // Removed or replaced whole, rather than read the rest as zeros.
-    const body = new Uint8Array(2 * FLUSH_BYTES + 7).map((_, i) => (i % 255) + 1)
+    const body = new Uint8Array(2 * FLUSH_BYTES + 7).fill(7)
     for (const gone of ['rm', 'replace']) {
       await ops(vfs).write(at('/f'), body)
       const source = (vfs.read(at('/f')) as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()
-      const first = await source.next()
-      expect(first.value).toEqual(body.subarray(0, (first.value as Uint8Array).byteLength))
+      const first = (await source.next()).value as Uint8Array
+      expect(Buffer.from(first).equals(Buffer.from(body.subarray(0, first.byteLength)))).toBe(true)
       if (gone === 'rm') await vfs.unlink(at('/f'))
       else await vfs.write(at('/f'), streamed('new'), undefined, undefined, true)
       const rest = async (): Promise<void> => {
