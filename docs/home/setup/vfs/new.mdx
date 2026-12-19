@@ -120,6 +120,8 @@ Mount the notes and search for `mirage`.
     `path.vfs_path` (`vfsPath`) is `hello.txt`.
   - `readdir` returns a `FileStat` per child. Set `name` to the base name.
     Mirage can reuse that metadata for `stat` and `ls -l`.
+    If your backend can list multiple directories in one request, use
+    [`DirListing.seeds`](/home/integration/walks#batch-directory-listings) to avoid extra I/O.
   - Use the byte length of `read` for `FileStat.size`. Leave it unset when unknown.
   - To describe the mount to agents, pass `vfs_md` (`vfsMd`) to the base
     constructor. See [VFS.md](/home/setup/vfs-md).

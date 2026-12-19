@@ -209,6 +209,18 @@ folder's own row under `""`.
 - `cp -r` can use the tree within one mount if the VFS implements `copy`.
   Cross-mount copies list each folder.
 
+## Batch directory listings
+
+By default, Mirage follows the traditional Unix filesystem model. `find`
+controls traversal and filtering, while the VFS exposes directory listings
+through `readdir`.
+
+For `find /notes -maxdepth 2 -type d`, Mirage lists `/notes` and each immediate
+subdirectory. It can list sibling directories concurrently.
+
+If your backend can fetch multiple directory listings in one request,
+return them together using `DirListing.seeds`.
+
 <Accordion title="What if the directory is too large?">
   `limit` (`handed.limit`) is one past the remaining
   [walk limit](/home/integration/search#walk_limit). Decline if the tree
